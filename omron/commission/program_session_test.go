@@ -27,6 +27,7 @@ import (
 // All connections bind loopback; tests never use the real controller addresses.
 type programPeer struct {
 	controlEnabled               bool
+	allowUnownedModeChange       bool
 	owner                        byte
 	nextNode                     byte
 	controls                     []uint16
@@ -280,7 +281,7 @@ func (p *programPeer) answer(req []byte) ([]byte, bool, error) {
 		case 0x0c03:
 			p.owner = 0
 		case 0x0402:
-			if p.owner != req[7] {
+			if p.owner != req[7] && !(p.allowUnownedModeChange && p.owner == 0) {
 				return nil, false, &peerEndError{0x3001, nil}
 			}
 			if !p.ignoreMode {
@@ -288,7 +289,7 @@ func (p *programPeer) answer(req []byte) ([]byte, bool, error) {
 				p.status[0] &^= 1
 			}
 		case 0x0401:
-			if p.owner != req[7] {
+			if p.owner != req[7] && !(p.allowUnownedModeChange && p.owner == 0) {
 				return nil, false, &peerEndError{0x3001, nil}
 			}
 			if len(req) != 15 || (req[14] != 2 && req[14] != 4) {
@@ -335,6 +336,22 @@ func (p *programPeer) answer(req []byte) ([]byte, bool, error) {
 	}
 	return nil, false, fmt.Errorf("unexpected command %x", req[10:12])
 }
+
+// finalizeCPU21Candidate emulates the observed header only for the candidate
+// under test, leaving the peer's original backup fixture unchanged.
+func finalizeCPU21Candidate(data, candidate []byte) {
+	if !bytes.Equal(data, candidate) {
+		return
+	}
+	var sum uint32
+	for offset := 24; offset < len(data); offset += 4 {
+		sum += binary.BigEndian.Uint32(data[offset:])
+	}
+	binary.BigEndian.PutUint32(data[0:4], sum&0xffff)
+	binary.BigEndian.PutUint32(data[4:8], sum>>16)
+	binary.BigEndian.PutUint32(data[16:20], uint32((len(data)+63)/64))
+}
+
 func (p *programPeer) dial(t *testing.T) *fins.Client {
 	t.Helper()
 	c, err := fins.DialTCP(context.Background(), p.listener.Addr().String(), fins.Route{}, time.Second)
@@ -525,7 +542,7 @@ func TestNew4ResidentReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"valid", "reference-corrupt", "wire-corrupt", "readback-corrupt", "before-run-corrupt", "default-strict"} {
+	for _, scenario := range []string{"valid", "reference-corrupt", "wire-corrupt", "readback-corrupt", "before-run-corrupt", "calculated"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := newProgramPeer(t)
 			p.cpu = observation(t, "cj1m").CPU.Raw
@@ -541,7 +558,7 @@ func TestNew4ResidentReference(t *testing.T) {
 				cfg.CJ1MNew4Readback[16] ^= 1
 			case "wire-corrupt":
 				cfg.Candidate[42] ^= 1
-			case "default-strict":
+			case "calculated":
 				cfg.CJ1MNew4Readback = nil
 			case "readback-corrupt":
 				p.corruptReadback = true
@@ -570,7 +587,7 @@ func TestNew4ResidentReference(t *testing.T) {
 			if !wireMatches {
 				t.Fatal("wire image mismatch")
 			}
-			if scenario == "default-strict" || scenario == "readback-corrupt" {
+			if scenario == "readback-corrupt" {
 				if err == nil || s.Snapshot().State != "stopped" {
 					t.Fatal("readback mismatch accepted")
 				}

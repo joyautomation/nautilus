@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { argIdents, annotate, useTypes, offerType, type LdRung } from './ladder.ts';
+import { argIdents, annotate, omronPowerAvailable, omronSampleValue, useTypes, offerType, type LdRung, type OmronWatchMessage } from './ladder.ts';
+import { layoutRung } from './ladderLayout.ts';
 
 test('argIdents: the right side of := and =>, never the pin names', () => {
 	assert.deepEqual(argIdents('Reset := ResetFaults, Run => MotorRun, Fault => P101_Fault'), ['ResetFaults', 'MotorRun', 'P101_Fault']);
@@ -67,4 +68,39 @@ test('annotate: an edge contact is its one-shot Q when that streams, else ruled 
 	assert.equal(annotate([P], true, vals({ Btn: true }))[0].out, undefined, 'held TRUE: unknown without Q');
 	assert.equal(annotate([N], true, vals({ Btn: true }))[0].out, false, 'a falling edge cannot fire on TRUE');
 	assert.equal(annotate([P], false, vals({ 'rt_r_Btn.Q': true }))[0].out, false, 'no power in, none out');
+});
+
+test('Omron samples drive native green wires through a normally closed contact and parallel branch', () => {
+	const row = (name: string) => ({ name, scope: 'TK0', address: name, type: 'BOOL', key: name });
+	const watch: OmronWatchMessage = {
+		type: 'omronWatch', active: true,
+		sample: {
+			cpu: { connected: true, mode: 4, cpu: { status: 1 } },
+			values: { Stop: false, Start: false, Hold: true, Motor: true },
+			quality: { Stop: 'good', Start: 'good', Hold: 'good', Motor: 'good' }
+		}
+	};
+	const r = rung([
+		{ kind: 'contact', ref: 'Stop', neg: true },
+		{ kind: 'branch', legs: [[{ kind: 'contact', ref: 'Start' }], [{ kind: 'contact', ref: 'Hold' }]] }
+	], [{ kind: 'coil', ref: 'Motor' }]);
+	const layout = (state: OmronWatchMessage) => {
+		const powered = omronPowerAvailable(state);
+		const annotations = annotate([...r.elements, ...r.coils], powered ? true : undefined,
+			name => powered ? omronSampleValue(state, row(name)) : undefined);
+		return layoutRung(annotations.slice(0, -1), annotations.slice(-1), 380);
+	};
+	const hasGreen = (state: OmronWatchMessage) => layout(state).wires.some(wire => wire.on === true);
+	assert.equal(layout(watch).wires.at(-1)?.on, true);
+	assert.equal(omronSampleValue(watch, row('Stop')), false);
+	const stale = { ...watch, sample: { ...watch.sample!, quality: { ...watch.sample!.quality, Hold: 'stale' } } };
+	assert.equal(layout(stale).wires.at(-1)?.on, undefined);
+	for (const cpu of [
+		{ connected: false, mode: 4 }, { connected: true, mode: 0 },
+		{ connected: true, mode: 2, cpu: { status: 0 } },
+	]) {
+		assert.equal(hasGreen({ ...watch, sample: { ...watch.sample!, cpu } }), false);
+	}
+	assert.equal(hasGreen({ ...watch, active: false }), false);
+	assert.equal(hasGreen({ ...watch, sample: undefined }), false);
 });

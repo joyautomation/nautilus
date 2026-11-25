@@ -6,6 +6,7 @@
 // source, and the ladder re-renders from the result.
 
 import { execFile } from "child_process";
+import { dirname } from "node:path";
 import * as vscode from "vscode";
 import { handleDiagramLiveMessage } from "./diagramSelection";
 import { applyDiagramKey, isDiagramKeyMessage, registerPreviewKeys, serialQueue, sourceDocument } from "./diagramKeys";
@@ -13,7 +14,7 @@ import { followActiveDoc } from "./previewFollow";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
 import { graphArgs, isL5X } from "./l5xRouting";
 import { LiveValues } from "./liveValues";
-import { OmronWatch } from "./omronWatch";
+import { OmronWatch, omronSourceKey } from "./omronWatch";
 import {
   addSyncTarget,
   attachLiveValues,
@@ -149,6 +150,54 @@ function handleLdMessage(doc: vscode.TextDocument, msg: { type?: string; op?: un
     .catch((err) => logLd("  -> exception: " + String(err)));
 }
 
+function editableOmronSource(doc: vscode.TextDocument, saved: Uint8Array): boolean {
+  if (doc.uri.scheme !== "file" || doc.getText().includes("\uFFFD")) return false;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(saved);
+    return doc.isDirty || text.replace(/\r\n/g, "\n") === doc.getText().replace(/\r\n/g, "\n");
+  } catch {
+    return false;
+  }
+}
+
+type OmronRungMessage = { path: string; op: unknown; version: number };
+
+async function editOmronRung(doc: vscode.TextDocument, msg: OmronRungMessage): Promise<void> {
+  if (typeof msg.path !== "string" || !msg.op || typeof msg.op !== "object" || msg.version !== doc.version) {
+    throw new Error("The CXT changed. Wait for the diagram to refresh and try again.");
+  }
+  const saved = await vscode.workspace.fs.readFile(doc.uri);
+  if (!editableOmronSource(doc, saved)) throw new Error("Ladder editing requires an editable UTF-8 CXT file.");
+  const cli = cliCommand();
+  const source = doc.getText();
+  const edit = await new Promise<LdTextEdit>((resolve, reject) => {
+    const child = execFile(cli, ["omron", "edit-ladder"], cliExecOptions(), (err, stdout, stderr) => {
+      if (err) {
+        reject(new Error(isMissing(err) ? cliMissingMessage(cli) : stderr.trim() || err.message));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout) as LdTextEdit);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin?.on("error", () => {});
+    const op = msg.op as { type?: string; fb?: unknown };
+    const fb = op.type === "insertFBCall" || op.type === "rebindFBCall"
+      ? { fb: op.fb, projectDir: dirname(doc.uri.fsPath) }
+      : {};
+    child.stdin?.end(JSON.stringify({ source, path: msg.path, op: msg.op, ...fb }));
+  });
+  if (doc.isClosed || doc.version !== msg.version) {
+    throw new Error("The CXT changed. Wait for the diagram to refresh and try again.");
+  }
+  if (edit.line === 0) return;
+  const workspaceEdit = new vscode.WorkspaceEdit();
+  workspaceEdit.replace(doc.uri, new vscode.Range(edit.line - 1, 0, edit.endLine - 1, 0), edit.newText);
+  if (!await vscode.workspace.applyEdit(workspaceEdit)) throw new Error("VS Code could not edit this CXT file.");
+}
+
 const DEBOUNCE_MS = 250;
 
 /** The on-disk path a document belongs to, for library resolution;
@@ -173,10 +222,15 @@ async function postLdModel(webview: vscode.Webview, doc: vscode.TextDocument, wa
   const omron = isOmronCXT(doc.uri.path);
   const version = doc.version;
   let res: Awaited<ReturnType<typeof ldGraph>>;
+  let canEditOmron = false;
+  let sourceKey: string | undefined;
   try {
     // Read saved CXT bytes so the CLI can decode legacy files itself.
-    const source = omron && !doc.isDirty ? await vscode.workspace.fs.readFile(doc.uri) : doc.getText();
+    const saved = omron ? await vscode.workspace.fs.readFile(doc.uri) : undefined;
+    canEditOmron = saved !== undefined && editableOmronSource(doc, saved);
+    const source = saved !== undefined && (!doc.isDirty || !canEditOmron) ? saved : doc.getText();
     res = await ldGraph(source, omron ? doc.uri.path : docPath(doc));
+    if (omron) sourceKey = omronSourceKey(doc.uri, source);
   } catch (error) {
     res = { error: String(error) };
   }
@@ -184,18 +238,18 @@ async function postLdModel(webview: vscode.Webview, doc: vscode.TextDocument, wa
   if (res.error) {
     void webview.postMessage({ type: "error", message: res.error, title: docTitle(doc), lang: "ld" });
   } else {
-    watch?.bind(res.model);
-    // readOnly: an L5X renders as ladder but never takes an edit — the
-    // webview drops the palette/hotspots and says so, rather than letting
-    // every gesture end in the refusal below.
     void webview.postMessage({
       type: "ldModel",
       model: res.model,
       title: docTitle(doc),
-      readOnly: omron || isL5XDoc(doc),
+      readOnly: isL5XDoc(doc) || (omron && (!canEditOmron || !(res.model as { cxt?: unknown })?.cxt)),
+      version,
       readOnlyLabel: omron ? "Omron CXT" : undefined,
     });
-    if (omron) return;
+    if (omron) {
+      watch?.bind(res.model, sourceKey);
+      return;
+    }
     postDiagnostics(webview, doc);
     void postDescriptions(webview, doc);
   }
@@ -233,7 +287,7 @@ export class LdEditorProvider implements vscode.CustomTextEditorProvider {
     panel.webview.options = webviewOptions(this.context.extensionUri);
     panel.webview.html = buildWebviewHtml(panel.webview, this.context.extensionUri);
     const omron = isOmronCXT(document.uri.path);
-    const watch = omron ? new OmronWatch(panel.webview) : undefined;
+    const watch = omron ? new OmronWatch(panel.webview, this.live) : undefined;
 
     let debounce: NodeJS.Timeout | undefined;
     const changeSub = vscode.workspace.onDidChangeTextDocument((e) => {
@@ -242,9 +296,21 @@ export class LdEditorProvider implements vscode.CustomTextEditorProvider {
       if (debounce) clearTimeout(debounce);
       debounce = setTimeout(() => void postLdModel(panel.webview, document, watch), DEBOUNCE_MS);
     });
-    const messageSub = panel.webview.onDidReceiveMessage((msg: { type?: string; op?: unknown }) => {
+    const editInOrder = serialQueue();
+    const messageSub = panel.webview.onDidReceiveMessage((msg: { type?: string; op?: unknown } & Partial<OmronRungMessage>) => {
       if (watch) {
         if (msg?.type === "toggleOmronWatch") void watch.toggle();
+        if (msg?.type === "omronOpenSource") {
+          void vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside });
+        }
+        if (msg?.type === "omronEditRung" || msg?.type === "omronSaveSource") void editInOrder(async () => {
+          try {
+            if (msg.type === "omronEditRung") await editOmronRung(document, msg as OmronRungMessage);
+            else if (document.isDirty && !await document.save()) throw new Error("VS Code could not save this CXT file.");
+          } catch (error) {
+            void vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
+          }
+        });
         return;
       }
       if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;

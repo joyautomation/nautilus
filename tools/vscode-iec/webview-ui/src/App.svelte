@@ -24,7 +24,7 @@
 	import FloatEditor from './FloatEditor.svelte';
 	import InstancePanel from './InstancePanel.svelte';
 	import LadderView from './LadderView.svelte';
-	import { diffLd, normalizeLd, omronValue, type LdElement, type LdModel, type OmronWatchMessage, type RungStatus } from './ladder';
+	import { diffLd, normalizeLd, omronPowerAvailable, omronSampleValue, type LdElement, type LdModel, type OmronWatchMessage, type RungStatus } from './ladder';
 	import SfcView from './SfcView.svelte';
 	import { diffSfc, normalizeSfc, type SfcModel } from './sfc';
 	import { layout, normalizeFbd, type FbdModel, type FbdNode as ModelNode, type VarDecl } from './layout';
@@ -53,11 +53,11 @@
 	let omronWatch = $state.raw<OmronWatchMessage>({ type: 'omronWatch', active: false });
 	const omron = $derived(ldModel?.omron);
 	const omronRows = $derived(new Map((omron?.rows ?? []).map(row => [row.scope + ':' + row.name, row])));
-	function diagramOmronValue(name: string, scope?: string): string {
+	function diagramOmronValue(name: string, scope?: string): number | boolean | undefined {
 		const row = omronRows.get((scope ?? '') + ':' + name) ?? omronRows.get(':' + name);
-		const sample = omronWatch.sample;
-		return row?.key && sample?.quality[row.key] === 'good' ? omronValue(sample.values[row.key]) : '';
+		return omronSampleValue(omronWatch, row);
 	}
+
 	let ldStatus = $state<Record<string, RungStatus>>({});
 	let sfcModel = $state<SfcModel | null>(null);
 	// Which editor this panel is. Set by every model message and by an
@@ -67,6 +67,7 @@
 	let mode = $state<Mode>('fbd');
 	// An L5X export renders as ladder but is never editable.
 	let readOnly = $state(false);
+	let ldVersion = $state<number | undefined>();
 	let readOnlyLabel = $state<string | undefined>(undefined);
 	// A whitespace-only file: no POU yet. The first op seeds a PROGRAM
 	// skeleton named after the file (see vscodeApi.setSeedPou).
@@ -478,7 +479,7 @@
 	type Msg =
 		| { type: 'model'; model: FbdModel; title?: string; source?: string }
 		| { type: 'diff'; base: FbdModel; head: FbdModel; title?: string }
-		| { type: 'ldModel'; model: LdModel; title?: string; readOnly?: boolean; readOnlyLabel?: string }
+		| { type: 'ldModel'; model: LdModel; title?: string; readOnly?: boolean; readOnlyLabel?: string; version?: number }
 		| { type: 'ldDiff'; base: LdModel; head: LdModel; title?: string }
 		| { type: 'sfcModel'; model: SfcModel; title?: string }
 		| { type: 'sfcDiff'; base: SfcModel; head: SfcModel; title?: string }
@@ -514,6 +515,7 @@
 			mode = 'ld';
 			readOnly = !!msg.readOnly;
 			readOnlyLabel = msg.readOnlyLabel;
+			ldVersion = msg.version;
 			noteBlank(msg.model.blank, msg.title);
 			// Ladder mode: canonical rung layout, no flow canvas. Array
 			// bounds still come from the header so indexed contacts resolve,
@@ -601,7 +603,17 @@
 	}
 
 	// The ld/sfc op channels; a blank file's ops carry the seed POU name.
-	const postLd = (op: Record<string, unknown>) => vscode.postMessage({ type: 'ldEdit', op: withSeed(op) });
+	function postLd(op: Record<string, unknown>) {
+		if (omron && ldModel) {
+			const target = op.type === 'addRung' ? op.after : op.rung;
+			const rung = ldModel.rungs.find(row => row.name === target);
+			const line = typeof op.cxtLine === 'number' ? op.cxtLine : rung?.line;
+			const source = line === undefined ? undefined : ldModel.cxt?.[line];
+			if (source) vscode.postMessage({ type: 'omronEditRung', path: source.path, op, version: ldVersion });
+			return;
+		}
+		vscode.postMessage({ type: 'ldEdit', op: withSeed(op) });
+	}
 	const postSfc = (op: Record<string, unknown>) => vscode.postMessage({ type: 'sfcEdit', op: withSeed(op) });
 	function initBlank() {
 		if (mode === 'ld') postLd({ type: 'init' });
@@ -930,6 +942,8 @@
 			</span>
 		{:else if readOnly}
 			<span class="ropill">read-only · {readOnlyLabel ?? 'Logix export'}</span>
+		{:else if omron}
+			<span class="hint">+ rung to add logic · double-click to edit an operand</span>
 		{:else if hint}
 			<!-- Generated from the same table as the "?" popover; the full
 			     text is the tooltip when a narrow pane cuts it off. -->
@@ -947,6 +961,10 @@
 		{/if}
 		{#if !diffing}
 			{#if omron}
+				{#if !readOnly}
+					<button onclick={() => vscode.postMessage({ type: 'omronSaveSource' })}>Save CXT</button>
+				{/if}
+				<button onclick={() => vscode.postMessage({ type: 'omronOpenSource' })}>Open CXT Source</button>
 				<button
 					data-testid="omron-watch-toggle"
 					disabled={!omron.rows.some(row => row.key) || !!omron.error || !!error}
@@ -1006,11 +1024,12 @@
 		<ZoomPane bind:zoom={ldZoom} autoFit={!zoomSaved.ld} fitAxis="width" stale={!!error} label="ladder">
 			<LadderView
 				model={ldModel}
-				editable={!diffing && !readOnly}
+				editable={!diffing && !readOnly && (!omron || !error)}
 				diags={diffing ? [] : diags}
 				status={ldStatus}
 				showLive={!diffing && !omron}
 				sampleValue={omron ? diagramOmronValue : undefined}
+				samplePower={!diffing && !error && omronPowerAvailable(omronWatch)}
 				zoom={ldZoom}
 				onOp={postLd}
 				onTrace={(msg) => vscode.postMessage({ type: 'ldTrace', msg })}
@@ -1098,6 +1117,7 @@
 <svelte:window onclick={() => { paletteOpen = false; if (!omron) varsOpen = false; inspect = null; }} {onkeydown} />
 
 <style>
+
 	.host {
 		height: 100vh;
 		display: flex;

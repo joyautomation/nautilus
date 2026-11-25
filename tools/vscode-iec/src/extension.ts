@@ -22,7 +22,7 @@ import { fireTransition, setActiveStep } from "./sfcCommands";
 import { OnlineEdit } from "./onlineEdit";
 import { LogixDeploy } from "./logixDeploy";
 import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview";
-import { LdEditorProvider, LdPreview } from "./ldPreview";
+import { ldGraph, LdEditorProvider, LdPreview } from "./ldPreview";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
 import { registerDiagramCommands } from "./diagramCommands";
@@ -35,7 +35,8 @@ import { registerComponentPreview } from "./componentPreview";
 import { registerPagePreview } from "./pagePreview";
 import { registerCopyKitComponentCommand } from "./copyKitComponent";
 import { registerNewProjectCommand } from "./newProject";
-import { registerCJ1Build } from "./omronBuild";
+import { endpointError, registerCJ1Build } from "./omronBuild";
+import { omronSourceKey, type OmronWatchModel } from "./omronWatch";
 import { AcceptanceTests } from "./acceptanceTests";
 import {
   addCliToPathCommand,
@@ -99,6 +100,40 @@ function wireTestState(context: vscode.ExtensionContext): void {
     vscode.window.tabGroups.onDidChangeTabs(refresh),
     vscode.workspace.onDidChangeConfiguration(refresh)
   );
+}
+
+async function connectOmronController(values: LiveValues): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    void notifyWarning("Omron monitoring requires a trusted workspace.");
+    return;
+  }
+  const [source] = await vscode.window.showOpenDialog({
+    title: "Choose the saved Omron CXT for Live Values",
+    defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri,
+    filters: { "Omron ladder projects": ["cxt", "CXT"] },
+  }) ?? [];
+  if (!source) return;
+  try {
+    const bytes = await vscode.workspace.fs.readFile(source);
+    const { model, error } = await ldGraph(bytes, source.path);
+    const omron = (model as { omron?: OmronWatchModel } | undefined)?.omron;
+    if (error || !omron?.bindings.length || !omron.rows?.length || omron.error) {
+      throw new Error(error ?? omron?.error ?? "The selected project has no readable Omron bindings.");
+    }
+    const endpoint = (await vscode.window.showInputBox({
+      title: "Omron CJ1 Live Values",
+      prompt: "Read-only FINS/TCP IP address and port",
+      placeHolder: "192.0.2.10:9600",
+      value: values.omronEndpoint,
+      validateInput: endpointError,
+    }))?.trim();
+    if (!endpoint || endpointError(endpoint)) return;
+    values.followOmron(endpoint, omron, omronSourceKey(source, bytes));
+    if (!values.snapshot().enabled) values.toggle();
+    await vscode.commands.executeCommand("nautilusLiveValues.focus");
+  } catch (error) {
+    void notifyWarning(error instanceof Error ? error.message : String(error));
+  }
 }
 
 let client: LanguageClient | undefined;
@@ -170,6 +205,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Title-bar hops between the text and the diagram editor.
   context.subscriptions.push(registerDiagramCommands());
   registerHmiAndProjectTools(context);
+  if (!IS_WEB) context.subscriptions.push(registerCJ1Build(() => live?.omronEndpoint));
 
   // Getting Started walkthrough: its own command (also reachable from the
   // Command Palette any time, not just on a fresh install), and the
@@ -228,16 +264,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("nautilus.sfc.diffRevisions", () => sfc.diffRevisions()),
     // Export / print an LD, FBD or SFC diagram (SVG or paginated PDF).
     ...(IS_WEB ? [] : registerDiagramExport(context, live)),
-    // The connection is just the nautilus.runtimeUrl setting; this command
-    // is the discoverable way to change it. The config watcher below does
-    // the actual reconnect, so writing the setting IS connecting. Recently
-    // used controllers are offered first — a plant floor is many of them —
-    // with free-text entry for a new URL.
+    // HTTP connections use the configured runtime URL. Direct CJ1 monitoring
+    // is a read-only connection for this VS Code session.
     vscode.commands.registerCommand("nautilus.connect", async () => {
       const cfg = vscode.workspace.getConfiguration("nautilus");
       const current = cfg.get<string>("runtimeUrl", "http://localhost:8080");
       const recent = context.globalState.get<string[]>("nautilus.recentControllers", []);
       const known = [current, ...recent.filter((u) => u !== current)];
+      const omronOption = "Omron CJ1 (FINS/TCP)";
+      const disconnectOmron = "Disconnect Omron CJ1";
       const items = (typed: string): vscode.QuickPickItem[] => {
         const list: vscode.QuickPickItem[] = known.map((u) => ({
           label: u,
@@ -245,19 +280,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }));
         // The typed value is always acceptable as-is; alwaysShow keeps it
         // visible when it matches no recent entry.
-        if (typed && !known.includes(typed)) {
+        if (!IS_WEB) {
+          list.push({ label: omronOption, description: "Read-only Live Values" });
+          if (live?.omronEndpoint) list.unshift({ label: disconnectOmron, description: live.omronEndpoint });
+        }
+        if (typed && !list.some(item => item.label === typed)) {
           list.unshift({ label: typed, description: "connect", alwaysShow: true });
         }
         return list;
       };
       const qp = vscode.window.createQuickPick();
       qp.title = "nautilus: Connect to Controller";
-      qp.placeholder = "Pick a recent controller or type a base URL, e.g. http://plc-01:8080";
+      qp.placeholder = "Choose a controller or enter an HTTP base URL";
       qp.items = items("");
       qp.onDidChangeValue((v) => (qp.items = items(v.trim())));
       const url = await new Promise<string | undefined>((resolve) => {
         qp.onDidAccept(() => {
           const pick = qp.selectedItems[0]?.label ?? qp.value.trim();
+          if (!IS_WEB && (pick === omronOption || pick === disconnectOmron)) {
+            resolve(pick);
+            qp.hide();
+            return;
+          }
           try {
             new URL(pick);
           } catch {
@@ -274,10 +318,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         qp.show();
       });
       if (!url) return;
+      if (url === omronOption && live) {
+        await connectOmronController(live);
+        return;
+      }
+      if (url === disconnectOmron) {
+        live?.disconnectOmron();
+        return;
+      }
       const target = vscode.workspace.workspaceFolders
         ? vscode.ConfigurationTarget.Workspace
         : vscode.ConfigurationTarget.Global;
       await cfg.update("runtimeUrl", url, target);
+      live?.disconnectOmron();
       await context.globalState.update(
         "nautilus.recentControllers",
         [url, ...recent.filter((u) => u !== url)].slice(0, 8)
@@ -383,7 +436,6 @@ function registerHmiAndProjectTools(context: vscode.ExtensionContext): void {
   // in VS Code's Simple Browser beside the text (pagePreview.ts).
   context.subscriptions.push(registerPagePreview());
   context.subscriptions.push(registerNewProjectCommand());
-  context.subscriptions.push(registerCJ1Build());
 }
 
 async function startLanguageClient(context: vscode.ExtensionContext): Promise<void> {

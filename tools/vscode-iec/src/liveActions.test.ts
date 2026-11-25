@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { noTagMessage, tagOf, toggleBitDecision } from "./liveActions";
+import { noTagMessage, omronLiveTags, tagOf, toggleBitDecision } from "./liveActions";
 
 test("tagOf: a hover link's name, a Live Values item, a diagram element's right-click context", () => {
   assert.equal(tagOf("StartPB"), "StartPB");
@@ -60,4 +60,21 @@ test("noTagMessage: a focused diagram asks for a selection, a text editor for a 
   assert.equal(noTagMessage(false, "Toggle Bit", "a BOOL tag"), "nautilus: put the cursor on a BOOL tag, then Toggle Bit");
   assert.equal(noTagMessage(false, "Force…"), "nautilus: put the cursor on a tag, then Force…");
   assert.equal(noTagMessage(true, "Set Live Value"), "nautilus: select an element that names a tag in the diagram (a contact or coil, a variable chip, an action or a transition), then Set Live Value");
+});
+
+test("Omron Live Values keeps task scopes and publishes only good samples", () => {
+  const rows = [
+    { name: "Ready", scope: "", key: "v0" },
+    { name: "Ready", scope: "TK0", key: "v1" },
+    { name: "Speed", scope: "TK1", key: "v2" },
+    { name: "Bad", scope: "", key: "v3" },
+    { name: "Missing", scope: "", key: "v4" },
+    { name: "Unbound", scope: "" },
+  ];
+  const values = { v0: false, v1: true, v2: 0, v3: 17 };
+  const quality = { v0: "good", v1: "good", v2: "good", v3: "stale", v4: "good" };
+  assert.deepEqual(omronLiveTags(rows, true, values, quality), {
+    Ready: false, "TK0.Ready": true, "TK1.Speed": 0,
+  });
+  assert.deepEqual(omronLiveTags(rows, false, values, quality), {});
 });

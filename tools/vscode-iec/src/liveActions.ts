@@ -53,3 +53,17 @@ export function toggleBitDecision(
   }
   return { write: !t.current, shown: !t.current ? "TRUE" : "FALSE" };
 }
+
+
+export type OmronLiveRow = { name: string; scope: string; key?: string };
+
+/** Project the monitor's transport keys onto names in the Live Values view. */
+export function omronLiveTags(
+  rows: OmronLiveRow[], connected: boolean,
+  values: Record<string, boolean | number>, quality: Record<string, string>,
+): Record<string, boolean | number> {
+  return Object.fromEntries(connected ? rows.flatMap(({ name, scope, key }) => {
+    if (!key || quality[key] !== "good" || !Object.prototype.hasOwnProperty.call(values, key)) return [];
+    return [[scope ? `${scope}.${name}` : name, values[key]]];
+  }) : []);
+}

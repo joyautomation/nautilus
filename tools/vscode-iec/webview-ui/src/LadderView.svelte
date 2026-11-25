@@ -10,9 +10,12 @@
 	// pointer-based with a movement threshold (HTML5 dnd doesn't exist for
 	// SVG), resolved at pointerup via elementFromPoint with a
 	// nearest-hotspot snap fallback.
+	import { untrack } from 'svelte';
 	import { isToggleKey, ldElementTag, tagContext } from './liveTag';
-	import { annotate, argIdents, functionLabel, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
+	import { annotate, argIdents, functionLabel, omronValue, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
 	import LdBlockPicker from './LdBlockPicker.svelte';
+	import OmronFBPicker from './OmronFBPicker.svelte';
+	import type { OmronFBCall } from './ladder';
 	import { FB_TYPES } from './suggest';
 	import { layoutRung, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
 	import { afterWrapOr, deleteOrder, inSel, orOp, selPaths, seriesKey, toggleSel, type LdSel } from './ladderSelect';
@@ -30,6 +33,7 @@
 		status = {},
 		showLive = true,
 		sampleValue,
+		samplePower = false,
 		zoom = 1,
 		onOp,
 		onTrace,
@@ -44,7 +48,8 @@
 		diags?: Diag[];
 		status?: Record<string, RungStatus>;
 		showLive?: boolean;
-		sampleValue?: (ref: string, scope?: string) => string;
+		sampleValue?: (ref: string, scope?: string) => number | boolean | undefined;
+		samplePower?: boolean;
 		/** Display scale (ZoomPane): the SVGs draw at width/height × zoom
 		 * over an unscaled viewBox, so layout units never change. */
 		zoom?: number;
@@ -68,12 +73,22 @@
 		) => void;
 	} = $props();
 
+	const isCxt = $derived(!!model.omron);
+	const editableRungs = $derived(new Set(model.rungs.filter(r => !isCxt || model.cxt?.[r.line]?.editable).map(r => r.name)));
+	const canEditRung = (rung: string) => editable && editableRungs.has(rung);
+
 	// `whole` selects the rung itself (click its name): Del / ✕ then post
 	// deleteRung instead of an element delete. `more` holds the rest of a
 	// Ctrl/Shift-click multi-selection — elements of the primary's series
 	// (ladderSelect.ts), which the OR gesture turns into one branch.
-	type Sel = LdSel;
+	type Sel = (NonNullable<LdSel> & { cxtLine?: number }) | null;
 	let selected = $state<Sel>(null);
+	// CXT rung numbers and line addresses can shift after a source edit.
+	$effect(() => {
+		if (model.cxt) untrack(() => {
+			if (selected?.whole) selected = null;
+		});
+	});
 
 	/** The tag a contact, edge contact or coil names, when it is one the
 	 * live actions can act on (liveTag.ts: not a FUNCTION_BLOCK local, a
@@ -131,9 +146,10 @@
 		};
 	}
 	const rungs = $derived.by(() => {
-		const on = showLive && live.enabled && live.fresh;
+		const on = sampleValue ? samplePower : showLive && live.enabled && live.fresh;
 		const annotated = (model.rungs ?? []).map((r) => {
-			const resolve = (label: string) => (on ? lv(r, label) : undefined);
+			const resolve = (label: string) => on
+				? (sampleValue ? sampleValue(label, r.scope) : lv(r, label)) : undefined;
 			const all = annotate([...r.elements, ...r.coils], on ? true : undefined, resolve);
 			return { r, elems: all.slice(0, r.elements.length), coils: all.slice(r.elements.length) };
 		});
@@ -183,7 +199,7 @@
 	const diffNote = (el: { _diff?: string; _was?: string }) =>
 		el._diff === 'changed' ? ` — changed${el._was ? ` (was ${el._was})` : ''}` : el._diff ? ` — ${el._diff}` : '';
 	const valText = (r: { scope?: string; pou?: string }, ref: string | undefined) => {
-		if (sampleValue) return ref ? sampleValue(ref, r.scope) : '';
+		if (sampleValue) return ref ? omronValue(sampleValue(ref, r.scope)) : '';
 		if (!showVal || !ref) return '';
 		const v = lv(r, ref);
 		// A Logix rung's scoped name is not a controller path: no type.
@@ -202,6 +218,7 @@
 	type PalItem = {
 		label: string;
 		title: string;
+		cxt?: boolean;
 		accept: 'series' | 'coil';
 		op?: (rung: string, series?: number[], index?: number) => Record<string, unknown>;
 		/** Opens the FB picker at the target instead of inserting outright. */
@@ -227,23 +244,23 @@
 		return prefix + n;
 	}
 	const PALETTE: PalItem[] = [
-		{ label: '⊣ ⊢', title: 'NO contact', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'contact', path: series, index }) },
-		{ label: '⊣/⊢', title: 'NC contact', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'contact', neg: true, path: series, index }) },
+		{ label: '⊣ ⊢', cxt: true, title: 'NO contact', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'contact', path: series, index }) },
+		{ label: '⊣/⊢', cxt: true, title: 'NC contact', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'contact', neg: true, path: series, index }) },
 		{ label: '⊣P⊢', title: 'rising-edge contact (+Tag): TRUE for the one scan its tag goes 0→1 — the ONS / OSR habit; P on a selected contact cycles NO → P → N → NC', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'edge', mode: 'P', path: series, index }) },
 		{ label: '⊣N⊢', title: 'falling-edge contact (-Tag): TRUE for the one scan its tag goes 1→0', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'edge', mode: 'N', path: series, index }) },
 		{ label: 'FN( )', title: 'function contact — inserts GT(_, 0.0) as a placeholder; dblclick it to make it ANY function: LE, EQ, ABS(x) > 0 comparisons, etc.', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'fn', fn: 'GT', args: '_, 0.0', path: series, index }) },
 		{ label: '{ := }', title: 'assignment — { y := x + 1 } made when the rung has power here; power passes through. dblclick to edit; several with ;', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'assign', args: '_ := 0', path: series, index }) },
 		{ label: 'FB…', title: 'function block — TON, CTU, any standard block or one of the project\'s own (library) blocks; pick the type, name the instance', accept: 'series', pick: true },
-		{ label: '[ | ]', title: 'parallel branch (two open legs)', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'branch', path: series, index }) },
-		{ label: '( )', title: 'output coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', index }) },
-		{ label: '(S)', title: 'set (latch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'S', index }) },
-		{ label: '(R)', title: 'reset (unlatch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'R', index }) }
+		{ label: '[ | ]', cxt: true, title: 'parallel branch (two open legs)', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'branch', path: series, index }) },
+		{ label: '( )', cxt: true, title: 'output coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', index }) },
+		{ label: '(S)', cxt: true, title: 'set (latch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'S', index }) },
+		{ label: '(R)', cxt: true, title: 'reset (unlatch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'R', index }) }
 	];
 
 	function paletteClick(item: PalItem) {
 		// Append at the selection's rung (after it), else the last rung's end.
-		const rungName = selected?.rung ?? (model.rungs.length ? model.rungs[model.rungs.length - 1].name : '');
-		if (!rungName) {
+		const rungName = selected?.rung ?? model.rungs.findLast(r => canEditRung(r.name))?.name ?? '';
+		if (!rungName || !canEditRung(rungName)) {
 			onTrace?.('palette click with no rung — add a rung first');
 			return;
 		}
@@ -265,6 +282,26 @@
 	// Where the next block lands (the palette click's or drop's target)
 	// while the picker is open.
 	let picking = $state<{ rung: string; series: number[]; index: number } | null>(null);
+	let omronPicking = $state.raw<{ model: LdModel; rung?: string; cxtLine?: number } | null>(null);
+	$effect(() => { if (omronPicking && omronPicking.model !== model) omronPicking = null; });
+	function toggleOmronFBPicker() {
+		if (omronPicking) {
+			omronPicking = null;
+			return;
+		}
+		const target = model.rungs.find(rung => rung.name === selected?.rung && model.cxt?.[rung.line]) ??
+			model.rungs.findLast(rung => !!model.cxt?.[rung.line]);
+		omronPicking = { model, rung: target?.name, cxtLine: target?.line };
+	}
+
+	function commitOmronFB(fb: OmronFBCall, rebind: boolean) {
+		const target = omronPicking;
+		omronPicking = null;
+		if (!target?.rung || target.model !== model) return;
+		post({ type: rebind ? 'rebindFBCall' : 'insertFBCall', rung: target.rung, cxtLine: target.cxtLine, fb });
+		wrapEl?.focus({ preventScroll: true });
+	}
+
 	// The catalog comes with the model (`naut ld graph`); an older CLI sends
 	// none, and the standard blocks still work.
 	const STD_DEFAULTS: Record<string, { args?: string; prefix: string }> = {
@@ -475,7 +512,7 @@
 		let a = args;
 		const onDown = (ev: Event) => {
 			const pe = ev as PointerEvent;
-			if (!editable || pe.button !== 0) return;
+			if (!canEditRung(a.rung) || pe.button !== 0) return;
 			ev.stopPropagation();
 			// Without this the browser's text-selection gesture runs alongside the
 			// drag and highlights every rung label the pointer passes over.
@@ -496,10 +533,18 @@
 		// bubble to the ladder background and instantly CLEAR that selection,
 		// so it must not escape the node.
 		const onClick = (ev: Event) => {
-			if (editable) ev.stopPropagation();
+			if (canEditRung(a.rung)) ev.stopPropagation();
 		};
 		const onDbl = (ev: Event) => {
-			if (!editable || !requestInput) return;
+			if (isCxt && editable && a.node.ann.el.kind === 'fb') {
+				const target = model.rungs.find(rung => rung.name === a.rung && model.cxt?.[rung.line]?.fb);
+				if (target) {
+					ev.stopPropagation();
+					omronPicking = { model, rung: target.name, cxtLine: target.line };
+				}
+				return;
+			}
+			if (!canEditRung(a.rung) || !requestInput) return;
 			ev.stopPropagation();
 			drag = null;
 			const rect = (el as SVGGElement).getBoundingClientRect();
@@ -554,31 +599,39 @@
 		};
 	}
 
-	function rungNameInteract(el: Element, rung: string) {
-		let name = rung;
+	function canSelectRung(rung: { name: string; line: number }): boolean {
+		return isCxt ? editable && model.cxt?.[rung.line]?.deletable === true : canEditRung(rung.name);
+	}
+
+	function selectWholeRung(event: Event, rung: string, cxtLine?: number) {
+		event.stopPropagation();
+		wrapEl?.focus({ preventScroll: true });
+		selected = { rung, whole: true, cxtLine };
+	}
+
+	function rungNameInteract(el: Element, rung: { name: string; line: number }) {
+		let target = rung;
 		// Click selects the RUNG (Del / ✕ delete it); the element-level
 		// pointerdown path is for nodes only.
 		const onDown = (ev: Event) => {
-			if (!editable) return;
-			ev.stopPropagation();
-			(el.closest('.wrap') as HTMLElement | null)?.focus({ preventScroll: true });
-			selected = { rung: name, whole: true };
+			if (!canSelectRung(target)) return;
+			selectWholeRung(ev, target.name, isCxt ? target.line : undefined);
 		};
 		const onClick = (ev: Event) => {
-			if (editable) ev.stopPropagation();
+			if (canSelectRung(target)) ev.stopPropagation();
 		};
 		const onDbl = (ev: Event) => {
-			if (!editable || !requestInput) return;
+			if (isCxt || !canEditRung(target.name) || !requestInput) return;
 			ev.stopPropagation();
 			const rect = (el as SVGTextElement).getBoundingClientRect();
-			requestInput(name, { x: rect.left, y: rect.top, w: 120 }, (v) => post({ type: 'renameRung', rung: name, name: v }));
+			requestInput(target.name, { x: rect.left, y: rect.top, w: 120 }, (v) => post({ type: 'renameRung', rung: target.name, name: v }));
 		};
 		el.addEventListener('pointerdown', onDown);
 		el.addEventListener('click', onClick);
 		el.addEventListener('dblclick', onDbl);
 		return {
-			update(next: string) {
-				name = next;
+			update(next: typeof rung) {
+				target = next;
 			},
 			destroy() {
 				el.removeEventListener('pointerdown', onDown);
@@ -591,7 +644,7 @@
 	function noteInteract(el: Element, args: { idx: number; text: string }) {
 		let a = args;
 		const onDbl = (ev: Event) => {
-			if (!editable || !requestInput) return;
+			if (!editable || isCxt || !requestInput) return;
 			ev.stopPropagation();
 			const rect = (el as HTMLElement).getBoundingClientRect();
 			requestInput(
@@ -615,7 +668,7 @@
 	function rungCommentInteract(el: Element, args: { rung: string; comment: string }) {
 		let a = args;
 		const onDbl = (ev: Event) => {
-			if (!editable || !requestInput) return;
+			if (!editable || isCxt || !requestInput) return;
 			ev.stopPropagation();
 			const rect = (el as SVGTSpanElement).getBoundingClientRect();
 			requestInput(a.comment, { x: rect.left, y: rect.top, w: Math.max(rect.width, 160) }, (v) =>
@@ -646,7 +699,7 @@
 			(ev.target as Element | null)?.closest?.('.branch-hit, .branch-tab')?.parentElement === el;
 		const onDown = (ev: Event) => {
 			const pe = ev as PointerEvent;
-			if (!editable || pe.button !== 0) return;
+			if (!canEditRung(a.rung) || pe.button !== 0) return;
 			if (!own(ev)) return;
 			ev.stopPropagation();
 			ev.preventDefault();
@@ -657,7 +710,7 @@
 					: { rung: a.rung, path: a.br.path };
 		};
 		const onClick = (ev: Event) => {
-			if (editable && own(ev)) ev.stopPropagation();
+			if (canEditRung(a.rung) && own(ev)) ev.stopPropagation();
 		};
 		el.addEventListener('pointerdown', onDown);
 		el.addEventListener('click', onClick);
@@ -731,8 +784,10 @@
 		let i = model.rungs.length + 1;
 		const taken = new Set(model.rungs.map((r) => r.name.toLowerCase()));
 		while (taken.has('rung' + i)) i++;
-		const after = model.rungs.length ? model.rungs[model.rungs.length - 1].name : '';
-		post({ type: 'addRung', name: 'rung' + i, after });
+		const after = isCxt
+			? selected?.rung ?? model.rungs.findLast(r => model.cxt?.[r.line])?.name ?? ''
+			: model.rungs.at(-1)?.name ?? '';
+		post({ type: 'addRung', name: 'rung' + i, after, cxtLine: selected?.cxtLine });
 	}
 
 	// ── selection actions: delete, toggles, and the clipboard ──────────────
@@ -798,7 +853,7 @@
 
 	function doDelete(): boolean {
 		if (selected?.whole) {
-			post({ type: 'deleteRung', rung: selected.rung });
+			post({ type: 'deleteRung', rung: selected.rung, cxtLine: selected.cxtLine });
 			selected = null;
 			return true;
 		}
@@ -808,7 +863,9 @@
 		const paths = selPaths(selected);
 		if (paths.length > 1) {
 			// A multi-selection deletes highest index first, one op each.
-			for (const path of deleteOrder(paths)) post({ type: 'delete', rung: addr.rung, path });
+			const ordered = deleteOrder(paths);
+			if (isCxt) post({ type: 'deleteMany', rung: addr.rung, paths: ordered });
+			else for (const path of ordered) post({ type: 'delete', rung: addr.rung, path });
 		} else post({ type: 'delete', ...addr });
 		selected = null;
 		return true;
@@ -882,6 +939,13 @@
 		if (handledKeys.has(ev)) return;
 		// T (Toggle Bit) is a live action, not an edit: it works read-only too.
 		if (!editable && !(isToggleKey(ev) && lastSelTag)) return;
+		if (ev.key === 'Escape' && omronPicking) {
+			handledKeys.add(ev);
+			omronPicking = null;
+			ev.preventDefault();
+			wrapEl?.focus({ preventScroll: true });
+			return;
+		}
 		if (typingTarget(ev)) return;
 		const ctrl = ev.ctrlKey || ev.metaKey;
 		const node = selected ? findSelected(selected) : undefined;
@@ -890,11 +954,11 @@
 			// Esc abandons an in-flight drag: no drop, no op.
 			drag = null;
 			acted = true;
-		} else if (ctrl && ev.key === 'c') {
+		} else if (!isCxt && ctrl && ev.key === 'c') {
 			acted = doCopy();
-		} else if (ctrl && ev.key === 'x') {
+		} else if (!isCxt && ctrl && ev.key === 'x') {
 			acted = doCut();
-		} else if (ctrl && ev.key === 'v') {
+		} else if (!isCxt && ctrl && ev.key === 'v') {
 			acted = doPaste();
 		} else if (!ctrl && (ev.key === 'Delete' || ev.key === 'Backspace')) {
 			acted = doDelete();
@@ -907,7 +971,7 @@
 		} else if (!ctrl && (ev.key === 'p' || ev.key === 'P') && (node?.el.kind === 'contact' || node?.el.kind === 'edge')) {
 			// One key through the contact's forms: NO → P → N → NC → NO.
 			const form = node.el.kind === 'edge' ? (node.el.mode === 'N' ? 'N' : 'P') : node.el.neg ? 'NC' : 'NO';
-			const next = ({ NO: 'P', P: 'N', N: 'NC', NC: 'NO' } as Record<string, string>)[form];
+			const next = isCxt ? (form === 'NO' ? 'NC' : 'NO') : ({ NO: 'P', P: 'N', N: 'NC', NC: 'NO' } as Record<string, string>)[form];
 			post({ type: 'setContactForm', ...selAddr(), mode: next });
 			acted = true;
 		} else if (!ctrl && (ev.key === 'm' || ev.key === 'M') && node?.el.kind === 'coil') {
@@ -1007,12 +1071,12 @@
 		class:drem={n.ann.el._diff === 'removed'}
 		class:dchg={n.ann.el._diff === 'changed'}
 		class:selected={isSel(r.name, n.path, n.coil)}
-		class:editable
+		class:editable={canEditRung(r.name)}
 		use:nodeInteract={{ rung: r.name, node: n }}
 	>
 		<rect class="hit" x="-2" y={-L.LABEL_TOP} width={n.w + 4} height={n.h + L.LABEL_TOP + L.LABEL_BOT - 4} rx="3" />
 		{#if n.kind === 'contact'}
-			<title>{n.ann.el.ref}{n.ann.el.neg ? ' (NC)' : ''} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag (+Tag / -Tag: an edge) · N: NO/NC · P: NO → P → N → NC · B: branch around · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.ref}{n.ann.el.neg ? ' (NC)' : ''} = {sampleValue ? valText(r, n.ann.el.ref) || "unknown" : formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{isCxt ? (canEditRung(r.name) ? ' — double-click to edit · N: NO/NC · B: branch around · Del · drag to move' : '') : editable ? ' — dblclick: retag (+Tag / -Tag: an edge) · N: NO/NC · P: NO → P → N → NC · B: branch around · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 5} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 5} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.out)}" />
 			<line x1={n.w / 2 - 5} y1="2" x2={n.w / 2 - 5} y2={n.h - 2} class="post" />
@@ -1026,7 +1090,7 @@
 				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>
 			{/if}
 		{:else if n.kind === 'edge'}
-			<title>{n.ann.el.mode === 'N' ? '-' : '+'}{n.ann.el.ref} — {n.ann.el.mode === 'N' ? 'falling' : 'rising'}-edge contact: TRUE for one scan when {n.ann.el.ref} goes {n.ann.el.mode === 'N' ? '1→0' : '0→1'} ({n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}){diffNote(n.ann.el)}{editable ? ' — dblclick: retag · P: NO → P → N → NC · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.mode === 'N' ? '-' : '+'}{n.ann.el.ref} — {n.ann.el.mode === 'N' ? 'falling' : 'rising'}-edge contact: TRUE for one scan when {n.ann.el.ref} goes {n.ann.el.mode === 'N' ? '1→0' : '0→1'} ({n.ann.el.ref} = {sampleValue ? valText(r, n.ann.el.ref) || "unknown" : formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}){diffNote(n.ann.el)}{editable ? ' — dblclick: retag · P: NO → P → N → NC · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 8} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 8} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.out)}" />
 			<line x1={n.w / 2 - 8} y1="2" x2={n.w / 2 - 8} y2={n.h - 2} class="post" />
@@ -1038,7 +1102,7 @@
 				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{valText(r, n.ann.el.ref)}</text>
 			{/if}
 		{:else if n.kind === 'coil'}
-			<title>{n.ann.el.mode ? n.ann.el.mode + ' ' : ''}{n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag · M: mode · Del · drag to reorder' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.mode ? n.ann.el.mode + ' ' : ''}{n.ann.el.ref} = {sampleValue ? valText(r, n.ann.el.ref) || "unknown" : formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag · M: mode · Del · drag to reorder' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 12} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 12} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.val)}" />
 			<path d="M {n.w / 2 - 8} 2 Q {n.w / 2 - 16} {n.h / 2} {n.w / 2 - 8} {n.h - 2}" fill="none" class="post" />
@@ -1056,7 +1120,7 @@
 			<rect x="0" y="0" width={n.w} height={n.h} rx="4" class="box" />
 			<text x={n.w / 2} y={n.h / 2 + 3.5} text-anchor="middle" class="fntext">{functionLabel(n.ann.el)}</text>
 			{#if n.ann.el.ref && sampleValue}
-				<text x={n.w / 2} y={n.h + 13} text-anchor="middle" class="liveval">{sampleValue(n.ann.el.ref + '.PV', r.scope)}</text>
+				<text x={n.w / 2} y={n.h + 13} text-anchor="middle" class="liveval">{valText(r, n.ann.el.ref + '.PV')}</text>
 			{/if}
 		{:else if n.kind === 'assign'}
 			<title>{'{ ' + (n.ann.el.text ?? '') + ' }'}{diffNote(n.ann.el)}{editable ? ' — dblclick: edit the assignment(s) · Del · drag to move' : ''}</title>
@@ -1066,7 +1130,9 @@
 				<text x={n.w / 2} y={n.h / 2 + assignLineDy(li, lines.length)} text-anchor="middle" class="fntext">{line}</text>
 			{/each}
 		{:else if n.kind === 'fb'}
-			<title>{n.ann.el.inst} : {n.ann.el.type}({n.ann.el.args}){diffNote(n.ann.el)}{editable ? ' — dblclick the name: rename the instance · dblclick the body: edit args · Del · drag to move' : ''}{descTail(n.ann.el.inst)}</title>
+			<title>{n.ann.el.inst} : {n.ann.el.type}({n.ann.el.args}){diffNote(n.ann.el)}{isCxt
+				? (editable && model.cxt?.[r.line]?.fb ? ' — double-click to edit EN and pin bindings' : '')
+				: (editable ? ' — dblclick the name: rename the instance · dblclick the body: edit args · Del · drag to move' : '')}{descTail(n.ann.el.inst)}</title>
 			<rect x="0" y="0" width={n.w} height={n.h} rx="3" class="box fbbox" />
 			<rect x="0" y={-L.LABEL_TOP - 8} width={n.w} height={L.LABEL_TOP + 28} class="fbhead" />
 			<text x={n.w / 2} y="-4" text-anchor="middle" class="operand inst">{n.ann.el.inst}</text>
@@ -1124,7 +1190,7 @@
 			<rect class="branch-hit" x={br.x} y={br.y} width={br.w} height={br.h} rx="4">
 				<title>OR branch, {br.legYs.length} legs{editable ? ' — click its rails: select · O: add a leg · Del · B: branch around it · Ctrl+C/X' : ''}</title>
 			</rect>
-			{#if editable}
+			{#if canEditRung(r.name)}
 				<!-- The branch's handle: an OR tab on its left rail, between the
 				     first two legs (the gap column left of the rail is always
 				     clear there), so a branch is selectable at sight. -->
@@ -1149,7 +1215,7 @@
 <div class="wrap" bind:this={wrapEl} class:dragging={drag?.started} tabindex={editable ? 0 : undefined} use:keyInteract use:measureView>
 	{#if editable}
 		<div class="palette" onclick={(e) => e.stopPropagation()}>
-			{#each PALETTE as item (item.label)}
+			{#each PALETTE.filter(item => !isCxt || item.cxt) as item (item.label)}
 				<button
 					data-kind="chip"
 					data-id={item.label}
@@ -1157,13 +1223,18 @@
 					onpointerdown={(e) => beginPaletteDrag(e, item)}
 				>{item.label}</button>
 			{/each}
+			{#if isCxt && model.omronFBs}
+				<button title="Omron Function Blocks" aria-expanded={!!omronPicking} onclick={toggleOmronFBPicker}>FB…</button>
+			{/if}
 			<span class="sep"></span>
-			<button title="Add a comment (after the selection; dblclick it to edit, empty text deletes)" onclick={addNote}>//</button>
+			{#if !isCxt}<button title="Add a comment (after the selection; dblclick it to edit, empty text deletes)" onclick={addNote}>//</button>{/if}
 			<button title="Add a rung at the bottom" onclick={addRung}>+ rung</button>
 			<span class="sep"></span>
+			{#if !isCxt}
 			<button title={selected?.whole ? `Cut rung ${selected.rung} (Ctrl+X)` : 'Cut the selected element — or the rung, when its name is selected (Ctrl+X)'} disabled={!canCopy} onclick={() => doCut()}>✂</button>
 			<button title={selected?.whole ? `Copy rung ${selected.rung} (Ctrl+C) — it pastes as a new rung, its blocks renamed` : 'Copy the selected element — or the rung, when its name is selected (Ctrl+C)'} disabled={!canCopy} onclick={() => doCopy()}>⧉</button>
 			<button title={clipboard?.rung ? `Paste rung ${clipboard.rung.name} below the selected rung (Ctrl+V)` : 'Paste after the selection (Ctrl+V)'} disabled={!clipboard} onclick={() => doPaste()}>⎘</button>
+			{/if}
 			<button title={selected?.whole ? `Delete rung ${selected.rung} (Del)` : 'Delete the selected element — or the rung, when its name is selected (Del)'} disabled={!selected} onclick={() => doDelete()}>✕</button>
 			<button
 				data-kind="chip"
@@ -1174,13 +1245,22 @@
 				disabled={!canOr}
 				onclick={() => doOr()}
 			>OR</button>
-			{#if undeclared.length}
+			{#if !isCxt && undeclared.length}
 				<span class="sep"></span>
 				<button
 					class="declare"
 					title="{undeclared.map((u) => u.name).join(', ')} {undeclared.length === 1 ? 'is' : 'are'} used here but not declared — click to declare"
 					onclick={() => (declaring = !declaring)}
 				>⚠ declare {undeclared.length === 1 ? undeclared[0].name : undeclared.length + ' names'}…</button>
+			{/if}
+			{#if omronPicking}
+				<OmronFBPicker
+					inventory={model.omronFBs}
+					rung={omronPicking.rung}
+					call={omronPicking.cxtLine === undefined ? undefined : model.cxt?.[omronPicking.cxtLine]?.fb}
+					onCommit={commitOmronFB}
+					onClose={() => (omronPicking = null)}
+				/>
 			{/if}
 			{#if picking}
 				<LdBlockPicker types={fbTypes} {freeInst} onInsert={insertBlock} onClose={() => (picking = null)} />
@@ -1258,11 +1338,19 @@
 					class="note"
 					data-kind="comment"
 					data-id={`note:${b.idx}`}
-					class:editable
-					title={editable ? 'comment — double-click to edit (Ctrl+Enter saves); empty text deletes' : undefined}
+					class:editable={editable && !isCxt}
+					title={editable && !isCxt ? 'comment — double-click to edit (Ctrl+Enter saves); empty text deletes' : undefined}
 					use:noteInteract={{ idx: b.idx, text: b.text }}
 				>
-					{#each b.text.split('\n') as line, i (i)}<div class="noteline">{line}</div>{/each}
+					{#each b.text.split('\n') as line, i (i)}
+						{#if i === 0 && editable && model.cxt?.[b.line]?.deletable}
+							<button type="button" class="cxt-rung-name" class:selected={selected?.cxtLine === b.line}
+								title="Select rung (Delete removes it)"
+								onclick={(event) => selectWholeRung(event, line, b.line)}>{line}</button>
+						{:else}
+							<div class="noteline">{line}</div>
+						{/if}
+					{/each}
 				</div>
 			{:else}
 				{@const { r, lay, problems } = b.x}
@@ -1289,20 +1377,20 @@
 						data-kind="chip"
 						data-id={r.name}
 						class:bad={problems.length > 0}
-						class:editable
+						class:editable={canSelectRung(r)}
 						class:selected={selected?.whole === true && selected.rung === r.name}
-						use:rungNameInteract={r.name}
-					>{#if editable}<title>rung {r.name} — click: select the rung (Del deletes it) · dblclick: rename</title>{/if}{r.name}</tspan>
+						use:rungNameInteract={r}
+					>{#if canSelectRung(r)}<title>rung {r.name} — click: select the rung (Del deletes it){isCxt ? '' : ' · dblclick: rename'}</title>{/if}{r.name}</tspan>
 					{#if r.comment}
 						<tspan
 							dx="8"
 							class="rungcomment"
 							data-kind="comment"
 							data-id={`rungcomment:${r.name}`}
-							class:editable
+							class:editable={editable && !isCxt}
 							use:rungCommentInteract={{ rung: r.name, comment: r.comment }}
 						>(* {r.comment} *)</tspan>
-					{:else if editable}
+					{:else if editable && !isCxt}
 						<tspan
 							dx="8"
 							class="rungcomment ghosttext"
@@ -1329,7 +1417,7 @@
 
 				{@render series(r, lay, '')}
 
-				{#if editable}
+				{#if canEditRung(r.name)}
 					{#each lay.spots as s, i (i)}
 						<g
 							class="spot"
@@ -1385,6 +1473,19 @@
 <svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} />
 
 <style>
+	.cxt-rung-name {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		text-align: left;
+	}
+	.cxt-rung-name:hover, .cxt-rung-name.selected {
+		text-decoration: underline;
+	}
+
 	.wrap.dragging {
 		user-select: none;
 		-webkit-user-select: none;

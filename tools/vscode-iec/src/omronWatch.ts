@@ -1,34 +1,114 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import * as vscode from "vscode";
 import { cliCommand } from "./cli";
 import { endpointError } from "./omronBuild";
+import type { OmronLiveRow } from "./liveActions";
 
 type WatchBinding = { name: string; address: string; type: string };
-type WatchModel = { bindings: WatchBinding[]; error?: string };
-type WatchSample = {
-  cpu: { connected: boolean; mode: number; lastError?: string };
+export type OmronWatchModel = { bindings: WatchBinding[]; rows: OmronLiveRow[]; error?: string };
+export type OmronWatchSample = {
+  cpu: { connected: boolean; mode: number; lastError?: string; cpu?: { status: number } };
   values: Record<string, number | boolean>;
   quality: Record<string, string>;
 };
 
+export type SharedOmronFrame = { sourceKey: string; endpoint: string; sample?: OmronWatchSample; error?: string };
+
+interface OmronFrameSource {
+  readonly omronWatchFrame: SharedOmronFrame | undefined;
+  readonly onDidChangeOmronWatch: vscode.Event<void>;
+  disconnectOmron(): void;
+}
+
+/** Synthetic watch keys are tied to this exact project snapshot. */
+export function omronSourceKey(uri: vscode.Uri, source: string | Uint8Array): string {
+  return `${uri.toString()}#${createHash("sha256").update(source).digest("hex")}`;
+}
+
+/** Start the same read-only FINS subscription for the diagram or the Live Values view. */
+export function startOmronWatch(
+  endpoint: string, bindings: WatchBinding[],
+  sample: (value: OmronWatchSample) => void, failed: (message: string) => void,
+): vscode.Disposable {
+  const child = spawn(cliCommand(), [
+    "omron", "watch", "-transport", "tcp", "-endpoint", endpoint, "-tags", "-", "-poll", "500ms",
+  ], { windowsHide: true });
+  const lines = createInterface({ input: child.stdout });
+  let stderr = "";
+  let stopped = false;
+  const dispose = () => {
+    if (stopped) return;
+    stopped = true;
+    lines.close();
+    child.kill();
+  };
+  const fail = (message: string) => {
+    if (stopped) return;
+    dispose();
+    failed(message);
+  };
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2048); });
+  child.stdin.on("error", () => {});
+  child.stdin.end(JSON.stringify(bindings));
+  lines.on("line", (line) => {
+    if (stopped) return;
+    let value: OmronWatchSample;
+    try {
+      value = JSON.parse(line) as OmronWatchSample;
+      if (!value.cpu || !value.values || !value.quality) throw new Error("Invalid sample");
+    } catch {
+      fail("Invalid data from naut omron watch.");
+      return;
+    }
+    sample(value);
+  });
+  child.once("error", (error) => fail(error.message));
+  child.once("close", (code) => fail(stderr.trim() || `Omron watch exited (${code ?? "signal"}).`));
+  return new vscode.Disposable(dispose);
+}
+
 export class OmronWatch implements vscode.Disposable {
-  private config?: WatchModel;
-  private child?: ChildProcessWithoutNullStreams;
+  private config?: OmronWatchModel;
+  private subscription?: vscode.Disposable;
   private request?: vscode.CancellationTokenSource;
   private lastEndpoint?: string;
   private silence?: NodeJS.Timeout;
 
-  constructor(private readonly webview: vscode.Webview) {}
+  private sourceKey?: string;
+  private sharedListener?: vscode.Disposable;
 
-  bind(model: unknown): void {
-    this.config = (model as { omron?: WatchModel } | undefined)?.omron;
+  constructor(private readonly webview: vscode.Webview, private readonly shared?: OmronFrameSource) {}
+
+  bind(model: unknown, sourceKey?: string): void {
+    this.config = (model as { omron?: OmronWatchModel } | undefined)?.omron;
+    this.sourceKey = sourceKey;
+    this.sharedListener?.dispose();
+    this.sharedListener = sourceKey ? this.shared?.onDidChangeOmronWatch(() => this.showShared()) : undefined;
+    this.showShared();
+  }
+
+  private sharedFrame(): SharedOmronFrame | undefined {
+    const frame = this.shared?.omronWatchFrame;
+    return frame && frame.sourceKey === this.sourceKey ? frame : undefined;
+  }
+
+  private showShared(): void {
+    if (this.subscription) return;
+    const frame = this.sharedFrame();
+    this.post(!!frame, frame?.sample, frame?.error, frame?.endpoint);
   }
 
   async toggle(): Promise<void> {
-    if (this.child) {
+    if (this.subscription) {
       this.stop();
-      this.post(false);
+      this.showShared();
+      return;
+    }
+    if (this.sharedFrame()) {
+      this.shared?.disconnectOmron();
       return;
     }
     if (this.request || !this.config?.bindings.length || this.config.error) return;
@@ -57,55 +137,32 @@ export class OmronWatch implements vscode.Disposable {
 
   private start(endpoint: string): void {
     const bindings = this.config?.bindings;
-    if (!bindings?.length || this.config?.error || this.child) return;
+    if (!bindings?.length || this.config?.error || this.subscription) return;
     const invalid = endpointError(endpoint);
     if (invalid) {
       this.post(false, undefined, invalid);
       return;
     }
     this.lastEndpoint = endpoint;
-    const child = spawn(cliCommand(), [
-      "omron", "watch", "-transport", "tcp", "-endpoint", endpoint, "-tags", "-", "-poll", "500ms",
-    ], { windowsHide: true });
-    this.child = child;
-    this.post(true);
-    const lines = createInterface({ input: child.stdout });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2048); });
-    child.stdin.on("error", () => {});
-    child.stdin.end(JSON.stringify(bindings));
-    lines.on("line", (line) => {
-      if (this.child !== child) return;
-      try {
-        const sample = JSON.parse(line) as WatchSample;
-        if (!sample.cpu || !sample.values || !sample.quality) throw new Error("Invalid sample");
-        this.post(true, sample);
-        clearTimeout(this.silence);
-        this.silence = setTimeout(() => this.post(true, undefined, "Waiting for a fresh sample…"), 4500);
-      } catch {
-        this.stop();
-        this.post(false, undefined, "Invalid data from naut omron watch.");
-      }
-    });
-    const failed = (reason: string) => {
-      if (this.child !== child) return;
+    this.subscription = startOmronWatch(endpoint, bindings, (sample) => {
+      this.post(true, sample);
+      clearTimeout(this.silence);
+      this.silence = setTimeout(() => this.post(true, undefined, "Waiting for a fresh sample…"), 4500);
+    }, (error) => {
       this.stop();
-      this.post(false, undefined, reason);
-    };
-    child.once("error", (error) => failed(error.message));
-    child.once("close", (code) => failed(stderr.trim() || `Omron watch exited (${code ?? "signal"}).`));
+      this.post(false, undefined, error);
+    });
+    this.post(true);
   }
 
-  private post(active: boolean, sample?: WatchSample, error?: string): void {
-    void this.webview.postMessage({ type: "omronWatch", active, endpoint: this.lastEndpoint, sample, error });
+  private post(active: boolean, sample?: OmronWatchSample, error?: string, endpoint = this.lastEndpoint): void {
+    void this.webview.postMessage({ type: "omronWatch", active, endpoint, sample, error });
   }
 
   private stop(): void {
     clearTimeout(this.silence);
-    const child = this.child;
-    this.child = undefined;
-    child?.kill();
+    this.subscription?.dispose();
+    this.subscription = undefined;
   }
 
   reset(): void {
@@ -114,6 +171,9 @@ export class OmronWatch implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.sharedListener?.dispose();
+    this.sharedListener = undefined;
+    this.sourceKey = undefined;
     this.config = undefined;
     this.request?.cancel();
     this.request = undefined;

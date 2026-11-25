@@ -42,6 +42,66 @@ func TestCJ1MProbeReferencePair(t *testing.T) {
 	}
 }
 
+func TestCJ1MCPU21AuditCalculatedReadback(t *testing.T) {
+	wire, err := os.ReadFile("testdata/cj1m-probe/cx-wire.n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The 2644-byte image needs 42 blocks. Its body alone would need 41.
+	// Give the uninterpreted service words nonzero values to check preservation.
+	wire[11], wire[15], wire[23] = 1, 2, 3
+	resident := bytes.Clone(wire)
+	binary.BigEndian.PutUint32(resident[0:4], 0xf739)
+	binary.BigEndian.PutUint32(resident[4:8], 0x500c)
+	binary.BigEndian.PutUint32(resident[16:20], 42)
+
+	for _, tc := range []struct {
+		name string
+		edit func([]byte) []byte
+	}{
+		{name: "match"},
+		{"wire-header", func([]byte) []byte { return wire }},
+		{"wrong-low-sum", func(b []byte) []byte { b[3] ^= 1; return b }},
+		{"wrong-high-sum", func(b []byte) []byte { b[7] ^= 1; return b }},
+		{"body-only-block-count", func(b []byte) []byte { b[19] = 41; return b }},
+		{"word-2", func(b []byte) []byte { b[11] = 0; return b }},
+		{"word-3", func(b []byte) []byte { b[15] = 0; return b }},
+		{"word-5", func(b []byte) []byte { b[23] = 0; return b }},
+		{"different-body-same-sum", func(b []byte) []byte { b[25], b[29] = b[29], b[25]; return b }},
+		{"short-body", func(b []byte) []byte { return b[:len(b)-4] }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			audit, err := transfer.NewCJ1MCPU21Audit(wire, 996)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for audit.Snapshot().State == transfer.ProgramAuditReady {
+				auditACKNext(t, audit)
+			}
+			readback := bytes.Clone(resident)
+			if tc.edit != nil {
+				readback = tc.edit(readback)
+			}
+			inspection, err := audit.InspectReadback(readback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			comparison, err := audit.RecordReadback(readback)
+			snapshot := audit.Snapshot()
+			if comparison != inspection {
+				t.Fatalf("inspection %+v differs from recorded comparison %+v", inspection, comparison)
+			}
+			if tc.edit == nil {
+				if err != nil || !comparison.Exact || snapshot.State != transfer.ProgramAuditResidentBytesMatched || snapshot.UncertainWrite {
+					t.Fatalf("correct calculated readback rejected: %+v, %v", snapshot, err)
+				}
+			} else if err == nil || comparison.Exact || snapshot.StopReason != "readback-mismatch" || !snapshot.ReconciliationRequired {
+				t.Fatalf("incorrect readback accepted: %+v, %v", snapshot, err)
+			}
+		})
+	}
+}
+
 func syntheticProgramACK(payload []byte) []byte {
 	response := make([]byte, 12)
 	binary.BigEndian.PutUint16(response, 0x0307)

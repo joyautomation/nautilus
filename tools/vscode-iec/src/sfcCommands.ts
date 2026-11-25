@@ -75,6 +75,10 @@ async function pickChart(pou?: string): Promise<Chart | undefined> {
 }
 
 export async function setActiveStep(live: LiveValues, arg?: DiagramContext | string): Promise<void> {
+  if (live.omronEndpoint) {
+    void vscode.window.showWarningMessage("Omron CJ1 Live Values is read-only.");
+    return;
+  }
   const pou = await activePou();
   let step = typeof arg === "string" ? arg : arg?.nautilusSfcStep;
   let chartPou = pou;
@@ -93,6 +97,10 @@ export async function setActiveStep(live: LiveValues, arg?: DiagramContext | str
 }
 
 export async function fireTransition(live: LiveValues, arg?: DiagramContext | string): Promise<void> {
+  if (live.omronEndpoint) {
+    void vscode.window.showWarningMessage("Omron CJ1 Live Values is read-only.");
+    return;
+  }
   const pou = await activePou();
   let id = typeof arg === "string" ? arg : arg?.nautilusSfcTransition;
   let chartPou = pou;

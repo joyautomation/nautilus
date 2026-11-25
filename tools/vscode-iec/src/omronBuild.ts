@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import { isIP } from "node:net";
+import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
@@ -37,6 +38,14 @@ function pickCJ1Folder() {
 
 const programOnly = "Download and leave in PROGRAM";
 const testRun = "Test RUN and restore original";
+const cpuModes = { PROGRAM: 0, MONITOR: 2, RUN: 4 } as const;
+type CJ1Mode = keyof typeof cpuModes;
+const modeChoices: CJ1Mode[] = ["PROGRAM", "MONITOR", "RUN"];
+
+function modeName(code: number): CJ1Mode | undefined {
+  return modeChoices.find(mode => cpuModes[mode] === code);
+}
+
 const modelNames: Readonly<Record<string, string>> = {
   "CJ1M CPU21": "CJ1M_CPU21",
   "CJ1H-H CPU65": "CJ1H_CPU65H",
@@ -203,7 +212,82 @@ export async function downloadCJ1Project(root: vscode.WorkspaceFolder, output: v
   });
 }
 
-export function registerCJ1Build(): vscode.Disposable {
+interface CJ1ModeChange {
+  before: CJ1Status;
+  after: CJ1Status;
+  changed: boolean;
+}
+
+interface ModePrompts {
+  showInputBox: DownloadPrompts["showInputBox"];
+  showQuickPick(items: readonly CJ1Mode[], options: vscode.QuickPickOptions): Thenable<CJ1Mode | undefined>;
+  showWarningMessage: DownloadPrompts["showWarningMessage"];
+}
+
+export async function setCJ1Mode(output: vscode.OutputChannel, currentEndpoint?: string, prompts: ModePrompts = vscode.window): Promise<void> {
+  if (!vscode.workspace.isTrusted) throw new Error("Omron mode changes require a trusted workspace.");
+  const endpoint = (await prompts.showInputBox({
+    title: "Omron CJ1 Target", prompt: "Direct FINS/TCP IP address and port",
+    value: currentEndpoint, validateInput: endpointError,
+  }))?.trim();
+  if (!endpoint || endpointError(endpoint)) return;
+
+  const cli = cliCommand();
+  const { stdout: snapshot } = await execCLI(cli, ["omron", "status", "-transport", "tcp", "-endpoint", endpoint], cliExecOptions());
+  const target: CJ1Status = JSON.parse(snapshot);
+  const current = modeName(target.status?.mode);
+  if (!Object.values(modelNames).includes(target.cpu?.model) || !target.cpu.raw || !target.status?.raw || !current) {
+    throw new Error("The endpoint must report a supported CJ1 CPU and a known operating mode.");
+  }
+  if (target.status.fatal !== 0 || target.status.nonFatal !== 0 ||
+      ((target.status.status & 1) !== 0) !== (current !== "PROGRAM")) {
+    throw new Error("The controller reported a CPU error or an inconsistent operating mode. Read CPU Status for details.");
+  }
+  const mode = await prompts.showQuickPick(modeChoices.filter(choice => choice !== current), {
+    title: `Omron CJ1 CPU Mode (currently ${current})`,
+    placeHolder: "PROGRAM stops execution. MONITOR and RUN execute the resident program.",
+  });
+  if (!mode) return;
+
+  const action = `Switch to ${mode}`;
+  const effect = mode === "PROGRAM" ? "This stops execution of the resident program." :
+    "The resident program executes in this mode and can operate outputs.";
+  const detail = `${target.cpu.model} at ${endpoint}: ${current} → ${mode}
+${effect}`;
+  if (await prompts.showWarningMessage(`${action}?`, { modal: true, detail }, action) !== action) return;
+
+  await vscode.window.withProgress({
+    location: vscode.ProgressLocation.Notification, title: `Omron CJ1: ${action}`, cancellable: false,
+  }, async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "naut-cj1-mode-"));
+    try {
+      const targetFile = path.join(dir, "target.json");
+      await fs.writeFile(targetFile, snapshot, { flag: "wx", mode: 0o600 });
+      output.show(true);
+      output.appendLine(`${target.cpu.model} at ${endpoint}: ${current} → ${mode}`);
+      const { stdout } = await execCLI(cli, ["omron", "set-mode", "-endpoint", endpoint, "-target", targetFile, "-execute", mode], cliExecOptions());
+      const report: CJ1ModeChange = JSON.parse(stdout);
+      if (report.before?.status?.mode !== cpuModes[current] || report.after?.status?.mode !== cpuModes[mode] || report.changed !== true) {
+        throw new Error("The CLI did not confirm the requested CPU mode. Read CPU Status before trying again.");
+      }
+      const message = `Omron CJ1 at ${endpoint} is in ${mode}.`;
+      output.appendLine(message);
+      void vscode.window.showInformationMessage(message);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true }).catch(error => output.appendLine(String(error)));
+    }
+  });
+}
+
+function reportCJ1Error(output: vscode.OutputChannel, error: unknown): void {
+  const failure = error as { stderr?: string } | undefined;
+  const message = failure?.stderr?.trim() || (error instanceof Error ? error.message : String(error));
+  output.show(true);
+  output.appendLine(message);
+  void vscode.window.showErrorMessage(message);
+}
+
+export function registerCJ1Build(currentEndpoint: () => string | undefined): vscode.Disposable {
   const output = vscode.window.createOutputChannel("Nautilus CJ1");
   const command = vscode.commands.registerCommand("nautilus.omron.buildProject", async () => {
     const root = await pickCJ1Folder();
@@ -236,40 +320,41 @@ export function registerCJ1Build(): vscode.Disposable {
       void vscode.window.showErrorMessage(message);
     }
   });
-  let downloading = false;
-  const download = vscode.commands.registerCommand("nautilus.omron.downloadProject", async () => {
-    if (downloading) {
-      void vscode.window.showWarningMessage("An Omron download is already in progress.");
+  let changingController = false;
+  const controllerCommand = async (run: () => Promise<void>) => {
+    if (changingController) {
+      void vscode.window.showWarningMessage("An Omron download or mode change is already in progress.");
       return;
     }
-    downloading = true;
+    changingController = true;
     try {
-      const root = await pickCJ1Folder();
-      if (root) await downloadCJ1Project(root, output);
+      await run();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      output.show(true);
-      output.appendLine(message);
-      void vscode.window.showErrorMessage(message);
+      reportCJ1Error(output, error);
     } finally {
-      downloading = false;
+      changingController = false;
     }
-  });
+  };
+  const download = vscode.commands.registerCommand("nautilus.omron.downloadProject", () => controllerCommand(async () => {
+    const root = await pickCJ1Folder();
+    if (root) await downloadCJ1Project(root, output);
+  }));
+  const mode = vscode.commands.registerCommand("nautilus.omron.setMode", () =>
+    controllerCommand(() => setCJ1Mode(output, currentEndpoint())));
+
   const status = vscode.commands.registerCommand("nautilus.omron.readStatus", async () => {
-    const endpoint = (await vscode.window.showInputBox({prompt: "CJ1 FINS/TCP endpoint (host:port)"}))?.trim();
+    const endpoint = (await vscode.window.showInputBox({prompt: "CJ1 FINS/TCP endpoint (host:port)", value: currentEndpoint()}))?.trim();
     if (!endpoint) return;
     output.show(true);
     try {
       const {stdout} = await promisify(execFile)(cliCommand(), ["omron", "status", "-diagnostic", "-transport", "tcp", "-endpoint", endpoint], cliExecOptions());
       const report = JSON.parse(stdout);
-      const mode = ({0: "PROGRAM", 2: "MONITOR", 4: "RUN"} as Record<number, string>)[report.status.mode];
+      const mode = modeName(report.status.mode) ?? `Unknown mode ${report.status.mode}`;
       const hex = (value: number) => value.toString(16).toUpperCase().padStart(4, "0");
       output.appendLine(`${endpoint}  ${mode}  Executing: ${report.executing}  Fatal: ${hex(report.status.fatal)}  Nonfatal: ${hex(report.status.nonFatal)}  CPU error: ${hex(report.errorCode)}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      output.appendLine(message);
-      void vscode.window.showErrorMessage(message);
+      reportCJ1Error(output, error);
     }
   });
-  return vscode.Disposable.from(command, download, status, output);
+  return vscode.Disposable.from(command, download, status, mode, output);
 }

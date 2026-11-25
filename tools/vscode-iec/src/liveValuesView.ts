@@ -104,7 +104,7 @@ export class LiveValuesView implements vscode.TreeDataProvider<Node> {
       if (snap.forces.size) {
         groups.push({ kind: "group", label: `Forces (${snap.forces.size})`, settable: true, entries: [...snap.forces], forces: true });
       }
-      if (snap.tags.length) groups.push({ kind: "group", label: "Tags", settable: true, entries: snap.tags });
+      if (snap.tags.length) groups.push({ kind: "group", label: "Tags", settable: !snap.readOnly, entries: snap.tags });
       if (snap.locals.length) groups.push({ kind: "group", label: "Locals", settable: false, entries: snap.locals });
       return groups;
     }

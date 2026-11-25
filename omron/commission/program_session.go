@@ -177,6 +177,8 @@ func NewProgramSession(c *fins.Client, cfg ProgramSessionConfig, journal Program
 		}
 		audit, err = transfer.NewCJ1MNew4Audit(cfg.Candidate, cfg.CJ1MNew4Readback, cfg.BlockBytes)
 		cfg.CJ1MNew4Readback = nil // The audit owns its private copy.
+	} else if cpu.Model == "CJ1M_CPU21" {
+		audit, err = transfer.NewCJ1MCPU21Audit(cfg.Candidate, cfg.BlockBytes)
 	} else {
 		audit, err = transfer.NewProgramWriteAudit(cfg.Candidate, cfg.BlockBytes)
 	}
@@ -307,7 +309,7 @@ func (s *ProgramSession) Prepare(ctx context.Context) error {
 }
 
 // WriteCandidate is one-shot. It rechecks the original before the first write,
-// persists each attempt before 0307 and requires every raw byte on readback.
+// persists each attempt before 0307 and verifies the entire expected readback.
 // Any failure stops and closes the connection; there is no automatic rollback.
 func (s *ProgramSession) WriteCandidate(ctx context.Context) error {
 	s.mu.Lock()

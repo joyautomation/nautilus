@@ -24,10 +24,32 @@ contains one task with END. Import writes the editable CXT as UTF-8. The
 reader accepts UTF-8 and uses Windows-1251 for legacy files in auto mode.
 Review source settings and allocations for the intended installation.
 
-For a graphical view, open `program.cxt` with **Ladder Diagram (Omron CXT)**
-in VS Code. The read-only view displays cyclic tasks and their sections in
-source order. Unsupported rungs appear as source text with the reason they
-could not be drawn. The same model is available from `naut omron graph FILE`.
+Open `program.cxt` with **Ladder Diagram (Omron CXT)** in VS Code. Use
+**+ rung** to add ladder logic. Click the diagram's insertion handles or
+drag contacts, branches, and coils from the palette. Double-click an operand
+to enter its address or symbol. Select an element to move it within the
+rung, delete it, or change its contact or coil mode. To remove a whole
+rung, click its name and press **Delete** or click **✕** in the ladder
+toolbar. This also works for view-only rungs and rungs displayed as source.
+Rungs containing END are protected. Use **Save CXT** or the normal VS Code
+save command to save the edits. **Open CXT Source** opens the text beside
+the ladder.
+
+Graphical editing covers contact-and-coil rungs and supported FB calls in
+UTF-8 CXT files. Use **FB…** in the ladder palette to inspect definitions,
+select a saved global instance and bind **EN** and the declared ports.
+Insertion creates a separate graphical rung after the selected rung, or
+before it when it contains END. Double-click an existing FB call to edit
+its bindings. Define the block and allocate its instance in CX-Programmer
+before using it here.
+
+The editor compiles the edited CXT against the project's saved `cj1.json`
+and `settings.json` before applying an FB change. Calls use the supported
+BCD layouts for scalar ports, BOOL input/output, or the qualified single
+`In Out BOOL` form on CJ1H CPU65H with the 4.0 image profile. The compiler
+validates port types, call layout and memory allocation. Where a rung
+cannot be drawn, the view shows its source and the reason. The same model
+is available from `naut omron graph FILE`.
 
 Choose **Watch CJ1** in that diagram to connect to a FINS/TCP endpoint. The
 diagram shows sampled contact, coil, and timer values. **Variables** lists
@@ -35,7 +57,32 @@ each symbol's scope, address, type, value, and quality. A task's declaration
 takes precedence over a resource global of the same name. The status shows
 the controller's current mode. Values are samples of CPU memory, independent
 of which program is installed. Readout stops when the diagram closes or its
-source changes.
+source changes. In RUN or MONITOR, energized paths are green using good
+samples and the diagram's ladder logic. Unknown paths stay neutral. The
+drawing shows sampled power flow inferred from the open source.
+
+In desktop VS Code, **Connect to Controller… → Omron CJ1 (FINS/TCP)** also
+populates the standard **Live Values** view. Choose the saved CXT that
+defines the bindings and enter the CPU's FINS/TCP endpoint. Task-local names
+carry their task scope, such as `TK0.Ready`. The panel shows good samples
+and is read-only. A diagram opened on the same CXT snapshot shares the
+connection and shows power flow. Use **Disconnect Omron CJ1** to return
+to the configured Nautilus runtime.
+
+In trusted desktop VS Code, open the Omron ladder editor's **…** menu or the
+Command Palette and choose **Set Omron CJ1 CPU Mode…**. The endpoint defaults
+to the connected CJ1 in Live Values when available. Select **PROGRAM**,
+**MONITOR**, or **RUN** and confirm the displayed controller and transition.
+PROGRAM stops the resident program. MONITOR and RUN execute it. Nautilus reads
+back the mode and reports it in the **Nautilus CJ1** output channel. This
+operation applies to the program already loaded on a CJ1M CPU21 or CJ1H CPU65H.
+
+The CLI equivalent uses the identity and mode from a fresh status observation.
+
+```sh
+naut omron status -transport tcp -endpoint 192.0.2.10:9600 > status.json
+naut omron set-mode -endpoint 192.0.2.10:9600 -target status.json -execute MONITOR
+```
 
 Builds use the same independent compiler as `compile-image`. Each build
 publishes `build/<sha256>.n1`; an identical build verifies the existing file.

@@ -38,6 +38,40 @@ go test ./internal/contextmap/   # the context-map import rules (below)
 CI also runs staticcheck. Its findings are a report, not a gate, but a PR
 should not add new ones in the packages it touches.
 
+## Nix
+
+The flake provides `naut` (also the default package/app), `vscode-iec`
+(an extension for `programs.vscode.profiles.default.extensions` in Home
+Manager or `vscode-with-extensions`) and `vscode-iec-vsix` (the installable
+archive at `result/share/vscode-iec.vsix`). Linux on x86_64/AArch64 and
+macOS on AArch64 are exposed; builds are native to the selected system.
+
+```sh
+nix develop
+nix build                         # result/bin/naut
+nix run . -- version
+nix build .#vscode-iec
+nix build .#vscode-iec-vsix
+nix run .#vscode -- /path/to/project
+code --install-extension result/share/vscode-iec.vsix
+nix flake check                   # Go suite, extension tests, package smoke tests
+```
+
+The `.#vscode` launcher uses VS Code from the locked nixpkgs and the CLI and
+extension from the current checkout. Each build gets its own VS Code
+user-data directory so an existing window cannot take over the launch.
+Standalone extension installations find the CLI on PATH.
+The overlay exposes `pkgs.nautilus` and `pkgs.nautilus-vscode`.
+The CLI reports `dev` for this untagged source build.
+
+Package sources contain only Git-tracked files; add new source files to
+Git before building. Dependencies are pinned by `flake.lock`, `go.sum`
+and the four npm lockfiles. After changing dependencies, update the
+corresponding hash in `nix/packages.nix`: temporarily use `lib.fakeHash`,
+build, then copy the hash Nix reports. Update Nixpkgs with
+`nix flake update nixpkgs`. Extension builds include both HMI libraries,
+the webviews and runtime npm dependencies, and run `npm test`.
+
 ## The rules every PR is held to
 
 **`ci-ok` is the only required check.** It passes when every CI job

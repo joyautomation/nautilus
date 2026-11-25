@@ -67,7 +67,7 @@ export type LdFbType = {
 export type LdTag = { name: string; type?: string; role?: string; unit?: string; desc?: string };
 export type OmronVariable = { name: string; scope: string; address: string; type: string; key?: string };
 export type OmronSample = {
-	cpu: { connected: boolean; mode: number; lastError?: string };
+	cpu: { connected: boolean; mode: number; lastError?: string; cpu?: { status: number } };
 	values: Record<string, boolean | number>;
 	quality: Record<string, string>;
 };
@@ -78,6 +78,13 @@ export type OmronWatchMessage = {
 	sample?: OmronSample;
 	error?: string;
 };
+export type OmronFBPort = { name: string; type: string; usage: 1 | 2 | 4 };
+export type OmronFBCall = { instance: string; enable: string; inputs: string[]; outputs: string[] };
+export type OmronFBInventory = {
+	definitions: { name: string; ports: OmronFBPort[]; instances: string[] }[];
+	issue?: string;
+};
+export type OmronRungEdit = { path: string; editable: boolean; deletable: boolean; fb?: OmronFBCall };
 export type LdModel = {
 	name: string;
 	vars?: LdVar[];
@@ -92,6 +99,8 @@ export type LdModel = {
 	 * VAR_GLOBAL CONSTANT constants and enumeration members. */
 	known?: string[];
 	omron?: { rows: OmronVariable[]; error?: string };
+	cxt?: Record<number, OmronRungEdit>;
+	omronFBs?: OmronFBInventory;
 	/** A whitespace-only source: no POU yet; the first op seeds one. */
 	blank?: boolean;
 };
@@ -116,6 +125,24 @@ export type Ann = {
 
 export function functionLabel(el: LdElement): string {
 	return el.text ?? `${el.fn}(${el.args ?? ''})`;
+}
+
+export function omronSampleValue(watch: OmronWatchMessage, row: OmronVariable | undefined): number | boolean | undefined {
+	const sample = watch.sample;
+	const key = row?.key;
+	return watch.active && key && sample?.cpu.connected && sample.quality[key] === 'good'
+		? sample.values[key] : undefined;
+}
+
+export function omronPowerAvailable(watch: OmronWatchMessage): boolean {
+	const sample = watch.sample;
+	if (!watch.active || !sample?.cpu.connected) return false;
+	const health = sample.cpu;
+	// FINS reports MONITOR as 2 and RUN as 4. The nested status also
+	// carries the executing bit when supplied by the monitor.
+	return (health.mode === 2 || health.mode === 4)
+		&& (!health.cpu || (health.cpu.status & 1) !== 0)
+		&& Object.values(sample.quality).includes('good');
 }
 
 export function omronValue(value: number | boolean | undefined): string {

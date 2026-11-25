@@ -24,6 +24,7 @@ type Field struct {
 	Raw       string  `json:"raw,omitempty"`
 	Fields    []Field `json:"fields,omitempty"`
 	Line      int     `json:"line"`
+	EndLine   int     `json:"-"`
 }
 type Document struct {
 	SHA256   string  `json:"sha256"`
@@ -168,6 +169,7 @@ func (p *parser) object(depth int, nested bool) ([]Field, error) {
 			}
 			f.Value = strings.TrimSuffix(strings.TrimSpace(value.String()), ";")
 		}
+		f.EndLine = p.i
 		fields = append(fields, f)
 	}
 	if nested {

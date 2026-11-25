@@ -54,6 +54,8 @@ func TestControlledDownloadWithFBSource(t *testing.T) {
 				if len(data) == len(resident) {
 					copy(data[:8], resident[:8])
 					copy(data[16:20], resident[16:20])
+				} else {
+					finalizeCPU21Candidate(data, noFBWire)
 				}
 			}
 			switch scenario {

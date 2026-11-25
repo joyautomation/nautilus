@@ -3,6 +3,7 @@ package transfer
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -70,7 +71,7 @@ type ProgramWriteAudit struct {
 	expectedReadback                           []byte
 	residentReferenceSHA256                    string
 	plan                                       *ProgramPlan
-	state                                      ProgramAuditState
+	state, matchedState                        ProgramAuditState
 	attempted, acknowledged, acknowledgedBytes int
 	pending                                    []byte
 	stopReason                                 string
@@ -82,7 +83,22 @@ func NewProgramWriteAudit(image []byte, blockBytes int) (*ProgramWriteAudit, err
 	if err != nil {
 		return nil, err
 	}
-	return &ProgramWriteAudit{expectedReadback: bytes.Clone(image), plan: plan, state: ProgramAuditReady}, nil
+	return &ProgramWriteAudit{expectedReadback: bytes.Clone(image), plan: plan, state: ProgramAuditReady, matchedState: ProgramAuditSourceBytesMatched}, nil
+}
+
+// NewCJ1MCPU21Audit expects the CPU21 resident header observed after a
+// download. The write plan still uses the original image bytes.
+func NewCJ1MCPU21Audit(image []byte, blockBytes int) (*ProgramWriteAudit, error) {
+	a, err := NewProgramWriteAudit(image, blockBytes)
+	if err != nil {
+		return nil, err
+	}
+	fields := a.plan.ServiceFields
+	binary.BigEndian.PutUint32(a.expectedReadback[0:4], fields.Sum32FromWord6&0xffff)
+	binary.BigEndian.PutUint32(a.expectedReadback[4:8], fields.Sum32FromWord6>>16)
+	binary.BigEndian.PutUint32(a.expectedReadback[16:20], fields.Blocks64FromImageLength)
+	a.matchedState = ProgramAuditResidentBytesMatched
+	return a, nil
 }
 
 // NewCJ1MNew4Audit pins both artifacts of the verified CPU21 new4 bench run.
@@ -118,6 +134,7 @@ func newPinnedAudit(image, resident []byte, blockBytes int, wireHash, residentHa
 	}
 	a.expectedReadback = bytes.Clone(resident)
 	a.residentReferenceSHA256 = residentHash
+	a.matchedState = ProgramAuditResidentBytesMatched
 	return a, nil
 }
 
@@ -226,10 +243,7 @@ func (a *ProgramWriteAudit) RecordReadback(data []byte) (ProgramReadbackComparis
 	if !comparison.Exact {
 		return comparison, a.stop("readback-mismatch", nil)
 	}
-	a.state = ProgramAuditSourceBytesMatched
-	if a.residentReferenceSHA256 != "" {
-		a.state = ProgramAuditResidentBytesMatched
-	}
+	a.state = a.matchedState
 	return comparison, nil
 }
 
@@ -277,7 +291,7 @@ func (a *ProgramWriteAudit) Snapshot() ProgramWriteAuditSnapshot {
 	snapshot.AcknowledgedBytes = a.acknowledgedBytes
 	snapshot.NextOffsetBytes = uint32(a.acknowledgedBytes)
 	snapshot.AllBlocksAcknowledged = a.acknowledged == len(a.plan.Blocks)
-	snapshot.UncertainWrite = a.attempted > 0 && a.state != ProgramAuditSourceBytesMatched && a.state != ProgramAuditResidentBytesMatched
+	snapshot.UncertainWrite = a.attempted > 0 && a.state != a.matchedState
 	snapshot.ReconciliationRequired = a.attempted > 0 && a.state == ProgramAuditStopped
 	snapshot.StopReason = a.stopReason
 	if a.readback != nil {

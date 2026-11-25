@@ -52,8 +52,9 @@ import {
   type FlatTypes,
 } from "./tagTypes";
 import { activeDiagramTag, diagramHasFocus } from "./diagramSelection";
-import { noTagMessage, tagOf, toggleBitDecision, type TagArg } from "./liveActions";
+import { noTagMessage, omronLiveTags, tagOf, toggleBitDecision, type TagArg } from "./liveActions";
 import { apiFetch, apiStreamHeaders, apiToken } from "./apiFetch";
+import { startOmronWatch, type OmronWatchModel, type OmronWatchSample, type SharedOmronFrame } from "./omronWatch";
 
 type Frame = {
   ts: number;
@@ -109,6 +110,11 @@ export type LiveFrameListener = (frame: {
 
 export class LiveValues implements vscode.Disposable {
   private enabled: boolean;
+  private omron?: { endpoint: string; model: OmronWatchModel; sourceKey?: string; sample?: OmronWatchSample };
+  private omronSubscription?: vscode.Disposable;
+  private omronError?: string;
+  private readonly omronWatchChanged = new vscode.EventEmitter<void>();
+  readonly onDidChangeOmronWatch = this.omronWatchChanged.event;
   private values = new Map<string, unknown>(); // lowercased tag name → value
   // Last frame's tags and locals with their DECLARED casing, for the Live
   // Values panel (the decoration path lowercases; a list wants real names).
@@ -218,7 +224,55 @@ export class LiveValues implements vscode.Disposable {
   configChanged(): void {
     this.enabled = this.configEnabled();
     this.disconnect();
+    if (this.omron) this.clearSourceValues();
     this.onEditorsChanged();
+  }
+
+  get omronEndpoint(): string | undefined {
+    return this.omron?.endpoint;
+  }
+
+  get omronWatchFrame(): SharedOmronFrame | undefined {
+    const target = this.omron;
+    if (!this.enabled || !this.omronSubscription || !target?.sourceKey) return undefined;
+    return { sourceKey: target.sourceKey, endpoint: target.endpoint, sample: target.sample, error: this.omronError };
+  }
+
+  followOmron(endpoint: string, model: OmronWatchModel, sourceKey?: string): void {
+    this.disconnect();
+    this.omron = { endpoint, model, sourceKey };
+    this.clearSourceValues();
+    this.onEditorsChanged();
+  }
+
+  disconnectOmron(): void {
+    if (!this.omron) return;
+    this.disconnect();
+    this.omron = undefined;
+    this.clearSourceValues();
+    this.onEditorsChanged();
+  }
+
+  private clearSourceValues(): void {
+    this.values.clear();
+    this.lastTags = [];
+    this.lastLocals = [];
+    this.forces.clear();
+    this.types = {};
+    this.metaNames = -1;
+    this.metaAt = 0;
+    this.lastFrameMs = 0;
+    this.omronError = undefined;
+    if (this.omron) this.omron.sample = undefined;
+    this.omronWatchChanged.fire();
+    this.notify();
+    this.valuesChanged.fire();
+  }
+
+  private refuseOmronWrite(): boolean {
+    if (!this.omron) return false;
+    void notifyWarning("Omron CJ1 Live Values is read-only.");
+    return true;
   }
 
   private configEnabled(): boolean {
@@ -302,6 +356,7 @@ export class LiveValues implements vscode.Disposable {
    * PLC forcing, not a bug. The pill updates on the next frame.
    */
   async setValue(arg?: TagArg): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     // arg is a tag name (hover link), a Live Values tree item ({tag}), a
     // diagram element's right-click context ({nautilusTag}), or undefined
     // (palette / right-click in text → the identifier under the cursor, or
@@ -347,6 +402,7 @@ export class LiveValues implements vscode.Disposable {
    * is refused, saying which.
    */
   async toggleBit(arg?: TagArg): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     const name = tagOf(arg) ?? this.identifierAtCursor();
     if (!name) {
       void notifyWarning(noTagMessage(diagramHasFocus(), "Toggle Bit", "a BOOL tag"));
@@ -370,6 +426,7 @@ export class LiveValues implements vscode.Disposable {
 
   /** POST /api/tags, and say how it went. */
   private async postValue(name: string, value: number | boolean | string, shown: string): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     try {
       const res = await apiFetch(this.runtimeUrl() + "/api/tags", {
@@ -403,6 +460,7 @@ export class LiveValues implements vscode.Disposable {
   /** One controller write; reports a refusal or an unreachable controller
    * and returns whether it landed. */
   private async write(what: string, req: { method: "POST" | "DELETE"; path: string; body?: unknown }): Promise<boolean> {
+    if (this.refuseOmronWrite()) return false;
     try {
       const res = await controllerWrite(this.runtimeUrl(), this.token(), req.method, req.path, req.body);
       if (res.ok) return true;
@@ -418,6 +476,7 @@ export class LiveValues implements vscode.Disposable {
    * against the driver and the logic. Same entry points as Set Live Value:
    * a hover link (name), a Live Values row ({tag}), or the cursor. */
   async force(arg?: TagArg): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     const name = tagOf(arg) ?? this.identifierAtCursor(true);
     if (!name) {
       void notifyWarning(noTagMessage(diagramHasFocus(), "Force…"));
@@ -466,6 +525,7 @@ export class LiveValues implements vscode.Disposable {
   /** "Remove Force": one address. With no argument, the forced address
    * under the cursor — or a pick from the table when there is none. */
   async unforce(arg?: TagArg & { force?: string }): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     let name = typeof arg === "object" && arg?.force ? arg.force : tagOf(arg);
     if (name) name = this.forcedFor(name) ?? name;
     if (!name) {
@@ -491,6 +551,7 @@ export class LiveValues implements vscode.Disposable {
 
   /** "Remove All Forces". */
   async unforceAll(): Promise<void> {
+    if (this.refuseOmronWrite()) return;
     const n = this.forces.size;
     if (this.confirmWrites()) {
       const go = await notifyWarning(clearForcesConfirmMessage(this.runtimeUrl(), n), { modal: true }, "Remove All");
@@ -585,10 +646,10 @@ export class LiveValues implements vscode.Disposable {
   private notify(): void {
     if (this.listeners.size === 0) return;
     const frame = {
-      enabled: this.enabled,
-      fresh: this.fresh(),
+      enabled: this.enabled && !this.omron,
+      fresh: this.fresh() && !this.omron,
       starting: this.starting(),
-      values: Object.fromEntries(this.values),
+      values: this.omron ? {} : Object.fromEntries(this.values),
       forced: this.enabled ? lowerForces(this.forces) : {},
       types: this.types,
       monitors: Object.fromEntries(this.monitors),
@@ -599,11 +660,37 @@ export class LiveValues implements vscode.Disposable {
 
   /** Connect only while enabled and an ST editor is visible. */
   private onEditorsChanged(): void {
-    const wanted = this.enabled && (this.stEditors().length > 0 || this.listeners.size > 0);
-    if (wanted && !this.req) this.connect();
-    if (!wanted) this.disconnect();
+    const wanted = this.enabled && (!!this.omron || this.stEditors().length > 0 || this.listeners.size > 0);
+    if (!wanted) {
+      if (this.omronSubscription) this.clearSourceValues();
+      this.disconnect();
+    } else if (this.omron) {
+      if (!this.omronSubscription) this.connectOmron();
+    } else if (!this.req) this.connect();
     this.updateStatus();
     this.scheduleRender();
+  }
+
+  private connectOmron(): void {
+    const target = this.omron;
+    if (!target) return;
+    this.omronSubscription = startOmronWatch(target.endpoint, target.model.bindings, (sample) => {
+      if (this.omron !== target) return;
+      target.sample = sample;
+      this.omronError = sample.cpu.connected ? undefined : sample.cpu.lastError;
+      const tags = omronLiveTags(target.model.rows, sample.cpu.connected, sample.values, sample.quality);
+      this.acceptFrame({ ts: 0, scans: 0, tags }, sample.cpu.connected);
+      this.omronWatchChanged.fire();
+      this.updateStatus();
+    }, (message) => {
+      if (this.omron !== target) return;
+      this.omronSubscription = undefined;
+      this.clearSourceValues();
+      this.omronError = message;
+      this.updateStatus();
+      void notifyWarning(`Omron CJ1 watch at ${target.endpoint}: ${message}`);
+    });
+    this.omronWatchChanged.fire();
   }
 
   // ── SSE subscription ──────────────────────────────────────────────────
@@ -615,14 +702,22 @@ export class LiveValues implements vscode.Disposable {
     const since = Date.now();
 
     const req = mod.get(url, { headers: apiStreamHeaders(url.toString()) }, (res) => {
+      if (this.req !== req) {
+        res.destroy();
+        return;
+      }
+      const reconnect = (delay?: number) => {
+        if (this.req === req) this.scheduleReconnect(delay);
+      };
       if (res.statusCode !== 200) {
         res.resume();
-        this.scheduleReconnect();
+        reconnect();
         return;
       }
       void this.fetchMeta();
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
+        if (this.req !== req) return;
         buffer += chunk;
         let sep: number;
         while ((sep = buffer.indexOf("\n\n")) !== -1) {
@@ -636,7 +731,7 @@ export class LiveValues implements vscode.Disposable {
       res.on("end", () => {
         const restart = this.lastFrameMs >= since && Date.now() - this.lastRestartMs > RESTART_WINDOW_MS;
         if (restart) this.lastRestartMs = Date.now();
-        this.scheduleReconnect(restart ? RESTART_RECONNECT_MS : RECONNECT_MS);
+        reconnect(restart ? RESTART_RECONNECT_MS : RECONNECT_MS);
       });
       // A controller that dies mid-stream cuts a chunked response short:
       // Node reports that as 'aborted'/'close' (and an 'error' on the
@@ -644,22 +739,28 @@ export class LiveValues implements vscode.Disposable {
       // socket forever — pills grey, no reconnect — until live values
       // were toggled. scheduleReconnect is idempotent, so overlapping
       // events are harmless.
-      res.on("error", () => this.scheduleReconnect());
-      res.on("close", () => this.scheduleReconnect());
+      res.on("error", () => reconnect());
+      res.on("close", () => reconnect());
     });
-    req.on("error", () => this.scheduleReconnect());
-    req.on("close", () => this.scheduleReconnect());
+    const reconnect = () => {
+      if (this.req === req) this.scheduleReconnect();
+    };
+    req.on("error", reconnect);
+    req.on("close", reconnect);
     this.req = req;
   }
 
   /** GET /api/meta → the declared types (#246). A failure keeps what we
    * had: the values still render, enumerations just read as before. */
   private async fetchMeta(): Promise<void> {
+    const request = this.req;
     this.metaAt = Date.now();
     try {
       const res = await apiFetch(this.runtimeUrl() + "/api/meta", { signal: AbortSignal.timeout(3000) });
       if (!res.ok) return;
-      this.types = flattenMetaTypes(await res.json());
+      const meta = await res.json();
+      if (this.omron || this.req !== request) return;
+      this.types = flattenMetaTypes(meta);
       this.metaNames = this.lastTags.length + this.lastLocals.length;
       this.scheduleRender();
       this.valuesChanged.fire();
@@ -669,8 +770,11 @@ export class LiveValues implements vscode.Disposable {
   }
 
   private disconnect(): void {
-    this.req?.destroy();
+    const request = this.req;
     this.req = undefined;
+    request?.destroy();
+    this.omronSubscription?.dispose();
+    this.omronSubscription = undefined;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
@@ -693,6 +797,10 @@ export class LiveValues implements vscode.Disposable {
     } catch {
       return;
     }
+    this.acceptFrame(frame, true);
+  }
+
+  private acceptFrame(frame: Frame, connected: boolean): void {
     this.values.clear();
     // Locals first so a tag of the same name wins (globals shadow locals in
     // the merged watch — the rare collision resolves to the bound value).
@@ -706,14 +814,14 @@ export class LiveValues implements vscode.Disposable {
     this.lastLocals = Object.entries(frame.locals ?? {});
     // A name appeared or went (an online edit, a restart on a new program):
     // the types may have too. At most every few seconds.
-    if (this.lastTags.length + this.lastLocals.length !== this.metaNames && Date.now() - this.metaAt > 5000) {
+    if (!this.omron && this.lastTags.length + this.lastLocals.length !== this.metaNames && Date.now() - this.metaAt > 5000) {
       void this.fetchMeta();
     }
     const hadForces = this.forces.size;
     this.forces = parseForces(frame);
     if (hadForces !== this.forces.size) this.updateStatus();
     const wasStale = !this.fresh();
-    this.lastFrameMs = Date.now();
+    this.lastFrameMs = connected ? Date.now() : 0;
     if (wasStale) this.updateStatus();
     this.scheduleRender();
     this.valuesChanged.fire();
@@ -728,8 +836,13 @@ export class LiveValues implements vscode.Disposable {
     forces: ReadonlyMap<string, unknown>;
     enabled: boolean;
     fresh: boolean;
+    readOnly: boolean;
   } {
-    return { tags: this.lastTags, locals: this.lastLocals, forces: this.forces, enabled: this.enabled, fresh: this.fresh() };
+    const fresh = this.fresh();
+    return {
+      tags: this.omron && !fresh ? [] : this.lastTags, locals: this.lastLocals,
+      forces: this.forces, enabled: this.enabled, fresh, readOnly: !!this.omron,
+    };
   }
 
   /** The forced address covering this tag or member path, if any. */
@@ -748,6 +861,10 @@ export class LiveValues implements vscode.Disposable {
   }
 
   private onStaleCheck(): void {
+    if (this.omron?.sample?.cpu.connected && !this.fresh()) {
+      this.omron.sample = undefined;
+      this.omronWatchChanged.fire();
+    }
     // Flip chips to the stale style (and the status bar to offline) when
     // frames stop arriving; no re-render needed while nothing changes.
     if (!this.fresh() && this.values.size > 0) {
@@ -780,7 +897,7 @@ export class LiveValues implements vscode.Disposable {
     const fresh = this.fresh();
     let wantsCandidates = false;
     for (const editor of this.stEditors()) {
-      if (!this.enabled || this.values.size === 0) {
+      if (!this.enabled || !!this.omron || this.values.size === 0) {
         editor.setDecorations(this.freshDeco, []);
         editor.setDecorations(this.staleDeco, []);
         editor.setDecorations(this.forcedDeco, []);
@@ -1007,7 +1124,7 @@ export class LiveValues implements vscode.Disposable {
    * gate on. Shown only while frames are fresh: an offline controller's
    * force table is unknown, and a stale count would be worse than none. */
   private updateForceStatus(): void {
-    const live = this.enabled && this.fresh();
+    const live = this.enabled && !this.omron && this.fresh();
     const n = live ? this.forces.size : 0;
     void vscode.commands.executeCommand("setContext", "nautilus.liveConnected", live);
     void vscode.commands.executeCommand("setContext", "nautilus.forcesActive", n > 0);
@@ -1026,7 +1143,7 @@ export class LiveValues implements vscode.Disposable {
     this.updateForceStatus();
     // Visible while anything shows live values — a text editor OR a diagram
     // webview (the diagram's toolbar toggle drives the same command).
-    if (this.stEditors().length === 0 && this.listeners.size === 0) {
+    if (!this.omron && this.stEditors().length === 0 && this.listeners.size === 0) {
       this.status.hide();
       mirrorStatus(this.status, STATUS_LIVE, false);
       testState()?.update({ connected: this.enabled && this.fresh(), liveValuesEnabled: this.enabled });
@@ -1035,6 +1152,9 @@ export class LiveValues implements vscode.Disposable {
     if (!this.enabled) {
       this.status.text = "$(circle-slash) nautilus: live values off";
       this.status.tooltip = "Click to enable inline live tag values";
+    } else if (this.omron) {
+      this.status.text = this.fresh() ? "$(pulse) Omron CJ1: live" : "$(debug-disconnect) Omron CJ1: waiting";
+      this.status.tooltip = this.omronError ?? `Read-only monitor at ${this.omron.endpoint}`;
     } else if (this.fresh()) {
       this.status.text = "$(pulse) nautilus: live";
       this.status.tooltip = `Streaming tag values from ${this.runtimeUrl()} — click to disable`;
@@ -1061,6 +1181,7 @@ export class LiveValues implements vscode.Disposable {
     this.status.dispose();
     this.forceStatus.dispose();
     this.monitorsChanged.dispose();
+    this.omronWatchChanged.dispose();
     for (const d of this.disposables) d.dispose();
   }
 }

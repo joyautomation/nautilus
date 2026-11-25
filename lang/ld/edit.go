@@ -175,18 +175,28 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ApplyRungOp(m, r, op, refValid); err != nil {
+		return nil, err
+	}
+	return rungEdit(src, r)
+}
+
+// ApplyRungOp changes an in-memory rung using the diagram's native element
+// operations. Source adapters supply their own operand reference rule and
+// validate the resulting rung against the source format before writing it.
+func ApplyRungOp(m *Model, r *Rung, op EditOp, validRef func(string) bool) error {
 	switch op.Type {
 	case "setRef":
 		// A contact's retag may also say its form, as the rung grammar
 		// writes it: `+Tag` a rising-edge contact, `-Tag` a falling one,
 		// `/Tag` normally closed. A bare tag keeps the element's form.
 		ref, form := splitRefForm(op.Ref)
-		if !refValid(ref) {
-			return nil, fmt.Errorf("ld edit: %q is not a valid reference", op.Ref)
+		if !validRef(ref) {
+			return fmt.Errorf("ld edit: %q is not a valid reference", op.Ref)
 		}
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		switch el.Kind {
 		case "contact", "edge":
@@ -195,10 +205,10 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 			}
 		case "coil":
 			if form != "" {
-				return nil, fmt.Errorf("ld edit: %q: a coil takes a plain reference (M sets its mode)", op.Ref)
+				return fmt.Errorf("ld edit: %q: a coil takes a plain reference (M sets its mode)", op.Ref)
 			}
 		default:
-			return nil, fmt.Errorf("ld edit: only contacts, coils, and edges retag")
+			return fmt.Errorf("ld edit: only contacts, coils, and edges retag")
 		}
 		el.Ref = ref
 	case "setContactForm":
@@ -206,58 +216,64 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 		// edge) — the P key cycles them on a selected contact.
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if el.Kind != "contact" && el.Kind != "edge" {
-			return nil, fmt.Errorf("ld edit: only contacts change form")
+			return fmt.Errorf("ld edit: only contacts change form")
 		}
 		form, ok := map[string]string{"NO": "", "NC": "/", "P": "+", "N": "-"}[strings.ToUpper(op.Mode)]
 		if !ok {
-			return nil, fmt.Errorf("ld edit: a contact's form is NO, NC, P or N, not %q", op.Mode)
+			return fmt.Errorf("ld edit: a contact's form is NO, NC, P or N, not %q", op.Mode)
 		}
 		setContactForm(el, form)
 	case "toggleNeg":
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if el.Kind != "contact" && el.Kind != "fn" {
-			return nil, fmt.Errorf("ld edit: only contacts and function contacts toggle negation")
+			return fmt.Errorf("ld edit: only contacts and function contacts toggle negation")
 		}
 		el.Neg = !el.Neg
 	case "setCoilMode":
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if el.Kind != "coil" {
-			return nil, fmt.Errorf("ld edit: %s is not a coil", el.Kind)
+			return fmt.Errorf("ld edit: %s is not a coil", el.Kind)
 		}
 		if op.Mode != "" && op.Mode != "S" && op.Mode != "R" && op.Mode != "P" && op.Mode != "N" {
-			return nil, fmt.Errorf("ld edit: coil mode must be \"\", S, R, P, or N")
+			return fmt.Errorf("ld edit: coil mode must be \"\", S, R, P, or N")
 		}
 		el.Mode = op.Mode
+	case "move":
+		if op.ToRung != "" && op.ToRung != op.Rung {
+			return fmt.Errorf("ld edit: cannot move this element to a different rung")
+		}
+		_, err := moveRungElement(r, r, op)
+		return err
 	case "setArgs":
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if el.Kind == "assign" {
 			as, err := ParseAssignments(op.Args)
 			if err != nil {
-				return nil, fmt.Errorf("ld edit: %v", err)
+				return fmt.Errorf("ld edit: %v", err)
 			}
 			el.Text = PrintAssignments(as)
 			break
 		}
 		if el.Kind != "fn" && el.Kind != "fb" {
-			return nil, fmt.Errorf("ld edit: only function contacts, blocks and assignments take arguments")
+			return fmt.Errorf("ld edit: only function contacts, blocks and assignments take arguments")
 		}
 		// A function contact can change its FUNCTION in the same gesture —
 		// the diagram edits the whole call text (GT(...) → LE(...)).
 		if op.Fn != "" && el.Kind == "fn" {
 			if !identOnly.MatchString(op.Fn) {
-				return nil, fmt.Errorf("ld edit: %q is not a valid function name", op.Fn)
+				return fmt.Errorf("ld edit: %q is not a valid function name", op.Fn)
 			}
 			el.Fn = fbcatalog.CallName(op.Fn)
 		}
@@ -267,39 +283,39 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 			uniquifyInsts(m, op.Element)
 		} else if op.Kind == "fb" {
 			if err := insertInstConflict(m, r.POU, op.Inst, op.FbType); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if err := opInsert(m, r, op); err != nil {
-			return nil, err
+			return err
 		}
 	case "delete":
 		if err := opDelete(r, op); err != nil {
-			return nil, err
+			return err
 		}
 	case "addLeg":
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if el.Kind != "branch" {
-			return nil, fmt.Errorf("ld edit: %s is not a branch", el.Kind)
+			return fmt.Errorf("ld edit: %s is not a branch", el.Kind)
 		}
 		el.Legs = append(el.Legs, []Element{{Kind: "contact", Ref: "_"}})
 	case "deleteLeg":
 		if err := opDeleteLeg(r, op); err != nil {
-			return nil, err
+			return err
 		}
 	case "wrapBranch":
 		// Wrap the selected series element in a parallel branch: the element
 		// becomes leg one, a `_` placeholder opens leg two (the classic
 		// "add an OR path around this contact" gesture).
 		if op.Coil != nil {
-			return nil, fmt.Errorf("ld edit: coils don't branch — power always reaches the coil zone")
+			return fmt.Errorf("ld edit: coils don't branch — power always reaches the coil zone")
 		}
 		el, err := locate(r, op)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		wrapped := *el
 		*el = Element{Kind: "branch", Legs: [][]Element{
@@ -308,15 +324,13 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 		}}
 	case "wrapOr":
 		if err := opWrapOr(r, op); err != nil {
-			return nil, err
+			return err
 		}
 	default:
-		return nil, fmt.Errorf("ld edit: unknown op %q", op.Type)
+		return fmt.Errorf("ld edit: unknown op %q", op.Type)
 	}
 
-	// The mutated rung re-prints canonically; the parse gate below keeps
-	// the never-break-the-text guarantee.
-	return rungEdit(src, r)
+	return nil
 }
 
 // rungEdit replaces a rung's element text with the canonical print of its
@@ -364,80 +378,9 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		return nil, err
 	}
 
-	// Extract the element from its source.
-	var el Element
-	if op.Coil != nil {
-		if *op.Coil < 0 || *op.Coil >= len(from.Coils) {
-			return nil, fmt.Errorf("ld edit: coil %d out of range", *op.Coil)
-		}
-		if len(from.Coils) == 1 && op.ToCoil && to == from {
-			// Reordering a single coil is a no-op, not an orphaned rung.
-			return nil, nil
-		}
-		if len(from.Coils) == 1 && (!op.ToCoil || to != from) {
-			return nil, fmt.Errorf("ld edit: a rung needs at least one coil — move something in first")
-		}
-		el = from.Coils[*op.Coil]
-		from.Coils = append(from.Coils[:*op.Coil], from.Coils[*op.Coil+1:]...)
-	} else {
-		if len(op.Path) == 0 {
-			return nil, fmt.Errorf("ld edit: move needs a source path or coil")
-		}
-		series, err := locateSeries(from, op.Path[:len(op.Path)-1])
-		if err != nil {
-			return nil, err
-		}
-		i := op.Path[len(op.Path)-1]
-		if i < 0 || i >= len(*series) {
-			return nil, fmt.Errorf("ld edit: path %v out of range", op.Path)
-		}
-		el = (*series)[i]
-		*series = append((*series)[:i], (*series)[i+1:]...)
-	}
-
-	// Same-rung fixups: the target was addressed against the pre-removal
-	// tree, and removing the source shifts its later siblings down by one
-	// — both inside the target path (when it walks past the removed
-	// element) and in ToIndex (when the target IS the source's series).
-	if to == from && op.Coil == nil {
-		parent := op.Path[:len(op.Path)-1]
-		srcIdx := op.Path[len(op.Path)-1]
-		if len(op.ToPath) > len(parent) && eqInts(op.ToPath[:len(parent)], parent) {
-			switch {
-			case op.ToPath[len(parent)] == srcIdx:
-				return nil, fmt.Errorf("ld edit: can't move an element into itself")
-			case op.ToPath[len(parent)] > srcIdx:
-				op.ToPath[len(parent)]--
-			}
-		}
-		if eqInts(op.ToPath, parent) && op.ToIndex > srcIdx {
-			op.ToIndex--
-		}
-	}
-
-	// Insert at the target.
-	if op.ToCoil {
-		if el.Kind != "coil" {
-			return nil, fmt.Errorf("ld edit: only coils live in the coil zone")
-		}
-		i := op.ToIndex
-		if i < 0 || i > len(to.Coils) {
-			i = len(to.Coils)
-		}
-		to.Coils = append(to.Coils[:i], append([]Element{el}, to.Coils[i:]...)...)
-	} else {
-		if el.Kind == "coil" {
-			return nil, fmt.Errorf("ld edit: coils live at the rung's right end")
-		}
-		series, err := locateSeries(to, op.ToPath)
-		if err != nil {
-			return nil, err
-		}
-		i := op.ToIndex
-		if i < 0 || i > len(*series) {
-			i = len(*series)
-		}
-		*series = append((*series)[:i], append([]Element{el}, (*series)[i:]...)...)
+	changed, err := moveRungElement(from, to, op)
+	if err != nil || !changed {
+		return nil, err
 	}
 
 	// Re-print every touched rung, each behind the parse gate.
@@ -454,6 +397,86 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		edits = append(edits, e...)
 	}
 	return edits, nil
+}
+
+func moveRungElement(from, to *Rung, op EditOp) (bool, error) {
+	// Extract the element from its source.
+	var el Element
+	if op.Coil != nil {
+		if *op.Coil < 0 || *op.Coil >= len(from.Coils) {
+			return false, fmt.Errorf("ld edit: coil %d out of range", *op.Coil)
+		}
+		if len(from.Coils) == 1 && op.ToCoil && to == from {
+			// Reordering a single coil is a no-op, not an orphaned rung.
+			return false, nil
+		}
+		if len(from.Coils) == 1 && (!op.ToCoil || to != from) {
+			return false, fmt.Errorf("ld edit: a rung needs at least one coil — move something in first")
+		}
+		el = from.Coils[*op.Coil]
+		from.Coils = append(from.Coils[:*op.Coil], from.Coils[*op.Coil+1:]...)
+	} else {
+		if len(op.Path) == 0 {
+			return false, fmt.Errorf("ld edit: move needs a source path or coil")
+		}
+		series, err := locateSeries(from, op.Path[:len(op.Path)-1])
+		if err != nil {
+			return false, err
+		}
+		i := op.Path[len(op.Path)-1]
+		if i < 0 || i >= len(*series) {
+			return false, fmt.Errorf("ld edit: path %v out of range", op.Path)
+		}
+		el = (*series)[i]
+		*series = append((*series)[:i], (*series)[i+1:]...)
+	}
+
+	// Same-rung fixups: the target was addressed against the pre-removal
+	// tree, and removing the source shifts its later siblings down by one
+	// — both inside the target path (when it walks past the removed
+	// element) and in ToIndex (when the target IS the source's series).
+	if to == from && op.Coil == nil {
+		parent := op.Path[:len(op.Path)-1]
+		srcIdx := op.Path[len(op.Path)-1]
+		if len(op.ToPath) > len(parent) && eqInts(op.ToPath[:len(parent)], parent) {
+			switch {
+			case op.ToPath[len(parent)] == srcIdx:
+				return false, fmt.Errorf("ld edit: can't move an element into itself")
+			case op.ToPath[len(parent)] > srcIdx:
+				op.ToPath[len(parent)]--
+			}
+		}
+		if eqInts(op.ToPath, parent) && op.ToIndex > srcIdx {
+			op.ToIndex--
+		}
+	}
+
+	// Insert at the target.
+	if op.ToCoil {
+		if el.Kind != "coil" {
+			return false, fmt.Errorf("ld edit: only coils live in the coil zone")
+		}
+		i := op.ToIndex
+		if i < 0 || i > len(to.Coils) {
+			i = len(to.Coils)
+		}
+		to.Coils = append(to.Coils[:i], append([]Element{el}, to.Coils[i:]...)...)
+	} else {
+		if el.Kind == "coil" {
+			return false, fmt.Errorf("ld edit: coils live at the rung's right end")
+		}
+		series, err := locateSeries(to, op.ToPath)
+		if err != nil {
+			return false, err
+		}
+		i := op.ToIndex
+		if i < 0 || i > len(*series) {
+			i = len(*series)
+		}
+		*series = append((*series)[:i], append([]Element{el}, (*series)[i:]...)...)
+	}
+
+	return true, nil
 }
 
 func eqInts(a, b []int) bool {

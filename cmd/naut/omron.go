@@ -27,7 +27,9 @@ const omronUsage = `naut omron — independent CJ1 source tools, rung compilatio
   naut omron inspect [-encoding auto|utf-8|windows-1251|windows-1252] FILE
       JSON CPU/source inventory, including graphical and function-block rungs.
   naut omron graph [-resource PATH] [-encoding ENCODING] FILE|-
-      Read-only ladder model from CXP/CXT. Use - for standard input.
+      Ladder model from CXP/CXT. Use - for standard input.
+  naut omron edit-ladder
+      Read a UTF-8 CXT rung edit as JSON from stdin and return a text edit.
   naut omron inspect-fb-call -program PATH -rung PATH [-encoding ...] FILE
       Inspect the observed single-call scalar layout, declarations and bindings.
       Retain numeric type codes; does not compile the graph or allocate memory.
@@ -122,6 +124,8 @@ const omronUsage = `naut omron — independent CJ1 source tools, rung compilatio
   naut omron status CONNECTION-FLAGS [-diagnostic]
       Read CPU identity and status; never change its mode.
       Diagnostic mode reports execution and alarm fields from a validated status reply.
+  naut omron set-mode -endpoint IP:PORT -target STATUS.json -execute [-node NODE] PROGRAM|MONITOR|RUN
+      Change and verify the CPU mode over direct FINS/TCP without transferring a program.
   naut omron read CONNECTION-FLAGS [-forced-status] ADDRESS [COUNT]
       Read raw memory (e.g. D10, W0.01, T0.Q, TK0); output JSON hex bytes.
   naut omron serve CONNECTION-FLAGS -tags BINDINGS.json [-addr localhost:8080]
@@ -174,6 +178,8 @@ func runOmron(args []string) int {
 		err = omronSource(args[0], args[1:])
 	case "graph":
 		err = omronGraph(args[1:])
+	case "edit-ladder":
+		err = omronEditLadder(args[1:])
 	case "inspect-image":
 		err = omronImage(args[1:])
 	case "audit-program-backup":
@@ -224,6 +230,8 @@ func runOmron(args []string) int {
 		err = omronBuildFBL(args[1:])
 	case "download":
 		err = omronDownload(args[1:])
+	case "set-mode":
+		err = omronSetMode(args[1:])
 	case "new-project":
 		err = omronNewProject(args[1:])
 	case "build-project":

@@ -397,7 +397,13 @@ func TestControlledSessionFileJournalBothModels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := commission.NewControlledProgramSession(p.dial(t), sessionConfigForModel(t, p, spec.model), j)
+			cfg := sessionConfigForModel(t, p, spec.model)
+			if spec.model == codec.CJ1MCPU21 {
+				p.mu.Lock()
+				p.finalize = func(data []byte) { finalizeCPU21Candidate(data, cfg.Candidate) }
+				p.mu.Unlock()
+			}
+			s, err := commission.NewControlledProgramSession(p.dial(t), cfg, j)
 			if err != nil {
 				t.Fatal(err)
 			}
