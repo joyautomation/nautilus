@@ -95,8 +95,9 @@ func readPolicy(t *testing.T, srv *Server, anonymous string) {
 // stricterRead is a read route that needs more than read on top of it:
 // the audit journal needs audit; the file text of the live I/O routes
 // (/api/io/files, /api/config/files) needs the permission to edit it.
+// The write-access probe requires permission to write.
 func stricterRead(route string) bool {
-	return route == "/api/audit" || route == "/api/config/files" || route == "/api/config/patch" || route == "/api/parameters/patch" || route == "/api/io/files"
+	return route == "/api/audit" || route == "/api/config/files" || route == "/api/config/patch" || route == "/api/parameters/patch" || route == "/api/io/files" || route == "/api/write-access"
 }
 
 func gated(rec *httptest.ResponseRecorder) bool {
@@ -107,7 +108,8 @@ func gated(rec *httptest.ResponseRecorder) bool {
 // them: anonymous gets 401 (anonymous: none, the default), a role without
 // read 403, an unknown token 401 even where anonymous may read. A refusal
 // carries the error and nothing of the route's. /api/me alone answers
-// everyone. Without an auth: block nothing is refused.
+// everyone. Without an auth: block only the write-access probe can
+// refuse a read, since it requires a configured write token.
 func TestEveryReadRouteIsGated(t *testing.T) {
 	routes := readRoutes(t)
 	// A stream that is let in runs until its client leaves: this one
@@ -156,15 +158,13 @@ func TestEveryReadRouteIsGated(t *testing.T) {
 				} else if method == "GET" && rec.Body.String() != `{"error":"`+srv.policy.Can(auth.Service("blind"), auth.Read, auth.All).Reason+`"}`+"\n" {
 					t.Errorf("a refusal carries more than its error: %s", rec.Body)
 				}
-				if p == "/api/config/files" || p == "/api/config/patch" || p == "/api/parameters/patch" || p == "/api/io/files" {
-					// File text needs the edit permission: a viewer may read
-					// the rest of the API and is refused these.
+				if stricterRead(p) {
+					// A viewer has read permission but lacks the additional
+					// permission these routes require.
 					if rec := call(t, srv, method, path, "", strip, bearer("v-secret")); rec.Code != http.StatusForbidden {
 						t.Errorf("a viewer: %s %s: %d, want 403", method, path, rec.Code)
 					}
-				}
-				if stricterRead(p) {
-					continue // it needs audit, or write, as well
+					continue
 				}
 				if rec := call(t, srv, method, path, "", strip, bearer("v-secret")); gated(rec) {
 					t.Errorf("a viewer: %s %s: %d %s", method, path, rec.Code, rec.Body)
@@ -174,7 +174,14 @@ func TestEveryReadRouteIsGated(t *testing.T) {
 	}
 	srv := auditServer(t, Options{})
 	for _, p := range routes {
-		if rec := call(t, srv, "GET", concrete(p), "", strip); gated(rec) {
+		rec := call(t, srv, "GET", concrete(p), "", strip)
+		if p == "/api/write-access" {
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("no write token: GET %s: %d, want 401", p, rec.Code)
+			}
+			continue
+		}
+		if gated(rec) {
 			t.Errorf("no auth: block: GET %s: %d %s", p, rec.Code, rec.Body)
 		}
 	}

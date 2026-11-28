@@ -494,6 +494,9 @@ type Options struct {
 	// HTTPStatus() int method, which is how a writer reports a request that
 	// was wrong rather than a device that failed.
 	TagWriter func(name string, value any) error
+	// FieldTagWriter handles explicit operator writes to device-owned tags.
+	// Returning false lets the ordinary tag writer handle the request.
+	FieldTagWriter func(context.Context, string, any) (bool, error)
 }
 
 // DriverStatus is a field driver's or publisher's health, rendered by the
@@ -595,38 +598,40 @@ type DriverDevice struct {
 
 // Server fans runtime frames out to SSE clients and answers snapshot reads.
 type Server struct {
-	rt          *runtime.Runtime
-	interval    time.Duration
-	authToken   string
-	policy      *auth.Policy      // Options.Auth; nil without an auth: block
-	services    map[string]string // service token name (lowercased) → secret
-	allowHosts  map[string]bool
-	onlineEdits bool
-	drivers     func() []DriverStatus
-	auditCopy   func() audit.CopyStatus
-	cluster     interface{ Status() leader.Status }
-	historian   string
-	historyFn   func() *ProgramHistory
-	sourcesAt   func(sha string) (map[string]string, error)
-	paramWB     *ParamWriteBack // parameter write-back (#718); nil: off
-	push        *pushService    // Web Push subscriptions (push.go); nil: off
-	notes       *notes.Store    // operator notes, standing alone (notes.go)
-	notesLog    *NotesLog       // a pair's notes (notes.go)
-	mounts      []Mount
-	frameHooks  []FrameHook
-	shown       map[string]bool  // permissions /api/me lists beyond the core's
-	noteClock   func() time.Time // tests
-	pushKey     string           // its VAPID public key
-	io          *IOHook          // live I/O configuration (ioconfig.go); nil: none
-	params      *ParamHook       // IO-Link device parameters (params.go); nil: none
-	staging     ioStaging        // its staged candidates
-	hmi         fs.FS
-	alarms      *alarm.Engine
-	shelveTimes []time.Duration
-	tagWriter   func(name string, value any) error
-	subRules    []SubstituteRule // Options.Substitutes
-	subLog      *SubstituteLog   // Options.SubstituteLog
-	alarmLog    *AlarmLog        // Options.AlarmLog
+	rt             *runtime.Runtime
+	interval       time.Duration
+	authToken      string
+	policy         *auth.Policy      // Options.Auth; nil without an auth: block
+	services       map[string]string // service token name (lowercased) → secret
+	allowHosts     map[string]bool
+	onlineEdits    bool
+	drivers        func() []DriverStatus
+	auditCopy      func() audit.CopyStatus
+	cluster        interface{ Status() leader.Status }
+	historian      string
+	historyFn      func() *ProgramHistory
+	sourcesAt      func(sha string) (map[string]string, error)
+	paramWB        *ParamWriteBack // parameter write-back (#718); nil: off
+	push           *pushService    // Web Push subscriptions (push.go); nil: off
+	notes          *notes.Store    // operator notes, standing alone (notes.go)
+	notesLog       *NotesLog       // a pair's notes (notes.go)
+	mounts         []Mount
+	frameHooks     []FrameHook
+	shown          map[string]bool  // permissions /api/me lists beyond the core's
+	noteClock      func() time.Time // tests
+	pushKey        string           // its VAPID public key
+	io             *IOHook          // live I/O configuration (ioconfig.go); nil: none
+	params         *ParamHook       // IO-Link device parameters (params.go); nil: none
+	staging        ioStaging        // its staged candidates
+	hmi            fs.FS
+	alarms         *alarm.Engine
+	shelveTimes    []time.Duration
+	tagWriter      func(name string, value any) error
+	fieldTagWriter func(context.Context, string, any) (bool, error)
+
+	subRules []SubstituteRule // Options.Substitutes
+	subLog   *SubstituteLog   // Options.SubstituteLog
+	alarmLog *AlarmLog        // Options.AlarmLog
 	// ack links (#715, acklink.go): Options.AckLinks, AckURL, AckLinkSignIn
 	ackLinks      *acklink.Keyring
 	ackURL        string
@@ -802,6 +807,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.alarms = opts[0].Alarms
 		s.shelveTimes = opts[0].AlarmShelveTimes
 		s.tagWriter = opts[0].TagWriter
+		s.fieldTagWriter = opts[0].FieldTagWriter
 		s.subRules = opts[0].Substitutes
 		s.subLog = opts[0].SubstituteLog
 		s.alarmLog = opts[0].AlarmLog
@@ -1016,6 +1022,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/alarms/in-service", s.audited("alarm.in-service", inServiceTarget, s.handleInService))
 	mux.HandleFunc("GET /api/stream", s.handleStream)
 	mux.Handle("POST /api/tags", s.audited("tag.write", s.tagTarget, s.handleWriteTag))
+	mux.HandleFunc("GET /api/write-access", s.handleWriteAccess)
 	mux.HandleFunc("GET /api/program", s.handleGetProgram)
 	mux.Handle("PUT /api/program", s.audited("program.edit", s.programTarget, s.handlePutProgram))
 	mux.Handle("POST /api/program/rollback", s.audited("program.rollback", s.rollbackTarget, s.handleRollback))
@@ -2101,6 +2108,19 @@ func nonNilStrings(s []string) []string {
 // else asks Authorize for its own permission.
 func (s *Server) AuthorizeWrite(r *http.Request) (int, string) { return s.authorizeWrite(r) }
 
+func (s *Server) handleWriteAccess(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.authToken == "" {
+		http.Error(w, "Nautilus has no write token configured", http.StatusUnauthorized)
+		return
+	}
+	if code, msg := s.authorizeWrite(r); code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) authorizeWrite(r *http.Request) (int, string) {
 	if s.policy != nil {
 		// The audit seam has checked the route's own permission (and a
@@ -2220,17 +2240,14 @@ func (s *Server) handleWriteTag(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.tagWriter != nil {
-		if err := s.tagWriter(req.Name, req.Value); err != nil {
-			code := http.StatusBadGateway
-			var hs interface{ HTTPStatus() int }
-			if errors.As(err, &hs) {
-				code = hs.HTTPStatus()
-			}
-			http.Error(w, err.Error(), code)
+		respondTagWrite(w, s.tagWriter(req.Name, req.Value))
+		return
+	}
+	if s.fieldTagWriter != nil {
+		if owned, err := s.fieldTagWriter(r.Context(), req.Name, req.Value); owned {
+			respondTagWrite(w, err)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
-		return
 	}
 	// A member write — a dotted name, or an object payload merging into a
 	// struct tag — resolves through the tag's own StructDef and is
@@ -2291,6 +2308,19 @@ func (s *Server) handleWriteTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.frontDoor(w, req, true, s.principalOf(r))
+}
+
+func respondTagWrite(w http.ResponseWriter, err error) {
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	code := http.StatusBadGateway
+	var hs interface{ HTTPStatus() int }
+	if errors.As(err, &hs) {
+		code = hs.HTTPStatus()
+	}
+	http.Error(w, err.Error(), code)
 }
 
 // frontDoor applies one write through the runtime's front door

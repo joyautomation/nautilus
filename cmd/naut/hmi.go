@@ -17,6 +17,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/hmicheck"
+	"github.com/joyautomation/nautilus/internal/nbhmi"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/server"
@@ -128,6 +129,12 @@ func printBuildWarnings(w io.Writer, prefix string, warnings []string) {
 
 const hmiUsage = `usage: naut hmi build [-o dir] [project]
        naut hmi scheme [-update] [-area id] [project]   (a process scheme from plant.yaml)
+       naut hmi import-nb --out dir source-directory
+       naut hmi export-nb --out dir [--bindings tags.json] screen.mimic.json
+       naut hmi nb-inspect package.pkg
+       naut hmi nb-build --offline [--target NB10W-TW01B] --reference seed.pkg --out test.pkg project
+       naut hmi nb-probe --endpoint ipv4[:port]
+       naut hmi nb-download --endpoint ipv4[:port] package.pkg
 
 Build the project's operator screen the way naut run serves it, with no
 Node and no npm, and say what's wrong with it: the app server.hmi names (a
@@ -136,12 +143,48 @@ a page for each *.mimic.json. Imports resolve against the packages naut
 carries: ` + "svelte, @joyautomation/nautilus-hmi, @joyautomation/nautilus-hmi-3d, three, @threlte/core and @threlte/extras" + `.
 
   -o dir   also write the built files there (for any static host)
+
+import-nb converts an NB-Designer DBVersion 137 source directory to a
+Nautilus project. The destination must be new.
+
+export-nb creates a new NB10W screen model from a Nautilus mimic. It
+requires explicit NB bit addresses for live tag bindings.
+
+nb-inspect validates the structure of an NB10W user project and lists its
+compiled screens.
+
+nb-build --offline builds an experimental NB10W-TW01B package for Omron's
+offline simulator with text, vector shapes, BMP/PNG/JPEG/WebP images,
+navigation, local decimal inputs, and LB or CIO lamps and toggle
+switches. Decimal inputs and toggles support the stock confirmation dialog.
+
+nb-probe reads an Omron panel's version over Ethernet.
+nb-download transfers an NB10W-TW01B user project and its required runtime
+resources over Ethernet. Both commands default to UDP port 21845.
 `
 
 // runHMI is `naut hmi`.
 func runHMI(args []string) int {
 	if len(args) > 0 && args[0] == "scheme" {
 		return runHMIScheme(args[1:])
+	}
+	if len(args) > 0 && args[0] == "import-nb" {
+		return runHMIImportNB(args[1:])
+	}
+	if len(args) > 0 && args[0] == "export-nb" {
+		return runHMIExportNB(args[1:])
+	}
+	if len(args) > 0 && args[0] == "nb-inspect" {
+		return runHMIInspectNB(args[1:])
+	}
+	if len(args) > 0 && args[0] == "nb-build" {
+		return runHMIBuildNB(args[1:])
+	}
+	if len(args) > 0 && args[0] == "nb-probe" {
+		return runHMINBNetwork(args[1:], false)
+	}
+	if len(args) > 0 && args[0] == "nb-download" {
+		return runHMINBNetwork(args[1:], true)
 	}
 	if len(args) == 0 || args[0] != "build" {
 		fmt.Fprint(os.Stderr, hmiUsage)
@@ -190,6 +233,28 @@ func runHMI(args []string) int {
 	}
 	fmt.Printf("built %s: %s (%s), %s, %d Svelte files compiled, in %s\n", src, plural(len(res.Pages), "page"),
 		strings.Join(res.Pages, " "), plural(len(res.Warnings), "warning"), res.Compiled, res.Took.Round(100*time.Millisecond))
+	return 0
+}
+
+func runHMIImportNB(args []string) int {
+	fl := flag.NewFlagSet("naut hmi import-nb", flag.ContinueOnError)
+	fl.SetOutput(os.Stderr)
+	fl.Usage = func() { fmt.Fprintln(os.Stderr, "usage: naut hmi import-nb --out dir source-directory") }
+	out := fl.String("out", "", "create a Nautilus project in this new directory")
+	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+	if *out == "" || fl.NArg() != 1 {
+		fl.Usage()
+		return 2
+	}
+	result, err := nbhmi.Import(fl.Arg(0), *out)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut hmi import-nb:", err)
+		return 1
+	}
+	fmt.Printf("imported %s: %d windows, %d components, %d PLC tags into %s\n",
+		result.Source, result.Windows, result.Components, result.Tags, *out)
 	return 0
 }
 

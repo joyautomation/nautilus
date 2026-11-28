@@ -38,7 +38,7 @@ in rec {
   naut = pkgs.buildGoModule {
     pname = "nautilus";
     inherit version src;
-    vendorHash = "sha256-h8gsxL2uDNnx2MwolD+cgOF1NgExZE6EB7TPaMCVJn4=";
+    vendorHash = "sha256-NsH4Rath/Y/EG8ZfP/F/X12ljfiibxetqNzZPrmTc3s=";
     subPackages = [ "cmd/naut" ];
     env.CGO_ENABLED = 0;
     ldflags = [ "-s" "-w" ];

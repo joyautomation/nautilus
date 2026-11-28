@@ -38,6 +38,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/nautilus/internal/nbfins"
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/internal/writable"
 	nio "github.com/joyautomation/nautilus/io"
@@ -112,6 +113,7 @@ type Manifest struct {
 	// devices is Devices resolved against profiles/ (ReadManifest).
 	devices   *devbind.Set     `yaml:"-"`
 	plant     *plant.Plant     `yaml:"-"`
+	NBFINS    *nbfins.Config   `yaml:"nb-fins"`
 	Sparkplug *SparkplugConfig `yaml:"sparkplug"`
 	OPCUA     *OPCUAConfig     `yaml:"opcua"`
 	// Channels are the communication channels the programs' READ and
@@ -1928,13 +1930,19 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		})
 	}
 
+	nbDriver, err := buildNBFINS(&m)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Tags, err = tagDefs(m.Tags); err != nil {
 		return nil, err
 	}
 	opts.Tags = append(opts.Tags, gvlTags(libs, opts.Tags)...)
 	opts.Meta = applyTagMeta(opts.Tags, m.TagMeta)
 	var drivers []nio.NamedDriver
-	if opts.Driver, drivers, err = buildDrivers(fsys, m); err != nil {
+	if nbDriver != nil {
+		opts.Driver = nbDriver
+	} else if opts.Driver, drivers, err = buildDrivers(fsys, m); err != nil {
 		return nil, err
 	}
 	if opts.Driver, err = pairRuntimeStatus(opts.Driver, taskNames(opts)); err != nil {
@@ -2158,6 +2166,29 @@ func (p *Project) TLSFiles() (cert, key string) {
 		return "", ""
 	}
 	return p.tls.Cert, p.tls.Key
+}
+
+func buildNBFINS(m *Manifest) (*nbfins.Driver, error) {
+	if m.NBFINS == nil {
+		return nil, nil
+	}
+	if !reflect.DeepEqual(m.Driver, DriverConfig{}) || len(m.Drivers) != 0 {
+		return nil, fmt.Errorf("nb-fins cannot be combined with driver or drivers")
+	}
+	if m.devices.Len() > 0 {
+		return nil, fmt.Errorf("nb-fins cannot be combined with devices")
+	}
+	var bindings []nbfins.Binding
+	for i := range m.Tags {
+		tag := &m.Tags[i]
+		name := strings.ToUpper(tag.Name)
+		if strings.HasPrefix(name, "NB_CIO_") || strings.HasPrefix(name, "NB_FINS_") {
+			tag.Role = "input"
+			tag.Init = false
+			bindings = append(bindings, nbfins.Binding{Tag: name, Alias: tag.Alias})
+		}
+	}
+	return nbfins.New(*m.NBFINS, bindings)
 }
 
 // BuiltHMIDir is where `naut build` puts the HMI it built into a

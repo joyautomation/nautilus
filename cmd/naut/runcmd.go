@@ -269,6 +269,21 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fmt.Fprintln(os.Stderr, "naut run:", err)
 		return 1
 	}
+	sopts := proj.Server
+	if tok := os.Getenv("NAUTILUS_TOKEN"); tok != "" {
+		sopts.AuthToken = tok
+	}
+	if driver, ok := proj.Runtime.Driver.(interface {
+		Writable() bool
+		WriteTag(context.Context, string, any) (bool, error)
+	}); ok {
+		if driver.Writable() && sopts.AuthToken == "" {
+			fmt.Fprintln(os.Stderr, "naut run: nb-fins.write-allow requires NAUTILUS_TOKEN")
+			return 1
+		}
+		sopts.FieldTagWriter = driver.WriteTag
+	}
+
 	// HTTPS (#708, server.tls): the certificate, re-read on renewal. Loaded
 	// first, so a bad one refuses the start before the pair or the I/O.
 	addr := proj.Addr
@@ -530,10 +545,6 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 	// Started once the tag API's server exists (below): under an auth:
 	// block it decides and journals the node's command writes.
 
-	sopts := proj.Server
-	if tok := os.Getenv("NAUTILUS_TOKEN"); tok != "" {
-		sopts.AuthToken = tok
-	}
 	// The auth: block (#708) and its service tokens' secrets, each from
 	// NAUTILUS_TOKEN_<NAME>: one that is unset, or shared, refuses to start
 	// rather than run with a token nobody can present or two that look
