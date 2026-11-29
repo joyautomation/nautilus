@@ -197,7 +197,7 @@ END_PROGRAM
 func TestEIPWiringRefusals(t *testing.T) {
 	addr := "127.0.0.1:1"
 	for name, c := range map[string]struct{ wiring, want string }{
-		"host on a source": {strings.Replace(logixWiring, "sources: { plc: { driver: line-plc } }\n    fill: { from: plc, member: Plc", "sources: { plc: { driver: line-plc, host: 10.0.0.9 } }\n    fill: { from: plc, member: Plc", 1), "a controller of each instance's own"},
+		"host on a source":  {strings.Replace(logixWiring, "sources: { plc: { driver: line-plc } }\n    fill: { from: plc, member: Plc", "sources: { plc: { driver: line-plc, host: 10.0.0.9 } }\n    fill: { from: plc, member: Plc", 1), "a controller of each instance's own"},
 		"address in a fill": {strings.Replace(logixWiring, "SpeedSP: { both: plc }", "SpeedSP: { both: plc, tag: X }", 1), "its address is the fill's tag and its member path"},
 		"to: in a fill":     {strings.Replace(logixWiring, "SpeedSP: { both: plc }", "SpeedSP: { to: plc }", 1), "a member the peer fills is from:"},
 		"no extend":         {strings.Replace(logixWiring, "  - type: Wrapped\n    params: { tag: null }\n    sources: { plc: { driver: line-plc } }\n    fill: { from: plc, member: Plc, tag: \"{tag}\" }", "  - type: Wrapped\n    params: { tag: null }\n    sources: { plc: { driver: line-plc } }\n    fill: { from: plc, tag: \"{tag}\" }", 1), "must extend the peer's type"},
@@ -211,7 +211,6 @@ func TestEIPWiringRefusals(t *testing.T) {
 		})
 	}
 }
-
 
 // A both: member's bound is three polls of the class it is read in (the
 // fill's, for a member the fill brings), and its re-arm companion is its

@@ -135,8 +135,8 @@ type Member struct {
 	// driver's binding to name (Modbus address, EtherNet/IP tag, OPC UA
 	// node). nil when not given.
 	Read, Write map[string]any
-	Unit  string
-	Desc  string
+	Unit        string
+	Desc        string
 	// Addr are the driver's own keys (table, address, format, ...).
 	Addr map[string]any
 
