@@ -157,6 +157,9 @@ type Tags struct {
 	// watch counts the both: leaves in flight or refused, which the scan's
 	// bothTick looks at (instance_push.go). Under mu.
 	watch int
+	// newCmds are the both: leaves the last push handed as new commands
+	// (takeNewCommands). Under mu.
+	newCmds []string
 }
 
 // tagVal is one stored tag: its value and the store generation at which

@@ -149,20 +149,19 @@ func TestWiringResolvesDriversByName(t *testing.T) {
       SpeedSP: { both: plc }
 `
 	}
-	// A modbus entry named line-plc is still a field device.
+	// A modbus entry named line-plc is a Modbus source: the format takes
+	// both: on any driver that writes, and this build binds it on
+	// EtherNet/IP only (Modbus in a follow-up of slice 12).
 	err := readWiring(t, both("drivers:\n  - { type: modbus, name: line-plc }\n", "line-plc"), nil)
-	if err == nil || !strings.Contains(err.Error(), `source "plc" is a modbus field device`) {
-		t.Errorf("both: on a modbus entry named like a controller must be refused: %v", err)
+	if err == nil || !strings.Contains(err.Error(), `member "SpeedSP": both: on a modbus source arrives in a follow-up of #1458 slice 12`) {
+		t.Errorf("both: on a modbus entry named like a controller must be fenced: %v", err)
 	}
-	// An eip entry passes the format's checks, and this build refuses it
-	// as not wired yet (slice 12), both: with it.
+	// An eip entry, by its name or the bare type, takes both:.
 	for _, tc := range []struct{ entry, name string }{
 		{"drivers:\n  - { type: eip, name: line-plc, host: 192.0.2.1, manifest: eip.yaml }\n", "line-plc"},
-		{"", "eip"}, // a bare driver type needs no entry
+		{"", "eip"}, // a bare driver type needs no entry here
 	} {
-		err = readWiring(t, both(tc.entry, tc.name), nil)
-		if err == nil || !strings.Contains(err.Error(), `source "plc" uses the eip driver: this build runs struct wiring on Modbus and OPC UA only`) ||
-			!strings.Contains(err.Error(), `member "SpeedSP": both: is for a peer controller, which this build does not wire yet`) {
+		if err = readWiring(t, both(tc.entry, tc.name), nil); err != nil {
 			t.Errorf("both: on eip (%s): %v", tc.name, err)
 		}
 	}

@@ -1177,7 +1177,7 @@
         },
         "both": {
           "type": "string",
-          "description": "Read and written, on a peer controller's driver only (eip, sparkplug-host)."
+          "description": "Read and written on this source, on any driver that writes. After a write the member shows the written value until the device shows it; if it has not within three polls, ACCEPTED(<path>) is FALSE."
         },
         "memory": {
           "enum": [
@@ -1197,6 +1197,34 @@
         "event": {
           "type": "boolean",
           "description": "On a `to:`: a command that must never be sent twice; the first value after a gate reopen, takeover or reconnect is a baseline."
+        },
+        "read": {
+          "description": "On a `both:`: the read address, when it is not the write address (the read-back of the same quantity). A scalar is the driver's main address key (Modbus address, EtherNet/IP tag, OPC UA node); a mapping gives the driver's keys.",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "object"
+            }
+          ]
+        },
+        "write": {
+          "description": "On a `both:`: the write address, when it is not the read address. A scalar is the driver's main address key; a mapping gives the driver's keys.",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "object"
+            }
+          ]
         },
         "unit": {
           "type": "string"

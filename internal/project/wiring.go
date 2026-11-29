@@ -252,7 +252,24 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 	for _, in := range set.Instances {
 		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}}
 		for _, mem := range in.Members {
-			def.Members[mem.Path] = runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			md := runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			if mem.Kind == wiring.Both {
+				// The in-flight hold (design §8): three polls of the class
+				// the member is read in, and the companion of its
+				// connection, whose return re-arms a refused write.
+				for _, c := range in.Conns {
+					if c.Source != mem.Source {
+						continue
+					}
+					if c.Shared {
+						md.Online = m.sharedCompanion(c)
+					} else {
+						md.Online = c.Online()
+					}
+					md.AcceptWithin = 3 * m.bothPollRate(in, mem, c)
+				}
+			}
+			def.Members[mem.Path] = md
 		}
 		if len(in.Conns) > 1 {
 			// Several connections: each keeps its own companion, and
@@ -261,7 +278,7 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 			def.Online = in.Name + "__Online"
 			for _, c := range in.Conns {
 				if c.Shared {
-					name := m.sharedOPCUACompanion(c.Driver)
+					name := m.sharedCompanion(c)
 					if ir.SameName(name, def.Online) {
 						return nil, fmt.Errorf("instance %s: source %s shares driver %s, whose companion %s is the name of the instance's combined companion: rename the driver", in.Name, c.Source, c.Driver, name)
 					}
@@ -282,15 +299,20 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 				// The driver's own companion, one for every instance on it:
 				// declared here unless the project (an import's tag file)
 				// or another instance already did.
-				name := m.sharedOPCUACompanion(c.Driver)
+				name := m.sharedCompanion(c)
+				declared := false
 				for _, t := range m.Tags {
-					if ir.SameName(t.Name, name) && (!strings.EqualFold(t.Role, "input") || !strings.EqualFold(t.Type, "BOOL")) {
-						return nil, fmt.Errorf("instance %s: its shared OPC UA session's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, name, t.Role, t.Type)
+					if !ir.SameName(t.Name, name) {
+						continue
 					}
+					if !strings.EqualFold(t.Role, "input") || !strings.EqualFold(t.Type, "BOOL") && t.Type != "" {
+						return nil, fmt.Errorf("instance %s: its shared %s's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, sharedKind(c), name, t.Role, t.Type)
+					}
+					declared = true // an import's tag file declares the eip companion
 				}
-				if _, dup := taken[ir.NameKey(name)]; !dup {
-					taken[ir.NameKey(name)] = "the shared OPC UA session's companion"
-					out = append(out, TagConfig{Name: name, Role: "input", Type: "BOOL", Desc: c.Driver + ": the OPC UA server answers"})
+				if _, dup := taken[ir.NameKey(name)]; !dup && !declared {
+					taken[ir.NameKey(name)] = "the shared connection's companion"
+					out = append(out, TagConfig{Name: name, Role: "input", Type: "BOOL", Desc: c.Driver + ": " + sharedWhat(c) + " answers"})
 				}
 				continue
 			}
@@ -412,7 +434,40 @@ func withWired(configs, raw []DriverConfig, set *wirebind.Set) ([]DriverConfig, 
 			out[at].wired = set
 		}
 	}
+	out, err := withWiredEIP(out, set)
+	if err != nil {
+		return nil, err
+	}
 	return withWiredOPCUA(out, raw, set)
+}
+
+// eipEntry is the eip entry a source's driver: names: by name, or by the
+// type when the project has exactly one.
+func eipEntry(configs []DriverConfig, names []string, drv string) (int, error) {
+	for i, n := range names {
+		if strings.EqualFold(n, drv) && configs[i].Name != "" {
+			if !strings.EqualFold(configs[i].Type, "eip") {
+				return 0, fmt.Errorf("driver: %s is a %s driver; an EtherNet/IP source names an eip entry", drv, configs[i].Type)
+			}
+			return i, nil
+		}
+	}
+	if !strings.EqualFold(drv, "eip") {
+		return 0, fmt.Errorf("driver: %s is not an eip entry of drivers:", drv)
+	}
+	at := -1
+	for i, c := range configs {
+		if strings.EqualFold(c.Type, "eip") {
+			if at >= 0 {
+				return 0, fmt.Errorf("driver: eip, and the project has more than one eip driver: name the drivers: entry instead")
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return 0, fmt.Errorf("driver: eip, and the project has no eip driver: add a drivers: entry with the controller's host and its imported manifest (naut eip import)")
+	}
+	return at, nil
 }
 
 // wiredOwns says whether a connection's driver: names the driver d (named
