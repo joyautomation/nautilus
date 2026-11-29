@@ -1,5 +1,3 @@
-//go:build !js
-
 package server
 
 // Equipment out of service (#715 PR 5):
@@ -17,13 +15,11 @@ package server
 // both go through the operator-intent log, as a shelve does.
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/joyautomation/nautilus/lang/ir"
-	"github.com/joyautomation/nautilus/oplog"
 )
 
 func (s *Server) handleOutOfServiceList(w http.ResponseWriter, r *http.Request) {
@@ -116,14 +112,7 @@ func (s *Server) handleOutOfService(w http.ResponseWriter, r *http.Request) {
 	}
 	by := s.recordBy(r, req.By)
 	if s.alarmLog != nil {
-		if s.refuseAlarmBeforeRestore(w) {
-			return
-		}
-		if err := s.alarms.CheckOutOfService(req.Equipment, until, req.Reason); err != nil {
-			http.Error(w, err.Error(), alarmErrStatus(err))
-			return
-		}
-		s.oosThroughLog(w, r, oplog.Entry{Kind: oplog.KindOutOfService, ID: req.Equipment, Until: until.UnixMilli(), Reason: req.Reason, By: by})
+		s.oosStartViaLog(w, r, req, until, by)
 		return
 	}
 	if err := s.alarms.TakeOutOfService(req.Equipment, until, by, req.Reason); err != nil {
@@ -155,14 +144,7 @@ func (s *Server) handleInService(w http.ResponseWriter, r *http.Request) {
 	w = ackScope{w, may, mayNot}
 	by := s.recordBy(r, req.By)
 	if s.alarmLog != nil {
-		if s.refuseAlarmBeforeRestore(w) {
-			return
-		}
-		if err := s.alarms.CheckInService(req.Equipment); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		s.oosThroughLog(w, r, oplog.Entry{Kind: oplog.KindInService, ID: req.Equipment, By: by})
+		s.inServiceViaLog(w, r, req, by)
 		return
 	}
 	if err := s.alarms.ReturnToService(req.Equipment, by); err != nil {
@@ -170,21 +152,6 @@ func (s *Server) handleInService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeOutOfService(w, req.Equipment)
-}
-
-// oosThroughLog proposes an out-of-service or in-service entry, checked
-// already against the leader's engine.
-func (s *Server) oosThroughLog(w http.ResponseWriter, r *http.Request, e oplog.Entry) {
-	if s.refuseAlarmWithoutMajority(w) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), substituteProposeWait)
-	defer cancel()
-	if _, err := s.proposeFor(ctx, r, e, true, s.alarmLog.node.Propose); err != nil {
-		unknownOutcome(w, err)
-		return
-	}
-	s.writeOutOfService(w, e.ID)
 }
 
 // ackScope carries an in-service request's per-alarm ack scope to its

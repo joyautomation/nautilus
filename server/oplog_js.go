@@ -24,10 +24,9 @@ type (
 
 func newUnknowns(func(audit.Entry)) *unknowns { return &unknowns{} }
 
-func (s *Server) observeLogs()                     {}
-func (s *Server) bindSessionLog(*SessionLog)       {}
-func (s *Server) mountNotes(*http.ServeMux)        {}
-func (s *Server) mountOutOfService(*http.ServeMux) {}
+func (s *Server) observeLogs()               {}
+func (s *Server) bindSessionLog(*SessionLog) {}
+func (s *Server) mountNotes(*http.ServeMux)  {}
 
 func (*AlarmLog) LinkSpent(string) bool { return false }
 
@@ -43,3 +42,8 @@ func (s *Server) alarmAckThroughLogAs(http.ResponseWriter, *http.Request, []stri
 }
 func (s *Server) shelveThroughLog(http.ResponseWriter, *http.Request, string, time.Time, string, string) {
 }
+
+// A playground has no replicated log: out of service applies to the local
+// alarm engine (outofservice.go), and these never run.
+func (s *Server) oosStartViaLog(http.ResponseWriter, *http.Request, oosRequest, time.Time, string) {}
+func (s *Server) inServiceViaLog(http.ResponseWriter, *http.Request, inServiceRequest, string)     {}
