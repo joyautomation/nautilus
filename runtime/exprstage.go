@@ -121,25 +121,33 @@ type exprStage struct {
 	// wrefs are the leaves the units' WRITTEN() calls ask about, by id
 	// (exprwritten.go).
 	wrefs []writtenRef
+	// arefs are the leaves the units' ACCEPTED() calls ask about, by id.
+	arefs []writtenRef
 }
 
 // exprHost is what the units' VM reads: the scan's snapshot of every tag the
 // expressions read, by read slot.
 type exprHost struct {
-	store   *Tags
-	idx     map[string]int // as the program spells a global → read slot
-	keys    []string       // the store's spelling, per read slot
-	vals    []ir.Value
-	have    []bool
-	own     []bool     // vals[i] is bufs[i] this scan
-	bufs    []ir.Value // a private copy of a root the stage writes
-	written []bool     // each WRITTEN() leaf's flag, by id, as of the snapshot
-	divZero bool
+	store    *Tags
+	idx      map[string]int // as the program spells a global → read slot
+	keys     []string       // the store's spelling, per read slot
+	vals     []ir.Value
+	have     []bool
+	own      []bool     // vals[i] is bufs[i] this scan
+	bufs     []ir.Value // a private copy of a root the stage writes
+	written  []bool     // each WRITTEN() leaf's flag, by id, as of the snapshot
+	accepted []bool     // each ACCEPTED() leaf's flag, by id, likewise
+	divZero  bool
 }
 
 // LeafWritten answers WRITTEN(<path>) from the scan's snapshot.
 func (h *exprHost) LeafWritten(id int) bool {
 	return id >= 0 && id < len(h.written) && h.written[id]
+}
+
+// LeafAccepted answers ACCEPTED(<path>) from the scan's snapshot.
+func (h *exprHost) LeafAccepted(id int) bool {
+	return id < 0 || id >= len(h.accepted) || h.accepted[id]
 }
 
 func (h *exprHost) ReadGlobal(name string) (ir.Value, error) {
@@ -390,6 +398,8 @@ func (ex *exprSet) compile(src string, opts st.LowerOpts, t *Tags) (*exprStage, 
 	}
 	var wrefs []writtenRef
 	opts.Written = writtenResolver(func(root string) (*instInfo, error) { return t.instanceOf(root), nil }, &wrefs)
+	var arefs []writtenRef
+	opts.Accepted = acceptedResolver(func(root string) (*instInfo, error) { return t.instanceOf(root), nil }, &arefs)
 	low, err := st.LowerWithOpts(combined, opts)
 	if err != nil {
 		if le, ok := st.AsLowerError(err); ok {
@@ -404,7 +414,7 @@ func (ex *exprSet) compile(src string, opts st.LowerOpts, t *Tags) (*exprStage, 
 	}
 	shared := *low
 	shared.Slots = append([]ir.VarSlot(nil), low.Slots...)
-	s := &exprStage{units: make([]*ir.Program, len(ex.units)), slots: make([]int, len(ex.units)), unitRoot: make([]int, len(ex.units)), tagReads: make([][]int, len(ex.units)), zeros: make([]ir.Value, len(ex.units)), wrefs: wrefs}
+	s := &exprStage{units: make([]*ir.Program, len(ex.units)), slots: make([]int, len(ex.units)), unitRoot: make([]int, len(ex.units)), tagReads: make([][]int, len(ex.units)), zeros: make([]ir.Value, len(ex.units)), wrefs: wrefs, arefs: arefs}
 	assigns := make([]*ir.Assign, len(ex.units))
 	for i, stmt := range low.Body {
 		a, ok := stmt.(*ir.Assign)
@@ -461,6 +471,7 @@ func (ex *exprSet) compile(src string, opts st.LowerOpts, t *Tags) (*exprStage, 
 	n := len(h.keys)
 	h.vals, h.have, h.own, h.bufs = make([]ir.Value, n), make([]bool, n), make([]bool, n), make([]ir.Value, n)
 	h.written = make([]bool, len(wrefs))
+	h.accepted = make([]bool, len(arefs))
 	at := map[int]int{}
 	for i, ri := range s.unitRoot {
 		k, ok := at[ri]
@@ -503,6 +514,9 @@ func (ex *exprSet) run(t *Tags, now time.Time, events []exprEvent) []exprEvent {
 	}
 	for i, w := range s.wrefs {
 		h.written[i] = w.in.push[w.leaf].written
+	}
+	for i, a := range s.arefs {
+		h.accepted[i] = !a.in.push[a.leaf].refused
 	}
 	for i := range ex.units {
 		u := &ex.units[i]

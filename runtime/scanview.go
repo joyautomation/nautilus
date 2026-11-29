@@ -128,6 +128,7 @@ func (v *scanView) commit() {
 			// What the program assigned is written in this leadership,
 			// the value it already held included (instance_push.go).
 			v.store.markMaskWrittenLocked(in, m)
+			v.store.keepRefusedLocked(in)
 			if m != nil {
 				m.reset()
 			}

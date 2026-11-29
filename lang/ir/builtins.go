@@ -122,6 +122,22 @@ func WrittenFn(host Host, args []Value) (Value, error) {
 	return BoolVal(ok && lw.LeafWritten(int(args[0].I))), nil
 }
 
+// LeafAccepted is an optional Host extension: the expression stage's answer
+// to ACCEPTED(<path>), by the leaf id the path resolved to when the
+// expression compiled (st.LowerOpts.Accepted).
+type LeafAccepted interface {
+	LeafAccepted(id int) bool
+}
+
+// AcceptedFn is the HostFn of an expression's ACCEPTED(<path>): args[0] is
+// the leaf id. A host that cannot answer says TRUE: nothing is known to
+// have been refused. It is no entry of Builtins, so a program never has
+// ACCEPTED.
+func AcceptedFn(host Host, args []Value) (Value, error) {
+	la, ok := host.(LeafAccepted)
+	return BoolVal(!ok || la.LeafAccepted(int(args[0].I))), nil
+}
+
 func registerHostBuiltins() {
 	RegisterBuiltin(BuiltinSig{
 		Name:   "FIRST_SCAN",

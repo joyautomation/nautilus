@@ -242,6 +242,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		if r.leading {
 			// Stepping down: forces belong to the active controller only.
 			r.dropForces("lost leadership")
+			r.tags.holdEvents() // an event: baseline from this leadership is stale
 			// A takeover a program never scanned after is spent: a resume
 			// in the same term is no takeover (Sonnet, #1350).
 			r.clearTakeovers()

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -119,6 +120,16 @@ type MemberDef struct {
 	// A struct or array entry gives it to every leaf beneath that has no
 	// entry of its own.
 	Initial bool
+	// AcceptWithin bounds a MemberBoth's in-flight hold (instance_push.go):
+	// a command the peer has not shown this long after a push handed it
+	// over is refused. Zero is DefaultAcceptWithin; under MinAcceptWithin
+	// is raised to it. The wiring gives three polls of the leaf's class.
+	AcceptWithin time.Duration
+	// Online names the companion of the connection a MemberBoth is read
+	// through (a BOOL tag, "P101__Online"): when it goes FALSE to TRUE, a
+	// refused leaf is re-armed once, since the write may have been lost to
+	// the outage. "" for none.
+	Online string
 }
 
 // InstanceDef is what makes a tag an instance. Experimental.
@@ -362,10 +373,14 @@ type instInfo struct {
 	lead       []bool
 	push       []pushLeaf
 	pushLooked bool
-	pushGen    uint64
-	now        []bool
-	firstNow   []int
-	sub        [][]int // per key, the keys nested beneath it
+	// eventHold: this controller stepped down since a push last looked at the
+	// instance, so its event: leaves' baselines are stale until the next look
+	// (a takeover clears them; a resume keeps them). Under Tags.mu.
+	eventHold bool
+	pushGen   uint64
+	now       []bool
+	firstNow  []int
+	sub       [][]int // per key, the keys nested beneath it
 }
 
 type instKey struct {
@@ -498,6 +513,12 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		node.ownInit = m.Initial
 		if m.Event && m.Kind != MemberTo {
 			return nil, fmt.Errorf("instance %s: member %s: Event is for a MemberTo, and this one is %s", d.Name, p, m.Kind)
+		}
+		if (m.AcceptWithin != 0 || m.Online != "") && m.Kind != MemberBoth {
+			return nil, fmt.Errorf("instance %s: member %s: AcceptWithin and Online are for a MemberBoth, and this one is %s", d.Name, p, m.Kind)
+		}
+		if m.AcceptWithin < 0 {
+			return nil, fmt.Errorf("instance %s: member %s: AcceptWithin %v is negative", d.Name, p, m.AcceptWithin)
 		}
 		switch {
 		case m.Kind == MemberExpr && strings.TrimSpace(m.Expr) == "":

@@ -810,6 +810,8 @@ func frontDoorStatus(err error) ua.StatusCode {
 		return ua.StatusBadLocked
 	case errors.Is(err, runtime.ErrSwitching):
 		return ua.StatusBadInvalidState // as a standby's: write on the new leader
+	case errors.Is(err, runtime.ErrNotRunning):
+		return ua.StatusBadInvalidState // not a never-writable member: press again
 	case errors.Is(err, ir.ErrOutOfRange):
 		return ua.StatusBadOutOfRange
 	case errors.Is(err, ir.ErrTypeMismatch):

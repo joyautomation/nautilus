@@ -747,3 +747,57 @@ func TestPushObjectForceCommandsOnlyWhatItNames(t *testing.T) {
 	wantHanded(t, p.d.last(t), "P101.Cmd.Start", true)
 	wantAbsent(t, p.d.last(t), "P101.Cmd.Stop", "P101.Cmd.SpeedRef")
 }
+
+// An outside write (API, OPC UA, HMI) to an event: leaf before the first scan
+// has shown it would be taken as its baseline and never sent: it is refused,
+// naming the cause, and the press made again after a scan goes out (#1521).
+func TestPushEventOutsideWriteBeforeFirstScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	errs := p.r.Tags().Write([]WriteOp{{Path: "P101.Cmd.Stop", Value: true}})
+	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) || !strings.Contains(errs[0].Error(), "try again") {
+		t.Fatalf("write before the first scan = %v, want ErrNotRunning", errs)
+	}
+	p.r.Scan()
+	wantAbsent(t, p.d.last(t), "P101.Cmd.Stop")
+	write(t, p.r, "P101.Cmd.Stop", true) // pressed again, now running
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+}
+
+// A force of an event: leaf before a scan has shown it is absorbed the same
+// way, so it is refused the same way (#1521).
+func TestPushEventForceBeforeFirstScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	if err := p.r.Tags().Force("P101.Cmd.Stop", true); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("force before the first scan = %v, want ErrNotRunning", err)
+	}
+}
+
+// A replica that led before and stepped down keeps its event baselines until
+// the takeover scan clears them, but the servers open on the lease alone: a
+// press in that gap is refused too, and goes out once a scan has run.
+func TestPushEventWriteAfterStepDownBeforeTakeoverScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), true)
+	p.r.Scan()
+	p.r.Scan()
+	p.lead.lead = false
+	p.r.Scan()         // steps down
+	p.lead.lead = true // the lease is won; no scan has run yet
+	errs := p.r.Tags().Write([]WriteOp{{Path: "P101.Cmd.Stop", Value: true}})
+	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) {
+		t.Fatalf("write after step-down before the takeover scan = %v, want ErrNotRunning", errs)
+	}
+	p.r.Scan() // the takeover scan
+	write(t, p.r, "P101.Cmd.Stop", true)
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+}
+
+// The acceptance runner sets a test's state through the lenient force before
+// any scan: that is no operator's press, and is not refused.
+func TestPushEventLenientForceBeforeFirstScanIsAllowed(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	if err := p.r.Tags().ForceLenient("P101.Cmd.Stop", true); err != nil {
+		t.Fatalf("lenient force before the first scan = %v, want nil", err)
+	}
+}

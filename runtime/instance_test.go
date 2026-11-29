@@ -210,6 +210,7 @@ func TestInstanceFrontDoorRefusesReadOnlyMembers(t *testing.T) {
 	wantPath(t, r, "P101.Fault", false)
 	wantPath(t, r, "P101.RunHours", 0.0) // the refused object wrote nothing
 
+	r.Scan() // an event: member takes a write once a scan has shown it (ErrNotRunning)
 	for _, tc := range []struct {
 		path string
 		v    any

@@ -72,6 +72,10 @@ type LowerOpts struct {
 	// by an expression that calls WRITTEN. FUNCTION and block bodies never
 	// have it.
 	Written func(path string) (int, error)
+	// Accepted, when set, gives the program body ACCEPTED(<path>), the
+	// expression stage's other built-in (one-struct-model §8): as Written,
+	// answered through ir.LeafAccepted, for a both: leaf.
+	Accepted func(path string) (int, error)
 }
 
 // Lower converts a parsed ST program into typed IR.
@@ -159,6 +163,7 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	l.peers = opts.Peers
 	l.warn = dedupWarn(opts.Warn)
 	l.written = opts.Written
+	l.accepted = opts.Accepted
 	// Seed the file's TYPE table with any the caller supplies (a separately
 	// compiled library), then resolve this file's own TYPE block. Both are
 	// in scope for the POUs below — a FUNCTION_BLOCK pin may name a UDT.
@@ -486,6 +491,7 @@ type lowerer struct {
 	warn            func(LowerWarning)        // optional; see LowerOpts.Warn
 	peers           []PeerProgram             // optional; the project's other programs, for diagnostics only
 	written         func(string) (int, error) // optional; LowerOpts.Written, this POU only (child never copies it)
+	accepted        func(string) (int, error) // optional; LowerOpts.Accepted, likewise
 	// returnSlot, when >= 0, marks the slot the bare function-name
 	// identifier should bind to inside a FUNCTION body so `Name := value`
 	// assigns the return value rather than failing as undeclared.
@@ -2048,7 +2054,10 @@ func (l *lowerer) lowerExpr(e Expression) (ir.Expr, error) {
 
 func (l *lowerer) lowerCallExpr(n *CallExpr) (ir.Expr, error) {
 	if l.written != nil && n.Callee == nil && strings.EqualFold(n.Name, WrittenName) {
-		return l.lowerWritten(n)
+		return l.lowerStageCall(n, WrittenName, l.written, ir.WrittenFn)
+	}
+	if l.accepted != nil && n.Callee == nil && strings.EqualFold(n.Name, AcceptedName) {
+		return l.lowerStageCall(n, AcceptedName, l.accepted, ir.AcceptedFn)
 	}
 	// User-defined FUNCTION dispatch — preferred over the (case-insensitive)
 	// builtin table so a user can shadow nothing accidentally with mixed
@@ -2075,8 +2084,8 @@ func (l *lowerer) lowerCallExpr(n *CallExpr) (ir.Expr, error) {
 			return nil, errName(n.Pos, n.Name, fmt.Errorf("FB instance %q can't be used as an expression — invoke it as a statement and read outputs (e.g. %s.Q)%s", n.Name, n.Name, hides))
 		}
 		hint := ir.ConversionHint(n.Name)
-		if strings.EqualFold(n.Name, WrittenName) {
-			hint = ": WRITTEN(<path>) is an expr: member's built-in, not a program's or a FUNCTION's"
+		if b, ok := StageBuiltin(n.Name); ok {
+			hint = ": " + b + "(<path>) is an expr: member's built-in, not a program's or a FUNCTION's"
 		}
 		return nil, errName(n.Pos, n.Name, fmt.Errorf("unknown function %q%s", n.Name, hint))
 	}
