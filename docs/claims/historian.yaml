@@ -141,8 +141,8 @@ claims:
       proxies GET /api/history* to the historian, and does so on any replica,
       leader or standby.
     source: "#serving-history-to-the-hmi"
-    tests: []
-    note: No test covers the /api/history proxy in the server package.
+    tests:
+      - go ./server TestHistoryProxiedOnLeaderAndStandby
 
   - id: HST-014
     claim: >-
