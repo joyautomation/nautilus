@@ -99,7 +99,7 @@ func ExprRefs(e Expression) []ExprRef {
 			if v.Callee != nil {
 				walk(v.Callee)
 			}
-			if isWrittenCall(v) {
+			if isStageCall(v) {
 				from := len(out)
 				walk(v.Args[0])
 				for i := from; i < len(out); i++ {
@@ -124,14 +124,37 @@ func ExprRefs(e Expression) []ExprRef {
 // §10). It is no name a program loses (LowerOpts.Written).
 const WrittenName = "WRITTEN"
 
-// isWrittenCall: the call is WRITTEN with one positional argument, the shape
-// lowering takes (any other shape is refused there).
-func isWrittenCall(v *CallExpr) bool {
-	return v.Callee == nil && strings.EqualFold(v.Name, WrittenName) && len(v.Args) == 1 && len(v.NamedArgs) == 0
+// AcceptedName is the expression stage's built-in ACCEPTED(<path>): FALSE
+// while the both: leaf at path is refused, its last command not shown by
+// the device within the bound (one-struct-model §8), else TRUE. It is no
+// name a program loses (LowerOpts.Accepted).
+const AcceptedName = "ACCEPTED"
+
+// StageBuiltins are the built-ins only an expr: member has: each reads the
+// push state of the leaf its argument names, never the leaf's value.
+var StageBuiltins = []string{WrittenName, AcceptedName}
+
+// StageBuiltin returns the stage built-in name (any case) spells, if it is
+// one.
+func StageBuiltin(name string) (string, bool) {
+	for _, b := range StageBuiltins {
+		if strings.EqualFold(name, b) {
+			return b, true
+		}
+	}
+	return "", false
 }
 
-// WrittenPath is the path WRITTEN's argument names ("P101.Cmd.Start",
-// "P101.Vals[2]"): a member chain with constant indices only.
+// isStageCall: the call is a stage built-in with one positional argument,
+// the shape lowering takes (any other shape is refused there).
+func isStageCall(v *CallExpr) bool {
+	_, ok := StageBuiltin(v.Name)
+	return v.Callee == nil && ok && len(v.Args) == 1 && len(v.NamedArgs) == 0
+}
+
+// WrittenPath is the path WRITTEN's (or ACCEPTED's) argument names
+// ("P101.Cmd.Start", "P101.Vals[2]"): a member chain with constant indices
+// only.
 func WrittenPath(e Expression) (string, bool) {
 	root, path, ok := refChain(e)
 	if !ok || root == nil || strings.Contains(path, wholeMark) {
@@ -140,9 +163,10 @@ func WrittenPath(e Expression) (string, bool) {
 	return ExprRef{Root: root.Name, Path: path}.Full(""), true
 }
 
-// lowerWritten lowers WRITTEN(<path>) in a program body that has it
-// (LowerOpts.Written): the path resolves now, to the id the host answers.
-func (l *lowerer) lowerWritten(n *CallExpr) (ir.Expr, error) {
+// lowerStageCall lowers WRITTEN(<path>) or ACCEPTED(<path>) in a program
+// body that has it (LowerOpts.Written, LowerOpts.Accepted): the path
+// resolves now, to the id the host answers.
+func (l *lowerer) lowerStageCall(n *CallExpr, builtin string, resolve func(string) (int, error), fn ir.HostFn) (ir.Expr, error) {
 	clash, name := "", ""
 	if _, k, ok := ir.Lookup(l.userFuncs, n.Name); ok {
 		clash, name = "FUNCTION", k
@@ -152,9 +176,13 @@ func (l *lowerer) lowerWritten(n *CallExpr) (ir.Expr, error) {
 		clash, name = "tag", k
 	}
 	if clash != "" {
-		return nil, errName(n.Pos, n.Name, fmt.Errorf("the project's %s %s hides the built-in WRITTEN(<path>) this expression calls: rename it", clash, name))
+		return nil, errName(n.Pos, n.Name, fmt.Errorf("the project's %s %s hides the built-in %s(<path>) this expression calls: rename it", clash, name, builtin))
 	}
-	const shape = "WRITTEN takes one argument, the path of a to: member with integer literal indices, one per bracket (Grid[0][1]), such as WRITTEN(Cmd.SpeedRef)"
+	kind, example := "to:", "WRITTEN(Cmd.SpeedRef)"
+	if builtin == AcceptedName {
+		kind, example = "both:", "ACCEPTED(SpeedSP)"
+	}
+	shape := fmt.Sprintf("%s takes one argument, the path of a %s member with integer literal indices, one per bracket (Grid[0][1]), such as %s", builtin, kind, example)
 	if len(n.Args) != 1 || len(n.NamedArgs) > 0 || len(n.OutputBindings) > 0 || hasExecControl(n) {
 		return nil, errName(n.Pos, n.Name, errors.New(shape))
 	}
@@ -162,11 +190,11 @@ func (l *lowerer) lowerWritten(n *CallExpr) (ir.Expr, error) {
 	if !ok {
 		return nil, errNode(n.Args[0], errors.New(shape))
 	}
-	id, err := l.written(path)
+	id, err := resolve(path)
 	if err != nil {
-		return nil, errNode(n.Args[0], fmt.Errorf("WRITTEN: %w", err))
+		return nil, errNode(n.Args[0], fmt.Errorf("%s: %w", builtin, err))
 	}
-	return &ir.Call{Name: WrittenName, Args: []ir.Expr{&ir.Lit{V: ir.IntVal(int64(id)), T: ir.IntNamed("DINT")}}, HostFn: ir.WrittenFn, T: ir.BoolT}, nil
+	return &ir.Call{Name: builtin, Args: []ir.Expr{&ir.Lit{V: ir.IntVal(int64(id)), T: ir.IntNamed("DINT")}}, HostFn: fn, T: ir.BoolT}, nil
 }
 
 // refChain reads a member/index chain down to its root identifier. A
@@ -232,8 +260,9 @@ func constIndex(v *IndexExpr) (string, bool) {
 	return strconv.FormatInt(i, 10), true
 }
 
-// CallsWritten reports whether e calls WRITTEN, in any shape.
-func CallsWritten(e Expression) bool {
+// CallsStageBuiltin reports whether e calls the stage built-in builtin
+// (WRITTEN, ACCEPTED), in any shape.
+func CallsStageBuiltin(e Expression, builtin string) bool {
 	found := false
 	var walk func(Expression)
 	walk = func(e Expression) {
@@ -251,7 +280,7 @@ func CallsWritten(e Expression) bool {
 				walk(ix)
 			}
 		case *CallExpr:
-			if v.Callee == nil && strings.EqualFold(v.Name, WrittenName) {
+			if v.Callee == nil && strings.EqualFold(v.Name, builtin) {
 				found = true
 			}
 			for _, a := range v.Args {
@@ -591,14 +620,15 @@ func (c *purity) call(v *CallExpr, via []string) []ExprProblem {
 	if v.Callee != nil {
 		return append(out, c.here(via, v.Pos, "calls a function block instance, which keeps state"))
 	}
-	if strings.EqualFold(v.Name, WrittenName) {
+	if b, ok := StageBuiltin(v.Name); ok {
 		if len(via) == 0 {
-			// The stage's own built-in: it reads the push state only (§10).
-			// A FUNCTION, block or tag of the name is refused by lowering.
+			// The stage's own built-ins: they read the push state only
+			// (§8, §10). A FUNCTION, block or tag of the name is refused by
+			// lowering.
 			return out
 		}
 		if c.funcs[ir.NameKey(v.Name)] == nil {
-			return append(out, c.here(via, v.Pos, "calls WRITTEN(), which only an expr: itself may call: call WRITTEN in the expression and pass its result"))
+			return append(out, c.here(via, v.Pos, "calls "+b+"(), which only an expr: itself may call: call "+b+" in the expression and pass its result"))
 		}
 	}
 	if fd := c.funcs[ir.NameKey(v.Name)]; fd != nil {

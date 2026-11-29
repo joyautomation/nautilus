@@ -154,6 +154,9 @@ type Tags struct {
 	// pushRev the last push looked at (instance_push.go). Under mu.
 	instPush          int
 	pushRev, pushSeen uint64
+	// watch counts the both: leaves in flight or refused, which the scan's
+	// bothTick looks at (instance_push.go). Under mu.
+	watch int
 }
 
 // tagVal is one stored tag: its value and the store generation at which
@@ -758,7 +761,16 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 		return err
 	}
 	t.writeLocked(key, nv)
-	t.markPathWrittenLocked(path, v)
+	t.markPathWrittenLocked(path, v, strict) // strict: the front door's write
+	if !strict {
+		// A Go write of a refused value is no new command: the member
+		// keeps showing the peer's value, as after a program's commit.
+		if root, _ := ir.SplitAddress(path); t.watch > 0 {
+			if in := t.instanceOf(root); in != nil {
+				t.keepRefusedLocked(in)
+			}
+		}
+	}
 	return nil
 }
 

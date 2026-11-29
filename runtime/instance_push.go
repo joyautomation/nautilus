@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -41,19 +43,46 @@ import (
 //     moved off it (another client wrote it), and the leaf is the peer's
 //     again: not handed over until written again, so a copy the peer has
 //     moved on from is never written back, on a reopen's full push either.
-//     A program that assigns the leaf every scan re-makes the command after
-//     each read that shows the peer elsewhere, so it is handed on every scan
-//     until the peer shows it: a level re-assert, until an in-flight hold
-//     (slice 12) waits for the peer's answer.
 //     An outside write before the first delivery is refused
 //     (ErrNotDelivered); a program's assignment then is not a write, and the
 //     delivery replaces it.
+//   - A both: command is held in flight (#1458 slice 12, design §8). From
+//     the write, the leaf shows the commanded value whatever the deliveries
+//     say, until a delivery shows it (accepted: compared at the leaf's own
+//     width, so a REAL compares as float32) or the bound (MemberDef.
+//     AcceptWithin) has passed since a push handed it over. Then the leaf
+//     is refused at that value: deliveries land again, ACCEPTED(<path>) is
+//     FALSE, and the runtime logs it once. A program that assigns the
+//     refused value again is no new command, and its commit does not show
+//     it, so a leaf the program assigns every scan is handed over once, not
+//     every scan, while the peer shows another value (the hard condition of
+//     slice 12). What re-arms a refused leaf: another value, an outside
+//     write (the front door: an operator's or a client's retry), the peer
+//     showing the value after all, the leaf's connection coming back (its
+//     companion, MemberDef.Online, FALSE to TRUE; once per return), and a
+//     new leadership.
 //   - A to: leaf with a readback: of the same type that nothing has written
 //     in this leadership adopts the read-back's value when the read-back is
 //     first delivered. The adopted value is not a command: the leaf is still
 //     unwritten. An event: leaf never adopts.
 //
 // All of this state lives under Tags.mu.
+
+// The in-flight hold's bound (MemberDef.AcceptWithin): DefaultAcceptWithin
+// when the definition gives none, and never under MinAcceptWithin, so a
+// fast poll still leaves the write its round trip. Experimental.
+const (
+	MinAcceptWithin     = time.Second
+	DefaultAcceptWithin = 3 * time.Second
+)
+
+// acceptWithin is the bound a definition's value gives.
+func acceptWithin(d time.Duration) time.Duration {
+	if d == 0 {
+		return DefaultAcceptWithin
+	}
+	return max(d, MinAcceptWithin)
+}
 
 // ErrNotDelivered: a write to a both: member before the peer's value has been
 // read in this leadership. The servers answer it as any refused write.
@@ -92,6 +121,31 @@ type pushLeaf struct {
 	pend          bool
 	cmd           ir.Value
 	wrev, fillRev uint64
+	// The in-flight hold (both: only): hold while the command is in flight;
+	// handed and handedAt once a push handed this command over (the bound
+	// runs from there); refused at rval once the bound passed without the
+	// peer showing it; peer is the value the last delivery showed; online
+	// names the companion whose return re-arms a refused leaf, onlineWas
+	// what it held at the last look; within is the bound; f32 compares as a
+	// REAL (float32).
+	hold, handed, refused bool
+	handedAt              time.Time
+	// madeAt is when the scan's tick first saw this command in flight: a
+	// command no push ever takes is refused at twice the bound from there.
+	// linkLost: the connection's companion read FALSE during the flight.
+	// atPeer: a refused command the peer later showed after all; a write
+	// of that value is no new command while the peer still shows it.
+	madeAt           time.Time
+	linkLost, atPeer bool
+	// unsent: refused although no push ever took the command (a driver
+	// failing every write, a long takeover hold): re-armed by the first push
+	// a driver takes whole, since the peer never saw it.
+	unsent             bool
+	rval, peer         ir.Value
+	hasPeer, onlineWas bool
+	online             string
+	within             time.Duration
+	f32                bool
 	// An event leaf's baseline (based), whether it has moved off it since
 	// (live), and the value a push last handed over successfully (sent,
 	// hasSent): what the device holds once a driver has forgotten it.
@@ -135,6 +189,10 @@ func (in *instInfo) buildPush(d TagDef) {
 		case MemberBoth:
 			l.both = true
 			l.dkey = keyOf[entry]
+			l.within, l.online = acceptWithin(def.AcceptWithin), def.Online
+			if lt, err := memberType(in.typ, ir.PathSegments(n.path)); err == nil && lt.Kind == ir.TypeReal && lt.Name != "LREAL" {
+				l.f32 = true
+			}
 		case MemberTo:
 			l.event = def.Event
 			if def.Readback != "" && entry == n && !l.event {
@@ -186,9 +244,11 @@ func (in *instInfo) adoptFrom(l *pushLeaf, readback string) {
 // markWrittenLocked records a write of every push leaf under picks, after
 // the store took it. A both: leaf counts only once its peer value has been
 // delivered in this leadership; its command is what the write left under any
-// force, and a write that repeats the command it holds is no new command.
+// force, and a write that repeats the command it holds is no new command,
+// nor is one of the value it was refused at, unless it came through the
+// front door (outside: an explicit retry). A new command is held in flight.
 // Caller holds t.mu.
-func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool) {
+func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outside bool) {
 	var root ir.Value
 	looked := false
 	for i := range in.push {
@@ -218,10 +278,40 @@ func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool) {
 			continue
 		}
 		if !l.written || !sameValue(&c, &l.cmd) {
+			if l.refused && !outside && l.accepts(c, l.rval) {
+				continue // refused at this value: no new command
+			}
+			if l.atPeer && !outside && l.accepts(c, l.cmd) {
+				continue // the peer took it late and shows it: nothing to send
+			}
 			l.written, l.pend, l.cmd = true, true, c
 			l.wrev++
 			t.pushRev++
+			t.watchLeaf(l, true, false)
+			l.handed, l.madeAt, l.linkLost, l.atPeer, l.unsent = false, time.Time{}, false, false, false
 		}
+	}
+}
+
+// accepts says whether a, as the peer shows it, is the command c: equal at
+// the leaf's own width (a REAL as float32, as the peer holds it).
+func (l *pushLeaf) accepts(a, c ir.Value) bool {
+	if l.f32 && a.Kind == ir.TypeReal && c.Kind == ir.TypeReal {
+		return float32(a.F) == float32(c.F) || (math.IsNaN(a.F) && math.IsNaN(c.F))
+	}
+	return sameValue(&a, &c)
+}
+
+// watchLeaf sets l's hold and refused, keeping t.watch (the leaves the
+// scan's tick must look at) in step. Caller holds t.mu.
+func (t *Tags) watchLeaf(l *pushLeaf, hold, refused bool) {
+	was := l.hold || l.refused
+	l.hold, l.refused = hold, refused
+	switch now := hold || refused; {
+	case now && !was:
+		t.watch++
+	case !now && was:
+		t.watch--
 	}
 }
 
@@ -300,7 +390,7 @@ func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask) {
 	if len(in.push) == 0 {
 		return
 	}
-	t.markWrittenLocked(in, func(l *pushLeaf) bool { return m == nil || m.covers(l.idx) })
+	t.markWrittenLocked(in, func(l *pushLeaf) bool { return m == nil || m.covers(l.idx) }, false)
 }
 
 // covers reports whether the mask assigned the leaf at idx.
@@ -320,8 +410,9 @@ func (m *writeMask) covers(idx []int) bool {
 
 // markPathWrittenLocked records a write at path (a SetPath, the front door,
 // a force), value being what was written there: an object names its members.
-// Caller holds t.mu.
-func (t *Tags) markPathWrittenLocked(path string, value any) {
+// outside: it came through the front door (Tags.Write and WriteSet: the API,
+// OPC UA, Sparkplug). Caller holds t.mu.
+func (t *Tags) markPathWrittenLocked(path string, value any, outside bool) {
 	root, segs := ir.SplitAddress(path)
 	in := t.instanceOf(root)
 	if in == nil || len(in.push) == 0 {
@@ -341,7 +432,7 @@ func (t *Tags) markPathWrittenLocked(path string, value any) {
 			}
 		}
 		return false
-	})
+	}, outside)
 }
 
 // writtenPaths lists the member paths a write sets, relative to where it is
@@ -435,11 +526,14 @@ func (in *instInfo) notDeliveredErr(segs []string, value any) error {
 }
 
 // deliveredLocked is what a delivery did to the push state: the keys it
-// delivered (now) and the value it leaves (nv). A both: leaf whose command
-// was handed over and which the peer now shows otherwise is the peer's
+// delivered (now) and the value it leaves (nv). A both: leaf in flight that
+// the peer now shows at its command is accepted, and one the peer shows
+// otherwise keeps showing the command; a refused leaf the peer shows at the
+// refused value is accepted after all; a both: leaf whose command was handed
+// over and accepted and which the peer now shows otherwise is the peer's
 // again, so it is unwritten; a read-back delivered for the first time in this
-// leadership is adopted. Returns the value with any adoption, and whether
-// one was made. Caller holds t.mu.
+// leadership is adopted. Returns the value with any adoption or hold, and
+// whether either was made. Caller holds t.mu.
 func (t *Tags) deliveredLocked(in *instInfo, now []bool, nv ir.Value) (ir.Value, bool) {
 	adopted := false
 	first := in.firstNow[:0]
@@ -452,12 +546,35 @@ func (t *Tags) deliveredLocked(in *instInfo, now []bool, nv ir.Value) (ir.Value,
 	in.firstNow = first
 	for i := range in.push {
 		l := &in.push[i]
-		switch {
-		case l.both && now[l.dkey] && l.written && !l.pend:
-			if a, ok := valueAt(nv, l.idx); ok && !sameValue(&a, &l.cmd) {
+		if l.both && now[l.dkey] {
+			a, ok := valueAt(nv, l.idx)
+			if !ok {
+				continue
+			}
+			l.peer, l.hasPeer = a, true
+			switch {
+			case l.hold:
+				if l.accepts(a, l.cmd) {
+					t.watchLeaf(l, false, false)
+					continue
+				}
+				if m, ok := setAt(nv, l.idx, l.cmd); ok {
+					nv, adopted = m, true // in flight: the leaf shows the command
+				}
+			case l.refused:
+				if l.accepts(a, l.rval) {
+					t.watchLeaf(l, false, false) // the peer took it after all
+					l.cmd, l.atPeer = l.rval, true
+				}
+			case l.atPeer && !l.accepts(a, l.cmd):
+				l.atPeer = false // the peer moved off it
+			case l.written && !l.pend && !l.accepts(a, l.cmd):
 				l.written = false
 				t.pushRev++
 			}
+			continue
+		}
+		switch {
 		case l.rbKey >= 0 && !l.written && containsInt(first, l.rbKey):
 			rv, ok := valueAt(nv, l.rbIdx)
 			if !ok {
@@ -532,8 +649,11 @@ func (t *Tags) newPushLeadership() {
 			l := &in.push[i]
 			l.written, l.byForce, l.pend = false, false, false
 			l.based, l.live, l.hasSent = false, false, false
+			l.hold, l.refused, l.handed, l.hasPeer = false, false, false, false
+			l.linkLost, l.atPeer, l.unsent = false, false, false
 		}
 	}
+	t.watch = 0
 	t.pushRev++
 }
 
@@ -631,21 +751,183 @@ func (t *Tags) instancePush(out nio.Values) bool {
 // when not nil, says which keys were handed over: a push some children of
 // an io.Multi failed was still taken by the others (#1497), and only the
 // failing children's leaves stay unhanded.
-func (t *Tags) instancePushed(taken func(key string) bool) {
+//
+// A both: command handed over for the first time starts its in-flight
+// bound at now.
+func (t *Tags) instancePushed(taken func(key string) bool, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, in := range t.instList {
 		for i := range in.push {
 			l := &in.push[i]
+			if l.refused && l.unsent && taken == nil {
+				// A driver takes pushes again: the command no push took
+				// gets its go (the next write of it is a command).
+				t.watchLeaf(l, false, false)
+				l.unsent = false
+				t.pushRev++
+				continue
+			}
 			if !l.inc || taken != nil && !taken(l.key) {
 				continue
 			}
 			if l.both && l.fillRev == l.wrev {
 				l.pend = false
+				if l.hold && !l.handed {
+					l.handed, l.handedAt = true, now
+				}
 			}
 			if l.event {
 				l.sent, l.hasSent = l.last, true
 			}
 		}
+	}
+}
+
+// Refusal is one both: command the peer did not show within its bound, for
+// the runtime's once-per-refusal log line.
+type Refusal struct {
+	Key    string        // "P101.SpeedSP"
+	Asked  any           // the command
+	Shows  any           // what the peer showed last; nil if nothing yet
+	Within time.Duration // the bound
+	// Unsent: no push took the command at all (twice the bound passed
+	// with every push failing or held back).
+	Unsent bool
+}
+
+// bothTick is the scan's look at the both: leaves in flight or refused, at
+// now (the runtime's clock), before the scan's read. A hold whose bound has
+// passed since its hand-over (or twice the bound since the command, when no
+// push ever took it) ends: if its connection dropped during the flight and
+// is back, the write may have been lost to the outage, so the leaf is
+// re-armed (unwritten: the next write goes out); otherwise it is refused at
+// its command (the leaf shows the peer's value again; returned for the
+// log). A refused leaf whose connection companion goes FALSE to TRUE is
+// re-armed, once per return.
+func (t *Tags) bothTick(now time.Time) []Refusal {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.watch == 0 {
+		return nil
+	}
+	var out []Refusal
+	for _, in := range t.instList {
+		var root ir.Value
+		var name string
+		looked, moved := false, false
+		for i := range in.push {
+			l := &in.push[i]
+			if !l.both || !l.hold && !l.refused {
+				continue
+			}
+			if l.hold {
+				on := l.online == "" || t.companionLocked(l.online)
+				if !on {
+					l.linkLost = true
+				}
+				if l.madeAt.IsZero() {
+					l.madeAt = now
+				}
+				due := l.handed && now.Sub(l.handedAt) >= l.within ||
+					!l.handed && now.Sub(l.madeAt) >= 2*l.within
+				if !due {
+					continue
+				}
+				lost := l.linkLost && on
+				l.unsent = !l.handed
+				l.written, l.pend = false, false
+				t.pushRev++
+				var r *Refusal
+				if lost {
+					t.watchLeaf(l, false, false) // lost to the outage: re-armed
+				} else {
+					t.watchLeaf(l, false, true)
+					l.rval, l.onlineWas = l.cmd, on && l.online != ""
+					r = &Refusal{Key: l.key, Asked: plain(l.cmd), Within: l.within, Unsent: l.unsent}
+				}
+				if l.hasPeer {
+					if r != nil {
+						r.Shows = plain(l.peer)
+					}
+					if !looked {
+						if tv, n, ok := t.lookupLocked(in.name); ok {
+							root, name, looked = t.liveLocked(n, tv), n, true
+						}
+					}
+					if looked {
+						if m, ok := setAt(root, l.idx, l.peer); ok {
+							root, moved = m, true
+						}
+					}
+				}
+				if r != nil {
+					out = append(out, *r)
+				}
+				continue
+			}
+			if l.online == "" {
+				continue
+			}
+			on := t.companionLocked(l.online)
+			if on && !l.onlineWas {
+				t.watchLeaf(l, false, false) // the connection is back: re-armed, once
+			}
+			l.onlineWas = on
+		}
+		if moved {
+			t.writeLocked(name, root)
+		}
+	}
+	return out
+}
+
+// companionLocked reads a connection companion: TRUE only for a BOOL tag
+// holding TRUE. Caller holds t.mu.
+func (t *Tags) companionLocked(name string) bool {
+	if name == "" {
+		return false
+	}
+	tv, n, ok := t.lookupLocked(name)
+	if !ok {
+		return false
+	}
+	v := t.liveLocked(n, tv)
+	return v.Kind == ir.TypeBool && v.B
+}
+
+// keepRefusedLocked: a program's commit of instance in just landed. A
+// refused leaf it set to the refused value made no new command
+// (markWrittenLocked), so the leaf shows what the peer showed, not the
+// program's wish. Caller holds t.mu, after markMaskWrittenLocked.
+func (t *Tags) keepRefusedLocked(in *instInfo) {
+	if t.watch == 0 {
+		return
+	}
+	var root ir.Value
+	var name string
+	looked, moved := false, false
+	for i := range in.push {
+		l := &in.push[i]
+		if !l.refused || !l.hasPeer {
+			continue
+		}
+		if !looked {
+			tv, n, ok := t.lookupLocked(in.name)
+			if !ok {
+				return
+			}
+			root, name, looked = t.liveLocked(n, tv), n, true
+		}
+		c, ok := valueAt(root, l.idx)
+		if !ok || !l.accepts(c, l.rval) || l.accepts(c, l.peer) {
+			continue
+		}
+		if m, ok := setAt(root, l.idx, l.peer); ok {
+			root, moved = m, true
+		}
+	}
+	if moved {
+		t.writeLocked(name, root)
 	}
 }
