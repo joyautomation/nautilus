@@ -389,6 +389,9 @@ type lowered struct {
 	// TYPE declarations found in the libraries (types.go).
 	types    map[string]*udt
 	rawTypes map[string]*st.TypeDecl
+	// allDecls is every TYPE the libraries declare, for flattening STRUCT
+	// EXTENDS.
+	allDecls []st.TypeDecl
 	// typeSrc is the library source each raw type is declared in, for
 	// its descriptions (types.go).
 	typeSrc map[string]*commentSrc

@@ -595,6 +595,20 @@ func (p *Parser) parseArrayType() (TypeExpr, error) {
 func (p *Parser) parseStructType() (TypeExpr, error) {
 	p.advance() // STRUCT
 	st := &StructType{}
+	// EXTENDS is contextual: only here is it a keyword, so a project that
+	// names a tag or member `extends` keeps working.
+	// A first member that is itself called extends (`extends : BOOL`) is a
+	// member: the keyword is an identifier followed by the base's name, not
+	// by a colon or comma.
+	if t, nx, after := p.peek(), p.peekAt(1), p.peekAt(2); t.Type == TokenIdent && strings.EqualFold(t.Literal, "EXTENDS") &&
+		nx.Type == TokenIdent && after.Type != TokenColon && after.Type != TokenComma {
+		p.advance()
+		base, err := p.expect(TokenIdent)
+		if err != nil {
+			return nil, fmt.Errorf("STRUCT EXTENDS needs the name of the struct it extends: %w", err)
+		}
+		st.Base, st.BasePos = base.Literal, tokPos(base)
+	}
 	for p.peek().Type != TokenEndStruct && p.peek().Type != TokenEOF {
 		field, err := p.parseVarDecl()
 		if err != nil {

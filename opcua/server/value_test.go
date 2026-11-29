@@ -10,6 +10,7 @@ import (
 	"github.com/gopcua/opcua/ua"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/runtime"
 )
 
@@ -465,5 +466,39 @@ func TestStatusOfEveryQuality(t *testing.T) {
 	}
 	if st := statusOf(nio.Quality(len(nio.AllQualities()))); st&0xC0000000 != 0x80000000 {
 		t.Errorf("an unknown quality -> %v, want a Bad status", st)
+	}
+}
+
+// STRUCT EXTENDS never reaches the OPC UA server: lang/ir has flattened it,
+// so an extended struct browses as one Object whose children are the base's
+// members first, then its own, at the same flat paths.
+func TestExtendedStructBrowsesFlat(t *testing.T) {
+	prog, err := st.Parse(`
+TYPE
+  Motor : STRUCT
+    Run   : BOOL;
+    Speed : REAL;
+  END_STRUCT;
+  Pump : STRUCT EXTENDS Motor
+    Flow : REAL;
+  END_STRUCT;
+END_TYPE`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := st.Types(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := member{addr: "P1", val: ir.Zero(types["Pump"]), typ: types["Pump"]}
+	if !isObject(p) {
+		t.Fatal("an extended struct must browse as an object")
+	}
+	var names []string
+	for _, c := range children(p) {
+		names = append(names, c.addr)
+	}
+	if want := []string{"P1.Run", "P1.Speed", "P1.Flow"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("P1 children %v, want %v", names, want)
 	}
 }

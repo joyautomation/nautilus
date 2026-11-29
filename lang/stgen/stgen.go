@@ -102,7 +102,11 @@ func FieldInit(name string, t Type, init string) FieldDef {
 // StructDef is a named UDT under construction. Comment, when set, is
 // rendered as a trailing comment on the `Name : STRUCT` line.
 type StructDef struct {
-	Name    string
+	Name string
+	// Base, when set, is the struct this one extends: `STRUCT EXTENDS
+	// Base`. Fields are only the new members; the base's come first once
+	// the compiler flattens it.
+	Base    string
 	Fields  []FieldDef
 	Comment string
 }
@@ -122,7 +126,11 @@ func (s *StructDef) AddField(f FieldDef) *StructDef {
 // renderBody renders "  Name : STRUCT ... END_STRUCT;" at two-space indent.
 func (s *StructDef) renderBody() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "  %s : STRUCT%s\n", s.Name, trailingComment(s.Comment, "  "))
+	extends := ""
+	if s.Base != "" {
+		extends = " EXTENDS " + s.Base
+	}
+	fmt.Fprintf(&b, "  %s : STRUCT%s%s\n", s.Name, extends, trailingComment(s.Comment, "  "))
 	for _, f := range s.Fields {
 		b.WriteString(f.render("    "))
 	}
@@ -228,6 +236,9 @@ func topoSort(structs []*StructDef) ([]*StructDef, error) {
 		}
 		state[s.Name] = active
 		var deps []string
+		if _, ok := byName[s.Base]; ok && s.Base != "" {
+			deps = append(deps, s.Base)
+		}
 		for _, f := range s.Fields {
 			for _, dep := range refNames(f.Type) {
 				if _, ok := byName[dep]; ok {

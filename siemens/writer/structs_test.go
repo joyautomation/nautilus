@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"github.com/joyautomation/nautilus/lang/st"
 	"strings"
 	"testing"
 	"time"
@@ -558,5 +559,58 @@ func TestFunctionStructInputAliasesATag(t *testing.T) {
 		if _, diags := writeStructs(p, globals, types+lib); len(diags) > 0 {
 			t.Errorf("%s: %v", name, diags)
 		}
+	}
+}
+
+// STRUCT EXTENDS: a Siemens UDT has no inheritance, so the extension is
+// written as one flat type, base members first, with the base's initial
+// values; and member paths through the chain resolve against it.
+func TestStructExtendsIsFlatUDT(t *testing.T) {
+	lib := `TYPE
+  Motor : STRUCT
+    Run   : BOOL;
+    Speed : REAL := 50.0;
+  END_STRUCT;
+  Pump : STRUCT EXTENDS Motor
+    Flow  : REAL;
+  END_STRUCT;
+  Skid : STRUCT EXTENDS Pump
+    Level : DINT := 3;
+  END_STRUCT;
+END_TYPE
+`
+	src := "PROGRAM P\nVAR_EXTERNAL\n  S1 : Skid;\nEND_VAR\nS1.Flow := S1.Speed * 2.0;\nEND_PROGRAM\n"
+	out, diags, err := Write(Input{Programs: []Program{{Path: "p.st", Source: src, Libs: []string{lib}}}, Globals: []Global{{Name: "S1", Type: "Skid"}}, Tasks: []Task{{Name: "main", Program: "P", Interval: time.Second}}, BlockPrefix: "naut_"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	udt := fileOf(t, out, "naut_Skid.udt")
+	want := "   STRUCT\n      Run : BOOL;\n      Speed : REAL := 50.0;\n      Flow : REAL;\n      Level : DINT := 3;\n   END_STRUCT;\n"
+	if !strings.Contains(udt, want) {
+		t.Errorf("naut_Skid.udt lacks the flat member list:\n%s", udt)
+	}
+	if strings.Contains(udt, "EXTENDS") {
+		t.Errorf("the UDT must carry no inheritance:\n%s", udt)
+	}
+	if !strings.Contains(fileOf(t, out, "naut_P.scl"), `"naut_Tags".S1.Flow := `) {
+		t.Errorf("the member path through the chain is not written")
+	}
+}
+
+// Two declarations of one type that differ only in what they extend are
+// two types, not one: a type is its base and its members.
+func TestTypeSignatureIncludesTheBase(t *testing.T) {
+	sig := func(src string) string {
+		prog, err := st.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return typeSignature(prog.TypeDecls[0])
+	}
+	a := sig("TYPE P : STRUCT EXTENDS A X : INT; END_STRUCT; END_TYPE")
+	b := sig("TYPE P : STRUCT EXTENDS B X : INT; END_STRUCT; END_TYPE")
+	c := sig("TYPE P : STRUCT X : INT; END_STRUCT; END_TYPE")
+	if a == b || a == c {
+		t.Errorf("signatures must differ by base: %q %q %q", a, b, c)
 	}
 }

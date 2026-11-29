@@ -603,23 +603,30 @@ func typeIndex(decls []st.TypeDecl) map[string]string {
 	}
 	out := make(map[string]string, len(decls))
 	for i := range decls {
-		out[strings.ToLower(decls[i].Name)] = renderTypeDecl(&decls[i])
+		out[strings.ToLower(decls[i].Name)] = renderTypeDecl(decls, &decls[i])
 	}
 	return out
 }
 
 // renderTypeDecl renders a TYPE declaration back to ST, expanding STRUCT
 // bodies the way TypeScript expands a type on hover.
-func renderTypeDecl(td *st.TypeDecl) string {
+func renderTypeDecl(decls []st.TypeDecl, td *st.TypeDecl) string {
 	structType, ok := td.Type.(*st.StructType)
 	if !ok {
 		return td.Name + " : " + td.Type.String()
 	}
+	// The members are listed flat (base first), and the header says what the
+	// struct extends, so hover shows what a program can use.
+	fields, _ := st.FlattenStruct(decls, *td)
 	var b strings.Builder
-	b.WriteString(td.Name + " : STRUCT\n")
-	for i, f := range structType.Fields {
+	b.WriteString(td.Name + " : STRUCT")
+	if structType.Base != "" {
+		b.WriteString(" EXTENDS " + structType.Base)
+	}
+	b.WriteString("\n")
+	for i, f := range fields {
 		if i >= hoverTypeMaxLines {
-			b.WriteString("    … (" + strconv.Itoa(len(structType.Fields)-i) + " more members)\n")
+			b.WriteString("    … (" + strconv.Itoa(len(fields)-i) + " more members)\n")
 			break
 		}
 		dt := f.Datatype
@@ -640,12 +647,12 @@ func typeMemberIndex(decls []st.TypeDecl) map[string][]TypeMember {
 	}
 	out := make(map[string][]TypeMember, len(decls))
 	for i := range decls {
-		structType, ok := decls[i].Type.(*st.StructType)
-		if !ok {
+		if _, ok := decls[i].Type.(*st.StructType); !ok {
 			continue
 		}
-		members := make([]TypeMember, 0, len(structType.Fields))
-		for _, f := range structType.Fields {
+		fields, _ := st.FlattenStruct(decls, decls[i])
+		members := make([]TypeMember, 0, len(fields))
+		for _, f := range fields {
 			dt := f.Datatype
 			if dt == "" && f.Type != nil {
 				dt = f.Type.String()

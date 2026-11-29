@@ -1518,3 +1518,55 @@ func TestLintPragmaStaysOutOfRungComment(t *testing.T) {
 		}
 	}
 }
+
+// STRUCT EXTENDS: a Logix UDT has no inheritance, so the writer gives the
+// extension the flat member list, base members first, and the member
+// paths a program uses (P101.Speed, through a chain) resolve against it.
+func TestStructExtendsIsFlatUDT(t *testing.T) {
+	lib := `TYPE
+  Motor : STRUCT
+    Run   : BOOL;
+    Speed : REAL;
+  END_STRUCT;
+  Pump : STRUCT EXTENDS Motor
+    Flow : REAL;
+  END_STRUCT;
+  Skid : STRUCT EXTENDS Pump
+    Level : DINT;
+  END_STRUCT;
+END_TYPE
+`
+	ladder := `PROGRAM P
+VAR_EXTERNAL
+    S1  : Skid;
+    Out : BOOL;
+END_VAR
+LD
+  RUNG r S1.Run GT(S1.Speed, 1.0) ( Out )
+END_LD
+END_PROGRAM
+`
+	f := mustWrite(t, ladder, Options{Libs: []string{lib}})
+	var skid *l5x.DataType
+	for _, d := range f.Controller.DataTypes {
+		if d.Name == "Skid" {
+			skid = d
+		}
+		if d.Name == "Pump" || d.Name == "Motor" {
+			t.Errorf("only the types a tag uses are written, got %s", d.Name)
+		}
+	}
+	if skid == nil {
+		t.Fatalf("no Skid UDT in %+v", f.Controller.DataTypes)
+	}
+	var names []string
+	for _, m := range skid.Members {
+		names = append(names, m.Name)
+	}
+	if got := strings.Join(names, ","); got != "Run,Speed,Flow,Level" {
+		t.Errorf("Skid members = %s, want Run,Speed,Flow,Level", got)
+	}
+	if rungs := f.Controller.Programs[0].Routines[0].Rungs; rungs[0].Text != "XIC(S1.Run)GT(S1.Speed,1.0)OTE(Out);" {
+		t.Errorf("rung = %q", rungs[0].Text)
+	}
+}

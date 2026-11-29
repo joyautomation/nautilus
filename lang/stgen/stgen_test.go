@@ -134,3 +134,44 @@ func TestRenderComments(t *testing.T) {
 		t.Errorf("VarBlock = %q", got)
 	}
 }
+
+// A struct with a Base renders as STRUCT EXTENDS, is ordered after its
+// base even when listed first, and the result compiles to the base's
+// members followed by its own.
+func TestRenderExtends(t *testing.T) {
+	// "Alpha" sorts before its base "Zeta": only the Base edge puts it after.
+	pump := Struct("Alpha", Field("Flow", REAL))
+	pump.Base = "Zeta"
+	motor := Struct("Zeta", Field("Run", BOOL), Field("Speed", REAL))
+	src, err := Render(pump, motor)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(src, "  Alpha : STRUCT EXTENDS Zeta\n    Flow : REAL;\n  END_STRUCT;\n") {
+		t.Errorf("no EXTENDS header:\n%s", src)
+	}
+	if strings.Index(src, "Zeta : STRUCT") > strings.Index(src, "Alpha : STRUCT") {
+		t.Errorf("the base must be declared first:\n%s", src)
+	}
+	prog, err := st.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := st.Types(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range types["Alpha"].Struct.Fields {
+		names = append(names, f.Name)
+	}
+	if got := strings.Join(names, ","); got != "Run,Speed,Flow" {
+		t.Errorf("Alpha members = %s", got)
+	}
+	// A cycle through Base is refused like one through a Ref.
+	a, b := Struct("A", Field("X", INT)), Struct("B", Field("Y", INT))
+	a.Base, b.Base = "B", "A"
+	if _, err := Render(a, b); err == nil {
+		t.Error("an EXTENDS cycle must be refused")
+	}
+}

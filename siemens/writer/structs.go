@@ -185,8 +185,12 @@ func loadLibrary(libs []string, own []*st.Program) *library {
 	}
 	for _, td := range all.TypeDecls {
 		k := strings.ToLower(td.Name)
-		if s, ok := td.Type.(*st.StructType); ok {
-			lib.structs[k] = &structDef{name: td.Name, fields: s.Fields}
+		if _, ok := td.Type.(*st.StructType); ok {
+			// STRUCT EXTENDS is flattened: a Siemens UDT has no inheritance, so
+			// it gets the base's members first, then its own. A refusal
+			// (missing base, cycle) is the compiler's to report.
+			fields, _ := st.FlattenStruct(all.TypeDecls, td)
+			lib.structs[k] = &structDef{name: td.Name, fields: fields}
 			continue
 		}
 		lib.otherTypes[k] = td.Name
@@ -211,6 +215,9 @@ func typeSignature(td st.TypeDecl) string {
 		return "other:" + td.Type.String()
 	}
 	var b strings.Builder
+	if s.Base != "" {
+		fmt.Fprintf(&b, "extends:%s;", strings.ToLower(s.Base))
+	}
 	for _, f := range s.Fields {
 		init := ""
 		if f.Initial != nil {

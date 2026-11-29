@@ -1,0 +1,21 @@
+# Members of a base are members of the extended struct, at the same paths,
+# with the base's initial values; an extension's own initial values stay.
+tests:
+  - name: base members and their initial values come with the extension
+    steps:
+      - scans: 1
+        expect: { P1.Speed: 10.0, S1.Speed: 10.0, S1.Tag: 7, P1.Run: false, st_Sum: 17.0 }
+
+  - name: base and own members are written and read at flat paths, through a chain
+    steps:
+      - given: { Go: true }
+        scans: 1
+        expect: { P1.Run: true, S1.Run: true, P1.Flow: 20.0, S1.Flow: 30.0 }
+      - scans: 1
+        expect: { st_Sum: 47.0 }
+
+  - name: an extension does not leak its members into the base
+    steps:
+      - given: { P1.Speed: 4.0, Go: true }
+        scans: 2
+        expect: { P1.Flow: 8.0, S1.Speed: 10.0, S1.Flow: 30.0 }

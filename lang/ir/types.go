@@ -394,7 +394,12 @@ var (
 
 // StructDef describes a UDT. Populated by phase 2.
 type StructDef struct {
-	Name   string
+	Name string
+	// Base names the struct this one was declared to extend (`STRUCT
+	// EXTENDS Motor`), "" when none. Tools (the LSP, stgen) read it; the
+	// members are already flattened into Fields, base members first, so the
+	// runtime, retain, the wire formats and the writers never look at it.
+	Base   string
 	Fields []StructField
 	// FieldIndex maps field name to its slot index in Value.Fld.
 	FieldIndex map[string]int

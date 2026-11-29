@@ -55,6 +55,12 @@ Int64 and Double are the honest datatypes, for an array's elements as for
 a scalar: a Logix `gettime : ARRAY [0..6] OF DINT` publishes as an
 Int64Array of seven.
 
+A UDT that `EXTENDS` another (`Pump : STRUCT EXTENDS Motor`) publishes as one
+Template: `Pump` with `Motor`'s members first, then its own. There is no `Motor`
+definition and no base reference on the wire, since Sparkplug has no
+inheritance. A nested UDT member stays a nested Template as above, and no path
+changes: only the inheritance is flattened.
+
 An array can be a tag of its own or a member of a UDT. In a template
 definition its member's datatype is the array datatype, with no value,
 like every definition member; each instance carries the elements. Arrays

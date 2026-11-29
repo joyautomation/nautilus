@@ -772,33 +772,123 @@ func (l *lowerer) declareConst(vb VarBlock, vd VarDecl, table map[string]constSy
 // left as shells: structs (in a second pass, so fields can reference peer
 // UDTs) and aliases.
 func (l *lowerer) collectTypes() error {
+	done := map[string]bool{}
 	for _, td := range l.prog.TypeDecls {
-		t := l.types[td.Name]
-		switch body := td.Type.(type) {
-		case *EnumType:
-			continue // resolved by collectTypeShells
-		case *StructType:
-			for i, f := range body.Fields {
-				ft, err := l.resolveType(f.Type)
-				if err != nil {
-					return errAt(f.Pos, fmt.Errorf("TYPE %s field %q: %w", td.Name, f.Name, err))
-				}
-				init, err := l.fieldInit(f, ft)
-				if err != nil {
-					return errAt(f.Pos, fmt.Errorf("TYPE %s field %q initial: %w", td.Name, f.Name, err))
-				}
-				t.Struct.Fields = append(t.Struct.Fields, ir.StructField{Name: f.Name, Type: ft, Init: init})
-				t.Struct.FieldIndex[f.Name] = i
-			}
-		default:
-			resolved, err := l.resolveType(td.Type)
-			if err != nil {
-				return errAt(td.Pos, fmt.Errorf("TYPE %s: %w", td.Name, err))
-			}
-			*t = *resolved
+		if err := l.collectType(td, done, nil); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// collectType resolves one program-level TypeDecl. A struct that extends
+// another first resolves its base (chain tracks the structs being resolved,
+// to name a cycle), then lists the base's members before its own.
+func (l *lowerer) collectType(td TypeDecl, done map[string]bool, chain []string) error {
+	if done[td.Name] {
+		return nil
+	}
+	t := l.types[td.Name]
+	switch body := td.Type.(type) {
+	case *EnumType:
+		done[td.Name] = true
+		return nil // resolved by collectTypeShells
+	case *StructType:
+		for _, c := range chain {
+			if c == td.Name {
+				return errAt(td.Pos, fmt.Errorf("TYPE %s: STRUCT EXTENDS is a cycle: %s", td.Name, strings.Join(append(chain, td.Name), " -> ")))
+			}
+		}
+		chain = append(chain, td.Name)
+		base, err := l.structBase(td, body)
+		if err != nil {
+			return err
+		}
+		own := map[string]Pos{}
+		if base != nil {
+			if err := l.collectType(*base, done, chain); err != nil {
+				return err
+			}
+			bt := l.types[base.Name]
+			t.Struct.Base = base.Name
+			for i, f := range bt.Struct.Fields {
+				t.Struct.Fields = append(t.Struct.Fields, ir.StructField{Name: f.Name, Type: f.Type, Init: ir.CopyValue(f.Init)})
+				t.Struct.FieldIndex[f.Name] = i
+			}
+			for _, f := range body.Fields {
+				if i, ok := bt.Struct.FieldOf(f.Name); ok {
+					return errAt(f.Pos, fmt.Errorf("TYPE %s field %q repeats %s's member %q, declared in %s: rename %s's member, or drop it to keep the one from %s",
+						td.Name, f.Name, base.Name, bt.Struct.Fields[i].Name, l.memberOrigin(*base, bt.Struct.Fields[i].Name), td.Name, base.Name))
+				}
+			}
+		}
+		for _, f := range body.Fields {
+			if first, dup := own[strings.ToLower(f.Name)]; dup && base != nil {
+				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q is declared twice (first at line %d)", td.Name, f.Name, first.Line))
+			}
+			own[strings.ToLower(f.Name)] = f.Pos
+			ft, err := l.resolveType(f.Type)
+			if err != nil {
+				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q: %w", td.Name, f.Name, err))
+			}
+			init, err := l.fieldInit(f, ft)
+			if err != nil {
+				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q initial: %w", td.Name, f.Name, err))
+			}
+			t.Struct.Fields = append(t.Struct.Fields, ir.StructField{Name: f.Name, Type: ft, Init: init})
+			t.Struct.FieldIndex[f.Name] = len(t.Struct.Fields) - 1
+		}
+	default:
+		resolved, err := l.resolveType(td.Type)
+		if err != nil {
+			return errAt(td.Pos, fmt.Errorf("TYPE %s: %w", td.Name, err))
+		}
+		*t = *resolved
+	}
+	done[td.Name] = true
+	return nil
+}
+
+// structBase finds the TYPE a struct extends, or nil when it extends none.
+// The base must be a STRUCT declared as a TYPE.
+func (l *lowerer) structBase(td TypeDecl, body *StructType) (*TypeDecl, error) {
+	if body.Base == "" {
+		return nil, nil
+	}
+	for i := range l.prog.TypeDecls {
+		b := l.prog.TypeDecls[i]
+		if !strings.EqualFold(b.Name, body.Base) {
+			continue
+		}
+		if _, ok := b.Type.(*StructType); !ok {
+			return nil, errAt(body.BasePos, fmt.Errorf("TYPE %s: STRUCT EXTENDS %s, but %s (line %d) is not a STRUCT; only a STRUCT can be extended",
+				td.Name, body.Base, b.Name, b.Pos.Line))
+		}
+		return &b, nil
+	}
+	return nil, errAt(body.BasePos, fmt.Errorf("TYPE %s: STRUCT EXTENDS %s, but no TYPE %s is declared; declare it as a STRUCT, or import it", td.Name, body.Base, body.Base))
+}
+
+// memberOrigin says where a member was declared, following the extends
+// chain to the struct that owns it: "Motor (line 3)".
+func (l *lowerer) memberOrigin(td TypeDecl, member string) string {
+	for depth := 0; depth < 64; depth++ {
+		body, _ := td.Type.(*StructType)
+		if body == nil {
+			break
+		}
+		for _, f := range body.Fields {
+			if strings.EqualFold(f.Name, member) {
+				return fmt.Sprintf("%s (line %d)", td.Name, f.Pos.Line)
+			}
+		}
+		next, err := l.structBase(td, body)
+		if err != nil || next == nil {
+			break
+		}
+		td = *next
+	}
+	return td.Name
 }
 
 // fieldInit folds a STRUCT member's declared initial value (`Temp : REAL :=
@@ -882,6 +972,9 @@ func (l *lowerer) resolveType(te TypeExpr) (*ir.Type, error) {
 		}
 		return current, nil
 	case *StructType:
+		if t.Base != "" {
+			return nil, fmt.Errorf("STRUCT EXTENDS %s is only allowed in a TYPE declaration; declare the struct as a TYPE and use its name here", t.Base)
+		}
 		def := &ir.StructDef{FieldIndex: map[string]int{}}
 		for i, f := range t.Fields {
 			ft, err := l.resolveType(f.Type)

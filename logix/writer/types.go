@@ -52,6 +52,7 @@ func (lw *lowered) loadTypes() {
 	lw.types = map[string]*udt{}
 	lw.rawTypes = map[string]*st.TypeDecl{}
 	lw.typeSrc = map[string]*commentSrc{}
+	lw.allDecls = nil
 	for _, lib := range lw.opts.Libs {
 		prog, err := st.Parse(lib)
 		if err != nil {
@@ -60,6 +61,7 @@ func (lw *lowered) loadTypes() {
 		var cs *commentSrc
 		for i := range prog.TypeDecls {
 			td := &prog.TypeDecls[i]
+			lw.allDecls = append(lw.allDecls, *td)
 			if _, ok := td.Type.(*st.StructType); ok {
 				lw.rawTypes[strings.ToLower(td.Name)] = td
 				if cs == nil {
@@ -88,7 +90,10 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 	lw.types[key] = nil // guards recursion
 	src := lw.typeSrc[key]
 	u := &udt{Name: td.Name, Line: td.Pos.Line, Desc: src.trailingComment(td.Pos.Line)}
-	fields := td.Type.(*st.StructType).Fields
+	// STRUCT EXTENDS is flattened: a Logix UDT has no inheritance, so it
+	// gets the base's members first, then its own. A refusal (missing
+	// base, cycle) is the compiler's to report.
+	fields, _ := st.FlattenStruct(lw.allDecls, *td)
 	good := true
 	for _, f := range fields {
 		m, ok := lw.udtMember(td.Name, f)
