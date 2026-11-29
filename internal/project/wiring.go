@@ -598,6 +598,9 @@ func (m *Manifest) bothPollRate(in *wirebind.Instance, mem wirebind.Member, c wi
 			}
 		}
 	}
+	if class == "" {
+		class = "default" // eip.DefaultClass, whose rate overrides scan-rate
+	}
 	if r, ok := d.ScanClasses[class]; ok && r > 0 {
 		rate = time.Duration(r)
 	}

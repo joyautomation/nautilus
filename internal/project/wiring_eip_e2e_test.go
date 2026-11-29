@@ -178,6 +178,16 @@ END_PROGRAM
 		ref, _ := rt.Tags().ReadPath("M1.Refused")
 		return sp == 45.0 && ref == false
 	})
+	// Another client of the controller moves the member to 30: the program,
+	// which still assigns 45, commands it again (the two writers take
+	// turns), and the driver sends the same value again rather than taking
+	// it for what it last wrote.
+	store.UpdateValue("M1Tag.SpeedSP", float32(30))
+	eventually(t, "the program's 45 goes out again after the controller moved off it", func() bool {
+		_, v, _ := store.Resolve("M1Tag.SpeedSP")
+		ref, _ := rt.Tags().ReadPath("M1.Refused")
+		return fmt.Sprint(v) == "45" && ref == false
+	})
 	// D1's read-back (Drive_SpeedFb) never shows 45: refused once its bound
 	// (the 1 s floor over three 20 ms polls) has passed; it shows the
 	// read-back. When the controller's logic makes the read-back follow,

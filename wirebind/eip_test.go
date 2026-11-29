@@ -38,6 +38,8 @@ func eipTypes() (motor, status *ir.Type) {
 	return motor, status
 }
 
+func status2Motor() *ir.Type { m, _ := eipTypes(); return m }
+
 func eipSet() *Set {
 	motor, status := eipTypes()
 	conn := Conn{Source: "plc", Driver: "line-plc", DriverType: "eip", Shared: true}
@@ -59,8 +61,11 @@ func eipSet() *Set {
 		{Path: "Go", Kind: wiring.To, Source: "plc", Type: ir.BoolT, Addr: map[string]any{"tag": "Drive.Go"}},
 		{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Read: map[string]any{"": "Drive.SPFb"}, Write: map[string]any{"tag": "Drive.SP"}},
 		{Path: "St", Kind: wiring.From, Source: "plc", Type: status, Addr: map[string]any{"tag": "Drive.St"}},
+		{Path: "Ref", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"tag": "Drive.Ref"}, Read: map[string]any{"tag": "Drive.RefFb"}},
 	}}
-	return &Set{Instances: []*Instance{m1, w2, d1}}
+	w3 := &Instance{Name: "W3", Conns: []Conn{conn}, Fill: &Fill{Source: "plc", Member: "Plc", Base: "Motor_UDT", Keys: map[string]any{"tag": "Line1_M3"}},
+		Members: []Member{{Path: "Plc", Kind: wiring.Both, Source: "plc", Type: status2Motor(), InFill: true}}}
+	return &Set{Instances: []*Instance{m1, w2, d1, w3}}
 }
 
 func TestEIPBindings(t *testing.T) {
@@ -69,17 +74,26 @@ func TestEIPBindings(t *testing.T) {
 		t.Fatalf("problems: %v", probs)
 	}
 	want := map[string]eip.TagBinding{
-		"M1":              {Name: "M1", Device: "Line1_M1", Type: "Motor:UDT"},
-		"M1.retain_":      {Name: "M1.retain_", Device: "Line1_M1.retain", Type: "REAL", Writable: true, ScanClass: eip.NoPoll},
-		"M1.Status.Speed": {Name: "M1.Status.Speed", Device: "Line1_M1.Status.Speed", Type: "REAL", Writable: true, ScanClass: eip.NoPoll},
-		"M1.Status.Mode":  {Name: "M1.Status.Mode", Device: "Line1_M1.Status.Mode", Type: "DINT", Writable: true, ScanClass: eip.NoPoll},
-		"M1.Lim[1]":       {Name: "M1.Lim[1]", Device: "Line1_M1.Lim[1]", Type: "REAL", Writable: true, ScanClass: eip.NoPoll},
-		"W2.Plc":          {Name: "W2.Plc", Device: "Line1_M2", Type: "Motor:UDT", ScanClass: "slow"},
-		"W2.Plc.Run":      {Name: "W2.Plc.Run", Device: "Line1_M2.Run", Type: "BOOL", Writable: true, ScanClass: eip.NoPoll},
-		"D1.Fb":           {Name: "D1.Fb", Device: "Drive.Fb", Type: "REAL"},
-		"D1.Go":           {Name: "D1.Go", Device: "Drive.Go", Type: "BOOL", Writable: true, ScanClass: eip.NoPoll},
-		"D1.SP":           {Name: "D1.SP", Device: "Drive.SPFb", Type: "REAL", Writable: true, WriteDevice: "Drive.SP"},
-		"D1.St":           {Name: "D1.St", Device: "Drive.St", Type: "Status_UDT"},
+		"M1":                  {Name: "M1", Device: "Line1_M1", Type: "Motor:UDT"},
+		"M1.retain_":          {Name: "M1.retain_", Device: "Line1_M1.retain", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"M1.Status.Speed":     {Name: "M1.Status.Speed", Device: "Line1_M1.Status.Speed", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"M1.Status.Mode":      {Name: "M1.Status.Mode", Device: "Line1_M1.Status.Mode", Type: "DINT", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"M1.Lim[1]":           {Name: "M1.Lim[1]", Device: "Line1_M1.Lim[1]", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W2.Plc":              {Name: "W2.Plc", Device: "Line1_M2", Type: "Motor:UDT", ScanClass: "slow"},
+		"W2.Plc.Run":          {Name: "W2.Plc.Run", Device: "Line1_M2.Run", Type: "BOOL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"D1.Fb":               {Name: "D1.Fb", Device: "Drive.Fb", Type: "REAL"},
+		"D1.Go":               {Name: "D1.Go", Device: "Drive.Go", Type: "BOOL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"D1.SP":               {Name: "D1.SP", Device: "Drive.SPFb", Type: "REAL", Writable: true, WriteDevice: "Drive.SP"},
+		"D1.St":               {Name: "D1.St", Device: "Drive.St", Type: "Status_UDT"},
+		"D1.Ref":              {Name: "D1.Ref", Device: "Drive.RefFb", Type: "REAL", Writable: true, WriteDevice: "Drive.Ref"},
+		"W3.Plc":              {Name: "W3.Plc", Device: "Line1_M3", Type: "Motor:UDT"},
+		"W3.Plc.Run":          {Name: "W3.Plc.Run", Device: "Line1_M3.Run", Type: "BOOL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.retain_":      {Name: "W3.Plc.retain_", Device: "Line1_M3.retain", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.Status.Speed": {Name: "W3.Plc.Status.Speed", Device: "Line1_M3.Status.Speed", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.Status.Mode":  {Name: "W3.Plc.Status.Mode", Device: "Line1_M3.Status.Mode", Type: "DINT", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.Lim[0]":       {Name: "W3.Plc.Lim[0]", Device: "Line1_M3.Lim[0]", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.Lim[1]":       {Name: "W3.Plc.Lim[1]", Device: "Line1_M3.Lim[1]", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
+		"W3.Plc.Lim[2]":       {Name: "W3.Plc.Lim[2]", Device: "Line1_M3.Lim[2]", Type: "REAL", Writable: true, ScanClass: eip.NoPoll, WriteOnly: true},
 	}
 	if len(got) != len(want) {
 		t.Errorf("%d bindings, want %d: %+v", len(got), len(want), got)
@@ -113,6 +127,15 @@ func TestEIPBindingRefusals(t *testing.T) {
 			{Path: "Fb", Kind: wiring.From, Source: "plc", Type: ir.RealT}}}, eipPeer(), "give its controller tag"},
 		"read key": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
 			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"tag": "A"}, Write: map[string]any{"address": 4}}}}, eipPeer(), "write: on EtherNet/IP gives the controller tag"},
+		"class none on a both:": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
+			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"tag": "A", "scan-class": "none"}}}}, eipPeer(), "scan-class: none never reads the tag"},
+		"unknown key beside read and write": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
+			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"adress": 1}, Read: map[string]any{"": "A"}, Write: map[string]any{"": "B"}}}}, eipPeer(), "not adress"},
+		"read: alone with no tag": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
+			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Read: map[string]any{"": "A"}}}}, eipPeer(), "give its controller tag"},
+		"a struct and its member both written": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
+			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"tag": "M1Tag.SpeedSP"}}}},
+			eip.Manifest{Types: eipPeer().Types, Tags: []eip.TagBinding{{Name: "M1Tag", Device: "M1Tag", Type: "Status_UDT", Writable: true}}}, "M1Tag and D1.SP both write the controller tag M1Tag.SpeedSP"},
 		"second writer": {&Instance{Name: "D1", Conns: []Conn{conn}, Members: []Member{
 			{Path: "SP", Kind: wiring.Both, Source: "plc", Type: ir.RealT, Addr: map[string]any{"tag": "Drive.SP"}}}},
 			eip.Manifest{Types: eipPeer().Types, Tags: []eip.TagBinding{{Name: "DriveSP", Device: "Drive.SP", Type: "REAL", Writable: true}}}, "DriveSP and D1.SP both write the controller tag Drive.SP"},

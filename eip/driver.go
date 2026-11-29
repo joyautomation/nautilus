@@ -253,8 +253,8 @@ func New(host string, m Manifest, opts ...Option) (*Driver, error) {
 			return nil, fmt.Errorf("eip: duplicate binding name %q", b.Name)
 		}
 		seen[b.Name] = true
-		if b.WriteDevice != "" && !b.Writable {
-			return nil, fmt.Errorf("eip: binding %q gives WriteDevice %q but is not Writable", b.Name, b.WriteDevice)
+		if (b.WriteDevice != "" || b.WriteOnly) && !b.Writable {
+			return nil, fmt.Errorf("eip: binding %q gives WriteDevice or WriteOnly but is not Writable", b.Name)
 		}
 		if _, isElem := elementaryCode(b.Type); !isElem && b.Type != "STRING" {
 			if _, ok := d.defs[b.Type]; !ok {
@@ -298,6 +298,9 @@ func (d *Driver) resolveClasses() error {
 		class := b.ScanClass
 		if class == "" {
 			class = DefaultClass
+		}
+		if b.WriteOnly {
+			continue // never polled, whatever a tag class says
 		}
 		for _, a := range d.assignments {
 			for _, p := range a.patterns {
@@ -577,6 +580,16 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 	recordOnly := baseline && d.holdBaseline
 	d.baseline = false
 	aware := d.scanAware.Load()
+	// A writable binding the push no longer holds was let go by the runtime
+	// (a struct wiring both: member the peer moved off, #1458 slice 12):
+	// what was last written to it is forgotten, so the next value handed
+	// over is a command again, even the same one. An output tag is in every
+	// push, so this never forgets one.
+	for name := range d.written {
+		if _, held := vals[name]; !held {
+			delete(d.written, name)
+		}
+	}
 	for name, v := range vals {
 		if _, ok := d.byName[name]; !ok {
 			continue

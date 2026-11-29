@@ -279,6 +279,9 @@ type knode struct {
 	hasDel   bool // some leaf beneath is delivered
 	allDel   bool // every leaf beneath is delivered
 	hasCarry bool // some leaf beneath is memory or a command (a takeover carries it)
+	// extends: the root of a type declared STRUCT EXTENDS another, which a
+	// fill may deliver a value of its base to (mergeBase).
+	extends bool
 }
 
 // pick chooses the leaves a merge takes from its source.
@@ -451,6 +454,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 	sort.Strings(paths)
 	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf, subsets: copySubsets(d.Instance.Subsets), sets: d.Instance.onlineSets(), members: make(map[string]MemberDef, len(paths))}
 	in.root = buildShape(t, "", "")
+	in.root.extends = t.Struct.Base != ""
 	declared := map[*knode]string{}
 	for _, p := range paths {
 		m := d.Instance.Members[p]
@@ -709,7 +713,7 @@ func mergeLeaves(n *knode, base, src ir.Value, p pick) (ir.Value, bool) {
 // value of another shape.
 func mergeBase(root *knode, base, src ir.Value) (ir.Value, int, bool) {
 	n := len(src.Fld)
-	if root.names == nil || src.Kind != ir.TypeStruct || src.Struct == nil || base.Kind != ir.TypeStruct ||
+	if !root.extends || root.names == nil || src.Kind != ir.TypeStruct || src.Struct == nil || base.Kind != ir.TypeStruct ||
 		n == 0 || n >= len(root.kids) || len(base.Fld) != len(root.kids) || len(src.Struct.Fields) != n {
 		return base, 0, false
 	}

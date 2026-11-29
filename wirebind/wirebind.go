@@ -176,8 +176,9 @@ type Conn struct {
 	// __Outages on Modbus), as a devices: row's are. A shared connection
 	// has none: its companion is its driver's own (Shared).
 	ID string
-	// Shared is an OPC UA source with no endpoint of its own: it binds into
-	// the one session of the drivers: entry it names, shared by every
+	// Shared is an OPC UA source with no endpoint of its own, or an
+	// EtherNet/IP source (slice 12): it binds into the one session or
+	// controller connection of the drivers: entry it names, shared by every
 	// instance on it, whose companion is that driver's <name>__Online.
 	Shared bool
 	// Offline tunes the connection's comms-loss alarm: the instance's

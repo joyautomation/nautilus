@@ -404,3 +404,33 @@ func TestScanClassErrors(t *testing.T) {
 		t.Error("non-positive rate should error")
 	}
 }
+
+// A WriteOnly binding stays out of every poll, even when a tag class's
+// pattern matches it (#1458 slice 12: a struct wiring command or a both:
+// member a fill reads, whose value is read elsewhere).
+func TestWriteOnlyIsNeverPolled(t *testing.T) {
+	m := testManifest()
+	m.Tags = append(m.Tags,
+		TagBinding{Name: "M1.SpeedSP", Device: "TRS.Count", Type: "DINT", Writable: true, ScanClass: NoPoll, WriteOnly: true},
+		TagBinding{Name: "M1.Other", Device: "TRS.Header.Valid", Type: "BOOL", Writable: true, ScanClass: NoPoll})
+	d, err := New("127.0.0.1", m, WithScanClass("fast", 10*time.Millisecond), WithTagClass("fast", "M1.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes := d.ScanClasses()
+	for _, n := range classes["fast"] {
+		if n == "M1.SpeedSP" {
+			t.Errorf("the write-only binding was polled in class fast: %v", classes)
+		}
+	}
+	found := false
+	for _, n := range classes["fast"] {
+		found = found || n == "M1.Other"
+	}
+	if !found {
+		t.Errorf("a NoPoll binding that is not WriteOnly keeps today's rule (a pattern moves it): %v", classes)
+	}
+	if _, err := New("127.0.0.1", Manifest{Tags: []TagBinding{{Name: "X", Device: "X", Type: "DINT", WriteOnly: true}}}); err == nil {
+		t.Error("WriteOnly on a binding that is not Writable was taken")
+	}
+}

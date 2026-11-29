@@ -3,6 +3,7 @@
 package wirebind
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -78,8 +79,10 @@ func (s *Set) EIPManifest(owns func(driver string) bool, have eip.Manifest) ([]e
 		}
 	}
 	// One controller tag written by two bindings would fight: the imported
-	// manifest's writable tag and a wired member, or two wired members.
-	writer := map[string]string{}
+	// manifest's writable tag and a wired member, or two wired members, a
+	// struct and a member of it included.
+	type w struct{ name, dev string }
+	var writers []w
 	for _, b := range append(append([]eip.TagBinding(nil), have.Tags...), out...) {
 		if !b.Writable {
 			continue
@@ -88,14 +91,24 @@ func (s *Set) EIPManifest(owns func(driver string) bool, have eip.Manifest) ([]e
 		if b.WriteDevice != "" {
 			dev = b.WriteDevice
 		}
-		k := strings.ToUpper(dev)
-		if prev, dup := writer[k]; dup {
-			probs = append(probs, wiring.Problem{Msg: fmt.Sprintf("%s and %s both write the controller tag %s: two writers of one tag fight, and the controller keeps whichever came last; write it from one", prev, b.Name, dev)})
-			continue
+		for _, o := range writers {
+			if devOverlap(o.dev, dev) {
+				probs = append(probs, wiring.Problem{Msg: fmt.Sprintf("%s and %s both write the controller tag %s: two writers of one tag fight, and the controller keeps whichever came last; write it from one", o.name, b.Name, dev)})
+			}
 		}
-		writer[k] = b.Name
+		writers = append(writers, w{b.Name, dev})
 	}
 	return out, probs
+}
+
+// devOverlap: a and b name the same controller data, or one holds the
+// other (a struct tag and a member of it).
+func devOverlap(a, b string) bool {
+	a, b = strings.ToUpper(a), strings.ToUpper(b)
+	under := func(x, y string) bool {
+		return strings.HasPrefix(x, y) && (len(x) == len(y) || x[len(y)] == '.' || x[len(y)] == '[')
+	}
+	return under(a, b) || under(b, a)
 }
 
 // eipFill is a fill's bindings: the struct read, and a write-only scalar per
@@ -104,6 +117,9 @@ func eipFill(in *Instance, f *Fill, byIEC, byLogix map[string]eip.TypeDef) ([]ei
 	tag, class, err := eipKeys(f.Keys, "fill")
 	if err != nil {
 		return nil, err
+	}
+	if class == eip.NoPoll {
+		return nil, fmt.Errorf("scan-class: %s never reads the tag, and a fill is read: give it a polled class", eip.NoPoll)
 	}
 	td, ok := byIEC[ir.NameKey(f.Base)]
 	if !ok {
@@ -127,7 +143,7 @@ func eipFill(in *Instance, f *Fill, byIEC, byLogix map[string]eip.TypeDef) ([]ei
 			if f.Member != "" {
 				full = joinPath(f.Member, lf)
 			}
-			out = append(out, eip.TagBinding{Name: in.Name + "." + full, Device: tag + dev, Type: typ, Writable: true, ScanClass: eip.NoPoll})
+			out = append(out, eip.TagBinding{Name: in.Name + "." + full, Device: tag + dev, Type: typ, Writable: true, ScanClass: eip.NoPoll, WriteOnly: true})
 		}
 	}
 	return out, nil
@@ -137,6 +153,9 @@ func eipFill(in *Instance, f *Fill, byIEC, byLogix map[string]eip.TypeDef) ([]ei
 func joinPath(p, rel string) string {
 	if rel == "" {
 		return p
+	}
+	if p == "" {
+		return rel
 	}
 	if strings.HasPrefix(rel, "[") {
 		return p + rel
@@ -214,8 +233,12 @@ func eipDevicePath(td eip.TypeDef, byLogix map[string]eip.TypeDef, rel string) (
 // eipBinding is the binding of a member outside a fill.
 func eipBinding(key string, m Member, byIEC map[string]eip.TypeDef) (eip.TagBinding, error) {
 	tag, class, err := eipKeys(m.Addr, "member")
-	if err != nil && !(m.Kind == wiring.Both && m.Read != nil && m.Addr["tag"] == nil) {
+	if err != nil && (!errors.Is(err, errNoTag) || m.Kind != wiring.Both || m.Read == nil || m.Write == nil) {
+		// Only a both: with both read: and write: needs no tag: of its own.
 		return eip.TagBinding{}, err
+	}
+	if class == eip.NoPoll && m.Kind != wiring.To {
+		return eip.TagBinding{}, fmt.Errorf("scan-class: %s never reads the tag, and a %s member is read: give it a polled class", eip.NoPoll, m.Kind)
 	}
 	b := eip.TagBinding{Name: key, Device: tag, ScanClass: class}
 	typ, n, err := eipType(m.Type, byIEC)
@@ -230,7 +253,9 @@ func eipBinding(key string, m Member, byIEC map[string]eip.TypeDef) (eip.TagBind
 		}
 		b.Writable = true
 		if m.Kind == wiring.To {
-			b.ScanClass = eip.NoPoll // its read-back is a from: member
+			// Its read-back is a from: member: never polled, whatever a
+			// tag class says.
+			b.ScanClass, b.WriteOnly = eip.NoPoll, true
 		}
 	}
 	if m.Read != nil {
@@ -239,6 +264,9 @@ func eipBinding(key string, m Member, byIEC map[string]eip.TypeDef) (eip.TagBind
 			return b, err
 		}
 		b.Device = r
+		if m.Write == nil {
+			b.WriteDevice = tag // read: elsewhere: the write stays at tag:
+		}
 	}
 	if m.Write != nil {
 		w, err := eipTagOf(m.Write, "write")
@@ -271,10 +299,12 @@ func eipKeys(keys map[string]any, what string) (tag, class string, err error) {
 	}
 	v, ok := keys["tag"]
 	if !ok || fmt.Sprint(v) == "" {
-		return "", class, fmt.Errorf("give its controller tag (tag:)")
+		return "", class, errNoTag
 	}
 	return fmt.Sprint(v), class, nil
 }
+
+var errNoTag = errors.New("give its controller tag (tag:)")
 
 // eipTagOf is the tag a read: or write: names: the scalar form, or tag:.
 func eipTagOf(a map[string]any, what string) (string, error) {

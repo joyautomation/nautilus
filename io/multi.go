@@ -68,6 +68,13 @@ type Multi struct {
 	inOwner  map[string]int // input tag name → index into children
 	outOwner map[string]int // output tag name → index into children
 
+	// outHad says, per child, whether the last push handed it any output
+	// (WriteOutputs): a child whose share went empty is still called once,
+	// with an empty map, so a driver that forgets an output the push no
+	// longer holds (eip, #1458 slice 12) sees it go. Under outMu.
+	outMu  sync.Mutex
+	outHad []bool
+
 	// askers are the children that implement OutputsRequester, found once
 	// here rather than by a type assertion per child on every scan.
 	askers []OutputsRequester
@@ -421,12 +428,25 @@ func (m *Multi) WriteOutputs(vals Values) error {
 		}
 		perChild[i][k] = v
 	}
+	m.outMu.Lock()
+	if len(m.outHad) != len(m.children) {
+		m.outHad = make([]bool, len(m.children))
+	}
+	for i := range perChild {
+		if len(perChild[i]) == 0 && m.outHad[i] {
+			perChild[i] = Values{} // its share went: say so, once
+		}
+		m.outHad[i] = len(perChild[i]) > 0
+	}
+	m.outMu.Unlock()
 	var errs []error
 	for i, sub := range perChild {
-		if len(sub) == 0 {
+		if sub == nil {
 			continue
 		}
-		if err := m.children[i].Driver.WriteOutputs(sub); err != nil {
+		if err := m.children[i].Driver.WriteOutputs(sub); err != nil && len(sub) > 0 {
+			// (An empty share carries no command: its error is no lost
+			// write.)
 			errs = append(errs, fmt.Errorf("driver %q: %w", m.children[i].Name, err))
 			perChild[i] = nil // not taken
 		}

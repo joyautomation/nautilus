@@ -78,6 +78,10 @@ type TagBinding struct {
 	// read each poll, and the first value is compared with it. Empty means
 	// writes go to Device.
 	WriteDevice string `yaml:"write-device,omitempty"`
+	// WriteOnly keeps a Writable binding out of every poll, whatever a tag
+	// class says (WithTagClass): an output whose read-back is read
+	// elsewhere (a struct wiring command, a both: member a fill reads).
+	WriteOnly bool `yaml:"write-only,omitempty"`
 	// ScanClass names the poll group this tag belongs to (see WithScanClass).
 	// Empty means the default class; NoPoll catalogs the tag without polling
 	// it. WithTagClass options in the driver constructor override this, so
