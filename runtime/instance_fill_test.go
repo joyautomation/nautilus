@@ -26,6 +26,11 @@ TYPE
     Plc   : LogixMotor;
     Hours : REAL;
   END_STRUCT;
+  Plain : STRUCT
+    Speed   : REAL;
+    Running : BOOL;
+    Hours   : REAL;
+  END_STRUCT;
 END_TYPE
 `
 
@@ -118,5 +123,18 @@ func TestFillWrapNestedBothIsClaimed(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "comes from no driver") {
 		t.Errorf("New = %v, want the undelivered both: member refused", err)
+	}
+}
+
+// Only a type that extends takes a value of its base: a plain struct whose
+// first members happen to share the names refuses a shorter value whole,
+// as it always did (a stale, shorter UDT is not half merged).
+func TestFillBaseOnlyIntoAnExtendedType(t *testing.T) {
+	d := &instDriver{in: nio.Values{"M1": logixMotor([2]string{"Speed", "Running"}, 42, true)}}
+	r := newFillRuntime(t, d, "Plain", extendDef())
+	r.Scan()
+	wantPath(t, r, "M1.Speed", 0.0)
+	if in := r.tags.instanceOf("M1"); !in.dropped.Load() {
+		t.Error("a shorter value was not counted as dropped")
 	}
 }

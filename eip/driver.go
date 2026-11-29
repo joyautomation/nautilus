@@ -580,16 +580,6 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 	recordOnly := baseline && d.holdBaseline
 	d.baseline = false
 	aware := d.scanAware.Load()
-	// A writable binding the push no longer holds was let go by the runtime
-	// (a struct wiring both: member the peer moved off, #1458 slice 12):
-	// what was last written to it is forgotten, so the next value handed
-	// over is a command again, even the same one. An output tag is in every
-	// push, so this never forgets one.
-	for name := range d.written {
-		if _, held := vals[name]; !held {
-			delete(d.written, name)
-		}
-	}
 	for name, v := range vals {
 		if _, ok := d.byName[name]; !ok {
 			continue

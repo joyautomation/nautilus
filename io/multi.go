@@ -68,13 +68,6 @@ type Multi struct {
 	inOwner  map[string]int // input tag name → index into children
 	outOwner map[string]int // output tag name → index into children
 
-	// outHad says, per child, whether the last push handed it any output
-	// (WriteOutputs): a child whose share went empty is still called once,
-	// with an empty map, so a driver that forgets an output the push no
-	// longer holds (eip, #1458 slice 12) sees it go. Under outMu.
-	outMu  sync.Mutex
-	outHad []bool
-
 	// askers are the children that implement OutputsRequester, found once
 	// here rather than by a type assertion per child on every scan.
 	askers []OutputsRequester
@@ -428,25 +421,12 @@ func (m *Multi) WriteOutputs(vals Values) error {
 		}
 		perChild[i][k] = v
 	}
-	m.outMu.Lock()
-	if len(m.outHad) != len(m.children) {
-		m.outHad = make([]bool, len(m.children))
-	}
-	for i := range perChild {
-		if len(perChild[i]) == 0 && m.outHad[i] {
-			perChild[i] = Values{} // its share went: say so, once
-		}
-		m.outHad[i] = len(perChild[i]) > 0
-	}
-	m.outMu.Unlock()
 	var errs []error
 	for i, sub := range perChild {
-		if sub == nil {
+		if len(sub) == 0 {
 			continue
 		}
-		if err := m.children[i].Driver.WriteOutputs(sub); err != nil && len(sub) > 0 {
-			// (An empty share carries no command: its error is no lost
-			// write.)
+		if err := m.children[i].Driver.WriteOutputs(sub); err != nil {
 			errs = append(errs, fmt.Errorf("driver %q: %w", m.children[i].Name, err))
 			perChild[i] = nil // not taken
 		}
@@ -731,3 +711,24 @@ var (
 	_ interface{ SetWriteGate(func() bool) } = (*Multi)(nil)
 	_ SendGated                              = (*Multi)(nil)
 )
+
+// OutputForgetter is a driver that sends an output only when its value
+// differs from what it last sent. ForgetOutput makes it forget that for one
+// output, so the next value handed over is sent even if it repeats the
+// last. The runtime calls it for a struct wiring both: member's new command
+// (#1458 slice 12): the peer may have moved off the value since, and the
+// command must go out though the value is the one last sent.
+type OutputForgetter interface {
+	ForgetOutput(name string)
+}
+
+// ForgetOutput passes the output to the child that owns it.
+func (m *Multi) ForgetOutput(name string) {
+	m.set.RLock()
+	defer m.set.RUnlock()
+	if i, ok := m.outOwner[name]; ok {
+		if f, ok := m.children[i].Driver.(OutputForgetter); ok {
+			f.ForgetOutput(name)
+		}
+	}
+}

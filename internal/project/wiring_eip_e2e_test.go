@@ -182,6 +182,11 @@ END_PROGRAM
 	// which still assigns 45, commands it again (the two writers take
 	// turns), and the driver sends the same value again rather than taking
 	// it for what it last wrote.
+	// (The member shows 45 while in flight too: let the 20 ms polls read
+	// the controller's 45 first, so the write is accepted, not still in
+	// flight when the other client moves it; a move the runtime never saw
+	// the write land before is a refusal, by design.)
+	time.Sleep(300 * time.Millisecond)
 	store.UpdateValue("M1Tag.SpeedSP", float32(30))
 	eventually(t, "the program's 45 goes out again after the controller moved off it", func() bool {
 		_, v, _ := store.Resolve("M1Tag.SpeedSP")

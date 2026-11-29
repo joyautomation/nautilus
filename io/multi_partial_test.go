@@ -84,35 +84,26 @@ func TestMultiPartialWriteTwoFail(t *testing.T) {
 	}
 }
 
-// recordOut records every WriteOutputs a child is handed.
-type recordOut struct {
+// recordForget records the outputs it is told to forget.
+type recordForget struct {
 	named
-	calls *[]Values
+	forgot *[]string
 }
 
-func (r recordOut) WriteOutputs(v Values) error {
-	*r.calls = append(*r.calls, v)
-	return nil
-}
+func (r recordForget) ForgetOutput(name string) { *r.forgot = append(*r.forgot, name) }
 
-// A child whose share of the push went empty is called once with an empty
-// map, so it sees its outputs go (#1458 slice 12); then not again until it
-// has a share. An empty call's error is no lost write.
-func TestMultiEmptyShareCalledOnce(t *testing.T) {
-	var calls []Values
-	a := recordOut{named: named{Memory: NewMemory(), outs: []string{"Acmd"}}, calls: &calls}
-	b := named{Memory: NewMemory(), outs: []string{"Bcmd"}}
-	f := failingOut{outs: []string{"Fcmd"}}
-	m, err := NewMulti(NamedDriver{Name: "a", Driver: a}, NamedDriver{Name: "b", Driver: b}, NamedDriver{Name: "f", Driver: f})
+// ForgetOutput reaches the child that owns the output, and no other.
+func TestMultiForgetOutputRoutes(t *testing.T) {
+	var fa, fb []string
+	a := recordForget{named: named{Memory: NewMemory(), outs: []string{"Acmd"}}, forgot: &fa}
+	b := recordForget{named: named{Memory: NewMemory(), outs: []string{"Bcmd"}}, forgot: &fb}
+	m, err := NewMulti(NamedDriver{Name: "a", Driver: a}, NamedDriver{Name: "b", Driver: b})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = m.WriteOutputs(Values{"Acmd": int64(1), "Bcmd": int64(1), "Fcmd": int64(1)})
-	if err := m.WriteOutputs(Values{"Bcmd": int64(2)}); err != nil {
-		t.Errorf("the failing child's empty share failed the push: %v", err)
-	}
-	_ = m.WriteOutputs(Values{"Bcmd": int64(3)})
-	if len(calls) != 2 || len(calls[1]) != 0 || calls[1] == nil {
-		t.Errorf("child a was handed %v, want its share then one empty map", calls)
+	m.ForgetOutput("Bcmd")
+	m.ForgetOutput("Nobody")
+	if len(fa) != 0 || len(fb) != 1 || fb[0] != "Bcmd" {
+		t.Errorf("forgot a=%v b=%v, want only b's Bcmd", fa, fb)
 	}
 }
