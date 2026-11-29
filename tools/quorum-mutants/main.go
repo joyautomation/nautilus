@@ -383,7 +383,7 @@ var table = []mutation{
 	{"compact_digest_unchecked", []string{"TestACompactionThatDoesNotFitDiverges"}},
 	{"diverged_counts", []string{"TestACompactionThatDoesNotFitDiverges"}},
 	{"diverged_not_reset", []string{"TestACompactionThatDoesNotFitDiverges"}},
-	{"reset_answers_request", []string{"TestACompactionThatDoesNotFitDiverges"}},
+	{"reset_answers_request", []string{"TestAWitnessStartedOverByACommitAnswersDiverged"}},
 	{"compact_floor_ignored", []string{"TestAHeldCompactionIsACommitFloor"}},
 	{"compact_carrier_lapses", []string{"TestAHeldCompactionIsACommitFloor"}},
 	{"compact_splits_lapse", []string{"TestCompactionDoesNotSplitALapse"}},
