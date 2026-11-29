@@ -451,44 +451,47 @@ func (t *Tags) setMany(names []string, in map[string]any, held map[string]struct
 		t.deliverLocked(inst, in)
 	}
 	for _, inst := range t.instList {
-		if inst.online != "" {
+		if len(inst.sets) > 0 {
 			t.writeOnlineLocked(inst, held)
 		}
 	}
 	return t.gen
 }
 
-// instancesOffline writes every instance's combined companion FALSE: the
-// read failed, so whether its connections answer is unknown.
+// instancesOffline writes every instance's combined companions FALSE (its
+// subsets too): the read failed, so whether its connections answer is
+// unknown.
 func (t *Tags) instancesOffline() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, in := range t.instList {
-		if in.online != "" {
-			t.writeLocked(in.online, ir.BoolVal(false))
+		for _, s := range in.sets {
+			t.writeLocked(s.Name, ir.BoolVal(false))
 		}
 	}
 }
 
-// writeOnlineLocked writes an instance's combined companion: TRUE while
-// every connection companion it reads holds TRUE (InstanceDef.Online).
-// Caller holds t.mu, right after a delivery.
+// writeOnlineLocked writes an instance's combined companions: each TRUE
+// while every connection companion it reads holds TRUE (InstanceDef.Online,
+// InstanceDef.Subsets). Caller holds t.mu, right after a delivery.
 func (t *Tags) writeOnlineLocked(in *instInfo, held map[string]struct{}) {
-	all := true
-	for _, c := range in.onlineOf {
-		if held != nil {
-			if _, h := held[ir.NameKey(c)]; h {
-				all = false // its value is the last one read, not news
+	for _, s := range in.sets {
+		all := true
+		for _, c := range s.Of {
+			if held != nil {
+				if _, h := held[ir.NameKey(c)]; h {
+					all = false // its value is the last one read, not news
+					break
+				}
+			}
+			tv, _, ok := t.lookupLocked(c)
+			if !ok || tv.v.Kind != ir.TypeBool || !tv.v.B {
+				all = false
 				break
 			}
 		}
-		tv, _, ok := t.lookupLocked(c)
-		if !ok || tv.v.Kind != ir.TypeBool || !tv.v.B {
-			all = false
-			break
-		}
+		t.writeLocked(s.Name, ir.BoolVal(all))
 	}
-	t.writeLocked(in.online, ir.BoolVal(all))
 }
 
 // readMany fills dst with the named tags' driver-facing values under a

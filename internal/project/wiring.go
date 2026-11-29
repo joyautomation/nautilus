@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/stproject"
@@ -108,6 +109,9 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 	}
 	m.wired = set
 	if m.wiredAlarms, err = wiredAlarmsOf(set, m, types); err != nil {
+		return err
+	}
+	if err := declareSubsets(m, m.wiredAlarms); err != nil {
 		return err
 	}
 	m.wiringWarnings = wiredWarnings(m)
@@ -308,6 +312,43 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 		}
 	}
 	return out, nil
+}
+
+// declareSubsets declares the subset companions the wired alarms' enables
+// name (memberEnables, #1458 slice 9d): an input BOOL each, computed by the
+// runtime over some of its instance's connections, and listed on the
+// instance's definition. A name another tag already has is an error naming
+// both: a source named like two others joined ("a_b" beside "a" and "b").
+func declareSubsets(m *Manifest, ws *wiredAlarmSet) error {
+	if ws == nil || len(ws.subsets) == 0 {
+		return nil
+	}
+	insts := make([]string, 0, len(ws.subsets))
+	for name := range ws.subsets {
+		insts = append(insts, name)
+	}
+	sort.Strings(insts)
+	for _, inst := range insts {
+		at := -1
+		for i, t := range m.Tags {
+			if t.instance != nil && ir.SameName(t.Name, inst) {
+				at = i
+			}
+		}
+		if at < 0 {
+			return fmt.Errorf("instance %s: no instance tag to give its subset companions", inst)
+		}
+		for _, sub := range ws.subsets[inst] {
+			for _, t := range m.Tags {
+				if ir.SameName(t.Name, sub.Name) {
+					return fmt.Errorf("instance %s: an alarm over its connections %s needs the companion %s, which is the name of the tag %s already: rename a source", inst, strings.Join(sub.Of, ", "), sub.Name, t.Name)
+				}
+			}
+			m.Tags = append(m.Tags, TagConfig{Name: sub.Name, Role: "input", Type: "BOOL", Desc: inst + ": these connections answer (" + strings.Join(sub.Of, " AND ") + ")"})
+			m.Tags[at].instance.Subsets = append(m.Tags[at].instance.Subsets, sub)
+		}
+	}
+	return nil
 }
 
 func memberKind(k wiring.Kind) runtime.MemberKind {

@@ -332,10 +332,14 @@ hand-written `alarms: defs:` entry with the same id is a duplicate (as for a
 It is held off while the connection the member comes from does not answer:
 a `from:` member by its connection's companion, an `expr:` by the one
 connection it reads (through the expressions it reads; a `devices:` row
-counts as one), or by `<Instance>__Online` when it reads several of one
-instance's. That is the AND of every connection of the instance, so an
-expression over two of three is held off while the third is down too (the
-third's comms-loss alarm says so). An alarmed expression that reads the
+counts as one), by `<Instance>__Online` when it reads every connection of
+its instance, and by `<Instance>_<srcA>_<srcB>__Online` (its sources
+sorted) when it reads some of them: an alarmed expression over two of
+three connections is held off only while one of those two is down, never
+for the third. The runtime computes that companion as it does
+`<Instance>__Online`, and it is declared only for an alarm that needs it; a
+source named like two others joined (`a_b` beside `a` and `b`) collides
+with it, and the load says so. An alarmed expression that reads the
 connections of two instances or devices is refused: no one tag says both
 answer. A plain project tag a driver fills is not a connection here: an
 expression over one is not held off when that driver stops. A `memory:`

@@ -723,11 +723,10 @@ func New(o Options) (*Runtime, error) {
 	}
 	// An instance's combined companion is the runtime's to write.
 	for _, in := range tags.instList {
-		if in.online == "" {
-			continue
-		}
-		if tv, _, ok := tags.lookupLocked(in.online); ok {
-			tv.computed = true
+		for _, s := range in.sets {
+			if tv, _, ok := tags.lookupLocked(s.Name); ok {
+				tv.computed = true
+			}
 		}
 	}
 	// A typed output with no init: starts at its type's zero, but the
@@ -2050,19 +2049,25 @@ func (r *Runtime) UntypedCommsInputs() []string {
 // Outputs returns the driver-bound output tag names.
 func (r *Runtime) Outputs() []string { return r.outputs }
 
-// seedInstanceOnline marks each instance's combined companion
-// (InstanceDef.Online) a Comms input, so it is seeded FALSE and a program
-// reading it before the first delivery runs: no driver delivers it, the
-// runtime writes it after each delivery. It must be a declared input of
-// type BOOL. The defs are copied, not changed.
+// seedInstanceOnline marks each instance's combined companions
+// (InstanceDef.Online and its Subsets) Comms inputs, so each is seeded FALSE
+// and a program reading it before the first delivery runs: no driver
+// delivers it, the runtime writes it after each delivery. Each must be a
+// declared input of type BOOL. The defs are copied, not changed.
 func seedInstanceOnline(defs []TagDef) ([]TagDef, error) {
 	online := map[string]string{} // name -> its instance
 	for _, d := range defs {
-		if d.Instance != nil && d.Instance.Online != "" {
-			if prev, dup := online[ir.NameKey(d.Instance.Online)]; dup {
-				return nil, fmt.Errorf("instances %s and %s both name %s their combined companion", prev, d.Name, d.Instance.Online)
+		if d.Instance == nil {
+			continue
+		}
+		for _, set := range d.Instance.onlineSets() {
+			if set.Name == "" {
+				return nil, fmt.Errorf("instance %s: a subset companion with no name: a subset is named, as the tag it is", d.Name)
 			}
-			online[ir.NameKey(d.Instance.Online)] = d.Name
+			if prev, dup := online[ir.NameKey(set.Name)]; dup {
+				return nil, fmt.Errorf("instances %s and %s both name %s a combined companion", prev, d.Name, set.Name)
+			}
+			online[ir.NameKey(set.Name)] = d.Name
 		}
 	}
 	if len(online) == 0 {
@@ -2082,8 +2087,8 @@ func seedInstanceOnline(defs []TagDef) ([]TagDef, error) {
 			switch {
 			case !ok:
 				return nil, fmt.Errorf("instance %s: its combined companion reads %s, which is no declared tag", d.Name, c)
-			case ir.SameName(c, d.Instance.Online):
-				return nil, fmt.Errorf("instance %s: its combined companion %s reads itself (a shared session's driver named like the instance?): rename the driver", d.Name, c)
+			case online[ir.NameKey(c)] == d.Name:
+				return nil, fmt.Errorf("instance %s: its combined companion reads itself: %s is one of its own combined companions (a shared session's driver named like the instance?): rename the driver", d.Name, c)
 			case cd.Role != RoleInput || !strings.EqualFold(cd.Type, "BOOL"):
 				return nil, fmt.Errorf("instance %s: its combined companion reads %s, which is not an input of type BOOL: a connection's companion is the driver's", d.Name, c)
 			}
