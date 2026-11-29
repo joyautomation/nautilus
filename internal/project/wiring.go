@@ -250,9 +250,10 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 	}
 	var out []TagConfig
 	for _, in := range set.Instances {
-		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}}
+		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}, Set: in.Set}
 		for _, mem := range in.Members {
-			def.Members[mem.Path] = runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			def.Members[mem.Path] = runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr,
+				Initial: mem.Kind == wiring.Memory && mem.MemoryMode == wiring.Initial}
 		}
 		if len(in.Conns) > 1 {
 			// Several connections: each keeps its own companion, and

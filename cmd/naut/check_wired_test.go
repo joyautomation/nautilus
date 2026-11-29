@@ -58,16 +58,29 @@ func TestCheckRefusesWiredInstancesOnAVendorTarget(t *testing.T) {
 	}
 }
 
-// Memory members are not retained yet: check says which, the implicit ones
-// (left out of the wiring) included, so a forgotten entry is seen.
-func TestCheckWarnsMemoryIsNotRetainedYet(t *testing.T) {
-	out, _ := checkIn(t, map[string]string{
-		"nautilus.yaml": "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n" + checkPumpWiring,
-		"main.st":       "PROGRAM main\nEND_PROGRAM\n",
-		"types.st":      checkPumpTypes,
-	})
-	if !strings.Contains(out, "instances P101 (SpeedSP): these members are memory") || !strings.Contains(out, "does not retain them yet (slice 6") {
-		t.Errorf("no warning naming P101.SpeedSP:\n%s", out)
+// Retained memory members with no retain: section are kept by nothing
+// (design §7, Q3): check warns once, naming them. With a retain: section it
+// does not; it lists, as info, the members the wiring leaves out (design
+// §1), so a forgotten entry is seen either way.
+func TestCheckRetainedMemoryNeedsARetainSection(t *testing.T) {
+	files := func(manifest string) map[string]string {
+		return map[string]string{
+			"nautilus.yaml": manifest + checkPumpWiring,
+			"main.st":       "PROGRAM main\nEND_PROGRAM\n",
+			"types.st":      checkPumpTypes,
+		}
+	}
+	plain := "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n"
+	out, _ := checkIn(t, files(plain))
+	if !strings.Contains(out, "warning: instances P101 (SpeedSP): these members are retained memory") || !strings.Contains(out, "no retain: section") {
+		t.Errorf("no warning naming P101.SpeedSP without a retain: section:\n%s", out)
+	}
+	out, _ = checkIn(t, files(plain+"retain: {}\n"))
+	if strings.Contains(out, "no retain: section") {
+		t.Errorf("a warning with a retain: section:\n%s", out)
+	}
+	if !strings.Contains(out, "info: instances P101 (SpeedSP): the wiring does not name these members, so they are retained memory") {
+		t.Errorf("no info line listing the implicit memory:\n%s", out)
 	}
 }
 

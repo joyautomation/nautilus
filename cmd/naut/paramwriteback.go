@@ -87,7 +87,7 @@ func (w *paramWriteBack) patch() (string, error) {
 	if !w.rt.Leading() {
 		return "", refuse("this controller is a standby: its parameter values are not the plant's; ask the leader")
 	}
-	plan, err := planParamWriteBack(fsReader(w.base), w.manifest, w.rt.PendingParameters())
+	plan, err := planParamWriteBack(w.base, w.manifest, w.rt.PendingParameters())
 	if err != nil {
 		return "", err
 	}
@@ -170,7 +170,7 @@ func (w *paramWriteBack) step() int {
 	}
 	sort.Strings(editors)
 
-	read, closeRoot, err := dirReader(w.dir)
+	base, closeRoot, err := dirFS(w.dir)
 	if err != nil {
 		slog.Warn("parameters: cannot read the project", "err", err)
 		w.nextTry = now.Add(w.backoff)
@@ -181,7 +181,7 @@ func (w *paramWriteBack) step() int {
 	made := 0
 	for _, by := range editors {
 		w.g.mu.Lock()
-		plan, err := planParamWriteBack(read, w.manifest, byEditor[by])
+		plan, err := planParamWriteBack(base, w.manifest, byEditor[by])
 		if err != nil {
 			w.g.mu.Unlock()
 			slog.Warn("parameters: not written", "by", by, "err", err)

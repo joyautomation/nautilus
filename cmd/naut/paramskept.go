@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // keptValues are the parameters whose live value a deploy did not replace
@@ -227,7 +229,7 @@ func runParamsPull(args []string) int {
 	if mf == "" {
 		mf = "nautilus.yaml"
 	}
-	read, closeRoot, err := dirReader(*dir)
+	base, closeRoot, err := dirFS(*dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut params pull:", err)
 		return 2
@@ -237,11 +239,11 @@ func runParamsPull(args []string) int {
 	// started with (the repo moved: right for the write-back). A pull is the
 	// person's order to overwrite it, so each parameter is planned against
 	// the init the file holds now. paramplan.go is called, not changed.
-	if pend, err = initsFromFiles(read, mf, pend); err != nil {
+	if pend, err = initsFromFiles(base, mf, pend); err != nil {
 		fmt.Fprintln(os.Stderr, "naut params pull:", err)
 		return 2
 	}
-	plan, err := planParamWriteBack(read, mf, pend)
+	plan, err := planParamWriteBack(base, mf, pend)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut params pull:", err)
 		return 2
@@ -344,6 +346,11 @@ func runParamsReset(args []string) int {
 // members, #1458 slice 6) is listed by the deploy report but refused here,
 // with the fix named. "" means supported.
 func unsupportedWhy(p runtime.Parameter) string {
+	if p.Manual != "" {
+		// An instance member of a type the tools do not write yet
+		// (runtime.Parameter.Manual says what to do by hand).
+		return p.Manual
+	}
 	switch p.Value.(type) {
 	case bool, float64, int, int64, uint64:
 		if _, text := p.Init.(string); !text {
@@ -369,15 +376,15 @@ func splitUnsupported(ps []runtime.Parameter) (ok []runtime.Parameter, refused [
 // initsFromFiles returns pend with each Init set to what the project's files
 // declare now, so the write-back planner's "the repo moved since start"
 // guard does not apply to a pull.
-func initsFromFiles(read readFn, manifest string, pend []runtime.Parameter) ([]runtime.Parameter, error) {
+func initsFromFiles(base fs.FS, manifest string, pend []runtime.Parameter) ([]runtime.Parameter, error) {
 	if len(pend) == 0 {
 		return pend, nil
 	}
-	raw, err := read(manifest)
+	raw, err := fs.ReadFile(base, manifest)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifest, err)
 	}
-	m, err := project.ReadManifest(overlayRead{read: read, name: manifest, data: raw}, manifest)
+	m, err := project.ReadManifest(overlayRead{base: base, name: manifest, data: raw}, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -385,8 +392,22 @@ func initsFromFiles(read readFn, manifest string, pend []runtime.Parameter) ([]r
 	for _, t := range m.Tags {
 		inits[ir.NameKey(t.Name)] = t.Init
 	}
+	// An instance member's is its instance's set: value, when the files
+	// give one (otherwise the TYPE's, which the planner adds a set: over).
+	var insts map[string]wiring.Instance
 	out := append([]runtime.Parameter(nil), pend...)
 	for i := range out {
+		if _, isTag := inits[ir.NameKey(out[i].Name)]; !isTag && isMemberParam(out[i].Name) {
+			if insts == nil {
+				if insts, err = fileInstances(base, manifest, nil); err != nil {
+					return nil, err
+				}
+			}
+			if v, ok := memberSet(insts, out[i].Name); ok && v != nil {
+				out[i].Init = v
+			}
+			continue
+		}
 		if v, ok := inits[ir.NameKey(out[i].Name)]; ok && v != nil {
 			out[i].Init = v
 		}

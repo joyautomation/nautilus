@@ -289,8 +289,12 @@ func TestWiredLoadRefusals(t *testing.T) {
 			"instance P101: offline-alarm: spare: the instance reads nothing from source spare"},
 		"an alarm tuned twice under two spellings": {strings.Replace(wire("      Running: { from: drive, table: coil, address: 0 }\n    alarms:\n      - { member: Running }\n"), "192.0.2.1 }", "192.0.2.1 }, alarms: { Running: false, running: { priority: low } }", 1),
 			"is tuned twice"},
-		"set": {strings.Replace(wire("      Running: { from: drive, table: coil, address: 0 }\n"), "192.0.2.1 }", "192.0.2.1 }, set: { SpeedSP: 1.0 }", 1),
-			"set: (initial values for memory members) arrives with slice 6"},
+		"set: over a wired element": {strings.Replace(strings.Replace(wire("      Levels[2]: { from: drive, table: holding, address: 1, format: int16 }\n"), "Pump", "Tank", -1), "192.0.2.1 }", "192.0.2.1 }, set: { Levels: [1, 2] }", 1),
+			"instance P101: set: Levels holds Levels[2], which is from, not memory"},
+		"set: one member twice": {strings.Replace(strings.Replace(wire("      Raw: { from: drive, table: holding, address: 1, format: uint16 }\n"), "Pump", "Tank", -1), "192.0.2.1 }", "192.0.2.1 }, set: { \"Levels[1]\": 1, \"Levels[01]\": 2 }", 1),
+			"are one member, Levels[1]: give it once"},
+		"set: a value the member cannot hold": {strings.Replace(wire("      Running: { from: drive, table: coil, address: 0 }\n"), "192.0.2.1 }", "192.0.2.1 }, set: { SpeedSP: fast }", 1),
+			"instance P101 set: SpeedSP"},
 		"one device twice": {wire("      Running: { from: drive, table: coil, address: 0 }\n") + "  - { name: P102, type: Pump, params: { endpoint: 192.0.2.1 } }\n",
 			"instance P101 and instance P102 are both on 192.0.2.1:502 unit 0"},
 		"a numeric event command": {wire("      Cmd.SpeedRef: { to: drive, table: holding, address: 20, format: int16, event: true }\n"),
@@ -569,5 +573,49 @@ END_PROGRAM
 	time.Sleep(200 * time.Millisecond)
 	if got := drive.Holding(20); got != 321 {
 		t.Errorf("the reference the block no longer assigns was commanded to %d (want the drive's own 321)", got)
+	}
+}
+
+// Memory members through the manifest (#1458 slice 6): set: seeds them,
+// memory: initial is not retained, and a retained member is saved on its
+// own, by path. A wiring with no source is all memory and needs no driver.
+func TestInstanceMemoryThroughTheManifest(t *testing.T) {
+	fsys := wiredProject(`name: w
+tasks: [{ program: main.st, scan: 20ms }]
+retain: {}
+wirings:
+  - type: Pump
+    members:
+      Running: { memory: initial }
+      Cmd:     { memory: initial }
+instances:
+  - { name: P101, type: Pump, set: { SpeedSP: 40.0, Cmd: { SpeedRef: 12.5 } } }
+`, "PROGRAM Main\nEND_PROGRAM\n")
+	proj, err := Load(fsys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def *runtime.InstanceDef
+	for _, d := range proj.Runtime.Tags {
+		if d.Name == "P101" {
+			def = d.Instance
+		}
+	}
+	if def == nil || !def.Members["Running"].Initial || !def.Members["Cmd"].Initial || def.Set["SpeedSP"] != 40.0 || def.Set["Cmd.SpeedRef"] != 12.5 {
+		t.Fatalf("the instance's definition: %+v", def)
+	}
+	proj.Runtime.Retain = nil // in memory: the file store is not this test's
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := rt.Tags().ReadPath("P101.SpeedSP"); v != 40.0 {
+		t.Errorf("SpeedSP = %v, want set:'s 40", v)
+	}
+	if v, _ := rt.Tags().ReadPath("P101.Cmd.SpeedRef"); v != 12.5 {
+		t.Errorf("Cmd.SpeedRef = %v, want set:'s 12.5", v)
+	}
+	if got := rt.RetainedMembers()["P101"]; !slices.Equal(got, []string{"Speed", "SpeedSP"}) {
+		t.Errorf("retained members %v, want [Speed SpeedSP]: Running and Cmd are memory: initial", got)
 	}
 }

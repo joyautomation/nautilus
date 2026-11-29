@@ -850,6 +850,11 @@ func (t *Tags) planFieldLocked(root string, cur ir.Value, path []string, v any, 
 func (t *Tags) ReadPath(path string) (any, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.readPathLocked(path)
+}
+
+// readPathLocked is ReadPath for a caller that holds t.mu.
+func (t *Tags) readPathLocked(path string) (any, bool) {
 	if v, _, ok := t.lookupLocked(path); ok {
 		return plainLeaf(v.v), true
 	}

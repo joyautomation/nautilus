@@ -5,8 +5,8 @@ the field and IT drivers. It changes the Runtime (members with their own
 kinds, §2.3) and the Device library (profiles produce wiring, §12). Driver
 names stop at the driver packages, as now. Core: the type a program sees is
 the product. Issue #1458; related #717. Status: **approved by naut-lead**;
-James said on 11-28 to proceed. Q4, Q12, Q20 and Q24 wait on James (§19),
-and each gates one later slice.
+James said on 11-28 to proceed. James answered Q4, Q12, Q20 and Q24 on 11-29
+(§19).
 
 ## 0. Why, and what is decided
 
@@ -609,6 +609,33 @@ on the leader, take over, read it on the new leader.
 **With no `retain:` section**, nothing is retained. A retained memory
 member then starts from its initial value on every restart, as a setpoint
 does, and `naut check` warns once, naming the instances. (Q3)
+
+**As built (slice 6).** Q4 was answered as recommended (James, 11-29, §19).
+naut-lead's rulings changed three details:
+
+- **Storage.** Retained members go in their own retain-store section,
+  `members:` (instance, then member path, each with its value and the IEC
+  type it was saved as), never under `tags:`. Plain JSON cannot tell INT
+  from REAL, so Q5's "discard on a type change" needs the saved type. The
+  section is additive: an older file has none, and an older binary ignores
+  it. During a rolling upgrade, a member written while the peer still runs
+  an older build does not survive a takeover to that peer, and an older
+  build that rewrites the file drops the section. Both are acceptable,
+  since nothing was retained before. A discarded member is named in
+  `ScanStats.RetainDiscardedMembers`.
+- **Parameters.** A retained leaf with a literal initial value (`set:` or
+  the `TYPE`) is a parameter of **any** type, so a value a deploy did not
+  apply is never silent. One that the tools cannot pull or reset yet (a
+  `TIME`, `STRING` or enumeration) carries `Parameter.Manual`, which says
+  what to do by hand. A leaf with no literal initial value is not a
+  parameter.
+- **Write-back.** A member's write-back edits its `set:` value in place,
+  or adds a `set:` entry when the value came from the `TYPE`. It never
+  edits the `TYPE`. `set:` keys may be paths (`Limits.Hi`) as well as
+  nested.
+
+The retained members are kept whatever `runtime.Options.RetainTags` lists,
+because the wiring declares them.
 
 ## 8. Imported types: extend (preferred) or wrap
 

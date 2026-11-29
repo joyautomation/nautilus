@@ -70,8 +70,56 @@ has none.
 | `to: <source>` | the program or an operator; the driver sends it | the program, an operator, a client the server opens it to |
 | `memory: retained` or `memory: initial` | its initial value, then whoever writes it | the program, an operator, a client the server opens it to |
 
-A member the wiring does not name is memory (`SpeedSP` above).
+A member the wiring does not name is memory, retained (`SpeedSP` above).
 `naut check` lists those members, so a forgotten entry is seen.
+
+## Memory members
+
+A memory member is **retained** unless its entry says `memory: initial`.
+`memory: initial` on a struct (`Cmd: { memory: initial }`) covers every
+member inside it that has no entry of its own.
+
+- **Retained** members keep their value across a restart, a takeover and a
+  redeploy, in the retain store beside the setpoints. Only those members
+  are saved, never the instance whole: a restart never brings back a
+  command or an old reading. They need a `retain:` section, as setpoints
+  do; without one `naut check` warns, naming them, and each starts from its
+  initial value on every restart.
+- **Initial** members start from their initial value on every restart. A
+  hot takeover carries them, as it does any state; a cold one starts them
+  over.
+
+The initial value is, in order: the instance's `set:`, the member's
+initial value in the `TYPE` (`SpeedSP : REAL := 50.0;`), then zero.
+`set:` gives memory members only, nested like a tag's `init:` or by path:
+
+```yaml
+instances:
+  - { name: P102, type: Pump, params: { endpoint: 10.0.0.12 }, set: { SpeedSP: 40.0, Limits.Hi: 90 } }
+```
+
+**A redeploy keeps the plant's value.** A retained member keeps what it
+holds when a redeploy changes its `set:` or its `TYPE` initial value, as a
+tuned setpoint keeps its value over a changed `init:`. The difference is
+shown, never lost: a retained member with an initial value written in the
+project (`set:` or the `TYPE`) is a [parameter](/guides/parameters/),
+named by its path (`P102.SpeedSP`), so `naut params diff` shows it
+`repo-ahead`, and the parameter tools bring either side over to the other.
+A member with no written initial value (a run-hours counter) is not a
+parameter: there is nothing to deploy.
+
+On a load, a retained value is not taken back when its member is gone,
+its type changed (no INT to REAL conversion), or it is no longer retained
+memory. It starts at its initial value, is logged, and is named in the
+scan stats' `retainDiscardedMembers` (`/api/state`).
+
+A redundant pair keeps retained members as it keeps setpoints: the
+leader's image carries them and the standby writes them to its own retain
+file, so a takeover keeps them. During a rolling upgrade, a member written
+while the peer still runs a build from before retained members does not
+survive a takeover to that peer, and an older build that rewrites the
+retain file drops them: nothing was retained before, so nothing older is
+lost.
 
 ## Commands
 
@@ -376,8 +424,6 @@ stats' `lastIOError` (`/api/state`) and the log's.
 
 | Refused today | Arrives with |
 |---|---|
-| `memory:` retained across a restart (accepted, but `naut check` warns: it starts from its initial value) | slice 6 |
-| `set:` on an instance | slice 6 |
 | `fill:` and `both:` (EtherNet/IP) | slice 12 |
 | the Sparkplug host | slice 14 |
 | the IT drivers | slice 15 |

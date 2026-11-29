@@ -529,6 +529,12 @@ type ScanStats struct {
 	// download does on a PLC — but an edit that was never pulled into git is
 	// gone, and that must be visible, not just logged.
 	RetainDiscardedEdits []string `json:"retainDiscardedEdits,omitempty"`
+	// RetainDiscardedMembers names the retained instance members a load
+	// did not take since start, each with why ("P102.SpeedSP: its type
+	// changed from REAL to DINT"): the member is gone, its type changed, or
+	// it is no longer retained memory. Each starts at its initial value
+	// (#1458 slice 6, one-struct-model §7).
+	RetainDiscardedMembers []string `json:"retainDiscardedMembers,omitempty"`
 
 	// Fault counters: input reads that failed (the scan ran on last-known
 	// values) and program scans that errored.
@@ -721,6 +727,11 @@ func New(o Options) (*Runtime, error) {
 		// writes, which may only address a tag that already exists.
 		tags.setAny(k, v)
 	}
+	// An instance's set: (instance_retain.go), over its TYPE's initial
+	// values, before anything reads the seed.
+	if err := tags.applySets(); err != nil {
+		return nil, err
+	}
 	// An instance's combined companion is the runtime's to write.
 	for _, in := range tags.instList {
 		for _, s := range in.sets {
@@ -786,6 +797,10 @@ func New(o Options) (*Runtime, error) {
 		return nil, err
 	}
 	r.initParams(o.Tags)
+	r.initMemberParams()
+	if len(r.params.inits) > 0 {
+		r.tags.paramNote = r.params.noteWrite
+	}
 	for _, np := range r.namedPrograms() {
 		np.prog.switching = &tags.switching // online edits refused while switching (switch.go)
 	}
@@ -2010,6 +2025,9 @@ func (r *Runtime) Stats() ScanStats {
 	s.Histogram = append([]int{}, r.stats.Histogram...)
 	if len(r.stats.RetainDiscardedEdits) > 0 {
 		s.RetainDiscardedEdits = append([]string(nil), r.stats.RetainDiscardedEdits...)
+	}
+	if len(r.stats.RetainDiscardedMembers) > 0 {
+		s.RetainDiscardedMembers = append([]string(nil), r.stats.RetainDiscardedMembers...)
 	}
 	s.Lateness = r.late.snapshot()
 	r.mu.Unlock()

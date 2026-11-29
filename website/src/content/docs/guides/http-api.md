@@ -463,6 +463,16 @@ already put in the repo (it waits for a redeploy), and `unwritable` when the
 write-back cannot edit its `init:`. The answer's `writeBack` is the manifest's
 mode.
 
+A wired instance's retained memory member is a parameter too, named by its
+path (`"name": "P102.SpeedSP"`), when the project writes its initial value
+(the instance's `set:`, else the `TYPE`); its `init` is that value, and a
+member of any type is listed. `manual` is set on one the tools cannot pull,
+reset or import yet (a `TIME`, `STRING` or enumeration member), saying what
+to do by hand; an import naming it is refused with that text. A retained
+member a load did not take back (gone, its type changed, or no longer
+retained) is named in `/api/state`'s `retainDiscardedMembers`
+([struct wiring](/guides/struct-wiring/#memory-members)).
+
 ### Writing tuned values back to Git
 
 ```yaml

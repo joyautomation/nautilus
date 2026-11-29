@@ -17,6 +17,16 @@ import (
 type State struct {
 	// Tags are retained tag values (operator setpoints), JSON-native scalars.
 	Tags map[string]any `json:"tags,omitempty"`
+	// Members are the retained memory members of wired instances (struct
+	// wiring, #1458 slice 6), keyed by instance name, then by member path as
+	// the TYPE spells it ("SpeedSP", "Limits.Hi", "Levels[2]"): only the
+	// leaves that are memory: retained, each with the type it was saved
+	// as, so a load can tell a member whose type changed (INT to REAL reads
+	// back as the same JSON number) and discard it rather than convert it.
+	// An instance is never in Tags: a restart must not bring back its
+	// commands or readings. A store written before this has none, and every
+	// member starts at its initial value; an older binary ignores it.
+	Members map[string]map[string]Member `json:"members,omitempty"`
 	// Programs are online-edited IEC sources keyed by task name, so an
 	// edit made through the runtime API survives a pod restart until
 	// `naut pull` lands it in git.
@@ -319,6 +329,9 @@ func Carry(own, lead State) State {
 		own.Alarms, own.AlarmFlood, own.Substitutes = lead.Alarms, lead.AlarmFlood, lead.Substitutes
 	}
 	own.Tags = lead.Tags
+	if !mutRetain("members_not_carried") {
+		own.Members = lead.Members
+	}
 	own.ParamBases, own.ParamEdits, own.ParamCommitted = lead.ParamBases, lead.ParamEdits, lead.ParamCommitted
 	own.Locals = lead.Locals
 	own.Programs, own.ProgramBases, own.DiscardedPrograms = lead.Programs, lead.ProgramBases, lead.DiscardedPrograms
@@ -329,6 +342,15 @@ func Carry(own, lead State) State {
 		own.Failback = lead.Failback
 	}
 	return own
+}
+
+// Member is one retained memory member of an instance (State.Members).
+type Member struct {
+	// Type is the member's IEC type as it was saved ("REAL", "DINT", an
+	// enumeration's name).
+	Type string `json:"type"`
+	// Value is its value in the plain JSON form Tags uses.
+	Value any `json:"value"`
 }
 
 // FailbackState is a pair's failback state (#710 d2,

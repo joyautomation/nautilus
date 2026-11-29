@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/retain"
 	"github.com/joyautomation/nautilus/runtime"
 )
 
@@ -336,5 +338,88 @@ func TestUnsupportedKeptValueIsReportedAndRefused(t *testing.T) {
 	out = captureStdout(t, func() int { code = runParams([]string{"reset", "--host", srv.URL, "--all"}); return code })
 	if code != 1 || posts != 1 || !strings.Contains(out, "REFUSED  P102.Mode:") {
 		t.Fatalf("reset --all: exit %d posts %d:\n%s", code, posts, out)
+	}
+}
+
+// keptMemStore is a retain store in memory.
+type keptMemStore struct{ st retain.State }
+
+func (m *keptMemStore) Kind() string                { return "memory" }
+func (m *keptMemStore) Load() (retain.State, error) { return m.st, nil }
+func (m *keptMemStore) Save(s retain.State) error   { m.st = s; return nil }
+
+// An instance's retained members end to end (#1458 slice 6): a project
+// loaded and run, its /api/parameters as the controller serves it, the
+// deploy report naming a kept member and a TIME member marked manual, and a
+// pull that writes the member into its instance's set: and refuses the
+// manual one with its text.
+func TestKeptInstanceMembersEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	manifest := `name: plant
+tasks:
+  - program: main.st
+retain: {}
+wirings:
+  - type: Pump
+    members:
+      Running: { memory: initial }
+instances:
+  - { name: P102, type: Pump, set: { SpeedSP: 40.0 } }   # tuned
+`
+	os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(manifest), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.st"), []byte("PROGRAM P\nEND_PROGRAM\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "types.st"), []byte("TYPE Pump : STRUCT\n  Running : BOOL;\n  SpeedSP : REAL := 50.0;\n  Delay : TIME := T#5s;\nEND_STRUCT; END_TYPE\n"), 0o644)
+	proj, err := project.Load(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The plant kept what an earlier deploy (set: 50, the TYPE's 3 s) gave.
+	proj.Runtime.Retain = &keptMemStore{st: retain.State{
+		Members:    map[string]map[string]retain.Member{"P102": {"SpeedSP": {Type: "REAL", Value: 50.0}, "Delay": {Type: "TIME", Value: 3000}}},
+		ParamBases: map[string]any{"P102.SpeedSP": 50.0, "P102.Delay": 3000},
+	}}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.LoadRetained()
+	api := keptServer(t, rt.Parameters())
+
+	r := keptReport(keptValues(rt.Parameters()), "--host plc1")
+	for _, w := range []string{"Kept 2 operator values (not deployed):", "P102.SpeedSP live 50", "project 40", "P102.Delay live 3000"} {
+		if !strings.Contains(r, w) {
+			t.Errorf("the deploy report lacks %q:\n%s", w, r)
+		}
+	}
+
+	// The project moved on since the controller started (45, not its 40):
+	// a pull is the order to overwrite it all the same.
+	moved := strings.Replace(manifest, "SpeedSP: 40.0", "SpeedSP: 45.0", 1)
+	os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(moved), 0o644)
+	var code int
+	out := captureStdout(t, func() int {
+		code = runParams([]string{"pull", "--host", api, "--project", dir, "P102.SpeedSP", "P102.Delay"})
+		return code
+	})
+	got, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	if want := strings.Replace(manifest, "set: { SpeedSP: 40.0 }", "set: { SpeedSP: 50.0 }", 1); string(got) != want {
+		t.Errorf("pull wrote:\n%s\nwant:\n%s", got, want)
+	}
+	if code != 1 || !strings.Contains(out, "REFUSED  P102.Delay: a TIME member is not pulled or reset by naut params yet") || !strings.Contains(out, "pull     P102.SpeedSP: 45.0 -> 50.0") {
+		t.Errorf("pull: exit %d:\n%s", code, out)
+	}
+	// Reset never writes the manual one either.
+	posts := 0
+	ps := rt.Parameters()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+		}
+		json.NewEncoder(w).Encode(map[string]any{"parameters": ps})
+	}))
+	defer srv.Close()
+	out = captureStdout(t, func() int { code = runParams([]string{"reset", "--host", srv.URL, "P102.Delay"}); return code })
+	if code != 1 || posts != 0 || !strings.Contains(out, "REFUSED  P102.Delay: a TIME member") {
+		t.Errorf("reset: exit %d posts %d:\n%s", code, posts, out)
 	}
 }

@@ -459,6 +459,15 @@ var table = []mutation{
 	{"compaction_unpaced", []string{"TestThePacerKeepsItsShareOfTheTime", "TestTheLookAndTheRewriteArePaced"}},
 	{"rewrite_unpaced", []string{"TestTheLookAndTheRewriteArePaced"}},
 	{"keep_unpaced", []string{"TestTheKeepDecisionIsPaced"}},
+	// #1458 slice 6: an instance's retained memory members.
+	{"retain_initial_members", []string{"TestMemberRetainSavesOnlyRetainedMemory"}},
+	{"retain_load_any_member", []string{"TestMemberRetainLoadsOnlyRetainedMemory"}},
+	{"retain_member_type_converted", []string{"TestMemberRetainLoadsOnlyRetainedMemory"}},
+	{"retain_members_not_loaded", []string{"TestMemberRetainLoadsOnlyRetainedMemory", "TestPairInstanceMemoryMembersSurviveATakeover"}},
+	{"param_note_every_member", []string{"TestMemberParameters"}},
+	{"param_every_member", []string{"TestMemberParameters"}},
+	{"members_not_carried", []string{"TestCarry", "TestPairInstanceMemoryMembersSurviveATakeover"}},
+	{"writeset_members_from_store", []string{"TestWriteSetTwoMembersOfOneInstance"}},
 	// #710 PR 3b-4b: the witness as the log's third copy, wired into the
 	// pair. In the elector (quorum/node): the unsynced controller's
 	// preference and yield.
@@ -1069,6 +1078,14 @@ var rowPkgs = map[string][]string{
 	"compaction_unpaced":                {"./oplog"},
 	"rewrite_unpaced":                   {"./oplog"},
 	"keep_unpaced":                      {"./server"},
+	"retain_initial_members":            {"./runtime"},
+	"retain_load_any_member":            {"./runtime"},
+	"retain_member_type_converted":      {"./runtime"},
+	"retain_members_not_loaded":         {"./runtime", "./cmd/naut"},
+	"param_note_every_member":           {"./runtime"},
+	"param_every_member":                {"./runtime"},
+	"members_not_carried":               {"./retain", "./cmd/naut"},
+	"writeset_members_from_store":       {"./runtime"},
 	"term_not_persisted":                {"./oplog"},
 	"unnamed_leader_admitted":           {"./oplog"},
 	"vouch_unchecked":                   {"./oplog"},

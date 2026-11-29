@@ -67,6 +67,12 @@ type Parameter struct {
 	// while the running manifest's init has not caught up with it (a
 	// redeploy does that). The repo holds it, whatever the plant does next.
 	LastCommitted any `json:"lastCommitted,omitempty"`
+	// Manual, when set, says that naut params cannot pull or reset this
+	// parameter yet and what to do by hand instead: a retained memory
+	// member of a type the tools do not write (a TIME, a STRING, an
+	// enumeration). It is still listed, so a value a deploy did not apply
+	// is never silent.
+	Manual string `json:"manual,omitempty"`
 }
 
 // Pending is the parameters a write-back commit would write: plant-ahead
@@ -92,6 +98,11 @@ type paramBook struct {
 	edits     map[string]retain.ParamEdit
 	committed map[string]any
 	now       func() time.Time // tests set it
+	// members are the parameters that are retained members of instances
+	// (instance_retain.go), by full path; manual says why the tools cannot
+	// pull or reset one (Parameter.Manual).
+	members map[string]memberParam
+	manual  map[string]string
 }
 
 // noteWrite records an external write to a parameter. Called by
@@ -321,19 +332,20 @@ func (r *Runtime) Parameters() []Parameter {
 	for k, v := range r.params.committed {
 		committed[k] = v
 	}
+	members, manual := r.params.members, r.params.manual // set once, in New
 	r.params.mu.Unlock()
 	out := make([]Parameter, 0, len(inits))
 	for name, init := range inits {
-		v, err := r.tags.readActual(name)
-		if err != nil {
+		mp, isMember := members[name]
+		cur, ok := r.readParam(name, mp, isMember)
+		if !ok {
 			continue
 		}
-		cur := plainNumeric(v)
 		b, had := base[name]
 		if !had || paramEq(cur, init) {
 			b = init
 		}
-		p := Parameter{Name: name, Value: cur, Init: init, Base: b, State: paramState(cur, init, b)}
+		p := Parameter{Name: name, Value: cur, Init: init, Base: b, State: paramState(cur, init, b), Manual: manual[name]}
 		if m, ok := r.meta[name]; ok {
 			p.Unit, p.Desc = m.Unit, m.Desc
 		}
