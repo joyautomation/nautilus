@@ -1040,8 +1040,11 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	}
 	s.mu.Lock()
 	if rep.At.Before(s.lastReport) || rep.At.Before(s.causeAt) {
+		// A newer takeover reported already, or a reader settled its
+		// cause: this one is not journalled (two takeovers within one
+		// hook's delay), as when its hook ran after the newer's.
 		s.mu.Unlock()
-		return // a newer takeover reported already
+		return
 	}
 	s.lastReport = rep.At
 	cause, from := s.settleCauseLocked(rep)
@@ -1146,9 +1149,9 @@ func (s *pairStream) settleCauseLocked(rep runtime.TakeoverReport) (string, *han
 // the cause before one: read together, never a report with another
 // takeover's cause.
 func (s *pairStream) lastTakeover() (runtime.TakeoverReport, string) {
-	tr := s.rt.LastTakeover()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tr := s.rt.LastTakeover() // under mu: no newer report settled meanwhile
 	return tr, s.causeOfLocked(tr)
 }
 
@@ -1166,9 +1169,9 @@ func (s *pairStream) status() *leader.StreamStatus {
 	now := time.Now()
 	_, rtLead := s.rt.LeadingTerm()
 	lead := rtLead || s.m.q.IsLeader()
-	tr := s.rt.LastTakeover()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tr := s.rt.LastTakeover() // under mu, as lastTakeover
 	st := &leader.StreamStatus{AgeMs: -1, BudgetBytes: s.budget, TotalBytes: s.total, IntervalMs: s.intervalMs, FlushMs: s.flushMs, TakeoverImageAgeMs: -1}
 	if s.tookOverAge >= 0 {
 		st.TakeoverImageAgeMs = s.tookOverAge.Milliseconds()

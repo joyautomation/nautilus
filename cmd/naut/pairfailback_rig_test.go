@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -118,6 +119,8 @@ func TestPairFailbackIsHotAndAManualSwitchoverSuspends(t *testing.T) {
 	// turns it red, and so does switch_ask_kept_late (the ask's label must
 	// be here before the report is out: the first reader settles the cause).
 	a := r.nodes["a"]
+	jr := &recJournal{}
+	a.m.SetJournal(jr)
 	prior := a.rt.LastTakeover().At
 	parked, release := make(chan struct{}), make(chan struct{})
 	var first, once sync.Once
@@ -168,11 +171,22 @@ func TestPairFailbackIsHotAndAManualSwitchoverSuspends(t *testing.T) {
 			}
 		}
 	}
+	// The hook, run after a reader settled the cause, journals the
+	// failback with it.
 	unpark()
-	pairWait(t, "a's takeover report", 5*time.Second, func() bool {
-		s := r.streamStatus("a")
-		return s != nil && s.Takeover != ""
+	var entry map[string]any
+	pairWait(t, "the failback's takeover in a's journal", 5*time.Second, func() bool {
+		for _, e := range jr.entries() {
+			if e.Action == "redundancy.takeover" && fmt.Sprint(e.Detail["term"]) == fmt.Sprint(rep.Term) {
+				entry = e.Detail
+				return true
+			}
+		}
+		return false
 	})
+	if entry["cause"] != causeFailback {
+		t.Errorf("a's journalled takeover %v, want cause %q", entry, causeFailback)
+	}
 	if s := r.streamStatus("a"); s.Takeover != "hot" {
 		t.Fatalf("failback takeover %q (%s), want hot", s.Takeover, s.TakeoverCold)
 	}
