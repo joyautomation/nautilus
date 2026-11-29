@@ -112,15 +112,15 @@ func TestPairLeaseRefusalsAreRaisedAndCleared(t *testing.T) {
 	// (1) The witness refuses.
 	addr := r.wit
 	r.stopWitness()
-	r.witArgs = []string{"--lease", "250ms"}
+	r.witArgs = []string{"--lease", (pairLease / 2).String()}
 	r.startWitness(addr)
 	for _, n := range []string{"a", "b"} {
 		pairWait(t, n+" to raise the witness's refusal", 10*time.Second, func() bool {
 			return warned(r.nodes[n].m.q.Status().Warnings, "no fault tolerance: the witness refuses this controller's votes")
 		})
 		ws := r.nodes[n].m.q.Status().Warnings
-		if !warned(ws, "Start the witness with --lease 500ms") {
-			t.Errorf("%s's condition does not name the fix (--lease 500ms): %q", n, ws)
+		if !warned(ws, "Start the witness with --lease "+pairLease.String()) {
+			t.Errorf("%s's condition does not name the fix (--lease %s): %q", n, pairLease, ws)
 		}
 		if !alarms[n].Active() {
 			t.Errorf("%s's witness-lease alarm is not up", n)
@@ -145,7 +145,7 @@ func TestPairLeaseRefusalsAreRaisedAndCleared(t *testing.T) {
 	lead = r.leader()
 	stby := map[string]string{"a": "b", "b": "a"}[lead]
 	mu.Lock()
-	lease[stby] = "250ms"
+	lease[stby] = (pairLease / 2).String()
 	mu.Unlock()
 	r.nodes[stby].stop()
 	r.restart(stby)

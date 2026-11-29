@@ -21,7 +21,7 @@ import (
 // (the old leader took the lead back on CI), and a failover elects.
 // no_reask and reask_new_term turn it red (the pair never elects).
 func TestPairSlowDisksStillSwitchAndFailOver(t *testing.T) {
-	const lease = 500 * time.Millisecond // the rig's
+	const lease = pairLease // the rig's
 	delay := lease/8 + lease/16
 	var writes atomic.Int64
 	testStateWrite = func(f *os.File, b []byte) (int, error) {

@@ -388,7 +388,7 @@ func TestPairALeaderThatLearnsANewerHistoryRunsNoneOfTheOld(t *testing.T) {
 	pairWait(t, "the leader to end the old history's shelf", 2*time.Second, func() bool {
 		return r.alarmState(lead) != alarm.Shelved && len(r.nodes[lead].al.Held(false, nil)) == 0
 	})
-	for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(3 * pairLease); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if r.nodes[lead].m.q.IsLeader() && hasSubstitute(r.substitutes(lead), id) {
 			t.Fatal("the old history's substitute came back on the leader")
 		}

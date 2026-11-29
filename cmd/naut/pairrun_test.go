@@ -28,8 +28,14 @@ import (
 	"github.com/joyautomation/nautilus/server"
 )
 
+// pairLease is the rig's lease, for the members (redundancy.lease) and the
+// witness (--lease) alike. Every wait in the pair tests that is a count of
+// leases derives from it, so a change here is the one edit. 1 s since #1120:
+// a 500 ms lease lost to the 440-1200 ms voter state writes of a hosted runner.
+const pairLease = time.Second
+
 // pairProject is a counting program whose redundancy: names a pair at the
-// given peer and witness addresses, with a 500 ms lease.
+// given peer and witness addresses, with the rig's lease (pairLease).
 func pairProject(a, b, w string) fstest.MapFS {
 	return fstest.MapFS{
 		"nautilus.yaml": &fstest.MapFile{Data: []byte(fmt.Sprintf(`name: pair
@@ -52,8 +58,8 @@ redundancy:
     a: %s
     b: %s
   witness: %s
-  lease: 500ms
-`, a, b, w))},
+  lease: %s
+`, a, b, w, pairLease))},
 		"main.st": &fstest.MapFile{Data: []byte("PROGRAM Main\nVAR_EXTERNAL SP : REAL; Level : REAL; END_VAR\nVAR n : DINT; END_VAR\nn := n + 1;\nSP := SP + 0.0 * Level;\nEND_PROGRAM\n")},
 	}
 }
@@ -138,7 +144,7 @@ func TestPairMemberOptions(t *testing.T) {
 	if o.SelfAPI != "127.0.0.2:8080" {
 		t.Errorf("tag API %s, want this box's peers: host and its own API port", o.SelfAPI)
 	}
-	if o.StatePath != filepath.Join(env["STATE_DIRECTORY"], pairStateFile) || o.Lease != 500*time.Millisecond || o.ClientToken != "client" {
+	if o.StatePath != filepath.Join(env["STATE_DIRECTORY"], pairStateFile) || o.Lease != pairLease || o.ClientToken != "client" {
 		t.Errorf("state %s lease %v client token %q", o.StatePath, o.Lease, o.ClientToken)
 	}
 	r.StateDir = "/srv/naut-state"
@@ -490,7 +496,7 @@ func startLoopbackPair(t *testing.T, sameAPIPort bool) (map[string]*pairNode, ma
 	// usually ran first, while the witness could still write (#1120).
 	wdir := t.TempDir()
 	go func() {
-		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", "500ms"},
+		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", pairLease.String()},
 			pairEnv(map[string]string{"NAUTILUS_PEER_TOKEN": token}), io.Discard, io.Discard, wready)
 	}()
 	t.Cleanup(func() { wstop(); <-wdone })
@@ -703,7 +709,7 @@ func newDupRig(t *testing.T) *dupRig {
 	// usually ran first, while the witness could still write (#1120).
 	wdir := t.TempDir()
 	go func() {
-		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", "500ms"},
+		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", pairLease.String()},
 			pairEnv(map[string]string{"NAUTILUS_PEER_TOKEN": token}), io.Discard, io.Discard, wready)
 	}()
 	t.Cleanup(func() { wstop(); <-wdone })

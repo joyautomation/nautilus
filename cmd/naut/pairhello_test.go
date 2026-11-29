@@ -46,7 +46,7 @@ func newHelloRig(t *testing.T) *helloRig {
 	// usually ran first, while the witness could still write (#1120).
 	wdir := t.TempDir()
 	go func() {
-		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", "500ms"},
+		wdone <- witnessMain(wctx, []string{"--listen", "127.0.0.1:0", "--state", wdir, "--lease", pairLease.String()},
 			pairEnv(map[string]string{"NAUTILUS_PEER_TOKEN": token}), io.Discard, io.Discard, wready)
 	}()
 	t.Cleanup(func() { wstop(); <-wdone })
