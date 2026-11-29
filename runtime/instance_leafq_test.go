@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -148,3 +149,44 @@ func TestInstanceMemberQualitiesIsTagQualityPerLeaf(t *testing.T) {
 		t.Errorf("P101.Fault = %v, want Substituted", got)
 	}
 }
+
+// The cost a healthy plant pays per publish tick: one roll per instance,
+// no member walked.
+func BenchmarkInstanceMemberQualitiesHealthy(b *testing.B) {
+	const n = 200
+	d := &instDriver{}
+	var tags []TagDef
+	prog := "PROGRAM Main\nVAR_EXTERNAL\n"
+	for i := range n {
+		name := "P" + itoa(i)
+		tags = append(tags, InstanceTag(name, "Pump", InstanceDef{Members: map[string]MemberDef{
+			"Running": {Kind: MemberFrom}, "Fault": {Kind: MemberFrom}, "Levels[2]": {Kind: MemberFrom},
+			"St": {Kind: MemberFrom},
+		}}))
+		prog += "  " + name + " : Pump;\n"
+	}
+	r, err := New(Options{Program: prog + "END_VAR\nEND_PROGRAM", Libraries: []string{leafqLib}, Driver: d, Tags: tags})
+	if err != nil {
+		b.Fatal(err)
+	}
+	typ := r.tags.types[ir.NameKey("P0")]
+	st := ir.Zero(typ.Struct.Fields[5].Type)
+	for i := range n {
+		name := "P" + itoa(i)
+		d.set(name+".Running", true)
+		d.set(name+".Fault", false)
+		d.set(name+".Levels[2]", 1.0)
+		d.set(name+".St", st)
+	}
+	r.Scan()
+	if got := r.InstanceMemberQualities(); got != nil {
+		b.Fatalf("setup: healthy plant reports %v", got)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		_ = r.InstanceMemberQualities()
+	}
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }

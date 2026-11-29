@@ -26,7 +26,8 @@ import (
 // plant pays one roll per instance. nil when nothing is wrong.
 //
 // Controller only (the Sparkplug edge is not in the playground). Called on
-// demand, never from the scan, like Quality.
+// demand, never from the scan, like Quality. Experimental, as InstanceTag
+// is.
 func (r *Runtime) InstanceMemberQualities() map[string]map[string]nio.Quality {
 	if len(r.tags.instList) == 0 {
 		return nil

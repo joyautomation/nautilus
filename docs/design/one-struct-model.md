@@ -1085,6 +1085,11 @@ therefore an explicit switch:
    metric properties (any host other than Ignition, as far as we know, and
    nautilus's own host before slice 14) will no longer see these members go
    stale, only the device's `__Online` companion". `examples/device-library` migrates in the same slice.
+   (Slice 13b, 11-29, shipped the edge side this line describes. It moves
+   nothing released: hand-written Modbus and OPC UA instances already
+   published at node level, since their devices list member paths, and
+   EtherNet/IP fills, which rode their device, arrived in 12b after
+   v0.23.0. The report itself still comes with this slice.)
 3. **The next minor release:** the default flips. A project without the key
    gets members, and `device-commands: tags` keeps the old shape with a
    deprecation warning.

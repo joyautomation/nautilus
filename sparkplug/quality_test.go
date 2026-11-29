@@ -508,3 +508,71 @@ func TestPlainTagsCarryNoQuality(t *testing.T) {
 	ms := lastNDATA(t, fc, 1)
 	wantQ(t, "plain", ms, "Level", 0, false)
 }
+
+// A record the store-and-forward file journals and reloads after a restart
+// replays with Quality still typed Int32: the decoder keeps an Int32
+// property an int32, so decoding and re-encoding never turns it into the
+// Int64 a host drops the metric for.
+func TestJournalledQualityStaysInt32(t *testing.T) {
+	pump := &Template{TemplateRef: "Pump", Metrics: []Metric{
+		{Name: "Speed", Datatype: spb.DataType_Double, Value: 42.0, Properties: []Property{{PropQuality, qualityStale}}},
+	}}
+	body, err := encodeRecord(sfRecord{topic: "spBv1.0/G/NDATA/E", ts: 1, metrics: []Metric{
+		{Name: "P101", Datatype: spb.DataType_Template, Timestamp: 1, Value: pump},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var next uint64
+	recs, err := applyFrame(nil, body, &next)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("reload: %v, %d records", err, len(recs))
+	}
+	replay, err := Payload{Timestamp: 2, Seq: 1, Metrics: recs[0].metrics}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQ(t, "replayed", wireMetrics(t, replay), "P101.Speed", qualityStale, false)
+}
+
+// A device whose only listed tag is an instance (an EtherNet/IP driver with
+// one fill) keeps its life on its connection's health: it is born, empty,
+// while healthy and dies when not, as a device that delivers no tags does.
+func TestDeviceLeftWithoutTagsKeepsItsHealth(t *testing.T) {
+	d := &qDriver{}
+	rt, err := runtime.New(runtime.Options{
+		Program:   "PROGRAM Main\nVAR_EXTERNAL P101 : Pump; END_VAR\nEND_PROGRAM",
+		Libraries: []string{qualityLib},
+		Driver:    d,
+		Tags:      []runtime.TagDef{runtime.InstanceTag("P101", "Pump", qualityPumpDef())},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.Scan()
+	healthy := true
+	var mu sync.Mutex
+	n, err := New(rt, Config{GroupID: "G", EdgeNode: "E"}, WithDevice(Device{ID: "plc", Tags: []string{"P101"},
+		Health: func() bool { mu.Lock(); defer mu.Unlock(); return healthy }}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeClient{open: true}
+	n.cli = fc
+	if err := n.birth(); err != nil {
+		t.Fatal(err)
+	}
+	if got := lifecycle(fc); got != "DBIRTH" {
+		t.Fatalf("healthy: %q, want an empty DBIRTH", got)
+	}
+	if ms := wireMetrics(t, fc.published("DBIRTH")[0].payload); len(ms) != 0 {
+		t.Errorf("plc's DBIRTH carries %d metrics, want none", len(ms))
+	}
+	mu.Lock()
+	healthy = false
+	mu.Unlock()
+	tickWithin(t, n, 2*time.Second)
+	if got := lifecycle(fc); got != "DBIRTH DDEATH" {
+		t.Errorf("unhealthy: %q, want the DDEATH", got)
+	}
+}

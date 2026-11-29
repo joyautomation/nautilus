@@ -22,6 +22,7 @@ func TestPropertiesRoundTrip(t *testing.T) {
 		{PropDocumentation, "Wet well level"},
 		{"engHigh", 12.0},
 		{"count", int64(-3)},
+		{"Quality", int32(-2147483132)}, // an Int32 stays an int32 (#1458 slice 13b)
 		{"flag", true},
 	}}
 	b, err := (Payload{Metrics: []Metric{in}}).Encode()

@@ -256,7 +256,8 @@ func encodeProperties(props []Property) (*spb.Payload_PropertySet, error) {
 
 // decodeProperties reads a PropertySet back into key/value pairs. Nested
 // property sets and lists have no scalar reading and are skipped; a null
-// value decodes as a key with a nil value.
+// value decodes as a key with a nil value. An Int32 decodes as int32, every
+// other integer as int64.
 func decodeProperties(ps *spb.Payload_PropertySet) []Property {
 	if ps == nil || len(ps.GetKeys()) == 0 {
 		return nil
@@ -273,7 +274,14 @@ func decodeProperties(ps *spb.Payload_PropertySet) []Property {
 		case *spb.Payload_PropertyValue_BooleanValue:
 			p.Value = v.BooleanValue
 		case *spb.Payload_PropertyValue_IntValue:
-			p.Value = intValue(spb.DataType(pv.GetType()), v.IntValue)
+			if spb.DataType(pv.GetType()) == spb.DataType_Int32 {
+				// Kept an int32, so a decoded payload re-encodes it typed
+				// Int32 (the store-and-forward journal does just that), as
+				// a host may insist on (quality.go).
+				p.Value = int32(v.IntValue)
+			} else {
+				p.Value = intValue(spb.DataType(pv.GetType()), v.IntValue)
+			}
 		case *spb.Payload_PropertyValue_LongValue:
 			p.Value = int64(v.LongValue)
 		case *spb.Payload_PropertyValue_FloatValue:
