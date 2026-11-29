@@ -640,3 +640,13 @@ func (s *Server) handleCompletion(m *message) {
 	items = append(items, s.statics...)
 	s.w.respond(m.ID, items)
 }
+
+// hasErrors reports whether any diagnostic is an error.
+func hasErrors(diags []Diagnostic) bool {
+	for _, d := range diags {
+		if d.Severity == SeverityError {
+			return true
+		}
+	}
+	return false
+}

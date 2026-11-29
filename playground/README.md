@@ -26,6 +26,11 @@ both.
   to a tab). Also noticed, not refused.
 - No retained memory, no redundancy. The live-scan write gate is wired as on
   a standalone controller.
+- The editor shows no Logix-target diagnostics (the "naut logix would
+  refuse this" hints of a `target: logix` project): they come from the L5X
+  writer, which the wasm does not link (`internal/lsp/logix.go` is `!js`,
+  about 160 KB of the gzipped download). `naut check` and the editor
+  against an installed naut show them.
 
 The project lives in an in-memory file system (`src/memfs.js`) that Go's
 `os` calls reach through `globalThis.fs`, so the language server and the

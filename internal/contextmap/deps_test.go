@@ -390,6 +390,9 @@ var (
 		// must not carry again (startHMI calls nautilusHMIBuild, in JavaScript).
 		module + "/internal/hmibuild",
 		"github.com/evanw/esbuild",
+		// The Logix target (the L5X writer, importer, deploy): the editor's
+		// Logix diagnostics are native only (internal/lsp/logix.go is !js).
+		module + "/logix",
 	}
 	// wasmLeaks: today's leaks and who removes them. Keep it shrinking.
 	wasmLeaks = map[string]string{
