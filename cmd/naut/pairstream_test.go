@@ -47,8 +47,8 @@ redundancy:
     a: %s
     b: %s
   witness: %s
-  lease: 500ms
-`, a, b, w))},
+  lease: %s
+`, a, b, w, pairLease))},
 		"main.st": &fstest.MapFile{Data: []byte(streamMain)},
 	}
 }

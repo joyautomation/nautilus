@@ -112,9 +112,9 @@ func TestPairHandBackToAGoodPeer(t *testing.T) {
 	}
 	pairWait(t, lead+" to lead again", 10*time.Second, func() bool { return r.nodes[lead].m.q.IsLeader() && r.nodes[lead].rt.Leading() })
 	took := time.Since(won)
-	t.Logf("hand-back: %s from %s's election to %s leading (lease 500ms)", took.Round(time.Millisecond), stand, lead)
-	if took > 3*500*time.Millisecond {
-		t.Errorf("the hand-back took %s, want about 1.3 leases", took)
+	t.Logf("hand-back: %s from %s's election to %s leading (lease %s)", took.Round(time.Millisecond), stand, lead, pairLease)
+	if took > 3*pairLease {
+		t.Errorf("the hand-back took %s, want about 1.3 leases, at most 3", took)
 	}
 	if r.nodes[stand].rt.Leading() {
 		t.Fatalf("%s's runtime took over although it handed the lead back", stand)
@@ -193,7 +193,7 @@ func TestPairHandBackRefusedWhenBothFilesAreBad(t *testing.T) {
 	if got := r.get(stand, "SP"); got != "0" {
 		t.Errorf("SP on %s = %s, want the initial 0", stand, got)
 	}
-	time.Sleep(4 * 500 * time.Millisecond) // past a hold: still the leader
+	time.Sleep(4 * pairLease) // past a hold: still the leader
 	if !r.nodes[stand].rt.Leading() || r.nodes[lead].rt.Leading() {
 		t.Fatal("the lead moved after a refused hand-back")
 	}
@@ -382,8 +382,8 @@ func TestPairHandBackFallsBackWhenThePeerNeverTakes(t *testing.T) {
 	first := r.nodes[stand].m.q.Node().Term()
 	r.wonAfter(t, stand, first)
 	again := time.Since(won)
-	t.Logf("fallback: elected again %s after the first election (lease 500ms)", again.Round(time.Millisecond))
-	if again < 3*500*time.Millisecond || again > 4500*time.Millisecond {
+	t.Logf("fallback: elected again %s after the first election (lease %s)", again.Round(time.Millisecond), pairLease)
+	if again < 3*pairLease || again > 9*pairLease {
 		t.Errorf("elected again %s after the first, want after the 3-lease hold and within about 3.5 leases", again)
 	}
 	pairWait(t, stand+" to take over", 10*time.Second, func() bool { return r.nodes[stand].rt.Leading() })

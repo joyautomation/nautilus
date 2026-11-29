@@ -247,7 +247,7 @@ func (r *boxRig) startWitness(addr string) string {
 	wctx, wstop := context.WithCancel(context.Background())
 	wready, wdone := make(chan string, 1), make(chan int, 1)
 	go func() {
-		wdone <- witnessMain(wctx, []string{"--listen", addr, "--state", r.wdir, "--lease", "500ms"},
+		wdone <- witnessMain(wctx, []string{"--listen", addr, "--state", r.wdir, "--lease", pairLease.String()},
 			pairEnv(map[string]string{"NAUTILUS_PEER_TOKEN": r.wtoken}), io.Discard, io.Discard, wready)
 	}()
 	r.wstop, r.wdone = wstop, wdone
@@ -357,7 +357,7 @@ func (r *boxRig) cloneDisk(member, box string) *node.Elector {
 func cloneCase(t *testing.T, cut func(r *boxRig)) {
 	r := newBoxRig(t)
 	cut(r)
-	time.Sleep(2 * time.Second) // four leases: the cut voter's promise to A has run out
+	time.Sleep(4 * pairLease) // four leases: the cut voter's promise to A has run out
 	if !r.el("a").IsLeader() {
 		t.Fatal("A stopped leading after a single cut")
 	}
@@ -485,7 +485,7 @@ func spoofedCloneCase(t *testing.T, member string, cut func(r *boxRig), raised f
 	captureLogs(t, logs)
 	r := newBoxRig(t)
 	cut(r)
-	time.Sleep(2 * time.Second) // four leases: the cut voter's promise to A has run out
+	time.Sleep(4 * pairLease) // four leases: the cut voter's promise to A has run out
 	if !r.el("a").IsLeader() {
 		t.Fatal("A stopped leading after a single cut")
 	}
@@ -686,7 +686,7 @@ func TestSpoofedCloneBesideTheOriginalIsMarkedUntilCleared(t *testing.T) {
 		t.Fatalf("no confirmed duplicate-member alarm; logs:\n%s", logs.String())
 	}
 	r.nodes["clone"].crash()
-	time.Sleep(2 * time.Second) // four leases with the clone gone
+	time.Sleep(4 * pairLease) // four leases with the clone gone
 	if !slices.Contains(r.el("b").DuplicateMarks(), "a") {
 		t.Fatal("b's mark on a ended without a clear once the clone fell silent")
 	}
@@ -722,7 +722,7 @@ func TestDeployRestartsMarkNothing(t *testing.T) {
 		if i == 2 {
 			r.restartWitness()
 		}
-		time.Sleep(time.Second) // two leases: late frames, probes, renewals
+		time.Sleep(2 * pairLease) // two leases: late frames, probes, renewals
 	}
 	for _, m := range []string{"a", "b"} {
 		if marks := r.el(m).DuplicateMarks(); len(marks) != 0 {
@@ -746,7 +746,7 @@ func TestDeployRestartsMarkNothing(t *testing.T) {
 func TestTheStandbysPeerProbeLetsItsPeerSeeAClone(t *testing.T) {
 	r := newBoxRig(t)
 	r.links.cutLink("b", r.wit)
-	time.Sleep(time.Second) // two leases: A leads on, B stays the standby
+	time.Sleep(2 * pairLease) // two leases: A leads on, B stays the standby
 	if !r.el("a").IsLeader() {
 		t.Fatal("A stopped leading after B's cut from the witness")
 	}
@@ -896,7 +896,7 @@ func TestAnOriginalRestartingBesideItsSpareStaysAMember(t *testing.T) {
 	r.cloneDiskEnv("a", "box-a")
 	pairWait(t, "the clone to go spare", 10*time.Second, func() bool { return r.el("clone").Spare() })
 	r.deployRestart("a")
-	time.Sleep(3 * time.Second) // six leases: past a decision's span
+	time.Sleep(6 * pairLease) // six leases: past a decision's span
 	if r.el("a").Spare() {
 		t.Fatal("the original went spare beside its silent spare")
 	}
