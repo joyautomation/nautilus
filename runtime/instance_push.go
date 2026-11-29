@@ -140,12 +140,12 @@ type pushLeaf struct {
 	// unsent: refused although no push ever took the command (a driver
 	// failing every write, a long takeover hold): re-armed by the first push
 	// a driver takes whole, since the peer never saw it.
-	unsent bool
-	rval, peer            ir.Value
-	hasPeer, onlineWas    bool
-	online                string
-	within                time.Duration
-	f32                   bool
+	unsent             bool
+	rval, peer         ir.Value
+	hasPeer, onlineWas bool
+	online             string
+	within             time.Duration
+	f32                bool
 	// An event leaf's baseline (based), whether it has moved off it since
 	// (live), and the value a push last handed over successfully (sent,
 	// hasSent): what the device holds once a driver has forgotten it.
