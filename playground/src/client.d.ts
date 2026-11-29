@@ -19,6 +19,9 @@ export interface TestRecord {
 	name?: string;
 	line?: number;
 	passed?: boolean;
+	status?: 'passed' | 'failed' | 'skipped';
+	skipped?: boolean;
+	skipReason?: string;
 	scans?: number;
 	elapsedMs?: number;
 	failure?: { step: number; line: number; stepLine?: number; atMs: number; reason: string; detail?: string };

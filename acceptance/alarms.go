@@ -94,6 +94,10 @@ type runOptions struct {
 	alarms      AlarmBuilder
 	devices     DeviceBuilder
 	substitutes []SubstituteRule
+	// runSkipped runs `skip:` tests anyway; now is the day a skip's expiry
+	// is judged on (zero: today). See skip.go.
+	runSkipped bool
+	now        time.Time
 }
 
 // DeviceDriver is what a DeviceBuilder returns: the driver that answers

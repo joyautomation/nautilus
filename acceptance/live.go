@@ -68,12 +68,18 @@ func RunSuiteLive(s *Suite, live Live, o ...Option) ([]Result, error) {
 	if live.Resolve == nil {
 		live.Resolve = func(n string) string { return n }
 	}
+	cfg := collect(o)
 	var out []Result
 	for _, t := range s.Tests {
+		if sk := skipResult(s, t, cfg); sk != nil {
+			out = append(out, *sk)
+			continue
+		}
 		r, err := runTestLive(s, t, live)
 		if err != nil {
 			return out, err
 		}
+		noteExpired(s, t, cfg, &r)
 		out = append(out, r)
 	}
 	return out, nil

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joyautomation/nautilus/acceptance"
 	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/project"
@@ -608,6 +609,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	for _, w := range peerTLSWarnings(proj, os.Getenv) {
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
+	}
+
+	// A test's skip: ran out its day: the test runs again, and the file
+	// should say so (#1507).
+	for _, w := range expiredSkipWarnings(dir, time.Now()) {
+		warns++
+		fmt.Printf("%s\n", w)
 	}
 
 	// The project's guidance for AI assistants is older than this naut's,
@@ -1636,4 +1644,27 @@ func wiredConnections(set *wirebind.Set) bool {
 		}
 	}
 	return false
+}
+
+// expiredSkipWarnings lists, as "file:line: warning: ..." lines, the tests
+// whose `skip-until:` day has passed in a project's suites. A suite that
+// does not load is left to `naut test`, which names the problem.
+func expiredSkipWarnings(dir string, today time.Time) []string {
+	fsys := os.DirFS(dir)
+	paths, err := acceptance.DiscoverSuites(fsys)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range paths {
+		s, err := acceptance.LoadSuite(fsys, p)
+		if err != nil {
+			continue
+		}
+		for _, e := range acceptance.ExpiredSkips(s, today) {
+			out = append(out, fmt.Sprintf("%s:%d: warning: the skip on test %q expired on %s (%q), so it runs again: fix the test and remove skip:, or set a later skip-until:",
+				e.Suite, e.Line, e.Test, e.Until, e.Reason))
+		}
+	}
+	return out
 }

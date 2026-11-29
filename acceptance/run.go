@@ -24,13 +24,20 @@ import (
 
 // Result is one test's outcome.
 type Result struct {
-	Suite   string        `json:"suite"`
-	Name    string        `json:"name"`
-	Line    int           `json:"line"`
-	Passed  bool          `json:"passed"`
-	Elapsed time.Duration `json:"-"` // virtual time the test covered
-	Scans   int           `json:"scans"`
-	Failure *Failure      `json:"failure,omitempty"`
+	Suite  string `json:"suite"`
+	Name   string `json:"name"`
+	Line   int    `json:"line"`
+	Passed bool   `json:"passed"`
+	// Skipped: the test is switched off by `skip:` and did not run; it is
+	// not Passed. SkipExpired is set instead when the skip ran out and the
+	// test ran (the day it held through). See skip.go.
+	Skipped     bool          `json:"skipped,omitempty"`
+	SkipReason  string        `json:"skipReason,omitempty"`
+	SkipUntil   string        `json:"skipUntil,omitempty"`
+	SkipExpired string        `json:"skipExpired,omitempty"`
+	Elapsed     time.Duration `json:"-"` // virtual time the test covered
+	Scans       int           `json:"scans"`
+	Failure     *Failure      `json:"failure,omitempty"`
 }
 
 // Failure says what went wrong, where, and — for anything time-dependent —
@@ -94,6 +101,10 @@ func Run(tb TB, fsys fs.FS, opts runtime.Options, o ...Option) {
 		return
 	}
 	for _, r := range results {
+		if r.Skipped {
+			tb.Logf("SKIP %s: %s", r.Name, r.SkipReason)
+			continue
+		}
 		if r.Passed {
 			tb.Logf("ok   %s (%s, %d scans)", r.Name, r.Elapsed, r.Scans)
 			continue
@@ -128,10 +139,15 @@ func RunSuite(s *Suite, opts runtime.Options, o ...Option) ([]Result, error) {
 	cfg := collect(o)
 	out := make([]Result, 0, len(s.Tests))
 	for _, t := range s.Tests {
+		if sk := skipResult(s, t, cfg); sk != nil {
+			out = append(out, *sk)
+			continue
+		}
 		r, err := runTest(s, t, opts, cfg)
 		if err != nil {
 			return nil, err
 		}
+		noteExpired(s, t, cfg, &r)
 		out = append(out, r)
 	}
 	return out, nil

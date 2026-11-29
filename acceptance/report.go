@@ -81,10 +81,24 @@ func Report(w io.Writer, results []Result, verbose bool) int {
 	}
 	sort.Strings(order)
 
-	failed := 0
+	failed, skipped := 0, 0
 	for _, suite := range order {
 		fmt.Fprintln(w, suite)
 		for _, r := range bySuite[suite] {
+			if r.Skipped {
+				skipped++
+				fmt.Fprintf(w, "  skip  %s — %s (%s:%d)", r.Name, r.SkipReason, r.Suite, r.Line)
+				if r.SkipUntil != "" {
+					fmt.Fprintf(w, ", until %s", r.SkipUntil)
+				}
+				fmt.Fprintln(w)
+				continue
+			}
+			if r.SkipExpired != "" {
+				// The test ran because its skip ran out; say so ahead of
+				// its own line, pass or fail.
+				fmt.Fprintf(w, "  note  the skip on %q expired on %s (%q) and the test ran: remove skip: or set a later skip-until:\n", r.Name, r.SkipExpired, r.SkipReason)
+			}
 			if r.Passed {
 				if verbose {
 					fmt.Fprintf(w, "  ok    %-46s %s\n", r.Name, scanNote(r))
@@ -98,7 +112,13 @@ func Report(w io.Writer, results []Result, verbose bool) int {
 			fmt.Fprintln(w, indent(FormatFailure(r), "        "))
 		}
 	}
-	fmt.Fprintf(w, "\n%d tests, %d passed, %d failed\n", len(results), len(results)-failed, failed)
+	// The skipped count is added only when there is one, so a run with no
+	// skips reads as it always has.
+	if skipped > 0 {
+		fmt.Fprintf(w, "\n%d tests, %d passed, %d failed, %d skipped\n", len(results), len(results)-failed-skipped, failed, skipped)
+	} else {
+		fmt.Fprintf(w, "\n%d tests, %d passed, %d failed\n", len(results), len(results)-failed, failed)
+	}
 	return failed
 }
 
@@ -123,14 +143,20 @@ func ReportJSON(w io.Writer, results []Result) int {
 	enc := json.NewEncoder(w)
 	failed := 0
 	for _, r := range results {
-		if !r.Passed {
+		status := "passed"
+		switch {
+		case r.Skipped:
+			status = "skipped"
+		case !r.Passed:
 			failed++
+			status = "failed"
 		}
 		type event struct {
 			Result
+			Status    string  `json:"status"`
 			ElapsedMs float64 `json:"elapsedMs"`
 		}
-		if err := enc.Encode(event{r, float64(r.Elapsed) / float64(time.Millisecond)}); err != nil {
+		if err := enc.Encode(event{r, status, float64(r.Elapsed) / float64(time.Millisecond)}); err != nil {
 			return failed
 		}
 	}
