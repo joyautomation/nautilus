@@ -184,6 +184,11 @@ export class AcceptanceTests implements vscode.Disposable {
         const item = byName.get(r.name);
         if (!item) continue;
         seen.add(r.name);
+        // A test switched off by `skip:` is skipped, never passed.
+        if (r.skipped || r.status === "skipped") {
+          run.skipped(item);
+          continue;
+        }
         if (r.passed) {
           run.passed(item, r.elapsedMs);
           continue;

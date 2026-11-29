@@ -34,6 +34,10 @@ export interface Failure {
 /** One result as `naut test -json` reports it. */
 export interface RunResult extends Listed {
   passed: boolean;
+  /** "passed", "failed" or "skipped" (`skip:` in the test file); absent from older CLIs. */
+  status?: "passed" | "failed" | "skipped";
+  skipped?: boolean;
+  skipReason?: string;
   scans: number;
   elapsedMs: number;
   failure?: Failure;

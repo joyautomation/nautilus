@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -145,6 +146,11 @@ func (c *checker) suiteNames(dir string) map[string]bool {
 				continue
 			}
 			for _, t := range s.Tests {
+				// A test switched off by skip: verifies nothing, so a claim
+				// citing it is not backed by it (#1507).
+				if s.Skipped(t, time.Now()) {
+					continue
+				}
 				m[t.Name] = true
 			}
 		}

@@ -16,6 +16,7 @@ naut test -json     # one NDJSON event per test, for editors and CI
 - [Steps and time](#steps-and-time)
 - [`given` — setting the world](#given--setting-the-world)
 - [Expectations](#expectations)
+- [Skipping a test](#skipping-a-test)
 - [Freezing tasks](#freezing-tasks)
 - [Reading a failure](#reading-a-failure)
 - [In the editor](#in-the-editor)
@@ -295,6 +296,37 @@ machine.
 reads better as two. `examples/lift-station`'s and `examples/batch-skid`'s
 `*_test.yaml` alarm ack/shelve checks are the whole thing working.
 
+## Skipping a test
+
+To switch a test off for a while, don't comment it out: the report never
+mentions a commented-out test, so it gets forgotten. Give it a `skip:`
+with the reason.
+
+```yaml
+tests:
+  - name: tank fills to the high level
+    skip: waiting for the new level sensor
+    skip-until: 2027-01-31
+    steps: ...
+```
+
+- The reason is required. An empty `skip:` is refused, and so is
+  `skip-until:` with no `skip:` beside it.
+- `skip:` at the top of the file skips every test in it; a test's own
+  `skip:` replaces the file's.
+- A skipped test does not run. The report counts it apart (`12 passed, 0
+  failed, 2 skipped`) and lists it with its reason and `file:line`. In `-json`
+  it is `"status":"skipped"` (with `"passed":false` and `skipReason`), and the
+  editor's Test Explorer shows it skipped. It is never counted as passed,
+  and a claim that cites a skipped test is not backed by it.
+- `skip-until:` is the last day the skip holds (`2027-01-31`). After it the
+  test runs again and fails if it still fails; the output says the skip
+  expired, and `naut check` warns. (It is `skip-until`, not `until`,
+  because a test's own `until:` is its settling time.)
+- Skips do not fail the run. `naut test -fail-on-skip` exits non-zero if
+  any test was skipped, for a CI that wants none; `naut test -no-skip`
+  runs the skipped tests anyway.
+
 ## Freezing tasks
 
 `suspend: [sim]` stops the named tasks from scanning for the duration of a
@@ -403,7 +435,7 @@ The scaffolded workflow gates on all three:
       - run: naut build -o my-plant
 ```
 
-`naut test` exits non-zero on any failure. `-json` emits one
+`naut test` exits non-zero on any failure (a skipped test is not one; see [Skipping a test](#skipping-a-test)). `-json` emits one
 line-delimited event per test for editors and CI tooling (wrapped here for
 reading):
 

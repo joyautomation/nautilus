@@ -92,6 +92,8 @@ func runTest(args []string) int {
 	asJSON := fs.Bool("json", false, "emit one NDJSON event per test (for editors and CI tooling)")
 	list := fs.Bool("list", false, "list the tests (suite, name, line) without running them")
 	manifest := fs.String("m", "", manifestFlagUsage)
+	noSkip := fs.Bool("no-skip", false, "run the tests marked skip: anyway")
+	failOnSkip := fs.Bool("fail-on-skip", false, "exit non-zero when any test was skipped (for CI)")
 	target := fs.String("target", "", "run the scenarios against the deployed controller instead of the nautilus runtime (experimental): \"logix\" drives the project's target: logix controller over EtherNet/IP, in real time")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -144,6 +146,9 @@ func runTest(args []string) int {
 	// The project's virtual devices, when it has any: a suite with
 	// `devices: true` runs against them, in process and in virtual time.
 	runOpts := []acceptance.Option{acceptance.WithAlarms(proj.AlarmEngine), acceptance.WithSubstitutes(proj.AcceptanceSubstitutes())}
+	if *noSkip {
+		runOpts = append(runOpts, acceptance.WithRunSkipped())
+	}
 	if set, err := composeVirtualDevices(dir, proj.Devices()); err != nil && !errors.Is(err, os.ErrNotExist) && !*list {
 		fmt.Fprintln(os.Stderr, "naut test:", err)
 		return 1
@@ -184,7 +189,7 @@ func runTest(args []string) int {
 				fmt.Fprintln(os.Stderr, "naut test:", lerr)
 				return 1
 			}
-			rs, err = acceptance.RunSuiteLive(suite, *live)
+			rs, err = acceptance.RunSuiteLive(suite, *live, runOpts...)
 		} else {
 			// The manifest's own alarms, over each test's own runtime and
 			// virtual clock, with an in-memory journal and no notifiers — a
@@ -213,6 +218,18 @@ func runTest(args []string) int {
 	}
 	if failed > 0 {
 		return 1
+	}
+	if *failOnSkip {
+		n := 0
+		for _, r := range results {
+			if r.Skipped {
+				n++
+			}
+		}
+		if n > 0 {
+			fmt.Fprintf(os.Stderr, "naut test: %d skipped (-fail-on-skip)\n", n)
+			return 1
+		}
 	}
 	return 0
 }

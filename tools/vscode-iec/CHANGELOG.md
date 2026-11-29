@@ -3,6 +3,13 @@
 All notable changes to the **nautilus IEC 61131-3** extension are documented
 here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- A test marked `skip:` (and the file's `skip:` / `skip-until:` keys) shows as
+  skipped in the Test Explorer, and the test schema knows both keys.
+
 ## [0.21.3] - 2026-11-27
 
 Works with naut 0.22.0, and is the one to use with naut 0.23.0: the schemas

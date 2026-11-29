@@ -17,6 +17,16 @@
       "$ref": "#/definitions/suspend",
       "description": "Tasks frozen in every test in this file. A test's own `suspend` replaces this list."
     },
+    "skip": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Switch every test in this file off, with the reason. The report counts them as skipped (never passed) and lists each with this reason. A test's own `skip` replaces it."
+    },
+    "skip-until": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The last day the skip holds, like 2027-01-31. After it the tests run again and `naut check` warns."
+    },
     "devices": {
       "type": "boolean",
       "description": "Run every test in this file against the project's virtual devices (its devices: rows in nautilus.yaml, and virtual-devices.yaml) instead of the memory stub: the project's own drivers are answered in process through each device's register map or node ids, and the devices' simulators and process model step on the same virtual clock. A `given` may not set an input a device delivers."
@@ -42,6 +52,16 @@
           "type": "string",
           "minLength": 1,
           "description": "The identity in output and in `naut test -run` patterns. Must be unique in the file."
+        },
+        "skip": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Switch this test off, with the reason. The report counts it as skipped (never passed) and lists it with this reason."
+        },
+        "skip-until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "The last day the skip holds, like 2027-01-31. After it the test runs again and `naut check` warns. (Named skip-until because a test's own `until` is its settling time.)"
         },
         "suspend": {
           "$ref": "#/definitions/suspend"
