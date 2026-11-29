@@ -30,7 +30,7 @@ import (
 //     still a change.
 //     An outside write or force of an event: leaf that lands before a push
 //     has shown it in this leadership would be taken as that baseline and
-//     lost: it is refused with ErrNotRunning ("press again"), 503 over HTTP
+//     lost: it is refused with ErrNotRunning ("try again"), 503 over HTTP
 //     and BadInvalidState over OPC UA.
 //   - A both: leaf is the peer's. It is not handed over before it has been
 //     delivered in this leadership, and then only once something has written
@@ -64,7 +64,7 @@ var ErrNotDelivered = fmt.Errorf("not read from the peer yet")
 // leadership has shown it. That scan takes the member's first value as its
 // baseline, so a press made now would be absorbed as the baseline and never
 // sent; the write is refused instead, and the press can be made again.
-var ErrNotRunning = fmt.Errorf("not running yet, press again")
+var ErrNotRunning = fmt.Errorf("not running yet, try again")
 
 // pushLeaf is one to: or both: leaf and its push state.
 type pushLeaf struct {

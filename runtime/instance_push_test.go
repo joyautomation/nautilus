@@ -754,7 +754,7 @@ func TestPushObjectForceCommandsOnlyWhatItNames(t *testing.T) {
 func TestPushEventOutsideWriteBeforeFirstScanIsRefused(t *testing.T) {
 	p := newPushRig(t, "", pumpDef(), false)
 	errs := p.r.Tags().Write([]WriteOp{{Path: "P101.Cmd.Stop", Value: true}})
-	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) || !strings.Contains(errs[0].Error(), "press") {
+	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) || !strings.Contains(errs[0].Error(), "try again") {
 		t.Fatalf("write before the first scan = %v, want ErrNotRunning", errs)
 	}
 	p.r.Scan()
@@ -791,4 +791,13 @@ func TestPushEventWriteAfterStepDownBeforeTakeoverScanIsRefused(t *testing.T) {
 	write(t, p.r, "P101.Cmd.Stop", true)
 	p.r.Scan()
 	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+}
+
+// The acceptance runner sets a test's state through the lenient force before
+// any scan: that is no operator's press, and is not refused.
+func TestPushEventLenientForceBeforeFirstScanIsAllowed(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	if err := p.r.Tags().ForceLenient("P101.Cmd.Stop", true); err != nil {
+		t.Fatalf("lenient force before the first scan = %v, want nil", err)
+	}
 }
