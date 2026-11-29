@@ -29,7 +29,10 @@
 # shared session's companion name (onlineTagFor, which must match native so
 # a program compiles in both). deps = main: naut-wasm 5,016,656 in CI, +2,374
 # over the old limit; set to CI + 1% (naut-lead OK, budget-only commit).
+# the Logix-target diagnostics native only (internal/lsp/logix.go !js, #1515):
+# the playground no longer links logix/writer: naut-wasm 4,895,784 in CI, from
+# 5,055,911, -160,127; set to CI + 1%.
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 5066822
+naut-wasm 4944741
 naut-wasm-hmi 3863413
