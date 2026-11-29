@@ -186,7 +186,7 @@ func newClusterHere(t *testing.T) *cluster {
 		name := fmt.Sprintf("%s.site.test:9450", id)
 		c.addr[id], c.byHP[name] = name, id
 	}
-	dir := t.TempDir()
+	dir := stateTemp(t)
 	c.wit = &witnessMember{dir: dir + "/witness"}
 	for _, id := range []quorum.NodeID{"a", "b"} {
 		c.ctl[id] = &member{id: id, state: fmt.Sprintf("%s/%s.state", dir, id)}
@@ -1319,4 +1319,21 @@ func (c *tapConn) Read(p []byte) (int, error) {
 func (c *tapConn) Write(p []byte) (int, error) {
 	c.tap.write(p)
 	return c.Conn.Write(p)
+}
+
+// stateTemp is the loopback cluster's state directory, on tmpfs where there
+// is one. The members' state writes fsync, and on a hosted runner's disk one
+// took 0.8-1.5 s (StateWriteLast/Max in the failures of #1120) against a
+// 1 s lease: the test's own timing then measured the runner's disk. A test
+// that wants a slow write asks for it (cluster.slowWrite); the real disk
+// has its own coverage (ProbeAndLog, the state package).
+func stateTemp(t *testing.T) string {
+	t.Helper()
+	if fi, err := os.Stat("/dev/shm"); err == nil && fi.IsDir() {
+		if dir, err := os.MkdirTemp("/dev/shm", "naut-loopback-"); err == nil {
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			return dir
+		}
+	}
+	return t.TempDir()
 }

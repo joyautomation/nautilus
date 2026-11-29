@@ -34,6 +34,11 @@ import (
 // a 500 ms lease lost to the 440-1200 ms voter state writes of a hosted runner.
 const pairLease = time.Second
 
+// pairHelloEvery is how often a member's hello to its peer runs (quorum/node
+// helloEvery: 16 leases, at least 5 s); a wait for something a hello carries
+// (credential digests) is a few of these.
+const pairHelloEvery = 16 * pairLease
+
 // pairProject is a counting program whose redundancy: names a pair at the
 // given peer and witness addresses, with the rig's lease (pairLease).
 func pairProject(a, b, w string) fstest.MapFS {
