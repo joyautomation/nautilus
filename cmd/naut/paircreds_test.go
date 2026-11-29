@@ -105,7 +105,10 @@ func TestPairReportsDifferentAlarmContacts(t *testing.T) {
 	dig[stand] = [32]byte{} // the standby's file is missing
 	mu.Unlock()
 	cluster := func(n string) string { _, body, _ := r.call(n, http.MethodGet, "/api/cluster", ""); return body }
-	pairWait(t, "the contacts condition on /api/cluster", 15*time.Second, func() bool {
+	// The leader reads the standby's digest at a hello, one every 16 leases
+	// (quorum/node helloEvery: at least 5 s), so the wait is two of them:
+	// at the rig's 1 s lease a flat 15 s was shorter than one (#1120).
+	pairWait(t, "the contacts condition on /api/cluster", pairHelloEvery*2, func() bool {
 		b := cluster(lead)
 		return strings.Contains(b, "alarm contacts differ from the peer") && strings.Contains(b, "alarm-contacts.json")
 	})
@@ -116,7 +119,7 @@ func TestPairReportsDifferentAlarmContacts(t *testing.T) {
 	mu.Lock()
 	dig[stand] = dig[lead]
 	mu.Unlock()
-	pairWait(t, "the condition to clear", 30*time.Second, func() bool { return !strings.Contains(cluster(lead), "alarm contacts differ") })
+	pairWait(t, "the condition to clear", pairHelloEvery*2, func() bool { return !strings.Contains(cluster(lead), "alarm contacts differ") })
 }
 
 // The digest pairCredentials reads for the alarm contacts: none without a
