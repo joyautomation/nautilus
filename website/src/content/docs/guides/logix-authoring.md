@@ -156,7 +156,9 @@ MainProgram.ld:18:1: logix target: pulse:TP: not in the Logix v1 subset; ...
 ```
 
 A project with a `target: logix` section gets these without asking: in
-the editor as you type, once the file compiles, and from `naut check`;
+the editor as you type, once the file compiles (not in the browser
+playground, whose download leaves the L5X writer out), and from
+`naut check`;
 `naut check --target logix` asks for them on any project. Each carries a
 stable rule ID, which the editor's Problems panel shows beside the
 message:

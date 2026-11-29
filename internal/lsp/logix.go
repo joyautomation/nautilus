@@ -1,3 +1,5 @@
+//go:build !js
+
 package lsp
 
 // The Logix deploy target's rules, on the keystroke.
@@ -7,6 +9,10 @@ package lsp
 // construct the writer cannot express must be a squiggle where it is typed,
 // not a download failure (docs/design/logix-authoring.md §5.1). `naut check`
 // runs the same rules over the same sources; the two must agree.
+//
+// Native only: the browser playground (GOOS=js) does not link the writer,
+// 533 KB of wasm code, so its editor shows no Logix-target diagnostics
+// (logix_js.go).
 
 import (
 	"github.com/joyautomation/nautilus/internal/stproject"
@@ -69,14 +75,4 @@ func programLine(text string) int {
 		}
 	}
 	return 1
-}
-
-// hasErrors reports whether any diagnostic is an error.
-func hasErrors(diags []Diagnostic) bool {
-	for _, d := range diags {
-		if d.Severity == SeverityError {
-			return true
-		}
-	}
-	return false
 }
