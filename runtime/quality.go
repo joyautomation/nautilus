@@ -170,7 +170,14 @@ func (r *Runtime) TagQuality(name string) nio.Quality {
 // substitutes: what the delivery is worth. Substitutes reports it beside
 // each substitute.
 func (r *Runtime) liveQuality(root string, standby bool) nio.Quality {
+	held := false
+	if hp := r.held.Load(); hp != nil {
+		_, held = hp.names[root] // a partial read did not deliver it (#1502)
+	}
 	if qr, ok := r.driver.(nio.QualityReporter); ok {
+		if q, said := qr.Quality()[root]; held && (!said || q == nio.Good || q == nio.Substituted) {
+			return nio.Stale // a held value is never Good, whatever was said
+		}
 		// On a standby the driver's Good does not stand (see Quality), and
 		// nor does its Substituted.
 		if q, said := qr.Quality()[root]; said && (q != nio.Good || !standby) {
@@ -190,10 +197,8 @@ func (r *Runtime) liveQuality(root string, standby bool) nio.Quality {
 			}
 		}
 	}
-	if hp := r.held.Load(); hp != nil {
-		if _, held := (*hp)[root]; held {
-			return nio.Stale // a partial read did not deliver it (#1502)
-		}
+	if held {
+		return nio.Stale
 	}
 	return nio.Good
 }

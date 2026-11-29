@@ -433,7 +433,9 @@ func (t *Tags) TagGeneration(name string) (uint64, bool) {
 // nothing (most of them, most scans) still paid a map assignment of a
 // 100-byte value. Now it is one lock, and an unchanged input costs one map
 // lookup and a comparison.
-func (t *Tags) setMany(names []string, in map[string]any) uint64 {
+// held, when set, is a partial read's held inputs by ir.NameKey: a
+// combined companion over one of them is FALSE (writeOnlineLocked).
+func (t *Tags) setMany(names []string, in map[string]any, held map[string]struct{}) uint64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, name := range names {
@@ -450,7 +452,7 @@ func (t *Tags) setMany(names []string, in map[string]any) uint64 {
 	}
 	for _, inst := range t.instList {
 		if inst.online != "" {
-			t.writeOnlineLocked(inst)
+			t.writeOnlineLocked(inst, held)
 		}
 	}
 	return t.gen
@@ -471,9 +473,15 @@ func (t *Tags) instancesOffline() {
 // writeOnlineLocked writes an instance's combined companion: TRUE while
 // every connection companion it reads holds TRUE (InstanceDef.Online).
 // Caller holds t.mu, right after a delivery.
-func (t *Tags) writeOnlineLocked(in *instInfo) {
+func (t *Tags) writeOnlineLocked(in *instInfo, held map[string]struct{}) {
 	all := true
 	for _, c := range in.onlineOf {
+		if held != nil {
+			if _, h := held[ir.NameKey(c)]; h {
+				all = false // its value is the last one read, not news
+				break
+			}
+		}
 		tv, _, ok := t.lookupLocked(c)
 		if !ok || tv.v.Kind != ir.TypeBool || !tv.v.B {
 			all = false

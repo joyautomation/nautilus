@@ -333,7 +333,10 @@ type Runtime struct {
 	// held is the inputs the last read could not deliver (a partial read's
 	// PartialReadError.Held less its companions), which read Stale; nil
 	// after a whole read.
-	held atomic.Pointer[map[string]struct{}]
+	held atomic.Pointer[heldSet]
+	// inputKeys is inputs by ir.NameKey, built at the first partial read
+	// (under mainMu): notePartial's "is a driver input".
+	inputKeys map[string]struct{}
 
 	// leadMu guards the leadership edge so exactly one scan performs the
 	// takeover sequence when this replica becomes leader. See retain.go.
@@ -1624,18 +1627,31 @@ func (r *Runtime) scanAt(due time.Time) {
 		// children's companions go FALSE, and the read still counts as
 		// failing (readWhole) for the input-read alarm.
 		pe := partialRead(err)
+		var held []string
+		if pe != nil {
+			// A partial read that holds nothing back cannot say which
+			// inputs it left out: a whole failure, fail safe.
+			if held = pe.Held(); len(held) == 0 {
+				pe = nil
+			}
+		}
 		partial := pe != nil
 		r.readWhole.Store(err == nil)
-		r.readOK.Store(err == nil || partial)
 		if err == nil || partial {
-			r.notePartial(pe, in)
+			// The held set first, then readOK: a reader never sees a read
+			// counted good before what it held back is marked.
+			var hs *heldSet
+			in, hs = r.notePartial(pe, held, in)
+			r.readOK.Store(true)
 			// setMany: the driver delivers whole tags under the names the
 			// project bound, including the first delivery of an (unseeded)
 			// input, which has no value to modify yet. One lock for the
 			// whole delivery, and a re-delivered identical value is not a
-			// write at all — see Tags' "Write generations".
-			r.tags.setMany(r.inputs, in)
+			// write at all — see Tags' "Write generations". A combined
+			// companion over a held connection companion is FALSE.
+			r.tags.setMany(r.inputs, in, hs.keySet())
 		} else {
+			r.readOK.Store(false)
 			// A read that failed tells nothing of the connections: an
 			// instance's combined companion fails false rather than hold a
 			// stale TRUE (InstanceDef.Online).
@@ -1879,47 +1895,78 @@ func partialRead(err error) *nio.PartialReadError {
 	return nil
 }
 
+// heldSet is what a partial read held back: by name as the driver spells
+// it (the quality maps), and by ir.NameKey (the combined companions).
+type heldSet struct {
+	list  []string // PartialReadError.Held, to reuse the set while it repeats
+	names map[string]struct{}
+	keys  map[string]struct{}
+}
+
+func (h *heldSet) keySet() map[string]struct{} {
+	if h == nil {
+		return nil
+	}
+	return h.keys
+}
+
 // notePartial records what a read left out: nothing after a whole read
 // (pe nil); after a partial one, its held inputs (Stale until delivered
-// again) and FALSE into in for each failed child's companion that is a
-// BOOL input, so its comms-loss alarm fires and the alarms on its values
-// stand down. A companion of another type is left held: no value is
-// invented for it.
-func (r *Runtime) notePartial(pe *nio.PartialReadError, in nio.Values) {
+// again; the set is reused while the same inputs are held, scan after
+// scan of an outage) and FALSE into in for each failed child's companion
+// that is a BOOL driver input, so its comms-loss alarm fires and the
+// alarms on its values stand down. A companion of another type, or a name
+// that is no driver input (an instance member, say), is left held: no
+// value is invented for it. in is returned, allocated if it was nil.
+func (r *Runtime) notePartial(pe *nio.PartialReadError, held []string, in nio.Values) (nio.Values, *heldSet) {
 	if pe == nil {
 		if r.held.Load() != nil {
 			r.held.Store(nil)
 		}
-		return
+		return in, nil
 	}
-	off := map[string]struct{}{}
-	for _, name := range pe.Offline() {
+	if in == nil {
+		in = nio.Values{}
+	}
+	if r.inputKeys == nil {
+		r.inputKeys = make(map[string]struct{}, len(r.inputs))
+		for _, n := range r.inputs {
+			r.inputKeys[ir.NameKey(n)] = struct{}{}
+		}
+	}
+	offline := pe.Offline()
+	var off map[string]struct{}
+	for _, name := range offline {
 		if !r.boolInput(name) {
 			continue
+		}
+		if off == nil {
+			off = map[string]struct{}{}
 		}
 		off[name] = struct{}{}
 		in[name] = false
 	}
-	held := map[string]struct{}{}
-	for _, name := range pe.Held() {
-		if _, ok := off[name]; !ok {
-			held[name] = struct{}{}
-		}
+	if prev := r.held.Load(); prev != nil && slices.Equal(prev.list, held) {
+		return in, prev
 	}
-	r.held.Store(&held)
+	hs := &heldSet{list: held, names: make(map[string]struct{}, len(held)), keys: make(map[string]struct{}, len(held))}
+	for _, name := range held {
+		if _, ok := off[name]; ok {
+			continue
+		}
+		hs.names[name] = struct{}{}
+		hs.keys[ir.NameKey(name)] = struct{}{}
+	}
+	r.held.Store(hs)
+	return in, hs
 }
 
 // boolInput says whether name is a driver input of type BOOL (as declared,
-// else as the store holds it).
+// else as the store holds it). The driver-input check is a backstop: the
+// type lookups below resolve root tags only, so they already refuse an
+// instance member's path, which FALSE must never be delivered to.
 func (r *Runtime) boolInput(name string) bool {
-	in := false
-	for _, n := range r.inputs {
-		if ir.SameName(n, name) {
-			in = true
-			break
-		}
-	}
-	if !in {
+	if _, in := r.inputKeys[ir.NameKey(name)]; !in {
 		return false
 	}
 	if t := r.tags.TypeOf(name); t != nil {
@@ -1936,12 +1983,12 @@ func (r *Runtime) heldInto(out map[string]nio.Quality) map[string]nio.Quality {
 	if hp == nil {
 		return out
 	}
-	for name := range *hp {
+	for name := range hp.names {
 		if q, said := out[name]; said && q != nio.Good {
 			continue
 		}
 		if out == nil {
-			out = make(map[string]nio.Quality, len(*hp))
+			out = make(map[string]nio.Quality, len(hp.names))
 		}
 		out[name] = nio.Stale
 	}
