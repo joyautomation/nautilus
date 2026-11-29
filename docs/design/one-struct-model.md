@@ -761,8 +761,13 @@ another shape is); for a wrap it is the wrapped member's key. A `both:`
 member the fill brings is written through a write-only binding of its own
 (the tag's member path), since the fill's read delivers it. A member
 outside a fill names its `tag:`; a `both:` with `write:` writes there
-(`eip.TagBinding.WriteDevice`) and reads its `read:`. One controller tag
-written by two bindings is refused.
+(`eip.TagBinding.WriteDevice`) and reads its `read:` (with `tag:` and
+`read:` alone, the write stays at `tag:`). Write-only bindings are
+`WriteOnly`, so no tag class ever polls them. One controller tag written by
+two bindings, a struct and a member of it included, is refused. A driver
+that sends an output only when it changes (eip) is told of each new `both:`
+command (`io.OutputForgetter`), so a command of the value it sent before
+the peer moved off it goes out again.
 
 Two writers on one `both:` member (the program and another client of the
 peer) fight, as two writers to one Logix tag do. The tag-model advice holds:

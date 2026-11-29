@@ -235,9 +235,9 @@ func TestEIPBothBound(t *testing.T) {
 		driver string
 		want   time.Duration
 	}{
-		"scan-rate":   {"scan-rate: 500ms", 1500 * time.Millisecond},
-		"default":     {"", 750 * time.Millisecond},
-		"tag-classes": {"scan-rate: 500ms, scan-classes: { slow: 2s }, tag-classes: { slow: [M1Tag] }", 6 * time.Second},
+		"scan-rate":     {"scan-rate: 500ms", 1500 * time.Millisecond},
+		"default":       {"", 750 * time.Millisecond},
+		"tag-classes":   {"scan-rate: 500ms, scan-classes: { slow: 2s }, tag-classes: { slow: [M1Tag] }", 6 * time.Second},
 		"default class": {"scan-rate: 500ms, scan-classes: { default: 2s }", 6 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
