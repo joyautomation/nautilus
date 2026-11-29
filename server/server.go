@@ -858,15 +858,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 	// The logs tell this server what they apply that it proposed, so an
 	// "outcome unknown" is resolved on evidence, and an alarm lapse is
 	// journalled (oplog_unknown.go, alarms_oplog.go).
-	if s.subLog != nil {
-		s.subLog.observe(s.unknowns.applied)
-	}
-	if s.alarmLog != nil {
-		s.alarmLog.observe(s.unknowns.applied, s.audit.recordBatch)
-	}
-	if s.notesLog != nil {
-		s.notesLog.observe(s.unknowns.applied)
-	}
+	s.observeLogs()
 	if len(opts) > 0 {
 		s.policy = opts[0].Auth
 		s.proxies = opts[0].TrustedProxies
@@ -886,8 +878,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 				s.sessions = newSessions(s.policy.Session())
 				s.sessions.OnEnd(s.endSessionStreams)
 				if sl := opts[0].SessionLog; sl != nil {
-					sl.bind(s.sessions)
-					sl.OnLocal(s.journalLocalSession)
+					s.bindSessionLog(sl)
 				}
 				s.signin = newSignInGate()
 				if opts[0].OIDC != nil && s.policy.OIDC() {
@@ -1034,12 +1025,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/meta", s.handleMeta)
 	mux.HandleFunc("GET /api/parameters", s.handleParameters)
 	mux.HandleFunc("GET /api/parameters/patch", s.handleParametersPatch)
-	mux.HandleFunc("GET /api/notes", s.handleNotesList)
-	mux.HandleFunc("GET /api/notes/counts", s.handleNotesCounts)
-	mux.HandleFunc("GET /api/notes/{id}", s.handleNoteGet)
-	mux.Handle("POST /api/notes", s.audited("note.add", noteAddTarget, s.handleNoteAdd))
-	mux.Handle("POST /api/notes/{id}/revise", s.audited("note.revise", noteChangeTarget, s.handleNoteRevise))
-	mux.Handle("POST /api/notes/{id}/retract", s.audited("note.retract", noteChangeTarget, s.handleNoteRetract))
+	s.mountNotes(mux)
 	mux.HandleFunc("GET /api/drivers", s.handleDrivers)
 	// Alarms: always registered, 404 when no engine — see server/alarms.go.
 	// Registering them unconditionally is what makes "this controller has

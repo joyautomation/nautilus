@@ -1,3 +1,5 @@
+//go:build !js
+
 package server
 
 import (
@@ -192,14 +194,6 @@ func (l *SubstituteLog) ProposeExpiry(ctx context.Context, id uint64) error {
 func (l *SubstituteLog) propose(ctx context.Context, e oplog.Entry) (oplog.Entry, error) {
 	return l.node.Propose(ctx, e)
 }
-
-// outcomeHeader marks an answer whose outcome is unknown, for the audit
-// seam (journalled as result "unknown").
-const outcomeHeader = "X-Nautilus-Outcome"
-
-// journalAsHeader makes the audit seam journal a 5xx answer as refused:
-// it was a definite no (nothing was sent), not an error.
-const journalAsHeader = "X-Nautilus-Journal-As"
 
 // substituteProposeWait bounds a proposal's wait for its commit.
 const substituteProposeWait = 10 * time.Second

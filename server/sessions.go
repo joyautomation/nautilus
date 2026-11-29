@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/auth"
-	"github.com/joyautomation/nautilus/oplog"
 )
 
 // The browser sign-in's cookie (#708 PR 5b): HttpOnly, SameSite=Strict,
@@ -467,35 +466,20 @@ func (ss *sessions) elevateFailed(hash string) (fails int, ended bool) {
 	return fails, false
 }
 
-// adopt takes a session the log opened (on the other controller, or
-// replayed): its hash, who it is, when it ends. Never an elevation:
-// authAt stays zero, so an elevated action asks for the password again.
-// An end the log has already carried, or an expiry, wins.
-func (ss *sessions) adopt(e oplog.SessionEntry) {
+// has says whether the session is still held (not expired, not ended).
+func (ss *sessions) has(hash string) bool {
 	ss.mu.Lock()
-	ss.pruneLocked()
-	expires := time.UnixMilli(e.Expires)
-	if !ss.now().Before(expires) {
-		ss.mu.Unlock()
-		return
-	}
-	if _, gone := ss.ended[e.Hash]; gone {
-		ss.mu.Unlock()
-		return
-	}
-	if se, ok := ss.byHash[e.Hash]; ok {
-		se.local = false // the log has it now
-		ss.mu.Unlock()
-		return
-	}
-	se := &session{hash: e.Hash, user: e.User, oidc: e.OIDC, issuer: e.Issuer, sub: e.Sub, groups: e.Groups,
-		created: time.UnixMilli(e.Created), expires: expires, cred: e.Cred}
-	ss.byHash[e.Hash] = se
-	adopted := ss.adopted
-	ss.mu.Unlock()
-	if adopted != nil && se.oidc {
-		adopted(*se) // outside the lock: it may write the pins file
-	}
+	defer ss.mu.Unlock()
+	se, ok := ss.byHash[hash]
+	return ok && ss.now().Before(se.expires)
+}
+
+// isLocal says whether the session is held and still local.
+func (ss *sessions) isLocal(hash string) bool {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	se, ok := ss.byHash[hash]
+	return ok && se.local
 }
 
 // OnAdopted sets what is told of each OIDC session the log brings in from
@@ -515,39 +499,4 @@ func (ss *sessions) OnAdopted(f func(session)) []session {
 		}
 	}
 	return held
-}
-
-// endByLog ends the session the log ended and remembers its hash until it
-// would have expired.
-func (ss *sessions) endByLog(e oplog.SessionEntry) {
-	ss.mu.Lock()
-	ss.pruneLocked()
-	until := time.UnixMilli(e.Expires)
-	if ss.now().Before(until) {
-		ss.ended[e.Hash] = until
-	}
-	se, ok := ss.byHash[e.Hash]
-	if ok {
-		delete(ss.byHash, e.Hash)
-	}
-	ss.mu.Unlock()
-	if ok {
-		ss.toldReplicated([]session{*se})
-	}
-}
-
-// has says whether the session is still held (not expired, not ended).
-func (ss *sessions) has(hash string) bool {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	se, ok := ss.byHash[hash]
-	return ok && ss.now().Before(se.expires)
-}
-
-// isLocal says whether the session is held and still local.
-func (ss *sessions) isLocal(hash string) bool {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	se, ok := ss.byHash[hash]
-	return ok && se.local
 }
