@@ -156,6 +156,28 @@ func WiredKinds(defs []TagDef) map[string]map[string]string {
 	return out
 }
 
+// Instances is each instance tag's definition, by the tag's stored name (the
+// spelling TagTypes and Meta key it by), as the server's /api/meta reports
+// it: every member entry keyed by its path as the TYPE spells it
+// ("Cmd.SpeedRef", however the definition spelled it), with its Readback
+// spelled so too. A member with no entry takes its nearest listed ancestor's
+// kind, else memory. The maps are the caller's own; none for a runtime with
+// no instances. Experimental, as InstanceTag is.
+func (r *Runtime) Instances() map[string]InstanceDef {
+	if len(r.tags.instList) == 0 {
+		return nil
+	}
+	out := make(map[string]InstanceDef, len(r.tags.instList))
+	for _, in := range r.tags.instList {
+		m := make(map[string]MemberDef, len(in.members))
+		for p, md := range in.members {
+			m[p] = md
+		}
+		out[in.name] = InstanceDef{Members: m, Online: in.online, OnlineOf: append([]string(nil), in.onlineOf...)}
+	}
+	return out
+}
+
 // InstanceTag declares a tag of a wired type. typeName is the project's TYPE
 // (a STRUCT); the tag is seeded at its zero, or at Init. Experimental while
 // struct wiring (#1458) lands: memory is not yet retained. A MemberExpr is
@@ -237,10 +259,13 @@ type instInfo struct {
 	// delivery, the AND of onlineOf (InstanceDef.Online); "" for none.
 	online   string
 	onlineOf []string
-	name     string // the stored spelling
-	typName  string // its TYPE, as the tag names it
-	typ      *ir.Type
-	root     knode
+	// members are the definition's entries, keyed by the path as the TYPE
+	// spells it, each Readback spelled so too (Runtime.Instances).
+	members map[string]MemberDef
+	name    string // the stored spelling
+	typName string // its TYPE, as the tag names it
+	typ     *ir.Type
+	root    knode
 	// keys are the delivery keys a driver may use, one per delivered entry
 	// ("P101.Speed"); got says whether each has been delivered yet.
 	keys []instKey
@@ -346,7 +371,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf}
+	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf, members: make(map[string]MemberDef, len(paths))}
 	in.root = buildShape(t, "", "")
 	declared := map[*knode]string{}
 	for _, p := range paths {
@@ -389,6 +414,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		segs := ir.PathSegments(p)
 		chain, _ := in.walk(segs)
 		node := chain[len(chain)-1]
+		spelled := m // as the TYPE spells it, for Instances
 		if m.Readback != "" {
 			if m.Kind != MemberTo {
 				return nil, fmt.Errorf("instance %s: member %s: Readback is for a MemberTo, and this one is %s", d.Name, p, m.Kind)
@@ -405,7 +431,9 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 			if k := rc[len(rc)-1].kind; k != MemberFrom && k != MemberBoth && k != MemberExpr {
 				return nil, fmt.Errorf("instance %s: member %s: readback %s is %s: a read-back shows the device, so it is from, both or expr", d.Name, p, m.Readback, k)
 			}
+			spelled.Readback = rc[len(rc)-1].path
 		}
+		in.members[node.path] = spelled
 		if m.Kind.delivered() {
 			idx := make([]int, len(segs))
 			n := &in.root

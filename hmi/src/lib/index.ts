@@ -369,6 +369,8 @@ export type {
 	ScanStats,
 	NautilusFrame,
 	TagMeta,
+	InstanceMeta,
+	InstanceMemberMeta,
 	ControllerMeta,
 	DriverStatus,
 	DriverState,

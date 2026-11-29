@@ -307,6 +307,29 @@ export interface DriverDevice {
 export interface TagMeta {
 	desc?: string;
 	unit?: string;
+	/** Present on an instance: a tag of a wired type (struct wiring). */
+	instance?: InstanceMeta;
+}
+
+/**
+ * What an instance's members are, keyed by member path as the TYPE spells it
+ * (`"Cmd.SpeedRef"`): the wiring's entries only. A member with no entry takes
+ * its nearest listed ancestor's kind (`"Cmd"` listed whole covers
+ * `"Cmd.Start"`), else it is `memory`. A member's unit and desc are its own
+ * `tags` entry (`"P101.Speed"`).
+ */
+export interface InstanceMeta {
+	members: Record<string, InstanceMemberMeta>;
+}
+
+/** One member entry of an instance. */
+export interface InstanceMemberMeta {
+	/** `from` (read from a device; refused to an outside write), `to` (a command), `both` (a peer's memory), `memory`, `expr` (computed; refused to an outside write). */
+	kind: 'from' | 'to' | 'both' | 'memory' | 'expr';
+	/** On a `to`: the member that shows what the device did with it, to put "asked" beside "actual". */
+	readback?: string;
+	/** On a `to`: an event, never sent twice (a reset, a pulse). */
+	event?: boolean;
 }
 
 /** The nautilus server's static controller description (GET /api/meta). */
