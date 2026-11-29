@@ -101,9 +101,9 @@ func withWiredOPCUA(configs, raw []DriverConfig, set *wirebind.Set) ([]DriverCon
 				continue
 			}
 			at, err := -1, error(nil)
-			if !(in.FromRow() && strings.EqualFold(c.Driver, "opcua-client")) {
-				// (A devices: row that names no driver: section has no
-				// template: its session is None, as in tags mode, whatever
+			if c.Keys["no-template"] != true {
+				// (no-template: a devices: row that names no driver: section
+				// has none: its session is None, as in tags mode, whatever
 				// opcua-client sections the project has.)
 				at, err = opcuaEntry(raw, rawNames, c.Driver)
 			}
