@@ -381,10 +381,35 @@ func (s *pairStream) serveSwitchAsk(w http.ResponseWriter, r *http.Request) {
 		slog.Info("redundancy: refused the leader's switchover", "epoch", ask.Epoch, "why", ans.Why)
 	} else if !mutNaut("switch_by_dropped") {
 		// Kept for the takeover that follows this leadership's RESIGN:
-		// its cause (takeoverCause).
-		s.mu.Lock()
-		s.askedBy, s.askedEpoch = ask.By, ask.Epoch
-		s.mu.Unlock()
+		// its cause (takeoverCause). Before the answer: the leader resigns
+		// only on it, so the label is here before the takeover's report is
+		// out, and the first reader of that report settles its cause for
+		// good (settleCauseLocked, #1120).
+		keep := func() {
+			s.mu.Lock()
+			s.askedBy, s.askedEpoch = ask.By, ask.Epoch
+			s.mu.Unlock()
+		}
+		if mutNaut("switch_ask_kept_late") {
+			// The label reaches this stream only once a reader has settled
+			// the next takeover's cause.
+			s.mu.Lock()
+			settled := s.causeAt
+			s.mu.Unlock()
+			go func() {
+				for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+					s.mu.Lock()
+					moved := s.causeAt != settled
+					s.mu.Unlock()
+					if moved {
+						break
+					}
+				}
+				keep()
+			}()
+		} else {
+			keep()
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(ans)

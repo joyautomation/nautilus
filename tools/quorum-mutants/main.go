@@ -629,6 +629,8 @@ var table = []mutation{
 	{"spark_step_unfenced", []string{"TestSparkplugStepDownFencesASessionStillStarting"}},
 	{"cause_resign_unnoted", []string{"TestPairSparkplugOneSessionThroughSwitchoverFailoverAndBack", "TestPairFailbackIsHotAndAManualSwitchoverSuspends"}},
 	{"switch_by_dropped", []string{"TestPairFailbackIsHotAndAManualSwitchoverSuspends"}},
+	{"takeover_cause_from_hook", []string{"TestPairFailbackIsHotAndAManualSwitchoverSuspends"}},
+	{"switch_ask_kept_late", []string{"TestPairFailbackIsHotAndAManualSwitchoverSuspends"}},
 	// #710 d1c: the planned switchover.
 	{"switch_writes_allowed", []string{"TestSwitchingStopsTheScansAndRefusesWrites"}},
 	{"switch_scans_on", []string{"TestSwitchingStopsTheScansAndRefusesWrites"}},
@@ -1264,6 +1266,8 @@ var rowPkgs = map[string][]string{
 	"spark_step_unfenced":               {"./cmd/naut"},
 	"cause_resign_unnoted":              {"./quorum/...", "./cmd/naut"},
 	"switch_by_dropped":                 {"./cmd/naut"},
+	"takeover_cause_from_hook":          {"./cmd/naut"},
+	"switch_ask_kept_late":              {"./cmd/naut"},
 	"switch_writes_allowed":             {"./runtime"},
 	"switch_scans_on":                   {"./runtime"},
 	"switch_no_wait":                    {"./runtime"},

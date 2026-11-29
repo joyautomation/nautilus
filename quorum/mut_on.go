@@ -670,6 +670,8 @@ var Mutations = []string{
 	"spark_gate_unlatched",              // naut: an edge node session's gate opens again in its term after reading closed, so a rebirth caught in the gap leaves the session silent (#798, Fable)
 	"cause_resign_unnoted",              // node: a leadership taken from the peer's RESIGN is not noted as one, so a planned switchover reads as a failover (#798 follow-up)
 	"switch_by_dropped",                 // naut: a switch-ask's by label is not kept, so a failback reads as a switchover (#798 follow-up)
+	"takeover_cause_from_hook",          // naut: a reader takes the takeover cause as the runtime's report hook left it, so the new report reads with the last takeover's cause until the hook runs (#1120)
+	"switch_ask_kept_late",              // naut: the standby keeps a switch-ask's by label only after a reader settled the next takeover's cause, which then misses it (#1120)
 	"spark_step_unfenced",               // naut: a switchover's step-down fences the session only once the supervisor's goroutine gets to it, not during a blocked Start (#798, Fable)
 	"write_timed_from_take",             // node: a voter state write is timed from when the writer takes it, not from the oldest ask: its queue behind a write in flight goes unseen (#1436)
 	"slow_write_at_budget",              // node: a slow voter state write is warned of only past the whole write budget, when the pair may already be unable to elect (#1436)

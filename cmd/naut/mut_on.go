@@ -99,6 +99,8 @@ func init() {
 //   - handback_empty_file_good: a peer's retain file with no stream position is good (#710 S2c-3);
 //   - handback_peer_file_unjudged: a peer's retain file older than the voters' floor is good (#710 S2c-3);
 //   - handback_taken_unalarmed: a takeover from the peer's hand-back raises no condition (#710 S2c-3);
+//   - takeover_cause_from_hook: /api/cluster and the Sparkplug Redundancy/ folder take the takeover cause as the report hook left it, so a new takeover reads with the last one's cause until the hook runs (#1120);
+//   - switch_ask_kept_late: the standby keeps a switch-ask's by label only after a reader settled the next takeover's cause, which then misses it (#1120);
 //   - handback_restart_empty_trusted: a restart after a hand-back trusts the emptied retain file (#710 S2c-3, Fable M1);
 //   - ack_other_build: a standby acknowledges an image of another build (#710 (b));
 //   - peer_ready_ignores_forces: PEER_READY() is TRUE while the leader holds forces (#710 (b));

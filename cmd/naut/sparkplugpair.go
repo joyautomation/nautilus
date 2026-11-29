@@ -223,10 +223,12 @@ func (s *spSupervisor) StepDown(term uint64, within time.Duration) {
 // It is called by the node outside its locks, once per birth and per
 // publish tick, from one goroutine at a time (the node's wire lock).
 type redundancyMetrics struct {
-	role     func() string
-	peer     func() string
-	takeover func() runtime.TakeoverReport
-	cause    func() string // the last takeover's cause (takeoverCause), "" before one
+	role func() string
+	peer func() string
+	// takeover is the last takeover's report and its cause (takeoverCause,
+	// "" before one), read together: LastSwitchoverAt and its reason
+	// change in one NDATA, never the new time with the last reason (#1120).
+	takeover func() (runtime.TakeoverReport, string)
 	hold     func() (holding bool, age, max time.Duration)
 	now      func() time.Time
 
@@ -244,12 +246,12 @@ func (r *redundancyMetrics) metrics() []sparkplug.Metric {
 		}
 		return m
 	}
-	tr := r.takeover()
+	tr, cause := r.takeover()
 	kind, reason := "none", ""
 	if !tr.At.IsZero() {
 		// switchover, failback, hand-back, failover or start, then a cold
 		// takeover's reason: an operator alarms on a failover.
-		kind, reason = "hot", r.cause()
+		kind, reason = "hot", cause
 		if reason == "" {
 			reason = causeStart
 		}
@@ -311,12 +313,11 @@ func sparkplugPairOptions(el runtime.Coordinator, pair *pairMember, rt *runtime.
 			}
 			return pair.stream.status().State
 		},
-		takeover: rt.LastTakeover,
-		cause: func() string {
+		takeover: func() (runtime.TakeoverReport, string) {
 			if pair.stream == nil {
-				return ""
+				return rt.LastTakeover(), ""
 			}
-			return pair.stream.takeoverCauseNow()
+			return pair.stream.lastTakeover()
 		},
 		hold: func() (bool, time.Duration, time.Duration) {
 			h := pair.hold
