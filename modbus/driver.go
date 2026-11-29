@@ -1361,10 +1361,10 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			// until the program commands it (see suffixOnline).
 			s.online = true
 		}
-		// The drop is decided here, in the same critical section that makes
-		// the connection current, not later in prime: a press written after
-		// the source reports connected is raised while the device is
-		// reachable and must go out (#1521).
+		// The drop is decided here, as the dial has succeeded, not later in
+		// prime: a press written after this point is raised while the device
+		// is reachable and must go out, even before the state below flips
+		// (#1521). "Offline" means before the dial succeeded.
 		dropped := dropOfflineEventsLocked(s)
 		s.mu.Unlock()
 		for _, name := range dropped {

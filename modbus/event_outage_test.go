@@ -113,6 +113,7 @@ func TestEventCommandQueuedOfflineIsDroppedAtReconnect(t *testing.T) {
 // drop is for what waited out an outage only.
 func TestEventCommandWhileConnectedIsSent(t *testing.T) {
 	srv := newSlave(t)
+	srv.Unit(1) // the slave answers 0x0B until the unit exists: create it before any write
 	m := Manifest{
 		Sources: []Source{fastSource("DEV", srv.Addr())},
 		Tags:    []TagBinding{{Name: "P1.Cmd.Start", Source: "DEV", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true}},
@@ -142,6 +143,7 @@ func TestEventCommandWhileConnectedIsSent(t *testing.T) {
 // would write TRUE onto TRUE with no edge.
 func TestEventCommandReleaseQueuedOfflineStillGoesOut(t *testing.T) {
 	srv := newSlave(t)
+	srv.Unit(1) // the slave answers 0x0B until the unit exists: create it before any write
 	ln := &link{up: true}
 	m := Manifest{
 		Sources: []Source{fastSource("DEV", srv.Addr())},
@@ -263,6 +265,7 @@ func TestEventPressAndReleaseInOneOutageSendNoLateEdge(t *testing.T) {
 // while offline, before the connect, is still dropped.
 func TestEventCommandRaisedAfterConnectedIsSent(t *testing.T) {
 	srv := newSlave(t)
+	srv.Unit(1) // the slave answers 0x0B until the unit exists: create it before any write
 	m := Manifest{
 		Sources: []Source{fastSource("DEV", srv.Addr())},
 		Tags:    []TagBinding{{Name: "P1.Cmd.Start", Source: "DEV", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true}},
