@@ -322,14 +322,21 @@ instances:
 ```
 
 Each alarm is a rule over the instance's member (`P101.Fault`), read after
-the project's own `alarms:` rules, so a project rule on the member wins.
+the project's own `alarms:` rules, so a project rule on the member wins. A
+hand-written `alarms: defs:` entry with the same id is a duplicate (as for a
+`devices:` row): turn the wiring's off on the instance
+(`alarms: { Fault: false }`) to replace it.
 It is held off while the connection the member comes from does not answer:
 a `from:` member by its connection's companion, an `expr:` by the one
-connection it reads (through the expressions it reads), or by
-`<Instance>__Online` when it reads several of the instance's own. An
-alarmed expression that reads another instance's connection as well as its
-own is refused: no one tag says both answer. A `memory:` member's alarm is
-never held off.
+connection it reads (through the expressions it reads; a `devices:` row
+counts as one), or by `<Instance>__Online` when it reads several of one
+instance's. That is the AND of every connection of the instance, so an
+expression over two of three is held off while the third is down too (the
+third's comms-loss alarm says so). An alarmed expression that reads the
+connections of two instances or devices is refused: no one tag says both
+answer. A plain project tag a driver fills is not a connection here: an
+expression over one is not held off when that driver stops. A `memory:`
+member's alarm is never held off.
 
 What is held off is said: each connection raises a comms-loss alarm while
 it does not answer, high priority, class `comms`, after 5 s, and also when

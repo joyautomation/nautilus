@@ -333,10 +333,20 @@ func TestCheckWarnsInstancesWithoutAnAlarmsSection(t *testing.T) {
 			"types.st":      checkPumpTypes,
 		}
 	}
-	const want = "instances read devices but there is no alarms: section"
+	const want = "but there is no alarms: section, so nothing is raised"
 	out, code := checkIn(t, files(""))
 	if code != 0 || !strings.Contains(out, want) {
 		t.Errorf("no alarms: exit %d, want %q:\n%s", code, want, out)
+	}
+	// An instance with no connection whose wiring declares an alarm: the
+	// alarm too needs the section.
+	memoryOnly := map[string]string{
+		"nautilus.yaml": "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\nwirings:\n  - type: Pump\n    members:\n      Start: { memory: initial }\n    alarms:\n      - { member: Start }\ninstances:\n  - { name: P101, type: Pump }\n",
+		"main.st":       "PROGRAM main\nEND_PROGRAM\n",
+		"types.st":      checkPumpTypes,
+	}
+	if out, code := checkIn(t, memoryOnly); code != 0 || !strings.Contains(out, want) {
+		t.Errorf("alarms on an instance with no connection: exit %d, want %q:\n%s", code, want, out)
 	}
 	alarmed := strings.Replace(checkPumpWiring, "      Start:   { to: drive, table: coil, address: 10 }\n", "      Start:   { to: drive, table: coil, address: 10 }\n    alarms:\n      - { member: Running }\n", 1)
 	f := files("alarms: {}\n")

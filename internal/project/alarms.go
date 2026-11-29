@@ -789,7 +789,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		log = slog.Default()
 	}
 	for _, id := range missing {
-		log.Warn("alarm tuning: no alarm has this id; its row is skipped (naut check refuses it)", "id", id)
+		log.Warn("alarm tuning: no alarm has this id; its row is skipped (naut check refuses it, or warns when the wiring turned the alarm off)", "id", id)
 	}
 	tuned := make([]alarm.Tuned, 0, len(applied))
 	for _, t := range applied {

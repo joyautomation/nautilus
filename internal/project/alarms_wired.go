@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/alarm"
+	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/runtime"
@@ -61,7 +62,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 		}
 		return c.Online()
 	}
-	enable, err := memberEnables(set, types, companion)
+	enable, err := memberEnables(set, types, m.devices.Rows(), companion)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +132,11 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 			wc := wiredComm{
 				id: c.ID + "__Offline", online: c.Online(), equipment: in.Name,
 				name: who + ": not answering (its alarms are suppressed until it answers)",
+			}
+			if len(in.Conns) > 1 {
+				// An expression over several of the instance's connections is
+				// held by their AND, so this one's loss holds it too.
+				wc.name = who + ": not answering (its alarms, and those over several of " + in.Name + "'s connections, are suppressed until it answers)"
 			}
 			if c.Offline != nil && c.Offline.Off {
 				out.off[wc.id] = true
@@ -221,13 +227,24 @@ func (w *wiredAlarmSet) system(rt *runtime.Runtime) []SystemAlarm {
 
 // memberEnables is each alarmed member's enable: the companion of the
 // connection it comes from (a from: member), or of every connection an
-// expr: reads through the expressions it reads (one: its companion; several,
-// all the instance's own: <Instance>__Online; none: no enable). A memory:
-// member has none. Keys are NameKey("<Instance>.<Member>").
-func memberEnables(set *wirebind.Set, types map[string]*ir.Type, companion func(wirebind.Conn) string) (map[string]string, error) {
+// expr: reads through the expressions it reads, a devices: row's included
+// (one: its companion; several of one instance's: that instance's
+// <Instance>__Online, the AND of all its connections; none: no enable). A
+// memory: member has none. Keys are NameKey("<Instance>.<Member>").
+//
+// The AND is the instance's whole: an expression over two of its three
+// connections is held off while the third is down too (the third's
+// comms-loss alarm says so), never shown frozen.
+func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbind.Device, companion func(wirebind.Conn) string) (map[string]string, error) {
 	type wired struct{ path, online string }
 	var froms []wired
+	// A devices: row is a connection an expression may read: its points are
+	// <Device>.<point>, held while <Device>__Online is false.
+	for _, d := range devices {
+		froms = append(froms, wired{ir.NameKey(d.Name), d.Name + "__Online"})
+	}
 	own := map[string]map[string]bool{} // instance -> its companions
+	var multi []*wirebind.Instance      // instances with a combined companion
 	type unit struct {
 		in    *wirebind.Instance
 		full  string
@@ -240,6 +257,9 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, companion func(
 		for _, c := range in.Conns {
 			conn[c.Source] = companion(c)
 			own[in.Name][companion(c)] = true
+		}
+		if len(in.Conns) > 1 {
+			multi = append(multi, in)
 		}
 		siblings := map[string]bool{}
 		if t, _, ok := ir.Lookup(types, in.Type); ok && t.Kind == ir.TypeStruct && t.Struct != nil {
@@ -308,22 +328,38 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, companion func(
 		}
 		walk(i)
 		var list []string
-		allOwn := true
 		for o := range got {
 			list = append(list, o)
-			allOwn = allOwn && own[u.in.Name][o]
 		}
 		sort.Strings(list)
+		// Several: the combined companion of an instance whose connections
+		// cover them all (the expression's own, unless they are another's).
+		within := func(in *wirebind.Instance) bool {
+			for _, o := range list {
+				if !own[in.Name][o] {
+					return false
+				}
+			}
+			return true
+		}
+		var cover *wirebind.Instance
+		if len(list) > 1 {
+			for _, in := range multi {
+				if cover == nil && within(in) {
+					cover = in
+				}
+			}
+		}
 		switch {
 		case len(list) == 1:
 			out[ir.NameKey(u.full)] = list[0]
-		case len(list) > 1 && allOwn:
-			out[ir.NameKey(u.full)] = u.in.Name + "__Online"
+		case cover != nil:
+			out[ir.NameKey(u.full)] = cover.Name + "__Online"
 		case len(list) > 1:
 			if !alarmed(u.in, strings.TrimPrefix(u.full, u.in.Name+".")) {
 				continue // no alarm needs one tag that covers them all
 			}
-			errs = append(errs, fmt.Sprintf("instance %s: the alarm on %s: its expression reads connections of other instances (%s), and no one tag says they all answer, so the alarm could not be held off while one is down; alarm a member of one instance's connections, or compute it in a program", u.in.Name, u.full, strings.Join(list, ", ")))
+			errs = append(errs, fmt.Sprintf("instance %s: the alarm on %s: its expression reads the connections of more than one instance or device (%s), and no one tag says they all answer, so the alarm could not be held off while one is down; alarm a member of one instance's connections, or compute it in a program", u.in.Name, u.full, strings.Join(list, ", ")))
 		}
 	}
 	if len(errs) > 0 {

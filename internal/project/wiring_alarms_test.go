@@ -9,8 +9,13 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/alarm"
+	"github.com/joyautomation/nautilus/devbind"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/wirebind"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // Struct wiring slice 9b: the wirings' alarms on each instance, and a
@@ -187,7 +192,7 @@ wirings:
       - { member: Hot, name: "{desc} hot" }
 instances:
   - { name: P101, type: Pump, desc: Inlet pump, params: { endpoint: 192.0.2.1 } }
-  - { name: P102, type: Pump, params: { endpoint: 192.0.2.2 }, alarms: { Fault: { priority: low, on-delay: 2s, name: "second fault" } } }
+  - { name: P102, type: Pump, params: { endpoint: 192.0.2.2 }, alarms: { Fault: { priority: low, on-delay: 2s, name: "{name} second fault" } } }
 alarms: {}
 `
 
@@ -212,7 +217,7 @@ func TestWiringAlarmIsARulePerInstance(t *testing.T) {
 	if f1.Name != "Inlet pump fault" || f1.Priority != alarm.High || f1.Class != "drive" || f1.Enable != "P101__Online" || f1.Notes != "P101: check the Inlet pump" || f1.Equipment != "P101" || !strings.Contains(f1.Source, "wiring:") {
 		t.Errorf("P101.Fault %+v", f1)
 	}
-	if f2.Name != "second fault" || f2.Priority != alarm.Low || f2.OnDelay != 2*time.Second || f2.Enable != "P102__Online" || f2.Class != "drive" {
+	if f2.Name != "P102 second fault" || f2.Priority != alarm.Low || f2.OnDelay != 2*time.Second || f2.Enable != "P102__Online" || f2.Class != "drive" {
 		t.Errorf("P102.Fault (tuned) %+v", f2)
 	}
 	if h2 := by["P102.Hot"]; h2.Name != "P102 hot" || hot.Name != "Inlet pump hot" {
@@ -234,7 +239,7 @@ func TestWiringAlarmIsARulePerInstance(t *testing.T) {
 // alarms: M: false makes no rule; a tuning row for that id is a warning.
 func TestProjectRuleBeatsTheWiringsAndATurnedOffAlarmIsGone(t *testing.T) {
 	m := strings.Replace(ownWiring, "alarms: {}\n", "alarms:\n  tuning: tuning.yaml\n  rules:\n    - { match: { type: Pump, member: Fault }, priority: low, name: \"project fault\" }\n", 1)
-	m = strings.Replace(m, "alarms: { Fault: { priority: low, on-delay: 2s, name: \"second fault\" } }", "alarms: { Hot: false }", 1)
+	m = strings.Replace(m, "alarms: { Fault: { priority: low, on-delay: 2s, name: \"{name} second fault\" } }", "alarms: { Hot: false }", 1)
 	fsys := fstest.MapFS{
 		"nautilus.yaml": {Data: []byte(m)},
 		"main.st":       {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
@@ -324,10 +329,12 @@ wirings:
       FaultB: { from: b, table: coil, address: 0 }
       Either: { expr: "FaultA OR FaultB" }
       OnlyA:  { expr: "NOT FaultA" }
+      Note:   { expr: "OnlyA" }
     alarms:
       - { member: FaultA }
       - { member: Either }
       - { member: OnlyA }
+      - { member: Note }
 instances:
   - { name: S1, type: Skid, params: { a: 192.0.2.1, b: 192.0.2.2 }, offline-alarm: { b: { priority: low } } }
 alarms: {}
@@ -347,13 +354,32 @@ func TestOneOfSeveralConnectionsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range defs {
-		want := map[string]string{"S1.FaultA": "S1_a__Online", "S1.Either": "S1__Online", "S1.OnlyA": "S1_a__Online"}[d.ID]
+		// Note reads OnlyA reads FaultA: through the expression, connection a.
+		want := map[string]string{"S1.FaultA": "S1_a__Online", "S1.Either": "S1__Online", "S1.OnlyA": "S1_a__Online", "S1.Note": "S1_a__Online"}[d.ID]
 		if d.Enable != want {
 			t.Errorf("%s enable %q, want %q", d.ID, d.Enable, want)
 		}
 	}
 
+	if len(defs) != 4 {
+		t.Fatalf("%d defs, want FaultA, Either, OnlyA and Note: %+v", len(defs), defs)
+	}
+
 	drv := stubFor(t, proj, nil)
+	drv.set("S1_a__Online", true)
+	drv.set("S1_b__Online", true)
+	drv.set("S1.FaultA", false)
+	drv.set("S1.FaultB", false)
+	r0 := rig(t, proj, drv)
+	r0.step(3)
+	r0.want("FaultA clear", []string{"S1.OnlyA", "S1.Note"}, []string{"S1.FaultA", "S1.Either"})
+	drv.set("S1_a__Online", false)
+	r0.step(1)
+	r0.want("a down", nil, []string{"S1.OnlyA", "S1.Note"})
+	drv.set("S1_a__Online", true)
+
+	proj = loadAlarmProject(t, multiWiring)
+	drv = stubFor(t, proj, nil)
 	drv.set("S1_a__Online", true)
 	drv.set("S1_b__Online", true)
 	drv.set("S1.FaultA", true)
@@ -366,7 +392,7 @@ func TestOneOfSeveralConnectionsDown(t *testing.T) {
 	r.step(7)
 	// b is down: the expr over both is held off, FaultA (a only) is not.
 	r.want("b down", []string{"S1.FaultA", "S1_b__Offline"}, []string{"S1.Either", "S1_a__Offline"})
-	if rec, ok := r.eng.Lookup("S1_b__Offline"); !ok || rec.Priority != alarm.Low || !strings.Contains(rec.Name, "S1 (source b)") {
+	if rec, ok := r.eng.Lookup("S1_b__Offline"); !ok || rec.Priority != alarm.Low || !strings.Contains(rec.Name, "S1 (source b): not answering (its alarms, and those over several of S1's connections, are suppressed") {
 		t.Errorf("S1_b__Offline %+v, want the instance's low tuning", rec)
 	}
 	drv.set("S1_b__Online", true)
@@ -581,10 +607,174 @@ func TestAlarmedExprOverTwoInstancesConnectionsIsRefused(t *testing.T) {
 		"types.st":      {Data: []byte(alarmTypes)},
 	}
 	_, err := Load(fsys, "")
-	if err == nil || !strings.Contains(err.Error(), "instance P101: the alarm on P101.Running: its expression reads connections of other instances (P101__Online, P102__Online)") {
+	if err == nil || !strings.Contains(err.Error(), "instance P101: the alarm on P101.Running: its expression reads the connections of more than one instance or device (P101__Online, P102__Online)") {
 		t.Fatalf("err %v", err)
 	}
 	if strings.Contains(err.Error(), "instance P102") {
 		t.Errorf("P102's expression reads only its own connection, but is refused too: %v", err)
+	}
+}
+
+// An expression over another instance's several connections is held by that
+// instance's combined companion; one over a devices: row by the row's.
+func TestExprEnablesAcrossInstancesAndDevices(t *testing.T) {
+	m := strings.Replace(multiWiring, "instances:", `  - type: Pump
+    members:
+      Hot: { expr: "S1.Either" }
+    alarms:
+      - { member: Hot }
+instances:
+  - { name: P1, type: Pump }`, 1)
+	proj := loadAlarmProject(t, m)
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := proj.AlarmDefs(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range defs {
+		if d.ID == "P1.Hot" {
+			found = true
+			if d.Enable != "S1__Online" {
+				t.Errorf("P1.Hot enable %q, want S1__Online", d.Enable)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no P1.Hot")
+	}
+
+	prog, err := st.Parse(alarmTypes + "PROGRAM p\nEND_PROGRAM\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := st.Types(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(expr string) *wirebind.Set {
+		return &wirebind.Set{Instances: []*wirebind.Instance{{
+			Name: "P1", Type: "Pump",
+			Members: []wirebind.Member{{Path: "Fault", Kind: wiring.From, Source: "s"}, {Path: "Hot", Kind: wiring.Expr, Expr: expr}},
+			Conns:   []wirebind.Conn{{Source: "s", ID: "P1"}},
+			Alarms:  []wirebind.Alarm{{Member: "Hot"}},
+		}}}
+	}
+	devs := []devbind.Device{{Name: "CHL"}}
+	comp := func(c wirebind.Conn) string { return c.Online() }
+	en, err := memberEnables(set("CHL.Trip"), types, devs, comp)
+	if err != nil || en[ir.NameKey("P1.Hot")] != "CHL__Online" {
+		t.Errorf("over a device: %v %v, want CHL__Online", en, err)
+	}
+	if _, err := memberEnables(set("Fault OR CHL.Trip"), types, devs, comp); err == nil || !strings.Contains(err.Error(), "(CHL__Online, P1__Online)") {
+		t.Errorf("over a device and its own connection: %v, want refused", err)
+	}
+}
+
+const mixedWiring = `name: w
+tasks: [{ program: main.st }]
+drivers:
+  - { name: plant-ua, type: opcua-client, endpoint: "opc.tcp://192.0.2.50:4840" }
+wirings:
+  - type: Pump
+    sources:
+      ua: { driver: plant-ua, offline-alarm: false }
+      drive: { driver: modbus, endpoint: 192.0.2.1 }
+    members:
+      Fault:   { from: ua, node: "ns=1;s={name}/Fault", namespace: "urn:test:plant" }
+      Running: { from: drive, table: coil, address: 0 }
+instances:
+  - { name: P101, type: Pump, offline-alarm: { priority: low } }
+alarms:
+  tuning: tuning.yaml
+`
+
+// A shared source's false removes the session's alarm (check says so, and
+// an overlay row for it is a warning); an instance's whole-instance tuning
+// reaches only the connection it owns.
+func TestSharedOffAndMixedInstanceTuning(t *testing.T) {
+	fsys := fstest.MapFS{
+		"nautilus.yaml": {Data: []byte(mixedWiring)},
+		"main.st":       {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+		"types.st":      {Data: []byte(alarmTypes)},
+		"tuning.yaml":   {Data: []byte("tuning:\n  - { id: plant_ua__Offline, on-delay: 20s, why: \"the server restarts slowly after an update\" }\n")},
+	}
+	proj, err := Load(fsys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, errs, warns, err := proj.CheckAlarms(rt)
+	if err != nil || len(errs) != 0 {
+		t.Fatalf("check: %v %v", errs, err)
+	}
+	w := strings.Join(warns, "\n")
+	if !strings.Contains(w, "driver plant-ua: offline-alarm is off") || !strings.Contains(w, "plant_ua__Offline is turned off in the wiring") {
+		t.Errorf("warnings %q", warns)
+	}
+	eng, err := proj.AlarmEngine(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	if _, ok := eng.Lookup("plant_ua__Offline"); ok {
+		t.Error("plant_ua__Offline is turned off but exists")
+	}
+	if rec, ok := eng.Lookup("P101_drive__Offline"); !ok || rec.Priority != alarm.Low {
+		t.Errorf("P101_drive__Offline %+v (%v), want the instance's low tuning", rec, ok)
+	}
+}
+
+// An empty offline-alarm (a value deleted) is refused, never read as false;
+// so is one on an instance that owns no connection.
+func TestEmptyOrOrphanOfflineAlarmIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ from, to, want string }{
+		"null on a source":        {"ua: { driver: plant-ua, offline-alarm: false }", "ua: { driver: plant-ua, offline-alarm: }", "an alarm tuning is empty: write false"},
+		"empty on a source":       {"ua: { driver: plant-ua, offline-alarm: false }", "ua: { driver: plant-ua, offline-alarm: {} }", "offline-alarm is empty"},
+		"null by source":          {"offline-alarm: { priority: low }", "offline-alarm: { drive: }", "an alarm tuning is empty: write false"},
+		"empty on an instance":    {"offline-alarm: { priority: low }", "offline-alarm: {}", "offline-alarm is empty"},
+		"an instance owning none": {"      Running: { from: drive, table: coil, address: 0 }\n", "", "instance P101: offline-alarm: tunes the connections the instance owns, and it owns none"},
+	} {
+		m := strings.Replace(mixedWiring, tc.from, tc.to, 1)
+		fsys := fstest.MapFS{
+			"nautilus.yaml": {Data: []byte(m)},
+			"main.st":       {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+			"types.st":      {Data: []byte(alarmTypes)},
+			"tuning.yaml":   {Data: []byte("tuning: []\n")},
+		}
+		if _, err := Load(fsys, ""); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// An overlay row for an own connection's comms-loss alarm the instance
+// turned off is a warning, not an error.
+func TestOverlayRowForATurnedOffConnectionWarns(t *testing.T) {
+	m := strings.Replace(ownWiring, "params: { endpoint: 192.0.2.1 } }", "params: { endpoint: 192.0.2.1 }, offline-alarm: false }", 1)
+	m = strings.Replace(m, "alarms: {}\n", "alarms:\n  tuning: tuning.yaml\n", 1)
+	fsys := fstest.MapFS{
+		"nautilus.yaml": {Data: []byte(m)},
+		"main.st":       {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+		"types.st":      {Data: []byte(alarmTypes)},
+		"tuning.yaml":   {Data: []byte("tuning:\n  - { id: P101__Offline, on-delay: 20s, why: \"the drive is slow to come up after a power cycle\" }\n")},
+	}
+	proj, err := Load(fsys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, errs, warns, err := proj.CheckAlarms(rt)
+	if err != nil || len(errs) != 0 || !strings.Contains(strings.Join(warns, "\n"), "P101__Offline is turned off in the wiring") {
+		t.Errorf("errs %v warns %v err %v", errs, warns, err)
 	}
 }

@@ -277,6 +277,11 @@ var tuningKeys = TuningKeys
 
 // UnmarshalYAML reads `false` or a mapping of alarm fields.
 func (t *Tuning) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && (n.Tag == "!!null" || n.Value == "") {
+		// An empty value (a value deleted, a template that rendered empty)
+		// must never read as false: that turns an alarm off.
+		return fmt.Errorf("line %d: an alarm tuning is empty: write false to turn the alarm off, or a mapping of %s", n.Line, strings.Join(tuningKeys, ", "))
+	}
 	if n.Kind == yaml.ScalarNode {
 		var b bool
 		if err := n.Decode(&b); err != nil || b {
@@ -325,6 +330,9 @@ func (t *Tuning) fields(n *yaml.Node, allowed []string) error {
 // on-delay for every connection the instance owns, or a mapping of source
 // name to such a tuning.
 func (o *Offline) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.MappingNode && len(n.Content) == 0 {
+		return fmt.Errorf("line %d: offline-alarm is empty: write false to turn it off, or priority and on-delay", n.Line)
+	}
 	if n.Kind == yaml.ScalarNode {
 		var t Tuning
 		if err := t.UnmarshalYAML(n); err != nil {
