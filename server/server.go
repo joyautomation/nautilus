@@ -2365,7 +2365,7 @@ func (s *Server) frontDoor(w http.ResponseWriter, req writeTagRequest, whole boo
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, runtime.ErrForced):
 		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, runtime.ErrSwitching):
+	case errors.Is(err, runtime.ErrSwitching), errors.Is(err, runtime.ErrNotRunning):
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	case whole && errors.Is(err, ir.ErrTypeMismatch):

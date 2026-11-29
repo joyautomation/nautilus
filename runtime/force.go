@@ -293,6 +293,9 @@ func (t *Tags) forceGen(addr string, v any, strict, ifFree bool) (uint64, string
 			return 0, "", fmt.Errorf("%s: %w (as %s)", addr, ErrAlreadyForced, f)
 		}
 	}
+	if err := t.eventNotRunningErr(addr, v); err != nil {
+		return 0, "", err
+	}
 	if tv.v.Kind == ir.TypeFB {
 		return 0, "", fmt.Errorf("tag %s is a function-block instance — force one of its pins' tags instead", root)
 	}

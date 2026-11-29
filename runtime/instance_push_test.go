@@ -763,3 +763,32 @@ func TestPushEventOutsideWriteBeforeFirstScanIsRefused(t *testing.T) {
 	p.r.Scan()
 	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
 }
+
+// A force of an event: leaf before a scan has shown it is absorbed the same
+// way, so it is refused the same way (#1521).
+func TestPushEventForceBeforeFirstScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	if err := p.r.Tags().Force("P101.Cmd.Stop", true); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("force before the first scan = %v, want ErrNotRunning", err)
+	}
+}
+
+// A replica that led before and stepped down keeps its event baselines until
+// the takeover scan clears them, but the servers open on the lease alone: a
+// press in that gap is refused too, and goes out once a scan has run.
+func TestPushEventWriteAfterStepDownBeforeTakeoverScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), true)
+	p.r.Scan()
+	p.r.Scan()
+	p.lead.lead = false
+	p.r.Scan()         // steps down
+	p.lead.lead = true // the lease is won; no scan has run yet
+	errs := p.r.Tags().Write([]WriteOp{{Path: "P101.Cmd.Stop", Value: true}})
+	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) {
+		t.Fatalf("write after step-down before the takeover scan = %v, want ErrNotRunning", errs)
+	}
+	p.r.Scan() // the takeover scan
+	write(t, p.r, "P101.Cmd.Stop", true)
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+}
