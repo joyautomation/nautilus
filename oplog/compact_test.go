@@ -573,6 +573,54 @@ func TestACompactionThatDoesNotFitDiverges(t *testing.T) {
 	}
 }
 
+// The witness, started over by the commit that found a compaction does not
+// fit, answers that request as diverged: its log is empty now, so it holds
+// none of what the request proved, and it is not synced by it. Answered as
+// proved, the leader counts it as holding entries it does not hold, and a
+// write could commit on a copy that lost it (#1455). The leader's later
+// resend refills it either way, so only this one answer shows the rule.
+func TestAWitnessStartedOverByACommitAnswersDiverged(t *testing.T) {
+	tr := compactTrio(t, func(i int, o *Options) { o.ResetInPlace = i == 2 })
+	mustSync(t, tr.trio, 0)
+	full := tr.fill(0, 30, 8)
+	keep := toyKeep(full, 20, 0)
+	w := tr.nodes[2]
+	w.mu.Lock()
+	w.entries[w.indexAfterLocked(keep[0]-1)].Term = 99 // W's log is not A's
+	w.mu.Unlock()
+	// A and B commit the compaction with W cut off; the request below is
+	// the one that brings W the compaction and its commit, as the leader's
+	// next would.
+	held := w.After(0)
+	prev := held[len(held)-1]
+	a := tr.nodes[0]
+	tr.setDown(2, true)
+	k, err := a.proposeCompact(tr.ctx(), 20, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.setDown(2, false)
+	if a.Commit() != k.Seq || w.Status().LastSeq != prev.Seq {
+		t.Fatalf("A commits through %d (the compaction at %d), W holds through %d (want %d)", a.Commit(), k.Seq, w.Status().LastSeq, prev.Seq)
+	}
+	req := replicateReq{From: tr.urls[0], Node: "n0", Term: tr.m.term, Commit: a.Commit(), PrevSeq: prev.Seq, PrevTerm: prev.Term, Entries: []Entry{k}, Synced: true}
+	var resp replicateResp
+	err = a.call(tr.ctx(), tr.urls[2], "/api/oplog/replicate", req, &resp)
+	var he *httpError
+	if !errors.As(err, &he) || he.code != http.StatusConflict || !strings.Contains(he.body, `"diverged"`) {
+		t.Fatalf("the commit W does not fit: %v, Have %d; want 409 diverged", err, resp.Have)
+	}
+	if resp.Have != 0 {
+		t.Fatalf("W, started over, answers Have %d; want 0", resp.Have)
+	}
+	if aside, _ := filepath.Glob(tr.logFile(2) + ".diverged-*"); len(aside) != 1 {
+		t.Fatalf("this commit should have started W over: aside %v", aside)
+	}
+	if st := w.Status(); st.LastSeq != 0 || !st.Unsynced {
+		t.Fatalf("W after the request: %+v; want an empty log, unsynced", st)
+	}
+}
+
 // A file put back from before its last compaction is a lost log, as a
 // missing one is; so is one whose header does not match its base.
 func TestAnOlderOrDamagedCompactedFileIsLost(t *testing.T) {
