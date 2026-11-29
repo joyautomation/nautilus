@@ -498,8 +498,9 @@ claims:
       Identity in /api/cluster comes from POD_NAME and the proxy target from
       POD_IP.
     source: "#redundancy"
-    tests: []
-    note: No test sets POD_NAME or POD_IP.
+    tests:
+      - go ./cmd/naut TestClusterIdentityComesFromPodNameAndPodIP
+      - go ./cmd/naut TestNoPodIPMeansNoProxyTarget
 
   - id: RED-026
     claim: >-
