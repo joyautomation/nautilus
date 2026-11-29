@@ -1607,6 +1607,11 @@ func (r *Runtime) scanAt(due time.Time) {
 	// A both: command the peer has not shown within its bound is refused
 	// before this scan's read lands (instance_push.go), said once each.
 	for _, rf := range r.tags.bothTick(now) {
+		if rf.Unsent {
+			slog.Warn("runtime: a both: command was never handed to its driver (every push failed or was held back); ACCEPTED() is FALSE for it until a push goes through, it is written again, or its connection comes back",
+				"member", rf.Key, "asked", rf.Asked, "within", 2*rf.Within)
+			continue
+		}
 		slog.Warn("runtime: the peer did not take a both: command; ACCEPTED() is FALSE for it until it is written again, the peer shows it, or its connection comes back",
 			"member", rf.Key, "asked", rf.Asked, "shows", rf.Shows, "within", rf.Within)
 	}
