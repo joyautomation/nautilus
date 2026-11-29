@@ -154,6 +154,9 @@ type Tags struct {
 	// pushRev the last push looked at (instance_push.go). Under mu.
 	instPush          int
 	pushRev, pushSeen uint64
+	// watch counts the both: leaves in flight or refused, which the scan's
+	// bothTick looks at (instance_push.go). Under mu.
+	watch int
 }
 
 // tagVal is one stored tag: its value and the store generation at which
@@ -758,7 +761,7 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 		return err
 	}
 	t.writeLocked(key, nv)
-	t.markPathWrittenLocked(path, v)
+	t.markPathWrittenLocked(path, v, strict) // strict: the front door's write
 	return nil
 }
 

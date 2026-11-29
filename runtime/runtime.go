@@ -1604,6 +1604,12 @@ func (r *Runtime) scanAt(due time.Time) {
 
 	// 1. inputs — on a read failure the scan runs on last-known values.
 	var ioErr error
+	// A both: command the peer has not shown within its bound is refused
+	// before this scan's read lands (instance_push.go), said once each.
+	for _, rf := range r.tags.bothTick(now) {
+		slog.Warn("runtime: the peer did not take a both: command; ACCEPTED() is FALSE for it until it is written again, the peer shows it, or its connection comes back",
+			"member", rf.Key, "asked", rf.Asked, "shows", rf.Shows, "within", rf.Within)
+	}
 	if r.beginner != nil {
 		r.beginner.BeginScan() // before the read: what is live now reaches this scan
 	}
@@ -1749,14 +1755,14 @@ func (r *Runtime) scanAt(due time.Time) {
 				// so a later ask does not hand them again (#1497).
 				var partial *nio.PartialWriteError
 				if r.tags.instPush > 0 && errors.As(err, &partial) {
-					r.tags.instancePushed(partial.Taken)
+					r.tags.instancePushed(partial.Taken, now)
 				}
 				r.holdAfterPush() // a child of a composite may have taken it
 			} else {
 				r.outGen.Store(gen)
 				r.outSent.Store(true)
 				if r.tags.instPush > 0 {
-					r.tags.instancePushed(nil)
+					r.tags.instancePushed(nil, now)
 				}
 				r.deliverPush(out)
 				r.holdAfterPush()

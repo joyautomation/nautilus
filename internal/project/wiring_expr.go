@@ -173,7 +173,8 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifes
 		types, _ := st.Types(prog)
 		scope, _ := runtime.ResolveTagScope(defs, types)
 		opts := scope.LowerOpts()
-		opts.Written = runtime.WrittenResolver(defs, types) // WRITTEN(<path>), as the stage resolves it
+		opts.Written = runtime.WrittenResolver(defs, types)   // WRITTEN(<path>), as the stage resolves it
+		opts.Accepted = runtime.AcceptedResolver(defs, types) // ACCEPTED(<path>), likewise
 		_, err = st.LowerWithOpts(prog, opts)
 		if err == nil {
 			return
@@ -199,14 +200,16 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifes
 }
 
 // exprMainClash: the stage compiles with the main program's own source,
-// whose FUNCTIONs and blocks the check's prelude lacks, so one named WRITTEN
-// there is refused here as the stage refuses it, for each expression that
-// calls WRITTEN.
+// whose FUNCTIONs and blocks the check's prelude lacks, so one named for a
+// stage built-in (WRITTEN, ACCEPTED) there is refused here as the stage
+// refuses it, for each expression that calls that built-in.
 func exprMainClash(fsys fs.FS, m *Manifest, units []*exprUnit, f *exprFindings) {
-	var calls []*exprUnit
+	calls := map[string][]*exprUnit{}
 	for _, u := range units {
-		if st.CallsWritten(u.expr) {
-			calls = append(calls, u)
+		for _, b := range st.StageBuiltins {
+			if st.CallsStageBuiltin(u.expr, b) {
+				calls[b] = append(calls[b], u)
+			}
 		}
 	}
 	if len(calls) == 0 || len(m.Tasks) == 0 {
@@ -226,22 +229,27 @@ func exprMainClash(fsys fs.FS, m *Manifest, units []*exprUnit, f *exprFindings) 
 	if err != nil {
 		return
 	}
-	what := ""
-	for _, fd := range prog.FuncDecls {
-		if strings.EqualFold(fd.Name, st.WrittenName) {
-			what = "FUNCTION " + fd.Name
+	for _, b := range st.StageBuiltins {
+		if len(calls[b]) == 0 {
+			continue
 		}
-	}
-	for _, fb := range prog.FBDecls {
-		if strings.EqualFold(fb.Name, st.WrittenName) {
-			what = "FUNCTION_BLOCK " + fb.Name
+		what := ""
+		for _, fd := range prog.FuncDecls {
+			if strings.EqualFold(fd.Name, b) {
+				what = "FUNCTION " + fd.Name
+			}
 		}
-	}
-	if what == "" {
-		return
-	}
-	for _, u := range calls {
-		f.add(u.mem.Pos, u.mem.Path, u.in.Name, fmt.Sprintf("%q does not compile: the project's %s (%s) hides the built-in WRITTEN(<path>) this expression calls: rename it", u.mem.Expr, what, m.Tasks[0].Program))
+		for _, fb := range prog.FBDecls {
+			if strings.EqualFold(fb.Name, b) {
+				what = "FUNCTION_BLOCK " + fb.Name
+			}
+		}
+		if what == "" {
+			continue
+		}
+		for _, u := range calls[b] {
+			f.add(u.mem.Pos, u.mem.Path, u.in.Name, fmt.Sprintf("%q does not compile: the project's %s (%s) hides the built-in %s(<path>) this expression calls: rename it", u.mem.Expr, what, m.Tasks[0].Program, b))
+		}
 	}
 }
 
