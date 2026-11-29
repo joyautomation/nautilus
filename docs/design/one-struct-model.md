@@ -775,7 +775,10 @@ host imports them as `LINT` and `LREAL`.
   kind (device, memory, expression, `Cmd`) in `TYPE` order. A nested struct
   is a nested Template (as now). `EXTENDS` is flattened into the
   definition, since Sparkplug has no inheritance and `lang/ir` has already
-  flattened it.
+  flattened it: `Pump EXTENDS Motor` publishes one `Pump` Template with
+  `Motor`'s members first, no `Motor` definition and no base reference, and
+  no member path changes. Only the inheritance is flattened; a member whose
+  type is a struct stays a nested Template.
 - **One definition per type, whatever its wirings.** A type may have
   several wirings (§1), but a host sees one Template per type. So the
   version and parameters belong to the type: they are computed over all of
@@ -1201,9 +1204,9 @@ command tags are in released builds, the more projects a migration touches.
 
 Each has a recommendation. naut-lead accepted the recommendation for every
 question not marked *James, pending* (Q9 with a condition, recorded there).
-The four pending ones are in James's decisions doc, and each gates one
-slice: Q4 gates slice 6, Q12 slice 12, Q20 slice 11 and Q24 slice 13.
-Nothing in slices 2 to 5 waits on them.
+James answered the four that were pending on 11-29 (Q4, Q12, Q20 and Q24),
+and each answer is recorded in its question below. No slice waits on a
+question now.
 
 1. **Instances in their own list, or as `tags:` rows with a `wiring:`
    key?** Recommend their own `instances:` list. A tags row would grow
@@ -1222,7 +1225,11 @@ Nothing in slices 2 to 5 waits on them.
    that the retained value wins and the change shows as repo-ahead in
    `naut params` (§7), matching setpoints today. The alternative, a deploy
    that resets changed values, would let a redeploy overwrite an operator's
-   tuning silently. *James, pending* (gates slice 6).
+   tuning silently. **Answered (James, 11-29):** the kept
+   value wins; a deploy lists what it did not deploy, so the operator sees
+   the repo is ahead; `naut params pull` keeps the controller's value by
+   writing it into the project; `naut params reset` puts the project's value
+   back on the controller.
 5. **A retained member whose type changed:** discard it, start from the
    initial value, and log it (recommended). Converting the value, for
    example INT to REAL, is possible but would surprise more than it helps.
@@ -1261,8 +1268,11 @@ Nothing in slices 2 to 5 waits on them.
 12. **Peer importers' writable members:** `both:` in place (recommended,
     §9), or a generated `Cmd` sub-struct as the 11-28 comment's wording
     says? `Cmd` there would make the imported type differ from the peer's,
-    and the round trip in §11.3 would fail. *James, pending* (gates slice
-    12), since it reads against his comment.
+    and the round trip in §11.3 would fail. **Answered (James, 11-29): both.**
+    `both:` and `Cmd` are each a general pattern, and the type's author
+    chooses between them. A peer import defaults to `both:` (the imported
+    type matches the peer's, so the round trip holds), and the device
+    profiles keep `Cmd`.
 13. **The `both:` in-flight hold:** hold until the write is answered or the
     peer's next data carries the member, bounded by a few polls
     (recommended), or no hold and accept the flicker?
@@ -1284,8 +1294,10 @@ Nothing in slices 2 to 5 waits on them.
 20. **`STRUCT EXTENDS` as a nautilus extension** beyond IEC: accept it
     (recommended). The CODESYS spelling reads naturally, flattening keeps
     every writer and wire format plain, and wrap remains the pure-IEC path.
-    *James, pending* (gates slice 11), under "language stays
-    vendor-neutral".
+    **Answered (James, 11-29): yes**, on the CODESYS
+    precedent and under "language stays vendor-neutral": the spelling is
+    familiar, nothing past the front end sees it, and wrap stays the
+    pure-IEC path. Built in slice 11.
 21. **The keyword `fill:`** for a driver filling a type whole: keep it, or
     `from:` at the wiring level? Recommend `fill:`, so a reader never
     confuses "the whole type" with "this member".
@@ -1307,8 +1319,8 @@ Nothing in slices 2 to 5 waits on them.
     "instance params (`prefix`, overrides)". Recommend publishing params
     only. `set:` values already appear as members, `wire:` is addressing,
     and params feeding an `endpoint` are left out unless marked
-    `publish: true` (§11.1). *James, pending* (gates slice 13), since it
-    narrows his comment.
+    `publish: true` (§11.1). **Answered (James, 11-29): yes**, the
+    recommendation: publish params only. It narrows his 11-28 comment.
 25. **A `both:` write before its first delivery** (§2.3): refuse an
     external write, naming the cause, and let the delivery replace a
     program's assignment (recommended). This overrides the Sparkplug host's

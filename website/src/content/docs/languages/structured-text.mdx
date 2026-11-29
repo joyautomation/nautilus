@@ -130,6 +130,29 @@ VAR
 END_VAR
 ```
 
+A struct can extend another with `STRUCT EXTENDS`. It has the base's members
+first, then its own, at the same flat paths: `P1.Speed`, not `P1.Motor.Speed`.
+The base may itself extend another, and a member that repeats one from a base
+is an error naming both declarations.
+
+```iecst
+TYPE
+  Pump : STRUCT EXTENDS Motor
+    Flow : REAL;
+  END_STRUCT;
+END_TYPE
+```
+
+`EXTENDS` is a nautilus extension: IEC 61131-3 defines it for function blocks
+and classes only, and the struct form is spelled the way CODESYS spells it.
+Nothing past the compiler sees it. The runtime, Sparkplug, the OPC UA server
+and the Logix and Siemens writers all get the flat struct: a Logix or Siemens
+UDT has no inheritance, so it lists the base's members first. Sparkplug
+publishes one `Pump` Template with `Motor`'s members first (a nested struct
+member stays a nested Template, as for any struct). The pure-IEC alternative
+is a member of the base's type (`Plc : LogixMotor`), one level deeper in the
+path.
+
 Elementary types are `BOOL`; the integer kinds `SINT`, `USINT`, `INT`, `UINT`,
 `DINT`, `UDINT`, `LINT`, `ULINT`, `BYTE`, `WORD`, `DWORD`, `LWORD`; `REAL` and
 `LREAL`; `TIME` and `LTIME`; `STRING`, `WSTRING`, `CHAR`, and `WCHAR`. `WSTRING`, `CHAR` and `WCHAR`

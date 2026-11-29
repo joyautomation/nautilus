@@ -1518,3 +1518,84 @@ func TestLintPragmaStaysOutOfRungComment(t *testing.T) {
 		}
 	}
 }
+
+// STRUCT EXTENDS: a Logix UDT has no inheritance, so the writer gives the
+// extension the flat member list, base members first, and the member
+// paths a program uses (P101.Speed, through a chain) resolve against it.
+func TestStructExtendsIsFlatUDT(t *testing.T) {
+	lib := `TYPE
+  Motor : STRUCT
+    Run   : BOOL;
+    Speed : REAL;
+  END_STRUCT;
+  Pump : STRUCT EXTENDS Motor
+    Flow : REAL;
+  END_STRUCT;
+  Skid : STRUCT EXTENDS Pump
+    Level : DINT;
+  END_STRUCT;
+END_TYPE
+`
+	ladder := `PROGRAM P
+VAR_EXTERNAL
+    S1  : Skid;
+    Out : BOOL;
+END_VAR
+LD
+  RUNG r S1.Run GT(S1.Speed, 1.0) ( Out )
+END_LD
+END_PROGRAM
+`
+	f := mustWrite(t, ladder, Options{Libs: []string{lib}})
+	var skid *l5x.DataType
+	for _, d := range f.Controller.DataTypes {
+		if d.Name == "Skid" {
+			skid = d
+		}
+		if d.Name == "Pump" || d.Name == "Motor" {
+			t.Errorf("only the types a tag uses are written, got %s", d.Name)
+		}
+	}
+	if skid == nil {
+		t.Fatalf("no Skid UDT in %+v", f.Controller.DataTypes)
+	}
+	var names []string
+	for _, m := range skid.Members {
+		names = append(names, m.Name)
+	}
+	if got := strings.Join(names, ","); got != "Run,Speed,Flow,Level" {
+		t.Errorf("Skid members = %s, want Run,Speed,Flow,Level", got)
+	}
+	if rungs := f.Controller.Programs[0].Routines[0].Rungs; rungs[0].Text != "XIC(S1.Run)GT(S1.Speed,1.0)OTE(Out);" {
+		t.Errorf("rung = %q", rungs[0].Text)
+	}
+}
+
+// A STRUCT EXTENDS chain the writer cannot flatten is refused, never
+// written as a UDT with members missing: a member repeating the base's, a
+// missing base, a cycle. (The compiler refuses these first; the writer does
+// not rely on that.)
+func TestStructExtendsUnflattenableIsRefused(t *testing.T) {
+	ladder := "PROGRAM P\nVAR_EXTERNAL\n  S1 : Pump;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r S1.Run ( Y )\nEND_LD\nEND_PROGRAM\n"
+	for name, lib := range map[string]string{
+		"repeated member": "TYPE\n Motor : STRUCT\n  Run : BOOL;\n  Speed : REAL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  speed : DINT;\n END_STRUCT;\nEND_TYPE\n",
+		"missing base":    "TYPE\n Pump : STRUCT EXTENDS Missing\n  Run : BOOL;\n END_STRUCT;\nEND_TYPE\n",
+		"cycle":           "TYPE\n Motor : STRUCT EXTENDS Pump\n  Run : BOOL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  Flow : REAL;\n END_STRUCT;\nEND_TYPE\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, diags, err := Write(ladder, Options{Libs: []string{lib}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, d := range diags {
+				if d.Rule == ruleType && strings.Contains(d.Message, "TYPE Pump") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("want a %s refusal naming TYPE Pump, got %s", ruleType, joinDiags(diags))
+			}
+		})
+	}
+}

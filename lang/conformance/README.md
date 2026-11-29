@@ -198,9 +198,10 @@ Current table:
 | `st-partial-access` | ✓ | ✓ | ✓ |   | 4 |
 | `st-region` | ✓ |   |   | ✓ | 2 |
 | `st-string-clamp` | ✓ |   |   |   | 8 |
+| `st-struct-extends` | ✓ |   |   |   | 3 |
 | `st-var-temp` | ✓ | ✓ | ✓ | ✓ | 2 |
 | `st-xor` | ✓ |   |   |   | 3 |
 | `tag-alias` | ✓ | ✓ | ✓ |   | 1 |
 | `tag-implicit-scope` | ✓ | ✓ | ✓ | ✓ | 1 |
 
-46 features, 235 tests.
+47 features, 239 tests.

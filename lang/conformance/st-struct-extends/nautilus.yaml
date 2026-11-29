@@ -1,0 +1,22 @@
+# st-struct-extends — STRUCT EXTENDS (#1458 slice 11): a struct that takes a
+# base struct's members, base first, through a chain of two; the base's
+# initial values come with them; a function taking the base accepts the
+# extended struct's flat member list. ST only (a struct is a type, not a
+# language construct of LD, FBD or SFC).
+#
+#   go test ./lang/conformance/ -run 'TestConformance/st-struct-extends'
+#   go run ./cmd/naut test lang/conformance/st-struct-extends
+name: st-struct-extends
+
+tasks:
+  - program: st-struct-extends.st
+    scan: 10ms
+
+tags:
+  - { name: Go,  role: state, init: false }
+  - { name: P1,  role: state, type: Pump }
+  - { name: S1,  role: state, type: Skid }
+  - { name: st_Sum, role: state, init: 0.0 }
+
+driver:
+  type: memory

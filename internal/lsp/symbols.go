@@ -573,6 +573,9 @@ func (o *outliner) typeBlock(i int) ([]*symNode, int) {
 		switch o.typ(j) {
 		case st.TokenStruct:
 			n.sym.Kind, n.sym.Detail = SymbolKindStruct, "STRUCT"
+			if o.typ(j+1) == st.TokenIdent && strings.EqualFold(o.toks[j+1].Literal, "EXTENDS") && o.typ(j+2) == st.TokenIdent {
+				n.sym.Detail = "STRUCT EXTENDS " + o.toks[j+2].Literal
+			}
 			n.children, j, last = o.structFields(j)
 		case st.TokenLParen:
 			// (Red, Green := 2, Blue) — the values, as EnumMembers.
