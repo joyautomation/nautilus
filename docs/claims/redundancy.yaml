@@ -196,8 +196,8 @@ claims:
     claim: >-
       Failover takes at most 4 s worst case, and a standby ticks every 1 s.
     source: "#redundancy"
-    tests: []
-    note: Leader tests use a shortened lease duration with a synthetic clock; the 4 s bound and 1 s tick defaults are not asserted.
+    tests:
+      - go ./leader TestDefaultLeaseIs4sAndReplicasTickEvery1s
 
   - id: RED-039
     claim: >-

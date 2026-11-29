@@ -475,6 +475,10 @@ func newWithClient(c *k8sapi.Client, leaseName, identity, selfAddr string) *Elec
 	}
 }
 
+// tickEvery is how often a replica decides: a quarter of the lease, so 1 s
+// on the 4 s default, whether it leads or stands by.
+func (e *Elector) tickEvery() time.Duration { return e.duration / 4 }
+
 // Run drives the acquire/renew loop until ctx is done.
 func (e *Elector) Run(ctx context.Context) {
 	if e.mode == "standalone" {
@@ -495,7 +499,7 @@ func (e *Elector) Run(ctx context.Context) {
 		}
 	}
 	e.markDecided()
-	tick := time.NewTicker(e.duration / 4)
+	tick := time.NewTicker(e.tickEvery())
 	defer tick.Stop()
 	for {
 		select {
@@ -523,7 +527,7 @@ func (e *Elector) runStandalone(ctx context.Context) {
 		return
 	}
 	e.standaloneTick(time.Now())
-	tick := time.NewTicker(e.duration / 4)
+	tick := time.NewTicker(e.tickEvery())
 	defer tick.Stop()
 	for {
 		select {
