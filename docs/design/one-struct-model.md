@@ -1227,8 +1227,9 @@ question now.
    that resets changed values, would let a redeploy overwrite an operator's
    tuning silently. **Answered (James, 11-29):** the kept
    value wins; a deploy lists what it did not deploy, so the operator sees
-   the repo is ahead; and `naut params pull` and `naut params reset` are how
-   a person takes the repo's value, or keeps the controller's.
+   the repo is ahead; `naut params pull` keeps the controller's value by
+   writing it into the project; `naut params reset` puts the project's value
+   back on the controller.
 5. **A retained member whose type changed:** discard it, start from the
    initial value, and log it (recommended). Converting the value, for
    example INT to REAL, is possible but would surprise more than it helps.
