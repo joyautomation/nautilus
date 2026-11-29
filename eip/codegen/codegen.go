@@ -255,27 +255,8 @@ func binding(br *logix.BrowseResult, reg *logix.Registry, s logix.Symbol, names 
 }
 
 // tagIdent converts a device tag path into an ST/Go-safe identifier:
-// "Program:MainProgram.Motor" → "MainProgram_Motor".
-func tagIdent(device string) string {
-	s := strings.TrimPrefix(device, "Program:")
-	var sb strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			sb.WriteRune(r)
-		default:
-			sb.WriteByte('_')
-		}
-	}
-	id := strings.Trim(sb.String(), "_")
-	for strings.Contains(id, "__") {
-		id = strings.ReplaceAll(id, "__", "_")
-	}
-	if id == "" || (id[0] >= '0' && id[0] <= '9') {
-		id = "Tag_" + id
-	}
-	return id
-}
+// "Program:MainProgram.Motor" → "MainProgram_Motor" (eip.Ident).
+func tagIdent(device string) string { return eip.Ident(device) }
 
 func uniqueName(base string, used map[string]bool) string {
 	name := base

@@ -39,6 +39,13 @@ type flightPeer struct {
 	accepts bool
 	fail    bool // every write fails
 	pushes  []nio.Values
+	forgot  []string // ForgetOutput calls
+}
+
+func (p *flightPeer) ForgetOutput(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.forgot = append(p.forgot, name)
 }
 
 func (p *flightPeer) ReadInputs() (nio.Values, error) {
@@ -509,4 +516,24 @@ func TestBothSetPathOfTheRefusedValue(t *testing.T) {
 	if got := h.p.handed(n); len(got) != 0 {
 		t.Errorf("a Go write of the refused value was handed %v", got)
 	}
+}
+
+// Each new both: command tells the driver to forget what it last sent of
+// the member (io.OutputForgetter), so a command of the value it sent before
+// the peer moved off it goes out again; a steady command does not.
+func TestBothNewCommandIsForgotten(t *testing.T) {
+	h := newFlightRig(t)
+	h.p.set(func(p *flightPeer) { p.accepts = true })
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(10)
+	forgot := func() int { h.p.mu.Lock(); defer h.p.mu.Unlock(); return len(h.p.forgot) }
+	if got := forgot(); got != 1 {
+		t.Fatalf("the first command forgot %d times, want once", got)
+	}
+	h.p.set(func(p *flightPeer) { p.speed = 30 }) // another client moves it
+	h.scan(10)
+	if got := forgot(); got != 2 {
+		t.Errorf("the program's 50 again after the peer moved: forgot %d times in all, want 2", got)
+	}
+	wantPath(t, h.r, "D1.SpeedSP", 50.0)
 }

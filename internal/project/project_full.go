@@ -470,6 +470,16 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		if err := dec.Decode(&em); err != nil {
 			return nil, fmt.Errorf("driver eip: %s: %w", d.Manifest, err)
 		}
+		if d.wired != nil {
+			// The instances on this controller (struct wiring, #1458 slice
+			// 12): their bindings join the imported manifest, which holds
+			// the UDTs a fill reads.
+			add, problems := d.wired.EIPManifest(wiredOwns(d, d.Name), em)
+			if err := wiring.Err(problems); err != nil {
+				return nil, fmt.Errorf("driver eip: %w", err)
+			}
+			em.Tags = append(em.Tags, add...)
+		}
 		// The controller's connection status, as a BOOL input the logic
 		// checks before trusting its values: "<driver name>__Online" —
 		// eip__Online for an unnamed driver: section.

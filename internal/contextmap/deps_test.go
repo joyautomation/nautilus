@@ -380,6 +380,7 @@ var (
 		"golang.org/x/crypto/argon2",
 		"golang.org/x/crypto/blake2b",
 		module + "/notes",    // operator notes store
+		module + "/oplog",    // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
 		module + "/checkout", // the I/O checkout (#719): controller-only, mounted by cmd/naut
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver

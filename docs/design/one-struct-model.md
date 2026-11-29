@@ -5,8 +5,8 @@ the field and IT drivers. It changes the Runtime (members with their own
 kinds, §2.3) and the Device library (profiles produce wiring, §12). Driver
 names stop at the driver packages, as now. Core: the type a program sees is
 the product. Issue #1458; related #717. Status: **approved by naut-lead**;
-James said on 11-28 to proceed. James answered Q4, Q12, Q20 and Q24 on 11-29
-(§19).
+James said on 11-28 to proceed, and answered Q4, Q12, Q20 and Q24 on 11-29
+(§19); Q12 widened `both:` (§2.1, §8, §9).
 
 ## 0. Why, and what is decided
 
@@ -50,8 +50,10 @@ and read-backs and commands on one instance that an FB can take as a pin.
    generated commands there. The user may name the group anything, and
    `naut check` warns about neither.
 9. **`readback:`** on a `to:` member names its read-back.
-10. **`both:`** (read and write the same member) is allowed only on
-    peer-controller drivers. Field-device drivers refuse it.
+10. **`both:`** (read and write the same member) was first allowed only on
+    peer-controller drivers. James widened it on 11-29 (Q12): any driver
+    that writes takes it, field devices included, under the in-flight hold
+    (§8), and it may read and write at addresses of its own (§2.1).
 11. **Sparkplug B Templates work both ways.** This covers publishing,
     commands, parameters, version, the host side and a round trip tested in
     CI.
@@ -165,17 +167,42 @@ instances:
 | `to: <source>` | the program (or an operator); the driver sends it on change | the program, an operator, a client the server opens it to |
 | `memory: retained` or `initial` | its initial value, then whoever writes it | the program, an operator, a client the server opens it to |
 | `expr: "<ST>"` | evaluated once per scan, before programs (§6) | nobody, as for `from:` |
-| `both: <source>` | the peer's own memory, read each poll; writes go to the peer | the program, an operator, a client the server opens it to; **peer drivers only** (EtherNet/IP to a Logix controller, the Sparkplug host) |
+| `both: <source>` | the device, read each poll; writes go to the device, held in flight until it shows them (§8) | the program, an operator, a client the server opens it to; any driver that writes |
 
 "A client the server opens it to" means each server's existing opt-in,
 `opcua.writable` and `sparkplug.writable`, and on top of that `auth:`. The
 wiring is an upper bound. It never opens a write that those settings keep
 shut (decision 12).
 
-`both:` on a field-device driver (Modbus, OPC UA client, SNMP, Redfish,
-Prometheus) is refused: a register belongs to the device, so writing one
-and reading the same value back as truth would hide whether the device took
-it. Use a `to:` with a `readback:` instead.
+**`both:` on a field device** (James, 11-29, Q12). The first brief refused
+it: a register belongs to the device, so writing one and reading the same
+value back as truth would hide whether the device took it. The in-flight
+hold (§8) answers that: after a write the member shows the written value
+only until the device shows it, and if it has not within three polls the
+member is marked not accepted (`ACCEPTED(<path>)`, §8), which an alarm can
+use. So `both:` is allowed on any driver that writes; only a driver that
+never writes (Prometheus, replay) refuses it.
+
+**A separate write address.** When the read-back is the same quantity as
+the setpoint at another address, `read:` and `write:` give each its own:
+
+```yaml
+SpeedSP: { both: drive, table: holding, format: int16, scale: 0.1, read: 30, write: 20 }
+SpeedSP: { both: plc, read: Drive1.SpeedFb, write: Drive1.SpeedSP }
+```
+
+A scalar is the driver's main address key (Modbus `address`, EtherNet/IP
+`tag`, OPC UA `node`); a mapping gives any of the driver's keys. A member
+a fill brings takes neither: its address is the fill's tag.
+
+**`Cmd` plus `readback:` stays** the pattern for a command and a status of
+different quantities (start and running, a power command and `PowerOn`),
+and an author may use it anywhere (§9).
+
+As built (slice 12): `both:` is bound on EtherNet/IP. Modbus follows once
+its event-command work (#1525) lands, comparing at the register's quantum
+(`scale:`, `format:`), then the OPC UA client; until then `wirebind` refuses
+`both:` on them, naming the follow-up.
 
 ### 2.2 How each kind behaves, in the tag model's words
 
@@ -715,16 +742,59 @@ symbolically, sending only what changed. The Sparkplug host already sends
 partial templates. Both keep their rules: for EtherNet/IP the first value is
 compared with what the controller holds, and for the host it is a baseline.
 
-**A `both:` member while its write is in flight.** Without a rule, the
-next poll can deliver the peer's old value before the write lands, and the
-store flickers back. The adapter holds a `both:` member at the written
-value until the driver answers that write (EtherNet/IP) or the peer's next
-data carries the member (Sparkplug), up to a bound of a few poll periods.
-After that, delivery is the truth again. (Q13) On a gate reopen or a
-takeover a `both:` leaf follows §2.3: it is not pushed until it has been
-delivered in this leadership, and it is pushed after that only if it was
-written again. A full push never sends the peer a copy it may have changed
-since.
+**A `both:` member while its write is in flight** (Q13, as built in
+slice 12, `runtime/instance_push.go`). Without a rule, the next poll can
+deliver the device's old value before the write lands, and the store
+flickers back; and a program that assigns the member every scan would make
+a new command after each such poll, a write storm to a peer PLC. So:
+
+- **The hold.** From the write, the member shows the written value until a
+  delivery shows it (accepted; compared at the leaf's width, a REAL as
+  float32, as the controller holds it) or the bound has passed since a
+  push handed the write to the driver. The bound is three polls of the
+  class the member is read in, never under 1 s (`MemberDef.AcceptWithin`,
+  on the runtime's clock). A write no push ever takes (a driver failing
+  every write, a takeover hold) is refused at twice the bound from the
+  write, and re-armed by the first push a driver takes whole.
+- **Refused at a value.** When the bound passes, the member shows the
+  device's value again, `ACCEPTED(<path>)` is FALSE, and the runtime logs it
+  once. A program that assigns the refused value again makes no new
+  command, and its commit does not show it: N scans of the same value give
+  one write.
+- **What re-arms it:** another value; an outside write (API, OPC UA,
+  Sparkplug: an explicit retry); the device showing the value after all
+  (then nothing more is sent); the connection's companion going FALSE to
+  TRUE, once per return (a write lost to an outage gets one more go), and
+  an outage during the flight that is over when the bound passes; a new
+  leadership. A return re-arms without re-sending: no old command is
+  replayed after an outage.
+- **`ACCEPTED(<path>)`** is the expression stage's built-in beside
+  `WRITTEN()` (§10): FALSE while the `both:` leaf is refused. An alarm uses
+  it through an `expr:` member. A sixth quality code for it is listed on
+  #616 for later.
+
+On a gate reopen or a takeover a `both:` leaf follows §2.3: it is not
+pushed until it has been delivered in this leadership, and it is pushed
+after that only if it was written again. A full push never sends the peer
+a copy it may have changed since.
+
+**As built for EtherNet/IP** (slice 12): a source shares the controller
+connection of the `eip` `drivers:` entry it names, whose imported manifest
+holds the UDTs. A fill is one struct read of the tag: for an extended type
+it is delivered under the instance's name as a value of the base, and the
+runtime takes only the base's members, matched by name to the type's
+first members (a value whose names differ is refused, as any value of
+another shape is); for a wrap it is the wrapped member's key. A `both:`
+member the fill brings is written through a write-only binding of its own
+(the tag's member path), since the fill's read delivers it. A member
+outside a fill names its `tag:`; a `both:` with `write:` writes there
+(`eip.TagBinding.WriteDevice`) and reads its `read:` (with `tag:` and
+`read:` alone, the write stays at `tag:`). Write-only bindings are
+`WriteOnly`, so no tag class ever polls them. One controller tag written by
+two bindings, a struct and a member of it included, is refused. A driver
+that sends an output only when it changes (eip) is told of each new `both:`
+command (`io.OutputForgetter`), so a command of the value it sent before
+the peer moved off it goes out again.
 
 Two writers on one `both:` member (the program and another client of the
 peer) fight, as two writers to one Logix tag do. The tag-model advice holds:
@@ -755,12 +825,16 @@ A user may put `to:` members anywhere and name the group anything.
 named `Cmd` that is not a struct is fine. A generator that needs `Cmd` and
 finds a user member there refuses, naming the member.
 
-**Peer importers (EtherNet/IP, Sparkplug host) are the exception**, and
-this differs from the 11-28 comment's wording, so it is Q12. A peer's
-writable member is the peer's own memory. It is a `both:` member where the
-peer has it (`Pump1.Speed`), not a generated `Cmd.Speed`. Moving it into a
-`Cmd` that the peer's type does not have would mean the imported type is no
-longer the peer's type, and that breaks the Sparkplug round trip (§11).
+**`both:` and `Cmd` are each a general pattern** (James, 11-29, Q12), and
+the type's author chooses. `both:` is for one quantity read and written
+(a setpoint and its read-back, at one address or two, §2.1); `Cmd` plus
+`readback:` is for a command and a status of different quantities, and an
+author may use it anywhere. **A peer import defaults to `both:`**: a peer's
+writable member is the peer's own memory, a `both:` member where the peer
+has it (`Pump1.Speed`), not a generated `Cmd.Speed`, so the imported type
+stays the peer's type and the Sparkplug round trip (§11) holds. The device
+profiles keep `Cmd`. (`naut eip import` emitting a wiring with that default
+is a follow-up of slice 12.)
 
 ## 10. `readback:`
 
@@ -1052,7 +1126,14 @@ wiring-files: [wiring/pumps.yaml, wiring/tanks.yaml]
 |---|---|
 | a wiring member the type does not have | the member, the type, did-you-mean |
 | two wirings giving one member different kinds | both wirings, the member, both kinds; "a member has one kind per type" |
-| `both:` on a field-device driver | the driver; "use to: with readback:" |
+| `both:` on a driver that never writes (Prometheus, replay) | the source, the driver; "make it from:" |
+| `both:` on a driver this build does not bind it on yet (Modbus, OPC UA client) | the member, the driver, the follow-up; "until then use to: with readback:" |
+| `read:` or `write:` on a member that is not `both:` | the member and its kind |
+| a member a fill brings, given an address, `read:` or `write:`, or made `to:`, `memory:` or `expr:` | the member; "its address is the fill's tag and its member path" |
+| a fill with no `member:` on a type that extends nothing | the type; "extend the peer's type, or wrap it and name the member" |
+| a fill's type that is no UDT of the eip driver's manifest | the type; "naut eip import it" |
+| one controller tag written by two bindings | both bindings and the tag |
+| an EtherNet/IP source with its own `host:` (not run yet) | the source; "leave it out to share the drivers: entry's connection" |
 | an instance missing a required param | the instance, the param, the wiring that declares it |
 | a substituted address its driver cannot parse | instance, member, the value after substitution |
 | `set:` on a non-memory member | the member and its kind |
@@ -1208,7 +1289,14 @@ code, see the test fail, restore it). Each updates the guides it touches.
     peer dedupe. A `both:` leaf the program assigns every scan must not be
     re-sent every scan while the peer shows another value (a write storm to
     a peer PLC). Test: N scans of the same assigned value give one write.
-    *Needs 5; extend needs 11.*
+    *Needs 5; extend needs 11.* As built: **12a** (#1526) the runtime's
+    hold, refused-at-value and `ACCEPTED()`, with `both:` still fenced;
+    **12b** EtherNet/IP sources, `fill:` (extend and wrap), `both:` with
+    `read:`/`write:`, and the format widened per Q12. Follow-ups: `both:` on
+    Modbus (after #1525, compared at the register's quantum) and on the OPC
+    UA client, `naut eip import` emitting wiring with `both:` by default, an
+    EtherNet/IP source with a host of its own, and a not-accepted quality
+    code (#616).
 13. **Sparkplug edge.** Version, parameters (codec), member properties, the
     command refusal by kind, node-level placement and the stale-quality
     property for a connection that is down. *Needs 6, 8.*
@@ -1299,10 +1387,22 @@ question now.
     `both:` and `Cmd` are each a general pattern, and the type's author
     chooses between them. A peer import defaults to `both:` (the imported
     type matches the peer's, so the round trip holds), and the device
-    profiles keep `Cmd`.
+    profiles keep `Cmd`. The same answer widened `both:` (§2.1): it may take
+    a separate write address when the read-back is the same quantity
+    (`SpeedSP: { both: drive, read: 30, write: 20 }`), and it is allowed on
+    any driver that can write, field devices included, but only with the
+    in-flight hold (§8): the member holds the written value until the device
+    shows it, and is marked not accepted if it has not within a few polls.
+    `Cmd` plus `readback:` stays the pattern for a command and a status of
+    different quantities, usable anywhere.
 13. **The `both:` in-flight hold:** hold until the write is answered or the
     peer's next data carries the member, bounded by a few polls
-    (recommended), or no hold and accept the flicker?
+    (recommended), or no hold and accept the flicker? **Answered (James,
+    11-29, with Q12), built in slice 12:** hold until the device shows the
+    value (not until the driver answers the write, which proves nothing
+    about a PLC program that overwrites it), bounded by three polls of the
+    member's class with a 1 s floor; then not accepted (`ACCEPTED()`), and
+    a program that keeps assigning the value sends it once (§8).
 14. **Migration window:** opt-in now, default flips next minor, removed the
     minor after (recommended, §12.1), or one release with both shapes at
     once? Both shapes at once means two tags bound to one register, and two

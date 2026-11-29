@@ -62,7 +62,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 	var errs []string
 	companion := func(c wirebind.Conn) string {
 		if c.Shared {
-			return m.sharedOPCUACompanion(c.Driver)
+			return m.sharedCompanion(c)
 		}
 		return c.Online()
 	}
@@ -76,6 +76,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 	// wirings read it; the wirings' tunings must agree.
 	type shared struct {
 		driver string
+		what   string // what the companion watches
 		tuning *wiring.Tuning
 		from   string // the wiring the tuning came from
 	}
@@ -116,7 +117,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 				on := companion(c)
 				sh := sharedBy[on]
 				if sh == nil {
-					sh = &shared{driver: c.Driver}
+					sh = &shared{driver: c.Driver, what: sharedWhat(c)}
 					sharedBy[on] = sh
 					sharedOrder = append(sharedOrder, on)
 				}
@@ -158,7 +159,7 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 		sh := sharedBy[on]
 		wc := wiredComm{
 			id: strings.TrimSuffix(on, "__Online") + "__Offline", online: on, equipment: sh.driver,
-			name: sh.driver + ": the OPC UA server is not answering (the alarms of the instances on it are suppressed until it answers)",
+			name: sh.driver + ": " + sh.what + " is not answering (the alarms of the instances on it are suppressed until it answers)",
 		}
 		if sh.tuning != nil && sh.tuning.Off {
 			out.off[wc.id] = true

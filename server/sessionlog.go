@@ -1,3 +1,5 @@
+//go:build !js
+
 package server
 
 // sessionlog.go carries browser sessions through a pair's operator log
@@ -421,5 +423,55 @@ func (l *SessionLog) endedSessions(ended []session, wait bool) {
 		case <-deadline:
 			return
 		}
+	}
+}
+
+// adopt takes a session the log opened (on the other controller, or
+// replayed): its hash, who it is, when it ends. Never an elevation:
+// authAt stays zero, so an elevated action asks for the password again.
+// An end the log has already carried, or an expiry, wins.
+func (ss *sessions) adopt(e oplog.SessionEntry) {
+	ss.mu.Lock()
+	ss.pruneLocked()
+	expires := time.UnixMilli(e.Expires)
+	if !ss.now().Before(expires) {
+		ss.mu.Unlock()
+		return
+	}
+	if _, gone := ss.ended[e.Hash]; gone {
+		ss.mu.Unlock()
+		return
+	}
+	if se, ok := ss.byHash[e.Hash]; ok {
+		se.local = false // the log has it now
+		ss.mu.Unlock()
+		return
+	}
+	se := &session{hash: e.Hash, user: e.User, oidc: e.OIDC, issuer: e.Issuer, sub: e.Sub, groups: e.Groups,
+		created: time.UnixMilli(e.Created), expires: expires, cred: e.Cred}
+	ss.byHash[e.Hash] = se
+	adopted := ss.adopted
+	ss.mu.Unlock()
+	if adopted != nil && se.oidc {
+		adopted(*se) // outside the lock: it may write the pins file
+	}
+}
+
+// endByLog ends the session the log ended and remembers its hash until it
+// would have expired.
+func (ss *sessions) endByLog(e oplog.SessionEntry) {
+	ss.mu.Lock()
+	ss.pruneLocked()
+	until := time.UnixMilli(e.Expires)
+	if ss.now().Before(until) {
+		ss.ended[e.Hash] = until
+	}
+	se, ok := ss.byHash[e.Hash]
+	if ok {
+		delete(ss.byHash, e.Hash)
+	}
+	ss.mu.Unlock()
+	if ok {
+		ss.toldReplicated([]session{*se})
 	}
 }

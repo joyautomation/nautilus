@@ -1,3 +1,5 @@
+//go:build !js
+
 package server
 
 // oplog_unknown.go is the journal's second look at a proposal whose
@@ -33,7 +35,6 @@ import (
 	"net/http"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/oplog"
@@ -293,26 +294,6 @@ func principalOfEntryIn(e oplog.Entry, detail map[string]any) string {
 		detail["principalFrom"] = "by: a display name, not a verified principal (an entry from an older binary)"
 	}
 	return principalOfEntry(e)
-}
-
-// seamRef is the audit seam's entry for a request, before it is recorded:
-// a route that answers "outcome unknown" links its resolution to it.
-type seamRef struct {
-	id, action, target string
-	at                 time.Time
-}
-
-type seamRefKey struct{}
-
-// withSeamRef gives r the seam entry's id, action and target.
-func withSeamRef(r *http.Request, ref seamRef) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), seamRefKey{}, ref))
-}
-
-// seamRefOf is r's seam entry, if it goes through the seam.
-func seamRefOf(r *http.Request) (seamRef, bool) {
-	ref, ok := r.Context().Value(seamRefKey{}).(seamRef)
-	return ref, ok
 }
 
 // proposeFor proposes e for request r through propose: it carries r's

@@ -69,6 +69,7 @@ has none.
 | `from: <source>` | the device, each poll | nobody: a program's assignment is never committed, and an API, OPC UA or Sparkplug write is refused |
 | `to: <source>` | the program or an operator; the driver sends it | the program, an operator, a client the server opens it to |
 | `memory: retained` or `memory: initial` | its initial value, then whoever writes it | the program, an operator, a client the server opens it to |
+| `both: <source>` | the device, each poll; a write goes to the device, and the member shows it while it is in flight ([below](#both-members)) | the program, an operator, a client the server opens it to |
 
 A member the wiring does not name is memory, retained (`SpeedSP` above).
 `naut check` lists those members, so a forgotten entry is seen.
@@ -254,6 +255,18 @@ members:
   everywhere, except that an expression calling `WRITTEN` while one is in
   scope is refused until it is renamed.
 
+- **`ACCEPTED(<path>)`** is FALSE while the `both:` member at path is
+  refused: the device did not show its last write within its bound
+  ([both: members](#both-members)). It is TRUE otherwise, so an alarm on
+  `NOT ACCEPTED(...)` says a peer did not take a write:
+
+  ```yaml
+  SpeedSPRefused: { expr: "NOT ACCEPTED(SpeedSP)" }
+  ```
+
+  It follows `WRITTEN`'s rules: one `both:` leaf, constant indices, no value
+  read, expressions only.
+
 An expression never writes, and nothing writes it: an API, OPC UA or
 Sparkplug write to it is refused, as for a `from:` member.
 
@@ -302,6 +315,85 @@ wirings:
   sent late ([OPC UA client](/guides/opcua-client/)).
 - Two commands on one node are refused, within an instance and across the
   instances on a shared session.
+
+## EtherNet/IP sources and fills
+
+An EtherNet/IP source shares the controller connection of the `eip`
+`drivers:` entry it names (by name, or `driver: eip` for the project's one
+eip driver), so its companion is that driver's `<name>__Online`. The entry
+keeps its `host:` and its imported manifest (`naut eip import`), which holds
+the controller's UDTs. A source with its own `host:` is not run yet. A
+member names its controller tag with `tag:` (and may give `scan-class:`):
+
+```yaml
+wirings:
+  - type: Drive
+    sources: { plc: { driver: line-plc } }
+    members:
+      Speed:   { from: plc, tag: Drive1.Speed }
+      Start:   { to: plc, tag: Drive1.Start, event: true }
+      SpeedSP: { both: plc, read: Drive1.SpeedFb, write: Drive1.SpeedSP }
+```
+
+A **fill** reads one tag of the controller whole into the members its UDT
+has, one read per poll. The type either extends the imported UDT, so the
+paths are the controller's (`M1.Speed`), or wraps it in a member
+(`fill: { member: Plc, ... }`, `M1.Plc.Speed`):
+
+```iecst
+TYPE Motor : STRUCT EXTENDS Motor_UDT   (* the TYPE naut eip import wrote *)
+  Hours   : REAL;
+  Refused : BOOL;
+END_STRUCT; END_TYPE
+```
+
+```yaml
+wirings:
+  - type: Motor
+    params: { tag: null }
+    sources: { plc: { driver: line-plc } }
+    fill: { from: plc, tag: "{tag}" }
+    members:
+      SpeedSP: { both: plc }                       # a controller member the program may write
+      Refused: { expr: "NOT ACCEPTED(SpeedSP)" }
+instances:
+  - { name: M1, type: Motor, params: { tag: Line1_M1 } }
+```
+
+Every member the fill brings is `from:` unless the wiring makes it `both:`;
+the wiring names one only for that, with no address of its own (the fill's
+tag and the member's path are its address). The extension's own members
+(`Hours`) are memory unless wired, and the fill never touches them. A
+re-import that changes the UDT changes the base type, and your extension is
+untouched. One controller tag written by two bindings (an imported writable
+tag and a wired member) is refused.
+
+## both: members
+
+A `both:` member is read from the device each poll and written by the
+program, an operator or a client. It is bound on EtherNet/IP today; Modbus
+and the OPC UA client follow. `read:` and `write:` give it a read address
+and a write address of their own when the read-back is the same quantity as
+the setpoint (`SpeedSP` above, read from `SpeedFb`). When two different
+quantities are commanded and read (a start command, a running state), use a
+`to:` with `readback:` (a `Cmd` group) instead.
+
+- **Nothing is sent before it is read.** A `both:` member is not written
+  until the device's value has been read since the start or the takeover,
+  and an outside write before then is refused.
+- **In flight.** From a write, the member shows the written value until
+  the device shows it (a REAL compared as the controller's 32-bit REAL), or
+  until three polls of the class it is read in have passed (never under
+  1 s). Then the write is **refused**: the member shows the device's value
+  again, `ACCEPTED(<path>)` is FALSE, and the log says so once.
+- **No write storm.** A program that assigns the refused value every scan
+  sends it once, not every scan. What sends it again: another value, an
+  operator's or a client's write of it (a retry), the connection coming
+  back after an outage (once per return), or a takeover. A device that
+  shows the value late is accepted then.
+- Two writers of one `both:` member (the program and another client of the
+  controller) take turns, as two writers of one Logix tag do: assign it
+  only when the logic means to change it.
 
 ## Params and overrides
 
@@ -424,7 +516,8 @@ stats' `lastIOError` (`/api/state`) and the log's.
 
 | Refused today | Arrives with |
 |---|---|
-| `fill:` and `both:` (EtherNet/IP) | slice 12 |
+| `both:` on Modbus and the OPC UA client | a follow-up of slice 12 |
+| an EtherNet/IP source with its own `host:` | a follow-up of slice 12 |
 | the Sparkplug host | slice 14 |
 | the IT drivers | slice 15 |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |

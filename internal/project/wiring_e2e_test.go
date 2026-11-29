@@ -280,7 +280,7 @@ func TestWiredLoadRefusals(t *testing.T) {
     sources: { plc: { driver: eip } }
     members:
       Running: { from: plc, tag: "Pump.Running" }
-` + "instances:\n  - { name: P101, type: Pump }\n", `source "plc" uses the eip driver: this build runs struct wiring on Modbus and OPC UA only (#1458 slices 5 and 9); EtherNet/IP arrives with slice 12`},
+` + "instances:\n  - { name: P101, type: Pump }\n", `source plc: driver: eip, and the project has no eip driver: add a drivers: entry with the controller's host and its imported manifest (naut eip import)`},
 		"an alarm on a nested member": {wire("      Cmd.Start: { from: drive, table: coil, address: 0 }\n    alarms:\n      - { member: Cmd.Start }\n"),
 			`alarm on member "Cmd.Start": an alarm watches a top-level BOOL member of the type, and Cmd.Start is inside Cmd; add a top-level member that mirrors it (Start: { expr: "Cmd.Start" })`},
 		"an alarm on a number": {wire("      Speed: { from: drive, table: holding, address: 4, format: int16 }\n    alarms:\n      - { member: Speed }\n"),

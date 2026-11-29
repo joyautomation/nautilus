@@ -1757,6 +1757,15 @@ func (r *Runtime) scanAt(due time.Time) {
 			r.tags.rebaseEvents()
 		}
 		instMoved := r.tags.instancePush(r.outBuf)
+		if keys := r.tags.takeNewCommands(); len(keys) > 0 {
+			// A both: member's new command goes out even if it repeats the
+			// value the driver last sent: the peer may have moved off it.
+			if f, ok := r.driver.(nio.OutputForgetter); ok {
+				for _, k := range keys {
+					f.ForgetOutput(k)
+				}
+			}
+		}
 		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() || instMoved {
 			// Compound values (UDTs, arrays) cross the seam as ir.Value so
 			// typed drivers keep field names and integer widths; scalars

@@ -736,6 +736,12 @@ func (t *Tags) instancePush(out nio.Values) bool {
 				}
 				changed = true
 			}
+			if inc && l.both && l.fillRev != l.wrev {
+				// A new command: the driver is to send it even if it
+				// repeats the value last sent (the peer may have moved
+				// off it since).
+				t.newCmds = append(t.newCmds, l.key)
+			}
 			l.inc, l.last = inc, cur
 			if inc && l.both {
 				l.fillRev = l.wrev
@@ -930,4 +936,15 @@ func (t *Tags) keepRefusedLocked(in *instInfo) {
 	if moved {
 		t.writeLocked(name, root)
 	}
+}
+
+// takeNewCommands returns, and clears, the both: leaves the last
+// instancePush handed as new commands, for the driver to forget what it
+// last sent of each (io.OutputForgetter).
+func (t *Tags) takeNewCommands() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := t.newCmds
+	t.newCmds = nil
+	return out
 }
