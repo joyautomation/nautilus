@@ -938,20 +938,36 @@ host imports them as `LINT` and `LREAL`.
     payload is missing the quality property, it should be considered to be
     Good", [Cirrus Link, message payloads](https://docs.chariot.io/x/8YFpCw)).
     It is not part of the Sparkplug 3.0 specification.
-  - **The values** are Ignition quality codes: Good is 192, Bad_Stale is
-    516 and Bad_NotConnected is 522
+  - **The values** are Ignition quality codes, which carry the level in
+    the top two bits (0 Good, 0x40000000 Uncertain, 0x80000000 Bad) and the
+    code below it
     ([Ignition 8.3, quality codes](https://docs.inductiveautomation.com/docs/8.3/platform/tags/quality-codes-and-overlays)).
-    A member of a connection that is down is sent as Bad_Stale. One never
-    delivered is sent as Bad_NotConnected, with `is_null`.
-  - **Not yet verified:** how a Bad code is encoded in the Int32. Cirrus
-    Link's example payloads carry `-2147483133`, which is 0x80000000 plus
-    515 (Bad_Disabled). A forum account
-    ([Inductive Automation forum](https://forum.inductiveautomation.com/t/tag-quality-via-sparkplug/34456))
-    says the top bit marks Bad. The Ignition page gives no bit layout, and
-    nothing official says that MQTT Engine reads the property as a host
-    (the docs show MQTT Transmission writing it). **Slice 13 verifies both
-    against a running Ignition with MQTT Engine before shipping**, and
-    naut-lead hears the result before the slice starts.
+    A member of a connection that is down is sent as Bad_Stale,
+    `-2147483132` (0x80000000 + 516). One never delivered is sent as
+    Bad_NotConnected, `-2147483126` (0x80000000 + 522), with `is_null`. A
+    Bad member is `-2147483136` (Bad, 0x80000000 + 512) and a substituted
+    one `1073742080` (Uncertain, 0x40000000 + 256), as our OPC UA server
+    says Uncertain_SubstituteValue. A quality the edge does not know is
+    Bad. Good is no property. (naut-lead's rulings, 11-29.)
+  - **Verified (slice 13 step 1, 11-29)** against Ignition 8.3.10 with MQTT
+    Engine 5.0.5, which does read the property as a host, on NBIRTH and
+    NDATA, for node metrics and for the members of template instances,
+    nested ones included. What we found there, and what the edge does:
+    - A bare 516 or 522 has level bits 0 and shows as Good. The level bit
+      is not optional.
+    - The property must be typed Int32 (`int_value` holds the two's
+      complement). Typed Int64, Engine refuses the whole metric, which then
+      never appears.
+    - A message that carries a member without the property puts it back to
+      Good. So every message carrying an instance repeats the Quality of
+      each member still not Good, a quality change publishes even when no
+      value moved, and recovery is the value without the property.
+    - The property counts on member metrics only: on the template-instance
+      metric, or a nested instance's, it is ignored. The edge puts it on
+      leaf members only.
+  - **Slice 14** (the host reading `Quality`) decodes the same layout: the
+    level bits and the code, so `0x40000000 | code` is Uncertain, a Bad
+    level whatever the code is Bad, and an unknown level is never Good.
   - **Hosts that would no longer see a device go stale:** any host that
     ignores metric properties. Today that includes nautilus's own Sparkplug
     host, which reads no property (slice 14 makes it read `Quality`). It
@@ -1299,7 +1315,11 @@ code, see the test fail, restore it). Each updates the guides it touches.
     code (#616).
 13. **Sparkplug edge.** Version, parameters (codec), member properties, the
     command refusal by kind, node-level placement and the stale-quality
-    property for a connection that is down. *Needs 6, 8.*
+    property for a connection that is down. *Needs 6, 8.* Split (naut-lead,
+    11-29): **13b** first, node-level placement and member `Quality` (the
+    Int32 property path in the codec, §11.1's rules), Fable-reviewed; then
+    **13a**, the version, parameters, member properties and the
+    refusal-by-kind tests.
 14. **Sparkplug host and the round trip.** Fill, `both:`, parameters,
     reading the `Quality` property, and the round-trip acceptance test.
     The slice 12 hard condition holds here too: no `both:` binding before

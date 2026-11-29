@@ -106,12 +106,23 @@ func TestTCKConformance(t *testing.T) {
 		t.Fatalf("driver subscribe: %v", tok.Error())
 	}
 
-	// Run our node against the harness broker.
+	// Run our node against the harness broker. P1 is a wired instance
+	// (#1458 slice 13b): its from: member P1.Speed is delivered, then
+	// turns Stale and Good again while the harness watches, so births and
+	// data carrying member Quality properties are scored too.
+	mem := nio.NewMemory()
+	if err := mem.WriteOutputs(nio.Values{"P1.Speed": 1.0}); err != nil {
+		t.Fatal(err)
+	}
 	rt, err := runtime.New(runtime.Options{
-		Program: "PROGRAM T\nVAR_EXTERNAL\n  Speed : REAL;\n  Enable : BOOL;\nEND_VAR\nEND_PROGRAM",
-		Driver:  nio.NewMemory(),
-		Scan:    100 * time.Millisecond,
-		Seed:    nio.Values{"Speed": 10.0, "Enable": true},
+		Program:   "PROGRAM T\nVAR_EXTERNAL\n  Speed : REAL;\n  Enable : BOOL;\n  P1 : Pump;\nEND_VAR\nEND_PROGRAM",
+		Libraries: []string{"TYPE Pump : STRUCT Speed : REAL; RunHours : REAL; END_STRUCT; END_TYPE"},
+		Driver:    mem,
+		Scan:      100 * time.Millisecond,
+		Seed:      nio.Values{"Speed": 10.0, "Enable": true},
+		Tags: []runtime.TagDef{runtime.InstanceTag("P1", "Pump", runtime.InstanceDef{Members: map[string]runtime.MemberDef{
+			"Speed": {Kind: runtime.MemberFrom},
+		}})},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +154,11 @@ func TestTCKConformance(t *testing.T) {
 			<-tk.C
 			speed++
 			rt.Tags().SetReal("Speed", speed)
+			if int(speed)%4 < 2 {
+				mem.SetQuality("P1.Speed", nio.Stale)
+			} else {
+				mem.SetQuality("P1.Speed", nio.Good)
+			}
 		}
 	}
 	churn(8 * time.Second)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -34,6 +35,9 @@ type rbeState struct {
 	lastGen  uint64 // tag-store write generation of last (see shouldPublishSample)
 	lastTime time.Time
 	primed   bool
+	// q is an instance's non-Good member qualities as last published
+	// (quality.go): a change to them publishes even when no value moved.
+	q map[string]nio.Quality
 }
 
 // shouldPublishSample is shouldPublish given the tag store's write

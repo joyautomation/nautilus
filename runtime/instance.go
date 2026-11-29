@@ -1341,35 +1341,51 @@ func (r *Runtime) instanceTagQuality(in *instInfo, segs []string, standby bool) 
 			return v
 		}, r.TagQuality, standby)
 	}
-	if len(segs) == 0 && x != nil {
+	if len(segs) > 0 {
+		return r.memberQuality(in, segs, roll, x, standby)
+	}
+	if x != nil {
 		q = rootWithExprs(roll.root, in, x.under(in, "", nil))
 	}
-	if len(segs) > 0 {
-		chain, ok := in.walk(segs)
-		n := chain[len(chain)-1]
-		if !ok {
-			return nio.Good
-		}
-		p := n.canon
-		var qs []nio.Quality
-		if n.hasDel {
-			for i, k := range in.keys {
-				if kp := k.node.canon; pathUnder(p, kp) || pathUnder(kp, p) {
-					qs = append(qs, roll.members[i])
-				}
+	if !standby && q == nio.Good && r.tags.memberSubstituted(in, segs) {
+		q = nio.Substituted
+	}
+	return q
+}
+
+// memberQuality is instanceTagQuality for a member of in (segs its path
+// below the root), given the instance's roll-up and its expressions (x,
+// nil when it has none): the worst of every delivery key above or beneath
+// the member and of the expressions beneath it; Good for a member none
+// reaches (Stale on a standby for a command or an expression, which the
+// scan refreshes); and a substitute covering it makes a Good member
+// Substituted. A path the type lacks is Good.
+func (r *Runtime) memberQuality(in *instInfo, segs []string, roll instRoll, x *exprQual, standby bool) nio.Quality {
+	chain, ok := in.walk(segs)
+	n := chain[len(chain)-1]
+	if !ok {
+		return nio.Good
+	}
+	p := n.canon
+	var qs []nio.Quality
+	if n.hasDel {
+		for i, k := range in.keys {
+			if kp := k.node.canon; pathUnder(p, kp) || pathUnder(kp, p) {
+				qs = append(qs, roll.members[i])
 			}
 		}
-		if x != nil {
-			qs = x.under(in, p, qs)
-		}
-		switch {
-		case len(qs) > 0:
-			q, _ = instanceQuality(qs)
-		default:
-			q = nio.Good
-			if standby && (n.kind == MemberTo || n.kind == MemberExpr) {
-				q = nio.Stale
-			}
+	}
+	if x != nil {
+		qs = x.under(in, p, qs)
+	}
+	var q nio.Quality
+	switch {
+	case len(qs) > 0:
+		q, _ = instanceQuality(qs)
+	default:
+		q = nio.Good
+		if standby && (n.kind == MemberTo || n.kind == MemberExpr) {
+			q = nio.Stale
 		}
 	}
 	if !standby && q == nio.Good && r.tags.memberSubstituted(in, segs) {

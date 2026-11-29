@@ -1,0 +1,139 @@
+package sparkplug
+
+import (
+	"maps"
+
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
+)
+
+// Member quality for wired instances (#1458 slice 13b, design §11.1).
+//
+// Every instance tag publishes at node level, so a dead connection no longer
+// takes a Sparkplug device, and the instance's last values, down with it.
+// Instead each member the runtime does not call Good carries a Quality
+// property in its own metric, so a host is never shown a stale value as
+// fresh. The convention is Ignition's (its MQTT modules read it), and these
+// rules were checked against a running Ignition 8.3 with MQTT Engine:
+//
+//   - The property is "Quality", typed Int32. Typed Int64 the host refuses
+//     it, and with it the whole metric.
+//   - The value is an Ignition quality code: the level in the top two bits
+//     (0 Good, 0x40000000 Uncertain, 0x80000000 Bad) and the code below. A
+//     bare 516 has level bits 0 and reads as Good.
+//   - A metric without the property is Good. So a healthy instance pays
+//     nothing, and a message that leaves the property off a member puts that
+//     member back to Good: every message that carries a member which is
+//     still not Good carries its Quality again.
+//   - The property counts on member metrics only. On the template-instance
+//     metric itself the host ignores it, nested instances included.
+
+// PropQuality is the metric property a member's quality rides in.
+const PropQuality = "Quality"
+
+// The Ignition quality codes the edge sends, by io.Quality.
+const (
+	qualityBad          int32 = -2147483136 // 0x80000000 | 512, Bad
+	qualityStale        int32 = -2147483132 // 0x80000000 | 516, Bad_Stale
+	qualityNotConnected int32 = -2147483126 // 0x80000000 | 522, Bad_NotConnected
+	qualityUncertain    int32 = 1073742080  // 0x40000000 | 256, Uncertain
+)
+
+// wireQuality maps a runtime quality to the code a member's metric carries,
+// and whether the member goes as is_null (nothing was ever delivered, so the
+// seed the store holds is no reading). ok is false for Good: no property. A
+// quality this build does not know is Bad, never Good.
+func wireQuality(q nio.Quality) (code int32, null, ok bool) {
+	switch q {
+	case nio.Good:
+		return 0, false, false
+	case nio.Stale:
+		return qualityStale, false, true
+	case nio.NotConnected:
+		return qualityNotConnected, true, true
+	case nio.Substituted:
+		// An operator's value, not the plant's: OPC UA's
+		// Uncertain_SubstituteValue, as the OPC UA server says it. Ignition
+		// has no substitute code; Uncertain is the nearest that is not Good.
+		return qualityUncertain, false, true
+	}
+	return qualityBad, false, true // Bad, and anything this build does not know
+}
+
+// memberQualities is the runtime's non-Good leaf-member qualities of each
+// instance this node publishes: instance key (ir.NameKey of the tag) →
+// member path key (ir.NameKey of "P101.Speed") → quality. Each is the
+// runtime's TagQuality for that leaf (Runtime.InstanceMemberQualities), so
+// a leaf under a delivery key that covers more than it (a fill delivering
+// the whole instance) takes that key's quality. nil when the node has no
+// instances or nothing is wrong.
+//
+// It asks the runtime (computed on demand, never from the scan), so a
+// caller calls it outside n.mu, once per tick or birth.
+func (n *Node) memberQualities() map[string]map[string]nio.Quality {
+	if len(n.instances) == 0 {
+		return nil
+	}
+	var out map[string]map[string]nio.Quality
+	for inst, members := range n.rt.InstanceMemberQualities() {
+		root := ir.NameKey(inst)
+		if !n.instances[root] {
+			continue
+		}
+		m := make(map[string]nio.Quality, len(members))
+		for path, q := range members {
+			m[ir.NameKey(path)] = q
+		}
+		if out == nil {
+			out = map[string]map[string]nio.Quality{}
+		}
+		out[root] = m
+	}
+	return out
+}
+
+// attachQuality puts each non-Good member's Quality on its own metric in an
+// instance's template, at any depth: path is the tag's name, and qs its
+// member qualities (memberQualities' inner map). The template metric itself
+// and every nested template metric get none. A NotConnected member goes as
+// is_null.
+func attachQuality(m *Metric, path string, qs map[string]nio.Quality) {
+	if len(qs) == 0 {
+		return
+	}
+	t, ok := m.Value.(*Template)
+	if !ok || t == nil {
+		return
+	}
+	for i := range t.Metrics {
+		member := &t.Metrics[i]
+		mp := path + "." + member.Name
+		if _, nested := member.Value.(*Template); nested {
+			attachQuality(member, mp, qs)
+			continue
+		}
+		code, null, ok := wireQuality(qualityOf(qs, mp))
+		if !ok {
+			continue
+		}
+		member.Properties = append(member.Properties, Property{PropQuality, code})
+		if null {
+			member.IsNull, member.Value = true, nil
+		}
+	}
+}
+
+// qualityOf is a member's quality in qs: its own entry, Good without one.
+func qualityOf(qs map[string]nio.Quality, path string) nio.Quality {
+	if q, ok := qs[ir.NameKey(path)]; ok {
+		return q
+	}
+	return nio.Good
+}
+
+// qualityMoved reports whether an instance's member qualities differ from
+// those it last published with: a member going stale, or coming back, is a
+// change a host must see even when no value moved.
+func qualityMoved(st *rbeState, qs map[string]nio.Quality) bool {
+	return !maps.Equal(st.q, qs)
+}

@@ -3,6 +3,8 @@ package sparkplug
 import (
 	"time"
 
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
 )
@@ -24,8 +26,10 @@ func (n *Node) scanAndPublish() {
 		return
 	}
 	extra := n.extraMetrics() // outside n.mu: it reads the pair's status
+	q := n.memberQualities()  // outside n.mu: it asks the runtime
 
 	n.mu.Lock()
+	n.tickQ = q
 	// Unborn — the broker is gone, or the node has not birthed yet — the
 	// tick still runs when store-and-forward is on and there has been a
 	// birth: every metric that birth introduced keeps sampling into the
@@ -274,6 +278,7 @@ func (n *Node) refreshShapeLocked(tags *runtime.Tags) {
 	n.pubNames = tags.AppendNames(n.pubNames[:0])
 	n.tagRBE = make(map[string]RBE, len(n.pubNames))
 	n.ownerName = map[string][]string{}
+	n.instName = map[string]string{}
 	kept := n.pubNames[:0]
 	for _, name := range n.pubNames {
 		rbe, pub := n.rbeFor(name)
@@ -281,6 +286,9 @@ func (n *Node) refreshShapeLocked(tags *runtime.Tags) {
 			continue // NoPublish: not a metric, not our business
 		}
 		n.tagRBE[name] = rbe
+		if n.instances[ir.NameKey(name)] {
+			n.instName[name] = ir.NameKey(name)
+		}
 		owner, _ := n.ownerOf(name)
 		n.ownerName[owner] = append(n.ownerName[owner], name)
 		kept = append(kept, name)
@@ -312,7 +320,15 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			st = &rbeState{}
 			n.rbeState[name] = st
 		}
-		if !n.tagRBE[name].shouldPublishSample(st, s, now) {
+		// An instance's member qualities (quality.go): a change publishes
+		// even when no value moved, past the rate limit and the deadband,
+		// since a host must not show a dead member as fresh one tick longer.
+		rk, inst := n.instName[name]
+		var qs map[string]nio.Quality
+		if inst {
+			qs = n.tickQ[rk]
+		}
+		if !n.tagRBE[name].shouldPublishSample(st, s, now) && !(inst && qualityMoved(st, qs)) {
 			continue
 		}
 		v := s.Value
@@ -323,12 +339,17 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 		// Data messages carry the full metric name (aliases are unusable
 		// under the TCK — see birth.go).
 		m.Timestamp = nowMs()
+		// Every message carrying an instance carries the Quality of each
+		// member still not Good: one left without it reads Good again.
+		attachQuality(&m, name, qs)
 		if n.flatten && m.Datatype == spb.DataType_Template {
-			// Only the members that moved since the last publish; st.last
-			// is still that publish's value here (record comes after).
+			// Only the members that moved since the last publish, in value
+			// or quality; st.last and st.q are still that publish's here
+			// (record comes after).
 			var prev []Metric
 			if st.primed {
 				if pm, err := n.metricFor(name, st.last); err == nil {
+					attachQuality(&pm, name, st.q)
 					prev = flattenMetric(pm)
 				}
 			}
@@ -337,6 +358,7 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			out = append(out, m)
 		}
 		st.record(v, s.Gen, now)
+		st.q = qs
 	}
 	return out
 }

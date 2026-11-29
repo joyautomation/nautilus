@@ -32,7 +32,8 @@ type Metric struct {
 	// Properties are the metric's Sparkplug properties (a PropertySet), in
 	// wire order. A birth carries the tag's documentation here under the
 	// keys hosts look for (PropEngUnit, PropDocumentation); data messages
-	// carry none.
+	// carry no documentation. An instance member that is not Good carries
+	// its Quality, birth and data alike (quality.go).
 	Properties []Property
 
 	// decodeErr is why a received array's bytes_value could not be unpacked
@@ -43,7 +44,9 @@ type Metric struct {
 }
 
 // Property is one entry of a metric's PropertySet: a key and a scalar value
-// (bool | int64 | float64 | string).
+// (bool | int32 | int64 | float64 | string). An int32 goes on the wire typed
+// Int32 and an int64 typed Int64: a host may insist on the width, as
+// Ignition's MQTT Engine does for Quality (quality.go).
 type Property struct {
 	Key   string
 	Value any
@@ -228,6 +231,11 @@ func encodeProperties(props []Property) (*spb.Payload_PropertySet, error) {
 		case bool:
 			pv.Type = proto.Uint32(uint32(spb.DataType_Boolean))
 			pv.Value = &spb.Payload_PropertyValue_BooleanValue{BooleanValue: v}
+		case int32:
+			// int_value carries the two's complement: -2147483132 is
+			// 0x80000204 on the wire, and a host reads it back as Int32.
+			pv.Type = proto.Uint32(uint32(spb.DataType_Int32))
+			pv.Value = &spb.Payload_PropertyValue_IntValue{IntValue: uint32(v)}
 		case int64:
 			pv.Type = proto.Uint32(uint32(spb.DataType_Int64))
 			pv.Value = &spb.Payload_PropertyValue_LongValue{LongValue: uint64(v)}

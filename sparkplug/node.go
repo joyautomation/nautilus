@@ -15,6 +15,7 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -72,10 +73,21 @@ type Node struct {
 
 	devices  []Device
 	tagOwner map[string]string // ir.NameKey(tag) -> device id; use ownerOf
-	writable []string          // WithWritable patterns; empty = every write refused
-	id       Identity          // SetIdentity: the auth: block's policy and the journal (identity.go); under n.mu
-	needID   bool              // WithIdentityRequired: no command write without an Identity
-	flatten  bool              // WithFlattenUDTs: UDT members as plain metrics, no Templates
+	// instances: ir.NameKey of every instance tag (runtime.Instances, fixed
+	// at load). Each publishes at node level with member Quality
+	// (quality.go), never on a device.
+	instances map[string]bool
+	// tickQ: memberQualities for the tick or birth in progress, asked of
+	// the runtime before n.mu is taken. Under n.mu.
+	tickQ map[string]map[string]nio.Quality
+	// instName: each published instance tag's stored name → its key in
+	// instances and tickQ, rebuilt with the shape (refreshShapeLocked) so a
+	// tick does not fold names. Under n.mu.
+	instName map[string]string
+	writable []string // WithWritable patterns; empty = every write refused
+	id       Identity // SetIdentity: the auth: block's policy and the journal (identity.go); under n.mu
+	needID   bool     // WithIdentityRequired: no command write without an Identity
+	flatten  bool     // WithFlattenUDTs: UDT members as plain metrics, no Templates
 
 	// publish classes
 	classRBE    map[string]RBE
@@ -285,6 +297,29 @@ func New(rt *runtime.Runtime, cfg Config, opts ...Option) (*Node, error) {
 	// Devices: each id births on its own topic, so it must be a legal topic
 	// level and unique; each tag rides exactly one device, or a command
 	// addressed to one could write a tag the other publishes.
+	for name := range rt.Instances() {
+		if n.instances == nil {
+			n.instances = map[string]bool{}
+		}
+		n.instances[ir.NameKey(name)] = true
+	}
+	// An instance tag publishes at node level whatever connection delivers
+	// it (design §3): its memory and command members stay alive across a
+	// DDEATH, and a staleness reaches the host as member Quality instead.
+	// So it is no device's tag, even where a driver lists it as an input
+	// (an EtherNet/IP fill delivers under the instance's own name).
+	for i, d := range n.devices {
+		if len(n.instances) == 0 {
+			break
+		}
+		kept := make([]string, 0, len(d.Tags))
+		for _, t := range d.Tags {
+			if !n.instances[ir.NameKey(t)] {
+				kept = append(kept, t)
+			}
+		}
+		n.devices[i].Tags = kept
+	}
 	seen := map[string]bool{}
 	for _, d := range n.devices {
 		if err := validDeviceID(d.ID); err != nil {
