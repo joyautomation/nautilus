@@ -394,8 +394,8 @@ claims:
   - id: RED-020
     claim: On takeover the scan clock is zeroed so the first dt is one scan, not the time spent standing by.
     source: "#redundancy"
-    tests: []
-    note: No test asserts the first dt after a takeover.
+    tests:
+      - go ./runtime TestFirstDtAfterTakeoverIsOneScan
 
   - id: RED-021
     claim: >-
