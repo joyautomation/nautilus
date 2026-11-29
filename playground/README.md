@@ -31,6 +31,10 @@ both.
   writer, which the wasm does not link (`internal/lsp/logix.go` is `!js`,
   about 160 KB of the gzipped download). `naut check` and the editor
   against an installed naut show them.
+- The operator notes and shift log (`/api/notes`) and equipment
+  out-of-service (`/api/alarms/out-of-service`, `/api/alarms/in-service`)
+  are not served: they ride the replicated operator log, which the wasm does
+  not link (`server/oplog_js.go`; about 158 KB of the gzipped download).
 
 The project lives in an in-memory file system (`src/memfs.js`) that Go's
 `os` calls reach through `globalThis.fs`, so the language server and the

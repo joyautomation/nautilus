@@ -1,3 +1,5 @@
+//go:build !js
+
 package notes
 
 import "github.com/joyautomation/nautilus/oplog"

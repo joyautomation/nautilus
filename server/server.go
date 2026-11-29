@@ -858,15 +858,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 	// The logs tell this server what they apply that it proposed, so an
 	// "outcome unknown" is resolved on evidence, and an alarm lapse is
 	// journalled (oplog_unknown.go, alarms_oplog.go).
-	if s.subLog != nil {
-		s.subLog.observe(s.unknowns.applied)
-	}
-	if s.alarmLog != nil {
-		s.alarmLog.observe(s.unknowns.applied, s.audit.recordBatch)
-	}
-	if s.notesLog != nil {
-		s.notesLog.observe(s.unknowns.applied)
-	}
+	s.observeLogs()
 	if len(opts) > 0 {
 		s.policy = opts[0].Auth
 		s.proxies = opts[0].TrustedProxies
@@ -886,8 +878,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 				s.sessions = newSessions(s.policy.Session())
 				s.sessions.OnEnd(s.endSessionStreams)
 				if sl := opts[0].SessionLog; sl != nil {
-					sl.bind(s.sessions)
-					sl.OnLocal(s.journalLocalSession)
+					s.bindSessionLog(sl)
 				}
 				s.signin = newSignInGate()
 				if opts[0].OIDC != nil && s.policy.OIDC() {
@@ -1034,12 +1025,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/meta", s.handleMeta)
 	mux.HandleFunc("GET /api/parameters", s.handleParameters)
 	mux.HandleFunc("GET /api/parameters/patch", s.handleParametersPatch)
-	mux.HandleFunc("GET /api/notes", s.handleNotesList)
-	mux.HandleFunc("GET /api/notes/counts", s.handleNotesCounts)
-	mux.HandleFunc("GET /api/notes/{id}", s.handleNoteGet)
-	mux.Handle("POST /api/notes", s.audited("note.add", noteAddTarget, s.handleNoteAdd))
-	mux.Handle("POST /api/notes/{id}/revise", s.audited("note.revise", noteChangeTarget, s.handleNoteRevise))
-	mux.Handle("POST /api/notes/{id}/retract", s.audited("note.retract", noteChangeTarget, s.handleNoteRetract))
+	s.mountNotes(mux)
 	mux.HandleFunc("GET /api/drivers", s.handleDrivers)
 	// Alarms: always registered, 404 when no engine — see server/alarms.go.
 	// Registering them unconditionally is what makes "this controller has
@@ -1052,9 +1038,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/alarms/unshelve", s.audited("alarm.unshelve", unshelveTarget, s.handleAlarmUnshelve))
 	// Equipment out of service (#715 PR 5): its alarms suppressed until a
 	// deadline, a week at most, with a reason; back in service ends it.
-	mux.HandleFunc("GET /api/alarms/out-of-service", s.handleOutOfServiceList)
-	mux.Handle("POST /api/alarms/out-of-service", s.audited("alarm.out-of-service", oosTarget, s.handleOutOfService))
-	mux.Handle("POST /api/alarms/in-service", s.audited("alarm.in-service", inServiceTarget, s.handleInService))
+	s.mountOutOfService(mux)
 	mux.HandleFunc("GET /api/stream", s.handleStream)
 	mux.Handle("POST /api/tags", s.audited("tag.write", s.tagTarget, s.handleWriteTag))
 	mux.HandleFunc("GET /api/program", s.handleGetProgram)

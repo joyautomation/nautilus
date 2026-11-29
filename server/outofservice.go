@@ -1,3 +1,5 @@
+//go:build !js
+
 package server
 
 // Equipment out of service (#715 PR 5):
@@ -23,22 +25,6 @@ import (
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/oplog"
 )
-
-// oosRequest is POST /api/alarms/out-of-service. Until is an RFC3339
-// timestamp or epoch milliseconds; Seconds is "for how long", resolved
-// against the server's clock. One or the other.
-type oosRequest struct {
-	Equipment string  `json:"equipment"`
-	Until     string  `json:"until"`
-	Seconds   float64 `json:"seconds"`
-	Reason    string  `json:"reason"`
-	By        string  `json:"by"`
-}
-
-type inServiceRequest struct {
-	Equipment string `json:"equipment"`
-	By        string `json:"by"`
-}
 
 func (s *Server) handleOutOfServiceList(w http.ResponseWriter, r *http.Request) {
 	if !s.alarmsOK(w) {
@@ -199,23 +185,6 @@ func (s *Server) oosThroughLog(w http.ResponseWriter, r *http.Request, e oplog.E
 		return
 	}
 	s.writeOutOfService(w, e.ID)
-}
-
-// oosAnswer is the answer to an out-of-service or in-service request: the
-// equipment's window now (none once back in service) and its alarms as
-// they stand.
-type oosAnswer struct {
-	Equipment    string   `json:"equipment"`
-	OutOfService bool     `json:"outOfService"`
-	UntilMs      int64    `json:"untilMs,omitempty"`
-	By           string   `json:"by,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
-	Alarms       []string `json:"alarms"`
-	// MayAck and MayNotAck, on an in-service answer, are the alarms of the
-	// equipment the person may acknowledge and those they may not (back
-	// in service needs ack over one of them).
-	MayAck    []string `json:"mayAck,omitempty"`
-	MayNotAck []string `json:"mayNotAck,omitempty"`
 }
 
 // ackScope carries an in-service request's per-alarm ack scope to its
