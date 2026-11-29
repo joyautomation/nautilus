@@ -9,6 +9,7 @@ package eip
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -71,6 +72,12 @@ type TagBinding struct {
 	// Writable includes the tag in the output set: the runtime's writes to
 	// the nautilus tag propagate back to the controller (on change).
 	Writable bool
+	// WriteDevice, on a Writable binding, is the controller tag the writes
+	// go to when it is not Device: Device is then the read-back of the same
+	// quantity (a struct wiring both: member with write:, #1458 slice 12),
+	// read each poll, and the first value is compared with it. Empty means
+	// writes go to Device.
+	WriteDevice string `yaml:"write-device,omitempty"`
 	// ScanClass names the poll group this tag belongs to (see WithScanClass).
 	// Empty means the default class; NoPoll catalogs the tag without polling
 	// it. WithTagClass options in the driver constructor override this, so
@@ -167,3 +174,32 @@ func elementaryCode(name string) (uint16, bool) {
 	}
 	return t.Code, true
 }
+
+// Ident is the ST identifier `naut eip import` gives a controller name: a
+// tag path ("Program:MainProgram.Motor" → "MainProgram_Motor") or a UDT's
+// template name (module-defined names carry colons), so the generated TYPE
+// of a manifest TypeDef is Ident(td.Name).
+func Ident(device string) string {
+	s := strings.TrimPrefix(device, "Program:")
+	var sb strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			sb.WriteRune(r)
+		default:
+			sb.WriteByte('_')
+		}
+	}
+	id := strings.Trim(sb.String(), "_")
+	for strings.Contains(id, "__") {
+		id = strings.ReplaceAll(id, "__", "_")
+	}
+	if id == "" || (id[0] >= '0' && id[0] <= '9') {
+		id = "Tag_" + id
+	}
+	return id
+}
+
+// DeviceName is the controller's own name for a field: Device when the
+// import escaped Name away from an IEC keyword, else Name.
+func (f FieldDef) DeviceName() string { return f.deviceName() }

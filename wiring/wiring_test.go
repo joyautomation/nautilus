@@ -248,29 +248,34 @@ func TestFillRules(t *testing.T) {
 	}
 }
 
-// both: is only for a peer controller (design §2.1).
-func TestBothOnlyOnPeerDrivers(t *testing.T) {
+// both: is taken by any driver that writes, a field device included (design
+// §2.1; James 11-29), and refused on a driver that only reads.
+func TestBothOnWritingDrivers(t *testing.T) {
 	onModbus := edit("Fault:        { from: drive,", "Fault:        { both: drive,")
-	got := problems(t, Env{}, onModbus)
-	for _, w := range []string{`member "Fault": both: is only for a peer controller (eip, sparkplug-host)`, `source "drive" is a modbus field device`, "Use to: with readback:"} {
-		if !strings.Contains(got, w) {
-			t.Errorf("want %q in:\n%s", w, got)
-		}
+	if got := problems(t, Env{}, onModbus); got != "" {
+		t.Errorf("both: on modbus is refused:\n%s", got)
 	}
 	if got := problems(t, Env{}, peer); got != "" {
 		t.Errorf("both: on eip is refused:\n%s", got)
 	}
+	onProm := strings.Replace(onModbus, "driver: modbus", "driver: prometheus", 1)
+	got := problems(t, Env{}, onProm)
+	for _, w := range []string{`member "Fault": both: is read and written`, `source "drive" is a prometheus driver, which only reads`, "make it from:"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("want %q in:\n%s", w, got)
+		}
+	}
 	// A drivers: entry's name resolves through the environment.
 	env := Env{Driver: func(n string) (string, bool) {
-		return map[string]string{"line-plc": "eip", "drive-bus": "modbus", "modbus": "modbus", "eip": "eip"}[n], n == "line-plc" || n == "drive-bus" || n == "modbus" || n == "eip"
+		return map[string]string{"line-plc": "eip", "scrape": "prometheus", "modbus": "modbus", "eip": "eip"}[n], n == "line-plc" || n == "scrape" || n == "modbus" || n == "eip"
 	}}
 	viaName := strings.Replace(peer, "driver: eip", "driver: line-plc", 1)
 	if got := problems(t, env, viaName); got != "" {
 		t.Errorf("both: on a driver named line-plc (an eip) is refused:\n%s", got)
 	}
-	viaBus := strings.Replace(onModbus, "driver: modbus", "driver: drive-bus", 1)
-	if got := problems(t, env, viaBus); !strings.Contains(got, "is a modbus field device") {
-		t.Errorf("both: on a named modbus entry is allowed:\n%s", got)
+	viaScrape := strings.Replace(onModbus, "driver: modbus", "driver: scrape", 1)
+	if got := problems(t, env, viaScrape); !strings.Contains(got, "is a prometheus driver, which only reads") {
+		t.Errorf("both: on a named prometheus entry is allowed:\n%s", got)
 	}
 	// An unresolvable driver is reported once, at the source.
 	unknown := strings.Replace(pump, "driver: modbus", "driver: nope", 1)
@@ -647,6 +652,38 @@ func TestDecodeRefusalsForDuplicatesAndShapes(t *testing.T) {
 	} {
 		if _, err := Decode("f", []byte(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: err = %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}
+
+// A both: member may read and write at addresses of its own: a scalar is
+// the driver's main address key, a mapping the driver's keys. Only a both:
+// takes them, and a {param} in one is checked as in any address.
+func TestBothReadWriteAddresses(t *testing.T) {
+	split := edit("Fault:        { from: drive, table: discrete, address: 2 }", "Fault:        { both: drive, table: holding, read: 30, write: { address: \"{reg}\", format: int16 } }")
+	f := decode(t, split)
+	m := f[0].Wirings[0].Members["Fault"]
+	if m.Kind != Both || m.Read[""] != 30 || m.Write["address"] != "{reg}" || m.Write["format"] != "int16" {
+		t.Fatalf("decoded %+v", m)
+	}
+	if _, ok := m.Addr["read"]; ok {
+		t.Error("read: was passed to the driver as an address key")
+	}
+	if got := problems(t, Env{}, split); !strings.Contains(got, "{reg}") {
+		t.Errorf("an unknown {param} in write: is not reported:\n%s", got)
+	}
+	ok := strings.Replace(split, "{reg}", "20", 1)
+	if got := problems(t, Env{}, ok); got != "" {
+		t.Errorf("a both: member with read: and write: is refused:\n%s", got)
+	}
+	onFrom := edit("Fault:        { from: drive, table: discrete, address: 2 }", "Fault:        { from: drive, table: discrete, read: 2 }")
+	if got := problems(t, Env{}, onFrom); !strings.Contains(got, "read: and write: give a both: member a read address and a write address of their own, and this one is from") {
+		t.Errorf("read: on a from: member:\n%s", got)
+	}
+	for _, bad := range []string{"read: {}", "read: ~", "write: { address: 1, address: 2 }"} {
+		src := edit("Fault:        { from: drive, table: discrete, address: 2 }", "Fault:        { both: drive, table: holding, "+bad+" }")
+		if _, err := Decode("f.yaml", []byte(src)); err == nil {
+			t.Errorf("%s decoded", bad)
 		}
 	}
 }

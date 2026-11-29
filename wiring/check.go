@@ -274,6 +274,16 @@ func (c *checker) member(w *Wiring, path string, m *Member, pos Pos, refs func(P
 	if m.Readback != "" {
 		c.readback(w, path, m, pos)
 	}
+	if (m.Read != nil || m.Write != nil) && m.Kind != Both {
+		c.add(pos, "member %q: read: and write: give a both: member a read address and a write address of their own, and this one is %s: give its address keys directly", path, m.Kind)
+	}
+	for _, a := range []map[string]any{m.Read, m.Write} {
+		for _, k := range sortedKeys(a) {
+			if v, ok := a[k].(string); ok {
+				refs(pos, "member "+path+" address", v)
+			}
+		}
+	}
 	if m.Event && m.Kind != To {
 		c.add(pos, "member %q: event: is only for a to: member (it is a command that must never be sent twice), and this one is %s", path, m.Kind)
 	}
@@ -295,7 +305,9 @@ func nearKey(k string) string {
 	return ""
 }
 
-// both refuses `both:` on a field-device driver.
+// both refuses `both:` on a driver that never writes: a both: member is
+// written. Any driver that writes takes it, a field device included (design
+// §2.1): the in-flight hold (§8) shows whether the device took the write.
 func (c *checker) both(w *Wiring, path string, m *Member, pos Pos) {
 	drv := w.Sources[m.Source].Driver
 	typ := drv
@@ -306,15 +318,12 @@ func (c *checker) both(w *Wiring, path string, m *Member, pos Pos) {
 		}
 		typ = t
 	}
-	for _, p := range PeerDrivers {
-		if typ == p {
+	for _, r := range ReadOnlyDrivers {
+		if typ == r {
+			c.add(pos, "member %q: both: is read and written, and source %q is a %s driver, which only reads: make it from:", path, m.Source, typ)
 			return
 		}
 	}
-	if c.env.Driver == nil && !knownFieldDriver(typ) {
-		return // a drivers: entry's name, which only the manifest can resolve
-	}
-	c.add(pos, "member %q: both: is only for a peer controller (%s); source %q is a %s field device. Use to: with readback: to command it and read it back", path, strings.Join(PeerDrivers, ", "), m.Source, typ)
 }
 
 var fieldDrivers = []string{"modbus", "opcua-client", "snmp", "redfish", "prometheus", "optommp", "plcnext", "profinet-device", "replay"}

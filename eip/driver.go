@@ -253,6 +253,9 @@ func New(host string, m Manifest, opts ...Option) (*Driver, error) {
 			return nil, fmt.Errorf("eip: duplicate binding name %q", b.Name)
 		}
 		seen[b.Name] = true
+		if b.WriteDevice != "" && !b.Writable {
+			return nil, fmt.Errorf("eip: binding %q gives WriteDevice %q but is not Writable", b.Name, b.WriteDevice)
+		}
 		if _, isElem := elementaryCode(b.Type); !isElem && b.Type != "STRING" {
 			if _, ok := d.defs[b.Type]; !ok {
 				return nil, fmt.Errorf("eip: binding %q references unknown type %q", b.Name, b.Type)
@@ -1088,19 +1091,12 @@ func (d *Driver) validate(sess *session) error {
 	}
 	var problems []string
 	for _, b := range d.inputs {
+		if b.WriteDevice != "" && !rootKnown(symbols, b.WriteDevice) {
+			problems = append(problems, fmt.Sprintf("tag %q (where %s is written) not found on controller", b.WriteDevice, b.Name))
+		}
 		sym, ok := symbols[strings.ToUpper(b.Device)]
 		if !ok {
-			// Member paths ("Motor.Cfg") and array elements bind below a
-			// symbol; validate their root exists.
-			root := b.Device
-			if i := strings.IndexAny(root, ".["); i > 0 && !strings.HasPrefix(root, "Program:") {
-				root = root[:i]
-			} else if strings.HasPrefix(root, "Program:") {
-				if j := strings.IndexAny(root[strings.Index(root, ".")+1:], ".["); j >= 0 {
-					root = root[:strings.Index(root, ".")+1+j]
-				}
-			}
-			if _, ok := symbols[strings.ToUpper(root)]; !ok {
+			if !rootKnown(symbols, b.Device) {
 				problems = append(problems, fmt.Sprintf("tag %q not found on controller", b.Device))
 			}
 			continue
@@ -1139,6 +1135,25 @@ func (d *Driver) validate(sess *session) error {
 			strings.Join(problems, "\n  "))
 	}
 	return nil
+}
+
+// rootKnown says whether the controller has the symbol a device path binds
+// below: member paths ("Motor.Cfg") and array elements bind below a symbol,
+// so their root is what must exist.
+func rootKnown(symbols map[string]logix.Symbol, device string) bool {
+	if _, ok := symbols[strings.ToUpper(device)]; ok {
+		return true
+	}
+	root := device
+	if i := strings.IndexAny(root, ".["); i > 0 && !strings.HasPrefix(root, "Program:") {
+		root = root[:i]
+	} else if strings.HasPrefix(root, "Program:") {
+		if j := strings.IndexAny(root[strings.Index(root, ".")+1:], ".["); j >= 0 {
+			root = root[:strings.Index(root, ".")+1+j]
+		}
+	}
+	_, ok := symbols[strings.ToUpper(root)]
+	return ok
 }
 
 // serve polls until the connection breaks or ctx ends: each scan class runs
@@ -1482,6 +1497,10 @@ func (d *Driver) flushWrites(ctx context.Context, sess *session) bool {
 // the rest as last written (unknown, and so sent again, where nothing was
 // written before). It is nil for a scalar.
 func (d *Driver) writeOne(ctx context.Context, sess *session, b TagBinding, v any, term uint64) (held any, err error) {
+	dev := b.Device
+	if b.WriteDevice != "" {
+		dev = b.WriteDevice
+	}
 	if code, isElem := elementaryCode(b.Type); isElem && b.ArrayLen == 0 {
 		data, err := logix.EncodeScalar(code, scalarOf(v))
 		if err != nil {
@@ -1492,7 +1511,7 @@ func (d *Driver) writeOne(ctx context.Context, sess *session, b TagBinding, v an
 			return nil, err
 		}
 		defer cancel()
-		return nil, sess.ctrl.WriteTag(sctx, b.Device, code, 1, data)
+		return nil, sess.ctrl.WriteTag(sctx, dev, code, 1, data)
 	}
 	iv, ok := v.(ir.Value)
 	if !ok {
@@ -1509,7 +1528,7 @@ func (d *Driver) writeOne(ctx context.Context, sess *session, b TagBinding, v an
 		return nil, fmt.Errorf("eip: cannot write type %q", b.Type)
 	}
 	h := heldFrom(iv, prev)
-	if err := d.writeStructLeaves(ctx, sess, b.Device, td, iv, &h, term); err != nil {
+	if err := d.writeStructLeaves(ctx, sess, dev, td, iv, &h, term); err != nil {
 		return h, err
 	}
 	return nil, nil

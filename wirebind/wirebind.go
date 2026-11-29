@@ -19,7 +19,11 @@
 // rest is refused here, naming the slice it arrives with, never run
 // half-way. Slice 9a-2: an instance may read several connections, of any
 // of those drivers, each with its own companion; the manifest declares
-// their AND as <Instance>__Online, which the runtime computes.
+// their AND as <Instance>__Online, which the runtime computes. Slice 12
+// adds EtherNet/IP (eip.go): a source shares the controller connection of
+// the drivers: entry it names, a fill: fills the type whole from one tag
+// (wrapped in a member, or extended: STRUCT EXTENDS), and both: members are
+// bound, read each poll and written under the runtime's in-flight hold.
 package wirebind
 
 import (
@@ -57,6 +61,35 @@ type Instance struct {
 	// applied (alarms.go); AlarmsOff the members whose alarm it turned off.
 	Alarms    []Alarm
 	AlarmsOff []string
+	// Fill is the type's fill (design §8), nil for none.
+	Fill *Fill
+}
+
+// Fill is an instance's fill: one tag of a peer fills the members its type
+// has from the peer.
+type Fill struct {
+	// Source is the wiring's source the fill reads (Conn.Source).
+	Source string
+	// Member is the wrapped member's path, as the TYPE spells it; "" for an
+	// extended type, whose first members are the peer's.
+	Member string
+	// Base is the peer's TYPE (the wrapped member's type, or the base the
+	// type extends), as the project declares it; Count is how many of the
+	// type's first members it gives (extend only).
+	Base  string
+	Count int
+	// Keys are the fill's own keys (tag:), params substituted.
+	Keys map[string]any
+	Pos  wiring.Pos
+}
+
+// Key is the delivery key of the fill: the instance's name for an extended
+// type, the wrapped member's path for a wrap.
+func (in *Instance) FillKey() string {
+	if in.Fill == nil || in.Fill.Member == "" {
+		return in.Name
+	}
+	return in.Name + "." + in.Fill.Member
 }
 
 // Wired says whether any member is filled or sent by a driver (from:, to:,
@@ -101,6 +134,13 @@ type Member struct {
 	// Expr is an expr: member's expression, params substituted (§6). The
 	// project checks it (internal/project wiring_expr.go).
 	Expr string
+	// Read and Write are a both: member's own read and write address keys
+	// (wiring.Member.Read), params substituted; nil when not given.
+	Read, Write map[string]any
+	// InFill: the member is one the fill brings from the peer (the fill
+	// made its entry, or the wiring names a member inside the fill to make
+	// it both:). Its address is the fill's tag and its member path.
+	InFill bool
 	// Type is the member's type in the TYPE.
 	Type *ir.Type
 	Pos  wiring.Pos
@@ -206,13 +246,24 @@ func (r *resolver) add(pos wiring.Pos, format string, a ...any) {
 func (r *resolver) fence(w *wiring.Wiring) {
 	name := w.WiringName()
 	if w.Fill != nil {
-		r.add(w.Pos, "wiring %q: fill: (a type a peer driver fills whole) arrives with slice 12 of struct wiring (#1458); this build does not run it yet", name)
+		if src, ok := w.Sources[w.Fill.From]; ok {
+			if typ, _ := r.driverType(src.Driver); typ != "eip" {
+				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP only; the Sparkplug host arrives with slice 14 of struct wiring (#1458)", name, w.Fill.From, typ)
+			}
+		}
 	}
 	for _, s := range sortedKeys(w.Sources) {
 		src := w.Sources[s]
 		typ, _ := r.driverType(src.Driver)
-		if typ != "modbus" && typ != "opcua-client" {
-			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus and OPC UA only (#1458 slices 5 and 9); %s", name, s, typ, laterSlice(typ))
+		if typ != "modbus" && typ != "opcua-client" && typ != "eip" {
+			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA and EtherNet/IP only (#1458 slices 5, 9 and 12); %s", name, s, typ, laterSlice(typ))
+		}
+		if typ == "eip" {
+			for _, k := range []string{"host", "endpoint"} {
+				if _, own := src.Keys[k]; own {
+					r.add(w.Pos, "wiring %q: source %q gives %s:, a controller of each instance's own, which this build does not run yet (a follow-up of #1458 slice 12): leave it out, so the source shares the controller connection of drivers: %s", name, s, k, src.Driver)
+				}
+			}
 		}
 		if src.OfflineAlarm != nil && !sharedSource(typ, src) {
 			r.add(w.Pos, "wiring %q: source %q: offline-alarm: on a source tunes a shared OPC UA session (a source with no endpoint of its own); this source is a connection each instance owns, so tune its comms-loss alarm on the instance (offline-alarm: on the instance)", name, s)
@@ -224,11 +275,13 @@ func (r *resolver) fence(w *wiring.Wiring) {
 		if m.Line == 0 {
 			pos = w.Pos
 		}
-		switch m.Kind {
-		case wiring.Both:
-			// wiring.Check refuses both: on a field device, and every
-			// source this build runs is one; this is the last line.
-			r.add(pos, "wiring %q: member %q: both: is for a peer controller, which this build does not wire yet (#1458 slices 12 and 14)", name, p)
+		if m.Kind != wiring.Both {
+			continue
+		}
+		if src, ok := w.Sources[m.Source]; ok {
+			if typ, _ := r.driverType(src.Driver); typ != "eip" {
+				r.add(pos, "wiring %q: member %q: both: on a %s source arrives in a follow-up of #1458 slice 12 (Modbus once its event-command work lands, then the OPC UA client); this build binds both: on EtherNet/IP. Until then use to: with readback:", name, p, typ)
+			}
 		}
 	}
 }
@@ -236,8 +289,6 @@ func (r *resolver) fence(w *wiring.Wiring) {
 // laterSlice says when a driver type's wiring arrives.
 func laterSlice(typ string) string {
 	switch typ {
-	case "eip":
-		return "EtherNet/IP arrives with slice 12"
 	case "sparkplug-host":
 		return "the Sparkplug host arrives with slice 14"
 	case "snmp", "redfish", "prometheus":
@@ -301,6 +352,12 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 			if o.Source != "" {
 				e.Source = o.Source
 			}
+			if o.Read != nil {
+				e.Read = o.Read
+			}
+			if o.Write != nil {
+				e.Write = o.Write
+			}
 			addr := map[string]any{}
 			for k, v := range e.Addr {
 				addr[k] = v
@@ -353,12 +410,27 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 				m.Addr[k] = subst(v)
 			}
 		}
+		for _, rw := range []struct {
+			from map[string]any
+			to   *map[string]any
+		}{{e.Read, &m.Read}, {e.Write, &m.Write}} {
+			if rw.from == nil {
+				continue
+			}
+			*rw.to = map[string]any{}
+			for k, v := range rw.from {
+				(*rw.to)[k] = subst(v)
+			}
+		}
 		if e.Kind == wiring.From || e.Kind == wiring.To || e.Kind == wiring.Both {
 			used[e.Source] = true
 		}
 		out.Members = append(out.Members, m)
 	}
 
+	if w.Fill != nil {
+		r.fill(w, typ, out, subst, used)
+	}
 	out.Implicit = implicitMemory(out.Members, typ)
 
 	var srcs []string
@@ -387,15 +459,104 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 	return out
 }
 
-// sharedSource says whether a source binds into the session of the drivers:
-// entry it names (OPC UA with no endpoint of its own) rather than being a
-// connection of each instance.
-func sharedSource(typ string, src wiring.Source) bool {
-	if typ != "opcua-client" {
+// fill resolves the wiring's fill: on one instance (design §8). The members
+// the peer brings (the wrapped member, or the base's members of an extended
+// type) are from: the fill's source unless the wiring makes one both:; the
+// wiring may name one only to make it both: (or to say from: again), never
+// with an address of its own, which is the fill's tag and the member's path.
+func (r *resolver) fill(w *wiring.Wiring, typ *ir.Type, out *Instance, subst func(any) any, used map[string]bool) {
+	f := w.Fill
+	fb := &Fill{Source: f.From, Keys: map[string]any{}, Pos: w.Pos}
+	for k, v := range f.Keys {
+		fb.Keys[k] = subst(v)
+	}
+	type top struct {
+		path string
+		typ  *ir.Type
+	}
+	var area []top
+	if f.Member != "" {
+		path, mt, err := canonical(typ, f.Member)
+		if err != nil {
+			r.add(w.Pos, "instance %s: fill: member %q: %v", out.Name, f.Member, err)
+			return
+		}
+		if mt.Kind != ir.TypeStruct || mt.Struct == nil {
+			r.add(w.Pos, "instance %s: fill: member %s is %s: a fill wraps the peer's STRUCT in a member of that type", out.Name, path, mt)
+			return
+		}
+		fb.Member, fb.Base = path, mt.Struct.Name
+		area = []top{{path, mt}}
+	} else {
+		base := typ.Struct.Base
+		if base == "" {
+			r.add(w.Pos, "instance %s: fill: names no member:, so type %s must extend the peer's type (TYPE %s : STRUCT EXTENDS <the imported type>), and it extends none: extend it, or wrap the peer's type in a member and name it with member:", out.Name, out.Type, out.Type)
+			return
+		}
+		bt, bname, ok := ir.Lookup(r.env.Types, base)
+		if !ok || bt == nil || bt.Struct == nil {
+			r.add(w.Pos, "instance %s: type %s extends %s, which is no STRUCT the project declares", out.Name, out.Type, base)
+			return
+		}
+		fb.Base, fb.Count = bname, len(bt.Struct.Fields)
+		for i := 0; i < fb.Count && i < len(typ.Struct.Fields); i++ {
+			area = append(area, top{typ.Struct.Fields[i].Name, typ.Struct.Fields[i].Type})
+		}
+	}
+	out.Fill = fb
+	used[f.From] = true
+	in := func(p string) bool {
+		for _, a := range area {
+			if pathUnder(p, a.path) {
+				return true
+			}
+		}
 		return false
 	}
-	_, own := src.Keys["endpoint"]
-	return !own
+	listed := map[string]bool{}
+	for i := range out.Members {
+		m := &out.Members[i]
+		if !in(m.Path) {
+			continue
+		}
+		listed[m.Path] = true
+		m.InFill = true
+		switch {
+		case m.Kind != wiring.From && m.Kind != wiring.Both:
+			r.add(m.Pos, "instance %s: member %q is one the fill brings from the peer, and the wiring makes it %s: a member the peer fills is from: (the default: leave it out) or both: (a peer member the program may write)", out.Name, m.Path, m.Kind)
+		case m.Source != f.From:
+			r.add(m.Pos, "instance %s: member %q is one the fill brings from source %s, and the wiring names source %s: a filled member is read where the fill reads it", out.Name, m.Path, f.From, m.Source)
+		case len(m.Addr) > 0 || m.Read != nil || m.Write != nil:
+			r.add(m.Pos, "instance %s: member %q is one the fill brings from the peer: its address is the fill's tag and its member path, so it takes no address keys, read: or write: (a separate write address is for a both: member outside the fill)", out.Name, m.Path)
+		}
+	}
+	for _, a := range area {
+		if !listed[a.path] {
+			out.Members = append(out.Members, Member{Path: a.path, Kind: wiring.From, Source: f.From, Type: a.typ, Pos: w.Pos, InFill: true})
+		}
+	}
+	sort.SliceStable(out.Members, func(i, j int) bool { return out.Members[i].Path < out.Members[j].Path })
+}
+
+// pathUnder: p is the member at path a, or one below it.
+func pathUnder(p, a string) bool {
+	return p == a || strings.HasPrefix(p, a+".") || strings.HasPrefix(p, a+"[")
+}
+
+// sharedSource says whether a source binds into the session of the drivers:
+// entry it names (OPC UA with no endpoint of its own, EtherNet/IP with no
+// host) rather than being a connection of each instance.
+func sharedSource(typ string, src wiring.Source) bool {
+	switch typ {
+	case "opcua-client":
+		_, own := src.Keys["endpoint"]
+		return !own
+	case "eip":
+		_, host := src.Keys["host"]
+		_, ep := src.Keys["endpoint"]
+		return !host && !ep
+	}
+	return false
 }
 
 // params are an instance's param values: its own, else the wiring's

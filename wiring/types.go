@@ -33,10 +33,15 @@ const (
 	Initial  = "initial"
 )
 
-// PeerDrivers are the driver types whose members are the peer's own memory,
-// so `both:` is allowed on them. Every other driver is a field device, which
-// refuses it (design §2.1).
+// PeerDrivers are the driver types whose members are the peer's own memory
+// (a peer controller). `both:` is not limited to them: any driver that
+// writes takes it, a field device included, under the in-flight hold
+// (design §2.1, §8; James, 11-29).
 var PeerDrivers = []string{"eip", "sparkplug-host"}
+
+// ReadOnlyDrivers are the driver types that never write, so `both:` (a
+// member that is written) is refused on them.
+var ReadOnlyDrivers = []string{"prometheus", "replay"}
 
 // File is one wiring file, or the wiring part of nautilus.yaml.
 type File struct {
@@ -123,6 +128,13 @@ type Member struct {
 	// Event marks a `to:` whose first value after a gate reopen, a takeover
 	// or a reconnect is a baseline, never sent (design §2.3).
 	Event bool
+	// Read and Write give a `both:` member a read address and a write
+	// address of their own (design §2.1): the read-back is the same quantity
+	// as the write. Each is the driver's keys that differ from the member's
+	// own; a scalar is the driver's main address key, kept under "" for the
+	// driver's binding to name (Modbus address, EtherNet/IP tag, OPC UA
+	// node). nil when not given.
+	Read, Write map[string]any
 	Unit  string
 	Desc  string
 	// Addr are the driver's own keys (table, address, format, ...).
