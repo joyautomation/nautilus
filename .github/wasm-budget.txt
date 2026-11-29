@@ -34,8 +34,8 @@
 # 5,055,911, -160,127; set to CI + 1%.
 # oplog leaves the playground (wasm diet, server's oplog-bound files and
 # notes/entry.go are !js; the playground keeps notes local): naut-wasm
-# 4,764,891 in CI, from 4,895,784 on main (-130,893); set to CI + 1%.
+# 4,791,638 in CI, from 4,938,416 on main 1802c093 (-146,778); set to CI + 1%.
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 4812539
+naut-wasm 4839554
 naut-wasm-hmi 3863413
