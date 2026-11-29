@@ -107,6 +107,9 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 		}
 	}
 	m.wired = set
+	if m.wiredAlarms, err = wiredAlarmsOf(set, m, types); err != nil {
+		return err
+	}
 	m.wiringWarnings = wiredWarnings(m)
 	return nil
 }

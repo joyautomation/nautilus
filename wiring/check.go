@@ -224,11 +224,11 @@ func (c *checker) wiring(w *Wiring) {
 		case a.Member == "":
 			c.add(w.Pos, "an alarm needs member:")
 			continue
-		case seenAlarm[a.Member]:
+		case seenAlarm[strings.ToLower(a.Member)]:
 			c.add(w.Pos, "member %q has two alarms: a member has one", a.Member)
 			continue
 		}
-		seenAlarm[a.Member] = true
+		seenAlarm[strings.ToLower(a.Member)] = true
 		c.inType(w, paths, a.Member, "an alarm", w.Pos)
 		c.explicit(w, a.Member, "an alarm", w.Pos)
 		refs(w.Pos, "alarm "+a.Member+" name", a.Name)
@@ -382,8 +382,13 @@ func (c *checker) typePaths(typ string) map[string]bool {
 
 // explicit requires a member an alarm or similar names to be wired.
 func (c *checker) explicit(w *Wiring, path, what string, pos Pos) {
-	if _, ok := w.Members[path]; ok || w.Fill != nil {
+	if w.Fill != nil {
 		return
+	}
+	for p := range w.Members {
+		if strings.EqualFold(p, path) {
+			return
+		}
 	}
 	c.add(pos, "%s names member %q, which this wiring does not wire: a member left out is writable memory, so an alarm on it could be set by hand. Wire it from:, both: or expr:%s", what, path, didYouMean(path, sortedKeys(w.Members)))
 }
@@ -602,7 +607,7 @@ func (c *checker) instance(in *Instance) {
 		}
 		found := false
 		for _, a := range w.Alarms {
-			found = found || a.Member == p
+			found = found || strings.EqualFold(a.Member, p) // member names are IEC identifiers
 		}
 		if !found {
 			c.add(in.Pos, "instance %s: alarms: %s has no alarm in wiring %q to tune", in.Name, p, w.WiringName())

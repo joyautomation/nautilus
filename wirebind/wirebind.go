@@ -53,6 +53,10 @@ type Instance struct {
 	// Implicit are the member paths no entry names: retained memory
 	// (design §1), which naut check lists.
 	Implicit []string
+	// Alarms are the wiring's alarms on this instance, its alarms: tuning
+	// applied (alarms.go); AlarmsOff the members whose alarm it turned off.
+	Alarms    []Alarm
+	AlarmsOff []string
 }
 
 // Wired says whether any member is filled or sent by a driver (from:, to:,
@@ -136,6 +140,10 @@ type Conn struct {
 	// the one session of the drivers: entry it names, shared by every
 	// instance on it, whose companion is that driver's <name>__Online.
 	Shared bool
+	// Offline tunes the connection's comms-loss alarm: the instance's
+	// offline-alarm: for one it owns, the source's for a shared one. nil is
+	// the default; Off turns it off.
+	Offline *wiring.Tuning
 	// Keys are the source's keys, params substituted.
 	Keys map[string]any
 	Pos  wiring.Pos
@@ -200,13 +208,14 @@ func (r *resolver) fence(w *wiring.Wiring) {
 	if w.Fill != nil {
 		r.add(w.Pos, "wiring %q: fill: (a type a peer driver fills whole) arrives with slice 12 of struct wiring (#1458); this build does not run it yet", name)
 	}
-	if len(w.Alarms) > 0 {
-		r.add(w.Pos, "wiring %q: alarms: in a wiring arrive with slice 9 of struct wiring (#1458); until then declare the alarm in the project's alarms: on the member's path (%s.<member>)", name, "<instance>")
-	}
 	for _, s := range sortedKeys(w.Sources) {
-		typ, _ := r.driverType(w.Sources[s].Driver)
+		src := w.Sources[s]
+		typ, _ := r.driverType(src.Driver)
 		if typ != "modbus" && typ != "opcua-client" {
 			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus and OPC UA only (#1458 slices 5 and 9); %s", name, s, typ, laterSlice(typ))
+		}
+		if src.OfflineAlarm != nil && !sharedSource(typ, src) {
+			r.add(w.Pos, "wiring %q: source %q: offline-alarm: on a source tunes a shared OPC UA session (a source with no endpoint of its own); this source is a connection each instance owns, so tune its comms-loss alarm on the instance (offline-alarm: on the instance)", name, s)
 		}
 	}
 	for _, p := range sortedKeys(w.Members) {
@@ -272,12 +281,6 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 	}
 	if len(in.Set) > 0 {
 		r.add(in.Pos, "instance %s: set: (initial values for memory members) arrives with slice 6 of struct wiring (#1458); until then give the member an initial value in the TYPE", in.Name)
-	}
-	if len(in.Alarms) > 0 {
-		r.add(in.Pos, "instance %s: alarms: (tuning the wiring's alarms) arrives with slice 9 of struct wiring (#1458)", in.Name)
-	}
-	if in.OfflineAlarm != nil {
-		r.add(in.Pos, "instance %s: offline-alarm: arrives with slice 9 of struct wiring (#1458), with the comms-loss alarm per connection", in.Name)
 	}
 	out := &Instance{Name: in.Name, Type: typName, Wiring: w.WiringName(), Desc: in.Desc, Pos: in.Pos}
 	vals := r.params(in, w)
@@ -373,14 +376,26 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 		for k, v := range src.Keys {
 			c.Keys[k] = subst(v)
 		}
-		if typ == "opcua-client" {
-			if _, own := c.Keys["endpoint"]; !own {
-				c.Shared, c.ID = true, ""
-			}
+		if sharedSource(typ, src) {
+			c.Shared, c.ID = true, ""
+			c.Offline = src.OfflineAlarm
 		}
 		out.Conns = append(out.Conns, c)
 	}
+	r.offline(in, w, out)
+	r.alarms(in, w, typ, vals, out)
 	return out
+}
+
+// sharedSource says whether a source binds into the session of the drivers:
+// entry it names (OPC UA with no endpoint of its own) rather than being a
+// connection of each instance.
+func sharedSource(typ string, src wiring.Source) bool {
+	if typ != "opcua-client" {
+		return false
+	}
+	_, own := src.Keys["endpoint"]
+	return !own
 }
 
 // params are an instance's param values: its own, else the wiring's

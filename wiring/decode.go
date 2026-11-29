@@ -149,6 +149,26 @@ func (s *Source) UnmarshalYAML(n *yaml.Node) error {
 			s.Driver = v.Value
 			continue
 		}
+		if k == "offline-alarm" {
+			// The comms-loss alarm of a shared session (no endpoint of its
+			// own): the format's key, never handed to the driver.
+			if s.OfflineAlarm != nil {
+				return fmt.Errorf("line %d: \"offline-alarm\" is given twice", kv[i].Line)
+			}
+			t := &Tuning{}
+			if v.Kind == yaml.MappingNode {
+				if err := t.fields(v, []string{"priority", "on-delay"}); err != nil {
+					return err
+				}
+				if *t == (Tuning{}) {
+					return fmt.Errorf("line %d: offline-alarm is empty: write false to turn it off, or priority and on-delay", v.Line)
+				}
+			} else if err := t.UnmarshalYAML(v); err != nil {
+				return err
+			}
+			s.OfflineAlarm = t
+			continue
+		}
 		val, err := scalarAny(v)
 		if err != nil {
 			return fmt.Errorf("line %d: %s: %w", v.Line, k, err)
@@ -246,7 +266,7 @@ func (p *Param) UnmarshalYAML(n *yaml.Node) error {
 // its decoder, so neither can drift from the other.
 var (
 	MemberKeys = []string{"from", "to", "both", "memory", "expr", "readback", "event", "unit", "desc"}
-	SourceKeys = []string{"driver"}
+	SourceKeys = []string{"driver", "offline-alarm"}
 	FillKeys   = []string{"from", "member"}
 	ParamKeys  = []string{"default", "publish"}
 	// TuningKeys are an alarm tuning's fields.
@@ -257,6 +277,11 @@ var tuningKeys = TuningKeys
 
 // UnmarshalYAML reads `false` or a mapping of alarm fields.
 func (t *Tuning) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && (n.Tag == "!!null" || n.Value == "") {
+		// An empty value (a value deleted, a template that rendered empty)
+		// must never read as false: that turns an alarm off.
+		return fmt.Errorf("line %d: an alarm tuning is empty: write false to turn the alarm off, or a mapping of %s", n.Line, strings.Join(tuningKeys, ", "))
+	}
 	if n.Kind == yaml.ScalarNode {
 		var b bool
 		if err := n.Decode(&b); err != nil || b {
@@ -305,6 +330,9 @@ func (t *Tuning) fields(n *yaml.Node, allowed []string) error {
 // on-delay for every connection the instance owns, or a mapping of source
 // name to such a tuning.
 func (o *Offline) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.MappingNode && len(n.Content) == 0 {
+		return fmt.Errorf("line %d: offline-alarm is empty: write false to turn it off, or priority and on-delay", n.Line)
+	}
 	if n.Kind == yaml.ScalarNode {
 		var t Tuning
 		if err := t.UnmarshalYAML(n); err != nil {

@@ -92,6 +92,10 @@ type Source struct {
 	// Driver names a `drivers:` entry, or a driver type when the project has
 	// exactly one of it.
 	Driver string
+	// OfflineAlarm tunes the comms-loss alarm of a shared OPC UA session
+	// (a source with no endpoint of its own), raised once for the driver:
+	// false turns it off, or priority and on-delay. nil is the default.
+	OfflineAlarm *Tuning
 	// Keys are the rest, passed to the driver untouched.
 	Keys map[string]any
 }
