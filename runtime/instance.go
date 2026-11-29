@@ -1045,7 +1045,7 @@ func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, standb
 func (r *Runtime) driverSaid(standby bool) map[string]nio.Quality {
 	qr, ok := r.driver.(nio.QualityReporter)
 	if !ok {
-		return nil
+		return r.heldInto(nil)
 	}
 	// Copied, never edited: a driver may hand back its own map. Good is
 	// dropped (absent means Good, as Quality reads it), and on a standby
@@ -1060,7 +1060,7 @@ func (r *Runtime) driverSaid(standby bool) map[string]nio.Quality {
 		}
 		out[k] = q
 	}
-	return out
+	return r.heldInto(out) // a partial read's held inputs (#1502)
 }
 
 // instanceQualities adds every instance's member and root qualities to

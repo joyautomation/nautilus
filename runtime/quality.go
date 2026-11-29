@@ -95,6 +95,7 @@ func (r *Runtime) Quality() map[string]nio.Quality {
 			}
 		}
 	}
+	out = r.heldInto(out) // a partial read's held inputs (#1502)
 	if len(r.tags.instList) > 0 {
 		out = r.instanceQualities(out, standby)
 	}
@@ -187,6 +188,11 @@ func (r *Runtime) liveQuality(root string, standby bool) nio.Quality {
 			if in == root {
 				return nio.Stale
 			}
+		}
+	}
+	if hp := r.held.Load(); hp != nil {
+		if _, held := (*hp)[root]; held {
+			return nio.Stale // a partial read did not deliver it (#1502)
 		}
 	}
 	return nio.Good

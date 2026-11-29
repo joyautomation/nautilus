@@ -412,14 +412,13 @@ func commsAlarm(rt *runtime.Runtime, id, tag, online, name, equipment string, pr
 }
 
 // InputReadAlarmID is the system alarm raised while the runtime's input read
-// fails: every driver's values are held at their last reading, and so are
-// the alarms on them.
+// fails: the failing driver's values are held at their last reading, and so
+// are the alarms on them (every value, when the project has one driver).
 const InputReadAlarmID = "nautilus.input-read"
 
 // inputReadAlarm watches the runtime's input read (runtime.InputReadFailing).
-// The project's drivers read as one: one failing fails the read for all
-// (#1502), so it names them all; the error itself is the scan stats'
-// lastIOError and the log's.
+// It names the project's drivers; which one fails is the error, the scan
+// stats' lastIOError and the log's. Since #1502 the others keep delivering.
 func (p *Project) inputReadAlarm(rt *runtime.Runtime) SystemAlarm {
 	names := make([]string, 0, len(p.drivers))
 	for _, d := range p.drivers {
@@ -434,11 +433,11 @@ func (p *Project) inputReadAlarm(rt *runtime.Runtime) SystemAlarm {
 	return SystemAlarm{
 		Def: alarm.Def{
 			ID: InputReadAlarmID, Tag: "__nautilus.input-read-failing",
-			Name:     "Input read failing (" + who + "): values, and the alarms on them, are held at their last reading",
+			Name:     "Input read failing (" + who + "): the failing driver's values, and the alarms on them, are held at their last reading",
 			Priority: alarm.High, Class: "comms",
 			OnDelay:     5 * time.Second,
 			AckRequired: true, AutoClear: true, Shelvable: true,
-			Notes: "The runtime's read of its inputs returned an error, so this scan and the ones after it run on the last values read, from every driver, and the alarms over them cannot change. The error is the scan stats' lastIOError (/api/state) and the log's.",
+			Notes: "The runtime's read of its inputs returned an error. The driver that failed (named in the error) has its values held at their last reading, read Stale, and its __Online companions read FALSE, so its comms-loss alarm fires; every other driver's values keep arriving. A project with one driver holds them all. The error is the scan stats' lastIOError (/api/state) and the log's.",
 		},
 		Active: rt.InputReadFailing,
 	}

@@ -359,3 +359,17 @@ tags: []
 		t.Errorf("rebirthTags = %v", d.rebirthTags)
 	}
 }
+
+// #1502: OnlineTags names every node's and device's companion as the
+// manifest names it, so a composite that holds a failed host's inputs
+// writes FALSE to exactly these.
+func TestOnlineTagsNamesEveryCompanion(t *testing.T) {
+	d := &Driver{manifest: Manifest{Nodes: []Node{
+		{EdgeNode: "W-6", OnlineTag: "SiteUp", Devices: []Device{{Device: "PLC 1"}, {Device: "RTU", OnlineTag: "RtuUp"}}},
+		{EdgeNode: "W7"},
+	}}}
+	want := []string{"SiteUp", "W_6_PLC_1__Online", "RtuUp", "W7__Online"}
+	if got := d.OnlineTags(); !reflect.DeepEqual(got, want) {
+		t.Errorf("OnlineTags() = %v, want %v", got, want)
+	}
+}

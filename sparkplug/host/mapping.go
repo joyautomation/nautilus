@@ -418,6 +418,23 @@ func (d *Driver) InputNames() []string {
 	return out
 }
 
+// OnlineTags is io.OnlineTagger: every node's and device's __Online
+// companion, as the manifest names it.
+func (d *Driver) OnlineTags() []string {
+	var out []string
+	for _, n := range d.manifest.Nodes {
+		if name := n.OnlineTagName(); name != "" {
+			out = append(out, name)
+		}
+		for _, dv := range n.Devices {
+			if name := n.DeviceOnlineTagName(dv); name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // InputType names the IEC type an input delivers — for a manifest tag with
 // no type: that no program declares, so it can still start at the zero of
 // the right type before its site births (runtime.TagDef.DriverType). A

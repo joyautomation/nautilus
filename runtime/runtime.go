@@ -327,6 +327,13 @@ type Runtime struct {
 	// Atomic because Quality is answered from the server's goroutine.
 	// Starts false: before the first scan, nothing has been read.
 	readOK atomic.Bool
+	// readWhole is whether the last read delivered every input: false on a
+	// partial read too (#1502), which readOK counts as a read. Starts false.
+	readWhole atomic.Bool
+	// held is the inputs the last read could not deliver (a partial read's
+	// PartialReadError.Held less its companions), which read Stale; nil
+	// after a whole read.
+	held atomic.Pointer[map[string]struct{}]
 
 	// leadMu guards the leadership edge so exactly one scan performs the
 	// takeover sequence when this replica becomes leader. See retain.go.
@@ -1612,8 +1619,16 @@ func (r *Runtime) scanAt(due time.Time) {
 			in, err = r.driver.ReadInputs()
 		}
 		ioErr = err
-		r.readOK.Store(err == nil)
-		if err == nil {
+		// A composite whose children failed in part delivers the rest
+		// (#1502): its held inputs read Stale (r.held), its failed
+		// children's companions go FALSE, and the read still counts as
+		// failing (readWhole) for the input-read alarm.
+		pe := partialRead(err)
+		partial := pe != nil
+		r.readWhole.Store(err == nil)
+		r.readOK.Store(err == nil || partial)
+		if err == nil || partial {
+			r.notePartial(pe, in)
 			// setMany: the driver delivers whole tags under the names the
 			// project bound, including the first delivery of an (unseeded)
 			// input, which has no value to modify yet. One lock for the
@@ -1848,7 +1863,89 @@ func pushSample(s []float64, v float64) []float64 {
 // count (that is Stats().IOHealthy); a runtime with no driver reads nothing
 // and never fails.
 func (r *Runtime) InputReadFailing() bool {
-	return r.driver != nil && !r.readOK.Load()
+	return r.driver != nil && !r.readWhole.Load()
+}
+
+// partialRead is err's *io.PartialReadError, if it is one: in a function of
+// its own, so a scan whose read succeeded allocates nothing for it.
+func partialRead(err error) *nio.PartialReadError {
+	if err == nil {
+		return nil
+	}
+	var pe *nio.PartialReadError
+	if errors.As(err, &pe) {
+		return pe
+	}
+	return nil
+}
+
+// notePartial records what a read left out: nothing after a whole read
+// (pe nil); after a partial one, its held inputs (Stale until delivered
+// again) and FALSE into in for each failed child's companion that is a
+// BOOL input, so its comms-loss alarm fires and the alarms on its values
+// stand down. A companion of another type is left held: no value is
+// invented for it.
+func (r *Runtime) notePartial(pe *nio.PartialReadError, in nio.Values) {
+	if pe == nil {
+		if r.held.Load() != nil {
+			r.held.Store(nil)
+		}
+		return
+	}
+	off := map[string]struct{}{}
+	for _, name := range pe.Offline() {
+		if !r.boolInput(name) {
+			continue
+		}
+		off[name] = struct{}{}
+		in[name] = false
+	}
+	held := map[string]struct{}{}
+	for _, name := range pe.Held() {
+		if _, ok := off[name]; !ok {
+			held[name] = struct{}{}
+		}
+	}
+	r.held.Store(&held)
+}
+
+// boolInput says whether name is a driver input of type BOOL (as declared,
+// else as the store holds it).
+func (r *Runtime) boolInput(name string) bool {
+	in := false
+	for _, n := range r.inputs {
+		if ir.SameName(n, name) {
+			in = true
+			break
+		}
+	}
+	if !in {
+		return false
+	}
+	if t := r.tags.TypeOf(name); t != nil {
+		return t.Kind == ir.TypeBool
+	}
+	v, err := r.tags.ReadGlobal(name)
+	return err == nil && v.Kind == ir.TypeBool
+}
+
+// heldInto marks every held input Stale in out where nothing worse was
+// said, allocating out if it must.
+func (r *Runtime) heldInto(out map[string]nio.Quality) map[string]nio.Quality {
+	hp := r.held.Load()
+	if hp == nil {
+		return out
+	}
+	for name := range *hp {
+		if q, said := out[name]; said && q != nio.Good {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]nio.Quality, len(*hp))
+		}
+		out[name] = nio.Stale
+	}
+	return out
 }
 
 // Stats returns a copy of the current scan health metrics.
