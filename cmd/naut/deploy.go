@@ -78,6 +78,10 @@ install and update:
   -bandwidth <rate>       the link speed the time estimate assumes, in bits per second (256k, 1M);
                           default 256k
   -limit <rate>           send no faster than this (128k): the link may carry other traffic
+  -api <addr>             where the controller's API is (host, host:port or URL), for the check
+                          after a deploy that lists the operator values the redeploy kept over
+                          the project's (naut params pull / reset settle them); default: the ssh
+                          target's host, port 8080. Never changes the exit status.
 
   An update sends only what the box cannot rebuild: if the box's runtime is the one the
   controller was built on, just the project (about a megabyte), else the whole controller,
@@ -142,6 +146,7 @@ func runDeploy(args []string) int {
 		fs.BoolVar(&xo.dryRun, "dry-run", false, "say what would be sent, and send nothing")
 		fs.StringVar(&bandwidth, "bandwidth", "", "the link speed the estimate assumes (256k, 1M)")
 		fs.StringVar(&limit, "limit", "", "send no faster than this (128k)")
+		fs.StringVar(&xo.api, "api", "", "the controller's API (host, host:port or URL) for the kept-values check; default: the ssh target's host, port 8080")
 		fs.StringVar(&xo.compress, "compress", "auto", "how the upload is compressed: auto (xz when the box can unpack it), gzip or xz")
 		if cmd == "install" {
 			fs.StringVar(&supervisor, "supervisor", "", "cron: a box without systemd or root (see usage)")
@@ -286,6 +291,7 @@ type xferOpts struct {
 	dryRun           bool
 	bandwidth, limit int64  // bits per second; 0: none given
 	compress         string // auto, gzip or xz
+	api              string // where to look for kept operator values after the deploy
 }
 
 // deployRelease builds the project (or takes -controller), sends the box
@@ -368,7 +374,7 @@ func deployRelease(b *sshBox, cmd, dir, ctl, runner, manifest, id string, xo xfe
 		if xo.dryRun {
 			return 0
 		}
-		return b.root(os.Stdout, cmd, id)
+		return b.rootAndKept(cmd, id, xo)
 	}
 	var t *transfer
 	if b.helperLegacy {
@@ -411,7 +417,18 @@ func deployRelease(b *sshBox, cmd, dir, ctl, runner, manifest, id string, xo xfe
 			return code
 		}
 	}
-	return b.root(os.Stdout, cmd, id)
+	return b.rootAndKept(cmd, id, xo)
+}
+
+// rootAndKept runs install or update on the box and, when that worked, says
+// which operator values the new release kept over the project's (#1458 Q4).
+// The check only reads: it never changes the exit status.
+func (b *sshBox) rootAndKept(cmd, id string, xo xferOpts) int {
+	code := b.root(os.Stdout, cmd, id)
+	if code == 0 {
+		reportKeptAfterDeploy(os.Stdout, b.target, xo.api)
+	}
+	return code
 }
 
 // sendController uploads the wire file and has the box rebuild the

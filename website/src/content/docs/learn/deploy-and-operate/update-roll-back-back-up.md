@@ -37,6 +37,11 @@ plant-38cc3b03 is already current and running
 The same project built by the same `naut` is the same release, so a repeated
 update, from you or from a CI job that retries, is safe.
 
+If an operator tuned a setpoint on the plant and your update changed that
+setpoint's `init:`, the plant's value stays, and `naut deploy` lists it after
+the update with the two commands that settle it; see [values a redeploy
+kept](/guides/parameters/#values-a-redeploy-kept).
+
 An update that does not start (the new release will not run, or exits in its
 first seconds) puts the old release back, restores the values it may have
 saved over, and exits with code 3, so a script knows. An *install* that does
