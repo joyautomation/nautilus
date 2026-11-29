@@ -468,7 +468,10 @@ path (`"name": "P102.SpeedSP"`), when the project writes its initial value
 (the instance's `set:`, else the `TYPE`); its `init` is that value, and a
 member of any type is listed. `manual` is set on one the tools cannot pull,
 reset or import yet (a `TIME`, `STRING` or enumeration member), saying what
-to do by hand; an import naming it is refused with that text. A retained
+to do by hand; an import naming it is refused with that text. `instance`
+names the member's instance. A member that moved with no write from outside
+shows `editedBy: "program"`, and one the program last changed is never
+written back. A retained
 member a load did not take back (gone, its type changed, or no longer
 retained) is named in `/api/state`'s `retainDiscardedMembers`
 ([struct wiring](/guides/struct-wiring/#memory-members)).

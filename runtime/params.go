@@ -73,6 +73,9 @@ type Parameter struct {
 	// enumeration). It is still listed, so a value a deploy did not apply
 	// is never silent.
 	Manual string `json:"manual,omitempty"`
+	// Instance is set on an instance's retained memory member (the name is
+	// its path): the instance it belongs to.
+	Instance string `json:"instance,omitempty"`
 }
 
 // Pending is the parameters a write-back commit would write: plant-ahead
@@ -81,7 +84,15 @@ type Parameter struct {
 // A parameter tuned back to the running init after a commit is in step with
 // the manifest that runs, yet the repo holds the committed value: that is
 // pending too (the commit puts the init back).
+//
+// A member of an instance the program last changed is never pending: a
+// counter or a program's own state is not tuning, and committing it would
+// put noise in the repository on every change (naut-lead, #1458 slice 6).
+// It is still listed, with its drift, editedBy "program".
 func (p Parameter) Pending() bool {
+	if p.Instance != "" && p.EditedBy == programBy && !mutRuntime("param_program_member_pending") {
+		return false
+	}
 	if p.State == ParamPlantAhead {
 		return !p.Committed
 	}
@@ -346,6 +357,9 @@ func (r *Runtime) Parameters() []Parameter {
 			b = init
 		}
 		p := Parameter{Name: name, Value: cur, Init: init, Base: b, State: paramState(cur, init, b), Manual: manual[name]}
+		if isMember {
+			p.Instance = mp.in.name
+		}
 		if m, ok := r.meta[name]; ok {
 			p.Unit, p.Desc = m.Unit, m.Desc
 		}
@@ -363,6 +377,11 @@ func (r *Runtime) Parameters() []Parameter {
 		}
 		if ok && (p.State != ParamInStep || p.LastCommitted != nil) {
 			p.EditedBy, p.EditedAtMs = e.By, e.AtMs
+		}
+		if isMember && !ok && (p.State == ParamPlantAhead || p.State == ParamConflict) {
+			// It moved off what the project and the plant agreed on, and no
+			// write from outside did it (each one is recorded): the program.
+			p.EditedBy = programBy
 		}
 		if hasC && p.State == ParamPlantAhead && paramEq(c, cur) {
 			p.Committed = true

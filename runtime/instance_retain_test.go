@@ -284,3 +284,47 @@ func TestMemberRetainSaverTick(t *testing.T) {
 		t.Errorf("the store holds %+v, want SpeedSP 44", store.state.Members)
 	}
 }
+
+// A member the program last changed is listed, attributed to the program,
+// and never pending for the write-back (a counter is not tuning); one an
+// operator changed is pending; a flat setpoint the program changed stays
+// pending, as it ships (naut-lead, #1458 slice 6).
+func TestMemberParametersTheProgramChangedAreNotWrittenBack(t *testing.T) {
+	r, err := New(Options{
+		Program:   "PROGRAM Main\nVAR_EXTERNAL M1 : Mtr; SP : REAL; Go : BOOL; END_VAR\nIF Go THEN M1.SpeedSP := 61.0; M1.Lim.Hi := 70.0; SP := 9.0; END_IF;\nEND_PROGRAM",
+		Libraries: []string{mtrLib},
+		Tags:      []TagDef{InstanceTag("M1", "Mtr", mtrDef(nil)), Setpoint("SP", 5.0), State("Go", false)},
+		Retain:    &fakeStore{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Scan()
+	mtrWrite(t, r, "M1.Lim.Lo", 7.0) // an operator's (no literal init: not a parameter)
+	mtrWrite(t, r, "M1.Lim.Hi", 85.0)
+	mtrWrite(t, r, "Go", true)
+	r.Scan() // the program: SpeedSP 61 (never touched from outside), Lim.Hi 70 (over the operator's 85), SP 9
+	mtrWrite(t, r, "Go", false)
+	mtrWrite(t, r, "M1.Delay", "T#2s") // an operator's, after the program
+	pend := map[string]bool{}
+	for _, p := range r.PendingParameters() {
+		pend[p.Name] = true
+	}
+	for name, want := range map[string]struct {
+		by      string
+		pending bool
+	}{
+		"M1.SpeedSP": {"program", false},
+		"M1.Lim.Hi":  {"program", false},
+		"M1.Delay":   {"user:op", true},
+		"SP":         {"", true},
+	} {
+		p := param(t, r, name)
+		if p.State != ParamPlantAhead || p.EditedBy != want.by || pend[name] != want.pending {
+			t.Errorf("%s: %+v, pending %v; want plant-ahead, editedBy %q, pending %v", name, p, pend[name], want.by, want.pending)
+		}
+	}
+	if p := param(t, r, "M1.SpeedSP"); p.Instance != "M1" {
+		t.Errorf("M1.SpeedSP's instance %q", p.Instance)
+	}
+}

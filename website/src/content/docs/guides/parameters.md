@@ -26,7 +26,10 @@ apply is never silent. A `TIME`, `STRING` or enumeration member is listed
 with `manual` set (`/api/parameters`): the tools do not pull or reset it
 yet, and the field says what to do by hand. Writing a member back puts the
 value in the instance's `set:` (adding one if its value came from the
-`TYPE`), never in the `TYPE`, which every instance shares.
+`TYPE`), never in the `TYPE`, which every instance shares. A member the
+program last changed (a counter, the program's own state) is never written
+back: it is not tuning. It is still listed, with `editedBy: program`, and
+`naut deploy` still names it when a deploy keeps it.
 
 ## See the drift
 

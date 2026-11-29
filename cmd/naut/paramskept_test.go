@@ -368,15 +368,16 @@ instances:
 `
 	os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(manifest), 0o644)
 	os.WriteFile(filepath.Join(dir, "main.st"), []byte("PROGRAM P\nEND_PROGRAM\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "types.st"), []byte("TYPE Pump : STRUCT\n  Running : BOOL;\n  SpeedSP : REAL := 50.0;\n  Delay : TIME := T#5s;\nEND_STRUCT; END_TYPE\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "types.st"), []byte("TYPE Pump : STRUCT\n  Running : BOOL;\n  SpeedSP : REAL := 50.0;\n  Delay : TIME := T#5s;\n  Hi : REAL := 90.0;\nEND_STRUCT; END_TYPE\n"), 0o644)
 	proj, err := project.Load(os.DirFS(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The plant kept what an earlier deploy (set: 50, the TYPE's 3 s) gave.
+	// The plant kept what an earlier deploy (set: 50, the TYPE's 3 s) gave;
+	// Hi moved off its old 95 with no write from outside: the program's.
 	proj.Runtime.Retain = &keptMemStore{st: retain.State{
-		Members:    map[string]map[string]retain.Member{"P102": {"SpeedSP": {Type: "REAL", Value: 50.0}, "Delay": {Type: "TIME", Value: 3000}}},
-		ParamBases: map[string]any{"P102.SpeedSP": 50.0, "P102.Delay": 3000},
+		Members:    map[string]map[string]retain.Member{"P102": {"SpeedSP": {Type: "REAL", Value: 50.0}, "Delay": {Type: "TIME", Value: 3000}, "Hi": {Type: "REAL", Value: 60.0}}},
+		ParamBases: map[string]any{"P102.SpeedSP": 50.0, "P102.Delay": 3000, "P102.Hi": 95.0},
 	}}
 	rt, err := runtime.New(proj.Runtime)
 	if err != nil {
@@ -386,7 +387,7 @@ instances:
 	api := keptServer(t, rt.Parameters())
 
 	r := keptReport(keptValues(rt.Parameters()), "--host plc1")
-	for _, w := range []string{"Kept 2 operator values (not deployed):", "P102.SpeedSP live 50", "project 40", "P102.Delay live 3000"} {
+	for _, w := range []string{"Kept 3 operator values (not deployed):", "P102.SpeedSP live 50", "project 40", "P102.Delay live 3000", "P102.Hi live 60 (program), project 90"} {
 		if !strings.Contains(r, w) {
 			t.Errorf("the deploy report lacks %q:\n%s", w, r)
 		}
