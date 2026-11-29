@@ -238,6 +238,7 @@ func TestEIPBothBound(t *testing.T) {
 		"scan-rate":   {"scan-rate: 500ms", 1500 * time.Millisecond},
 		"default":     {"", 750 * time.Millisecond},
 		"tag-classes": {"scan-rate: 500ms, scan-classes: { slow: 2s }, tag-classes: { slow: [M1Tag] }", 6 * time.Second},
+		"default class": {"scan-rate: 500ms, scan-classes: { default: 2s }", 6 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs := eipProject("127.0.0.1:1", logixWiring, "PROGRAM Main\nEND_PROGRAM\n")
