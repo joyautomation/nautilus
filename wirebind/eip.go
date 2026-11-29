@@ -77,6 +77,24 @@ func (s *Set) EIPManifest(owns func(driver string) bool, have eip.Manifest) ([]e
 			}
 		}
 	}
+	// One controller tag written by two bindings would fight: the imported
+	// manifest's writable tag and a wired member, or two wired members.
+	writer := map[string]string{}
+	for _, b := range append(append([]eip.TagBinding(nil), have.Tags...), out...) {
+		if !b.Writable {
+			continue
+		}
+		dev := b.Device
+		if b.WriteDevice != "" {
+			dev = b.WriteDevice
+		}
+		k := strings.ToUpper(dev)
+		if prev, dup := writer[k]; dup {
+			probs = append(probs, wiring.Problem{Msg: fmt.Sprintf("%s and %s both write the controller tag %s: two writers of one tag fight, and the controller keeps whichever came last; write it from one", prev, b.Name, dev)})
+			continue
+		}
+		writer[k] = b.Name
+	}
 	return out, probs
 }
 
