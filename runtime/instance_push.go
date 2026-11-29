@@ -56,6 +56,12 @@ import (
 // Experimental, as InstanceTag is.
 var ErrNotDelivered = fmt.Errorf("not read from the peer yet")
 
+// ErrNotRunning: a write to an event: member before the first scan of this
+// leadership has shown it. That scan takes the member's first value as its
+// baseline, so a press made now would be absorbed as the baseline and never
+// sent; the write is refused instead, and the press can be made again.
+var ErrNotRunning = fmt.Errorf("not running yet, press again")
+
 // pushLeaf is one to: or both: leaf and its push state.
 type pushLeaf struct {
 	key   string // "P101.Cmd.Start": the leaf's full path, as pushed
@@ -375,6 +381,9 @@ func (in *instInfo) notDeliveredErr(segs []string, value any) error {
 			l := &in.push[i]
 			if l.both && !in.lead[l.dkey] && (c == "" || pathUnder(l.node.canon, c)) {
 				return fmt.Errorf("%s has not been read from the peer yet: a both: member takes a write once its driver has delivered it: %w", l.key, ErrNotDelivered)
+			}
+			if l.event && !l.based && (c == "" || pathUnder(l.node.canon, c)) {
+				return fmt.Errorf("%s is an event: member and no scan has shown it yet, so this press would be taken as its baseline and never sent: %w", l.key, ErrNotRunning)
 			}
 		}
 	}

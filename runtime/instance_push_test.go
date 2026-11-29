@@ -747,3 +747,19 @@ func TestPushObjectForceCommandsOnlyWhatItNames(t *testing.T) {
 	wantHanded(t, p.d.last(t), "P101.Cmd.Start", true)
 	wantAbsent(t, p.d.last(t), "P101.Cmd.Stop", "P101.Cmd.SpeedRef")
 }
+
+// An outside write (API, OPC UA, HMI) to an event: leaf before the first scan
+// has shown it would be taken as its baseline and never sent: it is refused,
+// naming the cause, and the press made again after a scan goes out (#1521).
+func TestPushEventOutsideWriteBeforeFirstScanIsRefused(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	errs := p.r.Tags().Write([]WriteOp{{Path: "P101.Cmd.Stop", Value: true}})
+	if len(errs) != 1 || !errors.Is(errs[0], ErrNotRunning) || !strings.Contains(errs[0].Error(), "press") {
+		t.Fatalf("write before the first scan = %v, want ErrNotRunning", errs)
+	}
+	p.r.Scan()
+	wantAbsent(t, p.d.last(t), "P101.Cmd.Stop")
+	write(t, p.r, "P101.Cmd.Stop", true) // pressed again, now running
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+}
