@@ -526,9 +526,10 @@ func TestCommsLossIDTakenIsRefused(t *testing.T) {
 	}
 }
 
-// The input read: while it fails (one driver of several down fails it for
-// all, #1502) the system alarm raises after 5 s, the healthy driver's values
-// are held, and it clears on the next good read.
+// The input read: while one driver of several cannot read, the system alarm
+// raises after 5 s; the healthy driver's values keep arriving (#1502), the
+// failed driver's companion reads FALSE so its comms-loss alarm raises too,
+// and both clear on the next good read.
 func TestInputReadFailingRaisesTheSystemAlarm(t *testing.T) {
 	proj := loadAlarmProject(t, ownWiring)
 	a := stubFor(t, proj, func(n string) bool { return strings.HasPrefix(n, "P101") })
@@ -545,13 +546,16 @@ func TestInputReadFailingRaisesTheSystemAlarm(t *testing.T) {
 	r.want("reading", nil, []string{InputReadAlarmID})
 
 	b.fail(errors.New("connection refused"))
-	a.set("P101.Running", false) // the healthy child's new value is not delivered
+	a.set("P101.Running", false) // the healthy child's new value is delivered
 	r.step(3)
-	r.want("failing 3s", nil, []string{InputReadAlarmID})
+	r.want("failing 3s", nil, []string{InputReadAlarmID, "P102__Offline"})
 	r.step(3)
-	r.want("failing 6s", []string{InputReadAlarmID}, nil)
-	if v, _ := r.rt.Tags().ReadPath("P101.Running"); v != true {
-		t.Errorf("P101.Running %v, want the last reading held (TRUE)", v)
+	r.want("failing 6s", []string{InputReadAlarmID, "P102__Offline"}, []string{"P101__Offline"})
+	if v, _ := r.rt.Tags().ReadPath("P101.Running"); v != false {
+		t.Errorf("P101.Running %v, want the healthy driver's new reading (FALSE)", v)
+	}
+	if r.rt.Tags().Bool("P102__Online") {
+		t.Error("P102__Online is TRUE while its driver cannot read")
 	}
 	rec, _ := r.eng.Lookup(InputReadAlarmID)
 	if rec.Priority != alarm.High || rec.Class != "comms" || !strings.Contains(rec.Name, "held at their last reading") || !rec.AckRequired || !rec.AutoClear {
@@ -560,10 +564,7 @@ func TestInputReadFailingRaisesTheSystemAlarm(t *testing.T) {
 
 	b.fail(nil)
 	r.step(1)
-	r.want("read again", nil, []string{InputReadAlarmID})
-	if v, _ := r.rt.Tags().ReadPath("P101.Running"); v != false {
-		t.Errorf("P101.Running %v after the good read, want FALSE", v)
-	}
+	r.want("read again", nil, []string{InputReadAlarmID, "P102__Offline"})
 }
 
 // A runtime that has never read (fails active) raises it; one with no

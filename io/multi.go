@@ -294,13 +294,16 @@ func (m *Multi) OutputNames() []string {
 	return out
 }
 
-// ReadInputs is the plain-Driver read: a fresh merged map each call.
+// ReadInputs is the plain-Driver read: a fresh merged map each call. On a
+// *PartialReadError the map holds what the healthy children delivered.
 func (m *Multi) ReadInputs() (Values, error) {
 	dst := Values{}
-	if err := m.ReadInputsInto(dst); err != nil {
+	err := m.ReadInputsInto(dst)
+	var pe *PartialReadError
+	if err != nil && !errors.As(err, &pe) {
 		return nil, err
 	}
-	return dst, nil
+	return dst, err
 }
 
 // ReadInputsInto fans the read out and merges the deliveries, honouring the
@@ -310,53 +313,86 @@ func (m *Multi) ReadInputs() (Values, error) {
 // to ReadInputs. Afterwards dst describes THIS delivery — a key no child
 // delivered any more is removed.
 //
-// A failing child fails the whole read, the same way a single driver's
-// failed poll does: the runtime holds last-known values and the error names
-// the child, so "which bus?" is never a debugging step. Values other
-// children delivered in the same call stay merged into dst but unused —
-// per-child partial delivery is a quality story (Stale via Quality()), not
-// a partial-read story.
+// A failing child fails only its own inputs (#1502): dst still holds every
+// healthy child's values, and the result is a *PartialReadError naming
+// each failed child, listing its inputs (held at their last value by the
+// runtime, Stale) and its online companions (written FALSE by the
+// runtime), so one bus that cannot read never freezes the others. That
+// holds when every child fails too: each companion still goes FALSE. A
+// child that is itself a composite and delivers in part adds what it
+// delivered and its own held and offline lists.
 func (m *Multi) ReadInputsInto(dst Values) error {
 	m.set.RLock()
 	defer m.set.RUnlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var errs []error
+	var held, offline []string
 	delivered := make(map[string]struct{}, len(dst))
+	take := func(vals Values) {
+		for k, v := range vals {
+			dst[k] = v
+			delivered[k] = struct{}{}
+		}
+	}
+	failed := func(c NamedDriver, err error, vals Values) {
+		errs = append(errs, fmt.Errorf("driver %q: %w", c.Name, err))
+		var pe *PartialReadError
+		if errors.As(err, &pe) {
+			take(vals) // an inner composite's healthy children
+			held = append(held, pe.held...)
+			offline = append(offline, pe.offline...)
+			return
+		}
+		if owner, ok := c.Driver.(tagOwner); ok {
+			held = append(held, owner.InputNames()...)
+		}
+		offline = append(offline, OnlineTagsOf(c.Driver)...)
+	}
 	for i, c := range m.children {
 		if br, ok := c.Driver.(BatchReader); ok {
 			if m.scratch[i] == nil {
 				m.scratch[i] = Values{}
 			}
 			if err := br.ReadInputsInto(m.scratch[i]); err != nil {
-				errs = append(errs, fmt.Errorf("driver %q: %w", c.Name, err))
+				failed(c, err, m.scratch[i])
 				continue
 			}
-			for k, v := range m.scratch[i] {
-				dst[k] = v
-				delivered[k] = struct{}{}
-			}
+			take(m.scratch[i])
 			continue
 		}
 		vals, err := c.Driver.ReadInputs()
 		if err != nil {
-			errs = append(errs, fmt.Errorf("driver %q: %w", c.Name, err))
+			failed(c, err, vals)
 			continue
 		}
-		for k, v := range vals {
-			dst[k] = v
-			delivered[k] = struct{}{}
-		}
+		take(vals)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
+	// What no child delivered this time is no part of this delivery: a
+	// failed child's keys from an earlier read included, or the runtime
+	// would take them as delivered again.
 	for k := range dst {
 		if _, ok := delivered[k]; !ok {
 			delete(dst, k)
 		}
 	}
-	return nil
+	if len(errs) == 0 {
+		return nil
+	}
+	return NewPartialReadError(errors.Join(errs...), held, offline)
+}
+
+// OnlineTags is every child's online companions (OnlineTagsOf), so a set
+// inside another set names them exactly too.
+func (m *Multi) OnlineTags() []string {
+	m.set.RLock()
+	defer m.set.RUnlock()
+	var out []string
+	for _, c := range m.children {
+		out = append(out, OnlineTagsOf(c.Driver)...)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // WriteOutputs routes each value to the child whose OutputNames claim it

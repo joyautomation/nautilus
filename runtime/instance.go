@@ -1045,7 +1045,7 @@ func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, standb
 func (r *Runtime) driverSaid(standby bool) map[string]nio.Quality {
 	qr, ok := r.driver.(nio.QualityReporter)
 	if !ok {
-		return nil
+		return r.heldInto(nil)
 	}
 	// Copied, never edited: a driver may hand back its own map. Good is
 	// dropped (absent means Good, as Quality reads it), and on a standby
@@ -1060,14 +1060,13 @@ func (r *Runtime) driverSaid(standby bool) map[string]nio.Quality {
 		}
 		out[k] = q
 	}
-	return out
+	return r.heldInto(out) // a partial read's held inputs (#1502)
 }
 
 // instanceQualities adds every instance's member and root qualities to
 // out, which holds what the driver said on entry. Returns out, allocated
 // if it had to be.
-func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby bool) map[string]nio.Quality {
-	readOK := r.readOK.Load()
+func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK bool) map[string]nio.Quality {
 	set := func(k string, q nio.Quality) {
 		if out == nil {
 			out = make(map[string]nio.Quality)
@@ -1152,7 +1151,8 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby bool) ma
 // quality, or the roll-up of the keys beneath it; the root is the roll-up.
 // A substitute covering the address makes a Good member Substituted.
 func (r *Runtime) instanceTagQuality(in *instInfo, segs []string, standby bool) nio.Quality {
-	said, readOK := r.driverSaid(standby), r.readOK.Load()
+	readOK := r.readOK.Load() // before driverSaid reads held (#1502)
+	said := r.driverSaid(standby)
 	roll := r.rollInstance(in, said, standby, readOK)
 	q := roll.root
 	// Its expressions, if it has any: over what each reads, the other

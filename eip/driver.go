@@ -166,6 +166,14 @@ func WithLogger(l *slog.Logger) Option { return func(d *Driver) { d.log = l } }
 // same idea. The name must not collide with a binding.
 func WithOnlineTag(name string) Option { return func(d *Driver) { d.onlineTag = name } }
 
+// OnlineTags is io.OnlineTagger: the companion WithOnlineTag names, if any.
+func (d *Driver) OnlineTags() []string {
+	if d.onlineTag == "" {
+		return nil
+	}
+	return []string{d.onlineTag}
+}
+
 // DefaultClass is the scan class of every binding that isn't assigned one.
 // Its rate is WithScanRate.
 const DefaultClass = "default"

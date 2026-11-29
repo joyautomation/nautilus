@@ -361,9 +361,12 @@ alarm has no id, so an overlay row for it is a `naut check` warning. As for
 `naut check` warns.
 
 Beside them, while the runtime's input read fails, the system alarm
-`nautilus.input-read` is raised: every driver's values, and the alarms on
-them, are held at their last reading (one driver down fails the read for
-all today, #1502). The error is the scan stats' `lastIOError` (`/api/state`) and the log's.
+`nautilus.input-read` is raised. Only the driver that cannot read is held:
+its values, and the alarms on them, keep their last reading and read
+`stale`, and its `__Online` companions read FALSE, so its comms-loss alarm
+fires. Every other driver's values keep arriving. An `expr:` member over a
+held value is evaluated on it and reads `stale` too. The error is the scan
+stats' `lastIOError` (`/api/state`) and the log's.
 
 ## Not yet
 

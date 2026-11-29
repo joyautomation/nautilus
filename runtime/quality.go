@@ -56,6 +56,9 @@ import (
 // source that has never delivered a value, and an HMI binding shows the
 // reason instead of an unexplained blank.
 func (r *Runtime) Quality() map[string]nio.Quality {
+	// readOK before anything reads held (heldInto, driverSaid): the scan
+	// stores held first (#1502).
+	readOK := r.readOK.Load()
 	var out map[string]nio.Quality
 	if qr, ok := r.driver.(nio.QualityReporter); ok {
 		for name, q := range qr.Quality() {
@@ -85,7 +88,7 @@ func (r *Runtime) Quality() map[string]nio.Quality {
 			}
 		}
 	}
-	if !r.readOK.Load() && len(r.inputs) > 0 {
+	if !readOK && len(r.inputs) > 0 {
 		if out == nil {
 			out = make(map[string]nio.Quality, len(r.inputs))
 		}
@@ -95,8 +98,9 @@ func (r *Runtime) Quality() map[string]nio.Quality {
 			}
 		}
 	}
+	out = r.heldInto(out) // a partial read's held inputs (#1502)
 	if len(r.tags.instList) > 0 {
-		out = r.instanceQualities(out, standby)
+		out = r.instanceQualities(out, standby, readOK)
 	}
 	if !standby && len(r.tags.instList) > 0 {
 		for _, name := range r.tags.instanceSubstitutedNames() {
@@ -169,10 +173,21 @@ func (r *Runtime) TagQuality(name string) nio.Quality {
 // substitutes: what the delivery is worth. Substitutes reports it beside
 // each substitute.
 func (r *Runtime) liveQuality(root string, standby bool) nio.Quality {
+	// readOK before held: the scan stores held first, so a read counted
+	// good is never seen without what it held back (#1502).
+	readOK := r.readOK.Load()
+	held := false
+	if hp := r.held.Load(); hp != nil {
+		_, held = hp.names[root] // a partial read did not deliver it
+	}
 	if qr, ok := r.driver.(nio.QualityReporter); ok {
+		q, said := qr.Quality()[root]
+		if held && (!said || q == nio.Good || q == nio.Substituted) {
+			return nio.Stale // a held value is never Good, whatever was said
+		}
 		// On a standby the driver's Good does not stand (see Quality), and
 		// nor does its Substituted.
-		if q, said := qr.Quality()[root]; said && (q != nio.Good || !standby) {
+		if said && (q != nio.Good || !standby) {
 			if standby && q == nio.Substituted {
 				return nio.Stale
 			}
@@ -182,12 +197,15 @@ func (r *Runtime) liveQuality(root string, standby bool) nio.Quality {
 	if standby && r.isScanFed(root) {
 		return nio.Stale
 	}
-	if !r.readOK.Load() {
+	if !readOK {
 		for _, in := range r.inputs {
 			if in == root {
 				return nio.Stale
 			}
 		}
+	}
+	if held {
+		return nio.Stale
 	}
 	return nio.Good
 }

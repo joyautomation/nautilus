@@ -490,6 +490,9 @@ func (d *Driver) buildBindings() error {
 // generator so tags/opcua.yaml declares exactly what the driver delivers.
 func (d *Driver) OnlineTagName() string { return d.onlineTag }
 
+// OnlineTags is io.OnlineTagger: the one companion, however it is named.
+func (d *Driver) OnlineTags() []string { return []string{d.onlineTag} }
+
 // OnlineTagFor is the companion a driver called name delivers:
 // "<name>__Online" with the name reduced to an ST identifier (anything but
 // a letter, digit or underscore becomes "_", as does a leading digit). The
