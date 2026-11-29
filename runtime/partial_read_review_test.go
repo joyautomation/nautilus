@@ -205,3 +205,57 @@ func TestPartialReadReusesTheHeldSet(t *testing.T) {
 		t.Errorf("held set %p then %p, want the same one reused", first, r.held.Load())
 	}
 }
+
+// Fable re-check on #1514: a failed child that owns no inputs (an
+// output-only driver) holds nothing back, yet the healthy child's values
+// keep arriving and stay Good: a partial read that delivered is taken at
+// its word.
+func TestPartialReadOutputOnlyChildDown(t *testing.T) {
+	plant := &fakeChild{names: []string{"PV", "Plant__Online"}, vals: nio.Values{"PV": int64(10), "Plant__Online": true}}
+	outs := &fakeChild{vals: nio.Values{}}
+	m, err := nio.NewMulti(nio.NamedDriver{Name: "plant", Driver: plant}, nio.NamedDriver{Name: "outs", Driver: outs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(Options{
+		Program: "PROGRAM P\nVAR_EXTERNAL PV : DINT; Plant__Online : BOOL; END_VAR\nEND_PROGRAM",
+		Driver:  m,
+		Tags:    []TagDef{Input("PV", Comms()), Input("Plant__Online", Comms())},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Scan()
+	outs.setDown(true)
+	plant.set("PV", int64(11))
+	r.Scan()
+	if got := readAny(t, r, "PV"); got != int64(11) {
+		t.Errorf("PV = %v with an output-only child down, want the healthy child's 11", got)
+	}
+	if q := r.TagQuality("PV"); q != nio.Good {
+		t.Errorf("PV quality = %v, want Good", q)
+	}
+	if !r.InputReadFailing() {
+		t.Error("InputReadFailing = false while a child cannot read")
+	}
+}
+
+// A held input its driver calls Substituted reads Stale by both paths: a
+// substitute the driver applied stands for a value it did deliver.
+func TestPartialReadHeldBeatsADriversSubstituted(t *testing.T) {
+	d := &loneDriver{names: []string{"Level", "Flow"}, vals: nio.Values{"Level": 1.0, "Flow": 2.0}, q: map[string]nio.Quality{"Level": nio.Substituted}}
+	r, err := New(Options{
+		Program: "PROGRAM P\nVAR_EXTERNAL Level : REAL; Flow : REAL; END_VAR\nEND_PROGRAM",
+		Driver:  reportingLone{d},
+		Tags:    []TagDef{Input("Level", Comms()), Input("Flow", Comms())},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Scan()
+	d.vals, d.err = nio.Values{"Flow": 2.5}, nio.NewPartialReadError(errors.New("gone"), []string{"Level"}, nil)
+	r.Scan()
+	if q, tq := r.Quality()["Level"], r.TagQuality("Level"); q != nio.Stale || tq != nio.Stale {
+		t.Errorf("Level quality = %v / TagQuality %v, want Stale for both", q, tq)
+	}
+}

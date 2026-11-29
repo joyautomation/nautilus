@@ -1629,9 +1629,11 @@ func (r *Runtime) scanAt(due time.Time) {
 		pe := partialRead(err)
 		var held []string
 		if pe != nil {
-			// A partial read that holds nothing back cannot say which
-			// inputs it left out: a whole failure, fail safe.
-			if held = pe.Held(); len(held) == 0 {
+			// A partial read that neither held anything back nor delivered
+			// anything says nothing: a whole failure, fail safe. One that
+			// delivered is taken at its word, even with nothing held (a
+			// failed child that owns no inputs, an output-only driver).
+			if held = pe.Held(); len(held) == 0 && len(in) == 0 {
 				pe = nil
 			}
 		}
@@ -1898,7 +1900,8 @@ func partialRead(err error) *nio.PartialReadError {
 // heldSet is what a partial read held back: by name as the driver spells
 // it (the quality maps), and by ir.NameKey (the combined companions).
 type heldSet struct {
-	list  []string // PartialReadError.Held, to reuse the set while it repeats
+	list  []string // PartialReadError.Held and Offline, to reuse the set
+	off   []string // while both repeat
 	names map[string]struct{}
 	keys  map[string]struct{}
 }
@@ -1946,10 +1949,10 @@ func (r *Runtime) notePartial(pe *nio.PartialReadError, held []string, in nio.Va
 		off[name] = struct{}{}
 		in[name] = false
 	}
-	if prev := r.held.Load(); prev != nil && slices.Equal(prev.list, held) {
+	if prev := r.held.Load(); prev != nil && slices.Equal(prev.list, held) && slices.Equal(prev.off, offline) {
 		return in, prev
 	}
-	hs := &heldSet{list: held, names: make(map[string]struct{}, len(held)), keys: make(map[string]struct{}, len(held))}
+	hs := &heldSet{list: held, off: offline, names: make(map[string]struct{}, len(held)), keys: make(map[string]struct{}, len(held))}
 	for _, name := range held {
 		if _, ok := off[name]; ok {
 			continue
@@ -1977,14 +1980,15 @@ func (r *Runtime) boolInput(name string) bool {
 }
 
 // heldInto marks every held input Stale in out where nothing worse was
-// said, allocating out if it must.
+// said (a driver's Good or Substituted does not stand for a value it did
+// not deliver), allocating out if it must.
 func (r *Runtime) heldInto(out map[string]nio.Quality) map[string]nio.Quality {
 	hp := r.held.Load()
 	if hp == nil {
 		return out
 	}
 	for name := range hp.names {
-		if q, said := out[name]; said && q != nio.Good {
+		if q, said := out[name]; said && q != nio.Good && q != nio.Substituted {
 			continue
 		}
 		if out == nil {
