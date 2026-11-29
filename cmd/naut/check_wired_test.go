@@ -321,3 +321,67 @@ instances:
 		t.Fatalf("naut test exit %d:\n%s", code, out)
 	}
 }
+
+// naut check says when instances read devices and there is no alarms:
+// section (nothing is raised when a connection stops answering), and the
+// instances' comms-loss and wiring alarms check clean with one.
+func TestCheckWarnsInstancesWithoutAnAlarmsSection(t *testing.T) {
+	files := func(extra string) map[string]string {
+		return map[string]string{
+			"nautilus.yaml": "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n" + checkPumpWiring + extra,
+			"main.st":       "PROGRAM main\nEND_PROGRAM\n",
+			"types.st":      checkPumpTypes,
+		}
+	}
+	const want = "instances read devices but there is no alarms: section"
+	out, code := checkIn(t, files(""))
+	if code != 0 || !strings.Contains(out, want) {
+		t.Errorf("no alarms: exit %d, want %q:\n%s", code, want, out)
+	}
+	alarmed := strings.Replace(checkPumpWiring, "      Start:   { to: drive, table: coil, address: 10 }\n", "      Start:   { to: drive, table: coil, address: 10 }\n    alarms:\n      - { member: Running }\n", 1)
+	f := files("alarms: {}\n")
+	f["nautilus.yaml"] = strings.Replace(f["nautilus.yaml"], checkPumpWiring, alarmed, 1)
+	out, code = checkIn(t, f)
+	if code != 0 || strings.Contains(out, want) {
+		t.Errorf("with alarms: exit %d:\n%s", code, out)
+	}
+}
+
+// naut test, on its virtual clock: while an instance's connection does not
+// answer, the wiring's alarm on its member is suppressed and the
+// connection's comms-loss alarm raises after its 5 s; it clears when the
+// connection answers again.
+func TestNautTestWiredAlarmsFollowTheConnection(t *testing.T) {
+	dir := t.TempDir()
+	wiring := strings.Replace(checkPumpWiring, "      Start:   { to: drive, table: coil, address: 10 }\n", "      Start:   { to: drive, table: coil, address: 10 }\n    alarms:\n      - { member: Running, name: running }\n", 1)
+	files := map[string]string{
+		"nautilus.yaml": "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n" + wiring + "alarms: {}\n",
+		"main.st":       "PROGRAM main\nEND_PROGRAM\n",
+		"types.st":      checkPumpTypes,
+		"main_test.yaml": `tests:
+  - name: the connection drops and comes back
+    steps:
+      - given: { P101__Online: true, P101.Running: true }
+        advance: 1s
+        alarms: { state: { P101.Running: unack-active, P101__Offline: normal } }
+      - given: { P101__Online: false }
+        advance: 3s
+        alarms: { state: { P101.Running: suppressed, P101__Offline: normal } }
+      - advance: 3s
+        alarms: { state: { P101.Running: suppressed, P101__Offline: unack-active } }
+      - given: { P101__Online: true }
+        advance: 1s
+        alarms: { state: { P101.Running: unack-active, P101__Offline: unack-rtn } }
+`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var code int
+	out := captureStdout(t, func() int { code = runTest([]string{dir}); return code })
+	if code != 0 {
+		t.Fatalf("naut test exit %d:\n%s", code, out)
+	}
+}

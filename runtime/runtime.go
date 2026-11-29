@@ -1842,6 +1842,15 @@ func pushSample(s []float64, v float64) []float64 {
 	return append(s, v)
 }
 
+// InputReadFailing says whether the runtime has a driver and its last input
+// read failed, or none has succeeded yet: the scans run on the last values
+// read, so the alarms on them are held too. A failed output write does not
+// count (that is Stats().IOHealthy); a runtime with no driver reads nothing
+// and never fails.
+func (r *Runtime) InputReadFailing() bool {
+	return r.driver != nil && !r.readOK.Load()
+}
+
 // Stats returns a copy of the current scan health metrics.
 func (r *Runtime) Stats() ScanStats {
 	r.mu.Lock()

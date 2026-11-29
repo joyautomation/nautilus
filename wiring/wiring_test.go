@@ -510,7 +510,7 @@ func TestParamPublishForm(t *testing.T) {
 // know, and a key the decoder knows that is not listed is one the editor
 // would squiggle.
 func TestKeyListsMatchTheDecoders(t *testing.T) {
-	val := map[string]string{"event": "true", "publish": "true"}
+	val := map[string]string{"event": "true", "publish": "true", "offline-alarm": "false"}
 	one := func(k string) string {
 		v := "x"
 		if s, ok := val[k]; ok {

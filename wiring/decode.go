@@ -149,6 +149,26 @@ func (s *Source) UnmarshalYAML(n *yaml.Node) error {
 			s.Driver = v.Value
 			continue
 		}
+		if k == "offline-alarm" {
+			// The comms-loss alarm of a shared session (no endpoint of its
+			// own): the format's key, never handed to the driver.
+			if s.OfflineAlarm != nil {
+				return fmt.Errorf("line %d: \"offline-alarm\" is given twice", kv[i].Line)
+			}
+			t := &Tuning{}
+			if v.Kind == yaml.MappingNode {
+				if err := t.fields(v, []string{"priority", "on-delay"}); err != nil {
+					return err
+				}
+				if *t == (Tuning{}) {
+					return fmt.Errorf("line %d: offline-alarm is empty: write false to turn it off, or priority and on-delay", v.Line)
+				}
+			} else if err := t.UnmarshalYAML(v); err != nil {
+				return err
+			}
+			s.OfflineAlarm = t
+			continue
+		}
 		val, err := scalarAny(v)
 		if err != nil {
 			return fmt.Errorf("line %d: %s: %w", v.Line, k, err)
@@ -246,7 +266,7 @@ func (p *Param) UnmarshalYAML(n *yaml.Node) error {
 // its decoder, so neither can drift from the other.
 var (
 	MemberKeys = []string{"from", "to", "both", "memory", "expr", "readback", "event", "unit", "desc"}
-	SourceKeys = []string{"driver"}
+	SourceKeys = []string{"driver", "offline-alarm"}
 	FillKeys   = []string{"from", "member"}
 	ParamKeys  = []string{"default", "publish"}
 	// TuningKeys are an alarm tuning's fields.

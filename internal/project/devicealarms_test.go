@@ -343,7 +343,13 @@ func TestTuningOverlayTunesTheOfflineAlarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(missing) != 0 || len(applied) != 1 || len(comms) != 1 || comms[0].OnDelay != 20*time.Second {
+	var conv *alarm.Def
+	for i := range comms {
+		if comms[i].Def.ID == "CONV__Offline" {
+			conv = &comms[i].Def
+		}
+	}
+	if len(missing) != 0 || len(applied) != 1 || conv == nil || conv.OnDelay != 20*time.Second {
 		t.Errorf("applied %v missing %v comms %+v", applied, missing, comms)
 	}
 	if _, errs, _, err := proj.CheckAlarms(rt); err != nil || len(errs) != 0 {
