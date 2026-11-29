@@ -3,6 +3,7 @@
 package project
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,10 +62,10 @@ instances:
 
 func TestHeldEventPressNotResentAfterGateReopen(t *testing.T) {
 	d, _, _, noResend := startHeldPress(t)
-	open := false
-	d.SetWriteGate(func() bool { return open })
+	var open atomic.Bool
+	d.SetWriteGate(open.Load)
 	time.Sleep(100 * time.Millisecond) // the driver sees the gate shut
-	open = true
+	open.Store(true)
 	noResend()
 }
 
@@ -111,10 +112,10 @@ func TestHeldEventPressNotResentByOPCUAAfterGateReopen(t *testing.T) {
 	eventually(t, "the press is delivered", func() bool { return drive.get(t, "P101/Start") == true })
 	drive.set(t, "P101/Start", false) // a resend would set it again
 	drv := proj.Runtime.Driver.(*opcua.Driver)
-	open := false
-	drv.SetWriteGate(func() bool { return open })
+	var open atomic.Bool
+	drv.SetWriteGate(open.Load)
 	time.Sleep(150 * time.Millisecond)
-	open = true
+	open.Store(true)
 	time.Sleep(700 * time.Millisecond)
 	if drive.get(t, "P101/Start") == true {
 		t.Fatal("the held press was sent again after the gate reopened")
