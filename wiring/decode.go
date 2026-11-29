@@ -112,6 +112,16 @@ func (m *Member) UnmarshalYAML(n *yaml.Node) error {
 			if err := v.Decode(&m.Event); err != nil {
 				return fmt.Errorf("line %d: event: must be true or false", v.Line)
 			}
+		case "read", "write":
+			a, err := addrOverride(k, v)
+			if err != nil {
+				return err
+			}
+			if k == "read" {
+				m.Read = a
+			} else {
+				m.Write = a
+			}
 		case "unit":
 			m.Unit = v.Value
 		case "desc":
@@ -132,6 +142,41 @@ func (m *Member) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("line %d: a member has one kind, and this one gives %s", n.Line, strings.Join(kinds, " and "))
 	}
 	return nil
+}
+
+// addrOverride reads a both: member's read: or write: (Member.Read): a
+// scalar (the driver's main address key, under "") or a mapping of the
+// driver's keys.
+func addrOverride(k string, v *yaml.Node) (map[string]any, error) {
+	if v.Kind != yaml.MappingNode {
+		val, err := scalarAny(v)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %s: %w", v.Line, k, err)
+		}
+		if val == nil {
+			return nil, fmt.Errorf("line %d: %s: is empty: give the address, or the driver's keys as a mapping", v.Line, k)
+		}
+		return map[string]any{"": val}, nil
+	}
+	kv, err := mapping(v, k)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		val, err := scalarAny(kv[i+1])
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %s.%s: %w", kv[i+1].Line, k, kv[i].Value, err)
+		}
+		if _, dup := out[kv[i].Value]; dup {
+			return nil, fmt.Errorf("line %d: %s.%s is given twice", kv[i].Line, k, kv[i].Value)
+		}
+		out[kv[i].Value] = val
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("line %d: %s: is empty: give the address, or the driver's keys as a mapping", v.Line, k)
+	}
+	return out, nil
 }
 
 // UnmarshalYAML reads `{driver: modbus, endpoint: "{endpoint}", ...}`.
@@ -265,7 +310,7 @@ func (p *Param) UnmarshalYAML(n *yaml.Node) error {
 // TestSchemaWiringKeys), and TestKeyListsMatchTheDecoders holds each list to
 // its decoder, so neither can drift from the other.
 var (
-	MemberKeys = []string{"from", "to", "both", "memory", "expr", "readback", "event", "unit", "desc"}
+	MemberKeys = []string{"from", "to", "both", "memory", "expr", "readback", "event", "read", "write", "unit", "desc"}
 	SourceKeys = []string{"driver", "offline-alarm"}
 	FillKeys   = []string{"from", "member"}
 	ParamKeys  = []string{"default", "publish"}

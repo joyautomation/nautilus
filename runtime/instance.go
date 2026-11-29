@@ -240,7 +240,10 @@ func (r *Runtime) Instances() map[string]InstanceDef {
 // A driver delivers an instance's from: and both: members either one by one,
 // under the member's full path ("P101.Speed", which mixes freely across the
 // children of an io.Multi), or as the whole struct under the instance's name,
-// from which only those members are taken. A value of another shape, or one a
+// from which only those members are taken. A type that extends another
+// (STRUCT EXTENDS) may instead be delivered a value of its base under the
+// instance's name: the base's members are the type's first, so they are
+// matched by name to those and only they are taken (a fill, #1458 slice 12). A value of another shape, or one a
 // member cannot hold, is not delivered: it is counted, and the instance's
 // quality is Bad until a delivery lands.
 //
@@ -276,6 +279,9 @@ type knode struct {
 	hasDel   bool // some leaf beneath is delivered
 	allDel   bool // every leaf beneath is delivered
 	hasCarry bool // some leaf beneath is memory or a command (a takeover carries it)
+	// extends: the root of a type declared STRUCT EXTENDS another, which a
+	// fill may deliver a value of its base to (mergeBase).
+	extends bool
 }
 
 // pick chooses the leaves a merge takes from its source.
@@ -448,6 +454,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 	sort.Strings(paths)
 	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf, subsets: copySubsets(d.Instance.Subsets), sets: d.Instance.onlineSets(), members: make(map[string]MemberDef, len(paths))}
 	in.root = buildShape(t, "", "")
+	in.root.extends = t.Struct.Base != ""
 	declared := map[*knode]string{}
 	for _, p := range paths {
 		m := d.Instance.Members[p]
@@ -697,6 +704,36 @@ func mergeLeaves(n *knode, base, src ir.Value, p pick) (ir.Value, bool) {
 	return res, true
 }
 
+// mergeBase is mergeLeaves for a fill of an extended type (STRUCT EXTENDS,
+// #1458 slice 12): src is a value of the base, whose members are the
+// type's first members, in order (the flattening puts them first), and
+// only those are merged. n is how many. ok is false when src is no struct
+// shorter than the type, when its member names are not the type's first
+// ones, or when a member's shape differs: then nothing is taken, as for a
+// value of another shape.
+func mergeBase(root *knode, base, src ir.Value) (ir.Value, int, bool) {
+	n := len(src.Fld)
+	if !root.extends || root.names == nil || src.Kind != ir.TypeStruct || src.Struct == nil || base.Kind != ir.TypeStruct ||
+		n == 0 || n >= len(root.kids) || len(base.Fld) != len(root.kids) || len(src.Struct.Fields) != n {
+		return base, 0, false
+	}
+	out := make([]ir.Value, len(base.Fld))
+	copy(out, base.Fld)
+	for i := range n {
+		if !ir.SameName(src.Struct.Fields[i].Name, root.names[i]) {
+			return base, 0, false
+		}
+		v, ok := mergeLeaves(&root.kids[i], base.Fld[i], src.Fld[i], pickDelivered)
+		if !ok {
+			return base, 0, false
+		}
+		out[i] = v
+	}
+	res := base
+	res.Fld = out
+	return res, n, true
+}
+
 // valueAt walks v along a key's positions, for the unchanged-leaf check.
 func valueAt(v ir.Value, idx []int) (ir.Value, bool) {
 	cur := v
@@ -761,6 +798,16 @@ func (t *Tags) deliverLocked(in *instInfo, vals map[string]any) {
 				for i := range in.got {
 					in.got[i].Store(true)
 					now[i] = true
+				}
+			} else if m, n, ok := mergeBase(&in.root, nv, v); ok {
+				// A fill of an extended type delivers its base: only the
+				// keys among the base's members came with it.
+				nv, changed, dropped = m, true, false
+				for i, k := range in.keys {
+					if len(k.idx) > 0 && k.idx[0] < n {
+						in.got[i].Store(true)
+						now[i] = true
+					}
 				}
 			}
 		}

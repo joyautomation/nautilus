@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,8 +62,8 @@ func (t *Tags) instanceKeysClaimed(d nio.Driver) error {
 			problems = append(problems, fmt.Sprintf("instance %s: %s %s (pushed as %q) reaches no driver: no driver takes %q as an output, so every write to it would be dropped%s",
 				in.name, what, l.node.path, l.key, l.key, near(l.key, outs)))
 		}
-		for _, k := range in.keys {
-			if ins[k.key] || ins[in.name] {
+		for i, k := range in.keys {
+			if ins[k.key] || ins[in.name] || in.deliveredWithin(i, ins) {
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("instance %s: member %s (delivered as %q) comes from no driver: no driver delivers %q, so it would never be read%s",
@@ -139,4 +140,16 @@ func near(key string, names map[string]bool) string {
 		}
 	}
 	return ""
+}
+
+// deliveredWithin: key i is nested in another key a driver delivers (a both:
+// member inside a struct member filled whole, "M1.Plc.SpeedSP" in
+// "M1.Plc"), so it comes with that delivery.
+func (in *instInfo) deliveredWithin(i int, ins map[string]bool) bool {
+	for j, sub := range in.sub {
+		if j != i && ins[in.keys[j].key] && slices.Contains(sub, i) {
+			return true
+		}
+	}
+	return false
 }

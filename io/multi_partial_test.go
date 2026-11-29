@@ -83,3 +83,27 @@ func TestMultiPartialWriteTwoFail(t *testing.T) {
 		t.Errorf("the zero value: Taken = %v, Error = %q; want false and a message", zero.Taken("Acmd"), zero.Error())
 	}
 }
+
+// recordForget records the outputs it is told to forget.
+type recordForget struct {
+	named
+	forgot *[]string
+}
+
+func (r recordForget) ForgetOutput(name string) { *r.forgot = append(*r.forgot, name) }
+
+// ForgetOutput reaches the child that owns the output, and no other.
+func TestMultiForgetOutputRoutes(t *testing.T) {
+	var fa, fb []string
+	a := recordForget{named: named{Memory: NewMemory(), outs: []string{"Acmd"}}, forgot: &fa}
+	b := recordForget{named: named{Memory: NewMemory(), outs: []string{"Bcmd"}}, forgot: &fb}
+	m, err := NewMulti(NamedDriver{Name: "a", Driver: a}, NamedDriver{Name: "b", Driver: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ForgetOutput("Bcmd")
+	m.ForgetOutput("Nobody")
+	if len(fa) != 0 || len(fb) != 1 || fb[0] != "Bcmd" {
+		t.Errorf("forgot a=%v b=%v, want only b's Bcmd", fa, fb)
+	}
+}
