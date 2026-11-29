@@ -255,3 +255,42 @@ func TestEventPressAndReleaseInOneOutageSendNoLateEdge(t *testing.T) {
 		t.Fatalf("%d TRUE writes reached the coil: a press raised during the outage went out late", n)
 	}
 }
+
+// A press raised after the source reports connected but before the driver
+// primes it was raised while the device was reachable: it goes out, and it
+// is not counted or logged as dropped. The hook writes it in exactly that
+// gap, so the test does not depend on scheduling (#1521). The press raised
+// while offline, before the connect, is still dropped.
+func TestEventCommandRaisedAfterConnectedIsSent(t *testing.T) {
+	srv := newSlave(t)
+	m := Manifest{
+		Sources: []Source{fastSource("DEV", srv.Addr())},
+		Tags:    []TagBinding{{Name: "P1.Cmd.Start", Source: "DEV", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true}},
+	}
+	logs := &syncBuf{}
+	d, err := New(m, WithScanRate(15*time.Millisecond),
+		WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	testHookAfterConnected = func(string) {
+		once.Do(func() {
+			// the source already reports connected here
+			if st := d.Health().Sources[0].State; st != "connected" {
+				t.Errorf("state in the gap = %q, want connected", st)
+			}
+			_ = d.WriteOutputs(nio.Values{"P1.Cmd.Start": false})
+			_ = d.WriteOutputs(nio.Values{"P1.Cmd.Start": true})
+		})
+	}
+	t.Cleanup(func() { testHookAfterConnected = nil })
+	startDriver(t, d)
+	waitFor(t, "the press raised just after connected reaches the device", func() bool { return srv.Unit(1).Coil(1) })
+	if got := d.Health().Sources[0].DroppedEvents; got != 0 {
+		t.Errorf("DroppedEvents = %d, want 0", got)
+	}
+	if n := strings.Count(logs.String(), "event command dropped"); n != 0 {
+		t.Errorf("logged a drop:\n%s", logs.String())
+	}
+}
