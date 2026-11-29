@@ -168,6 +168,7 @@ func TestOPCUAInstanceEndToEnd(t *testing.T) {
 	})
 	eventually(t, "the companion says the server answers", func() bool { return rt.Tags().Bool("P101__Online") })
 
+	pastFirstScans(t, rt)
 	if err := rt.Tags().SetPath("Demand", true); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +192,7 @@ func TestOPCUAInstanceServerRestart(t *testing.T) {
 	proj := uaPumpProject(t, drive.url)
 	rt := startWired(t, proj)
 	eventually(t, "online", func() bool { return rt.Tags().Bool("P101__Online") })
+	pastFirstScans(t, rt)
 	if err := rt.Tags().SetPath("Demand", true); err != nil {
 		t.Fatal(err)
 	}

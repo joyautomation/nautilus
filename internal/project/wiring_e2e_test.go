@@ -68,6 +68,17 @@ func startWired(t *testing.T, proj *Project) *runtime.Runtime {
 	return rt
 }
 
+// pastFirstScans waits until the runtime has finished two scans: an event:
+// leaf takes the first value it shows as its baseline (design §2.3), so a
+// press made before a scan has shown the leaf at rest is no press but the
+// baseline, and is rightly never sent (#1521: the flake was this race, not a
+// dropped command; seen as 2 of 224 parallel -race runs).
+func pastFirstScans(t *testing.T, rt *runtime.Runtime) {
+	t.Helper()
+	start := rt.Stats().Count
+	eventually(t, "two scans have run", func() bool { return rt.Stats().Count >= start+2 })
+}
+
 // A Modbus instance end to end (#1458 slice 5), through the real Modbus
 // driver against a slave standing in for the drive: its from: members read
 // the device into the one struct tag, a program's command reaches the coil,
