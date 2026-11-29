@@ -687,6 +687,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		fmt.Printf("%s: warning: devices: rows are declared but there is no alarms: section, so a device that stops answering raises nothing (add `alarms: {}` to get the devices' comms-loss and profile alarms)\n", loc.file)
 	}
+	// The same for the instances: their connections' comms-loss alarms and
+	// the wirings' alarms are alarms like the rest.
+	if wiredConnections(proj.Wired()) && proj.Alarms == nil {
+		warns++
+		fmt.Printf("%s: warning: instances read devices or their wirings declare alarms, but there is no alarms: section, so nothing is raised (add `alarms: {}` to get the instances' comms-loss and wiring alarms)\n", loc.file)
+	}
 
 	// The Siemens writer's rules, on the project it would write.
 	if target == "siemens" {
@@ -1619,4 +1625,15 @@ func blockLocation(w st.InstanceWrite, res checkResult, mapLine func(int) int) s
 		return fmt.Sprintf("%s:%d", sg.Path, line)
 	}
 	return ""
+}
+
+// wiredConnections says whether any instance reads or writes a device or
+// has a wiring alarm: what an alarms: section would raise.
+func wiredConnections(set *wirebind.Set) bool {
+	for _, in := range set.InstancesList() {
+		if len(in.Conns) > 0 || len(in.Alarms) > 0 {
+			return true
+		}
+	}
+	return false
 }

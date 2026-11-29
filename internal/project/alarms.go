@@ -298,22 +298,28 @@ func (p *Project) AlarmDefs(rt *runtime.Runtime) ([]alarm.Def, error) {
 // alarmDefsTuned is AlarmDefs with the overlay's account: the rows applied
 // and the ids no alarm has (CheckAlarms refuses those; a start logs them).
 //
-// The devices' comms-loss alarms (deviceCommsAlarms) are tuned by the same
-// overlay: comms returns them with their delays applied, and an overlay row
-// naming one is not a missing id.
-func (p *Project) alarmDefsTuned(rt *runtime.Runtime) (defs, comms []alarm.Def, applied []AlarmTuning, missing []string, err error) {
+// The system alarms beside them (the devices' and the instances' comms-loss
+// alarms, the input read; composeAlarmSet) are tuned by the same overlay: sys
+// returns them with their delays applied, and an overlay row naming one is
+// not a missing id.
+func (p *Project) alarmDefsTuned(rt *runtime.Runtime) (defs []alarm.Def, sys []SystemAlarm, applied []AlarmTuning, missing []string, err error) {
 	if p.Alarms == nil {
 		return nil, nil, nil, nil, nil
 	}
-	defs, err = p.Alarms.alarmConfig().ComposeAfter(p.deviceAlarmFiles(), p.deviceAlarmRules(), p.alarmTagInfo(rt))
+	set, err := p.composeAlarmSet(rt)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	for _, sa := range p.deviceCommsAlarms(rt) {
-		comms = append(comms, sa.Def)
+	all := append([]alarm.Def(nil), set.defs...)
+	for _, s := range set.sys {
+		all = append(all, s.Def)
 	}
-	all, applied, missing := p.Alarms.tuneDefs(append(append([]alarm.Def(nil), defs...), comms...))
-	return all[:len(defs)], all[len(defs):], applied, missing, nil
+	all, applied, missing = p.Alarms.tuneDefs(all)
+	sys = make([]SystemAlarm, len(set.sys))
+	for i, s := range set.sys {
+		sys[i] = SystemAlarm{Def: all[len(set.defs)+i], Active: s.Active} // with the overlay's delays
+	}
+	return all[:len(set.defs)], sys, applied, missing, nil
 }
 
 // deviceAlarmFiles are the alarms the project's devices raise by default
@@ -410,19 +416,7 @@ func (p *Project) deviceCommsAlarms(rt *runtime.Runtime) []SystemAlarm {
 				}
 			}
 		}
-		out = append(out, SystemAlarm{
-			Def: def,
-			Active: func() bool {
-				// Fails active: a companion that is missing or not a BOOL
-				// (a device that never answered since boot, whose typed
-				// input has not been delivered) is a device not known to be
-				// answering, and its own alarms are suppressed meanwhile
-				// (enable: reads the same tag), so this one must raise.
-				v, ok := rt.Tags().ReadPath(online)
-				b, isBool := v.(bool)
-				return !(ok && isBool && b)
-			},
-		})
+		out = append(out, commsAlarm(rt, def.ID, def.Tag, online, def.Name, def.Equipment, def.Priority, def.OnDelay, def.Notes))
 	}
 	return out
 }
@@ -506,9 +500,11 @@ func (p *Project) CheckAlarms(rt *runtime.Runtime) (defs []alarm.Def, errs, warn
 		return nil, nil, nil, nil
 	}
 	tags := p.alarmTagInfo(rt)
-	if defs, err = p.Alarms.alarmConfig().ComposeAfter(p.deviceAlarmFiles(), p.deviceAlarmRules(), tags); err != nil {
+	set, err := p.composeAlarmSet(rt)
+	if err != nil {
 		return nil, nil, nil, err
 	}
+	defs = set.defs
 	// A device that raises no comms-loss alarm and suppresses its other
 	// alarms when it drops is a quiet failure: the row asked for it, and
 	// check says so every time.
@@ -516,6 +512,9 @@ func (p *Project) CheckAlarms(rt *runtime.Runtime) (defs []alarm.Def, errs, warn
 		if row.OfflineAlarm != nil && row.OfflineAlarm.Off {
 			warns = append(warns, fmt.Sprintf("device %s: offline-alarm is off: when it stops answering nothing is raised, and the device's own alarms are suppressed meanwhile", row.Name))
 		}
+	}
+	if p.wiredAlarms != nil {
+		warns = append(warns, p.wiredAlarms.offWarns...)
 	}
 	// The overlay: every row's id must be an alarm of the project (a renamed
 	// alarm leaves a dead row that tunes nothing), and a delay shorter than
@@ -525,11 +524,17 @@ func (p *Project) CheckAlarms(rt *runtime.Runtime) (defs []alarm.Def, errs, warn
 	for _, d := range defs {
 		byIDDef[d.ID] = d
 	}
-	for _, sa := range p.deviceCommsAlarms(rt) { // the overlay tunes these too
+	for _, sa := range set.sys { // the overlay tunes these too
 		byIDDef[sa.Def.ID] = sa.Def
 	}
 	for _, t := range p.Alarms.TuningRows {
 		d, ok := byIDDef[t.ID]
+		if !ok && set.off[t.ID] {
+			// The project turned the alarm off (an instance's alarms: or
+			// offline-alarm: false): the row tunes nothing, and that is said.
+			warns = append(warns, fmt.Sprintf("alarms.tuning %s: %s is turned off in the wiring, so its row tunes nothing", p.Alarms.Tuning, t.ID))
+			continue
+		}
 		if !ok {
 			errs = append(errs, fmt.Sprintf("alarms.tuning %s: no alarm has the id %q", p.Alarms.Tuning, t.ID))
 			continue
@@ -776,7 +781,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 	if p.Alarms == nil {
 		return nil, nil
 	}
-	defs, commsDefs, applied, missing, err := p.alarmDefsTuned(rt)
+	defs, comms, applied, missing, err := p.alarmDefsTuned(rt)
 	if err != nil {
 		return nil, err
 	}
@@ -784,7 +789,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		log = slog.Default()
 	}
 	for _, id := range missing {
-		log.Warn("alarm tuning: no alarm has this id; its row is skipped (naut check refuses it)", "id", id)
+		log.Warn("alarm tuning: no alarm has this id; its row is skipped (naut check refuses it, or warns when the wiring turned the alarm off)", "id", id)
 	}
 	tuned := make([]alarm.Tuned, 0, len(applied))
 	for _, t := range applied {
@@ -792,11 +797,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 	}
 	tags := rt.Tags()
 	read := tags.ReadPath
-	comms := p.deviceCommsAlarms(rt)
-	for i := range comms {
-		comms[i].Def = commsDefs[i] // with the overlay's delays
-	}
-	sys = append(comms, sys...)
+	sys = append(comms, sys...) // comms carry the overlay's delays
 	if len(sys) > 0 {
 		conds := make(map[string]func() bool, len(sys))
 		for _, a := range sys {

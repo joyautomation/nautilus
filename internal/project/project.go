@@ -129,10 +129,13 @@ type Manifest struct {
 	exprShadows []string `yaml:"-"`
 	// wiringWarnings: what naut check says about the instances'
 	// connections (wiredWarnings).
-	wiringWarnings []string         `yaml:"-"`
-	plant          *plant.Plant     `yaml:"-"`
-	Sparkplug      *SparkplugConfig `yaml:"sparkplug"`
-	OPCUA          *OPCUAConfig     `yaml:"opcua"`
+	wiringWarnings []string `yaml:"-"`
+	// wiredAlarms are the instances' alarms and comms-loss alarms
+	// (wiredAlarmsOf); nil without instances.
+	wiredAlarms *wiredAlarmSet   `yaml:"-"`
+	plant       *plant.Plant     `yaml:"-"`
+	Sparkplug   *SparkplugConfig `yaml:"sparkplug"`
+	OPCUA       *OPCUAConfig     `yaml:"opcua"`
 	// Channels are the communication channels the programs' READ and
 	// WRITE blocks name by ID (IEC 61131-5): one peer each, reached by one
 	// protocol. A driver moves the same tags every scan; a channel moves
@@ -1333,6 +1336,8 @@ type Project struct {
 	exprShadows []string
 	// wiringWarnings: how the instances' connections connect (warnings).
 	wiringWarnings []string
+	// wiredAlarms: the instances' alarms and comms-loss alarms.
+	wiredAlarms *wiredAlarmSet
 	// Plant is the plant model (plant:), nil when the manifest has none.
 	Plant *plant.Plant
 
@@ -2149,6 +2154,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		wired:           m.wired,
 		exprShadows:     m.exprShadows,
 		wiringWarnings:  m.wiringWarnings,
+		wiredAlarms:     m.wiredAlarms,
 		Plant:           m.plant,
 		OPCUA:           m.OPCUA,
 		Retain:          m.Retain,

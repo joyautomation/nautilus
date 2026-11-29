@@ -299,13 +299,75 @@ instance has a command or a reading no driver binds does not start; the
 error names the member and its key (`P101.Cmd.Start`). A write the drivers
 of a multi-driver set do not claim is logged once, naming its key.
 
+## Alarms
+
+A wiring's `alarms:` puts an alarm on a member of every instance, with the
+fields a device profile's alarm takes; `name:` and `notes:` may use the
+params, `{name}` and `{desc}` (the instance's desc, else its name). An
+alarm watches a top-level BOOL member: a reading (`from:`), an `expr:` or a
+`memory:` member, never a `to:` command. For one inside a struct, add a
+top-level member that mirrors it (`Overload: { expr: "Faults.Overload" }`)
+and alarm that.
+
+```yaml
+wirings:
+  - type: Pump
+    # ...
+    alarms:
+      - { member: Fault, name: "{desc} fault", priority: high, on-delay: 2s, class: drive }
+instances:
+  - { name: P101, type: Pump, desc: Inlet pump, params: { endpoint: 192.0.2.10 } }
+  - { name: P102, type: Pump, params: { endpoint: 192.0.2.11 },
+      alarms: { Fault: { priority: low } }, offline-alarm: { on-delay: 30s } }
+```
+
+Each alarm is a rule over the instance's member (`P101.Fault`), read after
+the project's own `alarms:` rules, so a project rule on the member wins. A
+hand-written `alarms: defs:` entry with the same id is a duplicate (as for a
+`devices:` row): turn the wiring's off on the instance
+(`alarms: { Fault: false }`) to replace it.
+It is held off while the connection the member comes from does not answer:
+a `from:` member by its connection's companion, an `expr:` by the one
+connection it reads (through the expressions it reads; a `devices:` row
+counts as one), or by `<Instance>__Online` when it reads several of one
+instance's. That is the AND of every connection of the instance, so an
+expression over two of three is held off while the third is down too (the
+third's comms-loss alarm says so). An alarmed expression that reads the
+connections of two instances or devices is refused: no one tag says both
+answer. A plain project tag a driver fills is not a connection here: an
+expression over one is not held off when that driver stops. A `memory:`
+member's alarm is never held off.
+
+What is held off is said: each connection raises a comms-loss alarm while
+it does not answer, high priority, class `comms`, after 5 s, and also when
+it has never answered since the start. It is `<Instance>__Offline` for an
+instance's only connection, `<Instance>_<source>__Offline` for one of
+several, and `<driver>__Offline` once for a shared OPC UA session, however
+many instances read it.
+
+An instance tunes its alarms with `alarms:` (a member's `name`, `notes`,
+`priority`, `on-delay`, `class`, or `false` to turn it off) and its own
+connections' comms-loss alarm with `offline-alarm:` (`false`,
+`{priority, on-delay}`, or those by source name). A shared session's alarm
+is tuned on the wiring's source (`ua: { driver: plant-ua, offline-alarm:
+{ on-delay: 30s } }`), the same in every wiring that names it. The order is:
+the wiring, then the instance's tuning, then the alarm tuning overlay
+(`alarms: { tuning: <file> }`), whose delays win over both; a turned-off
+alarm has no id, so an overlay row for it is a `naut check` warning. As for
+`devices:` rows, nothing is raised without an `alarms:` section, and
+`naut check` warns.
+
+Beside them, while the runtime's input read fails, the system alarm
+`nautilus.input-read` is raised: every driver's values, and the alarms on
+them, are held at their last reading (one driver down fails the read for
+all today, #1502). The error is the scan stats' `lastIOError` (`/api/state`) and the log's.
+
 ## Not yet
 
 | Refused today | Arrives with |
 |---|---|
 | `memory:` retained across a restart (accepted, but `naut check` warns: it starts from its initial value) | slice 6 |
 | `set:` on an instance | slice 6 |
-| wiring `alarms:`, instance `alarms:` and `offline-alarm:` | slice 9b |
 | `fill:` and `both:` (EtherNet/IP) | slice 12 |
 | the Sparkplug host | slice 14 |
 | the IT drivers | slice 15 |

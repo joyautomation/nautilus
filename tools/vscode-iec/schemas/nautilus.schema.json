@@ -1119,6 +1119,26 @@
         "driver": {
           "type": "string",
           "description": "A `drivers:` entry's name, or a driver type when the project has exactly one of it."
+        },
+        "offline-alarm": {
+          "description": "A shared OPC UA session only (no endpoint of its own): tune its one comms-loss alarm, `false` or `{priority, on-delay}`. An instance's own connections are tuned on the instance.",
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "priority": {
+                  "type": "string"
+                },
+                "on-delay": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
         }
       },
       "additionalProperties": true,
