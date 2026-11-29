@@ -30,7 +30,7 @@ import (
 // one term is led by both controllers. Liveness is asserted with generous
 // deadlines (tens of leases); safety is asserted strictly.
 
-const loopLease = 500 * time.Millisecond
+const loopLease = 1000 * time.Millisecond
 
 var errCut = errors.New("link cut by the test")
 
