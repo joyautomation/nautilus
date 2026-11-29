@@ -28,6 +28,10 @@ import (
 //     goes out. On an ask, a resume or a swap the baseline is the value the
 //     leaf showed at the push before, so a change made on that very scan is
 //     still a change.
+//     An outside write or force of an event: leaf that lands before a push
+//     has shown it in this leadership would be taken as that baseline and
+//     lost: it is refused with ErrNotRunning ("try again"), 503 over HTTP
+//     and BadInvalidState over OPC UA.
 //   - A both: leaf is the peer's. It is not handed over before it has been
 //     delivered in this leadership, and then only once something has written
 //     it. The push hands what was written, even if a delivery came between
@@ -55,6 +59,12 @@ import (
 // read in this leadership. The servers answer it as any refused write.
 // Experimental, as InstanceTag is.
 var ErrNotDelivered = fmt.Errorf("not read from the peer yet")
+
+// ErrNotRunning: a write to an event: member before the first scan of this
+// leadership has shown it. That scan takes the member's first value as its
+// baseline, so a press made now would be absorbed as the baseline and never
+// sent; the write is refused instead, and the press can be made again.
+var ErrNotRunning = fmt.Errorf("not running yet, try again")
 
 // pushLeaf is one to: or both: leaf and its push state.
 type pushLeaf struct {
@@ -362,6 +372,46 @@ func writtenPaths(value any) []string {
 	return out
 }
 
+func notRunningErr(key string) error {
+	return fmt.Errorf("%s is an event: member and no scan has shown it in this leadership yet, so a write now could be taken as its baseline and lost: %w", key, ErrNotRunning)
+}
+
+// eventNotRunningErr is the force's counterpart: a force of an event: leaf
+// before a scan has shown it is absorbed the same way. Caller holds t.mu.
+func (t *Tags) eventNotRunningErr(path string, value any) error {
+	root, segs := ir.SplitAddress(path)
+	in := t.instanceOf(root)
+	if in == nil || len(in.push) == 0 {
+		return nil
+	}
+	for _, p := range writtenPaths(value) {
+		chain, ok := in.walk(append(append([]string(nil), segs...), ir.PathSegments(p)...))
+		if !ok {
+			continue
+		}
+		c := chain[len(chain)-1].canon
+		for i := range in.push {
+			l := &in.push[i]
+			if l.event && (!l.based || in.eventHold) && (c == "" || pathUnder(l.node.canon, c)) {
+				return notRunningErr(l.key)
+			}
+		}
+	}
+	return nil
+}
+
+// holdEvents marks every instance's event: baselines stale: the controller
+// stepped down, and a later write is not safe until a push has looked again.
+func (t *Tags) holdEvents() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, in := range t.instList {
+		if len(in.push) > 0 {
+			in.eventHold = true
+		}
+	}
+}
+
 // notDeliveredErr refuses an outside write that would set a both: leaf whose
 // peer value has not been read in this leadership. Caller holds t.mu.
 func (in *instInfo) notDeliveredErr(segs []string, value any) error {
@@ -375,6 +425,9 @@ func (in *instInfo) notDeliveredErr(segs []string, value any) error {
 			l := &in.push[i]
 			if l.both && !in.lead[l.dkey] && (c == "" || pathUnder(l.node.canon, c)) {
 				return fmt.Errorf("%s has not been read from the peer yet: a both: member takes a write once its driver has delivered it: %w", l.key, ErrNotDelivered)
+			}
+			if l.event && (!l.based || in.eventHold) && (c == "" || pathUnder(l.node.canon, c)) {
+				return notRunningErr(l.key)
 			}
 		}
 	}
@@ -528,10 +581,11 @@ func (t *Tags) instancePush(out nio.Values) bool {
 		if !ok {
 			continue
 		}
-		if !all && in.pushLooked && tv.gen == in.pushGen {
+		if !all && in.pushLooked && tv.gen == in.pushGen && !in.eventHold {
 			continue
 		}
 		in.pushLooked, in.pushGen = true, tv.gen
+		in.eventHold = false
 		for i := range in.push {
 			l := &in.push[i]
 			cur, ok := valueAt(tv.v, l.idx)

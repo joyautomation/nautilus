@@ -293,6 +293,11 @@ func (t *Tags) forceGen(addr string, v any, strict, ifFree bool) (uint64, string
 			return 0, "", fmt.Errorf("%s: %w (as %s)", addr, ErrAlreadyForced, f)
 		}
 	}
+	// The lenient force is the acceptance runner's, which sets up a test's
+	// state before any scan: no operator presses through it.
+	if err := t.eventNotRunningErr(addr, v); strict && err != nil {
+		return 0, "", err
+	}
 	if tv.v.Kind == ir.TypeFB {
 		return 0, "", fmt.Errorf("tag %s is a function-block instance — force one of its pins' tags instead", root)
 	}
