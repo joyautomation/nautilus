@@ -6,6 +6,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -252,7 +253,24 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 	for _, in := range set.Instances {
 		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}}
 		for _, mem := range in.Members {
-			def.Members[mem.Path] = runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			md := runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			if mem.Kind == wiring.Both {
+				// The in-flight hold (design §8): three polls of the class
+				// the member is read in, and the companion of its
+				// connection, whose return re-arms a refused write.
+				for _, c := range in.Conns {
+					if c.Source != mem.Source {
+						continue
+					}
+					if c.Shared {
+						md.Online = m.sharedCompanion(c)
+					} else {
+						md.Online = c.Online()
+					}
+					md.AcceptWithin = 3 * m.bothPollRate(in, mem, c)
+				}
+			}
+			def.Members[mem.Path] = md
 		}
 		if len(in.Conns) > 1 {
 			// Several connections: each keeps its own companion, and
@@ -261,7 +279,7 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 			def.Online = in.Name + "__Online"
 			for _, c := range in.Conns {
 				if c.Shared {
-					name := m.sharedOPCUACompanion(c.Driver)
+					name := m.sharedCompanion(c)
 					if ir.SameName(name, def.Online) {
 						return nil, fmt.Errorf("instance %s: source %s shares driver %s, whose companion %s is the name of the instance's combined companion: rename the driver", in.Name, c.Source, c.Driver, name)
 					}
@@ -282,15 +300,20 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 				// The driver's own companion, one for every instance on it:
 				// declared here unless the project (an import's tag file)
 				// or another instance already did.
-				name := m.sharedOPCUACompanion(c.Driver)
+				name := m.sharedCompanion(c)
+				declared := false
 				for _, t := range m.Tags {
-					if ir.SameName(t.Name, name) && (!strings.EqualFold(t.Role, "input") || !strings.EqualFold(t.Type, "BOOL")) {
-						return nil, fmt.Errorf("instance %s: its shared OPC UA session's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, name, t.Role, t.Type)
+					if !ir.SameName(t.Name, name) {
+						continue
 					}
+					if !strings.EqualFold(t.Role, "input") || !strings.EqualFold(t.Type, "BOOL") && t.Type != "" {
+						return nil, fmt.Errorf("instance %s: its shared connection's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, name, t.Role, t.Type)
+					}
+					declared = true // an import's tag file declares the eip companion
 				}
-				if _, dup := taken[ir.NameKey(name)]; !dup {
-					taken[ir.NameKey(name)] = "the shared OPC UA session's companion"
-					out = append(out, TagConfig{Name: name, Role: "input", Type: "BOOL", Desc: c.Driver + ": the OPC UA server answers"})
+				if _, dup := taken[ir.NameKey(name)]; !dup && !declared {
+					taken[ir.NameKey(name)] = "the shared connection's companion"
+					out = append(out, TagConfig{Name: name, Role: "input", Type: "BOOL", Desc: c.Driver + ": " + sharedWhat(c) + " answers"})
 				}
 				continue
 			}
@@ -412,7 +435,63 @@ func withWired(configs, raw []DriverConfig, set *wirebind.Set) ([]DriverConfig, 
 			out[at].wired = set
 		}
 	}
+	out, err := withWiredEIP(out, set)
+	if err != nil {
+		return nil, err
+	}
 	return withWiredOPCUA(out, raw, set)
+}
+
+// withWiredEIP hands each EtherNet/IP instance connection to the eip driver
+// its source names (#1458 slice 12): a drivers: entry by name, or, by the
+// type eip, the project's one eip driver. The source shares that entry's
+// controller connection, so the entry must exist: unlike a Modbus bus, an
+// eip driver needs its host and its imported manifest.
+func withWiredEIP(out []DriverConfig, set *wirebind.Set) ([]DriverConfig, error) {
+	names := driverNames(out)
+	for _, in := range set.Instances {
+		for _, c := range in.Conns {
+			if c.DriverType != "eip" {
+				continue
+			}
+			at, err := eipEntry(out, names, c.Driver)
+			if err != nil {
+				return nil, fmt.Errorf("instance %s: source %s: %w", in.Name, c.Source, err)
+			}
+			out[at].wired = set
+			out[at].wiredByType = out[at].wiredByType || strings.EqualFold(c.Driver, "eip")
+		}
+	}
+	return out, nil
+}
+
+// eipEntry is the eip entry a source's driver: names: by name, or by the
+// type when the project has exactly one.
+func eipEntry(configs []DriverConfig, names []string, drv string) (int, error) {
+	for i, n := range names {
+		if strings.EqualFold(n, drv) && configs[i].Name != "" {
+			if !strings.EqualFold(configs[i].Type, "eip") {
+				return 0, fmt.Errorf("driver: %s is a %s driver; an EtherNet/IP source names an eip entry", drv, configs[i].Type)
+			}
+			return i, nil
+		}
+	}
+	if !strings.EqualFold(drv, "eip") {
+		return 0, fmt.Errorf("driver: %s is not an eip entry of drivers:", drv)
+	}
+	at := -1
+	for i, c := range configs {
+		if strings.EqualFold(c.Type, "eip") {
+			if at >= 0 {
+				return 0, fmt.Errorf("driver: eip, and the project has more than one eip driver: name the drivers: entry instead")
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return 0, fmt.Errorf("driver: eip, and the project has no eip driver: add a drivers: entry with the controller's host and its imported manifest (naut eip import)")
+	}
+	return at, nil
 }
 
 // wiredOwns says whether a connection's driver: names the driver d (named
@@ -469,4 +548,67 @@ func (m *Manifest) wiringDriver(name string) (string, bool) {
 		return t, true
 	}
 	return "", false
+}
+
+// bothPollRate is how often a both: member is read: its EtherNet/IP scan
+// class (the fill's, for a member the fill brings), as the eip driver
+// resolves it from the drivers: entry: tag-classes patterns over the
+// binding's name or tag first, then the binding's own scan-class:, then
+// the entry's scan-rate (250 ms when none). Zero for another driver, which
+// leaves the runtime's default bound.
+func (m *Manifest) bothPollRate(in *wirebind.Instance, mem wirebind.Member, c wirebind.Conn) time.Duration {
+	if c.DriverType != "eip" {
+		return 0
+	}
+	configs := m.Drivers
+	if len(configs) == 0 && m.Driver.Type != "" {
+		configs = []DriverConfig{m.Driver}
+	}
+	at, err := eipEntry(configs, driverNames(configs), c.Driver)
+	if err != nil {
+		return 0
+	}
+	d := configs[at]
+	name, keys := in.Key(mem), mem.Addr
+	if mem.InFill && in.Fill != nil {
+		name, keys = in.FillKey(), in.Fill.Keys
+	}
+	tag := fmt.Sprint(keys["tag"])
+	if mem.Read != nil {
+		if v, ok := mem.Read[""]; ok {
+			tag = fmt.Sprint(v)
+		} else if v, ok := mem.Read["tag"]; ok {
+			tag = fmt.Sprint(v)
+		}
+	}
+	rate := 250 * time.Millisecond
+	if d.ScanRate > 0 {
+		rate = time.Duration(d.ScanRate)
+	}
+	class := ""
+	if v, ok := keys["scan-class"]; ok {
+		class = fmt.Sprint(v)
+	}
+	for _, cl := range sortedClassNames(d.TagClasses) {
+		for _, p := range d.TagClasses[cl] {
+			nameOK, _ := path.Match(p, name)
+			devOK, _ := path.Match(p, tag)
+			if nameOK || devOK {
+				class = cl
+			}
+		}
+	}
+	if r, ok := d.ScanClasses[class]; ok && r > 0 {
+		rate = time.Duration(r)
+	}
+	return rate
+}
+
+func sortedClassNames(m map[string][]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
