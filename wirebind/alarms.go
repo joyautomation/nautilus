@@ -155,7 +155,7 @@ func (r *resolver) offline(in *wiring.Instance, w *wiring.Wiring, out *Instance)
 		}
 	}
 	if !owns {
-		r.add(in.Pos, "instance %s: offline-alarm: tunes the connections the instance owns, and it owns none: a shared OPC UA session's one comms-loss alarm is tuned on the wiring's source (offline-alarm: on the source)", in.Name)
+		r.add(in.Pos, "instance %s: offline-alarm: tunes the connections the instance owns, and it owns none (a shared OPC UA session's one comms-loss alarm is tuned on the wiring's source instead); remove it", in.Name)
 	}
 }
 

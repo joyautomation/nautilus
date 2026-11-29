@@ -778,3 +778,82 @@ func TestOverlayRowForATurnedOffConnectionWarns(t *testing.T) {
 		t.Errorf("errs %v warns %v err %v", errs, warns, err)
 	}
 }
+
+// Two shared sessions read by two instances, one of which also owns a
+// device: an expression of the other over both sessions is held by its own
+// __Online, never by the wider instance's (whose device it does not read).
+func TestExprOverSharedSessionsPrefersItsOwnInstance(t *testing.T) {
+	proj := loadAlarmProject(t, `name: w
+tasks: [{ program: main.st }]
+drivers:
+  - { name: ua-x, type: opcua-client, endpoint: "opc.tcp://192.0.2.50:4840" }
+  - { name: ua-y, type: opcua-client, endpoint: "opc.tcp://192.0.2.51:4840" }
+wirings:
+  - type: Pump
+    sources:
+      x: { driver: ua-x }
+      y: { driver: ua-y }
+      c: { driver: modbus, endpoint: 192.0.2.1 }
+    members:
+      Running: { from: x, node: "ns=1;s={name}/A", namespace: "urn:test:plant" }
+      Fault:   { from: y, node: "ns=1;s={name}/B", namespace: "urn:test:plant" }
+      Hot:     { from: c, table: coil, address: 0 }
+  - type: Skid
+    sources:
+      x: { driver: ua-x }
+      y: { driver: ua-y }
+    members:
+      FaultA: { from: x, node: "ns=1;s={name}/A", namespace: "urn:test:plant" }
+      FaultB: { from: y, node: "ns=1;s={name}/B", namespace: "urn:test:plant" }
+      Either: { expr: "FaultA OR FaultB" }
+    alarms:
+      - { member: Either }
+instances:
+  - { name: A1, type: Pump }
+  - { name: B1, type: Skid }
+alarms: {}
+`)
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := proj.AlarmDefs(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(defs) != 1 || defs[0].ID != "B1.Either" || defs[0].Enable != "B1__Online" {
+		t.Errorf("defs %+v, want B1.Either enabled by B1__Online", defs)
+	}
+
+	// Another instance's expression over exactly the narrow instance's
+	// sessions takes the narrow one's __Online over the wider one's.
+	set := &wirebind.Set{Instances: []*wirebind.Instance{
+		{Name: "A1", Conns: []wirebind.Conn{{Source: "x", Shared: true, Driver: "x"}, {Source: "y", Shared: true, Driver: "y"}, {Source: "c", ID: "A1_c"}}},
+		{Name: "B1", Conns: []wirebind.Conn{{Source: "x", Shared: true, Driver: "x"}, {Source: "y", Shared: true, Driver: "y"}},
+			Members: []wirebind.Member{{Path: "FaultA", Kind: wiring.From, Source: "x"}, {Path: "FaultB", Kind: wiring.From, Source: "y"}}},
+		{Name: "P1", Type: "Pump", Members: []wirebind.Member{{Path: "Hot", Kind: wiring.Expr, Expr: "B1.FaultA OR B1.FaultB"}}, Alarms: []wirebind.Alarm{{Member: "Hot"}}},
+	}}
+	comp := func(c wirebind.Conn) string {
+		if c.Shared {
+			return c.Driver + "__Online"
+		}
+		return c.Online()
+	}
+	prog, _ := st.Parse(alarmTypes + "PROGRAM p\nEND_PROGRAM\n")
+	types, _ := st.Types(prog)
+	en, err := memberEnables(set, types, nil, comp)
+	if err != nil || en[ir.NameKey("P1.Hot")] != "B1__Online" {
+		t.Errorf("P1.Hot enable %q (%v), want B1__Online", en[ir.NameKey("P1.Hot")], err)
+	}
+
+	// No instance is exactly those sessions: the expression's own instance,
+	// which also owns a device, over the wider one declared before it.
+	set.Instances[1].Conns = append(set.Instances[1].Conns, wirebind.Conn{Source: "d", ID: "B1_d"})
+	set.Instances[1].Members = append(set.Instances[1].Members, wirebind.Member{Path: "Either", Kind: wiring.Expr, Expr: "FaultA OR FaultB"})
+	set.Instances[1].Type = "Skid"
+	set.Instances[1].Alarms = []wirebind.Alarm{{Member: "Either"}}
+	en, err = memberEnables(set, types, nil, comp)
+	if err != nil || en[ir.NameKey("B1.Either")] != "B1__Online" {
+		t.Errorf("B1.Either enable %q (%v), want its own B1__Online", en[ir.NameKey("B1.Either")], err)
+	}
+}

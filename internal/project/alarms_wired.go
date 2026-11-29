@@ -342,8 +342,21 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 			}
 			return true
 		}
+		// An instance whose connections are exactly these first; else the
+		// expression's own, if it covers them; else any that does. With
+		// shared sessions two instances can cover one list, and a wider
+		// other one would hold the alarm off for a connection that nothing
+		// on this instance says is down.
 		var cover *wirebind.Instance
 		if len(list) > 1 {
+			for _, in := range multi {
+				if cover == nil && within(in) && len(own[in.Name]) == len(list) {
+					cover = in
+				}
+			}
+			if cover == nil && len(u.in.Conns) > 1 && within(u.in) {
+				cover = u.in
+			}
 			for _, in := range multi {
 				if cover == nil && within(in) {
 					cover = in
