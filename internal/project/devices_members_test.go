@@ -646,6 +646,12 @@ devices:
   - { name: A, profile: ifm-al1590, endpoint: "192.0.2.5", driver: one, validate: static, points: [Port1_Pdin] }
   - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", validate: static, points: [Port1_Pdin] }
 `,
+		"a section named like the driver type, which a row names": `drivers:
+  - { type: opcua-client, name: opcua-client, security: Basic256Sha256, security-mode: Sign, pki-dir: pki, username: operator }
+devices:
+  - { name: A, profile: ifm-al1590, endpoint: "192.0.2.5", driver: opcua-client, validate: static, points: [Port1_Pdin] }
+  - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", validate: static, points: [Port1_Pdin] }
+`,
 		"sections that spell alike": `drivers:
   - { type: opcua-client, name: a-b, security: Basic256Sha256, security-mode: Sign, pki-dir: pki }
   - { type: opcua-client, name: a_b, security: Basic256Sha256, security-mode: SignAndEncrypt, pki-dir: pki }

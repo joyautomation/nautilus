@@ -350,3 +350,23 @@ func TestDevicesOPCUARowCheckSaysTheSameInMembersMode(t *testing.T) {
 		t.Errorf("naut check differs:\n tags:\n%s\n members:\n%s", tags, members)
 	}
 }
+
+// A device no program reads is not a dead tag in members mode, as it was not
+// in tags mode (an input): naut check does not say "declares state ... no
+// program binds" of the device's own struct tag.
+func TestCheckDoesNotCallAnUnreadDeviceDead(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		dir := t.TempDir()
+		opcuaProjectIn(t, dir, "10.0.0.21", members)
+		if err := os.WriteFile(filepath.Join(dir, "main.st"), []byte("PROGRAM Main\nEND_PROGRAM\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatalf("naut devices add exited %d", code)
+		}
+		out := captureStdout(t, func() int { runCheck([]string{dir}); return 0 })
+		if strings.Contains(out, `declares state "PF1"`) || strings.Contains(out, `declares input "PF1"`) {
+			t.Errorf("members %v: check calls the device dead:\n%s", members, out)
+		}
+	}
+}

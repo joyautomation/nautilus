@@ -155,6 +155,10 @@ func (d *device) wiring(name string) (wiring.Wiring, error) {
 		src.Driver = "opcua-client"
 		if d.Driver != "" {
 			src.Driver = d.Driver
+		} else {
+			// No section: the session is the device's own, security None,
+			// whatever opcua-client sections the project has.
+			src.Keys["no-template"] = true
 		}
 	default:
 		return w, fmt.Errorf("profile %s: protocol %s has no wiring", p.ID, p.Protocol)

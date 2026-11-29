@@ -17,7 +17,7 @@ import (
 // credentials and scan rate are the drivers: section the source names (its
 // template). A member's keys are the opcua manifest's columns.
 var (
-	opcuaSourceKeys = []string{"endpoint"}
+	opcuaSourceKeys = []string{"endpoint", "no-template"}
 	opcuaMemberKeys = []string{"node", "namespace", "type", "scan-class", "by-index"}
 )
 
