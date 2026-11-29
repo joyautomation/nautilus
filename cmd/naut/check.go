@@ -938,6 +938,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		if proj.Devices().IsCommand(d.Name) {
 			continue
 		}
+		// A device's struct tag is an input in tags mode (skipped above) and
+		// holds its commands in members mode: a project may read none of it.
+		if proj.Devices().Members() && proj.Devices().IsDevice(d.Name) {
+			continue
+		}
 		warns++
 		fmt.Printf("%s: warning: %s declares %s %q, which no program binds — "+
 			"dead, or a stale generated entry\n",

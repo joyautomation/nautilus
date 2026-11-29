@@ -583,6 +583,19 @@ func (s *Set) IsCommand(name string) bool {
 	return false
 }
 
+// IsDevice reports whether name is a devices: row's tag.
+func (s *Set) IsDevice(name string) bool {
+	if s == nil {
+		return false
+	}
+	for _, d := range s.devices {
+		if strings.EqualFold(d.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // memberName is the internal binding name a driver delivers a point under.
 func memberName(dev, point string) string { return dev + "." + point }
 

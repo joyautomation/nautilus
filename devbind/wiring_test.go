@@ -183,3 +183,78 @@ func TestDevicePointsCommandNames(t *testing.T) {
 		t.Errorf("members mode: %s", got)
 	}
 }
+
+// A bracketed IPv6 host with no port keeps one pair of brackets.
+func TestWiringIPv6NoPort(t *testing.T) {
+	s := wiringSet(t, Device{Name: "P1", Profile: "wp", Endpoint: "[2001:db8::5]"})
+	f, err := s.Wiring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Instances[0].Params["endpoint"]; got != "[2001:db8::5]:502" {
+		t.Errorf("endpoint param = %v", got)
+	}
+}
+
+// Two (profile, driver:) keys whose names spell alike get wirings of their
+// own, never one another's.
+func TestWiringNamesNeverCollide(t *testing.T) {
+	fsys := fstest.MapFS{
+		"profiles/wp.yaml":   {Data: []byte(wiringProfile)},
+		"profiles/wp-2.yaml": {Data: []byte(strings.Replace(strings.Replace(wiringProfile, "profile: wp", "profile: wp-2", 1), "address: 3", "address: 30", 1))},
+		"profiles/wp_2.yaml": {Data: []byte(strings.Replace(strings.Replace(strings.Replace(wiringProfile, "profile: wp", "profile: wp_2", 1), "address: 3", "address: 31", 1), "udt: x", "udt: x", 1))},
+	}
+	// Profiles of one type share a udt; give each its own so the rows resolve.
+	for id, udt := range map[string]string{"wp-2": "WPTWO", "wp_2": "WPTWOB"} {
+		fsys["profiles/"+id+".yaml"].Data = []byte(strings.Replace(string(fsys["profiles/"+id+".yaml"].Data), "protocol: modbus", "udt: "+udt+"\nprotocol: modbus", 1))
+	}
+	s, err := Resolve(fsys, []Device{
+		{Name: "A", Profile: "wp-2", Endpoint: "10.0.0.1"},
+		{Name: "B", Profile: "wp_2", Endpoint: "10.0.0.2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Wiring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Wirings) != 2 || f.Wirings[0].Name == f.Wirings[1].Name {
+		t.Fatalf("wirings %q and %q: two profiles that spell alike must not share one", f.Wirings[0].Name, f.Wirings[len(f.Wirings)-1].Name)
+	}
+	if f.Instances[0].Wiring == f.Instances[1].Wiring {
+		t.Errorf("both instances use wiring %q", f.Instances[0].Wiring)
+	}
+	if got := f.Wirings[0].Members["Status"].Addr["address"]; got != 30 {
+		t.Errorf("first wiring addresses Status at %v, want its profile's 30", got)
+	}
+	if got := f.Wirings[1].Members["Status"].Addr["address"]; got != 31 {
+		t.Errorf("second wiring addresses Status at %v, want its profile's 31", got)
+	}
+}
+
+// A param named like one the wiring layer fills in, and a derived point
+// named Cmd, are refused naming the way out.
+func TestMembersModeRefusesNameClashes(t *testing.T) {
+	for what, c := range map[string]struct{ from, to, want string }{
+		"param name":  {"params: { loc: \"x\" }", "params: { name: \"x\" }", "name"},
+		"derived Cmd": {"- { name: Tripped, from: Status, bit: 3, doc: d }", "- { name: Cmd, from: Status, bit: 3, doc: d }", "Cmd"},
+	} {
+		raw := strings.Replace(wiringProfile, c.from, c.to, 1)
+		if raw == wiringProfile {
+			t.Fatalf("%s: the fixture edit did not apply", what)
+		}
+		raw = strings.Replace(raw, "{ point: Tripped,", "{ point: Run,", 1)
+		s, err := Resolve(fstest.MapFS{"profiles/wp.yaml": {Data: []byte(raw)}}, []Device{{Name: "P1", Profile: "wp", Endpoint: "10.0.0.9"}})
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		err = s.UseMembers()
+		if err == nil {
+			_, err = s.Wiring()
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v", what, err)
+		}
+	}
+}

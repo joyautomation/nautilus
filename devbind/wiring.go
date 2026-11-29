@@ -49,6 +49,11 @@ func (s *Set) UseMembers() error {
 		if len(d.ports) > 0 || len(d.Ports) > 0 {
 			return fmt.Errorf("device %s: an IO-Link master's ports: arrive in members mode with slice 16 of #1458; keep device-commands: tags (the default) for this project", d.Name)
 		}
+		for _, dp := range d.derived {
+			if strings.EqualFold(dp.Name, CmdGroup) && hasWritable(d.points) {
+				return fmt.Errorf("device %s: derived point %s has the name of the group the device's commands are collected under (Cmd): keep device-commands: tags, or rename it in the vendored profile", d.Name, dp.Name)
+			}
+		}
 		for _, pt := range d.points {
 			if strings.EqualFold(pt.Name, CmdGroup) && hasWritable(d.points) {
 				return fmt.Errorf("device %s: point %s has the name of the group the device's commands are collected under (Cmd): keep device-commands: tags, or rename the point in the vendored profile", d.Name, pt.Name)
@@ -79,17 +84,28 @@ func (s *Set) Wiring() (*wiring.File, error) {
 		return nil, nil
 	}
 	f := &wiring.File{}
-	done := map[string]bool{}
+	// One wiring per (profile, driver: section). Names are IEC identifiers
+	// made from the id and the section, so two different keys can spell
+	// alike ("a-b", "a_b"): a taken name gets a number, never another key's
+	// wiring.
+	byKey, taken := map[string]string{}, map[string]bool{}
 	for _, d := range s.devices {
-		if !done[wiringName(d)] {
-			done[wiringName(d)] = true
-			w, err := d.wiring()
+		key := d.prof.ID + "\x00" + d.Driver
+		name, ok := byKey[key]
+		if !ok {
+			base := wiringName(d)
+			name = base
+			for n := 2; taken[strings.ToLower(name)]; n++ {
+				name = fmt.Sprintf("%s_%d", base, n)
+			}
+			byKey[key], taken[strings.ToLower(name)] = name, true
+			w, err := d.wiring(name)
 			if err != nil {
 				return nil, err
 			}
 			f.Wirings = append(f.Wirings, w)
 		}
-		in, err := d.instance()
+		in, err := d.instance(name)
 		if err != nil {
 			return nil, err
 		}
@@ -100,17 +116,20 @@ func (s *Set) Wiring() (*wiring.File, error) {
 
 // wiring is the wiring of the device's profile, for the points and derived
 // members its row selects (rows of one profile select the same).
-func (d *device) wiring() (wiring.Wiring, error) {
+func (d *device) wiring(name string) (wiring.Wiring, error) {
 	p := d.prof
 	w := wiring.Wiring{
 		Pos:     wiring.Pos{File: "devices: " + d.Name},
-		Name:    wiringName(d),
+		Name:    name,
 		Type:    p.TypeName(),
 		Params:  map[string]wiring.Param{"endpoint": {}},
 		Sources: map[string]wiring.Source{},
 		Members: map[string]wiring.Member{},
 	}
 	for k, v := range p.Params {
+		if k == "name" || k == "desc" {
+			return w, fmt.Errorf("profile %s: its param %q has the name of one the wiring layer fills in itself (the instance's name and desc); rename it in the vendored profile or keep device-commands: tags", p.ID, k)
+		}
 		if k == "endpoint" || k == "unit-id" {
 			return w, fmt.Errorf("profile %s: its param %q has the name of a parameter every device takes (the endpoint, the unit id); rename it in the vendored profile or keep device-commands: tags", p.ID, k)
 		}
@@ -256,13 +275,13 @@ func (d *device) profileUnitID() uint8 {
 }
 
 // instance is the row as an instance of its profile's wiring.
-func (d *device) instance() (wiring.Instance, error) {
+func (d *device) instance(wiringName string) (wiring.Instance, error) {
 	desc := d.Desc
 	if desc == "" {
 		desc = d.prof.Title
 	}
 	in := wiring.Instance{
-		Name: d.Name, Type: d.prof.TypeName(), Wiring: wiringName(d), Desc: desc,
+		Name: d.Name, Type: d.prof.TypeName(), Wiring: wiringName, Desc: desc,
 		Params: map[string]any{}, Pos: wiring.Pos{File: "devices: " + d.Name},
 	}
 	switch d.prof.Protocol {
@@ -271,7 +290,7 @@ func (d *device) instance() (wiring.Instance, error) {
 		if err != nil {
 			return in, fmt.Errorf("device %s: %w", d.Name, err)
 		}
-		in.Params["endpoint"] = net.JoinHostPort(host, strconv.Itoa(port))
+		in.Params["endpoint"] = net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 		in.Params["unit-id"] = int(d.unitID())
 	case devprofile.ProtoOPCUA:
 		ep, err := d.prof.OPCUAEndpoint(d.Endpoint)

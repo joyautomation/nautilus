@@ -93,7 +93,7 @@
     },
     "device-commands": {
       "enum": ["tags", "members"],
-      "description": "How the devices: rows make a writable point's command. tags (the default for now): a command tag <name>_<point> beside the device's struct tag. members: a member of the struct, <name>.Cmd.<point>, with its read-back (<name>.<point>) beside it; the rows are produced as struct wiring. `naut devices migrate` sets it and rewrites what uses the old names."
+      "description": "How the devices: rows make a writable point's command. tags (the default for now): a command tag <name>_<point> beside the device's struct tag. members: a member of the struct, <name>.Cmd.<point>, with its read-back (<name>.<point>) beside it; the rows are produced as struct wiring."
     },
     "devices": {
       "type": "array",

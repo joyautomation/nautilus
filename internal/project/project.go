@@ -123,8 +123,7 @@ type Manifest struct {
 	// "tags" (the default for now) a command tag beside the device's struct
 	// tag (PUMP_ControlWord), "members" a member of the struct (PUMP.Cmd.
 	// ControlWord) with the read-back beside it, the rows produced as
-	// struct wiring (docs/design/one-struct-model.md §12). `naut devices
-	// migrate` sets it and rewrites what uses the old names.
+	// struct wiring (docs/design/one-struct-model.md §12).
 	DeviceCommands string `yaml:"device-commands"`
 	// devices is Devices resolved against profiles/ (ReadManifest).
 	devices *devbind.Set `yaml:"-"`

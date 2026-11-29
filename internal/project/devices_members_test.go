@@ -617,3 +617,83 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 		t.Errorf("the modes differ:\n tags:    %v\n members: %v", tags, members)
 	}
 }
+
+// A row that names no driver: section is its own session with security
+// None, whatever opcua-client sections the project has (Fable's review of
+// #1532: it took the only section's security and credentials). And two
+// sections whose names spell alike keep each row's own.
+func TestDeviceCommandsMembersRowWithoutDriverStaysNone(t *testing.T) {
+	raw, err := os.ReadFile("../../devprofile/profiles/ifm-al1590.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"one section, one row naming it, one naming none": `drivers:
+  - { type: opcua-client, name: signed, security: Basic256Sha256, security-mode: Sign, pki-dir: pki, username: operator }
+devices:
+  - { name: A, profile: ifm-al1590, endpoint: "192.0.2.5", driver: signed, validate: static, points: [Port1_Pdin] }
+  - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", validate: static, points: [Port1_Pdin] }
+`,
+		"an ordinary opcua-client entry beside a row naming none": `drivers:
+  - { type: opcua-client, name: plant, endpoint: "opc.tcp://192.0.2.9:4840", manifest: m.yaml }
+devices:
+  - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", validate: static, points: [Port1_Pdin] }
+`,
+		"two sections and a row naming none": `drivers:
+  - { type: opcua-client, name: one, security: Basic256Sha256, security-mode: Sign, pki-dir: pki }
+  - { type: opcua-client, name: two, security: Basic256Sha256, security-mode: SignAndEncrypt, pki-dir: pki }
+devices:
+  - { name: A, profile: ifm-al1590, endpoint: "192.0.2.5", driver: one, validate: static, points: [Port1_Pdin] }
+  - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", validate: static, points: [Port1_Pdin] }
+`,
+		"sections that spell alike": `drivers:
+  - { type: opcua-client, name: a-b, security: Basic256Sha256, security-mode: Sign, pki-dir: pki }
+  - { type: opcua-client, name: a_b, security: Basic256Sha256, security-mode: SignAndEncrypt, pki-dir: pki }
+devices:
+  - { name: A, profile: ifm-al1590, endpoint: "192.0.2.5", driver: a-b, validate: static, points: [Port1_Pdin] }
+  - { name: B, profile: ifm-al1590, endpoint: "192.0.2.6", driver: a_b, validate: static, points: [Port1_Pdin] }
+`,
+	}
+	for what, body := range cases {
+		t.Run(what, func(t *testing.T) {
+			lines := func(key string) ([]string, error) {
+				fsys := fstest.MapFS{
+					"nautilus.yaml":            {Data: []byte("name: d\ntasks: [{ program: main.st }]\n" + key + body)},
+					"main.st":                  {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+					"m.yaml":                   {Data: []byte("tags: []\n")},
+					"profiles/ifm-al1590.yaml": {Data: raw},
+				}
+				m, err := ReadManifest(fsys, "")
+				if err != nil {
+					return nil, err
+				}
+				cfgs, err := composeDriverConfigs(m)
+				if err != nil {
+					return nil, err
+				}
+				var out []string
+				for _, c := range cfgs {
+					if strings.EqualFold(c.Type, "opcua-client") && (c.opcuaDevice != "" || c.wiredConn != "") {
+						out = append(out, fmt.Sprintf("%s %s %s/%s user=%q", c.Name, c.Endpoint, c.Security, c.SecurityMode, c.Username))
+					}
+				}
+				sort.Strings(out)
+				return out, nil
+			}
+			tags, terr := lines("")
+			members, merr := lines("device-commands: members\n")
+			if (terr == nil) != (merr == nil) {
+				t.Fatalf("tags: %v / members: %v", terr, merr)
+			}
+			if terr != nil {
+				return // both refuse it
+			}
+			if len(tags) == 0 {
+				t.Fatal("the premise: the rows make drivers")
+			}
+			if !reflect.DeepEqual(tags, members) {
+				t.Errorf("sessions differ:\n tags:    %q\n members: %q", tags, members)
+			}
+		})
+	}
+}
