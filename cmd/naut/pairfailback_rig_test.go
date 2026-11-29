@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,6 +111,20 @@ func TestPairFailbackIsHotAndAManualSwitchoverSuspends(t *testing.T) {
 	// Resumed (asked on the standby: forwarded to b), it fails back hot.
 	// The clock starts before the ask: b starts its after (5 s) when the
 	// forwarded resume reaches it, before the answer is back here (#1120).
+	// a's takeover hook is held back: the runtime's report is out before
+	// it runs (on its own goroutine), and a's last cause is still its
+	// first lead's, "start". What a reader sees meanwhile is the failback's
+	// cause, with the failback's time (#1120): takeover_cause_from_hook
+	// turns it red, and so does switch_ask_kept_late (the ask's label must
+	// be here before the report is out: the first reader settles the cause).
+	a := r.nodes["a"]
+	prior := a.rt.LastTakeover().At
+	parked, release := make(chan struct{}), make(chan struct{})
+	var first, once sync.Once
+	unpark := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unpark)
+	hold := func() { first.Do(func() { close(parked); <-release }) }
+	a.m.stream.beforeTookOver.Store(&hold)
 	t0 := time.Now()
 	r.failback(t, "a", false)
 	stopped := 0
@@ -117,12 +132,43 @@ func TestPairFailbackIsHotAndAManualSwitchoverSuspends(t *testing.T) {
 		if c := r.count("b"); c > stopped {
 			stopped = c
 		}
-		return r.nodes["a"].m.q.IsLeader() && r.nodes["a"].rt.Leading()
+		return a.m.q.IsLeader() && a.rt.Leading()
 	})
 	t.Logf("failback %s after the resume (after 5 s)", time.Since(t0).Round(100*time.Millisecond))
 	if time.Since(t0) < 5*time.Second {
 		t.Fatalf("failed back %s after the resume, before after (5 s)", time.Since(t0))
 	}
+	select {
+	case <-parked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a's takeover hook never ran")
+	}
+	rep := a.rt.LastTakeover()
+	if !rep.At.After(prior) {
+		t.Fatalf("a's takeover report %v, not newer than its first lead's %v", rep.At, prior)
+	}
+	if c := r.streamStatus("a").TakeoverCause; c != causeFailback {
+		t.Errorf("a's takeover cause before its hook ran %q, want %q (takeover_cause_from_hook, switch_ask_kept_late)", c, causeFailback)
+	}
+	folder := (&redundancyMetrics{
+		role: func() string { return "leader" }, peer: func() string { return "sending" },
+		takeover: a.m.stream.lastTakeover,
+		hold:     func() (bool, time.Duration, time.Duration) { return false, 0, 0 },
+		now:      time.Now,
+	}).metrics()
+	for _, m := range folder {
+		switch m.Name {
+		case "Redundancy/LastSwitchoverAt":
+			if m.Value != rep.At.UnixMilli() {
+				t.Errorf("Redundancy/LastSwitchoverAt %v, want the failback's %v", m.Value, rep.At.UnixMilli())
+			}
+		case "Redundancy/LastSwitchoverReason":
+			if m.Value != causeFailback {
+				t.Errorf("Redundancy/LastSwitchoverReason %v with the failback's time, want %q (takeover_cause_from_hook, switch_ask_kept_late)", m.Value, causeFailback)
+			}
+		}
+	}
+	unpark()
 	pairWait(t, "a's takeover report", 5*time.Second, func() bool {
 		s := r.streamStatus("a")
 		return s != nil && s.Takeover != ""

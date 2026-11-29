@@ -289,12 +289,10 @@ func (s *pairStream) awaitStandDown() bool {
 	return !lead && !s.m.q.IsLeader()
 }
 
-// handBackTaken is, on a takeover in term, the hand-back it comes from:
+// handBackTakenLocked is, on a takeover in term, the hand-back it comes from:
 // this controller said yes to its peer's question within the hold before
-// it, for an earlier epoch. nil when none. It is taken once.
-func (s *pairStream) handBackTaken(term uint64) *handBackOffer {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// it, for an earlier epoch. nil when none. It is taken once. Under mu.
+func (s *pairStream) handBackTakenLocked(term uint64) *handBackOffer {
 	o := s.offer
 	s.offer = nil
 	if o == nil || term <= o.epoch || time.Since(o.at) > (handBackHold+1)*s.m.o.Lease {
