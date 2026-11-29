@@ -632,9 +632,10 @@ devices:
   - { name: CONV, profile: abb-acs355-fmbt21, endpoint: "` + addr + `"` + points + ` }
 tags:
   - { name: Amps, role: state, type: REAL }
+  - { name: Word, role: setpoint, type: WORD, init: 0 }
 `
 	}
-	program := "PROGRAM Main\nAmps := CONV.Current;\nEND_PROGRAM\n"
+	program := "PROGRAM Main\nAmps := CONV.Current;\nCONV.Cmd.ControlWord := Word;\nEND_PROGRAM\n"
 	files := devicesProject(t, manifest(d1.Addr(), ""), program)
 	r := startIORig(t, files, false)
 	amps := func(lo, hi float64) func() bool {
@@ -651,6 +652,16 @@ tags:
 		t.Fatal(err)
 	}
 	eventually(t, "the second drive's current", amps(33.2, 33.4))
+	// No stale connection writes to the old address: a command after the
+	// apply reaches the new drive and never the old one.
+	if err := r.rt.Tags().SetPath("Word", int64(0x0476)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the command reaches the new drive", func() bool { return d2.Unit(1).Holding(0) == 0x0476 })
+	time.Sleep(200 * time.Millisecond)
+	if got := d1.Unit(1).Holding(0); got != 0 {
+		t.Fatalf("the old drive was commanded after the apply: %#x", got)
+	}
 
 	c = r.io.Stage(devicesProject(t, manifest(d2.Addr(), `, points: ["Current"]`), program), "upload", "tester")
 	if v := r.io.Validate(c); v.Valid || !strings.Contains(strings.Join(failed(v), " "), "device-type") {
