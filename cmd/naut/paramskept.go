@@ -111,6 +111,8 @@ func apiTarget(sshTarget, api string) (host string, port int, hostArgs string) {
 			if n, err := strconv.Atoi(pp); err == nil {
 				h, port = hh, n
 			}
+		} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+			h = h[1 : len(h)-1]
 		}
 	}
 	hostArgs = "--host " + h
@@ -132,8 +134,8 @@ func reportKeptAfterDeploy(w io.Writer, sshTarget, api string) {
 		if i > 0 {
 			time.Sleep(keptRetryWait)
 		}
-		if ps, err = fetchParameters(host, port); err == nil {
-			break
+		if ps, err = fetchParameters(host, port); err == nil || !strings.Contains(err.Error(), "connection refused") {
+			break // answered, or a failure waiting will not cure (no route, 401)
 		}
 	}
 	if err != nil {
@@ -308,10 +310,10 @@ func runParamsReset(args []string) int {
 		return 2
 	}
 	sel, refused := splitUnsupported(sel)
-	if len(refused) > 0 {
-		for _, r := range refused {
-			fmt.Println(r)
-		}
+	for _, r := range refused {
+		fmt.Println(r)
+	}
+	if len(refused) > 0 && !*all {
 		fmt.Fprintln(os.Stderr, "naut params reset: refused: nothing was written")
 		return 1
 	}
@@ -324,9 +326,16 @@ func runParamsReset(args []string) int {
 	}
 	if len(set) == 0 {
 		fmt.Println("no differences")
+		if len(refused) > 0 {
+			return 1
+		}
 		return 0
 	}
-	return postParamSet("params reset", *host, *port, set, expect, *dry)
+	code := postParamSet("params reset", *host, *port, set, expect, *dry)
+	if code == 0 && len(refused) > 0 {
+		return 1 // --all: the rest was reset, these need the hand fix named above
+	}
+	return code
 }
 
 // unsupportedWhy is why pull and reset cannot handle a parameter yet: only

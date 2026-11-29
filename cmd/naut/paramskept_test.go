@@ -73,6 +73,8 @@ func TestApiTarget(t *testing.T) {
 		{"root@plc1", "", "plc1", 8080, "--host plc1"},
 		{"plc1", "", "plc1", 8080, "--host plc1"},
 		{"root@plc1", "10.0.0.5:9000", "10.0.0.5", 9000, "--host 10.0.0.5 --port 9000"},
+		{"root@[::1]", "", "::1", 8080, "--host ::1"},
+		{"root@plc1", "[fe80::1]:9000", "fe80::1", 9000, "--host fe80::1 --port 9000"},
 		{"root@plc1", "https://plc.example:8443", "https://plc.example:8443", 8080, "--host https://plc.example:8443"},
 	} {
 		h, p, a := apiTarget(c.target, c.api)
@@ -329,5 +331,10 @@ func TestUnsupportedKeptValueIsReportedAndRefused(t *testing.T) {
 	out = captureStdout(t, func() int { code = runParams([]string{"reset", "--host", srv.URL, "Fan", "P102.Mode"}); return code })
 	if code != 1 || posts != 0 || !strings.Contains(out, "REFUSED  P102.Mode:") {
 		t.Fatalf("reset: exit %d posts %d:\n%s", code, posts, out)
+	}
+	// --all resets the rest and still exits 1 for the one it cannot move.
+	out = captureStdout(t, func() int { code = runParams([]string{"reset", "--host", srv.URL, "--all"}); return code })
+	if code != 1 || posts != 1 || !strings.Contains(out, "REFUSED  P102.Mode:") {
+		t.Fatalf("reset --all: exit %d posts %d:\n%s", code, posts, out)
 	}
 }
