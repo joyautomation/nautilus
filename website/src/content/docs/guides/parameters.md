@@ -54,6 +54,41 @@ the permission you would need to write it alone. The first refusal names
 the tags. `--dry-run` asks the controller what it would do and writes
 nothing. On a pair a standby forwards the request to the leader.
 
+## Values a redeploy kept
+
+A retained value wins over `init:` on a restart and on a redeploy, so a new
+`init:` in the project does not reach a setpoint an operator has tuned. That
+is deliberate, and it is never silent: after a successful `naut deploy
+install` or `update`, naut asks the controller (its API at the SSH target's
+host on port 8080, or `-api host[:port]`) and lists every repo-ahead or
+conflicting parameter, by tag path:
+
+```text
+Kept 1 operator value (not deployed):
+  Tank.SP live 62 (ann, 11-28), project 55
+      keep the live value in the project:  naut params pull --host plc1 Tank.SP
+      put the project's value on the plant: naut params reset --host plc1 Tank.SP
+```
+
+This is not an error: the deploy exits 0, and a controller that cannot be
+asked only gets a note with the `naut params diff` to run. Settle each one
+either way:
+
+```sh
+naut params pull  --host plc1 Tank.SP          # the live value becomes the project's init:
+naut params pull  --host plc1 --all --dry-run  # every drifted one; show, write nothing
+naut params reset --host plc1 Tank.SP          # the project's init: goes on the plant
+naut params reset --host plc1 --all --dry-run
+```
+
+`pull` edits the `init:` lines of the project in `--project` (default `.`)
+in place, keeping comments and layout, and prints each change; it commits
+nothing, so review with `git diff`. An `init:` it cannot edit in place (a
+quoted value, a device profile's tag) is `REFUSED` with the reason, the rest
+are written, and the exit is 1. `reset` goes through the same path as
+`import`: all or nothing, the same permissions, the same journal entry, and a
+value an operator changed after the list was read refuses the whole set.
+
 ## Write tuned values back to git
 
 ```yaml

@@ -61,7 +61,9 @@ esac
 	t.Setenv("NAUT_SSH_OPTS", "")
 	old, oldLevel := deployRetryWait, gzipLevel
 	deployRetryWait, gzipLevel = time.Millisecond, gzip.BestSpeed
-	t.Cleanup(func() { deployRetryWait, gzipLevel = old, oldLevel })
+	oldA, oldW := keptAttempts, keptRetryWait
+	keptAttempts, keptRetryWait = 1, 0 // no controller answers behind the fake ssh
+	t.Cleanup(func() { deployRetryWait, gzipLevel = old, oldLevel; keptAttempts, keptRetryWait = oldA, oldW })
 	return log
 }
 

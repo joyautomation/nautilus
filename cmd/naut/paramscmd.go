@@ -29,6 +29,8 @@ Usage:
   naut params export --host <controller> [--port 8080] [--drift] [-o <file>]
   naut params diff   --host <controller> [--port 8080] [--file <set.yaml>] [--check]
   naut params import --host <controller> [--port 8080] --file <set.yaml> [--dry-run]
+  naut params pull   --host <controller> [--port 8080] [names...|--all] [--project <dir>] [-m <manifest>] [--dry-run]
+  naut params reset  --host <controller> [--port 8080] [names...|--all] [--dry-run]
 
 export writes a parameter set: a YAML file with "version: 1" and a
 "parameters:" map of tag name to live value (the unit and the drift state
@@ -55,6 +57,23 @@ controller what it would do and writes nothing. Each value lands as written
 by you, so a controller with parameters.writeBack commits it as yours. A
 standby forwards to the leader. Exit 1 when refused, 2 on a failure.
 
+A redeploy keeps an operator's live value over a changed init: (a retained
+value always wins), and naut deploy lists what it kept. Two commands settle
+each one, by tag path:
+
+pull writes the live value of the named parameters (or --all of those that
+differ from init:) into the project's init: lines, in place: comments and
+layout stay, nothing is committed (review with git diff). An init that is
+not a plain number or boolean in the manifest or a tag file (a device
+profile's) is REFUSED with why, and the rest are still written (exit 1).
+It reads the project in --project (default .), never the controller's disk.
+
+reset puts the project's init: on the plant, through the import path: all or
+nothing, the same permissions, journal entry and write-back as import, and
+--dry-run. A value an operator changed after the list was read refuses the
+whole set (exit 1). Neither pull nor reset touches a parameter already at
+the project's value.
+
 --host may be a URL (https://plc.example:8443) for a controller with
 server.tls. A controller with a token: set NAUTILUS_TOKEN.
 `
@@ -75,6 +94,10 @@ func runParams(args []string) int {
 		return runParamsDiff(args[1:])
 	case "import":
 		return runParamsImport(args[1:])
+	case "pull":
+		return runParamsPull(args[1:])
+	case "reset":
+		return runParamsReset(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "naut params: unknown subcommand %q\n\n%s", args[0], paramsUsage)
 		return 2
@@ -428,16 +451,28 @@ func runParamsImport(args []string) int {
 		fmt.Fprintf(os.Stderr, "naut params import: %s: %v\n", *file, err)
 		return 2
 	}
-	base, err := apiclient.BaseURL(*host, *port)
+	return postParamSet("params import", *host, *port, set, nil, *dry)
+}
+
+// postParamSet sends a parameter set to POST /api/parameters/import and
+// prints the answer: the one path under `import` and `reset`. expect, when
+// given, is what the caller last saw (the controller refuses the whole set,
+// 409, if a tag holds something else by then).
+func postParamSet(cmd, host string, port int, set, expect map[string]any, dry bool) int {
+	base, err := apiclient.BaseURL(host, port)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut params import:", err)
+		fmt.Fprintf(os.Stderr, "%s: %v\n", "naut "+cmd, err)
 		return 2
 	}
-	body, _ := json.Marshal(map[string]any{"version": paramSetVersion, "parameters": set, "dryRun": *dry})
+	req0 := map[string]any{"version": paramSetVersion, "parameters": set, "dryRun": dry}
+	if len(expect) > 0 {
+		req0["expectFrom"] = expect
+	}
+	body, _ := json.Marshal(req0)
 	url := base + "/api/parameters/import"
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(body)))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "naut params import:", err)
+		fmt.Fprintln(os.Stderr, "naut "+cmd+":", err)
 		return 2
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -445,7 +480,7 @@ func runParamsImport(args []string) int {
 	client := http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "naut params import: no controller at %s: %v\n", url, err)
+		fmt.Fprintf(os.Stderr, "naut "+cmd+": no controller at %s: %v\n", url, err)
 		return 2
 	}
 	defer resp.Body.Close()
@@ -482,14 +517,14 @@ func runParamsImport(args []string) int {
 		fmt.Println("no differences")
 		return 0
 	case resp.StatusCode == http.StatusUnprocessableEntity:
-		fmt.Fprintln(os.Stderr, "naut params import: refused: nothing was written")
+		fmt.Fprintln(os.Stderr, "naut "+cmd+": refused: nothing was written")
 		return 1
 	}
 	msg := a.Error
 	if msg == "" {
 		msg = strings.TrimSpace(string(out))
 	}
-	fmt.Fprintf(os.Stderr, "naut params import: %s returned %s: %s\n", url, resp.Status, msg)
+	fmt.Fprintf(os.Stderr, "naut "+cmd+": %s returned %s: %s\n", url, resp.Status, msg)
 	if resp.StatusCode == http.StatusConflict {
 		return 1
 	}
