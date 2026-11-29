@@ -137,6 +137,10 @@ type pushLeaf struct {
 	// of that value is no new command while the peer still shows it.
 	madeAt           time.Time
 	linkLost, atPeer bool
+	// unsent: refused although no push ever took the command (a driver
+	// failing every write, a long takeover hold): re-armed by the first push
+	// a driver takes whole, since the peer never saw it.
+	unsent bool
 	rval, peer            ir.Value
 	hasPeer, onlineWas    bool
 	online                string
@@ -284,7 +288,7 @@ func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outsi
 			l.wrev++
 			t.pushRev++
 			t.watchLeaf(l, true, false)
-			l.handed, l.madeAt, l.linkLost, l.atPeer = false, time.Time{}, false, false
+			l.handed, l.madeAt, l.linkLost, l.atPeer, l.unsent = false, time.Time{}, false, false, false
 		}
 	}
 }
@@ -646,7 +650,7 @@ func (t *Tags) newPushLeadership() {
 			l.written, l.byForce, l.pend = false, false, false
 			l.based, l.live, l.hasSent = false, false, false
 			l.hold, l.refused, l.handed, l.hasPeer = false, false, false, false
-			l.linkLost, l.atPeer = false, false
+			l.linkLost, l.atPeer, l.unsent = false, false, false
 		}
 	}
 	t.watch = 0
@@ -756,6 +760,14 @@ func (t *Tags) instancePushed(taken func(key string) bool, now time.Time) {
 	for _, in := range t.instList {
 		for i := range in.push {
 			l := &in.push[i]
+			if l.refused && l.unsent && taken == nil {
+				// A driver takes pushes again: the command no push took
+				// gets its go (the next write of it is a command).
+				t.watchLeaf(l, false, false)
+				l.unsent = false
+				t.pushRev++
+				continue
+			}
 			if !l.inc || taken != nil && !taken(l.key) {
 				continue
 			}
@@ -779,6 +791,9 @@ type Refusal struct {
 	Asked  any           // the command
 	Shows  any           // what the peer showed last; nil if nothing yet
 	Within time.Duration // the bound
+	// Unsent: no push took the command at all (twice the bound passed
+	// with every push failing or held back).
+	Unsent bool
 }
 
 // bothTick is the scan's look at the both: leaves in flight or refused, at
@@ -820,6 +835,7 @@ func (t *Tags) bothTick(now time.Time) []Refusal {
 					continue
 				}
 				lost := l.linkLost && on
+				l.unsent = !l.handed
 				l.written, l.pend = false, false
 				t.pushRev++
 				var r *Refusal
@@ -828,7 +844,7 @@ func (t *Tags) bothTick(now time.Time) []Refusal {
 				} else {
 					t.watchLeaf(l, false, true)
 					l.rval, l.onlineWas = l.cmd, on && l.online != ""
-					r = &Refusal{Key: l.key, Asked: plain(l.cmd), Within: l.within}
+					r = &Refusal{Key: l.key, Asked: plain(l.cmd), Within: l.within, Unsent: l.unsent}
 				}
 				if l.hasPeer {
 					if r != nil {

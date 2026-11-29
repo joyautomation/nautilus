@@ -415,6 +415,40 @@ func TestBothNeverHandedIsRefused(t *testing.T) {
 	if got := h.p.handed(n); len(got) != 0 {
 		t.Errorf("a refused command was offered again: %v", got)
 	}
+	// The driver recovers: the command no push took gets its go, once,
+	// and a peer that takes it is not refused.
+	h.p.set(func(p *flightPeer) { p.fail, p.accepts = false, true })
+	h.scan(40)
+	if got := h.p.handed(n); len(got) != 1 || got[0] != 50.0 {
+		t.Fatalf("after the driver recovered SpeedSP was handed %v, want 50 once", got)
+	}
+	wantPath(t, h.r, "D1.SpeedSP", 50.0)
+	wantPath(t, h.r, "D1.Refused", false)
+}
+
+// A takeover hold longer than twice the bound pushes nothing: the command
+// it held back is not refused for good, and goes out when the hold ends.
+func TestBothHeldBackByAPushHoldGoesOutAfter(t *testing.T) {
+	h := newFlightRig(t)
+	h.p.set(func(p *flightPeer) { p.accepts = true })
+	h.r.hold.mu.Lock()
+	h.r.hold.cfg = &TakeoverHold{Release: "NoSuchRelease", Max: time.Hour}
+	h.r.hold.holding, h.r.hold.since = true, h.clk.Now()
+	h.r.hold.mu.Unlock()
+	n := h.p.count()
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(80)
+	if got := h.p.handed(n); len(got) != 0 {
+		t.Fatalf("pushed during the hold: %v", got)
+	}
+	h.r.hold.mu.Lock()
+	h.r.hold.holding = false
+	h.r.hold.mu.Unlock()
+	h.scan(40)
+	if got := h.p.handed(n); len(got) != 1 || got[0] != 50.0 {
+		t.Fatalf("after the hold SpeedSP was handed %v, want 50 once", got)
+	}
+	wantPath(t, h.r, "D1.Refused", false)
 }
 
 // An outage shorter than the bound, during the flight: the write may have
