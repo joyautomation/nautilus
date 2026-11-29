@@ -122,9 +122,9 @@ func (t *Tags) applySets() error {
 				return fmt.Errorf("instance %s: set: %s and %s are one member", in.name, prev, p)
 			}
 			canon[n.canon] = p
-			nv, err := ir.SetFieldTypedStrict(cur, in.typ, segs, in.set[p], "instance "+in.name+" set: "+p)
+			nv, err := ir.SetFieldTypedStrict(cur, in.typ, segs, in.set[p], in.name)
 			if err != nil {
-				return err
+				return fmt.Errorf("instance %s: set: %w", in.name, err)
 			}
 			cur = nv
 			for i := range in.retained {

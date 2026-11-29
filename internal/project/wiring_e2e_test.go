@@ -294,7 +294,7 @@ func TestWiredLoadRefusals(t *testing.T) {
 		"set: one member twice": {strings.Replace(strings.Replace(wire("      Raw: { from: drive, table: holding, address: 1, format: uint16 }\n"), "Pump", "Tank", -1), "192.0.2.1 }", "192.0.2.1 }, set: { \"Levels[1]\": 1, \"Levels[01]\": 2 }", 1),
 			"are one member, Levels[1]: give it once"},
 		"set: a value the member cannot hold": {strings.Replace(wire("      Running: { from: drive, table: coil, address: 0 }\n"), "192.0.2.1 }", "192.0.2.1 }, set: { SpeedSP: fast }", 1),
-			"instance P101 set: SpeedSP"},
+			"instance P101: set: P101.SpeedSP: want REAL"},
 		"one device twice": {wire("      Running: { from: drive, table: coil, address: 0 }\n") + "  - { name: P102, type: Pump, params: { endpoint: 192.0.2.1 } }\n",
 			"instance P101 and instance P102 are both on 192.0.2.1:502 unit 0"},
 		"a numeric event command": {wire("      Cmd.SpeedRef: { to: drive, table: holding, address: 20, format: int16, event: true }\n"),

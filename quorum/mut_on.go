@@ -793,6 +793,8 @@ var Mutations = []string{
 	"members_not_carried",          // retain: a pair's standby does not keep the leader's retained instance members
 	"writeset_members_from_store",  // runtime: an import's second member of one instance is planned from the store, undoing the first
 	"param_program_member_pending", // runtime: a member parameter the program last changed is pending for the write-back
+	"param_member_failure_aborts",  // cmd/naut: a member's set: edit that does not read back aborts every parameter's write-back
+	"retain_enum_any_value",        // runtime: a retained enumeration member loads by its number whatever the enumeration now is
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

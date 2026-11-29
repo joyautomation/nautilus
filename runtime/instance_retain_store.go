@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -38,7 +39,7 @@ func (r *Runtime) retainedMembers() (map[string]map[string]retain.Member, map[st
 				continue
 			}
 			pv := plainNumeric(lv)
-			m[l.path] = retain.Member{Type: l.typ.String(), Value: pv}
+			m[l.path] = retain.Member{Type: typeKey(l.typ), Value: pv}
 			if flat == nil {
 				flat = map[string]any{}
 			}
@@ -102,13 +103,17 @@ func (r *Runtime) applyMembers(members map[string]map[string]retain.Member) {
 				discards = append(discards, [2]string{full, err.Error()})
 				continue
 			}
-			if sm.Type != "" && !strings.EqualFold(sm.Type, mt.String()) && !mutRuntime("retain_member_type_converted") {
-				discards = append(discards, [2]string{full, "its type changed from " + sm.Type + " to " + mt.String()})
+			if sm.Type != "" && !strings.EqualFold(sm.Type, typeKey(mt)) && !mutRuntime("retain_member_type_converted") {
+				discards = append(discards, [2]string{full, "its type changed from " + sm.Type + " to " + typeKey(mt)})
 				continue
 			}
-			v, err := ir.SetFieldTyped(nv, in.typ, segs, sm.Value, "retained member "+full)
+			set := ir.SetFieldTyped
+			if mt.Enum != nil && !mutRuntime("retain_enum_any_value") {
+				set = ir.SetFieldTypedStrict // only a member of the enumeration
+			}
+			v, err := set(nv, in.typ, segs, sm.Value, in.name)
 			if err != nil {
-				discards = append(discards, [2]string{full, err.Error()})
+				discards = append(discards, [2]string{full, strings.TrimPrefix(err.Error(), full+": ")})
 				continue
 			}
 			nv, changed = v, true
@@ -146,4 +151,19 @@ func (r *Runtime) noteDiscardedMember(path, why string) {
 	if !seen {
 		slog.Warn("runtime: a retained member was discarded; it starts at its initial value", "member", path, "why", why)
 	}
+}
+
+// typeKey is the type a retained member is saved as, and compared by on a
+// load: its IEC name, and for an enumeration its members in order, so a
+// redeploy that reorders or changes them discards the value rather than
+// giving the same number a new meaning (Fable on #1527).
+func typeKey(t *ir.Type) string {
+	if t == nil || t.Enum == nil || mutRuntime("retain_enum_any_value") {
+		return t.String()
+	}
+	names := make([]string, len(t.Enum.Members))
+	for i, m := range t.Enum.Members {
+		names[i] = m.Name + "=" + strconv.FormatInt(m.Value, 10)
+	}
+	return t.String() + "(" + strings.Join(names, ",") + ")"
 }

@@ -64,6 +64,28 @@ func fsReader(base fs.FS) readFn {
 // base is the project; manifest is the manifest's project-relative path.
 // Nothing is written.
 func planParamWriteBack(base fs.FS, manifest string, pend []runtime.Parameter) (*paramPlan, error) {
+	plan, err := planParamWriteBackOnce(base, manifest, pend, "")
+	if err == nil || mutNaut("param_member_failure_aborts") {
+		return plan, err
+	}
+	// The edited files did not load or read back. If a member's set: edit
+	// is in the plan, it may be the cause: plan again with the members left
+	// for a hand edit, so one oddly written instance never holds back every
+	// other parameter (Fable on #1527). If that fails too, it was not them.
+	for _, p := range pend {
+		if isMemberParam(p.Name) {
+			if again, err2 := planParamWriteBackOnce(base, manifest, pend, err.Error()); err2 == nil {
+				return again, nil
+			}
+			break
+		}
+	}
+	return nil, err
+}
+
+// planParamWriteBackOnce is planParamWriteBack; membersWhy, when set, leaves
+// every instance member's parameter unwritable with it.
+func planParamWriteBackOnce(base fs.FS, manifest string, pend []runtime.Parameter, membersWhy string) (*paramPlan, error) {
 	if len(pend) == 0 {
 		return &paramPlan{}, nil
 	}
@@ -134,6 +156,10 @@ func planParamWriteBack(base fs.FS, manifest string, pend []runtime.Parameter) (
 			plan.Unwritable = append(plan.Unwritable, paramUnwritable{pr.Name, fmt.Sprintf(format, a...)})
 		}
 		if isMemberParam(pr.Name) && !tagNamed[ir.NameKey(pr.Name)] {
+			if membersWhy != "" {
+				unw("its set: edit would not read back, so it is left for a hand edit (%s)", membersWhy)
+				continue
+			}
 			members[pr.Name] = true
 			if mp == nil {
 				mp = newMemberPlanner(read, manifest, m, raws)

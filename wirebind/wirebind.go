@@ -436,8 +436,8 @@ func (r *resolver) set(in *wiring.Instance, typ *ir.Type, members []Member) map[
 			}
 			// The value must fit the member, as an operator's write must:
 			// said here, at check, rather than when the runtime seeds it.
-			if _, err := ir.SetFieldTypedStrict(ir.Zero(typ), typ, ir.PathSegments(path), m[k], "instance "+in.Name+" set: "+p); err != nil {
-				r.add(in.Pos, "%v", err)
+			if _, err := ir.SetFieldTypedStrict(ir.Zero(typ), typ, ir.PathSegments(path), m[k], in.Name); err != nil {
+				r.add(in.Pos, "instance %s: set: %v", in.Name, err)
 				continue
 			}
 			out[path] = m[k]

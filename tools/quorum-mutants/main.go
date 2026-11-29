@@ -469,6 +469,8 @@ var table = []mutation{
 	{"members_not_carried", []string{"TestCarry", "TestPairInstanceMemoryMembersSurviveATakeover"}},
 	{"writeset_members_from_store", []string{"TestWriteSetTwoMembersOfOneInstance"}},
 	{"param_program_member_pending", []string{"TestMemberParametersTheProgramChangedAreNotWrittenBack"}},
+	{"param_member_failure_aborts", []string{"TestParamPlanMemberFailureLeavesTheRest"}},
+	{"retain_enum_any_value", []string{"TestMemberRetainEnumAndJSON"}},
 	// #710 PR 3b-4b: the witness as the log's third copy, wired into the
 	// pair. In the elector (quorum/node): the unsynced controller's
 	// preference and yield.
@@ -1088,6 +1090,8 @@ var rowPkgs = map[string][]string{
 	"members_not_carried":               {"./retain", "./cmd/naut"},
 	"writeset_members_from_store":       {"./runtime"},
 	"param_program_member_pending":      {"./runtime"},
+	"param_member_failure_aborts":       {"./cmd/naut"},
+	"retain_enum_any_value":             {"./runtime"},
 	"term_not_persisted":                {"./oplog"},
 	"unnamed_leader_admitted":           {"./oplog"},
 	"vouch_unchecked":                   {"./oplog"},

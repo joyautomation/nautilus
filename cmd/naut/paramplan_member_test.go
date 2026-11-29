@@ -79,7 +79,7 @@ func TestParamPlanMemberSet(t *testing.T) {
 		got[f.path] = f.run
 	}
 	want := strings.NewReplacer(
-		"  - { name: P101, type: Pump }\n", "  - { name: P101, type: Pump, set: { SpeedSP: 45, Lim.Lo: 6 } }\n",
+		"  - { name: P101, type: Pump }\n", "  - { set: { SpeedSP: 45, Lim.Lo: 6 }, name: P101, type: Pump }\n",
 		"set: { SpeedSP: 40.0 } }", "set: { SpeedSP: 42.5 } }",
 		"      Lim:\n        Hi: 90\n", "      Lim.Lo: 4\n      Lim:\n        Hi: 85\n",
 		"  - name: P104   # spare\n", "  - name: P104   # spare\n    set: { SpeedSP: 55 }\n",
@@ -136,7 +136,8 @@ func TestParamPlanMemberUnwritable(t *testing.T) {
 	}
 }
 
-// A flow mapping that ends in a comma takes the entry after it.
+// A flow mapping that ends in a comma still takes an entry: it goes in
+// after the opening brace, so nothing inside is scanned.
 func TestParamPlanMemberTrailingComma(t *testing.T) {
 	files := memberFiles()
 	files["nautilus.yaml"] = strings.NewReplacer(
@@ -144,8 +145,8 @@ func TestParamPlanMemberTrailingComma(t *testing.T) {
 		"set: { SpeedSP: 40.0 }", "set: { SpeedSP: 40.0, }",
 	).Replace(memberManifest)
 	plan := planFor(t, files, pp("P101.SpeedSP", 50.0, 45.0), pp("P102.Lim.Lo", 5.0, 6.0))
-	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "  - { name: P101, type: Pump, set: { SpeedSP: 45 } }") ||
-		!strings.Contains(plan.Files[0].run, "set: { SpeedSP: 40.0, Lim.Lo: 6 }") {
+	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "  - { set: { SpeedSP: 45 }, name: P101, type: Pump, }") ||
+		!strings.Contains(plan.Files[0].run, "set: { Lim.Lo: 6, SpeedSP: 40.0, }") {
 		t.Fatalf("files %+v, unwritable %+v", plan.Files, plan.Unwritable)
 	}
 }
@@ -153,7 +154,7 @@ func TestParamPlanMemberTrailingComma(t *testing.T) {
 // A planned write that would not read back is no write at all.
 func TestParamPlanMemberReadsBack(t *testing.T) {
 	plan := planFor(t, memberFiles(), runtime.Parameter{Name: "P101.SpeedSP", Init: 50.0, Value: 45.0, State: runtime.ParamPlantAhead})
-	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "set: { SpeedSP: 45 }") {
+	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "{ set: { SpeedSP: 45 }, name: P101") {
 		t.Fatalf("files %+v", plan.Files)
 	}
 }
@@ -172,5 +173,41 @@ func TestVerifyMemberSets(t *testing.T) {
 		if err := verifyMemberSets(fsys, "nautilus.yaml", nil, w); err == nil || !strings.Contains(err.Error(), "does not read back") {
 			t.Errorf("%v: err %v, want a refusal", w, err)
 		}
+	}
+}
+
+// An instance whose set: holds an anchor or an alias anywhere is left alone:
+// an edit there would change another instance's too (Fable on #1527). A
+// quote in a neighbour's plain scalar does not misplace an insert.
+func TestParamPlanMemberNestedAnchorAndQuotes(t *testing.T) {
+	files := memberFiles()
+	files["nautilus.yaml"] = strings.NewReplacer(
+		"  - { name: P101, type: Pump }", "  - { name: P101, type: Pump, desc: Bob's pump }",
+		"set: { SpeedSP: 40.0 } }", "set: { SpeedSP: 40.0 }, desc: Al's pump }",
+		"      Lim:\n        Hi: 90\n", "      Lim: &L\n        Hi: 90\n  - { name: P105, type: Pump, set: { Lim: *L } }\n",
+	).Replace(memberManifest)
+	plan := planFor(t, files, pp("P103.Lim.Hi", 90, 85), pp("P101.SpeedSP", 50.0, 45.0))
+	if len(plan.Unwritable) != 1 || plan.Unwritable[0].Name != "P103.Lim.Hi" || !strings.Contains(plan.Unwritable[0].Why, "an anchor, an alias or a merge key") {
+		t.Errorf("unwritable %+v, want P103.Lim.Hi refused for its anchor", plan.Unwritable)
+	}
+	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "  - { set: { SpeedSP: 45 }, name: P101, type: Pump, desc: Bob's pump }") || !strings.Contains(plan.Files[0].run, "        Hi: 90\n") {
+		t.Errorf("files %+v", plan.Files)
+	}
+}
+
+// A member edit that does not read back leaves the members for a hand edit,
+// with why, and every other parameter still goes.
+func TestParamPlanMemberFailureLeavesTheRest(t *testing.T) {
+	old := setEntry
+	setEntry = func(key, val string) string { return key + ": [" + val } // broken YAML
+	t.Cleanup(func() { setEntry = old })
+	files := memberFiles()
+	files["nautilus.yaml"] = strings.Replace(memberManifest, "retain: {}\n", "retain: {}\ntags:\n  - { name: SP, role: setpoint, init: 65 }\n", 1)
+	plan := planFor(t, files, pp("P101.SpeedSP", 50.0, 45.0), pp("SP", 65, 70))
+	if len(plan.Unwritable) != 1 || plan.Unwritable[0].Name != "P101.SpeedSP" || !strings.Contains(plan.Unwritable[0].Why, "would not read back") {
+		t.Errorf("unwritable %+v", plan.Unwritable)
+	}
+	if len(plan.Files) != 1 || !strings.Contains(plan.Files[0].run, "init: 70 }") || strings.Contains(plan.Files[0].run, "SpeedSP: [") {
+		t.Errorf("files %+v", plan.Files)
 	}
 }

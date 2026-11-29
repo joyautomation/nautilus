@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -164,6 +166,12 @@ func TestMemberRetainRestoreIsNoCommand(t *testing.T) {
 	if got := mtrRead(t, r, "M1.SpeedSP"); got != 40.0 {
 		t.Errorf("SpeedSP = %v, want the retained 40", got)
 	}
+	// The control: the same leaf, written, does go out.
+	mtrWrite(t, r, "M1.Start", true)
+	r.Scan()
+	if v, ok := d.pushes[len(d.pushes)-1]["M1.Start"]; !ok || v != true {
+		t.Fatalf("a written M1.Start was not pushed (pushes %v): the test above proves nothing", d.pushes)
+	}
 }
 
 // set: seeds memory members over the TYPE's initial values; a retained
@@ -326,5 +334,65 @@ func TestMemberParametersTheProgramChangedAreNotWrittenBack(t *testing.T) {
 	}
 	if p := param(t, r, "M1.SpeedSP"); p.Instance != "M1" {
 		t.Errorf("M1.SpeedSP's instance %q", p.Instance)
+	}
+}
+
+// An enumeration member is saved with its members, so a redeploy that
+// reorders them discards the value rather than reading the number anew; a
+// number that is no member is discarded too. Through a real file store, a
+// struct, an array of structs, a TIME, a STRING and an enumeration come back
+// from JSON as they went.
+func TestMemberRetainEnumAndJSON(t *testing.T) {
+	lib := func(enum string) string {
+		return "TYPE\n  Md : (" + enum + ");\n  Pt : STRUCT X : REAL; N : DINT; END_STRUCT;\n  Box : STRUCT\n    Mode : Md;\n    Pts : ARRAY[1..2] OF Pt;\n    Hold : TIME;\n    Tag : STRING;\n  END_STRUCT;\nEND_TYPE\n"
+	}
+	file := filepath.Join(t.TempDir(), "retain.json")
+	run := func(enum string) *Runtime {
+		r, err := New(Options{
+			Program:   "PROGRAM Main\nVAR_EXTERNAL B1 : Box; END_VAR\nEND_PROGRAM",
+			Libraries: []string{lib(enum)},
+			Tags:      []TagDef{InstanceTag("B1", "Box", InstanceDef{})},
+			Retain:    retain.New("", file),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.LoadRetained()
+		r.Scan()
+		return r
+	}
+	r := run("Off, Hand, Auto")
+	for p, v := range map[string]any{"B1.Mode": "Auto", "B1.Pts[2].X": 2.5, "B1.Pts[2].N": 7, "B1.Hold": "T#3s", "B1.Tag": "west"} {
+		mtrWrite(t, r, p, v)
+	}
+	if _, err := r.saveRetainedErr(nil); err != nil {
+		t.Fatal(err)
+	}
+	r = run("Off, Hand, Auto")
+	for p, w := range map[string]any{"B1.Mode": "Auto", "B1.Pts[2].X": 2.5, "B1.Pts[2].N": int64(7), "B1.Hold": int64(3000), "B1.Tag": "west"} {
+		if got := mtrRead(t, r, p); !ParamValuesEqual(got, w) && fmt.Sprint(got) != fmt.Sprint(w) {
+			t.Errorf("%s = %v (%T) from the file, want %v", p, got, got, w)
+		}
+	}
+	r = run("Off, Auto, Hand")
+	if got := mtrRead(t, r, "B1.Mode"); got != "Off" {
+		t.Errorf("Mode = %v after the enumeration was reordered, want its initial Off", got)
+	}
+	if d := strings.Join(r.Stats().RetainDiscardedMembers, "\n"); !strings.Contains(d, "B1.Mode: its type changed from Md(Off=0,Hand=1,Auto=2) to Md(Off=0,Auto=1,Hand=2)") {
+		t.Errorf("discards: %s", d)
+	}
+	store := &fakeStore{state: retain.State{Members: map[string]map[string]retain.Member{"B1": {"Mode": {Type: "Md(Off=0,Hand=1,Auto=2)", Value: 7}}}}}
+	r2, err := New(Options{
+		Program:   "PROGRAM Main\nVAR_EXTERNAL B1 : Box; END_VAR\nEND_PROGRAM",
+		Libraries: []string{lib("Off, Hand, Auto")},
+		Tags:      []TagDef{InstanceTag("B1", "Box", InstanceDef{})},
+		Retain:    store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.LoadRetained()
+	if got := mtrRead(t, r2, "B1.Mode"); got != "Off" {
+		t.Errorf("Mode = %v from a saved 7, want its initial Off: 7 is no member", got)
 	}
 }

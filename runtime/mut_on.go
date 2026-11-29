@@ -101,7 +101,8 @@ import "os"
 //   - retain_initial_members, retain_load_any_member,
 //     retain_member_type_converted, retain_members_not_loaded,
 //     param_note_every_member, param_every_member,
-//     writeset_members_from_store, param_program_member_pending: an
+//     writeset_members_from_store, param_program_member_pending,
+//     retain_enum_any_value: an
 //     instance's retained
 //     memory members and their parameters (#1458 slice 6,
 //     instance_retain.go).

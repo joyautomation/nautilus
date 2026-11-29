@@ -27,6 +27,10 @@ import (
 	"github.com/joyautomation/nautilus/wiring"
 )
 
+// setEntry is one set: entry as the edit writes it. A variable so a test
+// can make an edit that does not read back.
+var setEntry = func(key, val string) string { return key + ": " + val }
+
 // isMemberParam says whether a parameter's name is a path: an instance
 // member, unless a tag is named so (a tag may have a dot in its name).
 func isMemberParam(name string) bool { return strings.ContainsAny(name, ".[") }
@@ -184,7 +188,7 @@ func (mp *memberPlanner) plan(pr runtime.Parameter) (file string, off, end int, 
 		mp.insOrd = append(mp.insOrd, it.node)
 		mp.insFile[it.node] = it.file
 	}
-	mp.inserts[it.node] = append(mp.inserts[it.node], key+": "+val)
+	mp.inserts[it.node] = append(mp.inserts[it.node], setEntry(key, val))
 	return it.file, 0, 0, "", fmt.Sprintf("%s: set: %s (was the TYPE's %v)", pr.Name, val, pr.Init), true, false, ""
 }
 
@@ -233,11 +237,8 @@ func (mp *memberPlanner) insertEdits() (map[string][]paramEdit, error) {
 		switch site.how {
 		case intoFlowSet:
 			text = strings.Join(entries, ", ")
-			switch {
-			case site.comma:
-				text = " " + text
-			case site.nonEmpty:
-				text = ", " + text
+			if site.nonEmpty {
+				text += ", "
 			}
 		case intoBlockSet:
 			var b strings.Builder
@@ -246,10 +247,7 @@ func (mp *memberPlanner) insertEdits() (map[string][]paramEdit, error) {
 			}
 			text = b.String()
 		case newFlowSet:
-			text = ", set: { " + strings.Join(entries, ", ") + " }"
-			if site.comma {
-				text = " set: { " + strings.Join(entries, ", ") + " }"
-			}
+			text = "set: { " + strings.Join(entries, ", ") + " }, "
 		case newBlockSet:
 			text = nl + site.ind + "set: { " + strings.Join(entries, ", ") + " }"
 		}
@@ -260,9 +258,9 @@ func (mp *memberPlanner) insertEdits() (map[string][]paramEdit, error) {
 
 // How a set: entry is added to an instance.
 const (
-	intoFlowSet  = iota // set: { a: 1 } gets ", k: v" before its brace
+	intoFlowSet  = iota // set: { a: 1 } gets "k: v, " after its opening brace
 	intoBlockSet        // a block set: gets a line before its first entry
-	newFlowSet          // { name: P1, ... } gets ", set: { k: v }"
+	newFlowSet          // { name: P1, ... } gets "set: { k: v }, " after its brace
 	newBlockSet         // a block item gets a set: line after its name: line
 )
 
@@ -271,14 +269,15 @@ type site struct {
 	off      int
 	ind      string
 	nonEmpty bool
-	comma    bool // a flow mapping that already ends in a comma ({ a: 1, })
 }
 
 // shapeWhy refuses an instance an edit must not touch: one built with an
-// anchor, an alias or a merge key, where a change in one place shows in
-// another.
+// anchor, an alias or a merge key, at the item or anywhere in its set:,
+// where a change in one place shows in another (another instance's set:
+// through an alias, Fable on #1527).
 func shapeWhy(it instItem) string {
-	bad := func(n *yaml.Node) bool {
+	var bad func(n *yaml.Node, deep bool) bool
+	bad = func(n *yaml.Node, deep bool) bool {
 		if n == nil {
 			return false
 		}
@@ -290,10 +289,17 @@ func shapeWhy(it instItem) string {
 				return true
 			}
 		}
+		if deep {
+			for _, c := range n.Content {
+				if bad(c, true) {
+					return true
+				}
+			}
+		}
 		return false
 	}
 	_, set := child(it.node, "set")
-	if bad(it.node) || bad(set) {
+	if bad(it.node, false) || bad(set, true) {
 		return fmt.Sprintf("%s line %d: instance is written with an anchor, an alias or a merge key, which the edit does not touch: change its set: by hand", it.file, it.node.Line)
 	}
 	return ""
@@ -306,11 +312,11 @@ func insertSite(raw []byte, item *yaml.Node) (site, error) {
 	_, name := child(item, "name")
 	switch {
 	case set != nil && set.Kind == yaml.MappingNode && set.Style&yaml.FlowStyle != 0:
-		o, ok := flowCloseAfter(raw, set)
+		o, ok := flowOpenAfter(raw, set)
 		if !ok {
 			return site{}, fmt.Errorf("line %d: the instance's set: could not be read to add to it: add the value by hand", set.Line)
 		}
-		return site{how: intoFlowSet, off: o, nonEmpty: len(set.Content) > 0, comma: o > 0 && raw[o-1] == ','}, nil
+		return site{how: intoFlowSet, off: o, nonEmpty: len(set.Content) > 0}, nil
 	case set != nil && set.Kind == yaml.MappingNode && len(set.Content) > 0:
 		o, ok := lineStart(raw, set.Content[0].Line)
 		if !ok {
@@ -320,11 +326,11 @@ func insertSite(raw []byte, item *yaml.Node) (site, error) {
 	case set != nil:
 		return site{}, fmt.Errorf("line %d: the instance's set: is not a mapping the edit can add to: add the value by hand", set.Line)
 	case item.Style&yaml.FlowStyle != 0:
-		o, ok := flowCloseAfter(raw, item)
+		o, ok := flowOpenAfter(raw, item)
 		if !ok {
 			return site{}, fmt.Errorf("line %d: the instance could not be read to add set: to it: add it by hand", item.Line)
 		}
-		return site{how: newFlowSet, off: o, comma: o > 0 && raw[o-1] == ','}, nil
+		return site{how: newFlowSet, off: o}, nil
 	case name != nil && name.Kind == yaml.ScalarNode && name.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 && len(item.Content) > 0 && item.Content[0].Line > 0:
 		o, ok := lineEnd(raw, name.Line)
 		if !ok {
@@ -371,17 +377,18 @@ func lineEnd(raw []byte, n int) (int, bool) {
 	return end, true
 }
 
-// flowCloseAfter is where an entry goes in the flow mapping n: right after
-// its last non-blank byte before the closing brace.
-func flowCloseAfter(raw []byte, n *yaml.Node) (int, bool) {
+// flowOpenAfter is where an entry goes in the flow mapping n: right after
+// its opening brace (and one space after it, if there is one). The brace is
+// where the node starts, so nothing inside the mapping is scanned: a quote
+// in a plain scalar or a comment cannot misplace it (Fable on #1527).
+func flowOpenAfter(raw []byte, n *yaml.Node) (int, bool) {
 	start, ok := lineStart(raw, n.Line)
 	if !ok {
 		return 0, false
 	}
-	// The column counts characters; walk them.
 	off := start
-	for col := 1; col < n.Column; col++ {
-		if off >= len(raw) {
+	for col := 1; col < n.Column; col++ { // the column counts characters
+		if off >= len(raw) || raw[off] == '\n' {
 			return 0, false
 		}
 		_, size := decodeRune(raw[off:])
@@ -390,38 +397,11 @@ func flowCloseAfter(raw []byte, n *yaml.Node) (int, bool) {
 	if off >= len(raw) || raw[off] != '{' {
 		return 0, false
 	}
-	depth, quote := 0, byte(0)
-	for i := off; i < len(raw); i++ {
-		c := raw[i]
-		switch {
-		case quote != 0:
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '#' && i > 0 && (raw[i-1] == ' ' || raw[i-1] == '\t'):
-			j := bytes.IndexByte(raw[i:], '\n')
-			if j < 0 {
-				return 0, false
-			}
-			i += j
-		case c == '{' || c == '[':
-			depth++
-		case c == '}' || c == ']':
-			depth--
-			if depth == 0 {
-				k := i
-				for k > off+1 && (raw[k-1] == ' ' || raw[k-1] == '\t' || raw[k-1] == '\n' || raw[k-1] == '\r') {
-					k--
-				}
-				return k, true
-			}
-		}
+	off++
+	if off < len(raw) && raw[off] == ' ' {
+		off++
 	}
-	return 0, false
+	return off, true
 }
 
 // verifyMemberSets reads the edited files back and checks that each
