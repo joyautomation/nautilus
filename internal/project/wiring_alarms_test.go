@@ -848,13 +848,15 @@ alarms: {}
 	}
 
 	// No instance is exactly those sessions: the expression's own instance,
-	// which also owns a device, over the wider one declared before it.
+	// which also owns a device, holds it by a subset companion over just
+	// those two (#1458 slice 9d), never by the wider instance declared
+	// before it, nor by its own whole __Online (which d would hold off).
 	set.Instances[1].Conns = append(set.Instances[1].Conns, wirebind.Conn{Source: "d", ID: "B1_d"})
 	set.Instances[1].Members = append(set.Instances[1].Members, wirebind.Member{Path: "Either", Kind: wiring.Expr, Expr: "FaultA OR FaultB"})
 	set.Instances[1].Type = "Skid"
 	set.Instances[1].Alarms = []wirebind.Alarm{{Member: "Either"}}
 	en, err = memberEnables(set, types, nil, comp)
-	if err != nil || en[ir.NameKey("B1.Either")] != "B1__Online" {
-		t.Errorf("B1.Either enable %q (%v), want its own B1__Online", en[ir.NameKey("B1.Either")], err)
+	if err != nil || en[ir.NameKey("B1.Either")] != "B1_x_y__Online" {
+		t.Errorf("B1.Either enable %q (%v), want its own subset companion B1_x_y__Online", en[ir.NameKey("B1.Either")], err)
 	}
 }

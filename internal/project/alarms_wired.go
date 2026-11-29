@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type wiredAlarmSet struct {
 	// error. offWarns are naut check's lines for the comms ones.
 	off      map[string]bool
 	offWarns []string
+	// subsets are the subset companions the alarms' enables name, by
+	// instance (memberEnables): composeWiring declares them.
+	subsets map[string][]runtime.OnlineSubset
 }
 
 // wiredComm is one connection's comms-loss alarm.
@@ -62,10 +66,11 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 		}
 		return c.Online()
 	}
-	enable, err := memberEnables(set, types, m.devices.Rows(), companion)
+	enable, subsets, err := memberEnablesSubsets(set, types, m.devices.Rows(), companion)
 	if err != nil {
 		return nil, err
 	}
+	out.subsets = subsets
 
 	// Shared sessions: one alarm per driver, however many instances and
 	// wirings read it; the wirings' tunings must agree.
@@ -232,10 +237,18 @@ func (w *wiredAlarmSet) system(rt *runtime.Runtime) []SystemAlarm {
 // <Instance>__Online, the AND of all its connections; none: no enable). A
 // memory: member has none. Keys are NameKey("<Instance>.<Member>").
 //
-// The AND is the instance's whole: an expression over two of its three
-// connections is held off while the third is down too (the third's
-// comms-loss alarm says so), never shown frozen.
+// An alarmed expression over some, but not all, of its own instance's
+// connections (two of three) is held off by those alone (#1458 slice 9d):
+// its enable is a subset companion, <Instance>_<srcA>_<srcB>__Online (its
+// sources sorted), which the runtime computes as it does <Instance>__Online
+// (runtime.InstanceDef.Subsets), so a down connection it does not read
+// leaves it standing. The subsets this needs come back by instance.
 func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbind.Device, companion func(wirebind.Conn) string) (map[string]string, error) {
+	out, _, err := memberEnablesSubsets(set, types, devices, companion)
+	return out, err
+}
+
+func memberEnablesSubsets(set *wirebind.Set, types map[string]*ir.Type, devices []devbind.Device, companion func(wirebind.Conn) string) (map[string]string, map[string][]runtime.OnlineSubset, error) {
 	type wired struct{ path, online string }
 	var froms []wired
 	// A devices: row is a connection an expression may read: its points are
@@ -243,8 +256,9 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 	for _, d := range devices {
 		froms = append(froms, wired{ir.NameKey(d.Name), d.Name + "__Online"})
 	}
-	own := map[string]map[string]bool{} // instance -> its companions
-	var multi []*wirebind.Instance      // instances with a combined companion
+	own := map[string]map[string]bool{}        // instance -> its companions
+	sourceOf := map[string]map[string]string{} // instance -> companion -> its source
+	var multi []*wirebind.Instance             // instances with a combined companion
 	type unit struct {
 		in    *wirebind.Instance
 		full  string
@@ -254,9 +268,11 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 	for _, in := range set.Instances {
 		conn := map[string]string{}
 		own[in.Name] = map[string]bool{}
+		sourceOf[in.Name] = map[string]string{}
 		for _, c := range in.Conns {
 			conn[c.Source] = companion(c)
 			own[in.Name][companion(c)] = true
+			sourceOf[in.Name][companion(c)] = c.Source
 		}
 		if len(in.Conns) > 1 {
 			multi = append(multi, in)
@@ -309,6 +325,7 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 	for _, f := range froms {
 		out[f.path] = f.online
 	}
+	var subsets map[string][]runtime.OnlineSubset
 	var errs []string
 	for i, u := range units {
 		got := map[string]bool{}
@@ -348,13 +365,30 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 		// other one would hold the alarm off for a connection that nothing
 		// on this instance says is down.
 		var cover *wirebind.Instance
+		subset := ""
 		if len(list) > 1 {
 			for _, in := range multi {
 				if cover == nil && within(in) && len(own[in.Name]) == len(list) {
 					cover = in
 				}
 			}
-			if cover == nil && len(u.in.Conns) > 1 && within(u.in) {
+			// Some of its own instance's connections, alarmed: a subset
+			// companion over exactly those.
+			if cover == nil && within(u.in) && len(own[u.in.Name]) > len(list) && alarmed(u.in, strings.TrimPrefix(u.full, u.in.Name+".")) {
+				srcs := make([]string, 0, len(list))
+				for _, o := range list {
+					srcs = append(srcs, sourceOf[u.in.Name][o])
+				}
+				sort.Strings(srcs)
+				subset = u.in.Name + "_" + strings.Join(srcs, "_") + "__Online"
+				if subsets == nil {
+					subsets = map[string][]runtime.OnlineSubset{}
+				}
+				if !slices.ContainsFunc(subsets[u.in.Name], func(s runtime.OnlineSubset) bool { return s.Name == subset }) {
+					subsets[u.in.Name] = append(subsets[u.in.Name], runtime.OnlineSubset{Name: subset, Of: list})
+				}
+			}
+			if cover == nil && subset == "" && len(u.in.Conns) > 1 && within(u.in) {
 				cover = u.in
 			}
 			for _, in := range multi {
@@ -366,6 +400,8 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 		switch {
 		case len(list) == 1:
 			out[ir.NameKey(u.full)] = list[0]
+		case subset != "":
+			out[ir.NameKey(u.full)] = subset
 		case cover != nil:
 			out[ir.NameKey(u.full)] = cover.Name + "__Online"
 		case len(list) > 1:
@@ -376,9 +412,9 @@ func memberEnables(set *wirebind.Set, types map[string]*ir.Type, devices []devbi
 		}
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
+		return nil, nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
-	return out, nil
+	return out, subsets, nil
 }
 
 func alarmed(in *wirebind.Instance, member string) bool {

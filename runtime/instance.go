@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,7 +95,9 @@ func (k MemberKind) readOnly() bool { return k == MemberFrom || k == MemberExpr 
 // leader's to read, and an expression its to compute, on its first scan.
 func (k MemberKind) carried() bool { return k == MemberMemory || k == MemberTo }
 
-// MemberDef is one member's wiring, as the runtime needs it. Experimental.
+// MemberDef is one member's wiring, as the runtime needs it. It holds only
+// values, so a copy is its own (Instances, InstanceTag): a slice, map or
+// pointer field added here needs a deep copy there. Experimental.
 type MemberDef struct {
 	Kind MemberKind
 	// Readback names the member that shows what the device did with a
@@ -132,6 +135,46 @@ type InstanceDef struct {
 	// Experimental, as InstanceTag is.
 	Online   string
 	OnlineOf []string
+	// Subsets are further combined companions beside Online (#1458 slice
+	// 9d), each the AND of two or more, but not all, of OnlineOf: the one
+	// tag an alarm on an expression over just those connections is held
+	// off by, so a down connection it does not read leaves it standing.
+	// Each follows Online's rules (an Input BOOL, no init, seeded FALSE,
+	// written after each delivery, FALSE after a failed read or over a
+	// held companion, refused to outside writes and substitutes).
+	// Experimental, as InstanceTag is.
+	Subsets []OnlineSubset
+}
+
+// OnlineSubset is one combined companion over some of an instance's
+// connection companions (InstanceDef.Subsets). Experimental.
+type OnlineSubset struct {
+	Name string
+	Of   []string
+}
+
+// onlineSets is d's combined companions: Online over OnlineOf first, if
+// any, then each subset; each Of the caller's own.
+func (d *InstanceDef) onlineSets() []OnlineSubset {
+	var out []OnlineSubset
+	if d.Online != "" {
+		out = append(out, OnlineSubset{Name: d.Online, Of: append([]string(nil), d.OnlineOf...)})
+	}
+	for _, s := range d.Subsets {
+		out = append(out, OnlineSubset{Name: s.Name, Of: append([]string(nil), s.Of...)})
+	}
+	return out
+}
+
+func copySubsets(ss []OnlineSubset) []OnlineSubset {
+	if ss == nil {
+		return nil
+	}
+	out := make([]OnlineSubset, len(ss))
+	for i, s := range ss {
+		out[i] = OnlineSubset{Name: s.Name, Of: append([]string(nil), s.Of...)}
+	}
+	return out
 }
 
 // WiredKinds is the kind of each wired member of each instance tag in defs,
@@ -173,7 +216,7 @@ func (r *Runtime) Instances() map[string]InstanceDef {
 		for p, md := range in.members {
 			m[p] = md
 		}
-		out[in.name] = InstanceDef{Members: m, Online: in.online, OnlineOf: append([]string(nil), in.onlineOf...)}
+		out[in.name] = InstanceDef{Members: m, Online: in.online, OnlineOf: append([]string(nil), in.onlineOf...), Subsets: copySubsets(in.subsets)}
 	}
 	return out
 }
@@ -203,7 +246,7 @@ func InstanceTag(name, typeName string, def InstanceDef, opts ...TagOpt) TagDef 
 	for k, v := range def.Members {
 		m[k] = v
 	}
-	d.Instance = &InstanceDef{Members: m, Online: def.Online, OnlineOf: append([]string(nil), def.OnlineOf...)}
+	d.Instance = &InstanceDef{Members: m, Online: def.Online, OnlineOf: append([]string(nil), def.OnlineOf...), Subsets: copySubsets(def.Subsets)}
 	return d
 }
 
@@ -259,6 +302,10 @@ type instInfo struct {
 	// delivery, the AND of onlineOf (InstanceDef.Online); "" for none.
 	online   string
 	onlineOf []string
+	// subsets are InstanceDef.Subsets; sets is every combined companion
+	// the runtime writes, online first (InstanceDef.onlineSets).
+	subsets []OnlineSubset
+	sets    []OnlineSubset
 	// members are the definition's entries, keyed by the path as the TYPE
 	// spells it, each Readback spelled so too (Runtime.Instances).
 	members map[string]MemberDef
@@ -356,6 +403,19 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 	if d.Instance.Online != "" && len(d.Instance.OnlineOf) == 0 {
 		return nil, fmt.Errorf("instance %s: Online %s names no connection companions (OnlineOf)", d.Name, d.Instance.Online)
 	}
+	for _, s := range d.Instance.Subsets {
+		if d.Instance.Online == "" {
+			return nil, fmt.Errorf("instance %s: subset companion %s beside no combined companion (Online): a subset is of OnlineOf", d.Name, s.Name)
+		}
+		if s.Name == "" || len(s.Of) < 2 || len(s.Of) >= len(d.Instance.OnlineOf) {
+			return nil, fmt.Errorf("instance %s: subset companion %q reads %d of its %d connection companions: a subset is named and reads at least two, but not all (that is Online)", d.Name, s.Name, len(s.Of), len(d.Instance.OnlineOf))
+		}
+		for _, c := range s.Of {
+			if !slices.ContainsFunc(d.Instance.OnlineOf, func(o string) bool { return ir.SameName(o, c) }) {
+				return nil, fmt.Errorf("instance %s: subset companion %s reads %s, which is none of its OnlineOf", d.Name, s.Name, c)
+			}
+		}
+	}
 	if d.Type == "" {
 		return nil, fmt.Errorf("instance %s: an instance needs its TYPE", d.Name)
 	}
@@ -371,7 +431,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf, members: make(map[string]MemberDef, len(paths))}
+	in := &instInfo{name: d.Name, typName: d.Type, typ: t, online: d.Instance.Online, onlineOf: d.Instance.OnlineOf, subsets: copySubsets(d.Instance.Subsets), sets: d.Instance.onlineSets(), members: make(map[string]MemberDef, len(paths))}
 	in.root = buildShape(t, "", "")
 	declared := map[*knode]string{}
 	for _, p := range paths {
