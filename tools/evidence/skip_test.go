@@ -31,3 +31,19 @@ func TestClaimOnASkippedAcceptanceTestIsNotBacked(t *testing.T) {
 		t.Fatalf("errs = %v, want only the parked test refused", c.errs)
 	}
 }
+
+// A skipped acceptance test in `naut test -json` reads as skip, not fail.
+func TestNautJSONSkippedReadsAsSkip(t *testing.T) {
+	r := &Results{Naut: map[string]map[string]Status{}}
+	in := `{"root":"p","name":"ok","passed":true,"status":"passed"}
+{"root":"p","name":"off","passed":false,"skipped":true,"status":"skipped"}
+{"root":"p","name":"bad","passed":false,"status":"failed"}
+`
+	if err := r.readNautJSON(strings.NewReader(in)); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Naut["p"]
+	if got["ok"] != Pass || got["off"] != Skip || got["bad"] != Fail {
+		t.Fatalf("statuses = %v, want ok=pass off=skip bad=fail", got)
+	}
+}

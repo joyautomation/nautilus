@@ -114,6 +114,9 @@ type nautEvent struct {
 	Root   string `json:"root"`
 	Name   string `json:"name"`
 	Passed bool   `json:"passed"`
+	// Skipped: switched off by `skip:` (#1507); passed is false for it too,
+	// and it must read as skip, not fail.
+	Skipped bool `json:"skipped"`
 }
 
 // readNautJSON reads `naut test -json` lines that CI tagged with the
@@ -138,7 +141,10 @@ func (r *Results) readNautJSON(rd io.Reader) error {
 			r.Naut[root] = map[string]Status{}
 		}
 		st := Fail
-		if e.Passed {
+		switch {
+		case e.Skipped:
+			st = Skip
+		case e.Passed:
 			st = Pass
 		}
 		r.Naut[root][e.Name] = merge(r.Naut[root][e.Name], st)
