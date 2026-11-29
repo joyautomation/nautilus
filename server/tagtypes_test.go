@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/joyautomation/nautilus/runtime"
@@ -93,5 +94,66 @@ TYPE Pump : STRUCT State : Mode; Hz : REAL; END_STRUCT; END_TYPE
 	rt.Scan()
 	if got := rt.Tags().All()["Cmd"]; got != "Idle" {
 		t.Errorf("Cmd streams as %v, want Idle", got)
+	}
+}
+
+// #1458 slice 9c: an instance's entry in /api/meta says what each of its
+// member entries is (kind, readback, event), beside its desc and type in the
+// one entry; a member with no entry is left out (its nearest listed
+// ancestor's kind, else memory); a tag that is no instance has no instance
+// key at all.
+func TestMetaInstanceMembers(t *testing.T) {
+	rt, err := runtime.New(runtime.Options{
+		Program: "PROGRAM P\nVAR_EXTERNAL P101 : Pump; END_VAR\nEND_PROGRAM",
+		Libraries: []string{`TYPE PumpCmd : STRUCT Start : BOOL; SpeedRef : REAL; END_STRUCT; END_TYPE
+TYPE Pump : STRUCT Speed : REAL; Reset : BOOL; Cmd : PumpCmd; Note : STRING; Ok : BOOL; END_STRUCT; END_TYPE`},
+		Tags: []runtime.TagDef{
+			runtime.InstanceTag("P101", "Pump", runtime.InstanceDef{Members: map[string]runtime.MemberDef{
+				"Speed":        {Kind: runtime.MemberFrom},
+				"Cmd":          {Kind: runtime.MemberTo},
+				"Cmd.SpeedRef": {Kind: runtime.MemberTo, Readback: "Speed"},
+				"Reset":        {Kind: runtime.MemberTo, Event: true},
+				"Ok":           {Kind: runtime.MemberExpr, Expr: "Speed > 1.0"},
+			}}, runtime.Desc("Lift pump 1")),
+			runtime.Setpoint("Level", 0.0, runtime.Desc("Wet well")),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	New(rt).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "http://localhost/api/meta", nil))
+	var raw struct {
+		Tags map[string]map[string]json.RawMessage `json:"tags"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	p := raw.Tags["P101"]
+	if string(p["desc"]) != `"Lift pump 1"` || string(p["type"]) != `"Pump"` {
+		t.Errorf("P101's one entry = %s; want its desc and type beside instance", rec.Body.String())
+	}
+	var im struct {
+		Members map[string]map[string]any `json:"members"`
+	}
+	if err := json.Unmarshal(p["instance"], &im); err != nil {
+		t.Fatalf("P101 instance = %s: %v", p["instance"], err)
+	}
+	want := map[string]map[string]any{
+		"Speed":        {"kind": "from"},
+		"Cmd":          {"kind": "to"},
+		"Cmd.SpeedRef": {"kind": "to", "readback": "Speed"},
+		"Reset":        {"kind": "to", "event": true},
+		"Ok":           {"kind": "expr"},
+	}
+	if !reflect.DeepEqual(im.Members, want) {
+		t.Errorf("P101 members = %v\nwant           %v", im.Members, want)
+	}
+	level, ok := raw.Tags["Level"]
+	if !ok {
+		t.Fatalf("no Level entry: %s", rec.Body.String())
+	}
+	if _, has := level["instance"]; has {
+		t.Errorf("Level is no instance, yet its entry has one: %s", rec.Body.String())
 	}
 }

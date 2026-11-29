@@ -98,7 +98,10 @@ is sent again (a level). On top of that:
   the read-back's value when it first arrives. That is no command; it only
   means "commanded, not reached" does not show after every restart. A
   read-back of another type is not adopted: guard the expression with
-  `WRITTEN()` instead (see [Expression members](#expression-members)).
+  `WRITTEN()` instead (see [Expression members](#expression-members)). `GET /api/meta`
+  reports each member's kind and read-back
+  ([HTTP API](/guides/http-api/#get-apimeta)), so a screen can show what
+  was asked beside what the device did.
 
 ## A block that takes an instance
 

@@ -10,6 +10,26 @@ import (
 type tagMetaJSON struct {
 	runtime.TagMeta
 	typeInfo
+	// Instance is present on a tag of a wired type (struct wiring, #1458).
+	Instance *instanceMeta `json:"instance,omitempty"`
+}
+
+// instanceMeta is what an instance's members are: by member path as the
+// TYPE spells it, the wiring's entries only. A member with no entry takes
+// its nearest listed ancestor's kind ("Cmd" listed whole covers
+// "Cmd.Start"), else it is memory. A member's unit and desc are its own
+// tags entry ("P101.Speed"), as for any struct member.
+type instanceMeta struct {
+	Members map[string]memberMeta `json:"members"`
+}
+
+// memberMeta is one member entry: its kind (from, to, both, memory, expr),
+// the member that shows what the device did with a to: (readback), and
+// whether a to: is an event that is never sent twice.
+type memberMeta struct {
+	Kind     string `json:"kind"`
+	Readback string `json:"readback,omitempty"`
+	Event    bool   `json:"event,omitempty"`
 }
 
 // typeInfo is a declared type as a client needs it to show a value. Type
@@ -144,6 +164,15 @@ func metaTags(rt *runtime.Runtime, types func() map[string]*ir.Type) map[string]
 	for name, t := range tt() {
 		e := out[name]
 		e.typeInfo = describeType(t)
+		out[name] = e
+	}
+	for name, d := range rt.Instances() {
+		im := &instanceMeta{Members: make(map[string]memberMeta, len(d.Members))}
+		for p, m := range d.Members {
+			im.Members[p] = memberMeta{Kind: m.Kind.String(), Readback: m.Readback, Event: m.Event}
+		}
+		e := out[name]
+		e.Instance = im
 		out[name] = e
 	}
 	return out

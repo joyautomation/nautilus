@@ -314,6 +314,12 @@ Template version, the params with this instance's values, and for each
 member path its kind, `readback:`, `event:`, unit and desc. The Sparkplug
 edge, the server (`/api/meta`) and the OPC UA server read it through the
 runtime they already import, and none of them imports `wiring`.
+As built (slice 9c), `Runtime.Instances` hands out each member entry's
+kind, `readback:` and `event:`, keyed as the TYPE spells the path, and
+`/api/meta` serves them on the instance's entry. A member's unit and desc
+stay its own tag-meta entry (`P101.Speed`), as they already were; the
+wiring's name, the Template version and the params come with the Sparkplug
+Templates (§11), the first consumer that needs them.
 
 **Quality is per member.** Each leaf's quality is its binding's quality.
 An `expr:` member takes the worst of its inputs. `memory:` and `to:` are

@@ -400,6 +400,28 @@ whether this controller accepts member writes, runs an alarm engine,
 reports quality, understands `delta=1` and `blocks=delta`, and holds a
 force table. `shelveTimes` is in **seconds**. Always `200`.
 
+An **instance** (a tag of a wired type, see
+[struct wiring](/guides/struct-wiring/)) also has an `instance` entry that
+says what each of its member entries is:
+
+```json
+"P101": { "desc": "Lift pump 1", "type": "Pump", "instance": { "members": {
+  "Running": { "kind": "from" },
+  "Speed": { "kind": "from" },
+  "Cmd.Start": { "kind": "to" },
+  "Cmd.SpeedRef": { "kind": "to", "readback": "Speed" }
+} } },
+"P101.Speed": { "unit": "%" }
+```
+
+`kind` is `from`, `to`, `both`, `memory` or `expr`; `POST /api/tags`
+refuses a `from` or `expr` member. `readback` names the member that shows
+what the device did with a `to`, so a screen can put the two side by side,
+and `event: true` marks a `to` that is never sent twice. Members are keyed
+as the `TYPE` spells them. A member with no entry takes its nearest listed
+ancestor's kind (`Cmd` listed whole covers `Cmd.Start`), else it is memory.
+A member's unit and description are its own `tags` entry.
+
 ### `GET /api/parameters`
 
 A **parameter** is a scalar `setpoint` with an `init:` in the manifest: the
