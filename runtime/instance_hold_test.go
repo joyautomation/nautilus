@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type flightPeer struct {
 	speed   float64
 	online  bool
 	accepts bool
+	fail    bool // every write fails
 	pushes  []nio.Values
 }
 
@@ -53,6 +55,9 @@ func (p *flightPeer) WriteOutputs(v nio.Values) error {
 		c[k] = x
 	}
 	p.pushes = append(p.pushes, c)
+	if p.fail {
+		return errors.New("the controller refused the write")
+	}
 	if x, ok := v["D1.SpeedSP"].(float64); ok && p.accepts && p.online {
 		p.speed = float64(float32(x))
 	}
@@ -60,7 +65,7 @@ func (p *flightPeer) WriteOutputs(v nio.Values) error {
 }
 
 func (p *flightPeer) InputNames() []string  { return []string{"D1.SpeedSP", "D1__Online"} }
-func (p *flightPeer) OutputNames() []string { return []string{"D1.SpeedSP"} }
+func (p *flightPeer) OutputNames() []string { return []string{"D1.SpeedSP", "Tick"} }
 
 func (p *flightPeer) set(f func(p *flightPeer)) {
 	p.mu.Lock()
@@ -350,5 +355,124 @@ func TestBothRefusalForgottenOnTakeover(t *testing.T) {
 	wantPath(t, h.r, "D1.Refused", false)
 	if got := h.p.handed(n); len(got) != 2 || got[1] != 50.0 {
 		t.Fatalf("after a takeover SpeedSP was handed %v, want a second 50", got)
+	}
+}
+
+// sends counts what a driver that sends only what changed would send of
+// SpeedSP: each push that hands it after one that did not, or with another
+// value. The push is the whole output set, so a leaf in it rides every
+// push while another output changes.
+func (p *flightPeer) sends(n int) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := 0
+	var last any
+	had := false
+	for _, x := range p.pushes[n:] {
+		v, ok := x["D1.SpeedSP"]
+		if ok && (!had || v != last) {
+			out++
+		}
+		last, had = v, ok
+	}
+	return out
+}
+
+// With another output changing every scan the push goes out every scan:
+// the refused command still goes to the peer once, and is out of the push
+// once refused.
+func TestBothRefusedOnceAmongChangingOutputs(t *testing.T) {
+	h := newFlightRig(t, func(o *Options) {
+		o.Program = strings.Replace(o.Program, "END_PROGRAM", "Tick := Tick + 1;\nEND_PROGRAM", 1)
+		o.Program = strings.Replace(o.Program, "VAR_EXTERNAL D1 : Drive;", "VAR_EXTERNAL D1 : Drive; Tick : DINT;", 1)
+		o.Tags = append(o.Tags, Output("Tick", Init(int64(0))))
+	})
+	n := h.p.count()
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(50)
+	if got := h.p.sends(n); got != 1 {
+		t.Fatalf("SpeedSP was sent %d times among 50 pushes, want once", got)
+	}
+	if got := h.p.handed(h.p.count() - 1); len(got) != 0 {
+		t.Errorf("the refused command is still in the push: %v", got)
+	}
+}
+
+// A push the driver never takes (every write fails) starts no bound from a
+// hand-over: the command is refused at twice the bound from when it was
+// made, and leaves the push, rather than being offered every scan for good.
+func TestBothNeverHandedIsRefused(t *testing.T) {
+	h := newFlightRig(t)
+	h.p.set(func(p *flightPeer) { p.fail = true })
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(30) // 3 s: past the bound, not twice it
+	wantPath(t, h.r, "D1.Refused", false)
+	h.scan(20)
+	wantPath(t, h.r, "D1.Refused", true)
+	wantPath(t, h.r, "D1.SpeedSP", 10.0)
+	n := h.p.count()
+	h.scan(10)
+	if got := h.p.handed(n); len(got) != 0 {
+		t.Errorf("a refused command was offered again: %v", got)
+	}
+}
+
+// An outage shorter than the bound, during the flight: the write may have
+// been lost to it, so when the bound passes with the connection back the
+// leaf is re-armed, not refused, and the program's next assignment goes out.
+func TestBothShortOutageDuringTheFlightRearms(t *testing.T) {
+	h := newFlightRig(t)
+	n := h.p.count()
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(1)
+	h.p.set(func(p *flightPeer) { p.online = false })
+	h.scan(5)
+	h.p.set(func(p *flightPeer) { p.online, p.accepts = true, true })
+	h.scan(30)
+	if got := h.p.handed(n); len(got) != 2 {
+		t.Fatalf("SpeedSP was handed %v, want a second time after the outage", got)
+	}
+	wantPath(t, h.r, "D1.SpeedSP", 50.0)
+	wantPath(t, h.r, "D1.Refused", false)
+}
+
+// A refused command the peer shows after all is accepted, and the
+// program's assignment of it is no new command: nothing is sent to a peer
+// that already holds it.
+func TestBothLateAcceptSendsNothingMore(t *testing.T) {
+	h := newFlightRig(t)
+	n := h.p.count()
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(40)
+	wantPath(t, h.r, "D1.Refused", true)
+	h.p.set(func(p *flightPeer) { p.speed = 50 })
+	h.scan(20)
+	wantPath(t, h.r, "D1.Refused", false)
+	if got := h.p.handed(n); len(got) != 1 {
+		t.Errorf("SpeedSP was handed %v, want once: the peer took it late", got)
+	}
+	h.p.set(func(p *flightPeer) { p.speed = 30 }) // the peer moves off it
+	h.scan(2)
+	if got := h.p.handed(n); len(got) != 2 || got[1] != 50.0 {
+		t.Errorf("after the peer moved off, SpeedSP was handed %v, want the program's 50 again", got)
+	}
+}
+
+// A Go write (SetPath) of the refused value is no new command, and the
+// member keeps showing the peer's value.
+func TestBothSetPathOfTheRefusedValue(t *testing.T) {
+	h := newFlightRig(t)
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(40)
+	write(t, h.r, "D1.Want", 0.0)
+	h.scan(1)
+	n := h.p.count()
+	if err := h.r.Tags().SetPath("D1.SpeedSP", 50.0); err != nil {
+		t.Fatal(err)
+	}
+	wantPath(t, h.r, "D1.SpeedSP", 10.0)
+	h.scan(3)
+	if got := h.p.handed(n); len(got) != 0 {
+		t.Errorf("a Go write of the refused value was handed %v", got)
 	}
 }

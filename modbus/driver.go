@@ -1361,8 +1361,20 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			// until the program commands it (see suffixOnline).
 			s.online = true
 		}
+		// The drop is decided here, as the dial has succeeded, not later in
+		// prime: a press written after this point is raised while the device
+		// is reachable and must go out, even before the state below flips
+		// (#1521). "Offline" means before the dial succeeded.
+		dropped := dropOfflineEventsLocked(s)
 		s.mu.Unlock()
+		for _, name := range dropped {
+			d.log.Warn("modbus: event command dropped at the reconnect: it was raised while the device could not be reached, and a trigger is never sent late",
+				"source", s.cfg.ID, "tag", name)
+		}
 		s.setState("connected", nil)
+		if testHookAfterConnected != nil {
+			testHookAfterConnected(s.cfg.ID)
+		}
 		d.log.Info("modbus: connected", "source", s.cfg.ID, "addr", s.cfg.Addr(), "blocks", len(s.blocks))
 
 		// A device that closes a connection it has been idle on (a
@@ -1520,6 +1532,32 @@ func (d *Driver) resume(ctx context.Context, s *source, c conn) bool {
 	return d.loop(ctx, s, c)
 }
 
+// testHookAfterConnected, when set, runs once the source reports connected
+// and before serve primes it: the window in which a press is raised while
+// the device is reachable (#1521). Tests only.
+var testHookAfterConnected func(sourceID string)
+
+// dropOfflineEventsLocked deletes every event command still queued at a
+// connect and returns their names, counted in s.dropped. Such a command was
+// raised while the device could not be reached (or its write did not
+// complete before the link broke): it is a trigger, and one sent now would
+// fire late. Its written value stays, so a re-push of the same value is no
+// change and only the binding's next change goes out. A queued FALSE is the
+// trigger's release and still goes out: dropping it would leave the device
+// asserted. Caller holds s.mu, and calls it at the connect only, before
+// anything can queue a command for this connection.
+func dropOfflineEventsLocked(s *source) []string {
+	var dropped []string
+	for _, name := range sortedPending(s) {
+		if bs, ok := s.byName[name]; ok && bs.b.Event && !atRest(s.pending[name]) {
+			delete(s.pending, name)
+			s.dropped++
+			dropped = append(dropped, name)
+		}
+	}
+	return dropped
+}
+
 // prime is serve's on-connect step: re-assert, flush, read every block.
 // False when the connection broke.
 func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
@@ -1530,21 +1568,6 @@ func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 	open := d.gateOpen()
 	now := time.Now()
 	s.mu.Lock()
-	// An event command still queued here was raised while the device could
-	// not be reached (or its write did not complete before the link broke):
-	// it is a trigger, and one sent now would fire late, so it is dropped,
-	// said and counted. Its written value stays, so a re-push of the same
-	// value is no change and only the binding's next change goes out. A
-	// queued FALSE is the trigger's release and still goes out: dropping
-	// it would leave the device asserted.
-	var dropped []string
-	for _, name := range sortedPending(s) {
-		if bs, ok := s.byName[name]; ok && bs.b.Event && !atRest(s.pending[name]) {
-			delete(s.pending, name)
-			s.dropped++
-			dropped = append(dropped, name)
-		}
-	}
 	for _, rw := range s.rewrites {
 		if v, ok := s.written[rw.name]; ok && open {
 			s.pending[rw.name] = v // re-assert after an outage, on the spot
@@ -1552,10 +1575,6 @@ func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 		rw.next = now.Add(rw.period)
 	}
 	s.mu.Unlock()
-	for _, name := range dropped {
-		d.log.Warn("modbus: event command dropped at the reconnect: it was raised while the device could not be reached, and a trigger is never sent late",
-			"source", s.cfg.ID, "tag", name)
-	}
 	if !d.flushWrites(ctx, s, c) {
 		return false
 	}

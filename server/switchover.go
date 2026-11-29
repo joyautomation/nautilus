@@ -24,9 +24,10 @@ type Switchoverer interface {
 
 // refuseSwitching answers 503 with Retry-After for a change refused
 // because a planned switchover is under way (runtime.ErrSwitching): it
-// lands on the new leader in a moment. It reports whether it answered.
+// lands on the new leader in a moment (or, runtime.ErrNotRunning, because no
+// scan has shown an event: member yet). It reports whether it answered.
 func refuseSwitching(w http.ResponseWriter, err error) bool {
-	if !errors.Is(err, runtime.ErrSwitching) {
+	if !errors.Is(err, runtime.ErrSwitching) && !errors.Is(err, runtime.ErrNotRunning) {
 		return false
 	}
 	w.Header().Set("Retry-After", "1")

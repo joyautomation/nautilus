@@ -30,6 +30,10 @@ import (
 //     goes out. On an ask, a resume or a swap the baseline is the value the
 //     leaf showed at the push before, so a change made on that very scan is
 //     still a change.
+//     An outside write or force of an event: leaf that lands before a push
+//     has shown it in this leadership would be taken as that baseline and
+//     lost: it is refused with ErrNotRunning ("try again"), 503 over HTTP
+//     and BadInvalidState over OPC UA.
 //   - A both: leaf is the peer's. It is not handed over before it has been
 //     delivered in this leadership, and then only once something has written
 //     it. The push hands what was written, even if a delivery came between
@@ -85,6 +89,12 @@ func acceptWithin(d time.Duration) time.Duration {
 // Experimental, as InstanceTag is.
 var ErrNotDelivered = fmt.Errorf("not read from the peer yet")
 
+// ErrNotRunning: a write to an event: member before the first scan of this
+// leadership has shown it. That scan takes the member's first value as its
+// baseline, so a press made now would be absorbed as the baseline and never
+// sent; the write is refused instead, and the press can be made again.
+var ErrNotRunning = fmt.Errorf("not running yet, try again")
+
 // pushLeaf is one to: or both: leaf and its push state.
 type pushLeaf struct {
 	key   string // "P101.Cmd.Start": the leaf's full path, as pushed
@@ -120,6 +130,13 @@ type pushLeaf struct {
 	// REAL (float32).
 	hold, handed, refused bool
 	handedAt              time.Time
+	// madeAt is when the scan's tick first saw this command in flight: a
+	// command no push ever takes is refused at twice the bound from there.
+	// linkLost: the connection's companion read FALSE during the flight.
+	// atPeer: a refused command the peer later showed after all; a write
+	// of that value is no new command while the peer still shows it.
+	madeAt           time.Time
+	linkLost, atPeer bool
 	rval, peer            ir.Value
 	hasPeer, onlineWas    bool
 	online                string
@@ -260,11 +277,14 @@ func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outsi
 			if l.refused && !outside && l.accepts(c, l.rval) {
 				continue // refused at this value: no new command
 			}
+			if l.atPeer && !outside && l.accepts(c, l.cmd) {
+				continue // the peer took it late and shows it: nothing to send
+			}
 			l.written, l.pend, l.cmd = true, true, c
 			l.wrev++
 			t.pushRev++
 			t.watchLeaf(l, true, false)
-			l.handed = false
+			l.handed, l.madeAt, l.linkLost, l.atPeer = false, time.Time{}, false, false
 		}
 	}
 }
@@ -439,6 +459,46 @@ func writtenPaths(value any) []string {
 	return out
 }
 
+func notRunningErr(key string) error {
+	return fmt.Errorf("%s is an event: member and no scan has shown it in this leadership yet, so a write now could be taken as its baseline and lost: %w", key, ErrNotRunning)
+}
+
+// eventNotRunningErr is the force's counterpart: a force of an event: leaf
+// before a scan has shown it is absorbed the same way. Caller holds t.mu.
+func (t *Tags) eventNotRunningErr(path string, value any) error {
+	root, segs := ir.SplitAddress(path)
+	in := t.instanceOf(root)
+	if in == nil || len(in.push) == 0 {
+		return nil
+	}
+	for _, p := range writtenPaths(value) {
+		chain, ok := in.walk(append(append([]string(nil), segs...), ir.PathSegments(p)...))
+		if !ok {
+			continue
+		}
+		c := chain[len(chain)-1].canon
+		for i := range in.push {
+			l := &in.push[i]
+			if l.event && (!l.based || in.eventHold) && (c == "" || pathUnder(l.node.canon, c)) {
+				return notRunningErr(l.key)
+			}
+		}
+	}
+	return nil
+}
+
+// holdEvents marks every instance's event: baselines stale: the controller
+// stepped down, and a later write is not safe until a push has looked again.
+func (t *Tags) holdEvents() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, in := range t.instList {
+		if len(in.push) > 0 {
+			in.eventHold = true
+		}
+	}
+}
+
 // notDeliveredErr refuses an outside write that would set a both: leaf whose
 // peer value has not been read in this leadership. Caller holds t.mu.
 func (in *instInfo) notDeliveredErr(segs []string, value any) error {
@@ -452,6 +512,9 @@ func (in *instInfo) notDeliveredErr(segs []string, value any) error {
 			l := &in.push[i]
 			if l.both && !in.lead[l.dkey] && (c == "" || pathUnder(l.node.canon, c)) {
 				return fmt.Errorf("%s has not been read from the peer yet: a both: member takes a write once its driver has delivered it: %w", l.key, ErrNotDelivered)
+			}
+			if l.event && (!l.based || in.eventHold) && (c == "" || pathUnder(l.node.canon, c)) {
+				return notRunningErr(l.key)
 			}
 		}
 	}
@@ -497,7 +560,10 @@ func (t *Tags) deliveredLocked(in *instInfo, now []bool, nv ir.Value) (ir.Value,
 			case l.refused:
 				if l.accepts(a, l.rval) {
 					t.watchLeaf(l, false, false) // the peer took it after all
+					l.cmd, l.atPeer = l.rval, true
 				}
+			case l.atPeer && !l.accepts(a, l.cmd):
+				l.atPeer = false // the peer moved off it
 			case l.written && !l.pend && !l.accepts(a, l.cmd):
 				l.written = false
 				t.pushRev++
@@ -580,6 +646,7 @@ func (t *Tags) newPushLeadership() {
 			l.written, l.byForce, l.pend = false, false, false
 			l.based, l.live, l.hasSent = false, false, false
 			l.hold, l.refused, l.handed, l.hasPeer = false, false, false, false
+			l.linkLost, l.atPeer = false, false
 		}
 	}
 	t.watch = 0
@@ -630,10 +697,11 @@ func (t *Tags) instancePush(out nio.Values) bool {
 		if !ok {
 			continue
 		}
-		if !all && in.pushLooked && tv.gen == in.pushGen {
+		if !all && in.pushLooked && tv.gen == in.pushGen && !in.eventHold {
 			continue
 		}
 		in.pushLooked, in.pushGen = true, tv.gen
+		in.eventHold = false
 		for i := range in.push {
 			l := &in.push[i]
 			cur, ok := valueAt(tv.v, l.idx)
@@ -714,10 +782,14 @@ type Refusal struct {
 }
 
 // bothTick is the scan's look at the both: leaves in flight or refused, at
-// now (the runtime's clock), before the scan's read: a hold whose bound has
-// passed since its hand-over is refused at its command (the leaf shows the
-// peer's value again; returned for the log), and a refused leaf whose
-// connection companion went FALSE to TRUE since the last look is re-armed.
+// now (the runtime's clock), before the scan's read. A hold whose bound has
+// passed since its hand-over (or twice the bound since the command, when no
+// push ever took it) ends: if its connection dropped during the flight and
+// is back, the write may have been lost to the outage, so the leaf is
+// re-armed (unwritten: the next write goes out); otherwise it is refused at
+// its command (the leaf shows the peer's value again; returned for the
+// log). A refused leaf whose connection companion goes FALSE to TRUE is
+// re-armed, once per return.
 func (t *Tags) bothTick(now time.Time) []Refusal {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -735,16 +807,33 @@ func (t *Tags) bothTick(now time.Time) []Refusal {
 				continue
 			}
 			if l.hold {
-				if !l.handed || now.Sub(l.handedAt) < l.within {
+				on := l.online == "" || t.companionLocked(l.online)
+				if !on {
+					l.linkLost = true
+				}
+				if l.madeAt.IsZero() {
+					l.madeAt = now
+				}
+				due := l.handed && now.Sub(l.handedAt) >= l.within ||
+					!l.handed && now.Sub(l.madeAt) >= 2*l.within
+				if !due {
 					continue
 				}
-				t.watchLeaf(l, false, true)
-				l.rval, l.written, l.pend = l.cmd, false, false
-				l.onlineWas = t.companionLocked(l.online)
+				lost := l.linkLost && on
+				l.written, l.pend = false, false
 				t.pushRev++
-				r := Refusal{Key: l.key, Asked: plain(l.cmd), Within: l.within}
+				var r *Refusal
+				if lost {
+					t.watchLeaf(l, false, false) // lost to the outage: re-armed
+				} else {
+					t.watchLeaf(l, false, true)
+					l.rval, l.onlineWas = l.cmd, on && l.online != ""
+					r = &Refusal{Key: l.key, Asked: plain(l.cmd), Within: l.within}
+				}
 				if l.hasPeer {
-					r.Shows = plain(l.peer)
+					if r != nil {
+						r.Shows = plain(l.peer)
+					}
 					if !looked {
 						if tv, n, ok := t.lookupLocked(in.name); ok {
 							root, name, looked = t.liveLocked(n, tv), n, true
@@ -756,7 +845,9 @@ func (t *Tags) bothTick(now time.Time) []Refusal {
 						}
 					}
 				}
-				out = append(out, r)
+				if r != nil {
+					out = append(out, *r)
+				}
 				continue
 			}
 			if l.online == "" {

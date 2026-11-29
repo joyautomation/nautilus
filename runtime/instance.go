@@ -342,10 +342,14 @@ type instInfo struct {
 	lead       []bool
 	push       []pushLeaf
 	pushLooked bool
-	pushGen    uint64
-	now        []bool
-	firstNow   []int
-	sub        [][]int // per key, the keys nested beneath it
+	// eventHold: this controller stepped down since a push last looked at the
+	// instance, so its event: leaves' baselines are stale until the next look
+	// (a takeover clears them; a resume keeps them). Under Tags.mu.
+	eventHold bool
+	pushGen   uint64
+	now       []bool
+	firstNow  []int
+	sub       [][]int // per key, the keys nested beneath it
 }
 
 type instKey struct {
