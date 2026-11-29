@@ -94,22 +94,26 @@ type flightRig struct {
 }
 
 // newFlightRig: a peer at 10, online, refusing; a bound of 2 s; the scan
-// steps the clock 100 ms.
-func newFlightRig(t *testing.T) *flightRig {
+// steps the clock 100 ms. opts may add a coordinator.
+func newFlightRig(t *testing.T, opts ...func(*Options)) *flightRig {
 	t.Helper()
 	h := &flightRig{p: &flightPeer{speed: 10, online: true}, clk: &flightClock{t: time.Unix(1_700_000_000, 0)}}
 	def := InstanceDef{Members: map[string]MemberDef{
 		"SpeedSP": {Kind: MemberBoth, AcceptWithin: 2 * time.Second, Online: "D1__Online"},
 		"Refused": {Kind: MemberExpr, Expr: "NOT ACCEPTED(SpeedSP)"},
 	}}
-	var err error
-	h.r, err = New(Options{
+	o := Options{
 		Program:   "PROGRAM Main\nVAR_EXTERNAL D1 : Drive; END_VAR\n" + peerDriveProg + "\nEND_PROGRAM",
 		Libraries: []string{peerDriveLib},
 		Driver:    h.p,
 		Clock:     h.clk,
 		Tags:      []TagDef{InstanceTag("D1", "Drive", def), Input("D1__Online", Init(false))},
-	})
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	var err error
+	h.r, err = New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,4 +331,24 @@ func TestBothOutsideWriteHeldInFlight(t *testing.T) {
 	h.scan(10)
 	wantPath(t, h.r, "D1.SpeedSP", 10.0)
 	wantPath(t, h.r, "D1.Refused", true)
+}
+
+// A new leadership forgets the refusal: the new leader's program assigns
+// the value, and it goes out once (it may be the leader the peer listens
+// to now).
+func TestBothRefusalForgottenOnTakeover(t *testing.T) {
+	lead := &pushLead{lead: true}
+	h := newFlightRig(t, func(o *Options) { o.Coordinator = lead })
+	n := h.p.count()
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(40)
+	wantPath(t, h.r, "D1.Refused", true)
+	lead.lead = false
+	h.scan(1)
+	lead.lead = true
+	h.scan(3)
+	wantPath(t, h.r, "D1.Refused", false)
+	if got := h.p.handed(n); len(got) != 2 || got[1] != 50.0 {
+		t.Fatalf("after a takeover SpeedSP was handed %v, want a second 50", got)
+	}
 }
