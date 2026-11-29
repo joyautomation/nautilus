@@ -250,9 +250,10 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 	}
 	var out []TagConfig
 	for _, in := range set.Instances {
-		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}}
+		def := runtime.InstanceDef{Members: map[string]runtime.MemberDef{}, Set: in.Set}
 		for _, mem := range in.Members {
-			md := runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr}
+			md := runtime.MemberDef{Kind: memberKind(mem.Kind), Readback: mem.Readback, Event: mem.Event, Expr: mem.Expr,
+				Initial: mem.Kind == wiring.Memory && mem.MemoryMode == wiring.Initial}
 			if mem.Kind == wiring.Both {
 				// The in-flight hold (design §8): three polls of the class
 				// the member is read in, and the companion of its

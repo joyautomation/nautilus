@@ -57,6 +57,11 @@ type Instance struct {
 	// Implicit are the member paths no entry names: retained memory
 	// (design §1), which naut check lists.
 	Implicit []string
+	// Set is the instance's set: (design §4, §7), by member path as the
+	// TYPE spells it ("SpeedSP", "Limits.Hi"): the initial values of memory
+	// members, over the TYPE's. A path names a leaf, or a struct or array
+	// whose every leaf is memory (an array as a list).
+	Set map[string]any
 	// Alarms are the wiring's alarms on this instance, its alarms: tuning
 	// applied (alarms.go); AlarmsOff the members whose alarm it turned off.
 	Alarms    []Alarm
@@ -331,9 +336,6 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 		r.add(in.Pos, "instance %s: type %s is not a STRUCT the project declares: an instance is a struct whose members are wired", in.Name, in.Type)
 		return nil
 	}
-	if len(in.Set) > 0 {
-		r.add(in.Pos, "instance %s: set: (initial values for memory members) arrives with slice 6 of struct wiring (#1458); until then give the member an initial value in the TYPE", in.Name)
-	}
 	out := &Instance{Name: in.Name, Type: typName, Wiring: w.WiringName(), Desc: in.Desc, Pos: in.Pos}
 	vals := r.params(in, w)
 	subst := func(v any) any { return substitute(v, vals) }
@@ -433,6 +435,7 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 		r.fill(w, typ, out, subst, used)
 	}
 	out.Implicit = implicitMemory(out.Members, typ)
+	out.Set = r.set(in, typ, out.Members)
 
 	var srcs []string
 	for s := range used {
@@ -457,6 +460,63 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 	}
 	r.offline(in, w, out)
 	r.alarms(in, w, typ, vals, out)
+	return out
+}
+
+// set resolves an instance's set: to member paths as the TYPE spells them,
+// each with its value. A nested mapping is a struct's members; a path may
+// also be written whole ("Limits.Hi"). wiring.Check has refused a path the
+// type does not have and one whose own kind is not memory; this refuses a
+// path holding a member of another kind (an array set whole whose element
+// is wired) and two spellings of one member.
+func (r *resolver) set(in *wiring.Instance, typ *ir.Type, members []Member) map[string]any {
+	if len(in.Set) == 0 {
+		return nil
+	}
+	out := map[string]any{}
+	spelled := map[string]string{}
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for _, k := range sortedKeys(m) {
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			if sub, ok := m[k].(map[string]any); ok {
+				walk(p, sub)
+				continue
+			}
+			path, _, err := canonical(typ, p)
+			if err != nil {
+				r.add(in.Pos, "instance %s: set: %s: %v", in.Name, p, err)
+				continue
+			}
+			if prev, dup := spelled[path]; dup {
+				r.add(in.Pos, "instance %s: set: %s and %s are one member, %s: give it once", in.Name, prev, p, path)
+				continue
+			}
+			spelled[path] = p
+			bad := false
+			for _, mem := range members {
+				if mem.Kind != wiring.Memory && (mem.Path == path || strings.HasPrefix(mem.Path, path+".") || strings.HasPrefix(mem.Path, path+"[")) {
+					r.add(in.Pos, "instance %s: set: %s holds %s, which is %s, not memory: set: gives an initial value to memory members only; set the memory members one by one", in.Name, p, mem.Path, mem.Kind)
+					bad = true
+					break
+				}
+			}
+			if bad {
+				continue
+			}
+			// The value must fit the member, as an operator's write must:
+			// said here, at check, rather than when the runtime seeds it.
+			if _, err := ir.SetFieldTypedStrict(ir.Zero(typ), typ, ir.PathSegments(path), m[k], in.Name); err != nil {
+				r.add(in.Pos, "instance %s: set: %v", in.Name, err)
+				continue
+			}
+			out[path] = m[k]
+		}
+	}
+	walk("", in.Set)
 	return out
 }
 

@@ -44,10 +44,11 @@ import (
 // member name and position, never by StructDef identity, so a driver's own
 // StructDef and a recompiled TYPE after an online edit are the same shape.
 //
-// Experimental: CONTRIBUTING.md, "Go API". What is not here yet: memory is not
-// retained. Expressions are evaluated by the main task (exprstage.go). An instance is a RoleState
-// tag, so it is seeded, is no driver input or output tag, and is never
-// retained.
+// Experimental: CONTRIBUTING.md, "Go API". Expressions are evaluated by the
+// main task (exprstage.go). An instance is a RoleState tag, so it is seeded
+// (its set: over its TYPE's initial values) and is no driver input or output
+// tag. It is never retained whole: its retained memory members are, leaf by
+// leaf (instance_retain.go).
 
 // MemberKind is what one member of an instance's value comes from.
 // Experimental.
@@ -113,6 +114,12 @@ type MemberDef struct {
 	// instance first ("Running AND NOT Fault"), then a project tag. The main
 	// task evaluates it each scan, before its program (exprstage.go).
 	Expr string
+	// Initial marks a MemberMemory that is not retained (memory: initial):
+	// it starts from its initial value on every restart. A memory member
+	// without it, and one no entry names, is retained (instance_retain.go).
+	// A struct or array entry gives it to every leaf beneath that has no
+	// entry of its own.
+	Initial bool
 	// AcceptWithin bounds a MemberBoth's in-flight hold (instance_push.go):
 	// a command the peer has not shown this long after a push handed it
 	// over is refused. Zero is DefaultAcceptWithin; under MinAcceptWithin
@@ -155,6 +162,14 @@ type InstanceDef struct {
 	// held companion, refused to outside writes and substitutes).
 	// Experimental, as InstanceTag is.
 	Subsets []OnlineSubset
+	// Set is the instance's set: (#1458 slice 6), the initial values of its
+	// memory members, by leaf path as the TYPE spells it ("SpeedSP",
+	// "Limits.Hi", "Levels[2]"), each a plain value (a number, a BOOL, a
+	// text for a STRING, a TIME or an enumeration member). It is applied over
+	// the TYPE's initial values when the tag is seeded; a path that is no
+	// memory leaf, or a value the member cannot hold, is refused by New.
+	// Experimental, as InstanceTag is.
+	Set map[string]any
 }
 
 // OnlineSubset is one combined companion over some of an instance's
@@ -227,14 +242,16 @@ func (r *Runtime) Instances() map[string]InstanceDef {
 		for p, md := range in.members {
 			m[p] = md
 		}
-		out[in.name] = InstanceDef{Members: m, Online: in.online, OnlineOf: append([]string(nil), in.onlineOf...), Subsets: copySubsets(in.subsets)}
+		out[in.name] = InstanceDef{Members: m, Online: in.online, OnlineOf: append([]string(nil), in.onlineOf...), Subsets: copySubsets(in.subsets), Set: copySet(in.set)}
 	}
 	return out
 }
 
 // InstanceTag declares a tag of a wired type. typeName is the project's TYPE
-// (a STRUCT); the tag is seeded at its zero, or at Init. Experimental while
-// struct wiring (#1458) lands: memory is not yet retained. A MemberExpr is
+// (a STRUCT); the tag is seeded at its type's initial values, with
+// InstanceDef.Set over them. Its memory members are retained unless marked
+// Initial (instance_retain.go). Experimental while struct wiring (#1458)
+// lands. A MemberExpr is
 // computed by the main task each scan, before its program (exprstage.go).
 //
 // A driver delivers an instance's from: and both: members either one by one,
@@ -260,8 +277,19 @@ func InstanceTag(name, typeName string, def InstanceDef, opts ...TagOpt) TagDef 
 	for k, v := range def.Members {
 		m[k] = v
 	}
-	d.Instance = &InstanceDef{Members: m, Online: def.Online, OnlineOf: append([]string(nil), def.OnlineOf...), Subsets: copySubsets(def.Subsets)}
+	d.Instance = &InstanceDef{Members: m, Online: def.Online, OnlineOf: append([]string(nil), def.OnlineOf...), Subsets: copySubsets(def.Subsets), Set: copySet(def.Set)}
 	return d
+}
+
+func copySet(s map[string]any) map[string]any {
+	if s == nil {
+		return nil
+	}
+	out := make(map[string]any, len(s))
+	for k, v := range s {
+		out[k] = v
+	}
+	return out
 }
 
 // knode is one node of an instance's type, with its effective kind and what
@@ -274,6 +302,8 @@ type knode struct {
 	names    []string    // a struct's member names, as declared (nil for an array)
 	lo       int         // an array's lower bound
 	own      *MemberKind // the kind its own InstanceDef entry gives, if any
+	ownInit  bool        // its own entry is memory: initial
+	initial  bool        // effective: a memory node that is not retained
 	kids     []knode
 	hasRO    bool // some leaf beneath is read-only
 	hasDel   bool // some leaf beneath is delivered
@@ -323,6 +353,10 @@ type instInfo struct {
 	// the runtime writes, online first (InstanceDef.onlineSets).
 	subsets []OnlineSubset
 	sets    []OnlineSubset
+	// set is the definition's Set; retained its retained memory leaves,
+	// in tree order (instance_retain.go).
+	set      map[string]any
+	retained []retLeaf
 	// members are the definition's entries, keyed by the path as the TYPE
 	// spells it, each Readback spelled so too (Runtime.Instances).
 	members map[string]MemberDef
@@ -480,6 +514,10 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		declared[node] = p
 		k := m.Kind
 		node.own = &k
+		if m.Initial && m.Kind != MemberMemory {
+			return nil, fmt.Errorf("instance %s: member %s: Initial is for a MemberMemory, and this one is %s", d.Name, p, m.Kind)
+		}
+		node.ownInit = m.Initial
 		if m.Event && m.Kind != MemberTo {
 			return nil, fmt.Errorf("instance %s: member %s: Event is for a MemberTo, and this one is %s", d.Name, p, m.Kind)
 		}
@@ -496,7 +534,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 			return nil, fmt.Errorf("instance %s: member %s: Expr is for a MemberExpr, and this one is %s", d.Name, p, m.Kind)
 		}
 	}
-	settle(&in.root, MemberMemory)
+	settle(&in.root, MemberMemory, false)
 	for _, p := range paths {
 		m := d.Instance.Members[p]
 		segs := ir.PathSegments(p)
@@ -544,6 +582,8 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 		}
 	}
 	in.buildPush(d)
+	in.set = copySet(d.Instance.Set)
+	in.buildRetained()
 	return in, nil
 }
 
@@ -573,11 +613,15 @@ func buildShape(t *ir.Type, path, canon string) knode {
 }
 
 // settle gives every node its effective kind (its own entry's, else its
-// parent's) and its subtree's flags.
-func settle(n *knode, inherited MemberKind) {
-	n.kind = inherited
+// parent's), whether a memory node is initial rather than retained (the
+// same way), and its subtree's flags.
+func settle(n *knode, inherited MemberKind, initial bool) {
+	n.kind, n.initial = inherited, initial
 	if n.own != nil {
-		n.kind = *n.own
+		n.kind, n.initial = *n.own, n.ownInit
+	}
+	if n.kind != MemberMemory {
+		n.initial = false
 	}
 	if n.leaf {
 		n.hasRO = n.kind.readOnly()
@@ -589,7 +633,7 @@ func settle(n *knode, inherited MemberKind) {
 	n.hasRO, n.hasDel, n.allDel, n.hasCarry = false, false, true, false
 	for i := range n.kids {
 		k := &n.kids[i]
-		settle(k, n.kind)
+		settle(k, n.kind, n.initial)
 		n.hasRO = n.hasRO || k.hasRO
 		n.hasDel = n.hasDel || k.hasDel
 		n.allDel = n.allDel && k.allDel
@@ -1390,7 +1434,7 @@ func (t *Tags) registerInstances(o Options, types map[string]*ir.Type) ([]string
 			return nil, fmt.Errorf("instance %s: an instance has no role of its own (declare it with runtime.InstanceTag)", d.Name)
 		}
 		if d.Retain || retained[ir.NameKey(d.Name)] {
-			return nil, fmt.Errorf("instance %s: an instance is never retained whole: a restart must not bring back a command or an old reading (memory members get their own retention in a later slice)", d.Name)
+			return nil, fmt.Errorf("instance %s: an instance is never retained whole: a restart must not bring back a command or an old reading; its memory members are retained on their own (memory: retained, the default), so leave it out of the retained tags", d.Name)
 		}
 		if flat[ir.NameKey(d.Name)] {
 			return nil, fmt.Errorf("instance %s is also a driver input or output: an instance is delivered member by member, never whole", d.Name)

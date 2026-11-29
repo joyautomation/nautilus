@@ -18,6 +18,19 @@ Only numeric and boolean setpoints count, and only retained ones: with no
 `retain:` section a setpoint returns to its `init:` on every restart, so
 there is nothing to drift.
 
+A retained memory member of a [wired instance](/guides/struct-wiring/#memory-members)
+is a parameter too, named by its path (`P102.SpeedSP`), when the project
+writes its initial value: the instance's `set:`, else an initial value in
+the `TYPE`. A member of any type counts, so a value a redeploy did not
+apply is never silent. A `TIME`, `STRING` or enumeration member is listed
+with `manual` set (`/api/parameters`): the tools do not pull or reset it
+yet, and the field says what to do by hand. Writing a member back puts the
+value in the instance's `set:` (adding one if its value came from the
+`TYPE`), never in the `TYPE`, which every instance shares. A member the
+program last changed (a counter, the program's own state) is never written
+back: it is not tuning. It is still listed, with `editedBy: program`, and
+`naut deploy` still names it when a deploy keeps it.
+
 ## See the drift
 
 ```sh

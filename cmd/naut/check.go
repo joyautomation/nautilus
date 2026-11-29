@@ -671,12 +671,18 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 	}
 
-	// Memory members are not retained yet (slice 6): until then each starts
-	// from its initial value on every restart. Said once, naming them, so a
-	// member left out of the wiring (which makes it memory) is seen too.
-	if w := retainedMemoryWarning(proj.Wired()); w != "" {
+	// Retained memory members (#1458 slice 6) with no retain: section are
+	// kept by nothing: each starts from its initial value on every restart,
+	// as a setpoint does (design §7, Q3). Said once, naming them.
+	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" {
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
+	}
+	// A member the wiring leaves out is retained memory (design §1): one
+	// line listing them, so a forgotten entry is seen. Not a warning: it is
+	// how user members on a wired type need no wiring at all.
+	if l := implicitMemoryInfo(proj.Wired()); l != "" {
+		fmt.Printf("%s: info: %s\n", loc.file, l)
 	}
 	// An expr: member's bare name that reads a sibling where a project tag
 	// of that name exists: the sibling wins (one-struct-model §6).
@@ -1577,9 +1583,13 @@ func (sizingStore) Load() (retain.State, error) { return retain.State{}, nil }
 func (sizingStore) Save(retain.State) error     { return nil }
 func (sizingStore) Kind() string                { return "none" }
 
-// retainedMemoryWarning says which instances' memory members would be
-// retained memory and are not retained yet; "" when none.
-func retainedMemoryWarning(set *wirebind.Set) string {
+// retainedMemoryWarning names the instances whose retained memory members
+// nothing keeps, because the project has no retain: section; "" when it
+// has one or there are none.
+func retainedMemoryWarning(set *wirebind.Set, hasRetain bool) string {
+	if hasRetain {
+		return ""
+	}
 	var parts []string
 	for _, in := range set.InstancesList() {
 		if r := in.Retained(); len(r) > 0 {
@@ -1589,8 +1599,25 @@ func retainedMemoryWarning(set *wirebind.Set) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "instances " + strings.Join(parts, "; ") + ": these members are memory (a member the wiring leaves out is memory too), " +
-		"which will be retained; this build does not retain them yet (slice 6 of struct wiring, #1458), so each starts from its initial value on every restart"
+	return "instances " + strings.Join(parts, "; ") + ": these members are retained memory (a member the wiring leaves out is too), " +
+		"but the project has no retain: section, so nothing keeps them and each starts from its initial value on every restart; " +
+		"add `retain: {}` to keep them (it keeps the setpoints too), or mark a member `memory: initial`"
+}
+
+// implicitMemoryInfo lists the members each instance with a source leaves
+// out of its wiring: they are retained memory. "" when there are none.
+func implicitMemoryInfo(set *wirebind.Set) string {
+	var parts []string
+	for _, in := range set.InstancesList() {
+		if len(in.Implicit) > 0 && len(in.Conns) > 0 {
+			parts = append(parts, in.Name+" ("+strings.Join(in.Implicit, ", ")+")")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "instances " + strings.Join(parts, "; ") + ": the wiring does not name these members, so they are retained memory; " +
+		"if one is the device's, give it an entry"
 }
 
 // devicesOnTargetMessage is the refusal for devices: rows on a target whose

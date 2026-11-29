@@ -190,6 +190,12 @@ func (s *Server) handleParametersImport(w http.ResponseWriter, r *http.Request) 
 			refuse(n, "not a parameter on this controller (a scalar setpoint with a literal init: in the manifest)")
 			continue
 		}
+		if p.Manual != "" {
+			// A member of a type the tools do not write yet (a TIME, a
+			// STRING, an enumeration): said, never written as a number.
+			refuse(p.Name, p.Manual)
+			continue
+		}
 		switch want.(type) {
 		case float64, bool, string:
 		default:

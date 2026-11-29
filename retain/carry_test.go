@@ -10,7 +10,7 @@ import (
 // what stays the standby's own. A field added to State fails
 // TestCarryClassifiesEveryField until it is put in one of them.
 var (
-	carried = []string{"Tags", "ParamBases", "ParamEdits", "ParamCommitted", "Locals", "Programs", "ProgramBases", "DiscardedPrograms", "Push", "Failback"}
+	carried = []string{"Tags", "Members", "ParamBases", "ParamEdits", "ParamCommitted", "Locals", "Programs", "ProgramBases", "DiscardedPrograms", "Push", "Failback"}
 	kept    = []string{"Alarms", "AlarmFlood", "Substitutes", "IO", "Stream"}
 )
 
@@ -41,6 +41,7 @@ func TestCarryClassifiesEveryField(t *testing.T) {
 func TestCarry(t *testing.T) {
 	own := State{
 		Tags:              map[string]any{"SP": 1.0, "Gone": 2.0},
+		Members:           map[string]map[string]Member{"P1": {"SP": {Type: "REAL", Value: 1.0}}},
 		ParamBases:        map[string]any{"SP": 1.0},
 		ParamEdits:        map[string]ParamEdit{"SP": {By: "own"}},
 		ParamCommitted:    map[string]any{"SP": 1.0},
@@ -58,6 +59,7 @@ func TestCarry(t *testing.T) {
 	}
 	lead := State{
 		Tags:        map[string]any{"SP": 3.0},
+		Members:     map[string]map[string]Member{"P1": {"SP": {Type: "REAL", Value: 3.0}}},
 		ParamBases:  map[string]any{"SP": 0.0},
 		ParamEdits:  map[string]ParamEdit{"SP": {By: "lead"}},
 		Locals:      map[string]map[string]any{"main": {"n": 9.0}},

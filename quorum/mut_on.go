@@ -756,34 +756,45 @@ var Mutations = []string{
 	"write_dedup_failed_counts", // node: a failed write counts as written, so the re-ask queued behind it is skipped and the promise never reaches disk: the voter grants it nothing, silently (#1436 PR 2, F25)
 
 	// #1455 PR 2b-1: the compaction's decision.
-	"decide_off",                  // oplog: a copy with a keep decision and a rules version never looks for a compaction
-	"decide_no_shrink",            // oplog: an over-size decision is not retried on a smaller range: a year's first compaction never happens
-	"decide_never_wanted",         // oplog: no compaction is ever wanted, however much is older than the margin
-	"blocked_since_now",           // oplog: a wanted compaction's "since" is the time of the look, not the log's: a restart resets the 7 days
-	"blocked_since_unfloored",     // oplog: a log grown before compaction was switched on counts its wait from long ago: every rolling upgrade raises oplog-compaction-blocked
-	"carrier_unmarked",            // oplog: a leader on compaction's rules does not say so in its term's first entry
-	"rules_mark_first_found",      // oplog: blocked-since counts from the first marker found, not the earliest (two leaders in a row each wrote one)
-	"first_compaction_unfloored",  // oplog: the first compaction waits no margin after the all-marker, so a downgrade closes at once (2b-1.9)
-	"all_marker_ignored",          // oplog: the first compaction counts its 7 days from the first leader on the rules, not from when all three ran them (2b-1.9)
-	"all_marker_ungated",          // oplog: the all-marker is written while the gate fails, so a leader with a clock behind dates it back (2b-1.9)
-	"marker_skips_lapses",         // oplog: the rules marker is a bare noop, which commits an earlier term's stale start un-lapsed
-	"decide_transient_blocks",     // oplog: a reason the next look clears by itself (a write in flight) starts the blocked time
-	"decide_clock_spread_ignored", // oplog: copies whose clocks spread over 5 minutes compact anyway
-	"decide_uncounted_peer",       // oplog: a copy that does not count (unsynced, lost) does not block a compaction
-	"decide_ignores_peer_commit",  // oplog: Through may pass what a copy has committed
-	"decide_base_unchecked",       // oplog: a decision made over another base is proposed
-	"decide_gate_unchecked",       // oplog: the gate is not checked again when the decision is sequenced
-	"base_hook_skipped",           // oplog: a compacted replay does not tell Options.Base, so high-water marks start low
-	"keep_drops_unclaimed",        // server: an entry of a kind no model claims (a newer build's) is dropped
-	"keep_reads_ignored",          // server: a kept entry does not keep the writer of what it read
-	"keep_no_forward_closure",     // server: a kept entry does not keep the later entries that undo it
-	"keep_lapse_split",            // server: a kept entry does not keep the KindLapse naming it
-	"keep_check_refuses",          // server: the check before proposing refuses every decision
-	"keep_undone_shelf_dropped",   // server: an unshelve is dropped while the shelve it undid could still be in a retain store: an unsynced takeover brings the shelf back
-	"view_maybe_dropped",          // runtime: a retry the view did not apply (its request ID's first start was refused by the runtime, which then runs the retry) is dropped by a compaction
-	"compaction_unpaced",          // oplog: the compaction's decision and rewrite run flat out, never resting (#1455 PR 2b-1.5)
-	"rewrite_unpaced",             // oplog: the compaction's file rewrite runs flat out, never resting
-	"keep_unpaced",                // server: the keep decision's own loops never call CompactInput.Pace
+	"decide_off",                   // oplog: a copy with a keep decision and a rules version never looks for a compaction
+	"decide_no_shrink",             // oplog: an over-size decision is not retried on a smaller range: a year's first compaction never happens
+	"decide_never_wanted",          // oplog: no compaction is ever wanted, however much is older than the margin
+	"blocked_since_now",            // oplog: a wanted compaction's "since" is the time of the look, not the log's: a restart resets the 7 days
+	"blocked_since_unfloored",      // oplog: a log grown before compaction was switched on counts its wait from long ago: every rolling upgrade raises oplog-compaction-blocked
+	"carrier_unmarked",             // oplog: a leader on compaction's rules does not say so in its term's first entry
+	"rules_mark_first_found",       // oplog: blocked-since counts from the first marker found, not the earliest (two leaders in a row each wrote one)
+	"first_compaction_unfloored",   // oplog: the first compaction waits no margin after the all-marker, so a downgrade closes at once (2b-1.9)
+	"all_marker_ignored",           // oplog: the first compaction counts its 7 days from the first leader on the rules, not from when all three ran them (2b-1.9)
+	"all_marker_ungated",           // oplog: the all-marker is written while the gate fails, so a leader with a clock behind dates it back (2b-1.9)
+	"marker_skips_lapses",          // oplog: the rules marker is a bare noop, which commits an earlier term's stale start un-lapsed
+	"decide_transient_blocks",      // oplog: a reason the next look clears by itself (a write in flight) starts the blocked time
+	"decide_clock_spread_ignored",  // oplog: copies whose clocks spread over 5 minutes compact anyway
+	"decide_uncounted_peer",        // oplog: a copy that does not count (unsynced, lost) does not block a compaction
+	"decide_ignores_peer_commit",   // oplog: Through may pass what a copy has committed
+	"decide_base_unchecked",        // oplog: a decision made over another base is proposed
+	"decide_gate_unchecked",        // oplog: the gate is not checked again when the decision is sequenced
+	"base_hook_skipped",            // oplog: a compacted replay does not tell Options.Base, so high-water marks start low
+	"keep_drops_unclaimed",         // server: an entry of a kind no model claims (a newer build's) is dropped
+	"keep_reads_ignored",           // server: a kept entry does not keep the writer of what it read
+	"keep_no_forward_closure",      // server: a kept entry does not keep the later entries that undo it
+	"keep_lapse_split",             // server: a kept entry does not keep the KindLapse naming it
+	"keep_check_refuses",           // server: the check before proposing refuses every decision
+	"keep_undone_shelf_dropped",    // server: an unshelve is dropped while the shelve it undid could still be in a retain store: an unsynced takeover brings the shelf back
+	"view_maybe_dropped",           // runtime: a retry the view did not apply (its request ID's first start was refused by the runtime, which then runs the retry) is dropped by a compaction
+	"compaction_unpaced",           // oplog: the compaction's decision and rewrite run flat out, never resting (#1455 PR 2b-1.5)
+	"rewrite_unpaced",              // oplog: the compaction's file rewrite runs flat out, never resting
+	"keep_unpaced",                 // server: the keep decision's own loops never call CompactInput.Pace
+	"retain_initial_members",       // runtime: an instance's memory: initial members are saved as retained (#1458 slice 6)
+	"retain_load_any_member",       // runtime: a load takes back a saved member whatever its kind now (a command, a reading, memory: initial)
+	"retain_member_type_converted", // runtime: a load converts a saved member whose type changed instead of discarding it
+	"retain_members_not_loaded",    // runtime: a load does not take back the instances' retained members
+	"param_note_every_member",      // runtime: a write to one instance member attributes every member parameter of the instance
+	"param_every_member",           // runtime: a retained member with no literal initial value (a counter) is a parameter
+	"members_not_carried",          // retain: a pair's standby does not keep the leader's retained instance members
+	"writeset_members_from_store",  // runtime: an import's second member of one instance is planned from the store, undoing the first
+	"param_program_member_pending", // runtime: a member parameter the program last changed is pending for the write-back
+	"param_member_failure_aborts",  // cmd/naut: a member's set: edit that does not read back aborts every parameter's write-back
+	"retain_enum_any_value",        // runtime: a retained enumeration member loads by its number whatever the enumeration now is
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

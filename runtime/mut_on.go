@@ -98,6 +98,14 @@ import "os"
 //     beginswitch_reads_snapshot, carry_snapshot_any_wait,
 //     save_waits_on_edge, flush_wait_after_start: a takeover edge's
 //     same-tick wait for its steps (#710 d1e, stream.go).
+//   - retain_initial_members, retain_load_any_member,
+//     retain_member_type_converted, retain_members_not_loaded,
+//     param_note_every_member, param_every_member,
+//     writeset_members_from_store, param_program_member_pending,
+//     retain_enum_any_value: an
+//     instance's retained
+//     memory members and their parameters (#1458 slice 6,
+//     instance_retain.go).
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutRuntime(name string) bool { return name == mutOn }

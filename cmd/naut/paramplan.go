@@ -46,12 +46,14 @@ type paramPlan struct {
 // readFn reads a project file by slash path.
 type readFn func(path string) ([]byte, error)
 
-func dirReader(dir string) (readFn, func(), error) {
+// dirFS is the project directory, read through an os.Root so nothing
+// outside it is reached.
+func dirFS(dir string) (fs.FS, func(), error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	return func(p string) ([]byte, error) { return root.ReadFile(filepath.FromSlash(p)) }, func() { root.Close() }, nil
+	return root.FS(), func() { root.Close() }, nil
 }
 
 func fsReader(base fs.FS) readFn {
@@ -59,16 +61,40 @@ func fsReader(base fs.FS) readFn {
 }
 
 // planParamWriteBack plans the edits for pend (the plant-ahead parameters).
-// manifest is the manifest's project-relative path. Nothing is written.
-func planParamWriteBack(read readFn, manifest string, pend []runtime.Parameter) (*paramPlan, error) {
+// base is the project; manifest is the manifest's project-relative path.
+// Nothing is written.
+func planParamWriteBack(base fs.FS, manifest string, pend []runtime.Parameter) (*paramPlan, error) {
+	plan, err := planParamWriteBackOnce(base, manifest, pend, "")
+	if err == nil || mutNaut("param_member_failure_aborts") {
+		return plan, err
+	}
+	// The edited files did not load or read back. If a member's set: edit
+	// is in the plan, it may be the cause: plan again with the members left
+	// for a hand edit, so one oddly written instance never holds back every
+	// other parameter (Fable on #1527). If that fails too, it was not them.
+	for _, p := range pend {
+		if isMemberParam(p.Name) {
+			if again, err2 := planParamWriteBackOnce(base, manifest, pend, err.Error()); err2 == nil {
+				return again, nil
+			}
+			break
+		}
+	}
+	return nil, err
+}
+
+// planParamWriteBackOnce is planParamWriteBack; membersWhy, when set, leaves
+// every instance member's parameter unwritable with it.
+func planParamWriteBackOnce(base fs.FS, manifest string, pend []runtime.Parameter, membersWhy string) (*paramPlan, error) {
 	if len(pend) == 0 {
 		return &paramPlan{}, nil
 	}
+	read := fsReader(base)
 	mraw, err := read(manifest)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifest, err)
 	}
-	m, err := project.ReadManifest(overlayRead{read: read, name: manifest, data: mraw}, manifest)
+	m, err := project.ReadManifest(overlayRead{base: base, name: manifest, data: mraw}, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -105,17 +131,54 @@ func planParamWriteBack(read readFn, manifest string, pend []runtime.Parameter) 
 		}
 	}
 
-	type edit struct {
-		off, end int
-		text     string
-	}
+	type edit = paramEdit
 	byFile := map[string][]edit{}
 	plan := &paramPlan{Written: map[string]any{}}
+	var mp *memberPlanner // an instance member's parameters (paramplan_member.go)
+	// A name is an instance member's path only when no tag has it: a tag
+	// may itself be named with a dot ("Tank.SP").
+	tagNamed := map[string]bool{}
+	for _, seq := range seqs {
+		if seq == nil || seq.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range seq.Content {
+			if _, nv := child(item, "name"); nv != nil {
+				tagNamed[ir.NameKey(nv.Value)] = true
+			}
+		}
+	}
+	members := map[string]bool{}
 	// The file's own spelling of a numeric init decides how to print the
 	// new one (65.0 stays a real: 70 is written 70.0).
 	for _, pr := range pend {
 		unw := func(format string, a ...any) {
 			plan.Unwritable = append(plan.Unwritable, paramUnwritable{pr.Name, fmt.Sprintf(format, a...)})
+		}
+		if isMemberParam(pr.Name) && !tagNamed[ir.NameKey(pr.Name)] {
+			if membersWhy != "" {
+				unw("its set: edit would not read back, so it is left for a hand edit (%s)", membersWhy)
+				continue
+			}
+			members[pr.Name] = true
+			if mp == nil {
+				mp = newMemberPlanner(read, manifest, m, raws)
+			}
+			file, off, end, text, line, queued, done, why := mp.plan(pr)
+			switch {
+			case why != "":
+				unw("%s", why)
+			case done:
+				plan.Written[pr.Name] = pr.Value
+			case queued:
+				plan.Written[pr.Name] = pr.Value
+				plan.Lines = append(plan.Lines, line)
+			default:
+				byFile[file] = append(byFile[file], edit{off, end, text})
+				plan.Written[pr.Name] = pr.Value
+				plan.Lines = append(plan.Lines, line)
+			}
+			continue
 		}
 		var vn *yaml.Node
 		var in string
@@ -186,6 +249,15 @@ func planParamWriteBack(read readFn, manifest string, pend []runtime.Parameter) 
 		plan.Written[pr.Name] = pr.Value
 		plan.Lines = append(plan.Lines, fmt.Sprintf("%s: %s -> %s", pr.Name, vn.Value, text))
 	}
+	if mp != nil {
+		ins, err := mp.insertEdits()
+		if err != nil {
+			return nil, err
+		}
+		for f, es := range ins {
+			byFile[f] = append(byFile[f], es...)
+		}
+	}
 	files := make([]string, 0, len(byFile))
 	for p := range byFile {
 		files = append(files, p)
@@ -204,7 +276,7 @@ func planParamWriteBack(read readFn, manifest string, pend []runtime.Parameter) 
 	}
 	if len(changed) > 0 {
 		// The edited project must still load and say what was meant.
-		got, err := project.ReadManifest(overlayRead{read: read, files: changed, name: manifest, data: nil}, manifest)
+		got, err := project.ReadManifest(overlayRead{base: base, files: changed, name: manifest, data: nil}, manifest)
 		if err != nil {
 			return nil, fmt.Errorf("the edited files would not load, so nothing is written: %w", err)
 		}
@@ -212,7 +284,19 @@ func planParamWriteBack(read readFn, manifest string, pend []runtime.Parameter) 
 		for _, t := range got.Tags {
 			inits[ir.NameKey(t.Name)] = t.Init
 		}
+		written := map[string]any{}
 		for name, v := range plan.Written {
+			if members[name] {
+				written[name] = v
+			}
+		}
+		if err := verifyMemberSets(base, manifest, changed, written); err != nil {
+			return nil, err
+		}
+		for name, v := range plan.Written {
+			if members[name] {
+				continue // verifyMemberSets read it back
+			}
 			if !runtime.ParamValuesEqual(inits[ir.NameKey(name)], v) {
 				return nil, fmt.Errorf("the edit of %s does not read back as %v (it reads %v), so nothing is written", name, v, inits[ir.NameKey(name)])
 			}
@@ -284,31 +368,40 @@ func decodeRune(b []byte) (rune, int) {
 	return r[0], len(string(r[0]))
 }
 
-// overlayRead is a read function as the fs.FS ReadManifest wants, with files
-// replaced.
+// overlayRead is the project as ReadManifest reads it, with files
+// replaced. Directories are the base's (an edit replaces files, never adds
+// one), so a wired project's TYPE files are found.
 type overlayRead struct {
-	read  readFn
+	base  fs.FS
 	files map[string][]byte
 	name  string
 	data  []byte
 }
 
-func (o overlayRead) Open(name string) (fs.File, error) {
-	b, err := o.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	return &memFile{Reader: bytes.NewReader(b), name: path.Base(name), size: int64(len(b))}, nil
-}
-
-func (o overlayRead) ReadFile(name string) ([]byte, error) {
+func (o overlayRead) replaced(name string) ([]byte, bool) {
 	if b, ok := o.files[name]; ok {
-		return b, nil
+		return b, true
 	}
 	if o.data != nil && name == o.name {
-		return o.data, nil
+		return o.data, true
 	}
-	b, err := o.read(name)
+	return nil, false
+}
+
+func (o overlayRead) Open(name string) (fs.File, error) {
+	if b, ok := o.replaced(name); ok {
+		return &memFile{Reader: bytes.NewReader(b), name: path.Base(name), size: int64(len(b))}, nil
+	}
+	return o.base.Open(name)
+}
+
+func (o overlayRead) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(o.base, name) }
+
+func (o overlayRead) ReadFile(name string) ([]byte, error) {
+	if b, ok := o.replaced(name); ok {
+		return b, nil
+	}
+	b, err := fs.ReadFile(o.base, name)
 	if err != nil && errors.Is(err, os.ErrNotExist) {
 		return nil, fs.ErrNotExist
 	}

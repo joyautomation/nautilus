@@ -116,6 +116,7 @@ func init() {
 //   - final_image_unsent, capture_ignores_switching, final_ack_any_seq, switch_unready_target,
 //     switch_ignores_standby_io, abort_keeps_final, final_waits_interval,
 //     final_sent_once_per_connection, resign_unchecked: a planned switchover's stream and checks (#710 d1c, pairswitch.go);
+//   - param_member_failure_aborts: a member's set: edit that does not read back aborts every parameter's write-back (#1458 slice 6);
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutNaut(name string) bool { return name == mutOn }

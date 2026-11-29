@@ -1,10 +1,10 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -15,13 +15,11 @@ func pp(name string, init, val any) runtime.Parameter {
 
 func planFor(t *testing.T, files map[string]string, pend ...runtime.Parameter) *paramPlan {
 	t.Helper()
-	read := func(p string) ([]byte, error) {
-		if s, ok := files[p]; ok {
-			return []byte(s), nil
-		}
-		return nil, os.ErrNotExist
+	fsys := fstest.MapFS{}
+	for p, s := range files {
+		fsys[p] = &fstest.MapFile{Data: []byte(s)}
 	}
-	plan, err := planParamWriteBack(read, "nautilus.yaml", pend)
+	plan, err := planParamWriteBack(fsys, "nautilus.yaml", pend)
 	if err != nil {
 		t.Fatal(err)
 	}

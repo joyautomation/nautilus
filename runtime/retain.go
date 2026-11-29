@@ -549,6 +549,11 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 	} else {
 		r.failbackLoaded(st.Failback, true)
 	}
+	// An instance's retained memory members, leaf by leaf; an instance is
+	// never among the retained tags, so a value under Tags is not taken.
+	if !mutRuntime("retain_members_not_loaded") {
+		r.applyMembers(st.Members)
+	}
 	var errs []error
 	for name, v := range st.Tags {
 		if !allowed[name] {
@@ -889,7 +894,21 @@ func (r *Runtime) retainState() retain.State {
 			st.Tags[name] = plainNumeric(v) // an enumeration as its integer: it reloads as a number
 		}
 	}
-	st.ParamBases, st.ParamEdits, st.ParamCommitted = r.params.snapshot(st.Tags)
+	// The instances' retained memory members (instance_retain.go): their
+	// own section, never under Tags.
+	members, memberVals := r.retainedMembers()
+	st.Members = members
+	pvals := st.Tags
+	if len(memberVals) > 0 {
+		pvals = make(map[string]any, len(st.Tags)+len(memberVals))
+		for k, v := range st.Tags {
+			pvals[k] = v
+		}
+		for k, v := range memberVals {
+			pvals[k] = v
+		}
+	}
+	st.ParamBases, st.ParamEdits, st.ParamCommitted = r.params.snapshot(pvals)
 	record := func(task string, p *Program) {
 		if !p.Dirty() {
 			return
