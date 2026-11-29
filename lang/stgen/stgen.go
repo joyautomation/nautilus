@@ -236,8 +236,10 @@ func topoSort(structs []*StructDef) ([]*StructDef, error) {
 		}
 		state[s.Name] = active
 		var deps []string
-		if _, ok := byName[s.Base]; ok && s.Base != "" {
-			deps = append(deps, s.Base)
+		for n := range byName {
+			if s.Base != "" && strings.EqualFold(n, s.Base) {
+				deps = append(deps, n)
+			}
 		}
 		for _, f := range s.Fields {
 			for _, dep := range refNames(f.Type) {

@@ -175,3 +175,17 @@ func TestRenderExtends(t *testing.T) {
 		t.Error("an EXTENDS cycle must be refused")
 	}
 }
+
+// The base is matched the way the compiler matches it, without case.
+func TestRenderExtendsBaseCaseInsensitive(t *testing.T) {
+	a := Struct("Alpha", Field("Flow", REAL))
+	a.Base = "ZETA"
+	z := Struct("Zeta", Field("Run", BOOL))
+	src, err := Render(a, z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(src, "Zeta : STRUCT") > strings.Index(src, "Alpha : STRUCT") {
+		t.Errorf("the base must come first:\n%s", src)
+	}
+}

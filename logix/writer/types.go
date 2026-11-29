@@ -91,9 +91,15 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 	src := lw.typeSrc[key]
 	u := &udt{Name: td.Name, Line: td.Pos.Line, Desc: src.trailingComment(td.Pos.Line)}
 	// STRUCT EXTENDS is flattened: a Logix UDT has no inheritance, so it
-	// gets the base's members first, then its own. A refusal (missing
-	// base, cycle) is the compiler's to report.
-	fields, _ := st.FlattenStruct(lw.allDecls, *td)
+	// gets the base's members first, then its own. A chain that cannot be
+	// flattened (a missing or non-struct base, a cycle, a member that repeats
+	// the base's) is refused here too, so no UDT with a member missing is
+	// ever written, whether or not the compiler ran first.
+	fields, ferr := st.FlattenStruct(lw.allDecls, *td)
+	if ferr != nil {
+		lw.diag(ruleType, td.Pos.Line, "", "%s: %v", use, ferr)
+		return nil, false
+	}
 	good := true
 	for _, f := range fields {
 		m, ok := lw.udtMember(td.Name, f)

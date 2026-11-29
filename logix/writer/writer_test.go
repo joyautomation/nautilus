@@ -1570,3 +1570,32 @@ END_PROGRAM
 		t.Errorf("rung = %q", rungs[0].Text)
 	}
 }
+
+// A STRUCT EXTENDS chain the writer cannot flatten is refused, never
+// written as a UDT with members missing: a member repeating the base's, a
+// missing base, a cycle. (The compiler refuses these first; the writer does
+// not rely on that.)
+func TestStructExtendsUnflattenableIsRefused(t *testing.T) {
+	ladder := "PROGRAM P\nVAR_EXTERNAL\n  S1 : Pump;\n  Y : BOOL;\nEND_VAR\nLD\n  RUNG r S1.Run ( Y )\nEND_LD\nEND_PROGRAM\n"
+	for name, lib := range map[string]string{
+		"repeated member": "TYPE\n Motor : STRUCT\n  Run : BOOL;\n  Speed : REAL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  speed : DINT;\n END_STRUCT;\nEND_TYPE\n",
+		"missing base":    "TYPE\n Pump : STRUCT EXTENDS Missing\n  Run : BOOL;\n END_STRUCT;\nEND_TYPE\n",
+		"cycle":           "TYPE\n Motor : STRUCT EXTENDS Pump\n  Run : BOOL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  Flow : REAL;\n END_STRUCT;\nEND_TYPE\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, diags, err := Write(ladder, Options{Libs: []string{lib}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, d := range diags {
+				if d.Rule == ruleType && strings.Contains(d.Message, "TYPE Pump") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("want a %s refusal naming TYPE Pump, got %s", ruleType, joinDiags(diags))
+			}
+		})
+	}
+}

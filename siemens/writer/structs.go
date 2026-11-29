@@ -67,6 +67,9 @@ type library struct {
 type structDef struct {
 	name   string // as declared
 	fields []st.VarDecl
+	// flattenErr is why STRUCT EXTENDS could not be flattened (a missing
+	// or non-struct base, a cycle, a repeated member); the type is refused.
+	flattenErr error
 }
 
 // libraryST is each library source as ST: an .st library as it is, a
@@ -189,8 +192,8 @@ func loadLibrary(libs []string, own []*st.Program) *library {
 			// STRUCT EXTENDS is flattened: a Siemens UDT has no inheritance, so
 			// it gets the base's members first, then its own. A refusal
 			// (missing base, cycle) is the compiler's to report.
-			fields, _ := st.FlattenStruct(all.TypeDecls, td)
-			lib.structs[k] = &structDef{name: td.Name, fields: fields}
+			fields, ferr := st.FlattenStruct(all.TypeDecls, td)
+			lib.structs[k] = &structDef{name: td.Name, fields: fields, flattenErr: ferr}
 			continue
 		}
 		lib.otherTypes[k] = td.Name
@@ -266,6 +269,9 @@ func (w *writer) typeRefusal(typ string, seen map[string]bool) string {
 	k := strings.ToLower(sd.name)
 	if seen[k] {
 		return gapMessage(gapOther, "the recursive type "+sd.name, "")
+	}
+	if sd.flattenErr != nil {
+		return sd.flattenErr.Error()
 	}
 	seen[k] = true
 	defer delete(seen, k)

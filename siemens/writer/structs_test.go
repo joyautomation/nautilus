@@ -614,3 +614,34 @@ func TestTypeSignatureIncludesTheBase(t *testing.T) {
 		t.Errorf("signatures must differ by base: %q %q %q", a, b, c)
 	}
 }
+
+// A STRUCT EXTENDS chain the writer cannot flatten is refused with the
+// reason, never written as a UDT with members missing.
+func TestStructExtendsUnflattenableIsRefused(t *testing.T) {
+	for name, lib := range map[string]string{
+		"repeated member": "TYPE\n Motor : STRUCT\n  Run : BOOL;\n  Speed : REAL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  speed : DINT;\n END_STRUCT;\nEND_TYPE\n",
+		"missing base":    "TYPE\n Pump : STRUCT EXTENDS Missing\n  Run : BOOL;\n END_STRUCT;\nEND_TYPE\n",
+		"cycle":           "TYPE\n Motor : STRUCT EXTENDS Pump\n  Run : BOOL;\n END_STRUCT;\n Pump : STRUCT EXTENDS Motor\n  Flow : REAL;\n END_STRUCT;\nEND_TYPE\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The writer's own defence, whatever the compiler did first.
+			w := &writer{lib: loadLibrary([]string{lib}, nil)}
+			if why := w.typeRefusal("Pump", map[string]bool{}); why == "" || !strings.Contains(why, "Pump") {
+				t.Errorf("typeRefusal(Pump) = %q, want the flatten failure naming Pump", why)
+			}
+			src := "PROGRAM P\nVAR_EXTERNAL\n  S1 : Pump;\nEND_VAR\nS1.Run := TRUE;\nEND_PROGRAM\n"
+			out, diags, err := Write(Input{Programs: []Program{{Path: "p.st", Source: src, Libs: []string{lib}}}, Globals: []Global{{Name: "S1", Type: "Pump"}}, Tasks: []Task{{Name: "main", Program: "P", Interval: time.Second}}, BlockPrefix: "naut_"})
+			if err != nil {
+				return // refused outright
+			}
+			if len(diags) == 0 {
+				t.Errorf("no refusal; files: %v", paths(out))
+			}
+			for _, f := range out.Files {
+				if f.Path == "naut_Pump.udt" {
+					t.Errorf("naut_Pump.udt written despite the refusal:\n%s", f.Data)
+				}
+			}
+		})
+	}
+}
