@@ -111,7 +111,7 @@ func TestLoopbackWritesNearTheBudgetElectSwitchAndHold(t *testing.T) {
 	t.Logf("every write %v at a %v lease: held 20 leases; switchover led %v after the resign; %d state writes", c.slowWrite, c.lease, took, c.writes.Load())
 }
 
-// One slow voter costs nothing (#1436): the witness's writes take 450 ms,
+// One slow voter costs nothing (#1436): the witness's writes take 0.9 lease (450 ms at 500 ms),
 // past the write budget at this lease, while both controllers' own are
 // fast. A campaign needs any two grants, and the two controllers' voters
 // give them at once, so the pair elects and a switchover hands over
@@ -119,7 +119,7 @@ func TestLoopbackWritesNearTheBudgetElectSwitchAndHold(t *testing.T) {
 // nor the writer's de-dup make a fast majority wait on the slow third.
 func TestLoopbackOneSlowVoterCostsNothing(t *testing.T) {
 	c := newCluster(t)
-	c.slowWrite, c.slowOnly = 450*time.Millisecond, WitnessID
+	c.slowWrite, c.slowOnly = c.lease*9/10, WitnessID
 	if c.slowWrite <= writeBudget(c.lease) {
 		t.Fatalf("the witness's write %v is within the budget %v: the case proves nothing", c.slowWrite, writeBudget(c.lease))
 	}
