@@ -81,6 +81,9 @@ func modeFor(c *IOCandidate, driver, device string) (mode, why string) {
 	if name == "" {
 		name = cfg.opcuaDevice
 	}
+	if name == "" {
+		name = cfg.wiredConn // a devices: row in members mode is an instance's own session
+	}
 	if name != "" && c.m != nil {
 		if row, def, defWhy, ok := c.m.DeviceSet().Validate(name); ok {
 			switch {

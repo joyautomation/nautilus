@@ -155,6 +155,10 @@ type Set struct {
 	devices []*device
 	// types are the device types in use, one per name, by name.
 	types []devprofile.Struct
+	// members is members mode (UseMembers): the wiring carries the
+	// devices, so the command tags, type alarms and adapters here stand
+	// down.
+	members bool
 }
 
 type device struct {
@@ -566,7 +570,7 @@ func (d *device) unitID() uint8 {
 
 // IsCommand reports whether name is one of the devices' command tags.
 func (s *Set) IsCommand(name string) bool {
-	if s == nil {
+	if s == nil || s.members {
 		return false
 	}
 	for _, d := range s.devices {
@@ -601,6 +605,19 @@ type DevicePoints struct {
 	// profile raises an alarm on: a screen shows them as abnormal, not as a
 	// state.
 	Alarms map[string]bool
+	// Members is device-commands: members: a writable point's command is the
+	// device's member Cmd.<point>, not a command tag.
+	Members bool
+}
+
+// Command is the tag a writable point is commanded through: the command tag
+// <device>_<point>, or in members mode the device's member
+// <device>.Cmd.<point>.
+func (d DevicePoints) Command(point string) string {
+	if d.Members {
+		return d.Device + "." + CmdGroup + "." + point
+	}
+	return CommandTag(d.Device, point)
 }
 
 // DevicePoints is each device with the points it exposes, in declaration
@@ -626,7 +643,7 @@ func (s *Set) DevicePoints() []DevicePoints {
 				alarms[strings.ToLower(a.Point)] = true
 			}
 		}
-		out = append(out, DevicePoints{Device: d.Name, Title: d.prof.Title, Desc: d.Desc, Points: pts, Derived: d.derived, Alarms: alarms})
+		out = append(out, DevicePoints{Device: d.Name, Title: d.prof.Title, Desc: d.Desc, Points: pts, Derived: d.derived, Alarms: alarms, Members: s.members})
 	}
 	return out
 }
@@ -669,7 +686,7 @@ type AlarmRow struct {
 // (device type, point) for which some row has the point as a struct
 // member, so a row that does not select the point has no alarm on it.
 func (s *Set) AlarmRows() []AlarmRow {
-	if s == nil {
+	if s == nil || s.members {
 		return nil
 	}
 	var out []AlarmRow

@@ -276,7 +276,7 @@ An OPC UA source names an `opcua-client` driver. A member's address keys
 are the OPC UA manifest's: `node` (the node id), `namespace` (the
 namespace's URI), `type` (the node's built-in type, when the member's IEC
 type does not say it: a `REAL` member reads `Float` unless `type: Double`)
-and `scan-class`.
+`scan-class` and `by-index`.
 
 ```yaml
 wirings:
@@ -306,7 +306,12 @@ wirings:
 - **A command needs `namespace:`**. A `to:` member addressed by namespace
   index alone (`ns=2;...` with no URI) is refused: a server that renumbers
   its namespaces would take the command at another node. A `from:` member
-  read that way gets a `naut check` warning.
+  read that way gets a `naut check` warning. `by-index: true` on the
+  member says the index is meant (a device whose documentation gives an
+  index and no URI): the command is then allowed and `naut check` warns.
+  The device profiles' `devices:` rows set it themselves.
+- A `STRING` member may read a `ByteString` or `ByteArray` node: it holds
+  the octets as lowercase hex text (`type: ByteString`).
 - A command's node is never read (its read-back is a `from:` member), so
   its first written value goes out once the session is live. A level
   command is commanded again when a session is re-established (unless the

@@ -1666,6 +1666,9 @@ func blockLocation(w st.InstanceWrite, res checkResult, mapLine func(int) int) s
 // has a wiring alarm: what an alarms: section would raise.
 func wiredConnections(set *wirebind.Set) bool {
 	for _, in := range set.InstancesList() {
+		if in.FromRow() {
+			continue // a devices: row has its own line
+		}
 		if len(in.Conns) > 0 || len(in.Alarms) > 0 {
 			return true
 		}

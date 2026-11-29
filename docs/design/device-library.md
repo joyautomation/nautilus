@@ -241,6 +241,35 @@ of every device on it. A command tag no program has written is never
 pushed, so a device's unused commands never reach it, not even on a
 standby's takeover.
 
+### 3.2.1 `device-commands: members` (#1458 slice 10)
+
+The shape above is `device-commands: tags`, the default for now. With
+`device-commands: members` in nautilus.yaml, each row is produced as
+struct wiring instead ([one-struct-model.md](one-struct-model.md) §12): one
+wiring per profile, one instance per row, derived in memory, never
+written to disk. The device is one struct tag as before, and each writable
+point `X` is also a member `Cmd.X` of it (a `to:` with `readback: X`, so
+the point itself shows what the device holds). `CONV_ControlWord` becomes
+`CONV.Cmd.ControlWord`; the type gains a `<Type>_Cmd` struct; the device's
+`__Online` and (Modbus) `__Outages` companions and its comms-loss alarm
+keep their names. A profile point may say `event: true` (a writable
+BOOL: a reset, a pulse): its `Cmd` member is then an event, never re-sent
+after a gate reopen, a takeover or a reconnect.
+
+The same bindings (the same registers or nodes, the same scaling), the
+same alarms (ids, names, priorities, delays, enables), the same number of
+connections (a gateway's rows are one connection each in both modes,
+#1531), the same writes at the device and the same root quality as the
+rows made before: the acceptance tests in `internal/project` pin each. What
+does move: the device's struct tag is a `state` tag (it holds commands now)
+rather than an `input`; quality is reported per member as well as for the
+device; the comms-loss alarm's internal tag and notes are the wiring's own
+wording; and `naut check` says the same things in the same words. A live
+I/O apply still changes a row's endpoint, unit id and addresses, per device.
+A profile may not name a point `Cmd` while it has commands, and an IO-Link
+master's `ports:` keep command tags until they are produced as wiring too
+(slice 16): members mode refuses them, naming the row.
+
 ### 3.3 Derived points
 
 Alarms are BOOL-only, and many faults are bits of a word or a code. A

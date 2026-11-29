@@ -561,8 +561,9 @@ func dialectLibraries(fsys fs.FS) ([]dialect.Library, error) {
 		return nil, nil
 	}
 	var m struct {
-		Dialect string `yaml:"dialect"`
-		Devices []struct {
+		Dialect        string `yaml:"dialect"`
+		DeviceCommands string `yaml:"device-commands"`
+		Devices        []struct {
 			Profile string   `yaml:"profile"`
 			Points  []string `yaml:"points"`
 		} `yaml:"devices"`
@@ -590,7 +591,11 @@ func dialectLibraries(fsys fs.FS) ([]dialect.Library, error) {
 			structs = append(structs, devprofile.Struct{Name: p.TypeName(), Points: sel.Points, Derived: sel.Derived})
 		}
 	}
-	if src := devprofile.TypesST(structs); src != "" {
+	typesST := devprofile.TypesST
+	if m.DeviceCommands == "members" {
+		typesST = devprofile.TypesSTMembers // devbind.CommandsMembers
+	}
+	if src := typesST(structs); src != "" {
 		out = append(out, dialect.Library{Path: devprofile.TypesPath, ST: src})
 	}
 	return out, nil

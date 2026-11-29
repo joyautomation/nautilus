@@ -17,6 +17,9 @@ func (s *Set) TypesST() (string, error) {
 	if s.Len() == 0 {
 		return "", nil
 	}
+	if s.members {
+		return devprofile.TypesSTMembers(s.types), nil
+	}
 	return devprofile.TypesST(s.types), nil
 }
 
@@ -40,8 +43,8 @@ type DeviceTags struct {
 
 // TagsByDevice is Tags, grouped by the device that declares them.
 func (s *Set) TagsByDevice() []DeviceTags {
-	if s == nil {
-		return nil
+	if s == nil || s.members {
+		return nil // members mode: the instances declare their own tags
 	}
 	var out []DeviceTags
 	for _, d := range s.devices {

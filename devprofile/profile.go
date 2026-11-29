@@ -178,6 +178,12 @@ type Point struct {
 	// Writable says the controller writes it (a command, a reference, a
 	// relay). A point that is not writable is the device's to produce.
 	Writable bool `yaml:"writable"`
+	// Event marks a writable BOOL whose write is a trigger (a reset, a
+	// pulse): the generated Cmd member is `event: true` (one-struct-model
+	// §2.3, Q22), so its first value after a gate reopen, a takeover or a
+	// reconnect is a baseline, never sent. Only the wiring a profile
+	// produces reads it; the old command tags ignore it.
+	Event bool `yaml:"event"`
 	// Doc cites the document and place this row was taken from:
 	// "fmbt21 §7.2, p. 61". The part before the first space is a Docs ID.
 	Doc string `yaml:"doc"`
@@ -418,6 +424,14 @@ func (p *Profile) validate() error {
 			err = p.validateOPCUA(pt)
 		} else {
 			err = p.validateModbus(pt)
+		}
+		if err == nil && pt.Event {
+			switch {
+			case !pt.Writable:
+				err = fmt.Errorf("event: true needs writable: true (an event is a command the controller sends)")
+			case strings.ToUpper(pt.Type) != "BOOL":
+				err = fmt.Errorf("event: true is for a BOOL command (a reset, a pulse), whose release FALSE is safe to send late; this point is %s", strings.ToUpper(pt.Type))
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("point %s: %w", pt.Name, err)

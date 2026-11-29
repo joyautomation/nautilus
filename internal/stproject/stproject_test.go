@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 const typesSrc = `TYPE
@@ -278,5 +279,30 @@ func TestProgramsListsAFileWhoseFBPrecedesItsProgram(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "main.st:Main plant.st:Plant" {
 		t.Fatalf("Programs = %v, want main.st:Main plant.st:Plant (lib.st is a library)", got)
+	}
+}
+
+// The device types the tooling composes follow device-commands: members:
+// each writable point is also a member of the type's Cmd struct.
+func TestDeviceTypesFollowDeviceCommands(t *testing.T) {
+	raw, err := os.ReadFile("../../devprofile/profiles/waveshare-relay-16ch.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ key, want, not string }{
+		{"", "WAVESHARE_RELAY_16CH : STRUCT", "_Cmd"},
+		{"device-commands: members\n", "Cmd : WAVESHARE_RELAY_16CH_Cmd;", ""},
+	} {
+		fsys := fstest.MapFS{
+			"nautilus.yaml":                      {Data: []byte(c.key + "devices:\n  - { name: R, profile: waveshare-relay-16ch, endpoint: 192.0.2.5, points: [Relay1] }\n")},
+			"profiles/waveshare-relay-16ch.yaml": {Data: raw},
+		}
+		libs, err := dialectLibraries(fsys)
+		if err != nil || len(libs) != 1 {
+			t.Fatalf("%q: %d libraries, err %v", c.key, len(libs), err)
+		}
+		if !strings.Contains(libs[0].ST, c.want) || (c.not != "" && strings.Contains(libs[0].ST, c.not)) {
+			t.Errorf("%q: types\n%s\nwant %q, not %q", c.key, libs[0].ST, c.want, c.not)
+		}
 	}
 }

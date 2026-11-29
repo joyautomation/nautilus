@@ -18,7 +18,7 @@ import (
 // template). A member's keys are the opcua manifest's columns.
 var (
 	opcuaSourceKeys = []string{"endpoint"}
-	opcuaMemberKeys = []string{"node", "namespace", "type", "scan-class"}
+	opcuaMemberKeys = []string{"node", "namespace", "type", "scan-class", "by-index"}
 )
 
 // OPCUAConn is one OPC UA connection an instance uses, and the bindings its
@@ -144,6 +144,10 @@ func opcuaBinding(key string, mem Member) (opcua.TagBinding, string, error) {
 	if err := opcuaFits(mem.Type, b.Type); err != nil {
 		return b, "", err
 	}
+	byIndex := false
+	if v, ok := mem.Addr["by-index"]; ok {
+		byIndex = fmt.Sprint(v) == "true"
+	}
 	if v, ok := mem.Addr["scan-class"]; ok {
 		b.ScanClass = fmt.Sprint(v)
 	}
@@ -156,7 +160,9 @@ func opcuaBinding(key string, mem Member) (opcua.TagBinding, string, error) {
 		if b.ScanClass != "" {
 			return b, "", fmt.Errorf("is a command (to:), and its node is never read (its read-back is the from: member that shows it), so scan-class: does not apply")
 		}
-		if ns > 0 && b.Namespace == "" {
+		if ns > 0 && b.Namespace == "" && byIndex {
+			warn = fmt.Sprintf("is a command addressed by namespace index %d on purpose (by-index: true, a device profile whose server's URI is not documented): a server that renumbers its namespaces would take it at another node", ns)
+		} else if ns > 0 && b.Namespace == "" {
 			// A server that renumbers its namespaces would send the command
 			// to whatever node now holds that index and id.
 			return b, "", fmt.Errorf("is a command (to:) addressed by namespace index %d alone: a server that renumbers its namespaces would take it at another node; add namespace: <uri> (the namespace's URI, as naut opcua browse shows it)", ns)
@@ -190,6 +196,9 @@ func opcuaFits(t *ir.Type, wire string) error {
 	case isBool != (wire == "Boolean"):
 		return fmt.Errorf("is %s, and its node is %s: make the member BOOL for a Boolean node, or give type: the node's own type", t, wire)
 	case isBool:
+		return nil
+	case t.Kind == ir.TypeString && (wire == "ByteString" || wire == "ByteArray"):
+		// The octets as lowercase hex text (a device profile's wire:).
 		return nil
 	case t.Kind == ir.TypeString || wire == "String":
 		if t.Kind != ir.TypeString || wire != "String" {
