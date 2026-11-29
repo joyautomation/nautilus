@@ -307,7 +307,7 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 						continue
 					}
 					if !strings.EqualFold(t.Role, "input") || !strings.EqualFold(t.Type, "BOOL") && t.Type != "" {
-						return nil, fmt.Errorf("instance %s: its shared connection's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, name, t.Role, t.Type)
+						return nil, fmt.Errorf("instance %s: its shared %s's companion %s is declared as a %s %s tag; the driver delivers it as an input BOOL: declare it role: input, type: BOOL, or leave it to the wiring", in.Name, sharedKind(c), name, t.Role, t.Type)
 					}
 					declared = true // an import's tag file declares the eip companion
 				}

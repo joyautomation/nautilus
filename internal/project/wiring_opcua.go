@@ -57,6 +57,14 @@ func (m *Manifest) sharedCompanion(c wirebind.Conn) string {
 	return onlineTagFor("", "eip")
 }
 
+// sharedKind names a shared connection, for a message.
+func sharedKind(c wirebind.Conn) string {
+	if c.DriverType == "eip" {
+		return "EtherNet/IP controller connection"
+	}
+	return "OPC UA session"
+}
+
 // sharedWhat says what a shared connection's companion watches, for its
 // tag's desc and its comms-loss alarm.
 func sharedWhat(c wirebind.Conn) string {
