@@ -410,7 +410,10 @@ A `both:` member goes to the edge as a partial template: the instance's
 metric with only that member in it, at the member's own datatype. The
 companion is the node's (or the device's) online tag. The host's driver
 must be `primary:` (the default): a passive host sends no commands. An
-array member is never written, so it stays `from:`.
+array member is never written, so it stays `from:`. A host with a `both:`
+member bounds each publish to half a second: a broker connection that
+stalls is dropped and reconnected rather than delivering a write after
+the hold has refused it.
 
 ## both: members
 
