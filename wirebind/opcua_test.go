@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/opcua"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // SameNode: a node is its URI and its identifier, whatever index its id
@@ -54,5 +56,64 @@ func TestMergeOPCUARefusesASecondWriter(t *testing.T) {
 	}
 	if _, err := MergeOPCUA(own, []opcua.TagBinding{{Name: "Imported", NodeID: "i=1", Type: "Boolean"}}); err == nil || !strings.Contains(err.Error(), "already binds Imported") {
 		t.Errorf("a name both bind: %v", err)
+	}
+}
+
+func memberOf(kind wiring.Kind, typ *ir.Type, addr map[string]any) Member {
+	return Member{Path: "X", Kind: kind, Type: typ, Addr: addr}
+}
+
+// A command addressed by namespace index alone is refused unless the member
+// says by-index: true, and then it is allowed with a warning that names the
+// risk. A read by index alone is a warning either way. Only the literal true
+// opts in.
+func TestOPCUACommandByIndex(t *testing.T) {
+	udint := &ir.Type{Kind: ir.TypeInt, Name: "UDINT"}
+	addr := func(extra map[string]any) map[string]any {
+		a := map[string]any{"node": "ns=2;s=Cmd"}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return a
+	}
+	if _, _, err := opcuaBinding("D.Cmd.X", memberOf(wiring.To, udint, addr(nil))); err == nil || !strings.Contains(err.Error(), "namespace index 2 alone") {
+		t.Errorf("a command by index with no opt-in: err = %v", err)
+	}
+	for _, v := range []any{false, "yes", 1} {
+		if _, _, err := opcuaBinding("D.Cmd.X", memberOf(wiring.To, udint, addr(map[string]any{"by-index": v}))); err == nil {
+			t.Errorf("by-index: %v opted in; only true does", v)
+		}
+	}
+	b, warn, err := opcuaBinding("D.Cmd.X", memberOf(wiring.To, udint, addr(map[string]any{"by-index": true})))
+	if err != nil || !b.Writable || !strings.Contains(warn, "by-index") || !strings.Contains(warn, "namespace index 2") {
+		t.Errorf("an opted-in command: writable %v warn %q err %v", b.Writable, warn, err)
+	}
+	if _, w, err := opcuaBinding("D.X", memberOf(wiring.From, udint, addr(nil))); err != nil || !strings.Contains(w, "namespace index 2") {
+		t.Errorf("a read by index: warn %q err %v", w, err)
+	}
+	// With a URI nothing is said.
+	if _, w, err := opcuaBinding("D.Cmd.X", memberOf(wiring.To, udint, addr(map[string]any{"namespace": "urn:x"}))); err != nil || w != "" {
+		t.Errorf("a command with a URI: warn %q err %v", w, err)
+	}
+}
+
+// A STRING member reads and writes a ByteString or ByteArray node as hex
+// text; any other node type for a STRING is still refused.
+func TestOPCUAStringOverByteNodes(t *testing.T) {
+	str := &ir.Type{Kind: ir.TypeString, Name: "STRING"}
+	for _, wire := range []string{"ByteString", "ByteArray"} {
+		for _, kind := range []wiring.Kind{wiring.From, wiring.To} {
+			b, _, err := opcuaBinding("D.X", memberOf(kind, str, map[string]any{"node": "ns=0;i=1", "type": wire}))
+			if err != nil || b.Type != wire {
+				t.Errorf("%s over %s: type %q err %v", kind, wire, b.Type, err)
+			}
+		}
+	}
+	if _, _, err := opcuaBinding("D.X", memberOf(wiring.From, str, map[string]any{"node": "ns=0;i=1", "type": "Int32"})); err == nil {
+		t.Error("a STRING over an Int32 node was accepted")
+	}
+	udint := &ir.Type{Kind: ir.TypeInt, Name: "UDINT"}
+	if _, _, err := opcuaBinding("D.X", memberOf(wiring.From, udint, map[string]any{"node": "ns=0;i=1", "type": "ByteString"})); err == nil {
+		t.Error("an integer over a ByteString node was accepted")
 	}
 }

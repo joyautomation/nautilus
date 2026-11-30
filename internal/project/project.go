@@ -119,6 +119,12 @@ type Manifest struct {
 	// ids with `plant:`. Absent, nothing changes.
 	PlantFile string           `yaml:"plant"`
 	Devices   []devbind.Device `yaml:"devices"`
+	// DeviceCommands is how the rows make a writable point's command:
+	// "tags" (the default for now) a command tag beside the device's struct
+	// tag (PUMP_ControlWord), "members" a member of the struct (PUMP.Cmd.
+	// ControlWord) with the read-back beside it, the rows produced as
+	// struct wiring (docs/design/one-struct-model.md §12).
+	DeviceCommands string `yaml:"device-commands"`
 	// devices is Devices resolved against profiles/ (ReadManifest).
 	devices *devbind.Set `yaml:"-"`
 	// wired is the struct wiring resolved (composeWiring); nil when the
@@ -1606,7 +1612,18 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: devices: %w", name, err)
 		}
+		switch m.DeviceCommands {
+		case "", devbind.CommandsTags:
+		case devbind.CommandsMembers:
+			if err := set.UseMembers(); err != nil {
+				return nil, fmt.Errorf("%s: device-commands: members: %w", name, err)
+			}
+		default:
+			return nil, fmt.Errorf("%s: device-commands %q is not one of %s, %s", name, m.DeviceCommands, devbind.CommandsTags, devbind.CommandsMembers)
+		}
 		m.devices = set
+	} else if m.DeviceCommands != "" {
+		return nil, fmt.Errorf("%s: device-commands: %s, and the project has no devices:", name, m.DeviceCommands)
 	}
 	if m.PlantFile != "" {
 		pf, err := projectPath(m.PlantFile)
@@ -2694,13 +2711,28 @@ func composeDriverConfigs(m *Manifest) ([]DriverConfig, error) {
 		configs = []DriverConfig{m.Driver}
 	}
 	raw := configs
-	if m.devices.Len() > 0 {
+	if m.devices.Len() > 0 && !m.devices.Members() {
 		var err error
 		if configs, err = withDevices(configs, m.devices); err != nil {
 			return nil, err
 		}
 	}
-	return withWired(configs, raw, m.wired)
+	out, err := withWired(configs, raw, m.wired)
+	if err != nil {
+		return nil, err
+	}
+	if m.devices.Members() {
+		// The rows' Modbus sources joined the driver as instances (withWired),
+		// not through withDevices: the one-connection rule holds all the same.
+		for _, c := range out {
+			if strings.EqualFold(c.Type, "modbus") && c.wired != nil {
+				if err := liveOnOneConnection(c, m.devices); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // labelCuts tells a driver its name for the writes-cut counter (#710,

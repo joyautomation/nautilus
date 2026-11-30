@@ -76,7 +76,7 @@ func DeviceAsset(d devbind.DevicePoints) map[string]any {
 		label := pointLabel(pt)
 		member := d.Device + "." + pt.Name
 		if pt.Writable {
-			cmd := devbind.CommandTag(d.Device, pt.Name)
+			cmd := d.Command(pt.Name)
 			if strings.EqualFold(pt.Type, "BOOL") {
 				commands = append(commands, assetCommand{Tag: cmd, Label: label})
 			} else {

@@ -391,6 +391,9 @@ func DeviceOfflineAlarmID(device string) string { return device + "__Offline" }
 // driver's companion is true-is-healthy.
 func (p *Project) deviceCommsAlarms(rt *runtime.Runtime) []SystemAlarm {
 	var out []SystemAlarm
+	if p.devices.Members() {
+		return nil // the wiring raises each connection's comms-loss alarm
+	}
 	for _, row := range p.devices.Rows() {
 		online := row.Name + "__Online"
 		def := alarm.Def{
@@ -509,6 +512,9 @@ func (p *Project) CheckAlarms(rt *runtime.Runtime) (defs []alarm.Def, errs, warn
 	// alarms when it drops is a quiet failure: the row asked for it, and
 	// check says so every time.
 	for _, row := range p.devices.Rows() {
+		if p.devices.Members() {
+			break // the wiring's own warnings (wiredAlarms.offWarns) say it
+		}
 		if row.OfflineAlarm != nil && row.OfflineAlarm.Off {
 			warns = append(warns, fmt.Sprintf("device %s: offline-alarm is off: when it stops answering nothing is raised, and the device's own alarms are suppressed meanwhile", row.Name))
 		}

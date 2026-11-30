@@ -97,6 +97,10 @@ func (in *Instance) FillKey() string {
 	return in.Name + "." + in.Fill.Member
 }
 
+// FromRow says the instance is a devices: row, produced as wiring by
+// device-commands: members (devbind.Set.Wiring), not written by hand.
+func (in *Instance) FromRow() bool { return strings.HasPrefix(in.Pos.File, "devices: ") }
+
 // Wired says whether any member is filled or sent by a driver (from:, to:,
 // both:) or computed (expr:): what a vendor writer cannot carry yet.
 func (in *Instance) Wired() bool {

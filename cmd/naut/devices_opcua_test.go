@@ -20,11 +20,19 @@ import (
 // opcuaProject writes a project with an OPC UA IO-Link master declared by
 // profile, the row's endpoint being endpoint, and a program that reads the
 // device's struct and its driver's companion and writes a command tag.
-func opcuaProject(t *testing.T, dir, endpoint string) {
+func opcuaProject(t *testing.T, dir, endpoint string) { opcuaProjectIn(t, dir, endpoint, false) }
+
+// opcuaProjectIn is opcuaProject in device-commands: members mode when
+// members is set: the command is the device's own Cmd member.
+func opcuaProjectIn(t *testing.T, dir, endpoint string, members bool) {
 	t.Helper()
+	key, command := "", "PF1_Port1_PdoU32"
+	if members {
+		key, command = "device-commands: members\n", "PF1.Cmd.Port1_PdoU32"
+	}
 	if err := os.WriteFile(filepath.Join(dir, project.ManifestName), []byte(`name: iolm
 tasks: [{ program: main.st, scan: 20ms }]
-devices:
+`+key+`devices:
   - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: "`+endpoint+`", points: [Port1_PdiU32, Port1_PdoU32] }
 tags:
   - { name: Seen, role: state, type: UDINT }
@@ -36,7 +44,7 @@ tags:
 	if err := os.WriteFile(filepath.Join(dir, "main.st"), []byte(`PROGRAM Main
 Seen := PF1.Port1_PdiU32;
 Up := PF1__Online;
-PF1_Port1_PdoU32 := Cmd;
+`+command+` := Cmd;
 END_PROGRAM
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -149,6 +157,68 @@ func TestDevicesOPCUARowOnTheWire(t *testing.T) {
 	})
 }
 
+// An OPC UA row in members mode, end to end through the virtual device on
+// the wire: the same struct, the same companion, and the command member
+// reaching the device's output.
+func TestDevicesOPCUARowOnTheWireMembers(t *testing.T) {
+	dir := t.TempDir()
+	opcuaProjectIn(t, dir, "10.0.0.21", true)
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatalf("naut devices add exited %d", code)
+	}
+	var code int
+	out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
+	if code != 0 {
+		t.Fatalf("naut check exited %d:\n%s", code, out)
+	}
+	set, err := loadVirtualDevices(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	run, err := virtdev.Start(ctx, set, virtdev.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Stop()
+	if err := run.Runtime.Tags().SetPath("PF1_Port1_PdiU32", int64(4242)); err != nil {
+		t.Fatal(err)
+	}
+	opcuaProjectIn(t, dir, run.Endpoints[0].Listen, true)
+	proj, err := project.Load(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatalf("the program does not compile against the device: %v", err)
+	}
+	drv := proj.Runtime.Driver
+	drv.(interface{ Start(context.Context) }).Start(ctx)
+	done := make(chan struct{})
+	rctx, stop := context.WithCancel(ctx)
+	go func() { rt.Run(rctx); close(done) }()
+	defer func() {
+		stop()
+		<-done
+		drv.(interface{ Stop() }).Stop()
+	}()
+	waitFor(t, "the program reads the device's struct and its companion", func() bool {
+		v, _ := rt.Tags().ReadPath("Seen")
+		iv, isIR := v.(ir.Value)
+		return rt.Tags().Bool("Up") && ((isIR && iv.I == 4242) || v == int64(4242))
+	})
+	if err := rt.Tags().SetPath("Cmd", int64(777)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the Cmd member's write reaches the device", func() bool {
+		v, ok := run.Runtime.Tags().ReadPath("PF1_Port1_PdoU32")
+		iv, isIR := v.(ir.Value)
+		return ok && ((isIR && iv.I == 777) || v == int64(777))
+	})
+}
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -207,5 +277,96 @@ tests:
 	}
 	if code := runTest([]string{dir}); code == 0 {
 		t.Error("naut test passed a wrong expectation")
+	}
+}
+
+// The same in members mode: the plant's tags are the virtual device's own, the project's command is its Cmd member.
+func TestDevicesOPCUARowInNautTestMembers(t *testing.T) {
+	dir := t.TempDir()
+	opcuaProjectIn(t, dir, "10.0.0.21", true)
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatalf("naut devices add exited %d", code)
+	}
+	for name, body := range map[string]string{
+		virtdev.FileName: "model: { program: plant.st }\n",
+		"plant.st":       "PROGRAM Process\nPF1_Port1_PdiU32 := PF1_Port1_PdoU32 + 100;\nEND_PROGRAM\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	suite := func(seen int) string {
+		return `devices: true
+tests:
+  - name: the master's output comes back through the sensor
+    steps:
+      - given: { Cmd: 0 }
+        advance: 1s
+      - given: { Cmd: 7 }
+        advance: 1s
+        expect: { Seen: ` + strconv.Itoa(seen) + `, Up: true }
+`
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main_test.yaml"), []byte(suite(107)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runTest([]string{dir}); code != 0 {
+		t.Fatalf("naut test exited %d", code)
+	}
+	for name, run := range map[string]func([]string) int{"check": runCheck, "devices check": runDevicesCheck} {
+		if code := run([]string{dir}); code != 0 {
+			t.Errorf("naut %s exited %d", name, code)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main_test.yaml"), []byte(suite(999)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runTest([]string{dir}); code == 0 {
+		t.Error("naut test passed a wrong expectation")
+	}
+}
+
+// naut check says the same about an OPC UA row in both modes: the device's
+// words, once, not a line per member.
+func TestDevicesOPCUARowCheckSaysTheSameInMembersMode(t *testing.T) {
+	check := func(members bool) string {
+		dir := t.TempDir()
+		opcuaProjectIn(t, dir, "10.0.0.21", members)
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatalf("naut devices add exited %d", code)
+		}
+		var code int
+		out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
+		if code != 0 {
+			t.Fatalf("naut check exited %d:\n%s", code, out)
+		}
+		return strings.ReplaceAll(out, dir, "DIR")
+	}
+	tags, members := check(false), check(true)
+	if !strings.Contains(tags, "binds by namespace index 1") || strings.Count(tags, "warning") < 3 {
+		t.Fatalf("the premise: tags mode warns of the index and the security:\n%s", tags)
+	}
+	if tags != members {
+		t.Errorf("naut check differs:\n tags:\n%s\n members:\n%s", tags, members)
+	}
+}
+
+// A device no program reads is not a dead tag in members mode, as it was not
+// in tags mode (an input): naut check does not say "declares state ... no
+// program binds" of the device's own struct tag.
+func TestCheckDoesNotCallAnUnreadDeviceDead(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		dir := t.TempDir()
+		opcuaProjectIn(t, dir, "10.0.0.21", members)
+		if err := os.WriteFile(filepath.Join(dir, "main.st"), []byte("PROGRAM Main\nEND_PROGRAM\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatalf("naut devices add exited %d", code)
+		}
+		out := captureStdout(t, func() int { runCheck([]string{dir}); return 0 })
+		if strings.Contains(out, `declares state "PF1"`) || strings.Contains(out, `declares input "PF1"`) {
+			t.Errorf("members %v: check calls the device dead:\n%s", members, out)
+		}
 	}
 }

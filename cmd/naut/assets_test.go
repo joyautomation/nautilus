@@ -390,3 +390,22 @@ func TestForMakesTheAssetsAndAreasTheBuilderIsGiven(t *testing.T) {
 		t.Errorf("areas %s", areas)
 	}
 }
+
+// In members mode (device-commands: members) a screen commands the device's
+// Cmd members, not command tags that no longer exist.
+func TestDeviceAssetCommandsTheCmdMembers(t *testing.T) {
+	d := devbind.DevicePoints{Device: "CONV", Members: true, Points: []devprofile.Point{
+		{Name: "SpeedRef", Type: "REAL", Writable: true},
+		{Name: "Start", Type: "BOOL", Writable: true},
+	}}
+	b, _ := json.Marshal(assetpages.DeviceAsset(d))
+	s := string(b)
+	for _, want := range []string{`"tag":"CONV.Cmd.Start"`, `"tag":"CONV.Cmd.SpeedRef"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("asset lacks %s: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "CONV_Start") || strings.Contains(s, "CONV_SpeedRef") {
+		t.Errorf("asset still binds a command tag: %s", s)
+	}
+}

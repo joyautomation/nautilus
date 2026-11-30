@@ -26,7 +26,14 @@ import (
 //
 // raw is the manifest's text, for the position of each inline declaration.
 func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) error {
-	if len(m.Wirings) == 0 && len(m.Instances) == 0 && len(m.WiringFiles) == 0 {
+	var devs *wiring.File
+	if m.devices.Members() {
+		var err error
+		if devs, err = m.devices.Wiring(); err != nil {
+			return fmt.Errorf("%s: device-commands: members: %w", manifestName, err)
+		}
+	}
+	if len(m.Wirings) == 0 && len(m.Instances) == 0 && len(m.WiringFiles) == 0 && devs == nil {
 		return nil
 	}
 	var files []*wiring.File
@@ -52,6 +59,11 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 	inline := &wiring.File{Wirings: m.Wirings, Instances: m.Instances}
 	inline.SetPositions(manifestName, raw)
 	files = append(files, inline)
+	if devs != nil {
+		// The rows are wiring too (design §12), derived in memory: they go
+		// through the same checks and the same resolver.
+		files = append(files, devs)
+	}
 
 	types, terr := projectTypes(fsys, m)
 	env := wiring.Env{Driver: m.wiringDriver}
@@ -493,8 +505,12 @@ func instanceTagClashes(files []*wiring.File, m *Manifest) []wiring.Problem {
 	for _, t := range m.Tags {
 		tags[ir.NameKey(t.Name)] = t.Name
 	}
-	for _, d := range m.Devices {
-		tags[ir.NameKey(d.Name)] = d.Name + " (a devices: row)"
+	if !m.devices.Members() {
+		// In members mode a row is an instance, and the checker's own
+		// duplicate-name rule covers it against the others.
+		for _, d := range m.Devices {
+			tags[ir.NameKey(d.Name)] = d.Name + " (a devices: row)"
+		}
 	}
 	var out []wiring.Problem
 	for _, f := range files {

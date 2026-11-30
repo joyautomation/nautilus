@@ -71,7 +71,14 @@ func (p *Profile) selectNames(globs []string) (func(name string) bool, error) {
 // point in profile order: the order a device's struct is delivered in. A
 // name given twice renders once (whether the two agree is the manifest's
 // check). "" for none.
-func TypesST(structs []Struct) string {
+func TypesST(structs []Struct) string { return typesST(structs, false) }
+
+// TypesSTMembers is TypesST for members mode (design §12): each writable
+// point is also a member of a <Type>_Cmd struct, declared before the type,
+// whose own member Cmd holds it. The read-backs are the points themselves.
+func TypesSTMembers(structs []Struct) string { return typesST(structs, true) }
+
+func typesST(structs []Struct, cmd bool) string {
 	byName := map[string]Struct{}
 	var names []string
 	for _, st := range structs {
@@ -90,6 +97,25 @@ func TypesST(structs []Struct) string {
 		"   profiles it vendored in profiles/. Derived when the project loads. *)\n")
 	b.WriteString("TYPE\n")
 	for _, n := range names {
+		var writable []Point
+		if cmd {
+			for _, pt := range byName[n].Points {
+				if pt.Writable {
+					writable = append(writable, pt)
+				}
+			}
+		}
+		if len(writable) > 0 {
+			fmt.Fprintf(&b, "  %s_Cmd : STRUCT\n", n)
+			for _, pt := range writable {
+				fmt.Fprintf(&b, "    %s : %s;", pt.Name, strings.ToUpper(pt.Type))
+				if d := comment(pt.Desc); d != "" {
+					fmt.Fprintf(&b, " (* %s *)", d)
+				}
+				b.WriteString("\n")
+			}
+			b.WriteString("  END_STRUCT;\n")
+		}
 		fmt.Fprintf(&b, "  %s : STRUCT\n", n)
 		for _, pt := range byName[n].Points {
 			fmt.Fprintf(&b, "    %s : %s;", pt.Name, strings.ToUpper(pt.Type))
@@ -104,6 +130,9 @@ func TypesST(structs []Struct) string {
 				fmt.Fprintf(&b, " (* %s *)", c)
 			}
 			b.WriteString("\n")
+		}
+		if len(writable) > 0 {
+			fmt.Fprintf(&b, "    Cmd : %s_Cmd;\n", n)
 		}
 		b.WriteString("  END_STRUCT;\n")
 	}

@@ -615,6 +615,60 @@ tags:
 	}
 }
 
+// In members mode (#1458 slice 10), a devices: row is still the unit of a per-device
+// apply: a new endpoint applies through the driver carrying devices, and
+// the struct tag reads the new drive. Changing its points, which changes
+// its struct, is refused.
+func TestIOApplyDeviceRowMembers(t *testing.T) {
+	d1, d2 := newSlave(t, 0), newSlave(t, 0)
+	d1.Unit(1).SetHolding(103, 125) // 12.5 A
+	d2.Unit(1).SetHolding(103, 333) // 33.3 A
+	manifest := func(addr, points string) string {
+		return `name: d
+tasks: [{ program: main.st, scan: 5ms }]
+drivers: [{ type: modbus, scan-rate: 10ms }]
+device-commands: members
+devices:
+  - { name: CONV, profile: abb-acs355-fmbt21, endpoint: "` + addr + `"` + points + ` }
+tags:
+  - { name: Amps, role: state, type: REAL }
+  - { name: Word, role: setpoint, type: WORD, init: 0 }
+`
+	}
+	program := "PROGRAM Main\nAmps := CONV.Current;\nCONV.Cmd.ControlWord := Word;\nEND_PROGRAM\n"
+	files := devicesProject(t, manifest(d1.Addr(), ""), program)
+	r := startIORig(t, files, false)
+	amps := func(lo, hi float64) func() bool {
+		return func() bool { a := r.rt.Tags().Real("Amps"); return a > lo && a < hi }
+	}
+	eventually(t, "the first drive's current", amps(12.4, 12.6))
+
+	c := r.io.Stage(devicesProject(t, manifest(d2.Addr(), ""), program), "upload", "tester")
+	v := r.io.Validate(c)
+	if !v.Valid || len(v.Changes) != 1 || v.Changes[0].Device != "CONV" {
+		t.Fatalf("validate: valid %v changes %+v checks %+v", v.Valid, v.Changes, v.Checks)
+	}
+	if _, err := r.io.Apply(r.ctx, c, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the second drive's current", amps(33.2, 33.4))
+	// No stale connection writes to the old address: a command after the
+	// apply reaches the new drive and never the old one.
+	if err := r.rt.Tags().SetPath("Word", int64(0x0476)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the command reaches the new drive", func() bool { return d2.Unit(1).Holding(0) == 0x0476 })
+	time.Sleep(200 * time.Millisecond)
+	if got := d1.Unit(1).Holding(0); got != 0 {
+		t.Fatalf("the old drive was commanded after the apply: %#x", got)
+	}
+
+	c = r.io.Stage(devicesProject(t, manifest(d2.Addr(), `, points: ["Current"]`), program), "upload", "tester")
+	if v := r.io.Validate(c); v.Valid || !strings.Contains(strings.Join(failed(v), " "), "device-type") {
+		t.Fatalf("a points change: valid %v, failed %v; want device-type to fail", v.Valid, failed(v))
+	}
+}
+
 // A Modbus driver's own settings swap it whole, inside the composite: its
 // devices keep reading, and under HoldOutputsOnSwap willCommand lists only
 // the rewrite: keep-alives, for a whole driver and for one device.
@@ -1093,6 +1147,62 @@ func TestIOApplyOPCUADeviceRows(t *testing.T) {
 	}
 	const manifest = `name: d
 tasks: [{ program: main.st, scan: 20ms }]
+devices:
+  - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: "127.0.0.1:1", validate: static }
+  - { name: PF2, profile: pepperl-fuchs-ice3, endpoint: "127.0.0.1:2", validate: static }
+`
+	project := func(manifest, profile string) fstest.MapFS {
+		fsys := devicesProject(t, manifest, "PROGRAM Main\nEND_PROGRAM\n")
+		fsys["profiles/pepperl-fuchs-ice3.yaml"] = &fstest.MapFile{Data: []byte(profile)}
+		return fsys
+	}
+	nodeEdit := strings.Replace(string(ice3), `node-id: "ns=1;s=IOLM/Serial"`, `node-id: "ns=1;s=IOLM/SerialNumber"`, 1)
+	descEdit := strings.Replace(string(ice3), `desc: "IO-Link master serial number"`, `desc: "the serial number"`, 1)
+	if nodeEdit == string(ice3) || descEdit == string(ice3) {
+		t.Fatal("the profile edits did not apply; the fixture moved")
+	}
+	files := project(manifest, string(ice3))
+	r := startIORig(t, files, false)
+
+	// A profile node-id edit alone: both devices change, and apply.
+	c := r.io.Stage(project(manifest, nodeEdit), "upload", "tester")
+	v := r.io.Validate(c)
+	if !v.Valid || fmt.Sprint(v.Changes) == "[]" || len(v.Changes) != 2 {
+		t.Fatalf("a profile node-id edit: valid %v changes %+v checks %+v", v.Valid, v.Changes, v.Checks)
+	}
+	if _, err := r.io.Apply(r.ctx, c, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.io.Differs(); len(d) != 2 {
+		t.Fatalf("differs = %+v, want PF1 and PF2", d)
+	}
+
+	// A description edit, with an endpoint change and without: refused by
+	// the per-binding check, naming the field.
+	moved := strings.Replace(manifest, `endpoint: "127.0.0.1:1"`, `endpoint: "127.0.0.1:3"`, 1)
+	for _, m := range []string{moved, manifest} {
+		v := r.io.Validate(r.io.Stage(project(m, descEdit), "upload", "tester"))
+		var detail string
+		for _, ck := range v.Checks {
+			if ck.Name == "fields" {
+				detail = ck.Detail
+			}
+		}
+		if v.Valid || !strings.Contains(detail, "desc") || !strings.Contains(detail, "PF1.Serial") {
+			t.Fatalf("a profile desc edit: valid %v, fields %q; want PF1.Serial's desc refused", v.Valid, detail)
+		}
+	}
+}
+
+// In members mode (#1458 slice 10) the same edits apply and are refused alike.
+func TestIOApplyOPCUADeviceRowsMembers(t *testing.T) {
+	ice3, err := os.ReadFile("../../devprofile/profiles/pepperl-fuchs-ice3.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const manifest = `name: d
+tasks: [{ program: main.st, scan: 20ms }]
+device-commands: members
 devices:
   - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: "127.0.0.1:1", validate: static }
   - { name: PF2, profile: pepperl-fuchs-ice3, endpoint: "127.0.0.1:2", validate: static }

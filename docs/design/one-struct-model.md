@@ -1279,7 +1279,16 @@ code, see the test fail, restore it). Each updates the guides it touches.
     report, faceplates on `Cmd`, and the example migrated. Tests: a profile
     project's struct, alarms and writes are the same before and after the
     switch, apart from the command names and the Sparkplug placement.
-    *Needs 6, 8, 9.*
+    *Needs 6, 8, 9.* As built: **10a** `device-commands: members`
+    (default `tags`), `devbind.Set.Wiring` producing one wiring per profile
+    and one instance per row, `event:` per point, the `<Type>_Cmd` struct,
+    and the acceptance tests (struct, alarms, writes, bindings of every
+    built-in profile and the connection count are the same in both modes).
+    Two wiring keys came with it: an OPC UA member's `by-index: true` (the
+    node is addressed by namespace index on purpose, as a profile whose
+    server URI is not documented does) and a STRING member over a
+    `ByteString` or `ByteArray` node (the octets as hex text). Rows on one
+    gateway keep one connection each, as before (#1531 would share them).
 11. **`STRUCT EXTENDS`** in Languages: the parser, the checker, flattening
     in `lang/ir`, the LSP, `stgen`, conformance cases, and the writers
     flattening it. *Needs 2 only.*

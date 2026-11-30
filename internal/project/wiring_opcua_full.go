@@ -32,8 +32,18 @@ func wiredWarnings(m *Manifest) []string {
 			}
 		}
 	}
+	rows := map[string]bool{} // the instances that are devices: rows
+	for _, in := range m.wired.InstancesList() {
+		rows[in.Name] = in.FromRow()
+	}
 	var out []string
 	for _, oc := range conns {
+		if rows[oc.Instance] {
+			// A devices: row says it in the device's words, once, as in tags mode.
+			d := built[strings.ToLower(oc.Conn.ID)]
+			out = append(out, m.devices.OPCUAWarnings(oc.Instance, d.Security, d.SecurityMode)...)
+			continue
+		}
 		out = append(out, oc.Warnings...)
 		if oc.Conn.Shared {
 			continue
@@ -90,7 +100,13 @@ func withWiredOPCUA(configs, raw []DriverConfig, set *wirebind.Set) ([]DriverCon
 				out[at].wiredByType = out[at].wiredByType || strings.EqualFold(c.Driver, "opcua-client")
 				continue
 			}
-			at, err := opcuaEntry(raw, rawNames, c.Driver)
+			at, err := -1, error(nil)
+			if c.Keys["no-template"] != true {
+				// (no-template: a devices: row that names no driver: section
+				// has none: its session is None, as in tags mode, whatever
+				// opcua-client sections the project has.)
+				at, err = opcuaEntry(raw, rawNames, c.Driver)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("instance %s: source %s: %w", in.Name, c.Source, err)
 			}

@@ -155,6 +155,15 @@ func runDevicesRender(args []string, w io.Writer) int {
 		fmt.Fprintf(w, "%s declares no devices:\n", project.ManifestName)
 		return 0
 	}
+	if set.Members() {
+		src, err := set.TypesST()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut devices render:", err)
+			return 1
+		}
+		fmt.Fprintf(w, "# device-commands: members: the rows are produced as struct wiring; printing that wiring is slice 10b of #1458, so for now this shows the types only (with their Cmd groups).\n\n# types\n\n%s\n", strings.TrimSpace(src))
+		return 0
+	}
 	if err := renderSet(w, set, m.Drivers); err != nil {
 		fmt.Fprintln(os.Stderr, "naut devices render:", err)
 		return 1

@@ -69,6 +69,8 @@ func TestProfileErrors(t *testing.T) {
 		"twice":                 "  - { name: A, type: WORD, table: holding, address: 0, doc: d }\n  - { name: a, type: WORD, table: holding, address: 1, doc: d }\n",
 		"repeat without {n}":    "  - { name: A, type: WORD, repeat: 2, table: holding, address: 0, doc: d }\n",
 		"unknown key":           "  - { name: A, type: WORD, table: holding, adress: 0, doc: d }\n",
+		"event not writable":    "  - { name: A, type: BOOL, table: coil, address: 0, event: true, doc: d }\n",
+		"event not a BOOL":      "  - { name: A, type: WORD, table: holding, address: 0, writable: true, event: true, doc: d }\n",
 		"repeat past the table": "  - { name: \"A{n}\", type: WORD, repeat: 3, table: holding, address: 65534, doc: d }\n",
 	}
 	for name, rows := range cases {

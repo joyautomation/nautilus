@@ -26,13 +26,6 @@ type OPCUADevice struct {
 	IndexOnly []int
 }
 
-// opcuaTypes is the OPC UA built-in type an IEC point type is written as.
-var opcuaTypes = map[string]string{
-	"BOOL": "Boolean", "BYTE": "Byte", "INT": "Int16", "UINT": "UInt16", "WORD": "UInt16",
-	"DINT": "Int32", "UDINT": "UInt32", "DWORD": "UInt32", "LINT": "Int64", "ULINT": "UInt64",
-	"REAL": "Float", "LREAL": "Double", "STRING": "String",
-}
-
 // OPCUADevices are the set's OPC UA devices, in declaration order.
 func (s *Set) OPCUADevices() []OPCUADevice {
 	var out []OPCUADevice
@@ -98,27 +91,42 @@ func (s *Set) WrapOPCUA(name string, d *opcua.Driver, policy, mode string) (*OPC
 			w.st.inputs = append(w.st.inputs, w.ports.names()...)
 			w.warnings = append(w.warnings, portWarnings(dev.ports)...)
 		}
+		w.warnings = append(w.warnings, s.OPCUAWarnings(name, policy, mode)...)
+		return w, nil
+	}
+	return nil, fmt.Errorf("device %s is not an OPC UA device of the set", name)
+}
+
+// OPCUAWarnings are what naut check says about an OPC UA device's connection:
+// a session with security None, and a node bound by namespace index alone
+// because the profile's URI for it is a placeholder. policy and mode are the
+// security the device's driver was built with.
+func (s *Set) OPCUAWarnings(name, policy, mode string) []string {
+	var out []string
+	for _, dev := range s.protocol(devprofile.ProtoOPCUA) {
+		if dev.Name != name {
+			continue
+		}
 		for _, od := range s.OPCUADevices() {
 			if od.Name != name {
 				continue
 			}
 			switch {
 			case od.Driver == "":
-				w.warnings = append(w.warnings, fmt.Sprintf(
+				out = append(out, fmt.Sprintf(
 					"device %s connects with security None, anonymous: its row names no driver: section with its own security, so the session is neither signed nor encrypted even if the device offers more",
 					name))
 			case strings.EqualFold(policy, "None") || strings.EqualFold(mode, "None"):
-				w.warnings = append(w.warnings, fmt.Sprintf("device %s connects with security None, as its driver: section %s sets", name, od.Driver))
+				out = append(out, fmt.Sprintf("device %s connects with security None, as its driver: section %s sets", name, od.Driver))
 			}
 			for _, ns := range od.IndexOnly {
-				w.warnings = append(w.warnings, fmt.Sprintf(
+				out = append(out, fmt.Sprintf(
 					"device %s binds by namespace index %d: profile %s's URI for it is a placeholder (%s), so a server that renumbers its namespaces would be misread",
 					name, ns, dev.prof.ID, dev.prof.Namespace(ns)))
 			}
 		}
-		return w, nil
 	}
-	return nil, fmt.Errorf("device %s is not an OPC UA device of the set", name)
+	return out
 }
 
 // NewAssembly is a fresh copy of the adapter's input side (see

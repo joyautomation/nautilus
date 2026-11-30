@@ -762,7 +762,11 @@ func (io *IOConfig) validate(c *IOCandidate, probes bool) *IOValidation {
 	// so an edit is never half-applied through the Modbus source it derives.
 	var wp []string
 	if wiringDigest(c.m.wired) != io.bootWiring {
-		wp = append(wp, "the struct wiring (wirings:, instances:, wiring-files:) changes; this build applies a wiring edit by a restart, not live")
+		what := "the struct wiring (wirings:, instances:, wiring-files:) changes"
+		if c.m.devices.Members() {
+			what = "the struct wiring (wirings:, instances:, wiring-files:, and the devices: rows, which device-commands: members makes wiring) changes"
+		}
+		wp = append(wp, what+"; this build applies a wiring edit by a restart, not live")
 	}
 	check("wiring", wp)
 	check("fields", io.fieldProblems(c, running))
@@ -876,10 +880,23 @@ func wiringDigest(set *wirebind.Set) string {
 	var all []inst
 	for _, in := range set.Instances {
 		x := inst{Name: in.Name, Type: in.Type, Wiring: in.Wiring}
+		// A devices: row in members mode is an instance whose connection keys
+		// (its endpoint and unit id) and addresses are the row's and its
+		// profile's addressing: a live apply changes them, per device and
+		// per binding, as it does in tags mode (liveRow, liveSource,
+		// liveModbus, liveOPCUA, which refuse every other field). What is
+		// left of the instance is the wiring's, and a restart's.
+		fromRow := in.FromRow()
 		for _, c := range in.Conns {
+			if fromRow {
+				c.Keys = nil
+			}
 			x.Conns = append(x.Conns, conn{c.Source, c.Driver, c.ID, c.Keys})
 		}
 		for _, m := range in.Members {
+			if fromRow {
+				m.Addr = nil
+			}
 			x.Members = append(x.Members, member{m.Path, string(m.Kind), m.MemoryMode, m.Source, m.Readback, m.Event, m.Addr})
 		}
 		all = append(all, x)
