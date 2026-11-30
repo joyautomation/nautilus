@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -284,6 +285,7 @@ func (m Manifest) Validate() error {
 // references and cycles with the path that reached them.
 func (m Manifest) validateTypes() (map[string]bool, error) {
 	types := make(map[string]bool, len(m.Types))
+	enums := map[string]string{} // enumeration name -> its members, as one spelling
 	for i, t := range m.Types {
 		if t.Name == "" {
 			return nil, fmt.Errorf("host: manifest types[%d]: name is required", i)
@@ -310,6 +312,16 @@ func (m Manifest) validateTypes() (map[string]bool, error) {
 			}
 			if err := checkArray(fmt.Sprintf("type %q field %q", t.Name, f.Name), f.Type, f.ArrayLen); err != nil {
 				return nil, err
+			}
+			if err := checkIEC(t.Name, f); err != nil {
+				return nil, err
+			}
+			if len(f.Enum) > 0 {
+				spelled := fmt.Sprint(f.Enum)
+				if prev, ok := enums[f.IECType]; ok && prev != spelled {
+					return nil, fmt.Errorf("host: type %q field %q: enumeration %s lists other members than an earlier field's: one name is one enumeration", t.Name, f.Name, f.IECType)
+				}
+				enums[f.IECType] = spelled
 			}
 		}
 	}
@@ -500,6 +512,7 @@ func metricPath(k metricKey) string {
 func (m Manifest) structDefs() (map[string]*ir.StructDef, error) {
 	idx := m.typeIndex()
 	defs := make(map[string]*ir.StructDef, len(m.Types))
+	enums := map[string]*ir.EnumDef{}
 	var build func(name string, stack []string) (*ir.StructDef, error)
 
 	irType := func(owner string, f FieldDef, stack []string) (*ir.Type, error) {
@@ -507,7 +520,12 @@ func (m Manifest) structDefs() (map[string]*ir.StructDef, error) {
 			return nil, err
 		}
 		if elem, ok := scalarType(f.Type); ok {
-			return arrayOf(elem, f.ArrayLen), nil
+			elem = iecElem(elem, f, enums)
+			at := arrayOf(elem, f.ArrayLen)
+			if at.Kind == ir.TypeArray {
+				at.ArrLoBound = f.Lower
+			}
+			return at, nil
 		}
 		// Not a representable scalar: either another types: entry (recurse as
 		// a struct) or a datatype the IR has no shape for.
@@ -571,4 +589,99 @@ func bindingType(b Binding, defs map[string]*ir.StructDef) (*ir.Type, error) {
 		return nil, fmt.Errorf("host: binding %q references unknown type %q", b.Name, b.Type)
 	}
 	return &ir.Type{Kind: ir.TypeStruct, Struct: sd}, nil
+}
+
+// iecTypes are the IEC integer, real and time type names a field may say.
+func iecClass(name string) string {
+	switch {
+	case ir.IntNamed(name) != nil:
+		return "int"
+	case name == "TIME":
+		return "int"
+	case name == "REAL" || name == "LREAL":
+		return "real"
+	}
+	return ""
+}
+
+// checkIEC validates the IEC typing of one field (#1458 slice 14b): it must
+// agree with the Sparkplug datatype the field travels as, since a manifest
+// that says INT of a Double would decode into a type the wire cannot fill.
+func checkIEC(owner string, f FieldDef) error {
+	what := fmt.Sprintf("host: type %q field %q", owner, f.Name)
+	if f.Lower != 0 && f.ArrayLen == 0 {
+		return fmt.Errorf("%s: lower: %d on a field that is no array", what, f.Lower)
+	}
+	if f.IECType == "" {
+		if len(f.Enum) > 0 {
+			return fmt.Errorf("%s: enum: without iectype: (the enumeration's name)", what)
+		}
+		return nil
+	}
+	elem, ok := scalarType(f.Type)
+	if !ok {
+		return fmt.Errorf("%s: iectype: %s on a %s, which is no Sparkplug datatype: only a scalar or an array of one has an IEC type", what, f.IECType, f.Type)
+	}
+	if len(f.Enum) > 0 {
+		if elem.Kind != ir.TypeInt {
+			return fmt.Errorf("%s: an enumeration %s over the %s datatype %s: it travels as an integer", what, f.IECType, elem.Kind, f.Type)
+		}
+		if !identRE.MatchString(f.IECType) || iecClass(f.IECType) != "" {
+			return fmt.Errorf("%s: enumeration name %q is no identifier, or is an IEC type's name", what, f.IECType)
+		}
+		seen := map[string]bool{}
+		for _, m := range f.Enum {
+			if !identRE.MatchString(m.Name) || seen[strings.ToUpper(m.Name)] {
+				return fmt.Errorf("%s: enumeration %s: member %q is no identifier, or is listed twice", what, f.IECType, m.Name)
+			}
+			seen[strings.ToUpper(m.Name)] = true
+		}
+		return nil
+	}
+	switch iecClass(f.IECType) {
+	case "int":
+		if elem.Kind != ir.TypeInt {
+			return fmt.Errorf("%s: iectype: %s on the %s datatype %s: it travels as an integer", what, f.IECType, elem.Kind, f.Type)
+		}
+	case "real":
+		if elem.Kind != ir.TypeReal {
+			return fmt.Errorf("%s: iectype: %s on the %s datatype %s: it travels as a real", what, f.IECType, elem.Kind, f.Type)
+		}
+	default:
+		return fmt.Errorf("%s: iectype: %s is no IEC integer, real or TIME type, and lists no enum: members (an enumeration needs them)", what, f.IECType)
+	}
+	return nil
+}
+
+var identRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// iecElem is the ir element type a field's datatype and IEC typing give.
+// enums memoizes each enumeration by name, so two fields of one enumeration
+// share one declaration (ir.Type.Equal asks for the same one).
+func iecElem(elem *ir.Type, f FieldDef, enums map[string]*ir.EnumDef) *ir.Type {
+	switch {
+	case f.IECType == "":
+		return elem
+	case len(f.Enum) > 0:
+		def := enums[f.IECType]
+		if def == nil {
+			def = &ir.EnumDef{Name: f.IECType}
+			for _, m := range f.Enum {
+				def.Members = append(def.Members, ir.EnumMember{Name: m.Name, Value: m.Value})
+			}
+			def.Default = def.Members[0].Value
+			enums[f.IECType] = def
+		}
+		return &ir.Type{Kind: ir.TypeInt, Enum: def}
+	case f.IECType == "TIME":
+		return ir.TimeT
+	case f.IECType == "REAL":
+		return ir.RealT
+	case f.IECType == "LREAL":
+		return &ir.Type{Kind: ir.TypeReal, Name: "LREAL"}
+	}
+	if t := ir.IntNamed(f.IECType); t != nil {
+		return t
+	}
+	return elem
 }

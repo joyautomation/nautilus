@@ -43,6 +43,9 @@ func (m *Manifest) sharedOPCUACompanion(drv string) string {
 // source (#1458 slice 12), which always shares its drivers: entry's
 // controller connection.
 func (m *Manifest) sharedCompanion(c wirebind.Conn) string {
+	if c.DriverType == "sparkplug-host" {
+		return hostCompanion(c)
+	}
 	if c.DriverType != "eip" {
 		return m.sharedOPCUACompanion(c.Driver)
 	}
@@ -59,8 +62,11 @@ func (m *Manifest) sharedCompanion(c wirebind.Conn) string {
 
 // sharedKind names a shared connection, for a message.
 func sharedKind(c wirebind.Conn) string {
-	if c.DriverType == "eip" {
+	switch c.DriverType {
+	case "eip":
 		return "EtherNet/IP controller connection"
+	case "sparkplug-host":
+		return "Sparkplug host connection"
 	}
 	return "OPC UA session"
 }
@@ -68,8 +74,11 @@ func sharedKind(c wirebind.Conn) string {
 // sharedWhat says what a shared connection's companion watches, for its
 // tag's desc and its comms-loss alarm.
 func sharedWhat(c wirebind.Conn) string {
-	if c.DriverType == "eip" {
+	switch c.DriverType {
+	case "eip":
 		return "the controller"
+	case "sparkplug-host":
+		return "the edge node"
 	}
 	return "the OPC UA server"
 }
