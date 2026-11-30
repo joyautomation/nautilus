@@ -839,7 +839,7 @@ What else moves, though the struct, the alarms and the connections do not:
 `)
 	for _, r := range renames {
 		if r.event {
-			fmt.Fprint(w, "  - Releasing a force on an event command no longer repeats a press: in tags mode, a command pressed, then forced off, then released was sent again as if pressed; in members mode the device stays off.\n")
+			fmt.Fprint(w, "  - Releasing a force on an event command: tags mode sends event commands as levels, so a release restores a held press; members mode applies the event rules.\n")
 			break
 		}
 	}

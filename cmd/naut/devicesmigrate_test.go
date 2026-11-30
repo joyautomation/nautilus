@@ -451,10 +451,10 @@ func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 // A migrated device with an event: command gets the force-release line; one
 // without does not.
 func TestMigrateReportSaysWhatChangesForAnEventCommand(t *testing.T) {
-	const line = "Releasing a force on an event command no longer repeats a press"
+	const line = "Releasing a force on an event command: tags mode sends event commands as levels"
 	var b bytes.Buffer
 	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_Reset", "PUMP.Cmd.Reset", true}, {"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
-	if !strings.Contains(b.String(), line) || !strings.Contains(b.String(), "in tags mode, a command pressed, then forced off, then released was sent again as if pressed; in members mode the device stays off.") {
+	if !strings.Contains(b.String(), line) || !strings.Contains(b.String(), "so a release restores a held press; members mode applies the event rules.") {
 		t.Errorf("the report lacks the event-command line:\n%s", b.String())
 	}
 	b.Reset()
