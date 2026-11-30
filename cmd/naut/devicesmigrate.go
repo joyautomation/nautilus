@@ -49,7 +49,11 @@ changes to tracked files, so the change is one commit you can review or revert.
 `
 
 // rename is one command tag becoming one Cmd member.
-type rename struct{ old, new string }
+type rename struct {
+	old, new string
+	// event says the point is an event: command (a press, not a level).
+	event bool
+}
 
 // commandRenames are the command tags the rows make, and the members they
 // become, from the set (in tags mode).
@@ -58,7 +62,7 @@ func commandRenames(set *devbind.Set) []rename {
 	for _, d := range set.DevicePoints() {
 		for _, pt := range d.Points {
 			if pt.Writable {
-				out = append(out, rename{old: devbind.CommandTag(d.Device, pt.Name), new: d.Device + "." + devbind.CmdGroup + "." + pt.Name})
+				out = append(out, rename{old: devbind.CommandTag(d.Device, pt.Name), new: d.Device + "." + devbind.CmdGroup + "." + pt.Name, event: pt.Event})
 			}
 		}
 	}
@@ -832,6 +836,12 @@ What else moves, though the struct, the alarms and the connections do not:
   - a device's struct tag is a state tag (it holds its commands), not an input;
   - quality is reported per member as well as for the device;
   - the comms-loss alarm keeps its id, name and priority; its internal tag and notes are the wiring's wording.
-Run naut check and naut test, then commit the migration as one change.
 `)
+	for _, r := range renames {
+		if r.event {
+			fmt.Fprint(w, "  - Releasing a force on an event command no longer repeats a press: in tags mode, a command pressed, then forced off, then released was sent again as if pressed; in members mode the device stays off.\n")
+			break
+		}
+	}
+	fmt.Fprint(w, "Run naut check and naut test, then commit the migration as one change.\n")
 }

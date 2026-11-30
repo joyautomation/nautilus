@@ -8,13 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/project"
 )
 
 var testRenames = renameIndex([]rename{
-	{"PUMP_ControlWord", "PUMP.Cmd.ControlWord"},
-	{"PUMP_Reference1", "PUMP.Cmd.Reference1"},
+	{old: "PUMP_ControlWord", new: "PUMP.Cmd.ControlWord"},
+	{old: "PUMP_Reference1", new: "PUMP.Cmd.Reference1"},
 })
 
 // ST, ladder, FBD and SFC are rewritten by token: only an identifier that is
@@ -432,7 +434,7 @@ func TestMigrateRefusesAssociationsAndAlarmsOnCommands(t *testing.T) {
 func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 	var b bytes.Buffer
 	m := &project.Manifest{Sparkplug: &project.SparkplugConfig{}}
-	printMigrateReport(&b, m, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord"}}, nil)
+	printMigrateReport(&b, m, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
 	out := b.String()
 	for _, want := range []string{"PUMP_ControlWord) disappear", "gains a Cmd group", "node's level", "Quality property", "__Online"} {
 		if !strings.Contains(out, want) {
@@ -443,5 +445,46 @@ func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 	printMigrateReport(&b, &project.Manifest{}, nil, nil)
 	if strings.Contains(b.String(), "Sparkplug") {
 		t.Errorf("a project with no sparkplug: is told of Sparkplug:\n%s", b.String())
+	}
+}
+
+// A migrated device with an event: command gets the force-release line; one
+// without does not.
+func TestMigrateReportSaysWhatChangesForAnEventCommand(t *testing.T) {
+	const line = "Releasing a force on an event command no longer repeats a press"
+	var b bytes.Buffer
+	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_Reset", "PUMP.Cmd.Reset", true}, {"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
+	if !strings.Contains(b.String(), line) || !strings.Contains(b.String(), "in tags mode, a command pressed, then forced off, then released was sent again as if pressed; in members mode the device stays off.") {
+		t.Errorf("the report lacks the event-command line:\n%s", b.String())
+	}
+	b.Reset()
+	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
+	if strings.Contains(b.String(), line) {
+		t.Errorf("a project with no event command is told about one:\n%s", b.String())
+	}
+	if !strings.Contains(b.String(), "Run naut check and naut test") {
+		t.Errorf("the report lost its closing line:\n%s", b.String())
+	}
+}
+
+// The renames carry which commands are events: a profile point's event: key.
+func TestCommandRenamesCarryEvent(t *testing.T) {
+	fsys := fstest.MapFS{"profiles/x.yaml": {Data: []byte(`profile: x
+protocol: modbus
+docs: [{ id: d, title: t }]
+points:
+  - { name: Reset, type: BOOL, table: coil, address: 0, writable: true, event: true, doc: d }
+  - { name: Run,   type: BOOL, table: coil, address: 1, writable: true, doc: d }
+`)}}
+	set, err := devbind.Resolve(fsys, []devbind.Device{{Name: "D", Profile: "x", Endpoint: "192.0.2.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range commandRenames(set) {
+		got[r.old] = r.event
+	}
+	if !got["D_Reset"] || got["D_Run"] || len(got) != 2 {
+		t.Errorf("renames = %v, want only D_Reset an event", got)
 	}
 }
