@@ -258,3 +258,21 @@ func TestMembersModeRefusesNameClashes(t *testing.T) {
 		}
 	}
 }
+
+// A profile's event: point in tags mode is warned about, naming the device,
+// the point and the way to the event rules; members mode says nothing, and
+// a level command is no event (#1538).
+func TestTagsModeWarnsOfEventPoints(t *testing.T) {
+	s := wiringSet(t, Device{Name: "P1", Profile: "wp", Endpoint: "10.0.0.9"})
+	got := s.TagsModeWarnings()
+	want := "P1.Reset is event: in its profile, but device-commands: tags sends commands as levels; event rules apply only with device-commands: members (naut devices migrate)"
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("tags mode warnings = %q, want [%q]", got, want)
+	}
+	if err := s.UseMembers(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.TagsModeWarnings(); got != nil {
+		t.Errorf("members mode warns: %q", got)
+	}
+}
