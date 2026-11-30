@@ -715,6 +715,15 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			fmt.Printf("%s: error: %s\n", msg.at, msg.text)
 		}
 	}
+	// Tags mode: a twin of a port's process data out (the ice3's PdoU32) is
+	// still declared, so the project loads, but its writes are dropped
+	// (#1550): a warning with the fix (an error from the next minor).
+	if ds := proj.Devices(); !ds.Members() {
+		for _, msg := range twinWrites(dir, ds) {
+			warns++
+			fmt.Printf("%s: warning: %s\n", msg.at, msg.text)
+		}
+	}
 
 	// The rows still make command tags: say once, with the one to start from,
 	// that Cmd members are the way forward (device-commands: members).

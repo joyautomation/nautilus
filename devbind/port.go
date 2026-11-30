@@ -323,6 +323,152 @@ func (d *device) owned(point string) bool {
 	return false
 }
 
+// portOf is the port a point belongs to: its name starts with the iolink:
+// block's per-port prefix for that port (portPrefix), and no digit follows
+// the number (Port1_ is not Port10_).
+func (d *device) portOf(point string) (int, bool) {
+	spec := d.prof.IOLink
+	if spec == nil {
+		return 0, false
+	}
+	pre := portPrefix(spec)
+	if pre == "" {
+		return 0, false
+	}
+	for n := 1; n <= spec.Ports; n++ {
+		p := devprofile.PortPoint(pre, n)
+		if strings.HasPrefix(point, p) && (len(point) == len(p) || point[len(p)] < '0' || point[len(p)] > '9') {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// portPrefix is what every point of port {n} starts with: the common prefix
+// of the iolink: block's templates, cut just past {n} and the separators
+// that follow it ("Port{n}_"); "" when the templates share none with {n}.
+func portPrefix(spec *devprofile.IOLinkSpec) string {
+	var tmpls []string
+	for _, t := range []string{spec.PDOutValid, spec.PDValid, spec.VendorID, spec.DeviceID, spec.Status} {
+		tmpls = append(tmpls, t)
+	}
+	if spec.PDIn != nil {
+		tmpls = append(tmpls, spec.PDIn.Point)
+	}
+	if spec.PDOut != nil {
+		tmpls = append(tmpls, spec.PDOut.Point)
+	}
+	common, seen := "", false
+	for _, t := range tmpls {
+		if !strings.Contains(t, "{n}") {
+			continue
+		}
+		if !seen {
+			common, seen = t, true
+			continue
+		}
+		i := 0
+		for i < len(common) && i < len(t) && common[i] == t[i] {
+			i++
+		}
+		common = common[:i]
+	}
+	at := strings.Index(common, "{n}")
+	if at < 0 {
+		return ""
+	}
+	end := at + len("{n}")
+	for end < len(common) {
+		c := common[end]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			break
+		}
+		end++
+	}
+	return common[:end]
+}
+
+// twin is a writable point of a port that has a device, other than the pd-out
+// and the valid flag the port's gate drives (owned): the ice3's
+// Port{n}_PdoU32 writes the same process data out under another type. Tags
+// mode keeps its command tag declared, so a project that writes it still
+// loads, but the master is never sent it: only the gate writes a port's
+// process data out (#1550).
+func (d *device) twin(point string) (*portDev, bool) {
+	if d.owned(point) {
+		return nil, false
+	}
+	n, ok := d.portOf(point)
+	if !ok {
+		return nil, false
+	}
+	for _, p := range d.ports {
+		if p.Num == n {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
+// twinState is one twin's command tag as the master's adapter sees it: the
+// first value pushed (the program's initial value, never sent) and whether
+// a later one differs (a write the master was not sent).
+type twinState struct {
+	tag     string
+	port    *portDev
+	base    any
+	seen    bool
+	pending bool
+	dropped uint64
+	logged  bool
+}
+
+// twinStates are the twins of the master's selected writable points, by
+// command tag.
+func (d *device) twinStates() map[string]*twinState {
+	var out map[string]*twinState
+	for _, pt := range d.points {
+		if !pt.Writable {
+			continue
+		}
+		if p, ok := d.twin(pt.Name); ok {
+			if out == nil {
+				out = map[string]*twinState{}
+			}
+			tag := CommandTag(d.Name, pt.Name)
+			out[tag] = &twinState{tag: tag, port: p}
+		}
+	}
+	return out
+}
+
+// TwinText is what naut check and the adapter's log say of a write to a
+// twin (#1550).
+func TwinText(tag string, port, master string, num int) string {
+	return fmt.Sprintf("%s: port %d of %s has a port device (%s), whose process data out is written only through the port device (%s_<item>), so this write is ignored and never reaches the master (#1550); write the port device's command tags, or remove the port device to write the point raw", tag, num, master, port, port)
+}
+
+// TwinTags are the twins' command tags of a tags-mode set, for naut check.
+func (s *Set) TwinTags() []TwinTag {
+	if s == nil || s.members {
+		return nil
+	}
+	var out []TwinTag
+	for _, d := range s.devices {
+		for tag, st := range d.twinStates() {
+			out = append(out, TwinTag{Tag: tag, Port: st.port.Name, Master: d.Name, Num: st.port.Num})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	return out
+}
+
+// TwinTag is one twin's command tag and the port device that owns it.
+type TwinTag struct {
+	Tag, Port, Master string
+	Num               int
+}
+
 // portWarnings are what naut check says of ports whose outputs cannot be
 // kept from a wrong device (iolink.md §6.2): a master with no id points
 // cannot tell one device from another, and one with no pd-out-valid keeps
@@ -531,6 +677,9 @@ type ports struct {
 	mu  sync.Mutex
 	in  []*portIn
 	out []*portOut
+	// twins are the master's twin command tags (#1550): kept declared, never
+	// sent (transform).
+	twins map[string]*twinState
 	// What the master's driver offers the confirmation (#1545), set by its
 	// adapter (opcua.go); zero in the in-process face, whose every read is
 	// fresh and whose writes are never deduplicated:
@@ -745,6 +894,15 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 			out[key] = nio.Stale
 		}
 	}
+	for tag, st := range ps.twins {
+		if st.pending {
+			// A write the master was not sent (#1550): the tag says so.
+			if out == nil {
+				out = map[string]nio.Quality{}
+			}
+			out[tag] = nio.Bad
+		}
+	}
 	return out
 }
 
@@ -768,6 +926,30 @@ func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
 			delete(into, tag)
 		}
 		delete(into, o.rearm)
+		// Only the gate writes the port's process data out and its valid
+		// flag: a value pushed under those names (a tag a project declared
+		// itself) is dropped; the gate's own goes in below (#1550).
+		delete(into, o.outC)
+		delete(into, o.outValidC)
+	}
+	for tag, st := range ps.twins {
+		v, given := vals[tag]
+		if !given {
+			continue
+		}
+		delete(into, tag) // never sent: the port's gate alone writes its process data out (#1550)
+		if !st.seen {
+			st.seen, st.base = true, v // the program's initial value: never sent, nothing written
+			continue
+		}
+		st.pending = !sameValue(v, st.base)
+		if st.pending {
+			st.dropped++
+			if !st.logged {
+				st.logged = true
+				slog.Warn("iolink: "+TwinText(tag, st.port.Name, st.port.Master, st.port.Num), "port", st.port.Name, "master", st.port.Master)
+			}
+		}
 	}
 	var first error
 	for _, o := range ps.out {

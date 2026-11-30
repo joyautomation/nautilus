@@ -72,20 +72,62 @@ func portOutInSource(file, src string, cache map[string][]devbind.PortOutPath) [
 // portOutIn finds each path in src as a whole word in any case (IEC
 // identifiers are case-insensitive).
 func portOutIn(file, src string, paths []devbind.PortOutPath) []portOutFinding {
-	low := strings.ToLower(src)
 	var out []portOutFinding
 	for _, p := range paths {
-		needle := strings.ToLower(p.Path)
-		for i := 0; ; {
-			j := strings.Index(low[i:], needle)
-			if j < 0 {
-				break
+		for _, at := range wordsAt(file, src, p.Path) {
+			out = append(out, portOutFinding{at: at, text: portOutText(p)})
+		}
+	}
+	return out
+}
+
+// wordsAt is where word stands in src as a whole word in any case, as
+// file:line.
+func wordsAt(file, src, word string) []string {
+	low, needle := strings.ToLower(src), strings.ToLower(word)
+	var out []string
+	for i := 0; ; {
+		j := strings.Index(low[i:], needle)
+		if j < 0 {
+			break
+		}
+		at := i + j
+		if wordAt(src, at, len(needle)) {
+			out = append(out, fmt.Sprintf("%s:%d", file, strings.Count(src[:at], "\n")+1))
+		}
+		i = at + len(needle)
+	}
+	return out
+}
+
+// twinWrites finds, in a tags-mode project's sources and data files (YAML
+// comments left out), each use of a twin's command tag (#1550): a writable
+// point of a port that has a device, other than the pd-out the gate drives.
+// The tag stays declared, so the project loads, but its writes never reach
+// the master; naut check warns with the fix.
+func twinWrites(dir string, ds *devbind.Set) []portOutFinding {
+	twins := ds.TwinTags()
+	if len(twins) == 0 {
+		return nil
+	}
+	files, _, err := migratable(dir, nil, nil)
+	if err != nil {
+		return nil
+	}
+	var out []portOutFinding
+	for _, f := range files {
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		src := string(raw)
+		if ext := strings.ToLower(filepath.Ext(f.path)); ext == ".yaml" || ext == ".yml" {
+			src = blankYAMLComments(src)
+		}
+		for _, tw := range twins {
+			for _, at := range wordsAt(f.path, src, tw.Tag) {
+				out = append(out, portOutFinding{at: at, text: devbind.TwinText(tw.Tag, tw.Port, tw.Master, tw.Num)})
 			}
-			at := i + j
-			if wordAt(src, at, len(needle)) {
-				out = append(out, portOutFinding{at: fmt.Sprintf("%s:%d", file, strings.Count(src[:at], "\n")+1), text: portOutText(p)})
-			}
-			i = at + len(needle)
 		}
 	}
 	return out
