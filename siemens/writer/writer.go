@@ -708,6 +708,15 @@ func (w *writer) globalDB() ([]byte, bool) {
 	refused := map[string]bool{}
 	for _, k := range names {
 		g := w.globals[k]
+		// Refused whatever its type resolves to (#1560).
+		if mx := g.Mixed; mx != nil {
+			w.diag("siemens/retain", "nautilus.yaml", 0, fmt.Sprintf("instance %s: %s", g.Name, gapMessage(gapRetain,
+				"a tag whose members mix retained and initial memory",
+				fmt.Sprintf("a data block retains a PLC data type tag whole, and %s from %s while %s retained; make %s's memory members all retained or all initial (memory: retained or memory: initial in its wiring)",
+					plural(mx.Initial, "restarts", "restart"), plural(mx.Initial, "its initial value", "their initial values"), plural(mx.Retained, "is", "are"), g.Name))))
+			ok = false
+			continue
+		}
 		if sd := w.structOf(g.Type); sd != nil {
 			if g.Init != "" {
 				w.diag("siemens/init", "nautilus.yaml", 0, fmt.Sprintf("tag %s: init %s is not a struct's start value", g.Name, g.Init))
@@ -738,14 +747,6 @@ func (w *writer) globalDB() ([]byte, bool) {
 				begin = append(begin, ls...)
 			}
 			line := fmt.Sprintf("      %s : %s;", sclName(g.Name), w.typeName(sd, "nautilus.yaml"))
-			if mx := g.Mixed; mx != nil {
-				w.diag("siemens/retain", "nautilus.yaml", 0, fmt.Sprintf("instance %s: %s", g.Name, gapMessage(gapRetain,
-					"a tag whose members mix retained and initial memory",
-					fmt.Sprintf("a data block retains a PLC data type tag whole, and %s from %s while %s retained; make %s's memory members all retained or all initial (memory: retained or memory: initial in its wiring)",
-						plural(mx.Initial, "restarts", "restart"), plural(mx.Initial, "its initial value", "their initial values"), plural(mx.Retained, "is", "are"), g.Name))))
-				ok = false
-				continue
-			}
 			if g.Retain {
 				retained = append(retained, line)
 			} else {
