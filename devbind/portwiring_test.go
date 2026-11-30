@@ -150,6 +150,7 @@ func TestPortMembersReadAndQuality(t *testing.T) {
 	ps := newPorts(membersMaster(t, nil).devices[0].ports)
 	v := masterVals(levelVendor, levelDevice, levelImage, true)
 	ps.take(v)
+	ps.seed(nio.Values{"M__Online": true, "M.Port1_PdoBytes": "00"}, nil) // seeded: Identity is the check's
 	if v["LEVEL1.Level"] == nil || v["LEVEL1.Identity"] != int64(iolink.Ok) || v["LEVEL1.IdentityFault"] != false {
 		t.Fatalf("delivery %v", v)
 	}
@@ -186,7 +187,12 @@ func TestPortMembersReadAndQuality(t *testing.T) {
 func TestPortMembersOutputsFollowTheGate(t *testing.T) {
 	ps := newPorts(membersMaster(t, nil).devices[0].ports)
 	drv := &fakeDriver{}
-	take := func(device int64) { ps.take(masterVals(levelVendor, device, levelImage, true)) }
+	take := func(device int64) {
+		v := masterVals(levelVendor, device, levelImage, true)
+		v["M__Online"], v["M.Port1_PdoBytes"] = true, "00" // the session's read: the seed
+		ps.take(v)
+		ps.seed(v, nil)
+	}
 	push := func(v nio.Values) (nio.Values, error) {
 		t.Helper()
 		err := ps.write(drv, v)
@@ -269,5 +275,105 @@ func TestWiredMasterBindsItsPortsOutputHidden(t *testing.T) {
 	}
 	if b := pfMaster(t, nil).PortOutBindings("M"); b != nil {
 		t.Errorf("tags mode: %v (the master's own command bindings carry it there)", b)
+	}
+}
+
+// Ruling B: in members mode an item no push has handed takes what the
+// master's pd-out read shows in this session, so a start or a takeover never
+// changes a live output nobody asked to change. Until that read, the port
+// sends nothing (neither image nor flag) and its Identity is not Good.
+func TestPortMembersSeedFromTheMaster(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	drv := &fakeDriver{}
+	read := func(online bool, pdo any) nio.Values {
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M__Online"] = online
+		if pdo != nil {
+			v["M.Port1_PdoBytes"] = pdo
+		}
+		ps.take(v)
+		ps.seed(v, nil)
+		return v
+	}
+	push := func(v nio.Values) nio.Values {
+		t.Helper()
+		if err := ps.write(drv, v); err != nil {
+			t.Fatal(err)
+		}
+		return drv.got[len(drv.got)-1]
+	}
+	quiet := func(step string, got nio.Values) {
+		t.Helper()
+		for _, k := range []string{"M.Cmd.Port1_PdoBytes", "M.Cmd.Port1_PdoValid"} {
+			if _, sent := got[k]; sent {
+				t.Errorf("%s: %s = %v was sent before the seed", step, k, got[k])
+			}
+		}
+		if ps.wantsPush() {
+			t.Errorf("%s: asks for a push while waiting for the seed", step)
+		}
+		if q := ps.quality(map[string]nio.Quality{}, nil)["LEVEL1.Identity"]; q == nio.Good {
+			t.Errorf("%s: Identity reads Good while the port sends nothing", step)
+		}
+	}
+
+	// The right device, armed by its first check, but no pd-out read yet.
+	read(true, nil)
+	quiet("baseline, no read", push(nio.Values{"LEVEL1.Cmd.Mode": int64(2)}))
+	quiet("Mode handed, no read", push(nio.Values{}))
+	// A read with the session down is no seed.
+	read(false, "81")
+	quiet("session down", push(nio.Values{}))
+	// A Stale read is no seed either.
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M__Online"], v["M.Port1_PdoBytes"] = true, "81"
+	ps.take(v)
+	ps.seed(v, map[string]nio.Quality{"M.Port1_PdoBytes": nio.Stale})
+	quiet("stale read", push(nio.Values{}))
+
+	// The late read: the device holds Teach and Lock (81). Mode was handed
+	// (2), so the image is the device's Teach and Lock with the program's
+	// Mode: 85. Teach and Lock never move.
+	read(true, "81")
+	if !ps.wantsPush() {
+		t.Error("seeded and armed, but no push asked")
+	}
+	got := push(nio.Values{})
+	if got["M.Cmd.Port1_PdoBytes"] != "85" {
+		t.Errorf("after the seed: pdo %v, want 85 (the device's Teach and Lock, the program's Mode)", got["M.Cmd.Port1_PdoBytes"])
+	}
+	if got = push(nio.Values{}); got["M.Cmd.Port1_PdoValid"] != true {
+		t.Errorf("the flag after the image: %v", got["M.Cmd.Port1_PdoValid"])
+	}
+	if q, said := ps.quality(map[string]nio.Quality{}, nil)["LEVEL1.Identity"]; said && q != nio.Good {
+		t.Errorf("seeded: Identity quality %v", q)
+	}
+
+	// The session drops and comes back: seeded again from a fresh read, never
+	// from the one before; nothing is sent in between.
+	read(false, "81")
+	quiet("reconnecting", push(nio.Values{}))
+	read(true, "01") // the device now holds Teach only
+	if got = push(nio.Values{}); got["M.Cmd.Port1_PdoBytes"] != "05" {
+		t.Errorf("after the reconnect: pdo %v, want 05 (the fresh read's Teach, the program's Mode)", got["M.Cmd.Port1_PdoBytes"])
+	}
+}
+
+// A port that was seeded and sends the device's own image changes nothing
+// on the wire: no program has written any item, so the image is the one
+// the device holds.
+func TestPortMembersSeedSendsWhatTheDeviceHolds(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	drv := &fakeDriver{}
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M__Online"], v["M.Port1_PdoBytes"] = true, "8b"
+	ps.take(v)
+	_ = ps.write(drv, nio.Values{}) // the baseline
+	ps.seed(v, nil)                 // the read arrives late
+	if err := ps.write(drv, nio.Values{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := drv.got[len(drv.got)-1]["M.Cmd.Port1_PdoBytes"]; got != "8b" {
+		t.Errorf("pdo %v, want 8b: the device's own image, no change", got)
 	}
 }

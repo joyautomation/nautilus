@@ -137,7 +137,7 @@ func (w *OPCUADriver) NewAssembly() func(nio.Values) {
 		return f
 	}
 	g := w.ports.newAssembly()
-	return func(vals nio.Values) { g(vals); f(vals) }
+	return func(vals nio.Values) { g(vals); w.ports.seed(vals, nil); f(vals) }
 }
 
 // Unwrap is the OPC UA driver underneath.
@@ -151,6 +151,7 @@ func (w *OPCUADriver) ReadInputs() (nio.Values, error) {
 	}
 	if w.ports != nil {
 		w.ports.take(vals) // before the master's own struct takes its members
+		w.ports.seed(vals, w.Driver.Quality())
 	}
 	w.st.assemble(vals)
 	return vals, nil
@@ -167,6 +168,7 @@ func (w *OPCUADriver) ReadInputsInto(dst nio.Values) error {
 	}
 	if w.ports != nil {
 		w.ports.take(dst)
+		w.ports.seed(dst, w.Driver.Quality())
 	}
 	w.st.assemble(dst)
 	return nil

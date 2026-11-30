@@ -52,6 +52,9 @@ type portDev struct {
 	// <Port>.Cmd.<item>, never the tags mode's names.
 	outPt, outValidPt string
 	members           bool
+	// outM is the master's own read of the pd-out point (a from: member) and
+	// online its session's companion: the seed's source (ports.seed).
+	outM, online string
 }
 
 // useMembers moves the port to members mode's names (portwiring.go): its
@@ -252,6 +255,7 @@ func (d *device) loadPorts(fsys fs.FS, where string) error {
 		pd.inM, pd.validM, pd.vendorM, pd.deviceM = mem(d.Name, pin), mem(d.Name, pv), mem(d.Name, vid), mem(d.Name, did)
 		pd.outC, pd.outValidC = cmd(d.Name, pout), cmd(d.Name, pov)
 		pd.outPt, pd.outValidPt = pout, pov
+		pd.outM, pd.online = mem(d.Name, pout), d.Name+"__Online"
 		pd.def = &ir.StructDef{Name: dev.TypeName, FieldIndex: map[string]int{}}
 		for i, m := range dev.Members {
 			pd.def.Fields = append(pd.def.Fields, ir.StructField{Name: m.Name, Type: irType(m.Type)})
@@ -600,6 +604,16 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 			}
 		}
 	}
+	for _, o := range ps.out {
+		if o != nil && o.members && !o.seeded {
+			// Waiting for the seed: the port sends nothing, which its
+			// Identity says (not Good) beside the log line.
+			if out == nil {
+				out = map[string]nio.Quality{}
+			}
+			out[o.identityKey()] = nio.Stale
+		}
+	}
 	return out
 }
 
@@ -666,6 +680,10 @@ type portOut struct {
 	valid                bool // the valid flag last handed to the master
 	sentArmed            bool // the last push handed an image (wantsPush, no valid flag)
 	failed               bool // the last push could not plan or carry the image: no ask (wantsPush)
+	// seeded (members mode): the items no program has handed hold what the
+	// master's pd-out read showed in this session (ports.seed, ruling B of
+	// slice 16); until then the port sends neither image nor flag.
+	seeded bool
 }
 
 func newPortOut(p *portDev) *portOut {
@@ -725,6 +743,15 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		}
 	}
 	o.rearmSeen, o.rearmPrev = true, rv
+	if o.members && !o.seeded {
+		// Nothing goes to the master before the items nobody handed are
+		// seeded from it: an item never written in this leadership must keep
+		// what the device holds, not become 0 (a takeover would otherwise
+		// change a live output nobody asked to change). Neither the image
+		// nor the flag: the master keeps both as they are.
+		o.started = true
+		return first
+	}
 	plan, err := o.gate.Plan()
 	o.failed = err != nil
 	if err != nil {
