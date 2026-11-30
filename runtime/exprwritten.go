@@ -8,8 +8,8 @@ import (
 
 // WRITTEN(<path>) in an expr: member (#1458 slice 8c; one-struct-model §10):
 // TRUE once the to: leaf at path has been written in this leadership, by
-// the program, an outside write or a force (the push rules' written,
-// instance_push.go). It is how an expression guards a read-back of another
+// the program, an outside write or a force, which stays a write when it is
+// released (the push rules' written, instance_push.go). It is how an expression guards a read-back of another
 // type, which does not adopt. The path resolves when the stage compiles, to
 // one push leaf; each scan's snapshot copies the leaves' flags, so a unit
 // reads a bool by index. The stage runs before the program, so a write the

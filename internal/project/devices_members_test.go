@@ -523,6 +523,12 @@ devices:
 // scenario observed.
 func scenario(t *testing.T, mode, program string, run func(rt *runtime.Runtime, drive *slave.Unit, srv *slave.Server, cmd func(string) string) map[string]string) map[string]string {
 	t.Helper()
+	return scenarioWith(t, mode, program, nil, run)
+}
+
+// scenarioWith is scenario with the project's files changed by tweak first.
+func scenarioWith(t *testing.T, mode, program string, tweak func(fstest.MapFS), run func(rt *runtime.Runtime, drive *slave.Unit, srv *slave.Server, cmd func(string) string) map[string]string) map[string]string {
+	t.Helper()
 	srv := slave.NewServer("", nil)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
@@ -542,6 +548,9 @@ drivers: [{ type: modbus, scan-rate: 20ms }]
 `+key+`devices:
   - { name: CONV, profile: abb-acs355-fmbt21, endpoint: "`+srv.Addr()+`" }
 `, prog)
+	if tweak != nil {
+		tweak(fsys)
+	}
 	proj, err := Load(fsys, "")
 	if err != nil {
 		t.Fatalf("%s: %v", mode, err)
@@ -591,6 +600,17 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 				time.Sleep(300 * time.Millisecond)
 				return map[string]string{"error": fmt.Sprint(errs), "held": fmt.Sprint(drive.Holding(0))}
 			}},
+			// A command nothing writes, forced and then released: the
+			// device gets the forced value, then the command's own value
+			// (0) back, in both modes (naut-lead's ruling, 11-29).
+			"force then release": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, drive *slave.Unit, _ *slave.Server, cmd func(string) string) map[string]string {
+				ferr := rt.Tags().Force(cmd("ControlWord"), int64(0x047F))
+				eventually(t, mode+": the forced command reaches the device", func() bool { return drive.Holding(0) == 0x047F })
+				forced := drive.Holding(0)
+				rt.Tags().Unforce(cmd("ControlWord"))
+				eventually(t, mode+": the released command's own value reaches the device", func() bool { return drive.Holding(0) == 0 })
+				return map[string]string{"error": fmt.Sprint(ferr), "forced": fmt.Sprint(forced), "released": fmt.Sprint(drive.Holding(0))}
+			}},
 			"device stops answering": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, _ *slave.Unit, srv *slave.Server, _ func(string) string) map[string]string {
 				srv.Stop()
 				eventually(t, mode+": the device is reported down", func() bool { return !rt.Tags().Bool("CONV__Online") })
@@ -615,6 +635,11 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 	}
 	if !reflect.DeepEqual(tags, members) {
 		t.Errorf("the modes differ:\n tags:    %v\n members: %v", tags, members)
+	}
+	for _, m := range []map[string]string{tags, members} {
+		if m["force then release: forced"] != fmt.Sprint(0x047F) || m["force then release: released"] != "0" {
+			t.Errorf("force then release: forced %s, released %s; want %d then 0", m["force then release: forced"], m["force then release: released"], 0x047F)
+		}
 	}
 }
 
@@ -701,5 +726,62 @@ devices:
 				t.Errorf("sessions differ:\n tags:    %q\n members: %q", tags, members)
 			}
 		})
+	}
+}
+
+// An event: command forced and released, in both modes, both ways
+// (naut-lead's rulings, 11-29). Members mode: released, the device never
+// keeps a forced TRUE, and the member's own TRUE is never sent (no press
+// nobody made). Tags mode is recorded beside it: a difference here is on
+// purpose, and the migrate report names it.
+func TestDeviceEventForceReleaseBothModes(t *testing.T) {
+	withTrip := func(fs fstest.MapFS) {
+		raw := string(fs["profiles/abb-acs355-fmbt21.yaml"].Data)
+		anchor := "  - { name: ControlWord,"
+		i := strings.Index(raw, anchor)
+		if i < 0 {
+			t.Fatal("no ControlWord point in the profile")
+		}
+		trip := `  - { name: Trip, type: BOOL, table: coil, address: 0, writable: true, event: true, desc: "a pulse, for the test", unverified: true }` + "\n"
+		fs["profiles/abb-acs355-fmbt21.yaml"] = &fstest.MapFile{Data: []byte(raw[:i] + trip + raw[i:])}
+	}
+	settle := func() { time.Sleep(250 * time.Millisecond) }
+	observe := func(mode string) map[string]string {
+		return scenarioWith(t, mode, "PROGRAM Main\nEND_PROGRAM\n", withTrip, func(rt *runtime.Runtime, drive *slave.Unit, _ *slave.Server, cmd func(string) string) map[string]string {
+			out := map[string]string{}
+			tr := cmd("Trip")
+			// Way 1: own FALSE, forced TRUE, released.
+			if err := rt.Tags().Force(tr, true); err != nil {
+				t.Fatalf("%s: force: %v", mode, err)
+			}
+			eventually(t, mode+": the forced TRUE reaches the device", func() bool { return drive.Coil(0) })
+			rt.Tags().Unforce(tr)
+			settle()
+			out["way 1 released"] = fmt.Sprint(drive.Coil(0))
+			// Way 2: pressed TRUE by the API, forced FALSE, released.
+			if errs := rt.Tags().Write([]runtime.WriteOp{{Path: tr, Value: true}}); errs[0] != nil {
+				t.Fatalf("%s: press: %v", mode, errs[0])
+			}
+			eventually(t, mode+": the press reaches the device", func() bool { return drive.Coil(0) })
+			if err := rt.Tags().Force(tr, false); err != nil {
+				t.Fatalf("%s: force: %v", mode, err)
+			}
+			eventually(t, mode+": the forced FALSE reaches the device", func() bool { return !drive.Coil(0) })
+			rt.Tags().Unforce(tr)
+			settle()
+			out["way 2 released"] = fmt.Sprint(drive.Coil(0))
+			return out
+		})
+	}
+	tags, members := observe("tags"), observe("members")
+	t.Logf("tags mode: %v; members mode: %v", tags, members)
+	if members["way 1 released"] != "false" {
+		t.Errorf("members: forced TRUE then released left the device %s, want false (no latched force)", members["way 1 released"])
+	}
+	if members["way 2 released"] != "false" {
+		t.Errorf("members: pressed, forced FALSE, released: the device holds %s, want false (no unpressed event)", members["way 2 released"])
+	}
+	if tags["way 1 released"] != members["way 1 released"] {
+		t.Errorf("way 1 differs: tags %s, members %s", tags["way 1 released"], members["way 1 released"])
 	}
 }

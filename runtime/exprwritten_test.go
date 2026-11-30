@@ -158,12 +158,14 @@ func TestWrittenFollowsThePushRules(t *testing.T) {
 	wantPath(t, p.r, "D1.AskedStart", false)
 }
 
-// A force writes a to: leaf for as long as it holds (it goes out, as a
-// forced output does); released, the leaf is unwritten again, and so is
-// WRITTEN.
-func TestWrittenForceHoldsThenReleases(t *testing.T) {
+// A force writes a to: leaf (it goes out, as a forced output does), and the
+// write outlasts the force: released, the leaf's own value goes out, as a
+// released forced output's does, so WRITTEN stays TRUE (naut-lead's ruling,
+// 11-29).
+func TestWrittenForceCountsAsAWrite(t *testing.T) {
 	p := newDriveRig(t, driveDef())
 	p.r.Scan()
+	wantPath(t, p.r, "D1.AskedStart", false)
 	if err := p.r.Tags().Force("D1.Cmd.Start", true); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +173,7 @@ func TestWrittenForceHoldsThenReleases(t *testing.T) {
 	wantPath(t, p.r, "D1.AskedStart", true)
 	p.r.Tags().Unforce("D1.Cmd.Start")
 	p.r.Scan()
-	wantPath(t, p.r, "D1.AskedStart", false)
+	wantPath(t, p.r, "D1.AskedStart", true)
 }
 
 // A path that is not one to: leaf is refused at New, naming the member, its
