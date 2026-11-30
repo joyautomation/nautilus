@@ -256,9 +256,9 @@ func TestRenderShowsPortsAndWhatItPastesChecks(t *testing.T) {
 }
 
 // Under naut test the master's virtual twin answers in process, in both
-// modes: the port decodes and checks its identity as on the wire, and the
-// in-process face takes its commands (what reaches the device is pinned on
-// the wire, TestPortDevicesOnTheWireBothModes).
+// modes: the port decodes and checks its identity as on the wire, and its
+// process data out reaches the plant, which loops it back into the port's
+// input (a command dropped on the way leaves Level where it was).
 func TestPortDevicesInNautTestBothModes(t *testing.T) {
 	for _, members := range []bool{false, true} {
 		dir := t.TempDir()
@@ -272,7 +272,10 @@ func TestPortDevicesInNautTestBothModes(t *testing.T) {
 		}
 		files := map[string]string{
 			virtdev.FileName: "model: { program: plant.st }\n",
-			"plant.st":       "PROGRAM Plant\nPF1_Port1_PdiBytes := '" + portImage + "';\nPF1_Port1_VendorID := 65261;\nPF1_Port1_DeviceID := 1048577;\nPF1_Port1_PdiValid := TRUE;\nEND_PROGRAM\n",
+			// The plant loops the port's process data out back: when the
+			// device holds 8b (Teach, Mode 5, Lock), its Level reads 10.
+			"plant.st": "PROGRAM Plant\nIF PF1_Port1_PdoBytes = '8b' THEN PF1_Port1_PdiBytes := '0190ffd1'; ELSE PF1_Port1_PdiBytes := '" + portImage + "'; END_IF;\n" +
+				"PF1_Port1_VendorID := 65261;\nPF1_Port1_DeviceID := 1048577;\nPF1_Port1_PdiValid := TRUE;\nEND_PROGRAM\n",
 			"main_test.yaml": `devices: true
 tests:
   - name: the port reads, arms and sends
@@ -281,6 +284,7 @@ tests:
         expect: { "LEVEL1.Level": -12.5, "` + identity + `": 0 }
       - given: { Teach: true, Mode: 5, Lock: true }
         advance: 1s
+        expect: { "LEVEL1.Level": 10 }
 `,
 		}
 		for name, body := range files {

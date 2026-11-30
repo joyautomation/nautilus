@@ -377,3 +377,22 @@ func TestPortMembersSeedSendsWhatTheDeviceHolds(t *testing.T) {
 		t.Errorf("pdo %v, want 8b: the device's own image, no change", got)
 	}
 }
+
+// A master that holds no process data out for the port (an empty read: it
+// was never written) seeds it with nothing to keep: the items nobody handed
+// are the gate's zero, as tags mode sends them, and the port sends.
+func TestPortMembersEmptyReadSeedsZero(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	drv := &fakeDriver{}
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M__Online"], v["M.Port1_PdoBytes"] = true, ""
+	ps.take(v)
+	ps.seed(v, nil)
+	_ = ps.write(drv, nio.Values{"LEVEL1.Cmd.Mode": int64(2)}) // the baseline
+	if err := ps.write(drv, nio.Values{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := drv.got[len(drv.got)-1]["M.Cmd.Port1_PdoBytes"]; got != "04" {
+		t.Errorf("pdo %v, want 04 (Mode 2, the rest zero)", got)
+	}
+}
