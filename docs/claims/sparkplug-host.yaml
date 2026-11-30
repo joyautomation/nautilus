@@ -484,3 +484,38 @@ claims:
       - go ./sparkplug/host TestWaitingForABirthReadsStale
       - go ./sparkplug/host TestRebirthRequestsOffLogsOncePerWait
       - go ./internal/project TestSparkplugHostRebirthRequestsOffPublishesNothing
+  - id: SPH-048
+    claim: >-
+      The host reads the Int32 `Quality` property on a metric or a Template
+      member by its level bits: a Good level is Good, Uncertain with code
+      256 Substituted, Bad with 516 Stale and with 522 NotConnected, and
+      every other code, the fourth level and a property that is no integer
+      Bad. A message without the property puts the metric or member back
+      to Good, one that omits a member keeps its word, and the property on
+      a Template instance's own metric, nested ones included, is ignored,
+      as is a member the manifest's type lacks. A null is never better
+      than Bad unless its property says Stale or NotConnected; a property
+      out of 32 bits is Bad.
+      Members roll up into their struct tag (never read as Bad); a site
+      not online reads Stale whatever its metrics said. What the edge
+      writes for every runtime quality reads back the same.
+    source: "#per-tag-quality"
+    tests:
+      - go ./sparkplug TestQualityRoundTripsThroughTheWire
+      - go ./sparkplug TestQualityOfReadsTheLevelBits
+      - go ./sparkplug/host TestQualityPropertyOnAScalarMetric
+      - go ./sparkplug/host TestQualityPropertyOnTemplateMembersRollsUp
+      - go ./sparkplug/host TestQualityPropertyUnderADeadNodeIsStale
+      - go ./sparkplug/host TestQualityPropertyPerMemberForAFill
+      - go ./sparkplug/host TestQualityPropertyOverANull
+      - go ./sparkplug/host TestQualityPropertyOnAnUnknownMemberIsIgnored
+      - go ./runtime TestAnExpressionReadingAnotherInstanceAgrees
+      - go ./runtime TestASubMembersOwnBadSurvivesAGoodKey
+      - go ./runtime TestADarkKeyOutranksASubMembersOwnWord
+      - go ./runtime TestARefusedDeliveryOutranksASubMembersOwnWord
+    partial: true
+    note: >-
+      A struct wiring fill from the host, whose members each take their
+      own quality (the worse of the link's and their own), arrives with
+      the rest of #1458 slice 14; the runtime's side is tested here with
+      a driver that reports per member.

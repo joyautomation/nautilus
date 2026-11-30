@@ -198,6 +198,13 @@ type Binding struct {
 	// Writable includes the tag in the output set: writes to the nautilus tag
 	// go out as NCMD (Device == "") or DCMD.
 	Writable bool
+	// MemberQuality reports the quality each template member's Quality
+	// property says under the binding's name and the member's path
+	// ("P101.Speed"), beside the binding's own (#1458 slice 14): for a
+	// struct wiring fill, whose members the runtime gives a quality each.
+	// Without it a member's word rolls up into the binding's. Set by the
+	// wiring, never by a manifest file.
+	MemberQuality bool `yaml:"-"`
 	// Init is the generated output tag's initial value, so the tag exists
 	// from scan one. Nil means the type zero.
 	Init any
@@ -292,11 +299,13 @@ type Driver struct {
 	// values is the snapshot ReadInputs returns: nautilus tag name → value.
 	// Values survive death — Sparkplug's last value *is* the value.
 	values nio.Values
-	// nulled marks, per data binding, what last arrived is_null: the whole
-	// metric (path "") or a template member (its dotted path). The edge has
-	// no value for it, so the binding reads Bad, its last value held, until
-	// a real value arrives for each (#941).
-	nulled map[string]map[string]bool
+	// said is, per data binding, the edge's own word on what last arrived
+	// that is not Good: the whole metric (path "") or a template member
+	// (its dotted path). is_null with no Quality property is Bad (the edge
+	// has no value for it, its last value held, #941); a Quality property
+	// says the rest (sparkplug.QualityOf, #1458 slice 14). A path that
+	// arrives Good is dropped; one a message omits keeps its word.
+	said map[string]map[string]nio.Quality
 	// unknown counts metrics seen but not bound, keyed by their manifest
 	// line, for Discovered() and /api/drivers extra.unknown.
 	unknown map[metricKey]*discovery
