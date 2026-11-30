@@ -576,7 +576,15 @@ becomes `output`. Then:
   `Actions/ComputerSystem.Reset` once on change to non-zero, the program
   returning it to 0) to a (struct tag, member) target. This is the
   sparkplug-host rule for writable template members and keeps the struct an
-  input whose member reads back the device's truth.
+  input whose member reads back the device's truth. Struct wiring (#1458
+  slice 15b) adds the other route: a `to:` member of the instance that
+  fills the tag names the write (`write:`), and the project clones the write
+  under the member's key (`hw.Clone`, `WriteDecl.Wired`); the scalar it
+  claimed is no longer bound. A clone has no start-up baseline (the
+  runtime's push rules own it) but keeps the value dropped at a closed gate;
+  `kind: action` (SNMP default, every Redfish reset) clones are `event:`
+  members whose release sends nothing, and two of one write rising in one
+  scan send nothing (`Health.Conflicts`).
 - **Fencing is not this driver's job.** The home cluster's fence path is
   its own script with its own SNMP credentials and an "error is a failure,
   never probably-off" rule; a Nautilus controller that can power-cycle the

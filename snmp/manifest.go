@@ -160,13 +160,31 @@ type Member struct {
 // CyberPower outlet (immediateOn / immediateOff); without Set, an INT
 // command is written as itself. A BOOL command must have Set: SNMP has no
 // boolean, and no one integer pair is "true/false" across MIBs.
+//
+// Kind is "action" (the default: a reset, a reboot) or "setting" (a level
+// the device holds, such as ifAdminStatus). It changes only a struct-wiring
+// member that names the write: an action is an event: member whose release
+// sends nothing, a setting a to: member sent on change. The scalar command
+// tag behaves the same either way.
 type Write struct {
 	Name   string
 	Tag    string
 	Member string
 	OID    string
 	Set    map[string]int64
+	Kind   string
+	// Clone is set by the project on a copy a wiring member claims.
+	Clone *hw.Clone
 }
+
+// Action says the write is an action (kind: action, or no kind:).
+func (w Write) Action() bool { return w.Kind != WriteSetting }
+
+// The kinds of write (Write.Kind).
+const (
+	WriteAction  = "action"
+	WriteSetting = "setting"
+)
 
 // ── YAML ─────────────────────────────────────────────────────────────────
 
@@ -217,6 +235,7 @@ type writeYAML struct {
 	Member string           `yaml:"member"`
 	OID    string           `yaml:"oid"`
 	Set    map[string]int64 `yaml:"set"`
+	Kind   string           `yaml:"kind"`
 }
 
 // duration parses "3s" / "500ms".
@@ -264,7 +283,7 @@ func LoadManifest(r io.Reader) (Manifest, error) {
 		m.Tags = append(m.Tags, tag)
 	}
 	for _, w := range y.Writes {
-		m.Writes = append(m.Writes, Write(w))
+		m.Writes = append(m.Writes, Write{Name: w.Name, Tag: w.Tag, Member: w.Member, OID: w.OID, Set: w.Set, Kind: w.Kind})
 	}
 	return m, nil
 }
@@ -363,6 +382,9 @@ func (m Manifest) Validate() error {
 			errs = append(errs, fmt.Errorf("write %s: needs an oid", w.Name))
 		} else if _, err := walk.ParseOID(w.OID); err != nil {
 			errs = append(errs, fmt.Errorf("write %s: %w", w.Name, err))
+		}
+		if w.Kind != "" && w.Kind != WriteAction && w.Kind != WriteSetting {
+			errs = append(errs, fmt.Errorf("write %s: kind: is action or setting, not %q", w.Name, w.Kind))
 		}
 		for k := range w.Set {
 			if k == "" {

@@ -135,6 +135,16 @@ type Write struct {
 	Member string `yaml:"member,omitempty"`
 	// Target is the action URI, from the System's Actions block.
 	Target string `yaml:"target"`
+	// Kind is "action" or nothing: a ComputerSystem.Reset is always an
+	// action (kind: setting is refused). It changes only a struct-wiring
+	// member that names the write.
+	Kind string `yaml:"kind,omitempty"`
+	// Value, 1 to 4, fixes the reset a struct-wiring member of the write
+	// sends, so the member needs no value: of its own; 0 is none. The
+	// scalar command tag ignores it.
+	Value int64 `yaml:"value,omitempty"`
+	// Clone is set by the project on a copy a wiring member claims.
+	Clone *hw.Clone `yaml:"-"`
 }
 
 // ResetTypes maps a PowerCmd value to the Redfish ResetType it posts.
@@ -289,6 +299,16 @@ func (m Manifest) Validate() error {
 		}
 		if w.Member != "" && w.Member != "PowerOn" {
 			add("write %s: member %q — a reset command reads back through PowerOn", w.Name, w.Member)
+		}
+		switch w.Kind {
+		case "", "action":
+		case "setting":
+			add("write %s: kind: setting: a ComputerSystem.Reset is an action (it does something once), never a level the BMC holds; leave kind: out", w.Name)
+		default:
+			add("write %s: kind: is action, not %q", w.Name, w.Kind)
+		}
+		if _, ok := ResetTypes[w.Value]; w.Value != 0 && !ok {
+			add("write %s: value: %d: want 1 On, 2 GracefulShutdown, 3 ForceOff or 4 GracefulRestart", w.Name, w.Value)
 		}
 		if err := checkResource(w.Target); err != nil {
 			add("write %s: target: %v", w.Name, err)

@@ -1421,9 +1421,17 @@ code, see the test fail, restore it). Each updates the guides it touches.
     entry and its manifest, a fill names a manifest struct tag (`tag:`), and
     the driver renames the tag to the instance's key, so its deliveries
     arrive under the instance's name; the companion is the tag's source's
-    `<id>__Online`; `both:` and `to:` are refused until **15b** (`Cmd`
-    through `WriteDecl`, opt-in writes only, actions as events), then
-    **15c** (the importers' `-wiring` and the generated `Cmd` extension).
+    `<id>__Online`; `both:` is refused. **15b**, as built: a `to:` member
+    of the type's extension names a manifest write (`write:`, never a
+    widening: an undeclared write is a load error), on the tag the instance
+    fills; the project clones the write under the member's key and the
+    scalar it claimed is no longer bound (one write path per action).
+    `kind: action` (SNMP default, every Redfish reset) is an `event:` BOOL
+    member, `value:` the reset or command value it sends, one member per
+    (write, value); two of one write rising in one scan send nothing.
+    `kind: setting` is a level `to:`. `kind:` never changes a scalar tag.
+    Then **15c** (the importers' `-wiring` and the generated `Cmd`
+    extension).
 16. **IO-Link port devices** produce wiring. *Needs 10.*
 17. **Logix and Siemens:** memory-only instances, if Q15 says yes.
     *Needs 6.*

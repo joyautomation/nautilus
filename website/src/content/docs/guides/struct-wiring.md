@@ -447,8 +447,67 @@ instance's companion is the `<id>__Online` of the manifest source that polls
 the tag, and its quality is the worst of that and the tag's own: an agent that
 stops answering reads bad even when its last poll was good. A fill takes
 `tag:` only, wraps nothing (`member:` is refused: extend the type), and fills
-each tag once. A member outside the fill, `both:`, and `to:` are refused today
-(see below).
+each tag once. A `from:` member outside the fill and `both:` are refused.
+
+### Commands on SNMP and Redfish
+
+A command is a `to:` member of the type's extension that names one of the
+manifest's `writes:` (`write:`). The manifest keeps the OID or the action
+target; the member never adds a write the manifest does not declare, and a
+manifest with no `writes:` (they are off until a person adds one) sends
+nothing: the load error names the write to add. The write must act on the
+tag the instance fills.
+
+```iecst
+TYPE NodeCmd : STRUCT
+  Restart : BOOL;
+  ForceOff : BOOL;
+END_STRUCT; END_TYPE
+TYPE Node : STRUCT EXTENDS Server
+  Cmd : NodeCmd;
+END_STRUCT; END_TYPE
+```
+
+```yaml
+wirings:
+  - type: Node
+    sources: { b: { driver: bmc } }
+    fill: { from: b, tag: NODE1 }
+    members:
+      Cmd.Restart:  { to: b, write: NODE1_PowerCmd, value: 4, event: true, readback: PowerOn }
+      Cmd.ForceOff: { to: b, write: NODE1_PowerCmd, value: 3, event: true }
+```
+
+A manifest write is an **action** or a **setting** (`kind:` on the write).
+
+- An **action** (a reset, a reboot) is an `event:` BOOL member: its press
+  sends the write once, its release sends nothing, and the event rules hold
+  (never on a takeover or a reopened gate, never on a force's release, a
+  held force never re-fires). `value:` is what the press sends: the value
+  the scalar command tag would be set to (a Redfish reset type, 1 on to 4
+  restart; an SNMP command value, mapped by the write's `set:`). Without
+  `value:` an SNMP press sends `set:`'s `true:` entry. Each member of a write
+  has its own value. Two actions of one write pressed in the same scan send
+  **nothing**: the driver logs one line naming both and counts it (the
+  driver's health `conflicts`). A press already queued when the gate closes
+  or the device stops answering is still sent when it comes back, if that is
+  within the source's `stale-after`; after that it is dropped. In a
+  redundant pair, a press this controller sent and that was released while
+  it stood by can make its first press after it leads again do nothing:
+  release and press again (it errs toward not sending).
+- A **setting** (a level the device holds) is a plain `to:` member, sent on
+  change and once however many scans assign it: a BOOL through `set:`'s
+  `true:` and `false:`, an integer as itself.
+
+**SNMP writes default to `kind: action`.** A level such as `ifAdminStatus`
+needs `kind: setting` on its manifest write, or the member is refused for
+lacking `event:`. A Redfish write is a `ComputerSystem.Reset`, always an
+action.
+
+A write a member names is the member's: its scalar command tag
+(`NODE1_PowerCmd`) is no longer bound, so there is one write path per
+action, and `naut check` warns of a tag still declared under the old name
+and names the member to use. A write no member names stays its scalar tag.
 
 ## both: members
 
@@ -610,7 +669,7 @@ stats' `lastIOError` (`/api/state`) and the log's.
 | `both:` on Modbus and the OPC UA client | a follow-up of slice 12 |
 | an EtherNet/IP source with its own `host:` | a follow-up of slice 12 |
 | a Sparkplug host member outside the fill (a metric of its own) | a follow-up of slice 14 |
-| a command (`to:`) on an SNMP or Redfish source, and `naut snmp|redfish|prometheus import` writing wiring | slices 15b and 15c |
+| `naut snmp|redfish|prometheus import` writing wiring | slice 15c |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |
 
 On a `logix` or `siemens` target `naut check` refuses a wired instance:

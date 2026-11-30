@@ -275,7 +275,9 @@ func (c *checker) member(w *Wiring, path string, m *Member, pos Pos, refs func(P
 	if m.Readback != "" {
 		c.readback(w, path, m, pos)
 	}
-	if (m.Read != nil || m.Write != nil) && m.Kind != Both {
+	// write: on a to: names an IT-hardware manifest write (#1458 slice
+	// 15b); wirebind refuses it on any other driver.
+	if (m.Read != nil || m.Write != nil && m.Kind != To) && m.Kind != Both {
 		c.add(pos, "member %q: read: and write: give a both: member a read address and a write address of their own, and this one is %s: give its address keys directly", path, m.Kind)
 	}
 	for _, a := range []map[string]any{m.Read, m.Write} {

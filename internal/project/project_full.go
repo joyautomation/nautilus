@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/nautilus/eip"
+	"github.com/joyautomation/nautilus/hw"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/opcua"
@@ -627,6 +628,14 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 					}
 				}
 			}
+			if m.Writes, err = cloneITWrites(m.Writes, d.wired.ITWriteClaims("snmp", wiredOwns(d, d.Name)),
+				func(w snmp.Write) string { return w.Name },
+				func(w snmp.Write, c wirebind.ITWriteClaim, cl *hw.Clone) snmp.Write {
+					w.Name, w.Tag, w.Clone = c.Key, c.Tag, cl
+					return w
+				}, func(snmp.Write) int64 { return 0 }); err != nil {
+				return nil, fmt.Errorf("driver snmp: %w", err)
+			}
 			opts := []snmp.Option{snmp.WithLogger(log)}
 			if d.ScanRate != 0 {
 				opts = append(opts, snmp.WithScanRate(time.Duration(d.ScanRate)))
@@ -654,6 +663,14 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 						m.Writes[i].Tag = c.Key
 					}
 				}
+			}
+			if m.Writes, err = cloneITWrites(m.Writes, d.wired.ITWriteClaims("redfish", wiredOwns(d, d.Name)),
+				func(w redfish.Write) string { return w.Name },
+				func(w redfish.Write, c wirebind.ITWriteClaim, cl *hw.Clone) redfish.Write {
+					w.Name, w.Tag, w.Clone = c.Key, c.Tag, cl
+					return w
+				}, func(w redfish.Write) int64 { return w.Value }); err != nil {
+				return nil, fmt.Errorf("driver redfish: %w", err)
 			}
 			opts := []redfish.Option{redfish.WithLogger(log)}
 			if d.ScanRate != 0 {

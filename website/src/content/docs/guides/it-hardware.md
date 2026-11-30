@@ -155,6 +155,14 @@ actions from control logic are deliberately out of scope: a controller
 that can power-cycle the node it runs on is a loop, and fencing belongs to
 the cluster's own tooling.
 
+A write may say what it is: `kind: action` (the default: a reset, a
+reboot) or `kind: setting` (a level the device holds, such as
+`ifAdminStatus`), and a Redfish write may fix `value:` (1 to 4), the reset
+a wiring member of it sends. Neither changes the scalar command tag above;
+they shape a [struct-wiring command member](/guides/struct-wiring/#commands-on-snmp-and-redfish)
+that names the write. Once a member names a write, the write is the
+member's and its scalar tag is no longer bound.
+
 ## The bench: recordings and stand-ins
 
 ```sh
