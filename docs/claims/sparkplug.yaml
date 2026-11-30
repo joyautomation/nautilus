@@ -307,3 +307,38 @@ claims:
     partial: true
     note: >-
       Covered in depth by the sparkplug-host claims file.
+  - id: SPB-029
+    claim: >-
+      A wired instance publishes at node level, even when a connection's
+      device lists it (an EtherNet/IP fill); the device keeps its other
+      tags.
+    source: "#wired-instances-node-level-with-member-quality"
+    tests:
+      - go ./sparkplug TestInstanceTagsPublishAtNodeLevel
+  - id: SPB-030
+    claim: >-
+      Each member of a wired instance that is not Good carries a Quality
+      property typed Int32, birth and data alike, with the level in the
+      top bits: stale -2147483132, not connected -2147483126 with is_null,
+      bad -2147483136, substituted 1073742080 (Uncertain), and anything
+      else Bad; good carries none. Every message carrying an instance
+      repeats the Quality of each member still not Good, a quality change
+      publishes even when no value moved, a dropped connection is one
+      NDATA with each instance once, recovery is the value without the
+      property, and the property is never on a Template metric. Flattened,
+      each member metric carries it. Plain tags carry none.
+    source: "#wired-instances-node-level-with-member-quality"
+    tests:
+      - go ./sparkplug TestWireQualityMapsEveryRuntimeQuality
+      - go ./sparkplug TestWireQualityCodesCarryTheLevelBits
+      - go ./sparkplug TestInt32PropertyIsTypedInt32OnTheWire
+      - go ./sparkplug TestInstanceBornNotConnectedThenRecovers
+      - go ./sparkplug TestConnectionDropPublishesStaleMembers
+      - go ./sparkplug TestBadAndSubstitutedMembers
+      - go ./sparkplug TestFlattenedMembersCarryQuality
+      - go ./sparkplug TestPlainTagsCarryNoQuality
+      - go ./runtime TestInstanceMemberQualitiesIsTagQualityPerLeaf
+    note: >-
+      The codes and the host's rules (Int32 only, no property means Good,
+      members only) were checked against Ignition 8.3.10 with MQTT Engine
+      5.0.5 before this shipped.

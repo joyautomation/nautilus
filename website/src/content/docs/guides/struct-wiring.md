@@ -440,6 +440,10 @@ for its read-back, then writes the next. Quality is per member: the
 root shows the worst of its device members, and a screen bound to
 `P101.Speed` greys only that member.
 
+Over Sparkplug an instance publishes at node level, and each member that is
+not Good carries its quality as a `Quality` property instead of dying with
+a device: see [Wired instances](/guides/sparkplug/#wired-instances-node-level-with-member-quality).
+
 ## No command is lost without a word
 
 Every command an instance sends must reach a driver. A project whose

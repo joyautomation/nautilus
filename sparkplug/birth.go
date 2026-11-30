@@ -3,6 +3,7 @@ package sparkplug
 import (
 	"time"
 
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -45,9 +46,11 @@ func (n *Node) birth() error {
 	}
 
 	extra := n.extraMetrics() // outside n.mu: it reads the pair's status
+	q := n.memberQualities()  // outside n.mu: it asks the runtime
 	snap := n.rt.Tags().Snapshot()
 
 	n.mu.Lock()
+	n.tickQ = q
 	n.seq = 0
 	n.births++
 	session := n.births
@@ -180,8 +183,15 @@ func (n *Node) birthMetric(name string, v ir.Value, ts uint64) (Metric, bool) {
 	delete(n.unpublishable, name)
 	m.Timestamp = ts
 	attachMeta(&m, name, n.rt.Meta())
+	// A birth states each instance member's quality too: an instance born
+	// while a connection is down is stale from its first message.
+	var qs map[string]nio.Quality
+	if n.instances[ir.NameKey(name)] {
+		qs = n.tickQ[ir.NameKey(name)]
+		attachQuality(&m, name, qs)
+	}
 	n.known[name] = true
-	st := &rbeState{}
+	st := &rbeState{q: qs}
 	// gen 0: a birth has no store generation to hand on (it works from a
 	// plain Snapshot), so the first publish pass after a birth compares
 	// values once — conservative, and births are rare.
@@ -268,7 +278,8 @@ func (n *Node) deviceReadyLocked(d Device, has func(string) bool, now time.Time)
 // instead of someone retyping them on the SCADA side. A template instance's
 // members are documented under their dotted path (`Motor1.Speed`), the same
 // key a manifest's tag-meta: uses. Births only: data messages carry no
-// properties (see collectChanged).
+// documentation (an instance member's Quality is the one property they
+// carry, quality.go).
 func attachMeta(m *Metric, path string, meta map[string]runtime.TagMeta) {
 	if tm, ok := meta[path]; ok {
 		if tm.Unit != "" {
