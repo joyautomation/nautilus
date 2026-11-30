@@ -384,11 +384,39 @@ re-import that changes the UDT changes the base type, and your extension is
 untouched. One controller tag written by two bindings (an imported writable
 tag and a wired member) is refused.
 
+### A Sparkplug edge's template
+
+A `sparkplug-host` source fills a type from one Template instance an edge
+node (or one of its devices) publishes. The fill takes `node:`, `device:`
+(for a device's instance) and `metric:`, and the source shares the broker
+connection of the `drivers:` entry it names. `naut sparkplug import -wiring`
+writes the types, the host's manifest and a wiring file for every instance
+the edge published; `--writable` on a member makes it `both:`, and a member
+the edge says it reads or computes itself is refused.
+
+```yaml
+wirings:
+  - type: Pump
+    params: { metric: null }
+    sources: { edge: { driver: site } }
+    fill: { from: edge, node: W6, metric: "{metric}" }
+    members:
+      SpeedSP: { both: edge }    # commanded to the edge as NCMD (DCMD for a device's instance)
+instances:
+  - { name: P1, type: Pump, params: { metric: Pump1 } }
+```
+
+A `both:` member goes to the edge as a partial template: the instance's
+metric with only that member in it, at the member's own datatype. The
+companion is the node's (or the device's) online tag. The host's driver
+must be `primary:` (the default): a passive host sends no commands. An
+array member is never written, so it stays `from:`.
+
 ## both: members
 
 A `both:` member is read from the device each poll and written by the
-program, an operator or a client. It is bound on EtherNet/IP today; Modbus
-and the OPC UA client follow. `read:` and `write:` give it a read address
+program, an operator or a client. It is bound on EtherNet/IP and inside a
+Sparkplug host's fill today; Modbus and the OPC UA client follow. `read:` and `write:` give it a read address
 and a write address of their own when the read-back is the same quantity as
 the setpoint (`SpeedSP` above, read from `SpeedFb`). When two different
 quantities are commanded and read (a start command, a running state), use a
@@ -400,10 +428,12 @@ quantities are commanded and read (a start command, a running state), use a
 - **In flight.** From a write, the member shows the written value until
   the device shows it (a REAL compared as the controller's 32-bit REAL), or
   until three polls of the class it is read in have passed (never under
-  1 s). Then the write is **refused**: the member shows the device's value
+  1 s; on a Sparkplug host, 3 s). Then the write is **refused**: the member shows the device's value
   again, `ACCEPTED(<path>)` is FALSE, and the log says so once.
 - **No write storm.** A program that assigns the refused value every scan
-  sends it once, not every scan. What sends it again: another value, an
+  sends it once, not every scan. A Sparkplug host sends each write once or
+  not at all: one for an edge that is offline, or one it could not publish,
+  is dropped, never held for later, and the rules here decide what follows. What sends it again: another value, an
   operator's or a client's write of it (a retry), the connection coming
   back after an outage (once per return), or a takeover. A device that
   shows the value late is accepted then.
@@ -541,7 +571,7 @@ stats' `lastIOError` (`/api/state`) and the log's.
 |---|---|
 | `both:` on Modbus and the OPC UA client | a follow-up of slice 12 |
 | an EtherNet/IP source with its own `host:` | a follow-up of slice 12 |
-| the Sparkplug host | slice 14 |
+| a Sparkplug host member outside the fill (a metric of its own) | a follow-up of slice 14 |
 | the IT drivers | slice 15 |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |
 

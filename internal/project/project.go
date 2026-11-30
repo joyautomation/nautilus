@@ -1243,6 +1243,11 @@ type DriverConfig struct {
 	// wiredByType: this is the driver a source's driver: modbus or
 	// opcua-client (the type, not an entry's name) resolves to.
 	wiredByType bool `yaml:"-"`
+	// commandInterval is a sparkplug-host driver's coalesce window for
+	// NCMD/DCMD (the host's own default when zero), which also sets a
+	// both: member's in-flight hold (host.AcceptWithin). No manifest key
+	// sets it: a test does, to move the hold off the 3 s floor.
+	commandInterval time.Duration `yaml:"-"`
 	// wiredConn is the instance connection an opcua-client driver Load made
 	// for a source with its own endpoint (wirebind.Conn.ID), and
 	// wiredFrom names the drivers: section it was made from ("" for none);

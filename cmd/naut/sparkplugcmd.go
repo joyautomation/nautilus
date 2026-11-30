@@ -72,7 +72,8 @@ Import flags:
   --wiring      emit struct wiring for Template instances: a fill per instance
                 (sparkplug_wiring.yaml, wiring-files:) and wrapper types, instead
                 of tag bindings; --wiring-out names the file. A --writable member
-                of an instance is refused until slice 14c of #1458.
+                of an instance is a both: member of its Template's wiring (the
+                same members on every instance of it).
   --tags-skip   Comma-separated globs to leave OUT of the tag file, for tags
                 the project declares by hand. A pattern that matches nothing
                 is an error.

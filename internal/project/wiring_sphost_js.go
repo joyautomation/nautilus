@@ -2,7 +2,11 @@
 
 package project
 
-import "github.com/joyautomation/nautilus/wirebind"
+import (
+	"time"
+
+	"github.com/joyautomation/nautilus/wirebind"
+)
 
 // withWiredSparkplug: in the browser every driver is simulated, so a Sparkplug
 // host instance's bindings need no sparkplug-host driver to join.
@@ -19,3 +23,7 @@ func hostCompanion(c wirebind.Conn) string {
 	}
 	return c.Node + "__Online"
 }
+
+// hostAcceptWithin: no host in the browser; the runtime's default bound
+// holds.
+func (m *Manifest) hostAcceptWithin(wirebind.Conn) time.Duration { return 0 }

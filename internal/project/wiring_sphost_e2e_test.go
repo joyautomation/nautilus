@@ -228,7 +228,6 @@ func TestSparkplugHostWiringRefusals(t *testing.T) {
 		"unknown key":    {strings.Replace(spWiring, "node: N1, metric: \"{metric}\" }\n  - type: Wrapped", "node: N1, tag: X, metric: \"{metric}\" }\n  - type: Wrapped", 1), "takes node, device, metric, not tag"},
 		"no node":        {strings.Replace(spWiring, "fill: { from: edge, node: N1, metric: \"{metric}\" }", "fill: { from: edge, metric: \"{metric}\" }", 1), "give the edge node (node:)"},
 		"unknown node":   {strings.Replace(spWiring, "node: N1, metric: \"{metric}\" }\n  - type: Wrapped", "node: Nx, metric: \"{metric}\" }\n  - type: Wrapped", 1), "no node of the driver's manifest"},
-		"both: in fill":  {strings.Replace(spWiring, "fill: { from: edge, node: N1, metric: \"{metric}\" }", "fill: { from: edge, node: N1, metric: \"{metric}\" }\n    members: { Count: { both: edge } }", 1), "slice 14c"},
 		"member outside": {strings.Replace(spWiring, "  - type: Wrapped\n    params: { metric: null }", "  - type: Wrapped\n    params: { metric: null }\n    members: { Note: { from: edge, metric: X } }", 1), "outside the fill"},
 		"source keys":    {strings.Replace(spWiring, "sources: { edge: { driver: site } }\n    fill: { from: edge, node: N1, metric: \"{metric}\" }", "sources: { edge: { driver: site, host: x } }\n    fill: { from: edge, node: N1, metric: \"{metric}\" }", 1), "does not take"},
 	} {

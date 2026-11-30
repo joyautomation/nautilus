@@ -90,8 +90,9 @@ type Options struct {
 	// instance, which fills a project TYPE from it whole, instead of tags and
 	// member bindings: OnInstance is called once per instance, and the
 	// manifest holds no binding for it. A --writable pattern that matches one
-	// of its members is refused: a to: or both: member of a Sparkplug host
-	// arrives with slice 14c.
+	// of its members makes it a both: member of the wiring (slice 14c),
+	// unless the edge says the member is one it reads or computes (kind
+	// from or expr), which is refused.
 	Wiring     bool
 	OnInstance func(Instance)
 	// OnSkip, if set, is called once per metric or template member the
@@ -117,6 +118,10 @@ type Instance struct {
 	Version string
 	// Params are the definition's parameters, with the instance's value.
 	Params []InstanceParam
+	// Both are the members --writable selects (#1458 slice 14c), by the
+	// edge's member path ("Speed", "Drive.Run"): both: members of the
+	// wiring, which reads them in the fill and commands them to the edge.
+	Both []string
 }
 
 // InstanceParam is one Template parameter of an instance: the definition's
@@ -1219,11 +1224,12 @@ func stType(name string, arrayLen int) stgen.Type {
 	return elem
 }
 
-// wiringInstance hands one Template instance to Options.OnInstance, after
-// refusing a --writable (or sites) member of it: a member of a Sparkplug host
-// wiring is read-only until slice 14c, and a member the edge computes or
-// reads (kind from or expr) is no setpoint at all.
+// wiringInstance hands one Template instance to Options.OnInstance, with
+// the members --writable (or a sites file) selects as its both: members
+// (#1458 slice 14c); a member the edge computes or reads (kind from or
+// expr) is no setpoint at all, and refused.
 func wiringInstance(prefix, edge, device string, mt metric, leaves []string, used map[string]bool, opts Options, path string) error {
+	var both []string
 	for _, leaf := range leaves {
 		wanted := false
 		for _, m := range mt.members {
@@ -1245,7 +1251,7 @@ func wiringInstance(prefix, edge, device string, mt metric, leaves []string, use
 		case "from", "expr":
 			return fmt.Errorf("codegen: %s.%s: the edge says its kind is %s (it reads or computes it itself), so it is no setpoint: leave it out of --writable", path, leaf, k)
 		}
-		return fmt.Errorf("codegen: %s.%s: --writable with -wiring: writing a member of a Sparkplug host wiring (to: and both:) arrives with slice 14c of #1458; until then import without -wiring to get the member as a tag", path, leaf)
+		both = append(both, leaf)
 	}
 	if opts.OnInstance != nil {
 		opts.OnInstance(Instance{
@@ -1256,6 +1262,7 @@ func wiringInstance(prefix, edge, device string, mt metric, leaves []string, use
 			Type:    mt.typ,
 			Version: mt.version,
 			Params:  mt.params,
+			Both:    both,
 		})
 	}
 	return nil

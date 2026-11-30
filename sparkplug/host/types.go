@@ -224,6 +224,17 @@ type Binding struct {
 	// Without it a member's word rolls up into the binding's. Set by the
 	// wiring, never by a manifest file.
 	MemberQuality bool `yaml:"-"`
+	// Command marks a member binding as a struct wiring both: leaf (#1458
+	// slice 14c), whose commands the runtime owns: it hands each new one
+	// once, naming it through ForgetOutput (io.OutputForgetter), and holds
+	// it in flight until the edge shows it or AcceptWithin passes. The host
+	// sends each such command at most once, in the first flush after it
+	// was handed and within CommandGiveUp of it, or not at all: never
+	// parked for a dark node, never requeued after a failed publish, never
+	// sent for a value the host saw change without a new command. The
+	// runtime's hold is the retry. Needs Member and Writable. Set by the
+	// wiring, never by a manifest file.
+	Command bool `yaml:"-"`
 	// Init is the generated output tag's initial value, so the tag exists
 	// from scan one. Nil means the type zero.
 	Init any
@@ -393,6 +404,15 @@ type Driver struct {
 	// an output MOVED, not every scan) that re-raise never comes, and the
 	// operator's command would be lost until the tag changed again.
 	queued map[string]map[string]any
+	// fresh are the Command bindings the runtime named as a new command
+	// (ForgetOutput) since the last WriteOutputs: only those go out, once
+	// each. cmdAt is when each Command binding in pending was handed over,
+	// for CommandGiveUp.
+	fresh map[string]bool
+	cmdAt map[string]time.Time
+	// cmdDrops counts the both: commands dropped, under wmu, which never
+	// nests with mu (Status adds it into WriteDrops).
+	cmdDrops atomic.Uint64
 	// baseline arms the next WriteOutputs snapshot as a baseline: recorded
 	// into lastOut, never published.
 	baseline bool
@@ -479,6 +499,8 @@ type stats struct {
 	// node is unaddressable (not in the manifest, so there is no topic for
 	// it) or its queue is full. A write to a node that is merely dark is not
 	// a drop — it is queued (WriteQueued) and delivered on the next birth.
+	// A struct wiring both: command is never queued: one it could not send
+	// at its one chance is a drop too (Driver.cmdDrops).
 	WriteDrops uint64
 	// WriteQueued counts commands parked for a dark node, cumulatively. The
 	// gauge — how many are waiting right now — is Status.QueuedWrites.
@@ -539,8 +561,12 @@ type memberOut struct {
 	// template declares before it goes on the wire.
 	leaf *ir.Type
 	// datatype is the leaf's Sparkplug datatype NAME ("Double", "Boolean"),
-	// which the generated tag file's init: follows.
+	// which the generated tag file's init: follows, and the datatype a
+	// write goes out as.
 	datatype string
+	// enum is the leaf's enumeration (FieldDef.Enum) by member name in
+	// upper case: the runtime hands an enumerated value by name.
+	enum map[string]int64
 }
 
 // adoption is one member output's baseline, taken from the live value the
@@ -643,7 +669,8 @@ type Status struct {
 	StateOnlineMs           int64
 	Msgs, Rebirths, SeqGaps uint64
 	// WriteDrops counts commands abandoned for good (an unaddressable node,
-	// a full queue); WriteQueued counts commands parked for a dark node,
+	// a full queue, a struct wiring both: command it could not send at its
+	// one chance); WriteQueued counts commands parked for a dark node,
 	// cumulatively, and QueuedWrites is how many are waiting RIGHT NOW.
 	WriteDrops, WriteQueued uint64
 	// WritesRefused counts writes the driver will not send because Sparkplug

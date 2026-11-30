@@ -21,6 +21,17 @@ import "os"
 //     is_null.
 //   - members_rolled_up: a binding with MemberQuality rolls its members'
 //     words into its own instead of reporting each under its path.
+//
+// And of a struct wiring both: command (Binding.Command, #1458 slice 14c),
+// which goes out once, at its one flush, or never:
+//
+//   - command_parked: one for a dark node is parked for its birth.
+//   - command_held: one the host cannot send now (no session, a closed
+//     gate) stays pending for later.
+//   - command_requeued: one whose publish failed is put back.
+//   - command_owed: one the runtime moved while it was in flight is owed
+//     again when it lands (markWritten's #940 rule).
+//   - command_late_sent: one past CommandGiveUp is still published.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mut(name string) bool { return name == mutOn }

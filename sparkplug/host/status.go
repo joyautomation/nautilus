@@ -35,7 +35,7 @@ func (d *Driver) Status() Status {
 		Msgs:          d.stats.Msgs,
 		Rebirths:      d.stats.Rebirths,
 		SeqGaps:       d.stats.SeqGaps,
-		WriteDrops:    d.stats.WriteDrops,
+		WriteDrops:    d.stats.WriteDrops + d.cmdDrops.Load(),
 		WriteQueued:   d.stats.WriteQueued,
 		WritesRefused: d.stats.WritesRefused,
 		QueuedWrites:  queued,

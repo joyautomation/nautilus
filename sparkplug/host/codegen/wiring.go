@@ -75,6 +75,22 @@ func WiringFiles(m host.Manifest, insts []Instance, driver string) (typesST stri
 		}
 		fmt.Fprintf(&y, "    sources: { edge: { driver: %s } }\n", scalar(driver))
 		y.WriteString("    fill: { from: edge, member: Data, node: \"{node}\", device: \"{device}\", metric: \"{metric}\" }\n")
+		// The members --writable selects are both: members. A wiring's
+		// members are its Template's, every instance's alike: a selection
+		// that differs between instances would make more writable than
+		// was asked, so it is refused.
+		both := byType[t][0].Both
+		for _, in := range byType[t][1:] {
+			if strings.Join(in.Both, ",") != strings.Join(both, ",") {
+				return "", nil, fmt.Errorf("codegen: --writable selects %s of %s but %s of %s; a wiring's both: members are every instance's of the Template %s alike: select the same members on each instance of it, or none", memberList(both), byType[t][0].Name, memberList(in.Both), in.Name, t)
+			}
+		}
+		if len(both) > 0 {
+			y.WriteString("    members:\n")
+			for _, p := range both {
+				fmt.Fprintf(&y, "      %s: { both: edge }\n", scalar("Data"+host.MemberSep+p))
+			}
+		}
 	}
 	y.WriteString("instances:\n")
 	sort.SliceStable(insts, func(i, j int) bool { return insts[i].Name < insts[j].Name })
@@ -102,4 +118,12 @@ func scalar(v any) string {
 		return fmt.Sprintf("%q", fmt.Sprint(v))
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// memberList names members for a message.
+func memberList(ms []string) string {
+	if len(ms) == 0 {
+		return "no member"
+	}
+	return strings.Join(ms, ", ")
 }

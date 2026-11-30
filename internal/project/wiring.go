@@ -280,6 +280,11 @@ func wiredTags(set *wirebind.Set, m *Manifest) ([]TagConfig, error) {
 						md.Online = c.Online()
 					}
 					md.AcceptWithin = 3 * m.bothPollRate(in, mem, c)
+					if c.DriverType == "sparkplug-host" {
+						// The host's own bound, from the interval its
+						// give-up comes from (host.AcceptWithin).
+						md.AcceptWithin = m.hostAcceptWithin(c)
+					}
 				}
 			}
 			def.Members[mem.Path] = md

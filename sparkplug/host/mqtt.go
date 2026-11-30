@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -820,8 +821,16 @@ func (d *Driver) staleLoop(ctx context.Context) {
 // releaseQueued on the node's next birth, after adoption has settled what the
 // site actually holds. Only a command nothing can ever address — a node with
 // no group, or a node whose queue is full — is dropped and counted.
+//
+// A struct wiring both: command (Binding.Command) has this one flush: it
+// goes out now, within CommandGiveUp of being handed, or is dropped. A dark
+// node, no session, a closed gate or a failed publish drop it; the runtime's
+// in-flight hold refuses it, or re-arms it when the node comes back.
 func (d *Driver) flushWrites() {
 	if d.publisher() == nil {
+		d.wmu.Lock()
+		d.dropCommandsLocked("no broker session")
+		d.wmu.Unlock()
 		return // stay queued; connect() kicks us again
 	}
 	if !d.cfg.Primary {
@@ -836,7 +845,10 @@ func (d *Driver) flushWrites() {
 	if !d.commandsAllowed() {
 		// A standby, or a closed plain gate: stay queued (#943). A plain
 		// gate holds tag commands only: a __Rebirth is a rebirth request,
-		// which the leader may still send.
+		// which the leader may still send. A both: command is not held.
+		d.wmu.Lock()
+		d.dropCommandsLocked("commands are not allowed now (a standby, or a closed write gate)")
+		d.wmu.Unlock()
 		if d.isLeader() {
 			d.flushRebirthTags()
 		}
@@ -853,18 +865,34 @@ func (d *Driver) flushWrites() {
 	}
 	work := d.pending
 	d.pending = map[string]any{}
+	handed := map[string]time.Time{}
+	for name := range work {
+		if at, ok := d.cmdAt[name]; ok {
+			handed[name] = at
+			delete(d.cmdAt, name)
+		}
+	}
 	gen := d.termGen.Load() // the term generation this work is from
 	d.wmu.Unlock()
 	if hook := testHookAfterSwap.Load(); hook != nil {
 		(*hook)()
 	}
+	giveUp := CommandGiveUp(d.cfg.CommandInterval)
+	// late says a both: command is past its give-up, which is checked
+	// again just before its payload is published (an earlier publish may
+	// have blocked).
+	late := func(name string) bool {
+		at, ok := handed[name]
+		return ok && time.Since(at) > giveUp && !mut("command_late_sent")
+	}
+	dropCmd := func(name, why string) {
+		d.wmu.Lock()
+		d.dropCommandLocked(name, why)
+		d.wmu.Unlock()
+	}
 
-	byTopic := map[string][]sparkplug.Metric{}
+	var topics []string
 	names := map[string][]string{}
-	// at indexes the metrics already accumulated for a topic by metric name,
-	// so two member writes to the same UDT in one coalesce window merge into
-	// ONE partial template rather than two metrics sharing a name.
-	at := map[string]map[string]int{}
 	drops := uint64(0)
 	// hold gathers the writes whose destination node is dark, per node, so
 	// the whole batch parks under one wmu acquisition below.
@@ -890,6 +918,10 @@ func (d *Driver) flushWrites() {
 			continue
 		}
 		if !d.reachable(b.Node, b.Device) {
+			if b.Command && !mut("command_parked") {
+				dropCmd(name, "the node or device is offline")
+				continue
+			}
 			// A dark node, or a dark device on a live node (DDEATH, or a
 			// rebirth before its DBIRTH): park it until the birth.
 			if hold[b.Node] == nil {
@@ -898,14 +930,86 @@ func (d *Driver) flushWrites() {
 			hold[b.Node][name] = v
 			continue
 		}
-		iv, ok := irValueOf(v)
-		if !ok {
-			d.log.Warn("host: unwritable value type", "tag", name, "value", fmt.Sprintf("%T", v))
+		topic := cmdTopic(group, b.Node, b.Device)
+		if names[topic] == nil {
+			topics = append(topics, topic)
+		}
+		names[topic] = append(names[topic], name)
+	}
+
+	if len(hold) > 0 {
+		drops += d.queueOffline(hold, gen)
+		// A node that birthed while this flush was in flight found nothing
+		// to release — it parked here, after the birth had passed. Close
+		// that race rather than making the operator wait for the next
+		// message from the site.
+		for node := range hold {
+			d.releaseQueued(node)
+		}
+	}
+
+	if drops > 0 {
+		d.mu.Lock()
+		d.stats.WriteDrops += drops
+		d.mu.Unlock()
+	}
+
+	for _, topic := range topics {
+		if d.termMoved() {
+			d.dropEarlierTerm()
+		}
+		if d.termGen.Load() != gen && !mut("old_term_kept") {
+			// The lease was lost and won again while this flush ran (seen
+			// here or by another caller, a scan's WriteOutputs): the rest
+			// is the earlier leadership's.
+			return
+		}
+		var keep []string
+		for _, n := range names[topic] {
+			if late(n) {
+				dropCmd(n, "not sent within its give-up of being handed")
+				continue
+			}
+			keep = append(keep, n)
+		}
+		metrics, sent := d.encodeCommands(keep, work)
+		if len(metrics) == 0 {
 			continue
 		}
-		topic := cmdTopic(group, b.Node, b.Device)
-		if at[topic] == nil {
-			at[topic] = map[string]int{}
+		if err := d.publishCommand(topic, metrics); err != nil {
+			d.setErr(err)
+			d.log.Warn("host: command publish failed", "topic", topic, "error", err)
+			// Requeue so the values go out after the next connect (a both:
+			// command is not: requeueLocked leaves it to the runtime).
+			d.wmu.Lock()
+			d.requeueLocked(sent, work, gen)
+			d.wmu.Unlock()
+			continue
+		}
+		for _, n := range sent {
+			d.markWritten(n, work[n])
+		}
+		d.log.Debug("host: command published", "topic", topic, "metrics", len(metrics))
+	}
+}
+
+// encodeCommands builds one destination's payload metrics from the named
+// pending values, and says which names it carries (a value it cannot
+// encode is logged and left out).
+func (d *Driver) encodeCommands(names []string, work map[string]any) ([]sparkplug.Metric, []string) {
+	var metrics []sparkplug.Metric
+	var sent []string
+	// at indexes the metrics already accumulated by metric name, so two
+	// member writes to the same UDT in one coalesce window merge into ONE
+	// partial template rather than two metrics sharing a name.
+	at := map[string]int{}
+	sort.Strings(names)
+	for _, name := range names {
+		b := d.byName[name]
+		iv, ok := irValueOf(work[name])
+		if !ok {
+			d.log.Warn("host: unwritable value type", "tag", name, "value", fmt.Sprintf("%T", work[name]))
+			continue
 		}
 
 		// A member binding goes out as a PARTIAL template: the parent
@@ -913,30 +1017,40 @@ func (d *Driver) flushWrites() {
 		// merges it member by member, so the site's other members — the ones
 		// its own logic is driving — are untouched.
 		if mo, isMember := d.members[name]; isMember {
-			leaf, err := sparkplug.MetricFromValue(mo.path[len(mo.path)-1],
-				ir.CoerceValue(iv, mo.leaf), "")
+			cv := mo.coerce(iv)
+			if mo.enum != nil && cv.Kind == ir.TypeString {
+				d.log.Warn("host: member write is no member of its enumeration",
+					"tag", name, "metric", b.Metric, "member", b.Member, "value", cv.S)
+				continue
+			}
+			leaf, err := sparkplug.MetricFromValue(mo.path[len(mo.path)-1], cv, "")
 			if err != nil {
 				d.log.Warn("host: encode member write failed",
 					"tag", name, "metric", b.Metric, "member", b.Member, "error", err)
 				continue
 			}
-			if i, merged := at[topic][b.Metric]; merged {
-				if t, ok := byTopic[topic][i].Value.(*sparkplug.Template); ok && t != nil {
+			// At the edge's own datatype (Int32, Float, ...), not the
+			// IR's widest: the member's birth says what it is.
+			if dt, ok := datatypeOf(mo.datatype); ok && !sparkplug.IsArrayDatatype(dt) && !mut("member_widest_datatype") {
+				leaf.Datatype = dt
+			}
+			if i, merged := at[b.Metric]; merged {
+				if t, ok := metrics[i].Value.(*sparkplug.Template); ok && t != nil {
 					setTemplateMember(t, mo, leaf)
-					names[topic] = append(names[topic], name)
+					sent = append(sent, name)
 					continue
 				}
 			}
 			root := &sparkplug.Template{TemplateRef: mo.refs[0]}
 			setTemplateMember(root, mo, leaf)
-			at[topic][b.Metric] = len(byTopic[topic])
-			byTopic[topic] = append(byTopic[topic], sparkplug.Metric{
+			at[b.Metric] = len(metrics)
+			metrics = append(metrics, sparkplug.Metric{
 				Name:      b.Metric,
 				Datatype:  spb.DataType_Template,
 				Timestamp: uint64(time.Now().UnixMilli()),
 				Value:     root,
 			})
-			names[topic] = append(names[topic], name)
+			sent = append(sent, name)
 			continue
 		}
 
@@ -963,52 +1077,11 @@ func (d *Driver) flushWrites() {
 			d.mu.Unlock()
 		}
 		m.Timestamp = uint64(time.Now().UnixMilli())
-		at[topic][b.Metric] = len(byTopic[topic])
-		byTopic[topic] = append(byTopic[topic], m)
-		names[topic] = append(names[topic], name)
+		at[b.Metric] = len(metrics)
+		metrics = append(metrics, m)
+		sent = append(sent, name)
 	}
-
-	if len(hold) > 0 {
-		drops += d.queueOffline(hold, gen)
-		// A node that birthed while this flush was in flight found nothing
-		// to release — it parked here, after the birth had passed. Close
-		// that race rather than making the operator wait for the next
-		// message from the site.
-		for node := range hold {
-			d.releaseQueued(node)
-		}
-	}
-
-	if drops > 0 {
-		d.mu.Lock()
-		d.stats.WriteDrops += drops
-		d.mu.Unlock()
-	}
-
-	for topic, metrics := range byTopic {
-		if d.termMoved() {
-			d.dropEarlierTerm()
-		}
-		if d.termGen.Load() != gen && !mut("old_term_kept") {
-			// The lease was lost and won again while this flush ran (seen
-			// here or by another caller, a scan's WriteOutputs): the rest
-			// is the earlier leadership's.
-			return
-		}
-		if err := d.publishCommand(topic, metrics); err != nil {
-			d.setErr(err)
-			d.log.Warn("host: command publish failed", "topic", topic, "error", err)
-			// Requeue so the values go out after the next connect.
-			d.wmu.Lock()
-			d.requeueLocked(names[topic], work, gen)
-			d.wmu.Unlock()
-			continue
-		}
-		for _, n := range names[topic] {
-			d.markWritten(n, work[n])
-		}
-		d.log.Debug("host: command published", "topic", topic, "metrics", len(metrics))
-	}
+	return metrics, sent
 }
 
 // setTemplateMember inserts a leaf metric at mo's member path inside a
@@ -1058,6 +1131,12 @@ func (d *Driver) markWritten(name string, v any) {
 	d.initWriteMapsLocked()
 	d.remote[name] = v
 	kick := false
+	if d.byName[name].Command && !mut("command_owed") {
+		// A both: command went out, once. A newer one the runtime handed
+		// meanwhile is in pending already; the value alone owes nothing.
+		d.wmu.Unlock()
+		return
+	}
 	if lo, ok := d.lastOut[name]; ok && !sameValue(lo, v) {
 		// The program moved the tag while this command was in flight
 		// (#940): v reached the site, but the program wants lo. Keep lo

@@ -1014,8 +1014,26 @@ host imports them as `LINT` and `LREAL`.
     (one wiring per imported type, wrapped as `T_Inst` with the template in
     `Data`) instead of tag bindings; a property that does not fit its
     datatype is reported and the member keeps its wire type. A member
-    outside a fill, `both:` inside one, and `--writable` on an instance's
-    member are refused until slice 14c.
+    outside a fill is refused (a follow-up).
+    **As built (14c)** (`both:` on a Sparkplug host): a `both:` member
+    inside a fill is commanded through the host's member output binding,
+    one per leaf (NCMD for a node's instance, DCMD for a device's), a
+    partial template at the member's own datatype (an enumeration's member
+    by its number). The binding is a command binding
+    (`host.Binding.Command`, set by the wiring only): the host sends what
+    the runtime names a new command (`io.OutputForgetter`), once, in its
+    first flush and within `CommandGiveUp` (max(1 s, 2 × the command
+    interval)) of being handed it, or drops it, counted: never parked for a
+    dark node, never requeued after a failed publish, never held across a
+    closed gate. The in-flight hold is `AcceptWithin` = max(3 s, 3 × the
+    command interval), from the same function the give-up comes from, so
+    the hold outlasts the host's last chance to send by at least one
+    interval; no wiring key sets it. The companion that re-arms a refused
+    write is the node's (or the device's) online tag. An array member is
+    not written; a `primary: false` host is refused. `--writable` on an
+    instance's member under `-wiring` makes it `both:` in its type's
+    wiring; a selection that differs between instances of one Template is
+    refused, as a wiring's members are every instance's.
   - **Hosts that would no longer see a device go stale:** any host that
     ignores metric properties. Today that includes nautilus's own Sparkplug
     host before slice 14, which read no property (14a reads `Quality`). It

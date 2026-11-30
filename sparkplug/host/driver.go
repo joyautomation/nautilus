@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
@@ -31,6 +32,33 @@ const (
 	defaultStateForm       = "3.0"
 	clientIDPrefix         = "nautilus-host-"
 )
+
+// AcceptWithin is how long the runtime holds a struct wiring both: command
+// to a Sparkplug edge in flight (runtime.MemberDef.AcceptWithin, #1458 slice
+// 14c): three coalesce windows, and never under three seconds, so the edge
+// has its round trip. commandInterval is Config.CommandInterval (zero is the
+// default). The project sets the hold from here, the host its give-up
+// (CommandGiveUp), so the two cannot drift apart.
+func AcceptWithin(commandInterval time.Duration) time.Duration {
+	if commandInterval <= 0 {
+		commandInterval = defaultCommandInterval
+	}
+	return max(3*time.Second, 3*commandInterval)
+}
+
+// CommandGiveUp is how long after it was handed a both: command the host
+// may still publish it; past it the command is dropped, never sent. It is
+// at most AcceptWithin less one coalesce window, so the runtime's hold,
+// which runs from the start of the scan that handed the command (a moment
+// before the host is handed it), outlasts the host's last chance to send it
+// by at least a coalesce window: the hold never ends while the command may
+// still go out.
+func CommandGiveUp(commandInterval time.Duration) time.Duration {
+	if commandInterval <= 0 {
+		commandInterval = defaultCommandInterval
+	}
+	return max(time.Second, 2*commandInterval)
+}
 
 // Recognised StateForm values: the Sparkplug 3.0 retained JSON certificate,
 // the legacy 2.x retained "ONLINE"/"OFFLINE" text, or both (nautilus's own
@@ -299,6 +327,7 @@ func (d *Driver) dropEarlierTerm() {
 		n += len(q)
 	}
 	clear(d.pending)
+	clear(d.cmdAt)
 	clear(d.queued)
 	clear(d.lastOut)
 	d.wmu.Unlock()
@@ -452,6 +481,20 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 			continue
 		}
 		cv := d.canonWrite(name, v)
+		if b := d.byName[name]; b.Command {
+			// A both: leaf: a value is a command only when the runtime
+			// named it one (ForgetOutput), first snapshot or not, whatever
+			// lastOut and remote say. The push keeps the leaf in every
+			// later snapshot, so anything else would send it again.
+			d.lastOut[name] = cv
+			if d.fresh[name] {
+				delete(d.fresh, name)
+				d.pending[name] = cv
+				d.cmdAt[name] = time.Now()
+				changed = true
+			}
+			continue
+		}
 		if baseline {
 			// Record, never publish. A tag with a command already queued
 			// keeps it: that one WAS asked for.
@@ -511,6 +554,9 @@ func (d *Driver) requeueLocked(names []string, work map[string]any, gen uint64) 
 		if _, exists := d.pending[n]; exists {
 			continue
 		}
+		if d.byName[n].Command && !mut("command_requeued") {
+			continue // its one chance was this publish: the runtime retries
+		}
 		if lo, ok := d.lastOut[n]; ok && !sameValue(lo, work[n]) {
 			continue
 		}
@@ -531,6 +577,52 @@ func (d *Driver) initWriteMapsLocked() {
 	if d.remote == nil {
 		d.remote = map[string]any{}
 	}
+	if d.fresh == nil {
+		d.fresh = map[string]bool{}
+	}
+	if d.cmdAt == nil {
+		d.cmdAt = map[string]time.Time{}
+	}
+}
+
+// ForgetOutput is the driver's io.OutputForgetter. For a Command binding
+// (a struct wiring both: leaf) it is the runtime saying the value it hands
+// next is a new command: it goes out once (WriteOutputs). For any other
+// output the driver forgets what it last sent and what it believes the
+// node holds, so the next value handed over goes out even if it repeats.
+func (d *Driver) ForgetOutput(name string) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	d.initWriteMapsLocked()
+	if d.byName[name].Command {
+		d.fresh[name] = true
+		return
+	}
+	delete(d.lastOut, name)
+	delete(d.remote, name)
+}
+
+var _ nio.OutputForgetter = (*Driver)(nil)
+
+// dropCommandsLocked takes every Command binding out of pending: commands
+// the host could not send at their one chance (no session, a closed gate,
+// a term move), which it never holds for a later one. Caller holds wmu.
+func (d *Driver) dropCommandsLocked(why string) {
+	for name := range d.pending {
+		if d.byName[name].Command && !mut("command_held") {
+			d.dropCommandLocked(name, why)
+		}
+	}
+}
+
+// dropCommandLocked drops one both: command, counted and logged: the
+// runtime's hold refuses it in its time, or re-arms it when the node comes
+// back. Caller holds wmu.
+func (d *Driver) dropCommandLocked(name, why string) {
+	delete(d.pending, name)
+	delete(d.cmdAt, name)
+	d.cmdDrops.Add(1)
+	d.log.Warn("host: a both: command was not sent; the runtime's in-flight hold decides what happens to it", "tag", name, "reason", why)
 }
 
 // armBaseline makes the NEXT WriteOutputs snapshot a baseline rather than a
@@ -553,9 +645,23 @@ func (d *Driver) canonWrite(name string, v any) any {
 		return v // unwritable type; flushWrites logs it
 	}
 	if mo, isMember := d.members[name]; isMember {
-		return ir.CoerceValue(iv, mo.leaf)
+		return mo.coerce(iv)
 	}
 	return iv
+}
+
+// coerce is a member write at its leaf's type: an enumerated value the
+// runtime hands by name becomes the member's number (a name the
+// enumeration lacks stays a string, which the encoder refuses).
+func (mo memberOut) coerce(iv ir.Value) ir.Value {
+	if mo.enum != nil && iv.Kind == ir.TypeString {
+		n, ok := mo.enum[strings.ToUpper(iv.S)]
+		if !ok || mut("enum_by_name_lost") {
+			return iv
+		}
+		iv = ir.IntVal(n)
+	}
+	return ir.CoerceValue(iv, mo.leaf)
 }
 
 // kickWriter opens the coalesce window without blocking.
