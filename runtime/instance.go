@@ -1198,22 +1198,54 @@ func instanceQuality(qs []nio.Quality) (nio.Quality, bool) {
 type instRoll struct {
 	members []nio.Quality // by key
 	root    nio.Quality
+	// subs is what the driver said about members below a key (#1458 slice
+	// 14): a Sparkplug host filling the instance from one Template metric
+	// knows each member's own quality from the edge. Non-Good ones only.
+	subs []subQ
+}
+
+// subQ is the driver's word on one member below a delivery key: the
+// member's node, the key that delivers it (an index into keys) and the
+// quality, already the worst of the key's and its own.
+type subQ struct {
+	name string // as the driver spelled it
+	node *knode
+	key  int
+	q    nio.Quality
 }
 
 // rollInstance computes one instance's qualities from what the driver said
-// (said may be nil): a key the driver said nothing about takes the
-// driver's verdict on the root, else Stale while reads fail or on a
-// standby, else NotConnected until it has been delivered once.
-func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, standby, readOK bool) instRoll {
+// (said may be nil; below is saidBelow(said)): a key the driver said
+// nothing about takes the driver's verdict on the root, else Stale while
+// reads fail or on a standby, else NotConnected until it has been
+// delivered once. A key the driver said something about takes the worse of
+// that and the root's verdict: a dark node's members are not Good because
+// a member said so before it went dark.
+//
+// A member below a key the driver said something about (a sub) reads the
+// worse of its key's quality and its own (naut-lead's ruling, 11-30): the
+// key's state (the link, a refused delivery) is never hidden by a member's
+// own Good, and a member's own Bad is not hidden by its key's Good. A
+// name the driver spelled differently from a key but that resolves to its
+// node counts as that key's. A name below no key, or that the type lacks,
+// is ignored.
+func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, below map[string][]string, standby, readOK bool) instRoll {
 	rootQ, rootSaid := said[in.name]
 	roll := instRoll{members: make([]nio.Quality, len(in.keys))}
 	qs := make([]nio.Quality, 0, len(in.keys)+2)
+	alsoSaid, raw := in.subsSaid(said, below)
 	for i, k := range in.keys {
 		q, ok := said[k.key]
+		if alsoSaid != nil && alsoSaid[i] != nio.Good {
+			q, ok = worstQ(q, alsoSaid[i]), true
+		}
 		switch {
 		case k.bad.Load(), k.cov.Load():
 			q = nio.Bad
 		case ok:
+			if rootSaid && !mutRuntime("key_hides_root") {
+				q = worstQ(q, rootQ)
+			}
 		case rootSaid:
 			q = rootQ
 		case standby || !readOK:
@@ -1225,6 +1257,15 @@ func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, standb
 		}
 		roll.members[i] = q
 		qs = append(qs, q)
+	}
+	for _, s := range raw {
+		if !mutRuntime("sub_hides_key") {
+			s.q = worstQ(s.q, roll.members[s.key])
+		}
+		if s.q != nio.Good {
+			roll.subs = append(roll.subs, s)
+			qs = append(qs, s.q)
+		}
 	}
 	if rootSaid {
 		qs = append(qs, rootQ)
@@ -1272,16 +1313,25 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK 
 		out[k] = q
 	}
 	ex := r.prog.ex
+	below := saidBelow(out) // before set adds the runtime's own keys
 	var rolls map[*instInfo]instRoll
 	if ex != nil {
 		rolls = make(map[*instInfo]instRoll, len(r.tags.instList))
 	}
 	for _, in := range r.tags.instList {
-		roll := r.rollInstance(in, out, standby, readOK)
+		roll := r.rollInstance(in, out, below, standby, readOK)
 		for i, k := range in.keys {
 			if q := roll.members[i]; q != nio.Good {
 				set(k.key, q)
 			}
+		}
+		for _, s := range roll.subs {
+			// The worse of its key's and its own, in the type's spelling.
+			spelled := in.name + addrSuffix(s.node.path)
+			if s.name != spelled {
+				delete(out, s.name)
+			}
+			set(spelled, s.q)
 		}
 		if rolls != nil && len(ex.byInst[in]) > 0 {
 			rolls[in] = roll // its root waits for its expressions
@@ -1319,7 +1369,7 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK 
 		if roll, ok := rolls[in]; ok {
 			return roll
 		}
-		roll := r.rollInstance(in, out, standby, readOK)
+		roll := r.rollInstance(in, out, below, standby, readOK)
 		rolls[in] = roll
 		return roll
 	}, tagQ, standby)
@@ -1351,7 +1401,8 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK 
 func (r *Runtime) instanceTagQuality(in *instInfo, segs []string, standby bool) nio.Quality {
 	readOK := r.readOK.Load() // before driverSaid reads held (#1502)
 	said := r.driverSaid(standby)
-	roll := r.rollInstance(in, said, standby, readOK)
+	below := saidBelow(said)
+	roll := r.rollInstance(in, said, below, standby, readOK)
 	q := roll.root
 	// Its expressions, if it has any: over what each reads, the other
 	// instances' roll-ups and the plain tags' TagQuality.
@@ -1362,7 +1413,7 @@ func (r *Runtime) instanceTagQuality(in *instInfo, segs []string, standby bool) 
 			if v, ok := rolls[o]; ok {
 				return v
 			}
-			v := r.rollInstance(o, said, standby, readOK)
+			v := r.rollInstance(o, said, below, standby, readOK)
 			rolls[o] = v
 			return v
 		}, r.TagQuality, standby)
@@ -1407,7 +1458,7 @@ func (r *Runtime) memberQuality(in *instInfo, segs []string, roll instRoll, x *e
 	var q nio.Quality
 	switch {
 	case len(qs) > 0:
-		q, _ = instanceQuality(qs)
+		q = roll.withSubs(p, qs)
 	default:
 		q = nio.Good
 		if standby && (n.kind == MemberTo || n.kind == MemberExpr) {

@@ -982,9 +982,23 @@ host imports them as `LINT` and `LREAL`.
   - **Slice 14** (the host reading `Quality`) decodes the same layout: the
     level bits and the code, so `0x40000000 | code` is Uncertain, a Bad
     level whatever the code is Bad, and an unknown level is never Good.
+    **As built (14a)** (`sparkplug.QualityOf`; naut-lead's rulings, 11-30):
+    a Good level is Good; Uncertain with code 256 is Substituted, and any
+    other Uncertain is Bad (the runtime has no plain Uncertain); Bad with
+    516 is Stale, with 522 NotConnected, and any other Bad is Bad; the
+    fourth level, and a property that is no integer, is Bad. So what the
+    edge sends reads back as the quality it was. The host reads it on a
+    scalar metric and on each Template leaf member (not on an instance's
+    own metric, as hosts such as Ignition ignore it there); a member rolls
+    up into its struct tag, and a site that is not online reads Stale
+    whatever its metrics said, as for `is_null` (#941). For a fill (slice
+    14b) the host reports each member under its own path, and the runtime
+    gives a member below a delivery key the worse of the key's quality
+    (the link, a refused delivery) and its own: a dark link is never hidden
+    by a member's own Good, and a member's own Bad not by its key's Good.
   - **Hosts that would no longer see a device go stale:** any host that
     ignores metric properties. Today that includes nautilus's own Sparkplug
-    host, which reads no property (slice 14 makes it read `Quality`). It
+    host before slice 14, which read no property (14a reads `Quality`). It
     also includes, as far as this brief can tell, every host other than
     Ignition: no public documentation was found for another host reading
     it. Geo SCADA has a Sparkplug quality mapping page that could not be

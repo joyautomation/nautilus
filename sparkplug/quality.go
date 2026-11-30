@@ -61,6 +61,69 @@ func wireQuality(q nio.Quality) (code int32, null, ok bool) {
 	return qualityBad, false, true // Bad, and anything this build does not know
 }
 
+// The quality levels, the top two bits of a code, and the codes below them
+// a host maps to a quality of its own.
+const (
+	levelMask       uint32 = 0xC0000000
+	levelGood       uint32 = 0x00000000
+	levelUncertain  uint32 = 0x40000000
+	levelBad        uint32 = 0x80000000
+	codeMask        uint32 = 0x0000FFFF
+	codeSubstitute  uint32 = 256 // Uncertain: an operator's value
+	codeStale       uint32 = 516 // Bad: the last value of a source gone
+	codeNotConnects uint32 = 522 // Bad: never delivered
+)
+
+// QualityOf reads a metric's Quality property (#1458 slice 14), the way
+// Sparkplug hosts such as Ignition read it and our edge writes it
+// (wireQuality): ok is false when the metric has none, which means Good.
+//
+// The level decides, and only a Good level is Good: an Uncertain level is
+// Substituted when its code is the substitute's, and Bad otherwise (the
+// runtime has no plain Uncertain, and a value worth doubting is not one to
+// trust); a Bad level is Stale or NotConnected for those codes, and Bad for
+// any other; the fourth level, which no quality code uses, is Bad. A
+// property that is not an integer is Bad too: a host that cannot read the
+// verdict does not call the value Good. The value is an Int32 in two's
+// complement on the wire, so a Bad code arrives negative.
+func QualityOf(m Metric) (q nio.Quality, ok bool) {
+	v, has := m.Property(PropQuality)
+	if !has {
+		return nio.Good, false
+	}
+	var code uint32
+	switch x := v.(type) {
+	case int32:
+		code = uint32(x)
+	case int64:
+		code = uint32(x)
+	case uint32:
+		code = x
+	case uint64:
+		code = uint32(x)
+	case int:
+		code = uint32(x)
+	default:
+		return nio.Bad, true
+	}
+	return qualityFromCode(code), true
+}
+
+// qualityFromCode maps a quality code to the runtime's quality (QualityOf).
+func qualityFromCode(code uint32) nio.Quality {
+	switch level, sub := code&levelMask, code&codeMask; {
+	case level == levelGood:
+		return nio.Good
+	case level == levelUncertain && sub == codeSubstitute:
+		return nio.Substituted
+	case level == levelBad && sub == codeStale:
+		return nio.Stale
+	case level == levelBad && sub == codeNotConnects:
+		return nio.NotConnected
+	}
+	return nio.Bad
+}
+
 // memberQualities is the runtime's non-Good leaf-member qualities of each
 // instance this node publishes: instance key (ir.NameKey of the tag) →
 // member path key (ir.NameKey of "P101.Speed") → quality. Each is the
