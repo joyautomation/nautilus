@@ -2,7 +2,6 @@ package devbind
 
 import (
 	"github.com/joyautomation/nautilus/devprofile"
-	"strings"
 )
 
 // IO-Link port devices in members mode (#1458 slice 16, design §12): each
@@ -58,71 +57,6 @@ func portOutKey(master, point string) string { return master + "." + CmdGroup + 
 func (d *device) portOutPoint(point string) bool {
 	_, ok := d.portOf(point)
 	return ok
-}
-
-// portOf is the port a point belongs to: its name starts with the iolink:
-// block's per-port prefix for that port (portPrefix), and no digit follows
-// the number (Port1_ is not Port10_).
-func (d *device) portOf(point string) (int, bool) {
-	spec := d.prof.IOLink
-	if spec == nil {
-		return 0, false
-	}
-	pre := portPrefix(spec)
-	if pre == "" {
-		return 0, false
-	}
-	for n := 1; n <= spec.Ports; n++ {
-		p := devprofile.PortPoint(pre, n)
-		if strings.HasPrefix(point, p) && (len(point) == len(p) || point[len(p)] < '0' || point[len(p)] > '9') {
-			return n, true
-		}
-	}
-	return 0, false
-}
-
-// portPrefix is what every point of port {n} starts with: the common prefix
-// of the iolink: block's templates, cut just past {n} and the separators
-// that follow it ("Port{n}_"); "" when the templates share none with {n}.
-func portPrefix(spec *devprofile.IOLinkSpec) string {
-	var tmpls []string
-	for _, t := range []string{spec.PDOutValid, spec.PDValid, spec.VendorID, spec.DeviceID, spec.Status} {
-		tmpls = append(tmpls, t)
-	}
-	if spec.PDIn != nil {
-		tmpls = append(tmpls, spec.PDIn.Point)
-	}
-	if spec.PDOut != nil {
-		tmpls = append(tmpls, spec.PDOut.Point)
-	}
-	common, seen := "", false
-	for _, t := range tmpls {
-		if !strings.Contains(t, "{n}") {
-			continue
-		}
-		if !seen {
-			common, seen = t, true
-			continue
-		}
-		i := 0
-		for i < len(common) && i < len(t) && common[i] == t[i] {
-			i++
-		}
-		common = common[:i]
-	}
-	at := strings.Index(common, "{n}")
-	if at < 0 {
-		return ""
-	}
-	end := at + len("{n}")
-	for end < len(common) {
-		c := common[end]
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			break
-		}
-		end++
-	}
-	return common[:end]
 }
 
 // memberStructs are the device types as members mode declares them: an

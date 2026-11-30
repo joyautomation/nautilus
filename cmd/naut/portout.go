@@ -72,23 +72,138 @@ func portOutInSource(file, src string, cache map[string][]devbind.PortOutPath) [
 // portOutIn finds each path in src as a whole word in any case (IEC
 // identifiers are case-insensitive).
 func portOutIn(file, src string, paths []devbind.PortOutPath) []portOutFinding {
-	low := strings.ToLower(src)
 	var out []portOutFinding
 	for _, p := range paths {
-		needle := strings.ToLower(p.Path)
-		for i := 0; ; {
-			j := strings.Index(low[i:], needle)
-			if j < 0 {
-				break
-			}
-			at := i + j
-			if wordAt(src, at, len(needle)) {
-				out = append(out, portOutFinding{at: fmt.Sprintf("%s:%d", file, strings.Count(src[:at], "\n")+1), text: portOutText(p)})
-			}
-			i = at + len(needle)
+		for _, at := range wordsAt(file, src, p.Path) {
+			out = append(out, portOutFinding{at: at, text: portOutText(p)})
 		}
 	}
 	return out
+}
+
+// wordsAt is where word stands in src as a whole word in any case, as
+// file:line.
+func wordsAt(file, src, word string) []string {
+	low, needle := strings.ToLower(src), strings.ToLower(word)
+	var out []string
+	for i := 0; ; {
+		j := strings.Index(low[i:], needle)
+		if j < 0 {
+			break
+		}
+		at := i + j
+		if wordAt(src, at, len(needle)) {
+			out = append(out, fmt.Sprintf("%s:%d", file, strings.Count(src[:at], "\n")+1))
+		}
+		i = at + len(needle)
+	}
+	return out
+}
+
+// twinWrites finds, in a tags-mode project's sources and data files (YAML
+// comments left out), each use of a twin's command tag (#1550): a writable
+// point of a port that has a device, other than the pd-out the gate drives.
+// The tag stays declared, so the project loads, but its writes never reach
+// the master; naut check warns with the fix.
+func twinWrites(dir string, ds *devbind.Set) []portOutFinding {
+	twins := ds.TwinTags()
+	if len(twins) == 0 {
+		return nil
+	}
+	files, _, err := migratable(dir, nil, nil)
+	if err != nil {
+		return nil
+	}
+	var out []portOutFinding
+	for _, f := range files {
+		ext := strings.ToLower(filepath.Ext(f.path))
+		st := ext == ".st"
+		switch ext {
+		case ".st", ".ld", ".fbd", ".sfc", ".yaml", ".yml", ".json":
+		default:
+			continue // notes and pages name tags without writing them
+		}
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		src := string(raw)
+		switch {
+		case st:
+			src = blankSTComments(src)
+		case ext == ".yaml" || ext == ".yml":
+			src = blankYAMLComments(src)
+		}
+		for _, tw := range twins {
+			for _, at := range wordsAt(f.path, src, tw.Tag) {
+				if st && !assignedAt(src, at, tw.Tag) {
+					continue // ST: a read is no write
+				}
+				out = append(out, portOutFinding{at: at, text: devbind.TwinText(tw.Tag, tw.Port, tw.Master, tw.Num)})
+			}
+		}
+	}
+	return out
+}
+
+// assignedAt reports whether the use of word at the file:line at is written
+// on that line: the target of an assignment (word := or a bit of it,
+// word.3 :=) or a function block's output bound to it (=> word).
+func assignedAt(src, at, word string) bool {
+	line := 0
+	if i := strings.LastIndexByte(at, ':'); i >= 0 {
+		fmt.Sscan(at[i+1:], &line)
+	}
+	lines := strings.Split(src, "\n")
+	if line < 1 || line > len(lines) {
+		return false
+	}
+	l, w := strings.ToLower(lines[line-1]), strings.ToLower(word)
+	for i := 0; ; {
+		j := strings.Index(l[i:], w)
+		if j < 0 {
+			return false
+		}
+		k := i + j + len(w)
+		if wordAt(lines[line-1], i+j, len(w)) {
+			rest := l[k:]
+			if strings.HasPrefix(rest, ".") { // a bit: word.3
+				rest = strings.TrimLeft(rest[1:], "0123456789")
+			}
+			if strings.HasPrefix(strings.TrimLeft(rest, " \t"), ":=") || strings.HasSuffix(strings.TrimRight(l[:i+j], " \t"), "=>") {
+				return true
+			}
+		}
+		i = k
+	}
+}
+
+// blankSTComments turns ST comments ((* *) and //) into spaces, keeping
+// each line's length and the line breaks.
+func blankSTComments(src string) string {
+	b := []byte(src)
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '(' && i+1 < len(b) && b[i+1] == '*':
+			for ; i < len(b) && !(b[i] == '*' && i+1 < len(b) && b[i+1] == ')'); i++ {
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+			}
+			if i+1 < len(b) {
+				b[i], b[i+1] = ' ', ' '
+				i++
+			}
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
+			for ; i < len(b) && b[i] != '\n'; i++ {
+				b[i] = ' '
+			}
+		case b[i] == '\'':
+			for i++; i < len(b) && b[i] != '\'' && b[i] != '\n'; i++ {
+			}
+		}
+	}
+	return string(b)
 }
 
 // blankYAMLComments turns every YAML comment into spaces, keeping each line's
