@@ -2724,7 +2724,12 @@ func composeDriverConfigs(m *Manifest) ([]DriverConfig, error) {
 	if m.devices.Members() {
 		// The rows' Modbus sources joined the driver as instances (withWired),
 		// not through withDevices: the one-connection rule holds all the same.
-		for _, c := range out {
+		for i, c := range out {
+			if c.wiredConn != "" && strings.EqualFold(c.Type, "opcua-client") {
+				// A row's own OPC UA session: an IO-Link master's carries its
+				// ports (devbind.WrapWiredOPCUA, PortOutBindings).
+				out[i].devices = m.devices
+			}
 			if strings.EqualFold(c.Type, "modbus") && c.wired != nil {
 				if err := liveOnOneConnection(c, m.devices); err != nil {
 					return nil, err

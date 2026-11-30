@@ -68,6 +68,11 @@ func (s *Set) UseMembers() error {
 	}
 	if s != nil {
 		s.members = true
+		for _, d := range s.devices {
+			for _, p := range d.ports {
+				p.useMembers()
+			}
+		}
 	}
 	return nil
 }
@@ -79,8 +84,10 @@ func (s *Set) MembersRefusal() error {
 		return nil
 	}
 	for _, d := range s.devices {
-		if len(d.ports) > 0 || len(d.Ports) > 0 {
-			return fmt.Errorf("device %s: an IO-Link master's ports: arrive in members mode with slice 16 of #1458; keep device-commands: tags (the default) for this project", d.Name)
+		for _, p := range d.ports {
+			if err := p.portMemberRefusal(); err != nil {
+				return err
+			}
 		}
 		for _, dp := range d.derived {
 			if strings.EqualFold(dp.Name, CmdGroup) && hasWritable(d.points) {
@@ -92,6 +99,9 @@ func (s *Set) MembersRefusal() error {
 				return fmt.Errorf("device %s: point %s has the name of the group the device's commands are collected under (Cmd): keep device-commands: tags, or rename the point in the vendored profile", d.Name, pt.Name)
 			}
 		}
+	}
+	if _, err := s.memberStructs(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -115,7 +125,7 @@ func (s *Set) Wiring() (*wiring.File, error) {
 	if s.Len() == 0 {
 		return nil, nil
 	}
-	f := &wiring.File{}
+	f := &wiring.File{Produced: true}
 	// One wiring per (profile, driver: section). Names are IEC identifiers
 	// made from the id and the section, so two different keys can spell
 	// alike ("a-b", "a_b"): a taken name gets a number, never another key's
@@ -142,6 +152,21 @@ func (s *Set) Wiring() (*wiring.File, error) {
 			return nil, err
 		}
 		f.Instances = append(f.Instances, in)
+		// The master's ports, after it: one wiring per IODD type.
+		for _, p := range d.ports {
+			key := "port\x00" + p.dev.TypeName
+			name, ok := byKey[key]
+			if !ok {
+				base := portWiringName(p.dev.TypeName)
+				name = base
+				for n := 2; taken[strings.ToLower(name)]; n++ {
+					name = fmt.Sprintf("%s_%d", base, n)
+				}
+				byKey[key], taken[strings.ToLower(name)] = name, true
+				f.Wirings = append(f.Wirings, p.wiring(name))
+			}
+			f.Instances = append(f.Instances, p.instance(name))
+		}
 	}
 	return f, nil
 }

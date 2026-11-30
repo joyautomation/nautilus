@@ -228,3 +228,64 @@ func (w *OPCUADriver) Warnings() []string {
 
 // The wrapper embeds the driver, so its InputsReady (#786) is the driver's.
 var _ nio.InputsReadier = (*OPCUADriver)(nil)
+
+// WrapWiredOPCUA wraps a members-mode master's own session (the driver the
+// wiring makes for the master's instance, named after it: conn) with its
+// port devices (#1458 slice 16): the ports' members are delivered and their
+// process data out gated exactly as in tags mode, under members mode's
+// names. A session that is no master with ports is returned as it is.
+func (s *Set) WrapWiredOPCUA(conn string, d *opcua.Driver) nio.Driver {
+	if !s.Members() {
+		return d
+	}
+	for _, dev := range s.protocol(devprofile.ProtoOPCUA) {
+		if dev.Name != conn || len(dev.ports) == 0 {
+			continue
+		}
+		// The master's own members are the wiring's to deliver: no struct
+		// assembly here, only the ports.
+		w := &OPCUADriver{Driver: d, st: newStructs(nil, d.InputNames()), ports: newPorts(dev.ports)}
+		w.st.inputs = append(w.st.inputs, w.ports.names()...)
+		w.warnings = append(w.warnings, portWarnings(dev.ports)...)
+		return w
+	}
+	return d
+}
+
+// PortOutBindings are the bindings a members-mode master's own session
+// adds for its ports' process data out (and valid flag): writable, never
+// polled, under <Master>.Cmd.<point> (portOutKey), a path the master's TYPE
+// does not have, so only the ports' gate writes them. nil for a session
+// that is no master with ports.
+func (s *Set) PortOutBindings(conn string) []opcua.TagBinding {
+	if !s.Members() {
+		return nil
+	}
+	var out []opcua.TagBinding
+	for _, od := range s.OPCUADevices() {
+		if od.Name != conn {
+			continue
+		}
+		var dev *device
+		for _, d := range s.devices {
+			if d.Name == conn {
+				dev = d
+			}
+		}
+		if dev == nil || len(dev.ports) == 0 {
+			return nil
+		}
+		for _, b := range od.Manifest.Tags {
+			if !b.Writable {
+				continue
+			}
+			for _, pt := range dev.points {
+				if pt.Writable && dev.owned(pt.Name) && b.Name == CommandTag(dev.Name, pt.Name) {
+					b.Name = portOutKey(dev.Name, pt.Name)
+					out = append(out, b)
+				}
+			}
+		}
+	}
+	return out
+}

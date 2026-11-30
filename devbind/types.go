@@ -18,9 +18,32 @@ func (s *Set) TypesST() (string, error) {
 		return "", nil
 	}
 	if s.members {
-		return devprofile.TypesSTMembers(s.types), nil
+		return s.membersTypesST()
 	}
 	return devprofile.TypesST(s.types), nil
+}
+
+// membersTypesST is the members mode's types: the devices' (a master's
+// points its ports drive left out of its Cmd) and the port types'. Port
+// types are declared by the ports' own block, so they leave the devices'.
+func (s *Set) membersTypesST() (string, error) {
+	structs, err := s.memberStructs()
+	if err != nil {
+		return "", err
+	}
+	ports := map[string]bool{}
+	for _, d := range s.devices {
+		for _, p := range d.ports {
+			ports[p.dev.TypeName] = true
+		}
+	}
+	var devs []devprofile.Struct
+	for _, st := range structs {
+		if !ports[st.Name] {
+			devs = append(devs, st)
+		}
+	}
+	return devprofile.TypesSTMembers(devs) + s.portTypesST(), nil
 }
 
 // TypesSTMembers is TypesST as members mode declares the types (each
@@ -31,7 +54,11 @@ func (s *Set) TypesSTMembers() string {
 	if s.Len() == 0 {
 		return ""
 	}
-	return devprofile.TypesSTMembers(s.types)
+	st, err := s.membersTypesST()
+	if err != nil {
+		return devprofile.TypesSTMembers(s.types) // MembersRefusal says why
+	}
+	return st
 }
 
 // Tags are the tags the devices declare: each device's struct tag (an

@@ -46,7 +46,57 @@ type portDev struct {
 	// isdu is how the port's parameters are reached; nil when the master
 	// offers none.
 	isdu *isduRefs
+	// outPt and outValidPt are the master's process data out point and its
+	// valid flag ("" when none); members is members mode (useMembers): the
+	// port delivers per member key and reads its commands under
+	// <Port>.Cmd.<item>, never the tags mode's names.
+	outPt, outValidPt string
+	members           bool
 }
+
+// useMembers moves the port to members mode's names (portwiring.go): its
+// commands are <Port>.Cmd.<item> and <Port>.Cmd.Rearm, and the master's
+// process data out is bound under <Master>.Cmd.<point>, a path no tag has.
+// The tags mode's <Port>_<item> and <Port>__Rearm are then nothing to it.
+func (p *portDev) useMembers() {
+	if p.members {
+		return
+	}
+	p.members = true
+	if p.dev.Out == nil {
+		return
+	}
+	p.cmds = map[string]int{}
+	for _, c := range p.dev.Commands {
+		p.cmds[PortCommandKey(p.Name, c.Name)] = c.Item
+	}
+	p.rearm = PortCommandKey(p.Name, PortRearm)
+	if p.outPt != "" {
+		p.outC = portOutKey(p.Master, p.outPt)
+	}
+	if p.outValidPt != "" {
+		p.outValidC = portOutKey(p.Master, p.outValidPt)
+	}
+}
+
+// identityKey and identityFaultKey are where the port delivers its identity
+// and fault: the companion tags in tags mode, its members in members mode.
+func (p *portDev) identityKey() string {
+	if p.members {
+		return p.Name + "." + PortIdentity
+	}
+	return IdentityTag(p.Name)
+}
+
+func (p *portDev) identityFaultKey() string {
+	if p.members {
+		return p.Name + "." + PortIdentityFault
+	}
+	return IdentityFaultTag(p.Name)
+}
+
+// fieldKey is a process data in item's member key in members mode.
+func (p *portDev) fieldKey(i int) string { return p.Name + "." + p.def.Fields[i].Name }
 
 // nodeRef is a node id with the namespace URI that decides its index on the
 // live server ("" when the profile only has a placeholder for it).
@@ -201,6 +251,7 @@ func (d *device) loadPorts(fsys fs.FS, where string) error {
 		}
 		pd.inM, pd.validM, pd.vendorM, pd.deviceM = mem(d.Name, pin), mem(d.Name, pv), mem(d.Name, vid), mem(d.Name, did)
 		pd.outC, pd.outValidC = cmd(d.Name, pout), cmd(d.Name, pov)
+		pd.outPt, pd.outValidPt = pout, pov
 		pd.def = &ir.StructDef{Name: dev.TypeName, FieldIndex: map[string]int{}}
 		for i, m := range dev.Members {
 			pd.def.Fields = append(pd.def.Fields, ir.StructField{Name: m.Name, Type: irType(m.Type)})
@@ -305,7 +356,14 @@ func newPortIn(p *portDev, gate *iolink.OutGate) *portIn {
 
 // names are the tags the port delivers.
 func (p *portIn) names() []string {
-	return []string{p.Name, IdentityTag(p.Name), IdentityFaultTag(p.Name)}
+	if !p.members {
+		return []string{p.Name, IdentityTag(p.Name), IdentityFaultTag(p.Name)}
+	}
+	out := make([]string, 0, len(p.def.Fields)+2)
+	for i := range p.def.Fields {
+		out = append(out, p.fieldKey(i))
+	}
+	return append(out, p.identityKey(), p.identityFaultKey())
 }
 
 func u32Val(v any) (uint32, bool) {
@@ -369,8 +427,8 @@ func (p *portIn) take(vals map[string]any) {
 	if p.gate != nil && state.Drives() && !p.gate.Armed() {
 		shown = iolink.AwaitingRearm
 	}
-	vals[IdentityTag(p.Name)] = int64(shown)
-	vals[IdentityFaultTag(p.Name)] = shown.Fault()
+	vals[p.identityKey()] = int64(shown)
+	vals[p.identityFaultKey()] = shown.Fault()
 	p.bad = false
 	if !state.Drives() {
 		p.bad = true // the bytes are not decoded: whatever is on the port is not the device
@@ -401,8 +459,17 @@ func (p *portIn) take(vals map[string]any) {
 }
 
 func (p *portIn) deliver(vals map[string]any) {
-	if p.last.Kind != 0 {
+	if p.last.Kind == 0 {
+		return
+	}
+	if !p.members {
 		vals[p.Name] = p.boxed
+		return
+	}
+	// Members mode: each item under its member key, as every wired driver
+	// delivers (the instance's own type has Identity and Cmd beside them).
+	for i := range p.def.Fields {
+		vals[p.fieldKey(i)] = p.last.Fld[i]
 	}
 }
 
@@ -521,7 +588,16 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 			if out == nil {
 				out = map[string]nio.Quality{}
 			}
-			out[p.Name] = q
+			if !p.members {
+				out[p.Name] = q
+				continue
+			}
+			// Members mode: the items the decode feeds, each; Identity and
+			// IdentityFault are the check's own answer and stay Good, as
+			// the companion tags do in tags mode.
+			for i := range p.def.Fields {
+				out[p.fieldKey(i)] = q
+			}
 		}
 	}
 	return out
@@ -611,7 +687,12 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		o.ref = make([]any, len(o.dev.Commands))
 	}
 	for tag, item := range o.cmds {
-		v := vals[tag]
+		v, given := vals[tag]
+		if !given && o.members {
+			// Members mode hands a to: leaf only when written (the push
+			// rules): absent is unchanged, never a nil value.
+			continue
+		}
 		if sameValue(o.ref[item], v) {
 			continue
 		}
@@ -621,8 +702,19 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		}
 		o.ref[item] = v
 	}
-	rv, _ := vals[o.rearm].(bool)
-	if o.rearmSeen && rv && !o.rearmPrev {
+	rv, given := vals[o.rearm].(bool)
+	pulse := o.rearmSeen && rv && !o.rearmPrev
+	if o.members {
+		// Cmd.Rearm is event: in members mode: the runtime takes its first
+		// value as the baseline and hands only a later change, once (a force
+		// held TRUE is one press, its release FALSE). A TRUE handed is the
+		// press; an absent one leaves the last seen as it was.
+		if !given {
+			rv = o.rearmPrev
+		}
+		pulse = given && rv && !o.rearmPrev
+	}
+	if pulse {
 		if err := o.gate.Rearm(); err != nil {
 			slog.Warn("iolink: re-arm refused", "port", o.Name, "master", o.Master, "number", o.Num, "reason", err.Error())
 			fail(fmt.Errorf("%s: %w", o.rearm, err))

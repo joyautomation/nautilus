@@ -1,0 +1,259 @@
+package devbind
+
+import (
+	"strings"
+	"testing"
+
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/iolink"
+	"github.com/joyautomation/nautilus/wiring"
+)
+
+// #1458 slice 16: an IO-Link port device in members mode is an instance of
+// its IODD's type, placed by an iolink-port source that rides the master's
+// session; the adapter decodes, checks and gates exactly as in tags mode.
+
+func membersMaster(t *testing.T, mod func(*Device)) *Set {
+	t.Helper()
+	s := pfMaster(t, mod)
+	if err := s.UseMembers(); err != nil {
+		t.Fatalf("members mode refused a master with ports: %v", err)
+	}
+	return s
+}
+
+func TestPortWiringProduced(t *testing.T) {
+	s := membersMaster(t, nil)
+	f, err := s.Wiring()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Produced {
+		t.Error("the rows' wiring is not marked produced: wiring.Check would refuse its iolink-port source")
+	}
+	var port, master *wiring.Wiring
+	for i := range f.Wirings {
+		switch f.Wirings[i].Type {
+		case "ACME_LEVEL100":
+			port = &f.Wirings[i]
+		case "PEPPERL_FUCHS_ICE3":
+			master = &f.Wirings[i]
+		}
+	}
+	if port == nil || master == nil {
+		t.Fatalf("wirings %+v, want the master's and the port's", f.Wirings)
+	}
+	src := port.Sources["port"]
+	if src.Driver != wiring.IOLinkPort || src.Keys["master"] != "{master}" || src.Keys["port"] != "{port}" || len(port.Sources) != 1 {
+		t.Errorf("port sources %+v, want one iolink-port source keyed by the master and the port", port.Sources)
+	}
+	for path, want := range map[string]string{
+		"Level": "from", "Temperature": "from", "PdValid": "from", "Identity": "from", "IdentityFault": "from",
+		"Cmd.Teach": "to", "Cmd.Mode": "to", "Cmd.Lock": "to", "Cmd.Rearm": "to event",
+	} {
+		m, ok := port.Members[path]
+		got := string(m.Kind)
+		if m.Event {
+			got += " event"
+		}
+		if !ok || got != want || m.Source != "port" {
+			t.Errorf("member %s = %q (source %q), want %s on the port source", path, got, m.Source, want)
+		}
+	}
+	if len(port.Alarms) != 1 || port.Alarms[0].Member != PortIdentityFault || port.Alarms[0].Priority != "high" || port.Alarms[0].Class != "iolink" {
+		t.Errorf("port alarms %+v, want the identity fault, high, iolink", port.Alarms)
+	}
+	for k := range master.Members {
+		if strings.HasPrefix(k, "Cmd.Port1_Pdo") && k != "Cmd.Port1_PdoU32" {
+			t.Errorf("the master commands %s, which its port drives through the gate", k)
+		}
+	}
+	var in *wiring.Instance
+	for i := range f.Instances {
+		if f.Instances[i].Name == "LEVEL1" {
+			in = &f.Instances[i]
+		}
+	}
+	if in == nil || in.Wiring != port.Name || in.Params["master"] != "M" || in.Params["port"] != 1 {
+		t.Fatalf("port instance %+v", in)
+	}
+	if f.Instances[0].Name != "M" {
+		t.Errorf("instances %v: the master comes before its ports (its companion is theirs)", f.Instances)
+	}
+
+	st, err := s.TypesST()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ACME_LEVEL100_Cmd : STRUCT", "Rearm : BOOL;", "Identity : INT;", "IdentityFault : BOOL;", "Cmd : ACME_LEVEL100_Cmd;", "Teach : BOOL;"} {
+		if !strings.Contains(st, want) {
+			t.Errorf("types lack %q:\n%s", want, st)
+		}
+	}
+	cmd := st[strings.Index(st, "PEPPERL_FUCHS_ICE3_Cmd : STRUCT"):]
+	cmd = cmd[:strings.Index(cmd, "END_STRUCT")]
+	if strings.Contains(cmd, "Port1_PdoBytes") || strings.Contains(cmd, "Port1_PdoValid") || !strings.Contains(cmd, "Port2_PdoBytes") {
+		t.Errorf("the master's Cmd must leave out what port 1 drives and keep port 2's:\n%s", cmd)
+	}
+	if strings.Count(st, "ACME_LEVEL100 : STRUCT") != 1 {
+		t.Errorf("the port type is declared %d times", strings.Count(st, "ACME_LEVEL100 : STRUCT"))
+	}
+}
+
+func TestPortMembersRefusals(t *testing.T) {
+	s := pfMaster(t, nil)
+	s.devices[0].ports[0].dev.Commands[0].Name = "Rearm"
+	if err := s.UseMembers(); err == nil || !strings.Contains(err.Error(), "LEVEL1") || !strings.Contains(err.Error(), "Cmd.Rearm") {
+		t.Errorf("a command named Rearm: %v", err)
+	}
+	if s.Members() {
+		t.Error("the set is in members mode after a refusal")
+	}
+	s = pfMaster(t, nil)
+	s.devices[0].ports[0].dev.Members[0].Name = "identityfault"
+	if err := s.UseMembers(); err == nil || !strings.Contains(err.Error(), "identityfault") {
+		t.Errorf("an item named IdentityFault: %v", err)
+	}
+	// Two rows of one profile whose ports drive different points share a
+	// type, and its Cmd would differ: refused, naming both.
+	two := []Device{
+		{Name: "M", Profile: "pepperl-fuchs-ice3", Endpoint: "h", Ports: map[int]Port{1: {Name: "LEVEL1", IODD: levelFile}}},
+		{Name: "N", Profile: "pepperl-fuchs-ice3", Endpoint: "i"},
+	}
+	s2, err := Resolve(portFS(t, "pepperl-fuchs-ice3"), two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.UseMembers(); err == nil || !strings.Contains(err.Error(), "devices M and N") {
+		t.Errorf("two rows, different owned points: %v", err)
+	}
+}
+
+// Reading: per member key, the identity check in its members, quality Bad
+// on the items (never on Identity) while the device is wrong; nothing under
+// the tags mode's names.
+func TestPortMembersReadAndQuality(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	ps.take(v)
+	if v["LEVEL1.Level"] == nil || v["LEVEL1.Identity"] != int64(iolink.Ok) || v["LEVEL1.IdentityFault"] != false {
+		t.Fatalf("delivery %v", v)
+	}
+	for _, legacy := range []string{"LEVEL1", "LEVEL1__Identity", "LEVEL1__IdentityFault"} {
+		if _, ok := v[legacy]; ok {
+			t.Errorf("members mode delivered the tags mode's %s", legacy)
+		}
+	}
+	if q := ps.quality(map[string]nio.Quality{}, nil); len(q) != 0 {
+		t.Errorf("a good port: %v", q)
+	}
+	v = masterVals(levelVendor, levelDevice+100, "00000000", true)
+	ps.take(v)
+	q := ps.quality(map[string]nio.Quality{}, nil)
+	for _, k := range []string{"LEVEL1.Level", "LEVEL1.Temperature", "LEVEL1.PdValid"} {
+		if q[k] != nio.Bad {
+			t.Errorf("wrong device: %s quality %v, want Bad", k, q[k])
+		}
+	}
+	for _, k := range []string{"LEVEL1.Identity", "LEVEL1.IdentityFault"} {
+		if _, said := q[k]; said {
+			t.Errorf("wrong device: %s quality %v, want Good (it is the check's own answer)", k, q[k])
+		}
+	}
+	if v["LEVEL1.IdentityFault"] != true {
+		t.Errorf("wrong device: fault %v", v["LEVEL1.IdentityFault"])
+	}
+}
+
+// Writing in members mode: only <Port>.Cmd.* reach the gate, the image
+// lands on the master's hidden binding, a level forced before the rearm or
+// with a wrong device never gets past the gate, and Rearm is a press: a
+// TRUE held on every push re-arms once, not each time the device is right.
+func TestPortMembersOutputsFollowTheGate(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	drv := &fakeDriver{}
+	take := func(device int64) { ps.take(masterVals(levelVendor, device, levelImage, true)) }
+	push := func(v nio.Values) (nio.Values, error) {
+		t.Helper()
+		err := ps.write(drv, v)
+		return drv.got[len(drv.got)-1], err
+	}
+	cmd := func(teach bool, mode int64, lock bool) nio.Values {
+		return nio.Values{"LEVEL1.Cmd.Teach": teach, "LEVEL1.Cmd.Mode": mode, "LEVEL1.Cmd.Lock": lock}
+	}
+	with := func(v nio.Values, k string, x any) nio.Values { v[k] = x; return v }
+	image := func(step string, got nio.Values, want any, valid bool) {
+		t.Helper()
+		if got["M.Cmd.Port1_PdoBytes"] != want || got["M.Cmd.Port1_PdoValid"] != valid {
+			t.Errorf("%s: pdo %v valid %v, want %v / %v", step, got["M.Cmd.Port1_PdoBytes"], got["M.Cmd.Port1_PdoValid"], want, valid)
+		}
+		for k := range got {
+			if strings.HasPrefix(k, "LEVEL1.") {
+				t.Errorf("%s: the port's %s reached the master's driver", step, k)
+			}
+		}
+		for _, k := range []string{"M_Port1_PdoBytes", "M_Port1_PdoValid"} {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s: the tags mode's %s was handed in members mode", step, k)
+			}
+		}
+	}
+
+	take(levelDevice + 100) // a wrong device first: not armed
+	take(levelDevice)
+	got, _ := push(cmd(true, 5, true)) // the driver's baseline push
+	image("baseline", got, nil, false)
+	got, _ = push(cmd(true, 5, true))
+	image("forced level, never armed", got, nil, false)
+
+	// The tags mode's names change nothing (ruling 1): no gate, no image.
+	got, _ = push(nio.Values{"LEVEL1_Teach": true, "LEVEL1_Mode": int64(5), "LEVEL1__Rearm": true})
+	image("legacy names", got, nil, false)
+	if got["LEVEL1_Teach"] != true {
+		t.Error("the legacy name was taken out of the push: members mode must leave it to whatever binds it, never the gate")
+	}
+
+	// Rearm: one press; the image first, the flag a push later.
+	got, err := push(with(cmd(true, 5, true), "LEVEL1.Cmd.Rearm", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image("press", got, "8b", false)
+	got, _ = push(nio.Values{}) // nothing written this scan: absent is unchanged
+	image("flag", got, "8b", true)
+
+	// A wrong device: nothing, the flag down, a TRUE held through it is the
+	// same press, never a re-arm when the right one is back.
+	take(levelDevice + 100)
+	got, _ = push(with(cmd(false, 2, false), "LEVEL1.Cmd.Rearm", true))
+	image("wrong device, Rearm held TRUE", got, nil, false)
+	take(levelDevice)
+	for i := 0; i < 3; i++ {
+		got, _ = push(with(cmd(false, 2, false), "LEVEL1.Cmd.Rearm", true))
+		image("right device back, Rearm still TRUE", got, nil, false)
+	}
+	take(levelDevice)
+	got, _ = push(nio.Values{})
+	image("still waiting for a press", got, nil, false)
+	// Release hands FALSE, then a press: the current values.
+	_, _ = push(nio.Values{"LEVEL1.Cmd.Rearm": false})
+	got, _ = push(nio.Values{"LEVEL1.Cmd.Rearm": true})
+	image("new press", got, "04", false)
+}
+
+func TestWiredMasterBindsItsPortsOutputHidden(t *testing.T) {
+	s := membersMaster(t, nil)
+	got := map[string]bool{}
+	for _, b := range s.PortOutBindings("M") {
+		got[b.Name] = b.Writable
+	}
+	if len(got) != 2 || !got["M.Cmd.Port1_PdoBytes"] || !got["M.Cmd.Port1_PdoValid"] {
+		t.Errorf("hidden bindings %v, want port 1's pdo and its valid flag, writable", got)
+	}
+	if b := s.PortOutBindings("N"); b != nil {
+		t.Errorf("a session that is no master: %v", b)
+	}
+	if b := pfMaster(t, nil).PortOutBindings("M"); b != nil {
+		t.Errorf("tags mode: %v (the master's own command bindings carry it there)", b)
+	}
+}

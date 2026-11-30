@@ -43,6 +43,10 @@ func (m *Manifest) sharedOPCUACompanion(drv string) string {
 // source (#1458 slice 12), which always shares its drivers: entry's
 // controller connection.
 func (m *Manifest) sharedCompanion(c wirebind.Conn) string {
+	if master, ok := c.PortMaster(); ok {
+		// An IO-Link port device rides its master's own session.
+		return master + "__Online"
+	}
 	if c.DriverType != "eip" {
 		return m.sharedOPCUACompanion(c.Driver)
 	}

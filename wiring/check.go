@@ -82,6 +82,7 @@ func Check(files []*File, env Env) []Problem {
 	for _, in := range is {
 		c.instance(in)
 	}
+	c.portSources(files)
 	c.instanceNames(is)
 	sort.SliceStable(c.out, func(i, j int) bool {
 		a, b := c.out[i].Pos, c.out[j].Pos
@@ -326,6 +327,45 @@ func (c *checker) both(w *Wiring, path string, m *Member, pos Pos) {
 	}
 }
 
+// portSources refuses an iolink-port source outside a produced file, and a
+// hand-written instance of a produced port wiring: an IO-Link port device's
+// values come from its master's port adapter, which only a devices: row's
+// ports: set up.
+func (c *checker) portSources(files []*File) {
+	const fix = "an IO-Link port device is a devices: row's ports: entry (its master's row, with ports: { <n>: { name: <device>, iodd: <file> } }), which produces its wiring"
+	portWiring := map[string]bool{}
+	for _, f := range files {
+		for i := range f.Wirings {
+			w := &f.Wirings[i]
+			for _, s := range sortedKeys(w.Sources) {
+				if !strings.EqualFold(w.Sources[s].Driver, IOLinkPort) {
+					continue
+				}
+				if f.Produced {
+					portWiring[ir.NameKey(w.WiringName())] = true
+					continue
+				}
+				c.add(w.Pos, "source %q: driver %s is the source a devices: row's ports: produce, and it is not written by hand: %s", s, IOLinkPort, fix)
+			}
+		}
+	}
+	for _, f := range files {
+		if f.Produced {
+			continue
+		}
+		for i := range f.Instances {
+			in := &f.Instances[i]
+			name := in.Wiring
+			if name == "" {
+				name = in.Type
+			}
+			if portWiring[ir.NameKey(name)] {
+				c.add(in.Pos, "instance %q: wiring %s is an IO-Link port device's, produced from a devices: row, and an instance of it is not written by hand: %s", in.Name, name, fix)
+			}
+		}
+	}
+}
+
 var fieldDrivers = []string{"modbus", "opcua-client", "snmp", "redfish", "prometheus", "optommp", "plcnext", "profinet-device", "replay"}
 
 func knownFieldDriver(t string) bool {
@@ -340,6 +380,9 @@ func knownFieldDriver(t string) bool {
 // IsDriverType reports whether t is a driver type a wiring source can name
 // (a field device or a peer controller).
 func IsDriverType(t string) bool {
+	if t == IOLinkPort {
+		return true
+	}
 	for _, d := range PeerDrivers {
 		if d == t {
 			return true
