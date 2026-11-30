@@ -43,10 +43,22 @@ var PeerDrivers = []string{"eip", "sparkplug-host"}
 // member that is written) is refused on them.
 var ReadOnlyDrivers = []string{"prometheus", "replay"}
 
+// IOLinkPort is the driver type of an IO-Link port device's source: the
+// port's values arrive through its master's session, decoded and
+// identity-checked by the master's port adapter, and its process data out
+// leaves through the adapter's gate (docs/design/iolink.md). Only a
+// devices: row's ports: produce it (File.Produced); a hand-written wiring
+// that names it is refused, since nothing would deliver its members.
+const IOLinkPort = "iolink-port"
+
 // File is one wiring file, or the wiring part of nautilus.yaml.
 type File struct {
 	Wirings   []Wiring   `yaml:"wirings"`
 	Instances []Instance `yaml:"instances"`
+	// Produced marks a file the manifest derived from its devices: rows
+	// (never decoded from YAML): the one place an iolink-port source may
+	// appear.
+	Produced bool `yaml:"-"`
 }
 
 // Wiring says how the members of one type are wired.

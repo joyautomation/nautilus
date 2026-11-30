@@ -68,6 +68,9 @@ func (s *Set) UseMembers() error {
 	}
 	if s != nil {
 		s.members = true
+		for _, d := range s.devices {
+			usePortMembers(d)
+		}
 	}
 	return nil
 }
@@ -79,8 +82,13 @@ func (s *Set) MembersRefusal() error {
 		return nil
 	}
 	for _, d := range s.devices {
-		if len(d.ports) > 0 || len(d.Ports) > 0 {
-			return fmt.Errorf("device %s: an IO-Link master's ports: arrive in members mode with slice 16 of #1458; keep device-commands: tags (the default) for this project", d.Name)
+		if err := portsMembersRefusal(d); err != nil {
+			return err
+		}
+		for _, p := range d.ports {
+			if err := p.portMemberRefusal(); err != nil {
+				return err
+			}
 		}
 		for _, dp := range d.derived {
 			if strings.EqualFold(dp.Name, CmdGroup) && hasWritable(d.points) {
@@ -115,7 +123,7 @@ func (s *Set) Wiring() (*wiring.File, error) {
 	if s.Len() == 0 {
 		return nil, nil
 	}
-	f := &wiring.File{}
+	f := &wiring.File{Produced: true}
 	// One wiring per (profile, driver: section). Names are IEC identifiers
 	// made from the id and the section, so two different keys can spell
 	// alike ("a-b", "a_b"): a taken name gets a number, never another key's
@@ -142,6 +150,7 @@ func (s *Set) Wiring() (*wiring.File, error) {
 			return nil, err
 		}
 		f.Instances = append(f.Instances, in)
+		d.portWiring(f, byKey, taken) // the master's ports, after it
 	}
 	return f, nil
 }
@@ -203,7 +212,7 @@ func (d *device) wiring(name string) (wiring.Wiring, error) {
 			return w, err
 		}
 		w.Members[pt.Name] = wiring.Member{Kind: wiring.From, Source: "dev", Addr: addr, Unit: pt.Unit, Desc: pt.Desc}
-		if pt.Writable && !d.owned(pt.Name) {
+		if pt.Writable && !d.portOutPoint(pt.Name) {
 			w.Members[CmdGroup+"."+pt.Name] = wiring.Member{
 				Kind: wiring.To, Source: "dev", Addr: addr, Readback: pt.Name, Event: pt.Event,
 				Unit: pt.Unit, Desc: pt.Desc,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/joyautomation/nautilus/acceptance"
 	"github.com/joyautomation/nautilus/alarm"
+	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
@@ -199,6 +200,7 @@ func runCheck(args []string) int {
 	ownBad := map[string]bool{}    // abs path → its own check failed
 	display := map[string]string{} // abs path → the name it is printed as
 	var libErrs []libErr
+	portOutRoots := map[string][]devbind.PortOutPath{} // portOutInSource's cache, by project root
 	markBad := func(f string) {
 		bad++
 		if abs, err := filepath.Abs(f); err == nil {
@@ -374,6 +376,10 @@ func runCheck(args []string) int {
 				pos = st.Pos{Line: mapLine(pos.Line), Col: 1}
 			}
 			fmt.Printf("%s:%d:%d: %s\n", f, pos.Line, pos.Col, res.msg)
+			raw, _ := os.ReadFile(f) // the file as written (a rung's ST is derived)
+			for _, hint := range portOutInSource(f, string(raw), portOutRoots) {
+				fmt.Printf("%s: error: %s\n", hint.at, hint.text)
+			}
 			continue
 		}
 		// A program's own VAR of a tag's name hides the tag inside that
@@ -700,9 +706,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}
 
+	// Members mode: an IO-Link master's ports' process data out is no master
+	// command (#1458 slice 16, ruling A); a file that writes one is told the
+	// fix, beside the compiler's "no such member".
+	if ds := proj.Devices(); ds.Members() {
+		for _, msg := range portOutWrites(dir, ds) {
+			errs++
+			fmt.Printf("%s: error: %s\n", msg.at, msg.text)
+		}
+	}
+
 	// The rows still make command tags: say once, with the one to start from,
 	// that Cmd members are the way forward (device-commands: members).
-	if ds := proj.Devices(); ds.Len() > 0 && !ds.Members() && ds.MembersRefusal() == nil && filepath.Base(loc.file) == project.ManifestName {
+	if ds := proj.Devices(); ds.Len() > 0 && !ds.Members() && ds.MembersRefusal() == nil && len(ds.Ports()) == 0 && filepath.Base(loc.file) == project.ManifestName {
 		if rs := commandRenames(ds); len(rs) > 0 {
 			warns++
 			fmt.Printf("%s: warning: devices: rows still make command tags (%s); run `naut devices migrate` to use %s\n", loc.file, rs[0].old, rs[0].new)

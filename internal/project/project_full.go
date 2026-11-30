@@ -365,7 +365,10 @@ func opcuaManifest(fsys fs.FS, d DriverConfig) (opcua.Manifest, error) {
 		// An instance's own session: its bindings are the manifest.
 		for _, oc := range conns {
 			if !oc.Conn.Shared && oc.Conn.ID == d.wiredConn {
-				return opcua.Manifest{Namespaces: []string{"http://opcfoundation.org/UA/"}, Tags: oc.Tags}, nil
+				// An IO-Link master's session also binds its ports' process
+				// data out, hidden: only the ports' gate writes them.
+				tags := append(append([]opcua.TagBinding(nil), oc.Tags...), d.devices.PortOutBindings(d.wiredConn)...)
+				return opcua.Manifest{Namespaces: []string{"http://opcfoundation.org/UA/"}, Tags: tags}, nil
 			}
 		}
 		return opcua.Manifest{}, fmt.Errorf("driver opcua-client: no instance connection %s", d.wiredConn)
@@ -772,7 +775,14 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			opts = append(opts, opcua.WithTagClass(class, patterns...))
 		}
 		od, err := opcua.New(d.Endpoint, om, opts...)
-		if err != nil || d.opcuaDevice == "" {
+		if err != nil {
+			return od, err
+		}
+		if d.wiredConn != "" && d.devices != nil {
+			// A members-mode IO-Link master: its ports ride its session.
+			return d.devices.WrapWiredOPCUA(d.wiredConn, od), nil
+		}
+		if d.opcuaDevice == "" {
 			return od, err
 		}
 		return d.devices.WrapOPCUA(d.opcuaDevice, od, d.Security, d.SecurityMode)

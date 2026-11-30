@@ -328,6 +328,9 @@ func (p *Project) alarmDefsTuned(rt *runtime.Runtime) (defs []alarm.Def, sys []S
 // answering so a master that is down does not hold it in alarm. A manifest
 // definition with the same id is a duplicate-id error, as for any two files.
 func (p *Project) deviceAlarmFiles() []alarm.File {
+	if p.devices.Members() {
+		return nil // the port's wiring raises it, on its IdentityFault member
+	}
 	var defs []alarm.Def
 	for _, port := range p.devices.Ports() {
 		defs = append(defs, alarm.Def{

@@ -15,9 +15,10 @@ import (
 	"github.com/joyautomation/nautilus/wiring"
 )
 
-// stripPositions zeroes where things were declared: a rendered file and the
-// in-memory wiring differ only there.
+// stripPositions zeroes where things were declared (and the produced mark):
+// a rendered file and the in-memory wiring differ only there.
 func stripPositions(f *wiring.File) {
+	f.Produced = false // the rows' mark, which no decoded file carries
 	for i := range f.Wirings {
 		f.Wirings[i].Pos = wiring.Pos{}
 		for k, m := range f.Wirings[i].Members {

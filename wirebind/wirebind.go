@@ -234,6 +234,17 @@ type Conn struct {
 	Pos  wiring.Pos
 }
 
+// PortMaster is the master instance an IO-Link port device's connection
+// rides (an iolink-port source, wiring.IOLinkPort): the port's values arrive
+// through the master's session, and its companion is the master's.
+func (c Conn) PortMaster() (string, bool) {
+	if c.DriverType != wiring.IOLinkPort {
+		return "", false
+	}
+	m, _ := c.Keys["master"].(string)
+	return m, m != ""
+}
+
 // Online is the connection's companion that says the device answers.
 func (c Conn) Online() string { return c.ID + "__Online" }
 
@@ -310,7 +321,7 @@ func (r *resolver) fence(w *wiring.Wiring) {
 		typ, _ := r.driverType(src.Driver)
 		if isITDriver(typ) {
 			r.itSource(w, s, src)
-		} else if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" {
+		} else if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" && typ != wiring.IOLinkPort {
 			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP, the Sparkplug host and the IT-hardware drivers only (#1458 slices 5, 9, 12, 14 and 15); %s", name, s, typ, laterSlice(typ))
 		}
 		if typ == "sparkplug-host" {
@@ -690,6 +701,10 @@ func pathUnder(p, a string) bool {
 // host) rather than being a connection of each instance.
 func sharedSource(typ string, src wiring.Source) bool {
 	switch typ {
+	case wiring.IOLinkPort:
+		// A port device rides its master's session (Conn.PortMaster): no
+		// connection of its own, and its companion is the master's.
+		return true
 	case "opcua-client":
 		_, own := src.Keys["endpoint"]
 		return !own
