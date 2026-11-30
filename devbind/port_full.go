@@ -44,8 +44,11 @@ func (ps *ports) wantsPush() bool {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for _, o := range ps.out {
-		if o == nil || !o.started {
-			continue // the first push is the runtime's own
+		if o == nil || !o.started || o.failed {
+			// The first push is the runtime's own; a push that could not
+			// plan or carry the image said so as its error, and asking again
+			// every scan would only repeat it.
+			continue
 		}
 		if o.outValidC == "" && o.outC == "" {
 			continue
