@@ -152,7 +152,7 @@ func rewriteSource(src string, ren map[string]string, sfc bool) (out string, n i
 		case sfc && i+1 < len(toks) && toks[i+1].Type == st.TokenLParen && (i == 0 || toks[i-1].Type != st.TokenAssign):
 			manual = append(manual, fmt.Sprintf("line %d: %s is the target of an SFC action association (%s(...)), which takes a name, not a member path: wrap the write in an action", t.Line, t.Literal, t.Literal))
 			continue
-		case i > 0 && i+1 < len(toks) && toks[i-1].Type == st.TokenIdent && sfcQualifiers[strings.ToUpper(toks[i-1].Literal)] && (toks[i+1].Type == st.TokenSemicolon || toks[i+1].Type == st.TokenLParen):
+		case i > 0 && i+1 < len(toks) && toks[i-1].Type == st.TokenIdent && sfcQualifiers[strings.ToUpper(toks[i-1].Literal)] && toks[i+1].Type == st.TokenSemicolon:
 			manual = append(manual, fmt.Sprintf("line %d: %s is the target of an SFC action association (%s %s;), which takes a name, not a member path: wrap the write in an action", t.Line, t.Literal, toks[i-1].Literal, t.Literal))
 			continue
 		}

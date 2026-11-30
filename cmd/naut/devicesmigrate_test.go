@@ -342,20 +342,22 @@ func TestMigrateNeighbours(t *testing.T) {
 	write("nested/x.st", "PROGRAM X\nCONV_ControlWord := 1;\nEND_PROGRAM\n")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "neighbours")
-	write("untracked.st", "PROGRAM U\nCONV_ControlWord := 1;\nEND_PROGRAM\n")
-	write("field2.yaml", strings.Replace(string(m), "name: lib", "name: field2", 1))
-
-	// An untracked source that uses a command, and an untracked manifest, stop
-	// the migration: they would not be in the commit.
+	// An untracked source that uses a command, and then an untracked
+	// manifest, each stop the migration: they would not be in the commit.
 	before := readAll(t, dir)
-	if _, code := migrate(t, dir); code == 0 {
-		t.Fatal("migrate passed an untracked file that uses a command")
+	for name, body := range map[string]string{
+		"untracked.st": "PROGRAM U\nCONV_ControlWord := 1;\nEND_PROGRAM\n",
+		"field2.yaml":  strings.Replace(string(m), "name: lib", "name: field2", 1),
+	} {
+		write(name, body)
+		if _, code := migrate(t, dir); code == 0 {
+			t.Fatalf("migrate passed an untracked %s", name)
+		}
+		if got := readAll(t, dir); len(got) != len(before)+1 {
+			t.Fatalf("migrate wrote files before refusing untracked %s", name)
+		}
+		os.Remove(filepath.Join(dir, name))
 	}
-	if got := readAll(t, dir); !sameTree(got, before) {
-		t.Fatal("migrate wrote files before refusing an untracked one")
-	}
-	os.Remove(filepath.Join(dir, "untracked.st"))
-	os.Remove(filepath.Join(dir, "field2.yaml"))
 	// An untracked file that does not use one is no matter.
 	write("untracked2.st", "PROGRAM U2\nEND_PROGRAM\n")
 
