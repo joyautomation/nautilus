@@ -108,10 +108,7 @@ type pushLeaf struct {
 	rbKey int
 	rbIdx []int
 
-	written bool // in this leadership (a both: leaf: since the peer last moved off it)
-	// byForce: a to: leaf written only by a force; when the force goes, so
-	// does the write (the actual value under it was never commanded).
-	byForce bool
+	written bool // in this leadership (a both: leaf: since the peer last moved off it); a force counts
 	// A both: leaf's command: the value last written (cmd), each new command
 	// numbered (wrev), and whether no push has handed it over yet (pend). The
 	// push hands cmd, not what the store shows: a delivery between the write
@@ -257,8 +254,8 @@ func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outsi
 			continue
 		}
 		if !l.both {
-			if !l.written || l.byForce {
-				l.written, l.byForce = true, false
+			if !l.written {
+				l.written = true
 				t.pushRev++
 			}
 			continue
@@ -317,7 +314,12 @@ func (t *Tags) watchLeaf(l *pushLeaf, hold, refused bool) {
 
 // markForcedLocked records a force at path of value: a to: leaf it names
 // goes out with the forced value, as a forced output does, for as long as
-// the force holds (forceReleasedLocked). An object names only its members:
+// the force holds, and with the member's own value once it is released:
+// the force counted as a write, as a forced output tag's does, so the
+// device does not keep the forced value while the member reads another
+// (naut-lead's ruling, 11-29). The release re-stores the root
+// (releaseLocked), so the push looks again. A leaf nothing ever forced or
+// wrote is still never sent. An object names only its members:
 // the ones it leaves out are held at what they were, not commanded. A both:
 // leaf is the peer's memory, and a force of it is the logic's view, as a
 // force of an input is: never a command. Caller holds t.mu.
@@ -340,45 +342,10 @@ func (t *Tags) markForcedLocked(path string, value any) {
 		}
 		for _, c := range targets {
 			if c == "" || pathUnder(l.node.canon, c) {
-				l.written, l.byForce = true, true
+				l.written = true
 				t.pushRev++
 				break
 			}
-		}
-	}
-}
-
-// forceReleasedLocked: forces on root went away and fs holds what remains.
-// A to: leaf that only a force had written, and no remaining force covers,
-// is unwritten again. Caller holds t.mu.
-func (t *Tags) forceReleasedLocked(root string, fs *forceSet) {
-	in := t.instanceOf(root)
-	if in == nil || len(in.push) == 0 {
-		return
-	}
-	var held []string
-	for _, e := range fs.entries {
-		if len(e.path) == 0 {
-			return // the whole tag is still forced
-		}
-		if ec, ok := in.walk(e.path); ok {
-			held = append(held, ec[len(ec)-1].canon)
-		}
-	}
-	for i := range in.push {
-		l := &in.push[i]
-		if !l.byForce {
-			continue
-		}
-		covered := false
-		for _, c := range held {
-			if pathUnder(l.node.canon, c) {
-				covered = true
-			}
-		}
-		if !covered {
-			l.written, l.byForce = false, false
-			t.pushRev++
 		}
 	}
 }
@@ -647,7 +614,7 @@ func (t *Tags) newPushLeadership() {
 		}
 		for i := range in.push {
 			l := &in.push[i]
-			l.written, l.byForce, l.pend = false, false, false
+			l.written, l.pend = false, false
 			l.based, l.live, l.hasSent = false, false, false
 			l.hold, l.refused, l.handed, l.hasPeer = false, false, false, false
 			l.linkLost, l.atPeer, l.unsent = false, false, false

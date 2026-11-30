@@ -266,14 +266,13 @@ rather than an `input`; quality is reported per member as well as for the
 device; the comms-loss alarm's internal tag and notes are the wiring's own
 wording; and `naut check` says the same things in the same words. A live
 I/O apply still changes a row's endpoint, unit id and addresses, per device.
-One write-path difference to know: **forcing a command and then releasing
-it.** In tags mode, releasing the force on a command tag no program writes
-sends 0 (what nothing commanded) to the device; in members mode the forced
-value stays in the device and `Cmd.X` reads 0, until something writes it
-(`runtime/instance_push.go`, `forceReleasedLocked`, slice 4's rule). When a
-program does write the command, both modes go back to the program's value.
-A project that forces commands on a bench should write them from its
-program, or release by writing the safe value first.
+**Forcing a command and then releasing it** is the same in both modes:
+releasing the force on a command no program writes sends its own value (0,
+what nothing commanded) to the device, and when a program does write the
+command, both go back to the program's value. (Members mode left the
+forced value in the device until 11-29, naut-lead's ruling: a force counts
+as a write, `runtime/instance_push.go`, `markForcedLocked`;
+`TestDeviceCommandsMembersWriteLikeTags` compares the two.)
 A profile may not name a point `Cmd` (or a derived point, or a param called
 `name` or `desc`) while it has commands, and an IO-Link
 master's `ports:` keep command tags until they are produced as wiring too

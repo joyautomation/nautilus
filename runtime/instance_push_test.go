@@ -693,11 +693,49 @@ func TestPushEventFailedPushThenAsk(t *testing.T) {
 	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
 }
 
-// Removing a force takes its command away: the actual value under it was
-// never commanded, so it is not handed over.
-func TestPushUnforceUnwritesAForcedOnlyCommand(t *testing.T) {
+// Releasing a force puts the member's own value on the wire, as releasing
+// a forced output tag does: the force counted as a write, so the device
+// does not keep the forced value while the member reads another
+// (naut-lead's ruling, 11-29). A member nothing forced or wrote is still
+// never sent.
+func TestPushUnforceSendsTheMembersOwnValue(t *testing.T) {
 	p := newPushRig(t, "", pumpDef(), false)
 	p.r.Scan()
+	if err := p.r.Tags().Force("P101.Cmd.Start", true); err != nil {
+		t.Fatal(err)
+	}
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Start", true)
+	p.r.Tags().Unforce("P101.Cmd.Start")
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Start", false)
+	wantPath(t, p.r, "P101.Cmd.Start", false)
+	// Nothing forced or wrote SpeedRef: never sent, before or after.
+	wantAbsent(t, p.d.last(t), "P101.Cmd.SpeedRef")
+	for _, v := range p.d.since(0, "P101.Cmd.SpeedRef") {
+		t.Errorf("an unwritten command was sent: %v", v)
+	}
+
+	// Written under the force, it goes back to the value written.
+	if err := p.r.Tags().Force("P101.Cmd.SpeedRef", 40.0); err != nil {
+		t.Fatal(err)
+	}
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 40.0)
+	if err := p.r.Tags().SetPath("P101.Cmd.SpeedRef", 15.0); err != nil {
+		t.Fatal(err)
+	}
+	p.r.Tags().Unforce("P101.Cmd.SpeedRef")
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 15.0)
+}
+
+// A command the program writes every scan goes back to the program's value
+// when a force on it is released, as before.
+func TestPushUnforceOfAProgramWrittenCommand(t *testing.T) {
+	p := newPushRig(t, "P101.Cmd.SpeedRef := 25.0;", pumpDef(), false)
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 25.0)
 	if err := p.r.Tags().Force("P101.Cmd.SpeedRef", 40.0); err != nil {
 		t.Fatal(err)
 	}
@@ -705,20 +743,7 @@ func TestPushUnforceUnwritesAForcedOnlyCommand(t *testing.T) {
 	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 40.0)
 	p.r.Tags().Unforce("P101.Cmd.SpeedRef")
 	p.r.Scan()
-	wantAbsent(t, p.d.last(t), "P101.Cmd.SpeedRef")
-
-	// Written under the force, it stays written with its own value.
-	if err := p.r.Tags().Force("P101.Cmd.SpeedRef", 40.0); err != nil {
-		t.Fatal(err)
-	}
-	write(t, p.r, "P101.Cmd.Start", true)
-	p.r.Scan()
-	if err := p.r.Tags().SetPath("P101.Cmd.SpeedRef", 15.0); err != nil {
-		t.Fatal(err)
-	}
-	p.r.Tags().Unforce("P101.Cmd.SpeedRef")
-	p.r.Scan()
-	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 15.0)
+	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 25.0)
 }
 
 // The parameter import's all-or-nothing write is a write too.

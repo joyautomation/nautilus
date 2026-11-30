@@ -591,6 +591,17 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 				time.Sleep(300 * time.Millisecond)
 				return map[string]string{"error": fmt.Sprint(errs), "held": fmt.Sprint(drive.Holding(0))}
 			}},
+			// A command nothing writes, forced and then released: the
+			// device gets the forced value, then the command's own value
+			// (0) back, in both modes (naut-lead's ruling, 11-29).
+			"force then release": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, drive *slave.Unit, _ *slave.Server, cmd func(string) string) map[string]string {
+				ferr := rt.Tags().Force(cmd("ControlWord"), int64(0x047F))
+				time.Sleep(300 * time.Millisecond)
+				forced := drive.Holding(0)
+				rt.Tags().Unforce(cmd("ControlWord"))
+				time.Sleep(300 * time.Millisecond)
+				return map[string]string{"error": fmt.Sprint(ferr), "forced": fmt.Sprint(forced), "released": fmt.Sprint(drive.Holding(0))}
+			}},
 			"device stops answering": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, _ *slave.Unit, srv *slave.Server, _ func(string) string) map[string]string {
 				srv.Stop()
 				eventually(t, mode+": the device is reported down", func() bool { return !rt.Tags().Bool("CONV__Online") })
@@ -615,6 +626,11 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 	}
 	if !reflect.DeepEqual(tags, members) {
 		t.Errorf("the modes differ:\n tags:    %v\n members: %v", tags, members)
+	}
+	for _, m := range []map[string]string{tags, members} {
+		if m["force then release: forced"] != fmt.Sprint(0x047F) || m["force then release: released"] != "0" {
+			t.Errorf("force then release: forced %s, released %s; want %d then 0", m["force then release: forced"], m["force then release: released"], 0x047F)
+		}
 	}
 }
 
