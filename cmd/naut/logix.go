@@ -632,7 +632,7 @@ func runLogixWrite(args []string) int {
 			// A project whose manifest does not read: written without it,
 			// the program would lose the tags' types, initial values and
 			// descriptions without a word. naut check says what is wrong.
-			fmt.Fprintf(os.Stderr, "naut logix write: %s: %v; fix the project (naut check), or write the program outside it\n", filepath.Join(dir, project.ManifestName), err)
+			fmt.Fprintf(os.Stderr, "naut logix write: the project in %s does not read: %v; fix the project (naut check), or write the program outside it\n", dir, err)
 			return 2
 		}
 		{

@@ -262,6 +262,17 @@ func TestNestSet(t *testing.T) {
 	if want := "map[H:[1 9 3] S:[map[Lo:2] map[Hi:1 Lo:3]]]"; fmt.Sprint(got) != want {
 		t.Errorf("got %v\nwant %s", got, want)
 	}
+	// A member a whole value spells in another case is the one a path
+	// names (as the runtime matches it): the path wins, under one key.
+	for i := 0; i < 20; i++ {
+		got, err = nestSet(map[string]any{"S": []any{nil, map[string]any{"HI": 1.5, "lo": 4}}, "S[1].Hi": 2.5}, lo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "map[S:[<nil> map[Hi:2.5 lo:4]]]"; fmt.Sprint(got) != want {
+			t.Fatalf("got %v\nwant %s", got, want)
+		}
+	}
 	for _, bad := range []map[string]any{
 		{"B": 1, "B.C": 2},
 		{"B[0]": 1, "B.C": 2},
@@ -281,7 +292,7 @@ func TestLogixWriteRefusesAProjectThatDoesNotRead(t *testing.T) {
 	dir := writeInstFiles(t, map[string]string{"nautilus.yaml": logixInstHead + bad, "main.st": logixInstOne, "types.st": logixInstTypes})
 	out := filepath.Join(dir, "out.L5X")
 	errOut, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, filepath.Join(dir, "main.st")}) })
-	if code != 2 || !strings.Contains(errOut, `names member "Count.X"`) || !strings.Contains(errOut, "fix the project (naut check), or write the program outside it") {
+	if code != 2 || !strings.Contains(errOut, `names member "Count.X"`) || !strings.Contains(errOut, "does not read: ") || !strings.Contains(errOut, "fix the project (naut check), or write the program outside it") {
 		t.Errorf("exit %d:\n%s", code, errOut)
 	}
 	if _, err := os.Stat(out); err == nil {

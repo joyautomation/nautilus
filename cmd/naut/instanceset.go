@@ -94,17 +94,34 @@ func nestSet(set map[string]any, lo func(path string) int) (map[string]any, erro
 			if cur.fields == nil {
 				cur.fields = map[string]*setNode{}
 			}
-			if cur.fields[seg] == nil {
-				cur.fields[seg] = &setNode{}
-			}
 			if prefix != "" {
 				prefix += "."
 			}
-			cur, prefix = cur.fields[seg], prefix+seg
+			cur, prefix = cur.field(seg), prefix+seg
 		}
 		cur.leaf, cur.isLeaf = v, true
 	}
 	return root.value().(map[string]any), nil
+}
+
+// field is the member named name, matched as the runtime matches a
+// member (ir.SameName: case-insensitive), so a member a whole value spelled
+// "HI" and a later path's "Hi" are one member; it takes the path's
+// spelling, which is the TYPE's.
+func (n *setNode) field(name string) *setNode {
+	if f := n.fields[name]; f != nil {
+		return f
+	}
+	for k, f := range n.fields {
+		if ir.SameName(k, name) {
+			delete(n.fields, k)
+			n.fields[name] = f
+			return f
+		}
+	}
+	f := &setNode{}
+	n.fields[name] = f
+	return f
 }
 
 // expand turns a leaf holding a whole array (a list) or structure (a map)
