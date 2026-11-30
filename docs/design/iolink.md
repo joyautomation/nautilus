@@ -336,12 +336,16 @@ not safe, and a port with process data out is **armed explicitly**
   by the adapter. A pulse while the device on the port is not the one
   expected is **refused**, naming the state, and changes nothing;
 - an armed port sends the program's **current** value of every item (the
-  image first and, where there is one, `pd-out-valid` true only once the
-  master's own read of its pd-out point shows that image (#1545): never by
-  the order of two writes, so an image write the master refused or lost
-  keeps the flag false. An image the master has not shown after three of
-  its reads makes the port's quality Stale and is logged once), and
-  follows the program from then on. Nothing a program wrote before or
+  image first and, where there is one, `pd-out-valid` true only once a
+  read of the master's own pd-out point, answered after the image was
+  handed, shows an image the program set since the last confirmation
+  (#1545). Never by the order of two writes: an image write the master
+  refused or lost keeps the flag false. The master's session going down
+  takes the flag down and needs a fresh confirmation after the reconnect.
+  An image the master has not shown in three of its answers, or in 10 s
+  without one, makes the port's quality Stale, is logged once, and is sent
+  again, as is the image after every break), and follows the program from
+  then on. Nothing a program wrote before or
   during a break is replayed, and a program that holds constant values
   stalls nothing: the pulse takes the values it holds;
 - until it is armed the identity reads **`AwaitingRearm`** (4) and

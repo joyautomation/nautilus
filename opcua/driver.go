@@ -308,6 +308,9 @@ type binding struct {
 	// says it is standing in for the real reading. Kept, reported Substituted.
 	subst     bool
 	delivered bool
+	// reads counts the good values the server answered for this binding
+	// (Reads): a reader can tell a fresh answer from the held snapshot.
+	reads uint64
 	// answered: the server has answered this binding on THIS session. A
 	// value carried over from the last session is Stale until it has.
 	answered bool
@@ -1464,6 +1467,7 @@ func (d *Driver) apply(b *binding, dv *ua.DataValue) {
 		// stand-in. Keep it and say so (#707); a non-scalar is still Bad.
 		if v, ok, _ := d.valueOf(b, dv.Value); ok {
 			b.bad, b.subst, b.delivered = false, true, true
+			b.reads++
 			d.snapshot[b.Name] = v
 			return
 		}
@@ -1486,7 +1490,31 @@ func (d *Driver) apply(b *binding, dv *ua.DataValue) {
 	}
 	b.bad = false
 	b.delivered = true
+	b.reads++
 	d.snapshot[b.Name] = v
+}
+
+// Reads is how many good values the server has answered for the binding
+// name (0 for none or no such binding). ReadInputs hands the last one every
+// scan; a change of this count says a new answer came. Used by the IO-Link
+// port gate to confirm an image from a read taken after it was handed.
+func (d *Driver) Reads(name string) uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b, ok := d.byName[name]; ok {
+		return b.reads
+	}
+	return 0
+}
+
+// ForgetWritten drops name's last handed-over value, so the next push that
+// carries it is sent even if unchanged (the IO-Link port gate re-sending an
+// image the server never showed, #1545). It is not io.OutputForgetter: the
+// runtime's own forgets are left as they are.
+func (d *Driver) ForgetWritten(name string) {
+	d.mu.Lock()
+	delete(d.written, name)
+	d.mu.Unlock()
 }
 
 // flushWrites pushes the pending writes with the Write service. Returns
