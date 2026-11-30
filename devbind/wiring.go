@@ -103,9 +103,6 @@ func (s *Set) MembersRefusal() error {
 			}
 		}
 	}
-	if _, err := s.memberStructs(); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -231,7 +228,7 @@ func (d *device) wiring(name string) (wiring.Wiring, error) {
 			return w, err
 		}
 		w.Members[pt.Name] = wiring.Member{Kind: wiring.From, Source: "dev", Addr: addr, Unit: pt.Unit, Desc: pt.Desc}
-		if pt.Writable && !d.owned(pt.Name) {
+		if pt.Writable && !d.portOutPoint(pt.Name) {
 			w.Members[CmdGroup+"."+pt.Name] = wiring.Member{
 				Kind: wiring.To, Source: "dev", Addr: addr, Readback: pt.Name, Event: pt.Event,
 				Unit: pt.Unit, Desc: pt.Desc,

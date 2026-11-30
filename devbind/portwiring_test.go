@@ -92,8 +92,18 @@ func TestPortWiringProduced(t *testing.T) {
 	}
 	cmd := st[strings.Index(st, "PEPPERL_FUCHS_ICE3_Cmd : STRUCT"):]
 	cmd = cmd[:strings.Index(cmd, "END_STRUCT")]
-	if strings.Contains(cmd, "Port1_PdoBytes") || strings.Contains(cmd, "Port1_PdoValid") || !strings.Contains(cmd, "Port2_PdoBytes") {
-		t.Errorf("the master's Cmd must leave out what port 1 drives and keep port 2's:\n%s", cmd)
+	// Ruling A: no port's process data out or valid flag, listed or free; the
+	// U32 twin is no carrier, still the master's command.
+	if strings.Contains(cmd, "_PdoBytes") || strings.Contains(cmd, "_PdoValid") || !strings.Contains(cmd, "Port2_PdoU32") {
+		t.Errorf("the master's Cmd must leave out every port's pd-out and pd-out-valid and keep the rest:\n%s", cmd)
+	}
+	for k := range master.Members {
+		if strings.HasPrefix(k, "Cmd.") && (strings.HasSuffix(k, "_PdoBytes") || strings.HasSuffix(k, "_PdoValid")) {
+			t.Errorf("the master's wiring commands %s", k)
+		}
+	}
+	if m, ok := master.Members["Port2_PdoBytes"]; !ok || m.Kind != wiring.From {
+		t.Errorf("a free port's pd-out is still read: %+v", m)
 	}
 	if strings.Count(st, "ACME_LEVEL100 : STRUCT") != 1 {
 		t.Errorf("the port type is declared %d times", strings.Count(st, "ACME_LEVEL100 : STRUCT"))
@@ -114,8 +124,9 @@ func TestPortMembersRefusals(t *testing.T) {
 	if err := s.UseMembers(); err == nil || !strings.Contains(err.Error(), "identityfault") {
 		t.Errorf("an item named IdentityFault: %v", err)
 	}
-	// Two rows of one profile whose ports drive different points share a
-	// type, and its Cmd would differ: refused, naming both.
+	// Two rows of one profile whose ports drive different points share one
+	// type (ruling A: no port's pd-out is a master command), so members mode
+	// takes them.
 	two := []Device{
 		{Name: "M", Profile: "pepperl-fuchs-ice3", Endpoint: "h", Ports: map[int]Port{1: {Name: "LEVEL1", IODD: levelFile}}},
 		{Name: "N", Profile: "pepperl-fuchs-ice3", Endpoint: "i"},
@@ -124,8 +135,11 @@ func TestPortMembersRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s2.UseMembers(); err == nil || !strings.Contains(err.Error(), "devices M and N") {
-		t.Errorf("two rows, different owned points: %v", err)
+	if err := s2.UseMembers(); err != nil {
+		t.Errorf("two rows, a port on one: %v", err)
+	}
+	if _, err := s2.TypesST(); err != nil {
+		t.Error(err)
 	}
 }
 

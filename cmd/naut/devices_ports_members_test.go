@@ -293,3 +293,56 @@ tests:
 		}
 	}
 }
+
+// Members mode: a free port's raw process data out is no master command
+// (ruling A), and naut check names the fix where a source writes it; tags
+// mode keeps the command tag.
+func TestCheckNamesTheFixForAFreePortsPdOut(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		dir := t.TempDir()
+		portsProjectIn(t, dir, "10.0.0.21", members)
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatal("devices add")
+		}
+		write := "PF1_Port2_PdoBytes := 'ff';"
+		if members {
+			write = "pf1.CMD.Port2_PdoBytes := 'ff';" // any case
+		}
+		if err := os.WriteFile(filepath.Join(dir, "raw.st"), []byte("PROGRAM Raw\n"+write+"\nEND_PROGRAM\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		y, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+		y = []byte(strings.Replace(string(y), "tasks: [{ program: main.st, scan: 20ms }]", "tasks: [{ program: main.st, scan: 20ms }, { program: raw.st, scan: 20ms }]", 1))
+		y = []byte(strings.Replace(string(y), `points: ["Port1_*"]`, `points: ["Port1_*", "Port2_*"]`, 1)) // port 2 free
+		if err := os.WriteFile(filepath.Join(dir, project.ManifestName), y, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
+		want := "raw.st:2: error: PF1.Cmd.Port2_PdoBytes: in device-commands: members a port's process data out is written only by its port device; give port 2 a ports: entry, or keep device-commands: tags"
+		if members && (code == 0 || !strings.Contains(out, want)) {
+			t.Errorf("members: check exited %d without naming the fix:\n%s", code, out)
+		}
+		if !members && (code != 0 || strings.Contains(out, "written only by its port device")) {
+			t.Errorf("tags: check exited %d:\n%s", code, out)
+		}
+	}
+}
+
+// A data file (a suite here; a screen alike) that names a port's raw pd-out
+// in members mode is told the same fix.
+func TestCheckNamesTheFixInADataFile(t *testing.T) {
+	dir := t.TempDir()
+	portsProjectIn(t, dir, "10.0.0.21", true)
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatal("devices add")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "raw_test.yaml"), []byte("tests:\n  - name: raw\n    steps:\n      - given: { PF1.Cmd.Port3_PdoValid: true }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
+	if code == 0 || !strings.Contains(out, "raw_test.yaml:4: error: PF1.Cmd.Port3_PdoValid: in device-commands: members a port's process data out is written only by its port device; give port 3 a ports: entry") {
+		t.Errorf("check exited %d:\n%s", code, out)
+	}
+}

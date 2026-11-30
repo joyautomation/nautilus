@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/devprofile"
 	"github.com/joyautomation/nautilus/wiring"
 )
 
@@ -130,4 +131,36 @@ func commentST(s string) string {
 	s = strings.ReplaceAll(s, "*)", "* )")
 	s = strings.ReplaceAll(s, "(*", "( *")
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// PortOutPath is a path a port's process data out (or its valid flag) would
+// have had as its master's command: <Master>.Cmd.<point>.
+type PortOutPath struct {
+	Path, Master string
+	Port         int
+}
+
+// PortOutPaths are, in members mode, every such path of every IO-Link
+// master, its ports listed or free: none is a member (the master's Cmd never
+// carries them, ruling A of slice 16), so naut check names the fix where a
+// project writes one. nil in tags mode.
+func (s *Set) PortOutPaths() []PortOutPath {
+	if !s.Members() {
+		return nil
+	}
+	var out []PortOutPath
+	for _, d := range s.devices {
+		spec := d.prof.IOLink
+		if spec == nil || spec.PDOut == nil {
+			continue
+		}
+		for n := 1; n <= spec.Ports; n++ {
+			for _, tmpl := range []string{spec.PDOut.Point, spec.PDOutValid} {
+				if tmpl != "" {
+					out = append(out, PortOutPath{Path: portOutKey(d.Name, devprofile.PortPoint(tmpl, n)), Master: d.Name, Port: n})
+				}
+			}
+		}
+	}
+	return out
 }

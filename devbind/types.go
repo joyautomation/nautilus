@@ -27,10 +27,7 @@ func (s *Set) TypesST() (string, error) {
 // points its ports drive left out of its Cmd) and the port types'. Port
 // types are declared by the ports' own block, so they leave the devices'.
 func (s *Set) membersTypesST() (string, error) {
-	structs, err := s.memberStructs()
-	if err != nil {
-		return "", err
-	}
+	structs := s.memberStructs()
 	ports := map[string]bool{}
 	for _, d := range s.devices {
 		for _, p := range d.ports {

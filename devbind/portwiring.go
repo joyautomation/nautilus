@@ -2,7 +2,6 @@ package devbind
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/devprofile"
@@ -69,69 +68,50 @@ func PortCommandKey(port, item string) string { return port + "." + CmdGroup + "
 // puts a value there.
 func portOutKey(master, point string) string { return master + "." + CmdGroup + "." + point }
 
-// memberStructs are the device types as members mode declares them: a
-// master's points that its ports drive (process data out and its valid
-// flag, owned) are no command of its own, so they leave its Cmd. Rows of one
-// type must agree on which those are, since they share the type.
-func (s *Set) memberStructs() ([]devprofile.Struct, error) {
-	owned := map[string]map[string]bool{} // type -> owned point -> true
-	from := map[string]string{}           // type -> the row that decided it
+// portOutPoint reports whether point is one of the master's ports' process
+// data out points or valid flags, on any port of its profile's iolink:
+// block, listed in ports: or not.
+func (d *device) portOutPoint(point string) bool {
+	spec := d.prof.IOLink
+	if spec == nil || spec.PDOut == nil {
+		return false
+	}
+	for n := 1; n <= spec.Ports; n++ {
+		if devprofile.PortPoint(spec.PDOut.Point, n) == point || spec.PDOutValid != "" && devprofile.PortPoint(spec.PDOutValid, n) == point {
+			return true
+		}
+	}
+	return false
+}
+
+// memberStructs are the device types as members mode declares them: an
+// IO-Link master's Cmd never carries a port's process data out or its valid
+// flag (#1458 slice 16, ruling A): a port with a device drives them through
+// its gate, and a free port's raw process data out is not written in members
+// mode (naut check names the fix). The point stays a read-only member. It is
+// the profile's rule, so every row of a type agrees.
+func (s *Set) memberStructs() []devprofile.Struct {
+	byType := map[string]*device{}
 	for _, d := range s.devices {
-		typ := d.prof.TypeName()
-		set := map[string]bool{}
-		for _, pt := range d.points {
-			if pt.Writable && d.owned(pt.Name) {
-				set[pt.Name] = true
-			}
+		if _, ok := byType[d.prof.TypeName()]; !ok {
+			byType[d.prof.TypeName()] = d
 		}
-		if prev, ok := owned[typ]; ok {
-			if !sameSet(prev, set) {
-				return nil, fmt.Errorf("devices %s and %s are both of type %s, and their ports: drive different process data out points (%s and %s): in members mode a type's Cmd is one for every row; give the rows the same ports with process data out, or keep device-commands: tags",
-					from[typ], d.Name, typ, setList(prev), setList(set))
-			}
-			continue
-		}
-		owned[typ], from[typ] = set, d.Name
 	}
 	out := make([]devprofile.Struct, 0, len(s.types))
 	for _, st := range s.types {
-		o := owned[st.Name]
-		if len(o) == 0 {
+		d := byType[st.Name]
+		if d == nil || d.prof.IOLink == nil {
 			out = append(out, st)
 			continue
 		}
 		cp := st
 		cp.Points = append([]devprofile.Point(nil), st.Points...)
 		for i := range cp.Points {
-			if o[cp.Points[i].Name] {
+			if d.portOutPoint(cp.Points[i].Name) {
 				cp.Points[i].Writable = false
 			}
 		}
 		out = append(out, cp)
 	}
-	return out, nil
-}
-
-func sameSet(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k := range a {
-		if !b[k] {
-			return false
-		}
-	}
-	return true
-}
-
-func setList(m map[string]bool) string {
-	if len(m) == 0 {
-		return "none"
-	}
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return strings.Join(out, ", ")
+	return out
 }
