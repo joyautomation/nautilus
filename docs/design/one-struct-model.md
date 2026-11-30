@@ -1416,7 +1416,14 @@ code, see the test fail, restore it). Each updates the guides it touches.
     the in-flight hold and peer dedupe, with the same N-scans-one-write
     test. *Needs 11, 12 (`fill:`), 13.*
 15. **IT drivers.** `Cmd` members through `WriteDecl`, and the generated
-    `hw` extensions. *Needs 11.*
+    `hw` extensions. *Needs 11.* Split (naut-lead, 11-30): **15a** IT
+    sources and `fill:` (reads), as built: a source shares the `drivers:`
+    entry and its manifest, a fill names a manifest struct tag (`tag:`), and
+    the driver renames the tag to the instance's key, so its deliveries
+    arrive under the instance's name; the companion is the tag's source's
+    `<id>__Online`; `both:` and `to:` are refused until **15b** (`Cmd`
+    through `WriteDecl`, opt-in writes only, actions as events), then
+    **15c** (the importers' `-wiring` and the generated `Cmd` extension).
 16. **IO-Link port devices** produce wiring. *Needs 10.*
 17. **Logix and Siemens:** memory-only instances, if Q15 says yes.
     *Needs 6.*

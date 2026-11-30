@@ -612,6 +612,18 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			if err != nil {
 				return nil, fmt.Errorf("driver snmp: %s: %w", d.Manifest, err)
 			}
+			for _, c := range d.wired.ITClaims("snmp", wiredOwns(d, d.Name)) {
+				for i := range m.Tags {
+					if strings.EqualFold(m.Tags[i].Name, c.Tag) {
+						m.Tags[i].Name = c.Key
+					}
+				}
+				for i := range m.Writes {
+					if strings.EqualFold(m.Writes[i].Tag, c.Tag) {
+						m.Writes[i].Tag = c.Key
+					}
+				}
+			}
 			opts := []snmp.Option{snmp.WithLogger(log)}
 			if d.ScanRate != 0 {
 				opts = append(opts, snmp.WithScanRate(time.Duration(d.ScanRate)))
@@ -628,6 +640,18 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			if err != nil {
 				return nil, fmt.Errorf("driver redfish: %s: %w", d.Manifest, err)
 			}
+			for _, c := range d.wired.ITClaims("redfish", wiredOwns(d, d.Name)) {
+				for i := range m.Tags {
+					if strings.EqualFold(m.Tags[i].Name, c.Tag) {
+						m.Tags[i].Name = c.Key
+					}
+				}
+				for i := range m.Writes {
+					if strings.EqualFold(m.Writes[i].Tag, c.Tag) {
+						m.Writes[i].Tag = c.Key
+					}
+				}
+			}
 			opts := []redfish.Option{redfish.WithLogger(log)}
 			if d.ScanRate != 0 {
 				opts = append(opts, redfish.WithScanRate(time.Duration(d.ScanRate)))
@@ -643,6 +667,13 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			m, err := prom.ParseManifest(raw)
 			if err != nil {
 				return nil, fmt.Errorf("driver prometheus: %s: %w", d.Manifest, err)
+			}
+			for _, c := range d.wired.ITClaims("prometheus", wiredOwns(d, d.Name)) {
+				for i := range m.Tags {
+					if strings.EqualFold(m.Tags[i].Name, c.Tag) {
+						m.Tags[i].Name = c.Key
+					}
+				}
 			}
 			opts := []prom.Option{prom.WithLogger(log)}
 			if d.ScanRate != 0 {
