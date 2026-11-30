@@ -1,3 +1,5 @@
+//go:build !js
+
 package server
 
 import (
@@ -734,4 +736,30 @@ func pushConfirmTarget(*http.Request, []byte) auditTarget {
 		}
 		return map[string]any{"ended": a["ended"]}
 	}}
+}
+
+// wirePush starts Web Push when the controller has a VAPID key (#722). Only
+// New calls it, so the sender and its HTTP client stay out of the browser
+// build; the push routes are mounted only by New as well (mountPush).
+func (s *Server) wirePush(rt *runtime.Runtime, po *PushOptions) {
+	if po == nil || po.Key == nil {
+		return
+	}
+	ps, err := newPushService(s, po)
+	if err != nil {
+		slog.Error("push: not started", "error", err)
+		return
+	}
+	s.push, s.pushKey = ps, po.Key.Public()
+	rt.SetPush(ps)
+}
+
+// mountPush: Web Push: the key, a person's subscriptions and their health, subscribing and unsubscribing.
+func mountPush(s *Server, mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/push/key", s.handlePushKey)
+	mux.HandleFunc("GET /api/push/subscriptions", s.handlePushList)
+	mux.HandleFunc("GET /api/push/health", s.handlePushHealth)
+	mux.Handle("POST /api/push/subscribe", s.audited("push.subscribe", pushTarget, s.handlePushSubscribe))
+	mux.Handle("POST /api/push/confirm-revocations", s.audited("push.confirm-revocations", pushConfirmTarget, s.handlePushConfirm))
+	mux.Handle("DELETE /api/push/subscribe", s.audited("push.unsubscribe", pushTarget, s.handlePushUnsubscribe))
 }

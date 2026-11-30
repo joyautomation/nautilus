@@ -275,3 +275,44 @@ func wasmString(r *bytes.Reader) (string, error) {
 	r.Read(s)
 	return string(s), nil
 }
+
+// wasmNoUsersPushTLS are function-name prefixes of the users file's store,
+// Web Push, the TLS certificate source and the Kubernetes client: the
+// playground has none of them, and linking them cost about 45 KB gzipped
+// (wasm diet). Server holds the users file as the userDirectory interface
+// and wireUsers, wirePush, wireTLS and k8sapi's client are !js, so none is
+// reachable from cmd/naut-wasm. Keep it that way: a concrete field of one
+// of these types in anything the playground reaches brings it back.
+var wasmNoUsersPushTLS = []string{
+	"github.com_joyautomation_nautilus_auth_users.__Store_.",
+	"github.com_joyautomation_nautilus_internal_webpush.",
+	"github.com_joyautomation_nautilus_server.__pushService_.sweep",
+	"github.com_joyautomation_nautilus_server.__CertSource_.",
+	"github.com_joyautomation_nautilus_internal_k8sapi.__Client_.",
+}
+
+func TestWasmLinksNoUsersStorePushOrCertSource(t *testing.T) {
+	names := builtWasmNames(t)
+	// the spelling check: users.(*File).TokenUser is shared and stays linked
+	sentinel := false
+	for _, f := range names {
+		sentinel = sentinel || strings.HasPrefix(f, "github.com_joyautomation_nautilus_auth_users.__File_.TokenUser")
+	}
+	if !sentinel {
+		t.Fatal("no auth/users.(*File).TokenUser in the wasm's names: the name section's spelling changed; fix the prefixes here")
+	}
+	for _, prefix := range wasmNoUsersPushTLS {
+		n, first := 0, ""
+		for _, f := range names {
+			if strings.HasPrefix(f, prefix) {
+				if n == 0 {
+					first = f
+				}
+				n++
+			}
+		}
+		if n > 0 {
+			t.Errorf("cmd/naut-wasm links %d functions under %s (first %s): the users store, Web Push, the certificate source or the Kubernetes client is reachable from the playground", n, prefix, first)
+		}
+	}
+}

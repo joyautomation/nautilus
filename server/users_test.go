@@ -269,3 +269,23 @@ func TestUsersFileFailureIsJournalledAndRecovered(t *testing.T) {
 		t.Errorf("fixed: down %v, recovered %d", srv.UsersFileDown(), count("users.recovered"))
 	}
 }
+
+// wireUsers (not built for the wasm) is the whole users/sessions wiring: a
+// server built with Options.Users must still refuse a write that carries no
+// credential, answer its users' tokens, and have its sign-in machinery up.
+func TestUsersWiringRefusesAnUnauthenticatedWrite(t *testing.T) {
+	srv, toks, _ := patServer(t)
+	if srv.users == nil || srv.sessions == nil || srv.signin == nil {
+		t.Fatalf("Options.Users left the server unwired: users %v, sessions %v, signin %v", srv.users != nil, srv.sessions != nil, srv.signin != nil)
+	}
+	rec := call(t, srv, "POST", "/api/tags", `{"name":"SP","value":74}`)
+	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+		t.Errorf("an unauthenticated write: %d %s, want it refused", rec.Code, rec.Body)
+	}
+	if es := srv.audit.ring.Recent(); len(es) == 0 || es[0].User != "anonymous" || es[0].Result == "ok" {
+		t.Errorf("the refusal was journalled as %v", es[:min(1, len(es))])
+	}
+	if rec := call(t, srv, "POST", "/api/tags", `{"name":"SP","value":75}`, bearer(toks["akhan"])); rec.Code != http.StatusNoContent {
+		t.Errorf("akhan's token: %d %s, want 204", rec.Code, rec.Body)
+	}
+}

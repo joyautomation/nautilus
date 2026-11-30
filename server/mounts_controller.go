@@ -31,16 +31,6 @@ func mountAuth(s *Server, mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/oidc/elevated", s.handleOIDCElevated)
 }
 
-// mountPush: Web Push: the key, a person's subscriptions and their health, subscribing and unsubscribing.
-func mountPush(s *Server, mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/push/key", s.handlePushKey)
-	mux.HandleFunc("GET /api/push/subscriptions", s.handlePushList)
-	mux.HandleFunc("GET /api/push/health", s.handlePushHealth)
-	mux.Handle("POST /api/push/subscribe", s.audited("push.subscribe", pushTarget, s.handlePushSubscribe))
-	mux.Handle("POST /api/push/confirm-revocations", s.audited("push.confirm-revocations", pushConfirmTarget, s.handlePushConfirm))
-	mux.Handle("DELETE /api/push/subscribe", s.audited("push.unsubscribe", pushTarget, s.handlePushUnsubscribe))
-}
-
 // mountAckLinks: acknowledgement links and the SMS/voice providers' inbound replies (#715).
 func mountAckLinks(s *Server, mux *http.ServeMux) {
 	// Ack links (#715): GET is the confirm page and changes nothing (a
