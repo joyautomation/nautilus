@@ -412,3 +412,34 @@ func TestPortNewSessionUnconfirms(t *testing.T) {
 		t.Errorf("shown in the new session: the flag %v", got["M_Port1_PdoValid"])
 	}
 }
+
+// Every hold forgets the images at once, not at the next push (which a
+// takeover hold or a program standing still may never make): a swapped
+// device, then the right one back and the rearm pulse, never raise the flag
+// over bytes the master shows that equal an image handed before the fault;
+// only a fresh read after the rearm does.
+func TestPortFaultForgetsTheImagesAtOnce(t *testing.T) {
+	r := newConfirmRig(t)
+	r.armed(t) // flag up over 04
+	read := func(device int64, fresh bool) {
+		if fresh {
+			r.reads++
+		}
+		v := masterVals(levelVendor, device, levelImage, true)
+		v["M.Port1_PdoBytes"], v["M__Online"] = r.showing, true
+		r.ps.take(v)
+	}
+	read(levelDevice+100, true) // a swap, seen by reads alone: no push (a hold)
+	if len(r.ps.out[0].images) != 0 {
+		t.Fatalf("the fault kept the images %x", r.ps.out[0].images)
+	}
+	read(levelDevice, true)                    // the right device (or a new one) shows 04
+	got := r.scan(false, levelDevice, 2, true) // the rearm pulse
+	if got["M_Port1_PdoValid"] != false {
+		t.Fatalf("re-armed: the flag %v over bytes from before the fault", got["M_Port1_PdoValid"])
+	}
+	r.scan(true, levelDevice, 2, false) // a fresh read after the rearm shows 04
+	if got = r.scan(false, levelDevice, 2, false); got["M_Port1_PdoValid"] != true {
+		t.Errorf("shown after the rearm: the flag %v", got["M_Port1_PdoValid"])
+	}
+}

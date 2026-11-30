@@ -540,7 +540,10 @@ func (ps *ports) confirmLocked(vals map[string]any, live bool) {
 		if o == nil || o.outM == "" {
 			continue
 		}
-		if down {
+		if down || !o.gate.Drives() || !o.gate.Armed() {
+			// The session is gone, or the port stopped driving (a wrong or
+			// missing device, awaiting its rearm): forget the images now, not
+			// at the next push, which a hold or a still program may not make.
 			o.unconfirm()
 			continue
 		}
@@ -844,9 +847,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 			}
 		}
 	}
-	if !plan.Valid && (len(o.images) > 0 || o.confirmed) {
-		o.unconfirm()
-	}
+	// (A break forgets the images in the read that saw it: confirmLocked.)
 	if o.outValidC != "" {
 		// The flag goes true only once the master's own read shows the image
 		// it covers (ports.confirm): a write refused, failed, or sent in one

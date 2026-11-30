@@ -342,9 +342,11 @@ not safe, and a port with process data out is **armed explicitly**
   (#1545). Never by the order of two writes: an image write the master
   refused or lost keeps the flag false. In read-mode subscribe a healthy
   subscription probe counts as such an answer (an unchanged value is never
-  notified again). The master's session going down, or a new session
-  however short the outage, takes the flag down until the image is shown
-  again. Until the newest image is shown, three answers not showing it, or
+  notified again). The master's session going down, a new session however
+  short the outage, the driver's write gate opening again (a takeover, a
+  hold released), or the port ceasing to drive (a wrong or missing device,
+  the wait for a rearm) forgets the images at once and takes the flag down
+  until an image is shown again. Until the newest image is shown, three answers not showing it, or
   10 s without one, make the port's quality Stale, log once, and send the
   image again, as after every break), and follows the program from then
   on. Nothing a program wrote before or

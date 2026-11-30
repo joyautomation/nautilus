@@ -1525,6 +1525,11 @@ func (d *Driver) Sessions() uint64 {
 	return d.sessions
 }
 
+// Reopens counts the write gate opening again (a takeover after a spell as
+// standby, a new lease term, a hold released): every output was forgotten
+// and goes out again, and what the server holds may be another writer's.
+func (d *Driver) Reopens() uint64 { return d.reopens.Load() }
+
 // ForgetWritten drops name's last handed-over value, so the next push that
 // carries it is sent even if unchanged (the IO-Link port gate re-sending an
 // image the server never showed, #1545). It is not io.OutputForgetter: the
