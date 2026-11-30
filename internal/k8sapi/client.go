@@ -1,3 +1,5 @@
+//go:build !js
+
 // Package k8sapi is a minimal Kubernetes API client for code running inside
 // a pod: the mounted service account's CA and namespace, and its bearer
 // token re-read on every request so token rotation never strands a caller.

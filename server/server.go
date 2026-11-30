@@ -701,7 +701,7 @@ type Server struct {
 	tagGen  uint64
 	tagSnap map[string]any
 
-	users      *users.Store
+	users      userDirectory     // the users file; nil without Options.Users (users_wire.go)
 	leaderURLs map[string]string // Options.LeaderURLs
 	sessions   *sessions         // browser sign-ins; nil without users to sign in
 	signin     *signInGate
@@ -764,7 +764,7 @@ func New(rt *runtime.Runtime, opts ...Options) *Server {
 }
 
 // NewPlayground is New without the HTML pages and without the controller-only
-// route groups (mounts_controller.go: sign-in and OIDC, push, ack links, the
+// route groups (mounts_controller.go and push.go: sign-in and OIDC, push, ack links, the
 // pair's commands, the disk-facing I/O and config routes, IO-Link, the
 // historian), for the browser playground (cmd/naut-wasm) only. Not for a
 // controller: there nobody could sign in, acknowledge from a link or stage a
@@ -872,36 +872,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 			}
 			s.services[strings.ToLower(name)] = secret
 		}
-		if u := opts[0].Users; u != nil {
-			s.users = u
-			if s.policy != nil {
-				s.sessions = newSessions(s.policy.Session())
-				s.sessions.OnEnd(s.endSessionStreams)
-				if sl := opts[0].SessionLog; sl != nil {
-					s.bindSessionLog(sl)
-				}
-				s.signin = newSignInGate()
-				if opts[0].OIDC != nil && s.policy.OIDC() {
-					s.oidc, s.oidcFlows, s.oidcTickets, s.oidcRedirect = opts[0].OIDC, newOIDCFlows(), newOIDCTickets(), opts[0].OIDCRedirectURL
-					s.oidcIssuer, s.oidcPair = opts[0].OIDCIssuer, opts[0].SessionLog != nil
-				}
-			}
-			u.OnChange(s.journalUsersChange)
-			u.OnHealth(s.journalUsersHealth)
-			// What changed while the controller was stopped: first, so an
-			// unpin made then ends the replayed sessions before any pins.
-			u.CatchUp()
-			if s.oidcPair {
-				// a pair: pin names from the other controller's sign-ins,
-				// those the log replayed at start first
-				// The log's apply path tells adopted: pinning asks the log
-				// whether it is synced, so it runs apart from that path.
-				adopted := func(se session) { go s.pinFromLog(se) }
-				for _, se := range s.sessions.OnAdopted(adopted) {
-					s.pinFromLog(se)
-				}
-			}
-		}
+		s.wireUsers(&opts[0])
 	}
 	if unavailable != nil {
 		s.audit.unavailable = unavailable.Error()
@@ -1102,44 +1073,10 @@ func apiNotFound(mux *http.ServeMux) http.Handler {
 	})
 }
 
-// wirePush starts Web Push when the controller has a VAPID key (#722). Only
-// New calls it, so the sender and its HTTP client stay out of the browser
-// build; the push routes are mounted only by New as well (mountPush).
-func (s *Server) wirePush(rt *runtime.Runtime, po *PushOptions) {
-	if po == nil || po.Key == nil {
-		return
-	}
-	ps, err := newPushService(s, po)
-	if err != nil {
-		slog.Error("push: not started", "error", err)
-		return
-	}
-	s.push, s.pushKey = ps, po.Key.Public()
-	rt.SetPush(ps)
-}
-
 // leaderTransport is the transport a standby forwards with.
 type leaderTransport interface {
 	http.RoundTripper
 	CloseIdleConnections()
-}
-
-// wireTLS puts the controller's certificate source in service: the leader
-// transport a standby dials with, and the journal entries for a reload or a
-// change of the leaf. Only New calls it (NewPlayground serves no TLS and no
-// standby), which keeps crypto/tls, HTTP/2 and the client transport out of
-// the browser build.
-func (s *Server) wireTLS(c *CertSource) {
-	s.tls, s.leaderTLS = c, c.leaderTransport()
-	c.OnReload(s.journalTLSReload)
-	s.tlsPin, _ = c.current()
-	// A connection to the leader was verified against the leaves
-	// accepted then; when they change, make it again. A change of
-	// the leaf served is said and journalled (tls.changed).
-	c.OnPinsChange(func() {
-		s.leaderTLS.CloseIdleConnections()
-		s.noteTLSChange()
-	})
 }
 
 // proxyStandby wraps mux so that on a standby replica, requests it cannot
