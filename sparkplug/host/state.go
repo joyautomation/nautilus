@@ -692,7 +692,7 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 			"sparkplug host: template member is not in the manifest type, ignored",
 			"tag", b.Name, "type", b.Type, "member", u)
 	}
-	d.values[b.Name] = plainOrIR(v)
+	d.values[b.Name] = plainOrIR(nameEnums(v, t))
 	if t, ok := m.Value.(*sparkplug.Template); ok && t != nil {
 		// The instance metric's own Quality property means nothing (hosts
 		// such as Ignition ignore it there too): its members carry theirs.

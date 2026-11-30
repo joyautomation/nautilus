@@ -51,6 +51,7 @@
 package codegen
 
 import (
+	"reflect"
 	"bytes"
 	"errors"
 	"fmt"
@@ -325,7 +326,7 @@ func sameFields(a, b host.TypeDef) bool {
 		return false
 	}
 	for i := range a.Fields {
-		if a.Fields[i] != b.Fields[i] {
+		if !reflect.DeepEqual(a.Fields[i], b.Fields[i]) {
 			return false
 		}
 	}

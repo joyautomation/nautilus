@@ -125,6 +125,25 @@ type FieldDef struct {
 	Name     string
 	Type     string
 	ArrayLen int
+	// IECType is the IEC type the wire datatype loses (#1458 slice 14b), as
+	// the edge's iecType property says it: INT, DINT, REAL, LREAL, TIME, or
+	// an enumeration's name (then Enum lists its members). Empty keeps the
+	// Sparkplug datatype's own type, so every manifest written before it
+	// reads, and is written, unchanged. A host that decodes straight into a
+	// project's TYPE needs it: the runtime merges a value into a struct of
+	// the same leaf kinds, and TIME is another kind than the Int64 it
+	// travels as.
+	IECType string `yaml:"iectype,omitempty"`
+	// Enum lists the members of the enumeration IECType names.
+	Enum []EnumMember `yaml:"enum,omitempty"`
+	// Lower is an array's lower bound; 0 is the zero-based array.
+	Lower int `yaml:"lower,omitempty"`
+}
+
+// EnumMember is one named value of an enumerated field.
+type EnumMember struct {
+	Name  string
+	Value int64
 }
 
 // Node is one edge node in the group. The synthesized companion tags are
