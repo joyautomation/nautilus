@@ -1,6 +1,7 @@
 package devbind
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -46,6 +47,9 @@ type portDev struct {
 	// isdu is how the port's parameters are reached; nil when the master
 	// offers none.
 	isdu *isduRefs
+	// outM is the master's own read of its pd-out point, as an internal
+	// member name: what confirms an image before the flag goes true.
+	outM string
 }
 
 // nodeRef is a node id with the namespace URI that decides its index on the
@@ -201,6 +205,7 @@ func (d *device) loadPorts(fsys fs.FS, where string) error {
 		}
 		pd.inM, pd.validM, pd.vendorM, pd.deviceM = mem(d.Name, pin), mem(d.Name, pv), mem(d.Name, vid), mem(d.Name, did)
 		pd.outC, pd.outValidC = cmd(d.Name, pout), cmd(d.Name, pov)
+		pd.outM = mem(d.Name, pout)
 		pd.def = &ir.StructDef{Name: dev.TypeName, FieldIndex: map[string]int{}}
 		for i, m := range dev.Members {
 			pd.def.Fields = append(pd.def.Fields, ir.StructField{Name: m.Name, Type: irType(m.Type)})
@@ -482,6 +487,32 @@ func (ps *ports) take(vals map[string]any) {
 	for _, p := range ps.in {
 		p.take(vals)
 	}
+	ps.confirmLocked(vals)
+}
+
+// confirmLocked looks for each image handed to the master in the master's
+// own read of its pd-out point: shown, the image is confirmed and the flag
+// may go true with the next push. A read that does not show it counts; after
+// unconfirmedReads of them the port's quality says so and a warning is
+// logged once. Caller holds ps.mu.
+func (ps *ports) confirmLocked(vals map[string]any) {
+	for _, o := range ps.out {
+		if o == nil || o.outM == "" || o.sent == nil || o.confirmed {
+			continue
+		}
+		raw, ok := vals[o.outM]
+		if !ok || raw == nil {
+			continue
+		}
+		if img, err := iolink.Image(o.spec.PDOut.Form, raw, o.dev.Out.Octets()); err == nil && bytes.Equal(img, o.sent) {
+			o.confirmed, o.unconfirmed = true, 0
+			continue
+		}
+		if o.unconfirmed++; o.unconfirmed == unconfirmedReads {
+			slog.Warn("iolink: the master does not show the process data out handed to it; the port's valid flag stays false",
+				"port", o.Name, "master", o.Master, "number", o.Num, "reads", o.unconfirmed)
+		}
+	}
 }
 
 func (ps *ports) clear(dst nio.Values) {
@@ -501,6 +532,7 @@ func (ps *ports) newAssembly() func(nio.Values) {
 		for _, p := range fresh {
 			p.take(vals)
 		}
+		ps.confirmLocked(vals)
 	}
 }
 
@@ -522,6 +554,19 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 				out = map[string]nio.Quality{}
 			}
 			out[p.Name] = q
+		}
+	}
+	for _, o := range ps.out {
+		if o == nil || o.sent == nil || o.confirmed || o.unconfirmed < unconfirmedReads {
+			continue
+		}
+		// The master has not shown the image handed to it: what the port
+		// drives is not what the program set (#1545).
+		if out == nil {
+			out = map[string]nio.Quality{}
+		}
+		if q, said := out[o.Name]; !said || q == nio.Good {
+			out[o.Name] = nio.Stale
 		}
 	}
 	return out
@@ -586,9 +631,20 @@ type portOut struct {
 	// that had it false.
 	rearmSeen, rearmPrev bool
 	started              bool // a push has been seen: see push
-	pending              bool // the image is going out this call: the valid flag follows the next
 	valid                bool // the valid flag last handed to the master
+	// sent is the image last handed to the master, confirmed once the
+	// master's own read of its pd-out shows it (ports.confirm); unconfirmed
+	// counts the reads since that did not. The flag goes true only over a
+	// confirmed image (#1545): never by the order of two writes.
+	sent        []byte
+	confirmed   bool
+	unconfirmed int
 }
+
+// unconfirmedReads is how many of the master's reads may not show an image
+// handed to it before the port's quality says so (not Good) and a warning is
+// logged: a refused or failed write, or a master that does not take it.
+const unconfirmedReads = 3
 
 func newPortOut(p *portDev) *portOut {
 	if p.dev.Out == nil {
@@ -648,21 +704,25 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 			fail(fmt.Errorf("%s: %w", o.Name, err))
 		} else {
 			into[o.outC] = carrier
+			if !bytes.Equal(plan.Image, o.sent) {
+				o.sent, o.confirmed, o.unconfirmed = append([]byte(nil), plan.Image...), false, 0
+			}
 		}
 	}
+	if !plan.Valid {
+		o.sent, o.confirmed, o.unconfirmed = nil, false, 0
+	}
 	if o.outValidC != "" {
-		// The image first, the flag one push later: the master must hold
-		// the new image before it is told the image is valid.
+		// The flag goes true only once the master's own read shows the image
+		// it covers (ports.confirm): a write refused, failed, or sent in one
+		// request with the flag in whatever order never lets the flag go
+		// true over the master's old image (#1545). It goes false at once.
 		switch {
 		case !plan.Valid:
-			o.pending, o.valid = false, false
-		case firstPush:
-			// the image is held back (above): the flag waits for it
+			o.valid = false
 		case o.valid:
-		case o.pending:
+		case o.confirmed:
 			o.valid = true
-		default:
-			o.pending = true
 		}
 		into[o.outValidC] = o.valid
 	}
