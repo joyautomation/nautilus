@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/alarm"
+	"github.com/joyautomation/nautilus/devbind"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/modbus/slave"
@@ -254,6 +255,7 @@ func TestDeviceCommandsMembersBindAsTags(t *testing.T) {
 					fsys["profiles/"+e.Name()] = &fstest.MapFile{Data: raw}
 				}
 			}
+			var portOut []devbind.PortOutPath
 			bindings := func(mode string) []string {
 				src := fsys["nautilus.yaml"].Data
 				fs2 := fstest.MapFS{}
@@ -267,9 +269,13 @@ func TestDeviceCommandsMembersBindAsTags(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", mode, err)
 				}
+				if mode == "members" {
+					portOut = m.DeviceSet().PortOutPaths()
+				}
 				return bindingLines(t, fs2, m)
 			}
-			tags, members := bindings("tags"), bindings("members")
+			members := bindings("members")
+			tags := withoutPortOutCommands(bindings("tags"), portOut)
 			if len(tags) < 2 {
 				t.Fatalf("the test sees no bindings: %q", tags)
 			}
@@ -278,6 +284,26 @@ func TestDeviceCommandsMembersBindAsTags(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withoutPortOutCommands drops from tags mode's lines the writable bindings
+// of an IO-Link master's ports' process data out and valid flag: members
+// mode has no such master command (#1458 slice 16, ruling A), a port with a
+// device writes them through its gate. Everything else binds the same.
+func withoutPortOutCommands(lines []string, paths []devbind.PortOutPath) []string {
+	drop := map[string]bool{}
+	for _, p := range paths {
+		drop[strings.ReplaceAll(p.Path, ".Cmd.", "_")] = true
+	}
+	var out []string
+	for _, l := range lines {
+		f := strings.Fields(l)
+		if len(f) > 1 && f[0] == "opcua" && drop[f[1]] && strings.Contains(l, " w=true ") {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // bindingLines are the bindings the manifest's drivers would poll and
@@ -511,6 +537,9 @@ devices:
 	}
 	tags, members := lines(""), lines("device-commands: members\n")
 	joined := strings.Join(tags, "\n")
+	// Ruling A of slice 16: no port's process data out is a master command
+	// in members mode.
+	tags = withoutPortOutCommands(tags, []devbind.PortOutPath{{Path: "A.Cmd.Port1_Pdout"}, {Path: "B.Cmd.Port1_Pdout"}})
 	if !strings.Contains(joined, "Sign") || !strings.Contains(joined, "SignAndEncrypt") || !strings.Contains(joined, "Second") {
 		t.Fatalf("the premise: tags mode shows both sections and the param:\n%s", joined)
 	}
