@@ -36,8 +36,10 @@ const migrateUsage = `usage: naut devices migrate [-dry-run] [dir]
 Switch nautilus.yaml's devices: rows from command tags (PUMP_ControlWord) to
 Cmd members (PUMP.Cmd.ControlWord): sets device-commands: members and
 rewrites every use of a command in the project's ST, ladder, FBD and SFC
-sources, acceptance suites, HMI and mimic files, alarm files and nautilus.yaml
-lists. It prints what it changed, and what lives outside the project.
+sources and its YAML and JSON files (acceptance suites, HMI and mimic files,
+alarm files, nautilus.yaml lists). Files in other languages and files git does
+not track are only listed. It prints what it changed, and what lives outside
+the project.
 
   -dry-run   print the changes as a diff and the report, and write nothing
 
