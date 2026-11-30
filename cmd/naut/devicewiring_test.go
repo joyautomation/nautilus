@@ -87,27 +87,16 @@ func TestRenderedWiringDecodesToTheProducedWiring(t *testing.T) {
 // -wiring` prints, pasted into a project with no devices:, load and compile
 // the same program as device-commands: members does.
 func TestRenderedWiringLeavesTheProfile(t *testing.T) {
+	// The example is migrated: device-commands: members, its program and suite
+	// already name the Cmd members.
 	copyEx := func(dir string) {
 		if err := os.CopyFS(dir, os.DirFS("../../examples/device-library")); err != nil {
-			t.Fatal(err)
-		}
-		skid, _ := os.ReadFile(dir + "/skid.st")
-		s := string(skid)
-		for _, c := range []string{"PUMP_ControlWord", "PUMP_Reference1", "VALVE_Relay1"} {
-			dev, pt, _ := strings.Cut(c, "_")
-			s = strings.ReplaceAll(s, c, dev+".Cmd."+pt)
-		}
-		if err := os.WriteFile(dir+"/skid.st", []byte(s), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		os.Remove(dir + "/skid_test.yaml")
 	}
 	members := t.TempDir()
 	copyEx(members)
-	y, _ := os.ReadFile(members + "/nautilus.yaml")
-	if err := os.WriteFile(members+"/nautilus.yaml", []byte("device-commands: members\n"+string(y)), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	var out bytes.Buffer
 	if code := runDevicesRender([]string{"-wiring", members}, &out); code != 0 {
@@ -126,8 +115,8 @@ func TestRenderedWiringLeavesTheProfile(t *testing.T) {
 	if err := os.WriteFile(left+"/device_types.st", []byte(text[i:j]), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	y, _ = os.ReadFile(left + "/nautilus.yaml")
-	manifest := string(y)
+	y, _ := os.ReadFile(left + "/nautilus.yaml")
+	manifest := strings.Replace(string(y), "device-commands: members\n", "", 1)
 	d := strings.Index(manifest, "\ndevices:\n") + 1
 	e := strings.Index(manifest, "\ntags:\n") + 1
 	manifest = manifest[:d] + manifest[e:] + "\n" + text[k:]
