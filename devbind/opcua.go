@@ -228,6 +228,18 @@ func (w *OPCUADriver) WriteOutputs(vals nio.Values) error {
 	return w.ports.write(w.Driver, vals)
 }
 
+// OutputsWanted is the driver's own ask (io.OutputsRequester), and also
+// true while a port has something only a push carries (ports.wantsPush):
+// its valid flag one push behind its image, or an image its identity check
+// armed it with between pushes.
+func (w *OPCUADriver) OutputsWanted() bool {
+	own := w.Driver.OutputsWanted()
+	if w.ports == nil {
+		return own
+	}
+	return w.ports.wantsPush() || own
+}
+
 // Warnings are the driver's own, plus each namespace the device is bound
 // to by index alone.
 func (w *OPCUADriver) Warnings() []string {
