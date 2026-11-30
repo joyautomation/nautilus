@@ -42,6 +42,9 @@ func (n *Node) scanAndPublish() {
 		n.mu.Unlock()
 		return
 	}
+	// Whether what this tick builds can go out live: an instance whose
+	// quality the host may not hold is stated again only on such a tick.
+	n.tickLive = n.liveLocked() && n.hostDeliverableLocked() && n.cli.IsConnectionOpen()
 	msgs, deviceEvents, rebirth := n.publishPassLocked(time.Now())
 	if rebirth {
 		n.mu.Unlock()
@@ -75,6 +78,15 @@ func (n *Node) scanAndPublish() {
 	if deliverable {
 		sent, _ := n.publishRecords(msgs)
 		msgs = msgs[sent:]
+	}
+	// What is left did not go out live: dropped, or buffered to replay as
+	// history. An instance in it may carry a quality change the host never
+	// saw, and with no value moving nothing would send it again, so the
+	// next tick that can deliver states it once more (quality.go).
+	if len(msgs) > 0 && len(n.instances) > 0 {
+		n.mu.Lock()
+		n.unsureLocked(msgs)
+		n.mu.Unlock()
 	}
 	// Not when the gate closed during the tick: what it sampled is not
 	// live, and buffered it would replay later as history.
@@ -259,6 +271,13 @@ func (n *Node) drainStoreForward() bool {
 	}
 	if left := n.sf.len(); left > 0 {
 		n.log.Info("sparkplug: store-forward draining", "remaining", left)
+	} else if sent > 0 && len(n.instances) > 0 {
+		// The backlog is out. Its history may carry an older member
+		// quality than the instance has now, and a host may apply it, so
+		// every instance is stated live once more (quality.go).
+		n.mu.Lock()
+		n.restateLocked()
+		n.mu.Unlock()
 	}
 	return true
 }
@@ -328,7 +347,7 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 		if inst {
 			qs = n.tickQ[rk]
 		}
-		if !n.tagRBE[name].shouldPublishSample(st, s, now) && !(inst && qualityMoved(st, qs)) {
+		if !n.tagRBE[name].shouldPublishSample(st, s, now) && !(inst && qualityMoved(st, qs, n.tickLive)) {
 			continue
 		}
 		v := s.Value
@@ -358,7 +377,7 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			out = append(out, m)
 		}
 		st.record(v, s.Gen, now)
-		st.q = qs
+		st.q, st.qUnsure = qs, false // unsure again if it does not go out live
 	}
 	return out
 }

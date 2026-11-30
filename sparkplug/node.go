@@ -84,6 +84,9 @@ type Node struct {
 	// instances and tickQ, rebuilt with the shape (refreshShapeLocked) so a
 	// tick does not fold names. Under n.mu.
 	instName map[string]string
+	// tickLive: the tick in progress can deliver live (see scanAndPublish).
+	// Under n.mu.
+	tickLive bool
 	writable []string // WithWritable patterns; empty = every write refused
 	id       Identity // SetIdentity: the auth: block's policy and the journal (identity.go); under n.mu
 	needID   bool     // WithIdentityRequired: no command write without an Identity

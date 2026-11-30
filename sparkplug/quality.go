@@ -2,6 +2,7 @@ package sparkplug
 
 import (
 	"maps"
+	"strings"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
@@ -133,7 +134,42 @@ func qualityOf(qs map[string]nio.Quality, path string) nio.Quality {
 
 // qualityMoved reports whether an instance's member qualities differ from
 // those it last published with: a member going stale, or coming back, is a
-// change a host must see even when no value moved.
-func qualityMoved(st *rbeState, qs map[string]nio.Quality) bool {
-	return !maps.Equal(st.q, qs)
+// change a host must see even when no value moved. live is whether this
+// tick can deliver: one that cannot leaves an unsure state for the next
+// that can, so a primary host that stays offline is not handed the same
+// instance every tick.
+func qualityMoved(st *rbeState, qs map[string]nio.Quality, live bool) bool {
+	return st.qUnsure && live || !maps.Equal(st.q, qs)
+}
+
+// unsureLocked marks every instance a record carries as not known to the
+// host (rbeState.qUnsure): flattened members name their instance by the
+// part before the first "/". Caller holds n.mu.
+func (n *Node) unsureLocked(recs []sfRecord) {
+	for _, r := range recs {
+		for _, m := range r.metrics {
+			name := m.Name
+			if n.flatten {
+				name, _, _ = strings.Cut(name, "/")
+			}
+			if _, inst := n.instName[name]; !inst {
+				continue
+			}
+			if st := n.rbeState[name]; st != nil {
+				st.qUnsure = true
+			}
+		}
+	}
+}
+
+// restateLocked marks every instance unsure (rbeState.qUnsure), so the
+// next tick that can deliver states each one live: after a store-and-forward
+// replay, whose history may carry an older quality than the host must show.
+// Caller holds n.mu.
+func (n *Node) restateLocked() {
+	for name := range n.instName {
+		if st := n.rbeState[name]; st != nil {
+			st.qUnsure = true
+		}
+	}
 }

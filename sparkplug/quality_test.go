@@ -576,3 +576,166 @@ func TestDeviceLeftWithoutTagsKeepsItsHealth(t *testing.T) {
 		t.Errorf("unhealthy: %q, want the DDEATH", got)
 	}
 }
+
+// ── a quality change that did not go out live (Fable review of #1533) ──
+
+func deliverBoth(t *testing.T, n *Node, rt *runtime.Runtime, d *qDriver) {
+	t.Helper()
+	d.deliver("P101", 10, true, 1)
+	d.deliver("P102", 10, true, 1)
+	rt.Scan()
+	rt.Scan()
+	tickWithin(t, n, 2*time.Second)
+	tickWithin(t, n, 2*time.Second)
+}
+
+// liveNDATA is the NDATAs after base that went out live (not historical).
+func liveNDATA(t *testing.T, fc *fakeClient, base int) []fakePub {
+	t.Helper()
+	var out []fakePub
+	for _, p := range fc.published("NDATA")[base:] {
+		if _, hist := decodeSeq(t, p); !hist {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func wantStaleP101(t *testing.T, label string, p fakePub) {
+	t.Helper()
+	ms := wireMetrics(t, p.payload)
+	for _, m := range []string{".Speed", ".Running", ".St.Code", ".Levels"} {
+		wantQ(t, label, ms, "P101"+m, qualityStale, false)
+	}
+}
+
+// The NDATA carrying the drop times out: the next tick that can deliver
+// sends the instance again with its Quality, though no value moved.
+func TestALostQualityPublishIsSentAgain(t *testing.T) {
+	n, fc, rt, d := qualityRig(t)
+	n.tokenTimeout = 50 * time.Millisecond
+	deliverBoth(t, n, rt, d)
+	base := len(fc.published("NDATA"))
+	d.drop("P101", nio.Stale)
+	fc.set(true, true) // the publish hangs
+	tickWithin(t, n, 2*time.Second)
+	fc.set(true, false)
+	tickWithin(t, n, 2*time.Second)
+	got := fc.published("NDATA")
+	if len(got) != base+2 {
+		t.Fatalf("%d NDATA after the lost one, want 1 sent again", len(got)-base-1)
+	}
+	wantStaleP101(t, "sent again", got[base+1])
+	tickWithin(t, n, 2*time.Second)
+	if now := len(fc.published("NDATA")); now != base+2 {
+		t.Errorf("delivered, it was sent %d more times", now-base-2)
+	}
+}
+
+// The primary host is offline when a connection drops: nothing goes out
+// live (store-and-forward or not), the buffer takes the change once rather
+// than every tick, and once the host is back the instance is stated live
+// with its Quality. With store-and-forward the history replays first and
+// the live statement comes after it.
+func TestQualityChangedWhileTheHostIsOfflineReachesItLive(t *testing.T) {
+	for _, sf := range []bool{false, true} {
+		var opts []Option
+		if sf {
+			opts = append(opts, WithStoreForward(100))
+		}
+		n, fc, rt, d := qualityRig(t, opts...)
+		deliverBoth(t, n, rt, d)
+		n.mu.Lock()
+		n.cfg.PrimaryHostID = "host"
+		n.hostOnline = false
+		n.mu.Unlock()
+		base := len(fc.published("NDATA"))
+		d.drop("P101", nio.Stale)
+		for range 4 {
+			tickWithin(t, n, 2*time.Second)
+		}
+		if got := len(fc.published("NDATA")) - base; got != 0 {
+			t.Fatalf("sf=%v: %d NDATA while the host is offline", sf, got)
+		}
+		if sf {
+			if l := n.sf.len(); l != 1 {
+				t.Errorf("sf=%v: the buffer holds %d records after 4 offline ticks, want the change once", sf, l)
+			}
+		}
+		n.mu.Lock()
+		n.hostOnline = true
+		n.mu.Unlock()
+		for range 3 {
+			tickWithin(t, n, 2*time.Second)
+		}
+		live := liveNDATA(t, fc, base)
+		if len(live) == 0 {
+			t.Fatalf("sf=%v: the host was never told live that P101 is stale", sf)
+		}
+		wantStaleP101(t, "live after the host returned", live[len(live)-1])
+		all := fc.published("NDATA")[base:]
+		if _, hist := decodeSeq(t, all[len(all)-1]); hist {
+			t.Errorf("sf=%v: history replayed after the last live statement", sf)
+		}
+	}
+}
+
+// A backlog longer than one drain batch replays over several ticks, after
+// the first live statement. Once it is out, the instance is stated live
+// again, so the last thing the host saw is the live quality, not history.
+func TestQualityIsStatedAgainAfterALongReplay(t *testing.T) {
+	n, fc, rt, d := qualityRig(t, WithStoreForward(500))
+	deliverBoth(t, n, rt, d)
+	n.mu.Lock()
+	n.cfg.PrimaryHostID = "host"
+	n.hostOnline = false
+	n.mu.Unlock()
+	base := len(fc.published("NDATA"))
+	d.drop("P101", nio.Stale)
+	for i := range 70 { // a sibling moves every tick: 70 records buffered
+		if errs := rt.Tags().Write([]runtime.WriteOp{{Path: "P102.RunHours", Value: float64(i)}}); errs[0] != nil {
+			t.Fatal(errs[0])
+		}
+		tickWithin(t, n, 2*time.Second)
+	}
+	if l := n.sf.len(); l < 60 {
+		t.Fatalf("setup: %d records buffered, want a backlog past one batch", l)
+	}
+	n.mu.Lock()
+	n.hostOnline = true
+	n.mu.Unlock()
+	for range 5 {
+		tickWithin(t, n, 2*time.Second)
+	}
+	if l := n.sf.len(); l != 0 {
+		t.Fatalf("%d records still buffered", l)
+	}
+	all := fc.published("NDATA")[base:]
+	last := all[len(all)-1]
+	if _, hist := decodeSeq(t, last); hist {
+		t.Fatalf("the last NDATA is history: the replay ended after the live statement")
+	}
+	wantStaleP101(t, "after the replay", last)
+}
+
+// Flattened, a lost publish of a member's quality is sent again too: the
+// member metric names its instance before the first "/".
+func TestALostFlattenedQualityPublishIsSentAgain(t *testing.T) {
+	n, fc, rt, d := qualityRig(t, WithFlattenUDTs())
+	n.tokenTimeout = 50 * time.Millisecond
+	deliverBoth(t, n, rt, d)
+	base := len(fc.published("NDATA"))
+	d.drop("P101", nio.Stale)
+	fc.set(true, true)
+	tickWithin(t, n, 2*time.Second)
+	fc.set(true, false)
+	tickWithin(t, n, 2*time.Second)
+	got := fc.published("NDATA")
+	if len(got) != base+2 {
+		t.Fatalf("%d NDATA after the lost one, want 1 sent again", len(got)-base-1)
+	}
+	ms := wireMetrics(t, got[base+1].payload)
+	for _, m := range []string{"P101/Speed", "P101/Running", "P101/St/Code", "P101/Levels"} {
+		wantQ(t, "flat sent again", ms, m, qualityStale, false)
+	}
+}

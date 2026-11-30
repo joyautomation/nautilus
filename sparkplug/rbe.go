@@ -38,6 +38,11 @@ type rbeState struct {
 	// q is an instance's non-Good member qualities as last published
 	// (quality.go): a change to them publishes even when no value moved.
 	q map[string]nio.Quality
+	// qUnsure: the host may not hold q, because the message carrying it was
+	// not delivered live (dropped, or only buffered as history) or
+	// history replayed after it. The next tick that can deliver states the
+	// instance again.
+	qUnsure bool
 }
 
 // shouldPublishSample is shouldPublish given the tag store's write

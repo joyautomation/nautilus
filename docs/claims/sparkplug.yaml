@@ -307,7 +307,7 @@ claims:
     partial: true
     note: >-
       Covered in depth by the sparkplug-host claims file.
-  - id: SPB-026
+  - id: SPB-029
     claim: >-
       A wired instance publishes at node level, even when a connection's
       device lists it (an EtherNet/IP fill); the device keeps its other
@@ -315,7 +315,7 @@ claims:
     source: "#wired-instances-node-level-with-member-quality"
     tests:
       - go ./sparkplug TestInstanceTagsPublishAtNodeLevel
-  - id: SPB-027
+  - id: SPB-030
     claim: >-
       Each member of a wired instance that is not Good carries a Quality
       property typed Int32, birth and data alike, with the level in the
