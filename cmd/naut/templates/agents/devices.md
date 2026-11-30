@@ -5,6 +5,11 @@ profile is the device's register map (or OPC UA nodes), cited from its
 public documentation, and nautilus derives the tags, drivers, alarms and
 faceplate from it at load. `naut devices help` has the rest.
 
+- A writable point is commanded as a member of the device's struct
+  (`PUMP.Cmd.ControlWord`, read back at `PUMP.ControlWord`) when the manifest
+  says `device-commands: members`; older projects have a command tag per point
+  (`PUMP_ControlWord`). `naut check` says so, and `naut devices migrate`
+  (`-dry-run` first) moves a project over in one change.
 - Start from a built-in one: `naut devices profiles` lists them, `naut devices
   add <id>` vendors a copy into `profiles/`. That copy is the project's pin: a
   new naut never changes it, so don't edit it to match a different device;

@@ -287,6 +287,30 @@ A profile may not name a point `Cmd` (or a derived point, or a param called
 master's `ports:` keep command tags until they are produced as wiring too
 (slice 16): members mode refuses them, naming the row.
 
+**Migrating.** `naut devices migrate [-dry-run] [dir]` sets
+`device-commands: members` and rewrites every use of a command tag it can
+find: ST, ladder, FBD and SFC sources (by token, from the ST lexer: a longer
+name, a member of another struct, a comment or a string is left alone),
+acceptance suites, HMI and mimic files, alarm files and the lists in
+nautilus.yaml (exact names, wherever a YAML or JSON scalar is one; a `plant:`
+step is the virtual devices' own and stays). A name under a words key
+(`label:`, `name:`, `desc:` ...) is not a use and is listed instead. Files in
+other languages (a page, a script) and files git does not track are only
+listed, never changed; a second manifest at the top level with its own
+`devices:` rows (a `-m` manifest) is switched with it, and a folder with its
+own nautilus.yaml is another project and is skipped. It leaves alone what is not the
+controller's: `profiles/` (their simulators run in the virtual device), the
+virtual devices' file and the sources it compiles. What it cannot rewrite it
+says and does not guess: a command's name inside a declaration (a VAR or
+STRUCT block, however listed), a label, or an SFC association target stops
+the whole migration before anything is written; a longer text that mentions a command and a glob that used to
+match one are listed to look at. It prints the commands renamed, then what
+changes outside the project (Sparkplug metrics and OPC UA nodes) and what
+else moves. It refuses unless the project is a git work tree with no
+uncommitted change to a tracked file, so the migration is one commit; a
+second run changes nothing. Until a project migrates, `naut check` says once
+which command tag it still has and the member it becomes.
+
 ### 3.3 Derived points
 
 Alarms are BOOL-only, and many faults are bits of a word or a code. A
