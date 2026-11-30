@@ -1,3 +1,5 @@
+//go:build !js
+
 package wirebind
 
 import (
@@ -5,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/hw"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/wiring"
 )
@@ -22,17 +25,8 @@ import (
 // tag. The runtime rolls the instance's quality from it, so a dark agent
 // reads Bad whatever the last poll said.
 //
-// This file has no build tag: the browser runs no IT driver, so the
-// manifests are unreadable there (Env.ITTag is nil) and a fill is not
-// checked against them.
-
-// ITTag is what a manifest says about one of its struct tags.
-type ITTag struct {
-	// Type is the hw type the tag is a value of ("SwitchPort").
-	Type string
-	// Source is the manifest source that polls it.
-	Source string
-}
+// The browser runs no IT driver: it_js.go refuses an IT source in one line,
+// and none of this is linked there (the playground's size budget).
 
 // ITClaim says an instance takes a manifest tag over: the driver renames the
 // tag to Key, so its deliveries arrive under the instance's name.
@@ -40,8 +34,6 @@ type ITClaim struct {
 	Tag string // the manifest tag
 	Key string // the instance's key
 }
-
-func isITDriver(t string) bool { return t == "snmp" || t == "redfish" || t == "prometheus" }
 
 // ITClaims are the tags the instances take over on the IT-hardware driver
 // typ whose drivers: entry owns says (the entry's name, or its type when it
@@ -136,5 +128,43 @@ func (r *resolver) itClaims(ins []*Instance) {
 			}
 			taken[k] = in.Name
 		}
+	}
+}
+
+// itSource refuses a source's keys: the manifest's sources hold them.
+func (r *resolver) itSource(w *wiring.Wiring, name string, src wiring.Source) {
+	for _, k := range sortedKeys(src.Keys) {
+		r.add(w.Pos, "wiring %q: source %q gives %s:, which an IT-hardware source does not take: it shares the drivers: %s entry and its manifest, whose sources hold the address and the credentials (by name), and each fill names its tag:", w.WiringName(), name, k, src.Driver)
+	}
+}
+
+func (r *resolver) itBoth(pos wiring.Pos, wiringName, path string) {
+	r.add(pos, "wiring %q: member %q: both: on an IT-hardware source: its writes are opt-in commands with no peer-owned setpoint to read back, so use to: with readback: (arrives in #1458 slice 15b)", wiringName, path)
+}
+
+// itInstance checks an instance with an IT-hardware source: members outside
+// the fill are refused, and the fill is checked against the manifest.
+func (r *resolver) itInstance(in *wiring.Instance, out *Instance, w *wiring.Wiring) {
+	for _, m := range out.Members {
+		if m.InFill || m.Source == "" || (m.Kind != wiring.From && m.Kind != wiring.To && m.Kind != wiring.Both) {
+			continue
+		}
+		if src, ok := w.Sources[m.Source]; ok {
+			if t, _ := r.driverType(src.Driver); isITDriver(t) {
+				r.add(m.Pos, "instance %s: member %q is %s: on an IT-hardware source, outside the fill: this build brings an IT-hardware tag by the fill, one hw type (to: members arrive in #1458 slice 15b); put the member inside the fill's type", in.Name, m.Path, m.Kind)
+			}
+		}
+	}
+	r.itFill(in, out, w)
+}
+
+// itConn names the tag a connection reads and its companion.
+func (r *resolver) itConn(c *Conn, src wiring.Source, out *Instance) {
+	if out.Fill == nil || out.Fill.Source != c.Source {
+		return
+	}
+	c.Tag = fmt.Sprint(out.Fill.Keys["tag"])
+	if t, ok := r.itTag(src.Driver, c.Tag); ok {
+		c.Companion = hw.OnlineTagName(t.Source)
 	}
 }

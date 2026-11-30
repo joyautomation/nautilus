@@ -32,7 +32,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/nautilus/hw"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/wiring"
 )
@@ -302,20 +301,17 @@ func (r *resolver) fence(w *wiring.Wiring) {
 	if w.Fill != nil {
 		if src, ok := w.Sources[w.Fill.From]; ok {
 			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" && !isITDriver(typ) {
-				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP, a Sparkplug host or an IT-hardware driver (snmp, redfish, prometheus) only", name, w.Fill.From, typ)
+				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP, a Sparkplug host or an IT-hardware driver only", name, w.Fill.From, typ)
 			}
 		}
 	}
 	for _, s := range sortedKeys(w.Sources) {
 		src := w.Sources[s]
 		typ, _ := r.driverType(src.Driver)
-		if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" && !isITDriver(typ) {
-			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP, the Sparkplug host and the IT-hardware drivers only (#1458 slices 5, 9, 12, 14 and 15); %s", name, s, typ, laterSlice(typ))
-		}
 		if isITDriver(typ) {
-			for _, k := range sortedKeys(src.Keys) {
-				r.add(w.Pos, "wiring %q: source %q gives %s:, which an IT-hardware source does not take: it shares the drivers: %s entry and its manifest, whose sources hold the address and the credentials (by name), and each fill names its tag:", name, s, k, src.Driver)
-			}
+			r.itSource(w, s, src)
+		} else if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" {
+			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP, the Sparkplug host and the IT-hardware drivers only (#1458 slices 5, 9, 12, 14 and 15); %s", name, s, typ, laterSlice(typ))
 		}
 		if typ == "sparkplug-host" {
 			for _, k := range sortedKeys(src.Keys) {
@@ -347,7 +343,7 @@ func (r *resolver) fence(w *wiring.Wiring) {
 			// (a member outside the fill is refused when the instance
 			// resolves).
 			if typ, _ := r.driverType(src.Driver); isITDriver(typ) {
-				r.add(pos, "wiring %q: member %q: both: on an IT-hardware source: its writes are opt-in commands with no peer-owned setpoint to read back, so use to: with readback: (arrives in #1458 slice 15b)", name, p)
+				r.itBoth(pos, name, p)
 			} else if typ != "eip" && typ != "sparkplug-host" {
 				r.add(pos, "wiring %q: member %q: both: on a %s source arrives in a follow-up of #1458 slice 12 (Modbus once its event-command work lands, then the OPC UA client); this build binds both: on EtherNet/IP. Until then use to: with readback:", name, p, typ)
 			}
@@ -509,17 +505,7 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 			}
 		}
 	}
-	for _, m := range out.Members {
-		if m.InFill || m.Source == "" || (m.Kind != wiring.From && m.Kind != wiring.To && m.Kind != wiring.Both) {
-			continue
-		}
-		if src, ok := w.Sources[m.Source]; ok {
-			if t, _ := r.driverType(src.Driver); isITDriver(t) {
-				r.add(m.Pos, "instance %s: member %q is %s: on an IT-hardware source, outside the fill: this build brings an IT-hardware tag by the fill, one hw type (to: members arrive in #1458 slice 15b); put the member inside the fill's type", in.Name, m.Path, m.Kind)
-			}
-		}
-	}
-	r.itFill(in, out, w)
+	r.itInstance(in, out, w)
 	out.Implicit = implicitMemory(out.Members, typ)
 	out.Set = r.set(in, typ, out.Members)
 
@@ -542,11 +528,8 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 			c.Shared, c.ID = true, ""
 			c.Offline = src.OfflineAlarm
 		}
-		if isITDriver(typ) && out.Fill != nil && out.Fill.Source == s {
-			c.Tag = fmt.Sprint(out.Fill.Keys["tag"])
-			if t, ok := r.itTag(src.Driver, c.Tag); ok {
-				c.Companion = hw.OnlineTagName(t.Source)
-			}
+		if isITDriver(typ) {
+			r.itConn(&c, src, out)
 		}
 		if typ == "sparkplug-host" && out.Fill != nil && out.Fill.Source == s {
 			c.Node, c.Device = fmt.Sprint(out.Fill.Keys["node"]), ""
