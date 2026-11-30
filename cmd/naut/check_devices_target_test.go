@@ -63,3 +63,32 @@ func TestCheckWarnsOfDevicesWithoutAlarms(t *testing.T) {
 		t.Errorf("alarms: {} still warns (exit %d):\n%s", code, out)
 	}
 }
+
+// A profile's event: point in tags mode is warned about: the command is a
+// level there; members mode applies the event rules and says nothing
+// (#1538).
+func TestCheckWarnsOfAnEventPointInTagsMode(t *testing.T) {
+	prof, _ := os.ReadFile("../../devprofile/profiles/abb-acs355-fmbt21.yaml")
+	sim, _ := os.ReadFile("../../devprofile/profiles/abb-drives.st")
+	anchor := "  - { name: ControlWord,"
+	i := strings.Index(string(prof), anchor)
+	if i < 0 {
+		t.Fatal("no ControlWord point in the profile")
+	}
+	withTrip := string(prof[:i]) + `  - { name: Trip, type: BOOL, table: coil, address: 0, writable: true, event: true, desc: "a pulse", unverified: true }` + "\n" + string(prof[i:])
+	files := func(mode string) map[string]string {
+		return map[string]string{
+			"nautilus.yaml":                   "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n" + mode + "alarms: {}\ndevices:\n  - { name: CONV, profile: abb-acs355-fmbt21, endpoint: 10.0.0.9 }\n",
+			"main.st":                         "PROGRAM main\nEND_PROGRAM\n",
+			"profiles/abb-acs355-fmbt21.yaml": withTrip,
+			"profiles/abb-drives.st":          string(sim),
+		}
+	}
+	want := "CONV.Trip is event: in its profile, but device-commands: tags sends commands as levels; event rules apply only with device-commands: members (naut devices migrate)"
+	if out, _ := checkIn(t, files("")); !strings.Contains(out, want) {
+		t.Errorf("tags mode: no event warning:\n%s", out)
+	}
+	if out, _ := checkIn(t, files("device-commands: members\n")); strings.Contains(out, "is event: in its profile") {
+		t.Errorf("members mode warns:\n%s", out)
+	}
+}

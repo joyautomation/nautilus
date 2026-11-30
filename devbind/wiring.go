@@ -37,6 +37,27 @@ const CmdGroup = "Cmd"
 // CmdType is the struct type of a device type's Cmd member.
 func CmdType(typ string) string { return typ + "_Cmd" }
 
+// TagsModeWarnings are what naut check (and naut run, once at the start)
+// say about a profile point marked event: in tags mode: the command tag is a
+// level there, sent again after a force release, a gate reopen or a
+// takeover, as every tags-mode command is; the event rules (a baseline, no
+// second send, no press by a release) apply only in members mode (#1538).
+// None in members mode.
+func (s *Set) TagsModeWarnings() []string {
+	if s == nil || s.members {
+		return nil
+	}
+	var out []string
+	for _, d := range s.devices {
+		for _, pt := range d.points {
+			if pt.Event {
+				out = append(out, fmt.Sprintf("%s.%s is event: in its profile, but device-commands: tags sends commands as levels; event rules apply only with device-commands: members (naut devices migrate)", d.Name, pt.Name))
+			}
+		}
+	}
+	return out
+}
+
 // UseMembers switches the set to members mode: Tags, AlarmRows,
 // IsCommand and the driver adapters go quiet (the wiring carries them),
 // and TypesST declares the Cmd types. It refuses what the wiring does not

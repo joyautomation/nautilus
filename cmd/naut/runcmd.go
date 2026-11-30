@@ -563,6 +563,9 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 			fmt.Fprintln(os.Stderr, "auth: WARNING:", w)
 		}
 	}
+	for _, w := range proj.Devices().TagsModeWarnings() { // #1538, once per start
+		fmt.Fprintln(os.Stderr, "devices: WARNING:", w)
+	}
 	if h := os.Getenv("NAUTILUS_HISTORIAN_URL"); h != "" {
 		sopts.HistorianURL = h
 	}
