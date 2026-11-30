@@ -10,6 +10,7 @@ import (
 
 	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/sparkplug"
 )
 
 // #1458 slice 16: a master with an IO-Link port in both modes, loaded.
@@ -130,4 +131,62 @@ func TestPortRidesItsMastersSession(t *testing.T) {
 			}
 		}
 	}
+}
+
+// templatePaths lists every member path of a Template, nested ones as
+// Cmd.Item.
+func templatePaths(tm *sparkplug.Template, prefix string, out map[string]*sparkplug.Metric) {
+	for i := range tm.Metrics {
+		m := &tm.Metrics[i]
+		path := prefix + m.Name
+		out[path] = m
+		if sub, ok := m.Value.(*sparkplug.Template); ok {
+			templatePaths(sub, path+".", out)
+		}
+	}
+}
+
+// Ruling 1b of slice 16: the hidden bindings the master's session writes a
+// port's process data out through (PF1.Cmd.Port1_PdoBytes) are no member, so
+// no NBIRTH carries them; the port is a node-level instance with its Cmd
+// (Rearm included), and its members carry Quality (slice 13a).
+func TestPortBirthHasNoHiddenBinding(t *testing.T) {
+	p := firstNBirth(t, portsFS(t, true))
+	master, port := map[string]*sparkplug.Metric{}, map[string]*sparkplug.Metric{}
+	templatePaths(metricNamed(t, p, "PF1", false), "", master)
+	templatePaths(metricNamed(t, p, "LEVEL1", false), "", port)
+	for path := range master {
+		if strings.HasPrefix(path, "Cmd.") && strings.Contains(path, "_Pdo") && !strings.Contains(path, "PdoU32") {
+			t.Errorf("PF1's birth carries %s, a port's process data out as a master command", path)
+		}
+	}
+	if _, ok := master["Port1_PdoBytes"]; !ok {
+		t.Error("PF1's birth lost the read-back of port 1's process data out")
+	}
+	for _, m := range p.Metrics {
+		if strings.Contains(m.Name, "Cmd.Port") && strings.Contains(m.Name, "_Pdo") {
+			t.Errorf("the NBIRTH carries %s", m.Name)
+		}
+	}
+	for _, want := range []string{"Level", "Identity", "IdentityFault", "Cmd.Teach", "Cmd.Rearm"} {
+		if _, ok := port[want]; !ok {
+			t.Errorf("LEVEL1's birth lacks %s: %v", want, metricKeys(port))
+		}
+	}
+	quality := false
+	for _, pr := range port["Level"].Properties {
+		quality = quality || pr.Key == sparkplug.PropQuality
+	}
+	if !quality {
+		t.Error("LEVEL1.Level carries no Quality though its master never answered")
+	}
+}
+
+func metricKeys(m map[string]*sparkplug.Metric) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
