@@ -1114,8 +1114,8 @@ wiring**. It is derived at load, in memory, from the vendored copy, as now
   wiring), the plant model's `device:` key, I/O checkout evidence, the
   released-hash list (the profile format gains only the additive `event:`
   key of Q22, so no released profile's hash or `version:` moves), and the Logix and Siemens refusal.
-- **IO-Link port devices** (`ports:`) produce wiring the same way in a later
-  slice. Until then they keep today's path.
+- **IO-Link port devices** (`ports:`) produce wiring the same way (slice 16:
+  16a the runtime, 16b `naut devices migrate`; docs/design/iolink.md §6.3).
 
 ### 12.1 Migration: no silent break
 

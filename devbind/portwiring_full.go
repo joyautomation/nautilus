@@ -204,3 +204,38 @@ func (s *Set) PortOutPaths() []PortOutPath {
 	}
 	return out
 }
+
+// PortRename is a port's tags-mode name and the member that replaces it in
+// members mode (naut devices migrate renames by it).
+type PortRename struct {
+	Old, New string
+	// Event says the member is an event: command (Rearm).
+	Event bool
+}
+
+// PortRenames are the names a set's IO-Link port devices make in tags mode,
+// with their members-mode spelling: <Port>_<item> to <Port>.Cmd.<item>,
+// <Port>__Rearm to <Port>.Cmd.Rearm, <Port>__Identity and __IdentityFault to
+// <Port>.Identity and <Port>.IdentityFault. The port's struct tag and its
+// fields keep their names. Empty once the set is in members mode.
+func (s *Set) PortRenames() []PortRename {
+	if s == nil || s.members {
+		return nil
+	}
+	var out []PortRename
+	for _, d := range s.devices {
+		for _, p := range d.ports {
+			out = append(out,
+				PortRename{Old: IdentityTag(p.Name), New: p.Name + "." + PortIdentity},
+				PortRename{Old: IdentityFaultTag(p.Name), New: p.Name + "." + PortIdentityFault})
+			if p.dev.Out == nil {
+				continue
+			}
+			for _, c := range p.dev.Commands {
+				out = append(out, PortRename{Old: CommandPortTag(p.Name, c.Name), New: PortCommandKey(p.Name, c.Name)})
+			}
+			out = append(out, PortRename{Old: RearmTag(p.Name), New: PortCommandKey(p.Name, PortRearm), Event: true})
+		}
+	}
+	return out
+}

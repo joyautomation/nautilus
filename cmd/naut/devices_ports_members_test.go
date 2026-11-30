@@ -174,35 +174,6 @@ func TestPortDevicesOnTheWireBothModes(t *testing.T) {
 	}
 }
 
-// Until slice 16b renames port names, naut devices migrate refuses a
-// project with ports, naming what to rename by hand, and writes nothing;
-// naut check does not suggest it there.
-func TestMigrateRefusesPortsUntil16b(t *testing.T) {
-	dir := t.TempDir()
-	portsProjectIn(t, dir, "10.0.0.21", false)
-	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
-		t.Fatal("devices add")
-	}
-	before, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
-	errOut, code := captureStderr(t, func() int { return runDevicesMigrate([]string{dir}, io.Discard) })
-	if code == 0 {
-		t.Fatal("migrate ran on a project with ports")
-	}
-	for _, want := range []string{"slice 16b", "LEVEL1_<item> to LEVEL1.Cmd.<item>", "LEVEL1__Rearm to LEVEL1.Cmd.Rearm"} {
-		if !strings.Contains(errOut, want) {
-			t.Errorf("migrate's refusal lacks %q:\n%s", want, errOut)
-		}
-	}
-	after, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
-	if string(after) != string(before) {
-		t.Error("migrate changed the manifest before refusing")
-	}
-	out := captureStdout(t, func() int { runCheck([]string{dir}); return 0 })
-	if strings.Contains(out, "naut devices migrate") {
-		t.Errorf("check suggests migrate for a project with ports:\n%s", out)
-	}
-}
-
 // naut devices render -wiring shows a master's ports, with the note that
 // devices: rows produce them, as comments: what it offers to paste passes
 // wiring.Check on its own, never an iolink-port source written by hand.

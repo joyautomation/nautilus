@@ -69,6 +69,16 @@ func commandRenames(set *devbind.Set) []rename {
 	return out
 }
 
+// portRenames are the names the set's IO-Link port devices make in tags mode
+// and the members that replace them.
+func portRenames(set *devbind.Set) []rename {
+	var out []rename
+	for _, r := range set.PortRenames() {
+		out = append(out, rename{old: r.Old, new: r.New, event: r.Event})
+	}
+	return out
+}
+
 func renameIndex(rs []rename) map[string]string {
 	m := make(map[string]string, len(rs))
 	for _, r := range rs {
@@ -536,6 +546,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	}
 	var renames []rename
 	var portOut []devbind.PortOutPath
+	var ports []string // the IO-Link port devices
 	seen := map[string]bool{}
 	todo := 0
 	for _, mf := range manifests {
@@ -545,17 +556,20 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		if err := mf.set.MembersRefusal(); err != nil { // what members mode cannot carry yet
 			return fail("%s: %v", mf.name, err)
 		}
-		if ps := mf.set.Ports(); len(ps) > 0 {
-			// Members mode runs port devices (slice 16a), and renaming their
-			// names (<Port>_<item>, __Rearm, __Identity) arrives with 16b.
-			return fail("%s: port device %s (%s port %d): naut devices migrate renames IO-Link port devices' names with slice 16b of #1458; until then set device-commands: members by hand and rename %s_<item> to %s.Cmd.<item>, %s__Rearm to %s.Cmd.Rearm, %s__Identity and __IdentityFault to %s.Identity and .IdentityFault",
-				mf.name, ps[0].Name, ps[0].Master, ps[0].Num, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name)
-		}
 		todo++
 		portOut = append(portOut, mf.set.PortOutPaths()...)
 		noMember := map[string]bool{}
 		for _, p := range mf.set.PortOutPaths() {
 			noMember[strings.ToLower(p.Path)] = true
+		}
+		for _, r := range portRenames(mf.set) {
+			if !seen[strings.ToLower(r.old)] {
+				seen[strings.ToLower(r.old)] = true
+				renames = append(renames, r)
+			}
+		}
+		for _, p := range mf.set.Ports() {
+			ports = append(ports, p.Name)
 		}
 		for _, r := range commandRenames(mf.set) {
 			if noMember[strings.ToLower(r.new)] {
@@ -739,7 +753,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	} else if err := writeChanges(dir, changes, w); err != nil {
 		return fail("%v", err)
 	}
-	printMigrateReport(w, m, renames, notes)
+	printMigrateReport(w, m, renames, ports, notes)
 	return 0
 }
 
@@ -830,7 +844,7 @@ func setDeviceCommands(src string) (string, bool) {
 
 // printMigrateReport says what the migration renamed, what a person must
 // look at, and what changes outside the project.
-func printMigrateReport(w io.Writer, m *project.Manifest, renames []rename, notes []string) {
+func printMigrateReport(w io.Writer, m *project.Manifest, renames []rename, ports []string, notes []string) {
 	fmt.Fprintf(w, "\nCommands renamed (%d):\n", len(renames))
 	for _, r := range renames {
 		fmt.Fprintf(w, "  %s -> %s\n", r.old, r.new)
@@ -865,6 +879,15 @@ What else moves, though the struct, the alarms and the connections do not:
 		if r.event {
 			fmt.Fprint(w, "  - Releasing a force on an event command: tags mode sends event commands as levels, so a release restores a held press; members mode applies the event rules.\n")
 			break
+		}
+	}
+	if len(ports) > 0 {
+		fmt.Fprintf(w, "  - IO-Link ports (%s): the port's struct and its fields keep their names; <Port>_<item> is <Port>.Cmd.<item>, <Port>__Rearm is <Port>.Cmd.Rearm, <Port>__Identity and __IdentityFault are <Port>.Identity and <Port>.IdentityFault;\n", strings.Join(ports, ", "))
+		fmt.Fprint(w, "    the identity-fault alarm's id changes (it was the <Port>__IdentityFault tag; it is now the wiring rule on <Port>.IdentityFault), so a history series, an acknowledgement or a page that named the old id must be updated;\n")
+		fmt.Fprint(w, "    Rearm is an event now: a program that holds it TRUE presses once, and its release sends FALSE;\n")
+		fmt.Fprint(w, "    the port's quality moves to per-member keys;\n")
+		if m.Sparkplug != nil {
+			fmt.Fprint(w, "    Sparkplug: a port's instance is published at the node level, like any device.\n")
 		}
 	}
 	fmt.Fprint(w, "Run naut check and naut test, then commit the migration as one change.\n")
