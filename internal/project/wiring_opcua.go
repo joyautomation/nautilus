@@ -50,6 +50,9 @@ func (m *Manifest) sharedCompanion(c wirebind.Conn) string {
 	if c.DriverType == "sparkplug-host" {
 		return hostCompanion(c)
 	}
+	if c.DriverType == "snmp" || c.DriverType == "redfish" || c.DriverType == "prometheus" {
+		return itCompanion(c)
+	}
 	if c.DriverType != "eip" {
 		return m.sharedOPCUACompanion(c.Driver)
 	}
@@ -71,6 +74,8 @@ func sharedKind(c wirebind.Conn) string {
 		return "EtherNet/IP controller connection"
 	case "sparkplug-host":
 		return "Sparkplug host connection"
+	case "snmp", "redfish", "prometheus":
+		return "IT-hardware source"
 	}
 	return "OPC UA session"
 }
@@ -83,6 +88,8 @@ func sharedWhat(c wirebind.Conn) string {
 		return "the controller"
 	case "sparkplug-host":
 		return "the edge node"
+	case "snmp", "redfish", "prometheus":
+		return "the device"
 	}
 	return "the OPC UA server"
 }

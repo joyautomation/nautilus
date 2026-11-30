@@ -415,6 +415,41 @@ member bounds each publish to half a second: a broker connection that
 stalls is dropped and reconnected rather than delivering a write after
 the hold has refused it.
 
+## IT-hardware sources and fills
+
+A switch over SNMP, a server's BMC over Redfish, a host's exporter over
+Prometheus: the `snmp`, `redfish` and `prometheus` drivers already deliver one
+struct tag per port, fan or server, of the shared hardware types
+(`hw_types.st`). A source shares the `drivers:` entry it names and its imported
+manifest, which keeps every address, OID and credential name, so a wiring never
+holds one. A fill names one of the manifest's struct tags, and the instance
+*is* that tag. Its type extends the hardware type the tag has:
+
+```iecst
+TYPE Port : STRUCT EXTENDS SwitchPort
+END_STRUCT; END_TYPE
+```
+
+```yaml
+drivers:
+  - { name: net, type: snmp, manifest: snmp_manifest.yaml }
+wirings:
+  - type: Port
+    params: { tag: null }
+    sources: { sw: { driver: net } }
+    fill: { from: sw, tag: "{tag}" }
+instances:
+  - { name: Uplink, type: Port, params: { tag: SW1_Port01 } }
+```
+
+`Uplink.OperUp`, `Uplink.InBps` and the rest are the tag's members. The
+instance's companion is the `<id>__Online` of the manifest source that polls
+the tag, and its quality is the worst of that and the tag's own: an agent that
+stops answering reads bad even when its last poll was good. A fill takes
+`tag:` only, wraps nothing (`member:` is refused: extend the type), and fills
+each tag once. A member outside the fill, `both:`, and `to:` are refused today
+(see below).
+
 ## both: members
 
 A `both:` member is read from the device each poll and written by the
@@ -575,7 +610,7 @@ stats' `lastIOError` (`/api/state`) and the log's.
 | `both:` on Modbus and the OPC UA client | a follow-up of slice 12 |
 | an EtherNet/IP source with its own `host:` | a follow-up of slice 12 |
 | a Sparkplug host member outside the fill (a metric of its own) | a follow-up of slice 14 |
-| the IT drivers | slice 15 |
+| a command (`to:`) on an SNMP or Redfish source, and `naut snmp|redfish|prometheus import` writing wiring | slices 15b and 15c |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |
 
 On a `logix` or `siemens` target `naut check` refuses a wired instance:

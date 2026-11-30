@@ -221,6 +221,10 @@ type Conn struct {
 	// reads (its node: and device: keys), whose online companion is the
 	// instance's: "" for any other source.
 	Node, Device string
+	// Tag is the IT-hardware manifest tag a fill reads (its tag: key), and
+	// Companion the <source>__Online of the driver source that polls it
+	// ("" when the manifests could not be read).
+	Tag, Companion string
 	// Offline tunes the connection's comms-loss alarm: the instance's
 	// offline-alarm: for one it owns, the source's for a shared one. nil is
 	// the default; Off turns it off.
@@ -253,6 +257,12 @@ type Env struct {
 	Types map[string]*ir.Type
 	// Driver resolves a source's driver: to its driver type.
 	Driver func(name string) (typ string, ok bool)
+	// ITTag finds a struct tag in the manifest of an IT-hardware driver
+	// (snmp, redfish, prometheus) a source names: the hw type it has and the
+	// source of the driver's own it polls through, whose <id>__Online is the
+	// instance's companion. nil where the project cannot read the manifests
+	// (the browser); a fill is then not checked against them.
+	ITTag func(driver, tag string) (ITTag, bool)
 }
 
 // Resolve builds the set from files that wiring.Check has passed (with the
@@ -280,6 +290,7 @@ func Resolve(files []*wiring.File, env Env) (*Set, []wiring.Problem) {
 			}
 		}
 	}
+	r.itClaims(set.Instances)
 	set.Types = r.typeInfos(set.Instances)
 	return set, r.out
 }
@@ -300,16 +311,18 @@ func (r *resolver) fence(w *wiring.Wiring) {
 	name := w.WiringName()
 	if w.Fill != nil {
 		if src, ok := w.Sources[w.Fill.From]; ok {
-			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" {
-				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP or a Sparkplug host only", name, w.Fill.From, typ)
+			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" && !isITDriver(typ) {
+				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP, a Sparkplug host or an IT-hardware driver only", name, w.Fill.From, typ)
 			}
 		}
 	}
 	for _, s := range sortedKeys(w.Sources) {
 		src := w.Sources[s]
 		typ, _ := r.driverType(src.Driver)
-		if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" && typ != wiring.IOLinkPort {
-			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP and the Sparkplug host only (#1458 slices 5, 9, 12 and 14); %s", name, s, typ, laterSlice(typ))
+		if isITDriver(typ) {
+			r.itSource(w, s, src)
+		} else if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" && typ != wiring.IOLinkPort {
+			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP, the Sparkplug host and the IT-hardware drivers only (#1458 slices 5, 9, 12, 14 and 15); %s", name, s, typ, laterSlice(typ))
 		}
 		if typ == "sparkplug-host" {
 			for _, k := range sortedKeys(src.Keys) {
@@ -340,7 +353,9 @@ func (r *resolver) fence(w *wiring.Wiring) {
 			// EtherNet/IP binds both:, and a Sparkplug host inside its fill
 			// (a member outside the fill is refused when the instance
 			// resolves).
-			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" {
+			if typ, _ := r.driverType(src.Driver); isITDriver(typ) {
+				r.itBoth(pos, name, p)
+			} else if typ != "eip" && typ != "sparkplug-host" {
 				r.add(pos, "wiring %q: member %q: both: on a %s source arrives in a follow-up of #1458 slice 12 (Modbus once its event-command work lands, then the OPC UA client); this build binds both: on EtherNet/IP. Until then use to: with readback:", name, p, typ)
 			}
 		}
@@ -350,8 +365,6 @@ func (r *resolver) fence(w *wiring.Wiring) {
 // laterSlice says when a driver type's wiring arrives.
 func laterSlice(typ string) string {
 	switch typ {
-	case "snmp", "redfish", "prometheus":
-		return "the IT drivers arrive with slice 15"
 	}
 	return "other drivers arrive in later slices"
 }
@@ -503,6 +516,7 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 			}
 		}
 	}
+	r.itInstance(in, out, w)
 	out.Implicit = implicitMemory(out.Members, typ)
 	out.Set = r.set(in, typ, out.Members)
 
@@ -524,6 +538,9 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 		if sharedSource(typ, src) {
 			c.Shared, c.ID = true, ""
 			c.Offline = src.OfflineAlarm
+		}
+		if isITDriver(typ) {
+			r.itConn(&c, src, out)
 		}
 		if typ == "sparkplug-host" && out.Fill != nil && out.Fill.Source == s {
 			c.Node, c.Device = fmt.Sprint(out.Fill.Keys["node"]), ""
@@ -693,6 +710,8 @@ func sharedSource(typ string, src wiring.Source) bool {
 		return !own
 	case "sparkplug-host":
 		return true // the broker connection of the drivers: entry it names
+	case "snmp", "redfish", "prometheus":
+		return true // the sources of the drivers: entry's own manifest
 	case "eip":
 		_, host := src.Keys["host"]
 		_, ep := src.Keys["endpoint"]
