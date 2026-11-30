@@ -689,6 +689,9 @@ type portOut struct {
 	rearmSeen, rearmPrev bool
 	started              bool // a push has been seen: see push
 	valid                bool // the valid flag last handed to the master
+	failed               bool // the last push could not plan or carry the image: no ask to send it (wantsPush)
+	asked                bool // wantsPush asked since the last push: once per push
+	drop                 bool // unconfirmed with the flag up: the next push hands it false
 	// The confirmation (#1545, ports.confirmLocked): images are those
 	// handed since the port was last armed (the newest last, a few kept).
 	// shownAny: a fresh read of the master's pd-out showed one of them, and
@@ -754,7 +757,9 @@ func (o *portOut) handed(img []byte) bool {
 // next image is sent even if the driver holds it as written.
 func (o *portOut) unconfirm() {
 	o.images, o.confirmed, o.shownAny, o.since, o.misses, o.stale = nil, false, false, time.Time{}, 0, false
-	o.valid, o.refresh = false, true
+	// The flag goes false with the next push (drop), which a port then asks
+	// for (wantsPush): valid stays what was last handed to the master.
+	o.drop, o.refresh = o.valid, true
 }
 
 // clock is the time the confirmation counts its bound in.
@@ -807,6 +812,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	}
 	o.rearmSeen, o.rearmPrev = true, rv
 	plan, err := o.gate.Plan()
+	o.failed = err != nil
 	if err != nil {
 		fail(fmt.Errorf("%s: %w", o.Name, err))
 	}
@@ -816,7 +822,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	// check (a power-up, a takeover) has one ready now: it goes with the
 	// next push, a scan later.
 	firstPush := !o.started
-	o.started = true
+	o.started, o.asked = true, false
 	// The confirmation as the reads left it: a new image handed below starts
 	// a new spell, but the master already shows one the program set, so the
 	// flag may go true (an image changing faster than the master is read).
@@ -824,6 +830,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	if plan.Image != nil && o.outC != "" && !firstPush {
 		carrier, err := iolink.Carrier(o.spec.PDOut.Form, plan.Image)
 		if err != nil {
+			o.failed = true
 			fail(fmt.Errorf("%s: %w", o.Name, err))
 		} else {
 			if o.refresh {
@@ -854,12 +861,13 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		// request with the flag in whatever order never lets the flag go
 		// true over the master's old image (#1545). It goes false at once.
 		switch {
-		case !plan.Valid:
+		case !plan.Valid, o.drop:
 			o.valid = false
 		case o.valid:
 		case shown:
 			o.valid = true
 		}
+		o.drop = false
 		into[o.outValidC] = o.valid
 	}
 	return first
