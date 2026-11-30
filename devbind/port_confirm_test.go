@@ -265,7 +265,7 @@ func TestPortReconnectUnconfirms(t *testing.T) {
 // a fresh read showing any image handed in the spell confirms.
 func TestPortFastChangingImageStillArms(t *testing.T) {
 	r := newConfirmRig(t)
-	r.scan(true, levelDevice, 1, false) // baseline
+	r.scan(true, levelDevice, 1, false)  // baseline
 	r.scan(false, levelDevice, 1, false) // image 02 handed
 	r.showing = "02"
 	r.scan(false, levelDevice, 2, false) // 04 handed; the master still shows 02
