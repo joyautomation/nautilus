@@ -1,6 +1,7 @@
 package devbind
 
 import (
+	"strings"
 	"testing"
 
 	nio "github.com/joyautomation/nautilus/io"
@@ -13,9 +14,18 @@ import (
 // gate's own pd-out names is dropped too: only the gate writes those.
 func TestPortTwinWritesAreDropped(t *testing.T) {
 	s := pfMaster(t, nil)
-	twins := s.TwinTags()
-	if len(twins) != 1 || twins[0].Tag != "M_Port1_PdoU32" || twins[0].Port != "LEVEL1" || twins[0].Num != 1 {
-		t.Fatalf("twins %+v, want M_Port1_PdoU32 of LEVEL1 (port 2 has no device: its twin stays a command)", twins)
+	var names []string
+	for _, tw := range s.TwinTags() {
+		if tw.Port != "LEVEL1" || tw.Num != 1 {
+			t.Errorf("twin %+v is not LEVEL1's", tw)
+		}
+		names = append(names, tw.Tag)
+	}
+	// PdoU32, and the gate's own names (no device tag has them; a project
+	// may have declared one itself). Port 2 has no device: its points stay
+	// the master's commands.
+	if strings.Join(names, " ") != "M_Port1_PdoBytes M_Port1_PdoU32 M_Port1_PdoValid" {
+		t.Fatalf("twins %v", names)
 	}
 	ps := portsOf(t, s)
 	ps.twins = s.devices[0].twinStates()
@@ -24,8 +34,11 @@ func TestPortTwinWritesAreDropped(t *testing.T) {
 	push := func(twin any, raw any) nio.Values {
 		t.Helper()
 		v := nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(0), "LEVEL1_Lock": false, "LEVEL1__Rearm": false, "M_Port1_PdoU32": twin, "M_Port2_PdoU32": int64(9)}
+		// A tag the project declared itself, in every push as any output
+		// tag ("" its initial value).
+		v["M_Port1_PdoBytes"] = ""
 		if raw != nil {
-			v["M_Port1_PdoBytes"] = raw // a tag the project declared itself
+			v["M_Port1_PdoBytes"] = raw
 		}
 		_ = ps.write(drv, v)
 		return drv.got[len(drv.got)-1]
@@ -52,6 +65,9 @@ func TestPortTwinWritesAreDropped(t *testing.T) {
 	}
 	if st := ps.twins["M_Port1_PdoU32"]; st.dropped != 1 || !st.logged {
 		t.Errorf("dropped %d logged %v, want 1 / true", st.dropped, st.logged)
+	}
+	if st := ps.twins["M_Port1_PdoBytes"]; !st.pending || st.dropped == 0 {
+		t.Errorf("a project's own tag under the gate's pd-out name: pending %v dropped %d", st.pending, st.dropped)
 	}
 	// A wrong device: the gate has no image to send, and a project's own tag
 	// under its pd-out name still never reaches the master.

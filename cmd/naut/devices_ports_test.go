@@ -262,3 +262,39 @@ func (l *twinLog) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+// #1550, the gate's own names: a v0.23.0 project that declared
+// PF1_Port1_PdoBytes itself (as an output tag) and writes it still checks
+// (with the warning) and loads; its writes never reach the master while the
+// port's gate owns the point, the tag reads Bad, and the gate's image is
+// what the master holds.
+func TestPortDeclaredGateNameLoadsAndIsDropped(t *testing.T) {
+	var checkOut string
+	declare := func(dir string) {
+		y, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+		y = []byte(strings.Replace(string(y), "tags:\n", "tags:\n  - { name: PF1_Port1_PdoBytes, role: output, type: STRING, init: '' }\n", 1))
+		if err := os.WriteFile(filepath.Join(dir, project.ManifestName), y, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "profiles")); err == nil && checkOut == "" {
+			var code int
+			checkOut = captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
+			if code != 0 {
+				t.Fatalf("naut check refused a project that declares the gate's name:\n%s", checkOut)
+			}
+		}
+	}
+	pr, _ := startPortsWith(t, false, declare)
+	if !strings.Contains(checkOut, "warning: PF1_Port1_PdoBytes: port 1 of PF1 has a port device (LEVEL1)") {
+		t.Errorf("naut check does not warn with the fix:\n%s", checkOut)
+	}
+	waitFor(t, "the gate drives the port", func() bool { return pr.pdo() == "00" && pr.pdoValid() })
+	if err := pr.rt.Tags().SetPath("PF1_Port1_PdoBytes", "ff"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the declared tag reads Bad", func() bool { return pr.rt.TagQuality("PF1_Port1_PdoBytes") == nio.Bad })
+	time.Sleep(300 * time.Millisecond)
+	if pr.pdo() != "00" {
+		t.Errorf("the project's own write reached the master: %s", pr.pdo())
+	}
+}

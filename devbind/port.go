@@ -388,16 +388,14 @@ func portPrefix(spec *devprofile.IOLinkSpec) string {
 	return common[:end]
 }
 
-// twin is a writable point of a port that has a device, other than the pd-out
-// and the valid flag the port's gate drives (owned): the ice3's
-// Port{n}_PdoU32 writes the same process data out under another type. Tags
-// mode keeps its command tag declared, so a project that writes it still
-// loads, but the master is never sent it: only the gate writes a port's
-// process data out (#1550).
+// twin is a writable point of a port that has a device: the pd-out and the
+// valid flag the port's gate drives (owned: no device tag has them, but a
+// project may have declared one itself, as v0.23.0 let it) and any other,
+// such as the ice3's Port{n}_PdoU32, which writes the same process data out
+// under another type. Tags mode keeps such a tag declared, so a project that
+// writes it still loads, but the master is never sent it from the push:
+// only the gate writes a port's process data out (#1550).
 func (d *device) twin(point string) (*portDev, bool) {
-	if d.owned(point) {
-		return nil, false
-	}
 	n, ok := d.portOf(point)
 	if !ok {
 		return nil, false
@@ -423,8 +421,8 @@ type twinState struct {
 	logged  bool
 }
 
-// twinStates are the twins of the master's selected writable points, by
-// command tag.
+// twinStates are the twins of the master's selected writable points (the
+// gate's own pd-out and valid flag are always selected), by command tag.
 func (d *device) twinStates() map[string]*twinState {
 	var out map[string]*twinState
 	for _, pt := range d.points {
@@ -926,11 +924,6 @@ func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
 			delete(into, tag)
 		}
 		delete(into, o.rearm)
-		// Only the gate writes the port's process data out and its valid
-		// flag: a value pushed under those names (a tag a project declared
-		// itself) is dropped; the gate's own goes in below (#1550).
-		delete(into, o.outC)
-		delete(into, o.outValidC)
 	}
 	for tag, st := range ps.twins {
 		v, given := vals[tag]
