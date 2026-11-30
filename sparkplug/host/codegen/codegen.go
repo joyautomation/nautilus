@@ -86,11 +86,45 @@ type Options struct {
 	// is only legal for a single-node import (two nodes sharing one literal
 	// prefix would collide on every companion tag).
 	Prefix string
+	// Wiring (#1458 slice 14b) makes each Template instance a struct wiring
+	// instance, which fills a project TYPE from it whole, instead of tags and
+	// member bindings: OnInstance is called once per instance, and the
+	// manifest holds no binding for it. A --writable pattern that matches one
+	// of its members is refused: a to: or both: member of a Sparkplug host
+	// arrives with slice 14c.
+	Wiring     bool
+	OnInstance func(Instance)
 	// OnSkip, if set, is called once per metric or template member the
 	// generator could not bind, with a human-readable reason. `nautilus
 	// sparkplug import` prints them to stderr, the way eip import prints
 	// Output.Skipped: nothing is dropped silently.
 	OnSkip func(string)
+}
+
+// Instance is one Template instance an import with Options.Wiring turns
+// into a wiring instance: where it is read from, the definition's version
+// and parameters, and the instance's own parameter values.
+type Instance struct {
+	// Name is the instance's name, a tag of Type's wiring (the name an
+	// import without -wiring gives the template's tag).
+	Name string
+	// Node, Device and Metric say where the instance is read from.
+	Node, Device, Metric string
+	// Type is the manifest type (the Template's definition) it is an
+	// instance of.
+	Type string
+	// Version is the definition's Template version, as the edge says it.
+	Version string
+	// Params are the definition's parameters, with the instance's value.
+	Params []InstanceParam
+}
+
+// InstanceParam is one Template parameter of an instance: the definition's
+// default and the instance's value.
+type InstanceParam struct {
+	Name    string
+	Default any
+	Value   any
 }
 
 func (o Options) skip(msg string) {
@@ -252,6 +286,12 @@ type metric struct {
 	// memberUnits holds a Template metric's per-member units from the
 	// birth, by dotted member path (broker path only).
 	memberUnits map[string]string
+	// version and params are the definition's Template version and the
+	// parameters of the instance (broker path only); kinds are the kind
+	// property of each definition member, by dotted path.
+	version string
+	params  []InstanceParam
+	kinds   map[string]string
 }
 
 // buildNodes turns the harvested sites into manifest nodes, devices and
@@ -371,6 +411,10 @@ func bindings(prefix, edge, device string, mt metric, used map[string]bool,
 		opts.skip(fmt.Sprintf("%s: %s array bound read-only — array writes are not supported",
 			path, mt.typ))
 		whole = false
+	}
+
+	if opts.Wiring && isTemplate {
+		return nil, wiringInstance(prefix, edge, device, mt, leafPaths(types, mt.typ), used, opts, path)
 	}
 
 	b := host.Binding{
@@ -535,14 +579,19 @@ func collectMetrics(b host.Birth, tb *typeBuilder, opts Options) []metric {
 				where(b, mm.Name), mm.Datatype))
 			continue
 		}
-		out = append(out, metric{
+		mt := metric{
 			name:        mm.Name,
 			typ:         typ,
 			arrayLen:    arrayLen,
 			desc:        mm.PropertyString(sparkplug.PropDocumentation),
 			unit:        mm.PropertyString(sparkplug.PropEngUnit),
 			memberUnits: memberUnits(mm),
-		})
+		}
+		if t, ok := mm.Value.(*sparkplug.Template); ok && t != nil && t.TemplateRef != "" {
+			mt.version, mt.params = tb.instanceMeta(t)
+			mt.kinds = tb.memberKinds(t.TemplateRef, "", map[string]string{}, nil)
+		}
+		out = append(out, mt)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out
@@ -890,7 +939,11 @@ func (tb *typeBuilder) typeDefs() ([]host.TypeDef, error) {
 			if ft == "" {
 				continue // skipped, already reported
 			}
-			td.Fields = append(td.Fields, host.FieldDef{Name: mm.Name, Type: ft, ArrayLen: n})
+			fd := host.FieldDef{Name: mm.Name, Type: ft, ArrayLen: n}
+			if representable(ft) {
+				fd = tb.iecOf(name, mm, fd)
+			}
+			td.Fields = append(td.Fields, fd)
 		}
 		emitted[name] = true
 		out = append(out, td)
@@ -1035,14 +1088,24 @@ func TypesST(m host.Manifest) ([]byte, error) {
 	sb.WriteString("*)\n\n")
 
 	structs := make([]*stgen.StructDef, 0, len(m.Types))
+	var enums []*stgen.EnumDef
+	seenEnum := map[string]bool{}
 	for _, t := range m.Types {
 		s := stgen.Struct(t.Name)
 		for _, f := range t.Fields {
-			s.AddField(stgen.Field(f.Name, stType(f.Type, f.ArrayLen)))
+			s.AddField(stgen.Field(f.Name, fieldType(f)))
+			if len(f.Enum) > 0 && !seenEnum[f.IECType] {
+				seenEnum[f.IECType] = true
+				e := &stgen.EnumDef{Name: f.IECType}
+				for _, em := range f.Enum {
+					e.Members = append(e.Members, stgen.EnumMember{Name: em.Name, Value: em.Value})
+				}
+				enums = append(enums, e)
+			}
 		}
 		structs = append(structs, s)
 	}
-	block, err := stgen.Render(structs...)
+	block, err := stgen.RenderWith(enums, structs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1154,4 +1217,174 @@ func stType(name string, arrayLen int) stgen.Type {
 		return stgen.ArrayOf(elem, 0, arrayLen-1)
 	}
 	return elem
+}
+
+// wiringInstance hands one Template instance to Options.OnInstance, after
+// refusing a --writable (or sites) member of it: a member of a Sparkplug host
+// wiring is read-only until slice 14c, and a member the edge computes or
+// reads (kind from or expr) is no setpoint at all.
+func wiringInstance(prefix, edge, device string, mt metric, leaves []string, used map[string]bool, opts Options, path string) error {
+	for _, leaf := range leaves {
+		wanted := false
+		for _, m := range mt.members {
+			wanted = wanted || m == leaf
+		}
+		for _, p := range opts.Writable {
+			if !strings.Contains(p, host.MemberSep) {
+				continue
+			}
+			cand := mt.name + host.MemberSep + leaf
+			if selects(cand, []string{p}) || selects(qualify(device, cand), []string{p}) {
+				wanted = true
+			}
+		}
+		if !wanted {
+			continue
+		}
+		switch k := mt.kinds[leaf]; k {
+		case "from", "expr":
+			return fmt.Errorf("codegen: %s.%s: the edge says its kind is %s (it reads or computes it itself), so it is no setpoint: leave it out of --writable", path, leaf, k)
+		}
+		return fmt.Errorf("codegen: %s.%s: --writable with -wiring: writing a member of a Sparkplug host wiring (to: and both:) arrives with slice 14c of #1458; until then import without -wiring to get the member as a tag", path, leaf)
+	}
+	if opts.OnInstance != nil {
+		opts.OnInstance(Instance{
+			Name:    claim(host.TagName(prefix, device, mt.name), used),
+			Node:    edge,
+			Device:  device,
+			Metric:  mt.name,
+			Type:    mt.typ,
+			Version: mt.version,
+			Params:  mt.params,
+		})
+	}
+	return nil
+}
+
+// instanceMeta is a Template instance's definition version and its
+// parameters: the definition's default and the instance's value of each.
+func (tb *typeBuilder) instanceMeta(inst *sparkplug.Template) (string, []InstanceParam) {
+	def := tb.defs[inst.TemplateRef]
+	if def == nil {
+		return "", nil
+	}
+	vals := map[string]any{}
+	for _, p := range inst.Parameters {
+		vals[p.Name] = p.Value
+	}
+	var out []InstanceParam
+	for _, p := range def.Parameters {
+		ip := InstanceParam{Name: p.Name, Default: p.Value, Value: p.Value}
+		if v, ok := vals[p.Name]; ok && v != nil {
+			ip.Value = v
+		}
+		out = append(out, ip)
+	}
+	return def.Version, out
+}
+
+// memberKinds reads the kind property of each leaf of a definition, by dotted
+// path, descending into nested templates.
+func (tb *typeBuilder) memberKinds(ref, prefix string, out map[string]string, stack []string) map[string]string {
+	def := tb.defs[ref]
+	if def == nil {
+		return out
+	}
+	for _, s := range stack {
+		if s == ref {
+			return out
+		}
+	}
+	for _, mm := range def.Metrics {
+		path := prefix + mm.Name
+		if nested, ok := mm.Value.(*sparkplug.Template); ok && nested != nil && nested.TemplateRef != "" {
+			tb.memberKinds(nested.TemplateRef, path+host.MemberSep, out, append(stack, ref))
+			continue
+		}
+		if k := mm.PropertyString(sparkplug.PropKind); k != "" {
+			out[path] = k
+		}
+	}
+	return out
+}
+
+// ── IEC typing of a definition member ────────────────────────────────────
+
+// iecOf reads what a definition member's properties say beyond its wire
+// datatype (iecType, enum, bounds, design §11.1) and returns the field typed.
+// The properties come off the wire, so each is checked: an IEC type that does
+// not fit the datatype, an unparsable enumeration, or bounds that do not fit
+// the length the births gave, are reported and left out, and the field keeps
+// its wire type — never an import that fails or ST that does not compile.
+func (tb *typeBuilder) iecOf(owner string, mm sparkplug.Metric, f host.FieldDef) host.FieldDef {
+	iec := mm.PropertyString(sparkplug.PropIECType)
+	bounds := mm.PropertyString(sparkplug.PropBounds)
+	enum := mm.PropertyString(sparkplug.PropEnum)
+	if iec == "" && bounds == "" && enum == "" {
+		return f
+	}
+	t := f
+	t.IECType = iec
+	if enum != "" {
+		for _, part := range strings.Split(enum, ",") {
+			name, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+			n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+			if !ok || err != nil {
+				tb.opts.skip(fmt.Sprintf("template %s member %s: enum property %q is not Name=Value pairs; kept as %s", owner, mm.Name, enum, f.Type))
+				return f
+			}
+			t.Enum = append(t.Enum, host.EnumMember{Name: strings.TrimSpace(name), Value: n})
+		}
+	}
+	if bounds != "" && f.ArrayLen > 0 {
+		lo, hi, ok := strings.Cut(bounds, "..")
+		l, err1 := strconv.Atoi(strings.TrimSpace(lo))
+		h, err2 := strconv.Atoi(strings.TrimSpace(hi))
+		if !ok || err1 != nil || err2 != nil || h-l+1 != f.ArrayLen {
+			tb.opts.skip(fmt.Sprintf("template %s member %s: bounds property %q does not fit the %d elements the births gave; the array stays zero-based", owner, mm.Name, bounds, f.ArrayLen))
+		} else {
+			t.Lower = l
+		}
+	}
+	// The manifest's own check is the judge: one field of an otherwise empty
+	// manifest says whether the typing fits the datatype.
+	check := host.Manifest{Types: []host.TypeDef{{Name: "T", Fields: []host.FieldDef{t}}}}
+	if err := check.Validate(); err != nil {
+		tb.opts.skip(fmt.Sprintf("template %s member %s: iecType %q does not fit its datatype %s (%v); kept as %s", owner, mm.Name, iec, f.Type, err, f.Type))
+		return f
+	}
+	return t
+}
+
+// fieldType is a template member's ST type: the IEC type it says (INT, REAL,
+// TIME, an enumeration) over its datatype's own, and its array's bounds.
+func fieldType(f host.FieldDef) stgen.Type {
+	var elem stgen.Type
+	switch {
+	case len(f.Enum) > 0:
+		elem = stgen.Ref(f.IECType)
+	case f.IECType == "TIME":
+		elem = stgen.TIME
+	case f.IECType == "REAL":
+		elem = stgen.REAL
+	case f.IECType == "LREAL":
+		elem = stgen.LREAL
+	case f.IECType != "":
+		elem = stgen.Ref(f.IECType) // INT, DINT, ...: elementary types are named
+	default:
+		return stTypeLo(f.Type, f.ArrayLen, f.Lower)
+	}
+	if f.ArrayLen > 0 {
+		return stgen.ArrayOf(elem, f.Lower, f.Lower+f.ArrayLen-1)
+	}
+	return elem
+}
+
+// stTypeLo is stType with an array's lower bound.
+func stTypeLo(name string, arrayLen, lower int) stgen.Type {
+	t := stType(name, arrayLen)
+	if arrayLen > 0 && lower != 0 {
+		return stgen.ArrayOf(stType(name, 0), lower, lower+arrayLen-1)
+	}
+	return t
 }

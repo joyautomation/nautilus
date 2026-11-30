@@ -543,6 +543,16 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		if err != nil {
 			return nil, fmt.Errorf("driver sparkplug-host: %s: %w", d.Manifest, err)
 		}
+		if d.wired != nil {
+			// The instances reading this group (struct wiring, #1458 slice
+			// 14b): their fills' bindings join the imported manifest, which
+			// holds the Template types and the nodes a fill names.
+			add, problems := d.wired.SparkplugManifest(wiredOwns(d, d.Name), hm)
+			if err := wiring.Err(problems); err != nil {
+				return nil, fmt.Errorf("driver sparkplug-host: %w", err)
+			}
+			hm.Tags = append(hm.Tags, add...)
+		}
 		groups := d.GroupIDs
 		if len(groups) == 0 {
 			groups = []string{d.GroupID}

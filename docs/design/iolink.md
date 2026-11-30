@@ -336,9 +336,20 @@ not safe, and a port with process data out is **armed explicitly**
   by the adapter. A pulse while the device on the port is not the one
   expected is **refused**, naming the state, and changes nothing;
 - an armed port sends the program's **current** value of every item (the
-  image first and, where there is one, `pd-out-valid` true a push later,
-  so the master holds the new image before it is told it is valid), and
-  follows the program from then on. Nothing a program wrote before or
+  image first and, where there is one, `pd-out-valid` true only once a
+  read of the master's own pd-out point, answered after the image was
+  handed, shows an image the program set since the port was armed
+  (#1545). Never by the order of two writes: an image write the master
+  refused or lost keeps the flag false. In read-mode subscribe a healthy
+  subscription probe counts as such an answer (an unchanged value is never
+  notified again). The master's session going down, a new session however
+  short the outage, the driver's write gate opening again (a takeover, a
+  hold released), or the port ceasing to drive (a wrong or missing device,
+  the wait for a rearm) forgets the images at once and takes the flag down
+  until an image is shown again. Until the newest image is shown, three answers not showing it, or
+  10 s without one, make the port's quality Stale, log once, and send the
+  image again, as after every break), and follows the program from then
+  on. Nothing a program wrote before or
   during a break is replayed, and a program that holds constant values
   stalls nothing: the pulse takes the values it holds;
 - until it is armed the identity reads **`AwaitingRearm`** (4) and

@@ -237,7 +237,27 @@ fully-birthed fleet reports an empty map. A tag never named in it is Good.
   data is dropped until the next NBIRTH, or after the site sent a metric
   alias its birth never defined. The values may be frozen.
 - A binding whose site is online and has delivered its metric is `Good`
-  (omitted).
+  (omitted), unless the site itself says otherwise:
+  - a metric, or a Template member, that arrives `is_null` keeps its last
+    value and reads `Bad` until a real value arrives;
+  - a metric, or a Template member, that carries a `Quality` property
+    (Int32, the convention Sparkplug hosts such as Ignition read, and
+    nautilus's own edge writes for [wired
+    instances](/guides/sparkplug/#wired-instances-node-level-with-member-quality))
+    reads what it says. The level in the top two bits decides: a Good
+    level is `Good`; Uncertain with the substitute code (`1073742080`) is
+    `Substituted`; Bad with code 516 (`-2147483132`) is `Stale` and with
+    code 522 (`-2147483126`) `NotConnected`; every other code, Uncertain or
+    Bad, and a property that is no integer, is `Bad`. Never `Good`. Over
+    an `is_null` only `Stale` and `NotConnected` stand (anything better is
+    `Bad`: the value held is the last one).
+  - The next message that carries the metric or member without the
+    property puts it back to `Good`; one that leaves the member out keeps
+    its word. The property on a Template instance's own metric means
+    nothing (its members carry theirs).
+  - A member's word rolls up into its struct tag, the worst one (a member
+    never read, beside members that were, as `Bad`). A site that is not
+    online reads `Stale` whatever its metrics last said.
 
 Only data (read-only) bindings get a verdict. Writable bindings — plain
 outputs, member outputs, and the

@@ -174,8 +174,24 @@ func trailingComment(text, indent string) string {
 // result by compiling it. An empty input yields "". Errors on a dependency
 // cycle (IEC UDTs must be acyclic) or if the generated ST fails to compile
 // (bad identifier, dangling Ref).
-func Render(structs ...*StructDef) (string, error) {
-	if len(structs) == 0 {
+func Render(structs ...*StructDef) (string, error) { return RenderWith(nil, structs...) }
+
+// EnumDef is an IEC enumerated type, TYPE Mode : (Idle := 0, Run := 10);.
+type EnumDef struct {
+	Name    string
+	Members []EnumMember
+}
+
+// EnumMember is one named value of an EnumDef.
+type EnumMember struct {
+	Name  string
+	Value int64
+}
+
+// RenderWith is Render with enumerations: they are declared first, in the
+// order given, so a struct's field may refer to one by Ref.
+func RenderWith(enums []*EnumDef, structs ...*StructDef) (string, error) {
+	if len(structs) == 0 && len(enums) == 0 {
 		return "", nil
 	}
 	ordered, err := topoSort(structs)
@@ -184,6 +200,16 @@ func Render(structs ...*StructDef) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("TYPE\n")
+	for _, e := range enums {
+		fmt.Fprintf(&b, "  %s : (", e.Name)
+		for i, m := range e.Members {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%s := %d", m.Name, m.Value)
+		}
+		b.WriteString(");\n")
+	}
 	for _, s := range ordered {
 		b.WriteString(s.renderBody())
 	}

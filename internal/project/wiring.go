@@ -451,6 +451,10 @@ func withWired(configs, raw []DriverConfig, set *wirebind.Set) ([]DriverConfig, 
 	if err != nil {
 		return nil, err
 	}
+	out, err = withWiredSparkplug(out, set)
+	if err != nil {
+		return nil, err
+	}
 	return withWiredOPCUA(out, raw, set)
 }
 

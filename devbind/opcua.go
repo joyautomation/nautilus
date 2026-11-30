@@ -88,6 +88,14 @@ func (s *Set) WrapOPCUA(name string, d *opcua.Driver, policy, mode string) (*OPC
 		w := &OPCUADriver{Driver: d, st: newStructs([]*device{dev}, d.InputNames())}
 		if len(dev.ports) > 0 {
 			w.ports = newPorts(dev.ports)
+			// The confirmation of a port's image reads the session's own
+			// count, forget and companion (#1545).
+			w.ports.reads, w.ports.forget, w.ports.online = d.Reads, d.ForgetWritten, d.OnlineTagName()
+			// A new session or a gate that opened again (a takeover, a hold
+			// released): what the master holds is unknown, so its ports are
+			// unconfirmed (#1545).
+			epoch := func() uint64 { return d.Sessions() + d.Reopens() }
+			w.ports.session, w.ports.sessionAt = epoch, epoch()
 			w.st.inputs = append(w.st.inputs, w.ports.names()...)
 			w.warnings = append(w.warnings, portWarnings(dev.ports)...)
 		}

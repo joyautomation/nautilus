@@ -1,6 +1,7 @@
 package devbind
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/joyautomation/nautilus/devprofile"
 	nio "github.com/joyautomation/nautilus/io"
@@ -52,8 +54,9 @@ type portDev struct {
 	// <Port>.Cmd.<item>, never the tags mode's names.
 	outPt, outValidPt string
 	members           bool
-	// outM is the master's own read of the pd-out point (a from: member) and
-	// online its session's companion: the seed's source (ports.seed).
+	// outM is the master's own read of the pd-out point (a from: member):
+	// what confirms an image before the flag goes true (#1545), and the
+	// seed's source (ports.seed); online is its session's companion.
 	outM, online string
 }
 
@@ -523,12 +526,31 @@ type ports struct {
 	mu  sync.Mutex
 	in  []*portIn
 	out []*portOut
+	// What the master's driver offers the confirmation (#1545), set by its
+	// adapter (opcua.go); zero in the in-process face, whose every read is
+	// fresh and whose writes are never deduplicated:
+	//   - reads counts the master's fresh answers for a point, so a read
+	//     taken after an image was handed can be told from the held one;
+	//   - forget drops a point's last written value, so an image is sent
+	//     again although unchanged;
+	//   - online is the master's companion in a delivery (its session).
+	//   - session counts the master's sessions: a new one, however short
+	//     the outage, unconfirms.
+	reads     func(name string) uint64
+	forget    func(name string)
+	session   func() uint64
+	sessionAt uint64
+	online    string
+	now       func() time.Time
 }
 
 func newPorts(devs []*portDev) *ports {
-	ps := &ports{}
+	ps := &ports{now: time.Now}
 	for _, d := range devs {
 		po := newPortOut(d)
+		if po != nil {
+			po.ps = ps
+		}
 		ps.out = append(ps.out, po)
 		var gate *iolink.OutGate
 		if po != nil {
@@ -553,6 +575,69 @@ func (ps *ports) take(vals map[string]any) {
 	for _, p := range ps.in {
 		p.take(vals)
 	}
+	ps.confirmLocked(vals, false)
+}
+
+// confirmLocked looks for the images handed to the master in the master's
+// own read of its pd-out point (#1545). A fresh read is one answered after
+// the newest image was handed (live is the in-process face, whose every read
+// is). A fresh read showing an image handed since the unconfirmed spell
+// began lets the flag go true with the next push: the master holds a value
+// the program set since the port was armed (an image changing faster than the
+// master is read still arms). The spell closes only
+// when a fresh read shows the newest image. Until then each fresh read not
+// showing it is a miss, and unconfirmedReads misses or confirmWithin make
+// the port's quality Stale, log once, and send the image again (the driver
+// does not retry a refused or lost write). The master's session going down,
+// or a new session however short the outage, unconfirms: the flag goes false,
+// and the image must be shown again. Caller holds ps.mu.
+func (ps *ports) confirmLocked(vals map[string]any, live bool) {
+	now := ps.now()
+	down := false
+	if ps.online != "" {
+		if on, said := vals[ps.online].(bool); said && !on {
+			down = true
+		}
+	}
+	if ps.session != nil {
+		if n := ps.session(); n != ps.sessionAt {
+			down, ps.sessionAt = true, n // a new session: what it holds is unknown
+		}
+	}
+	for _, o := range ps.out {
+		if o == nil || o.outM == "" {
+			continue
+		}
+		if down || !o.gate.Drives() || !o.gate.Armed() {
+			// The session is gone, or the port stopped driving (a wrong or
+			// missing device, awaiting its rearm): forget the images now, not
+			// at the next push, which a hold or a still program may not make.
+			o.unconfirm()
+			continue
+		}
+		if len(o.images) == 0 || o.confirmed {
+			continue
+		}
+		if raw, ok := vals[o.outM]; ok && raw != nil && (live || o.fresh()) {
+			o.readsAt = o.readsNow() // each fresh read counts once
+			img, err := iolink.Image(o.spec.PDOut.Form, raw, o.dev.Out.Octets())
+			switch {
+			case err == nil && bytes.Equal(img, o.images[len(o.images)-1]):
+				o.shownAny, o.confirmed, o.since, o.misses, o.stale = true, true, time.Time{}, 0, false
+				continue
+			case err == nil && o.handed(img):
+				o.shownAny = true // the flag may rise; the spell stays open for the newest
+			}
+			o.misses++
+		}
+		if o.misses >= unconfirmedReads || !o.since.IsZero() && now.Sub(o.since) >= confirmWithin {
+			if !o.stale {
+				slog.Warn("iolink: the master does not show the process data out handed to it; the port's valid flag stays false and the image is sent again",
+					"port", o.Name, "master", o.Master, "number", o.Num, "reads", o.misses)
+			}
+			o.stale, o.refresh, o.misses, o.since = true, true, 0, now
+		}
+	}
 }
 
 func (ps *ports) clear(dst nio.Values) {
@@ -572,6 +657,7 @@ func (ps *ports) newAssembly() func(nio.Values) {
 		for _, p := range fresh {
 			p.take(vals)
 		}
+		ps.confirmLocked(vals, true) // the in-process face reads the plant live
 	}
 }
 
@@ -612,6 +698,19 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 				out = map[string]nio.Quality{}
 			}
 			out[o.identityKey()] = nio.Stale
+		}
+	}
+	for _, o := range ps.out {
+		if o == nil || !o.stale {
+			continue
+		}
+		// The master has not shown the image handed to it: what the port
+		// drives is not what the program set (#1545).
+		if out == nil {
+			out = map[string]nio.Quality{}
+		}
+		if q, said := out[o.Name]; !said || q == nio.Good {
+			out[o.Name] = nio.Stale
 		}
 	}
 	return out
@@ -676,14 +775,90 @@ type portOut struct {
 	// that had it false.
 	rearmSeen, rearmPrev bool
 	started              bool // a push has been seen: see push
-	pending              bool // the image is going out this call: the valid flag follows the next
 	valid                bool // the valid flag last handed to the master
-	sentArmed            bool // the last push handed an image (wantsPush, no valid flag)
-	failed               bool // the last push could not plan or carry the image: no ask (wantsPush)
+	failed               bool // the last push could not plan or carry the image: no ask to send it (wantsPush)
+	asked                bool // wantsPush asked since the last push: once per push
+	drop                 bool // unconfirmed with the flag up: the next push hands it false
 	// seeded (members mode): the items no program has handed hold what the
 	// master's pd-out read showed in this session (ports.seed, ruling B of
 	// slice 16); until then the port sends neither image nor flag.
 	seeded bool
+	// The confirmation (#1545, ports.confirmLocked): images are those
+	// handed since the port was last armed (the newest last, a few kept).
+	// shownAny: a fresh read of the master's pd-out showed one of them, and
+	// the flag may go true (never by the order of two writes); confirmed: it
+	// showed the newest, which closes the unconfirmed spell. readsAt is the
+	// master's read count when an image was last handed (a read past it is
+	// fresh); since starts the spell, which a new image does not restart,
+	// misses counts its fresh reads not showing the newest; stale is a spell
+	// past its bound (quality, logged), refresh has the next image sent
+	// although unchanged.
+	ps             *ports
+	images         [][]byte
+	confirmed      bool
+	readsAt        uint64
+	since          time.Time
+	misses         int
+	stale, refresh bool
+	shownAny       bool // a fresh read showed an image of the spell: the flag may rise
+}
+
+// unconfirmedReads and confirmWithin bound an unconfirmed spell: that many
+// fresh reads of the master not showing the image, or that long with none
+// at all, and the port's quality says so (Stale), a warning is logged and
+// the image is sent again.
+const (
+	unconfirmedReads = 3
+	confirmWithin    = 10 * time.Second
+	keptImages       = 8
+)
+
+// readsNow is the master's read count of its pd-out point (0 without the
+// driver's count, the in-process face).
+func (o *portOut) readsNow() uint64 {
+	if o.ps == nil || o.ps.reads == nil {
+		return 0
+	}
+	return o.ps.reads(o.outM)
+}
+
+// fresh says the master has answered its pd-out point since the newest
+// image was handed; always so without the driver's count.
+func (o *portOut) fresh() bool {
+	if o.ps == nil || o.ps.reads == nil {
+		return true
+	}
+	return o.ps.reads(o.outM) > o.readsAt
+}
+
+// handed reports whether img is one of the images handed since the port was
+// last armed (the flag can only be down after a break or a lost session,
+// which clear them, so these are the program's values since).
+func (o *portOut) handed(img []byte) bool {
+	for _, h := range o.images {
+		if bytes.Equal(h, img) {
+			return true
+		}
+	}
+	return false
+}
+
+// unconfirm forgets every confirmation: a break (the port disarmed) or the
+// master's session down. The flag goes false with the next push, and the
+// next image is sent even if the driver holds it as written.
+func (o *portOut) unconfirm() {
+	o.images, o.confirmed, o.shownAny, o.since, o.misses, o.stale = nil, false, false, time.Time{}, 0, false
+	// The flag goes false with the next push (drop), which a port then asks
+	// for (wantsPush): valid stays what was last handed to the master.
+	o.drop, o.refresh = o.valid, true
+}
+
+// clock is the time the confirmation counts its bound in.
+func (ps *ports) clock() time.Time {
+	if ps == nil || ps.now == nil {
+		return time.Now()
+	}
+	return ps.now()
 }
 
 func newPortOut(p *portDev) *portOut {
@@ -763,32 +938,52 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	// check (a power-up, a takeover) has one ready now: it goes with the
 	// next push, a scan later.
 	firstPush := !o.started
-	o.started = true
-	o.sentArmed = false
+	o.started, o.asked = true, false
+	// The confirmation as the reads left it: a new image handed below starts
+	// a new spell, but the master already shows one the program set, so the
+	// flag may go true (an image changing faster than the master is read).
+	shown := o.shownAny
 	if plan.Image != nil && o.outC != "" && !firstPush {
 		carrier, err := iolink.Carrier(o.spec.PDOut.Form, plan.Image)
 		if err != nil {
 			o.failed = true
 			fail(fmt.Errorf("%s: %w", o.Name, err))
 		} else {
+			if o.refresh {
+				if o.ps != nil && o.ps.forget != nil {
+					o.ps.forget(o.outC) // sent again, although the driver holds it as written
+				}
+				o.readsAt = o.readsNow() // a fresh read is one after this hand-over
+			}
+			o.refresh = false
 			into[o.outC] = carrier
-			o.sentArmed = true
+			if n := len(o.images); n == 0 || !bytes.Equal(o.images[n-1], plan.Image) {
+				o.images = append(o.images, append([]byte(nil), plan.Image...))
+				if len(o.images) > keptImages {
+					o.images = o.images[1:]
+				}
+				o.confirmed = false
+				if o.since.IsZero() {
+					o.since = o.ps.clock()
+				}
+				o.readsAt = o.readsNow() // a fresh read is one after this hand-over
+			}
 		}
 	}
+	// (A break forgets the images in the read that saw it: confirmLocked.)
 	if o.outValidC != "" {
-		// The image first, the flag one push later: the master must hold
-		// the new image before it is told the image is valid.
+		// The flag goes true only once the master's own read shows the image
+		// it covers (ports.confirm): a write refused, failed, or sent in one
+		// request with the flag in whatever order never lets the flag go
+		// true over the master's old image (#1545). It goes false at once.
 		switch {
-		case !plan.Valid:
-			o.pending, o.valid = false, false
-		case firstPush:
-			// the image is held back (above): the flag waits for it
+		case !plan.Valid, o.drop:
+			o.valid = false
 		case o.valid:
-		case o.pending:
+		case shown:
 			o.valid = true
-		default:
-			o.pending = true
 		}
+		o.drop = false
 		into[o.outValidC] = o.valid
 	}
 	return first

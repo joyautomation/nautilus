@@ -217,6 +217,10 @@ type Conn struct {
 	// controller connection of the drivers: entry it names, shared by every
 	// instance on it, whose companion is that driver's <name>__Online.
 	Shared bool
+	// Node and Device are the edge node and device a Sparkplug host fill
+	// reads (its node: and device: keys), whose online companion is the
+	// instance's: "" for any other source.
+	Node, Device string
 	// Offline tunes the connection's comms-loss alarm: the instance's
 	// offline-alarm: for one it owns, the source's for a shared one. nil is
 	// the default; Off turns it off.
@@ -296,16 +300,21 @@ func (r *resolver) fence(w *wiring.Wiring) {
 	name := w.WiringName()
 	if w.Fill != nil {
 		if src, ok := w.Sources[w.Fill.From]; ok {
-			if typ, _ := r.driverType(src.Driver); typ != "eip" {
-				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP only; the Sparkplug host arrives with slice 14 of struct wiring (#1458)", name, w.Fill.From, typ)
+			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" {
+				r.add(w.Pos, "wiring %q: fill: from %q, a %s driver: this build fills a type from EtherNet/IP or a Sparkplug host only", name, w.Fill.From, typ)
 			}
 		}
 	}
 	for _, s := range sortedKeys(w.Sources) {
 		src := w.Sources[s]
 		typ, _ := r.driverType(src.Driver)
-		if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != wiring.IOLinkPort {
-			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA and EtherNet/IP only (#1458 slices 5, 9 and 12); %s", name, s, typ, laterSlice(typ))
+		if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != "sparkplug-host" && typ != wiring.IOLinkPort {
+			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA, EtherNet/IP and the Sparkplug host only (#1458 slices 5, 9, 12 and 14); %s", name, s, typ, laterSlice(typ))
+		}
+		if typ == "sparkplug-host" {
+			for _, k := range sortedKeys(src.Keys) {
+				r.add(w.Pos, "wiring %q: source %q gives %s:, which a Sparkplug host source does not take: the source shares the broker connection of drivers: %s, and each fill names its node:, device: and metric:", name, s, k, src.Driver)
+			}
 		}
 		if typ == "eip" {
 			for _, k := range []string{"host", "endpoint"} {
@@ -328,7 +337,9 @@ func (r *resolver) fence(w *wiring.Wiring) {
 			continue
 		}
 		if src, ok := w.Sources[m.Source]; ok {
-			if typ, _ := r.driverType(src.Driver); typ != "eip" {
+			if typ, _ := r.driverType(src.Driver); typ == "sparkplug-host" {
+				r.add(pos, "wiring %q: member %q: both: on a Sparkplug host source arrives with slice 14c of #1458 (the command to the edge, the hold and the host's accept window together); until then bring the member in a fill as from:, and command it with a to: member of its own", name, p)
+			} else if typ != "eip" {
 				r.add(pos, "wiring %q: member %q: both: on a %s source arrives in a follow-up of #1458 slice 12 (Modbus once its event-command work lands, then the OPC UA client); this build binds both: on EtherNet/IP. Until then use to: with readback:", name, p, typ)
 			}
 		}
@@ -338,8 +349,6 @@ func (r *resolver) fence(w *wiring.Wiring) {
 // laterSlice says when a driver type's wiring arrives.
 func laterSlice(typ string) string {
 	switch typ {
-	case "sparkplug-host":
-		return "the Sparkplug host arrives with slice 14"
 	case "snmp", "redfish", "prometheus":
 		return "the IT drivers arrive with slice 15"
 	}
@@ -483,6 +492,16 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 	if w.Fill != nil {
 		r.fill(w, typ, out, subst, used)
 	}
+	for _, m := range out.Members {
+		if m.InFill || m.Source == "" || (m.Kind != wiring.From && m.Kind != wiring.To && m.Kind != wiring.Both) {
+			continue
+		}
+		if src, ok := w.Sources[m.Source]; ok {
+			if t, _ := r.driverType(src.Driver); t == "sparkplug-host" {
+				r.add(m.Pos, "instance %s: member %q is %s: on a Sparkplug host source, outside the fill: this build brings a Sparkplug host's values by the fill, one template (a follow-up of #1458 slice 14 gives a single metric its own member); put the member inside the fill's type", in.Name, m.Path, m.Kind)
+			}
+		}
+	}
 	out.Implicit = implicitMemory(out.Members, typ)
 	out.Set = r.set(in, typ, out.Members)
 
@@ -504,6 +523,12 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 		if sharedSource(typ, src) {
 			c.Shared, c.ID = true, ""
 			c.Offline = src.OfflineAlarm
+		}
+		if typ == "sparkplug-host" && out.Fill != nil && out.Fill.Source == s {
+			c.Node, c.Device = fmt.Sprint(out.Fill.Keys["node"]), ""
+			if d, ok := out.Fill.Keys["device"]; ok {
+				c.Device = fmt.Sprint(d)
+			}
 		}
 		out.Conns = append(out.Conns, c)
 	}
@@ -665,6 +690,8 @@ func sharedSource(typ string, src wiring.Source) bool {
 	case "opcua-client":
 		_, own := src.Keys["endpoint"]
 		return !own
+	case "sparkplug-host":
+		return true // the broker connection of the drivers: entry it names
 	case "eip":
 		_, host := src.Keys["host"]
 		_, ep := src.Keys["endpoint"]
