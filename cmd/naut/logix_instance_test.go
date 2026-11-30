@@ -180,8 +180,10 @@ func TestCheckLogixWarnsAboutRestartingMembers(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "warning: instance P101: "+keeps+" Start from its initial value (memory: initial), so on this target it keeps the value it had") {
 		t.Errorf("memory: initial: exit %d:\n%s", code, out)
 	}
+	// Without retain: a member written memory: retained starts over too.
 	noRetain := strings.Replace(logixInstHead, "retain: {}\n", "", 1)
-	out, code = checkIn(t, files(noRetain+logixInstWiring))
+	retainedCount := strings.Replace(logixInstWiring, "      Start: { memory: initial }\n", "      Start: { memory: initial }\n      Count: { memory: retained }\n", 1)
+	out, code = checkIn(t, files(noRetain+retainedCount))
 	if code != 0 || !strings.Contains(out, "warning: instance P101: "+keeps+" Count, Hist, Lim.Hi, Lim.Lo, Running, SpeedSP, Start from their initial values (the project has no retain: section), so on this target they keep the values they had") {
 		t.Errorf("no retain: exit %d:\n%s", code, out)
 	}
@@ -196,7 +198,7 @@ func TestCheckLogixWarnsAboutRestartingMembers(t *testing.T) {
 	if code != 0 || strings.Contains(out, keeps) {
 		t.Errorf("on nautilus: exit %d:\n%s", code, out)
 	}
-	wired := strings.Replace(logixInstWiring, "    members:\n      Start: { memory: initial }\n", "    sources:\n      drive: { driver: modbus, endpoint: 192.0.2.1 }\n    members:\n      Start: { to: drive, table: coil, address: 10 }\n", 1)
+	wired := strings.Replace(logixInstWiring, "    members:\n      Start: { memory: initial }\n", "    sources:\n      drive: { driver: modbus, endpoint: 192.0.2.1 }\n    members:\n      Start: { to: drive, table: coil, address: 10 }\n      Count: { memory: initial }\n", 1)
 	out, code = checkIn(t, files(logixInstHead+wired))
 	if code != 1 || !strings.Contains(out, "the Logix writer does not carry wiring yet (#1478)") || strings.Contains(out, keeps) {
 		t.Errorf("wired: exit %d:\n%s", code, out)

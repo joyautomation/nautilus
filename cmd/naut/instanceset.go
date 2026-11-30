@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -51,7 +52,15 @@ type setNode struct {
 // names are nil, which the writers read as "the TYPE's initial value".
 func nestSet(set map[string]any, lo func(path string) int) (map[string]any, error) {
 	root := &setNode{fields: map[string]*setNode{}}
-	for p, v := range set {
+	// In byte order a path comes before every path it is a prefix of, so a
+	// member given whole and then by member is met inside the walk.
+	paths := make([]string, 0, len(set))
+	for p := range set {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		v := set[p]
 		cur := root
 		prefix := ""
 		for _, seg := range ir.PathSegments(p) {
@@ -89,9 +98,6 @@ func nestSet(set map[string]any, lo func(path string) int) (map[string]any, erro
 				prefix += "."
 			}
 			cur, prefix = cur.fields[seg], prefix+seg
-		}
-		if cur.isLeaf || cur.fields != nil || cur.elems != nil {
-			return nil, fmt.Errorf("%s is given whole and by member", p)
 		}
 		cur.leaf, cur.isLeaf = v, true
 	}
