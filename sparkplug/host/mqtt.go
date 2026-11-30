@@ -130,6 +130,21 @@ func (d *Driver) publisher() publisher {
 	return d.pub
 }
 
+// noteLinkLoss counts a connection the broker side or the socket ended, and
+// logs it with its reason, so a link that keeps going (a stalled write on a
+// host with both: commands tears it down on purpose) is visible.
+func (d *Driver) noteLinkLoss(err error) {
+	if mut("link_loss_uncounted") {
+		return
+	}
+	d.mu.Lock()
+	d.stats.LinkLosses++
+	d.lastLoss = err.Error()
+	n := d.stats.LinkLosses
+	d.mu.Unlock()
+	d.log.Warn("host: broker link lost", "broker", d.cfg.BrokerURL, "reason", err, "losses", n)
+}
+
 func (d *Driver) setErr(err error) {
 	d.mu.Lock()
 	d.lastErr = err
@@ -387,6 +402,7 @@ func (d *Driver) connect(ctx context.Context) (mqtt.Client, <-chan struct{}, err
 		}).
 		SetConnectionLostHandler(func(_ mqtt.Client, e error) {
 			d.setErr(e)
+			d.noteLinkLoss(e)
 			lostOnce.Do(func() { close(lost) })
 		})
 	primary := d.mayPublish()

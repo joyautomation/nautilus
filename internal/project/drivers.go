@@ -228,6 +228,9 @@ func hostStatus(st sphost.Status) server.DriverStatus {
 	if group != "" {
 		detail += " · " + group
 	}
+	if st.LinkLosses > 0 {
+		detail += fmt.Sprintf(" · %d link losses", st.LinkLosses)
+	}
 	s := server.DriverStatus{
 		Kind:      "sparkplug-host",
 		Name:      st.HostID,

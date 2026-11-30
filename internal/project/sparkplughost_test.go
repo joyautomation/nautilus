@@ -7,6 +7,7 @@ package project
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -373,4 +374,17 @@ func TestSparkplugHostRebirthRequestsOffPublishesNothing(t *testing.T) {
 		v, err := drv.ReadInputs()
 		return err == nil && v["Edge1__Online"] == true && v["Edge1_ZONE1_FIT_001"] == 12.5
 	})
+}
+
+// Link losses show on the host's /api/drivers detail, and not before there
+// are any.
+func TestHostStatusDetailShowsLinkLosses(t *testing.T) {
+	st := hostStatusLike(true, 1, 1)
+	if d := hostStatus(st).Detail; strings.Contains(d, "link loss") {
+		t.Fatalf("detail %q names link losses on a healthy link", d)
+	}
+	st.LinkLosses = 3
+	if d := hostStatus(st).Detail; !strings.Contains(d, "3 link losses") {
+		t.Fatalf("detail %q does not name the 3 link losses", d)
+	}
 }
