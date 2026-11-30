@@ -348,3 +348,67 @@ func TestPortConfirmsAU32Carrier(t *testing.T) {
 		t.Errorf("a u32 read showing the image: the flag %v", got)
 	}
 }
+
+// An answer that lands between a scan's read and its push is not lost: only
+// handing an image (or sending it again) moves what "fresh" is measured from.
+func TestPortAnswerBetweenReadAndPushStillConfirms(t *testing.T) {
+	r := newConfirmRig(t)
+	r.scan(true, levelDevice, 2, false)  // baseline
+	r.scan(false, levelDevice, 2, false) // 04 handed
+	r.showing = "04"
+	// The master answers after this scan's read, before its push (the same
+	// image again: no hand-over).
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M.Port1_PdoBytes"], v["M__Online"] = r.showing, true
+	r.ps.take(v)
+	r.reads++
+	_ = r.ps.write(r.drv, nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(2), "LEVEL1_Lock": false, "LEVEL1__Rearm": false})
+	r.scan(false, levelDevice, 2, false) // the next read: that answer is fresh
+	if got := r.scan(false, levelDevice, 2, false); got["M_Port1_PdoValid"] != true {
+		t.Errorf("an answer between read and push was swallowed: the flag %v", got["M_Port1_PdoValid"])
+	}
+}
+
+// A fresh read showing an older image of the spell lets the flag rise, but
+// the spell stays open for the newest: refused, it goes Stale and is sent
+// again, with the master holding the older one.
+func TestPortOlderImageKeepsTheSpellOpen(t *testing.T) {
+	r := newConfirmRig(t)
+	r.scan(true, levelDevice, 2, false)  // baseline
+	r.scan(false, levelDevice, 2, false) // 04 handed
+	r.scan(false, levelDevice, 3, false) // 06 handed
+	r.showing = "04"                     // the master took 04, refuses 06
+	r.scan(true, levelDevice, 3, false)
+	if got := r.scan(false, levelDevice, 3, false); got["M_Port1_PdoValid"] != true {
+		t.Fatalf("an image of the spell shown: the flag %v", got["M_Port1_PdoValid"])
+	}
+	r.forgot = nil
+	for i := 0; i < unconfirmedReads; i++ {
+		r.scan(true, levelDevice, 3, false)
+	}
+	if q := r.ps.quality(map[string]nio.Quality{}, nil)["LEVEL1"]; q != nio.Stale {
+		t.Errorf("the newest image refused for %d answers: quality %v, want Stale", unconfirmedReads, q)
+	}
+	r.scan(false, levelDevice, 3, false)
+	if len(r.forgot) == 0 {
+		t.Error("the refused newest image is not sent again")
+	}
+}
+
+// A new session unconfirms even when no scan saw the companion false (an
+// outage shorter than a scan): the flag goes false until the image is shown
+// in the new session.
+func TestPortNewSessionUnconfirms(t *testing.T) {
+	r := newConfirmRig(t)
+	sessions := uint64(1)
+	r.ps.session, r.ps.sessionAt = func() uint64 { return sessions }, 1
+	r.armed(t)
+	sessions++ // a reconnect between two scans
+	if got := r.scan(false, levelDevice, 2, false); got["M_Port1_PdoValid"] != false {
+		t.Fatalf("a new session: the flag %v, want false", got["M_Port1_PdoValid"])
+	}
+	r.scan(true, levelDevice, 2, false)
+	if got := r.scan(false, levelDevice, 2, false); got["M_Port1_PdoValid"] != true {
+		t.Errorf("shown in the new session: the flag %v", got["M_Port1_PdoValid"])
+	}
+}

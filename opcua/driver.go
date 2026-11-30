@@ -216,6 +216,9 @@ type Driver struct {
 	server  serverInfo
 	pending map[string]any
 	written map[string]any
+	// sessions counts the sessions established (Sessions); live the
+	// subscription probes that found the session healthy (Reads).
+	sessions, liveProbes uint64
 
 	gateMu    sync.Mutex
 	writeGate func() bool
@@ -1220,6 +1223,7 @@ func (d *Driver) onConnect(ctx context.Context, sess *Session) {
 	}
 	d.server = info
 	d.online, d.answered, d.primed = true, false, false
+	d.sessions++
 	d.mu.Unlock()
 	sort.Strings(dropped)
 	for _, name := range dropped {
@@ -1494,17 +1498,31 @@ func (d *Driver) apply(b *binding, dv *ua.DataValue) {
 	d.snapshot[b.Name] = v
 }
 
-// Reads is how many good values the server has answered for the binding
-// name (0 for none or no such binding). ReadInputs hands the last one every
-// scan; a change of this count says a new answer came. Used by the IO-Link
-// port gate to confirm an image from a read taken after it was handed.
+// Reads counts the answers that make the binding name's value current: each
+// good value the server answered for it, and, in read-mode subscribe, each
+// probe that found the subscription healthy (a value that does not change
+// is never notified again, and a live subscription keeps the held one
+// current). 0 for none or no such binding. ReadInputs hands the last value
+// every scan; a change of this count says it is current as of later. Used by
+// the IO-Link port gate to confirm an image from a read after it was handed.
 func (d *Driver) Reads(name string) uint64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if b, ok := d.byName[name]; ok {
+		if d.readMode == ReadModeSubscribe {
+			return b.reads + d.liveProbes
+		}
 		return b.reads
 	}
 	return 0
+}
+
+// Sessions counts the sessions established since Start: a change says the
+// session was lost and made again, however short the outage.
+func (d *Driver) Sessions() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sessions
 }
 
 // ForgetWritten drops name's last handed-over value, so the next push that

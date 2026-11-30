@@ -21,7 +21,7 @@ func TestOPCUAMasterGivesItsPortsTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.ports.reads == nil || w.ports.forget == nil || w.ports.online != "M__Online" {
+	if w.ports.reads == nil || w.ports.forget == nil || w.ports.session == nil || w.ports.online != "M__Online" {
 		t.Errorf("ports: reads %v forget %v online %q", w.ports.reads != nil, w.ports.forget != nil, w.ports.online)
 	}
 }
