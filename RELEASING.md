@@ -119,6 +119,15 @@ release then ships the vote protocol, and every later version must read its
 frames, so a redundant pair's rolling upgrade keeps a leader and pages
 nobody (design, "Wire"; #1436).
 
+Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
+main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
+the named fixes on a branch off it, and open a draft PR into
+`release/v0.23.x` so CI (`ci-ok`) runs there (the ruleset covers the
+default branch only, and CI runs on pull requests and main). Tag the
+branch head on the lead's OK of that exact sha, close the PR unmerged, keep
+the branch. v0.23.1 left the vote protocol's wire version at 9, so a pair
+of v0.23.0 and v0.23.1 controllers upgrades one at a time.
+
 #1013: under the Kubernetes Lease a live I/O apply is refused at validate
 (`leaseModeRefusesKeep` in `internal/project/iokeep.go`), because a
 replica on v0.22.0 or older drops what a live apply keeps, and a
