@@ -48,8 +48,11 @@ tags:
   - { name: Teach, role: setpoint, type: BOOL, init: false }
   - { name: Mode,  role: setpoint, type: USINT, init: 0 }
   - { name: Lock,  role: setpoint, type: BOOL, init: false }
+  - { name: Seen,  role: state, type: REAL }
 `,
-		"main.st": fmt.Sprintf("PROGRAM Main\n%s := Teach;\n%s := Mode;\n%s := Lock;\nEND_PROGRAM\n", cmd("Teach"), cmd("Mode"), cmd("Lock")),
+		// Seen reads the port's struct: naut check must know its type in both
+		// modes (stproject.DeviceTypes).
+		"main.st": fmt.Sprintf("PROGRAM Main\nSeen := LEVEL1.Level;\n%s := Teach;\n%s := Mode;\n%s := Lock;\nEND_PROGRAM\n", cmd("Teach"), cmd("Mode"), cmd("Lock")),
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

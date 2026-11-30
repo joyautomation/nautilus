@@ -56,9 +56,17 @@ func TestPortIdentityAlarmAndParamsBothModes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defs, _, _, _, err := proj.alarmDefsTuned(rt)
+		defs, sys, _, _, err := proj.alarmDefsTuned(rt)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for _, s := range sys {
+			if strings.Contains(s.Def.ID, "LEVEL1") || strings.Contains(s.Def.Name, "LEVEL1") || strings.Contains(s.Def.Name, "iolink-port") {
+				t.Errorf("members %v: a comms-loss alarm of the port's own: %s %q (its master's covers it)", members, s.Def.ID, s.Def.Name)
+			}
+		}
+		if len(sys) != 1 {
+			t.Errorf("members %v: %d system alarms, want the master's comms-loss alarm alone", members, len(sys))
 		}
 		var out []seen
 		for _, d := range defs {
