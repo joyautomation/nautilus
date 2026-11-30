@@ -30,7 +30,7 @@ Other.PUMP_ControlWord := 2;
 x := PUMP_ControlWord.3 AND PUMP_Reference1;
 END_PROGRAM
 `
-	got, n, manual := rewriteSource(src, testRenames)
+	got, n, manual := rewriteSource(src, testRenames, false)
 	if len(manual) != 0 {
 		t.Fatalf("manual: %v", manual)
 	}
@@ -44,7 +44,7 @@ END_PROGRAM
 	}
 	// Ladder bodies and their declarations are tokens too.
 	ld := "PROGRAM P\nVAR_EXTERNAL\n  Req : BOOL;\nEND_VAR\nLD\n  RUNG r1 (* PUMP_ControlWord *)\n    [ Req | /Req ] ( PUMP_ControlWord )\n"
-	if got, n, _ := rewriteSource(ld, testRenames); n != 1 || !strings.Contains(got, "( PUMP.Cmd.ControlWord )") || !strings.Contains(got, "(* PUMP_ControlWord *)") {
+	if got, n, _ := rewriteSource(ld, testRenames, false); n != 1 || !strings.Contains(got, "( PUMP.Cmd.ControlWord )") || !strings.Contains(got, "(* PUMP_ControlWord *)") {
 		t.Errorf("ladder: n=%d\n%s", n, got)
 	}
 }
@@ -52,7 +52,7 @@ END_PROGRAM
 // A declaration of a command's name cannot be rewritten, and is said.
 func TestMigrateRefusesADeclaredCommand(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  PUMP_ControlWord : WORD;\nEND_VAR\nPUMP_ControlWord := 1;\nEND_PROGRAM\n"
-	_, _, manual := rewriteSource(src, testRenames)
+	_, _, manual := rewriteSource(src, testRenames, false)
 	if len(manual) != 1 || !strings.Contains(manual[0], "line 3") || !strings.Contains(manual[0], "is in a declaration") {
 		t.Errorf("manual = %v", manual)
 	}
@@ -294,13 +294,13 @@ func TestMigrateRefusesWhatCannotBecomeAMemberPath(t *testing.T) {
 		"a label":        "PROGRAM P\nCASE x OF\n  PUMP_ControlWord: y := 1;\nEND_CASE;\nEND_PROGRAM\n",
 		"an association": "PROGRAM P\nSFC\n  STEP s1 (* x *)\n    R PUMP_ControlWord;\nEND_PROGRAM\n",
 	} {
-		if _, _, manual := rewriteSource(src, testRenames); len(manual) != 1 {
+		if _, _, manual := rewriteSource(src, testRenames, false); len(manual) != 1 {
 			t.Errorf("%s: manual = %v for\n%s", what, manual, src)
 		}
 	}
 	// A use outside a declaration is still rewritten in the same file.
 	src := "PROGRAM P\nVAR\n  a : INT;\nEND_VAR\nPUMP_ControlWord := 1;\nEND_PROGRAM\n"
-	if got, n, manual := rewriteSource(src, testRenames); n != 1 || len(manual) != 0 || !strings.Contains(got, "PUMP.Cmd.ControlWord := 1;") {
+	if got, n, manual := rewriteSource(src, testRenames, false); n != 1 || len(manual) != 0 || !strings.Contains(got, "PUMP.Cmd.ControlWord := 1;") {
 		t.Errorf("after a VAR block: n=%d manual=%v\n%s", n, manual, got)
 	}
 }
@@ -343,6 +343,21 @@ func TestMigrateNeighbours(t *testing.T) {
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "neighbours")
 	write("untracked.st", "PROGRAM U\nCONV_ControlWord := 1;\nEND_PROGRAM\n")
+	write("field2.yaml", strings.Replace(string(m), "name: lib", "name: field2", 1))
+
+	// An untracked source that uses a command, and an untracked manifest, stop
+	// the migration: they would not be in the commit.
+	before := readAll(t, dir)
+	if _, code := migrate(t, dir); code == 0 {
+		t.Fatal("migrate passed an untracked file that uses a command")
+	}
+	if got := readAll(t, dir); !sameTree(got, before) {
+		t.Fatal("migrate wrote files before refusing an untracked one")
+	}
+	os.Remove(filepath.Join(dir, "untracked.st"))
+	os.Remove(filepath.Join(dir, "field2.yaml"))
+	// An untracked file that does not use one is no matter.
+	write("untracked2.st", "PROGRAM U2\nEND_PROGRAM\n")
 
 	out, code := migrate(t, dir)
 	if code != 0 {
@@ -364,19 +379,45 @@ func TestMigrateNeighbours(t *testing.T) {
 	if after["nested/x.st"] != "PROGRAM X\nCONV_ControlWord := 1;\nEND_PROGRAM\n" {
 		t.Errorf("a nested project was rewritten:\n%s", after["nested/x.st"])
 	}
-	if !strings.Contains(after["untracked.st"], "CONV_ControlWord := 1;") || !strings.Contains(out, "untracked.st:2: mentions") {
-		t.Errorf("an untracked file: %q\n%s", after["untracked.st"], out)
-	}
 	for _, n := range []string{"nautilus.yaml", "field.yaml"} {
 		if _, err := os.Stat(filepath.Join(dir, n+".migrate-tmp")); err == nil {
 			t.Errorf("a temporary file is left for %s", n)
 		}
 	}
 	// (the files migrate leaves on purpose would fail the check themselves)
-	os.Remove(filepath.Join(dir, "untracked.st"))
 	os.RemoveAll(filepath.Join(dir, "nested"))
 	var code2 int
 	if o := captureStdout(t, func() int { code2 = runCheck([]string{"-m", "field.yaml", dir}); return code2 }); code2 != 0 {
 		t.Errorf("the second manifest does not check after the migration (%d):\n%s", code2, o)
+	}
+}
+
+// The ways an SFC association can name a target, an alarm on a command, and a
+// key spelled otherwise, which migrate must refuse or replace rather than
+// leave a project that does not load.
+func TestMigrateRefusesAssociationsAndAlarmsOnCommands(t *testing.T) {
+	for what, src := range map[string]string{
+		"timed":     "PROGRAM P\nSFC\n  STEP s1\n    D PUMP_ControlWord(T#3S);\nEND_PROGRAM\n",
+		"iec form":  "PROGRAM P\nSFC\n  STEP s1\n    PUMP_ControlWord(N);\nEND_PROGRAM\n",
+		"with time": "PROGRAM P\nSFC\n  STEP s1\n    PUMP_ControlWord(D, T#3S);\nEND_PROGRAM\n",
+	} {
+		if _, _, manual := rewriteSource(src, testRenames, true); len(manual) != 1 {
+			t.Errorf("%s: manual = %v", what, manual)
+		}
+	}
+	// A call or an assignment in an SFC action body is not an association.
+	body := "PROGRAM P\nSFC\n  ACTION a1:\n    PUMP_ControlWord := 1;\n    Foo(PUMP_ControlWord);\n  END_ACTION\nEND_PROGRAM\n"
+	if _, n, manual := rewriteSource(body, testRenames, true); len(manual) != 0 || n != 2 {
+		t.Errorf("an action body: n=%d manual=%v", n, manual)
+	}
+	alarm := "alarms:\n  defs:\n    - { id: V1, tag: PUMP_ControlWord, priority: high }\n"
+	if _, _, _, unplaced, _ := rewriteData(alarm, testRenames, nil); len(unplaced) != 1 || !strings.Contains(unplaced[0], "an alarm on the command") {
+		t.Errorf("an alarm on a command: unplaced = %v", unplaced)
+	}
+	for _, key := range []string{"device-commands : tags\n", "\"device-commands\": tags\n", "device-commands: tags # old\n", "device-commands: tags\r\n"} {
+		got, ok := setDeviceCommands("name: x\n" + key + "devices:\n  - {}\n")
+		if !ok || strings.Count(got, "device-commands") != 1 || !strings.Contains(got, "device-commands: members") {
+			t.Errorf("%q: %q", key, got)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -114,7 +115,7 @@ var sfcQualifiers = map[string]bool{"N": true, "R": true, "S": true, "L": true, 
 // VAR..END_VAR or STRUCT..END_STRUCT (a declaration, however it is spaced or
 // listed), a name followed by a colon (a declaration or a label), and an SFC
 // association target.
-func rewriteSource(src string, ren map[string]string) (out string, n int, manual []string) {
+func rewriteSource(src string, ren map[string]string, sfc bool) (out string, n int, manual []string) {
 	toks, errs := st.LexErrors(src)
 	if len(errs) > 0 {
 		return src, 0, []string{fmt.Sprintf("line %d: %s (the file cannot be read as tokens)", errs[0].Pos.Line, errs[0].Msg)}
@@ -148,7 +149,10 @@ func rewriteSource(src string, ren map[string]string) (out string, n int, manual
 		case i+1 < len(toks) && toks[i+1].Type == st.TokenColon:
 			manual = append(manual, fmt.Sprintf("line %d: %s is followed by a colon (a declaration or a label): change it by hand", t.Line, t.Literal))
 			continue
-		case i > 0 && i+1 < len(toks) && toks[i-1].Type == st.TokenIdent && sfcQualifiers[strings.ToUpper(toks[i-1].Literal)] && toks[i+1].Type == st.TokenSemicolon:
+		case sfc && i+1 < len(toks) && toks[i+1].Type == st.TokenLParen && (i == 0 || toks[i-1].Type != st.TokenAssign):
+			manual = append(manual, fmt.Sprintf("line %d: %s is the target of an SFC action association (%s(...)), which takes a name, not a member path: wrap the write in an action", t.Line, t.Literal, t.Literal))
+			continue
+		case i > 0 && i+1 < len(toks) && toks[i-1].Type == st.TokenIdent && sfcQualifiers[strings.ToUpper(toks[i-1].Literal)] && (toks[i+1].Type == st.TokenSemicolon || toks[i+1].Type == st.TokenLParen):
 			manual = append(manual, fmt.Sprintf("line %d: %s is the target of an SFC action association (%s %s;), which takes a name, not a member path: wrap the write in an action", t.Line, t.Literal, toks[i-1].Literal, t.Literal))
 			continue
 		}
@@ -200,6 +204,7 @@ func rewriteData(src string, ren map[string]string, skip map[string]bool) (out s
 	offs := lineOffsets(src)
 	var edits []edit
 	var walk func(nd *yaml.Node, top bool, key string)
+	var ancestors []string // the mapping keys above the node
 	walk = func(nd *yaml.Node, top bool, key string) {
 		switch nd.Kind {
 		case yaml.DocumentNode:
@@ -217,13 +222,19 @@ func rewriteData(src string, ren map[string]string, skip map[string]bool) (out s
 					continue
 				}
 				walk(k, false, "")
+				ancestors = append(ancestors, k.Value)
 				walk(v, false, k.Value)
+				ancestors = ancestors[:len(ancestors)-1]
 			}
 		case yaml.ScalarNode:
 			val := strings.TrimSpace(nd.Value)
 			if to, ok := ren[strings.ToLower(val)]; ok {
 				if textKeys[strings.ToLower(key)] {
 					notes = append(notes, fmt.Sprintf("line %d: %s under %s: is words or a declaration, not a use: change it by hand if it means the command", nd.Line, val, key))
+					return
+				}
+				if strings.EqualFold(key, "tag") && contains(ancestors, "defs") {
+					unplaced = append(unplaced, fmt.Sprintf("line %d: an alarm on the command %s: the alarm loader takes a tag or one member of it, not Cmd.<point>; alarm what the device holds (the read-back, %s) and remove this one", nd.Line, val, strings.Replace(to, ".Cmd.", ".", 1)))
 					return
 				}
 				at, ok := migrateScalarOffset(src, offs, nd)
@@ -281,6 +292,15 @@ func mentionNotes(src string, ren map[string]string) []string {
 		}
 	}
 	return out
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 func abbreviate(s string) string {
@@ -554,7 +574,8 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 			}
 		}
 	}
-	files, untracked, err := migratable(dir, skip, gitTracked(dir))
+	tracked := gitTracked(dir)
+	files, untracked, err := migratable(dir, skip, tracked)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -565,6 +586,11 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	}
 	var changes []fileChange
 	var manual, notes []string
+	for _, mf := range manifests {
+		if tracked != nil && mf.name != project.ManifestName && !tracked[mf.name] {
+			manual = append(manual, mf.name+": a manifest with devices: rows that git does not track: track it (git add) and run migrate again, so it moves with the rest")
+		}
+	}
 	for _, pf := range files {
 		raw, err := os.ReadFile(pf.path)
 		if err != nil {
@@ -583,7 +609,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		switch strings.ToLower(filepath.Ext(pf.path)) {
 		case ".st", ".ld", ".fbd", ".sfc":
 			var man []string
-			out, n, man = rewriteSource(src, ren)
+			out, n, man = rewriteSource(src, ren, strings.EqualFold(filepath.Ext(pf.path), ".sfc"))
 			for _, l := range man {
 				manual = append(manual, rel+": "+l)
 			}
@@ -617,8 +643,17 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		if err != nil {
 			continue
 		}
-		for _, l := range mentionNotes(string(raw), ren) {
-			notes = append(notes, rel+":"+l+" (untracked or ignored by git: not changed)")
+		var uses int
+		switch strings.ToLower(filepath.Ext(rel)) {
+		case ".st", ".ld", ".fbd", ".sfc":
+			var man []string
+			_, uses, man = rewriteSource(string(raw), ren, strings.EqualFold(filepath.Ext(rel), ".sfc"))
+			uses += len(man)
+		default:
+			_, uses, _, _, _ = rewriteData(string(raw), ren, nil)
+		}
+		if uses > 0 {
+			manual = append(manual, rel+": uses a command tag, and git does not track it (untracked or ignored): track it (git add) and run migrate again, so the change is in the commit")
 		}
 	}
 	if len(manual) > 0 {
@@ -660,6 +695,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		}
 	}
 
+	sort.Strings(notes)
 	fmt.Fprintf(w, "naut devices migrate: %s\n\n", dir)
 	sort.Slice(changes, func(i, j int) bool { return changes[i].path < changes[j].path })
 	if *dry {
@@ -732,13 +768,15 @@ func writeChanges(dir string, changes []fileChange, w io.Writer) error {
 	return nil
 }
 
+var deviceCommandsKey = regexp.MustCompile(`^"?device-commands"?\s*:`)
+
 // setDeviceCommands makes the manifest say device-commands: members: it
 // replaces an existing top-level device-commands: line, else puts the line
 // before the top-level devices: key.
 func setDeviceCommands(src string) (string, bool) {
 	lines := strings.SplitAfter(src, "\n")
 	for i, l := range lines {
-		if strings.HasPrefix(l, "device-commands:") {
+		if deviceCommandsKey.MatchString(l) {
 			end := "\n"
 			if !strings.HasSuffix(l, "\n") {
 				end = ""
