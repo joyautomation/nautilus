@@ -284,8 +284,8 @@ and leaves FALSE at the device (`forceReleasedLocked`, `releaseEvent`;
 slice 10a, and tags mode ignoring it is warned about (#1538).
 A profile may not name a point `Cmd` (or a derived point, or a param called
 `name` or `desc`) while it has commands, and an IO-Link
-master's `ports:` keep command tags until they are produced as wiring too
-(slice 16): members mode refuses them, naming the row.
+master's `ports:` are produced as wiring too (slice 16, iolink.md §6.3), and
+`naut devices migrate` renames their names with the rest.
 
 **Migrating.** `naut devices migrate [-dry-run] [dir]` sets
 `device-commands: members` and rewrites every use of a command tag it can

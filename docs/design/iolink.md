@@ -387,6 +387,38 @@ checked when the ids arrive, so for up to one scan of the id points after
 a swap the new device is sent the old image; IO-Link's own validation
 and backup (a port setting on the master) is what closes that window.
 
+### 6.3 Members mode (`device-commands: members`, #1458 slice 16)
+
+A port is an instance of a wiring of its IODD's type beside its master's.
+The decode, the identity check and the gate stay in the master's port adapter;
+the wiring only places what the adapter makes. Names:
+
+| Tags mode | Members mode |
+|---|---|
+| `LEVEL1` (struct tag) | `LEVEL1` (the instance; fields keep their names) |
+| `LEVEL1__Identity`, `LEVEL1__IdentityFault` | `LEVEL1.Identity`, `LEVEL1.IdentityFault` |
+| `LEVEL1_<item>` (process data out item) | `LEVEL1.Cmd.<item>` (a level) |
+| `LEVEL1__Rearm` | `LEVEL1.Cmd.Rearm`, an **event**: a forced TRUE presses once, the release sends FALSE |
+
+The master's own `Cmd` never carries a port's process data out or its valid
+flag, listed in `ports:` or free (one TYPE per profile): a port with a device
+drives them through its gate alone, and `naut check` names the fix where a
+source writes one (`give port N a ports: entry`). Seed rule B: a port's first
+image is seeded only over a master pd-out-valid that reads TRUE in the current
+session (false: the gate starts from zero; no flag point: seeded from the
+read), and a takeover forgets it; #1545 above is the confirmation that an
+image was shown. A twin that writes the same data under another type (the
+ice3's `Port{n}_PdoU32`) is no command at all (#1550). The identity-fault alarm
+is the wiring rule on `<Port>.IdentityFault`, so its id differs from the
+`<Port>__IdentityFault` tag's; quality is reported per member; Sparkplug
+publishes the instance at node level (slice 13b).
+
+`naut devices migrate` renames these names by token, with the command tags of
+the other rows (dry run first; a second run changes nothing), and says in its
+report what changes: the alarm id, Rearm as an event, per-member quality, the
+Sparkplug placement. A raw process data out written under its master's
+command tag is refused before anything is written, with the fix.
+
 ### 6.1 Quality
 
 The port device's struct is:

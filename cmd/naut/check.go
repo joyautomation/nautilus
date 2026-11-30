@@ -727,8 +727,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 
 	// The rows still make command tags: say once, with the one to start from,
 	// that Cmd members are the way forward (device-commands: members).
-	if ds := proj.Devices(); ds.Len() > 0 && !ds.Members() && ds.MembersRefusal() == nil && len(ds.Ports()) == 0 && filepath.Base(loc.file) == project.ManifestName {
-		if rs := commandRenames(ds); len(rs) > 0 {
+	if ds := proj.Devices(); ds.Len() > 0 && !ds.Members() && ds.MembersRefusal() == nil && filepath.Base(loc.file) == project.ManifestName {
+		if rs := append(commandRenames(ds), portRenames(ds)...); len(rs) > 0 {
 			warns++
 			fmt.Printf("%s: warning: devices: rows still make command tags (%s); run `naut devices migrate` to use %s\n", loc.file, rs[0].old, rs[0].new)
 		}

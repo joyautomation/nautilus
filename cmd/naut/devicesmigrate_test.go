@@ -434,7 +434,7 @@ func TestMigrateRefusesAssociationsAndAlarmsOnCommands(t *testing.T) {
 func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 	var b bytes.Buffer
 	m := &project.Manifest{Sparkplug: &project.SparkplugConfig{}}
-	printMigrateReport(&b, m, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
+	printMigrateReport(&b, m, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil, nil)
 	out := b.String()
 	for _, want := range []string{"PUMP_ControlWord) disappear", "gains a Cmd group", "node's level", "Quality property", "__Online"} {
 		if !strings.Contains(out, want) {
@@ -442,7 +442,7 @@ func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 		}
 	}
 	b.Reset()
-	printMigrateReport(&b, &project.Manifest{}, nil, nil)
+	printMigrateReport(&b, &project.Manifest{}, nil, nil, nil)
 	if strings.Contains(b.String(), "Sparkplug") {
 		t.Errorf("a project with no sparkplug: is told of Sparkplug:\n%s", b.String())
 	}
@@ -453,12 +453,12 @@ func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
 func TestMigrateReportSaysWhatChangesForAnEventCommand(t *testing.T) {
 	const line = "Releasing a force on an event command: tags mode sends event commands as levels"
 	var b bytes.Buffer
-	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_Reset", "PUMP.Cmd.Reset", true}, {"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
+	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_Reset", "PUMP.Cmd.Reset", true}, {"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil, nil)
 	if !strings.Contains(b.String(), line) || !strings.Contains(b.String(), "so a release restores a held press; members mode applies the event rules.") {
 		t.Errorf("the report lacks the event-command line:\n%s", b.String())
 	}
 	b.Reset()
-	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil)
+	printMigrateReport(&b, &project.Manifest{}, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord", false}}, nil, nil)
 	if strings.Contains(b.String(), line) {
 		t.Errorf("a project with no event command is told about one:\n%s", b.String())
 	}
