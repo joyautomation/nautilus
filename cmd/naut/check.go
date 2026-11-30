@@ -33,6 +33,7 @@ import (
 	"github.com/joyautomation/nautilus/sparkplug"
 	"github.com/joyautomation/nautilus/virtdev"
 	"github.com/joyautomation/nautilus/wirebind"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // runCheck compiles every program (.st, .ld, .fbd, .sfc) under the given paths (files or
@@ -675,12 +676,21 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				fmt.Printf("%s: error: %s\n", loc.file, err)
 			}
 		}
+		// A memory-only instance is written as a controller tag (Q15), and
+		// a Logix tag keeps its value across a power cycle: the members
+		// nautilus starts over on a restart do not (Q1 of slice 17).
+		for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
+			warns++
+			fmt.Printf("%s: warning: %s\n", loc.file, w)
+		}
 	}
 
 	// Retained memory members (#1458 slice 6) with no retain: section are
 	// kept by nothing: each starts from its initial value on every restart,
-	// as a setpoint does (design §7, Q3). Said once, naming them.
-	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" {
+	// as a setpoint does (design §7, Q3). Said once, naming them. Not on a
+	// Logix target: the controller keeps every tag's value, and the Logix
+	// warning above says so for the same members.
+	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" && target != "logix" {
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}
@@ -1646,6 +1656,46 @@ func retainedMemoryWarning(set *wirebind.Set, hasRetain bool) string {
 	return "instances " + strings.Join(parts, "; ") + ": these members are retained memory (a member the wiring leaves out is too), " +
 		"but the project has no retain: section, so nothing keeps them and each starts from its initial value on every restart; " +
 		"add `retain: {}` to keep them (it keeps the setpoints too), or mark a member `memory: initial`"
+}
+
+// logixRestartWarnings names, per memory-only instance, the members
+// nautilus starts from their initial value on every restart (memory:
+// initial; every memory member when there is no retain: section): a
+// Logix controller keeps every tag's value across a power cycle, so on
+// that target they keep theirs. A wired instance is refused, not warned.
+func logixRestartWarnings(set *wirebind.Set, hasRetain bool) []string {
+	if set == nil {
+		return nil
+	}
+	var out []string
+	for _, in := range set.InstancesList() {
+		if in.Wired() {
+			continue
+		}
+		var restart []string
+		if !hasRetain {
+			restart = append(restart, in.Implicit...)
+		}
+		for _, m := range in.Members {
+			if m.Kind == wiring.Memory && (!hasRetain || m.MemoryMode == wiring.Initial) {
+				restart = append(restart, m.Path)
+			}
+		}
+		if len(restart) == 0 {
+			continue
+		}
+		sort.Strings(restart)
+		what, keep := restart[0]+" from its initial value", "it keeps the value it had"
+		if len(restart) > 1 {
+			what, keep = strings.Join(restart, ", ")+" from their initial values", "they keep the values they had"
+		}
+		why := "memory: initial"
+		if !hasRetain {
+			why = "the project has no retain: section"
+		}
+		out = append(out, fmt.Sprintf("instance %s: Logix keeps every tag's value across a power cycle; nautilus restarts %s (%s), so on this target %s", in.Name, what, why, keep))
+	}
+	return out
 }
 
 // implicitMemoryInfo lists the members each instance with a source leaves

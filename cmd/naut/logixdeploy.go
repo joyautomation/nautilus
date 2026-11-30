@@ -83,6 +83,16 @@ type hardwareError struct{ err error }
 func (e *hardwareError) Error() string { return "target.logix.hardware: " + e.err.Error() }
 func (e *hardwareError) Unwrap() error { return e.err }
 
+// projectError is a target: logix project whose values cannot be written:
+// `naut logix write` says so rather than write the program without the
+// project's tags and initial values. (An instance's set: that cannot be
+// nested: wirebind refuses every such shape when the manifest is read, so
+// this is a guard, not a path a project that checks clean takes.)
+type projectError struct{ err error }
+
+func (e *projectError) Error() string { return e.err.Error() }
+func (e *projectError) Unwrap() error { return e.err }
+
 // loadLogixProject reads nautilus.yaml and the one task program the v1
 // target takes.
 func loadLogixProject(dir string) (*logixProject, error) {
@@ -122,6 +132,21 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		if tg.Alias != "" {
 			aliases[tg.Name] = tg.Alias
 		}
+	}
+	// A memory-only instance is a controller tag of its type, its set:
+	// the tag's init: (Q15; a wired one was refused by logixTagTypes).
+	// A Logix array starts at 0 (the writer refuses any other), so a set:
+	// index is its position.
+	defs, err := project.TagDefs(m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	sets, err := instanceInits(defs, func(string, string) int { return 0 })
+	if err != nil {
+		return nil, &projectError{fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)}
+	}
+	for name, v := range sets {
+		inits[name] = v
 	}
 	var scoped []string
 	for _, cs := range tgt.ControllerScoped {
