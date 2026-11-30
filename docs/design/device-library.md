@@ -279,6 +279,25 @@ A profile may not name a point `Cmd` (or a derived point, or a param called
 master's `ports:` keep command tags until they are produced as wiring too
 (slice 16): members mode refuses them, naming the row.
 
+**Migrating.** `naut devices migrate [-dry-run] [dir]` sets
+`device-commands: members` and rewrites every use of a command tag it can
+find: ST, ladder, FBD and SFC sources (by token, from the ST lexer: a longer
+name, a member of another struct, a comment or a string is left alone),
+acceptance suites, HMI and mimic files, alarm files and the lists in
+nautilus.yaml (exact names, wherever a YAML or JSON scalar is one; a `plant:`
+step is the virtual devices' own and stays). It leaves alone what is not the
+controller's: `profiles/` (their simulators run in the virtual device), the
+virtual devices' file and the sources it compiles. What it cannot rewrite it
+says and does not guess: a program that declares a command's name
+(`VAR_EXTERNAL PUMP_ControlWord`) stops the whole migration before anything
+is written; a longer text that mentions a command and a glob that used to
+match one are listed to look at. It prints the commands renamed, then what
+changes outside the project (Sparkplug metrics and OPC UA nodes) and what
+else moves. It refuses unless the project is a git work tree with no
+uncommitted change to a tracked file, so the migration is one commit; a
+second run changes nothing. Until a project migrates, `naut check` says once
+which command tag it still has and the member it becomes.
+
 ### 3.3 Derived points
 
 Alarms are BOOL-only, and many faults are bits of a word or a code. A

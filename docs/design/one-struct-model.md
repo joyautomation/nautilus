@@ -1294,7 +1294,11 @@ code, see the test fail, restore it). Each updates the guides it touches.
     runs, round-tripped by a test and loadable in place of the rows), the
     asset pages show each command's read-back beside it, and `naut devices
     update` compares the produced wiring as well, so an edit that changes
-    only that (an `event:` point) is a difference.
+    only that (an `event:` point) is a difference. **10c** `naut devices
+    migrate` (by token, `-dry-run`, a clean git tree, a second run changes
+    nothing), its report, `naut check`'s one line for a project still on
+    command tags, and `examples/device-library` migrated. The default has not
+    flipped (§12.1 steps 3 and 4 are later releases).
 11. **`STRUCT EXTENDS`** in Languages: the parser, the checker, flattening
     in `lang/ir`, the LSP, `stgen`, conformance cases, and the writers
     flattening it. *Needs 2 only.*

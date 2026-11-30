@@ -7,10 +7,13 @@ everything else from it when the project loads:
 
 - **PUMP**: an ABB ACS355 drive (FMBT-21, ABB Drives profile over Modbus
   TCP). `PUMP` is one struct tag (`PUMP.StatusWord`, `PUMP.Actual1`,
-  `PUMP.Tripped`), and each writable register has a command tag
-  (`PUMP_ControlWord`, `PUMP_Reference1`).
+  `PUMP.Tripped`), and each writable register is a command member of it
+  (`PUMP.Cmd.ControlWord`, `PUMP.Cmd.Reference1`), with the register's value
+  read back beside it (`PUMP.ControlWord`). The project says
+  `device-commands: members`; a project made before that had command tags
+  (`PUMP_ControlWord`), and `naut devices migrate` moves it over.
 - **VALVE**: a 16-channel relay board (Modbus TCP). `points:` keeps only
-  `Relay1` and `Relay2`, so only those are polled; `VALVE_Relay1` closes
+  `Relay1` and `Relay2`, so only those are polled; `VALVE.Cmd.Relay1` closes
   relay 1 and `VALVE.Relay1` reads it back.
 
 The drive's trip alarm comes from the profile too (`alarms:` in
@@ -19,7 +22,7 @@ The drive's trip alarm comes from the profile too (`alarms:` in
 ```sh
 naut check .                  # validate offline
 naut test  .                  # the sequence against the profiles' simulators, virtual time
-naut devices render .         # what the rows derive: types, tags, bindings, alarms
+naut devices render .         # what the rows derive: types and the wiring (add -wiring to paste it into a project)
 naut devices up .             # both devices on real sockets, until ctrl-c
 ```
 

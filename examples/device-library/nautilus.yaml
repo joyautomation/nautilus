@@ -6,6 +6,7 @@
 name: device-library
 tasks:
   - { program: skid.st, scan: 100ms }
+device-commands: members
 devices:
   - { name: PUMP,  profile: abb-acs355-fmbt21,     endpoint: 192.0.2.11, desc: "Transfer pump drive" }
   - { name: VALVE, profile: waveshare-relay-16ch,  endpoint: 192.0.2.12, desc: "Valve relay board", points: ["Relay1", "Relay2"] }
