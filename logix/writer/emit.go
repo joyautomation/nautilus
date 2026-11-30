@@ -260,14 +260,14 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 				for i := 0; i < t.Dim; i++ {
 					w(`<Element Index="[%d]">`, i)
 					w(`<Structure DataType="%s">`, t.DataType)
-					structValue(t.Struct, nil, w)
+					structValue(t.Struct, listAt(initList(t.Init), i), t.Struct.Start, w)
 					w(`</Structure>`)
 					w(`</Element>`)
 				}
 				w(`</Array>`)
 			} else {
 				w(`<Structure DataType="%s">`, t.DataType)
-				structValue(t.Struct, t.Init, w)
+				structValue(t.Struct, t.Init, t.Struct.Start, w)
 				w(`</Structure>`)
 			}
 			w(`</Data>`)
@@ -352,6 +352,12 @@ func radixOf(dt string) string {
 	default:
 		return "Decimal"
 	}
+}
+
+// initList is an array tag's manifest init: its elements' values.
+func initList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }
 
 func zeroOf(dt string) string {
@@ -811,7 +817,7 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 		w(`</Structure>`)
 	case t.Struct != nil:
 		w(`<Structure DataType="%s">`, t.DataType)
-		structValue(t.Struct, t.Init, w)
+		structValue(t.Struct, t.Init, t.Struct.Start, w)
 		w(`</Structure>`)
 	case t.Dim > 0:
 		w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
