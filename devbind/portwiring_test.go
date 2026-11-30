@@ -150,7 +150,7 @@ func TestPortMembersReadAndQuality(t *testing.T) {
 	ps := newPorts(membersMaster(t, nil).devices[0].ports)
 	v := masterVals(levelVendor, levelDevice, levelImage, true)
 	ps.take(v)
-	ps.seed(nio.Values{"M__Online": true, "M.Port1_PdoBytes": "00"}, nil) // seeded: Identity is the check's
+	ps.seed(nio.Values{"M__Online": true, "M.Port1_PdoBytes": "00", "M.Port1_PdoValid": true}, nil) // seeded: Identity is the check's
 	if v["LEVEL1.Level"] == nil || v["LEVEL1.Identity"] != int64(iolink.Ok) || v["LEVEL1.IdentityFault"] != false {
 		t.Fatalf("delivery %v", v)
 	}
@@ -307,10 +307,11 @@ func TestPortMembersSeedFromTheMaster(t *testing.T) {
 	}
 	quiet := func(step string, got nio.Values) {
 		t.Helper()
-		for _, k := range []string{"M.Cmd.Port1_PdoBytes", "M.Cmd.Port1_PdoValid"} {
-			if _, sent := got[k]; sent {
-				t.Errorf("%s: %s = %v was sent before the seed", step, k, got[k])
-			}
+		if v, sent := got["M.Cmd.Port1_PdoBytes"]; sent {
+			t.Errorf("%s: the image %v was sent before the seed", step, v)
+		}
+		if got["M.Cmd.Port1_PdoValid"] == true {
+			t.Errorf("%s: the flag went up before the seed", step)
 		}
 		if ps.wantsPush() {
 			t.Errorf("%s: asks for a push while waiting for the seed", step)
@@ -398,5 +399,124 @@ func TestPortMembersEmptyReadSeedsZero(t *testing.T) {
 	}
 	if got := drv.got[len(drv.got)-1]["M.Cmd.Port1_PdoBytes"]; got != "04" {
 		t.Errorf("pdo %v, want 04 (Mode 2, the rest zero)", got)
+	}
+}
+
+// Ruling A of #1549: a seed is taken only over a master flag that reads
+// true. Under a false flag the image is nobody's live output, so the items
+// nobody handed are the gate's zero; a profile with no flag point cannot
+// tell, and seeds from the read.
+func TestPortMembersSeedOnlyOverAValidFlag(t *testing.T) {
+	run := func(t *testing.T, ps *ports, vals nio.Values, pdo string) any {
+		t.Helper()
+		drv := &fakeDriver{}
+		ps.take(vals)
+		ps.seed(vals, nil)
+		_ = ps.write(drv, nio.Values{}) // the baseline
+		if err := ps.write(drv, nio.Values{}); err != nil {
+			t.Fatal(err)
+		}
+		return drv.got[len(drv.got)-1][pdo]
+	}
+	t.Run("flag true seeds", func(t *testing.T) {
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M__Online"], v["M.Port1_PdoBytes"], v["M.Port1_PdoValid"] = true, "8b", true
+		if got := run(t, newPorts(membersMaster(t, nil).devices[0].ports), v, "M.Cmd.Port1_PdoBytes"); got != "8b" {
+			t.Errorf("pdo %v, want 8b (the device's image)", got)
+		}
+	})
+	t.Run("flag false gives zero", func(t *testing.T) {
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M__Online"], v["M.Port1_PdoBytes"], v["M.Port1_PdoValid"] = true, "8b", false
+		if got := run(t, newPorts(membersMaster(t, nil).devices[0].ports), v, "M.Cmd.Port1_PdoBytes"); got != "00" {
+			t.Errorf("pdo %v, want 00 (an image under a false flag is nobody's)", got)
+		}
+	})
+	t.Run("no flag point seeds", func(t *testing.T) {
+		d := Device{Name: "M", Profile: "ifm-al1590", Endpoint: "h", Params: map[string]string{"location": "X"},
+			Ports: map[int]Port{1: {Name: "LEVEL1", IODD: levelFile}}}
+		s, err := Resolve(portFS(t, d.Profile), []Device{d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UseMembers(); err != nil {
+			t.Fatal(err)
+		}
+		v := nio.Values{"M.Port1_Pdin": "FE0DFFD1", "M.Port1_VendorID": int64(levelVendor), "M.Port1_DeviceID": int64(levelDevice),
+			"M__Online": true, "M.Port1_Pdout": "8B"}
+		if got := run(t, newPorts(s.devices[0].ports), v, "M.Cmd.Port1_Pdout"); got != "8B" {
+			t.Errorf("pdo %v, want 8B (no flag point: the read seeds)", got)
+		}
+	})
+}
+
+// Fable's re-lead (#1549 finding 1): a gate open again (a takeover after a
+// switchover, and back) ends what this adapter handed and seeded. The
+// operator's Mode 2 from the earlier leadership is not sent again: the seed
+// comes from the master's current read (the other leader's image), and
+// nothing goes out until it does.
+func TestPortMembersReleadForgetsTheEarlierLeadership(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	epoch := uint64(1)
+	ps.session, ps.sessionAt = func() uint64 { return epoch }, 1
+	drv := &fakeDriver{}
+	read := func(pdo string) {
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M__Online"], v["M.Port1_PdoBytes"] = true, pdo
+		ps.take(v)
+		ps.seed(v, nil)
+	}
+	push := func(v nio.Values) nio.Values {
+		_ = ps.write(drv, v)
+		return drv.got[len(drv.got)-1]
+	}
+	read("81")
+	push(nio.Values{"LEVEL1.Cmd.Mode": int64(2)}) // baseline; the operator's Mode 2
+	if got := push(nio.Values{}); got["M.Cmd.Port1_PdoBytes"] != "85" {
+		t.Fatalf("the premise: 85 sent, got %v", got["M.Cmd.Port1_PdoBytes"])
+	}
+	// A switchover and back: the other leader drove 01 (Teach only).
+	epoch++
+	read("01")
+	got := push(nio.Values{}) // the runtime hands nothing in the new leadership
+	if got["M.Cmd.Port1_PdoBytes"] == "85" {
+		t.Fatal("the earlier leadership's Mode 2 (85) was sent again")
+	}
+	if got["M.Cmd.Port1_PdoBytes"] != "01" {
+		t.Errorf("after the re-lead: pdo %v, want 01 (the master's current image)", got["M.Cmd.Port1_PdoBytes"])
+	}
+}
+
+// Fable's finding 3: a port waiting for its seed still takes a flag left up
+// down (and asks for that push); only the image and a flag going up wait.
+func TestPortMembersUnseededDropsTheFlag(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	drv := &fakeDriver{}
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M__Online"], v["M.Port1_PdoBytes"] = true, "8b"
+	ps.take(v)
+	ps.seed(v, nil)
+	_ = ps.write(drv, nio.Values{}) // baseline
+	_ = ps.write(drv, nio.Values{}) // 8b
+	ps.take(v)
+	if got := func() any { _ = ps.write(drv, nio.Values{}); return drv.got[len(drv.got)-1]["M.Cmd.Port1_PdoValid"] }(); got != true {
+		t.Fatalf("the premise: the flag up, %v", got)
+	}
+	// The session drops and comes back with a pd-out that cannot be read back.
+	v["M__Online"] = false
+	ps.take(v)
+	ps.seed(v, nil)
+	v["M__Online"], v["M.Port1_PdoBytes"] = true, "8b8b8b" // not one octet
+	ps.take(v)
+	ps.seed(v, nil)
+	if !ps.wantsPush() {
+		t.Fatal("an unseeded port with its flag up asks for no push")
+	}
+	got := func() nio.Values { _ = ps.write(drv, nio.Values{}); return drv.got[len(drv.got)-1] }()
+	if got["M.Cmd.Port1_PdoValid"] != false {
+		t.Errorf("the flag %v, want false", got["M.Cmd.Port1_PdoValid"])
+	}
+	if _, sent := got["M.Cmd.Port1_PdoBytes"]; sent {
+		t.Error("an image went out before the seed")
 	}
 }

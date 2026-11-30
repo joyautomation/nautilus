@@ -138,6 +138,7 @@ func (f *fakeDriver) Close() error                    { return nil }
 func masterVals(vendor, device int64, image string, valid bool) nio.Values {
 	return nio.Values{
 		"M.Port1_PdiBytes": image, "M.Port1_VendorID": vendor, "M.Port1_DeviceID": device, "M.Port1_PdiValid": valid,
+		"M.Port1_PdoValid": true, // the master's own read of its pd-out-valid flag (a members-mode seed needs it true)
 	}
 }
 

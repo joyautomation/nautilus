@@ -180,6 +180,10 @@ func (g *OutGate) Set(i int, v any) error {
 	return nil
 }
 
+// ForgetValues drops every item's value (as NewOutGate starts): the values a
+// writer handed in a session or leadership that ended are nobody's now.
+func (g *OutGate) ForgetValues() { g.values = make([]any, len(g.values)) }
+
 // Plan is what to send now.
 func (g *OutGate) Plan() (OutPlan, error) {
 	// SetState has already disarmed the port when the device went wrong, so

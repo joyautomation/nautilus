@@ -60,9 +60,15 @@ func (ps *ports) wantsPush() bool {
 	defer ps.mu.Unlock()
 	want := false
 	for _, o := range ps.out {
-		if o == nil || !o.started || o.asked || o.members && !o.seeded {
-			// The first push is the runtime's own; a port waiting for its
-			// seed (members mode) has nothing to send.
+		if o == nil || !o.started || o.asked {
+			continue // the first push is the runtime's own
+		}
+		if o.members && !o.seeded {
+			// Waiting for its seed a port sends no image, but a flag left up
+			// goes down (push).
+			if o.outValidC != "" && o.valid {
+				o.asked, want = true, true
+			}
 			continue
 		}
 		if o.outValidC == "" && o.outC == "" {
@@ -118,6 +124,23 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 		if qq, ok := q[o.outM]; ok && qq != nio.Good {
 			continue
 		}
+		if o.outValidM != "" {
+			// An image under a flag that reads false is nobody's live
+			// output (a run that ended in a fault left it): the items nobody
+			// handed are the gate's zero, as a cold start in tags mode. A
+			// profile with no flag point cannot tell, and seeds from the read.
+			valid, said := vals[o.outValidM].(bool)
+			if !said {
+				continue
+			}
+			if qq, ok := q[o.outValidM]; ok && qq != nio.Good {
+				continue
+			}
+			if !valid {
+				o.seeded, o.seedWarned = true, false
+				continue
+			}
+		}
 		if s, text := raw.(string); text && s == "" {
 			// The master holds no process data out for the port (nothing was
 			// ever written): there is nothing to keep, and an item nobody
@@ -126,13 +149,15 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 			continue
 		}
 		img, err := iolink.Image(o.spec.PDOut.Form, raw, o.dev.Out.Octets())
-		if err != nil {
-			slog.Warn("iolink: the master's process data out cannot be read back to seed the port; it sends nothing", "port", o.Name, "master", o.Master, "number", o.Num, "reason", err.Error())
-			continue
+		var items []any
+		if err == nil {
+			items, err = o.dev.Out.Decode(img)
 		}
-		items, err := o.dev.Out.Decode(img)
 		if err != nil {
-			slog.Warn("iolink: the master's process data out cannot be decoded to seed the port; it sends nothing", "port", o.Name, "master", o.Master, "number", o.Num, "reason", err.Error())
+			if !o.seedWarned {
+				slog.Warn("iolink: the master's process data out cannot be read back to seed the port; it sends nothing until it can", "port", o.Name, "master", o.Master, "number", o.Num, "reason", err.Error())
+			}
+			o.seedWarned = true
 			continue
 		}
 		for i, v := range items {
@@ -143,6 +168,6 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 				slog.Warn("iolink: a process data out item read back does not fit; it stays unset", "port", o.Name, "item", i, "reason", err.Error())
 			}
 		}
-		o.seeded = true
+		o.seeded, o.seedWarned = true, false
 	}
 }

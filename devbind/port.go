@@ -58,6 +58,10 @@ type portDev struct {
 	// what confirms an image before the flag goes true (#1545), and the
 	// seed's source (ports.seed); online is its session's companion.
 	outM, online string
+	// outValidM is the master's own read of its pd-out-valid point ("" when
+	// the profile has none): a seed is taken only over a flag that reads
+	// true (ruling A of #1549).
+	outValidM string
 }
 
 // useMembers moves the port to members mode's names (portwiring.go): its
@@ -258,6 +262,7 @@ func (d *device) loadPorts(fsys fs.FS, where string) error {
 		pd.inM, pd.validM, pd.vendorM, pd.deviceM = mem(d.Name, pin), mem(d.Name, pv), mem(d.Name, vid), mem(d.Name, did)
 		pd.outC, pd.outValidC = cmd(d.Name, pout), cmd(d.Name, pov)
 		pd.outPt, pd.outValidPt = pout, pov
+		pd.outValidM = mem(d.Name, pov)
 		pd.outM, pd.online = mem(d.Name, pout), d.Name+"__Online"
 		pd.def = &ir.StructDef{Name: dev.TypeName, FieldIndex: map[string]int{}}
 		for i, m := range dev.Members {
@@ -608,6 +613,13 @@ func (ps *ports) confirmLocked(vals map[string]any, live bool) {
 		if o == nil || o.outM == "" {
 			continue
 		}
+		if down && o.members {
+			// Members mode (ruling B of slice 16): a lost or new session, or a
+			// gate open again (a takeover), ends what was handed and seeded
+			// in it; the seed comes again from the master's current read, and
+			// the runtime hands again what this leadership wrote.
+			o.unseed()
+		}
 		if down || !o.gate.Drives() || !o.gate.Armed() {
 			// The session is gone, or the port stopped driving (a wrong or
 			// missing device, awaiting its rearm): forget the images now, not
@@ -690,8 +702,8 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 			}
 		}
 	}
-	for _, o := range ps.out {
-		if o != nil && o.members && !o.seeded {
+	for i, o := range ps.out {
+		if o != nil && o.members && !o.seeded && ps.in[i].checked {
 			// Waiting for the seed: the port sends nothing, which its
 			// Identity says (not Good) beside the log line.
 			if out == nil {
@@ -786,7 +798,8 @@ type portOut struct {
 	// seeded (members mode): the items no program has handed hold what the
 	// master's pd-out read showed in this session (ports.seed, ruling B of
 	// slice 16); until then the port sends neither image nor flag.
-	seeded bool
+	seeded     bool
+	seedWarned bool // the seed's read cannot be decoded: logged once
 	// The confirmation (#1545, ports.confirmLocked): images are those
 	// handed since the port was last armed (the newest last, a few kept).
 	// shownAny: a fresh read of the master's pd-out showed one of them, and
@@ -857,6 +870,14 @@ func (o *portOut) unconfirm() {
 	o.drop, o.refresh = o.valid, true
 }
 
+// unseed (members mode) forgets what this adapter handed and seeded: the
+// items are nobody's until the runtime hands them again or the master's
+// current read seeds them.
+func (o *portOut) unseed() {
+	o.seeded, o.ref = false, nil
+	o.gate.ForgetValues()
+}
+
 // clock is the time the confirmation counts its bound in.
 func (ps *ports) clock() time.Time {
 	if ps == nil || ps.now == nil {
@@ -923,12 +944,16 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	}
 	o.rearmSeen, o.rearmPrev = true, rv
 	if o.members && !o.seeded {
-		// Nothing goes to the master before the items nobody handed are
+		// No image goes to the master before the items nobody handed are
 		// seeded from it: an item never written in this leadership must keep
 		// what the device holds, not become 0 (a takeover would otherwise
-		// change a live output nobody asked to change). Neither the image
-		// nor the flag: the master keeps both as they are.
-		o.started = true
+		// change a live output nobody asked to change). The flag is never
+		// raised meanwhile, but one left up goes down: nothing confirms what
+		// the master holds now.
+		o.started, o.asked = true, false
+		if o.outValidC != "" && o.valid {
+			into[o.outValidC], o.valid, o.drop = false, false, false
+		}
 		return first
 	}
 	plan, err := o.gate.Plan()
