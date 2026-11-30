@@ -264,6 +264,17 @@ func TestCheckSuggestsMigrate(t *testing.T) {
 	if strings.Count(out, "naut devices migrate") != 1 || !strings.Contains(out, "(CONV_ControlWord); run `naut devices migrate` to use CONV.Cmd.ControlWord") {
 		t.Errorf("tags mode:\n%s", out)
 	}
+	// A manifest loaded with -m is not nautilus.yaml: migrate there is not
+	// what the hint should say.
+	m, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	if err := os.WriteFile(filepath.Join(dir, "field.yaml"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = captureStdout(t, func() int { runCheck([]string{"-m", "field.yaml", dir}); return 0 })
+	if strings.Contains(out, "naut devices migrate") {
+		t.Errorf("a -m manifest is told to run migrate:\n%s", out)
+	}
+	os.Remove(filepath.Join(dir, "field.yaml"))
 	if _, code := migrate(t, dir); code != 0 {
 		t.Fatal("migrate failed")
 	}
