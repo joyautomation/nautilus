@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -25,52 +24,6 @@ import (
 // LEVEL1.Cmd.<item> and LEVEL1.Cmd.Rearm (event:), and nothing else reaches
 // the gate.
 
-const levelIODD = "acme-level100-20261118-IODD1.1.xml"
-
-// Level100's identity and process data in (Level -12.5).
-const (
-	portVendor, portDevice = 65261, 1048577
-	portImage              = "fe0dffd1"
-)
-
-func portsProjectIn(t *testing.T, dir, endpoint string, members bool) {
-	t.Helper()
-	key, cmd := "", func(item string) string { return "LEVEL1_" + item }
-	if members {
-		key, cmd = "device-commands: members\n", func(item string) string { return "LEVEL1.Cmd." + item }
-	}
-	files := map[string]string{
-		project.ManifestName: `name: ports
-tasks: [{ program: main.st, scan: 20ms }]
-` + key + `devices:
-  - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: "` + endpoint + `", points: ["Port1_*"], ports: { 1: { name: LEVEL1, iodd: ` + levelIODD + ` } } }
-tags:
-  - { name: Teach, role: setpoint, type: BOOL, init: false }
-  - { name: Mode,  role: setpoint, type: USINT, init: 0 }
-  - { name: Lock,  role: setpoint, type: BOOL, init: false }
-  - { name: Seen,  role: state, type: REAL }
-`,
-		// Seen reads the port's struct: naut check must know its type in both
-		// modes (stproject.DeviceTypes).
-		"main.st": fmt.Sprintf("PROGRAM Main\nSeen := LEVEL1.Level;\n%s := Teach;\n%s := Mode;\n%s := Lock;\nEND_PROGRAM\n", cmd("Teach"), cmd("Mode"), cmd("Lock")),
-	}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := os.ReadFile("../../iolink/iodd/testdata/" + levelIODD)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "iodd"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "iodd", levelIODD), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // portsObservation is what one mode showed.
 type portsObservation struct {
 	connections int
@@ -84,81 +37,12 @@ func runPortsOnTheWire(t *testing.T, members bool) portsObservation {
 	if members {
 		identity, rearm = "LEVEL1.Identity", "LEVEL1.Cmd.Rearm"
 	}
-	dir := t.TempDir()
-	portsProjectIn(t, dir, "10.0.0.21", members)
-	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
-		t.Fatalf("%s: naut devices add exited %d", mode, code)
-	}
-	var code int
-	if out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code }); code != 0 {
-		t.Fatalf("%s: naut check exited %d:\n%s", mode, code, out)
-	}
-	set, err := loadVirtualDevices(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	run, err := virtdev.Start(ctx, set, virtdev.StartOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(run.Stop)
-	dev := run.Runtime.Tags()
-	setDev := func(path string, v any) {
-		t.Helper()
-		if err := dev.SetPath(path, v); err != nil {
-			t.Fatalf("%s: device %s: %v", mode, path, err)
-		}
-	}
-	setDev("PF1_Port1_PdiBytes", portImage)
-	setDev("PF1_Port1_VendorID", int64(portVendor))
-	setDev("PF1_Port1_DeviceID", int64(portDevice))
-	setDev("PF1_Port1_PdiValid", true)
-	pdo := func() string {
-		v, _ := dev.ReadPath("PF1_Port1_PdoBytes")
-		if s, ok := v.(string); ok {
-			return s
-		}
-		if iv, ok := v.(ir.Value); ok {
-			return iv.S
-		}
-		return fmt.Sprint(v)
-	}
-	pdoValid := func() bool { return dev.Bool("PF1_Port1_PdoValid") }
-
-	portsProjectIn(t, dir, run.Endpoints[0].Listen, members)
-	proj, err := project.Load(os.DirFS(dir), "")
-	if err != nil {
-		t.Fatalf("%s: %v", mode, err)
-	}
-	rt, err := runtime.New(proj.Runtime)
-	if err != nil {
-		t.Fatalf("%s: the program does not compile: %v", mode, err)
-	}
-	drv := proj.Runtime.Driver
-	drv.(interface{ Start(context.Context) }).Start(ctx)
-	done := make(chan struct{})
-	rctx, stop := context.WithCancel(ctx)
-	go func() { rt.Run(rctx); close(done) }()
-	t.Cleanup(func() {
-		stop()
-		<-done
-		drv.(interface{ Stop() }).Stop()
-	})
+	pr, proj := startPorts(t, members) // naut check passes, the right sensor on port 1
+	rt, tags := pr.rt, pr.rt.Tags()
+	setDev := func(path string, v any) { t.Helper(); pr.setDev(t, path, v) }
+	pdo, pdoValid, num := pr.pdo, pr.pdoValid, pr.num
 	var obs portsObservation
 	obs.connections = len(proj.Drivers()) // one session each: a port has none of its own
-	tags := rt.Tags()
-	num := func(path string) int64 {
-		v, _ := tags.ReadPath(path)
-		switch x := v.(type) {
-		case int64:
-			return x
-		case ir.Value:
-			return x.I
-		}
-		return -1
-	}
 	real := func(path string) float64 {
 		v, _ := tags.ReadPath(path)
 		switch x := v.(type) {
