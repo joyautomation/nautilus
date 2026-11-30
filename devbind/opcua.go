@@ -220,6 +220,30 @@ func (w *OPCUADriver) WriteOutputs(vals nio.Values) error {
 	return w.ports.write(w.Driver, vals)
 }
 
+// OutputNames are the driver's writable bindings as the runtime pushes
+// them: in members mode a master's ports take <Port>.Cmd.<item> and
+// <Port>.Cmd.Rearm, and the hidden bindings their gate writes
+// (<Master>.Cmd.<point>) are no output of the runtime's.
+func (w *OPCUADriver) OutputNames() []string {
+	own := w.Driver.OutputNames()
+	if w.ports == nil {
+		return own
+	}
+	return w.ports.outputNames(own)
+}
+
+// OutputsWanted is the driver's own ask (io.OutputsRequester), and also
+// true while a port has something only a push carries (ports.wantsPush):
+// its valid flag one push behind its image, or an image its identity check
+// armed it with between pushes.
+func (w *OPCUADriver) OutputsWanted() bool {
+	own := w.Driver.OutputsWanted()
+	if w.ports == nil {
+		return own
+	}
+	return w.ports.wantsPush() || own
+}
+
 // Warnings are the driver's own, plus each namespace the device is bound
 // to by index alone.
 func (w *OPCUADriver) Warnings() []string {

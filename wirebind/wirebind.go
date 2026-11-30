@@ -304,7 +304,7 @@ func (r *resolver) fence(w *wiring.Wiring) {
 	for _, s := range sortedKeys(w.Sources) {
 		src := w.Sources[s]
 		typ, _ := r.driverType(src.Driver)
-		if typ != "modbus" && typ != "opcua-client" && typ != "eip" {
+		if typ != "modbus" && typ != "opcua-client" && typ != "eip" && typ != wiring.IOLinkPort {
 			r.add(w.Pos, "wiring %q: source %q uses the %s driver: this build runs struct wiring on Modbus, OPC UA and EtherNet/IP only (#1458 slices 5, 9 and 12); %s", name, s, typ, laterSlice(typ))
 		}
 		if typ == "eip" {

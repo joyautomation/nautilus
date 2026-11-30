@@ -636,6 +636,62 @@ func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
 	return into, first
 }
 
+// outputNames are a master driver's outputs with its members-mode ports':
+// the gate's hidden bindings out, the ports' command keys in (port order,
+// items in IODD order, Rearm last). Tags mode is left as it was.
+func (ps *ports) outputNames(own []string) []string {
+	hidden := map[string]bool{}
+	var add []string
+	for _, o := range ps.out {
+		if o == nil || !o.members {
+			continue
+		}
+		hidden[o.outC], hidden[o.outValidC] = true, true
+		for _, c := range o.dev.Commands {
+			add = append(add, PortCommandKey(o.Name, c.Name))
+		}
+		add = append(add, o.rearm)
+	}
+	if len(add) == 0 {
+		return own
+	}
+	out := make([]string, 0, len(own)+len(add))
+	for _, n := range own {
+		if !hidden[n] {
+			out = append(out, n)
+		}
+	}
+	return append(out, add...)
+}
+
+// wantsPush reports whether a port has something for the master that only a
+// push carries: the flag it has handed (and the image before it) is not what
+// its gate now plans, because the port was armed, re-armed or disarmed, or
+// the flag waits one push behind its image. The runtime pushes only on a
+// change of its outputs (Options.AlwaysWriteOutputs), so without asking, a
+// port whose program values stand still would never get its valid flag, or
+// the image a check armed it with between pushes.
+func (ps *ports) wantsPush() bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for _, o := range ps.out {
+		if o == nil || !o.started {
+			continue // the first push is the runtime's own
+		}
+		if o.outValidC == "" && o.outC == "" {
+			continue
+		}
+		plans := o.gate.Drives() && o.gate.Armed()
+		if o.outValidC != "" && plans != o.valid {
+			return true
+		}
+		if o.outValidC == "" && plans && !o.sentArmed {
+			return true
+		}
+	}
+	return false
+}
+
 // write hands the master's driver what transform makes of a push; a
 // refused value is the returned error after everything else was pushed.
 func (ps *ports) write(drv nio.Driver, vals nio.Values) error {
@@ -664,6 +720,7 @@ type portOut struct {
 	started              bool // a push has been seen: see push
 	pending              bool // the image is going out this call: the valid flag follows the next
 	valid                bool // the valid flag last handed to the master
+	sentArmed            bool // the last push handed an image (wantsPush, no valid flag)
 }
 
 func newPortOut(p *portDev) *portOut {
@@ -734,12 +791,14 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	// next push, a scan later.
 	firstPush := !o.started
 	o.started = true
+	o.sentArmed = false
 	if plan.Image != nil && o.outC != "" && !firstPush {
 		carrier, err := iolink.Carrier(o.spec.PDOut.Form, plan.Image)
 		if err != nil {
 			fail(fmt.Errorf("%s: %w", o.Name, err))
 		} else {
 			into[o.outC] = carrier
+			o.sentArmed = true
 		}
 	}
 	if o.outValidC != "" {

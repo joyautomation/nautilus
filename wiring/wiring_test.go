@@ -687,3 +687,37 @@ func TestBothReadWriteAddresses(t *testing.T) {
 		}
 	}
 }
+
+// An iolink-port source is what a devices: row's ports: produce (#1458
+// slice 16): written by hand it is refused, naming the fix, and so is a
+// hand-written instance of a produced port wiring. In the produced file it
+// is clean.
+func TestIOLinkPortSourceOnlyProduced(t *testing.T) {
+	const portWiring = `
+wirings:
+  - name: iolink_LEVEL
+    type: LEVEL
+    params: { master: null, port: null }
+    sources:
+      port: { driver: iolink-port, master: "{master}", port: "{port}" }
+    members:
+      Level: { from: port, item: Level }
+instances:
+  - { name: L1, type: LEVEL, wiring: iolink_LEVEL, params: { master: M, port: 1 } }
+`
+	fix := "an IO-Link port device is a devices: row's ports: entry"
+	got := problems(t, Env{}, portWiring)
+	if !strings.Contains(got, `source "port": driver iolink-port is the source a devices: row's ports: produce`) || !strings.Contains(got, fix) {
+		t.Errorf("hand-written iolink-port source:\n%s", got)
+	}
+	produced := decode(t, portWiring)
+	produced[0].Produced = true
+	if ps := Check(produced, Env{}); len(ps) != 0 {
+		t.Errorf("the produced file is refused: %v", ps)
+	}
+	mine := decode(t, "instances:\n  - { name: L2, type: LEVEL, wiring: iolink_LEVEL, params: { master: M, port: 2 } }\n")
+	ps := Check(append(produced, mine...), Env{})
+	if len(ps) != 1 || !strings.Contains(ps[0].Msg, `instance "L2": wiring iolink_LEVEL is an IO-Link port device's`) || !strings.Contains(ps[0].Msg, fix) {
+		t.Errorf("a hand-written instance of a produced port wiring: %v", ps)
+	}
+}
