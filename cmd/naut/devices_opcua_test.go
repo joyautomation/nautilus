@@ -23,12 +23,16 @@ import (
 func opcuaProject(t *testing.T, dir, endpoint string) { opcuaProjectIn(t, dir, endpoint, false) }
 
 // opcuaProjectIn is opcuaProject in device-commands: members mode when
-// members is set: the command is the device's own Cmd member.
+// members is set. An IO-Link master's port points are no master commands
+// there (#1458 slice 16, rulings A and B of #1549: a port's process data out
+// is written by its port device alone), and the ice3 has no other writable
+// point, so the members program reads the port's PdoU32 back instead (a
+// from: member, into Cmd) of writing it.
 func opcuaProjectIn(t *testing.T, dir, endpoint string, members bool) {
 	t.Helper()
-	key, command := "", "PF1_Port1_PdoU32"
+	key, command := "", "PF1_Port1_PdoU32 := Cmd"
 	if members {
-		key, command = "device-commands: members\n", "PF1.Cmd.Port1_PdoU32"
+		key, command = "device-commands: members\n", "Cmd := PF1.Port1_PdoU32"
 	}
 	if err := os.WriteFile(filepath.Join(dir, project.ManifestName), []byte(`name: iolm
 tasks: [{ program: main.st, scan: 20ms }]
@@ -44,7 +48,7 @@ tags:
 	if err := os.WriteFile(filepath.Join(dir, "main.st"), []byte(`PROGRAM Main
 Seen := PF1.Port1_PdiU32;
 Up := PF1__Online;
-`+command+` := Cmd;
+`+command+`;
 END_PROGRAM
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -158,8 +162,8 @@ func TestDevicesOPCUARowOnTheWire(t *testing.T) {
 }
 
 // An OPC UA row in members mode, end to end through the virtual device on
-// the wire: the same struct, the same companion, and the command member
-// reaching the device's output.
+// the wire: the same struct and companion, and a port's process data out
+// read back as a member (not written: rulings A and B of #1549).
 func TestDevicesOPCUARowOnTheWireMembers(t *testing.T) {
 	dir := t.TempDir()
 	opcuaProjectIn(t, dir, "10.0.0.21", true)
@@ -209,13 +213,13 @@ func TestDevicesOPCUARowOnTheWireMembers(t *testing.T) {
 		iv, isIR := v.(ir.Value)
 		return rt.Tags().Bool("Up") && ((isIR && iv.I == 4242) || v == int64(4242))
 	})
-	if err := rt.Tags().SetPath("Cmd", int64(777)); err != nil {
+	if err := run.Runtime.Tags().SetPath("PF1_Port1_PdoU32", int64(777)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the Cmd member's write reaches the device", func() bool {
-		v, ok := run.Runtime.Tags().ReadPath("PF1_Port1_PdoU32")
+	waitFor(t, "the port's PdoU32 is read back as a member", func() bool {
+		v, _ := rt.Tags().ReadPath("Cmd")
 		iv, isIR := v.(ir.Value)
-		return ok && ((isIR && iv.I == 777) || v == int64(777))
+		return (isIR && iv.I == 777) || v == int64(777)
 	})
 }
 
@@ -280,7 +284,8 @@ tests:
 	}
 }
 
-// The same in members mode: the plant's tags are the virtual device's own, the project's command is its Cmd member.
+// The same in members mode: the plant's tags are the virtual device's own;
+// the port's PdoU32 is read back (rulings A and B of #1549).
 func TestDevicesOPCUARowInNautTestMembers(t *testing.T) {
 	dir := t.TempDir()
 	opcuaProjectIn(t, dir, "10.0.0.21", true)
@@ -289,7 +294,7 @@ func TestDevicesOPCUARowInNautTestMembers(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		virtdev.FileName: "model: { program: plant.st }\n",
-		"plant.st":       "PROGRAM Process\nPF1_Port1_PdiU32 := PF1_Port1_PdoU32 + 100;\nEND_PROGRAM\n",
+		"plant.st":       "PROGRAM Process\nPF1_Port1_PdoU32 := 7;\nPF1_Port1_PdiU32 := PF1_Port1_PdoU32 + 100;\nEND_PROGRAM\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -298,13 +303,10 @@ func TestDevicesOPCUARowInNautTestMembers(t *testing.T) {
 	suite := func(seen int) string {
 		return `devices: true
 tests:
-  - name: the master's output comes back through the sensor
+  - name: the port's points come back through the master
     steps:
-      - given: { Cmd: 0 }
-        advance: 1s
-      - given: { Cmd: 7 }
-        advance: 1s
-        expect: { Seen: ` + strconv.Itoa(seen) + `, Up: true }
+      - advance: 1s
+        expect: { Seen: ` + strconv.Itoa(seen) + `, Cmd: 7, Up: true }
 `
 	}
 	if err := os.WriteFile(filepath.Join(dir, "main_test.yaml"), []byte(suite(107)), 0o644); err != nil {

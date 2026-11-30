@@ -145,19 +145,6 @@ func TestUseMembersRefusals(t *testing.T) {
 	}
 }
 
-// An IO-Link master's ports: have no wiring yet (slice 16): members mode
-// refuses them, naming the device and the way out.
-func TestUseMembersRefusesPorts(t *testing.T) {
-	s := pfMaster(t, nil)
-	err := s.UseMembers()
-	if err == nil || !strings.Contains(err.Error(), "device M") || !strings.Contains(err.Error(), "device-commands: tags") {
-		t.Errorf("err = %v, want one naming the device and device-commands: tags", err)
-	}
-	if s.Members() {
-		t.Error("the set is in members mode after a refusal")
-	}
-}
-
 // An IPv6 endpoint keeps its brackets in the instance's param.
 func TestWiringIPv6(t *testing.T) {
 	s := wiringSet(t, Device{Name: "P1", Profile: "wp", Endpoint: "[2001:db8::5]:1502"})

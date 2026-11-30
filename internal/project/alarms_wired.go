@@ -113,6 +113,9 @@ func wiredAlarmsOf(set *wirebind.Set, m *Manifest, types map[string]*ir.Type) (*
 			out.off[in.Name+"."+p] = true
 		}
 		for _, c := range in.Conns {
+			if _, port := c.PortMaster(); port {
+				continue // the master's own connection raises its comms-loss alarm
+			}
 			if c.Shared {
 				on := companion(c)
 				sh := sharedBy[on]

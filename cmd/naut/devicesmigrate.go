@@ -535,6 +535,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		manifests = append(manifests, manifest{n, om.DeviceSet()})
 	}
 	var renames []rename
+	var portOut []devbind.PortOutPath
 	seen := map[string]bool{}
 	todo := 0
 	for _, mf := range manifests {
@@ -544,8 +545,22 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		if err := mf.set.MembersRefusal(); err != nil { // what members mode cannot carry yet
 			return fail("%s: %v", mf.name, err)
 		}
+		if ps := mf.set.Ports(); len(ps) > 0 {
+			// Members mode runs port devices (slice 16a), and renaming their
+			// names (<Port>_<item>, __Rearm, __Identity) arrives with 16b.
+			return fail("%s: port device %s (%s port %d): naut devices migrate renames IO-Link port devices' names with slice 16b of #1458; until then set device-commands: members by hand and rename %s_<item> to %s.Cmd.<item>, %s__Rearm to %s.Cmd.Rearm, %s__Identity and __IdentityFault to %s.Identity and .IdentityFault",
+				mf.name, ps[0].Name, ps[0].Master, ps[0].Num, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name)
+		}
 		todo++
+		portOut = append(portOut, mf.set.PortOutPaths()...)
+		noMember := map[string]bool{}
+		for _, p := range mf.set.PortOutPaths() {
+			noMember[strings.ToLower(p.Path)] = true
+		}
 		for _, r := range commandRenames(mf.set) {
+			if noMember[strings.ToLower(r.new)] {
+				continue // no member in members mode (rulings A and B of #1549): told below if used
+			}
 			if !seen[strings.ToLower(r.old)] {
 				seen[strings.ToLower(r.old)] = true
 				renames = append(renames, r)
@@ -582,6 +597,15 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	files, untracked, err := migratable(dir, skip, tracked)
 	if err != nil {
 		return fail("%v", err)
+	}
+	// A port's process data out written under its command tag has no member
+	// in members mode: said with naut check's words, before anything is
+	// written, so nobody loses it silently.
+	if found := portOutUses(files, portOut); len(found) > 0 {
+		for _, f := range found {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", f.at, f.text)
+		}
+		return fail("%d use(s) of a port's process data out as a master command; nothing was changed", len(found))
 	}
 	ren := renameIndex(renames)
 	isManifest := map[string]bool{}
