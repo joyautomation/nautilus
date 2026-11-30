@@ -274,9 +274,11 @@ forced value in the device until 11-29, naut-lead's ruling: a force counts
 as a write, `runtime/instance_push.go`, `markForcedLocked`;
 `TestDeviceCommandsMembersWriteLikeTags` compares the two.) One difference
 is on purpose: an `event:` command pressed (TRUE), forced FALSE and
-released. Tags mode sends TRUE again, a press nobody made; members mode
-leaves FALSE at the device (`forceReleasedLocked`, `releaseEvent`;
-`TestDeviceEventForceReleaseBothModes`).
+released. Tags mode sends event commands as levels, so a release restores
+a held press (TRUE goes out again); members mode applies the event rules
+and leaves FALSE at the device (`forceReleasedLocked`, `releaseEvent`;
+`TestDeviceEventForceReleaseBothModes`). A profile's `event:` is new with
+slice 10a, and tags mode ignoring it is warned about (#1538).
 A profile may not name a point `Cmd` (or a derived point, or a param called
 `name` or `desc`) while it has commands, and an IO-Link
 master's `ports:` keep command tags until they are produced as wiring too

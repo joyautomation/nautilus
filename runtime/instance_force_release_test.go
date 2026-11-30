@@ -25,9 +25,9 @@ func TestReleaseEventTable(t *testing.T) {
 		{"non-idle own over an idle device: no press", b(true), b(false), eventRebase},
 		{"non-idle own over an idle number", i(5), i(0), eventRebase},
 		{"non-idle own over another non-idle: idle, no press, no latch", i(5), i(7), eventIdle},
-		{"equal non-idle", b(true), b(true), eventSendOwn},
+		{"equal non-idle: nothing sent, the baseline pinned", b(true), b(true), eventRebase},
 		{"equal idle", b(false), b(false), eventSendOwn},
-		{"equal number", i(7), i(7), eventSendOwn},
+		{"equal number: nothing sent, the baseline pinned", i(7), i(7), eventRebase},
 	} {
 		if got := releaseEvent(c.own, c.at); got != c.want {
 			t.Errorf("%s: releaseEvent(%v, %v) = %v, want %v", c.name, c.own, c.at, got, c.want)
@@ -224,6 +224,66 @@ func TestPushIdleOnceHandsOverIdleOnly(t *testing.T) {
 	for _, v := range got {
 		if v == true {
 			t.Errorf("the own value went out after idle: %v", got)
+		}
+	}
+}
+
+// A forced FALSE the driver never confirmed taking (its push failed), then
+// released with no ask from the driver: the own TRUE is not sent again to a
+// device that already took it once (Fable's re-check of #1537).
+func TestPushEventReleaseAfterAFailedForcedPush(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	p.r.Scan()
+	p.r.Scan()
+	write(t, p.r, "P101.Cmd.Stop", true)
+	p.r.Scan()
+	wantHanded(t, p.d.last(t), "P101.Cmd.Stop", true)
+	if err := p.r.Tags().Force("P101.Cmd.Stop", false); err != nil {
+		t.Fatal(err)
+	}
+	p.d.mu.Lock()
+	p.d.fail = true
+	p.d.mu.Unlock()
+	p.r.Scan()
+	p.d.mu.Lock()
+	p.d.fail = false
+	p.d.mu.Unlock()
+	n := p.d.count()
+	p.r.Tags().Unforce("P101.Cmd.Stop")
+	p.r.Scan()
+	p.r.Scan()
+	for _, v := range stopPushes(p, n) {
+		if v == true {
+			t.Fatalf("the release pressed Cmd.Stop again: %v", stopPushes(p, n))
+		}
+	}
+}
+
+// Released while the driver is writing the forced FALSE: the own TRUE is
+// not sent after it.
+func TestPushEventReleaseDuringTheForcedWrite(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	p.r.Scan()
+	p.r.Scan()
+	write(t, p.r, "P101.Cmd.Stop", true)
+	p.r.Scan()
+	if err := p.r.Tags().Force("P101.Cmd.Stop", false); err != nil {
+		t.Fatal(err)
+	}
+	n := p.d.count()
+	p.d.mu.Lock()
+	p.d.during = func() { p.r.Tags().Unforce("P101.Cmd.Stop") }
+	p.d.mu.Unlock()
+	p.r.Scan()
+	p.r.Scan()
+	p.r.Scan()
+	got := stopPushes(p, n)
+	if len(got) == 0 || got[0] != false {
+		t.Fatalf("pushes of Cmd.Stop = %v, want the forced FALSE first", got)
+	}
+	for _, v := range got {
+		if v == true {
+			t.Errorf("the release pressed Cmd.Stop again: %v", got)
 		}
 	}
 }

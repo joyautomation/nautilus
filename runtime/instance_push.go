@@ -703,15 +703,18 @@ const (
 //     the device that differs from the own value;
 //   - no unpressed event: a release never sends a non-idle value.
 //
-// So: equal, nothing to do; own idle, the push sends it (one falling edge);
-// own non-idle over an idle device, the baseline moves to it and nothing is
-// sent; own non-idle over another non-idle value, idle is sent and the
-// baseline moves to the own value.
+// So: an idle own value, the push sends it if the device holds another (one
+// falling edge); a non-idle own value is never sent: over an idle device or
+// one holding that same value the baseline moves to it and nothing is sent,
+// over another non-idle value idle is sent and the baseline moves to it.
+// at is the last value a driver confirmed taking, so a forced value still
+// in flight (or a push that failed) is no reason to send the own value
+// again (Fable's re-check of #1537).
 func releaseEvent(own, at ir.Value) eventRelease {
 	switch {
-	case sameValue(&own, &at), isIdle(own):
+	case isIdle(own):
 		return eventSendOwn
-	case isIdle(at):
+	case isIdle(at), sameValue(&own, &at):
 		return eventRebase
 	}
 	return eventIdle
