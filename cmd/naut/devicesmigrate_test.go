@@ -53,7 +53,7 @@ END_PROGRAM
 func TestMigrateRefusesADeclaredCommand(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  PUMP_ControlWord : WORD;\nEND_VAR\nPUMP_ControlWord := 1;\nEND_PROGRAM\n"
 	_, _, manual := rewriteSource(src, testRenames)
-	if len(manual) != 1 || !strings.Contains(manual[0], "line 3") || !strings.Contains(manual[0], "declares PUMP_ControlWord") {
+	if len(manual) != 1 || !strings.Contains(manual[0], "line 3") || !strings.Contains(manual[0], "is in a declaration") {
 		t.Errorf("manual = %v", manual)
 	}
 }
@@ -73,8 +73,8 @@ opcua:
   writable: [ PUMP_ControlWord, 'PUMP_Reference1', PUMP_ControlWord2, "PUMP_*" ]
 desc: "writes PUMP_ControlWord when started"
 `
-	got, n, notes, err := rewriteData(src, testRenames, nil)
-	if err != nil {
+	got, n, notes, unplaced, err := rewriteData(src, testRenames, nil)
+	if err != nil || len(unplaced) != 0 {
 		t.Fatal(err)
 	}
 	want := strings.NewReplacer(
@@ -89,7 +89,7 @@ desc: "writes PUMP_ControlWord when started"
 		t.Errorf("notes:\n%s", joined)
 	}
 	js := `{"panel": {"bind": "PUMP_ControlWord", "label": "PUMP_ControlWord2", "tags": ["PUMP_Reference1"]}}`
-	if got, n, _, err := rewriteData(js, testRenames, nil); err != nil || n != 2 || !strings.Contains(got, `"bind": "PUMP.Cmd.ControlWord"`) || !strings.Contains(got, `"PUMP_ControlWord2"`) {
+	if got, n, _, _, err := rewriteData(js, testRenames, nil); err != nil || n != 2 || !strings.Contains(got, `"bind": "PUMP.Cmd.ControlWord"`) || !strings.Contains(got, `"PUMP_ControlWord2"`) {
 		t.Errorf("json: n=%d err=%v\n%s", n, err, got)
 	}
 }
@@ -270,5 +270,102 @@ func TestCheckSuggestsMigrate(t *testing.T) {
 	out = captureStdout(t, func() int { runCheck([]string{dir}); return 0 })
 	if strings.Contains(out, "naut devices migrate") {
 		t.Errorf("members mode still suggests migrate:\n%s", out)
+	}
+}
+
+// Declarations in any spacing or list, and an SFC association target, are
+// refused rather than rewritten into something that does not parse.
+func TestMigrateRefusesWhatCannotBecomeAMemberPath(t *testing.T) {
+	for what, src := range map[string]string{
+		"a list":         "FUNCTION_BLOCK F\nVAR_INPUT\n  PUMP_Reference1, Other : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n",
+		"no spaces":      "PROGRAM P\nVAR_EXTERNAL\n  PUMP_ControlWord:WORD;\nEND_VAR\nEND_PROGRAM\n",
+		"a struct field": "TYPE T : STRUCT\n  PUMP_ControlWord : WORD;\nEND_STRUCT; END_TYPE\n",
+		"a label":        "PROGRAM P\nCASE x OF\n  PUMP_ControlWord: y := 1;\nEND_CASE;\nEND_PROGRAM\n",
+		"an association": "PROGRAM P\nSFC\n  STEP s1 (* x *)\n    R PUMP_ControlWord;\nEND_PROGRAM\n",
+	} {
+		if _, _, manual := rewriteSource(src, testRenames); len(manual) != 1 {
+			t.Errorf("%s: manual = %v for\n%s", what, manual, src)
+		}
+	}
+	// A use outside a declaration is still rewritten in the same file.
+	src := "PROGRAM P\nVAR\n  a : INT;\nEND_VAR\nPUMP_ControlWord := 1;\nEND_PROGRAM\n"
+	if got, n, manual := rewriteSource(src, testRenames); n != 1 || len(manual) != 0 || !strings.Contains(got, "PUMP.Cmd.ControlWord := 1;") {
+		t.Errorf("after a VAR block: n=%d manual=%v\n%s", n, manual, got)
+	}
+}
+
+// Data files: a name that is words (a label, a tag's own name) is listed and
+// kept; every document is read; a column after a multi-byte character is
+// placed; a use that cannot be placed refuses.
+func TestMigrateDataFilesEdgeCases(t *testing.T) {
+	src := "a: 1\n---\nwrite: PUMP_ControlWord\n---\nlabel: PUMP_ControlWord\nname: PUMP_ControlWord\n"
+	got, n, notes, _, err := rewriteData(src, testRenames, nil)
+	if err != nil || n != 1 || !strings.Contains(got, "write: PUMP.Cmd.ControlWord") || !strings.Contains(got, "label: PUMP_ControlWord\nname: PUMP_ControlWord") || len(notes) != 2 {
+		t.Errorf("multi-document: n=%d err=%v notes=%v\n%s", n, err, notes, got)
+	}
+	u := `{"label": "x", "ü": "PUMP_ControlWord", "bind": "PUMP_Reference1"}`
+	if got, n, _, unplaced, err := rewriteData(u, testRenames, nil); err != nil || n != 2 || len(unplaced) != 0 || !strings.Contains(got, `"ü": "PUMP.Cmd.ControlWord"`) {
+		t.Errorf("unicode: n=%d unplaced=%v err=%v\n%s", n, unplaced, err, got)
+	}
+}
+
+// The project end to end, with the awkward neighbours: an explicit tags key, a
+// second manifest, an untracked file, a page in another language, a nested
+// project and an HMI label.
+func TestMigrateNeighbours(t *testing.T) {
+	dir := migrateProject(t)
+	m, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	write := func(name, body string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("nautilus.yaml", strings.Replace(string(m), "devices:", "device-commands: tags\ndevices:", 1))
+	write("field.yaml", strings.Replace(string(m), "name: lib", "name: field", 1))
+	write("page.ts", "export const bind = 'CONV_ControlWord';\n")
+	write("hmi/screen.json", `{"label": "CONV_ControlWord", "bind": "CONV_ControlWord"}`)
+	write("nested/nautilus.yaml", "name: other\n")
+	write("nested/x.st", "PROGRAM X\nCONV_ControlWord := 1;\nEND_PROGRAM\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-qm", "neighbours")
+	write("untracked.st", "PROGRAM U\nCONV_ControlWord := 1;\nEND_PROGRAM\n")
+
+	out, code := migrate(t, dir)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	after := readAll(t, dir)
+	if strings.Count(after["nautilus.yaml"], "device-commands:") != 1 || !strings.Contains(after["nautilus.yaml"], "device-commands: members") {
+		t.Errorf("an explicit tags key:\n%s", after["nautilus.yaml"])
+	}
+	if !strings.Contains(after["field.yaml"], "device-commands: members") {
+		t.Errorf("the second manifest was left behind:\n%s", after["field.yaml"])
+	}
+	if after["page.ts"] != "export const bind = 'CONV_ControlWord';\n" || !strings.Contains(out, "page.ts:1: mentions conv_controlword") {
+		t.Errorf("a page in another language: %q\n%s", after["page.ts"], out)
+	}
+	if !strings.Contains(after["hmi/screen.json"], `"label": "CONV_ControlWord", "bind": "CONV.Cmd.ControlWord"`) {
+		t.Errorf("a label is not a use:\n%s", after["hmi/screen.json"])
+	}
+	if after["nested/x.st"] != "PROGRAM X\nCONV_ControlWord := 1;\nEND_PROGRAM\n" {
+		t.Errorf("a nested project was rewritten:\n%s", after["nested/x.st"])
+	}
+	if !strings.Contains(after["untracked.st"], "CONV_ControlWord := 1;") || !strings.Contains(out, "untracked.st:2: mentions") {
+		t.Errorf("an untracked file: %q\n%s", after["untracked.st"], out)
+	}
+	for _, n := range []string{"nautilus.yaml", "field.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, n+".migrate-tmp")); err == nil {
+			t.Errorf("a temporary file is left for %s", n)
+		}
+	}
+	// (the files migrate leaves on purpose would fail the check themselves)
+	os.Remove(filepath.Join(dir, "untracked.st"))
+	os.RemoveAll(filepath.Join(dir, "nested"))
+	var code2 int
+	if o := captureStdout(t, func() int { code2 = runCheck([]string{"-m", "field.yaml", dir}); return code2 }); code2 != 0 {
+		t.Errorf("the second manifest does not check after the migration (%d):\n%s", code2, o)
 	}
 }

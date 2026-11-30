@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/project"
@@ -99,11 +101,17 @@ func lineOffsets(src string) []int {
 	return offs
 }
 
+// sfcQualifiers are the action qualifiers of an SFC association
+// ("R VALVE_Relay2;"): their target is a name, never a member path.
+var sfcQualifiers = map[string]bool{"N": true, "R": true, "S": true, "L": true, "D": true, "P": true, "P0": true, "P1": true, "SD": true, "DS": true, "SL": true}
+
 // rewriteSource renames the uses of the commands in an ST, ladder, FBD or
 // SFC source, token by token: an identifier that names a command and is not a
-// member of something else (preceded by a dot). A declaration of a command's
-// name (a VAR_EXTERNAL, a local) cannot be rewritten: it is returned in
-// manual, with its line.
+// member of something else (preceded by a dot). What cannot be rewritten is
+// returned in manual, with its line, and never guessed at: a name inside a
+// VAR..END_VAR or STRUCT..END_STRUCT (a declaration, however it is spaced or
+// listed), a name followed by a colon (a declaration or a label), and an SFC
+// association target.
 func rewriteSource(src string, ren map[string]string) (out string, n int, manual []string) {
 	toks, errs := st.LexErrors(src)
 	if len(errs) > 0 {
@@ -111,7 +119,16 @@ func rewriteSource(src string, ren map[string]string) (out string, n int, manual
 	}
 	offs := lineOffsets(src)
 	var edits []edit
+	region := 0 // inside VAR..END_VAR / STRUCT..END_STRUCT
 	for i, t := range toks {
+		switch t.Type {
+		case st.TokenVar, st.TokenVarInput, st.TokenVarOutput, st.TokenVarInOut, st.TokenVarTemp, st.TokenVarGlobal, st.TokenVarExternal, st.TokenStruct:
+			region++
+		case st.TokenEndVar, st.TokenEndStruct:
+			if region > 0 {
+				region--
+			}
+		}
 		if t.Type != st.TokenIdent {
 			continue
 		}
@@ -122,8 +139,15 @@ func rewriteSource(src string, ren map[string]string) (out string, n int, manual
 		if i > 0 && toks[i-1].Type == st.TokenDot {
 			continue // a member of something else that happens to share the name
 		}
-		if i+1 < len(toks) && toks[i+1].Type == st.TokenColon {
-			manual = append(manual, fmt.Sprintf("line %d: declares %s, which stops being a tag: remove the declaration, and declare the device (VAR_EXTERNAL <device> : <its type>;) if this program lists its externals", t.Line, t.Literal))
+		switch {
+		case region > 0:
+			manual = append(manual, fmt.Sprintf("line %d: %s is in a declaration (VAR or STRUCT), where a command's name cannot become a member path: remove it, and declare the device (VAR_EXTERNAL <device> : <its type>;) if this program lists its externals", t.Line, t.Literal))
+			continue
+		case i+1 < len(toks) && toks[i+1].Type == st.TokenColon:
+			manual = append(manual, fmt.Sprintf("line %d: %s is followed by a colon (a declaration or a label): change it by hand", t.Line, t.Literal))
+			continue
+		case i > 0 && i+1 < len(toks) && toks[i-1].Type == st.TokenIdent && sfcQualifiers[strings.ToUpper(toks[i-1].Literal)] && toks[i+1].Type == st.TokenSemicolon:
+			manual = append(manual, fmt.Sprintf("line %d: %s is the target of an SFC action association (%s %s;), which takes a name, not a member path: wrap the write in an action", t.Line, t.Literal, toks[i-1].Literal, t.Literal))
 			continue
 		}
 		if t.Line >= len(offs) {
@@ -144,25 +168,45 @@ func rewriteSource(src string, ren map[string]string) (out string, n int, manual
 // tag names are the virtual device's own).
 var skipSubtrees = map[string]bool{"plant": true}
 
+// textKeys are the keys whose value is words or a name of something else (a
+// label, a tag's own declaration), not a use of a tag: a scalar there that
+// equals a command's name is listed, never rewritten.
+var textKeys = map[string]bool{"name": true, "label": true, "title": true, "desc": true, "description": true, "id": true, "text": true, "caption": true, "unit": true, "note": true, "notes": true, "comment": true, "doc": true}
+
 // rewriteData renames the exact uses of the commands in a YAML or JSON file
 // (an acceptance suite, an HMI or mimic file, an alarm file, nautilus.yaml):
-// a scalar that is the command's name, as a key or a value, wherever it is.
-// A scalar that only mentions one (inside a longer expression or text) or a
-// glob that would have matched one is not rewritten: it is returned in notes
-// for a person to look at. skip names top-level keys not to enter.
-func rewriteData(src string, ren map[string]string, skip map[string]bool) (out string, n int, notes []string, err error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
-		return src, 0, nil, err
+// a scalar that is the command's name, as a key or as a value of a key that
+// is not words (textKeys), wherever it is, in every document of the file. A
+// scalar that only mentions one (inside a longer expression or text), a name
+// under a words key and a glob that would have matched one are not rewritten:
+// they are returned in notes for a person to look at. A use that cannot be
+// placed in the file is returned in unplaced: the migration must refuse it.
+// skip names top-level keys not to enter.
+func rewriteData(src string, ren map[string]string, skip map[string]bool) (out string, n int, notes, unplaced []string, err error) {
+	dec := yaml.NewDecoder(strings.NewReader(src))
+	var docs []*yaml.Node
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return src, 0, nil, nil, err
+		}
+		docs = append(docs, &doc)
 	}
 	offs := lineOffsets(src)
 	var edits []edit
-	var walk func(nd *yaml.Node, top bool)
-	walk = func(nd *yaml.Node, top bool) {
+	var walk func(nd *yaml.Node, top bool, key string)
+	walk = func(nd *yaml.Node, top bool, key string) {
 		switch nd.Kind {
-		case yaml.DocumentNode, yaml.SequenceNode:
+		case yaml.DocumentNode:
 			for _, c := range nd.Content {
-				walk(c, nd.Kind == yaml.DocumentNode)
+				walk(c, true, "")
+			}
+		case yaml.SequenceNode:
+			for _, c := range nd.Content {
+				walk(c, false, key)
 			}
 		case yaml.MappingNode:
 			for i := 0; i+1 < len(nd.Content); i += 2 {
@@ -170,15 +214,19 @@ func rewriteData(src string, ren map[string]string, skip map[string]bool) (out s
 				if skipSubtrees[k.Value] || (top && skip[k.Value]) {
 					continue
 				}
-				walk(k, false)
-				walk(v, false)
+				walk(k, false, "")
+				walk(v, false, k.Value)
 			}
 		case yaml.ScalarNode:
 			val := strings.TrimSpace(nd.Value)
 			if to, ok := ren[strings.ToLower(val)]; ok {
+				if textKeys[strings.ToLower(key)] {
+					notes = append(notes, fmt.Sprintf("line %d: %s under %s: is words or a declaration, not a use: change it by hand if it means the command", nd.Line, val, key))
+					return
+				}
 				at, ok := migrateScalarOffset(src, offs, nd)
-				if !ok || !strings.EqualFold(src[at:at+len(val)], val) {
-					notes = append(notes, fmt.Sprintf("line %d: %s: its place in the file could not be pinned down", nd.Line, val))
+				if !ok || at+len(val) > len(src) || !strings.EqualFold(src[at:at+len(val)], val) {
+					unplaced = append(unplaced, fmt.Sprintf("line %d: %s: its place in the file could not be pinned down", nd.Line, val))
 					return
 				}
 				edits = append(edits, edit{at: at, n: len(val), text: to})
@@ -199,9 +247,38 @@ func rewriteData(src string, ren map[string]string, skip map[string]bool) (out s
 			}
 		}
 	}
-	walk(&doc, true)
+	for _, d := range docs {
+		walk(d, true, "")
+	}
 	sort.Strings(notes)
-	return applyEdits(src, edits), len(edits), notes, nil
+	sort.Strings(unplaced)
+	return applyEdits(src, edits), len(edits), notes, unplaced, nil
+}
+
+// mentionNotes lists the lines of a text file (a program or a page in
+// another language, a README) that use a command's name as a word: migrate
+// rewrites only the formats it can read as tokens or data, and says where the
+// rest names a command.
+func mentionNotes(src string, ren map[string]string) []string {
+	var out []string
+	for i, line := range strings.Split(src, "\n") {
+		low := strings.ToLower(line)
+		for old := range ren {
+			for from := 0; ; {
+				at := strings.Index(low[from:], old)
+				if at < 0 {
+					break
+				}
+				at += from
+				if wordAt(low, at, len(old)) {
+					out = append(out, fmt.Sprintf("%d: mentions %s (not a format migrate rewrites): change it by hand if it means the command", i+1, old))
+					break
+				}
+				from = at + len(old)
+			}
+		}
+	}
+	return out
 }
 
 func abbreviate(s string) string {
@@ -224,40 +301,64 @@ func wordAt(s string, i, n int) bool {
 	return i+n >= len(s) || !isID(s[i+n])
 }
 
-// migrateScalarOffset is the byte offset of a scalar's text in src (past an opening
-// quote), as the YAML parser reports its line and column.
+// migrateScalarOffset is the byte offset of a scalar's text in src (past an
+// opening quote), from the line and the rune column the YAML parser reports.
 func migrateScalarOffset(src string, offs []int, nd *yaml.Node) (int, bool) {
-	if nd.Line < 1 || nd.Line >= len(offs) {
+	if nd.Line < 1 || nd.Line >= len(offs) || nd.Column < 1 {
 		return 0, false
 	}
-	at := offs[nd.Line] + nd.Column - 1
-	if at < 0 || at >= len(src) {
+	at := offs[nd.Line]
+	for c := 1; c < nd.Column; c++ {
+		if at >= len(src) || src[at] == '\n' {
+			return 0, false
+		}
+		_, w := utf8.DecodeRuneInString(src[at:])
+		at += w
+	}
+	if at >= len(src) {
 		return 0, false
 	}
 	if src[at] == '"' || src[at] == '\'' {
 		at++
 	}
-	if at+len(strings.TrimSpace(nd.Value)) > len(src) {
-		return 0, false
-	}
 	return at, true
+}
+
+// otherText are the file types migrate does not rewrite but looks in: a
+// page, a script or a program in another language that may name a command.
+var otherText = map[string]bool{".svelte": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".html": true, ".go": true, ".py": true, ".md": true, ".txt": true, ".sql": true, ".toml": true, ".csv": true, ".sh": true}
+
+// projectFile is one file the migration looks at.
+type projectFile struct {
+	path    string
+	rewrite bool // a format migrate rewrites (else only looked in)
 }
 
 // migratable lists the files of the project the migration reads: sources and
 // data files under dir, leaving out what is not the controller's: the
-// vendored profiles (their simulators run in the virtual devices), the
-// virtual devices' own file and the sources it compiles, and hidden and
-// dependency folders.
-func migratable(dir string, skipAbs map[string]bool) ([]string, error) {
-	var out []string
+// vendored profiles (their simulators run in the virtual device), the
+// virtual devices' own file and the sources it compiles, other projects
+// nested below (a folder with its own nautilus.yaml), and hidden and
+// dependency folders. tracked, when not nil, is the set of git-tracked files:
+// an untracked or ignored file is never changed (it would not be in the
+// commit, and could not be reverted), and is looked in only.
+func migratable(dir string, skipAbs map[string]bool, tracked map[string]bool) ([]projectFile, []string, error) {
+	var out []projectFile
+	var untracked []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if p != dir && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "profiles" || name == "iodd") {
+			if p == dir {
+				return nil
+			}
+			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "profiles" || name == "iodd" {
 				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(p, project.ManifestName)); err == nil {
+				return filepath.SkipDir // another project
 			}
 			return nil
 		}
@@ -268,13 +369,27 @@ func migratable(dir string, skipAbs map[string]bool) ([]string, error) {
 		if skipAbs[abs] || name == virtdev.FileName {
 			return nil
 		}
-		switch strings.ToLower(filepath.Ext(name)) {
+		ext := strings.ToLower(filepath.Ext(name))
+		rewrite := false
+		switch ext {
 		case ".st", ".ld", ".fbd", ".sfc", ".yaml", ".yml", ".json":
-			out = append(out, p)
+			rewrite = true
+		default:
+			if !otherText[ext] {
+				return nil
+			}
 		}
+		if rewrite && tracked != nil {
+			rel, _ := filepath.Rel(dir, p)
+			if !tracked[filepath.ToSlash(rel)] {
+				untracked = append(untracked, rel)
+				rewrite = false
+			}
+		}
+		out = append(out, projectFile{path: p, rewrite: rewrite})
 		return nil
 	})
-	return out, err
+	return out, untracked, err
 }
 
 // gitClean says the project is in a git work tree with no uncommitted change
@@ -283,9 +398,12 @@ func gitClean(dir string) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git is not installed: migrate needs it, so the change is one commit you can review or revert (-dry-run needs no git)")
 	}
-	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--untracked-files=no").Output()
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--untracked-files=no").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s is not in a git repository: migrate needs one, so the change is one commit you can review or revert; run git init and commit first (-dry-run needs no git)", dir)
+		if strings.Contains(string(out), "not a git repository") {
+			return fmt.Errorf("%s is not in a git repository: migrate needs one, so the change is one commit you can review or revert; run git init and commit first (-dry-run needs no git)", dir)
+		}
+		return fmt.Errorf("git status failed in %s: %s", dir, strings.TrimSpace(string(out)))
 	}
 	if len(bytes.TrimSpace(out)) > 0 {
 		return fmt.Errorf("the git work tree has uncommitted changes to tracked files; commit or stash them first, so the migration is one commit you can review or revert:\n%s", strings.TrimRight(string(out), "\n"))
@@ -293,11 +411,66 @@ func gitClean(dir string) error {
 	return nil
 }
 
+// gitTracked is the set of files git tracks under dir (slash paths relative
+// to dir), or nil when dir is not in a git work tree.
+func gitTracked(dir string) map[string]bool {
+	out, err := exec.Command("git", "-C", dir, "ls-files", "-z").Output()
+	if err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			set[f] = true
+		}
+	}
+	return set
+}
+
 // fileChange is one file's new text.
 type fileChange struct {
 	path     string
 	old, new string
 	n        int
+}
+
+// manifestLike says a YAML file is a manifest of this project: a top-level
+// devices: whose rows name a profile.
+func manifestLike(raw []byte) bool {
+	var m struct {
+		Devices []struct {
+			Profile string `yaml:"profile"`
+		} `yaml:"devices"`
+	}
+	if yaml.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for _, d := range m.Devices {
+		if d.Profile != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// otherManifests are the YAML files at the project's top level, other than
+// nautilus.yaml, that are manifests with devices: rows (a -m field.yaml): they
+// share the sources, so they move together.
+func otherManifests(dir string) []string {
+	var out []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := e.Name()
+		ext := strings.ToLower(filepath.Ext(n))
+		if e.IsDir() || n == project.ManifestName || n == virtdev.FileName || (ext != ".yaml" && ext != ".yml") {
+			continue
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, n)); err == nil && manifestLike(raw) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // runDevicesMigrate is `naut devices migrate`.
@@ -321,18 +494,46 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		return fail("%v", err)
 	}
 	set := m.DeviceSet()
-	if set.Len() == 0 {
+	// The manifests that share the sources: nautilus.yaml and any other with
+	// devices: rows at the top level (a -m manifest).
+	type manifest struct {
+		name string
+		set  *devbind.Set
+	}
+	manifests := []manifest{{project.ManifestName, set}}
+	for _, n := range otherManifests(dir) {
+		om, err := project.ReadManifest(os.DirFS(dir), n)
+		if err != nil {
+			return fail("%s: %v", n, err)
+		}
+		manifests = append(manifests, manifest{n, om.DeviceSet()})
+	}
+	var renames []rename
+	seen := map[string]bool{}
+	todo := 0
+	for _, mf := range manifests {
+		if mf.set.Len() == 0 || mf.set.Members() {
+			continue
+		}
+		if err := mf.set.MembersRefusal(); err != nil { // what members mode cannot carry yet
+			return fail("%s: %v", mf.name, err)
+		}
+		todo++
+		for _, r := range commandRenames(mf.set) {
+			if !seen[strings.ToLower(r.old)] {
+				seen[strings.ToLower(r.old)] = true
+				renames = append(renames, r)
+			}
+		}
+	}
+	if set.Len() == 0 && todo == 0 {
 		fmt.Fprintf(w, "%s declares no devices: nothing to migrate\n", project.ManifestName)
 		return 0
 	}
-	if set.Members() {
+	if todo == 0 {
 		fmt.Fprintf(w, "%s already has device-commands: members: nothing to migrate\n", project.ManifestName)
 		return 0
 	}
-	if err := set.UseMembers(); err != nil { // refuses what members mode cannot carry yet
-		return fail("%v", err)
-	}
-	renames := commandRenames(set)
 	if !*dry {
 		if err := gitClean(dir); err != nil {
 			return fail("%v", err)
@@ -340,30 +541,44 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	}
 	// What the project's virtual devices compile is theirs, not the controller's.
 	skip := map[string]bool{}
-	if vs, err := loadVirtualDevices(dir, ""); err == nil && vs != nil {
+	vs, err := loadVirtualDevices(dir, "")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail("the virtual devices do not load, so what they compile cannot be told from the controller's: %v", err)
+	}
+	if vs != nil {
 		for _, f := range vs.SourceFiles() {
 			if abs, err := filepath.Abs(f); err == nil {
 				skip[abs] = true
 			}
 		}
 	}
-	files, err := migratable(dir, skip)
+	files, untracked, err := migratable(dir, skip, gitTracked(dir))
 	if err != nil {
 		return fail("%v", err)
 	}
 	ren := renameIndex(renames)
+	isManifest := map[string]bool{}
+	for _, mf := range manifests {
+		isManifest[mf.name] = true
+	}
 	var changes []fileChange
 	var manual, notes []string
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
+	for _, pf := range files {
+		raw, err := os.ReadFile(pf.path)
 		if err != nil {
 			return fail("%v", err)
 		}
 		src := string(raw)
-		rel, _ := filepath.Rel(dir, f)
+		rel, _ := filepath.Rel(dir, pf.path)
+		if !pf.rewrite {
+			for _, l := range mentionNotes(src, ren) {
+				notes = append(notes, rel+":"+l)
+			}
+			continue
+		}
 		var out string
 		var n int
-		switch strings.ToLower(filepath.Ext(f)) {
+		switch strings.ToLower(filepath.Ext(pf.path)) {
 		case ".st", ".ld", ".fbd", ".sfc":
 			var man []string
 			out, n, man = rewriteSource(src, ren)
@@ -371,22 +586,37 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 				manual = append(manual, rel+": "+l)
 			}
 		default:
-			var ns []string
-			var err error
 			skipKeys := map[string]bool{}
-			if filepath.Base(f) == project.ManifestName {
+			if isManifest[filepath.ToSlash(rel)] {
 				skipKeys["devices"] = true
 			}
-			out, n, ns, err = rewriteData(src, ren, skipKeys)
+			var ns, unplaced []string
+			var err error
+			out, n, ns, unplaced, err = rewriteData(src, ren, skipKeys)
 			if err != nil {
-				continue // not a file of ours
+				for _, l := range mentionNotes(src, ren) {
+					manual = append(manual, rel+":"+l+" (and the file cannot be read as YAML or JSON)")
+				}
+				continue
 			}
 			for _, l := range ns {
 				notes = append(notes, rel+":"+strings.TrimPrefix(l, "line "))
 			}
+			for _, l := range unplaced {
+				manual = append(manual, rel+": "+l)
+			}
 		}
 		if n > 0 {
-			changes = append(changes, fileChange{path: f, old: src, new: out, n: n})
+			changes = append(changes, fileChange{path: pf.path, old: src, new: out, n: n})
+		}
+	}
+	for _, rel := range untracked {
+		raw, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			continue
+		}
+		for _, l := range mentionNotes(string(raw), ren) {
+			notes = append(notes, rel+":"+l+" (untracked or ignored by git: not changed)")
 		}
 	}
 	if len(manual) > 0 {
@@ -397,67 +627,133 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		}
 		return 1
 	}
-	// The manifest key.
-	manifest := filepath.Join(dir, project.ManifestName)
-	raw, err := os.ReadFile(manifest)
-	if err != nil {
-		return fail("%v", err)
-	}
-	var pending *fileChange
-	for i := range changes {
-		if changes[i].path == manifest {
-			pending = &changes[i]
+	// The manifest key, in every manifest still on command tags.
+	for _, mf := range manifests {
+		if mf.set.Len() == 0 || mf.set.Members() {
+			continue
 		}
-	}
-	base := string(raw)
-	if pending != nil {
-		base = pending.new
-	}
-	withKey, ok := insertDeviceCommands(base)
-	if !ok {
-		return fail("%s has no top-level devices: line to put device-commands: members before; add the line by hand and run migrate again", project.ManifestName)
-	}
-	if pending != nil {
-		pending.new = withKey
-	} else {
-		changes = append(changes, fileChange{path: manifest, old: string(raw), new: withKey})
+		path := filepath.Join(dir, mf.name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return fail("%v", err)
+		}
+		var pending *fileChange
+		for i := range changes {
+			if changes[i].path == path {
+				pending = &changes[i]
+			}
+		}
+		base := string(raw)
+		if pending != nil {
+			base = pending.new
+		}
+		withKey, ok := setDeviceCommands(base)
+		if !ok {
+			return fail("%s has no top-level devices: line to put device-commands: members before; add the line by hand and run migrate again", mf.name)
+		}
+		if pending != nil {
+			pending.new = withKey
+		} else {
+			changes = append(changes, fileChange{path: path, old: string(raw), new: withKey})
+		}
 	}
 
 	fmt.Fprintf(w, "naut devices migrate: %s\n\n", dir)
 	sort.Slice(changes, func(i, j int) bool { return changes[i].path < changes[j].path })
-	for _, c := range changes {
-		rel, _ := filepath.Rel(dir, c.path)
-		if *dry {
+	if *dry {
+		for _, c := range changes {
+			rel, _ := filepath.Rel(dir, c.path)
 			fmt.Fprintf(w, "--- %s\n", rel)
-			for _, l := range lineDiff(c.old, c.new) {
+			for _, l := range changeLines(c.old, c.new) {
 				fmt.Fprintln(w, l)
 			}
 			fmt.Fprintln(w)
-			continue
 		}
-		if err := os.WriteFile(c.path, []byte(c.new), 0o644); err != nil {
-			return fail("%v", err)
+		fmt.Fprintln(w, "(dry run: nothing was written)")
+	} else if err := writeChanges(dir, changes, w); err != nil {
+		return fail("%v", err)
+	}
+	printMigrateReport(w, m, renames, notes)
+	return 0
+}
+
+// changeLines is a file's change as "- old" and "+ new" pairs, line by line
+// when the file keeps its line count (a rename), else as a line diff.
+func changeLines(old, new string) []string {
+	a, b := strings.Split(old, "\n"), strings.Split(new, "\n")
+	if len(a) != len(b) {
+		return lineDiff(old, new)
+	}
+	var out []string
+	for i := range a {
+		if a[i] != b[i] {
+			out = append(out, fmt.Sprintf("%d: - %s", i+1, a[i]), fmt.Sprintf("%d: + %s", i+1, b[i]))
 		}
+	}
+	return out
+}
+
+// writeChanges writes every new file beside its place first and renames them
+// all in at the end, so a failure while writing leaves the project as it was.
+func writeChanges(dir string, changes []fileChange, w io.Writer) error {
+	var temps []string
+	cleanup := func() {
+		for _, t := range temps {
+			os.Remove(t)
+		}
+	}
+	for _, c := range changes {
+		info, err := os.Stat(c.path)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		tmp := c.path + ".migrate-tmp"
+		if err := os.WriteFile(tmp, []byte(c.new), info.Mode().Perm()); err != nil {
+			cleanup()
+			return err
+		}
+		temps = append(temps, tmp)
+	}
+	for i, c := range changes {
+		if err := os.Rename(temps[i], c.path); err != nil {
+			cleanup()
+			return fmt.Errorf("%v (files renamed so far stay migrated: git checkout restores them)", err)
+		}
+		rel, _ := filepath.Rel(dir, c.path)
 		if c.n > 0 {
 			fmt.Fprintf(w, "  %s: %d use(s) renamed\n", rel, c.n)
 		} else {
 			fmt.Fprintf(w, "  %s: device-commands: members\n", rel)
 		}
 	}
-	if *dry {
-		fmt.Fprintln(w, "(dry run: nothing was written)")
-	}
-	printMigrateReport(w, m, renames, notes)
-	return 0
+	return nil
 }
 
-// insertDeviceCommands puts `device-commands: members` on the line before
-// the manifest's top-level devices: key.
-func insertDeviceCommands(src string) (string, bool) {
+// setDeviceCommands makes the manifest say device-commands: members: it
+// replaces an existing top-level device-commands: line, else puts the line
+// before the top-level devices: key.
+func setDeviceCommands(src string) (string, bool) {
 	lines := strings.SplitAfter(src, "\n")
 	for i, l := range lines {
+		if strings.HasPrefix(l, "device-commands:") {
+			end := "\n"
+			if !strings.HasSuffix(l, "\n") {
+				end = ""
+			} else if strings.HasSuffix(l, "\r\n") {
+				end = "\r\n"
+			}
+			lines[i] = "device-commands: members" + end
+			return strings.Join(lines, ""), true
+		}
+	}
+	for i, l := range lines {
 		if strings.HasPrefix(l, "devices:") {
-			lines[i] = "device-commands: members\n" + l
+			nl := "\n"
+			if strings.HasSuffix(l, "\r\n") {
+				nl = "\r\n"
+			}
+			lines[i] = "device-commands: members" + nl + l
 			return strings.Join(lines, ""), true
 		}
 	}
@@ -477,21 +773,19 @@ func printMigrateReport(w io.Writer, m *project.Manifest, renames []rename, note
 			fmt.Fprintln(w, "  "+l)
 		}
 	}
-	var outside []string
+	outside := []string{"Anything else that named a command tag from outside the project (a historian series, a client of the HTTP tag API, another controller's logic) now finds nothing under that name; the command is the Cmd member."}
 	if m.Sparkplug != nil {
 		outside = append(outside, "Sparkplug: the metrics named after the command tags (PUMP_ControlWord) disappear, and each device's definition gains a Cmd group; a host that mapped them must be updated.")
 	}
 	if m.OPCUA != nil {
 		outside = append(outside, "OPC UA server: the nodes named after the command tags disappear and the Cmd members' nodes appear under each device's struct; clients that wrote or read the old nodes must be updated.")
 	}
-	if len(outside) > 0 {
-		fmt.Fprint(w, "\nOutside this project (the hosts and clients to update):\n")
-		for _, l := range outside {
-			fmt.Fprintln(w, "  "+l)
-		}
+	fmt.Fprint(w, "\nOutside this project (the hosts and clients to update):\n")
+	for _, l := range outside {
+		fmt.Fprintln(w, "  "+l)
 	}
 	fmt.Fprint(w, `
-What else moves, though the struct, the alarms, the writes and the connections do not:
+What else moves, though the struct, the alarms and the connections do not:
   - a device's struct tag is a state tag (it holds its commands), not an input;
   - quality is reported per member as well as for the device;
   - the comms-loss alarm keeps its id, name and priority; its internal tag and notes are the wiring's wording.

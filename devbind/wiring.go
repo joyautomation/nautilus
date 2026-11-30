@@ -42,6 +42,18 @@ func CmdType(typ string) string { return typ + "_Cmd" }
 // and TypesST declares the Cmd types. It refuses what the wiring does not
 // carry yet, naming it.
 func (s *Set) UseMembers() error {
+	if err := s.MembersRefusal(); err != nil {
+		return err
+	}
+	if s != nil {
+		s.members = true
+	}
+	return nil
+}
+
+// MembersRefusal is what UseMembers would refuse, without switching the
+// set: nil when members mode can carry every row.
+func (s *Set) MembersRefusal() error {
 	if s == nil {
 		return nil
 	}
@@ -60,7 +72,6 @@ func (s *Set) UseMembers() error {
 			}
 		}
 	}
-	s.members = true
 	return nil
 }
 
