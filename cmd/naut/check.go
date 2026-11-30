@@ -694,6 +694,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}
+	// A profile's event: point in tags mode is a level command (#1538).
+	for _, w := range proj.Devices().TagsModeWarnings() {
+		warns++
+		fmt.Printf("%s: warning: %s\n", loc.file, w)
+	}
 
 	// Without an alarms: section nothing watches the devices: the profiles'
 	// alarms and every device's comms-loss alarm are alarms like the rest.

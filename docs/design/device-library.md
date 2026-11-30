@@ -254,7 +254,10 @@ the point itself shows what the device holds). `CONV_ControlWord` becomes
 `__Online` and (Modbus) `__Outages` companions and its comms-loss alarm
 keep their names. A profile point may say `event: true` (a writable
 BOOL: a reset, a pulse): its `Cmd` member is then an event, never re-sent
-after a gate reopen, a takeover or a reconnect.
+after a gate reopen, a takeover or a reconnect. In tags mode the command
+tag stays a level (sent again after each of those, and after a force
+release), so `naut check` and `naut run` warn of an `event:` point there,
+naming the way to members mode (#1538).
 
 The same bindings (the same registers or nodes, the same scaling), the
 same alarms (ids, names, priorities, delays, enables), the same number of
