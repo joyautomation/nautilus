@@ -367,7 +367,7 @@ func clockDef() *ir.StructDef {
 // right struct from the definition and decodes the instance into it.
 func TestTemplateArrayMemberDefinitionAndInstance(t *testing.T) {
 	sd := clockDef()
-	def := definitionTemplate(sd)
+	def := definitionTemplate(sd, nil)
 	if len(def.Metrics) != 2 {
 		t.Fatalf("definition members %+v", def.Metrics)
 	}
@@ -438,7 +438,7 @@ func TestTemplateLeavesOutWhatSparkplugCannotCarry(t *testing.T) {
 		},
 		FieldIndex: map[string]int{"Speeds": 0, "Motors": 1, "Run": 2},
 	}
-	def := definitionTemplate(sd)
+	def := definitionTemplate(sd, nil)
 	inst, err := MetricFromValue("L1", ir.Zero(&ir.Type{Kind: ir.TypeStruct, Struct: sd}), "Line")
 	if err != nil {
 		t.Fatal(err)

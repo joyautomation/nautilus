@@ -39,6 +39,29 @@ import (
 // Set is a project's instances, resolved.
 type Set struct {
 	Instances []*Instance
+	// Types is what each wired type tells a Sparkplug host, keyed by
+	// ir.NameKey of the type's name as the project declares it: one entry
+	// per type that has an instance, whatever its wirings (design §11.1).
+	Types map[string]*TypeInfo
+}
+
+// TypeInfo is the part of a type's wirings a Sparkplug Template definition
+// carries.
+type TypeInfo struct {
+	// Version is the explicit version a wiring gave the type; "" leaves it
+	// to the content hash. The check refuses two different ones.
+	Version string
+	// Params are the type's published params, the union over its wirings,
+	// by name.
+	Params []ParamInfo
+}
+
+// ParamInfo is one published param of a type.
+type ParamInfo struct {
+	Name string
+	// Default is the value every wiring that declares the param agrees on;
+	// nil when none has a default, or they differ.
+	Default any
 }
 
 // Instance is one instance, ready to run.
@@ -68,6 +91,10 @@ type Instance struct {
 	AlarmsOff []string
 	// Fill is the type's fill (design §8), nil for none.
 	Fill *Fill
+	// Params are the instance's param values: its own over the wiring's
+	// defaults, without the built-in name and desc. A host sees the ones
+	// its type publishes (Set.Types).
+	Params map[string]any
 }
 
 // Fill is an instance's fill: one tag of a peer fills the members its type
@@ -238,6 +265,7 @@ func Resolve(files []*wiring.File, env Env) (*Set, []wiring.Problem) {
 			}
 		}
 	}
+	set.Types = r.typeInfos(set.Instances)
 	return set, r.out
 }
 
@@ -342,6 +370,12 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 	}
 	out := &Instance{Name: in.Name, Type: typName, Wiring: w.WiringName(), Desc: in.Desc, Pos: in.Pos}
 	vals := r.params(in, w)
+	out.Params = map[string]any{}
+	for k := range w.Params {
+		if v, ok := vals[k]; ok {
+			out.Params[k] = v
+		}
+	}
 	subst := func(v any) any { return substitute(v, vals) }
 
 	used := map[string]bool{}
@@ -745,4 +779,83 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// typeInfos works out what each wired type publishes (design §11.1): the
+// union of its wirings' params, left out where a wiring says `publish:
+// false`, or where the param feeds a source's endpoint and no wiring says
+// `publish: true`; a default only where every wiring that declares the
+// param agrees on it.
+func (r *resolver) typeInfos(ins []*Instance) map[string]*TypeInfo {
+	out := map[string]*TypeInfo{}
+	for _, in := range ins {
+		key := ir.NameKey(in.Type)
+		if _, done := out[key]; done {
+			continue
+		}
+		info := &TypeInfo{}
+		out[key] = info
+		names := map[string]bool{}
+		for _, w := range r.byType[key] {
+			for p := range w.Params {
+				names[p] = true
+			}
+		}
+		for _, p := range sortedKeys(names) {
+			publish, feeds := true, false
+			explicit := false
+			var def any
+			agreed, first := true, true
+			for _, w := range r.byType[key] {
+				par, ok := w.Params[p]
+				if !ok {
+					continue
+				}
+				if par.Publish != nil {
+					if !*par.Publish {
+						publish = false
+					} else {
+						explicit = true
+					}
+				}
+				if feedsEndpoint(w, p) {
+					feeds = true
+				}
+				if first {
+					def, first = par.Default, false
+				} else if !sameParamValue(def, par.Default) {
+					agreed = false
+				}
+			}
+			if !publish || feeds && !explicit {
+				continue
+			}
+			if !agreed {
+				def = nil
+			}
+			info.Params = append(info.Params, ParamInfo{Name: p, Default: def})
+		}
+		for _, w := range r.byType[key] {
+			if w.Version != "" {
+				info.Version = w.Version
+				break
+			}
+		}
+	}
+	return out
+}
+
+func sameParamValue(a, b any) bool { return fmt.Sprintf("%T:%v", a, a) == fmt.Sprintf("%T:%v", b, b) }
+
+// feedsEndpoint says whether a source of the wiring takes the param in the
+// address of the machine it connects to ({param} in endpoint: or host:).
+func feedsEndpoint(w *wiring.Wiring, param string) bool {
+	for _, src := range w.Sources {
+		for _, k := range []string{"endpoint", "host"} {
+			if s, ok := src.Keys[k].(string); ok && strings.Contains(s, "{"+param+"}") {
+				return true
+			}
+		}
+	}
+	return false
 }

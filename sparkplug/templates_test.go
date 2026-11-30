@@ -72,7 +72,7 @@ func TestDefinitionTemplateTwoLevelNestedTemplateRef(t *testing.T) {
 		{Name: "Plt", Type: &ir.Type{Kind: ir.TypeStruct, Struct: mid}},
 	}}
 
-	def := definitionTemplate(outer)
+	def := definitionTemplate(outer, nil)
 	b, err := Payload{Metrics: []Metric{{Name: "Well_Type", Datatype: spb.DataType_Template, Value: def}}}.Encode()
 	if err != nil {
 		t.Fatalf("encode: %v", err)
@@ -94,7 +94,7 @@ func TestDefinitionTemplateTwoLevelNestedTemplateRef(t *testing.T) {
 
 	// And the definition for Plt_Type itself (built separately, as templateDefs
 	// would emit it) carries a TemplateRef to Header_Type on its own member.
-	pltDef := definitionTemplate(mid)
+	pltDef := definitionTemplate(mid, nil)
 	if len(pltDef.Metrics) != 1 {
 		t.Fatalf("Plt_Type def = %+v", pltDef.Metrics)
 	}
@@ -137,7 +137,7 @@ func TestTemplateMembersTimestamped(t *testing.T) {
 	// A member's own timestamp wins over the enclosing one.
 	inst.Value.(*Template).Metrics[1].Timestamp = 7
 	ms := []Metric{
-		{Name: "Plt_Type", Datatype: spb.DataType_Template, Timestamp: 100, Value: definitionTemplate(plt)},
+		{Name: "Plt_Type", Datatype: spb.DataType_Template, Timestamp: 100, Value: definitionTemplate(plt, nil)},
 		inst,
 	}
 	b, err := Payload{Timestamp: 100, Metrics: ms}.Encode()

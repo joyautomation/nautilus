@@ -342,3 +342,55 @@ claims:
       The codes and the host's rules (Int32 only, no property means Good,
       members only) were checked against Ignition 8.3.10 with MQTT Engine
       5.0.5 before this shipped.
+  - id: SPB-031
+    claim: >-
+      A Template definition carries a version: the wiring's own when it
+      sets one, else a short content hash of the type's member names, wire
+      and IEC types, order and kinds, and its published param names, so a
+      change a host must notice changes it. A type has one definition
+      whatever its wirings.
+    source: "#template-version-parameters-and-member-properties"
+    tests:
+      - go ./sparkplug TestDefinitionVersionIsAContentHash
+      - go ./internal/project TestWiredTypePublishesVersionAndParameters
+      - go ./internal/project TestWiredTypeVersionHashAndEndpointOptIn
+  - id: SPB-032
+    claim: >-
+      A wired type's published params are the definition's Template
+      parameters (union over its wirings, a default only where they agree,
+      `publish: false` and endpoint-feeding params left out unless
+      `publish: true`), and each instance carries the same names with its
+      own values. They survive the wire in every parameter datatype.
+    source: "#template-version-parameters-and-member-properties"
+    tests:
+      - go ./sparkplug TestTemplateParametersOnDefinitionAndInstances
+      - go ./sparkplug TestTemplateParametersRoundTrip
+      - go ./sparkplug TestNoParametersWithoutPublishedParams
+      - go ./internal/project TestWiredTypePublishesVersionAndParameters
+      - go ./internal/project TestTwoWiringsOneDefinitionParams
+  - id: SPB-033
+    claim: >-
+      Each definition member carries its kind (left off where two wirings
+      disagree), the IEC type its datatype loses, an enumeration's members
+      and an array's bounds, as properties; the wire datatypes do not
+      change.
+    source: "#template-version-parameters-and-member-properties"
+    tests:
+      - go ./sparkplug TestDefinitionMembersCarryTheirKind
+      - go ./sparkplug TestDefinitionMembersCarryWhatTheDatatypeLoses
+  - id: SPB-034
+    claim: >-
+      A command to an instance's `to:`, `both:` or `memory:` member writes
+      it, and one to a `from:` or `expr:` member is refused, logged and
+      counted in commandsRefused.
+    source: "#writes"
+    tests:
+      - go ./sparkplug TestCommandRefusalByKind
+      - go ./sparkplug TestCommandToAnInstanceFollowsMemberKinds
+  - id: SPB-035
+    claim: >-
+      A `devices:` row in `device-commands: members` publishes at node
+      level with member Quality, like any wired instance.
+    source: "#wired-instances-node-level-with-member-quality"
+    tests:
+      - go ./internal/project TestMembersModeProfileInstanceCarriesQuality

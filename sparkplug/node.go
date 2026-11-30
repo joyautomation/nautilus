@@ -77,6 +77,12 @@ type Node struct {
 	// at load). Each publishes at node level with member Quality
 	// (quality.go), never on a device.
 	instances map[string]bool
+	// instDefs: each instance's definition by stored name, instOfType the
+	// instances of each type (ir.NameKey of both), tmeta what the wirings
+	// add to a Template (templatemeta.go). Fixed at load.
+	instDefs   map[string]runtime.InstanceDef
+	instOfType map[string][]string
+	tmeta      TemplateMeta
 	// tickQ: memberQualities for the tick or birth in progress, asked of
 	// the runtime before n.mu is taken. Under n.mu.
 	tickQ map[string]map[string]nio.Quality
@@ -300,11 +306,18 @@ func New(rt *runtime.Runtime, cfg Config, opts ...Option) (*Node, error) {
 	// Devices: each id births on its own topic, so it must be a legal topic
 	// level and unique; each tag rides exactly one device, or a command
 	// addressed to one could write a tag the other publishes.
-	for name := range rt.Instances() {
+	for name, def := range rt.Instances() {
 		if n.instances == nil {
 			n.instances = map[string]bool{}
+			n.instDefs = map[string]runtime.InstanceDef{}
+			n.instOfType = map[string][]string{}
 		}
 		n.instances[ir.NameKey(name)] = true
+		n.instDefs[name] = def
+		if t := rt.Tags().TypeOf(name); t != nil && t.Kind == ir.TypeStruct && t.Struct != nil {
+			tk := ir.NameKey(t.Struct.Name)
+			n.instOfType[tk] = append(n.instOfType[tk], ir.NameKey(name))
+		}
 	}
 	// An instance tag publishes at node level whatever connection delivers
 	// it (design §3): its memory and command members stay alive across a
