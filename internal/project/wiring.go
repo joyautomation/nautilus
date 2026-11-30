@@ -86,7 +86,7 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 		// without the TYPEs no instance can be resolved, so say why here.
 		return fmt.Errorf("%s: the project's TYPEs could not be read, so its instances cannot be wired: %w", manifestName, terr)
 	}
-	set, problems := wirebind.Resolve(files, wirebind.Env{Types: types, Driver: m.wiringDriver, ITTag: m.itTagLookup(fsys)})
+	set, problems := wirebind.Resolve(files, wirebind.Env{Types: types, Driver: m.wiringDriver, ITTag: m.itTagLookup(fsys), ITWrites: m.itWritesLookup(fsys)})
 	if err := wiring.Err(problems); err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 	if err := declareSubsets(m, m.wiredAlarms); err != nil {
 		return err
 	}
-	m.wiringWarnings = wiredWarnings(m)
+	m.wiringWarnings = append(wiredWarnings(m), itScalarWarnings(m)...)
 	return nil
 }
 

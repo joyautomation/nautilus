@@ -121,6 +121,9 @@ func TestManifestValidate(t *testing.T) {
 		{"write member", "member: PowerOn", "member: Health", "reads back through PowerOn"},
 		{"write target", "Actions/ComputerSystem.Reset", "Actions/Manager.Reset", "not a ComputerSystem.Reset"},
 		{"write clash", "  - name: NODE1_PowerCmd", "  - name: NODE1_Fan1", "same name as a struct tag"},
+		{"write kind setting", "member: PowerOn", "member: PowerOn\n    kind: setting", "a ComputerSystem.Reset is an action"},
+		{"write kind other", "member: PowerOn", "member: PowerOn\n    kind: pulse", `kind: is action, not "pulse"`},
+		{"write value", "member: PowerOn", "member: PowerOn\n    value: 5", "value: 5: want 1 On"},
 	}
 	for _, c := range cases {
 		src := strings.Replace(goodManifest, c.from, c.to, 1)

@@ -216,7 +216,7 @@ func New(m Manifest, opts ...Option) (*Driver, error) {
 		}
 		// The command is an INT (0 none … 4 restart) whose read-back is
 		// the BOOL PowerOn: WriteDecl.Kind keeps it an INT on the way in.
-		cfg.Writes = append(cfg.Writes, hw.WriteDecl{Name: w.Name, Tag: w.Tag, Member: member, Kind: ir.TypeInt})
+		cfg.Writes = append(cfg.Writes, w.Clone.Decl(hw.WriteDecl{Name: w.Name, Tag: w.Tag, Member: member, Kind: ir.TypeInt}, true))
 	}
 	base, err := hw.NewBase(cfg)
 	if err != nil {

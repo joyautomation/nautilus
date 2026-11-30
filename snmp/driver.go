@@ -212,7 +212,7 @@ func New(m Manifest, opts ...Option) (*Driver, error) {
 		byTag[t.Name] = t
 	}
 	for _, w := range m.Writes {
-		cfg.Writes = append(cfg.Writes, hw.WriteDecl{Name: w.Name, Tag: w.Tag, Member: w.Member})
+		cfg.Writes = append(cfg.Writes, w.Clone.Decl(hw.WriteDecl{Name: w.Name, Tag: w.Tag, Member: w.Member}, w.Action()))
 		d.writes[w.Name] = w
 	}
 	if len(m.Writes) > 0 {

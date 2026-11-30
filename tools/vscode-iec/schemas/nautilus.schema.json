@@ -1217,7 +1217,7 @@
           ]
         },
         "write": {
-          "description": "On a `both:`: the write address, when it is not the read address. A scalar is the driver's main address key; a mapping gives the driver's keys.",
+          "description": "On a `both:`: the write address, when it is not the read address. A scalar is the driver's main address key; a mapping gives the driver's keys. On a `to:` on an snmp or redfish source: the name of the manifest write (writes:) the command sends; `value:` picks what an action sends.",
           "anyOf": [
             {
               "type": [
