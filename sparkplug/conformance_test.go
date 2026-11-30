@@ -106,12 +106,24 @@ func TestTCKConformance(t *testing.T) {
 		t.Fatalf("driver subscribe: %v", tok.Error())
 	}
 
-	// Run our node against the harness broker.
+	// Run our node against the harness broker. P1 is a wired instance
+	// (#1458 slice 13b): its from: member P1.Speed is delivered, then
+	// turns Stale and Good again while the harness watches, so births and
+	// data carrying member Quality properties are scored too.
+	mem := nio.NewMemory()
+	if err := mem.WriteOutputs(nio.Values{"P1.Speed": 1.0}); err != nil {
+		t.Fatal(err)
+	}
+	mem.SetQuality("P1.Speed", nio.Stale) // so the first NBIRTH carries it
 	rt, err := runtime.New(runtime.Options{
-		Program: "PROGRAM T\nVAR_EXTERNAL\n  Speed : REAL;\n  Enable : BOOL;\nEND_VAR\nEND_PROGRAM",
-		Driver:  nio.NewMemory(),
-		Scan:    100 * time.Millisecond,
-		Seed:    nio.Values{"Speed": 10.0, "Enable": true},
+		Program:   "PROGRAM T\nVAR_EXTERNAL\n  Speed : REAL;\n  Enable : BOOL;\n  P1 : Pump;\nEND_VAR\nEND_PROGRAM",
+		Libraries: []string{"TYPE Pump : STRUCT Speed : REAL; RunHours : REAL; END_STRUCT; END_TYPE"},
+		Driver:    mem,
+		Scan:      100 * time.Millisecond,
+		Seed:      nio.Values{"Speed": 10.0, "Enable": true},
+		Tags: []runtime.TagDef{runtime.InstanceTag("P1", "Pump", runtime.InstanceDef{Members: map[string]runtime.MemberDef{
+			"Speed": {Kind: runtime.MemberFrom},
+		}})},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +155,11 @@ func TestTCKConformance(t *testing.T) {
 			<-tk.C
 			speed++
 			rt.Tags().SetReal("Speed", speed)
+			if int(speed)%4 < 2 {
+				mem.SetQuality("P1.Speed", nio.Stale)
+			} else {
+				mem.SetQuality("P1.Speed", nio.Good)
+			}
 		}
 	}
 	churn(8 * time.Second)
@@ -169,6 +186,13 @@ func TestTCKConformance(t *testing.T) {
 		t.Logf("TCK harness exit: %v", err)
 	}
 	drv.Disconnect(0)
+	w.mu.Lock()
+	qb, qd := w.qBirths, w.qData
+	w.mu.Unlock()
+	if qb == 0 || qd == 0 {
+		t.Errorf("member Quality went out in %d NBIRTH and %d NDATA: the run must score both", qb, qd)
+	}
+	t.Logf("member Quality scored in %d NBIRTH and %d NDATA", qb, qd)
 	assertNoFailures(t, out, "tck-id-operational-behavior-data-commands-rebirth-action-1")
 }
 
@@ -194,6 +218,10 @@ type watcher struct {
 	mu        sync.Mutex
 	nbirths   int
 	lastSpeed float64
+	// qBirths, qData: NBIRTHs and NDATAs that carried a member Quality
+	// (P1.Speed's, #1458 slice 13b), so the run is known to have scored
+	// them.
+	qBirths, qData int
 }
 
 func newWatcher() *watcher { return &watcher{} }
@@ -215,6 +243,18 @@ func (w *watcher) handle(_ mqtt.Client, msg mqtt.Message) {
 	for _, m := range p.Metrics {
 		if f, ok := m.Value.(float64); ok && m.Name == "Speed" {
 			w.lastSpeed = f
+		}
+		if t, ok := m.Value.(*sparkplug.Template); ok && t != nil && m.Name == "P1" {
+			for _, mm := range t.Metrics {
+				if _, has := mm.Property(sparkplug.PropQuality); has {
+					if kind == "NBIRTH" {
+						w.qBirths++
+					} else {
+						w.qData++
+					}
+					break
+				}
+			}
 		}
 	}
 }

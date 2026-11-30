@@ -122,7 +122,9 @@ func TestIntValueDecodesByDatatype(t *testing.T) {
 			{Type: &i32, Value: &spb.Payload_PropertyValue_IntValue{IntValue: uint32(0xFFFFFFFB)}},
 		},
 	})
-	if len(props) != 2 || props[0].Value != int64(4000000000) || props[1].Value != int64(-5) {
-		t.Errorf("properties = %+v, want hi 4000000000 (UInt32), lo -5 (Int32)", props)
+	// An Int32 property decodes as an int32 (so it re-encodes typed Int32,
+	// #1458 slice 13b), the value negative all the same.
+	if len(props) != 2 || props[0].Value != int64(4000000000) || props[1].Value != int32(-5) {
+		t.Errorf("properties = %+v, want hi 4000000000 (UInt32), lo int32 -5 (Int32)", props)
 	}
 }

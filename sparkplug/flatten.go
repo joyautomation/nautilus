@@ -56,7 +56,8 @@ func flattenMetric(m Metric) []Metric {
 }
 
 // changedLeaves picks the leaves of cur to put in a data message: those whose
-// value differs from the same leaf in prev, the last published value. With no
+// value or properties (an instance member's Quality, quality.go) differ from
+// the same leaf in prev, the last published value. With no
 // prev (the first publish since a birth) or no difference at all (the
 // heartbeat forced this publish), every leaf goes.
 func changedLeaves(cur, prev []Metric) []Metric {
@@ -70,7 +71,8 @@ func changedLeaves(cur, prev []Metric) []Metric {
 	var out []Metric
 	for _, c := range cur {
 		p, ok := before[c.Name]
-		if !ok || p.IsNull != c.IsNull || p.Datatype != c.Datatype || !reflect.DeepEqual(p.Value, c.Value) {
+		if !ok || p.IsNull != c.IsNull || p.Datatype != c.Datatype || !reflect.DeepEqual(p.Value, c.Value) ||
+			!reflect.DeepEqual(p.Properties, c.Properties) {
 			out = append(out, c)
 		}
 	}

@@ -262,7 +262,11 @@ func (r *Runtime) Instances() map[string]InstanceDef {
 // instance's name: the base's members are the type's first, so they are
 // matched by name to those and only they are taken (a fill, #1458 slice 12). A value of another shape, or one a
 // member cannot hold, is not delivered: it is counted, and the instance's
-// quality is Bad until a delivery lands.
+// quality is Bad until a delivery lands. A whole value refused so makes Bad
+// each member it covers (every delivered member that did not come under its
+// own path in that delivery) until a whole value is taken, or the member
+// comes under its own path: what those members hold is no longer the
+// device's.
 //
 // The to: and both: members are pushed leaf by leaf, under each leaf's full
 // path ("P101.Cmd.Start", "P101.Cmd.SpeedRef"; a member listed whole is split
@@ -396,6 +400,11 @@ type instKey struct {
 	node *knode
 	// bad: the last value delivered under this key was refused.
 	bad *atomic.Bool
+	// cov: the last whole delivery under the instance's name was refused
+	// for its shape and this key did not come under its own path in that
+	// delivery, so what it holds is not the device's: Bad until a whole
+	// delivery is taken.
+	cov *atomic.Bool
 }
 
 // walk resolves segs in the tree; ok is false for a path the type does not
@@ -567,7 +576,7 @@ func newInstInfo(d TagDef, types map[string]*ir.Type) (*instInfo, error) {
 				idx[i], _ = n.child(sg)
 				n = &n.kids[idx[i]]
 			}
-			in.keys = append(in.keys, instKey{key: d.Name + addrSuffix(node.path), segs: segs, idx: idx, node: node, bad: new(atomic.Bool)})
+			in.keys = append(in.keys, instKey{key: d.Name + addrSuffix(node.path), segs: segs, idx: idx, node: node, bad: new(atomic.Bool), cov: new(atomic.Bool)})
 		}
 	}
 	in.got = make([]atomic.Bool, len(in.keys))
@@ -834,11 +843,16 @@ func (t *Tags) deliverLocked(in *instInfo, vals map[string]any) {
 	for i := range now {
 		now[i] = false
 	}
+	// whole: a delivery under the instance's name came; refused: it could
+	// not be taken (its shape), so every key it covers is Bad (cov) until
+	// one is.
+	whole, refused := false, false
 	if raw, ok := vals[in.name]; ok {
 		seen, dropped = true, true
+		whole, refused = true, true
 		if v, isIR := raw.(ir.Value); isIR {
 			if m, ok := mergeLeaves(&in.root, nv, v, pickDelivered); ok {
-				nv, changed, dropped = m, true, false
+				nv, changed, dropped, refused = m, true, false, false
 				for i := range in.got {
 					in.got[i].Store(true)
 					now[i] = true
@@ -846,7 +860,7 @@ func (t *Tags) deliverLocked(in *instInfo, vals map[string]any) {
 			} else if m, n, ok := mergeBase(&in.root, nv, v); ok {
 				// A fill of an extended type delivers its base: only the
 				// keys among the base's members came with it.
-				nv, changed, dropped = m, true, false
+				nv, changed, dropped, refused = m, true, false, false
 				for i, k := range in.keys {
 					if len(k.idx) > 0 && k.idx[0] < n {
 						in.got[i].Store(true)
@@ -900,6 +914,18 @@ func (t *Tags) deliverLocked(in *instInfo, vals map[string]any) {
 				in.got[j].Store(true)
 				in.keys[j].bad.Store(false)
 			}
+		}
+	}
+	// A refused whole delivery covers every key that did not come under
+	// its own path this time; a taken one clears them all. A delivery
+	// without a whole value clears the keys it brought under their own
+	// paths (the device's fresh reading) and leaves the rest as they were.
+	for i, k := range in.keys {
+		switch {
+		case whole:
+			k.cov.Store(refused && !now[i])
+		case now[i]:
+			k.cov.Store(false)
 		}
 	}
 	if len(in.push) > 0 {
@@ -1185,7 +1211,7 @@ func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, standb
 	for i, k := range in.keys {
 		q, ok := said[k.key]
 		switch {
-		case k.bad.Load():
+		case k.bad.Load(), k.cov.Load():
 			q = nio.Bad
 		case ok:
 		case rootSaid:
@@ -1341,35 +1367,51 @@ func (r *Runtime) instanceTagQuality(in *instInfo, segs []string, standby bool) 
 			return v
 		}, r.TagQuality, standby)
 	}
-	if len(segs) == 0 && x != nil {
+	if len(segs) > 0 {
+		return r.memberQuality(in, segs, roll, x, standby)
+	}
+	if x != nil {
 		q = rootWithExprs(roll.root, in, x.under(in, "", nil))
 	}
-	if len(segs) > 0 {
-		chain, ok := in.walk(segs)
-		n := chain[len(chain)-1]
-		if !ok {
-			return nio.Good
-		}
-		p := n.canon
-		var qs []nio.Quality
-		if n.hasDel {
-			for i, k := range in.keys {
-				if kp := k.node.canon; pathUnder(p, kp) || pathUnder(kp, p) {
-					qs = append(qs, roll.members[i])
-				}
+	if !standby && q == nio.Good && r.tags.memberSubstituted(in, segs) {
+		q = nio.Substituted
+	}
+	return q
+}
+
+// memberQuality is instanceTagQuality for a member of in (segs its path
+// below the root), given the instance's roll-up and its expressions (x,
+// nil when it has none): the worst of every delivery key above or beneath
+// the member and of the expressions beneath it; Good for a member none
+// reaches (Stale on a standby for a command or an expression, which the
+// scan refreshes); and a substitute covering it makes a Good member
+// Substituted. A path the type lacks is Good.
+func (r *Runtime) memberQuality(in *instInfo, segs []string, roll instRoll, x *exprQual, standby bool) nio.Quality {
+	chain, ok := in.walk(segs)
+	n := chain[len(chain)-1]
+	if !ok {
+		return nio.Good
+	}
+	p := n.canon
+	var qs []nio.Quality
+	if n.hasDel {
+		for i, k := range in.keys {
+			if kp := k.node.canon; pathUnder(p, kp) || pathUnder(kp, p) {
+				qs = append(qs, roll.members[i])
 			}
 		}
-		if x != nil {
-			qs = x.under(in, p, qs)
-		}
-		switch {
-		case len(qs) > 0:
-			q, _ = instanceQuality(qs)
-		default:
-			q = nio.Good
-			if standby && (n.kind == MemberTo || n.kind == MemberExpr) {
-				q = nio.Stale
-			}
+	}
+	if x != nil {
+		qs = x.under(in, p, qs)
+	}
+	var q nio.Quality
+	switch {
+	case len(qs) > 0:
+		q, _ = instanceQuality(qs)
+	default:
+		q = nio.Good
+		if standby && (n.kind == MemberTo || n.kind == MemberExpr) {
+			q = nio.Stale
 		}
 	}
 	if !standby && q == nio.Good && r.tags.memberSubstituted(in, segs) {

@@ -3,6 +3,8 @@ package sparkplug
 import (
 	"time"
 
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
 )
@@ -24,8 +26,10 @@ func (n *Node) scanAndPublish() {
 		return
 	}
 	extra := n.extraMetrics() // outside n.mu: it reads the pair's status
+	q := n.memberQualities()  // outside n.mu: it asks the runtime
 
 	n.mu.Lock()
+	n.tickQ = q
 	// Unborn — the broker is gone, or the node has not birthed yet — the
 	// tick still runs when store-and-forward is on and there has been a
 	// birth: every metric that birth introduced keeps sampling into the
@@ -38,6 +42,9 @@ func (n *Node) scanAndPublish() {
 		n.mu.Unlock()
 		return
 	}
+	// Whether what this tick builds can go out live: an instance whose
+	// quality the host may not hold is stated again only on such a tick.
+	n.tickLive = n.liveLocked() && n.hostDeliverableLocked() && n.cli.IsConnectionOpen()
 	msgs, deviceEvents, rebirth := n.publishPassLocked(time.Now())
 	if rebirth {
 		n.mu.Unlock()
@@ -71,6 +78,15 @@ func (n *Node) scanAndPublish() {
 	if deliverable {
 		sent, _ := n.publishRecords(msgs)
 		msgs = msgs[sent:]
+	}
+	// What is left did not go out live: dropped, or buffered to replay as
+	// history. An instance in it may carry a quality change the host never
+	// saw, and with no value moving nothing would send it again, so the
+	// next tick that can deliver states it once more (quality.go).
+	if len(msgs) > 0 && len(n.instances) > 0 {
+		n.mu.Lock()
+		n.unsureLocked(msgs)
+		n.mu.Unlock()
 	}
 	// Not when the gate closed during the tick: what it sampled is not
 	// live, and buffered it would replay later as history.
@@ -255,6 +271,13 @@ func (n *Node) drainStoreForward() bool {
 	}
 	if left := n.sf.len(); left > 0 {
 		n.log.Info("sparkplug: store-forward draining", "remaining", left)
+	} else if sent > 0 && len(n.instances) > 0 {
+		// The backlog is out. Its history may carry an older member
+		// quality than the instance has now, and a host may apply it, so
+		// every instance is stated live once more (quality.go).
+		n.mu.Lock()
+		n.restateLocked()
+		n.mu.Unlock()
 	}
 	return true
 }
@@ -274,6 +297,7 @@ func (n *Node) refreshShapeLocked(tags *runtime.Tags) {
 	n.pubNames = tags.AppendNames(n.pubNames[:0])
 	n.tagRBE = make(map[string]RBE, len(n.pubNames))
 	n.ownerName = map[string][]string{}
+	n.instName = map[string]string{}
 	kept := n.pubNames[:0]
 	for _, name := range n.pubNames {
 		rbe, pub := n.rbeFor(name)
@@ -281,6 +305,9 @@ func (n *Node) refreshShapeLocked(tags *runtime.Tags) {
 			continue // NoPublish: not a metric, not our business
 		}
 		n.tagRBE[name] = rbe
+		if n.instances[ir.NameKey(name)] {
+			n.instName[name] = ir.NameKey(name)
+		}
 		owner, _ := n.ownerOf(name)
 		n.ownerName[owner] = append(n.ownerName[owner], name)
 		kept = append(kept, name)
@@ -312,7 +339,15 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			st = &rbeState{}
 			n.rbeState[name] = st
 		}
-		if !n.tagRBE[name].shouldPublishSample(st, s, now) {
+		// An instance's member qualities (quality.go): a change publishes
+		// even when no value moved, past the rate limit and the deadband,
+		// since a host must not show a dead member as fresh one tick longer.
+		rk, inst := n.instName[name]
+		var qs map[string]nio.Quality
+		if inst {
+			qs = n.tickQ[rk]
+		}
+		if !n.tagRBE[name].shouldPublishSample(st, s, now) && !(inst && qualityMoved(st, qs, n.tickLive)) {
 			continue
 		}
 		v := s.Value
@@ -323,12 +358,19 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 		// Data messages carry the full metric name (aliases are unusable
 		// under the TCK — see birth.go).
 		m.Timestamp = nowMs()
+		// Every message carrying an instance carries the Quality of each
+		// member still not Good: one left without it reads Good again.
+		attachQuality(&m, name, qs)
 		if n.flatten && m.Datatype == spb.DataType_Template {
-			// Only the members that moved since the last publish; st.last
-			// is still that publish's value here (record comes after).
+			// Only the members that moved since the last publish, in value
+			// or quality; st.last and st.q are still that publish's here
+			// (record comes after).
+			// A statement owed to the host (st.qUnsure) sends every member:
+			// what st.last and st.q recorded never reached it.
 			var prev []Metric
-			if st.primed {
+			if st.primed && !(st.qUnsure && n.tickLive) {
 				if pm, err := n.metricFor(name, st.last); err == nil {
+					attachQuality(&pm, name, st.q)
 					prev = flattenMetric(pm)
 				}
 			}
@@ -337,6 +379,7 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			out = append(out, m)
 		}
 		st.record(v, s.Gen, now)
+		st.q, st.qUnsure = qs, false // unsure again if it does not go out live
 	}
 	return out
 }
