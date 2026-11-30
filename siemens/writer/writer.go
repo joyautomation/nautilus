@@ -686,8 +686,9 @@ func plural(names []string, one, many string) string {
 }
 
 // uncovered lists the leaf paths of a struct (an array whole, as a leaf)
-// that no path in under names, itself or through a prefix: the members a
-// retained element would keep. seen guards a recursive type.
+// that no path in under names: the members a retained element would keep.
+// A path naming a whole struct covers it before the walk goes below it.
+// seen guards a recursive type.
 func (w *writer) uncovered(sd *structDef, prefix string, under []string, seen map[string]bool) []string {
 	if seen[strings.ToLower(sd.name)] {
 		return nil
@@ -702,7 +703,7 @@ func (w *writer) uncovered(sd *structDef, prefix string, under []string, seen ma
 		}
 		covered := false
 		for _, u := range under {
-			if strings.EqualFold(u, p) || len(p) > len(u) && strings.EqualFold(p[:len(u)], u) && (p[len(u)] == '.' || p[len(u)] == '[') {
+			if strings.EqualFold(u, p) {
 				covered = true
 				break
 			}
