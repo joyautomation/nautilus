@@ -1289,6 +1289,12 @@ code, see the test fail, restore it). Each updates the guides it touches.
     server URI is not documented does) and a STRING member over a
     `ByteString` or `ByteArray` node (the octets as hex text). Rows on one
     gateway keep one connection each, as before (#1531 would share them).
+    **10b** `naut devices render` prints the types and the wiring as YAML
+    (`-wiring` for a project not yet migrated; the same wiring the project
+    runs, round-tripped by a test and loadable in place of the rows), the
+    asset pages show each command's read-back beside it, and `naut devices
+    update` compares the produced wiring as well, so an edit that changes
+    only that (an `event:` point) is a difference.
 11. **`STRUCT EXTENDS`** in Languages: the parser, the checker, flattening
     in `lang/ir`, the LSP, `stgen`, conformance cases, and the writers
     flattening it. *Needs 2 only.*
