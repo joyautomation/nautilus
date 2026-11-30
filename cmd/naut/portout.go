@@ -116,21 +116,87 @@ func twinWrites(dir string, ds *devbind.Set) []portOutFinding {
 	}
 	var out []portOutFinding
 	for _, f := range files {
+		ext := strings.ToLower(filepath.Ext(f.path))
+		st := ext == ".st"
+		switch ext {
+		case ".st", ".ld", ".fbd", ".sfc", ".yaml", ".yml", ".json":
+		default:
+			continue // notes and pages name tags without writing them
+		}
 		raw, err := os.ReadFile(f.path)
 		if err != nil {
 			continue
 		}
 		src := string(raw)
-		if ext := strings.ToLower(filepath.Ext(f.path)); ext == ".yaml" || ext == ".yml" {
+		switch {
+		case st:
+			src = blankSTComments(src)
+		case ext == ".yaml" || ext == ".yml":
 			src = blankYAMLComments(src)
 		}
 		for _, tw := range twins {
 			for _, at := range wordsAt(f.path, src, tw.Tag) {
+				if st && !assignedAt(src, at, tw.Tag) {
+					continue // ST: a read is no write
+				}
 				out = append(out, portOutFinding{at: at, text: devbind.TwinText(tw.Tag, tw.Port, tw.Master, tw.Num)})
 			}
 		}
 	}
 	return out
+}
+
+// assignedAt reports whether the use of word at the file:line at is the
+// target of an assignment (word :=) on that line.
+func assignedAt(src, at, word string) bool {
+	line := 0
+	if i := strings.LastIndexByte(at, ':'); i >= 0 {
+		fmt.Sscan(at[i+1:], &line)
+	}
+	lines := strings.Split(src, "\n")
+	if line < 1 || line > len(lines) {
+		return false
+	}
+	l, w := strings.ToLower(lines[line-1]), strings.ToLower(word)
+	for i := 0; ; {
+		j := strings.Index(l[i:], w)
+		if j < 0 {
+			return false
+		}
+		k := i + j + len(w)
+		if wordAt(lines[line-1], i+j, len(w)) && strings.HasPrefix(strings.TrimLeft(l[k:], " \t"), ":=") {
+			return true
+		}
+		i = k
+	}
+}
+
+// blankSTComments turns ST comments ((* *) and //) into spaces, keeping
+// each line's length and the line breaks.
+func blankSTComments(src string) string {
+	b := []byte(src)
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '(' && i+1 < len(b) && b[i+1] == '*':
+			for ; i < len(b) && !(b[i] == '*' && i+1 < len(b) && b[i+1] == ')'); i++ {
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+			}
+			if i+1 < len(b) {
+				b[i], b[i+1] = ' ', ' '
+				i++
+			}
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
+			for ; i < len(b) && b[i] != '\n'; i++ {
+				b[i] = ' '
+			}
+		case b[i] == '\'':
+			for i++; i < len(b) && b[i] != '\'' && b[i] != '\n'; i++ {
+			}
+		}
+	}
+	return string(b)
 }
 
 // blankYAMLComments turns every YAML comment into spaces, keeping each line's

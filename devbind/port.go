@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -388,7 +389,9 @@ func portPrefix(spec *devprofile.IOLinkSpec) string {
 	return common[:end]
 }
 
-// twin is a writable point of a port that has a device: the pd-out and the
+// twin is a writable point of a port whose device takes process data out (the
+// port has a gate; an input-only device's port keeps the master's commands
+// as v0.23.0 had them): the pd-out and the
 // valid flag the port's gate drives (owned: no device tag has them, but a
 // project may have declared one itself, as v0.23.0 let it) and any other,
 // such as the ice3's Port{n}_PdoU32, which writes the same process data out
@@ -401,8 +404,8 @@ func (d *device) twin(point string) (*portDev, bool) {
 		return nil, false
 	}
 	for _, p := range d.ports {
-		if p.Num == n {
-			return p, true
+		if p.Num == n && p.dev.Out != nil {
+			return p, true // a port with a gate: only it writes the process data out
 		}
 	}
 	return nil, false
@@ -414,9 +417,8 @@ func (d *device) twin(point string) (*portDev, bool) {
 type twinState struct {
 	tag     string
 	port    *portDev
-	base    any
-	seen    bool
-	pending bool
+	last    any  // the value last pushed, to count each write once
+	pending bool // the tag holds a value the master was not sent (not its type's zero)
 	dropped uint64
 	logged  bool
 }
@@ -931,18 +933,24 @@ func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
 			continue
 		}
 		delete(into, tag) // never sent: the port's gate alone writes its process data out (#1550)
-		if !st.seen {
-			st.seen, st.base = true, v // the program's initial value: never sent, nothing written
-			continue
-		}
-		st.pending = !sameValue(v, st.base)
-		if st.pending {
-			st.dropped++
+		// No device tag has an init:, so its type's zero is what the master
+		// was never told otherwise; any other value is a write it was not
+		// sent, from the first push on (a standing write, a value a takeover
+		// or a restart carries).
+		wasPending := st.pending
+		st.pending = !reflect.ValueOf(v).IsZero()
+		if st.pending && (!wasPending || !reflect.DeepEqual(v, st.last)) {
+			st.dropped++ // one per value written, not per push
 			if !st.logged {
 				st.logged = true
 				slog.Warn("iolink: "+TwinText(tag, st.port.Name, st.port.Master, st.port.Num), "port", st.port.Name, "master", st.port.Master)
 			}
 		}
+		if wasPending && !st.pending {
+			slog.Info("iolink: writes to a point the port device owns were ignored (#1550)", "tag", tag, "port", st.port.Name, "writes", st.dropped)
+			st.dropped = 0
+		}
+		st.last = v
 	}
 	var first error
 	for _, o := range ps.out {

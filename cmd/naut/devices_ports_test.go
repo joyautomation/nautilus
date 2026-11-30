@@ -298,3 +298,26 @@ func TestPortDeclaredGateNameLoadsAndIsDropped(t *testing.T) {
 		t.Errorf("the project's own write reached the master: %s", pr.pdo())
 	}
 }
+
+// naut check's #1550 warning is for writes: in ST an assignment to the
+// twin, not a read or a comment; notes and pages are not scanned.
+func TestCheckTwinWarningIsForWrites(t *testing.T) {
+	dir := t.TempDir()
+	portsProjectIn(t, dir, "10.0.0.21", false)
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatal("devices add")
+	}
+	files := map[string]string{
+		"main.st": "PROGRAM Main\nVAR x : UDINT; END_VAR\nx := PF1_Port1_PdoU32; (* PF1_Port1_PdoU32 := 1 in a comment *)\n// PF1_Port1_PdoU32 := 2\nLEVEL1_Teach := FALSE;\nPF1_Port1_PdoU32 := 3;\nEND_PROGRAM\n",
+		"notes.md": "PF1_Port1_PdoU32 is the twin.\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStdout(t, func() int { return runCheck([]string{dir}) })
+	if n := strings.Count(out, "so this write is ignored"); n != 1 || !strings.Contains(out, "main.st:6: warning: PF1_Port1_PdoU32") {
+		t.Errorf("%d warnings, want one, for main.st:6 (the assignment):\n%s", n, out)
+	}
+}

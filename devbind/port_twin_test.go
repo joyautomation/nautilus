@@ -1,8 +1,10 @@
 package devbind
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	nio "github.com/joyautomation/nautilus/io"
 )
@@ -78,5 +80,58 @@ func TestPortTwinWritesAreDropped(t *testing.T) {
 	push(int64(0), nil) // back to the initial value: nothing pending
 	if q, said := ps.quality(map[string]nio.Quality{}, nil)["M_Port1_PdoU32"]; said {
 		t.Errorf("back to the initial value: quality %v, want Good", q)
+	}
+}
+
+// A write that stands from the first push (the program assigns it every
+// scan, or a takeover carries it) is flagged at once: the base is the type's
+// zero, never the first value pushed. Each new value counts once.
+func TestPortTwinStandingWriteIsFlagged(t *testing.T) {
+	s := pfMaster(t, nil)
+	ps := portsOf(t, s)
+	ps.twins = s.devices[0].twinStates()
+	drv := &fakeDriver{}
+	ps.take(masterVals(levelVendor, levelDevice, levelImage, true))
+	push := func(twin int64) {
+		_ = ps.write(drv, nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(0), "LEVEL1_Lock": false, "LEVEL1__Rearm": false, "M_Port1_PdoU32": twin})
+	}
+	push(7) // the first push already carries the program's 7
+	if q := ps.quality(map[string]nio.Quality{}, nil)["M_Port1_PdoU32"]; q != nio.Bad {
+		t.Errorf("a standing write: quality %v, want Bad", q)
+	}
+	st := ps.twins["M_Port1_PdoU32"]
+	push(7)
+	push(7)
+	push(8)
+	if !st.logged || st.dropped != 2 {
+		t.Errorf("logged %v dropped %d, want true / 2 (7, then 8: one per value)", st.logged, st.dropped)
+	}
+}
+
+// An input-only device's port has no gate: its points stay the master's
+// commands, as v0.23.0 had them; only a port with process data out owns them.
+func TestPortTwinsOnlyWhereThereIsAGate(t *testing.T) {
+	fsys := portFS(t, "pepperl-fuchs-ice3")
+	raw, err := os.ReadFile("../iolink/iodd/testdata/acme-press200-20261118-IODD1.0.1.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys["iodd/acme-press200-20261118-IODD1.0.1.xml"] = &fstest.MapFile{Data: raw}
+	s, err := Resolve(fsys, []Device{{Name: "M", Profile: "pepperl-fuchs-ice3", Endpoint: "h",
+		Ports: map[int]Port{1: {Name: "LEVEL1", IODD: levelFile}, 2: {Name: "PRESS", IODD: "acme-press200-20261118-IODD1.0.1.xml"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tw := range s.TwinTags() {
+		if tw.Num != 1 {
+			t.Errorf("an input-only device's port has twin %s", tw.Tag)
+		}
+	}
+	got := map[string]bool{}
+	for _, tg := range s.Tags() {
+		got[tg.Name] = true
+	}
+	if !got["M_Port2_PdoU32"] {
+		t.Error("an input-only device's port lost its PdoU32 command tag")
 	}
 }
