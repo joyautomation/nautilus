@@ -14,6 +14,7 @@ const (
 	gapStringConv            // conversions to and from STRING
 	gapTime                  // TIME arithmetic, LTIME, dates
 	gapOther                 // the rest
+	gapRetain                // a tag mixing retained and initial members
 )
 
 // gapIssue is the tracking issue of each kind of gap.
@@ -22,6 +23,7 @@ var gapIssue = map[gap]int{
 	gapStringConv: 1375,
 	gapTime:       1304,
 	gapOther:      1305,
+	gapRetain:     1560,
 }
 
 // gapMessage words a gap: "the Siemens writer doesn't translate <what>

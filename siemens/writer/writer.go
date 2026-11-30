@@ -88,6 +88,17 @@ type Global struct {
 	// struct, as nautilus seeds it. nil when the tag has none.
 	Start  any
 	Retain bool
+	// Mixed is set for a memory-only instance (#1458 slice 17c) whose
+	// memory members are partly retained and partly memory: initial. A
+	// data block retains a PLC data type element whole, so it is refused
+	// as a gap (#1560).
+	Mixed *RetainMix
+}
+
+// RetainMix names the parts of a tag that restart from their initial value
+// and the parts that are retained, in declaration order.
+type RetainMix struct {
+	Initial, Retained []string
 }
 
 // Task schedules one program at Interval. nautilus has no free-running
@@ -665,6 +676,19 @@ func instanceDB(fb, db string) []byte {
 	return []byte(b.String())
 }
 
+// plural is the names joined, then one or many as there are names; a
+// phrase starting "its" is said alone, without the names.
+func plural(names []string, one, many string) string {
+	w := one
+	if len(names) > 1 {
+		w = many
+	}
+	if strings.HasPrefix(one, "its ") {
+		return w
+	}
+	return strings.Join(names, ", ") + " " + w
+}
+
 // globalDB writes the manifest's tags as one optimized global DB, retained
 // tags in a RETAIN section.
 func (w *writer) globalDB() ([]byte, bool) {
@@ -684,6 +708,15 @@ func (w *writer) globalDB() ([]byte, bool) {
 	refused := map[string]bool{}
 	for _, k := range names {
 		g := w.globals[k]
+		// Refused whatever its type resolves to (#1560).
+		if mx := g.Mixed; mx != nil {
+			w.diag("siemens/retain", "nautilus.yaml", 0, fmt.Sprintf("instance %s: %s", g.Name, gapMessage(gapRetain,
+				"a tag whose members mix retained and initial memory",
+				fmt.Sprintf("a data block retains a PLC data type tag whole, and %s from %s while %s retained; make %s's memory members all retained or all initial (memory: retained or memory: initial in its wiring)",
+					plural(mx.Initial, "restarts", "restart"), plural(mx.Initial, "its initial value", "their initial values"), plural(mx.Retained, "is", "are"), g.Name))))
+			ok = false
+			continue
+		}
 		if sd := w.structOf(g.Type); sd != nil {
 			if g.Init != "" {
 				w.diag("siemens/init", "nautilus.yaml", 0, fmt.Sprintf("tag %s: init %s is not a struct's start value", g.Name, g.Init))

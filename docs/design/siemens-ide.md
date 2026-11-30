@@ -634,7 +634,15 @@ place (`cmd/naut/siemens_input.go`), which the deploy will reuse: task
 names and the default scan as the runtime gives them, tag types by the
 runtime's rule (`type:`, else what `init:` implies), and retain where the
 runtime keeps a tag (with a `retain:` section, every setpoint and every
-`retain: true` tag; without one, none). A diagnostic with no source line
+`retain: true` tag; without one, none). A memory-only instance (#1458
+slice 17c, one-struct-model §14) is the tags DB element of its PLC data
+type, with its `set:` as the start values (`BEGIN` lines, an index counted
+from the array's own lower bound). It is in `VAR RETAIN` when every memory
+member is retained, and in plain `VAR` when none is (no `retain:` section,
+or every leaf `memory: initial`). A data block retains a PLC data type
+element whole, so an instance that mixes them is refused as a writer gap
+(#1560). A `null` element in a start value's list is left at the type's
+start value, as the runtime seeds it. A diagnostic with no source line
 (a task, a block name) is reported against the manifest. Not yet: the
 refusal of field drivers (§1's table).
 

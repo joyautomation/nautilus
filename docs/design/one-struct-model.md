@@ -1214,6 +1214,17 @@ wiring-files: [wiring/pumps.yaml, wiring/tanks.yaml]
   section. A redeploy keeps the controller's values (`logix/deploy`
   values.go), so a changed `set:` shows only on a tag the download
   creates, as a changed `init:` does.
+- **As built, Siemens (slice 17c).** The instance is the element of the
+  tags DB that the equivalent `tags:` row writes, byte for byte, with its
+  `set:` as `BEGIN` start values. Retention is placed by the memory
+  members, which the S7-1500 keeps faithfully: all retained gives `VAR
+  RETAIN` (as a `retain: true` row); none retained (no `retain:` section,
+  or every leaf `memory: initial`) gives plain `VAR`, which a STOP to RUN
+  resets as nautilus's restart does. A data block retains a PLC data type
+  element whole, so an instance that mixes retained and initial members
+  is refused as the writer's gap (#1560), naming both. Make them all one
+  or the other. A software-only download keeps the CPU's values (#1341),
+  so a changed `set:` shows only on an element the download creates.
 - **Closing the gap later:** vendor I/O maps to alias tags, and an
   `expr:` maps to a routine that runs first. That is design work for a
   later brief, and is listed so nobody assumes it.
@@ -1454,8 +1465,8 @@ code, see the test fail, restore it). Each updates the guides it touches.
 17. **Logix and Siemens:** memory-only instances, if Q15 says yes.
     *Needs 6.* Q15 was accepted. Built as **17a** (#1557: the Logix
     writer writes a `TYPE`'s member initial values, which it had written as
-    zero, #1556), **17b** (Logix instances, §14) and **17c** (Siemens
-    instances).
+    zero, #1556), **17b** (#1559, Logix instances, §14) and **17c** (Siemens
+    instances, §14; the mixed-retention gap is #1560).
 
 Slices 2 to 5 are the spine. After 5, slices 6 to 9 and 11 can run in
 parallel. Slice 10 is the reason for the order: the longer `devices:`
