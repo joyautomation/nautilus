@@ -316,7 +316,11 @@ type Source struct {
 	// dropped command; gateWarnAt is when that warning was last logged.
 	gated      map[string]ir.Value
 	gateWarnAt time.Time
-	kick       chan struct{}
+	// wiredTerm is the lease term the last Wired value was taken under
+	// (wiredSeen: one was); a new term clears the Wired commands' memory.
+	wiredTerm uint64
+	wiredSeen bool
+	kick      chan struct{}
 
 	// settled: the source's first poll round is over, answered or failed
 	// (InputsReady's per-source fact). Never cleared.
@@ -700,6 +704,12 @@ func (b *Base) gateOpen() bool {
 	return ok
 }
 
+// lookPair is look with three results, for a lazily filled triple.
+func (b *Base) lookPair() (bool, uint64, bool) {
+	ok, term := b.look()
+	return ok, term, true
+}
+
 // look reads the gate once: open, and the lease's term (0 without a pair).
 func (b *Base) look() (bool, uint64) {
 	g := b.gate()
@@ -895,6 +905,8 @@ func (b *Base) WriteOutputs(vals nio.Values) error {
 	var errs []error
 	var rises []rise
 	defer func() { b.risen(rises) }()
+	var wOpen, looked bool
+	var wTerm uint64
 	for name, raw := range vals {
 		if srcs, ok := b.enables[name]; ok {
 			on, isBool := raw.(bool)
@@ -928,7 +940,19 @@ func (b *Base) WriteOutputs(vals nio.Values) error {
 			continue
 		}
 		s := w.src
-		open, term := b.look()
+		var open bool
+		var term uint64
+		if w.decl.Wired && !mut("wired_gate_per_key") {
+			// One look per call for Wired commands, so two actions of one
+			// write rising together meet one gate: both go to risen, or
+			// both are dropped.
+			if !looked {
+				wOpen, wTerm, looked = b.lookPair()
+			}
+			open, term = wOpen, wTerm
+		} else {
+			open, term = b.look()
+		}
 		enabled := s.isEnabled()
 		if !open || !enabled {
 			// Rules 2 and 5: neither queued nor recorded; forget the last
@@ -1003,12 +1027,30 @@ type rise struct {
 // an action's TRUE edge is returned for risen, its FALSE sends nothing.
 func (b *Base) wired(s *Source, name string, w *writeRun, v ir.Value, term uint64) (rise, bool) {
 	s.mu.Lock()
+	if s.wiredSeen && term != s.wiredTerm && !mut("wired_term_kept") {
+		// A new lease term: this replica leads again, and the runtime has
+		// taken new baselines for its members (a new leadership). What Base
+		// remembers from the old term (a press it sent, released while
+		// standing by) would swallow the first press of the new one.
+		for n, wr := range b.writes {
+			if wr.src == s && wr.decl.Wired {
+				delete(s.written, n)
+				delete(s.gated, n)
+			}
+		}
+	}
+	s.wiredTerm, s.wiredSeen = term, true
 	prev, seen := s.written[name]
 	if g, ok := s.gated[name]; ok && !seen && !mut("wired_gate_forgotten") {
 		prev, seen = g, true
 	}
 	delete(s.gated, name)
 	if seen && sameScalar(prev, v) {
+		if !mut("wired_gate_unrecorded") {
+			// Handed over now: the runtime re-hands the whole push, this
+			// value in it, whenever any output moves.
+			s.written[name] = v
+		}
 		s.mu.Unlock()
 		return rise{}, false
 	}

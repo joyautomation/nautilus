@@ -4,7 +4,6 @@ package wirebind
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,32 +268,46 @@ func (r *resolver) itTo(in *wiring.Instance, out *Instance, m Member, typ, drive
 		case val == nil:
 			val = &wr.Value
 		}
-	} else if val != nil && len(wr.Set) > 0 && !slices.Contains(wr.Set, strconv.FormatInt(*val, 10)) {
-		bad("value: %d has no entry in write %s's set: (%s)", *val, wr.Name, strings.Join(wr.Set, ", "))
-		return
+	} else if val != nil && len(wr.Set) > 0 {
+		if _, ok := wr.Set[strconv.FormatInt(*val, 10)]; !ok {
+			bad("value: %d has no entry in write %s's set: (%s)", *val, wr.Name, wr.setKeys())
+			return
+		}
 	}
+	// What the member sends, for one member per (write, value): the wire
+	// integer on SNMP, so value: 3 and a set: true: 3 are one.
+	k := strings.ToLower(wr.Name)
 	if !wr.Action {
 		r.itSetting(m, wr, bad)
-	} else if val == nil && len(wr.Set) > 0 && !slices.Contains(wr.Set, "true") {
-		bad("write %s's set: has no true: entry for the press to send: give value: (one of %s), or add true: to set:", wr.Name, strings.Join(wr.Set, ", "))
-		return
-	}
-	k := strings.ToLower(wr.Name)
-	if val != nil {
+	} else if !wr.Redfish && val == nil {
+		n, ok := wr.Set["true"]
+		if !ok {
+			if len(wr.Set) == 0 {
+				bad("write %s has no set:, so a press has no integer to send: give value: (the integer it writes)", wr.Name)
+			} else {
+				bad("write %s's set: has no true: entry for the press to send: give value: (one of %s), or add true: to set:", wr.Name, wr.setKeys())
+			}
+			return
+		}
+		k += "=" + strconv.FormatInt(n, 10)
+	} else if !wr.Redfish && len(wr.Set) > 0 {
+		k += "=" + strconv.FormatInt(wr.Set[strconv.FormatInt(*val, 10)], 10)
+	} else if val != nil {
 		k += "=" + strconv.FormatInt(*val, 10)
 	}
 	if prev, dup := claimed[k]; dup {
-		bad("member %s already sends write %s%s: one member per write and value", prev, wr.Name, valueSays(val))
+		bad("member %s already sends write %s%s: one member per write and value", prev, wr.Name, sends(k))
 		return
 	}
 	claimed[k] = m.Path
 }
 
-func valueSays(v *int64) string {
-	if v == nil {
-		return ""
+// sends says what a dedupe key sends.
+func sends(k string) string {
+	if i := strings.IndexByte(k, '='); i >= 0 {
+		return " with value " + k[i+1:]
 	}
-	return fmt.Sprintf(" with value: %d", *v)
+	return ""
 }
 
 // itSetting checks a setting's member type against what the write sends:
@@ -304,14 +317,21 @@ func (r *resolver) itSetting(m Member, wr ITWrite, bad func(string, ...any)) {
 	if m.Type == nil {
 		return
 	}
-	switch {
-	case m.Type.Kind == ir.TypeBool:
-		if !slices.Contains(wr.Set, "true") || !slices.Contains(wr.Set, "false") {
+	k := m.Type.Kind
+	if k != ir.TypeBool && k != ir.TypeInt {
+		bad("is %s: a setting is a BOOL or an integer", m.Type)
+		return
+	}
+	if wr.Target != ir.TypeVoid && k != wr.Target {
+		bad("is %s, and write %s acts on a %s member of the tag: make the member a %s, which is what the driver writes", m.Type, wr.Name, wr.Target, wr.Target)
+		return
+	}
+	if k == ir.TypeBool {
+		_, t := wr.Set["true"]
+		_, f := wr.Set["false"]
+		if !t || !f {
 			bad("is a BOOL, and write %s's set: does not name both true: and false: (SNMP has no boolean): add them, or make the member an integer", wr.Name)
 		}
-	case m.Type.Kind == ir.TypeInt:
-	default:
-		bad("is %s: a setting is a BOOL or an integer", m.Type)
 	}
 }
 

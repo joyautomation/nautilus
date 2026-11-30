@@ -221,6 +221,9 @@ func TestITRedfishResetNeverOnReopenOrTakeover(t *testing.T) {
 			}
 			holdsResets(t, srv, "ForceOff")
 			rt.Tags().Unforce("Node1.Cmd.ForceOff")
+			// ...and on the re-hands after it, the press still held.
+			pastFirstScans(t, rt)
+			holdsResets(t, srv, "ForceOff")
 			set(t, rt, "Demand", false)
 			pastFirstScans(t, rt)
 			set(t, rt, "Demand", true)
@@ -352,7 +355,7 @@ func TestITWriteRefusals(t *testing.T) {
 		"no value":       {member("      Cmd.Restart: { to: b, write: NODE1_PowerCmd, event: true }\n"), rfPowerWrites, "give value: the reset it sends"},
 		"bad value":      {member("      Cmd.Restart: { to: b, write: NODE1_PowerCmd, value: 7, event: true }\n"), rfPowerWrites, "value: 7: a reset is 1 On"},
 		"value clash":    {member("      Cmd.Restart: { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n"), strings.Replace(rfPowerWrites, "    target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset\n  - name: NODE1_Spare", "    target: /redfish/v1/Systems/1/Actions/ComputerSystem.Reset\n    value: 3\n  - name: NODE1_Spare", 1), "value: 4, and write NODE1_PowerCmd fixes value: 3 in the manifest: give one"},
-		"same value":     {member("      Cmd.Restart:  { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n      Cmd.ForceOff: { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n"), rfPowerWrites, "already sends write NODE1_PowerCmd with value: 4: one member per write and value"},
+		"same value":     {member("      Cmd.Restart:  { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n      Cmd.ForceOff: { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n"), rfPowerWrites, "already sends write NODE1_PowerCmd with value 4: one member per write and value"},
 		"extra key":      {member("      Cmd.Restart: { to: b, write: NODE1_PowerCmd, value: 4, event: true, target: /x }\n"), rfPowerWrites, "target: is no key of an IT-hardware command"},
 		"address map":    {member("      Cmd.Restart: { to: b, write: { target: /x }, value: 4, event: true }\n"), rfPowerWrites, "names one of the manifest's writes: (write: <name>)"},
 		"another tag":    {member("      Cmd.Restart: { to: b, write: NODE1_PowerCmd, value: 4, event: true }\n"), strings.Replace(rfPowerWrites, "tag: NODE1\n", "tag: NODE2\n", 1), "write NODE1_PowerCmd acts on tag NODE2, and the instance fills NODE1"},
@@ -384,25 +387,29 @@ func TestITWriteRefusals(t *testing.T) {
 func TestITSNMPWriteRefusals(t *testing.T) {
 	writes := `writes:
   - { name: SW1_Port01_Admin, tag: SW1_Port01, member: AdminUp, oid: .1.3.6.1.2.1.2.2.1.7.1, set: {true: 1, false: 2}, kind: setting }
-  - { name: SW1_Port01_Bounce, tag: SW1_Port01, member: AdminUp, oid: .1.3.6.1.2.1.2.2.1.7.1, set: {true: 3, false: 2} }
+  - { name: SW1_Port01_Bounce, tag: SW1_Port01, member: AdminUp, oid: .1.3.6.1.2.1.2.2.1.7.1, set: {true: 3, false: 2, 7: 3} }
   - { name: SW1_Port01_Half, tag: SW1_Port01, member: AdminUp, oid: .1.3.6.1.2.1.2.2.1.7.1, set: {true: 1}, kind: setting }
+  - { name: SW1_Port01_Pvid, tag: SW1_Port01, member: Pvid, oid: .1.3.6.1.2.1.17.7.1.4.5.1.1.1 }
 `
 	cases := map[string]struct{ member, want string }{
-		"setting event":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, event: true }", "write SW1_Port01_Admin is a setting (kind: setting), a level the device holds: drop event:"},
-		"action level":   {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Bounce }", "write SW1_Port01_Bounce is an action (kind: action, the SNMP default)"},
-		"setting value":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, value: 1 }", "value: on a setting"},
-		"value outside":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Bounce, value: 9, event: true }", "value: 9 has no entry in write SW1_Port01_Bounce's set: (false, true)"},
-		"bool half set":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Half }", "is a BOOL, and write SW1_Port01_Half's set: does not name both true: and false:"},
-		"same write":     {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin }\n      Cmd.Again: { to: sw, write: SW1_Port01_Admin }", "already sends write SW1_Port01_Admin: one member per write and value"},
-		"kind misspelt":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin }", `kind: is action or setting, not "level"`},
-		"modbus write":   {"Cmd.AdminUp: { to: mb, write: X, table: coil, address: 1 }", `write: on a to: member names an IT-hardware manifest write (snmp, redfish); a modbus command takes its address keys directly`},
-		"read on a to:":  {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, read: X }", "read: and write: give a both: member"},
+		"setting event":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, event: true }", "write SW1_Port01_Admin is a setting (kind: setting), a level the device holds: drop event:"},
+		"action level":        {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Bounce }", "write SW1_Port01_Bounce is an action (kind: action, the SNMP default)"},
+		"setting value":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, value: 1 }", "value: on a setting"},
+		"value outside":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Bounce, value: 9, event: true }", "value: 9 has no entry in write SW1_Port01_Bounce's set: (7, false, true)"},
+		"bool half set":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Half }", "is a BOOL, and write SW1_Port01_Half's set: does not name both true: and false:"},
+		"same write":          {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin }\n      Cmd.Again: { to: sw, write: SW1_Port01_Admin }", "already sends write SW1_Port01_Admin: one member per write and value"},
+		"press sends nothing": {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Pvid, event: true }", "write SW1_Port01_Pvid has no set:, so a press has no integer to send: give value:"},
+		"setting type":        {"Cmd.Level: { to: sw, write: SW1_Port01_Admin }", "is INT, and write SW1_Port01_Admin acts on a BOOL member of the tag: make the member a BOOL"},
+		"same wire value":     {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Bounce, event: true }\n      Cmd.Again: { to: sw, write: SW1_Port01_Bounce, value: 7, event: true }", "already sends write SW1_Port01_Bounce with value 3: one member per write and value"},
+		"kind misspelt":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin }", `kind: is action or setting, not "level"`},
+		"modbus write":        {"Cmd.AdminUp: { to: mb, write: X, table: coil, address: 1 }", `write: on a to: member names an IT-hardware manifest write (snmp, redfish); a modbus command takes its address keys directly`},
+		"read on a to:":       {"Cmd.AdminUp: { to: sw, write: SW1_Port01_Admin, read: X }", "read: and write: give a both: member"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			yaml := "drivers:\n  - { name: net, type: snmp, manifest: snmp_manifest.yaml }\n  - { type: modbus }\nwirings:\n  - type: Port\n    sources: { sw: { driver: net }, mb: { driver: modbus, endpoint: \"127.0.0.1:1\", unit-id: 1 } }\n    fill: { from: sw, tag: SW1_Port01 }\n    members:\n      " + c.member + "\ninstances:\n  - { name: Uplink, type: Port }\n"
 			fsys, _ := itSNMPProject(t, yaml)
-			fsys["types.st"] = &fstest.MapFile{Data: []byte("TYPE PortCmd : STRUCT\n  AdminUp : BOOL;\n  Again : BOOL;\nEND_STRUCT; END_TYPE\nTYPE Port : STRUCT EXTENDS SwitchPort\n  Cmd : PortCmd;\nEND_STRUCT; END_TYPE\n")}
+			fsys["types.st"] = &fstest.MapFile{Data: []byte("TYPE PortCmd : STRUCT\n  AdminUp : BOOL;\n  Again : BOOL;\n  Level : INT;\nEND_STRUCT; END_TYPE\nTYPE Port : STRUCT EXTENDS SwitchPort\n  Cmd : PortCmd;\nEND_STRUCT; END_TYPE\n")}
 			w := writes
 			if name == "kind misspelt" {
 				w = strings.Replace(w, "kind: setting }", "kind: level }", 1)

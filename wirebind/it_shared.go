@@ -1,5 +1,12 @@
 package wirebind
 
+import (
+	"sort"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/ir"
+)
+
 // ITTag is what an IT-hardware manifest says about one of its struct tags
 // (Env.ITTag, read by the project on a controller; nil in the browser).
 type ITTag struct {
@@ -23,6 +30,20 @@ type ITWrite struct {
 	// 0 for none; Redfish says the write is a ComputerSystem.Reset.
 	Value   int64
 	Redfish bool
-	// Set is an SNMP write's set: keys ("true", "false", "3").
-	Set []string
+	// Set is an SNMP write's set: map (command value -> wire integer).
+	Set map[string]int64
+	// Target is the kind of the hw member the write acts on (BOOL, INT):
+	// a setting's member must have it, as the driver coerces to it.
+	// TypeVoid when unknown.
+	Target ir.TypeKind
+}
+
+// setKeys is a write's set: keys, sorted, for a message.
+func (w ITWrite) setKeys() string {
+	keys := make([]string, 0, len(w.Set))
+	for k := range w.Set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ", ")
 }

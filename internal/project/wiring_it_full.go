@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/hw"
@@ -165,12 +164,15 @@ func readIT(fsys fs.FS, d DriverConfig) (itManifest, bool) {
 		if m.Validate() != nil {
 			return out, false // the driver says why; a write is not checked against it
 		}
+		types := map[string]string{}
+		for _, t := range m.Tags {
+			types[t.Name] = t.Type
+		}
 		for _, w := range m.Writes {
-			iw := wirebind.ITWrite{Name: w.Name, Tag: w.Tag, Action: w.Action()}
-			for k := range w.Set {
-				iw.Set = append(iw.Set, k)
+			iw := wirebind.ITWrite{Name: w.Name, Tag: w.Tag, Action: w.Action(), Set: w.Set}
+			if _, f, ok := hw.FieldOf(types[w.Tag], w.Member); ok {
+				iw.Target = f.Kind
 			}
-			sort.Strings(iw.Set)
 			out.writes[strings.ToLower(w.Name)] = iw
 		}
 	case "redfish":

@@ -39,3 +39,28 @@ instances:
 		})
 	}
 }
+
+// An instance's wire: override that brings write: onto a non-IT to: member
+// is refused too, not ignored (Fable review of #1554).
+func TestWireOverrideWriteRefusedOffIT(t *testing.T) {
+	typ := &ir.Type{Kind: ir.TypeStruct, Struct: &ir.StructDef{Name: "Pump", Fields: []ir.StructField{{Name: "Start", Type: ir.BoolT}}}}
+	f, err := wiring.Decode("w.yaml", []byte(`wirings:
+  - type: Pump
+    sources: { s: { driver: modbus } }
+    members:
+      Start: { to: s, table: coil, address: 1 }
+instances:
+  - { name: P1, type: Pump, wire: { Start: { write: SOME_Cmd } } }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, problems := Resolve([]*wiring.File{f}, Env{Types: map[string]*ir.Type{"Pump": typ}})
+	want := "instance P1: wire: Start: write: on a to: member names an IT-hardware manifest write"
+	for _, p := range problems {
+		if strings.Contains(p.Msg, want) {
+			return
+		}
+	}
+	t.Fatalf("problems %v, want one containing %q", problems, want)
+}

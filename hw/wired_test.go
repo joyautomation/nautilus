@@ -214,3 +214,102 @@ func TestScalarCommandIgnoresAction(t *testing.T) {
 		})
 	}
 }
+
+// The runtime re-hands its whole push whenever any output moves, so after a
+// reopen or a re-enable a held value arrives again and again: a press or a
+// level dropped at the closed gate, or sent before it, is never sent on any
+// of those re-hands (Fable review of #1554).
+func TestWiredHeldValueNeverResentAfterABlip(t *testing.T) {
+	for _, tc := range []struct {
+		name, how string
+		decl      WriteDecl
+		key       string
+		sentFirst bool
+		want      string
+	}{
+		{"action dropped, gate", "gate", restart("NODE1_PowerCmd"), "Node.Cmd.Restart", false, ""},
+		{"action dropped, park", "park", restart("NODE1_PowerCmd"), "Node.Cmd.Restart", false, ""},
+		{"action sent, gate", "gate", restart("NODE1_PowerCmd"), "Node.Cmd.Restart", true, "Node.Cmd.Restart=4"},
+		{"action sent, park", "park", restart("NODE1_PowerCmd"), "Node.Cmd.Restart", true, "Node.Cmd.Restart=4"},
+		{"setting sent, gate", "gate", adminSetting(), "Out.Cmd.On", true, "Out.Cmd.On=true"},
+		{"setting sent, park", "park", adminSetting(), "Out.Cmd.On", true, "Out.Cmd.On=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, w := wiredBase(t, tc.decl)
+			var gmu sync.Mutex
+			open := true
+			b.SetWriteGate(func() bool { gmu.Lock(); defer gmu.Unlock(); return open })
+			shut := func(v bool) {
+				if tc.how == "gate" {
+					gmu.Lock()
+					open = !v
+					gmu.Unlock()
+					return
+				}
+				_ = b.WriteOutputs(nio.Values{"N1_Enable": !v})
+			}
+			if tc.sentFirst {
+				_ = b.WriteOutputs(nio.Values{tc.key: true})
+				w.settle(t, tc.want)
+			}
+			shut(true)
+			_ = b.WriteOutputs(nio.Values{tc.key: true})
+			shut(false)
+			for range 4 {
+				_ = b.WriteOutputs(nio.Values{tc.key: true})
+			}
+			w.settle(t, tc.want)
+		})
+	}
+}
+
+// A new lease term clears what Base remembers of its Wired commands: a
+// press sent and still held when the lease went, released while standing
+// by (a standby pushes nothing), is no reason to swallow the first press of
+// the next leadership.
+func TestWiredNewTermForgetsTheOldPress(t *testing.T) {
+	b, w := wiredBase(t, restart("NODE1_PowerCmd"))
+	var mu sync.Mutex
+	term, lead := uint64(1), true
+	b.SetSendGate(func() (bool, time.Duration, uint64) { mu.Lock(); defer mu.Unlock(); return lead, -1, term })
+	_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+	w.settle(t, "Node.Cmd.Restart=4")
+	mu.Lock()
+	lead = false
+	mu.Unlock()
+	time.Sleep(40 * time.Millisecond) // standing by: nothing is pushed, the release unseen
+	mu.Lock()
+	term, lead = 2, true
+	mu.Unlock()
+	_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true}) // the new leadership's first press
+	w.settle(t, "Node.Cmd.Restart=4,Node.Cmd.Restart=4")
+}
+
+// Two actions of one write in one call meet one gate: a gate that closes
+// between them must not let one through (white box: no poll loop, so the
+// call's own looks are the only ones).
+func TestWiredConflictMeetsOneGate(t *testing.T) {
+	f := newFakeWire()
+	ww := &wiredWire{}
+	b, err := NewBase(Config{
+		Kind:    "test",
+		Sources: []SourceConfig{{ID: "N1", Interval: time.Hour}},
+		Tags:    []TagDecl{{Name: "Node", Type: "Server", Source: "N1", Members: map[string]Binding{"PowerOn": {}}}},
+		Writes:  []WriteDecl{restart("NODE1_PowerCmd"), forceOff("NODE1_PowerCmd")},
+		Poll:    f.poll,
+		Write:   ww.write,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	looks := 0
+	b.SetWriteGate(func() bool { looks++; return looks == 1 }) // open once, then shut
+	_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true, "Node.Cmd.ForceOff": true})
+	s := b.bySource["N1"]
+	s.mu.Lock()
+	queued := len(s.pending)
+	s.mu.Unlock()
+	if queued != 0 || b.Health().Conflicts != 1 {
+		t.Fatalf("queued %d, conflicts %d: a gate read per command let one action of the pair through", queued, b.Health().Conflicts)
+	}
+}

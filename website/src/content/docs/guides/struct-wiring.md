@@ -488,7 +488,10 @@ A manifest write is an **action** or a **setting** (`kind:` on the write).
   restart; an SNMP command value, mapped by the write's `set:`). Without
   `value:` an SNMP press sends `set:`'s `true:` entry. Each member of a write
   has its own value. Two actions of one write pressed in the same scan send
-  **nothing**: the device row names both and `conflicts` counts it.
+  **nothing**: the driver logs one line naming both and counts it (the
+  driver's health `conflicts`). A press already queued when the gate closes
+  or the device stops answering is still sent when it comes back, if that is
+  within the source's `stale-after`; after that it is dropped.
 - A **setting** (a level the device holds) is a plain `to:` member, sent on
   change and once however many scans assign it: a BOOL through `set:`'s
   `true:` and `false:`, an integer as itself.
