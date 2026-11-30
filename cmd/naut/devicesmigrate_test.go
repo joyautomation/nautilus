@@ -124,6 +124,11 @@ func migrateProject(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
+	// A vendored profile's simulator runs in the virtual device, whose command
+	// tag names are its own.
+	if err := os.WriteFile(filepath.Join(dir, "profiles", "hook.st"), []byte("FUNCTION_BLOCK Hook\nVAR_INPUT\n  CONV_ControlWord : WORD;\nEND_VAR\nEND_FUNCTION_BLOCK\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	git(t, dir, "init", "-q")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "init")
@@ -197,7 +202,7 @@ func TestMigrateEndToEnd(t *testing.T) {
 	}
 	// The virtual device's own plant, its tags, the test's plant: step and the
 	// vendored profile are not the controller's, and are untouched.
-	for _, name := range []string{"plant.st", "virtual-devices.yaml", "profiles/abb-acs355-fmbt21.yaml"} {
+	for _, name := range []string{"plant.st", "virtual-devices.yaml", "profiles/abb-acs355-fmbt21.yaml", "profiles/hook.st"} {
 		if after[name] != before[name] {
 			t.Errorf("%s changed:\n%s", name, after[name])
 		}
