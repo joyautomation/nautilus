@@ -35,12 +35,13 @@ func (r *Runtime) InstanceMemberQualities() map[string]map[string]nio.Quality {
 	readOK := r.readOK.Load() // before driverSaid reads held (#1502)
 	standby := r.standby()
 	said := r.driverSaid(standby)
+	below := saidBelow(said)
 	rolls := make(map[*instInfo]instRoll, len(r.tags.instList))
 	rollOf := func(in *instInfo) instRoll {
 		if v, ok := rolls[in]; ok {
 			return v
 		}
-		v := r.rollInstance(in, said, standby, readOK)
+		v := r.rollInstance(in, said, below, standby, readOK)
 		rolls[in] = v
 		return v
 	}
@@ -104,6 +105,9 @@ func instanceAnyWrong(in *instInfo, roll instRoll, x *exprQual, ex *exprSet, sta
 		if q != nio.Good {
 			return true
 		}
+	}
+	if len(roll.subs) > 0 {
+		return true // a member's own word (subs are non-Good only)
 	}
 	if x != nil {
 		for _, i := range ex.byInst[in] {

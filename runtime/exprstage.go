@@ -94,6 +94,7 @@ type exprUnit struct {
 // there), or a plain tag.
 type exprRead struct {
 	in    *instInfo
+	canon string // the path read below the instance ("" read whole)
 	keys  []int
 	units []int
 	tag   string // the store's spelling; "" for an instance read
@@ -323,6 +324,9 @@ func (ex *exprSet) readOf(t *Tags, full string) exprRead {
 	n, _ := in.nodeAt(segs)
 	whole := n == &in.root // the instance read whole (passed to a FUNCTION)
 	r := exprRead{in: in}
+	if !whole {
+		r.canon = n.canon
+	}
 	for i, k := range in.keys {
 		if whole || pathUnder(k.node.canon, n.canon) || pathUnder(n.canon, k.node.canon) {
 			r.keys = append(r.keys, i)
@@ -888,7 +892,12 @@ func (x *exprQual) of(i int) nio.Quality {
 			for j, k := range r.keys {
 				ks[j] = roll.members[k]
 			}
-			kq, _ := instanceQuality(ks)
+			var kq nio.Quality
+			if mutRuntime("expr_reads_ignore_subs") {
+				kq, _ = instanceQuality(ks)
+			} else {
+				kq = roll.withSubs(r.canon, ks) // a member's own word too
+			}
 			q = worstQ(q, kq)
 		}
 		for _, j := range r.units {

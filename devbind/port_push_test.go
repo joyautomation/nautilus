@@ -10,10 +10,11 @@ import (
 )
 
 // The runtime pushes only when its outputs change, so a port asks for the
-// pushes its gate needs: the image a check armed it with, the valid flag a
-// push behind it, and the flag taken away from a wrong device, all with the
-// program's values standing still. Once the master holds what the gate plans
-// it asks no more.
+// pushes its gate needs, with the program's values standing still: the image
+// a check armed it with; the valid flag once the master shows that image
+// (#1545: waiting for the read, it asks for nothing); the flag taken away
+// from a wrong device. Once the master holds what the gate plans it asks no
+// more.
 func TestPortAsksForThePushItNeeds(t *testing.T) {
 	ps := portsOf(t, pfMaster(t, nil))
 	drv := &fakeDriver{}
@@ -25,30 +26,46 @@ func TestPortAsksForThePushItNeeds(t *testing.T) {
 		}
 		return drv.got[len(drv.got)-1]
 	}
-	take := func(device int64) { ps.take(masterVals(levelVendor, device, levelImage, true)) }
+	take := func(device int64, pdo any) {
+		v := masterVals(levelVendor, device, levelImage, true)
+		if pdo != nil {
+			v["M.Port1_PdoBytes"] = pdo
+		}
+		ps.take(v)
+	}
 
-	take(levelDevice) // the first check is Ok: armed
+	take(levelDevice, nil) // the first check is Ok: armed
 	if ps.wantsPush() {
 		t.Error("asked before the runtime's own first push")
 	}
 	push() // the driver's start-up baseline: the image waits for the next
-	asks := 0
-	var got nio.Values
-	for ps.wantsPush() {
-		if asks++; asks > 5 {
-			t.Fatal("still asking after five pushes")
-		}
-		got = push()
+	if !ps.wantsPush() {
+		t.Fatal("an armed port does not ask for the push that carries its image")
 	}
-	if got["M_Port1_PdoBytes"] != "8b" || got["M_Port1_PdoValid"] != true || asks != 2 {
-		t.Errorf("after %d asked pushes: pdo %v valid %v, want 8b and the flag in two", asks, got["M_Port1_PdoBytes"], got["M_Port1_PdoValid"])
+	if got := push(); got["M_Port1_PdoBytes"] != "8b" || got["M_Port1_PdoValid"] != false {
+		t.Fatalf("the asked push: pdo %v valid %v, want 8b / false", got["M_Port1_PdoBytes"], got["M_Port1_PdoValid"])
+	}
+	take(levelDevice, nil) // a read that does not show the image yet
+	if ps.wantsPush() {
+		t.Error("asks while waiting for the master to show the image: only a read moves it")
+	}
+	take(levelDevice, "8b") // the master shows it
+	if !ps.wantsPush() {
+		t.Fatal("the image shown does not ask for the push that raises the flag")
+	}
+	if got := push(); got["M_Port1_PdoValid"] != true {
+		t.Errorf("the asked push: the flag %v", got["M_Port1_PdoValid"])
+	}
+	take(levelDevice, "8b")
+	if ps.wantsPush() {
+		t.Error("still asking once the flag is up")
 	}
 
-	take(levelDevice + 100) // a wrong device: the flag must go down
+	take(levelDevice+100, "8b") // a wrong device: the flag must go down
 	if !ps.wantsPush() {
 		t.Fatal("a wrong device does not ask for the push that drops the flag")
 	}
-	if got = push(); got["M_Port1_PdoValid"] != false {
+	if got := push(); got["M_Port1_PdoValid"] != false {
 		t.Errorf("the asked push left the flag %v", got["M_Port1_PdoValid"])
 	}
 	if ps.wantsPush() {
@@ -126,9 +143,12 @@ func TestPortAsksOncePerPush(t *testing.T) {
 			t.Fatalf("asked again on scan %d with no push between (a hold)", i+2)
 		}
 	}
-	_ = ps.write(drv, same) // the hold released: a push
+	_ = ps.write(drv, same) // the hold released: a push (the image)
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M.Port1_PdoBytes"] = "8b"
+	ps.take(v)
 	if !ps.wantsPush() {
-		t.Error("after the push, the flag still a push behind: no ask")
+		t.Error("after the push, the image shown: no ask for the flag")
 	}
 }
 
@@ -137,19 +157,24 @@ func TestPortAsksOncePerPush(t *testing.T) {
 func TestPortStillAsksToDropTheFlagAfterAFailedPush(t *testing.T) {
 	ps := portsOf(t, pfMaster(t, nil))
 	o := ps.out[0]
+	drv := &fakeDriver{}
+	same := nio.Values{"LEVEL1_Teach": true, "LEVEL1_Mode": int64(5), "LEVEL1_Lock": true, "LEVEL1__Rearm": false}
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	ps.take(v)
+	_ = ps.write(drv, same) // baseline
+	_ = ps.write(drv, same) // 8b
+	v["M.Port1_PdoBytes"] = "8b"
+	ps.take(v)
+	_ = ps.write(drv, same) // the flag
+	// Now no carrier can be made: a change fails to go out.
 	spec := *o.spec
 	pdOut := *spec.PDOut
 	pdOut.Form = "nonsense"
 	spec.PDOut = &pdOut
 	o.spec = &spec
-	drv := &fakeDriver{}
-	same := nio.Values{"LEVEL1_Teach": true, "LEVEL1_Mode": int64(5), "LEVEL1_Lock": true, "LEVEL1__Rearm": false}
-	ps.take(masterVals(levelVendor, levelDevice, levelImage, true))
-	for i := 0; i < 4 && !o.valid; i++ {
-		_ = ps.write(drv, same)
-	}
+	_ = ps.write(drv, nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(2), "LEVEL1_Lock": false, "LEVEL1__Rearm": false})
 	if !o.valid || !o.failed {
-		t.Fatalf("the premise: the flag went up (%v) beside a failed carrier (%v)", o.valid, o.failed)
+		t.Fatalf("the premise: the flag up (%v) beside a failed carrier (%v)", o.valid, o.failed)
 	}
 	ps.take(masterVals(levelVendor, levelDevice+100, levelImage, true))
 	if !ps.wantsPush() {
@@ -183,5 +208,23 @@ func TestOPCUAMasterConsumesItsOwnAsk(t *testing.T) {
 	}
 	if d.OutputsWanted() {
 		t.Error("the master's own ask was left set: OutputsWanted must read it every call")
+	}
+}
+
+// The master's session going down with the flag up asks for the push that
+// takes the flag down (#1545: the images are forgotten in the read that sees
+// it, and the master is told at once, not at the program's next change).
+func TestPortAsksToDropTheFlagWhenTheSessionGoes(t *testing.T) {
+	r := newConfirmRig(t)
+	r.armed(t)
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M.Port1_PdoBytes"], v["M__Online"] = "04", false
+	r.ps.take(v)
+	if !r.ps.wantsPush() {
+		t.Fatal("the session down with the flag up: no ask")
+	}
+	_ = r.ps.write(r.drv, nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(2), "LEVEL1_Lock": false, "LEVEL1__Rearm": false})
+	if got := r.drv.got[len(r.drv.got)-1]["M_Port1_PdoValid"]; got != false {
+		t.Errorf("the asked push: the flag %v, want false", got)
 	}
 }

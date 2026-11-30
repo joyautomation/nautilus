@@ -216,6 +216,9 @@ type Driver struct {
 	server  serverInfo
 	pending map[string]any
 	written map[string]any
+	// sessions counts the sessions established (Sessions); live the
+	// subscription probes that found the session healthy (Reads).
+	sessions, liveProbes uint64
 
 	gateMu    sync.Mutex
 	writeGate func() bool
@@ -308,6 +311,9 @@ type binding struct {
 	// says it is standing in for the real reading. Kept, reported Substituted.
 	subst     bool
 	delivered bool
+	// reads counts the good values the server answered for this binding
+	// (Reads): a reader can tell a fresh answer from the held snapshot.
+	reads uint64
 	// answered: the server has answered this binding on THIS session. A
 	// value carried over from the last session is Stale until it has.
 	answered bool
@@ -1217,6 +1223,7 @@ func (d *Driver) onConnect(ctx context.Context, sess *Session) {
 	}
 	d.server = info
 	d.online, d.answered, d.primed = true, false, false
+	d.sessions++
 	d.mu.Unlock()
 	sort.Strings(dropped)
 	for _, name := range dropped {
@@ -1464,6 +1471,7 @@ func (d *Driver) apply(b *binding, dv *ua.DataValue) {
 		// stand-in. Keep it and say so (#707); a non-scalar is still Bad.
 		if v, ok, _ := d.valueOf(b, dv.Value); ok {
 			b.bad, b.subst, b.delivered = false, true, true
+			b.reads++
 			d.snapshot[b.Name] = v
 			return
 		}
@@ -1486,7 +1494,50 @@ func (d *Driver) apply(b *binding, dv *ua.DataValue) {
 	}
 	b.bad = false
 	b.delivered = true
+	b.reads++
 	d.snapshot[b.Name] = v
+}
+
+// Reads counts the answers that make the binding name's value current: each
+// good value the server answered for it, and, in read-mode subscribe, each
+// probe that found the subscription healthy (a value that does not change
+// is never notified again, and a live subscription keeps the held one
+// current). 0 for none or no such binding. ReadInputs hands the last value
+// every scan; a change of this count says it is current as of later. Used by
+// the IO-Link port gate to confirm an image from a read after it was handed.
+func (d *Driver) Reads(name string) uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b, ok := d.byName[name]; ok {
+		if d.readMode == ReadModeSubscribe {
+			return b.reads + d.liveProbes
+		}
+		return b.reads
+	}
+	return 0
+}
+
+// Sessions counts the sessions established since Start: a change says the
+// session was lost and made again, however short the outage.
+func (d *Driver) Sessions() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sessions
+}
+
+// Reopens counts the write gate opening again (a takeover after a spell as
+// standby, a new lease term, a hold released): every output was forgotten
+// and goes out again, and what the server holds may be another writer's.
+func (d *Driver) Reopens() uint64 { return d.reopens.Load() }
+
+// ForgetWritten drops name's last handed-over value, so the next push that
+// carries it is sent even if unchanged (the IO-Link port gate re-sending an
+// image the server never showed, #1545). It is not io.OutputForgetter: the
+// runtime's own forgets are left as they are.
+func (d *Driver) ForgetWritten(name string) {
+	d.mu.Lock()
+	delete(d.written, name)
+	d.mu.Unlock()
 }
 
 // flushWrites pushes the pending writes with the Write service. Returns

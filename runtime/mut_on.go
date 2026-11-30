@@ -106,6 +106,11 @@ import "os"
 //     instance's retained
 //     memory members and their parameters (#1458 slice 6,
 //     instance_retain.go).
+//   - sub_quality_ignored, key_hides_root, sub_hides_key: what a driver
+//     says about a member below a delivery key, and a key's quality over
+//     the root's (#1458 slice 14, rollInstance).
+//   - expr_reads_ignore_subs: an expression reading a member takes only
+//     its keys' quality, not what the driver said of the member itself.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mutRuntime(name string) bool { return name == mutOn }

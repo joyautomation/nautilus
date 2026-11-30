@@ -394,7 +394,10 @@ D_Port1_PdiValid := TRUE;`,
 		}
 	}
 	waitUntil(t, "the image 8b with the valid flag on the master", 20*time.Second, func() bool {
-		push(true, 5, true, false) // the runtime pushes while anything changes; here, until it lands
+		// A scan: the read (which confirms the image once the master's own
+		// read shows it, #1545), then the push, until it lands.
+		_, _ = w.ReadInputs()
+		push(true, 5, true, false)
 		pv, _ := probe.ReadInputs()
 		return pv["Pdo"] == "8b" && pv["Valid"] == true
 	})

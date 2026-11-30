@@ -49,12 +49,22 @@ import nio "github.com/joyautomation/nautilus/io"
 //     (sweepStale), or — for a device-scoped metric — just that device
 //     died (DDEATH) while the node itself stayed up → Stale. The value is
 //     real, it is just old.
-//   - a value exists and its source is online, but the metric's latest
-//     message carried it is_null, or carried one of its template members
-//     null (the edge has no value for it: its own read failed) → Bad, the
-//     last value held, until a real value arrives for each (#941). A
-//     failed read on a live link, as for modbus and eip.
-//   - a value exists and its source is online → Good (omitted).
+//   - a value exists and its source is online → Good (omitted), unless
+//     the edge said otherwise (Quality, below).
+//
+// Then, over a live link only (a dead source is Stale whatever its metrics
+// last said), the edge's own word, kept in d.said by the state machine:
+//
+//   - the metric's latest message carried it is_null, or carried one of
+//     its template members null (the edge has no value for it: its own
+//     read failed) → Bad, the last value held, until a real value arrives
+//     for each (#941). A failed read on a live link, as for modbus and eip.
+//   - a metric or member carried a Quality property (#1458 slice 14,
+//     sparkplug.QualityOf): what it says. A member's word rolls up into its
+//     binding's (one never read, in a value that has the rest, as Bad),
+//     or, for a binding with MemberQuality (a struct wiring fill), is
+//     reported under the member's own path whatever the link, for the
+//     runtime to fold with the binding's (the worse of the two).
 //
 // Built under d.mu from the state state.go already maintains — no extra
 // bookkeeping, no scan-loop cost. Called off the scan loop (the runtime's
@@ -65,17 +75,69 @@ func (d *Driver) Quality() map[string]nio.Quality {
 	defer d.mu.Unlock()
 
 	var out map[string]nio.Quality
-	for _, b := range d.inputs {
-		q, ok := d.bindingQualityLocked(b)
-		if !ok {
-			continue // Good — omit, per the non-Good-only contract
-		}
+	set := func(name string, q nio.Quality) {
 		if out == nil {
 			out = make(map[string]nio.Quality, len(d.inputs))
 		}
-		out[b.Name] = q
+		out[name] = q
+	}
+	for _, b := range d.inputs {
+		q, _ := d.bindingQualityLocked(b)
+		own := d.said[b.Name]
+		if b.MemberQuality && !mut("members_rolled_up") {
+			// Each member under its own path, whatever the link: the
+			// runtime takes the worse of it and the binding's.
+			for path, mq := range own {
+				if path != "" {
+					set(b.Name+"."+path, mq)
+				}
+			}
+		}
+		if q == nio.Good {
+			// The edge's own word (#941, #1458 slice 14), over a live
+			// link only: a dead source is Stale whatever its metrics last
+			// said, and one never delivered NotConnected.
+			q = own[""]
+			for path, mq := range own {
+				switch {
+				case path == "", b.MemberQuality && !mut("members_rolled_up"):
+				case mq == nio.NotConnected:
+					// One member never read, in a value that has the
+					// rest: the value is not all a reading.
+					q = worst(q, nio.Bad)
+				default:
+					q = worst(q, mq)
+				}
+			}
+		}
+		if q != nio.Good {
+			set(b.Name, q)
+		}
 	}
 	return out
+}
+
+// worst is the less trustworthy of two qualities, in the runtime's order:
+// Good, Substituted, Stale, NotConnected, Bad (and anything else, which is
+// never better than Bad).
+func worst(a, b nio.Quality) nio.Quality {
+	rank := func(q nio.Quality) int {
+		switch q {
+		case nio.Good:
+			return 0
+		case nio.Substituted:
+			return 1
+		case nio.Stale:
+			return 2
+		case nio.NotConnected:
+			return 3
+		}
+		return 4
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
 }
 
 // bindingQualityLocked is one data binding's verdict; ok is false for Good,
@@ -105,11 +167,6 @@ func (d *Driver) bindingQualityLocked(b Binding) (nio.Quality, bool) {
 		if dev, ok := ns.devices[b.Device]; ok && !dev.online {
 			return nio.Stale, true // DDEATH on just this device
 		}
-	}
-	if len(d.nulled[b.Name]) > 0 {
-		// The source is live and said it has no value for this metric:
-		// the last value is held, and it is not a reading (#941).
-		return nio.Bad, true
 	}
 	return nio.Good, false
 }

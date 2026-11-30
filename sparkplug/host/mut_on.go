@@ -14,6 +14,13 @@ import "os"
 //   - host_enter_after_gate: a command is counted for a switchover's drain
 //     only after the gate is read, so a drain can miss one that read it
 //     open just before it closed (#710 d1b).
+//
+// And of the edge's Quality property (#1458 slice 14):
+//
+//   - quality_property_ignored: the host reads no Quality property, only
+//     is_null.
+//   - members_rolled_up: a binding with MemberQuality rolls its members'
+//     words into its own instead of reporting each under its path.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mut(name string) bool { return name == mutOn }
