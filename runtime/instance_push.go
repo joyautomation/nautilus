@@ -22,7 +22,11 @@ import (
 //     this leadership is not handed over, whatever it holds: its initial
 //     value is a seed for the program, and a value a takeover image carried
 //     may be stale. A program's assignment, an outside write and a force
-//     count as writes, even of the value the leaf already holds.
+//     count as writes, even of the value the leaf already holds. A force's
+//     write outlasts it: released, the leaf's own value goes out (the one it
+//     holds with no force, a seed or a stale image value included), as a
+//     released forced output tag's does; see forceReleasedLocked for the
+//     event: and never-answered read-back exceptions.
 //   - An event: leaf is never sent twice. The first value it shows after a
 //     start, a takeover, a driver asking for every output (a gate that
 //     reopened, a session re-established, a write it lost), a leadership
@@ -109,6 +113,10 @@ type pushLeaf struct {
 	rbIdx []int
 
 	written bool // in this leadership (a both: leaf: since the peer last moved off it); a force counts
+	// byForce: written in this leadership by a force alone (no program or
+	// outside write yet); forced: a force covers it now. Release reads both
+	// (forceReleasedLocked).
+	byForce, forced bool
 	// A both: leaf's command: the value last written (cmd), each new command
 	// numbered (wrev), and whether no push has handed it over yet (pend). The
 	// push hands cmd, not what the store shows: a delivery between the write
@@ -148,6 +156,11 @@ type pushLeaf struct {
 	// hasSent): what the device holds once a driver has forgotten it.
 	based, live, hasSent bool
 	base, sent           ir.Value
+	// pinned: a force release set the baseline at the member's own value
+	// while the device holds another (forceReleasedLocked), so a rebase
+	// keeps it there instead of taking sent: the own value is no press.
+	// idleOnce: the next push hands over the idle value (FALSE, 0) once.
+	pinned, idleOnce bool
 	// inc and last are what the last evaluation put in the push.
 	inc  bool
 	last ir.Value
@@ -254,8 +267,8 @@ func (t *Tags) markWrittenLocked(in *instInfo, under func(*pushLeaf) bool, outsi
 			continue
 		}
 		if !l.both {
-			if !l.written {
-				l.written = true
+			if !l.written || l.byForce {
+				l.written, l.byForce = true, false
 				t.pushRev++
 			}
 			continue
@@ -337,12 +350,15 @@ func (t *Tags) markForcedLocked(path string, value any) {
 	}
 	for i := range in.push {
 		l := &in.push[i]
-		if l.both || l.written {
+		if l.both {
 			continue
 		}
 		for _, c := range targets {
 			if c == "" || pathUnder(l.node.canon, c) {
-				l.written = true
+				l.forced = true
+				if !l.written {
+					l.written, l.byForce = true, true
+				}
 				t.pushRev++
 				break
 			}
@@ -600,6 +616,113 @@ func setAt(v ir.Value, idx []int, leaf ir.Value) (ir.Value, bool) {
 	return v, false
 }
 
+// forceReleasedLocked: forces on root went away and fs holds what remains
+// (fs.actual: the value with no force at all). Each to: leaf a released
+// force covered, and no remaining force does, goes back to its own value,
+// the one it would hold with no force: the force counted as a write, so
+// that value is sent, as a released forced output tag's is (naut-lead's
+// rulings, 11-29). Two exceptions, decided here before the push looks:
+//
+//   - A leaf with a read-back that only a force wrote, while no read-back
+//     has ever been delivered (its device offline since the start): its
+//     own value is a placeholder seed, so it is unwritten again and nothing
+//     is sent, now or when the device answers.
+//   - An event: leaf (releaseEvent): never an unpressed event, never a
+//     forced value latched in the device.
+//
+// Caller holds t.mu.
+func (t *Tags) forceReleasedLocked(root string, fs *forceSet) {
+	in := t.instanceOf(root)
+	if in == nil || len(in.push) == 0 {
+		return
+	}
+	var held []string
+	whole := false
+	for _, e := range fs.entries {
+		if len(e.path) == 0 {
+			whole = true
+			break
+		}
+		if ec, ok := in.walk(e.path); ok {
+			held = append(held, ec[len(ec)-1].canon)
+		}
+	}
+	for i := range in.push {
+		l := &in.push[i]
+		if !l.forced || whole {
+			continue
+		}
+		covered := false
+		for _, c := range held {
+			covered = covered || pathUnder(l.node.canon, c)
+		}
+		if covered {
+			continue
+		}
+		l.forced = false
+		t.pushRev++
+		if l.byForce && l.rbKey >= 0 && !in.got[l.rbKey].Load() {
+			l.written, l.byForce = false, false
+			continue
+		}
+		if !l.event {
+			continue
+		}
+		own, ok := valueAt(fs.actual, l.idx)
+		if !ok {
+			continue
+		}
+		at := ir.Value{Kind: own.Kind} // what the device holds of ours: idle if nothing was handed over
+		if l.hasSent {
+			at = l.sent
+		}
+		switch releaseEvent(own, at) {
+		case eventRebase:
+			l.based, l.base, l.live, l.pinned = true, own, false, true
+		case eventIdle:
+			l.idleOnce = true
+			l.based, l.base, l.live, l.pinned = true, own, false, true
+		}
+	}
+}
+
+// eventRelease is what releasing a force does to an event: leaf.
+type eventRelease uint8
+
+const (
+	eventSendOwn eventRelease = iota // the push sends the own value, if it differs from what was sent
+	eventRebase                      // nothing is sent: the baseline is pinned at the own value
+	eventIdle                        // the idle value is sent once, then the baseline is pinned at the own value
+)
+
+// releaseEvent decides an event: leaf's release from its own value and
+// what the device holds of ours (at), by two properties (naut-lead,
+// 11-29), idle being FALSE for a BOOL and 0 for anything else:
+//
+//   - no latched force: a release never leaves a forced non-idle value in
+//     the device that differs from the own value;
+//   - no unpressed event: a release never sends a non-idle value.
+//
+// So: equal, nothing to do; own idle, the push sends it (one falling edge);
+// own non-idle over an idle device, the baseline moves to it and nothing is
+// sent; own non-idle over another non-idle value, idle is sent and the
+// baseline moves to the own value.
+func releaseEvent(own, at ir.Value) eventRelease {
+	switch {
+	case sameValue(&own, &at), isIdle(own):
+		return eventSendOwn
+	case isIdle(at):
+		return eventRebase
+	}
+	return eventIdle
+}
+
+// isIdle reports whether v is its type's idle value: FALSE, or 0.
+func isIdle(v ir.Value) bool {
+	z := ir.Value{Kind: v.Kind}
+	return sameValue(&v, &z)
+}
+
 // newPushLeadership forgets every leaf's push state: a takeover's new
 // leadership has written nothing and been delivered nothing.
 func (t *Tags) newPushLeadership() {
@@ -614,8 +737,8 @@ func (t *Tags) newPushLeadership() {
 		}
 		for i := range in.push {
 			l := &in.push[i]
-			l.written, l.pend = false, false
-			l.based, l.live, l.hasSent = false, false, false
+			l.written, l.byForce, l.forced, l.pend = false, false, false, false
+			l.based, l.live, l.hasSent, l.pinned, l.idleOnce = false, false, false, false, false
 			l.hold, l.refused, l.handed, l.hasPeer = false, false, false, false
 			l.linkLost, l.atPeer, l.unsent = false, false, false
 		}
@@ -638,7 +761,7 @@ func (t *Tags) rebaseEvents() {
 	for _, in := range t.instList {
 		for i := range in.push {
 			if l := &in.push[i]; l.event && l.based {
-				if l.hasSent {
+				if l.hasSent && !l.pinned {
 					l.base = l.sent
 				}
 				l.live = false
@@ -681,11 +804,21 @@ func (t *Tags) instancePush(out nio.Values) bool {
 				cur = l.cmd
 			}
 			if l.event && ok {
+				if l.idleOnce {
+					// A release's idle (releaseEvent): handed over once,
+					// then the pinned baseline holds the own value back.
+					l.idleOnce = false
+					idle := ir.Value{Kind: cur.Kind}
+					out[l.key] = plain(idle)
+					changed = true
+					l.inc, l.last = true, idle
+					continue
+				}
 				switch {
 				case !l.based:
 					l.based, l.base, l.live = true, cur, false
 				case !l.live && !sameValue(&cur, &l.base):
-					l.live = true
+					l.live, l.pinned = true, false
 				}
 				inc = inc && l.live
 			}

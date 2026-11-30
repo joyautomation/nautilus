@@ -272,7 +272,11 @@ what nothing commanded) to the device, and when a program does write the
 command, both go back to the program's value. (Members mode left the
 forced value in the device until 11-29, naut-lead's ruling: a force counts
 as a write, `runtime/instance_push.go`, `markForcedLocked`;
-`TestDeviceCommandsMembersWriteLikeTags` compares the two.)
+`TestDeviceCommandsMembersWriteLikeTags` compares the two.) One difference
+is on purpose: an `event:` command pressed (TRUE), forced FALSE and
+released. Tags mode sends TRUE again, a press nobody made; members mode
+leaves FALSE at the device (`forceReleasedLocked`, `releaseEvent`;
+`TestDeviceEventForceReleaseBothModes`).
 A profile may not name a point `Cmd` (or a derived point, or a param called
 `name` or `desc`) while it has commands, and an IO-Link
 master's `ports:` keep command tags until they are produced as wiring too
