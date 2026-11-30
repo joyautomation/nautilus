@@ -36,6 +36,7 @@ import "os"
 //     a newer one for the same leaf, handed meanwhile.
 //   - command_write_unbounded: a host with command bindings sets no write
 //     timeout on its publishes.
+//   - link_loss_uncounted: a connection lost is neither counted nor logged.
 //
 // And of a member write's encoding (every member binding):
 //

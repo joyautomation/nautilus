@@ -441,6 +441,7 @@ type Driver struct {
 	// the host may be unable to see.
 	sessionDown bool
 	lastErr     error
+	lastLoss    string
 	// sessionTS is the will/birth timestamp captured once per connection
 	// attempt before CONNECT. The STATE birth must carry the byte-identical
 	// value the will carries (TCK host-topic-phid-birth-payload-timestamp).
@@ -508,6 +509,9 @@ type stats struct {
 	// WritesRefused counts array members stripped from outgoing struct
 	// commands (Status.WritesRefused).
 	WritesRefused uint64
+	// LinkLosses counts broker connections that dropped without the host
+	// choosing it (Status.LinkLosses).
+	LinkLosses uint64
 }
 
 // ── Internal seam ────────────────────────────────────────────────────────
@@ -678,8 +682,14 @@ type Status struct {
 	// struct output's command (the template's other members still go out).
 	// An array binding itself cannot be writable — Validate refuses it.
 	WritesRefused uint64
-	QueuedWrites  int
-	Unknown       int
+	// LinkLosses counts the broker connections that dropped without the host
+	// choosing it (a stalled write on a host with a both: command included),
+	// and LastLinkLoss says why the latest one went, so a flapping link
+	// shows. Each is also logged at Warn with its reason.
+	LinkLosses   uint64
+	LastLinkLoss string
+	QueuedWrites int
+	Unknown      int
 	// Degraded is set when the discovery policy is DiscoveryStrict and an
 	// unmanifested metric has been seen — /api/drivers reports the driver
 	// "degraded" for it (docs/design/sparkplug-host.md §5).

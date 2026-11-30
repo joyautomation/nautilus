@@ -38,6 +38,8 @@ func (d *Driver) Status() Status {
 		WriteDrops:    d.stats.WriteDrops + d.cmdDrops.Load(),
 		WriteQueued:   d.stats.WriteQueued,
 		WritesRefused: d.stats.WritesRefused,
+		LinkLosses:    d.stats.LinkLosses,
+		LastLinkLoss:  d.lastLoss,
 		QueuedWrites:  queued,
 		Unknown:       len(d.unknown),
 		Degraded:      d.degraded,

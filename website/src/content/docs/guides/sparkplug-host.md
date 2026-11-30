@@ -435,6 +435,42 @@ not need a call that will never come.
 Host and sites can therefore be started in any order, and a site can be
 commanded while it is down.
 
+### A host that commands edges drops a stalled link
+
+A host with a `both:` member (a struct member the program writes and the
+site can also change) bounds every publish at about **0.5 s**. If the
+broker connection stalls for longer than that, the host **tears the link
+down and reconnects** rather than keep writing into it. The reason is the
+command: the runtime holds a `both:` command for a fixed window and, when
+the host has not delivered it by then, treats it as refused. A command that
+sat in a stalled socket and reached the edge afterwards would arrive after
+the runtime had given up on it. Dropping the link makes the outcome
+certain: the command either went out inside the window or died with its
+session, and the runtime retries it.
+
+What this means in practice:
+
+- **A short network hiccup costs a reconnect.** Edges that name this host
+  as their primary host see its STATE go offline and, while it is down,
+  go to store-and-forward until it is back. Nothing is lost, but the
+  history arrives late.
+- **A flapping link is visible.** `Status.LinkLosses` counts the
+  connections that dropped without the host choosing it, and
+  `Status.LastLinkLoss` holds the reason of the latest one. Each loss is
+  also logged at `warn` (`host: broker link lost`, with the reason and the
+  running count), and `/api/drivers` adds `N link losses` to the host's
+  detail. A count that keeps climbing means the broker path needs fixing,
+  not the host.
+- **The bound has a residual.** It covers the time the host spends handing
+  a command to the socket. A command that is already in the socket's send
+  buffer (the kernel has taken the bytes) when the link stalls can still
+  reach the edge after the runtime gave up on it. The host cannot recall
+  those bytes, and the edge cannot tell they are late: no edge-side
+  expiry is applied, because the clocks of the controllers an edge runs on
+  are often wrong. If a late command would be harmful, make the command
+  idempotent (write the target value, not a toggle) and read the value
+  back from the site's data to see what took.
+
 ## `/api/drivers`
 
 `Kind: "sparkplug-host"`, `Name: <host-id>`. State climbs `error` (broker
