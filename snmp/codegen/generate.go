@@ -221,6 +221,9 @@ func ManifestYAML(out Output, command string) []byte {
 				}
 				fmt.Fprintf(&b, ", set: {%s}", strings.Join(parts, ", "))
 			}
+			if w.Kind != "" {
+				fmt.Fprintf(&b, ", kind: %s", w.Kind)
+			}
 			b.WriteString("}\n")
 		}
 	}

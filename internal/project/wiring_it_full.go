@@ -90,9 +90,9 @@ func (m *Manifest) itTagLookup(fsys fs.FS) func(driver, tag string) (wirebind.IT
 
 // itWritesLookup is how a to: member finds the manifest write it names
 // (#1458 slice 15b); not ok where the manifest cannot be read.
-func (m *Manifest) itWritesLookup(fsys fs.FS) func(driver string) (map[string]wirebind.ITWrite, bool) {
+func (m *Manifest) itWritesLookup(fsys fs.FS) func(driver string) (any, bool) {
 	read := m.itManifests(fsys)
-	return func(driver string) (map[string]wirebind.ITWrite, bool) {
+	return func(driver string) (any, bool) {
 		im, ok := read(driver)
 		return im.writes, ok
 	}
@@ -260,13 +260,13 @@ func itClaimedScalars(set *wirebind.Set) map[string][]string {
 // itScalarWarnings: a tag the project still declares under the name of a
 // manifest write a to: member took over is bound to nothing, so a write to
 // it sends nothing; naut check says so and names the member to use.
-func itScalarWarnings(m *Manifest) []string {
+func itScalarWarnings(m *Manifest) {
 	if m.wired == nil {
-		return nil
+		return
 	}
 	claimed := itClaimedScalars(m.wired)
 	if len(claimed) == 0 {
-		return nil
+		return
 	}
 	var out []string
 	for _, t := range m.Tags {
@@ -276,5 +276,5 @@ func itScalarWarnings(m *Manifest) []string {
 		}
 		out = append(out, fmt.Sprintf("tag %s: struct wiring took its manifest write over (%s), so the tag is bound to no driver and a write to it sends nothing: write %s instead, and remove the tag", t.Name, strings.Join(keys, ", "), strings.Join(keys, " or ")))
 	}
-	return out
+	m.wiringWarnings = append(m.wiringWarnings, out...)
 }

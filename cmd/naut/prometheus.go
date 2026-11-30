@@ -58,6 +58,12 @@ Import flags:
   --profile    Metric-to-member profile (default, and only: node)
   --out        Output directory (default ".")
   --tags-out   Tag file to emit, relative to --out (default tags/prometheus.yaml)
+  --wiring     Write struct wiring instead of the tag file: an instance per
+               struct tag, filling it (prometheus_wiring.yaml, wiring-files:)
+               and the types it fills (prometheus_wiring_types.st). An
+               exporter takes no command, so there is no Cmd member.
+  --wiring-out     wiring file, relative to --out (default prometheus_wiring.yaml)
+  --wiring-driver  the drivers: entry the wiring's source names (default prometheus)
   --force      Replace a manifest or tag file that holds something else
                (a hand edit, another device's import); refused otherwise
   --timeout    Live scrape timeout (default 5s)
@@ -106,6 +112,7 @@ func runPrometheusImport(args []string) int {
 	force := fs.Bool("force", false, "replace a manifest or tag file that holds something else (a hand edit, another device's import)")
 	tagsOut := fs.String("tags-out", "tags/prometheus.yaml", "tag file to emit, relative to --out")
 	timeout := fs.Duration("timeout", 5*time.Second, "live scrape timeout")
+	wf := addITWiringFlags(fs, "prometheus")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -178,16 +185,39 @@ func runPrometheusImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut prometheus import:", err)
 		return 1
 	}
-	if err := writeImport([]importFile{
+	files := []importFile{
 		{path: manifestPath, body: codegen.ManifestYAML(out.Manifest, command)},
-		{path: tagsPath, body: tagsYAML},
 		{path: typesPath, body: types, generated: true},
-	}, *force); err != nil {
+	}
+	var wiringSays []string
+	if *wf.on {
+		var tags []hw.WiringTag
+		for _, t := range out.Manifest.Tags {
+			tags = append(tags, hw.WiringTag{Name: t.Name, Type: t.Type})
+		}
+		// An exporter is read-only: there is no write to wire.
+		more, says, err := wf.files("prometheus", *outDir, tags, nil)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut prometheus import:", err)
+			return 1
+		}
+		files = append(files, more...)
+		wiringSays = says
+	} else {
+		files = append(files, importFile{path: tagsPath, body: tagsYAML})
+	}
+	if err := writeImport(files, *force); err != nil {
 		fmt.Fprintln(os.Stderr, "naut prometheus import:", err)
 		return 1
 	}
 	fmt.Printf("wrote %s (%d tag bindings)\n", manifestPath, len(out.Manifest.Tags))
-	fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", tagsPath, *tagsOut)
+	if *wf.on {
+		for _, l := range wiringSays {
+			fmt.Println(l)
+		}
+	} else {
+		fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", tagsPath, *tagsOut)
+	}
 	fmt.Printf("wrote %s\n", typesPath)
 	return 0
 }

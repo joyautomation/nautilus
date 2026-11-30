@@ -509,6 +509,9 @@ A write a member names is the member's: its scalar command tag
 action, and `naut check` warns of a tag still declared under the old name
 and names the member to use. A write no member names stays its scalar tag.
 
+`naut snmp|redfish|prometheus import -wiring` writes all of this for a
+manifest: see [Import as wiring](/guides/it-hardware/#import-as-wiring).
+
 ## both: members
 
 A `both:` member is read from the device each poll and written by the
@@ -669,7 +672,6 @@ stats' `lastIOError` (`/api/state`) and the log's.
 | `both:` on Modbus and the OPC UA client | a follow-up of slice 12 |
 | an EtherNet/IP source with its own `host:` | a follow-up of slice 12 |
 | a Sparkplug host member outside the fill (a metric of its own) | a follow-up of slice 14 |
-| `naut snmp|redfish|prometheus import` writing wiring | slice 15c |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |
 
 On a `logix` or `siemens` target `naut check` refuses a wired instance:

@@ -1,11 +1,6 @@
 package wirebind
 
-import (
-	"sort"
-	"strings"
-
-	"github.com/joyautomation/nautilus/lang/ir"
-)
+import "github.com/joyautomation/nautilus/wiring"
 
 // ITTag is what an IT-hardware manifest says about one of its struct tags
 // (Env.ITTag, read by the project on a controller; nil in the browser).
@@ -18,32 +13,21 @@ type ITTag struct {
 
 func isITDriver(t string) bool { return t == "snmp" || t == "redfish" || t == "prometheus" }
 
-// ITWrite is what an IT-hardware manifest says about one of its writes:
-// (Env.ITWrites), for a to: member that names it (#1458 slice 15b).
-type ITWrite struct {
-	// Name is the write's name as the manifest spells it, Tag the struct
-	// tag it acts on.
-	Name, Tag string
-	// Action: kind: action, or no kind: (false: kind: setting).
-	Action bool
-	// Value is the fixed value a Redfish write gives its members (value:),
-	// 0 for none; Redfish says the write is a ComputerSystem.Reset.
-	Value   int64
-	Redfish bool
-	// Set is an SNMP write's set: map (command value -> wire integer).
-	Set map[string]int64
-	// Target is the kind of the hw member the write acts on (BOOL, INT):
-	// a setting's member must have it, as the driver coerces to it.
-	// TypeVoid when unknown.
-	Target ir.TypeKind
+// fenceWrite refuses write: on a to: member whose source is no IT-hardware
+// driver: only a manifest write is named that way.
+func (r *resolver) fenceWrite(w *wiring.Wiring, pos wiring.Pos, name, path, source string) {
+	if src, ok := w.Sources[source]; ok {
+		if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
+			r.add(pos, "wiring %q: member %q: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", name, path, typ)
+		}
+	}
 }
 
-// setKeys is a write's set: keys, sorted, for a message.
-func (w ITWrite) setKeys() string {
-	keys := make([]string, 0, len(w.Set))
-	for k := range w.Set {
-		keys = append(keys, k)
+// overrideWrite is fenceWrite for an instance's wire: override.
+func (r *resolver) overrideWrite(in *wiring.Instance, w *wiring.Wiring, path, source string) {
+	if src, ok := w.Sources[source]; ok {
+		if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
+			r.add(in.Pos, "instance %s: wire: %s: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", in.Name, path, typ)
+		}
 	}
-	sort.Strings(keys)
-	return strings.Join(keys, ", ")
 }
