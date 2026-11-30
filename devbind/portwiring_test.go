@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/devprofile"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/iolink"
 	"github.com/joyautomation/nautilus/wiring"
@@ -564,5 +565,44 @@ func TestPortMembersNeverAnsweredIsNotConnected(t *testing.T) {
 	ps.take(v)
 	if got := ps.quality(map[string]nio.Quality{}, nil)["LEVEL1.Identity"]; got != nio.Stale {
 		t.Errorf("answered, waiting for the seed: Identity %v, want Stale", got)
+	}
+}
+
+// A re-lead onto a master whose flag reads false: the earlier leadership's
+// values are forgotten in the gate too, so the image is the gate's zero, not
+// the operator's old Mode 2.
+func TestPortMembersReleadOverAFalseFlagSendsZero(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	epoch := uint64(1)
+	ps.session, ps.sessionAt = func() uint64 { return epoch }, 1
+	drv := &fakeDriver{}
+	read := func(pdo string, valid bool) {
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M__Online"], v["M.Port1_PdoBytes"], v["M.Port1_PdoValid"] = true, pdo, valid
+		ps.take(v)
+		ps.seed(v, nil)
+	}
+	push := func(v nio.Values) nio.Values { _ = ps.write(drv, v); return drv.got[len(drv.got)-1] }
+	read("81", true)
+	push(nio.Values{"LEVEL1.Cmd.Mode": int64(2)})
+	if got := push(nio.Values{}); got["M.Cmd.Port1_PdoBytes"] != "85" {
+		t.Fatalf("the premise: 85, got %v", got["M.Cmd.Port1_PdoBytes"])
+	}
+	epoch++
+	read("81", false) // the other leader left the master's flag down
+	if got := push(nio.Values{}); got["M.Cmd.Port1_PdoBytes"] != "00" {
+		t.Errorf("after the re-lead over a false flag: pdo %v, want 00 (nobody's values)", got["M.Cmd.Port1_PdoBytes"])
+	}
+}
+
+// The per-port prefix with no separator after {n}: Port1 is not Port10.
+func TestPortOfWithoutASeparator(t *testing.T) {
+	d := &device{prof: &devprofile.Profile{IOLink: &devprofile.IOLinkSpec{Ports: 12,
+		PDIn: &devprofile.PDCarrier{Point: "P{n}In"}, VendorID: "P{n}Vid", DeviceID: "P{n}Did"}}}
+	for name, want := range map[string]int{"P1In": 1, "P10In": 10, "P12Vid": 12, "P13In": 0, "P1": 1} {
+		n, ok := d.portOf(name)
+		if want == 0 && ok || want != 0 && (!ok || n != want) {
+			t.Errorf("portOf(%s) = %d, %v; want %d", name, n, ok, want)
+		}
 	}
 }
