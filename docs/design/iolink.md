@@ -335,13 +335,16 @@ not safe, and a port with process data out is **armed explicitly**
   the audit journal like any tag write (who, when, from where), and logged
   by the adapter. A pulse while the device on the port is not the one
   expected is **refused**, naming the state, and changes nothing;
-- only the gate writes a port's process data out. A master point that
-  writes the same data under another type (the ice3's `Port{n}_PdoU32`) is
-  the port's when the port has a device: in tags mode its command tag stays
-  declared, so a project that wrote it still loads, but a write is never
-  sent; it makes the tag Bad, is logged once, and `naut check` warns with
-  the fix (#1550; an error from the next minor). In members mode it is no
-  command at all;
+- only the gate writes a port's process data out. Every writable point of
+  a port whose device takes process data out is the port's (#1550): the
+  pd-out and its valid flag (which a project may have declared as its own
+  tag), and a point that writes the same data under another type (the
+  ice3's `Port{n}_PdoU32`). In tags mode such a tag stays declared, so a
+  project that wrote it still loads, but nothing pushed under it is sent; a
+  value other than its type's zero makes the tag Bad and is logged once
+  with the fix (with the count of ignored writes when it goes back to
+  zero), and `naut check` warns where a program assigns it (an error from
+  the next minor). In members mode it is no command at all;
 - an armed port sends the program's **current** value of every item (the
   image first and, where there is one, `pd-out-valid` true only once a
   read of the master's own pd-out point, answered after the image was

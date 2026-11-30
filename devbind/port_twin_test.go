@@ -1,6 +1,7 @@
 package devbind
 
 import (
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -135,3 +136,41 @@ func TestPortTwinsOnlyWhereThereIsAGate(t *testing.T) {
 		t.Error("an input-only device's port lost its PdoU32 command tag")
 	}
 }
+
+// A program that pulses a twin logs the count of ignored writes once, not
+// at every pulse; a nil value (no runtime sends one) is no write and no
+// panic.
+func TestPortTwinPulseLogsOnce(t *testing.T) {
+	var lines []string
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		lines = append(lines, string(p))
+		return len(p), nil
+	}), nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	s := pfMaster(t, nil)
+	ps := portsOf(t, s)
+	ps.twins = s.devices[0].twinStates()
+	drv := &fakeDriver{}
+	ps.take(masterVals(levelVendor, levelDevice, levelImage, true))
+	for i := 0; i < 10; i++ {
+		_ = ps.write(drv, nio.Values{"M_Port1_PdoU32": int64(i % 2)})
+	}
+	_ = ps.write(drv, nio.Values{"M_Port1_PdoU32": nil})
+	if q, said := ps.quality(map[string]nio.Quality{}, nil)["M_Port1_PdoU32"]; said {
+		t.Errorf("a nil value: quality %v, want Good (no write)", q)
+	}
+	n := 0
+	for _, l := range lines {
+		if strings.Contains(l, "M_Port1_PdoU32") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d log lines for a pulsing twin, want 2 (the fix once, the count once):\n%s", n, strings.Join(lines, ""))
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

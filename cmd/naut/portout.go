@@ -146,8 +146,9 @@ func twinWrites(dir string, ds *devbind.Set) []portOutFinding {
 	return out
 }
 
-// assignedAt reports whether the use of word at the file:line at is the
-// target of an assignment (word :=) on that line.
+// assignedAt reports whether the use of word at the file:line at is written
+// on that line: the target of an assignment (word := or a bit of it,
+// word.3 :=) or a function block's output bound to it (=> word).
 func assignedAt(src, at, word string) bool {
 	line := 0
 	if i := strings.LastIndexByte(at, ':'); i >= 0 {
@@ -164,8 +165,14 @@ func assignedAt(src, at, word string) bool {
 			return false
 		}
 		k := i + j + len(w)
-		if wordAt(lines[line-1], i+j, len(w)) && strings.HasPrefix(strings.TrimLeft(l[k:], " \t"), ":=") {
-			return true
+		if wordAt(lines[line-1], i+j, len(w)) {
+			rest := l[k:]
+			if strings.HasPrefix(rest, ".") { // a bit: word.3
+				rest = strings.TrimLeft(rest[1:], "0123456789")
+			}
+			if strings.HasPrefix(strings.TrimLeft(rest, " \t"), ":=") || strings.HasSuffix(strings.TrimRight(l[:i+j], " \t"), "=>") {
+				return true
+			}
 		}
 		i = k
 	}

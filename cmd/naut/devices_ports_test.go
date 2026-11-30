@@ -308,7 +308,7 @@ func TestCheckTwinWarningIsForWrites(t *testing.T) {
 		t.Fatal("devices add")
 	}
 	files := map[string]string{
-		"main.st": "PROGRAM Main\nVAR x : UDINT; END_VAR\nx := PF1_Port1_PdoU32; (* PF1_Port1_PdoU32 := 1 in a comment *)\n// PF1_Port1_PdoU32 := 2\nLEVEL1_Teach := FALSE;\nPF1_Port1_PdoU32 := 3;\nEND_PROGRAM\n",
+		"main.st":  "PROGRAM Main\nVAR x : UDINT; END_VAR\nx := PF1_Port1_PdoU32; (* PF1_Port1_PdoU32 := 1 in a comment *)\n// PF1_Port1_PdoU32 := 2\nLEVEL1_Teach := FALSE;\nPF1_Port1_PdoU32 := 3;\nPF1_Port1_PdoU32.0 := TRUE;\nEND_PROGRAM\n",
 		"notes.md": "PF1_Port1_PdoU32 is the twin.\n",
 	}
 	for name, body := range files {
@@ -317,7 +317,14 @@ func TestCheckTwinWarningIsForWrites(t *testing.T) {
 		}
 	}
 	out := captureStdout(t, func() int { return runCheck([]string{dir}) })
-	if n := strings.Count(out, "so this write is ignored"); n != 1 || !strings.Contains(out, "main.st:6: warning: PF1_Port1_PdoU32") {
-		t.Errorf("%d warnings, want one, for main.st:6 (the assignment):\n%s", n, out)
+	if n := strings.Count(out, "so this write is ignored"); n != 2 || !strings.Contains(out, "main.st:6: warning: PF1_Port1_PdoU32") ||
+		!strings.Contains(out, "main.st:7: warning: PF1_Port1_PdoU32") {
+		t.Errorf("%d warnings, want two, for main.st:6-7 (an assignment, a bit):\n%s", n, out)
+	}
+	// A function block's output bound to it is a write too.
+	for src, want := range map[string]bool{"c(CU := x, CV => PF1_Port1_PdoU32);": true, "y := PF1_Port1_PdoU32;": false} {
+		if got := assignedAt(src, "f.st:1", "PF1_Port1_PdoU32"); got != want {
+			t.Errorf("assignedAt(%q) = %v, want %v", src, got, want)
+		}
 	}
 }
