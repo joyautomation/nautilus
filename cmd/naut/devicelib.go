@@ -18,8 +18,8 @@ import (
 
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/devprofile"
-	"github.com/joyautomation/nautilus/wiring"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // runDevicesAdd vendors a profile into a project: profiles/<id>.yaml and

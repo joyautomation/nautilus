@@ -167,7 +167,9 @@ func runPortsOnTheWire(t *testing.T, members bool) portsObservation {
 		return 0
 	}
 	settle := func() { time.Sleep(400 * time.Millisecond) }
-	step := func(name string) { obs.steps = append(obs.steps, fmt.Sprintf("%s: pdo %s valid %v identity %d", name, pdo(), pdoValid(), num(identity))) }
+	step := func(name string) {
+		obs.steps = append(obs.steps, fmt.Sprintf("%s: pdo %s valid %v identity %d", name, pdo(), pdoValid(), num(identity)))
+	}
 
 	// The right device at power-up: decoded, identity Ok, armed, the program's
 	// values out (Teach, Mode 5, Lock = 8b), then the valid flag.
@@ -383,7 +385,7 @@ func TestPortDevicesInNautTestBothModes(t *testing.T) {
 		}
 		files := map[string]string{
 			virtdev.FileName: "model: { program: plant.st }\n",
-			"plant.st": "PROGRAM Plant\nPF1_Port1_PdiBytes := '" + portImage + "';\nPF1_Port1_VendorID := 65261;\nPF1_Port1_DeviceID := 1048577;\nPF1_Port1_PdiValid := TRUE;\nEND_PROGRAM\n",
+			"plant.st":       "PROGRAM Plant\nPF1_Port1_PdiBytes := '" + portImage + "';\nPF1_Port1_VendorID := 65261;\nPF1_Port1_DeviceID := 1048577;\nPF1_Port1_PdiValid := TRUE;\nEND_PROGRAM\n",
 			"main_test.yaml": `devices: true
 tests:
   - name: the port reads, arms and sends
