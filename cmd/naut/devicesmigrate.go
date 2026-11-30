@@ -815,7 +815,10 @@ func printMigrateReport(w io.Writer, m *project.Manifest, renames []rename, note
 	}
 	outside := []string{"Anything else that named a command tag from outside the project (a historian series, a client of the HTTP tag API, another controller's logic) now finds nothing under that name; the command is the Cmd member."}
 	if m.Sparkplug != nil {
-		outside = append(outside, "Sparkplug: the metrics named after the command tags (PUMP_ControlWord) disappear, and each device's definition gains a Cmd group; a host that mapped them must be updated.")
+		outside = append(outside,
+			"Sparkplug: the metrics named after the command tags (PUMP_ControlWord) disappear, and each device gains a Cmd group; a host that mapped them must be updated.",
+			"Sparkplug: a device is published at the edge node's level now, not under its connection's Sparkplug device, so its metrics move; a host that bound them by their old place must be updated.",
+			"Sparkplug: each member carries a Quality property, so a host that reads it shows members stale or not connected when the device stops answering. A host that ignores metric properties no longer sees them go stale, only the device's __Online companion.")
 	}
 	if m.OPCUA != nil {
 		outside = append(outside, "OPC UA server: the nodes named after the command tags disappear and the Cmd members' nodes appear under each device's struct; clients that wrote or read the old nodes must be updated.")

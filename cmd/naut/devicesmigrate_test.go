@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 var testRenames = renameIndex([]rename{
@@ -421,5 +423,25 @@ func TestMigrateRefusesAssociationsAndAlarmsOnCommands(t *testing.T) {
 		if !ok || strings.Count(got, "device-commands") != 1 || !strings.Contains(got, "device-commands: members") {
 			t.Errorf("%q: %q", key, got)
 		}
+	}
+}
+
+// The report says what moves outside the project for a project that publishes
+// Sparkplug: the commands disappear, devices are at node level, members carry
+// Quality.
+func TestMigrateReportSaysWhatMovesInSparkplug(t *testing.T) {
+	var b bytes.Buffer
+	m := &project.Manifest{Sparkplug: &project.SparkplugConfig{}}
+	printMigrateReport(&b, m, []rename{{"PUMP_ControlWord", "PUMP.Cmd.ControlWord"}}, nil)
+	out := b.String()
+	for _, want := range []string{"PUMP_ControlWord) disappear", "gains a Cmd group", "node's level", "Quality property", "__Online"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report lacks %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	printMigrateReport(&b, &project.Manifest{}, nil, nil)
+	if strings.Contains(b.String(), "Sparkplug") {
+		t.Errorf("a project with no sparkplug: is told of Sparkplug:\n%s", b.String())
 	}
 }
