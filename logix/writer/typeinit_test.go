@@ -63,7 +63,7 @@ func elemData(t *testing.T, l5x []byte, elem, data, name string) map[string]stri
 type dataNode struct {
 	XMLName xml.Name
 	Attrs   []xml.Attr `xml:",any,attr"`
-	Nodes   []dataNode    `xml:",any"`
+	Nodes   []dataNode `xml:",any"`
 }
 
 func (n dataNode) attr(k string) string {
@@ -351,5 +351,19 @@ func TestUnresolvedTypeInitialIsRefused(t *testing.T) {
 	plain := "TYPE Pump : STRUCT\n  Running : BOOL;\n  SpeedSP : REAL;\nEND_STRUCT; END_TYPE\n" + broken
 	if _, diags, err := WriteST(src, Options{Libs: []string{plain}}); err != nil || len(diags) > 0 {
 		t.Errorf("a type with no initial values: %v %v", err, diags)
+	}
+}
+
+// A type only a block uses is resolved in the block's own scope first:
+// its local still starts at the TYPE's initial values (#1556).
+func TestABlockOnlyTypeStartsAtItsInitialValues(t *testing.T) {
+	ctl := "FUNCTION_BLOCK Ctl\nVAR_INPUT In : BOOL; END_VAR\nVAR_OUTPUT Out : BOOL; END_VAR\nVAR S : Limits; END_VAR\nOut := In AND S.Hi > S.Lo;\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM main\nVAR c : Ctl; END_VAR\nc(In := TRUE);\nEND_PROGRAM\n"
+	out, diags, err := WriteST(src, Options{Libs: []string{typeInitLib + ctl}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("err %v, diags %v", err, diags)
+	}
+	if got, want := elemData(t, out, "LocalTag", "DefaultData", "S"), map[string]string{"Hi": "90.0", "Lo": "10.0"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
