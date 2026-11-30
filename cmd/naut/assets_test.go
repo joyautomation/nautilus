@@ -408,4 +408,15 @@ func TestDeviceAssetCommandsTheCmdMembers(t *testing.T) {
 	if strings.Contains(s, "CONV_Start") || strings.Contains(s, "CONV_SpeedRef") {
 		t.Errorf("asset still binds a command tag: %s", s)
 	}
+	// Each command's read-back is a reading beside it; tags mode has none.
+	for _, want := range []string{`"tag":"CONV.Start","label":"Start (read-back)"`, `"tag":"CONV.SpeedRef","label":"SpeedRef (read-back)"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("asset lacks the read-back %s: %s", want, s)
+		}
+	}
+	d.Members = false
+	b, _ = json.Marshal(assetpages.DeviceAsset(d))
+	if strings.Contains(string(b), "read-back") {
+		t.Errorf("tags mode shows read-backs: %s", b)
+	}
 }

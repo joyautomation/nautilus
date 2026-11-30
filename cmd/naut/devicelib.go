@@ -141,9 +141,14 @@ func addProfile(dir, id, from string, w io.Writer) error {
 
 // runDevicesRender prints what a project's devices: derive at load.
 func runDevicesRender(args []string, w io.Writer) int {
-	dir, ok := devicesDir("render", args)
-	if !ok {
+	fl := flag.NewFlagSet("devices render", flag.ContinueOnError)
+	wiringOnly := fl.Bool("wiring", false, "print the struct wiring the rows mean (types, wirings, instances), whichever device-commands: the project uses")
+	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	dir := "."
+	if fl.NArg() > 0 {
+		dir = fl.Arg(0)
 	}
 	m, err := project.ReadManifest(os.DirFS(dir), "")
 	if err != nil {
@@ -155,13 +160,11 @@ func runDevicesRender(args []string, w io.Writer) int {
 		fmt.Fprintf(w, "%s declares no devices:\n", project.ManifestName)
 		return 0
 	}
-	if set.Members() {
-		src, err := set.TypesST()
-		if err != nil {
+	if set.Members() || *wiringOnly {
+		if err := renderMembers(w, set); err != nil {
 			fmt.Fprintln(os.Stderr, "naut devices render:", err)
 			return 1
 		}
-		fmt.Fprintf(w, "# device-commands: members: the rows are produced as struct wiring; printing that wiring is slice 10b of #1458, so for now this shows the types only (with their Cmd groups).\n\n# types\n\n%s\n", strings.TrimSpace(src))
 		return 0
 	}
 	if err := renderSet(w, set, m.Drivers); err != nil {
@@ -169,6 +172,19 @@ func runDevicesRender(args []string, w io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// renderMembers prints what the rows mean as struct wiring: the types with
+// their Cmd groups, then the wirings and instances as YAML a user could paste
+// into nautilus.yaml to leave the profile. It is the same wiring the project
+// runs in device-commands: members mode.
+func renderMembers(w io.Writer, set *devbind.Set) error {
+	f, err := set.Wiring()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "# types (device-commands: members)\n\n%s\n\n# wiring (paste under wirings: and instances:, or into a wiring-files: file)\n\n", strings.TrimSpace(set.TypesSTMembers()))
+	return renderWiring(w, f)
 }
 
 // renderSet prints what a device set derives: the types, tags, derived

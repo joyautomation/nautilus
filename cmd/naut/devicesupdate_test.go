@@ -400,3 +400,51 @@ func TestCopyProjectSkipsNautState(t *testing.T) {
 		}
 	}
 }
+
+// A profile edit that changes only what the profile means as wiring (a
+// point's event: key makes its Cmd member an event) is a difference update
+// shows, though the tags, bindings and alarms the old command tags had are
+// the same. (The point is a BOOL in a profile made for the purpose.)
+func TestUpdateShowsAWiringOnlyDifference(t *testing.T) {
+	files := profileFiles{"x.yaml": []byte(`profile: x
+protocol: modbus
+docs: [{ id: d, title: t }]
+points:
+  - { name: Reset, type: BOOL, table: coil, address: 0, writable: true, doc: d }
+`)}
+	before, _, err := files.produced("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["x.yaml"] = []byte(strings.Replace(string(files["x.yaml"]), "writable: true,", "writable: true, event: true,", 1))
+	after, _, err := files.produced("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("update would call an event: edit up to date")
+	}
+	if d := strings.Join(lineDiff(before, after), "\n"); !strings.Contains(d, "event: true") {
+		t.Errorf("the diff does not show the event:\n%s", d)
+	}
+}
+
+// A profile valid in tags mode that has no wiring (a param named like one the
+// wiring layer fills in) still updates: its produced text says so and
+// compares the rest.
+func TestUpdateOfAProfileWithNoWiring(t *testing.T) {
+	files := profileFiles{"x.yaml": []byte(`profile: x
+protocol: modbus
+docs: [{ id: d, title: t }]
+params: { desc: foo }
+points:
+  - { name: A, type: UINT, table: holding, address: 0, doc: d }
+`)}
+	out, _, err := files.produced("x")
+	if err != nil {
+		t.Fatalf("update of a tags-mode profile fails: %v", err)
+	}
+	if !strings.Contains(out, "# no wiring:") {
+		t.Errorf("the produced text does not say there is no wiring:\n%s", out)
+	}
+}

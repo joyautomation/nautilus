@@ -23,6 +23,17 @@ func (s *Set) TypesST() (string, error) {
 	return devprofile.TypesST(s.types), nil
 }
 
+// TypesSTMembers is TypesST as members mode declares the types (each
+// writable point also a member of the type's Cmd struct), whichever mode the
+// set is in: what `naut devices render -wiring` shows a project not yet
+// migrated.
+func (s *Set) TypesSTMembers() string {
+	if s.Len() == 0 {
+		return ""
+	}
+	return devprofile.TypesSTMembers(s.types)
+}
+
 // Tags are the tags the devices declare: each device's struct tag (an
 // input), its driver's companions (<Device>__Online, and a Modbus
 // device's <Device>__Outages), and a command tag (an output) per selected

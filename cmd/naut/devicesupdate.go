@@ -83,6 +83,14 @@ func (f profileFiles) produced(id string) (string, *devprofile.Profile, error) {
 	if err := renderSet(&b, set, nil); err != nil {
 		return "", nil, err
 	}
+	// What the profile means as struct wiring too, so an edit that changes
+	// only that (an event: point, a Cmd's readback) is a difference.
+	b.WriteString("\n# wiring\n\n")
+	if err := renderMembers(&b, set); err != nil {
+		// A profile valid in tags mode may have no wiring (a param named like
+		// one the wiring layer fills in): say so, and compare the rest.
+		fmt.Fprintf(&b, "# no wiring: %v\n", err)
+	}
 	ps := set.Profiles()
 	if len(ps) != 1 {
 		return "", nil, fmt.Errorf("profile %s did not resolve", id)

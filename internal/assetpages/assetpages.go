@@ -76,6 +76,18 @@ func DeviceAsset(d devbind.DevicePoints) map[string]any {
 		label := pointLabel(pt)
 		member := d.Device + "." + pt.Name
 		if pt.Writable {
+			if d.Members {
+				// The command's read-back is the point itself (design §10):
+				// shown beside it, so the screen says what the device holds
+				// next to what the program commanded.
+				rb := assetReading{Tag: member, Label: label + " (read-back)", Unit: pt.Unit}
+				if strings.EqualFold(pt.Type, "BOOL") {
+					rb.On, rb.Off = "On", "Off"
+				} else {
+					rb.Decimals = decimalsOf(pt)
+				}
+				readings = append(readings, rb)
+			}
 			cmd := d.Command(pt.Name)
 			if strings.EqualFold(pt.Type, "BOOL") {
 				commands = append(commands, assetCommand{Tag: cmd, Label: label})

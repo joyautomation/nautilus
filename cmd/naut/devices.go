@@ -35,8 +35,12 @@ Usage:
                                  that differ, but never a hand-edited one unless
                                  --discard-edits too, and not while the project's
                                  check would fail with the new copy
-  naut devices render [dir]      print what nautilus.yaml's devices: derive at load:
-                                 the struct types, the tags, the driver bindings
+  naut devices render [-wiring] [dir]
+                                 print what nautilus.yaml's devices: derive at load:
+                                 the struct types, the tags, the driver bindings.
+                                 With device-commands: members, or -wiring, the
+                                 types and the struct wiring (YAML to paste into
+                                 nautilus.yaml to leave the profile) instead
   naut devices up [dir]          start every virtual device (below) on its wire
                                  face and run the simulators and process model
                                  until ctrl-c
