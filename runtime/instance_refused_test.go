@@ -129,3 +129,30 @@ func TestATakenFillClearsTheExtensionToo(t *testing.T) {
 		t.Errorf("fill taken again: M1.Hours = %v, want Good", q)
 	}
 }
+
+// After a refused whole value, a member the device then delivers under its
+// own path (no whole value in that delivery) is the device's fresh reading:
+// Good, while its siblings stay Bad (naut-lead's #1535 review).
+func TestAnOwnPathDeliveryAfterARefusalIsGood(t *testing.T) {
+	r, d := newPumpRuntime(t, "")
+	d.set("P101", pumpValue(t, r))
+	r.Scan()
+	d.set("P101", ir.IntVal(7))
+	r.Scan()
+	if q := r.TagQuality("P101.Speed"); q != nio.Bad {
+		t.Fatalf("setup: refused, P101.Speed = %v", q)
+	}
+	d.mu.Lock()
+	delete(d.in, "P101")
+	d.in["P101.Speed"] = 33.0
+	d.mu.Unlock()
+	r.Scan()
+	if q := r.TagQuality("P101.Speed"); q != nio.Good {
+		t.Errorf("delivered under its own path since: P101.Speed = %v, want Good", q)
+	}
+	for _, m := range []string{"P101.Running", "P101.Fault", "P101.Status.Code"} {
+		if q := r.TagQuality(m); q != nio.Bad {
+			t.Errorf("not delivered since the refusal: %s = %v, want Bad", m, q)
+		}
+	}
+}

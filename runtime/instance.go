@@ -264,8 +264,9 @@ func (r *Runtime) Instances() map[string]InstanceDef {
 // member cannot hold, is not delivered: it is counted, and the instance's
 // quality is Bad until a delivery lands. A whole value refused so makes Bad
 // each member it covers (every delivered member that did not come under its
-// own path in that delivery) until a whole value is taken: what those
-// members hold is no longer the device's.
+// own path in that delivery) until a whole value is taken, or the member
+// comes under its own path: what those members hold is no longer the
+// device's.
 //
 // The to: and both: members are pushed leaf by leaf, under each leaf's full
 // path ("P101.Cmd.Start", "P101.Cmd.SpeedRef"; a member listed whole is split
@@ -917,10 +918,14 @@ func (t *Tags) deliverLocked(in *instInfo, vals map[string]any) {
 	}
 	// A refused whole delivery covers every key that did not come under
 	// its own path this time; a taken one clears them all. A delivery
-	// without a whole value leaves them as they were.
-	if whole {
-		for i, k := range in.keys {
+	// without a whole value clears the keys it brought under their own
+	// paths (the device's fresh reading) and leaves the rest as they were.
+	for i, k := range in.keys {
+		switch {
+		case whole:
 			k.cov.Store(refused && !now[i])
+		case now[i]:
+			k.cov.Store(false)
 		}
 	}
 	if len(in.push) > 0 {
