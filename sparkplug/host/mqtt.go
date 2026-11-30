@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -376,6 +377,7 @@ func (d *Driver) connect(ctx context.Context) (mqtt.Client, <-chan struct{}, err
 		SetCleanSession(true).
 		SetAutoReconnect(false).
 		SetConnectTimeout(connectTimeout).
+		SetWriteTimeout(d.writeTimeout()).
 		SetOrderMatters(true).
 		SetDefaultPublishHandler(func(_ mqtt.Client, m mqtt.Message) {
 			if m.Topic() == stateTopic(d.cfg.HostID) && !m.Retained() {
@@ -885,9 +887,15 @@ func (d *Driver) flushWrites() {
 		at, ok := handed[name]
 		return ok && time.Since(at) > giveUp && !mut("command_late_sent")
 	}
+	// dropCmd drops a command this flush took (counted and logged); a
+	// newer command for the leaf, pending again by now, is left alone.
 	dropCmd := func(name, why string) {
 		d.wmu.Lock()
-		d.dropCommandLocked(name, why)
+		if mut("command_drop_clears_newer") {
+			d.dropCommandLocked(name, why)
+		} else {
+			d.noteCommandDropLocked(name, why)
+		}
 		d.wmu.Unlock()
 	}
 
@@ -973,6 +981,17 @@ func (d *Driver) flushWrites() {
 			keep = append(keep, n)
 		}
 		metrics, sent := d.encodeCommands(keep, work)
+		if len(sent) < len(keep) {
+			took := map[string]bool{}
+			for _, n := range sent {
+				took[n] = true
+			}
+			for _, n := range keep {
+				if !took[n] && d.byName[n].Command {
+					dropCmd(n, "its value cannot be sent as the member's datatype")
+				}
+			}
+		}
 		if len(metrics) == 0 {
 			continue
 		}
@@ -1030,8 +1049,17 @@ func (d *Driver) encodeCommands(names []string, work map[string]any) ([]sparkplu
 				continue
 			}
 			// At the edge's own datatype (Int32, Float, ...), not the
-			// IR's widest: the member's birth says what it is.
+			// IR's widest: the member's birth says what it is. A value
+			// that datatype cannot hold is refused, never wrapped.
 			if dt, ok := datatypeOf(mo.datatype); ok && !sparkplug.IsArrayDatatype(dt) && !mut("member_widest_datatype") {
+				if !fitsDatatype(dt, cv) && !mut("member_wraps") {
+					d.mu.Lock()
+					d.stats.WritesRefused++
+					d.mu.Unlock()
+					d.log.Warn("host: member write is out of its datatype's range, not sent",
+						"tag", name, "metric", b.Metric, "member", b.Member, "datatype", mo.datatype, "value", plainOf(cv))
+					continue
+				}
 				leaf.Datatype = dt
 			}
 			if i, merged := at[b.Metric]; merged {
@@ -1450,4 +1478,49 @@ func (d *Driver) onlineDevices(edge string) (map[string]bool, bool) {
 		return devs, true
 	}
 	return nil, false
+}
+
+// fitsDatatype says whether v survives being sent as dt: an integer within
+// the datatype's width (signed or not), a REAL within a Float's range (an
+// infinity or a NaN is itself). Other datatypes take any value of their
+// kind.
+func fitsDatatype(dt spb.DataType, v ir.Value) bool {
+	switch v.Kind {
+	case ir.TypeInt, ir.TypeTime:
+		n := v.I
+		switch dt {
+		case spb.DataType_Int8:
+			return n >= math.MinInt8 && n <= math.MaxInt8
+		case spb.DataType_Int16:
+			return n >= math.MinInt16 && n <= math.MaxInt16
+		case spb.DataType_Int32:
+			return n >= math.MinInt32 && n <= math.MaxInt32
+		case spb.DataType_UInt8:
+			return n >= 0 && n <= math.MaxUint8
+		case spb.DataType_UInt16:
+			return n >= 0 && n <= math.MaxUint16
+		case spb.DataType_UInt32:
+			return n >= 0 && n <= math.MaxUint32
+		case spb.DataType_UInt64:
+			return n >= 0
+		}
+	case ir.TypeReal:
+		if dt == spb.DataType_Float {
+			return math.IsInf(v.F, 0) || math.IsNaN(v.F) || math.Abs(v.F) <= math.MaxFloat32
+		}
+	}
+	return true
+}
+
+// plainOf is v for a log line.
+func plainOf(v ir.Value) any {
+	switch v.Kind {
+	case ir.TypeInt, ir.TypeTime:
+		return v.I
+	case ir.TypeReal:
+		return v.F
+	case ir.TypeBool:
+		return v.B
+	}
+	return v.S
 }

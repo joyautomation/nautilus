@@ -60,6 +60,29 @@ func CommandGiveUp(commandInterval time.Duration) time.Duration {
 	return max(time.Second, 2*commandInterval)
 }
 
+// commandWriteTimeout bounds each publish of a host that carries struct
+// wiring both: commands (paho's write timeout: the hand-off to its writer
+// and the socket write each): a command whose publish starts by
+// CommandGiveUp is on the wire, or failed with its session, two of these
+// later, inside the runtime's hold. A stalled connection is torn down
+// rather than delivering the command after the runtime refused it. Bytes
+// the kernel has already taken are beyond it.
+func commandWriteTimeout(commandInterval time.Duration) time.Duration {
+	return (AcceptWithin(commandInterval) - CommandGiveUp(commandInterval)) / 4
+}
+
+// writeTimeout is the session's publish bound: commandWriteTimeout for a
+// host with a Command binding, none (paho's own) for any other, whose
+// behaviour is as before.
+func (d *Driver) writeTimeout() time.Duration {
+	for _, b := range d.byName {
+		if b.Command && !mut("command_write_unbounded") {
+			return commandWriteTimeout(d.cfg.CommandInterval)
+		}
+	}
+	return 0
+}
+
 // Recognised StateForm values: the Sparkplug 3.0 retained JSON certificate,
 // the legacy 2.x retained "ONLINE"/"OFFLINE" text, or both (nautilus's own
 // edge subscribes to both — primaryhost.go).
@@ -555,6 +578,7 @@ func (d *Driver) requeueLocked(names []string, work map[string]any, gen uint64) 
 			continue
 		}
 		if d.byName[n].Command && !mut("command_requeued") {
+			d.noteCommandDropLocked(n, "its publish failed")
 			continue // its one chance was this publish: the runtime retries
 		}
 		if lo, ok := d.lastOut[n]; ok && !sameValue(lo, work[n]) {
@@ -621,6 +645,14 @@ func (d *Driver) dropCommandsLocked(why string) {
 func (d *Driver) dropCommandLocked(name, why string) {
 	delete(d.pending, name)
 	delete(d.cmdAt, name)
+	d.noteCommandDropLocked(name, why)
+}
+
+// noteCommandDropLocked counts and logs a both: command that will not be
+// sent. It touches nothing pending: a flush drops a command it has taken,
+// and a newer one for the same leaf may be pending by then. Caller holds
+// wmu.
+func (d *Driver) noteCommandDropLocked(name, why string) {
 	d.cmdDrops.Add(1)
 	d.log.Warn("host: a both: command was not sent; the runtime's in-flight hold decides what happens to it", "tag", name, "reason", why)
 }

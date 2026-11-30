@@ -38,6 +38,23 @@ func TestCommandWindowsAgree(t *testing.T) {
 		if hold < give+eff {
 			t.Errorf("interval %v: the hold %v ends less than a coalesce window after the give-up %v", ci, hold, give)
 		}
+		// A publish that starts by the give-up is on the wire, or failed,
+		// two write timeouts later (paho's hand-off, then the socket).
+		if w := commandWriteTimeout(ci); w <= 0 || give+2*w >= hold {
+			t.Errorf("interval %v: write timeout %v: give-up %v + two of it is not inside the hold %v", ci, w, give, hold)
+		}
+	}
+	// Only a host with a command binding bounds its publishes.
+	withCmd, err := New(commandManifest(), Config{BrokerURL: "tcp://127.0.0.1:1", HostID: "h", Primary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := New(testManifest(), Config{BrokerURL: "tcp://127.0.0.1:1", HostID: "h", Primary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withCmd.writeTimeout() != commandWriteTimeout(0) || plain.writeTimeout() != 0 {
+		t.Errorf("write timeouts %v and %v, want %v with a command binding and none without", withCmd.writeTimeout(), plain.writeTimeout(), commandWriteTimeout(0))
 	}
 }
 
@@ -50,7 +67,16 @@ func commandManifest() Manifest {
 			m.Tags[i].Command = true
 		}
 	}
+	m.Types = append(m.Types, TypeDef{Name: "Valve", Fields: []FieldDef{
+		{Name: "Count", Type: "Int32", IECType: "INT"},
+		{Name: "Mode", Type: "Int32", IECType: "Mode", Enum: []EnumMember{{Name: "Idle", Value: 0}, {Name: "Run", Value: 10}}},
+		{Name: "Small", Type: "Int8"},
+	}})
+	for _, f := range []string{"Count", "Mode", "Small"} {
+		m.Tags = append(m.Tags, Binding{Name: "W6_V1." + f, Node: "W6", Metric: "V1", Member: f, Type: "Valve", Writable: true, Command: true})
+	}
 	m.Tags = append(m.Tags,
+		Binding{Name: "W6_V1", Node: "W6", Metric: "V1", Type: "Valve"},
 		Binding{Name: "W6_PLC1_Mot", Node: "W6", Device: "PLC1", Metric: "Mot", Type: "Motor"},
 		Binding{Name: "W6_PLC1_Mot.Speed", Node: "W6", Device: "PLC1", Metric: "Mot", Member: "Speed", Type: "Motor", Writable: true, Command: true})
 	return m
@@ -269,3 +295,70 @@ func TestCommandLandingOwesNothing(t *testing.T) {
 
 // pump1Sent counts the NCMDs carrying Pump1 (a both: command).
 func pump1Sent(obs *observer) int { return obs.count(carries("spBv1.0/G/NCMD/W6", "Pump1")) }
+
+// A member write goes out at the member's own datatype, an enumerated one
+// by its number, and a value the datatype cannot hold is refused, never
+// wrapped.
+func TestCommandEncodesAtTheMembersDatatype(t *testing.T) {
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	obs := newObserver(t, addr, "obs-cmd-dt", "spBv1.0/G/NCMD/+")
+	d := startCommandDriver(t, testConfig(addr, "h-cmd-dt"))
+	waitConnected(t, d)
+	bringW6Online(t, d, addr, "edge-cmd-dt")
+	baselineScan(t, d)
+	command(t, d, "W6_V1.Count", int64(5))
+	command(t, d, "W6_V1.Mode", "Run")
+	m := obs.wait(t, "the valve's command", carries("spBv1.0/G/NCMD/W6", "V1"))
+	p, _ := sparkplug.DecodePayload(m.payload)
+	tm := tmplOf(t, p.Metrics[0])
+	if c := memberOf(t, tm, "Count"); c.Datatype != spb.DataType_Int32 {
+		t.Errorf("Count went out as %v, want the member's Int32", c.Datatype)
+	}
+	if md := memberOf(t, tm, "Mode"); md.Datatype != spb.DataType_Int32 || md.Value != int64(10) && md.Value != int32(10) {
+		t.Errorf("Mode went out as %v %v, want Run's number 10 as Int32", md.Datatype, md.Value)
+	}
+	refused := d.Status().WritesRefused
+	command(t, d, "W6_V1.Small", int64(300))
+	time.Sleep(300 * time.Millisecond)
+	if n := obs.count(carries("spBv1.0/G/NCMD/W6", "V1")); n != 1 {
+		t.Errorf("300 for an Int8 member was sent (%d valve commands), want refused", n)
+	}
+	if s := d.Status(); s.WritesRefused != refused+1 || s.WriteDrops != 1 {
+		t.Errorf("refused %d drops %d, want the out-of-range command refused and dropped once", s.WritesRefused-refused, s.WriteDrops)
+	}
+}
+
+// A command dropped late leaves a newer one for the same leaf, handed
+// while the flush ran, to go out.
+func TestCommandDropKeepsANewerOne(t *testing.T) {
+	srv, addr := startBroker(t, "")
+	t.Cleanup(func() { _ = closeBroker(srv) })
+	obs := newObserver(t, addr, "obs-cmd-newer", "spBv1.0/G/NCMD/+")
+	d := startCommandDriver(t, testConfig(addr, "h-cmd-newer"))
+	waitConnected(t, d)
+	bringW6Online(t, d, addr, "edge-cmd-newer")
+	baselineScan(t, d)
+	give := CommandGiveUp(d.cfg.CommandInterval)
+	once := false
+	hook := func() {
+		if once {
+			return
+		}
+		once = true
+		time.Sleep(give + 100*time.Millisecond) // the first command goes late
+		command(t, d, "W6_Pump1_Speed", 51.0)   // a newer one, handed meanwhile
+	}
+	testHookAfterSwap.Store(&hook)
+	t.Cleanup(func() { testHookAfterSwap.Store(nil) })
+	command(t, d, "W6_Pump1_Speed", 50.0)
+	m := obs.wait(t, "the newer command", carries("spBv1.0/G/NCMD/W6", "Pump1"))
+	p, _ := sparkplug.DecodePayload(m.payload)
+	if v := memberOf(t, tmplOf(t, p.Metrics[0]), "Speed"); v.Value != 51.0 {
+		t.Errorf("sent %v, want the newer 51", v.Value)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := pump1Sent(obs); n != 1 {
+		t.Errorf("Pump1 commands = %d, want 1", n)
+	}
+}

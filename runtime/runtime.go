@@ -1772,7 +1772,14 @@ func (r *Runtime) scanAt(due time.Time) {
 			// stay plain Go values for simple drivers.
 			out := r.outBuf
 			r.tags.readMany(r.outputs, out)
-			if err := r.driver.WriteOutputs(out); err != nil {
+			err := r.driver.WriteOutputs(out)
+			// A both: command's in-flight bound runs from here, when the
+			// driver has it, not from the scan's start: a driver that
+			// sends later (a Sparkplug host's coalesce window) gives up
+			// within its own window of being handed it, and the hold
+			// must outlast that however long the scan took to get here.
+			handed := r.now(time.Now())
+			if err != nil {
 				if ioErr == nil {
 					ioErr = err
 				}
@@ -1784,14 +1791,14 @@ func (r *Runtime) scanAt(due time.Time) {
 				// so a later ask does not hand them again (#1497).
 				var partial *nio.PartialWriteError
 				if r.tags.instPush > 0 && errors.As(err, &partial) {
-					r.tags.instancePushed(partial.Taken, now)
+					r.tags.instancePushed(partial.Taken, handed)
 				}
 				r.holdAfterPush() // a child of a composite may have taken it
 			} else {
 				r.outGen.Store(gen)
 				r.outSent.Store(true)
 				if r.tags.instPush > 0 {
-					r.tags.instancePushed(nil, now)
+					r.tags.instancePushed(nil, handed)
 				}
 				r.deliverPush(out)
 				r.holdAfterPush()

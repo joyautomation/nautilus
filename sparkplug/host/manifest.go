@@ -433,6 +433,9 @@ func (m Manifest) validateBindings(types map[string]bool, nodes map[string]Node,
 		} else if b.Command {
 			return fmt.Errorf("host: binding %q is a command binding without a member: a struct wiring both: leaf is one member of a template", b.Name)
 		}
+		if b.Command && !b.Writable {
+			return fmt.Errorf("host: binding %q is a command binding that is not writable", b.Name)
+		}
 
 		// One metric feeding two tags cannot be routed: the inbound index is
 		// keyed by (node, device, metric). Member bindings claim (metric,

@@ -32,6 +32,17 @@ import "os"
 //   - command_owed: one the runtime moved while it was in flight is owed
 //     again when it lands (markWritten's #940 rule).
 //   - command_late_sent: one past CommandGiveUp is still published.
+//   - command_drop_clears_newer: dropping a late one in a flush also drops
+//     a newer one for the same leaf, handed meanwhile.
+//   - command_write_unbounded: a host with command bindings sets no write
+//     timeout on its publishes.
+//
+// And of a member write's encoding (every member binding):
+//
+//   - member_widest_datatype: it goes out as Int64/Double, not the
+//     member's own datatype.
+//   - member_wraps: a value out of the datatype's range is sent, wrapped.
+//   - enum_by_name_lost: an enumerated value handed by name goes out as 0.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mut(name string) bool { return name == mutOn }
