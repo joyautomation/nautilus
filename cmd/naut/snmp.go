@@ -84,6 +84,13 @@ Import flags:
   --force      Replace a manifest or tag file that holds something else
                (a hand edit, another device's import); refused otherwise
   --tags-skip  Comma-separated globs to leave OUT of the tag file
+  --wiring     Write struct wiring instead of the tag file: an instance per
+               struct tag, filling it (snmp_wiring.yaml, wiring-files:) and the
+               types it fills (snmp_wiring_types.st). A writes: section the
+               manifest already has is wired as declared (a Cmd member per
+               write, and the import keeps the section); none, no command.
+  --wiring-out     wiring file, relative to --out (default snmp_wiring.yaml)
+  --wiring-driver  the drivers: entry the wiring's source names (default snmp)
   --plan       Print the requests one poll would send
 
 Credential and transport flags (import, browse):
@@ -228,6 +235,23 @@ func liveWalk(ctx context.Context, s snmp.Source, roots []string) (walk.Walk, er
 
 // ── import ───────────────────────────────────────────────────────────────
 
+// keepSNMPWrites carries the writes: of the manifest already at path into the
+// import, so an import -wiring wires what a person declared and a re-import
+// does not drop it (hw.Wiring refuses a write on a tag this import does not
+// make).
+func keepSNMPWrites(path string, m *snmp.Manifest) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil // no manifest yet: no writes
+	}
+	old, err := snmp.ParseManifest(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w: -wiring reads its writes: from it, so fix it first (or move it away to import with writes off)", path, err)
+	}
+	m.Writes = old.Writes
+	return nil
+}
+
 func runSnmpImport(args []string) int {
 	fs := flag.NewFlagSet("snmp import", flag.ContinueOnError)
 	tag := fs.String("tag", "", "device prefix")
@@ -240,6 +264,7 @@ func runSnmpImport(args []string) int {
 	tagsOut := fs.String("tags-out", "tags/snmp.yaml", "tag file, relative to --out")
 	tagsSkip := fs.String("tags-skip", "", "comma-separated globs to leave out of the tag file")
 	plan := fs.Bool("plan", false, "print the requests one poll would send")
+	wf := addITWiringFlags(fs, "snmp")
 	lf := addLiveFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -304,6 +329,16 @@ func runSnmpImport(args []string) int {
 		}
 	}
 
+	manifestPath := filepath.Join(*outDir, "snmp_manifest.yaml")
+	if *wf.on {
+		// A write the manifest already declares is wired as declared, and
+		// kept: the import never drops what a person added.
+		if err := keepSNMPWrites(manifestPath, &out.Manifest); err != nil {
+			fmt.Fprintln(os.Stderr, "naut snmp import:", err)
+			return 1
+		}
+	}
+
 	if *plan {
 		d, err := snmp.New(out.Manifest)
 		if err != nil {
@@ -322,14 +357,39 @@ func runSnmpImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut snmp import:", err)
 		return 1
 	}
-	manifestPath := filepath.Join(*outDir, "snmp_manifest.yaml")
 	tagsPath := filepath.Join(*outDir, *tagsOut)
 	typesPath := filepath.Join(*outDir, "hw_types.st")
-	if err := writeImport([]importFile{
-		{path: manifestPath, body: codegen.ManifestYAML(out, command)},
-		{path: tagsPath, body: tagsYAML},
+	manifestBody := codegen.ManifestYAML(out, command)
+	if *wf.on && len(out.Manifest.Writes) > 0 {
+		bare := out
+		bare.Manifest.Writes = nil
+		manifestBody = wiredManifest(manifestPath, codegen.ManifestYAML(bare, command), manifestBody)
+	}
+	files := []importFile{
+		{path: manifestPath, body: manifestBody},
 		{path: typesPath, body: types, generated: true},
-	}, *force); err != nil {
+	}
+	var wiringSays []string
+	if *wf.on {
+		var tags []hw.WiringTag
+		for _, t := range out.Manifest.Tags {
+			tags = append(tags, hw.WiringTag{Name: t.Name, Type: t.Type})
+		}
+		var writes []hw.WiringWrite
+		for _, w := range out.Manifest.Writes {
+			writes = append(writes, hw.WiringWrite{Name: w.Name, Tag: w.Tag, Member: w.Member, Setting: !w.Action(), Set: w.Set})
+		}
+		more, says, err := wf.files("snmp", *outDir, tags, writes)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut snmp import:", err)
+			return 1
+		}
+		files = append(files, more...)
+		wiringSays = says
+	} else {
+		files = append(files, importFile{path: tagsPath, body: tagsYAML})
+	}
+	if err := writeImport(files, *force); err != nil {
 		fmt.Fprintln(os.Stderr, "naut snmp import:", err)
 		return 1
 	}
@@ -341,7 +401,13 @@ func runSnmpImport(args []string) int {
 		fmt.Printf("  note: %s\n", n)
 	}
 	fmt.Printf("wrote %s\n", manifestPath)
-	fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", tagsPath, *tagsOut)
+	if *wf.on {
+		for _, l := range wiringSays {
+			fmt.Println(l)
+		}
+	} else {
+		fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", tagsPath, *tagsOut)
+	}
 	fmt.Printf("wrote %s — the contract TYPEs; add it to the project's sources\n", typesPath)
 	for _, s := range out.Manifest.Sources {
 		for _, v := range []string{s.CommunityEnv, s.AuthEnv, s.PrivEnv} {

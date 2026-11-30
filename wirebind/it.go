@@ -55,6 +55,25 @@ func (s *Set) ITClaims(typ string, owns func(driver string) bool) []ITClaim {
 	return out
 }
 
+// fenceWrite refuses write: on a to: member whose source is no IT-hardware
+// driver: only a manifest write is named that way.
+func (r *resolver) fenceWrite(w *wiring.Wiring, pos wiring.Pos, name, path, source string) {
+	if src, ok := w.Sources[source]; ok {
+		if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
+			r.add(pos, "wiring %q: member %q: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", name, path, typ)
+		}
+	}
+}
+
+// overrideWrite is fenceWrite for an instance's wire: override.
+func (r *resolver) overrideWrite(in *wiring.Instance, w *wiring.Wiring, path, source string) {
+	if src, ok := w.Sources[source]; ok {
+		if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
+			r.add(in.Pos, "instance %s: wire: %s: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", in.Name, path, typ)
+		}
+	}
+}
+
 func (r *resolver) itTag(driver, tag string) (ITTag, bool) {
 	if r.env.ITTag == nil {
 		return ITTag{}, false
@@ -207,10 +226,11 @@ func (r *resolver) itTo(in *wiring.Instance, out *Instance, m Member, typ, drive
 	if r.env.ITWrites == nil {
 		return
 	}
-	writes, ok := r.env.ITWrites(driver)
+	got, ok := r.env.ITWrites(driver)
 	if !ok {
 		return
 	}
+	writes, _ := got.(map[string]ITWrite)
 	wr, found := writes[strings.ToLower(name)]
 	if !found {
 		if len(writes) == 0 {
@@ -403,4 +423,34 @@ func (r *resolver) itConn(c *Conn, src wiring.Source, out *Instance) {
 	if t, ok := r.itTag(src.Driver, c.Tag); ok {
 		c.Companion = hw.OnlineTagName(t.Source)
 	}
+}
+
+// ITWrite is what an IT-hardware manifest says about one of its writes:
+// (Env.ITWrites), for a to: member that names it (#1458 slice 15b).
+type ITWrite struct {
+	// Name is the write's name as the manifest spells it, Tag the struct
+	// tag it acts on.
+	Name, Tag string
+	// Action: kind: action, or no kind: (false: kind: setting).
+	Action bool
+	// Value is the fixed value a Redfish write gives its members (value:),
+	// 0 for none; Redfish says the write is a ComputerSystem.Reset.
+	Value   int64
+	Redfish bool
+	// Set is an SNMP write's set: map (command value -> wire integer).
+	Set map[string]int64
+	// Target is the kind of the hw member the write acts on (BOOL, INT):
+	// a setting's member must have it, as the driver coerces to it.
+	// TypeVoid when unknown.
+	Target ir.TypeKind
+}
+
+// setKeys is a write's set: keys, sorted, for a message.
+func (w ITWrite) setKeys() string {
+	keys := make([]string, 0, len(w.Set))
+	for k := range w.Set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ", ")
 }

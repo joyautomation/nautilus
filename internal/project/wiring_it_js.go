@@ -17,13 +17,11 @@ func withWiredIT(out []DriverConfig, _ *wirebind.Set) ([]DriverConfig, error) { 
 func (m *Manifest) itTagLookup(fs.FS) func(driver, tag string) (wirebind.ITTag, bool) { return nil }
 
 // itWritesLookup: nor a to: member's write.
-func (m *Manifest) itWritesLookup(fs.FS) func(driver string) (map[string]wirebind.ITWrite, bool) {
-	return nil
-}
+func (m *Manifest) itWritesLookup(fs.FS) func(driver string) (any, bool) { return nil }
 
 // itCompanion: the playground has no manifest naming the polling source, so
 // the instance has no companion of its own there.
 func itCompanion(wirebind.Conn) string { return "" }
 
 // itScalarWarnings: no IT-hardware driver runs in the browser.
-func itScalarWarnings(*Manifest) []string { return nil }
+func itScalarWarnings(*Manifest) {}

@@ -264,9 +264,10 @@ type Env struct {
 	// (the browser); a fill is then not checked against them.
 	ITTag func(driver, tag string) (ITTag, bool)
 	// ITWrites lists the writes: of the manifest of the IT-hardware driver
-	// a source names, by lower-case name; ok is false where the manifest
+	// a source names (a map[string]ITWrite, by lower-case name; any, so the
+	// browser build names no ITWrite); ok is false where the manifest
 	// cannot be read (a member's write: is then not checked against it).
-	ITWrites func(driver string) (writes map[string]ITWrite, ok bool)
+	ITWrites func(driver string) (writes any, ok bool)
 }
 
 // Resolve builds the set from files that wiring.Check has passed (with the
@@ -351,11 +352,7 @@ func (r *resolver) fence(w *wiring.Wiring) {
 			pos = w.Pos
 		}
 		if m.Kind == wiring.To && m.Write != nil {
-			if src, ok := w.Sources[m.Source]; ok {
-				if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
-					r.add(pos, "wiring %q: member %q: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", name, p, typ)
-				}
-			}
+			r.fenceWrite(w, pos, name, p, m.Source)
 		}
 		if m.Kind != wiring.Both {
 			continue
@@ -447,11 +444,7 @@ func (r *resolver) instance(in *wiring.Instance) *Instance {
 			if (o.Write != nil || o.Source != "") && e.Kind == wiring.To && e.Write != nil {
 				// fence saw the wiring's own members; an override can bring
 				// write: (or move one) onto a driver that would ignore it.
-				if src, ok := w.Sources[e.Source]; ok {
-					if typ, _ := r.driverType(src.Driver); !isITDriver(typ) {
-						r.add(in.Pos, "instance %s: wire: %s: write: on a to: member names an IT-hardware manifest write (snmp, redfish); a %s command takes its address keys directly", in.Name, p, typ)
-					}
-				}
+				r.overrideWrite(in, w, p, e.Source)
 			}
 			addr := map[string]any{}
 			for k, v := range e.Addr {

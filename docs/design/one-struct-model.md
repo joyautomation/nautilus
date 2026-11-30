@@ -1430,8 +1430,15 @@ code, see the test fail, restore it). Each updates the guides it touches.
     member, `value:` the reset or command value it sends, one member per
     (write, value); two of one write rising in one scan send nothing.
     `kind: setting` is a level `to:`. `kind:` never changes a scalar tag.
-    Then **15c** (the importers' `-wiring` and the generated `Cmd`
-    extension).
+    **15c**, as built: `-wiring` on the three importers writes an instance
+    per manifest struct tag and one generated type per hw type and command
+    shape (an extension of the hw type, with a `Cmd` group only where the
+    manifest's `writes:` call for it; an instance's type must extend the hw
+    type, so the type exists even with no commands). A manifest with no
+    `writes:` gets no `to:` member; one that has them is wired as declared
+    and kept as the person wrote it, and the report names each claimed write
+    and says its scalar tag stops sending. A hw type with a member named
+    `Cmd` is refused.
 16. **IO-Link port devices** produce wiring. *Needs 10.*
 17. **Logix and Siemens:** memory-only instances, if Q15 says yes.
     *Needs 6.*

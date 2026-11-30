@@ -126,7 +126,8 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 	if err := declareSubsets(m, m.wiredAlarms); err != nil {
 		return err
 	}
-	m.wiringWarnings = append(wiredWarnings(m), itScalarWarnings(m)...)
+	m.wiringWarnings = wiredWarnings(m)
+	itScalarWarnings(m)
 	return nil
 }
 

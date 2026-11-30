@@ -85,6 +85,13 @@ Import flags:
   --out        output directory (default ".")
   --tags-out   tag file, relative to --out (default tags/redfish.yaml)
   --types-out  types file, relative to --out (default hw_types.st)
+  --wiring     Write struct wiring instead of the tag file: an instance per
+               struct tag, filling it (redfish_wiring.yaml, wiring-files:) and the
+               types it fills (redfish_wiring_types.st). A writes: section the
+               manifest already has is wired as declared (a Cmd member per
+               write, and the import keeps the section); none, no command.
+  --wiring-out     wiring file, relative to --out (default redfish_wiring.yaml)
+  --wiring-driver  the drivers: entry the wiring's source names (default redfish)
   --force      replace a manifest or tag file that holds something else
                (a hand edit, another device's import); refused otherwise
 
@@ -172,6 +179,21 @@ func (c connFlags) client() (*redfish.Client, error) {
 
 // ── import ───────────────────────────────────────────────────────────────
 
+// keepRedfishWrites carries the writes: of the manifest already at path into
+// the import (see keepSNMPWrites).
+func keepRedfishWrites(path string, m *redfish.Manifest) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil // no manifest yet: no writes
+	}
+	old, err := redfish.ParseManifest(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w: -wiring reads its writes: from it, so fix it first (or move it away to import with writes off)", path, err)
+	}
+	m.Writes = old.Writes
+	return nil
+}
+
 func runRedfishImport(args []string) int {
 	fs := flag.NewFlagSet("redfish import", flag.ContinueOnError)
 	conn := addConnFlags(fs)
@@ -183,6 +205,7 @@ func runRedfishImport(args []string) int {
 	force := fs.Bool("force", false, "replace a manifest or tag file that holds something else (a hand edit, another device's import)")
 	tagsOut := fs.String("tags-out", "tags/redfish.yaml", "tag file, relative to --out")
 	typesOut := fs.String("types-out", "hw_types.st", "types file, relative to --out")
+	wf := addITWiringFlags(fs, "redfish")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -225,6 +248,14 @@ func runRedfishImport(args []string) int {
 	if *chassis != "" {
 		command += " --chassis " + *chassis
 	}
+	if *wf.on {
+		// A write the manifest already declares is wired as declared, and
+		// kept: the import never drops what a person added.
+		if err := keepRedfishWrites(filepath.Join(*outDir, "redfish_manifest.yaml"), &out.Manifest); err != nil {
+			fmt.Fprintln(os.Stderr, "naut redfish import:", err)
+			return 1
+		}
+	}
 	tagsYAML, err := codegen.TagsYAML(out.Manifest)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut redfish import:", err)
@@ -235,10 +266,36 @@ func runRedfishImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut redfish import:", err)
 		return 1
 	}
+	manifestPath := filepath.Join(*outDir, "redfish_manifest.yaml")
+	manifestBody := codegen.ManifestYAML(out.Manifest, command)
+	if *wf.on && len(out.Manifest.Writes) > 0 {
+		bare := out.Manifest
+		bare.Writes = nil
+		manifestBody = wiredManifest(manifestPath, codegen.ManifestYAML(bare, command), manifestBody)
+	}
 	files := []importFile{
-		{path: filepath.Join(*outDir, "redfish_manifest.yaml"), body: codegen.ManifestYAML(out.Manifest, command)},
-		{path: filepath.Join(*outDir, *tagsOut), body: tagsYAML},
+		{path: manifestPath, body: manifestBody},
 		{path: filepath.Join(*outDir, *typesOut), body: typesST, generated: true},
+	}
+	var wiringSays []string
+	if *wf.on {
+		var tags []hw.WiringTag
+		for _, t := range out.Manifest.Tags {
+			tags = append(tags, hw.WiringTag{Name: t.Name, Type: t.Type})
+		}
+		var writes []hw.WiringWrite
+		for _, w := range out.Manifest.Writes {
+			writes = append(writes, hw.WiringWrite{Name: w.Name, Tag: w.Tag, Member: w.Member, Redfish: true, Value: w.Value})
+		}
+		more, says, err := wf.files("redfish", *outDir, tags, writes)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut redfish import:", err)
+			return 1
+		}
+		files = append(files, more...)
+		wiringSays = says
+	} else {
+		files = append(files, importFile{path: filepath.Join(*outDir, *tagsOut), body: tagsYAML})
 	}
 	if err := writeImport(files, *force); err != nil {
 		fmt.Fprintln(os.Stderr, "naut redfish import:", err)
@@ -248,8 +305,14 @@ func runRedfishImport(args []string) int {
 		fmt.Println("note:", n)
 	}
 	fmt.Printf("wrote %s (%s; %d tags)\n", files[0].path, out.Generation, len(out.Manifest.Tags))
-	fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", files[1].path, *tagsOut)
-	fmt.Printf("wrote %s — the IT-hardware types the tags use\n", files[2].path)
+	if *wf.on {
+		for _, l := range wiringSays {
+			fmt.Println(l)
+		}
+	} else {
+		fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", filepath.Join(*outDir, *tagsOut), *tagsOut)
+	}
+	fmt.Printf("wrote %s — the IT-hardware types the tags use\n", filepath.Join(*outDir, *typesOut))
 	return 0
 }
 

@@ -90,6 +90,12 @@ func ManifestYAML(m redfish.Manifest, command string) []byte {
 				fmt.Fprintf(&b, "    member: %s\n", w.Member)
 			}
 			fmt.Fprintf(&b, "    target: %s\n", yamlStr(w.Target))
+			if w.Kind != "" {
+				fmt.Fprintf(&b, "    kind: %s\n", w.Kind)
+			}
+			if w.Value != 0 {
+				fmt.Fprintf(&b, "    value: %d\n", w.Value)
+			}
 		}
 	}
 	return []byte(b.String())
