@@ -118,7 +118,7 @@ func TestSiemensWritesAMemoryOnlyInstanceAsItsTag(t *testing.T) {
 // and by the writer alike. Not with no retain: section: nothing is
 // retained then.
 func TestSiemensRefusesMixedRetention(t *testing.T) {
-	const want = "instance P101: the Siemens writer doesn't translate a tag whose members mix retained and initial memory yet (#1560): a data block retains a PLC data type tag whole, and Start restarts from its initial value while Running, SpeedSP, Count, Lim.Hi, Lim.Lo, Hist are retained; make P101's memory members all retained or all initial"
+	const want = "instance P101: the Siemens writer doesn't translate a tag whose members mix retained and initial memory yet (#1560): a data block retains a PLC data type tag whole, and Start restarts from its initial value while Running, SpeedSP, Count, Lim, Hist are retained; make P101's memory members all retained or all initial"
 	manifest := siemensInstManifest(true, siemensWiring("Start: { memory: initial }"))
 	_, _, diags := siemensTagsDB(t, manifest)
 	found := false
@@ -136,8 +136,26 @@ func TestSiemensRefusesMixedRetention(t *testing.T) {
 	}
 	// A whole struct named memory: initial covers its members.
 	partial := siemensWiring("Start: { memory: initial }\n      Lim: { memory: initial }")
-	if _, _, diags := siemensTagsDB(t, siemensInstManifest(true, partial)); len(diags) == 0 || !strings.Contains(diags[0].Message, "and Lim, Start restart from their initial values while Running, SpeedSP, Count, Hist are retained") {
+	if _, _, diags := siemensTagsDB(t, siemensInstManifest(true, partial)); len(diags) == 0 || !strings.Contains(diags[0].Message, "and Start, Lim restart from their initial values while Running, SpeedSP, Count, Hist are retained") {
 		t.Errorf("a struct named whole: %v", diags)
+	}
+	// A member's own entry wins over its parent's, as the runtime settles
+	// retention: a retained member under an initial struct or array is a
+	// mix too (it was written unretained, losing it on a restart).
+	const allTop = "Running: { memory: initial }\n      SpeedSP: { memory: initial }\n      Start: { memory: initial }\n      Count: { memory: initial }\n      Lim: { memory: initial }\n      Hist: { memory: initial }"
+	for _, c := range []struct{ members, want string }{
+		{allTop + "\n      Lim.Hi: { memory: retained }", "and Running, SpeedSP, Start, Count, Lim.Lo, Hist restart from their initial values while Lim.Hi is retained"},
+		{allTop + "\n      \"Hist[2]\": { memory: retained }", "and Running, SpeedSP, Start, Count, Lim, Hist[1], Hist[3] restart from their initial values while Hist[2] is retained"},
+	} {
+		_, _, diags := siemensTagsDB(t, siemensInstManifest(true, siemensWiring(c.members)))
+		if len(diags) != 1 || !strings.Contains(diags[0].Message, c.want) {
+			t.Errorf("%q: want %q, got %v", c.members, c.want, diags)
+		}
+	}
+	// Every leaf initial, an array given element by element: no mix.
+	byElement := "Running: { memory: initial }\n      SpeedSP: { memory: initial }\n      Start: { memory: initial }\n      Count: { memory: initial }\n      Lim: { memory: initial }\n      \"Hist[1]\": { memory: initial }\n      \"Hist[2]\": { memory: initial }\n      \"Hist[3]\": { memory: initial }"
+	if db, _, diags := siemensTagsDB(t, siemensInstManifest(true, siemensWiring(byElement))); len(diags) > 0 || strings.Contains(db, "VAR RETAIN") {
+		t.Errorf("all initial by element: %v\n%s", diags, db)
 	}
 	files["nautilus.yaml"] = siemensInstManifest(false, siemensWiring("Start: { memory: initial }"))
 	if out, code := checkIn(t, files); code != 0 {

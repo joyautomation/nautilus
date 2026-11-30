@@ -12,7 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,6 +109,16 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 	// is the tag's start value, an index in it counted from the array's
 	// own lower bound (a start value's list is by position).
 	types := programTypes(in.Programs)
+	for _, d := range defs {
+		if d.Instance == nil {
+			continue
+		}
+		if _, _, ok := ir.Lookup(types, d.Type); !ok {
+			// Without it neither an index nor retention can be placed;
+			// the compiler says why when the project compiles.
+			return swriter.Input{}, fmt.Errorf("instance %s: its TYPE %s does not resolve, so its start values and retention cannot be written; run naut check", d.Name, d.Type)
+		}
+	}
 	sets, err := instanceInits(defs, func(instance, p string) int { return arrayLow(types, defs, instance, p) })
 	if err != nil {
 		return swriter.Input{}, err
@@ -137,15 +147,22 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 		}
 		if d.Instance != nil {
 			// Its memory members are retained (with a retain: section)
-			// unless written memory: initial (one-struct-model §7); the
-			// writer places the element by them (#1560 refuses a mix).
-			g.Retain = m.Retain != nil
-			for path, md := range d.Instance.Members {
-				if md.Kind == runtime.MemberMemory && md.Initial {
-					g.Initial = append(g.Initial, path)
+			// unless written memory: initial, settled as the runtime
+			// settles them (one-struct-model §7): a data block retains the
+			// element whole, so all retained is VAR RETAIN, none is VAR,
+			// and a mix is the writer's to refuse (#1560).
+			g.Retain = false
+			if m.Retain != nil {
+				t, _, _ := ir.Lookup(types, d.Type)
+				restart, kept := settleRetention(t, d.Instance.Members)
+				switch {
+				case len(restart) == 0:
+					g.Retain = true
+				case len(kept) > 0:
+					g.Retain = true
+					g.Mixed = &swriter.RetainMix{Initial: restart, Retained: kept}
 				}
 			}
-			sort.Strings(g.Initial)
 			if v, ok := sets[d.Name]; ok {
 				g.Start = v
 			}
@@ -198,8 +215,69 @@ func programTypes(progs []swriter.Program) map[string]*ir.Type {
 	return out
 }
 
-// arrayLow is the lower bound of the array at path in instance's TYPE; 0
-// when it cannot be resolved (the writer then refuses what does not fit).
+// settleRetention splits an instance's memory into what restarts from its
+// initial value and what is retained, as the runtime settles it
+// (runtime/instance.go settle): a member's own entry (memory: initial or
+// retained) wins, every other member takes its parent's, and the instance
+// itself is retained. Each list names the largest parts that are all one
+// way (a struct or an array whole, else its members or elements), in
+// declaration order.
+func settleRetention(t *ir.Type, members map[string]runtime.MemberDef) (restart, kept []string) {
+	own := map[string]bool{} // NameKey path -> initial
+	for p, md := range members {
+		own[ir.NameKey(p)] = md.Kind == runtime.MemberMemory && md.Initial
+	}
+	below := func(key string) bool {
+		for k := range own {
+			if key == "" || strings.HasPrefix(k, key+".") || strings.HasPrefix(k, key+"[") {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(t *ir.Type, path, key string, initial bool)
+	walk = func(t *ir.Type, path, key string, initial bool) {
+		if v, ok := own[key]; ok && key != "" {
+			initial = v
+		}
+		record := func() {
+			if initial {
+				restart = append(restart, path)
+			} else {
+				kept = append(kept, path)
+			}
+		}
+		if t == nil || !below(key) {
+			record()
+			return
+		}
+		join := func(name string) (string, string) {
+			if path == "" {
+				return name, ir.NameKey(name)
+			}
+			return path + "." + name, key + "." + ir.NameKey(name)
+		}
+		switch {
+		case t.Kind == ir.TypeStruct && t.Struct != nil:
+			for _, f := range t.Struct.Fields {
+				p, k := join(f.Name)
+				walk(f.Type, p, k, initial)
+			}
+		case t.Kind == ir.TypeArray && t.Elem != nil:
+			for i := 0; i < t.ArrLen; i++ {
+				idx := "[" + strconv.Itoa(t.ArrLoBound+i) + "]"
+				walk(t.Elem, path+idx, key+idx, initial)
+			}
+		default:
+			record()
+		}
+	}
+	walk(t, "", "", false)
+	return restart, kept
+}
+
+// arrayLow is the lower bound of the array at path in instance's TYPE
+// (siemensWriterInput has refused an instance whose TYPE does not resolve).
 func arrayLow(types map[string]*ir.Type, defs []runtime.TagDef, instance, path string) int {
 	var t *ir.Type
 	for _, d := range defs {
