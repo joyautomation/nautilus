@@ -292,7 +292,9 @@ func TestCorpusStructDataMatchesTheSimulatorsStart(t *testing.T) {
 		}
 	}
 	t.Logf("corpus: %d struct types compared (%d with a non-zero start), %d outside the Logix subset", compared, withInitials, skipped)
-	if compared < 20 || withInitials < 3 {
+	// v0.23.1 backport: v0.23.0 has no STRUCT EXTENDS flattening, so fewer
+	// corpus types are writable and only 2 carry a non-zero start (main: 3).
+	if compared < 20 || withInitials < 2 {
 		t.Fatalf("the corpus compared %d types, %d with a non-zero start value: too few to mean anything", compared, withInitials)
 	}
 }
