@@ -687,8 +687,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 
 	// Retained memory members (#1458 slice 6) with no retain: section are
 	// kept by nothing: each starts from its initial value on every restart,
-	// as a setpoint does (design §7, Q3). Said once, naming them.
-	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" {
+	// as a setpoint does (design §7, Q3). Said once, naming them. Not on a
+	// Logix target: the controller keeps every tag's value, and the Logix
+	// warning above says so for the same members.
+	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" && target != "logix" {
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}

@@ -50,10 +50,13 @@ type setNode struct {
 // nested maps, with a list for an array indexed by position: the index
 // less the array's lower bound, lo(<the array's path>). Positions no path
 // names are nil, which the writers read as "the TYPE's initial value".
+//
+// The paths are applied in byte order, as the runtime applies them
+// (runtime/instance_retain.go applySets): an array given whole comes
+// before its elements, and an element given too overrides that element of
+// the list (Hist: [1, 2, 3] with "Hist[1]": 9 starts at 1, 9, 3).
 func nestSet(set map[string]any, lo func(path string) int) (map[string]any, error) {
 	root := &setNode{fields: map[string]*setNode{}}
-	// In byte order a path comes before every path it is a prefix of, so a
-	// member given whole and then by member is met inside the walk.
 	paths := make([]string, 0, len(set))
 	for p := range set {
 		paths = append(paths, p)
@@ -64,8 +67,8 @@ func nestSet(set map[string]any, lo func(path string) int) (map[string]any, erro
 		cur := root
 		prefix := ""
 		for _, seg := range ir.PathSegments(p) {
-			if cur.isLeaf {
-				return nil, fmt.Errorf("%s: %s is given whole and by member", p, prefix)
+			if cur.isLeaf && !cur.expand() {
+				return nil, fmt.Errorf("%s: %s is a single value, not an array or a structure", p, prefix)
 			}
 			if strings.HasPrefix(seg, "[") {
 				n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(seg, "[]")))
@@ -102,6 +105,31 @@ func nestSet(set map[string]any, lo func(path string) int) (map[string]any, erro
 		cur.leaf, cur.isLeaf = v, true
 	}
 	return root.value().(map[string]any), nil
+}
+
+// expand turns a leaf holding a whole array (a list) or structure (a map)
+// into nodes, so a later path can override one element or member of it
+// (a null is an empty one). false for a scalar leaf.
+func (n *setNode) expand() bool {
+	switch v := n.leaf.(type) {
+	case nil:
+		// An element a list leaves null: the TYPE's start, which a later
+		// path fills in as it goes.
+	case []any:
+		n.elems = map[int]*setNode{}
+		for i, e := range v {
+			n.elems[i] = &setNode{leaf: e, isLeaf: true}
+		}
+	case map[string]any:
+		n.fields = map[string]*setNode{}
+		for k, e := range v {
+			n.fields[k] = &setNode{leaf: e, isLeaf: true}
+		}
+	default:
+		return false
+	}
+	n.leaf, n.isLeaf = nil, false
+	return true
 }
 
 func (n *setNode) value() any {

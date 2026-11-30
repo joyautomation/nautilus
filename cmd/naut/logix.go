@@ -627,7 +627,15 @@ func runLogixWrite(args []string) int {
 	// In a project, the manifest's tags are controller tags the program may
 	// name without declaring them (#177/#210).
 	if dir, ok := projectDirOf(path); ok {
-		if m, err := project.ReadManifest(os.DirFS(dir), ""); err == nil {
+		m, err := project.ReadManifest(os.DirFS(dir), "")
+		if err != nil {
+			// A project whose manifest does not read: written without it,
+			// the program would lose the tags' types, initial values and
+			// descriptions without a word. naut check says what is wrong.
+			fmt.Fprintf(os.Stderr, "naut logix write: %s: %v; fix the project (naut check), or write the program outside it\n", filepath.Join(dir, project.ManifestName), err)
+			return 2
+		}
+		{
 			if opts.Tags, err = logixTagTypes(m); err != nil {
 				fmt.Fprintf(os.Stderr, "naut logix write: %s: %v\n", filepath.Join(dir, project.ManifestName), err)
 				return 2
@@ -662,9 +670,9 @@ func runLogixWrite(args []string) int {
 			}
 			opts.Inits, opts.Descs, opts.Aliases, opts.Side = t.Inits, t.Descs, t.Aliases, t.Side
 			opts.AllTags, opts.ControllerScoped, opts.Hardware = t.AllTags, t.ControllerScoped, t.Hardware
-		} else if he := (*hardwareError)(nil); errors.As(err, &he) {
-			// A hardware configuration that cannot be read: say so rather
-			// than write the project without it.
+		} else if he, pe := (*hardwareError)(nil), (*projectError)(nil); errors.As(err, &he) || errors.As(err, &pe) {
+			// A hardware configuration, or an instance's set:, that cannot
+			// be read: say so rather than write the project without it.
 			fmt.Fprintln(os.Stderr, "naut logix write:", err)
 			return 2
 		}
