@@ -751,9 +751,13 @@ func TestDeviceEventForceReleaseBothModes(t *testing.T) {
 			out := map[string]string{}
 			tr := cmd("Trip")
 			// Way 1: own FALSE, forced TRUE, released.
-			if err := rt.Tags().Force(tr, true); err != nil {
-				t.Fatalf("%s: force: %v", mode, err)
-			}
+			// A force is refused until a scan has shown the event member in
+			// this leadership (its base): wait for that, never a sleep.
+			var ferr error
+			eventually(t, mode+": a scan has shown the member, so a force is taken", func() bool {
+				ferr = rt.Tags().Force(tr, true)
+				return ferr == nil
+			})
 			eventually(t, mode+": the forced TRUE reaches the device", func() bool { return drive.Coil(0) })
 			rt.Tags().Unforce(tr)
 			settle()
