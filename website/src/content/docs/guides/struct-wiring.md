@@ -438,7 +438,10 @@ commands on two connections changed in one scan are two independent writes,
 in no guaranteed order: a sequence that needs an order writes one, waits
 for its read-back, then writes the next. Quality is per member: the
 root shows the worst of its device members, and a screen bound to
-`P101.Speed` greys only that member.
+`P101.Speed` greys only that member. A fill whose value cannot be taken
+(its shape is not the type's) makes every member it covers read `bad` until
+one is taken, since what they hold is no longer the device's; a member that
+arrived under its own path meanwhile keeps its own quality.
 
 Over Sparkplug an instance publishes at node level, and each member that is
 not Good carries its quality as a `Quality` property instead of dying with
