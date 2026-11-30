@@ -215,6 +215,37 @@ The node's row on the dashboard (and in `/api/drivers`) shows the delay
 as "DDEATH held", and any device whose death is being held right now
 under "devices held".
 
+### Template version, parameters and member properties
+
+Every Template definition carries a `version`: a short hash (eight hex
+digits) of what defines the type, which is its members' names, types, order
+and kinds and its published param names. A change a host must notice changes
+it, and nobody has to remember to bump it. A wiring may set `version:` to
+keep the version an imported type published; two wirings of one type that
+give different versions are a check error. A type has one definition, so
+the version and the parameters below are one per type, whatever its wirings.
+
+A wired type's params become the definition's Template parameters, typed by
+their values (Boolean, Int64, Double, String). A default is given where every
+wiring that declares the param agrees on it. Each instance carries the same
+names with its own values, the way SCADA UDT parameters map onto them. A
+param marked `publish: false` is left out, and so is one that feeds a source's
+`endpoint` or `host`, unless it is marked `publish: true`: addresses do not
+belong on a broker by default. `set:` and `wire:` values are never published.
+
+Each definition member carries a small property set a host that does not
+read properties ignores; the wire datatypes do not change:
+
+| Property | Says |
+|---|---|
+| `kind` | where the value comes from: `from`, `to`, `both`, `memory` or `expr`. Left off a member that two wirings of the type wire differently, and off a nested struct member (its own type's members carry it). |
+| `iecType` | the IEC type the datatype loses: `INT`, `DINT`, `REAL`, `TIME` or an enumeration's name. Left off where the datatype says it (LINT, LREAL, BOOL, STRING). |
+| `enum` | an enumeration's members, `Idle=0,Run=10,Fault=11`. |
+| `bounds` | an array's bounds, `2..4`. |
+
+With `flatten-udts: true` there are no definitions, so no version, parameters
+or properties.
+
 ## Writes
 
 The node is **read-only by default**: an NCMD/DCMD that writes a tag is

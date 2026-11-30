@@ -40,13 +40,18 @@ func (n *Node) templateDefs(snap map[string]ir.Value, ts uint64) []Metric {
 		}
 	}
 
+	kinds := n.defKinds(snap)
 	defs := make([]Metric, 0, len(order))
 	for _, sd := range order {
+		tk := ir.NameKey(sd.Name)
+		t := definitionTemplate(sd, kinds[tk])
+		t.Parameters = n.typeParams(tk)
+		t.Version = definitionVersion(sd, t.Metrics, n.tmeta.Types[tk], t.Parameters)
 		defs = append(defs, Metric{
 			Name:      sd.Name,
 			Datatype:  spb.DataType_Template,
 			Timestamp: ts,
-			Value:     definitionTemplate(sd),
+			Value:     t,
 		})
 	}
 	return defs
@@ -67,13 +72,16 @@ func (n *Node) templateDefs(snap map[string]ir.Value, ts uint64) []Metric {
 // value, like any other definition member: its length is in the instances.
 // A member Sparkplug cannot carry (publishable: an array of structs, a
 // multi-dimensional array) is left out here and in every instance.
-func definitionTemplate(sd *ir.StructDef) *Template {
+func definitionTemplate(sd *ir.StructDef, kinds map[string]*kindAcc) *Template {
 	t := &Template{IsDefinition: true}
 	for _, f := range sd.Fields {
 		if !publishable(f.Type) {
 			continue
 		}
 		m := Metric{Name: f.Name, Datatype: definitionDatatype(f.Type)}
+		if f.Type.Kind != ir.TypeStruct {
+			m.Properties = memberProps(f, kinds)
+		}
 		if f.Type != nil && f.Type.Kind == ir.TypeStruct && f.Type.Struct != nil {
 			m.Value = &Template{TemplateRef: f.Type.Struct.Name}
 		} else {

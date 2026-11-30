@@ -213,7 +213,14 @@ func (n *Node) metricFor(name string, v ir.Value) (Metric, error) {
 	if v.Kind == ir.TypeArray && len(v.Arr) == 0 {
 		t = n.rt.Tags().TypeOf(name)
 	}
-	return MetricFromTypedValue(name, v, t, tmplRef)
+	m, err := MetricFromTypedValue(name, v, t, tmplRef)
+	if err == nil && tmplRef != "" && n.instances[ir.NameKey(name)] {
+		// An instance carries the type's parameters with its own values.
+		if tm, ok := m.Value.(*Template); ok && tm != nil {
+			tm.Parameters = n.instanceParams(ir.NameKey(tmplRef), ir.NameKey(name))
+		}
+	}
+	return m, err
 }
 
 // deviceReady reports whether a device may be born: its connection is

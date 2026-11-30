@@ -146,6 +146,9 @@ func (p *Project) Sparkplug(rt *runtime.Runtime, extra ...sparkplug.Option) (*sp
 		opts = append(opts, sparkplug.WithDevice(d))
 	}
 	opts = append(opts, sparkplug.WithWritable(c.Writable...))
+	if p.wired != nil {
+		opts = append(opts, sparkplug.WithTemplateMeta(templateMeta(p.wired)))
+	}
 	if p.Auth != nil {
 		// Under an auth: block a command writes only what auth.sparkplug
 		// allows, and naut run hands the node that policy (SetIdentity):

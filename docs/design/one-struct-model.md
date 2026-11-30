@@ -865,9 +865,11 @@ device did with it: `Cmd.SpeedRef: { to: drive, ..., readback: Speed }`.
 
 **As built today:** the edge publishes every UDT tag as a Template, with
 the definition in the NBIRTH and one instance per tag. `flatten-udts`
-exists for hosts that skip Templates. The definition carries no `version`
-(`sparkplug/templates.go`), and the codec's `Template` has no parameters.
-The edge publishes every integer as Int64 and every real as Double, and the
+exists for hosts that skip Templates. Since slice 13a the definition carries
+a version (a content hash, or the wiring's own), the type's published
+parameters (each instance its own values) and a property set on each member
+(`sparkplug/templatemeta.go`; the wirings' part reaches the node as
+`sparkplug.TemplateMeta`). The edge publishes every integer as Int64 and every real as Double, and the
 host imports them as `LINT` and `LREAL`.
 
 ### 11.1 Publishing (the edge)
@@ -912,6 +914,18 @@ host imports them as `LINT` and `LREAL`.
 
   Hosts that do not read properties ignore them, and the wire datatypes do
   not change. (Q11)
+
+  **As built (slice 13a).** The property keys are `kind`, `iecType` (a
+  string, `INT`, `DINT`, `REAL`, `TIME` or an enumeration's name; none for
+  LINT, LREAL, BOOL and STRING, which the datatype says), `enum`
+  (`Idle=0,Run=10`) and `bounds` (`2..4`). The canonical real is the
+  32-bit `REAL`. A member takes the kind the instances give it, resolved as
+  the runtime does (its own entry, else its nearest listed ancestor's, else
+  memory); where two instances of a type wire it differently it carries no
+  `kind`, since one definition cannot say both, and a nested struct member
+  carries none itself (its own type's members do). The version hash covers
+  every property, so a kind change moves it. A param feeds an endpoint when
+  a source's `endpoint:` or `host:` names it as `{param}`.
 - **Commands.** An NCMD or DCMD may target only `to:`, `both:` and
   `memory:` members, and only where `sparkplug.writable` opens them and
   `auth:` grants it. A command to a `from:` or `expr:` member is refused,
