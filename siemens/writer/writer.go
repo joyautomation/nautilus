@@ -88,6 +88,13 @@ type Global struct {
 	// struct, as nautilus seeds it. nil when the tag has none.
 	Start  any
 	Retain bool
+	// Initial are the member paths of a Retain struct tag that start from
+	// their initial value on every restart even so: a memory-only
+	// instance's memory: initial members (#1458 slice 17c). A data block
+	// retains a PLC data type element whole, so a tag whose every leaf is
+	// under them is written unretained, and one that mixes them with
+	// retained members is refused as a gap (#1560).
+	Initial []string
 }
 
 // Task schedules one program at Interval. nautilus has no free-running
@@ -665,6 +672,55 @@ func instanceDB(fb, db string) []byte {
 	return []byte(b.String())
 }
 
+// plural is the names joined, then one or many as there are names; a
+// phrase starting "its" is said alone, without the names.
+func plural(names []string, one, many string) string {
+	w := one
+	if len(names) > 1 {
+		w = many
+	}
+	if strings.HasPrefix(one, "its ") {
+		return w
+	}
+	return strings.Join(names, ", ") + " " + w
+}
+
+// uncovered lists the leaf paths of a struct (an array whole, as a leaf)
+// that no path in under names, itself or through a prefix: the members a
+// retained element would keep. seen guards a recursive type.
+func (w *writer) uncovered(sd *structDef, prefix string, under []string, seen map[string]bool) []string {
+	if seen[strings.ToLower(sd.name)] {
+		return nil
+	}
+	seen[strings.ToLower(sd.name)] = true
+	defer delete(seen, strings.ToLower(sd.name))
+	var out []string
+	for _, f := range sd.fields {
+		p := f.Name
+		if prefix != "" {
+			p = prefix + "." + f.Name
+		}
+		covered := false
+		for _, u := range under {
+			if strings.EqualFold(u, p) || len(p) > len(u) && strings.EqualFold(p[:len(u)], u) && (p[len(u)] == '.' || p[len(u)] == '[') {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		if nt, isNamed := f.Type.(*st.NamedType); isNamed {
+			if sub := w.structOf(nt.Name); sub != nil {
+				out = append(out, w.uncovered(sub, p, under, seen)...)
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // globalDB writes the manifest's tags as one optimized global DB, retained
 // tags in a RETAIN section.
 func (w *writer) globalDB() ([]byte, bool) {
@@ -714,7 +770,20 @@ func (w *writer) globalDB() ([]byte, bool) {
 				begin = append(begin, ls...)
 			}
 			line := fmt.Sprintf("      %s : %s;", sclName(g.Name), w.typeName(sd, "nautilus.yaml"))
-			if g.Retain {
+			retain := g.Retain
+			if retain && len(g.Initial) > 0 {
+				kept := w.uncovered(sd, "", g.Initial, map[string]bool{})
+				if len(kept) > 0 {
+					w.diag("siemens/retain", "nautilus.yaml", 0, fmt.Sprintf("instance %s: %s", g.Name, gapMessage(gapRetain,
+						"a tag whose members mix retained and initial memory",
+						fmt.Sprintf("a data block retains a PLC data type tag whole, and %s from %s while %s retained; make %s's memory members all retained or all initial (memory: retained or memory: initial in its wiring)",
+							plural(g.Initial, "restarts", "restart"), plural(g.Initial, "its initial value", "their initial values"), plural(kept, "is", "are"), g.Name))))
+					ok = false
+					continue
+				}
+				retain = false // every leaf restarts: an unretained element
+			}
+			if retain {
 				retained = append(retained, line)
 			} else {
 				plain = append(plain, line)

@@ -681,6 +681,12 @@ Logix tag keeps its value across a power cycle, so `naut check` warns
 about the members nautilus would start over on a restart (`memory:
 initial`, or every memory member without a `retain:` section).
 
+On a `siemens` target the same instance is an element of the tags data
+block, with its `set:` as start values. It is retained when its memory
+members are. A data block retains a PLC data type element whole, so an
+instance that mixes retained and `memory: initial` members is refused
+until the writer translates it (#1560): make them all one or the other.
+
 On a `logix` or `siemens` target `naut check` refuses a wired instance:
 the writer writes the `TYPE`, but does not carry wiring yet (#1478), so
 nothing on the controller would fill it, and so do `naut logix` and

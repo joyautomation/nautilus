@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +183,7 @@ tags:
 		"Label":  {Name: "Label", Type: "STRING", Init: "'a$$N$'b'"},
 	}
 	for name, w := range want {
-		if got[name] != w {
+		if !reflect.DeepEqual(got[name], w) {
 			t.Errorf("%s = %+v, want %+v", name, got[name], w)
 		}
 	}
@@ -242,7 +243,7 @@ func TestSiemensWriterInputTypesUntypedTagsAsTheLogicBindsThem(t *testing.T) {
 		"Level": {Name: "Level", Type: "REAL"},
 		"Free":  {Name: "Free", Type: "REAL", Init: "0.0"},
 	} {
-		if got[name] != w {
+		if !reflect.DeepEqual(got[name], w) {
 			t.Errorf("%s = %+v, want %+v", name, got[name], w)
 		}
 	}

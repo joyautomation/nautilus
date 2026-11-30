@@ -387,6 +387,11 @@ func (w *writer) arrayOverrides(typ, path string, start any) ([]string, string) 
 			return fmt.Sprintf("the start value %v of %s is not a list of at most %d values", v, typ, d.hi-d.lo+1)
 		}
 		for i, e := range list {
+			if e == nil {
+				// A null element starts where the type starts it, as the
+				// runtime seeds it (ir.SeedFromInit): no override.
+				continue
+			}
 			if why := walk(dim+1, append(append([]string(nil), idx...), strconv.FormatInt(d.lo+int64(i), 10)), e); why != "" {
 				return why
 			}

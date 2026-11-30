@@ -12,11 +12,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/runtime"
 	swriter "github.com/joyautomation/nautilus/siemens/writer"
 )
@@ -102,6 +105,14 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 		}
 		in.Tasks = append(in.Tasks, task)
 	}
+	// A memory-only instance is the tag of its type it is (Q15): its set:
+	// is the tag's start value, an index in it counted from the array's
+	// own lower bound (a start value's list is by position).
+	types := programTypes(in.Programs)
+	sets, err := instanceInits(defs, func(instance, p string) int { return arrayLow(types, defs, instance, p) })
+	if err != nil {
+		return swriter.Input{}, err
+	}
 	scope, _ := runtime.ResolveTagScope(defs, nil)
 	// A tag with no type: is the type the programs bind it as, as the
 	// runtime has it; only a tag no program declares takes its init's.
@@ -124,6 +135,23 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 			Type:   typ,
 			Retain: m.Retain != nil && (d.Retain || d.Role == runtime.RoleSetpoint),
 		}
+		if d.Instance != nil {
+			// Its memory members are retained (with a retain: section)
+			// unless written memory: initial (one-struct-model §7); the
+			// writer places the element by them (#1560 refuses a mix).
+			g.Retain = m.Retain != nil
+			for path, md := range d.Instance.Members {
+				if md.Kind == runtime.MemberMemory && md.Initial {
+					g.Initial = append(g.Initial, path)
+				}
+			}
+			sort.Strings(g.Initial)
+			if v, ok := sets[d.Name]; ok {
+				g.Start = v
+			}
+			in.Globals = append(in.Globals, g)
+			continue
+		}
 		switch d.Init.(type) {
 		case nil:
 		case map[string]any, []any:
@@ -141,4 +169,64 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 	}
 
 	return in, nil
+}
+
+// programTypes are the TYPEs the programs see, as the compiler resolves
+// them: each program's library prelude with its own source.
+func programTypes(progs []swriter.Program) map[string]*ir.Type {
+	out := map[string]*ir.Type{}
+	for _, p := range progs {
+		prelude, _ := stproject.Prelude(p.Path, nil)
+		src := prelude
+		if runtime.Language(p.Source) == "st" {
+			src = stproject.Join([]string{prelude}, p.Source)
+		}
+		prog, err := st.Parse(src)
+		if err != nil {
+			continue
+		}
+		types, err := st.Types(prog)
+		if err != nil {
+			continue
+		}
+		for k, t := range types {
+			if _, _, dup := ir.Lookup(out, k); !dup {
+				out[k] = t
+			}
+		}
+	}
+	return out
+}
+
+// arrayLow is the lower bound of the array at path in instance's TYPE; 0
+// when it cannot be resolved (the writer then refuses what does not fit).
+func arrayLow(types map[string]*ir.Type, defs []runtime.TagDef, instance, path string) int {
+	var t *ir.Type
+	for _, d := range defs {
+		if ir.SameName(d.Name, instance) {
+			t, _, _ = ir.Lookup(types, d.Type)
+		}
+	}
+	for _, seg := range ir.PathSegments(path) {
+		switch {
+		case t == nil:
+			return 0
+		case strings.HasPrefix(seg, "["):
+			t = t.Elem
+		case t.Kind == ir.TypeStruct && t.Struct != nil:
+			var next *ir.Type
+			for _, f := range t.Struct.Fields {
+				if ir.SameName(f.Name, seg) {
+					next = f.Type
+				}
+			}
+			t = next
+		default:
+			return 0
+		}
+	}
+	if t == nil || t.Kind != ir.TypeArray {
+		return 0
+	}
+	return t.ArrLoBound
 }
