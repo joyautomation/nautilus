@@ -862,7 +862,8 @@ func (t *Tags) instancePush(out nio.Values) bool {
 // failing children's leaves stay unhanded.
 //
 // A both: command handed over for the first time starts its in-flight
-// bound at now.
+// bound at now: the moment the driver's WriteOutputs returned (the
+// runtime's clock), not the scan's start.
 func (t *Tags) instancePushed(taken func(key string) bool, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

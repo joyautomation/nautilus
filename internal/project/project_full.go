@@ -548,30 +548,16 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			if err := wiring.Err(problems); err != nil {
 				return nil, fmt.Errorf("driver sparkplug-host: %w", err)
 			}
+			if d.Primary != nil && !*d.Primary {
+				for _, b := range add {
+					if b.Command {
+						return nil, fmt.Errorf("driver sparkplug-host: %s is a both: member, and this host is primary: false, a passive consumer that sends no command: set primary: true, or make the member from:", b.Name)
+					}
+				}
+			}
 			hm.Tags = append(hm.Tags, add...)
 		}
-		groups := d.GroupIDs
-		if len(groups) == 0 {
-			groups = []string{d.GroupID}
-		}
-		cfg := sphost.Config{
-			BrokerURL: d.Broker,
-			HostID:    d.HostID,
-			GroupIDs:  groups,
-			ClientID:  d.ClientID,
-			Username:  d.Username,
-			Password:  os.Getenv("NAUTILUS_MQTT_PASSWORD"),
-			Keepalive: time.Duration(d.Keepalive),
-			// primary:, rebirth-on-start: and rebirth-requests: all DEFAULT
-			// TRUE, so they are pointers here — an absent key is "yes", and
-			// only an explicit `false` opts out.
-			Primary:           d.Primary == nil || *d.Primary,
-			StateForm:         d.StateForm,
-			ReorderTimeout:    time.Duration(d.ReorderTimeout),
-			StaleAfter:        time.Duration(d.StaleAfter),
-			NoRebirthOnStart:  d.RebirthOnStart != nil && !*d.RebirthOnStart,
-			NoRebirthRequests: d.RebirthRequests != nil && !*d.RebirthRequests,
-		}
+		cfg := hostConfig(d)
 		opts := []sphost.Option{sphost.WithLogger(slog.Default().With("driver", "sparkplug-host"))}
 		if d.OnUnknown != "" {
 			opts = append(opts, sphost.WithDiscovery(d.OnUnknown))
@@ -929,4 +915,34 @@ func checkDriverOutputs(defs []runtime.TagDef, d nio.Driver) error {
 		return nil
 	}
 	return check(d)
+}
+
+// hostConfig is a sparkplug-host entry's driver configuration. The
+// in-flight hold of a both: member on it (hostAcceptWithin) reads its
+// CommandInterval from here too, so the hold and the host's give-up come
+// from one interval.
+func hostConfig(d DriverConfig) sphost.Config {
+	groups := d.GroupIDs
+	if len(groups) == 0 {
+		groups = []string{d.GroupID}
+	}
+	return sphost.Config{
+		BrokerURL: d.Broker,
+		HostID:    d.HostID,
+		GroupIDs:  groups,
+		ClientID:  d.ClientID,
+		Username:  d.Username,
+		Password:  os.Getenv("NAUTILUS_MQTT_PASSWORD"),
+		Keepalive: time.Duration(d.Keepalive),
+		// primary:, rebirth-on-start: and rebirth-requests: all DEFAULT
+		// TRUE, so they are pointers here — an absent key is "yes", and
+		// only an explicit `false` opts out.
+		Primary:           d.Primary == nil || *d.Primary,
+		StateForm:         d.StateForm,
+		ReorderTimeout:    time.Duration(d.ReorderTimeout),
+		StaleAfter:        time.Duration(d.StaleAfter),
+		NoRebirthOnStart:  d.RebirthOnStart != nil && !*d.RebirthOnStart,
+		NoRebirthRequests: d.RebirthRequests != nil && !*d.RebirthRequests,
+		CommandInterval:   d.commandInterval,
+	}
 }

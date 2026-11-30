@@ -326,9 +326,10 @@ func (r *resolver) fence(w *wiring.Wiring) {
 			continue
 		}
 		if src, ok := w.Sources[m.Source]; ok {
-			if typ, _ := r.driverType(src.Driver); typ == "sparkplug-host" {
-				r.add(pos, "wiring %q: member %q: both: on a Sparkplug host source arrives with slice 14c of #1458 (the command to the edge, the hold and the host's accept window together); until then bring the member in a fill as from:, and command it with a to: member of its own", name, p)
-			} else if typ != "eip" {
+			// EtherNet/IP binds both:, and a Sparkplug host inside its fill
+			// (a member outside the fill is refused when the instance
+			// resolves).
+			if typ, _ := r.driverType(src.Driver); typ != "eip" && typ != "sparkplug-host" {
 				r.add(pos, "wiring %q: member %q: both: on a %s source arrives in a follow-up of #1458 slice 12 (Modbus once its event-command work lands, then the OPC UA client); this build binds both: on EtherNet/IP. Until then use to: with readback:", name, p, typ)
 			}
 		}

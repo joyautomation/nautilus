@@ -154,19 +154,50 @@ func TestImportWiringEmitsInstancesNotTags(t *testing.T) {
 }
 
 func TestImportWiringRefusesAWritableMember(t *testing.T) {
-	for name, c := range map[string]struct{ glob, want string }{
-		"a member the edge reads": {"Pump1.Count", "kind is from"},
-		"a setpoint":              {"Pump1.Setpoint", "arrives with slice 14c"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := FromBirths(pumpBirths(t), Options{Wiring: true, Writable: []string{c.glob}})
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("err = %v, want %q", err, c.want)
-			}
-		})
+	_, err := FromBirths(pumpBirths(t), Options{Wiring: true, Writable: []string{"Pump1.Count"}})
+	if err == nil || !strings.Contains(err.Error(), "Pump1.Count: the edge says its kind is from") {
+		t.Fatalf("err = %v, want the member the edge reads refused, named", err)
 	}
 	// Without -wiring the same glob still makes the member a tag.
 	if _, err := FromBirths(pumpBirths(t), Options{Writable: []string{"Pump1.Setpoint"}}); err != nil {
 		t.Errorf("without -wiring: %v", err)
+	}
+}
+
+// --writable under -wiring makes the selected members both: members of the
+// Template's wiring (#1458 slice 14c), and refuses a selection that differs
+// between instances of one Template: a wiring's members are every
+// instance's.
+func TestImportWiringWritableIsBoth(t *testing.T) {
+	var got []Instance
+	m, err := FromBirths(pumpBirths(t), Options{Wiring: true, Writable: []string{"Pump*.Setpoint", "Pump*.Flow"},
+		OnInstance: func(i Instance) { got = append(got, i) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || strings.Join(got[0].Both, ",") != "Flow,Setpoint" {
+		t.Fatalf("instances = %+v", got)
+	}
+	_, y, err := WiringFiles(m, got, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(y), "    members:\n      Data.Flow: { both: edge }\n      Data.Setpoint: { both: edge }\n") {
+		t.Errorf("wiring has no both: members:\n%s", y)
+	}
+	for _, b := range m.Tags {
+		if b.Writable && b.Member != "" {
+			t.Errorf("a member tag binding %+v beside the wiring's both:", b)
+		}
+	}
+
+	got = nil
+	m, err = FromBirths(pumpBirths(t), Options{Wiring: true, Writable: []string{"Pump1.Setpoint"},
+		OnInstance: func(i Instance) { got = append(got, i) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := WiringFiles(m, got, ""); err == nil || !strings.Contains(err.Error(), "selects Setpoint of W6_Pump1 but no member of W6_Pump2") {
+		t.Errorf("a selection on one instance of two: %v", err)
 	}
 }

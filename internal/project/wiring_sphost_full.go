@@ -5,7 +5,9 @@ package project
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	sphost "github.com/joyautomation/nautilus/sparkplug/host"
 	"github.com/joyautomation/nautilus/wirebind"
 )
 
@@ -67,3 +69,19 @@ func sparkplugEntry(configs []DriverConfig, names []string, drv string) (int, er
 // hostCompanion is the online tag of the edge node (or device) a Sparkplug
 // host fill reads: the one its manifest declares.
 func hostCompanion(c wirebind.Conn) string { return wirebind.HostCompanion(c.Node, c.Device) }
+
+// hostAcceptWithin is the in-flight hold of a both: member on a Sparkplug
+// host source (#1458 slice 14c): the host's AcceptWithin for the command
+// interval of the entry the source names, so the hold outlasts the host's
+// give-up on the command (sphost.CommandGiveUp).
+func (m *Manifest) hostAcceptWithin(c wirebind.Conn) time.Duration {
+	configs := m.Drivers
+	if len(configs) == 0 && m.Driver.Type != "" {
+		configs = []DriverConfig{m.Driver}
+	}
+	var ci time.Duration
+	if at, err := sparkplugEntry(configs, driverNames(configs), c.Driver); err == nil {
+		ci = hostConfig(configs[at]).CommandInterval
+	}
+	return sphost.AcceptWithin(ci)
+}

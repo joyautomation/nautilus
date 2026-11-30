@@ -38,8 +38,12 @@ type flightPeer struct {
 	online  bool
 	accepts bool
 	fail    bool // every write fails
-	pushes  []nio.Values
-	forgot  []string // ForgetOutput calls
+	// slow, with clk, moves the clock on by slow during each write that
+	// hands SpeedSP: a push that takes that long to hand it over.
+	slow   time.Duration
+	clk    *flightClock
+	pushes []nio.Values
+	forgot []string // ForgetOutput calls
 }
 
 func (p *flightPeer) ForgetOutput(name string) {
@@ -62,6 +66,9 @@ func (p *flightPeer) WriteOutputs(v nio.Values) error {
 		c[k] = x
 	}
 	p.pushes = append(p.pushes, c)
+	if _, ok := v["D1.SpeedSP"]; ok && p.slow > 0 {
+		p.clk.add(p.slow)
+	}
 	if p.fail {
 		return errors.New("the controller refused the write")
 	}
@@ -536,4 +543,22 @@ func TestBothNewCommandIsForgotten(t *testing.T) {
 		t.Errorf("the program's 50 again after the peer moved: forgot %d times in all, want 2", got)
 	}
 	wantPath(t, h.r, "D1.SpeedSP", 50.0)
+}
+
+// The bound runs from when the push handed the command over, not from the
+// scan's start (#1458 slice 14c): a driver that sends after it is handed a
+// command (a Sparkplug host gives up within its own window of being handed
+// it) never sees the hold end first, however long the scan took to get to
+// its push.
+func TestBothBoundRunsFromTheHandOver(t *testing.T) {
+	h := newFlightRig(t)
+	h.p.set(func(p *flightPeer) { p.slow, p.clk = 1900*time.Millisecond, h.clk })
+	write(t, h.r, "D1.Want", 50.0)
+	h.scan(1) // the push takes 1.9 s to hand it over
+	h.p.set(func(p *flightPeer) { p.slow = 0 })
+	h.scan(15) // 3.5 s from that scan's start, 1.5 s from the hand-over
+	wantPath(t, h.r, "D1.SpeedSP", 50.0)
+	wantPath(t, h.r, "D1.Refused", false)
+	h.scan(10) // 2.5 s from the hand-over: refused
+	wantPath(t, h.r, "D1.Refused", true)
 }

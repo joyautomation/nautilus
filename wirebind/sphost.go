@@ -21,8 +21,14 @@ import (
 // declares. The binding asks the host for a quality per member
 // (host.Binding.MemberQuality), since the edge words each member's.
 //
-// A member outside a fill, and both: inside one, are refused (resolver); the
-// first arrives as a follow-up, the second with slice 14c.
+// A both: member inside a fill (slice 14c) is commanded through a member
+// binding of its own per leaf, write-only (the fill's read delivers it):
+// NCMD for a node's metric, DCMD for a device's, a partial template carrying
+// that one member. The binding is a Command (host.Binding.Command): the
+// host sends each command the runtime hands it once, or not at all, and the
+// runtime's in-flight hold (host.AcceptWithin) is the retry.
+//
+// A member outside a fill is refused (resolver); it arrives as a follow-up.
 
 var sphostFillKeys = []string{"node", "device", "metric"}
 
@@ -71,6 +77,12 @@ func (s *Set) SparkplugManifest(owns func(driver string) bool, have host.Manifes
 			}
 			taken[k] = "instance " + in.Name
 			out = append(out, b)
+			cmds, err := sphostCommands(in, f, b, have)
+			if err != nil {
+				add(f.Pos, "instance %s: %v", in.Name, err)
+				continue
+			}
+			out = append(out, cmds...)
 		}
 	}
 	return out, probs
@@ -156,4 +168,75 @@ func sphostFill(in *Instance, f *Fill, have host.Manifest, nodes map[string]host
 		return host.Binding{}, fmt.Errorf("the type it fills, %s, is no Template of the driver's manifest: import it from the group (naut sparkplug import -wiring) so the host knows its members", f.Base)
 	}
 	return host.Binding{Name: in.FillKey(), Node: node, Device: device, Metric: metric, Type: td.Name, MemberQuality: true}, nil
+}
+
+// sphostCommands are a fill's command bindings: one per leaf of each both:
+// member it brings, at the leaf's member path in the edge's template.
+func sphostCommands(in *Instance, f *Fill, fill host.Binding, have host.Manifest) ([]host.Binding, error) {
+	types := map[string]host.TypeDef{}
+	for _, td := range have.Types {
+		types[td.Name] = td
+	}
+	var out []host.Binding
+	for _, m := range in.Members {
+		if !m.InFill || m.Kind != wiring.Both {
+			continue
+		}
+		rel := m.Path
+		if f.Member != "" {
+			rel = strings.TrimPrefix(strings.TrimPrefix(m.Path, f.Member), ".")
+		}
+		for _, lf := range leavesOf(rel, m.Type) {
+			member, err := sphostMemberPath(types[fill.Type], types, lf)
+			if err != nil {
+				return out, fmt.Errorf("both: member %s: %v", m.Path, err)
+			}
+			full := lf
+			if f.Member != "" {
+				full = joinPath(f.Member, lf)
+			}
+			out = append(out, host.Binding{Name: in.Name + "." + full, Node: fill.Node, Device: fill.Device, Metric: fill.Metric,
+				Member: member, Type: fill.Type, Writable: true, Command: true})
+		}
+	}
+	return out, nil
+}
+
+// sphostMemberPath walks rel (a leaf's path below the fill's template, as
+// the TYPE spells it) through the manifest's types to the edge's own member
+// names, joined by host.MemberSep.
+func sphostMemberPath(td host.TypeDef, types map[string]host.TypeDef, rel string) (string, error) {
+	var path []string
+	cur := td
+	segs := ir.PathSegments(rel)
+	for i, seg := range segs {
+		if strings.HasPrefix(seg, "[") {
+			return "", fmt.Errorf("%s: an index where the template %s has a member", rel, cur.Name)
+		}
+		var field *host.FieldDef
+		for j := range cur.Fields {
+			if ir.SameName(cur.Fields[j].Name, seg) || ir.SameName(host.Sanitize(cur.Fields[j].Name), seg) {
+				field = &cur.Fields[j]
+				break
+			}
+		}
+		if field == nil {
+			return "", fmt.Errorf("%s: the template %s has no member %s (re-import it if the edge changed)", rel, cur.Name, seg)
+		}
+		path = append(path, field.Name)
+		if field.ArrayLen > 0 {
+			return "", fmt.Errorf("%s is an array, and a Sparkplug host writes no array member: leave it from: (the fill reads it), and make the members around it both: one by one", strings.Join(path, host.MemberSep))
+		}
+		if i+1 < len(segs) {
+			sub, isTemplate := types[field.Type]
+			if !isTemplate {
+				return "", fmt.Errorf("%s: %s is a %s, which has no members", rel, field.Name, field.Type)
+			}
+			cur = sub
+		}
+	}
+	if len(path) == 0 {
+		return "", fmt.Errorf("an empty path")
+	}
+	return strings.Join(path, host.MemberSep), nil
 }
