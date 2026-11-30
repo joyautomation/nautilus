@@ -183,6 +183,11 @@ func (n *Node) birthMetric(name string, v ir.Value, ts uint64) (Metric, bool) {
 	delete(n.unpublishable, name)
 	m.Timestamp = ts
 	attachMeta(&m, name, n.rt.Meta())
+	if tm, ok := m.Value.(*Template); ok && tm != nil && n.instances[ir.NameKey(name)] {
+		// A birth gives an instance the type's parameters with its own
+		// values; a data message does not repeat them.
+		tm.Parameters = n.instanceParams(ir.NameKey(tm.TemplateRef), ir.NameKey(name))
+	}
 	// A birth states each instance member's quality too: an instance born
 	// while a connection is down is stale from its first message.
 	var qs map[string]nio.Quality
@@ -213,14 +218,7 @@ func (n *Node) metricFor(name string, v ir.Value) (Metric, error) {
 	if v.Kind == ir.TypeArray && len(v.Arr) == 0 {
 		t = n.rt.Tags().TypeOf(name)
 	}
-	m, err := MetricFromTypedValue(name, v, t, tmplRef)
-	if err == nil && tmplRef != "" && n.instances[ir.NameKey(name)] {
-		// An instance carries the type's parameters with its own values.
-		if tm, ok := m.Value.(*Template); ok && tm != nil {
-			tm.Parameters = n.instanceParams(ir.NameKey(tmplRef), ir.NameKey(name))
-		}
-	}
-	return m, err
+	return MetricFromTypedValue(name, v, t, tmplRef)
 }
 
 // deviceReady reports whether a device may be born: its connection is

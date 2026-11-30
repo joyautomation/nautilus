@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -215,12 +214,9 @@ func definitionVersion(sd *ir.StructDef, ms []Metric, tm TypeMeta, params []Para
 		}
 		h.Write([]byte("\n"))
 	}
-	names := make([]string, 0, len(params))
-	for _, p := range params {
-		names = append(names, p.Name)
+	for _, p := range params { // already in the definition's order
+		fmt.Fprintf(h, "param %s %d %T=%v\n", p.Name, p.Datatype, p.Value, p.Value)
 	}
-	sort.Strings(names)
-	fmt.Fprintf(h, "params %s\n", strings.Join(names, ","))
 	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 

@@ -155,6 +155,17 @@ func TestDefinitionVersionIsAContentHash(t *testing.T) {
 	if c := ver(map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, withParam); c == a {
 		t.Errorf("a published param was added and the version stayed %q", a)
 	}
+	// A param's default or datatype is part of what a host caches by version.
+	withDef := func(d any) TemplateMeta {
+		return TemplateMeta{Types: map[string]TypeMeta{ir.NameKey("Skid"): {Params: []TemplateParam{{Name: "site", Default: d}}}}}
+	}
+	d1 := ver(map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, withDef(5))
+	if d2 := ver(map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, withDef(6)); d2 == d1 {
+		t.Errorf("a param default changed and the version stayed %q", d1)
+	}
+	if d3 := ver(map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, withDef(5.5)); d3 == d1 {
+		t.Errorf("a param went Int64 to Double and the version stayed %q", d1)
+	}
 	own := TemplateMeta{Types: map[string]TypeMeta{ir.NameKey("Skid"): {Version: "2.1"}}}
 	if d := ver(map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, own); d != "2.1" {
 		t.Errorf("a wiring's version: gave %q, want 2.1", d)
@@ -291,6 +302,19 @@ func TestTemplateParametersOnDefinitionAndInstances(t *testing.T) {
 				t.Errorf("%s parameter %d = %+v, want %+v", tc.name, i, tc.got[i], w)
 			}
 		}
+	}
+}
+
+// A data message does not repeat an instance's parameters.
+func TestInstanceParametersOnlyInTheBirth(t *testing.T) {
+	meta := TemplateMeta{Types: map[string]TypeMeta{ir.NameKey("Skid"): {Params: []TemplateParam{{Name: "area", Default: "N"}}}}}
+	n, _ := metaNode(t, map[string]runtime.InstanceDef{"S1": skidDef(runtime.MemberFrom)}, meta)
+	m, err := n.metricFor("S1", n.rt.Tags().Snapshot()["S1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := m.Value.(*Template).Parameters; len(ps) != 0 {
+		t.Errorf("a data-path instance metric carries parameters %+v", ps)
 	}
 }
 
