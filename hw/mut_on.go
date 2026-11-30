@@ -17,7 +17,6 @@ import "os"
 //   - action_release_sent: a Wired action's FALSE release is sent.
 //   - wired_gate_unrecorded: a Wired value equal to the one dropped at a
 //     closed gate is not recorded as handed, so its next re-hand fires.
-//   - wired_term_kept: a new lease term keeps the Wired commands' memory.
 //   - wired_gate_per_key: the gate is read per command, not once per call.
 //   - conflict_sent: two actions of one write rising in one call are both
 //     sent.

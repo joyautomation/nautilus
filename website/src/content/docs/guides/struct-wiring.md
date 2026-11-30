@@ -491,7 +491,10 @@ A manifest write is an **action** or a **setting** (`kind:` on the write).
   **nothing**: the driver logs one line naming both and counts it (the
   driver's health `conflicts`). A press already queued when the gate closes
   or the device stops answering is still sent when it comes back, if that is
-  within the source's `stale-after`; after that it is dropped.
+  within the source's `stale-after`; after that it is dropped. In a
+  redundant pair, a press this controller sent and that was released while
+  it stood by can make its first press after it leads again do nothing:
+  release and press again (it errs toward not sending).
 - A **setting** (a level the device holds) is a plain `to:` member, sent on
   change and once however many scans assign it: a BOOL through `set:`'s
   `true:` and `false:`, an integer as itself.

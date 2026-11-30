@@ -316,11 +316,7 @@ type Source struct {
 	// dropped command; gateWarnAt is when that warning was last logged.
 	gated      map[string]ir.Value
 	gateWarnAt time.Time
-	// wiredTerm is the lease term the last Wired value was taken under
-	// (wiredSeen: one was); a new term clears the Wired commands' memory.
-	wiredTerm uint64
-	wiredSeen bool
-	kick      chan struct{}
+	kick       chan struct{}
 
 	// settled: the source's first poll round is over, answered or failed
 	// (InputsReady's per-source fact). Never cleared.
@@ -1027,19 +1023,13 @@ type rise struct {
 // an action's TRUE edge is returned for risen, its FALSE sends nothing.
 func (b *Base) wired(s *Source, name string, w *writeRun, v ir.Value, term uint64) (rise, bool) {
 	s.mu.Lock()
-	if s.wiredSeen && term != s.wiredTerm && !mut("wired_term_kept") {
-		// A new lease term: this replica leads again, and the runtime has
-		// taken new baselines for its members (a new leadership). What Base
-		// remembers from the old term (a press it sent, released while
-		// standing by) would swallow the first press of the new one.
-		for n, wr := range b.writes {
-			if wr.src == s && wr.decl.Wired {
-				delete(s.written, n)
-				delete(s.gated, n)
-			}
-		}
-	}
-	s.wiredTerm, s.wiredSeen = term, true
+	// Base keeps a Wired command's memory across a lease term on purpose: a
+	// scan that passed its gate under the old term may still push its held
+	// press after the term changed (#621), and the memory is what swallows
+	// it. The cost is fail-safe: a press sent and released while standing
+	// by is remembered, so the first press of the next leadership is lost
+	// until the next release and press (Fable re-check of #1554; the
+	// runtime-side forget is a follow-up).
 	prev, seen := s.written[name]
 	if g, ok := s.gated[name]; ok && !seen && !mut("wired_gate_forgotten") {
 		prev, seen = g, true

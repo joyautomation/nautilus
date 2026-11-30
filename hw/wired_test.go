@@ -263,26 +263,42 @@ func TestWiredHeldValueNeverResentAfterABlip(t *testing.T) {
 	}
 }
 
-// A new lease term clears what Base remembers of its Wired commands: a
-// press sent and still held when the lease went, released while standing
-// by (a standby pushes nothing), is no reason to swallow the first press of
-// the next leadership.
-func TestWiredNewTermForgetsTheOldPress(t *testing.T) {
-	b, w := wiredBase(t, restart("NODE1_PowerCmd"))
-	var mu sync.Mutex
-	term, lead := uint64(1), true
-	b.SetSendGate(func() (bool, time.Duration, uint64) { mu.Lock(); defer mu.Unlock(); return lead, -1, term })
-	_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
-	w.settle(t, "Node.Cmd.Restart=4")
-	mu.Lock()
-	lead = false
-	mu.Unlock()
-	time.Sleep(40 * time.Millisecond) // standing by: nothing is pushed, the release unseen
-	mu.Lock()
-	term, lead = 2, true
-	mu.Unlock()
-	_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true}) // the new leadership's first press
-	w.settle(t, "Node.Cmd.Restart=4,Node.Cmd.Restart=4")
+// Across a lease term Base keeps its memory (Fable re-check of #1554): a
+// held press re-handed after the term changed (a scan that passed its gate
+// under the old term, #621) is not sent again, and a press dropped at a
+// gate shut at the start of a term does not fire on the reopen.
+func TestWiredMemoryOutlivesATermChange(t *testing.T) {
+	t.Run("held press re-handed", func(t *testing.T) {
+		b, w := wiredBase(t, restart("NODE1_PowerCmd"))
+		var mu sync.Mutex
+		term := uint64(1)
+		b.SetSendGate(func() (bool, time.Duration, uint64) { mu.Lock(); defer mu.Unlock(); return true, -1, term })
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+		w.settle(t, "Node.Cmd.Restart=4")
+		mu.Lock()
+		term = 2
+		mu.Unlock()
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+		w.settle(t, "Node.Cmd.Restart=4")
+	})
+	t.Run("dropped at a shut gate in a new term", func(t *testing.T) {
+		b, w := wiredBase(t, restart("NODE1_PowerCmd"))
+		var mu sync.Mutex
+		term, open := uint64(1), true
+		b.SetSendGate(func() (bool, time.Duration, uint64) { mu.Lock(); defer mu.Unlock(); return open, -1, term })
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": false})
+		mu.Lock()
+		term, open = 2, false
+		mu.Unlock()
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true}) // dropped
+		mu.Lock()
+		open = true
+		mu.Unlock()
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+		_ = b.WriteOutputs(nio.Values{"Node.Cmd.Restart": true})
+		w.settle(t, "")
+	})
 }
 
 // Two actions of one write in one call meet one gate: a gate that closes
