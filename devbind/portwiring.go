@@ -1,9 +1,6 @@
 package devbind
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/joyautomation/nautilus/devprofile"
 )
 
@@ -35,24 +32,6 @@ const (
 
 // portSource is the name of a port wiring's one source.
 const portSource = "port"
-
-// portMemberRefusal is what members mode refuses of a port: a name the
-// members mode's own members take.
-func (p *portDev) portMemberRefusal() error {
-	for _, m := range p.dev.Members {
-		for _, own := range []string{PortIdentity, PortIdentityFault, CmdGroup} {
-			if strings.EqualFold(m.Name, own) {
-				return fmt.Errorf("port device %s (%s port %d): its IODD's item %s has the name of a member members mode adds (%s, %s, %s): keep device-commands: tags", p.Name, p.Master, p.Num, m.Name, PortIdentity, PortIdentityFault, CmdGroup)
-			}
-		}
-	}
-	for _, c := range p.dev.Commands {
-		if strings.EqualFold(c.Name, PortRearm) {
-			return fmt.Errorf("port device %s (%s port %d): its IODD's process data out item %s has the name of the member that re-arms the port (Cmd.%s): keep device-commands: tags", p.Name, p.Master, p.Num, c.Name, PortRearm)
-		}
-	}
-	return nil
-}
 
 // portWiringName is the name of the wiring of a port type.
 func portWiringName(typ string) string { return "iolink_" + typ }

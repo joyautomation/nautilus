@@ -69,9 +69,7 @@ func (s *Set) UseMembers() error {
 	if s != nil {
 		s.members = true
 		for _, d := range s.devices {
-			for _, p := range d.ports {
-				p.useMembers()
-			}
+			usePortMembers(d)
 		}
 	}
 	return nil
@@ -152,21 +150,7 @@ func (s *Set) Wiring() (*wiring.File, error) {
 			return nil, err
 		}
 		f.Instances = append(f.Instances, in)
-		// The master's ports, after it: one wiring per IODD type.
-		for _, p := range d.ports {
-			key := "port\x00" + p.dev.TypeName
-			name, ok := byKey[key]
-			if !ok {
-				base := portWiringName(p.dev.TypeName)
-				name = base
-				for n := 2; taken[strings.ToLower(name)]; n++ {
-					name = fmt.Sprintf("%s_%d", base, n)
-				}
-				byKey[key], taken[strings.ToLower(name)] = name, true
-				f.Wirings = append(f.Wirings, p.wiring(name))
-			}
-			f.Instances = append(f.Instances, p.instance(name))
-		}
+		d.portWiring(f, byKey, taken) // the master's ports, after it
 	}
 	return f, nil
 }

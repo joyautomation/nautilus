@@ -18,6 +18,7 @@ func portsMembersRefusal(d *device) error {
 	return fmt.Errorf("device %s: an IO-Link master's ports: run with device-commands: members on a controller (naut run), not in the playground; keep device-commands: tags here", d.Name)
 }
 
-func (p *portDev) wiring(string) wiring.Wiring     { return wiring.Wiring{} }
-func (p *portDev) instance(string) wiring.Instance { return wiring.Instance{} }
-func (s *Set) portTypesST() string                 { return "" }
+func usePortMembers(*device)                                                  {}
+func (d *device) portWiring(*wiring.File, map[string]string, map[string]bool) {}
+func (p *portDev) portMemberRefusal() error                                   { return nil }
+func (s *Set) portTypesST() string                                            { return "" }

@@ -18,6 +18,50 @@ import (
 // portsMembersRefusal is nil on a controller: members mode carries ports.
 func portsMembersRefusal(*device) error { return nil }
 
+// usePortMembers moves a master's ports to members mode's names.
+func usePortMembers(d *device) {
+	for _, p := range d.ports {
+		p.useMembers()
+	}
+}
+
+// portWiring appends the master's ports' wirings (one per IODD type) and
+// instances to f, after the master's own.
+func (d *device) portWiring(f *wiring.File, byKey map[string]string, taken map[string]bool) {
+	for _, p := range d.ports {
+		key := "port\x00" + p.dev.TypeName
+		name, ok := byKey[key]
+		if !ok {
+			base := portWiringName(p.dev.TypeName)
+			name = base
+			for n := 2; taken[strings.ToLower(name)]; n++ {
+				name = fmt.Sprintf("%s_%d", base, n)
+			}
+			byKey[key], taken[strings.ToLower(name)] = name, true
+			f.Wirings = append(f.Wirings, p.wiring(name))
+		}
+		f.Instances = append(f.Instances, p.instance(name))
+	}
+}
+
+// portMemberRefusal is what members mode refuses of a port: a name the
+// members mode's own members take.
+func (p *portDev) portMemberRefusal() error {
+	for _, m := range p.dev.Members {
+		for _, own := range []string{PortIdentity, PortIdentityFault, CmdGroup} {
+			if strings.EqualFold(m.Name, own) {
+				return fmt.Errorf("port device %s (%s port %d): its IODD's item %s has the name of a member members mode adds (%s, %s, %s): keep device-commands: tags", p.Name, p.Master, p.Num, m.Name, PortIdentity, PortIdentityFault, CmdGroup)
+			}
+		}
+	}
+	for _, c := range p.dev.Commands {
+		if strings.EqualFold(c.Name, PortRearm) {
+			return fmt.Errorf("port device %s (%s port %d): its IODD's process data out item %s has the name of the member that re-arms the port (Cmd.%s): keep device-commands: tags", p.Name, p.Master, p.Num, c.Name, PortRearm)
+		}
+	}
+	return nil
+}
+
 // wiring is the wiring of the port's IODD type: every port of that type,
 // on any master, uses it, so the master and the port are params.
 func (p *portDev) wiring(name string) wiring.Wiring {
