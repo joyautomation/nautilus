@@ -1,3 +1,5 @@
+//go:build !js
+
 package project
 
 import (
@@ -10,7 +12,8 @@ import (
 
 // The device types stproject composes for a file's prelude (naut check, the
 // language server) are the manifest's own (devbind), IO-Link port types
-// included: stproject alone reads only the profiles (#1458 slice 16).
+// included: stproject alone reads only the profiles. On a controller only:
+// the playground keeps stproject's own (profiles) types, out of its wasm.
 func init() { stproject.DeviceTypes = deviceTypesOf }
 
 // deviceTypesOf composes the devices: types of nautilus.yaml in fsys, read

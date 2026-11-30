@@ -2,8 +2,8 @@
 
 package devbind
 
-// The push side a controller's master session asks of its ports (opcua.go,
-// a controller-only adapter): out of the playground's wasm.
+// What a controller's master session asks of its ports (opcua.go, a
+// controller-only adapter): out of the playground's wasm.
 
 // outputNames are a master driver's outputs with its members-mode ports':
 // the gate's hidden bindings out, the ports' command keys in (port order,
