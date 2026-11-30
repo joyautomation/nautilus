@@ -604,8 +604,8 @@ func dialectLibraries(fsys fs.FS) ([]dialect.Library, error) {
 		typesST = devprofile.TypesSTMembers // devbind.CommandsMembers
 	}
 	if DeviceTypes != nil {
-		// The full composition, where the build links it (IO-Link port
-		// types, members mode's Cmd without what a port drives).
+		// The full composition, where the build links it (the IODD-derived
+		// port types the profiles alone do not give).
 		if src, ok := DeviceTypes(fsys); ok {
 			if src != "" {
 				out = append(out, dialect.Library{Path: devprofile.TypesPath, ST: src})

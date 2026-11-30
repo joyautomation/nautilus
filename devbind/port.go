@@ -589,7 +589,8 @@ type portOut struct {
 	pending              bool // the image is going out this call: the valid flag follows the next
 	valid                bool // the valid flag last handed to the master
 	sentArmed            bool // the last push handed an image (wantsPush, no valid flag)
-	failed               bool // the last push could not plan or carry the image: no ask (wantsPush)
+	failed               bool // the last push could not plan or carry the image: no ask to send it (wantsPush)
+	asked                bool // wantsPush asked since the last push: once per push
 }
 
 func newPortOut(p *portDev) *portOut {
@@ -644,7 +645,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 	// check (a power-up, a takeover) has one ready now: it goes with the
 	// next push, a scan later.
 	firstPush := !o.started
-	o.started = true
+	o.started, o.asked = true, false
 	o.sentArmed = false
 	if plan.Image != nil && o.outC != "" && !firstPush {
 		carrier, err := iolink.Carrier(o.spec.PDOut.Form, plan.Image)
