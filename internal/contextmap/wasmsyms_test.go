@@ -157,7 +157,7 @@ func TestWasmLinksNoControllerRoutes(t *testing.T) {
 	for _, h := range controllerHandlers {
 		if f, ok := has(h); ok {
 			t.Errorf("cmd/naut-wasm links %s: a controller-only route group is reachable from the playground. "+
-				"Register it in a Mount of server/mounts_controller.go, which only server.New installs", f)
+				"Register it in a Mount of server/mounts_controller.go (or a !js file like server/push.go), which only server.New installs", f)
 		}
 	}
 }

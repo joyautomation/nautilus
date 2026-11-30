@@ -764,7 +764,7 @@ func New(rt *runtime.Runtime, opts ...Options) *Server {
 }
 
 // NewPlayground is New without the HTML pages and without the controller-only
-// route groups (mounts_controller.go: sign-in and OIDC, push, ack links, the
+// route groups (mounts_controller.go and push.go: sign-in and OIDC, push, ack links, the
 // pair's commands, the disk-facing I/O and config routes, IO-Link, the
 // historian), for the browser playground (cmd/naut-wasm) only. Not for a
 // controller: there nobody could sign in, acknowledge from a link or stage a
