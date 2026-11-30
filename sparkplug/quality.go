@@ -2,6 +2,7 @@ package sparkplug
 
 import (
 	"maps"
+	"math"
 	"strings"
 
 	nio "github.com/joyautomation/nautilus/io"
@@ -83,9 +84,10 @@ const (
 // runtime has no plain Uncertain, and a value worth doubting is not one to
 // trust); a Bad level is Stale or NotConnected for those codes, and Bad for
 // any other; the fourth level, which no quality code uses, is Bad. A
-// property that is not an integer is Bad too: a host that cannot read the
-// verdict does not call the value Good. The value is an Int32 in two's
-// complement on the wire, so a Bad code arrives negative.
+// property that is not an integer, or does not fit 32 bits, is Bad too: a
+// host that cannot read the verdict does not call the value Good. The value
+// is an Int32 in two's complement on the wire, so a Bad code arrives
+// negative.
 func QualityOf(m Metric) (q nio.Quality, ok bool) {
 	v, has := m.Property(PropQuality)
 	if !has {
@@ -96,12 +98,21 @@ func QualityOf(m Metric) (q nio.Quality, ok bool) {
 	case int32:
 		code = uint32(x)
 	case int64:
+		if x < math.MinInt32 || x > math.MaxUint32 {
+			return nio.Bad, true // no quality code: never read its low word
+		}
 		code = uint32(x)
 	case uint32:
 		code = x
 	case uint64:
+		if x > math.MaxUint32 {
+			return nio.Bad, true
+		}
 		code = uint32(x)
 	case int:
+		if int64(x) < math.MinInt32 || int64(x) > math.MaxUint32 {
+			return nio.Bad, true
+		}
 		code = uint32(x)
 	default:
 		return nio.Bad, true

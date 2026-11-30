@@ -492,7 +492,10 @@ claims:
       every other code, the fourth level and a property that is no integer
       Bad. A message without the property puts the metric or member back
       to Good, one that omits a member keeps its word, and the property on
-      a Template instance's own metric, nested ones included, is ignored.
+      a Template instance's own metric, nested ones included, is ignored,
+      as is a member the manifest's type lacks. A null is never better
+      than Bad unless its property says Stale or NotConnected; a property
+      out of 32 bits is Bad.
       Members roll up into their struct tag (never read as Bad); a site
       not online reads Stale whatever its metrics said. What the edge
       writes for every runtime quality reads back the same.
@@ -504,6 +507,9 @@ claims:
       - go ./sparkplug/host TestQualityPropertyOnTemplateMembersRollsUp
       - go ./sparkplug/host TestQualityPropertyUnderADeadNodeIsStale
       - go ./sparkplug/host TestQualityPropertyPerMemberForAFill
+      - go ./sparkplug/host TestQualityPropertyOverANull
+      - go ./sparkplug/host TestQualityPropertyOnAnUnknownMemberIsIgnored
+      - go ./runtime TestAnExpressionReadingAnotherInstanceAgrees
       - go ./runtime TestASubMembersOwnBadSurvivesAGoodKey
       - go ./runtime TestADarkKeyOutranksASubMembersOwnWord
       - go ./runtime TestARefusedDeliveryOutranksASubMembersOwnWord

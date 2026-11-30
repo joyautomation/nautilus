@@ -700,7 +700,16 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 		// update merges onto the previous struct), and is no reading
 		// either; one omitted keeps its verdict (#941).
 		d.markSaidLocked(b.Name, "", nio.Good)
-		d.markMemberSaidLocked(b.Name, "", t)
+		var skip map[string]bool
+		if len(unknown) > 0 && !mut("unknown_members_said") {
+			// A member the manifest's type lacks is not part of this tag:
+			// its word would stick to it with nothing to clear it.
+			skip = make(map[string]bool, len(unknown))
+			for _, u := range unknown {
+				skip[u] = true
+			}
+		}
+		d.markMemberSaidLocked(b.Name, "", t, skip)
 	} else {
 		d.markSaidLocked(b.Name, "", ownQuality(m, false))
 	}
@@ -710,14 +719,27 @@ func (d *Driver) applyBindingLocked(ns *nodeState, b Binding, m sparkplug.Metric
 // ownQuality is the edge's own word on one metric or member: its Quality
 // property when that is not Good, else Bad for an is_null (no value), else
 // Good.
+//
+// The property on a Template instance's own metric means nothing (its
+// members carry theirs), null or not. A null is never better than Bad
+// unless the property says why there is no reading (Stale: its source is
+// gone; NotConnected: never read): the value held is the last one, so a
+// Good or Substituted word over it would vouch for a reading the edge
+// does not have (Fable's review of #1542).
 func ownQuality(m sparkplug.Metric, null bool) nio.Quality {
-	if q, ok := sparkplug.QualityOf(m); ok && q != nio.Good && !mut("quality_property_ignored") {
+	q, ok := nio.Good, false
+	if m.Datatype != spb.DataType_Template && !mut("quality_property_ignored") {
+		q, ok = sparkplug.QualityOf(m)
+	}
+	switch {
+	case !null:
+		return q
+	case ok && mut("null_takes_any_property"):
+		return q
+	case ok && (q == nio.Stale || q == nio.NotConnected || q == nio.Bad):
 		return q
 	}
-	if null {
-		return nio.Bad
-	}
-	return nio.Good
+	return nio.Bad
 }
 
 // markSaidLocked records the edge's word on path ("" for the whole
@@ -742,18 +764,21 @@ func (d *Driver) markSaidLocked(name, path string, q nio.Quality) {
 }
 
 // markMemberSaidLocked walks a template instance's members (nested ones
-// too) and records the word on each one present. A nested instance's own
+// too) and records the word on each one present, but those skip names. A nested instance's own
 // Quality property is ignored, as the top one's is: its members carry
 // theirs. Caller holds d.mu.
-func (d *Driver) markMemberSaidLocked(name, prefix string, t *sparkplug.Template) {
+func (d *Driver) markMemberSaidLocked(name, prefix string, t *sparkplug.Template, skip map[string]bool) {
 	for _, mm := range t.Metrics {
 		if mm.Name == "" {
 			continue
 		}
 		path := prefix + mm.Name
+		if skip[path] {
+			continue // a member the type lacks (skip: ValueFromMetricInto's unknown)
+		}
 		if nested, ok := mm.Value.(*sparkplug.Template); ok && nested != nil && !mm.IsNull {
 			d.markSaidLocked(name, path, nio.Good)
-			d.markMemberSaidLocked(name, path+".", nested)
+			d.markMemberSaidLocked(name, path+".", nested, skip)
 			continue
 		}
 		d.markSaidLocked(name, path, ownQuality(mm, mm.IsNull))

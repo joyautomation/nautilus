@@ -141,3 +141,45 @@ func TestQualityPropertyPerMemberForAFill(t *testing.T) {
 		t.Fatalf("after NDEATH: Quality() = %v, want W6_Skid1 Stale beside the members' own words", q)
 	}
 }
+
+// A null keeps its last value, so it is never better than Bad unless its
+// property says why there is no reading (Stale, NotConnected); a null
+// Template instance metric's own property means nothing (Fable's review of
+// #1542).
+func TestQualityPropertyOverANull(t *testing.T) {
+	d, _ := newTestDriver(t, testManifest(), Config{})
+	fullBirth(t, d)
+	for i, tc := range []struct {
+		m    sparkplug.Metric
+		tag  string
+		want nio.Quality
+	}{
+		{withQ(nullDbl("Well/Level"), qSubstituted), "W6_Well_Level", nio.Bad},
+		{withQ(nullDbl("Well/Level"), 192), "W6_Well_Level", nio.Bad},
+		{withQ(nullDbl("Well/Level"), qStale), "W6_Well_Level", nio.Stale},
+		{withQ(sparkplug.Metric{Name: "Pump1", Datatype: spb.DataType_Template, IsNull: true}, qSubstituted), "W6_Pump1", nio.Bad},
+		{withQ(sparkplug.Metric{Name: "Pump1", Datatype: spb.DataType_Template, IsNull: true}, qStale), "W6_Pump1", nio.Bad},
+	} {
+		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(uint64(2*i+2), tc.m)))
+		if q := d.Quality(); q[tc.tag] != tc.want {
+			t.Errorf("case %d: %s = %v, want %v", i, tc.tag, q[tc.tag], tc.want)
+		}
+		d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(uint64(2*i+3),
+			dbl("Well/Level", 1), motorInstance("Pump1", boolean("Run", true), dbl("Speed", 1), str("Label", "M1")))))
+		if q := d.Quality(); len(q) != 0 {
+			t.Fatalf("case %d: after real values Quality() = %v, want all Good", i, q)
+		}
+	}
+}
+
+// A member the manifest's type lacks says nothing about the tag: its word
+// would stick with nothing to clear it.
+func TestQualityPropertyOnAnUnknownMemberIsIgnored(t *testing.T) {
+	d, _ := newTestDriver(t, testManifest(), Config{})
+	fullBirth(t, d)
+	d.handleMessage("spBv1.0/G/NDATA/W6", enc(t, data(2, motorInstance("Pump1",
+		dbl("Speed", 2), withQ(dbl("Extra", 1), qBad)))))
+	if q := d.Quality(); len(q) != 0 {
+		t.Fatalf("an unknown member said Bad: Quality() = %v, want all Good", q)
+	}
+}

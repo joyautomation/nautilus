@@ -36,10 +36,11 @@ func saidBelow(said map[string]nio.Quality) map[string][]string {
 }
 
 // subsSaid sorts what the driver said below in's root that is no exact key
-// spelling: a key spelled another way (alsoSaid, by key; nil when none) or
-// a member below a key (raw, with the deepest key covering it). A name the
+// spelling: a key spelled another way (alsoSaid, by key, nil when none;
+// foreign, those names) or a member below a key (raw, with the deepest key
+// covering it). A name the
 // type lacks, or below no key, is left out.
-func (in *instInfo) subsSaid(said map[string]nio.Quality, below map[string][]string) (alsoSaid []nio.Quality, raw []subQ) {
+func (in *instInfo) subsSaid(said map[string]nio.Quality, below map[string][]string) (alsoSaid []nio.Quality, raw []subQ, foreign []string) {
 	if names := below[ir.NameKey(in.name)]; len(names) > 0 && !mutRuntime("sub_quality_ignored") {
 		for _, name := range names {
 			_, segs := ir.SplitAddress(name)
@@ -67,12 +68,13 @@ func (in *instInfo) subsSaid(said map[string]nio.Quality, below map[string][]str
 					alsoSaid = make([]nio.Quality, len(in.keys))
 				}
 				alsoSaid[i] = worstQ(alsoSaid[i], said[name])
+				foreign = append(foreign, name)
 			case at >= 0:
 				raw = append(raw, subQ{name: name, node: n, key: at, q: said[name]})
 			}
 		}
 	}
-	return alsoSaid, raw
+	return alsoSaid, raw, foreign
 }
 
 // withSubs folds the subs into the quality of the member at path p ("" for

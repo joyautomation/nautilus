@@ -1202,6 +1202,9 @@ type instRoll struct {
 	// 14): a Sparkplug host filling the instance from one Template metric
 	// knows each member's own quality from the edge. Non-Good ones only.
 	subs []subQ
+	// foreign: the names the driver said a key under in another spelling,
+	// which the Quality map lists in the type's.
+	foreign []string
 }
 
 // subQ is the driver's word on one member below a delivery key: the
@@ -1233,7 +1236,8 @@ func (r *Runtime) rollInstance(in *instInfo, said map[string]nio.Quality, below 
 	rootQ, rootSaid := said[in.name]
 	roll := instRoll{members: make([]nio.Quality, len(in.keys))}
 	qs := make([]nio.Quality, 0, len(in.keys)+2)
-	alsoSaid, raw := in.subsSaid(said, below)
+	alsoSaid, raw, foreign := in.subsSaid(said, below)
+	roll.foreign = foreign
 	for i, k := range in.keys {
 		q, ok := said[k.key]
 		if alsoSaid != nil && alsoSaid[i] != nio.Good {
@@ -1325,6 +1329,9 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK 
 				set(k.key, q)
 			}
 		}
+		for _, name := range roll.foreign {
+			delete(out, name) // a key in the driver's spelling: listed in the type's
+		}
 		for _, s := range roll.subs {
 			// The worse of its key's and its own, in the type's spelling.
 			spelled := in.name + addrSuffix(s.node.path)
@@ -1332,6 +1339,13 @@ func (r *Runtime) instanceQualities(out map[string]nio.Quality, standby, readOK 
 				delete(out, s.name)
 			}
 			set(spelled, s.q)
+		}
+		if rolls != nil && !mutRuntime("expr_rerolls_from_out") {
+			// Every roll is kept for the expressions: one rolled again
+			// from out, which now holds this loop's own verdicts, would
+			// fold them back in as if the driver had said them, and
+			// disagree with TagQuality (Fable's review of #1542).
+			rolls[in] = roll
 		}
 		if rolls != nil && len(ex.byInst[in]) > 0 {
 			rolls[in] = roll // its root waits for its expressions

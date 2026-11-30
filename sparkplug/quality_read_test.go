@@ -58,6 +58,9 @@ func TestQualityOfReadsTheLevelBits(t *testing.T) {
 		{"typed Int64 (another edge)", int64(0x80000204), nio.Stale},
 		{"typed UInt32", uint32(0x80000000 + 522), nio.NotConnected},
 		{"not an integer", "Good", nio.Bad},
+		{"Int64 past 32 bits, low word Good", int64(1) << 32, nio.Bad},
+		{"Int64 under the Int32 range", int64(-1) << 40, nio.Bad},
+		{"UInt64 past 32 bits", uint64(1)<<33 | 192, nio.Bad},
 		{"a float", 0.0, nio.Bad},
 	} {
 		m := Metric{Properties: []Property{{PropQuality, tc.v}}}

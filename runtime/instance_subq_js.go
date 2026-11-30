@@ -9,8 +9,8 @@ import nio "github.com/joyautomation/nautilus/io"
 
 func saidBelow(map[string]nio.Quality) map[string][]string { return nil }
 
-func (in *instInfo) subsSaid(map[string]nio.Quality, map[string][]string) ([]nio.Quality, []subQ) {
-	return nil, nil
+func (in *instInfo) subsSaid(map[string]nio.Quality, map[string][]string) ([]nio.Quality, []subQ, []string) {
+	return nil, nil, nil
 }
 
 // withSubs: no subs, so the keys' roll-up.

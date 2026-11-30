@@ -221,3 +221,53 @@ func TestASubMembersSubstitutedReadsSubstituted(t *testing.T) {
 		"S1.Ok":      nio.Substituted,
 	}, nio.Substituted)
 }
+
+// An expression in another instance reading this one's members agrees
+// across Quality, TagQuality and InstanceMemberQualities: the Quality map's
+// roll of the instance it reads is the one it listed, never one rolled
+// again over the map's own verdicts (Fable's review of #1542). A key said
+// in another spelling is listed once, in the type's.
+func TestAnExpressionReadingAnotherInstanceAgrees(t *testing.T) {
+	d := &instDriver{}
+	r, err := New(Options{
+		Program:   "PROGRAM Main\nVAR_EXTERNAL S1 : Skid; W1 : Watch; END_VAR\nEND_PROGRAM",
+		Libraries: []string{subqLib + "\nTYPE Watch : STRUCT Ok : BOOL; END_STRUCT; END_TYPE\n"},
+		Driver:    d,
+		Tags: []TagDef{
+			InstanceTag("S1", "Skid", InstanceDef{Members: map[string]MemberDef{
+				"Running": {Kind: MemberFrom},
+				"St":      {Kind: MemberFrom},
+			}}),
+			InstanceTag("W1", "Watch", InstanceDef{Members: map[string]MemberDef{
+				"Ok": {Kind: MemberExpr, Expr: "S1.St.Code = 0"},
+			}}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliverSkid(t, r, d)
+	for _, said := range []map[string]nio.Quality{
+		{"S1.Running": nio.Bad, "S1.St": nio.Stale},
+		{"S1.RUNNING": nio.Bad},
+		{"S1.st.code": nio.Stale, "S1.Running": nio.Bad},
+	} {
+		d.say(said)
+		all := r.Quality()
+		for _, p := range []string{"W1.Ok", "W1", "S1"} {
+			q, ok := all[p]
+			if !ok {
+				q = nio.Good
+			}
+			if tq := r.TagQuality(p); q != tq {
+				t.Errorf("said %v: Quality()[%s] = %v, TagQuality says %v", said, p, q, tq)
+			}
+		}
+		if q := r.InstanceMemberQualities()["W1"]["W1.Ok"]; q != r.TagQuality("W1.Ok") {
+			t.Errorf("said %v: InstanceMemberQualities W1.Ok = %v, TagQuality says %v", said, q, r.TagQuality("W1.Ok"))
+		}
+		if _, listed := all["S1.RUNNING"]; listed {
+			t.Errorf("said %v: the driver's spelling of a key is listed beside the type's", said)
+		}
+	}
+}
