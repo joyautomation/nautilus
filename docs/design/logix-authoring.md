@@ -686,6 +686,17 @@ UDTs back as the same ST. `naut check --target logix` now passes a
 type-only `.st` library, and `naut test --target logix` reads and writes
 members by dotted path.
 
+A structure's data is where the runtime starts it (#1556): each member at
+its `TYPE`'s declared initial value (`SpeedSP : REAL := 50.0;`), taken
+from the compiler's own resolution (`ir.Zero`, what the runtime seeds),
+with the manifest's `init:` over it member by member (a list for an array
+member or an array tag). This holds for a controller tag, a program
+variable, an array of the type, a nested member and a block's local. Until
+#1556 every member the `init:` did not name was written as zero. A value
+the writer cannot spell is refused, naming the tag and the member. A test
+compares every STRUCT `TYPE` in the repository's corpus with the
+simulator's start values.
+
 Measured on ECHO1 with the `udt` conformance project (two types, one
 nested; a coil on a member, a compare on a numeric member, a contact two
 levels down): SDK import and build in 38 s, download verified, **2 of 2

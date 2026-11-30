@@ -28,9 +28,12 @@ import (
 // compiler's own resolution (lang/st.Types: a member without a value is
 // the previous one's plus one, a value may name a constant). The libraries
 // are joined, as the project compiles them; if that does not resolve,
-// each one is tried alone.
+// each one is tried alone. The STRUCT types come from the same resolution:
+// their start values (ir.Zero, every member's declared initial value) are
+// what the runtime seeds a tag of the type with (types.go, structValue).
 func (lw *lowered) loadEnums() {
 	lw.enums = map[string]*ir.EnumDef{}
+	lw.structTypes = map[string]*ir.Type{}
 	add := func(src string) bool {
 		prog, err := st.Parse(src)
 		if err != nil {
@@ -40,9 +43,12 @@ func (lw *lowered) loadEnums() {
 		if err != nil {
 			return false
 		}
-		for _, t := range types {
+		for k, t := range types {
 			if t != nil && t.Enum != nil {
 				lw.enums[ir.NameKey(t.Enum.Name)] = t.Enum
+			}
+			if t != nil && t.Kind == ir.TypeStruct {
+				lw.structTypes[ir.NameKey(k)] = t
 			}
 		}
 		return true

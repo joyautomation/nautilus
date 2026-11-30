@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -35,6 +36,10 @@ type udt struct {
 	Desc    string
 	Members []udtMember
 	Line    int
+	// Start is a value of the type as the runtime starts it (ir.Zero:
+	// every member's declared initial value, `SpeedSP : REAL := 50.0;`,
+	// else its type's zero), for the data of every tag of the type.
+	Start ir.Value
 }
 
 type udtMember struct {
@@ -99,6 +104,19 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 	if ferr != nil {
 		lw.diag(ruleType, td.Pos.Line, "", "%s: %v", use, ferr)
 		return nil, false
+	}
+	if t := lw.structTypes[ir.NameKey(td.Name)]; t != nil {
+		u.Start = ir.Zero(t)
+	} else {
+		// The compiler could not resolve the type (it reports why when the
+		// project compiles); without its start value a declared initial
+		// would be written as zero, so say so rather than write it.
+		for _, f := range fields {
+			if f.Initial != nil {
+				lw.diag(ruleInit, f.Pos.Line, "", "type %s member %s: the initial value could not be resolved, so the tag would start at zero; check the TYPE compiles (naut check)", td.Name, f.Name)
+				return nil, false
+			}
+		}
 	}
 	good := true
 	for _, f := range fields {
@@ -269,18 +287,24 @@ func sortedKeysUDT(m map[string]*udt) []string {
 	return out
 }
 
-// structValue renders a structure tag's Decorated value: zeros, with any
-// initial values a manifest map supplies (member name → value, nested
-// maps for nested types). Returns the inner XML lines.
-func structValue(u *udt, init any, w func(string, ...any)) {
+// structValue renders a structure's Decorated value: start is the value
+// the runtime starts it at (udt.Start, or the enclosing value's member),
+// and init the manifest's initial values over it (member name → value,
+// nested maps for nested types, a list for an array), as nautilus seeds a
+// tag: what init: names wins, every other member keeps its start value.
+// checkStructInit has already refused an init it cannot spell. Returns
+// the inner XML lines.
+func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 	vals, _ := init.(map[string]any)
 	for _, m := range u.Members {
 		v := memberInit(vals, m.Name)
+		sv := fieldStart(start, m.Name)
+		list, _ := v.([]any)
 		switch {
 		case m.Dim > 0 && m.Struct == nil:
 			w(`<ArrayMember Name="%s" DataType="%s" Dimensions="%d" Radix="%s">`, attr(m.Name), m.DataType, m.Dim, radixOf(m.DataType))
 			for i := 0; i < m.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, zeroOf(m.DataType))
+				w(`<Element Index="[%d]" Value="%s"/>`, i, memberValue(m.DataType, listAt(list, i), elemStart(sv, i)))
 			}
 			w(`</ArrayMember>`)
 		case m.Dim > 0:
@@ -288,19 +312,19 @@ func structValue(u *udt, init any, w func(string, ...any)) {
 			for i := 0; i < m.Dim; i++ {
 				w(`<Element Index="[%d]">`, i)
 				w(`<Structure DataType="%s">`, m.DataType)
-				structValue(m.Struct, nil, w)
+				structValue(m.Struct, listAt(list, i), elemStart(sv, i), w)
 				w(`</Structure>`)
 				w(`</Element>`)
 			}
 			w(`</ArrayMember>`)
 		case m.Struct != nil:
 			w(`<StructureMember Name="%s" DataType="%s">`, attr(m.Name), m.DataType)
-			structValue(m.Struct, v, w)
+			structValue(m.Struct, v, sv, w)
 			w(`</StructureMember>`)
 		case m.DataType == "BOOL":
-			w(`<DataValueMember Name="%s" DataType="BOOL" Value="%s"/>`, attr(m.Name), scalarInit(m.DataType, v))
+			w(`<DataValueMember Name="%s" DataType="BOOL" Value="%s"/>`, attr(m.Name), memberValue(m.DataType, v, sv))
 		default:
-			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, radixOf(m.DataType), scalarInit(m.DataType, v))
+			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, radixOf(m.DataType), memberValue(m.DataType, v, sv))
 		}
 	}
 }
@@ -317,16 +341,140 @@ func memberInit(vals map[string]any, name string) any {
 	return nil
 }
 
-// scalarInit spells a manifest value for a member, zero when absent or
-// unreadable.
-func scalarInit(dt string, v any) string {
-	if v == nil {
-		return zeroOf(dt)
+func listAt(list []any, i int) any {
+	if i < len(list) {
+		return list[i]
 	}
-	if s, ok := literal(dt, fmt.Sprint(v)); ok && s != "" {
-		return s
+	return nil
+}
+
+// fieldStart is a struct value's member by name; a zero Value when the
+// value carries none (the member then starts at its type's zero).
+func fieldStart(v ir.Value, name string) ir.Value {
+	if v.Kind != ir.TypeStruct || v.Struct == nil {
+		return ir.Value{}
+	}
+	for i, f := range v.Struct.Fields {
+		if strings.EqualFold(f.Name, name) && i < len(v.Fld) {
+			return v.Fld[i]
+		}
+	}
+	return ir.Value{}
+}
+
+func elemStart(v ir.Value, i int) ir.Value {
+	if v.Kind == ir.TypeArray && i < len(v.Arr) {
+		return v.Arr[i]
+	}
+	return ir.Value{}
+}
+
+// memberValue spells a scalar member's value: the manifest's when given
+// (checkStructInit proved it spells), else its start value, else zero.
+func memberValue(dt string, v any, start ir.Value) string {
+	if v != nil {
+		if s, ok := literal(dt, fmt.Sprint(v)); ok && s != "" {
+			return s
+		}
+	}
+	switch start.Kind {
+	case ir.TypeBool:
+		if start.B {
+			return "1"
+		}
+		return "0"
+	case ir.TypeInt:
+		return strconv.FormatInt(start.I, 10)
+	case ir.TypeReal:
+		return formatReal(start.F)
 	}
 	return zeroOf(dt)
+}
+
+// checkStructInit refuses a manifest init: for a structure tag (dim > 0:
+// an array of them) that the writer could not write as nautilus seeds it:
+// a value no Logix literal of the member's type spells, a list for a
+// member that is no array or longer than it, a map for a scalar. Written
+// as zero, it would start the controller at a value nobody chose.
+func (lw *lowered) checkStructInit(name string, u *udt, dim int, init any, line int) bool {
+	if init == nil {
+		return true
+	}
+	bad := func(path, why string) bool {
+		lw.diag(ruleInit, line, "", "%s: init: %s %s; give a value of the member's type, or leave it out to start at the TYPE's initial value", name, path, why)
+		return false
+	}
+	var walk func(path string, u *udt, v any) bool
+	walk = func(path string, u *udt, v any) bool {
+		vals, ok := v.(map[string]any)
+		if !ok {
+			return bad(path, fmt.Sprintf("is %v, not a structure's members (a map)", v))
+		}
+		good := true
+		for _, m := range u.Members {
+			mv := memberInit(vals, m.Name)
+			if mv == nil {
+				continue
+			}
+			p := path + "." + m.Name
+			if m.Dim > 0 {
+				list, isList := mv.([]any)
+				if !isList {
+					good = bad(p, fmt.Sprintf("is %v, not a list for an array of %d", mv, m.Dim)) && good
+					continue
+				}
+				if len(list) > m.Dim {
+					good = bad(p, fmt.Sprintf("has %d values for an array of %d", len(list), m.Dim)) && good
+					continue
+				}
+				for i, e := range list {
+					if e == nil {
+						continue
+					}
+					ep := fmt.Sprintf("%s[%d]", p, i)
+					if m.Struct != nil {
+						good = walk(ep, m.Struct, e) && good
+					} else if s, ok := literal(m.DataType, fmt.Sprint(e)); !ok || s == "" || isComposite(e) {
+						good = bad(ep, fmt.Sprintf("is %v, not a literal a Logix %s carries", e, m.DataType)) && good
+					}
+				}
+				continue
+			}
+			if m.Struct != nil {
+				good = walk(p, m.Struct, mv) && good
+				continue
+			}
+			if s, ok := literal(m.DataType, fmt.Sprint(mv)); !ok || s == "" || isComposite(mv) {
+				good = bad(p, fmt.Sprintf("is %v, not a literal a Logix %s carries", mv, m.DataType)) && good
+			}
+		}
+		return good
+	}
+	if dim > 0 {
+		list, ok := init.([]any)
+		if !ok {
+			return bad(name, fmt.Sprintf("is %v, not a list for an array of %d", init, dim))
+		}
+		if len(list) > dim {
+			return bad(name, fmt.Sprintf("has %d values for an array of %d", len(list), dim))
+		}
+		good := true
+		for i, e := range list {
+			if e != nil {
+				good = walk(fmt.Sprintf("%s[%d]", name, i), u, e) && good
+			}
+		}
+		return good
+	}
+	return walk(name, u, init)
+}
+
+func isComposite(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any:
+		return true
+	}
+	return false
 }
 
 // commentSrc is a library source prepared for trailingComment: its text,

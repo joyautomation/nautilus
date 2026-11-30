@@ -398,6 +398,9 @@ type lowered struct {
 	// enums are the enumerations the libraries declare, by ir.NameKey
 	// (enum.go): DINT tags, their members integers.
 	enums map[string]*ir.EnumDef
+	// structTypes are the STRUCT types as the compiler resolves them, by
+	// ir.NameKey (enum.go): a UDT's start value comes from here.
+	structTypes map[string]*ir.Type
 	// st marks a Structured Text program: block instances are FBD
 	// structures, TIME is a DINT, and the routine is stLines.
 	st      bool
@@ -716,6 +719,9 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		var init any
 		if external {
 			init, _, _ = ir.Lookup(lw.opts.Inits, v.Name)
+		}
+		if !lw.checkStructInit(v.Name, udt, dim, init, v.Line) {
+			return
 		}
 		lw.addTag(tagDef{Name: v.Name, DataType: udt.Name, Dim: dim, Scope: scope, Line: v.Line, Struct: udt, Init: init})
 	case lw.blockSourceExists(typ):
