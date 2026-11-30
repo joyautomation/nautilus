@@ -20,6 +20,8 @@ import (
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug"
+	sphost "github.com/joyautomation/nautilus/sparkplug/host"
+	sphostgen "github.com/joyautomation/nautilus/sparkplug/host/codegen"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
 )
 
@@ -268,4 +270,86 @@ func TestSparkplugHostWiringRefusals(t *testing.T) {
 			t.Errorf("Load = %v", err)
 		}
 	})
+}
+
+// The importer's own output loads and fills (#1458 slice 14b, import
+// -wiring): the types, the manifest and the wiring file `naut sparkplug
+// import -wiring` writes, read from the births an edge published, compose
+// into a project that reads the edge's instance.
+func TestSparkplugImportWiringLoadsAndFills(t *testing.T) {
+	def := &sparkplug.Template{IsDefinition: true, Version: "v1",
+		Parameters: []sparkplug.Parameter{{Name: "Area", Datatype: spb.DataType_String, Value: "North"}},
+		Metrics: []sparkplug.Metric{
+			{Name: "Count", Datatype: spb.DataType_Int32, IsNull: true, Properties: []sparkplug.Property{{Key: sparkplug.PropIECType, Value: "INT"}}},
+			{Name: "Flow", Datatype: spb.DataType_Double, IsNull: true, Properties: []sparkplug.Property{{Key: sparkplug.PropIECType, Value: "REAL"}}},
+			{Name: "Held", Datatype: spb.DataType_Int64, IsNull: true, Properties: []sparkplug.Property{{Key: sparkplug.PropIECType, Value: "TIME"}}},
+			{Name: "State", Datatype: spb.DataType_Int32, IsNull: true, Properties: []sparkplug.Property{{Key: sparkplug.PropIECType, Value: "Mode"}, {Key: sparkplug.PropEnum, Value: "Idle=0,Run=10"}}},
+			{Name: "Taps", Datatype: spb.DataType_DoubleArray, IsNull: true, Properties: []sparkplug.Property{{Key: sparkplug.PropIECType, Value: "REAL"}, {Key: sparkplug.PropBounds, Value: "2..4"}}},
+		}}
+	inst := &sparkplug.Template{TemplateRef: "Pump_UDT", Metrics: []sparkplug.Metric{
+		{Name: "Taps", Datatype: spb.DataType_DoubleArray, Value: []float64{1, 2, 3}},
+	}, Parameters: []sparkplug.Parameter{{Name: "Area", Datatype: spb.DataType_String, Value: "South"}}}
+	raw, err := sparkplug.Payload{Metrics: []sparkplug.Metric{
+		{Name: "bdSeq", Datatype: spb.DataType_Int64, Value: int64(0)},
+		{Name: "Pump_UDT", Datatype: spb.DataType_Template, Value: def},
+		{Name: "P1", Datatype: spb.DataType_Template, Value: inst},
+	}}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := sparkplug.DecodePayload(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var insts []sphostgen.Instance
+	m, err := sphostgen.FromBirths([]sphost.Birth{{Group: "G", EdgeNode: "N1", Payload: payload}},
+		sphostgen.Options{Wiring: true, OnInstance: func(i sphostgen.Instance) { insts = append(insts, i) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := sphostgen.TypesST(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrap, wy, err := sphostgen.WiringFiles(m, insts, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	my, err := sphostgen.ManifestYAML(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := spBroker(t)
+	fs := fstest.MapFS{
+		"nautilus.yaml": {Data: []byte(`name: s
+tasks: [{ program: main.st, scan: 20ms }]
+drivers: [{ type: sparkplug-host, name: site, broker: "tcp://` + broker + `", host-id: nautilus-host-test, group-id: G, manifest: sparkplug_manifest.yaml, primary: false, rebirth-requests: false }]
+wiring-files: [sparkplug_wiring.yaml]
+tags: []
+`)},
+		"main.st":                 {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+		"sparkplug_types.st":      {Data: []byte(string(types) + "\n" + wrap)},
+		"sparkplug_manifest.yaml": {Data: my},
+		"sparkplug_wiring.yaml":   {Data: wy},
+	}
+	proj, err := Load(fs, "")
+	if err != nil {
+		t.Fatalf("the importer's output does not load: %v\n%s\n%s", err, wrap, wy)
+	}
+	rt := startWired(t, proj)
+	edge := newSPEdge(t, broker)
+	eventually(t, "the imported fill reads the edge's instance", func() bool {
+		edge.birth(spInstance("P1",
+			spMember("Count", spb.DataType_Int32, int64(9), 0),
+			spMember("State", spb.DataType_Int32, int64(10), 0),
+			sparkplug.Metric{Name: "Taps", Datatype: spb.DataType_DoubleArray, Value: []float64{5, 6, 7}}))
+		c, _ := rt.Tags().ReadPath("N1_P1.Data.Count")
+		return c == int64(9)
+	})
+	if s, _ := rt.Tags().ReadPath("N1_P1.Data.State"); fmt.Sprint(s) != "Run" {
+		t.Errorf("State = %v, want Run", s)
+	}
+	if tp, _ := rt.Tags().ReadPath("N1_P1.Data.Taps[4]"); tp != 7.0 {
+		t.Errorf("Taps[4] = %v, want 7 (bounds 2..4)", tp)
+	}
 }

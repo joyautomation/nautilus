@@ -69,6 +69,10 @@ Import flags:
                 or a literal prefix (single-node imports only)
   --out         Output directory (default ".")
   --tags-out    Tag file to emit, relative to --out (default tags/sparkplug.yaml)
+  --wiring      emit struct wiring for Template instances: a fill per instance
+                (sparkplug_wiring.yaml, wiring-files:) and wrapper types, instead
+                of tag bindings; --wiring-out names the file. A --writable member
+                of an instance is refused until slice 14c of #1458.
   --tags-skip   Comma-separated globs to leave OUT of the tag file, for tags
                 the project declares by hand. A pattern that matches nothing
                 is an error.
@@ -181,6 +185,8 @@ func runSparkplugImport(args []string) int {
 	prefix := fs.String("prefix", "node", "tag prefix: node, none, or a literal")
 	outDir := fs.String("out", ".", "output directory")
 	tagsOut := fs.String("tags-out", "tags/sparkplug.yaml", "tag file to emit, relative to --out")
+	wiringOn := fs.Bool("wiring", false, "emit struct wiring (a fill per Template instance) instead of tags for Template instances")
+	wiringOut := fs.String("wiring-out", "sparkplug_wiring.yaml", "wiring file to emit with -wiring, relative to --out")
 	tagsSkip := fs.String("tags-skip", "", "comma-separated globs to leave OUT of the tag file")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -198,7 +204,10 @@ func runSparkplugImport(args []string) int {
 		Layout:   *layout,
 		Prefix:   *prefix,
 		OnSkip:   func(s string) { skipped = append(skipped, s) },
+		Wiring:   *wiringOn,
 	}
+	var insts []sphostgen.Instance
+	opts.OnInstance = func(in sphostgen.Instance) { insts = append(insts, in) }
 
 	var m host.Manifest
 	var err error
@@ -222,6 +231,28 @@ func runSparkplugImport(args []string) int {
 	}
 	fmt.Printf("wrote %s (%d types) and %s (%d nodes, %d bindings)\n",
 		paths.types, len(m.Types), paths.manifest, len(m.Nodes), len(m.Tags))
+	if *wiringOn {
+		wrap, y, err := sphostgen.WiringFiles(m, insts, "")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut sparkplug import:", err)
+			return 1
+		}
+		f, err := os.OpenFile(paths.types, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = f.WriteString("\n" + wrap)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(*outDir, *wiringOut), y, 0o644)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut sparkplug import:", err)
+			return 1
+		}
+		fmt.Printf("wrote %s (%d instances) — compose it with `wiring-files: [%s]`\n", filepath.Join(*outDir, *wiringOut), len(insts), *wiringOut)
+	}
 	fmt.Printf("wrote %s — compose it with `tag-files: [%s]`\n", paths.tags, *tagsOut)
 	return 0
 }

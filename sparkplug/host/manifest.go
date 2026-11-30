@@ -609,17 +609,14 @@ func iecClass(name string) string {
 // that says INT of a Double would decode into a type the wire cannot fill.
 func checkIEC(owner string, f FieldDef) error {
 	what := fmt.Sprintf("host: type %q field %q", owner, f.Name)
+	if f.Lower != 0 && f.ArrayLen == 0 {
+		return fmt.Errorf("%s: lower: %d on a field that is no array", what, f.Lower)
+	}
 	if f.IECType == "" {
 		if len(f.Enum) > 0 {
 			return fmt.Errorf("%s: enum: without iectype: (the enumeration's name)", what)
 		}
-		if f.Lower != 0 {
-			return fmt.Errorf("%s: lower: %d without an iectype: the array's bounds are zero-based", what, f.Lower)
-		}
 		return nil
-	}
-	if f.Lower != 0 && f.ArrayLen == 0 {
-		return fmt.Errorf("%s: lower: %d on a field that is no array", what, f.Lower)
 	}
 	elem, ok := scalarType(f.Type)
 	if !ok {

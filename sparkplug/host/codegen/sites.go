@@ -51,11 +51,11 @@
 package codegen
 
 import (
-	"reflect"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"sort"
 
 	"github.com/joyautomation/nautilus/sparkplug/host"
