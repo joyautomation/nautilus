@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -65,8 +66,13 @@ func TestPortIdentityAlarmAndParamsBothModes(t *testing.T) {
 				t.Errorf("members %v: a comms-loss alarm of the port's own: %s %q (its master's covers it)", members, s.Def.ID, s.Def.Name)
 			}
 		}
-		if len(sys) != 1 {
-			t.Errorf("members %v: %d system alarms, want the master's comms-loss alarm alone", members, len(sys))
+		var ids []string
+		for _, s := range sys {
+			ids = append(ids, s.Def.ID)
+		}
+		sort.Strings(ids)
+		if strings.Join(ids, " ") != "PF1__Offline nautilus.input-read" {
+			t.Errorf("members %v: system alarms %v, want the master's comms-loss and the input-read alarm, nothing of the port's own", members, ids)
 		}
 		var out []seen
 		for _, d := range defs {
