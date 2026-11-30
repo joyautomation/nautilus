@@ -16,9 +16,3 @@ func (r *resolver) itBoth(wiring.Pos, string, string)                      {}
 func (r *resolver) itInstance(*wiring.Instance, *Instance, *wiring.Wiring) {}
 func (r *resolver) itConn(*Conn, wiring.Source, *Instance)                 {}
 func (r *resolver) itClaims([]*Instance)                                   {}
-
-// A to: member's write: names a manifest write of an IT-hardware driver, and
-// none runs here; a driver that is not one ignores write:, and naut check on a
-// controller refuses it (the playground's size budget).
-func (r *resolver) fenceWrite(*wiring.Wiring, wiring.Pos, string, string, string)  {}
-func (r *resolver) overrideWrite(*wiring.Instance, *wiring.Wiring, string, string) {}
