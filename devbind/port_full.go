@@ -36,16 +36,12 @@ func (ps *ports) wantsPush() bool {
 		// again. A push that could not plan or carry the image said so as
 		// its error; asking to send it again would only repeat that.
 		image := plans && (len(o.images) == 0 || o.refresh) && !o.failed
-		var ask bool
-		switch {
-		case o.outValidC != "" && o.valid && (!plans || o.drop):
-			ask = true // the flag going down is always asked for
-		case o.outValidC != "" && plans && !o.valid:
-			ask = image || o.shownAny
-		case o.outValidC == "":
-			ask = image
-		}
-		if ask {
+		// The flag going down is always asked for; an image to hand is asked
+		// for with the flag up too (a stale spell's resend); the flag going
+		// up once a read showed a program image.
+		flagDown := o.outValidC != "" && o.valid && (!plans || o.drop)
+		flagUp := o.outValidC != "" && plans && !o.valid && o.shownAny
+		if flagDown || image || flagUp {
 			o.asked, want = true, true
 		}
 	}

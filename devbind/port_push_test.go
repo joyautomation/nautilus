@@ -228,3 +228,70 @@ func TestPortAsksToDropTheFlagWhenTheSessionGoes(t *testing.T) {
 		t.Errorf("the asked push: the flag %v, want false", got)
 	}
 }
+
+// A stale spell's resend is asked for with the flag up too: the flag up over
+// an older image of the spell, the newest refused, the program standing
+// still. Exactly one push is asked, and it carries the newest image.
+func TestPortAsksForTheResendWithTheFlagUp(t *testing.T) {
+	r := newConfirmRig(t)
+	r.scan(true, levelDevice, 2, false)  // baseline
+	r.scan(false, levelDevice, 2, false) // 04 handed
+	r.scan(false, levelDevice, 3, false) // 06 handed
+	r.showing = "04"                     // the master took 04, refuses 06
+	r.scan(true, levelDevice, 3, false)
+	if got := r.scan(false, levelDevice, 3, false); got["M_Port1_PdoValid"] != true {
+		t.Fatalf("the premise: the flag up over 04, %v", got["M_Port1_PdoValid"])
+	}
+	// The program stands still: reads only, no push of its own.
+	read := func() {
+		r.reads++
+		v := masterVals(levelVendor, levelDevice, levelImage, true)
+		v["M.Port1_PdoBytes"], v["M__Online"] = r.showing, true
+		r.ps.take(v)
+	}
+	for i := 0; i < unconfirmedReads; i++ {
+		read()
+	}
+	if q := r.ps.quality(map[string]nio.Quality{}, nil)["LEVEL1"]; q != nio.Stale {
+		t.Fatalf("the premise: the spell went Stale, quality %v", q)
+	}
+	if !r.ps.wantsPush() {
+		t.Fatal("a stale spell with the flag up asks for no push: the resend never goes out")
+	}
+	if r.ps.wantsPush() {
+		t.Error("asked twice before the push")
+	}
+	r.forgot = nil
+	_ = r.ps.write(r.drv, nio.Values{"LEVEL1_Teach": false, "LEVEL1_Mode": int64(3), "LEVEL1_Lock": false, "LEVEL1__Rearm": false})
+	got := r.drv.got[len(r.drv.got)-1]
+	if got["M_Port1_PdoBytes"] != "06" || len(r.forgot) != 1 {
+		t.Errorf("the asked push: pdo %v forgot %v, want the newest image 06 sent again", got["M_Port1_PdoBytes"], r.forgot)
+	}
+	read()
+	if r.ps.wantsPush() {
+		t.Error("still asking after the resend")
+	}
+}
+
+// A lost session after a failed carrier: no image can be asked for, but the
+// flag going down still is.
+func TestPortAsksToDropTheFlagWhenTheSessionGoesAfterAFailedPush(t *testing.T) {
+	r := newConfirmRig(t)
+	r.armed(t)
+	o := r.ps.out[0]
+	spec := *o.spec
+	pdOut := *spec.PDOut
+	pdOut.Form = "nonsense"
+	spec.PDOut = &pdOut
+	o.spec = &spec
+	r.scan(false, levelDevice, 3, false) // a change that cannot be carried
+	if !o.failed || !o.valid {
+		t.Fatalf("the premise: failed %v, flag %v", o.failed, o.valid)
+	}
+	v := masterVals(levelVendor, levelDevice, levelImage, true)
+	v["M.Port1_PdoBytes"], v["M__Online"] = "04", false
+	r.ps.take(v)
+	if !r.ps.wantsPush() {
+		t.Error("the session down with the flag up after a failed carrier: no ask to drop it")
+	}
+}
