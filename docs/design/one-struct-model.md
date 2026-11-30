@@ -1203,6 +1203,17 @@ wiring-files: [wiring/pumps.yaml, wiring/tanks.yaml]
 - **A memory-only instance** (every member memory) is just a tag with
   initial values. It can be written today as a controller tag of the type,
   with its `set:` as the initial value (Q15).
+- **As built, Logix (slice 17b).** The instance is the controller tag that
+  the equivalent `tags:` row writes (a `state` tag of the type, `init:` =
+  its `set:`, `desc:` = its `desc:`), byte for byte. `set:` paths (`Lim.Hi`,
+  `Hist[1]`) are nested into that `init:` in `cmd/naut`, over the `TYPE`'s
+  initial values (#1556). A Logix tag keeps its value across a power cycle
+  and has no non-retained form, so `naut check` warns, per instance, about
+  the members nautilus restarts from their initial value: `memory:
+  initial` ones, and every memory member when there is no `retain:`
+  section. A redeploy keeps the controller's values (`logix/deploy`
+  values.go), so a changed `set:` shows only on a tag the download
+  creates, as a changed `init:` does.
 - **Closing the gap later:** vendor I/O maps to alias tags, and an
   `expr:` maps to a routine that runs first. That is design work for a
   later brief, and is listed so nobody assumes it.
@@ -1434,7 +1445,10 @@ code, see the test fail, restore it). Each updates the guides it touches.
     extension).
 16. **IO-Link port devices** produce wiring. *Needs 10.*
 17. **Logix and Siemens:** memory-only instances, if Q15 says yes.
-    *Needs 6.*
+    *Needs 6.* Q15 was accepted. Built as **17a** (#1557: the Logix
+    writer writes a `TYPE`'s member initial values, which it had written as
+    zero, #1556), **17b** (Logix instances, §14) and **17c** (Siemens
+    instances).
 
 Slices 2 to 5 are the spine. After 5, slices 6 to 9 and 11 can run in
 parallel. Slice 10 is the reason for the order: the longer `devices:`

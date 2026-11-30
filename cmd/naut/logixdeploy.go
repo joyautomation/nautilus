@@ -123,6 +123,21 @@ func loadLogixProject(dir string) (*logixProject, error) {
 			aliases[tg.Name] = tg.Alias
 		}
 	}
+	// A memory-only instance is a controller tag of its type, its set:
+	// the tag's init: (Q15; a wired one was refused by logixTagTypes).
+	// A Logix array starts at 0 (the writer refuses any other), so a set:
+	// index is its position.
+	defs, err := project.TagDefs(m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	sets, err := instanceInits(defs, func(string, string) int { return 0 })
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	for name, v := range sets {
+		inits[name] = v
+	}
 	var scoped []string
 	for _, cs := range tgt.ControllerScoped {
 		scoped = append(scoped, cs.Name)

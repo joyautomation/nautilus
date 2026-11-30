@@ -672,6 +672,13 @@ stats' `lastIOError` (`/api/state`) and the log's.
 | `naut snmp|redfish|prometheus import` writing wiring | slice 15c |
 | a wiring edit through the [live I/O apply](/guides/live-io-configuration/) | a restart applies it |
 
+On a `logix` target an instance whose members are all memory is written
+as the controller tag of its type, with its `set:` as the tag's initial
+values: the same tag a `tags:` row of that type and `init:` writes. A
+Logix tag keeps its value across a power cycle, so `naut check` warns
+about the members nautilus would start over on a restart (`memory:
+initial`, or every memory member without a `retain:` section).
+
 On a `logix` or `siemens` target `naut check` refuses a wired instance:
 the writer writes the `TYPE`, but does not carry wiring yet (#1478), so
 nothing on the controller would fill it, and so do `naut logix` and
