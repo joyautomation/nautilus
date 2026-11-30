@@ -365,8 +365,10 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 			// Only the members that moved since the last publish, in value
 			// or quality; st.last and st.q are still that publish's here
 			// (record comes after).
+			// A statement owed to the host (st.qUnsure) sends every member:
+			// what st.last and st.q recorded never reached it.
 			var prev []Metric
-			if st.primed {
+			if st.primed && !(st.qUnsure && n.tickLive) {
 				if pm, err := n.metricFor(name, st.last); err == nil {
 					attachQuality(&pm, name, st.q)
 					prev = flattenMetric(pm)

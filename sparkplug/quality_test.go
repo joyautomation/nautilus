@@ -739,3 +739,34 @@ func TestALostFlattenedQualityPublishIsSentAgain(t *testing.T) {
 		wantQ(t, "flat sent again", ms, m, qualityStale, false)
 	}
 }
+
+// Flattened, the statement that follows an undelivered change sends every
+// member, not only those that moved since: a sibling that changed while the
+// host was away must not be the only member the host hears about.
+func TestFlattenedRestatementSendsEveryMember(t *testing.T) {
+	n, fc, rt, d := qualityRig(t, WithFlattenUDTs())
+	deliverBoth(t, n, rt, d)
+	n.mu.Lock()
+	n.cfg.PrimaryHostID = "host"
+	n.hostOnline = false
+	n.mu.Unlock()
+	base := len(fc.published("NDATA"))
+	d.drop("P101", nio.Stale)
+	tickWithin(t, n, 2*time.Second)
+	if errs := rt.Tags().Write([]runtime.WriteOp{{Path: "P101.RunHours", Value: 9.0}}); errs[0] != nil {
+		t.Fatal(errs[0])
+	}
+	n.mu.Lock()
+	n.hostOnline = true
+	n.mu.Unlock()
+	tickWithin(t, n, 2*time.Second)
+	live := liveNDATA(t, fc, base)
+	if len(live) != 1 {
+		t.Fatalf("%d live NDATA after the host returned, want 1", len(live))
+	}
+	ms := wireMetrics(t, live[0].payload)
+	for _, m := range []string{"P101/Speed", "P101/Running", "P101/St/Code", "P101/Levels"} {
+		wantQ(t, "restated", ms, m, qualityStale, false)
+	}
+	wantQ(t, "restated", ms, "P101/RunHours", 0, false)
+}
