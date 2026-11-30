@@ -1,0 +1,119 @@
+package project
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/joyautomation/nautilus/alarm"
+	"github.com/joyautomation/nautilus/runtime"
+)
+
+// #1458 slice 16: a master with an IO-Link port in both modes, loaded.
+
+func portsFS(t *testing.T, members bool) fstest.MapFS {
+	t.Helper()
+	ice3, err := os.ReadFile("../../devprofile/profiles/pepperl-fuchs-ice3.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	level, err := os.ReadFile("../../iolink/iodd/testdata/acme-level100-20261118-IODD1.1.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ""
+	if members {
+		key = "device-commands: members\n"
+	}
+	return fstest.MapFS{
+		"nautilus.yaml": {Data: []byte("name: p\ntasks: [{ program: main.st }]\nalarms: {}\n" + key +
+			"devices:\n  - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: 10.0.0.21, points: [\"Port1_*\"], ports: { 1: { name: LEVEL1, iodd: acme-level100-20261118-IODD1.1.xml } } }\n")},
+		"main.st":                                 {Data: []byte("PROGRAM Main\nEND_PROGRAM\n")},
+		"profiles/pepperl-fuchs-ice3.yaml":        {Data: ice3},
+		"iodd/acme-level100-20261118-IODD1.1.xml": {Data: level},
+	}
+}
+
+// The identity fault is the same alarm in both modes: high, iolink, held off
+// while the master does not answer (its __Online, the port having no
+// connection of its own); the port's parameters are reached through the
+// master's session in both.
+func TestPortIdentityAlarmAndParamsBothModes(t *testing.T) {
+	type seen struct {
+		prio   alarm.Priority
+		class  string
+		enable string
+		name   string
+	}
+	look := func(members bool) seen {
+		proj, err := Load(portsFS(t, members), "")
+		if err != nil {
+			t.Fatalf("members %v: %v", members, err)
+		}
+		rt, err := runtime.New(proj.Runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, _, _, _, err := proj.alarmDefsTuned(rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []seen
+		for _, d := range defs {
+			if strings.Contains(d.Tag, "IdentityFault") {
+				out = append(out, seen{d.Priority, d.Class, d.Enable, d.Name})
+			}
+		}
+		if len(out) != 1 {
+			t.Fatalf("members %v: identity fault alarms %+v, want one", members, out)
+		}
+		hook := proj.ParamHook()
+		if hook == nil {
+			t.Fatalf("members %v: no parameter hook", members)
+		}
+		if list, ok := hook.List("LEVEL1"); !ok || list.Master != "PF1" || len(list.Params) == 0 {
+			t.Errorf("members %v: the port's parameters are not reached through its master: %+v %v", members, list, ok)
+		}
+		if _, err := hook.Read(context.Background(), "LEVEL9", "V_Setpoint"); err == nil {
+			t.Errorf("members %v: an unknown port answered", members)
+		}
+		return out[0]
+	}
+	tags, members := look(false), look(true)
+	if tags != members {
+		t.Errorf("the identity fault alarm differs:\n tags:    %+v\n members: %+v", tags, members)
+	}
+	if members.prio != alarm.High || members.class != "iolink" || members.enable != "PF1__Online" {
+		t.Errorf("members: %+v, want high, iolink, enabled by PF1__Online", members)
+	}
+}
+
+// A port declares no session and no companion of its own: the drivers are
+// the master's one session in both modes, and members mode declares no
+// LEVEL1__Online.
+func TestPortRidesItsMastersSession(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		m, err := ReadManifest(portsFS(t, members), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfgs, err := composeDriverConfigs(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, c := range cfgs {
+			names = append(names, c.Name)
+		}
+		if strings.Join(names, " ") != "PF1" {
+			t.Errorf("members %v: drivers %v, want the master's one session", members, names)
+		}
+		for _, tg := range m.Tags {
+			if tg.Name == "LEVEL1__Online" {
+				t.Errorf("members %v: the port has a companion of its own", members)
+			}
+		}
+	}
+}

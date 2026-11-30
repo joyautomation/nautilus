@@ -15,6 +15,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/virtdev"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // #1458 slice 16: an IO-Link master's port device in device-commands:
@@ -281,5 +282,125 @@ func TestPortDevicesOnTheWireBothModes(t *testing.T) {
 	}
 	if strings.Join(tags.steps, "\n") != strings.Join(members.steps, "\n") {
 		t.Errorf("the modes differ:\n tags:\n  %s\n members:\n  %s", strings.Join(tags.steps, "\n  "), strings.Join(members.steps, "\n  "))
+	}
+}
+
+// Until slice 16b renames port names, naut devices migrate refuses a
+// project with ports, naming what to rename by hand, and writes nothing;
+// naut check does not suggest it there.
+func TestMigrateRefusesPortsUntil16b(t *testing.T) {
+	dir := t.TempDir()
+	portsProjectIn(t, dir, "10.0.0.21", false)
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatal("devices add")
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+	errOut, code := captureStderr(t, func() int { return runDevicesMigrate([]string{dir}, io.Discard) })
+	if code == 0 {
+		t.Fatal("migrate ran on a project with ports")
+	}
+	for _, want := range []string{"slice 16b", "LEVEL1_<item> to LEVEL1.Cmd.<item>", "LEVEL1__Rearm to LEVEL1.Cmd.Rearm"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("migrate's refusal lacks %q:\n%s", want, errOut)
+		}
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+	if string(after) != string(before) {
+		t.Error("migrate changed the manifest before refusing")
+	}
+	out := captureStdout(t, func() int { runCheck([]string{dir}); return 0 })
+	if strings.Contains(out, "naut devices migrate") {
+		t.Errorf("check suggests migrate for a project with ports:\n%s", out)
+	}
+}
+
+// naut devices render -wiring shows a master's ports, with the note that
+// devices: rows produce them, as comments: what it offers to paste passes
+// wiring.Check on its own, never an iolink-port source written by hand.
+func TestRenderShowsPortsAndWhatItPastesChecks(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		dir := t.TempDir()
+		portsProjectIn(t, dir, "10.0.0.21", members)
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatal("devices add")
+		}
+		var out strings.Builder
+		if code := runDevicesRender([]string{"-wiring", dir}, &out); code != 0 {
+			t.Fatalf("members %v: render exited %d", members, code)
+		}
+		text := out.String()
+		k := strings.Index(text, "\nwirings:\n")
+		n := strings.Index(text, "\n# IO-Link port devices and their masters: produced by devices: rows with ports:")
+		if k < 0 || n < k {
+			t.Fatalf("members %v: no wiring or no ports note:\n%s", members, text)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, "iolink-port") && !strings.HasPrefix(line, "#") {
+				t.Errorf("members %v: an iolink-port line is offered to paste: %q", members, line)
+			}
+		}
+		if !strings.Contains(text[n:], "driver: iolink-port") || !strings.Contains(text[n:], "name: LEVEL1") || !strings.Contains(text[n:], "name: PF1") {
+			t.Errorf("members %v: the ports block does not show the port, its source and its master:\n%s", members, text[n:])
+		}
+		f, err := wiring.Decode("pasted.yaml", []byte(text[k+1:n+1]))
+		if err != nil {
+			t.Fatalf("members %v: the pasteable part does not decode: %v", members, err)
+		}
+		if ps := wiring.Check([]*wiring.File{f}, wiring.Env{}); len(ps) != 0 {
+			t.Errorf("members %v: the pasteable part fails wiring.Check: %v", members, ps)
+		}
+		// And the ports block, pasted as written (uncommented), is refused,
+		// naming the fix.
+		var portsYAML strings.Builder
+		for _, line := range strings.Split(text[n+1:], "\n")[1:] {
+			portsYAML.WriteString(strings.TrimPrefix(line, "#   ") + "\n")
+		}
+		g, err := wiring.Decode("ports.yaml", []byte(portsYAML.String()))
+		if err != nil {
+			t.Fatalf("members %v: the ports block does not decode: %v\n%s", members, err, portsYAML.String())
+		}
+		ps := wiring.Check([]*wiring.File{g}, wiring.Env{})
+		if len(ps) == 0 || !strings.Contains(fmt.Sprint(ps), "devices: row's ports: entry") {
+			t.Errorf("members %v: the ports block pasted by hand: %v", members, ps)
+		}
+	}
+}
+
+// Under naut test the master's virtual twin answers in process, in both
+// modes: the port decodes and checks its identity as on the wire, and the
+// in-process face takes its commands (what reaches the device is pinned on
+// the wire, TestPortDevicesOnTheWireBothModes).
+func TestPortDevicesInNautTestBothModes(t *testing.T) {
+	for _, members := range []bool{false, true} {
+		dir := t.TempDir()
+		portsProjectIn(t, dir, "10.0.0.21", members)
+		if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+			t.Fatal("devices add")
+		}
+		identity := "LEVEL1__Identity"
+		if members {
+			identity = "LEVEL1.Identity"
+		}
+		files := map[string]string{
+			virtdev.FileName: "model: { program: plant.st }\n",
+			"plant.st": "PROGRAM Plant\nPF1_Port1_PdiBytes := '" + portImage + "';\nPF1_Port1_VendorID := 65261;\nPF1_Port1_DeviceID := 1048577;\nPF1_Port1_PdiValid := TRUE;\nEND_PROGRAM\n",
+			"main_test.yaml": `devices: true
+tests:
+  - name: the port reads, arms and sends
+    steps:
+      - advance: 1s
+        expect: { "LEVEL1.Level": -12.5, "` + identity + `": 0 }
+      - given: { Teach: true, Mode: 5, Lock: true }
+        advance: 1s
+`,
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if code := runTest([]string{dir}); code != 0 {
+			t.Errorf("members %v: naut test exited %d", members, code)
+		}
 	}
 }

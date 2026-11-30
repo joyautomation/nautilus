@@ -544,6 +544,12 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		if err := mf.set.MembersRefusal(); err != nil { // what members mode cannot carry yet
 			return fail("%s: %v", mf.name, err)
 		}
+		if ps := mf.set.Ports(); len(ps) > 0 {
+			// Members mode runs port devices (slice 16a), and renaming their
+			// names (<Port>_<item>, __Rearm, __Identity) arrives with 16b.
+			return fail("%s: port device %s (%s port %d): naut devices migrate renames IO-Link port devices' names with slice 16b of #1458; until then set device-commands: members by hand and rename %s_<item> to %s.Cmd.<item>, %s__Rearm to %s.Cmd.Rearm, %s__Identity and __IdentityFault to %s.Identity and .IdentityFault",
+				mf.name, ps[0].Name, ps[0].Master, ps[0].Num, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name)
+		}
 		todo++
 		for _, r := range commandRenames(mf.set) {
 			if !seen[strings.ToLower(r.old)] {

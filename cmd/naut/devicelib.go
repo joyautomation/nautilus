@@ -18,6 +18,7 @@ import (
 
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/devprofile"
+	"github.com/joyautomation/nautilus/wiring"
 	"github.com/joyautomation/nautilus/internal/project"
 )
 
@@ -184,7 +185,57 @@ func renderMembers(w io.Writer, set *devbind.Set) error {
 		return err
 	}
 	fmt.Fprintf(w, "# types (device-commands: members)\n\n%s\n\n# wiring (paste under wirings: and instances:, or into a wiring-files: file)\n\n", strings.TrimSpace(set.TypesSTMembers()))
-	return renderWiring(w, f)
+	paste, ports := splitPortWiring(f, set)
+	if err := renderWiring(w, paste); err != nil {
+		return err
+	}
+	if len(ports.Wirings) == 0 && len(ports.Instances) == 0 {
+		return nil
+	}
+	// IO-Link port devices: their source (iolink-port) is the master's port
+	// adapter, which only a devices: row's ports: set up, so they are shown,
+	// not pasted (wiring.Check refuses them written by hand).
+	fmt.Fprint(w, "\n# IO-Link port devices and their masters: produced by devices: rows with ports: (source driver iolink-port), not pasted; keep those rows\n")
+	var b strings.Builder
+	if err := renderWiring(&b, ports); err != nil {
+		return err
+	}
+	for _, line := range strings.Split(strings.TrimRight(b.String(), "\n"), "\n") {
+		fmt.Fprintf(w, "#   %s\n", line)
+	}
+	return nil
+}
+
+// splitPortWiring parts the rows' wiring into what a project can paste and
+// what only devices: rows with ports: produce: the port wirings and
+// instances, and the instances of the masters they ride (a master pasted
+// without its row would lose its ports).
+func splitPortWiring(f *wiring.File, set *devbind.Set) (paste, ports *wiring.File) {
+	paste, ports = &wiring.File{}, &wiring.File{}
+	masters, portWirings := map[string]bool{}, map[string]bool{}
+	for _, p := range set.Ports() {
+		masters[p.Master] = true
+	}
+	for _, w := range f.Wirings {
+		port := false
+		for _, src := range w.Sources {
+			port = port || src.Driver == wiring.IOLinkPort
+		}
+		if port {
+			portWirings[w.WiringName()] = true
+			ports.Wirings = append(ports.Wirings, w)
+			continue
+		}
+		paste.Wirings = append(paste.Wirings, w)
+	}
+	for _, in := range f.Instances {
+		if masters[in.Name] || portWirings[in.Wiring] {
+			ports.Instances = append(ports.Instances, in)
+			continue
+		}
+		paste.Instances = append(paste.Instances, in)
+	}
+	return paste, ports
 }
 
 // renderSet prints what a device set derives: the types, tags, derived
