@@ -535,6 +535,7 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 		manifests = append(manifests, manifest{n, om.DeviceSet()})
 	}
 	var renames []rename
+	var portOut []devbind.PortOutPath
 	seen := map[string]bool{}
 	todo := 0
 	for _, mf := range manifests {
@@ -551,7 +552,15 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 				mf.name, ps[0].Name, ps[0].Master, ps[0].Num, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name, ps[0].Name)
 		}
 		todo++
+		portOut = append(portOut, mf.set.PortOutPaths()...)
+		noMember := map[string]bool{}
+		for _, p := range mf.set.PortOutPaths() {
+			noMember[strings.ToLower(p.Path)] = true
+		}
 		for _, r := range commandRenames(mf.set) {
+			if noMember[strings.ToLower(r.new)] {
+				continue // no member in members mode (rulings A and B of #1549): told below if used
+			}
 			if !seen[strings.ToLower(r.old)] {
 				seen[strings.ToLower(r.old)] = true
 				renames = append(renames, r)
@@ -588,6 +597,15 @@ func runDevicesMigrate(args []string, w io.Writer) int {
 	files, untracked, err := migratable(dir, skip, tracked)
 	if err != nil {
 		return fail("%v", err)
+	}
+	// A port's process data out written under its command tag has no member
+	// in members mode: said with naut check's words, before anything is
+	// written, so nobody loses it silently.
+	if found := portOutUses(files, portOut); len(found) > 0 {
+		for _, f := range found {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", f.at, f.text)
+		}
+		return fail("%d use(s) of a port's process data out as a master command; nothing was changed", len(found))
 	}
 	ren := renameIndex(renames)
 	isManifest := map[string]bool{}

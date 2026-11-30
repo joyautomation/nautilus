@@ -45,7 +45,11 @@ func portOutWrites(dir string, ds *devbind.Set) []portOutFinding {
 		if err != nil {
 			continue
 		}
-		out = append(out, portOutIn(f.path, string(raw), paths)...)
+		src := string(raw)
+		if ext := strings.ToLower(filepath.Ext(f.path)); ext == ".yaml" || ext == ".yml" {
+			src = blankYAMLComments(src) // a comment that names a path is no write
+		}
+		out = append(out, portOutIn(f.path, src, paths)...)
 	}
 	return out
 }
@@ -57,7 +61,7 @@ func portOutInSource(file, src string, cache map[string][]devbind.PortOutPath) [
 	root := stproject.ProjectRoot(file)
 	paths, ok := cache[root]
 	if !ok {
-		if m, err := project.ReadManifest(os.DirFS(root), ""); err == nil {
+		if m, err := project.ReadManifest(os.DirFS(root), ""); err == nil && m.DeviceSet().Members() {
 			paths = m.DeviceSet().PortOutPaths()
 		}
 		cache[root] = paths
@@ -83,6 +87,61 @@ func portOutIn(file, src string, paths []devbind.PortOutPath) []portOutFinding {
 			}
 			i = at + len(needle)
 		}
+	}
+	return out
+}
+
+// blankYAMLComments turns every YAML comment into spaces, keeping each line's
+// length: a # at a line's start or after whitespace, outside quotes, to the
+// end of its line.
+func blankYAMLComments(src string) string {
+	b := []byte(src)
+	var quote byte
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		switch {
+		case c == '\n':
+			quote = 0
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#' && (i == 0 || b[i-1] == ' ' || b[i-1] == '\t' || b[i-1] == '\n'):
+			for ; i < len(b) && b[i] != '\n'; i++ {
+				b[i] = ' '
+			}
+			i--
+		}
+	}
+	return string(b)
+}
+
+// portOutUses finds, in a tags-mode project about to move to members mode,
+// each use of a port's process data out under its command tag
+// (<Master>_<point>), told in naut check's words.
+func portOutUses(files []projectFile, paths []devbind.PortOutPath) []portOutFinding {
+	if len(paths) == 0 {
+		return nil
+	}
+	tags := make([]devbind.PortOutPath, 0, len(paths))
+	for _, p := range paths {
+		q := p
+		q.Path = strings.Replace(p.Path, ".Cmd.", "_", 1)
+		tags = append(tags, q)
+	}
+	var out []portOutFinding
+	for _, f := range files {
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		src := string(raw)
+		if ext := strings.ToLower(filepath.Ext(f.path)); ext == ".yaml" || ext == ".yml" {
+			src = blankYAMLComments(src)
+		}
+		out = append(out, portOutIn(f.path, src, tags)...)
 	}
 	return out
 }

@@ -63,11 +63,6 @@ func TestPortWiringProduced(t *testing.T) {
 	if len(port.Alarms) != 1 || port.Alarms[0].Member != PortIdentityFault || port.Alarms[0].Priority != "high" || port.Alarms[0].Class != "iolink" {
 		t.Errorf("port alarms %+v, want the identity fault, high, iolink", port.Alarms)
 	}
-	for k := range master.Members {
-		if strings.HasPrefix(k, "Cmd.Port1_Pdo") && k != "Cmd.Port1_PdoU32" {
-			t.Errorf("the master commands %s, which its port drives through the gate", k)
-		}
-	}
 	var in *wiring.Instance
 	for i := range f.Instances {
 		if f.Instances[i].Name == "LEVEL1" {
@@ -90,20 +85,21 @@ func TestPortWiringProduced(t *testing.T) {
 			t.Errorf("types lack %q:\n%s", want, st)
 		}
 	}
-	cmd := st[strings.Index(st, "PEPPERL_FUCHS_ICE3_Cmd : STRUCT"):]
-	cmd = cmd[:strings.Index(cmd, "END_STRUCT")]
-	// Ruling A: no port's process data out or valid flag, listed or free; the
-	// U32 twin is no carrier, still the master's command.
-	if strings.Contains(cmd, "_PdoBytes") || strings.Contains(cmd, "_PdoValid") || !strings.Contains(cmd, "Port2_PdoU32") {
-		t.Errorf("the master's Cmd must leave out every port's pd-out and pd-out-valid and keep the rest:\n%s", cmd)
+	// Rulings A and B of #1549: no port's writable point is a master command,
+	// listed or free (pd-out, its valid flag, the ice3's PdoU32 twin); the
+	// ice3 has no other writable point, so the master has no Cmd at all.
+	if strings.Contains(st, "PEPPERL_FUCHS_ICE3_Cmd") || strings.Contains(st, "Cmd : PEPPERL_FUCHS_ICE3_Cmd") {
+		t.Errorf("the master still has commands:\n%s", st)
 	}
 	for k := range master.Members {
-		if strings.HasPrefix(k, "Cmd.") && (strings.HasSuffix(k, "_PdoBytes") || strings.HasSuffix(k, "_PdoValid")) {
+		if strings.HasPrefix(k, "Cmd.") {
 			t.Errorf("the master's wiring commands %s", k)
 		}
 	}
-	if m, ok := master.Members["Port2_PdoBytes"]; !ok || m.Kind != wiring.From {
-		t.Errorf("a free port's pd-out is still read: %+v", m)
+	for _, k := range []string{"Port2_PdoBytes", "Port1_PdoU32", "Port2_PdoU32", "Port2_PdoValid"} {
+		if m, ok := master.Members[k]; !ok || m.Kind != wiring.From {
+			t.Errorf("a port's %s is no longer read: %+v", k, m)
+		}
 	}
 	if strings.Count(st, "ACME_LEVEL100 : STRUCT") != 1 {
 		t.Errorf("the port type is declared %d times", strings.Count(st, "ACME_LEVEL100 : STRUCT"))
@@ -518,5 +514,55 @@ func TestPortMembersUnseededDropsTheFlag(t *testing.T) {
 	}
 	if _, sent := got["M.Cmd.Port1_PdoBytes"]; sent {
 		t.Error("an image went out before the seed")
+	}
+}
+
+// A port's points are those named with the iolink: block's per-port prefix
+// ("Port{n}_"), and Port1 is not Port10. Members mode lists every writable
+// one of every port as a path naut check names the fix for.
+func TestPortPointsByPrefix(t *testing.T) {
+	s := membersMaster(t, nil)
+	d := s.devices[0]
+	if p := portPrefix(d.prof.IOLink); p != "Port{n}_" {
+		t.Fatalf("prefix %q", p)
+	}
+	for name, want := range map[string]int{"Port1_PdoU32": 1, "Port8_PdoBytes": 8, "Port1_Mode": 1, "Model": 0, "Port10_PdoU32": 0, "Port1": 0} {
+		n, ok := d.portOf(name)
+		if want == 0 && ok || want != 0 && (!ok || n != want) {
+			t.Errorf("portOf(%s) = %d, %v; want %d", name, n, ok, want)
+		}
+	}
+	got := map[string]int{}
+	for _, p := range s.PortOutPaths() {
+		got[p.Path] = p.Port
+	}
+	for _, path := range []string{"M.Cmd.Port1_PdoU32", "M.Cmd.Port3_PdoBytes", "M.Cmd.Port8_PdoValid"} {
+		if got[path] == 0 {
+			t.Errorf("PortOutPaths lacks %s: %v", path, got)
+		}
+	}
+	if len(got) != 24 {
+		t.Errorf("%d paths, want 24 (PdoBytes, PdoU32, PdoValid on 8 ports)", len(got))
+	}
+}
+
+// A master that never answered: the port's items are NotConnected, and the
+// wait for the seed does not make its Identity Stale (the root rolls up to
+// NotConnected, as tags mode reads), only once the master has delivered.
+func TestPortMembersNeverAnsweredIsNotConnected(t *testing.T) {
+	ps := newPorts(membersMaster(t, nil).devices[0].ports)
+	in := map[string]nio.Quality{"M.Port1_PdiBytes": nio.NotConnected, "M.Port1_VendorID": nio.NotConnected, "M.Port1_DeviceID": nio.NotConnected, "M.Port1_PdiValid": nio.NotConnected}
+	ps.take(nio.Values{})
+	q := ps.quality(in, nil)
+	if q["LEVEL1.Level"] != nio.NotConnected {
+		t.Errorf("items %v, want NotConnected", q["LEVEL1.Level"])
+	}
+	if _, said := q["LEVEL1.Identity"]; said {
+		t.Errorf("Identity %v before the master ever answered, want no entry", q["LEVEL1.Identity"])
+	}
+	v := masterVals(levelVendor, levelDevice, levelImage, true) // it answers, no pd-out read yet
+	ps.take(v)
+	if got := ps.quality(map[string]nio.Quality{}, nil)["LEVEL1.Identity"]; got != nio.Stale {
+		t.Errorf("answered, waiting for the seed: Identity %v, want Stale", got)
 	}
 }

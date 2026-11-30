@@ -333,7 +333,7 @@ func (c *checker) both(w *Wiring, path string, m *Member, pos Pos) {
 // ports: set up.
 func (c *checker) portSources(files []*File) {
 	const fix = "an IO-Link port device is a devices: row's ports: entry (its master's row, with ports: { <n>: { name: <device>, iodd: <file> } }), which produces its wiring"
-	portWiring := map[string]bool{}
+	portWiring, portType := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		for i := range f.Wirings {
 			w := &f.Wirings[i]
@@ -343,6 +343,7 @@ func (c *checker) portSources(files []*File) {
 				}
 				if f.Produced {
 					portWiring[ir.NameKey(w.WiringName())] = true
+					portType[ir.NameKey(w.Type)] = true
 					continue
 				}
 				c.add(w.Pos, "source %q: driver %s is the source a devices: row's ports: produce, and it is not written by hand: %s", s, IOLinkPort, fix)
@@ -359,7 +360,7 @@ func (c *checker) portSources(files []*File) {
 			if name == "" {
 				name = in.Type
 			}
-			if portWiring[ir.NameKey(name)] {
+			if portWiring[ir.NameKey(name)] || in.Wiring == "" && portType[ir.NameKey(in.Type)] {
 				c.add(in.Pos, "instance %q: wiring %s is an IO-Link port device's, produced from a devices: row, and an instance of it is not written by hand: %s", in.Name, name, fix)
 			}
 		}

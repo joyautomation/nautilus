@@ -341,12 +341,58 @@ func TestCheckNamesTheFixInADataFile(t *testing.T) {
 	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
 		t.Fatal("devices add")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "raw_test.yaml"), []byte("tests:\n  - name: raw\n    steps:\n      - given: { PF1.Cmd.Port3_PdoValid: true }\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "raw_test.yaml"), []byte("# PF1.Cmd.Port4_PdoBytes in a comment is no write\ntests:\n  - name: raw\n    steps:\n      - given: { PF1.Cmd.Port3_PdoValid: true, PF1.Cmd.Port2_PdoU32: 5 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var code int
 	out := captureStdout(t, func() int { code = runCheck([]string{dir}); return code })
-	if code == 0 || !strings.Contains(out, "raw_test.yaml:4: error: PF1.Cmd.Port3_PdoValid: in device-commands: members a port's process data out is written only by its port device; give port 3 a ports: entry") {
+	if code == 0 || !strings.Contains(out, "raw_test.yaml:5: error: PF1.Cmd.Port3_PdoValid: in device-commands: members a port's process data out is written only by its port device; give port 3 a ports: entry") {
 		t.Errorf("check exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "raw_test.yaml:5: error: PF1.Cmd.Port2_PdoU32: in device-commands: members a port's process data out is written only by its port device; give port 2 a ports: entry") {
+		t.Errorf("a free port's PdoU32 (ruling B) is not told:\n%s", out)
+	}
+	if strings.Contains(out, "Port4_PdoBytes") {
+		t.Errorf("a YAML comment was taken for a write:\n%s", out)
+	}
+}
+
+// naut devices migrate on a project whose master has no ports but whose
+// program writes a port's raw process data out (or the ice3's PdoU32 twin):
+// refused before anything is written, each use told in naut check's words
+// (rulings A and B of #1549), so nobody loses it silently.
+func TestMigrateTellsAPortsRawPdOut(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		project.ManifestName: "name: raw\ntasks: [{ program: main.st, scan: 20ms }]\ndevices:\n  - { name: PF1, profile: pepperl-fuchs-ice3, endpoint: \"10.0.0.21\", points: [\"Port2_*\"] }\n",
+		"main.st":            "PROGRAM Main\nPF1_Port2_PdoBytes := 'ff';\nPF1_Port2_PdoU32 := 5;\nEND_PROGRAM\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
+		t.Fatal("devices add")
+	}
+	git(t, dir, "init", "-q")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-qm", "raw")
+	before, _ := os.ReadFile(filepath.Join(dir, "main.st"))
+	out, code := captureStderr(t, func() int { return runDevicesMigrate([]string{dir}, io.Discard) })
+	if code == 0 {
+		t.Fatal("migrate ran over a port's raw process data out")
+	}
+	for _, want := range []string{
+		"main.st:2: PF1_Port2_PdoBytes: in device-commands: members a port's process data out is written only by its port device; give port 2 a ports: entry",
+		"main.st:3: PF1_Port2_PdoU32: in device-commands: members a port's process data out is written only by its port device; give port 2 a ports: entry",
+		"nothing was changed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("migrate's refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "main.st")); string(after) != string(before) {
+		t.Error("migrate changed the program before refusing")
 	}
 }

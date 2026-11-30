@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/joyautomation/nautilus/devprofile"
 	"github.com/joyautomation/nautilus/wiring"
 )
 
@@ -184,25 +183,22 @@ type PortOutPath struct {
 	Port         int
 }
 
-// PortOutPaths are, in members mode, every such path of every IO-Link
+// PortOutPaths are, as members mode spells them, every such path of every IO-Link
 // master, its ports listed or free: none is a member (the master's Cmd never
 // carries them, ruling A of slice 16), so naut check names the fix where a
-// project writes one. nil in tags mode.
+// project writes one (and naut devices migrate, before a project moves).
 func (s *Set) PortOutPaths() []PortOutPath {
-	if !s.Members() {
+	if s == nil {
 		return nil
 	}
 	var out []PortOutPath
 	for _, d := range s.devices {
-		spec := d.prof.IOLink
-		if spec == nil || spec.PDOut == nil {
-			continue
-		}
-		for n := 1; n <= spec.Ports; n++ {
-			for _, tmpl := range []string{spec.PDOut.Point, spec.PDOutValid} {
-				if tmpl != "" {
-					out = append(out, PortOutPath{Path: portOutKey(d.Name, devprofile.PortPoint(tmpl, n)), Master: d.Name, Port: n})
-				}
+		for _, pt := range d.prof.Points {
+			if !pt.Writable {
+				continue
+			}
+			if n, ok := d.portOf(pt.Name); ok {
+				out = append(out, PortOutPath{Path: portOutKey(d.Name, pt.Name), Master: d.Name, Port: n})
 			}
 		}
 	}

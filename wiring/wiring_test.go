@@ -715,9 +715,15 @@ instances:
 	if ps := Check(produced, Env{}); len(ps) != 0 {
 		t.Errorf("the produced file is refused: %v", ps)
 	}
-	mine := decode(t, "instances:\n  - { name: L2, type: LEVEL, wiring: iolink_LEVEL, params: { master: M, port: 2 } }\n")
-	ps := Check(append(produced, mine...), Env{})
-	if len(ps) != 1 || !strings.Contains(ps[0].Msg, `instance "L2": wiring iolink_LEVEL is an IO-Link port device's`) || !strings.Contains(ps[0].Msg, fix) {
-		t.Errorf("a hand-written instance of a produced port wiring: %v", ps)
+	for what, src := range map[string]string{
+		"naming the wiring":    "instances:\n  - { name: L2, type: LEVEL, wiring: iolink_LEVEL, params: { master: M, port: 2 } }\n",
+		"naming the type only": "instances:\n  - { name: L2, type: LEVEL, params: { master: M, port: 2 } }\n",
+	} {
+		produced := decode(t, portWiring)
+		produced[0].Produced = true
+		ps := Check(append(produced, decode(t, src)...), Env{})
+		if len(ps) != 1 || !strings.Contains(ps[0].Msg, `instance "L2": wiring`) || !strings.Contains(ps[0].Msg, "is an IO-Link port device's") || !strings.Contains(ps[0].Msg, fix) {
+			t.Errorf("a hand-written instance of a produced port wiring, %s: %v", what, ps)
+		}
 	}
 }
