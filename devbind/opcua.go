@@ -96,6 +96,7 @@ func (s *Set) WrapOPCUA(name string, d *opcua.Driver, policy, mode string) (*OPC
 			// unconfirmed (#1545).
 			epoch := func() uint64 { return d.Sessions() + d.Reopens() }
 			w.ports.session, w.ports.sessionAt = epoch, epoch()
+			w.ports.reopens, w.ports.reopensAt = d.Reopens, d.Reopens()
 			w.st.inputs = append(w.st.inputs, w.ports.names()...)
 			w.warnings = append(w.warnings, portWarnings(dev.ports)...)
 		}
@@ -283,6 +284,7 @@ func (s *Set) WrapWiredOPCUA(conn string, d *opcua.Driver) nio.Driver {
 		w.ports.reads, w.ports.forget, w.ports.online = d.Reads, d.ForgetWritten, d.OnlineTagName()
 		epoch := func() uint64 { return d.Sessions() + d.Reopens() }
 		w.ports.session, w.ports.sessionAt = epoch, epoch()
+		w.ports.reopens, w.ports.reopensAt = d.Reopens, d.Reopens()
 		w.st.inputs = append(w.st.inputs, w.ports.names()...)
 		w.warnings = append(w.warnings, portWarnings(dev.ports)...)
 		return w

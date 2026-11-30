@@ -297,6 +297,11 @@ func TestPortMembersSeedFromTheMaster(t *testing.T) {
 	}
 	push := func(v nio.Values) nio.Values {
 		t.Helper()
+		if _, ok := v["LEVEL1.Cmd.Mode"]; !ok && len(drv.got) > 0 {
+			// Mode, once written, rides every push (the runtime's push map),
+			// so it is handed again after an outage forgot it.
+			v = nio.Values{"LEVEL1.Cmd.Mode": int64(2)}
+		}
 		if err := ps.write(drv, v); err != nil {
 			t.Fatal(err)
 		}
@@ -605,4 +610,58 @@ func TestPortOfWithoutASeparator(t *testing.T) {
 			t.Errorf("portOf(%s) = %d, %v; want %d", name, n, ok, want)
 		}
 	}
+}
+
+// Fable's re-check of #1549: a lost session makes the port lower its flag,
+// the driver flushes that before its first read, and the seed then reads the
+// flag false. The false is the port's own lowering, not "nobody's image":
+// the items nobody handed keep what the device holds (85, not 04). A gate
+// that opened again (another leadership) forgets that, as ruled.
+func TestPortMembersOwnLoweringIsNoFalseFlag(t *testing.T) {
+	setup := func(t *testing.T) (*ports, func(online bool, pdo string, valid bool), func() nio.Values, *uint64) {
+		ps := newPorts(membersMaster(t, nil).devices[0].ports)
+		reopens := new(uint64)
+		ps.reopens, ps.reopensAt = func() uint64 { return *reopens }, 0
+		drv := &fakeDriver{}
+		read := func(online bool, pdo string, valid bool) {
+			v := masterVals(levelVendor, levelDevice, levelImage, true)
+			v["M__Online"], v["M.Port1_PdoBytes"], v["M.Port1_PdoValid"] = online, pdo, valid
+			ps.take(v)
+			ps.seed(v, nil)
+		}
+		// Mode, once written, rides every push (the runtime's push map).
+		push := func() nio.Values {
+			_ = ps.write(drv, nio.Values{"LEVEL1.Cmd.Mode": int64(2)})
+			return drv.got[len(drv.got)-1]
+		}
+		read(true, "81", true)
+		_ = ps.write(drv, nio.Values{"LEVEL1.Cmd.Mode": int64(2)}) // baseline; Mode handed
+		if got := push(); got["M.Cmd.Port1_PdoBytes"] != "85" {
+			t.Fatalf("the premise: 85, got %v", got["M.Cmd.Port1_PdoBytes"])
+		}
+		read(true, "85", true)
+		if got := push(); got["M.Cmd.Port1_PdoValid"] != true {
+			t.Fatalf("the premise: the flag up, %v", got["M.Cmd.Port1_PdoValid"])
+		}
+		read(false, "85", true) // the session drops
+		if got := push(); got["M.Cmd.Port1_PdoValid"] != false {
+			t.Fatalf("the premise: the flag lowered, %v", got["M.Cmd.Port1_PdoValid"])
+		}
+		return ps, read, push, reopens
+	}
+	t.Run("a lost session", func(t *testing.T) {
+		_, read, push, _ := setup(t)
+		read(true, "85", false) // back: the master shows the port's own lowering
+		if got := push(); got["M.Cmd.Port1_PdoBytes"] != "85" {
+			t.Errorf("after the outage: pdo %v, want 85 (Teach and Lock kept)", got["M.Cmd.Port1_PdoBytes"])
+		}
+	})
+	t.Run("another leadership", func(t *testing.T) {
+		_, read, push, reopens := setup(t)
+		*reopens++ // a takeover meanwhile: the false may be another writer's
+		read(true, "85", false)
+		if got := push(); got["M.Cmd.Port1_PdoBytes"] != "04" {
+			t.Errorf("after a re-lead over a false flag: pdo %v, want 04 (ruling A(i): nobody's image; Mode was handed)", got["M.Cmd.Port1_PdoBytes"])
+		}
+	})
 }

@@ -545,6 +545,10 @@ type ports struct {
 	forget    func(name string)
 	session   func() uint64
 	sessionAt uint64
+	//   - reopens counts the write gate opening again (a takeover): another
+	//     writer may have been at the master since.
+	reopens   func() uint64
+	reopensAt uint64
 	online    string
 	now       func() time.Time
 }
@@ -607,6 +611,18 @@ func (ps *ports) confirmLocked(vals map[string]any, live bool) {
 	if ps.session != nil {
 		if n := ps.session(); n != ps.sessionAt {
 			down, ps.sessionAt = true, n // a new session: what it holds is unknown
+		}
+	}
+	if ps.reopens != nil {
+		if n := ps.reopens(); n != ps.reopensAt {
+			// Another leadership may have written the master: a flag it shows
+			// false is no longer known to be this port's own lowering.
+			ps.reopensAt = n
+			for _, o := range ps.out {
+				if o != nil {
+					o.lowered = false
+				}
+			}
 		}
 	}
 	for _, o := range ps.out {
@@ -800,6 +816,9 @@ type portOut struct {
 	// slice 16); until then the port sends neither image nor flag.
 	seeded     bool
 	seedWarned bool // the seed's read cannot be decoded: logged once
+	// lowered: this port lowered the flag itself while unseeded, in this
+	// leadership; a false flag the seed then reads is its own (#1549).
+	lowered bool
 	// The confirmation (#1545, ports.confirmLocked): images are those
 	// handed since the port was last armed (the newest last, a few kept).
 	// shownAny: a fresh read of the master's pd-out showed one of them, and
@@ -953,6 +972,10 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		o.started, o.asked = true, false
 		if o.outValidC != "" && o.valid {
 			into[o.outValidC], o.valid, o.drop = false, false, false
+			// This port lowered it over the image it had confirmed: a false
+			// flag read back after the reconnect is its own, not a sign the
+			// image is nobody's (the seed takes the image then).
+			o.lowered = true
 		}
 		return first
 	}

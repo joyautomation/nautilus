@@ -111,7 +111,7 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 			if o.seeded {
 				slog.Info("iolink: the master's session is down: the port sends nothing until its process data out is read again", "port", o.Name, "master", o.Master, "number", o.Num)
 			}
-			o.seeded = false
+			o.unseed() // what was handed and seeded in the session is nobody's now
 			continue
 		}
 		if o.seeded || !online {
@@ -127,7 +127,9 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 		if o.outValidM != "" {
 			// An image under a flag that reads false is nobody's live
 			// output (a run that ended in a fault left it): the items nobody
-			// handed are the gate's zero, as a cold start in tags mode. A
+			// handed are the gate's zero, as a cold start in tags mode;
+			// unless this port lowered the flag itself in this leadership
+			// (lowered: a lost session), when the image is its own. A
 			// profile with no flag point cannot tell, and seeds from the read.
 			valid, said := vals[o.outValidM].(bool)
 			if !said {
@@ -136,7 +138,7 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 			if qq, ok := q[o.outValidM]; ok && qq != nio.Good {
 				continue
 			}
-			if !valid {
+			if !valid && !o.lowered {
 				o.seeded, o.seedWarned = true, false
 				continue
 			}
@@ -168,6 +170,6 @@ func (ps *ports) seed(vals map[string]any, q map[string]nio.Quality) {
 				slog.Warn("iolink: a process data out item read back does not fit; it stays unset", "port", o.Name, "item", i, "reason", err.Error())
 			}
 		}
-		o.seeded, o.seedWarned = true, false
+		o.seeded, o.seedWarned, o.lowered = true, false, false
 	}
 }
