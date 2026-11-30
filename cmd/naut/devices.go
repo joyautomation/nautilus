@@ -41,6 +41,11 @@ Usage:
                                  With device-commands: members, or -wiring, the
                                  types and the struct wiring (YAML to paste into
                                  nautilus.yaml to leave the profile) instead
+  naut devices migrate [-dry-run] [dir]
+                                 switch the rows from command tags (PUMP_ControlWord)
+                                 to Cmd members (PUMP.Cmd.ControlWord): sets
+                                 device-commands: members and rewrites every use, by
+                                 token; refuses a dirty git tree; -dry-run shows it
   naut devices up [dir]          start every virtual device (below) on its wire
                                  face and run the simulators and process model
                                  until ctrl-c
@@ -106,6 +111,8 @@ func runDevices(args []string) int {
 		return runDevicesShow(args[1:], os.Stdout)
 	case "lint":
 		return runDevicesLint(args[1:], os.Stdout)
+	case "migrate":
+		return runDevicesMigrate(args[1:], os.Stdout)
 	case "help", "-h", "--help":
 		fmt.Print(devicesUsage)
 		return 0

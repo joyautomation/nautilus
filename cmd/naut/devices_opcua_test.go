@@ -346,6 +346,16 @@ func TestDevicesOPCUARowCheckSaysTheSameInMembersMode(t *testing.T) {
 	if !strings.Contains(tags, "binds by namespace index 1") || strings.Count(tags, "warning") < 3 {
 		t.Fatalf("the premise: tags mode warns of the index and the security:\n%s", tags)
 	}
+	// Tags mode also says once that Cmd members are the way forward; members
+	// mode has nothing to say of the kind.
+	var kept []string
+	for _, l := range strings.Split(tags, "\n") {
+		if !strings.Contains(l, "naut devices migrate") {
+			kept = append(kept, l)
+		}
+	}
+	tags = strings.Join(kept, "\n")
+	tags = strings.Replace(tags, "4 warning(s)", "3 warning(s)", 1)
 	if tags != members {
 		t.Errorf("naut check differs:\n tags:\n%s\n members:\n%s", tags, members)
 	}

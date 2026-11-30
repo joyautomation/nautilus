@@ -124,10 +124,11 @@ func TestDevicesProjectChecks(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check exited %d:\n%s", code, out)
 	}
-	// (a project with devices and no alarms: gets its own warning; this one
-	// is about dead outputs)
+	// (a project with devices and no alarms: gets its own warning, and one
+	// that still makes command tags the migrate hint; this one is about dead
+	// outputs)
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "warning:") && !strings.Contains(line, "no alarms: section") {
+		if strings.Contains(line, "warning:") && !strings.Contains(line, "no alarms: section") && !strings.Contains(line, "naut devices migrate") {
 			t.Errorf("a device's unwritten command tags are not dead outputs:\n%s", out)
 		}
 	}
