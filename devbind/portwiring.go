@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/devprofile"
-	"github.com/joyautomation/nautilus/wiring"
 )
 
 // IO-Link port devices in members mode (#1458 slice 16, design §12): each
@@ -58,121 +57,6 @@ func (p *portDev) portMemberRefusal() error {
 
 // portWiringName is the name of the wiring of a port type.
 func portWiringName(typ string) string { return "iolink_" + typ }
-
-// wiring is the wiring of the port's IODD type: every port of that type,
-// on any master, uses it, so the master and the port are params.
-func (p *portDev) wiring(name string) wiring.Wiring {
-	w := wiring.Wiring{
-		Pos:    wiring.Pos{File: fmt.Sprintf("devices: %s port %d", p.Master, p.Num)},
-		Name:   name,
-		Type:   p.dev.TypeName,
-		Params: map[string]wiring.Param{"master": {}, "port": {}},
-		Sources: map[string]wiring.Source{portSource: {
-			Driver: wiring.IOLinkPort,
-			Keys:   map[string]any{"master": "{master}", "port": "{port}"},
-		}},
-		Members: map[string]wiring.Member{},
-	}
-	from := func(item, unit, desc string) {
-		w.Members[item] = wiring.Member{Kind: wiring.From, Source: portSource, Addr: map[string]any{"item": item}, Unit: unit, Desc: desc}
-	}
-	for _, m := range p.dev.Members {
-		from(m.Name, m.Unit, m.Desc)
-	}
-	from(PortIdentity, "", "identity check (0 Ok, 1 NoDevice, 2 WrongDevice, 3 Unchecked, 4 AwaitingRearm)")
-	from(PortIdentityFault, "", "wrong, missing or unconfirmed device on the port (true until the port is re-armed)")
-	if p.dev.Out != nil {
-		for _, c := range p.dev.Commands {
-			w.Members[CmdGroup+"."+c.Name] = wiring.Member{
-				Kind: wiring.To, Source: portSource, Addr: map[string]any{"item": c.Name}, Unit: c.Unit, Desc: c.Desc,
-			}
-		}
-		w.Members[CmdGroup+"."+PortRearm] = wiring.Member{
-			Kind: wiring.To, Source: portSource, Addr: map[string]any{"item": PortRearm}, Event: true,
-			Desc: "pulse to let the port send its process data out, after the controller starts or the device on the port is swapped",
-		}
-	}
-	w.Alarms = []wiring.AlarmRule{{
-		Member:   PortIdentityFault,
-		Name:     "{name}: wrong, missing or unconfirmed device on {master} port {port}",
-		Priority: "high",
-		Class:    "iolink",
-		Notes:    "The IO-Link identity check: the device on the port is not the one its IODD describes, or the port has not been re-armed since the controller started or the device went wrong (docs/design/iolink.md §6.2). Its process data out is held back; pulse the port's Cmd.Rearm once the device is confirmed.",
-	}}
-	return w
-}
-
-// instance is the port as an instance of its type's wiring.
-func (p *portDev) instance(wiringName string) wiring.Instance {
-	return wiring.Instance{
-		Name: p.Name, Type: p.dev.TypeName, Wiring: wiringName,
-		Desc:   fmt.Sprintf("%s port %d: %s", p.Master, p.Num, p.dev.IODD.Identity.DeviceName),
-		Params: map[string]any{"master": p.Master, "port": p.Num},
-		Pos:    wiring.Pos{File: fmt.Sprintf("devices: %s port %d", p.Master, p.Num)},
-	}
-}
-
-// portTypesST renders the port types members mode declares: the IODD's
-// items, Identity and IdentityFault, and Cmd (the process data out items and
-// Rearm) for a port with process data out. "" with no ports.
-func (s *Set) portTypesST() string {
-	byName := map[string]*portDev{}
-	var names []string
-	for _, d := range s.devices {
-		for _, p := range d.ports {
-			if _, ok := byName[p.dev.TypeName]; ok {
-				continue
-			}
-			byName[p.dev.TypeName] = p
-			names = append(names, p.dev.TypeName)
-		}
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	b.WriteString("(* The struct types of this project's IO-Link port devices (devices: ports:),\n" +
-		"   from the IODDs it vendored in iodd/. Derived when the project loads. *)\n")
-	b.WriteString("TYPE\n")
-	line := func(name, typ, desc string) {
-		fmt.Fprintf(&b, "    %s : %s;", name, strings.ToUpper(typ))
-		if d := commentST(desc); d != "" {
-			fmt.Fprintf(&b, " (* %s *)", d)
-		}
-		b.WriteString("\n")
-	}
-	for _, n := range names {
-		p := byName[n]
-		if p.dev.Out != nil {
-			fmt.Fprintf(&b, "  %s_Cmd : STRUCT\n", n)
-			for _, c := range p.dev.Commands {
-				line(c.Name, c.Type, c.Desc)
-			}
-			line(PortRearm, "BOOL", "pulse to let the port send its process data out")
-			b.WriteString("  END_STRUCT;\n")
-		}
-		fmt.Fprintf(&b, "  %s : STRUCT\n", n)
-		for _, m := range p.dev.Members {
-			line(m.Name, m.Type, m.Desc)
-		}
-		line(PortIdentity, "INT", "0 Ok, 1 NoDevice, 2 WrongDevice, 3 Unchecked, 4 AwaitingRearm")
-		line(PortIdentityFault, "BOOL", "wrong, missing or unconfirmed device")
-		if p.dev.Out != nil {
-			fmt.Fprintf(&b, "    %s : %s_Cmd;\n", CmdGroup, n)
-		}
-		b.WriteString("  END_STRUCT;\n")
-	}
-	b.WriteString("END_TYPE\n")
-	return b.String()
-}
-
-// commentST makes text safe inside an ST comment.
-func commentST(s string) string {
-	s = strings.ReplaceAll(s, "*)", "* )")
-	s = strings.ReplaceAll(s, "(*", "( *")
-	return strings.Join(strings.Fields(s), " ")
-}
 
 // PortCommandKey is a port's process data out item (or Rearm, PortRearm)
 // as members mode spells it: <Port>.Cmd.<item>.

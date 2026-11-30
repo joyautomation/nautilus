@@ -84,6 +84,9 @@ func (s *Set) MembersRefusal() error {
 		return nil
 	}
 	for _, d := range s.devices {
+		if err := portsMembersRefusal(d); err != nil {
+			return err
+		}
 		for _, p := range d.ports {
 			if err := p.portMemberRefusal(); err != nil {
 				return err
