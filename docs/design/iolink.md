@@ -343,8 +343,8 @@ not safe, and a port with process data out is **armed explicitly**
   project that wrote it still loads, but nothing pushed under it is sent; a
   value other than its type's zero makes the tag Bad and is logged once
   with the fix (with the count of ignored writes when it goes back to
-  zero), and `naut check` warns where a program assigns it (an error from
-  the next minor). In members mode it is no command at all;
+  zero); the `naut check` warning for a program that assigns it arrives in
+  v0.24;
 - an armed port sends the program's **current** value of every item (the
   image first and, where there is one, `pd-out-valid` true only once a
   read of the master's own pd-out point, answered after the image was
