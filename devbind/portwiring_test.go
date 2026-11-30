@@ -239,6 +239,9 @@ func TestPortMembersOutputsFollowTheGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	image("press", got, "8b", false)
+	shown := masterVals(levelVendor, levelDevice, levelImage, true)
+	shown["M__Online"], shown["M.Port1_PdoBytes"] = true, "8b" // the master shows it (#1545)
+	ps.take(shown)
 	got, _ = push(nio.Values{}) // nothing written this scan: absent is unchanged
 	image("flag", got, "8b", true)
 
@@ -342,6 +345,7 @@ func TestPortMembersSeedFromTheMaster(t *testing.T) {
 	if got["M.Cmd.Port1_PdoBytes"] != "85" {
 		t.Errorf("after the seed: pdo %v, want 85 (the device's Teach and Lock, the program's Mode)", got["M.Cmd.Port1_PdoBytes"])
 	}
+	read(true, "85") // the master shows the image (#1545)
 	if got = push(nio.Values{}); got["M.Cmd.Port1_PdoValid"] != true {
 		t.Errorf("the flag after the image: %v", got["M.Cmd.Port1_PdoValid"])
 	}

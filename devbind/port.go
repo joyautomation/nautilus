@@ -709,8 +709,12 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 		if out == nil {
 			out = map[string]nio.Quality{}
 		}
-		if q, said := out[o.Name]; !said || q == nio.Good {
-			out[o.Name] = nio.Stale
+		key := o.Name // tags mode: the port's struct tag
+		if o.members {
+			key = o.identityKey() // members mode: its Identity, as while waiting for the seed
+		}
+		if q, said := out[key]; !said || q == nio.Good {
+			out[key] = nio.Stale
 		}
 	}
 	return out
