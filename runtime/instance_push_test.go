@@ -746,6 +746,87 @@ func TestPushUnforceOfAProgramWrittenCommand(t *testing.T) {
 	wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 25.0)
 }
 
+// Each way a force goes (one of several released, an object force, a
+// force of the whole instance, UnforceAll): the released leaf goes out with
+// its own value, a leaf still forced keeps the forced one, and a leaf the
+// force never named is never sent (Fable's review of #1537).
+func TestPushReleaseEveryWay(t *testing.T) {
+	t.Run("one of two", func(t *testing.T) {
+		p := newPushRig(t, "", pumpDef(), false)
+		p.r.Scan()
+		if err := p.r.Tags().Force("P101.Cmd.Start", true); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.r.Tags().Force("P101.Cmd.SpeedRef", 40.0); err != nil {
+			t.Fatal(err)
+		}
+		p.r.Scan()
+		p.r.Tags().Unforce("P101.Cmd.Start")
+		p.r.Scan()
+		wantHanded(t, p.d.last(t), "P101.Cmd.Start", false)
+		wantHanded(t, p.d.last(t), "P101.Cmd.SpeedRef", 40.0)
+		wantAbsent(t, p.d.last(t), "P101.Cmd.Stop")
+	})
+	for _, c := range []struct{ name, addr string }{{"object", "P101.Cmd"}, {"whole instance", "P101"}} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newPushRig(t, "", pumpDef(), false)
+			p.r.Scan()
+			v := any(map[string]any{"Start": true})
+			if c.addr == "P101" {
+				v = map[string]any{"Cmd": map[string]any{"Start": true}}
+			}
+			if err := p.r.Tags().Force(c.addr, v); err != nil {
+				t.Fatal(err)
+			}
+			p.r.Scan()
+			wantHanded(t, p.d.last(t), "P101.Cmd.Start", true)
+			p.r.Tags().Unforce(c.addr)
+			p.r.Scan()
+			wantHanded(t, p.d.last(t), "P101.Cmd.Start", false)
+			wantAbsent(t, p.d.last(t), "P101.Cmd.Stop", "P101.Cmd.SpeedRef")
+		})
+	}
+	t.Run("UnforceAll", func(t *testing.T) {
+		p := newPushRig(t, "", pumpDef(), false)
+		p.r.Scan()
+		if err := p.r.Tags().Force("P101.Cmd.Start", true); err != nil {
+			t.Fatal(err)
+		}
+		p.r.Scan()
+		p.r.Tags().UnforceAll()
+		p.r.Scan()
+		wantHanded(t, p.d.last(t), "P101.Cmd.Start", false)
+		wantAbsent(t, p.d.last(t), "P101.Cmd.SpeedRef")
+	})
+}
+
+// An event: command forced TRUE and released goes out TRUE, then FALSE,
+// once each: a later ask re-sends neither.
+func TestPushEventForceRelease(t *testing.T) {
+	p := newPushRig(t, "", pumpDef(), false)
+	p.r.Scan()
+	p.r.Scan()
+	if err := p.r.Tags().Force("P101.Cmd.Stop", true); err != nil {
+		t.Fatal(err)
+	}
+	n := p.d.count()
+	p.r.Scan()
+	p.r.Tags().Unforce("P101.Cmd.Stop")
+	p.r.Scan()
+	p.d.ask()
+	p.r.Scan()
+	p.r.Scan()
+	got := p.d.since(n, "P101.Cmd.Stop")
+	if len(got) < 2 || got[0] != true || got[1] != false {
+		t.Fatalf("pushes of Cmd.Stop = %v, want TRUE then FALSE", got)
+	}
+	for _, v := range got[2:] {
+		if v == true {
+			t.Errorf("a released event was pulsed again: %v", got)
+		}
+	}
+}
+
 // The parameter import's all-or-nothing write is a write too.
 func TestPushWriteSetIsAWrite(t *testing.T) {
 	p := newPushRig(t, "", pumpDef(), false)

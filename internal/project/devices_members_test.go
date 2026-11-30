@@ -596,10 +596,10 @@ func TestDeviceCommandsMembersWriteLikeTags(t *testing.T) {
 			// (0) back, in both modes (naut-lead's ruling, 11-29).
 			"force then release": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, drive *slave.Unit, _ *slave.Server, cmd func(string) string) map[string]string {
 				ferr := rt.Tags().Force(cmd("ControlWord"), int64(0x047F))
-				time.Sleep(300 * time.Millisecond)
+				eventually(t, mode+": the forced command reaches the device", func() bool { return drive.Holding(0) == 0x047F })
 				forced := drive.Holding(0)
 				rt.Tags().Unforce(cmd("ControlWord"))
-				time.Sleep(300 * time.Millisecond)
+				eventually(t, mode+": the released command's own value reaches the device", func() bool { return drive.Holding(0) == 0 })
 				return map[string]string{"error": fmt.Sprint(ferr), "forced": fmt.Sprint(forced), "released": fmt.Sprint(drive.Holding(0))}
 			}},
 			"device stops answering": {"PROGRAM Main\nEND_PROGRAM\n", func(rt *runtime.Runtime, _ *slave.Unit, srv *slave.Server, _ func(string) string) map[string]string {
