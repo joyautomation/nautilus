@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/virtdev"
@@ -110,8 +114,18 @@ func (p portsRun) setDev(t *testing.T, path string, v any) {
 // against it.
 func startPorts(t *testing.T, members bool) (portsRun, *project.Project) {
 	t.Helper()
+	return startPortsWith(t, members, nil)
+}
+
+// startPortsWith is startPorts with tweak applied to the project after each
+// write of it (nil: none).
+func startPortsWith(t *testing.T, members bool, tweak func(dir string)) (portsRun, *project.Project) {
+	t.Helper()
 	dir := t.TempDir()
 	portsProjectIn(t, dir, "10.0.0.21", members)
+	if tweak != nil {
+		tweak(dir)
+	}
 	if code := runDevicesAdd([]string{"pepperl-fuchs-ice3", dir}, io.Discard); code != 0 {
 		t.Fatalf("naut devices add exited %d", code)
 	}
@@ -137,6 +151,9 @@ func startPorts(t *testing.T, members bool) (portsRun, *project.Project) {
 	pr.setDev(t, "PF1_Port1_PdiValid", true)
 
 	portsProjectIn(t, dir, run.Endpoints[0].Listen, members)
+	if tweak != nil {
+		tweak(dir)
+	}
 	proj, err := project.Load(os.DirFS(dir), "")
 	if err != nil {
 		t.Fatal(err)
@@ -181,5 +198,79 @@ func TestPortSendsItsFlagWithTheProgramStandingStill(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if pr.pdoValid() {
 		t.Error("the flag came back for a wrong device")
+	}
+}
+
+// #1550, on the wire: a v0.23.0 project whose program writes the ice3's
+// PdoU32 twin next to a port device still loads and runs; nothing it writes there reaches the master, the
+// tag reads Bad, and the log names the fix. The port's gate still drives
+// the port.
+func TestPortTwinWriteIsDroppedOnTheWire(t *testing.T) {
+	var logged strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&twinLog{w: &logged}, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	twin := func(dir string) {
+		y, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+		y = []byte(strings.Replace(string(y), "tags:\n", "tags:\n  - { name: Twin, role: setpoint, type: UDINT, init: 0 }\n", 1))
+		if err := os.WriteFile(filepath.Join(dir, project.ManifestName), y, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m, _ := os.ReadFile(filepath.Join(dir, "main.st"))
+		m = []byte(strings.Replace(string(m), "END_PROGRAM", "PF1_Port1_PdoU32 := Twin;\nEND_PROGRAM", 1))
+		if err := os.WriteFile(filepath.Join(dir, "main.st"), m, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr, _ := startPortsWith(t, false, twin)
+	waitFor(t, "the gate still drives the port", func() bool { return pr.pdo() == "00" && pr.pdoValid() })
+	if err := pr.rt.Tags().SetPath("Twin", int64(5)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the twin reads Bad", func() bool { return pr.rt.TagQuality("PF1_Port1_PdoU32") == nio.Bad })
+	time.Sleep(300 * time.Millisecond)
+	if v, _ := pr.dev.ReadPath("PF1_Port1_PdoU32"); v != int64(0) && v != uint32(0) {
+		if iv, ok := v.(ir.Value); !ok || iv.I != 0 {
+			t.Errorf("the twin's write reached the master: %v", v)
+		}
+	}
+	if !strings.Contains(logged.String(), "so this write is ignored and never reaches the master (#1550)") {
+		t.Errorf("the log does not name the fix:\n%s", logged.String())
+	}
+}
+
+// twinLog serialises a log handler's writes for a test to read.
+type twinLog struct {
+	mu sync.Mutex
+	w  *strings.Builder
+}
+
+func (l *twinLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// #1550, the gate's own names: a v0.23.0 project that declared
+// PF1_Port1_PdoBytes itself (as an output tag) and writes it still loads; its writes never reach the master while the
+// port's gate owns the point, the tag reads Bad, and the gate's image is
+// what the master holds.
+func TestPortDeclaredGateNameLoadsAndIsDropped(t *testing.T) {
+	declare := func(dir string) {
+		y, _ := os.ReadFile(filepath.Join(dir, project.ManifestName))
+		y = []byte(strings.Replace(string(y), "tags:\n", "tags:\n  - { name: PF1_Port1_PdoBytes, role: output, type: STRING, init: '' }\n", 1))
+		if err := os.WriteFile(filepath.Join(dir, project.ManifestName), y, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr, _ := startPortsWith(t, false, declare)
+	waitFor(t, "the gate drives the port", func() bool { return pr.pdo() == "00" && pr.pdoValid() })
+	if err := pr.rt.Tags().SetPath("PF1_Port1_PdoBytes", "ff"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the declared tag reads Bad", func() bool { return pr.rt.TagQuality("PF1_Port1_PdoBytes") == nio.Bad })
+	time.Sleep(300 * time.Millisecond)
+	if pr.pdo() != "00" {
+		t.Errorf("the project's own write reached the master: %s", pr.pdo())
 	}
 }
