@@ -133,8 +133,18 @@ is sent again (a level). On top of that:
 
 - **Written per leadership.** A command that nothing has written since the
   start (or the takeover) is not sent, whatever it holds. Its initial value
-  is a seed for the program, never a command. The program usually writes
-  its commands on its first scan, so they go out as before.
+  is a seed for the program, never a command, unless a force on it is
+  released (below). The program usually writes its commands on its first
+  scan, so they go out as before.
+- **A [force](/guides/forcing/) counts as a write.** The forced value goes
+  out, and when the force is released the command's own value goes out
+  (what it holds with no force: the last write, else an adopted read-back,
+  else its initial value), as for a forced output tag, so the device never
+  keeps a value the member no longer reads. Two exceptions: an `event:`
+  command is never pressed by a release (forced FALSE after a press, it
+  stays FALSE at the device, and a forced TRUE released goes back to
+  FALSE), and a command whose read-back has never arrived since the start
+  sends nothing on release, nor when the device answers.
 - **`event: true`** marks a BOOL command that must never be sent twice (a
   reset, a pulse; a number is refused, since no value of it is always safe
   to send late): its first value after a start, a takeover or a gate that
@@ -237,7 +247,8 @@ members:
   naming the member.
 - **`WRITTEN(<path>)`** is TRUE once the `to:` member at path has been
   written since the start or the takeover, by the program, an API, OPC UA
-  or Sparkplug write, or a force (while the force holds). An adopted
+  or Sparkplug write, or a force: a force counts as a write; after release
+  the member's own value has been sent, so WRITTEN stays TRUE. An adopted
   read-back is no write. It is for a read-back of another type, which is
   not adopted:
 
