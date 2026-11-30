@@ -428,3 +428,23 @@ points:
 		t.Errorf("the diff does not show the event:\n%s", d)
 	}
 }
+
+// A profile valid in tags mode that has no wiring (a param named like one the
+// wiring layer fills in) still updates: its produced text says so and
+// compares the rest.
+func TestUpdateOfAProfileWithNoWiring(t *testing.T) {
+	files := profileFiles{"x.yaml": []byte(`profile: x
+protocol: modbus
+docs: [{ id: d, title: t }]
+params: { desc: foo }
+points:
+  - { name: A, type: UINT, table: holding, address: 0, doc: d }
+`)}
+	out, _, err := files.produced("x")
+	if err != nil {
+		t.Fatalf("update of a tags-mode profile fails: %v", err)
+	}
+	if !strings.Contains(out, "# no wiring:") {
+		t.Errorf("the produced text does not say there is no wiring:\n%s", out)
+	}
+}

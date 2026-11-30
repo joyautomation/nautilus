@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/joyautomation/nautilus/devbind"
+	"github.com/joyautomation/nautilus/devprofile"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/wiring"
@@ -47,8 +48,17 @@ func TestRenderedWiringDecodesToTheProducedWiring(t *testing.T) {
 			fsys := fstest.MapFS{}
 			raw, _ := os.ReadFile("../../devprofile/profiles/" + e.Name())
 			fsys["profiles/"+e.Name()] = &fstest.MapFile{Data: raw}
-			set, err := devbind.Resolve(fsys, []devbind.Device{{Name: "DEV", Profile: id, Endpoint: "192.0.2.5", Desc: "A device: with, odd 'chars' {x}",
-				OfflineAlarm: &devbind.OfflineAlarm{Priority: "low", OnDelay: "30s"}}})
+			row := devbind.Device{Name: "DEV", Profile: id, Endpoint: "192.0.2.5", Desc: "A device: with, odd 'chars' {x}",
+				OfflineAlarm: &devbind.OfflineAlarm{Priority: "low", OnDelay: "30s"}}
+			if p, err := devprofile.ParseProfile(raw, e.Name()); err == nil {
+				if p.Protocol == devprofile.ProtoOPCUA {
+					row.Driver = "a-section" // a driver: section: its own wiring name and source
+				}
+				for k := range p.Params {
+					row.Params = map[string]string{k: "Other: value"} // a params override
+				}
+			}
+			set, err := devbind.Resolve(fsys, []devbind.Device{row})
 			if err != nil {
 				t.Fatal(err)
 			}

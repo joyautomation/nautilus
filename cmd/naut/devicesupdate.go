@@ -87,7 +87,9 @@ func (f profileFiles) produced(id string) (string, *devprofile.Profile, error) {
 	// only that (an event: point, a Cmd's readback) is a difference.
 	b.WriteString("\n# wiring\n\n")
 	if err := renderMembers(&b, set); err != nil {
-		return "", nil, err
+		// A profile valid in tags mode may have no wiring (a param named like
+		// one the wiring layer fills in): say so, and compare the rest.
+		fmt.Fprintf(&b, "# no wiring: %v\n", err)
 	}
 	ps := set.Profiles()
 	if len(ps) != 1 {
