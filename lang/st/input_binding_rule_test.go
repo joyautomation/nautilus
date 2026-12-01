@@ -95,3 +95,20 @@ func TestInOutNeedsTheSameWidth(t *testing.T) {
 		t.Errorf("same widths: %v", err)
 	}
 }
+
+// #1568: a REAL := DINT * 1.0 is refused because the DINT made the
+// arithmetic LREAL; the refusal names the DINT_TO_REAL step, not
+// LREAL_TO_REAL. An LREAL operand still names LREAL_TO_REAL.
+func TestRealFromWideIntegerArithmeticNamesTheIntegerStep(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"r := d * 1.0;", "write DINT_TO_REAL(…) on the DINT operand"},
+		{"r := (d + 1) / 2.0;", "write DINT_TO_REAL(…) on the DINT operand"},
+		{"r := lr * 1.0;", "write LREAL_TO_REAL(…)"},
+		{"r := lr * d;", "write LREAL_TO_REAL(…)"},
+	} {
+		_, err := lowerSrc("PROGRAM P\nVAR d : DINT; l : LINT; r : REAL; lr : LREAL; END_VAR\n" + tc.body + "\nEND_PROGRAM")
+		if err == nil || !strings.HasSuffix(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to end %q", tc.body, err, tc.want)
+		}
+	}
+}

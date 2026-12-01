@@ -1971,7 +1971,47 @@ func realRule(t *ir.Type, v ir.Expr) error {
 	if from == to || ir.ImplicitRealConversion(from, to) {
 		return nil
 	}
+	// REAL := d * 1.0 with d a DINT: the DINT made the arithmetic LREAL,
+	// so the step to write is DINT_TO_REAL on it (#1568).
+	if from == "LREAL" && to == "REAL" {
+		if name := lrealFromInteger(v); name != "" {
+			return fmt.Errorf("cannot assign LREAL to REAL implicitly; write %s_TO_REAL(…) on the %s operand", name, name)
+		}
+	}
 	return fmt.Errorf("cannot assign %s to %s implicitly; write %s_TO_%s(…)", from, to, from, to)
+}
+
+// lrealFromInteger names the integer type that made arithmetic v an LREAL
+// (a DINT beside a REAL), or "" when an LREAL operand did or v is not
+// arithmetic. A widened integer is itself arithmetic (d + 0.0), so the
+// walk goes through every BinOp.
+func lrealFromInteger(v ir.Expr) string {
+	b, ok := v.(*ir.BinOp)
+	if !ok {
+		return ""
+	}
+	name := ""
+	for _, o := range []ir.Expr{b.L, b.R} {
+		ot := o.ExprType()
+		if _, inner := o.(*ir.BinOp); inner {
+			n := lrealFromInteger(o)
+			if n == "" && ot != nil && ot.Name == "LREAL" {
+				return ""
+			}
+			if n != "" {
+				name = n
+			}
+			continue
+		}
+		switch {
+		case ot == nil:
+		case ot.Kind == ir.TypeReal && ot.Name == "LREAL":
+			return ""
+		case ot.IsInteger() && ot.Name != "" && !ir.ImplicitRealConversion(ot.Name, "REAL"):
+			name = ot.Name
+		}
+	}
+	return name
 }
 
 // builtinFB reports a standard function block (TON, CTU, PID, ...), whose
