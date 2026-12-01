@@ -137,3 +137,30 @@ test('a tag other than docs or playground is dropped', () => {
 	e.tags = { app: SECRET };
 	assert.equal(scrubEvent(e, { base: BASE }).tags, undefined);
 });
+
+test('a kind tag is kept only when it is one of the playground failure kinds (#1600)', () => {
+	for (const kind of ['startup', 'wasm-exit', 'hmi-worker']) {
+		const e = raw();
+		e.tags = { app: 'playground', kind, other: SECRET };
+		assert.deepEqual(scrubEvent(e, { base: BASE }).tags, { app: 'playground', kind });
+	}
+	const e = raw();
+	e.tags = { app: 'playground', kind: SECRET };
+	assert.deepEqual(scrubEvent(e, { base: BASE }).tags, { app: 'playground' });
+	e.tags = { kind: 'wasm-exit' };
+	assert.deepEqual(scrubEvent(e, { base: BASE }).tags, { kind: 'wasm-exit' });
+});
+
+test("an engine stop is sent only as the page reported it, never as a stray rejection (#1600)", () => {
+	const stop = () => {
+		const e = raw();
+		e.exception = { values: [{ type: 'NautWasmExit', value: `naut.wasm stopped (exit code 2): panic: ${SECRET}` }] };
+		return e;
+	};
+	const stray = stop();
+	stray.tags = { app: 'playground' };
+	assert.equal(scrubEvent(stray, { base: BASE }), null);
+	const own = stop();
+	own.tags = { app: 'playground', kind: 'wasm-exit' };
+	assert.equal(scrubEvent(own, { base: BASE }).tags.kind, 'wasm-exit');
+});

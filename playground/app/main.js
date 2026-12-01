@@ -69,7 +69,7 @@ import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import TextMateWorker from '@codingame/monaco-vscode-textmate-service-override/worker?worker';
 import extHostWorkerUrl from '@codingame/monaco-vscode-api/vscode/vs/workbench/api/worker/extensionHostWorkerMain?worker&url';
 
-import { Playground } from '../src/client.js';
+import { Playground, publicExitMessage } from '../src/client.js';
 import { serveBridge } from '../src/bridge.js';
 import { EngineFileSystem } from './engineFs.js';
 import { NautShellBackend } from './nautShell.js';
@@ -96,6 +96,18 @@ self.MonacoEnvironment = {
 
 const splash = document.getElementById('splash');
 const say = (t) => splash && (splash.querySelector('p').textContent = t);
+// Failures that are not uncaught errors, for the site's error reporter
+// (website/src/errors, #1600): it drains this list whenever it loads. With
+// no reporter (any host but the docs site) it is only a list in the page.
+// Once each: a stop after startup also fails the start's waiting call.
+// The message is ours to choose, never a raw one (#1600): see the callers.
+const reported = new Set();
+const reportError = (kind, message) => {
+	if (reported.has(kind + '\n' + message)) return;
+	reported.add(kind + '\n' + message);
+	(window.nautilusErrors ||= []).push({ kind, message });
+};
+
 const fail = (t) => {
 	if (!splash) return;
 	splash.classList.add('failed');
@@ -313,8 +325,17 @@ async function main() {
 	say('Starting nautilus in your browser…');
 	const [pg, source] = await Promise.all([
 		Playground.start({ base: ENGINE.href, version: params.get('v') || undefined }),
-		loadSource(params)
+		// What the visitor's link names failing to load is about their link
+		// (a typo'd example, a dead URL, a damaged share code), and its text
+		// is theirs: never reported.
+		loadSource(params).catch((e) => {
+			throw Object.assign(e instanceof Error ? e : new Error(String(e)), { linkError: true });
+		})
 	]);
+	pg.on('exit', () => reportError('wasm-exit', publicExitMessage(pg.exited.message)));
+	pg.on('error', (m) => reportError(m.kind, m.error));
+	// A stop between 'ready' and the line above came before the listener.
+	if (pg.exited) reportError('wasm-exit', publicExitMessage(pg.exited.message));
 	source.project.version = await kept.fingerprint(source.project.files);
 	const tutorial = params.get('tutorial') === '1';
 	const copy = tutorial ? null : await kept.mine(source.key);
@@ -652,5 +673,7 @@ function relayWebviewKeys(commands, keybindings) {
 
 main().catch((e) => {
 	console.error(e);
+	if (e && e.name === 'NautWasmExit') reportError('wasm-exit', publicExitMessage(e.message));
+	else if (!(e && e.linkError)) reportError('startup', `the playground could not start (${(e && e.name) || typeof e})`);
 	fail('The playground could not start: ' + (e && e.message ? e.message : e));
 });

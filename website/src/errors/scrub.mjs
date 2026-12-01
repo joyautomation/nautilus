@@ -18,6 +18,11 @@
 // ever does, the fix belongs here, with a case in scrub.test.mjs.
 
 const MAX_TEXT = 200;
+
+// The playground's own failures that are not uncaught errors (#1600), each
+// reported with one of these as its `kind` tag and nothing else added:
+// startup failed, naut.wasm stopped, the screen builder's worker failed.
+export const KINDS = ['startup', 'wasm-exit', 'hmi-worker'];
 const MAX_FRAMES = 50;
 const MAX_QUOTED = 24;
 
@@ -81,6 +86,12 @@ function ctx(c, keys) {
 /** The SDK's beforeSend: the event to send, or null to send nothing. */
 export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent } = {}) {
 	if (!event || typeof event !== 'object') return null;
+	// A stop of the playground's engine is reported once, by the page, with
+	// its kind and a message it chose (#1600). The same error reaching the
+	// SDK any other way (a call it failed, left unhandled) carries the raw
+	// panic line: never sent.
+	const types = (event.exception?.values || []).map((v) => v && v.type);
+	if (types.includes('NautWasmExit') && event.tags?.kind !== 'wasm-exit') return null;
 	const out = pick(event, ['event_id', 'timestamp', 'platform', 'level', 'release', 'environment']);
 	if (event.sdk) out.sdk = pick(event.sdk, ['name', 'version']);
 	if (event.exception?.values) out.exception = { values: event.exception.values.map((v) => exceptionValue(v, base)) };
@@ -95,7 +106,11 @@ export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent 
 	if (browser) contexts.browser = browser;
 	if (os) contexts.os = os;
 	if (Object.keys(contexts).length) out.contexts = contexts;
+	const tags = {};
 	const app = event.tags?.app;
-	if (app === 'docs' || app === 'playground') out.tags = { app };
+	if (app === 'docs' || app === 'playground') tags.app = app;
+	const kind = event.tags?.kind;
+	if (KINDS.includes(kind)) tags.kind = kind;
+	if (Object.keys(tags).length) out.tags = tags;
 	return out;
 }

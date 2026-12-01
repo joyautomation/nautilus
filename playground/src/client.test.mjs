@@ -6,7 +6,7 @@
 //     node --test playground/src/client.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Playground, exitMessage } from './client.js';
+import { Playground, exitMessage, publicExitMessage } from './client.js';
 
 function fake() {
 	const posted = [];
@@ -84,4 +84,31 @@ test('exitMessage: the last stderr line when no panic line, and a bounded cause'
 	assert.equal(exitMessage({ code: 1 }, 'starting\nno project\n'), 'naut.wasm stopped (exit code 1): no project');
 	assert.equal(exitMessage({ code: 0 }, ''), 'naut.wasm stopped (exit code 0)');
 	assert.equal(exitMessage({}, 'panic: ' + 'x'.repeat(500) + '\n').length, 'naut.wasm stopped: '.length + 200);
+});
+
+test("the screen builder's failure reaches 'error' listeners (#1600 P1)", async () => {
+	const { pg, send } = fake();
+	send({ event: 'ready', version: 'v-test', timing: {} });
+	await within(pg.ready);
+	const heard = [];
+	pg.on('error', (m) => heard.push([m.kind, m.error]));
+	send({ event: 'error', kind: 'hmi-worker', error: "the screen builder couldn't be started" });
+	assert.deepEqual(heard, [['hmi-worker', "the screen builder couldn't be started"]]);
+	assert.equal(pg.exited, null, 'the engine itself is still up');
+});
+
+test('a report keeps a stop\'s cause only when Go\'s runtime wrote it (#1600)', () => {
+	const keep = [
+		'naut.wasm stopped (exit code 2): panic: runtime error: index out of range [3] with length 3',
+		'naut.wasm stopped (exit code 2): panic: runtime error: invalid memory address or nil pointer dereference',
+		'naut.wasm stopped (exit code 2): panic: assignment to entry in nil map',
+		'naut.wasm stopped (exit code 2): fatal error: all goroutines are asleep - deadlock!',
+		'naut.wasm stopped: RuntimeError: unreachable',
+		'naut.wasm stopped (exit code 0)'
+	];
+	for (const m of keep) assert.equal(publicExitMessage(m), m);
+	assert.equal(publicExitMessage('naut.wasm stopped (exit code 2): panic: tag CANARY_PUMP has no driver'), 'naut.wasm stopped (exit code 2): panic withheld (it may name the project)');
+	assert.equal(publicExitMessage('naut.wasm stopped (exit code 1): loading /project/CANARY.st'), 'naut.wasm stopped (exit code 1): cause withheld (it may name the project)');
+	assert.equal(publicExitMessage('naut.wasm stopped (exit code 2): panic: assignment to entry in nil map CANARY'), 'naut.wasm stopped (exit code 2): panic withheld (it may name the project)');
+	assert.equal(publicExitMessage('something else CANARY'), 'naut.wasm stopped');
 });
