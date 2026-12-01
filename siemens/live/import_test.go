@@ -32,6 +32,7 @@ func importCPU(t *testing.T) (*webapitest.Server, *webapi.Client) {
 	put(`"Tags".Motor.Run`, webapitest.Var{Datatype: "bool"})
 	put(`"Tags".Arr`, webapitest.Var{Datatype: "int", Dims: []int{4}})
 	put(`"Tags".Text`, webapitest.Var{Datatype: "string"})
+	put(`"Tags".Spare`, webapitest.Var{Datatype: "struct"}) // an FB instance with no members: the CPU answers 202
 	put(`"Main_DB"`, webapitest.Var{Datatype: "struct", DBNumber: 2})
 	put(`"Line 2"`, webapitest.Var{Datatype: "struct", DBNumber: 3})
 	put(`"Line 2"."Flow rate"`, webapitest.Var{Datatype: "real"})
@@ -93,7 +94,7 @@ func TestImportTakesTagTableTagsAndListsDataBlocks(t *testing.T) {
 	if res.TagTable != 3 {
 		t.Errorf("TagTable %d, want 3", res.TagTable)
 	}
-	wantDBs := []DB{{Name: "Line 2", Number: 3, Members: 1}, {Name: "Main_DB", Number: 2, Members: 0}, {Name: "Tags", Number: 1, Members: 6}}
+	wantDBs := []DB{{Name: "Line 2", Number: 3, Members: 1}, {Name: "Main_DB", Number: 2, Members: 0}, {Name: "Tags", Number: 1, Members: 7}}
 	if !reflect.DeepEqual(res.DBs, wantDBs) {
 		t.Errorf("DBs\n got %+v\nwant %+v", res.DBs, wantDBs)
 	}
