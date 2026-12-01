@@ -43,7 +43,7 @@ Wrote nautilus-report-2026-12-01.md. Send it one of two ways:
 | Command | The command's words and its flags' names (`naut siemens deploy --target`), never a flag's value or a path. |
 | `naut check` | Counts by severity. For each finding: its severity, its rule code, the kind of file (`.st`, `nautilus.yaml`), the line, and the message with names replaced. Never the file's name. |
 | Refusals | From the audit journal in the project directory, the last 7 days: counts by action, result and class. Never who, what, or from where. A journal kept outside the project is not read. |
-| Recent errors | The last 20 lines you piped in, each with names replaced, at most 200 characters. |
+| Recent errors | The last 20 lines you piped in, however long the output, each with names replaced, at most 200 characters. |
 
 ## What is replaced
 
@@ -52,11 +52,16 @@ with a placeholder such as `<tag1>`, `<program2>` or `<host>`. A name
 keeps its placeholder throughout one report, so you can still see that
 two lines are about the same tag. It finds names in these places:
 
-- every YAML file in the project: the manifest, tag, alarm and wiring
-  files, virtual devices, the plant, test files. A YAML file that does
-  not load is read line by line instead.
-- the ids, names, labels and tags in the project's JSON drawings
-  (screens, scenes, kinds, components).
+- every YAML file in the project, through symbolic links, skipping only
+  `.git` and `node_modules`: the manifest, tag, alarm and wiring files,
+  virtual devices, the plant, test files. A YAML file that does not load
+  is read line by line instead.
+- every value in the project's JSON drawings (screens, scenes, kinds,
+  components) but colours and looks, and every key in them that looks
+  like a name (`P101`, `West Station`).
+- the names of the project's own folders, except the ones every project
+  has (`tags`, `programs`, `screens`, …), and the folders of every file a
+  YAML value names.
 - every name the sources declare: programs, function blocks, functions,
   types, variables, struct members, enumeration values, SFC steps and
   transitions.
@@ -92,7 +97,7 @@ Give `naut report`'s own flags before the command that failed: in
 |---|---|
 | `--project <dir>` | The project directory (default `.`). |
 | `-m <file>` | The manifest, when it is not `nautilus.yaml`. |
-| `--out <file>` | Where to write the report. A name of your own is never put in the links. |
+| `--out <file>` | Where to write the report. It never writes over a file that is not an earlier report, and a name of your own is never put in the links. |
 | `--stdin-errors` | Read error lines from standard input. A file or a pipe is read without it; a terminal is not. |
 | `--open` | Open the prefilled GitHub issue (public). |
 | `--mailto` | Start an e-mail to `contact@joyautomation.com` (private). |

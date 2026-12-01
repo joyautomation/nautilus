@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,18 @@ var canarySources = map[string]string{
 	"auth user spelled like a key of ours":      "scan",
 	"enumeration value":                         "valve",
 	"mimic equipment id (JSON)":                 "east",
+	"tag file in a symlinked folder":            "socket",
+	"tag file under vendor/":                    "relay",
+	"alarm name with punctuation":               "mountain",
+	"subfolder, through check's output":         "street",
+	"free-text alarm class":                     "square",
+	"drawing component":                         "rack",
+	"drawing binding (a map)":                   "shelf",
+	"drawing object key":                        "bell",
+	"subfolder nothing names":                   "lane",
+	"folder of a file a value names":            "port",
+	"drawing prop text":                         "peak",
+	"variable check refuses (AT)":               "gauge",
 	"failed command's argument":                 "level",
 	"tag (manifest tags:)":                      "salt",
 	"tag in a tag file":                         "cookie",
@@ -50,8 +63,7 @@ var canarySources = map[string]string{
 	"working directory":                         "center",
 	"test file expectation (a key)":             "red",
 	"virtual device (virtual-devices)":          "light",
-	"device row (manifest devices:)":            "water",
-	"wiring expression identifier":              "heater",
+	"identifier in a long description":          "heater",
 	"description, a short phrase":               "north",
 	"value in a YAML that does not load":        "motor",
 	"list item in a YAML that does not load":    "black",
@@ -64,22 +76,20 @@ func writeCanaryProject(t *testing.T, root string, brokenManifest bool) string {
 	dir := filepath.Join(root, "field")
 	files := map[string]string{
 		"nautilus.yaml": `name: South West Power Pump
-tag-files: [tags/extra.yaml]
+tag-files: [tags/extra.yaml, lib2/more.yaml, vendor/tags.yaml, street/a.yaml, street/b.yaml]
 tasks:
   - program: prog.st
     scan: 100ms
 tags:
   - { name: salt, role: input, type: BOOL, desc: "north" }
   - { name: CanaryPump_7, role: output, type: REAL }
-  - { name: CanaryMixer, role: state, type: BOOL, expr: "salt AND heater_1 OR NOT salt" }
+  - { name: CanaryMixer, role: state, type: BOOL, desc: "runs when salt AND heater_1 OR NOT salt" }
 tag-meta:
-  apple: { units: psi }
+  apple: { unit: psi }
 channels:
-  - { name: wave, kind: modbus, address: "10.99.88.77:502" }
+  - { name: wave, type: eip, host: "10.99.88.77" }
 drivers:
   - { name: delta, type: modbus, host: canary-plc.example.com }
-devices:
-  - { name: water, profile: canary-profile }
 auth:
   areas:
     press: { tags: [salt] }
@@ -89,10 +99,19 @@ auth:
 alarms:
   defs:
     - { id: gate, tag: salt, name: "Canary tank high" }
+    - { id: CanaryHigh, tag: salt, name: "Mountain Field (Bay 2)", class: Square Crew }
 `,
 		"tags/extra.yaml":   "- { name: cookie, role: input, type: BOOL }\n---\n- { name: flow, role: input, type: BOOL }\n",
-		"bridge.mimic.json": `{"equipment":[{"id":"east","label":"Canary Lift"}],"pipes":[{"from":"east","to":"CanaryWell"}]}`,
-		"names.st":          "TYPE CanaryState : (valve, CanaryRun);\nEND_TYPE\n",
+		"bridge.mimic.json": `{"equipment":[{"id":"east","label":"Canary Lift","component":"Rack","bind":{"pv":"Shelf"},"props":{"heading":"Peak Hill","Bell":"on"}}],"pipes":[{"from":"east","to":"CanaryWell"}]}`,
+		"vendor/tags.yaml":  "- { name: relay, role: input, type: BOOL }\n",
+		// The same tag in two files of one subfolder: check names the
+		// folder in its own message.
+		"street/a.yaml":   "- { name: CanaryTwice, role: input, type: BOOL }\n",
+		"street/b.yaml":   "- { name: CanaryTwice, role: input, type: BOOL }\n",
+		"lane/notes.yaml": "note: kept here\n",
+		"notes/refs.yaml": "see: port/thing.yaml\n",
+		"io.st":           "PROGRAM CanaryIO\nVAR\n  gauge AT %QX0.0 : BOOL;\nEND_VAR\nEND_PROGRAM\n",
+		"names.st":        "TYPE CanaryState : (valve, CanaryRun);\nEND_TYPE\n",
 		"prog.st": `PROGRAM station
 VAR
   anchor, CanaryLocal : INT;
@@ -110,13 +129,13 @@ END_FUNCTION_BLOCK
 
 TYPE CanaryRecord :
 STRUCT
-  paper : REAL;
+  paper, CanaryOther : REAL;
 END_STRUCT
 END_TYPE
 `,
 		"fill.sfc":             "PROGRAM CanaryFill\nINITIAL_STEP island:\nEND_STEP\nTRANSITION white FROM island TO island := TRUE;\nEND_TRANSITION\nEND_PROGRAM\n",
-		"virtual-devices.yaml": "devices:\n  - name: light\n    profile: canary-profile\n",
-		"bridge_test.yaml":     "tests:\n  - name: canary run\n    steps:\n      - expect: { red: true }\n",
+		"virtual-devices.yaml": "devices:\n  - name: light\n    profile: abb-acs355-fmbt21\n",
+		"bridge_test.yaml":     "tests:\n  - name: canary run\n  - name: checks that the tank stops when high\n    steps:\n      - expect: { red: true }\n",
 		"notes/broken.yaml":    "key: [unclosed\nother: motor\nlist: [black, x\n",
 	}
 	if brokenManifest {
@@ -128,6 +147,21 @@ END_TYPE
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A lib folder linked in from elsewhere (copied where links are not
+	// allowed).
+	elsewhere := filepath.Join(root, "shared-lib")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(elsewhere, "more.yaml"), []byte("- { name: socket, role: input, type: BOOL }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "lib2")); err != nil {
+		t.Logf("no symbolic links here (%v): copying lib2", err)
+		if err := os.CopyFS(filepath.Join(dir, "lib2"), os.DirFS(elsewhere)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,6 +184,18 @@ END_TYPE
 	return dir
 }
 
+// neutralDir is a temporary folder whose path names nothing: t.TempDir's
+// carries the test's name, whose words the folder rule would declare.
+func neutralDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("", "nr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
+
 // canaryEnv is a canary machine: its host, user and working directory are
 // canary words too.
 func canaryEnv(root string, opened *[]string) reportEnv {
@@ -167,6 +213,7 @@ func canaryEnv(root string, opened *[]string) reportEnv {
 			return nil
 		},
 		stdinData: func(io.Reader) bool { return false },
+		warn:      func(string) {},
 	}
 }
 
@@ -182,11 +229,19 @@ func canaryErrors() string {
 			list = append(list, w)
 		}
 	}
-	for i := 0; i < len(list); i += 2 {
-		pair := list[i:min(i+2, len(list))]
-		fmt.Fprintf(&b, "error: %s refused the write from %s\n", pair[0], pair[len(pair)-1])
+	sort.Strings(list)
+	// Four words a line, so every word fits in the lines a report keeps
+	// (MaxErrors, one kept free for a check that cannot run): a word cut
+	// off would be a word never tested.
+	lines := 0
+	for i := 0; i < len(list); i += 4 {
+		fmt.Fprintf(&b, "error: %s refused the write\n", strings.Join(list[i:min(i+4, len(list))], " and "))
+		lines++
 	}
 	b.WriteString("dial tcp 10.99.88.77:502: connection refused (CanaryPump_7 on canary-plc.example.com)\n")
+	if lines+1 > problem.MaxErrors-1 {
+		panic(fmt.Sprintf("canaryErrors makes %d lines; a report keeps %d: put more words on a line", lines+1, problem.MaxErrors-1))
+	}
 	return b.String()
 }
 
@@ -194,8 +249,12 @@ func canaryErrors() string {
 // person could send: what it printed, the file, and the two links decoded.
 func reportOutputs(t *testing.T, broken bool, extra ...string) (all string, opened []string) {
 	t.Helper()
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, broken)
+	// The project is given through a link, as a checkout often is.
+	if link := filepath.Join(root, "link"); os.Symlink(dir, link) == nil {
+		dir = link
+	}
 	out := filepath.Join(root, "nautilus-report-2026-12-01.md")
 	args := append([]string{"--project", dir, "--out", out, "--stdin-errors"}, extra...)
 	args = append(args, "siemens", "deploy", "level", "--target=CanarySecret", "-m", "bridge.yaml")
@@ -229,7 +288,7 @@ func canaryLeaks(all string) []string {
 	var leaks []string
 	lower := strings.ToLower(all)
 	for src, w := range canarySources {
-		if regexp.MustCompile(`\b` + w + `\b`).MatchString(lower) {
+		if regexp.MustCompile(`(^|[^a-z])` + w + `([^a-z]|$)`).MatchString(lower) {
 			leaks = append(leaks, fmt.Sprintf("%s %q", src, w))
 		}
 	}
@@ -265,6 +324,10 @@ func TestReportLeavesNoCanary(t *testing.T) {
 	for _, l := range canaryLeaks(all) {
 		t.Errorf("the report names %s", l)
 	}
+	// check ran and said something: names reach a report through it too.
+	if !regexp.MustCompile(`### naut check\n\n[0-9]+ error\(s\)[^\n]*\n\n\| Severity[^\n]*\n\|---[^\n]*\n\| error`).MatchString(all) {
+		t.Error("the report has no check findings: the canary project's check must fail")
+	}
 	// And it still says what it is for.
 	for _, want := range []string{"siemens deploy", "--target", "-m", "tag.write", "force.set", "contact@joyautomation.com", "PUBLIC"} {
 		if !strings.Contains(all, want) {
@@ -286,7 +349,7 @@ func TestReportWithAManifestThatDoesNotLoad(t *testing.T) {
 }
 
 func TestReportAuditCountsOnly(t *testing.T) {
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	// Refusals older than a week are not counted.
 	old := time.Now().UTC().Add(-8 * 24 * time.Hour)
@@ -334,7 +397,7 @@ func TestReportOpenAndMailto(t *testing.T) {
 		t.Errorf("--mailto opened %v, want an e-mail to %s", opened, supportEmail)
 	}
 
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	var stdout, stderr bytes.Buffer
 	env := canaryEnv(root, nil)
@@ -358,7 +421,7 @@ func TestReportOpenAndMailto(t *testing.T) {
 // Error lines are read from standard input only when asked, or when it is
 // a file or a pipe: a bare `naut report` at a terminal does not wait.
 func TestReportReadsStdinOnlyWhenGiven(t *testing.T) {
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	out := filepath.Join(root, "r.md")
 	run := func(data bool, args ...string) string {
@@ -428,10 +491,13 @@ func TestParseCheckLines(t *testing.T) {
 		"programs/main.st:3:5: error: undefined variable x",
 		`C:\plant\lib\util.st:12:1: warning: unused y [ST042]`,
 		"nautilus.yaml: 14 alarm definitions",
+		"nautilus.yaml: yaml: unmarshal errors:",
+		"  line 9: field x not found",
 		"nautilus.yaml: warning: devices: rows are declared but there is no alarms: section",
 		"main.ld:7:1: logix target: no Logix spelling for this [logix/expr]",
 		"plc.yaml:2:1: siemens target: warning: REAL to INT [siemens/real-int]",
 		"something with no file at all",
+		"naut check: open lib: permission denied",
 		"naut check: 3 file(s), 1 with errors",
 	}, "\n")
 	c := parseCheck(out, true)
@@ -447,17 +513,19 @@ func TestParseCheckLines(t *testing.T) {
 	want := []row{
 		{"error", ".st", "uncoded", 3, "undefined variable x"},
 		{"warning", ".st", "ST042", 12, "unused y"},
-		{"error", "nautilus.yaml", "uncoded", 0, "14 alarm definitions"},
+		{"info", "nautilus.yaml", "uncoded", 0, "14 alarm definitions"},
+		{"error", "nautilus.yaml", "uncoded", 0, "yaml: unmarshal errors: line 9: field x not found"},
 		{"warning", "nautilus.yaml", "uncoded", 0, "devices: rows are declared but there is no alarms: section"},
 		{"error", ".ld", "logix/expr", 7, "logix target: no Logix spelling for this"},
 		{"warning", ".yaml", "siemens/real-int", 2, "REAL to INT"},
 		{"info", "other", "uncoded", 0, "something with no file at all"},
+		{"error", "other", "uncoded", 0, "open lib: permission denied"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("parsed\n %v\nwant\n %v", got, want)
 	}
-	if c.Errors != 3 || c.Warnings != 3 || c.Infos != 1 {
-		t.Errorf("counts %d/%d/%d, want 3/3/1", c.Errors, c.Warnings, c.Infos)
+	if c.Errors != 4 || c.Warnings != 3 || c.Infos != 2 {
+		t.Errorf("counts %d/%d/%d, want 4/3/2", c.Errors, c.Warnings, c.Infos)
 	}
 	// A passing check's lines without a severity are its summaries: info.
 	if d := parseCheck("nautilus.yaml: 14 alarm definitions\n", false).Diagnostics[0]; d.Severity != "info" {
@@ -506,7 +574,7 @@ func TestReportIssueURLIsBounded(t *testing.T) {
 // The preview marks every span the scrubber replaced: with the marks
 // taken out, no placeholder is left unmarked.
 func TestReportPreviewMarksEveryReplacement(t *testing.T) {
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	env := canaryEnv(root, nil)
 	env.stdoutTTY = true
@@ -539,10 +607,10 @@ func TestReportPreviewMarksEveryReplacement(t *testing.T) {
 // What helps a reader stays: a type, a protocol, a two-letter word a pin
 // is called (IN), a word of a file the project names.
 func TestReportKeepsOrdinaryText(t *testing.T) {
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	// "extra" is also a word of a file the manifest names (tags/extra.yaml).
-	lines := "error: expected BOOL, got REAL from modbus\nerror: a value is not in range\nerror: an extra value\n"
+	lines := "error: expected BOOL, got REAL from modbus\nerror: a value is not in range\nerror: an extra value\nerror: it stops when asked\n"
 	for _, l := range strings.Split(strings.TrimSpace(lines), "\n") {
 		if got := problem.NewScrubber(nil).Text(l); got != l {
 			t.Fatalf("precondition: %q scrubs to %q with nothing declared", l, got)
@@ -601,7 +669,7 @@ func TestStdinIsData(t *testing.T) {
 // A report file the person names (--out) is never named in the links: its
 // name or folder could be the site's.
 func TestReportLinksDoNotNameAnOutFile(t *testing.T) {
-	root := t.TempDir()
+	root := neutralDir(t)
 	dir := writeCanaryProject(t, root, false)
 	var stdout, stderr bytes.Buffer
 	var opened []string
@@ -618,5 +686,55 @@ func TestReportLinksDoNotNameAnOutFile(t *testing.T) {
 		if strings.Contains(strings.ToLower(dec), "canary") {
 			t.Errorf("a link names the --out file: %s", dec)
 		}
+	}
+}
+
+// However much is piped in, the last lines are kept; a line too long for
+// a buffer is cut, not lost with everything after it.
+func TestReportStdinKeepsTheEndOfALongInput(t *testing.T) {
+	in := strings.Repeat("noise line\n", 150000) + strings.Repeat("x", 3<<20) + "\nthe real error\n"
+	got := lastLines(strings.NewReader(in), 3)
+	if len(got) != 3 || got[2] != "the real error" || len(got[1]) != 4096 || got[0] != "noise line" {
+		t.Errorf("kept %d lines, last %q", len(got), got[len(got)-1])
+	}
+}
+
+// --out never writes over a file that is not an earlier report.
+func TestReportOutRefusesAFileOfYours(t *testing.T) {
+	root := neutralDir(t)
+	dir := writeCanaryProject(t, root, false)
+	manifest := filepath.Join(dir, "nautilus.yaml")
+	before, _ := os.ReadFile(manifest)
+	var stdout, stderr bytes.Buffer
+	if code := reportMain([]string{"--project", dir, "--out", manifest}, canaryEnv(root, nil), strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Errorf("--out over the manifest: exit %d, want 1", code)
+	}
+	if after, _ := os.ReadFile(manifest); !bytes.Equal(before, after) {
+		t.Fatal("--out wrote over the manifest")
+	}
+	// An earlier report is replaced.
+	out := filepath.Join(root, "r.md")
+	for i := 0; i < 2; i++ {
+		if code := reportMain([]string{"--project", dir, "--out", out}, canaryEnv(root, nil), strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Fatalf("run %d over an earlier report: exit %d: %s", i, code, stderr.String())
+		}
+	}
+}
+
+// A check that could not run takes a line, and the piped-in lines keep
+// their last one.
+func TestReportKeepsTheLastPipedLineWhenCheckFails(t *testing.T) {
+	root := neutralDir(t)
+	dir := writeCanaryProject(t, root, false)
+	env := canaryEnv(root, nil)
+	env.check = func(string, string) (string, int, error) { return "", 0, errors.New("it broke") }
+	var in strings.Builder
+	for i := 1; i <= 25; i++ {
+		fmt.Fprintf(&in, "error: line %d\n", i)
+	}
+	var stdout, stderr bytes.Buffer
+	reportMain([]string{"--project", dir, "--out", filepath.Join(root, "r.md"), "--stdin-errors"}, env, strings.NewReader(in.String()), &stdout, &stderr)
+	if !strings.Contains(stdout.String(), "error: line 25") || !strings.Contains(stdout.String(), "naut check could not") {
+		t.Errorf("the last piped line or the check failure is missing:\n%s", stdout.String())
 	}
 }

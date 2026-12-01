@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -63,42 +62,32 @@ func reportNames(dir, manifest string, env reportEnv) []problem.Name {
 		}
 	}
 
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	read := func(path string) {
+		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "vendor", ".naut", "dist":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
-			return nil
+			return
 		}
 		switch strings.ToLower(filepath.Ext(path)) {
 		case ".yaml", ".yml":
-			data, err := os.ReadFile(path)
-			if err == nil {
-				yamlNames(data, addPhrase)
-			}
+			yamlNames(data, addPhrase)
 		case ".json":
-			// Drawings (mimic, scene, kind, component): their ids and
-			// labels show in check's messages.
-			data, err := os.ReadFile(path)
-			if err == nil {
-				jsonNames(data, addPhrase)
-			}
+			// Drawings (mimic, scene, kind, component): their ids, labels
+			// and bindings show in check's messages.
+			jsonNames(data, addPhrase)
 		case ".st", ".ld", ".fbd", ".sfc", ".il":
-			data, err := os.ReadFile(path)
-			if err == nil {
-				sourceNames(string(data), addProject)
-			}
+			sourceNames(string(data), addProject)
 		}
-		return nil
+	}
+	// The project's own folders are names too (south-field/tags.yaml), but
+	// for the ones every project has.
+	files := walkProject(dir, read, func(folder string) {
+		if !commonFolders[strings.ToLower(folder)] && !projectFolders[strings.ToLower(folder)] {
+			addProject("folder", folder)
+		}
 	})
+	if files == 0 {
+		env.warn("naut report: read no project files under " + dir + ": the report knows none of the project's names, so read it carefully")
+	}
 
 	if h, err := env.hostname(); err == nil {
 		// Its labels are each declared words too: table.site.local takes
@@ -116,6 +105,9 @@ func reportNames(dir, manifest string, env reportEnv) []problem.Name {
 	if abs, err := filepath.Abs(dir); err == nil {
 		paths = append(paths, abs)
 	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		paths = append(paths, real)
+	}
 	if wd, err := env.cwd(); err == nil {
 		paths = append(paths, wd)
 	}
@@ -130,6 +122,57 @@ func reportNames(dir, manifest string, env reportEnv) []problem.Name {
 		}
 	}
 	return names
+}
+
+// walkProject calls read for every file under dir, following symbolic
+// links (dir may be one, and a project may link a lib/ in) but reading
+// each real folder once, and folder for every folder name below dir. It
+// skips only .git and node_modules: check reads a tag file anywhere else.
+// It returns how many files it read.
+func walkProject(dir string, read func(path string), folder func(name string)) int {
+	seen := map[string]bool{}
+	files := 0
+	var walk func(path string)
+	walk = func(path string) {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || seen[real] {
+			return
+		}
+		seen[real] = true
+		entries, err := os.ReadDir(real)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			p := filepath.Join(path, e.Name())
+			st, err := os.Stat(p) // through a link
+			if err != nil {
+				continue
+			}
+			if st.IsDir() {
+				if e.Name() == ".git" || e.Name() == "node_modules" {
+					continue
+				}
+				folder(e.Name())
+				walk(p)
+				continue
+			}
+			if st.Mode().IsRegular() {
+				files++
+				read(p)
+			}
+		}
+	}
+	walk(dir)
+	return files
+}
+
+// projectFolders are the folder names nautilus's own layout uses.
+var projectFolders = map[string]bool{
+	"tags": true, "programs": true, "screens": true, "scenes": true, "mimics": true, "kinds": true,
+	"components": true, "assets": true, "audit": true, "tests": true, "test": true, "alarms": true,
+	"devices": true, "profiles": true, "wirings": true, "hmi": true, "docs": true, "vendor": true,
+	"dist": true, ".naut": true, "build": true, "public": true, "static": true, "images": true,
 }
 
 // commonFolders are folder names every machine has: they name no one.
@@ -151,13 +194,48 @@ var commonFolders = map[string]bool{
 // own rules.
 func valueNames(v string, whole bool) []string {
 	v = strings.TrimSpace(v)
-	if v == "" || reNotAName.MatchString(v) || reFileRef.MatchString(v) {
+	if v == "" || reNotAName.MatchString(v) {
 		return nil
 	}
+	if reFileRef.MatchString(v) {
+		// The folders of a file the project names are its names; the file
+		// name is left to the scrubber (declared, modbus.yaml would take
+		// "modbus" out of every sentence).
+		var out []string
+		parts := strings.FieldsFunc(v, func(r rune) bool { return r == '/' || r == '\\' })
+		for _, d := range parts[:max(0, len(parts)-1)] {
+			if d != "." && d != ".." && !projectFolders[strings.ToLower(d)] {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
 	words := strings.Fields(v)
-	if (len(words) <= 3 || whole && len(words) <= 8) && !reExpr.MatchString(v) {
+	if len(words) <= 3 && !reExpr.MatchString(v) {
 		return []string{v}
 	}
+	var out []string
+	if whole {
+		// A longer name, or one with punctuation in it ("West Field Water
+		// Station", "West Field (Station 2)", "Smith, John"): each piece
+		// between the punctuation is a name, up to eight words.
+		for _, piece := range reNamePunct.Split(v, -1) {
+			piece = strings.TrimSpace(piece)
+			switch {
+			case piece == "" || reNotAName.MatchString(piece):
+			case len(strings.Fields(piece)) <= 8:
+				out = append(out, piece)
+			default:
+				out = append(out, nameyTokens(piece)...)
+			}
+		}
+		return out
+	}
+	return nameyTokens(v)
+}
+
+// nameyTokens are the identifier-looking words of free text.
+func nameyTokens(v string) []string {
 	var out []string
 	for _, w := range reIdentToken.FindAllString(v, -1) {
 		if reNamey.MatchString(w) && !stOperators[strings.ToUpper(w)] {
@@ -175,6 +253,8 @@ var (
 	// a message's file name is replaced by the scrubber's own rules, and
 	// declared, "modbus" would vanish from every sentence.
 	reFileRef = regexp.MustCompile(`(?i)^[\pL\pN_./\\-]+\.(?:ya?ml|st|ld|fbd|sfc|il|json|csv|l5x|scl|xml|md|txt)$`)
+	// What splits a name with punctuation into its pieces.
+	reNamePunct = regexp.MustCompile(`[()\[\]{},;:=<>+*/&|!?"]+`)
 	// An expression's operators, or a sentence's punctuation.
 	reExpr       = regexp.MustCompile(`(?i)[()=<>+*/;,:]|\b(?:AND|OR|NOT|XOR|MOD)\b`)
 	reIdentToken = regexp.MustCompile(`[\pL\pN_.]+`)
@@ -207,6 +287,10 @@ func yamlNames(data []byte, add func(kind, v string)) {
 	walk = func(n *yaml.Node, key, section string) {
 		switch n.Kind {
 		case yaml.DocumentNode, yaml.SequenceNode:
+			if n.Kind == yaml.SequenceNode && section == "" {
+				// A file that is a list (a tag file): no section names it.
+				section = "-"
+			}
 			for _, c := range n.Content {
 				walk(c, key, section)
 			}
@@ -227,7 +311,12 @@ func yamlNames(data []byte, add func(kind, v string)) {
 			}
 		case yaml.ScalarNode:
 			if !fixedValueKeys[key] && !fixedValues[n.Value] {
-				add(sectionKind(section, key), nameValue(key, n.Value))
+				v := nameValue(key, n.Value)
+				if section == "tests" {
+					// A test's name is a sentence, not a name.
+					v = n.Value
+				}
+				add(sectionKind(section, key), v)
 			}
 		case yaml.AliasNode:
 		}
@@ -355,7 +444,7 @@ var fixedValueKeys = map[string]bool{
 	"format": true, "access": true, "datatype": true, "data-type": true, "byte-order": true,
 	"word-order": true, "encoding": true, "role": true, "anonymous": true, "token-role": true,
 	"allow": true, "deny": true, "inherits": true, "language": true, "transport": true, "security-mode": true,
-	"security-policy": true, "qos": true, "look": true, "edge": true, "class": true, "table": true,
+	"security-policy": true, "qos": true, "look": true, "edge": true, "table": true,
 	"dir": true, "agg": true, "device-commands": true, "state-form": true, "on-unknown": true,
 }
 
@@ -432,7 +521,26 @@ func collectYAMLKeys(t reflect.Type, seen map[reflect.Type]bool) {
 // enumeration's values. Names the source only uses (TON, a pin) are not declared there.
 func sourceNames(src string, add func(kind, v string)) {
 	toks := st.Lex(src)
+	inVar, stmtStart := false, false
 	for i, t := range toks {
+		// Inside VAR … END_VAR, the first names of each declaration, even
+		// one check refuses ("Heater AT %QX0.0 : BOOL;").
+		switch t.Type {
+		case st.TokenVar, st.TokenVarInput, st.TokenVarOutput, st.TokenVarInOut, st.TokenVarTemp, st.TokenVarGlobal, st.TokenVarExternal:
+			inVar, stmtStart = true, true
+			continue
+		case st.TokenEndVar:
+			inVar = false
+		case st.TokenRetain, st.TokenConstant:
+			continue
+		}
+		if inVar && stmtStart && t.Type == st.TokenIdent {
+			add("var", t.Literal)
+			for j := i + 1; j+1 < len(toks) && toks[j].Type == st.TokenComma && toks[j+1].Type == st.TokenIdent; j += 2 {
+				add("var", toks[j+1].Literal)
+			}
+		}
+		stmtStart = inVar && t.Type == st.TokenSemicolon
 		// An enumeration's values: ": (Idle, Filling := 2)".
 		if t.Type == st.TokenColon && i+1 < len(toks) && toks[i+1].Type == st.TokenLParen {
 			for j := i + 2; j < len(toks) && toks[j].Type != st.TokenRParen; j++ {
@@ -475,9 +583,12 @@ func sourceNames(src string, add func(kind, v string)) {
 	}
 }
 
-// jsonNames adds a JSON file's names: the values of its naming keys (id,
-// name, label, title, text, tag, equipment, from, to, …), at any depth.
-// Its other values are a drawing's own (a kind, a colour, a look).
+// jsonNames adds a JSON file's names: every string value at any depth
+// (an id, a label, a bound tag, a component, a prop's text), but those of
+// a drawing's fixed-value keys (a colour, a look, a unit); and every
+// object key that looks like a name rather than a field of ours (P101,
+// "West Station", but not pv or heading). A drawing's schema is the HMI
+// kit's, not ours to list, so this errs toward taking out too much.
 func jsonNames(data []byte, add func(kind, v string)) {
 	var doc any
 	if json.Unmarshal(data, &doc) != nil {
@@ -488,6 +599,9 @@ func jsonNames(data []byte, add func(kind, v string)) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, c := range x {
+				if reJSONNameKey.MatchString(k) {
+					add("name", k)
+				}
 				walk(c, k)
 			}
 		case []any:
@@ -495,7 +609,7 @@ func jsonNames(data []byte, add func(kind, v string)) {
 				walk(c, key)
 			}
 		case string:
-			if nameKeys[key] || jsonRefKeys[key] {
+			if !fixedValueKeys[key] && !jsonFixedKeys[key] && !reColour.MatchString(x) {
 				add("name", nameValue(key, x))
 			}
 		}
@@ -503,6 +617,15 @@ func jsonNames(data []byte, add func(kind, v string)) {
 	walk(doc, "")
 }
 
-// jsonRefKeys name something else's name in a drawing: a tag, a node a
-// pipe joins.
-var jsonRefKeys = map[string]bool{"tag": true, "tags": true, "from": true, "to": true, "node": true, "device": true, "bind": true, "binding": true, "ref": true}
+var (
+	// An object key that is a name: a capital, a digit, a space or an
+	// underscore in it.
+	reJSONNameKey = regexp.MustCompile(`[A-Z0-9 _]`)
+	reColour      = regexp.MustCompile(`(?i)^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\(.*\)|var\(--[a-z0-9-]+\))$`)
+	// A drawing's fixed-value keys.
+	jsonFixedKeys = map[string]bool{
+		"look": true, "color": true, "colour": true, "fill": true, "stroke": true, "shape": true,
+		"align": true, "anchor": true, "font": true, "icon": true, "orientation": true, "side": true,
+		"variant": true, "size": true, "style": true, "version": true, "$schema": true,
+	}
+)

@@ -40,8 +40,8 @@ const reportUsage = `naut report: a problem report you read, then send
 
 It runs naut check on the project, counts the audit journal's refusals
 (last 7 days, counts only), reads error lines you pipe in, and replaces
-every project, tag, user, host and address name with a placeholder such
-as <tag1>. It shows the report, every replacement marked, writes it to
+every name it can find (project, tag, user, host, address) with a
+placeholder such as <tag1>. It shows the report, every replacement marked, writes it to
 nautilus-report-<date>.md, and prints two ways to send it: a GitHub issue
 (public) or an e-mail (private). It sends nothing itself.
 
@@ -52,6 +52,9 @@ Examples:
 
 Flags:
 `
+
+// reportHeader starts every report file (Safe.Markdown).
+const reportHeader = "## nautilus problem report\n"
 
 // supportEmail is where a private report goes.
 const supportEmail = "contact@joyautomation.com"
@@ -65,9 +68,6 @@ const issueBase = "https://github.com/joyautomation/nautilus/issues/new"
 // about 8 KB); the file carries the rest.
 const maxIssueURL = 6000
 
-// maxStdin bounds what is read from standard input.
-const maxStdin = 1 << 20
-
 // reportEnv is what naut report reads from the machine, so a test can
 // give it a canary machine.
 type reportEnv struct {
@@ -79,6 +79,7 @@ type reportEnv struct {
 	check     func(dir, manifest string) (out string, code int, err error)
 	open      func(link string) error
 	stdinData func(in io.Reader) bool // whether to read error lines from in without --stdin-errors
+	warn      func(string)
 	stdoutTTY bool
 }
 
@@ -92,6 +93,7 @@ func runReport(args []string) int {
 		check:     checkForReport,
 		open:      openInBrowser,
 		stdinData: stdinIsData,
+		warn:      func(m string) { fmt.Fprintln(os.Stderr, m) },
 		stdoutTTY: term.IsTerminal(int(os.Stdout.Fd())),
 	}
 	return reportMain(args, env, os.Stdin, os.Stdout, os.Stderr)
@@ -151,7 +153,7 @@ func reportMain(args []string, env reportEnv, stdin io.Reader, stdout, stderr io
 	}
 	r.Refusals = auditRefusals(*dir, *manifest, env.now())
 	if *stdinErrors || env.stdinData(stdin) {
-		r.Errors = append(r.Errors, lastLines(stdin, problem.MaxErrors)...)
+		r.Errors = append(r.Errors, lastLines(stdin, problem.MaxErrors-len(r.Errors))...)
 	}
 
 	safe := r.Scrubbed(s)
@@ -167,6 +169,11 @@ func reportMain(args []string, env reportEnv, stdin io.Reader, stdout, stderr io
 	file := *out
 	if file == "" {
 		file = "nautilus-report-" + env.now().Format("2006-01-02") + ".md"
+	}
+	// Never over a file of the person's: only over an earlier report.
+	if old, err := os.ReadFile(file); err == nil && !strings.HasPrefix(string(old), reportHeader) {
+		fmt.Fprintf(stderr, "naut report: %s exists and is not a problem report: give --out a new file\n", file)
+		return 1
 	}
 	if err := os.WriteFile(file, []byte(safe.Markdown()), 0o644); err != nil {
 		fmt.Fprintln(stderr, "naut report:", err)
@@ -276,7 +283,8 @@ func checkForReport(dir, manifest string) (out string, code int, err error) {
 // parseCheck reads `naut check`'s lines into a summary. Its lines are
 // "file:line:col: severity: message [rule]", or shorter ("file: message").
 // A line without a severity is an error when check failed and info when
-// it passed (check's own summaries: "14 alarm definitions"). A line of
+// it passed; check's own summaries ("14 alarm definitions") are info
+// either way. An indented line continues the one before. A line of
 // any other shape is kept too, as info of kind "other": nothing check
 // says is dropped unseen (the scrubber still takes its names out).
 func parseCheck(out string, failed bool) *problem.CheckSummary {
@@ -286,12 +294,26 @@ func parseCheck(out string, failed bool) *problem.CheckSummary {
 		if line == "" || (strings.HasPrefix(line, "naut check: ") && strings.Contains(line, " file(s)")) {
 			continue
 		}
+		// A wrapped line (a YAML error's second line) belongs to the one
+		// before.
+		if (line[0] == ' ' || line[0] == '\t') && len(c.Diagnostics) > 0 {
+			d := &c.Diagnostics[len(c.Diagnostics)-1]
+			d.Message += " " + strings.TrimSpace(line)
+			continue
+		}
 		d := problem.Diagnostic{Rule: "uncoded", Severity: "info", FileKind: "other", Message: line}
+		// "naut check: <error>": check's own refusal, on stderr.
+		if rest, ok := strings.CutPrefix(line, "naut check: "); ok {
+			line, d.Message = rest, rest
+			if failed {
+				d.Severity = "error"
+			}
+		}
 		if m := reCheckLine.FindStringSubmatch(line); m != nil {
 			d.FileKind = fileKind(m[1])
 			fmt.Sscan(m[2], &d.Line)
 			msg := m[3]
-			if failed {
+			if failed && !reCheckSummary.MatchString(msg) {
 				d.Severity = "error"
 			}
 			if sm := reCheckSeverity.FindStringSubmatch(msg); sm != nil {
@@ -322,8 +344,11 @@ var (
 	// message. Lazy: a Windows drive's colon is not the end of the file.
 	reCheckLine     = regexp.MustCompile(`^(.+?\.[A-Za-z0-9]+)(?::(\d+))?(?::\d+)?: (.*)$`)
 	reCheckSeverity = regexp.MustCompile(`^(?:(?:logix|siemens) target: )?(error|warning|info|hint): `)
-	reCheckRule     = regexp.MustCompile(` \[([A-Za-z][A-Za-z0-9/._-]*)\]$`)
-	reportFileName  = regexp.MustCompile(`^nautilus-report-[0-9-]+\.md$`)
+	// check's own summaries ("14 alarm definitions", "scene x: 9 nodes,
+	// 8 pipes", "hmi: … builds"): info, whether or not check failed.
+	reCheckSummary = regexp.MustCompile(`^(?:\d+ [a-z][a-z -]*$|(?:scene|screen) .*: \d+ \w+, \d+ \w+$|hmi: )`)
+	reCheckRule    = regexp.MustCompile(` \[([A-Za-z][A-Za-z0-9/._-]*)\]$`)
+	reportFileName = regexp.MustCompile(`^nautilus-report-[0-9-]+\.md$`)
 )
 
 // fileKind is a file's kind, never its name.
@@ -377,21 +402,40 @@ func auditRefusals(dir, manifest string, now time.Time) []problem.Refusal {
 	return out
 }
 
-// lastLines is the last n non-empty lines of in (at most maxStdin bytes
-// of it): the end of a failing command's output is where its error is.
+// lastLines is the last n non-empty lines of in, however long it is: the
+// end of a failing command's output is where its error is. A very long
+// line keeps its first maxLine bytes (the scrubber keeps 200).
 func lastLines(in io.Reader, n int) []string {
-	var lines []string
-	sc := bufio.NewScanner(io.LimitReader(in, maxStdin))
-	sc.Buffer(make([]byte, 64*1024), maxStdin)
-	for sc.Scan() {
-		if l := strings.TrimSpace(sc.Text()); l != "" {
-			lines = append(lines, l)
+	if n <= 0 {
+		return nil
+	}
+	const maxLine = 4096
+	ring := make([]string, 0, n)
+	br := bufio.NewReaderSize(in, 64*1024)
+	var cur []byte
+	flush := func() {
+		if l := strings.TrimSpace(string(cur)); l != "" {
+			if len(ring) == n {
+				ring = append(ring[:0], ring[1:]...)
+			}
+			ring = append(ring, l)
+		}
+		cur = cur[:0]
+	}
+	for {
+		part, isPrefix, err := br.ReadLine()
+		if len(cur) < maxLine {
+			cur = append(cur, part[:min(len(part), maxLine-len(cur))]...)
+		}
+		if err != nil {
+			flush()
+			break
+		}
+		if !isPrefix {
+			flush()
 		}
 	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return lines
+	return ring
 }
 
 // stdinIsData says standard input is a file or a pipe (`naut report <
