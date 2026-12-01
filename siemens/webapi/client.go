@@ -83,9 +83,13 @@ type Client struct {
 	// permission.
 	lastAuth time.Time
 	pingID   string
-	mu       sync.Mutex
-	token    string
-	nextID   int
+	// loginAt is when the current token was issued, and logins how many
+	// logins succeeded over the client's life (Session).
+	loginAt time.Time
+	logins  int
+	mu      sync.Mutex
+	token   string
+	nextID  int
 }
 
 // New builds a client for the CPU at host ("192.0.2.10" or "host:443").
@@ -507,9 +511,23 @@ func (c *Client) login(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	c.token = res.Token
 	c.lastAuth = c.opt.Now()
+	c.loginAt = c.lastAuth
+	c.logins++
 	c.pingID = ping
 	c.mu.Unlock()
 	return res.Token, nil
+}
+
+// Session reports when the current token was issued (zero while the
+// client holds none) and how many logins have succeeded over the
+// client's life: a re-login after an expiry or a CPU restart counts.
+func (c *Client) Session() (issued time.Time, logins int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token == "" {
+		return time.Time{}, c.logins
+	}
+	return c.loginAt, c.logins
 }
 
 // Logout ends the session, freeing one of the CPU's few session slots.
