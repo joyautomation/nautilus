@@ -223,9 +223,9 @@ The hops, for a proxy or firewall rule:
 | | |
 |---|---|
 | `GET /auth/oidc/start?next=/path` | sends the browser to the provider (state, nonce and PKCE kept on the controller for ten minutes, bound to the browser by a short `SameSite=Lax` cookie) |
-| `GET /auth/oidc/callback` | the provider's answer: a page that moves the browser on to `next` (a same-site step, so the `SameSite=Strict` session cookie is sent with it); journalled as `auth.signin` |
+| `GET /auth/oidc/callback` | the provider's answer: a page that moves the browser on to `next` (a same-site step, so the `SameSite=Strict` session cookie is sent with it); journalled as `auth.signin`. Only the browser that started the sign-in (its cookie) uses up the state: a request without that cookie is refused and the sign-in still completes in the right browser |
 | `GET /auth/oidc/start?elevate=1&next=/path` | a signed-in OIDC session's [confirmation at the provider](#elevation): only from the controller's own pages, with the session's cookie |
-| `GET /auth/oidc/elevated?t=…` | a confirmation's second, same-site step: the session's cookie must be the one that started it; journalled as `auth.elevate` |
+| `GET /auth/oidc/elevated?t=…` | a confirmation's second, same-site step: the session's cookie must be the one that started it; journalled as `auth.elevate`. A cross-site request, plain HTTP, or a browser without the flow's cookie is refused without using up the confirmation, and is journalled under whoever sent it |
 
 ## Elevation
 
