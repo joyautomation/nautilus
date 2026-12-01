@@ -135,6 +135,16 @@ func rules(u universe) []rule {
 			why:  "drivers sit behind io.Driver and the tag file; the protocol side of the map never reaches back into the runtime side, nor knows the device library, the IO-Link layer or struct wiring above it",
 		},
 		{
+			from: []string{"lang/plcopen"},
+			to:   u.allBut(),
+			why:  "the PLCopen TC6 reader is a leaf over the standard library: it keeps the document faithful and knows no nautilus model",
+		},
+		{
+			from: []string{"codesys/importer"},
+			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "cmd"},
+			why:  "the CODESYS importer is an anti-corruption layer like the Logix and Siemens ones; the CLI composes it",
+		},
+		{
 			from: []string{"siemens/live"},
 			to:   u.allBut("io", "siemens/webapi"),
 			why:  "the Siemens live data path is a field driver (#1500): the Web API's values and the poller sit behind io.Driver and reach the CPU only through the Web API client; siemens/facade composes it for naut siemens serve, never the reverse",

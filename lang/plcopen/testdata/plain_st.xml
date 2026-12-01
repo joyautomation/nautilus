@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <fileHeader companyName="Example" productName="hand-built" productVersion="1" creationDateTime="2026-01-01T00:00:00"/>
+  <contentHeader name="PlainST" modificationDateTime="2026-01-01T00:00:00">
+    <coordinateInfo>
+      <fbd><scaling x="1" y="1"/></fbd>
+      <ld><scaling x="1" y="1"/></ld>
+      <sfc><scaling x="1" y="1"/></sfc>
+    </coordinateInfo>
+  </contentHeader>
+  <types>
+    <dataTypes>
+      <dataType name="Mode">
+        <baseType>
+          <enum>
+            <values>
+              <value name="Off" value="0"/>
+              <value name="Auto" value="1"/>
+              <value name="Manual" value="2"/>
+            </values>
+          </enum>
+        </baseType>
+      </dataType>
+      <dataType name="Motor">
+        <baseType>
+          <struct>
+            <variable name="Run"><type><BOOL/></type></variable>
+            <variable name="Speed"><type><REAL/></type><initialValue><simpleValue value="0.0"/></initialValue></variable>
+            <variable name="Hist"><type><array><dimension lower="0" upper="3"/><baseType><INT/></baseType></array></type></variable>
+          </struct>
+        </baseType>
+      </dataType>
+    </dataTypes>
+    <pous>
+      <pou name="Scale" pouType="function">
+        <interface>
+          <returnType><REAL/></returnType>
+          <inputVars>
+            <variable name="Raw"><type><INT/></type></variable>
+            <variable name="Span"><type><REAL/></type></variable>
+          </inputVars>
+        </interface>
+        <body>
+          <ST><xhtml:p><![CDATA[Scale := INT_TO_REAL(Raw) * Span / 32767.0;]]></xhtml:p></ST>
+        </body>
+      </pou>
+      <pou name="Pulse" pouType="functionBlock">
+        <interface>
+          <inputVars><variable name="Enable"><type><BOOL/></type></variable></inputVars>
+          <outputVars><variable name="Q"><type><BOOL/></type></variable></outputVars>
+          <localVars>
+            <variable name="T1"><type><derived name="TON"/></type></variable>
+            <variable name="Count"><type><DINT/></type><initialValue><simpleValue value="0"/></initialValue></variable>
+          </localVars>
+        </interface>
+        <body>
+          <ST><xhtml:p><![CDATA[T1(IN := Enable AND NOT T1.Q, PT := T#500ms);
+Q := T1.Q;
+IF Q THEN
+  Count := Count + 1;
+END_IF;]]></xhtml:p></ST>
+        </body>
+      </pou>
+      <pou name="Main" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="M"><type><derived name="Motor"/></type></variable>
+            <variable name="P"><type><derived name="Pulse"/></type></variable>
+            <variable name="Cur"><type><derived name="Mode"/></type></variable>
+          </localVars>
+          <localVars retain="true">
+            <variable name="Total"><type><DINT/></type></variable>
+          </localVars>
+          <externalVars constant="true">
+            <variable name="MaxSpeed"><type><REAL/></type></variable>
+          </externalVars>
+        </interface>
+        <body>
+          <ST><xhtml:p><![CDATA[P(Enable := StartCmd);
+IF P.Q THEN Total := Total + 1; END_IF;
+CASE Cur OF
+  Mode#Off: M.Run := FALSE;
+  Mode#Auto: M.Run := TRUE; M.Speed := Scale(Raw := Level, Span := MaxSpeed);
+END_CASE;]]></xhtml:p></ST>
+        </body>
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations>
+      <configuration name="Config">
+        <resource name="Res">
+          <task name="Fast" interval="T#20ms" priority="1">
+            <pouInstance name="MainInst" typeName="Main"/>
+          </task>
+          <globalVars>
+            <variable name="StartCmd"><type><BOOL/></type></variable>
+            <variable name="Level"><type><INT/></type></variable>
+          </globalVars>
+          <globalVars constant="true">
+            <variable name="MaxSpeed"><type><REAL/></type><initialValue><simpleValue value="1500.0"/></initialValue></variable>
+          </globalVars>
+        </resource>
+      </configuration>
+    </configurations>
+  </instances>
+</project>
