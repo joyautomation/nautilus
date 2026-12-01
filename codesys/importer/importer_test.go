@@ -82,8 +82,8 @@ func TestGlobalsBecomeTagsAndConstants(t *testing.T) {
 	p := imp(t, "plain_st.xml")
 	tags := string(p.Files["tags/codesys.yaml"])
 	for _, want := range []string{
-		"- { name: Level, role: state, init: 0 }",
-		"- { name: StartCmd, role: state, init: false }",
+		"- { name: Level, role: state, type: INT, init: 0 }",
+		"- { name: StartCmd, role: state, type: BOOL, init: false }",
 	} {
 		if !strings.Contains(tags, want) {
 			t.Errorf("tag file lacks %q:\n%s", want, tags)
@@ -117,11 +117,11 @@ func TestGlobalRetainPersistentAndCollisions(t *testing.T) {
 	}
 	tags := string(p.Files["tags/codesys.yaml"])
 	for _, want := range []string{
-		"- { name: Hours, role: state, init: 0.0, retain: true }",
-		"- { name: Count, role: state, init: 0, retain: true }",
-		"- { name: Same, role: state, init: 7, retain: true }",
-		"- { name: GVL_B_Same, role: state, init: 0, retain: true }",
-		"- { name: Hw, role: state, init: false }",
+		"- { name: Hours, role: state, type: REAL, init: 0.0, retain: true }",
+		"- { name: Count, role: state, type: DINT, init: 0, retain: true }",
+		"- { name: Same, role: state, type: INT, init: 7, retain: true }",
+		"- { name: GVL_B_Same, role: state, type: INT, init: 0, retain: true }",
+		"- { name: Hw, role: state, type: BOOL, init: false }",
 	} {
 		if !strings.Contains(tags, want) {
 			t.Errorf("tag file lacks %q:\n%s", want, tags)
@@ -133,7 +133,7 @@ func TestGlobalRetainPersistentAndCollisions(t *testing.T) {
 	if got := strings.Join(p.Retained, ","); got != "Count,GVL_B_Same,Hours,Same" {
 		t.Errorf("retained = %q", got)
 	}
-	if !noteWith(p, "", "retain", "4 retained tags (Count, GVL_B_Same, Hours, Same) are only kept across a restart if nautilus.yaml has a retain: section; add the line `retain: {}`") {
+	if !noteWith(p, "", "retain", "4 retained tags (Count, GVL_B_Same, Hours, Same) are only kept across a restart because nautilus.yaml has a retain: section (`retain: {}`); keep that line") {
 		t.Errorf("the report does not tell the person a retain: section is needed: %v", p.Notes)
 	}
 	for _, want := range []struct{ owner, reason, text string }{
@@ -197,10 +197,15 @@ func TestNothingIsSilent(t *testing.T) {
 	if !noteWith(p, "", "addData", "3 vendor addData blocks") {
 		t.Errorf("vendor content not reported: %v", p.Notes)
 	}
-	if len(p.Files) != 0 {
-		t.Errorf("an export with no types or globals wrote files: %v", p.Files)
+	// The one POU carries a method in addData: it is refused, not silently
+	// imported without its method.
+	if !noteWith(p, "Fb1", "pou", "object-oriented ST") {
+		t.Errorf("a POU with methods in addData was not refused: %v", p.Notes)
 	}
-	if got := strings.Join(p.Reasons(), ";"); got != "addData (1)" {
+	if len(p.Files) != 1 || p.Files["nautilus.yaml"] == nil || p.Imported != 0 || p.POUs != 1 {
+		t.Errorf("files %v, imported %d of %d", p.Files, p.Imported, p.POUs)
+	}
+	if got := strings.Join(p.Reasons(), ";"); got != "addData (1);pou (1)" {
 		t.Errorf("reasons = %q", got)
 	}
 }
@@ -289,13 +294,13 @@ func TestStringsAndIntegerLiterals(t *testing.T) {
 		`<dataType name="Msg"><baseType><string/></baseType><initialValue><simpleValue value="it's"/></initialValue></dataType>`)
 	tags := string(p.Files["tags/codesys.yaml"])
 	for _, want := range []string{
-		`name: Name, role: state, init: "it's A"`,
-		"name: Hex, role: state, init: 255",
-		"name: Typed, role: state, init: -5",
-		"name: Bin, role: state, init: 161",
-		"name: Pi, role: state, init: 3.5",
+		`name: Name, role: state, type: STRING, init: "it's A"`,
+		"name: Hex, role: state, type: INT, init: 255",
+		"name: Typed, role: state, type: DINT, init: -5",
+		"name: Bin, role: state, type: BYTE, init: 161",
+		"name: Pi, role: state, type: REAL, init: 3.5",
 		`name: Wait, role: state, type: TIME, init: "T#1s500ms"`,
-		"name: Bad, role: state, init: 0",
+		"name: Bad, role: state, type: INT, init: 0",
 	} {
 		if !strings.Contains(tags, want) {
 			t.Errorf("tag file lacks %q:\n%s", want, tags)
@@ -364,6 +369,109 @@ func TestNoRetainNoteWithoutRetainedTags(t *testing.T) {
 	for _, n := range p.Notes {
 		if n.Reason == "retain" {
 			t.Errorf("a project with no retained globals was told to add a retain: section: %v", n)
+		}
+	}
+}
+
+func TestSTPOUsBecomeFiles(t *testing.T) {
+	p := imp(t, "plain_st.xml")
+	if p.POUs != 3 || p.Imported != 3 {
+		t.Fatalf("%d of %d POUs imported: %v", p.Imported, p.POUs, p.Notes)
+	}
+	main := string(p.Files["Main.st"])
+	for _, want := range []string{
+		"PROGRAM Main\nVAR\n  M : Motor;\n  P : Pulse;\n  Cur : Mode;\nEND_VAR\n",
+		"VAR RETAIN\n  Total : DINT;\nEND_VAR\n",
+		"P(Enable := StartCmd);",
+		"END_PROGRAM\n",
+	} {
+		if !strings.Contains(main, want) {
+			t.Errorf("Main.st lacks %q:\n%s", want, main)
+		}
+	}
+	if strings.Contains(main, "MaxSpeed :") {
+		t.Errorf("a global constant was declared again in the program (naut check: duplicate constant):\n%s", main)
+	}
+	if fn := string(p.Files["lib/Scale.st"]); !strings.Contains(fn, "FUNCTION Scale : REAL\nVAR_INPUT\n  Raw : INT;\n  Span : REAL;\nEND_VAR\n") {
+		t.Errorf("Scale.st:\n%s", fn)
+	}
+	if fb := string(p.Files["lib/Pulse.st"]); !strings.Contains(fb, "FUNCTION_BLOCK Pulse\nVAR_INPUT\n  Enable : BOOL;\nEND_VAR\nVAR_OUTPUT\n  Q : BOOL;\nEND_VAR\nVAR\n  T1 : TON;\n  Count : DINT := 0;\nEND_VAR\n") {
+		t.Errorf("Pulse.st:\n%s", fb)
+	}
+	m := string(p.Files["nautilus.yaml"])
+	for _, want := range []string{"name: plainst\n", "tasks:\n  - program: Main.st\n    scan: 20ms\n", "tag-files: [tags/codesys.yaml]\n", "retain: {}\n"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("manifest lacks %q:\n%s", want, m)
+		}
+	}
+	for _, f := range []string{"Main.st", "lib/Scale.st", "lib/Pulse.st"} {
+		if _, err := st.Parse(string(p.Files[f])); err != nil {
+			t.Errorf("%s does not parse: %v", f, err)
+		}
+	}
+}
+
+func TestGraphicalPOUsAreRefusedByName(t *testing.T) {
+	p := imp(t, "plain_graphical.xml")
+	if p.Imported != 0 {
+		t.Errorf("imported %d graphical POUs", p.Imported)
+	}
+	for _, w := range []struct{ owner, text string }{
+		{"Latch", "LD bodies are not imported yet (#713)"},
+		{"Delay", "FBD bodies are not imported yet (#713)"},
+		{"Seq", "SFC bodies are not imported yet (#713)"},
+	} {
+		if !noteWith(p, w.owner, "pou", w.text) {
+			t.Errorf("no note %q for %s: %v", w.text, w.owner, p.Notes)
+		}
+	}
+}
+
+func TestQualifiedGlobalsAreRewritten(t *testing.T) {
+	const doc = `<project xmlns="` + plcopen.Namespace + `" xmlns:xhtml="http://www.w3.org/1999/xhtml"><types><dataTypes/><pous>
+<pou name="P" pouType="program"><interface><localVars><variable name="x"><type><INT/></type></variable></localVars></interface>
+<body><ST><xhtml:p><![CDATA[x := GVL_A.Speed + gvl_b.Speed; (* GVL_A.Speed stays *) y := 'GVL_A.Speed'; x := MyGVL_A.Speed; GVL_A.Nope := 1; x := m.GVL_A.Speed;]]></xhtml:p></ST></body></pou></pous></types>
+<instances><configurations><configuration name="C"><resource name="R">
+<globalVars name="GVL_A"><variable name="Speed"><type><INT/></type></variable></globalVars>
+<globalVars name="GVL_B"><variable name="Speed"><type><INT/></type></variable></globalVars>
+</resource></configuration></configurations></instances></project>`
+	f, err := plcopen.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := Import(f, Options{})
+	got := string(p.Files["P.st"])
+	for _, want := range []string{"x := Speed + GVL_B_Speed;", "(* GVL_A.Speed stays *)", "'GVL_A.Speed'", "MyGVL_A.Speed", "GVL_A.Nope := 1;", "x := m.GVL_A.Speed;"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("P.st lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestSchedulingEdgeCases(t *testing.T) {
+	const doc = `<project xmlns="` + plcopen.Namespace + `" xmlns:xhtml="http://www.w3.org/1999/xhtml"><types><dataTypes/><pous>
+<pou name="A" pouType="program"><interface/><body><ST><xhtml:p>;</xhtml:p></ST></body></pou>
+<pou name="B" pouType="program"><interface/><body><ST><xhtml:p>;</xhtml:p></ST></body></pou>
+<pou name="Lad" pouType="program"><interface/><body><LD/></body></pou>
+</pous></types><instances><configurations><configuration name="C"><resource name="R">
+<task name="T" interval="T#10ms"><pouInstance name="a1" typeName="A"/><pouInstance name="a2" typeName="A"/><pouInstance name="l" typeName="Lad"/></task>
+</resource></configuration></configurations></instances></project>`
+	f, err := plcopen.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := Import(f, Options{Name: "demo"})
+	m := string(p.Files["nautilus.yaml"])
+	if !strings.Contains(m, "name: demo\ntasks:\n  - program: A.st\n    scan: 10ms\n") || strings.Contains(m, "B.st") || strings.Contains(m, "Lad") {
+		t.Errorf("manifest:\n%s", m)
+	}
+	for _, w := range []struct{ owner, text string }{
+		{"R/T", "a second instance of the program A is not carried"},
+		{"R/T", "the program Lad is not imported, so it is not scheduled"},
+		{"B", "no task runs this program"},
+	} {
+		if !noteWith(p, w.owner, "task", w.text) {
+			t.Errorf("no note %q for %s: %v", w.text, w.owner, p.Notes)
 		}
 	}
 }

@@ -4,9 +4,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/codesys/importer"
 	"github.com/joyautomation/nautilus/lang/plcopen"
 )
 
@@ -16,8 +18,16 @@ const codesysUsage = `naut codesys — read a CODESYS project exported as PLCope
                                    language, tasks, and the vendor content
                                    (addData) nautilus keeps but does not read
 
-In CODESYS: Project > Export PLCopenXML. Import into a nautilus project is
-tracked in #713.
+  naut codesys import [--project dir] [--name n] <export.xml>
+                                   convert the export: data types, global
+                                   variables, tasks and ST programs, function
+                                   blocks and functions become a nautilus
+                                   project in dir (without --project, only the
+                                   report is printed). LD, FBD and SFC bodies
+                                   and object-oriented ST are not imported yet
+                                   (#713); the report names each one.
+
+In CODESYS: Project > Export PLCopenXML.
 `
 
 func runCodesys(args []string) int {
@@ -31,6 +41,8 @@ func runCodesys(args []string) int {
 		return 0
 	case "info":
 		return runCodesysInfo(args[1:])
+	case "import":
+		return runCodesysImport(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "naut codesys: unknown subcommand %q\n\n%s", args[0], codesysUsage)
 		return 2
@@ -102,4 +114,54 @@ func counts(m map[string]int) string {
 		out[i] = fmt.Sprintf("%d %s", m[k], k)
 	}
 	return strings.Join(out, ", ")
+}
+
+func runCodesysImport(args []string) int {
+	fs := flag.NewFlagSet("codesys import", flag.ContinueOnError)
+	project := fs.String("project", "", "write the converted project into this directory (default: print the report only)")
+	name := fs.String("name", "", "the project name in nautilus.yaml (default: the export's)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: naut codesys import [--project dir] [--name n] <export.xml>")
+		return 2
+	}
+	f, err := plcopen.ParseFile(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut codesys import:", err)
+		return 1
+	}
+	p, err := importer.Import(f, importer.Options{Name: *name, Source: filepath.Base(fs.Arg(0))})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut codesys import:", err)
+		return 1
+	}
+	if *project != "" {
+		names := make([]string, 0, len(p.Files))
+		for n := range p.Files {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			path := filepath.Join(*project, filepath.FromSlash(n))
+			if err := writeUnder(path, p.Files[n]); err != nil {
+				fmt.Fprintln(os.Stderr, "naut codesys import:", err)
+				return 1
+			}
+			fmt.Println("wrote", path)
+		}
+	}
+	fmt.Printf("%d of %d POUs, %d data types, %d tags, %d constants, %d tasks\n",
+		p.Imported, p.POUs, p.Types, p.Tags, p.Constants, len(p.Tasks))
+	if rs := p.Reasons(); len(rs) > 0 {
+		fmt.Println("needs a person, by reason:", strings.Join(rs, ", "))
+	}
+	for _, n := range p.Notes {
+		fmt.Println("  note:", n)
+	}
+	if *project == "" {
+		fmt.Println("nothing written: add --project <dir> to write the project")
+	}
+	return 0
 }

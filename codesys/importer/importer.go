@@ -70,6 +70,8 @@ type Project struct {
 	Notes []Note
 	// Types, Tags and Constants count what was written.
 	Types, Tags, Constants int
+	// POUs counts the POUs in the export, Imported the ones written.
+	POUs, Imported int
 	// Retained names the tags that are retained, so the manifest can ask
 	// for the retain: section they need.
 	Retained []string
@@ -108,10 +110,12 @@ func Import(f *plcopen.File, opts Options) (*Project, error) {
 	if src == "" {
 		src = "the export"
 	}
-	im := &importer{p: p, src: src, dropped: map[string]bool{}}
+	im := &importer{p: p, src: src, dropped: map[string]bool{}, qual: map[string]string{}, consts: map[string]bool{}}
 	im.types(f)
 	im.globals(f)
+	im.pous(f)
 	im.tasks(f)
+	im.manifest(f, opts)
 	if n := f.CountAddData(); n > 0 {
 		p.note("", "addData", "%d vendor addData blocks are kept in the export and not read yet; CODESYS keeps methods, properties, interfaces and some globals and tasks there", n)
 	}
@@ -123,6 +127,19 @@ type importer struct {
 	src string
 	// declared are the data type names the export declares, upper-cased.
 	declared map[string]bool
+	// qual maps a qualified global ("gvl.name", lower case) to the name it
+	// has in nautilus, so a program's GVL.name can be rewritten.
+	qual map[string]string
+	// consts are the global constants written to lib/ (lower case): every
+	// program sees them without a declaration, so an external declaration
+	// of one would be a duplicate.
+	consts map[string]bool
+	// fbs are the function blocks the export declares; programFile maps a
+	// program (upper-cased) to the file it became.
+	fbs         map[string]bool
+	programFile map[string]string
+	// localRetain is set when a POU declares VAR RETAIN.
+	localRetain bool
 	// dropped are declared types the import could not render; anything that
 	// names one cannot be rendered either.
 	dropped map[string]bool
@@ -320,6 +337,10 @@ func (im *importer) globals(f *plcopen.File) {
 				if line, ok := im.constant(v); ok {
 					consts.WriteString(line)
 					im.p.Constants++
+					im.consts[strings.ToLower(v.Name)] = true
+					if l.Name != "" {
+						im.qual[strings.ToLower(l.Name+"."+v.Name)] = v.Name
+					}
 				}
 				continue
 			}
@@ -346,6 +367,9 @@ func (im *importer) globals(f *plcopen.File) {
 				used[key] = "an unnamed list"
 			}
 			tags = append(tags, t)
+			if l.Name != "" {
+				im.qual[strings.ToLower(l.Name+"."+v.Name)] = t.Name
+			}
 			if t.Retain {
 				im.p.Retained = append(im.p.Retained, t.Name)
 			}
@@ -370,7 +394,7 @@ func (im *importer) globals(f *plcopen.File) {
 	if n := len(im.p.Retained); n > 0 {
 		// Without the section nothing is kept: the tags load, then forget
 		// their values on every restart. Say so where the person will read it.
-		im.p.note("", "retain", "%d retained tags (%s) are only kept across a restart if nautilus.yaml has a retain: section; add the line `retain: {}` (or `retain: { file: retain.json }`)", n, strings.Join(im.p.Retained, ", "))
+		im.p.note("", "retain", "%d retained tags (%s) are only kept across a restart because nautilus.yaml has a retain: section (`retain: {}`); keep that line, or nothing is kept", n, strings.Join(im.p.Retained, ", "))
 	}
 }
 
@@ -420,6 +444,7 @@ func (im *importer) tag(v plcopen.Variable, l plcopen.VarList) (tagfile.Tag, boo
 			im.p.note(v.Name, "type", "a tag of type %s is not carried yet", v.Type.Name)
 			return t, false
 		}
+		t.Type = name // typed, or an untyped numeric init would be a REAL
 		t.Init = zero
 		if v.Init != nil {
 			if x, ok := scalarInit(name, v.Init); ok {
@@ -429,6 +454,7 @@ func (im *importer) tag(v plcopen.Variable, l plcopen.VarList) (tagfile.Tag, boo
 			}
 		}
 	case "string":
+		t.Type = "STRING"
 		t.Init = ""
 		if v.Type.Length != "" {
 			im.p.note(v.Name, "type", "the STRING length %s is not enforced; nautilus strings have no declared length", v.Type.Length)
