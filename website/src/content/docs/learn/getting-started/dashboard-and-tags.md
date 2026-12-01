@@ -74,4 +74,4 @@ Forces are for bring-up and testing; they are not kept across a restart.
   tests for it, and is the next step of this course.
 - [The tag model](/guides/tag-model/) is the full story of roles and how
   tags come to exist.
-- [The HTTP API](/guides/http-api/) lists every endpoint.
+- [The HTTP API](/guides/http-api/) lists the core endpoints.

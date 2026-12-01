@@ -1,12 +1,17 @@
 ---
 title: HTTP API
-description: Every endpoint a running controller serves — method, request and response, status codes, the write token, and which tags a write may touch.
+description: The endpoints a running controller serves for its tags, forces, alarms, programs and configuration — method, request and response, status codes, the write token, and which tags a write may touch.
 ---
 
 `naut run` and a controller built with `naut build` serve one HTTP API: the
 live tag store, the scan diagnostics, the force table, alarms, and the
 running programs. The built-in dashboard and the VS Code extension use it,
-and so can `curl`. This page lists every endpoint.
+and so can `curl`. This page lists the core endpoints. A feature's own
+endpoints are in its guide: [cameras](/guides/cameras/),
+[I/O checkout](/guides/checkout/), [notes](/guides/notes/) and
+[sign-in](/guides/auth/). The redundancy commands (switchover, failback,
+commissioning and the rest) are `naut redundancy …`; see
+[Redundancy](/guides/redundancy/).
 
 The API listens on `server.addr` in `nautilus.yaml` (default
 `localhost:8080`). The `NAUTILUS_ADDR` environment variable overrides it.
