@@ -182,7 +182,8 @@ type Driver struct {
 	lastErr   string
 	since     time.Time
 	lastRound time.Duration
-	maxRound  time.Duration // longest round since New
+	maxRound  time.Duration // longest round since New that did not log in
+	lastLogin time.Duration // the last round that logged in first
 	h         counters
 }
 
@@ -495,8 +496,10 @@ func (d *Driver) round(ctx context.Context, c *class) {
 		calls = append(calls, webapi.Call{Method: "PlcProgram.Read", Params: map[string]string{"var": p.Symbol}})
 	}
 	timeout := c.timeout
-	if issued, _ := d.c.Session(); issued.IsZero() {
-		timeout += loginAllowance // no token: this round logs in first
+	issued, _ := d.c.Session()
+	login := issued.IsZero() // no token: this round logs in first
+	if login {
+		timeout += loginAllowance
 	}
 	start := d.now()
 	rctx, cancel := context.WithTimeout(ctx, timeout)
@@ -515,7 +518,13 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	// connection is opened inside Bulk (the CPU closes keep-alive after 100
 	// requests), so this is the cost the floor and the overruns are about.
 	d.lastRound = end.Sub(start)
-	d.maxRound = max(d.maxRound, d.lastRound)
+	if login {
+		// Kept apart: a login round (~840 ms on the bench) would hide the
+		// steady-state cost MaxRoundMs is there to show.
+		d.lastLogin = d.lastRound
+	} else {
+		d.maxRound = max(d.maxRound, d.lastRound)
+	}
 	// A round late because the session was down, or not up yet (the first
 	// rounds carry the TLS handshake and the login), is no overrun.
 	up := d.online && d.fails == 0
@@ -757,11 +766,14 @@ type DriverHealth struct {
 	Overruns    uint64  `json:"overruns"`
 	Reconnects  uint64  `json:"reconnects"`
 	LastRoundMs float64 `json:"lastRoundMs"`
-	// MaxRoundMs is the longest round since start, a new connection's
-	// handshake included.
-	MaxRoundMs float64 `json:"maxRoundMs"`
-	LastError  string  `json:"lastError,omitempty"`
-	SinceMs    int64   `json:"sinceMs"`
+	// MaxRoundMs is the longest round since start that did not log in, a
+	// new connection's handshake included (the CPU closes keep-alive every
+	// 100 requests). LastLoginMs is the last round that logged in first
+	// (handshake, login, ping and the reads).
+	MaxRoundMs  float64 `json:"maxRoundMs"`
+	LastLoginMs float64 `json:"lastLoginMs"`
+	LastError   string  `json:"lastError,omitempty"`
+	SinceMs     int64   `json:"sinceMs"`
 }
 
 // Health reports the driver's state and counters.
@@ -772,7 +784,8 @@ func (d *Driver) Health() DriverHealth {
 		RunError: d.runErr, Tags: len(d.byName), Failing: len(d.failing), Classes: len(d.classes),
 		Polls: d.h.polls, PollErrors: d.h.pollErrors, Timeouts: d.h.timeouts, Overruns: d.h.overruns,
 		Reconnects: d.h.reconnects, LastRoundMs: float64(d.lastRound) / float64(time.Millisecond), MaxRoundMs: float64(d.maxRound) / float64(time.Millisecond),
-		LastError: d.lastErr, SinceMs: d.since.UnixMilli()}
+		LastLoginMs: float64(d.lastLogin) / float64(time.Millisecond),
+		LastError:   d.lastErr, SinceMs: d.since.UnixMilli()}
 	if d.c == nil {
 		h.NoPassword = d.noPassword
 	}

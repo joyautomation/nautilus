@@ -604,6 +604,9 @@ func TestDriverLoginRoundGetsAnAllowance(t *testing.T) {
 	if h := d.Health(); !h.Online || h.Timeouts != 0 {
 		t.Fatalf("the login round: %+v, want it answered within timeout + allowance", h)
 	}
+	if h := d.Health(); h.LastLoginMs < 1200 || h.MaxRoundMs != 0 {
+		t.Fatalf("the login round: last login %.0f ms, max round %.0f ms: want the login apart from the rounds", h.LastLoginMs, h.MaxRoundMs)
+	}
 	s.SetDelay(1100 * time.Millisecond) // one request, past 1 s: the session is up, no allowance
 	d.round(ctx, c)
 	if h := d.Health(); h.Timeouts != 1 || !strings.Contains(h.LastError, "within 1s") {
