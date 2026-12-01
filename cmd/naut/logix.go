@@ -611,11 +611,22 @@ func runLogixWrite(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 1 {
+	// Flags may follow the file too (naut logix write main.ld -o out.L5X):
+	// Go's flag package stops at the first argument that is not one.
+	if fs.NArg() >= 1 {
+		path := fs.Arg(0)
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return 2
+		}
+		args = append([]string{path}, fs.Args()...)
+	} else {
+		args = nil
+	}
+	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: naut logix write [flags] <program.ld>")
 		return 2
 	}
-	path := fs.Arg(0)
+	path := args[0]
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix write:", err)

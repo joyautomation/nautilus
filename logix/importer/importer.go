@@ -6,8 +6,9 @@
 // text becomes a nautilus rung; a TIMER tag driven by TON becomes a TON
 // instance with its preset from the tag's value; the one-shot and reset
 // idioms the writer emits fold back into the +Name / R := forms they came
-// from; an Add-On Instruction becomes a FUNCTION_BLOCK in lib/. What has
-// no nautilus form yet — a MOVE, an ADD, a CMP expression, a JSR — is NOT
+// from; an Add-On Instruction becomes a FUNCTION_BLOCK in lib/; the data
+// operations (MOVE, ADD, CMP, CPT, COP …) become assignments and
+// comparisons. What has no nautilus form yet — a JSR, a BSL — is NOT
 // guessed at: the rung is left out of the program, its text kept in a
 // comment where it stood, and the report says so. A program with a rung
 // left out is not deployable as it is, and the file's header says that
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/joyautomation/nautilus/internal/tagfile"
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -185,6 +187,14 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 				if lost {
 					p.note("", -1, "init", t.Name+": starts at zero in nautilus; the export's values for it ("+logixTypeOf(src)+") are not carried")
 				}
+			}
+			// A STRING's export value is SINTs. A byte above $7F cannot go
+			// through the tag file as it is (YAML is Unicode: it would come
+			// back as U+FFFD), so that tag starts empty and the note says
+			// so, rather than starting at other bytes than the export's.
+			if s, isStr := t.Init.(string); isStr && !utf8.ValidString(s) {
+				t.Init = ""
+				p.note("", -1, "init", t.Name+": starts empty in nautilus; the export's value has bytes above $7F, which a tag file cannot carry byte for byte")
 			}
 			// A structure starts at the export's values, member arrays
 			// included; one the export gives no values for still starts,

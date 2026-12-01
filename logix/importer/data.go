@@ -97,8 +97,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		// operands convert (iecExpr, #782).
 		if e, perr := ld.ParseExpr(args[1]); perr == nil {
 			for _, o := range exprOperands(e) {
-				ot := rt.operandType(o)
-				if ot == "REAL" || ot == "LREAL" || ot == "" && numLit.MatchString(o) && !strings.Contains(o, "#") && strings.ContainsAny(o, ".eE") {
+				if rt.realOperandIs(o) {
 					rt.realExpr = true
 				}
 			}
@@ -174,6 +173,11 @@ func (rt *routine) storeConversion(m string, args []string, target, rendered str
 		// milliseconds, arithOperand) through DINT_TO_TIME.
 		if timeMember("TIME", rendered) {
 			if m != "MOV" && m != "MOVE" {
+				for _, o := range srcs {
+					if rt.realOperandIs(o) { // Logix computes the box in REAL
+						return "REAL_TO_TIME"
+					}
+				}
 				return "DINT_TO_TIME"
 			}
 			switch t := rt.srcType(srcs[0]); {
@@ -412,6 +416,13 @@ func timeMember(typ, rendered string) bool {
 	return typ == "TIME" && (strings.HasSuffix(up, ".ET") || strings.HasSuffix(up, ".PT"))
 }
 
+// realOperandIs reports an operand that makes Logix compute a box in
+// REAL: a REAL or LREAL tag, or a real literal (1.5, 1e3).
+func (rt *routine) realOperandIs(o string) bool {
+	ot := rt.operandType(o)
+	return ot == "REAL" || ot == "LREAL" || ot == "" && numLit.MatchString(o) && !strings.Contains(o, "#") && strings.ContainsAny(o, ".eE")
+}
+
 // realOperand is an arithmetic operand beside a real one (#782): Logix
 // computes the box in REAL, converting a DINT or LINT operand as it goes,
 // where nautilus refuses to mix one into a REAL implicitly (IEC's table);
@@ -425,8 +436,7 @@ func (rt *routine) realOperand(a, rendered string, others []string) string {
 		return rendered
 	}
 	for _, o := range others {
-		ot := rt.operandType(o)
-		if ot == "REAL" || ot == "LREAL" || ot == "" && numLit.MatchString(o) && !strings.Contains(o, "#") && strings.ContainsAny(o, ".eE") {
+		if rt.realOperandIs(o) {
 			if t == "TIME" {
 				return "TIME_TO_REAL(" + strings.TrimSuffix(strings.TrimPrefix(rendered, "TIME_TO_DINT("), ")") + ")"
 			}
