@@ -569,9 +569,9 @@ ignore the line.
 naut run
 ```
 
-You should see `hmi (the project's mimics, 3 pages, …)` in the first line.
-The three pages are your screen, *Diagnostics* and *Alarms*, which `naut`
-adds.
+You should see `hmi (the project's mimics, 7 pages, …)` in the first line.
+The seven pages are your screen and six that `naut` adds: *Diagnostics*,
+*Parameters*, *Log*, *Configuration*, *Audit* and *Alarms*.
 
 2. Open <http://localhost:8080>.
 

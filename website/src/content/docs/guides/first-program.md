@@ -272,7 +272,8 @@ naut run
 nautilus · sump — dashboard + tag API on http://localhost:8080 — Ctrl+C to stop
 ```
 
-Open **http://localhost:8080** for the live dashboard, or leave it running
+Open **http://localhost:8080** for the live dashboard (if 8080 is taken, `naut run`
+moves to the next free port and says which, and `NAUTILUS_ADDR=127.0.0.1:<port>` picks one), or leave it running
 and use a second terminal for the rest of this step. Read the tags:
 
 ```sh
