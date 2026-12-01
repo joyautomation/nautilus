@@ -271,6 +271,8 @@ func TestResolveSiemensImport(t *testing.T) {
 			want: siemensConn{host: "192.0.2.10", user: "naut", pin: "aa", password: "p1"}},
 		{name: "flags first", fs: one, f: siemensImportFlags{host: "192.0.2.10", pin: "cc"}, env: map[string]string{"CPU1_PW": "p1"},
 			want: siemensConn{host: "192.0.2.10", user: "naut", pin: "cc", password: "p1"}},
+		{name: "a flag host the driver does not have", fs: one, f: siemensImportFlags{host: "192.0.2.20"}, env: map[string]string{"CPU1_PW": "p1"},
+			want: siemensConn{host: "192.0.2.20", user: "naut", pin: "aa", password: "p1"}},
 		{name: "the CLI's variable last", fs: one, env: map[string]string{"NAUTILUS_SIEMENS_PASSWORD": "p2"},
 			want: siemensConn{host: "192.0.2.10", user: "naut", pin: "aa", password: "p2"}},
 		{name: "another user takes that user's variable", fs: one, f: siemensImportFlags{user: "ops"},
@@ -283,6 +285,8 @@ func TestResolveSiemensImport(t *testing.T) {
 		{name: "no project, no flags", fs: fstest.MapFS{}, wantErr: "no --host (or the siemens driver's host:), no --user (or the siemens driver's username:), no --cert-sha256"},
 		{name: "by host among several", fs: two, f: siemensImportFlags{host: "192.0.2.11"}, env: map[string]string{"NAUTILUS_SIEMENS_PASSWORD": "p"},
 			want: siemensConn{host: "192.0.2.11", user: "naut", pin: "bb", password: "p"}},
+		{name: "by host:port among several", fs: two, f: siemensImportFlags{host: "192.0.2.11:443"}, env: map[string]string{"NAUTILUS_SIEMENS_PASSWORD": "p"},
+			want: siemensConn{host: "192.0.2.11:443", user: "naut", pin: "bb", password: "p"}},
 		{name: "several and no match", fs: two, f: siemensImportFlags{host: "192.0.2.99"}, wantErr: "pass --name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -329,6 +329,15 @@ func TestSiemensDriverForAgreesWithLoad(t *testing.T) {
 			}
 		})
 	}
+	// A name Load must reduce to an identifier.
+	if d := SiemensNamed("plc-7 a"); d.Online != "plc_7_a__Online" || d.Run != "plc_7_a__Run" {
+		t.Errorf("SiemensNamed: %+v", d)
+	}
+	// Among several, host:port finds the one at that host.
+	two := fstest.MapFS{"nautilus.yaml": &fstest.MapFile{Data: []byte("name: x\ndrivers:\n  - { type: siemens, name: a, host: 192.0.2.10 }\n  - { type: siemens, name: b, host: 192.0.2.11 }\n")}}
+	if d, err := SiemensDriverFor(two, "192.0.2.11:443", ""); err != nil || d.Name != "b" {
+		t.Errorf("by host:port among several: %+v %v", d, err)
+	}
 	d, err := SiemensDriverFor(fstest.MapFS{}, "h", "")
 	if err != nil || d.Config != nil || d.Online != "siemens__Online" || d.Run != "siemens__Run" {
 		t.Errorf("no project: %+v %v", d, err)
