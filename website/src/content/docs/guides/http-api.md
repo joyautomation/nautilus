@@ -191,7 +191,8 @@ edit, an activation, a download or a configuration change: it enters the
 password again ([Elevation](/guides/auth/#elevation)) and sends the request
 again. Only `GET /api/me`, the sign-in routes,
 `/healthz` and `/readyz` answer without one, unless the block sets
-`anonymous: viewer`. A browser signs in instead of sending a token. See
+`anonymous: viewer` (or an `anonymous:` role of your own that only views).
+A browser signs in instead of sending a token. See
 [Users, roles & sign-in](/guides/auth/).
 
 **Program and I/O configuration endpoints need one more switch.**
