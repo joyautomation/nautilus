@@ -312,7 +312,7 @@ func checkoutVerify(args []string, stdout, stderr io.Writer) int {
 		if chain.Torn {
 			fmt.Fprintln(stdout, "note: the copy ends in a partial line, which was not checked and not searched")
 		}
-		fmt.Fprintln(stdout, "not checked: that this copy is the controller's journal (anyone can write a chained file): compare the head above with an anchor kept elsewhere (naut audit verify --anchor) or with the controller's own journal")
+		fmt.Fprintln(stdout, "not checked: that this copy is the controller's journal (anyone can write a chained file): compare the head above with an anchor kept elsewhere (naut audit verify --anchor postgres) or with the controller's own journal")
 	}
 	if *fp == "" {
 		fmt.Fprintln(stdout, "not checked: that this key is the controller's: compare the fingerprint with one you recorded from the controller (--fingerprint)")

@@ -277,7 +277,7 @@ directory is read for the journal's own files (`audit-YYYYMMDD[-N].jsonl`).
 The chain shows the copy's lines were not edited since they were written, not
 whose journal it is (anyone can write a chained file): the command prints the
 copy's head (seq and hash) to compare with an anchor kept elsewhere
-(`naut audit verify --anchor`) or with the controller's own journal, and says
+(`naut audit verify --anchor postgres`) or with the controller's own journal, and says
 so under "not checked".
 
 **What this is, and is not.** It is a tamper-evident record signed by the
