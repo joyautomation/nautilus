@@ -1149,8 +1149,8 @@ type MetaConfig struct {
 // default) is the loopback used for bring-up; "eip" polls an
 // Allen-Bradley Logix controller; "sparkplug-host" consumes a Sparkplug B
 // group as a host application; "modbus" polls a set of Modbus TCP sources;
-// "opcua-client" polls one OPC UA server. Custom buses are the Go
-// tier.
+// "opcua-client" polls one OPC UA server; "siemens" reads an S7 CPU over
+// its PLC Web API. Custom buses are the Go tier.
 //
 // One flat struct serves every driver type, so `manifest` is shared: for
 // eip it is the imported Logix tag manifest, for sparkplug-host the
@@ -1232,6 +1232,18 @@ type DriverConfig struct {
 	// output is commanded once more, changed or not, since a server that
 	// restarted holds its reset values (default true).
 	ReassertOnReconnect *bool `yaml:"reassert-on-reconnect"`
+
+	// siemens: an S7 CPU read over its PLC Web API (#1500; host, manifest,
+	// scan-rate, scan-classes and tag-classes shared, username with
+	// opcua-client: the web server user). cert-sha256 pins the CPU's
+	// self-signed certificate (`naut siemens cert --host <cpu>` prints
+	// it). The password is NEVER in the file: password-env names the
+	// variable holding it, password-file a file; with neither, it is
+	// NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME> (or _FILE), the variable
+	// naut siemens deploy reads for that web user.
+	CertSHA256   string `yaml:"cert-sha256"`
+	PasswordEnv  string `yaml:"password-env"`
+	PasswordFile string `yaml:"password-file"`
 
 	// devices are the project's devices this driver carries (Load sets
 	// it on the Modbus driver, and on each OPC UA device's own driver);
@@ -2926,6 +2938,13 @@ func driverNames(configs []DriverConfig) []string {
 // onlineTagFor is a single-connection driver's online companion name:
 // "<name>__Online", its name reduced to an ST identifier ("eip-2" →
 // eip_2__Online) — fallback when the driver has no name of its own.
+// siemensRunTagFor is a siemens driver's <name>__Run companion (TRUE while
+// the CPU is in RUN), beside its onlineTagFor companion: live.RunTagFor,
+// spelled here too so the browser build need not import the driver.
+func siemensRunTagFor(name string) string {
+	return strings.TrimSuffix(onlineTagFor(name, "siemens"), "__Online") + "__Run"
+}
+
 func onlineTagFor(name, fallback string) string {
 	if name == "" {
 		name = fallback

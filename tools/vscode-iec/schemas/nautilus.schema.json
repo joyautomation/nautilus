@@ -1709,6 +1709,7 @@
             "sparkplug-host",
             "modbus",
             "opcua-client",
+            "siemens",
             "snmp",
             "redfish",
             "prometheus",
@@ -1718,12 +1719,12 @@
             "replay",
             "runtime"
           ],
-          "description": "memory: loopback for bring-up, so logic and HMI run before hardware exists. eip: polls an Allen-Bradley Logix controller. sparkplug-host: consumes a Sparkplug B group as a host application, presenting every edge node's metrics as tags. modbus: polls a set of Modbus TCP sources with coalesced block reads. opcua-client: the OPC UA client \u2014 polls one OPC UA server (an Ignition gateway's, a PLC's embedded one, a Kepware) per scan class from a manifest `naut opcua import` writes; not the top-level opcua: section, which serves this project's tags. snmp / redfish / prometheus: IT hardware as tags — switches, PDUs and UPSes over SNMP, server BMCs over Redfish, hosts over node_exporter — generated manifests, credentials from the environment. plcnext: the runtime running ON a Phoenix Contact PLCnext controller, driving its local Axioline I/O through the firmware's data-access socket (BusConductor process image). optommp: an Opto 22 groov EPIC or groov RIO chassis over OptoMMP (TCP 2001) — every channel's state or value with per-channel quality, outputs, optional counters, latches, quality codes and scratchpad — from the LAN or from nautilus running on the EPIC itself (127.0.0.1); manifest from `naut optommp import`. profinet-device: nautilus as a PROFINET IO device to a PLC (RT, one AR) on a raw-Ethernet interface; the PLC's outputs are input tags and its inputs output tags, laid out by the profinet_device.yaml, whose GSDML `naut profinet gsdml` writes; needs CAP_NET_RAW. replay: a recorded history played back as the same IT-hardware tags at a clock the project steers (Replay_Speed, Replay_Pause, Replay_SeekS) — the baseline of a plant simulation. Custom buses are the Go tier."
+          "description": "memory: loopback for bring-up, so logic and HMI run before hardware exists. eip: polls an Allen-Bradley Logix controller. sparkplug-host: consumes a Sparkplug B group as a host application, presenting every edge node's metrics as tags. modbus: polls a set of Modbus TCP sources with coalesced block reads. opcua-client: the OPC UA client \u2014 polls one OPC UA server (an Ignition gateway's, a PLC's embedded one, a Kepware) per scan class from a manifest `naut opcua import` writes; not the top-level opcua: section, which serves this project's tags. siemens: reads an S7 CPU (S7-1500, ET 200SP CPU) over its PLC Web API, per scan class, from a siemens_manifest.yaml; read-only for now (writes come with the write gate); host, username and cert-sha256 required, the password from the environment. snmp / redfish / prometheus: IT hardware as tags — switches, PDUs and UPSes over SNMP, server BMCs over Redfish, hosts over node_exporter — generated manifests, credentials from the environment. plcnext: the runtime running ON a Phoenix Contact PLCnext controller, driving its local Axioline I/O through the firmware's data-access socket (BusConductor process image). optommp: an Opto 22 groov EPIC or groov RIO chassis over OptoMMP (TCP 2001) — every channel's state or value with per-channel quality, outputs, optional counters, latches, quality codes and scratchpad — from the LAN or from nautilus running on the EPIC itself (127.0.0.1); manifest from `naut optommp import`. profinet-device: nautilus as a PROFINET IO device to a PLC (RT, one AR) on a raw-Ethernet interface; the PLC's outputs are input tags and its inputs output tags, laid out by the profinet_device.yaml, whose GSDML `naut profinet gsdml` writes; needs CAP_NET_RAW. replay: a recorded history played back as the same IT-hardware tags at a clock the project steers (Replay_Speed, Replay_Pause, Replay_SeekS) — the baseline of a plant simulation. Custom buses are the Go tier."
         },
         "host": {
           "type": "string",
           "minLength": 1,
-          "description": "eip: controller IP or hostname, optionally \"host:port\" to reach it off the standard EtherNet/IP port 44818 (e.g. `naut logix emulate` running on 127.0.0.1:44818, or a nonstandard port on a real controller). A bare host keeps the default port."
+          "description": "eip: controller IP or hostname, optionally \"host:port\" to reach it off the standard EtherNet/IP port 44818 (e.g. `naut logix emulate` running on 127.0.0.1:44818, or a nonstandard port on a real controller). A bare host keeps the default port. siemens: the CPU's address; its web server (HTTPS) must be on."
         },
         "slot": {
           "type": "integer",
@@ -1791,7 +1792,7 @@
         },
         "username": {
           "type": "string",
-          "description": "sparkplug-host: MQTT username (password from NAUTILUS_MQTT_PASSWORD). opcua-client: UserName token (password from NAUTILUS_OPCUA_PASSWORD). The password is NEVER here."
+          "description": "sparkplug-host: MQTT username (password from NAUTILUS_MQTT_PASSWORD). opcua-client: UserName token (password from NAUTILUS_OPCUA_PASSWORD). siemens: the CPU's web server user, which needs read_value (and read_diagnostics for <name>__Run); its password from password-env, password-file or NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME>. The password is NEVER here."
         },
         "primary": {
           "type": "boolean",
@@ -1861,6 +1862,21 @@
             "subscribe"
           ],
           "description": "opcua-client: how values arrive. poll (default): one batched Read per scan class per tick. subscribe: one OPC UA subscription per scan class (publishing interval = the class rate), the server sending values when they change. Quality, __Online and reconnect behave the same in both."
+        },
+        "cert-sha256": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f:]+$",
+          "description": "siemens: the SHA-256 of the CPU's certificate, to pin it (CPUs ship self-signed certificates). `naut siemens cert --host <cpu>` prints it; compare it with the CPU's before you trust it."
+        },
+        "password-env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "siemens: the environment variable holding the web user's password. Default: NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME> (or _FILE). Not with password-file."
+        },
+        "password-file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "siemens: a file holding the web user's password (one line). Not with password-env."
         },
         "reassert-on-reconnect": {
           "type": "boolean",
@@ -1981,6 +1997,29 @@
                 }
               }
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "siemens"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "host",
+              "manifest",
+              "username",
+              "cert-sha256"
+            ],
+            "not": {
+              "required": ["password-env", "password-file"]
+            }
           }
         },
         {

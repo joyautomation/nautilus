@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/prom"
 	"github.com/joyautomation/nautilus/redfish"
 	"github.com/joyautomation/nautilus/replay"
+	"github.com/joyautomation/nautilus/siemens/live"
 	"github.com/joyautomation/nautilus/snmp"
 	sphost "github.com/joyautomation/nautilus/sparkplug/host"
 )
@@ -27,7 +28,7 @@ func commsDriver(d nio.Driver) bool {
 	}
 	switch d.(type) {
 	case *modbus.Driver, *eip.Driver, *sphost.Driver, *opcua.Driver,
-		*snmp.Driver, *redfish.Driver, *prom.Driver, *profinet.DeviceDriver:
+		*snmp.Driver, *redfish.Driver, *prom.Driver, *profinet.DeviceDriver, *live.Driver:
 		return true
 	case *plcnext.Driver, *optommp.Driver, *replay.Driver, *nio.Memory:
 		return false

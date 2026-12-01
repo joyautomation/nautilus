@@ -131,6 +131,29 @@ func composeWiring(fsys fs.FS, m *Manifest, manifestName string, raw []byte) err
 	return nil
 }
 
+// DriversOnTarget refuses a `type: siemens` driver in a project whose
+// target is siemens (#1500): the program runs on that CPU and reads its own
+// tags directly; the driver reads a CPU from a nautilus runtime, which the
+// Siemens writer does not carry. Every check and deploy path that hands the
+// manifest to the Siemens writer calls it, beside WiredOnTarget.
+func DriversOnTarget(m *Manifest, target string) error {
+	if target != "siemens" {
+		return nil
+	}
+	for _, d := range append([]DriverConfig{m.Driver}, m.Drivers...) {
+		if !strings.EqualFold(d.Type, "siemens") {
+			continue
+		}
+		name := d.Name
+		if name == "" {
+			name = "siemens"
+		}
+		return fmt.Errorf("driver %s is type: siemens, which reads a CPU from a program nautilus runs; with target: siemens the program runs on the CPU and reads its tags itself. "+
+			"Remove the driver to deploy to the CPU, or remove target: siemens to run the program on nautilus against the CPU (to watch a deployed program, use naut siemens serve)", name)
+	}
+	return nil
+}
+
 // WiredOnTarget refuses a manifest's wired instances for a vendor target
 // (logix, siemens) whose writer does not carry wiring yet (design §14,
 // #1478): every check and deploy path that hands the manifest to a writer

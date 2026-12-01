@@ -20,6 +20,10 @@
 //     entries (default 3200, the manual's example; a 1510SP's size is
 //     unmeasured).
 //
+// Permissions, per the manual: PlcProgram.Read and Browse need read_value,
+// Write write_value, Plc.ReadOperatingMode and DiagnosticBuffer.Browse
+// read_diagnostics, Plc.RequestChangeOperatingMode change_operating_mode.
+//
 // Values: BOOL takes a JSON boolean; the integer types (SINT…ULINT, BYTE…
 // LWORD) take a whole number in the type's range; REAL and LREAL any
 // number; STRING and WSTRING a string no longer than MaxLength (default
@@ -35,6 +39,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -118,6 +123,7 @@ type Server struct {
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
 	holdWrite     *writeHold
 	delay         time.Duration // SetDelay
+	conns         int           // Conns
 }
 
 type session struct {
@@ -134,10 +140,26 @@ func New() *Server {
 // It returns the base URL and the SHA-256 of its certificate, to pin.
 func (s *Server) Start(t testing.TB) (url, certSHA256 string) {
 	t.Helper()
-	srv := httptest.NewTLSServer(s)
+	srv := httptest.NewUnstartedServer(s)
+	srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			s.mu.Lock()
+			s.conns++
+			s.mu.Unlock()
+		}
+	}
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	return srv.URL, hex.EncodeToString(sum[:])
+}
+
+// Conns counts the TCP connections clients opened to the fake: a client
+// that reuses its keep-alive connection opens one.
+func (s *Server) Conns() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns
 }
 
 // Expire forgets every token, as a CPU restart would.
@@ -194,6 +216,14 @@ func (s *Server) StopAnswering() {
 	if s.FailAfter == 0 {
 		s.FailAfter = -1
 	}
+}
+
+// Answer undoes StopAnswering (and FailAfter): every later request is
+// answered again, as a CPU back on the network would.
+func (s *Server) Answer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.FailAfter = 0
 }
 
 // FailWrites makes every later PlcProgram.Write answer the CPU error code
@@ -503,6 +533,9 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 		}
 		return ok(out)
 	case "Plc.ReadOperatingMode":
+		if !can("read_diagnostics") {
+			return fail(2, "Permission denied")
+		}
 		return ok(s.Mode)
 	case "Plc.RequestChangeOperatingMode":
 		if !can("change_operating_mode") {

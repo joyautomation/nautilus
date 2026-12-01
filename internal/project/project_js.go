@@ -30,6 +30,9 @@ type simulated struct {
 	*nio.Memory
 	typ    string
 	inputs []string
+	// running are companions besides __Online that read TRUE: a siemens
+	// driver's <name>__Run (the simulated CPU is in RUN).
+	running []string
 }
 
 func (s *simulated) InputNames() []string { return s.inputs }
@@ -65,7 +68,11 @@ func buildDriver(_ fs.FS, d DriverConfig) (nio.Driver, error) {
 	case "runtime": // the runtime's own health: real in the browser too
 		return newRuntimeStatus(d)
 	}
-	return &simulated{Memory: nio.NewMemory(), typ: strings.ToLower(d.Type)}, nil
+	s := &simulated{Memory: nio.NewMemory(), typ: strings.ToLower(d.Type)}
+	if s.typ == "siemens" {
+		s.running = []string{siemensRunTagFor(d.Name)}
+	}
+	return s, nil
 }
 
 func driverHealth(nio.Driver) func() bool { return nil }
@@ -77,11 +84,9 @@ func commsDriver(d nio.Driver) bool {
 
 func simulateDrivers(defs []runtime.TagDef, d nio.Driver) {
 	var first *simulated
+	running := map[string]bool{}
 	var find func(nio.Driver)
 	find = func(d nio.Driver) {
-		if first != nil {
-			return
-		}
 		if m, ok := d.(*nio.Multi); ok {
 			for _, c := range m.Children() {
 				find(c.Driver)
@@ -89,7 +94,12 @@ func simulateDrivers(defs []runtime.TagDef, d nio.Driver) {
 			return
 		}
 		if s, ok := d.(*simulated); ok {
-			first = s
+			if first == nil {
+				first = s
+			}
+			for _, n := range s.running {
+				running[n] = true
+			}
 		}
 	}
 	find(d)
@@ -102,7 +112,7 @@ func simulateDrivers(defs []runtime.TagDef, d nio.Driver) {
 			continue
 		}
 		first.inputs = append(first.inputs, def.Name)
-		if strings.HasSuffix(def.Name, "__Online") {
+		if strings.HasSuffix(def.Name, "__Online") || running[def.Name] {
 			online[def.Name] = true
 		}
 	}
@@ -124,7 +134,7 @@ func platformNotices(m Manifest) []string {
 		if name == "" {
 			name = t
 		}
-		out = append(out, fmt.Sprintf("driver %s (%s) is simulated: its inputs hold their init: values and its devices read as online. Install naut to run it against real equipment.", name, t))
+		out = append(out, fmt.Sprintf("driver %s (%s) is simulated: its inputs hold their init: values and its devices read as online (a siemens CPU as in RUN). Install naut to run it against real equipment.", name, t))
 	}
 	for _, c := range m.Channels {
 		out = append(out, fmt.Sprintf("channel %s (%s) reaches no peer in the browser: its READ and WRITE blocks report ERROR with STATUS -2. Install naut to run them against real equipment.", c.Name, strings.ToLower(c.Type)))

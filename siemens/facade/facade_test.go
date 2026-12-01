@@ -20,7 +20,7 @@ import (
 func cpu(t *testing.T) (*webapitest.Server, *webapi.Client) {
 	t.Helper()
 	s := webapitest.New()
-	s.Users["naut"] = webapitest.User{Password: "pw", Permissions: []string{"read_value", "write_value"}}
+	s.Users["naut"] = webapitest.User{Password: "pw", Permissions: []string{"read_value", "write_value", "read_diagnostics"}}
 	s.Vars[`"Tags"`] = &webapitest.Var{Datatype: "struct"}
 	s.Vars[`"Tags".Level`] = &webapitest.Var{Datatype: "real", Value: 12.5}
 	s.Vars[`"Tags".Run`] = &webapitest.Var{Datatype: "bool", Value: false}

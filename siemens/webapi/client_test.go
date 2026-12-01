@@ -351,6 +351,10 @@ func TestWriteManyAndMode(t *testing.T) {
 	if rs[0].Err != nil || webapi.Code(rs[1].Err) != webapi.CodeAddressIsReadOnly || rs[2].Err != nil {
 		t.Fatalf("write many: %+v", rs)
 	}
+	if _, err := c.OperatingMode(ctx); webapi.Code(err) != webapi.CodePermissionDenied {
+		t.Fatalf("mode without read_diagnostics: %v, want permission denied", err)
+	}
+	s.SetUser("naut", webapitest.User{Password: "pw", Permissions: []string{"read_value", "write_value", "change_operating_mode", "read_diagnostics"}})
 	if m, err := c.OperatingMode(ctx); err != nil || m != webapi.ModeRun {
 		t.Fatalf("mode: %q %v", m, err)
 	}

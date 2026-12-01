@@ -37,6 +37,8 @@ import (
 	"github.com/joyautomation/nautilus/snmp"
 	"github.com/joyautomation/nautilus/sparkplug"
 	sphost "github.com/joyautomation/nautilus/sparkplug/host"
+	"github.com/joyautomation/nautilus/siemens/live"
+	"github.com/joyautomation/nautilus/siemens/webapi"
 	"github.com/joyautomation/nautilus/wirebind"
 	"github.com/joyautomation/nautilus/wiring"
 )
@@ -61,6 +63,11 @@ func checkNetworkSections(m Manifest) error {
 				return fmt.Errorf("driver %s with redundancy: is not supported yet: a takeover needs the station's floating IP address on the new leader, and redundancy: cannot name and check one yet (#787 step 6)", d.Type)
 			case t == "plcnext":
 				return fmt.Errorf("driver plcnext with redundancy: is not supported yet: a standby's driver and the Axioline bus hand-over are not designed or tested yet; PLCnext under redundancy is #710")
+			case t == "siemens":
+				// Both replicas would hold a Web API session on the CPU,
+				// and the driver has no send gate yet to keep the
+				// standby's requests within the pair's budget (#1500).
+				return fmt.Errorf("driver siemens with redundancy: is not supported yet: the driver has no send gate yet, so a standby would read the CPU as hard as the leader (#1500)")
 			}
 		}
 	}
@@ -324,6 +331,8 @@ func driverHealth(d nio.Driver) func() bool {
 		return func() bool { return drv.Health().Online }
 	case *plcnext.Driver:
 		return func() bool { return drv.Health().Online }
+	case *live.Driver:
+		return drv.Online // what <name>__Online delivers
 	}
 	return nil
 }
@@ -803,6 +812,50 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			return od, err
 		}
 		return d.devices.WrapOPCUA(d.opcuaDevice, od, d.Security, d.SecurityMode)
+	case "siemens":
+		// An S7 CPU over its PLC Web API, read-only for now (#1500; writes
+		// come with the write gate). live.New NEVER dials: it validates the
+		// manifest and the scan classes against the measured floor offline,
+		// so check and build pass with no CPU in sight. An unset password
+		// is a check warning and a status row, not a load error (check runs
+		// on laptops without the secrets).
+		if d.Manifest == "" {
+			return nil, fmt.Errorf("driver siemens: manifest (the siemens_manifest.yaml) is required")
+		}
+		raw, err := fs.ReadFile(fsys, path.Clean(d.Manifest))
+		if err != nil {
+			return nil, fmt.Errorf("driver siemens: %w", err)
+		}
+		m, err := live.ParseManifest(raw)
+		if err != nil {
+			return nil, fmt.Errorf("driver siemens: %s: %w", d.Manifest, err)
+		}
+		name := d.Name
+		if name == "" {
+			name = "siemens"
+		}
+		pw, missing, err := siemensPassword(name, d, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		opts := []live.Option{
+			live.WithLogger(slog.Default().With("driver", name)),
+			live.WithName(name),
+			live.WithOnlineTag(onlineTagFor(d.Name, "siemens")),
+			live.WithAuth(d.Username, pw),
+			live.WithMissingPassword(missing),
+			live.WithCertSHA256(d.CertSHA256),
+		}
+		if d.ScanRate != 0 {
+			opts = append(opts, live.WithScanRate(time.Duration(d.ScanRate)))
+		}
+		for name, rate := range d.ScanClasses {
+			opts = append(opts, live.WithScanClass(name, time.Duration(rate)))
+		}
+		for class, patterns := range d.TagClasses {
+			opts = append(opts, live.WithTagClass(class, patterns...))
+		}
+		return live.New(d.Host, m, opts...)
 	case "profinet-device":
 		// nautilus as a PROFINET IO device to a PLC (brief
 		// docs/design/profinet.md). New never opens a socket, so check and
@@ -844,7 +897,7 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		}
 		return replay.New(m, fsys, replay.WithLogger(slog.Default().With("driver", "replay")))
 	default:
-		return nil, fmt.Errorf("driver type %q: manifest projects support memory, eip, sparkplug-host, modbus, opcua-client, snmp, redfish, prometheus, plcnext, optommp, profinet-device, replay and runtime — custom buses are the Go tier (io.Driver)", d.Type)
+		return nil, fmt.Errorf("driver type %q: manifest projects support memory, eip, sparkplug-host, modbus, opcua-client, siemens, snmp, redfish, prometheus, plcnext, optommp, profinet-device, replay and runtime — custom buses are the Go tier (io.Driver)", d.Type)
 	}
 }
 
@@ -1003,4 +1056,41 @@ func hostConfig(d DriverConfig) sphost.Config {
 		NoRebirthRequests: d.RebirthRequests != nil && !*d.RebirthRequests,
 		CommandInterval:   d.commandInterval,
 	}
+}
+
+// siemensPassword is a siemens driver's web user password: from the
+// variable password-env names, the file password-file names, or else
+// NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME> (or _FILE). Naming both keys is
+// an error. Nothing found is not: missing says, for naut check and the
+// status row, where the driver looked and every route to a password.
+func siemensPassword(name string, d DriverConfig, getenv func(string) string) (pw, missing string, err error) {
+	def := webapi.PasswordEnv(d.Username)
+	routes := fmt.Sprintf("set %s (or %s_FILE), or name a variable with password-env: or a file with password-file:", def, def)
+	switch {
+	case d.PasswordEnv != "" && d.PasswordFile != "":
+		return "", "", fmt.Errorf("driver %s: password-env and password-file are both set: keep one", name)
+	case d.PasswordEnv != "":
+		if pw = getenv(d.PasswordEnv); pw == "" {
+			missing = fmt.Sprintf("siemens driver %s: no password for web user %q: password-env: %s is unset here (or %s)", name, d.Username, d.PasswordEnv, routes)
+		}
+	case d.PasswordFile != "":
+		b, rerr := os.ReadFile(d.PasswordFile)
+		if pw = strings.TrimRight(string(b), "\r\n"); rerr != nil || pw == "" {
+			why := "is empty"
+			if rerr != nil {
+				why = "cannot be read: " + rerr.Error()
+			}
+			missing = fmt.Sprintf("siemens driver %s: no password for web user %q: password-file: %s %s (or %s)", name, d.Username, d.PasswordFile, why, routes)
+		}
+	default:
+		var serr error
+		if pw, serr = webapi.Secret(getenv, def); serr != nil || pw == "" {
+			why := "is unset here"
+			if serr != nil {
+				why = "cannot be read: " + serr.Error()
+			}
+			missing = fmt.Sprintf("siemens driver %s: no password for web user %q: %s %s: %s", name, d.Username, def, why, routes)
+		}
+	}
+	return pw, missing, nil
 }
