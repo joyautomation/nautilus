@@ -62,13 +62,36 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
 Common flags:
   --agent      logixd base URL (default $NAUTILUS_LOGIXD_URL, else
                http://127.0.0.1:8188)
-  --token      bearer token (default $NAUTILUS_LOGIXD_TOKEN)
+  --token-file a file holding the bearer token (copy %ProgramData%\logixd\logixd.token
+               from the agent's machine; keep it readable by you alone)
+  --token      bearer token (default $NAUTILUS_LOGIXD_TOKEN); shows in the
+               process list, so prefer --token-file or the variable
 `
 
-// agentFlags registers the flags every agent-backed verb shares.
+// agentFlags registers the flags every agent-backed verb shares. The token
+// comes from --token-file (read as the flags are parsed, so it is never in
+// argv), --token, or NAUTILUS_LOGIXD_TOKEN (logixd.New's default). --token
+// still works, and warns: any process list shows a command line.
 func agentFlags(fs *flag.FlagSet) (agent, token *string) {
 	agent = fs.String("agent", "", "logixd base URL")
-	token = fs.String("token", "", "logixd bearer token")
+	token = new(string)
+	fs.Func("token", "logixd bearer token: shows in the process list; prefer --token-file or $NAUTILUS_LOGIXD_TOKEN", func(v string) error {
+		fmt.Fprintln(os.Stderr, "naut logix: warning: --token puts the token in the process list (ps, /proc/<pid>/cmdline); use --token-file <file> or NAUTILUS_LOGIXD_TOKEN")
+		*token = v
+		return nil
+	})
+	fs.Func("token-file", "a file holding the logixd bearer token (its first line)", func(path string) error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		line, _, _ := strings.Cut(string(raw), "\n")
+		if line = strings.TrimSpace(line); line == "" {
+			return fmt.Errorf("%s holds no token", path)
+		}
+		*token = line
+		return nil
+	})
 	return
 }
 

@@ -223,9 +223,9 @@ const TokenFile = `%ProgramData%\logixd\logixd.token`
 // where the token it wants comes from. The agent's own reply body
 // ({"error":"unauthorized"}) says none of that.
 func (c *Client) unauthorized() *Error {
-	msg := fmt.Sprintf("%s refused the token; check --token or NAUTILUS_LOGIXD_TOKEN against %s on the agent's machine", c.BaseURL, TokenFile)
+	msg := fmt.Sprintf("%s refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against %s on the agent's machine", c.BaseURL, TokenFile)
 	if c.Token == "" {
-		msg = fmt.Sprintf("%s wants a token and none was sent; set --token or NAUTILUS_LOGIXD_TOKEN from %s on the agent's machine", c.BaseURL, TokenFile)
+		msg = fmt.Sprintf("%s wants a token and none was sent; set --token-file (or NAUTILUS_LOGIXD_TOKEN) from %s on the agent's machine", c.BaseURL, TokenFile)
 	}
 	return &Error{Kind: "unauthorized", Message: msg, Status: http.StatusUnauthorized, Fatal: true}
 }
