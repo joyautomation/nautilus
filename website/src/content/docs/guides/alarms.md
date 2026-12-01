@@ -10,8 +10,9 @@ missing is the part a *person* needs — an active list, who acknowledged
 what, a shelf that expires, and a record of what happened.
 
 That is what `alarms:` adds. Declare it in `nautilus.yaml`, and the
-controller grows five `/api/alarms*` routes, a counts-only summary on
-every stream frame, and an alarm journal — with no engine, no ticker, and
+controller grows the `/api/alarms*` routes (the list, the journal, chatter
+advice, acknowledge, shelve, unshelve and out of service), a counts-only
+summary on every stream frame, and an alarm journal — with no engine, no ticker, and
 no opinion of its own about your control logic. A project with no
 `alarms:` section behaves exactly as it did before this existed.
 
