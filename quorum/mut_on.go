@@ -371,6 +371,7 @@ var Mutations = []string{
 	"grants_alone_spread",               // server: a live grant or revoke on a name held alone carries that list to the other controller (#1568)
 	"grants_emptied_kept_shared",        // server: a log emptied in process leaves the live entries marked shared (#1568)
 	"grants_vouch_not_restamped",        // server: a vouch that keeps the log leaves the live entries under the older history (#1568)
+	"grants_emptied_not_cleared",        // server: a log emptied in process (Rebind, OnEmptied) neither forgets its history nor marks the live entries alone (#1568)
 	"grants_tell_refused",               // server: a live change that applied nowhere resolves an "outcome unknown" as committed (#1568)
 	"link_sign_in_ignored",              // server: ack-from-notification: sign-in lets the link alone acknowledge (#715)
 	"link_needs_write_rule",             // server: an ack link without an auth: block needs NAUTILUS_TOKEN too (#715)

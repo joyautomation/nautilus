@@ -584,3 +584,76 @@ func TestAVouchThatKeepsTheLogKeepsTheLiveChangesShared(t *testing.T) {
 		t.Errorf("after the restart jsmith reads: %d", code)
 	}
 }
+
+// The one way a controller's log history id changes in process with its
+// log replaced, not kept: Rebind finds the log belongs to another box
+// identity, moves it aside, starts empty under history 0 and calls
+// OnEmptied, under the node's lock, before anything else reads the new
+// history (oplog.Node.Rebind; pairrun wires OnEmptied to EndSuperseded).
+// A supersede in process only records the newer history for the next start
+// (learnHistoryLocked: ResetInPlace is the witness's alone), and a vouch
+// keeps its log (TestAVouchThatKeepsTheLogKeepsTheLiveChangesShared). So
+// after a Rebind, Refresh must not restamp the old history's entries as
+// the new one's: they are held alone, and a change the new log carries can
+// only take from them.
+func TestALogEmptiedInProcessHoldsTheLiveChangesAlone(t *testing.T) {
+	dir := t.TempDir()
+	file, mark := filepath.Join(dir, "oplog.jsonl"), filepath.Join(dir, "oplog.mark")
+	// the log another box identity left: a history a person once started (id 77)
+	mb, _ := json.Marshal(oplog.Mark{Identity: "box-old", Lineage: oplog.Lineage{History: 1, HistoryID: 77}})
+	if err := os.WriteFile(mark, mb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gl := NewGrantsLog()
+	n, err := oplog.New(oplog.Options{Self: "http://self", File: file, Mark: mark, Identity: "box-old", Pending: true, // opened under the mark's identity until the box reads, as pairrun's logIdentity does
+		Apply: func(e oplog.Entry) error { _, err := gl.Apply(e); return err }, OnEmptied: gl.EndSuperseded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.Close() })
+	gl.Attach(n)
+	if own, _ := n.History(); own.HistoryID != 77 {
+		t.Fatalf("the log's history before the rebind: %+v", own)
+	}
+	toks := map[string]string{}
+	srvDir := t.TempDir()
+	srv := liveServer(t, srvDir, liveSettings(), toks, Options{GrantsLog: gl, Cluster: fakeCluster{status: leader.Status{Mode: "quorum", Pod: "a", IsLeader: true}}})
+	reads := func() int { return call(t, srv, "GET", "/api/state", "", bearer(toks["jsmith"])).Code }
+	// a revoke the old history carried
+	revoke := liveChange{V: liveChangeVersion, Name: "jsmith", By: "token", Prev: 0, Grants: []users.LiveGrant{},
+		Base: toLive([]auth.Grant{{Role: auth.Operator, Areas: []string{"sp"}}})}
+	if _, err := gl.Apply(grantsEntry(t, 5, "http://other", revoke)); err != nil {
+		t.Fatal(err)
+	}
+	if reads() != http.StatusForbidden || srv.LiveGrantsTrouble() {
+		t.Fatalf("before the rebind: jsmith reads %d, alarm %v", reads(), srv.LiveGrantsTrouble())
+	}
+
+	if err := n.Rebind("box-new", "placeholder"); err != nil {
+		t.Fatal(err)
+	}
+	if own, _ := n.History(); own.HistoryID != 0 {
+		t.Fatalf("the log's history after the rebind: %+v", own)
+	}
+	gl.Refresh() // the log loop's next tick
+	eventually(t, "the entry held alone after the rebind (alarm)", func() bool {
+		srv.live.mu.Lock()
+		srv.live.settle()
+		srv.live.mu.Unlock()
+		return srv.LiveGrantsTrouble()
+	})
+	gl.Refresh() // and again, once the history was read anew: still alone
+	srv.live.mu.Lock()
+	srv.live.settle()
+	srv.live.mu.Unlock()
+	if !srv.LiveGrantsTrouble() {
+		t.Error("a later Refresh restamped the old history's entry as shared")
+	}
+	// the new log carries an older grant: it can only take from the entry
+	if _, err := gl.Apply(grantsEntry(t, 1, "http://other", jsmithGrant(0))); err != nil {
+		t.Fatal(err)
+	}
+	if code := reads(); code != http.StatusForbidden {
+		t.Errorf("after the rebind the new log's grant undid the revoke: jsmith reads %d", code)
+	}
+}

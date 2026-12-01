@@ -159,8 +159,12 @@ func (l *GrantsLog) Version() uint64 {
 // the new history carries onto one can only take from it, so what the old
 // history revoked stays revoked until a reset settles it.
 func (l *GrantsLog) EndSuperseded() {
+	cleared := !mutServer("grants_emptied_not_cleared")
 	l.mu.Lock()
-	l.version, l.histKnown = 0, false
+	l.version = 0
+	if cleared {
+		l.histKnown = false // Refresh restamps nothing until it is read anew
+	}
 	l.results, l.order = map[uint64]*grantsResult{}, nil // seqs start again
 	srv := l.srv
 	l.mu.Unlock()
@@ -170,7 +174,7 @@ func (l *GrantsLog) EndSuperseded() {
 	// log emptied for another box identity may start again at history 0,
 	// the id the entries already carry.
 	go func() {
-		if srv != nil && srv.live != nil && !mutServer("grants_emptied_kept_shared") {
+		if srv != nil && srv.live != nil && cleared && !mutServer("grants_emptied_kept_shared") {
 			st := srv.live
 			st.mu.Lock()
 			if st.file != nil {
