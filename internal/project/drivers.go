@@ -19,6 +19,7 @@ import (
 	"github.com/joyautomation/nautilus/redfish"
 	"github.com/joyautomation/nautilus/replay"
 	"github.com/joyautomation/nautilus/server"
+	"github.com/joyautomation/nautilus/siemens/live"
 	"github.com/joyautomation/nautilus/snmp"
 	"github.com/joyautomation/nautilus/sparkplug"
 	sphost "github.com/joyautomation/nautilus/sparkplug/host"
@@ -109,6 +110,8 @@ func driverStatusRows(d nio.Driver, differs func(name string) bool) []func() ser
 		return []func() server.DriverStatus{func() server.DriverStatus { return opcuaClientStatus(drv.Health()) }}
 	case *replay.Driver:
 		return []func() server.DriverStatus{func() server.DriverStatus { return replayStatus(drv.Health()) }}
+	case *live.Driver:
+		return []func() server.DriverStatus{func() server.DriverStatus { return siemensStatus(drv.Health()) }}
 	case *profinet.DeviceDriver:
 		return []func() server.DriverStatus{func() server.DriverStatus { return profinetDeviceStatus(drv.Health()) }}
 	case *nio.Multi:
@@ -894,6 +897,54 @@ func outageMetrics(outages, trips uint64) []server.DriverMetric {
 // optommpStatus is the one-row status of a groov chassis: the processor
 // and firmware, whether every bound slot holds the module the manifest
 // names, and what a scan costs.
+// siemensStatus adapts the siemens driver's health (#1500): one row for
+// the CPU. __Online is the state; RUN or STOP, and why __Run cannot be
+// read, are in the message; the counters that move every round are
+// Volatile, so a healthy driver never puts the block on a delta frame by
+// itself.
+func siemensStatus(h live.DriverHealth) server.DriverStatus {
+	s := server.DriverStatus{Kind: "siemens", Name: h.Name, Detail: h.Host, SinceMs: h.SinceMs, LastError: h.LastError}
+	mode := strings.ToUpper(h.Mode)
+	if mode == "" {
+		mode = "mode unknown"
+	}
+	switch {
+	case h.NoPassword != "":
+		s.State, s.Message = "error", h.NoPassword
+	case h.LoginRefused != "":
+		s.State, s.Message = "error", h.LoginRefused
+	case h.Online && h.RunError != "":
+		s.State, s.Message = "degraded", h.RunError
+	case h.Online && h.Failing > 0:
+		s.State = "degraded"
+		s.Message = fmt.Sprintf("%s · %d of %d %s refused by the CPU — check the symbols", mode, h.Failing, h.Tags, plural(h.Tags, "tag"))
+	case h.Online:
+		s.State = "connected"
+		classes := "scan class"
+		if h.Classes != 1 {
+			classes = "scan classes"
+		}
+		s.Message = fmt.Sprintf("%s · reading %d %s in %d %s", mode, h.Tags, plural(h.Tags, "tag"), h.Classes, classes)
+	case h.LastError != "":
+		s.State, s.Message = "error", "Not answering — retrying"
+	default:
+		s.State, s.Message = "connecting", "Connecting to "+h.Host
+	}
+	s.Metrics = []server.DriverMetric{
+		{Label: "tags", Value: float64(h.Tags), Text: fmt.Sprintf("%d / %d", h.Tags-h.Failing, h.Tags)},
+		{Label: "round ms", Value: h.LastRoundMs, Volatile: true},
+		{Label: "longest round ms", Value: h.MaxRoundMs}, // a new connection's handshake included
+		{Label: "last login ms", Value: h.LastLoginMs},
+		{Label: "polls", Value: float64(h.Polls), Volatile: true},
+		{Label: "poll errors", Value: float64(h.PollErrors)},
+		{Label: "timeouts", Value: float64(h.Timeouts)},
+		{Label: "overruns", Value: float64(h.Overruns)},
+		{Label: "reconnects", Value: float64(h.Reconnects)},
+	}
+	s.Devices = []server.DriverDevice{{ID: h.Name, Online: h.Online, Detail: mode}}
+	return s
+}
+
 func optommpStatus(h optommp.Health) server.DriverStatus {
 	s := server.DriverStatus{Kind: "optommp", Name: h.Host, LastError: h.LastError}
 	s.Detail = fmt.Sprintf("%s:%d", h.Host, h.Port)

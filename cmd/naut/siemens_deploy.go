@@ -454,24 +454,11 @@ func (a siemensAdoption) describe() string {
 
 // siemensSecret reads name, or the file name_FILE names.
 func siemensSecret(getenv func(string) string, name string) (string, error) {
-	if v := getenv(name); v != "" {
-		return v, nil
-	}
-	f := getenv(name + "_FILE")
-	if f == "" {
-		return "", nil
-	}
-	b, err := os.ReadFile(f)
-	if err != nil {
-		return "", fmt.Errorf("%s_FILE: %w", name, err)
-	}
-	return strings.TrimRight(string(b), "\r\n"), nil
+	return webapi.Secret(getenv, name)
 }
 
 // webPasswordEnv is the variable holding web user u's password.
-func webPasswordEnv(u string) string {
-	return "NAUTILUS_SIEMENS_WEB_PASSWORD_" + strings.ToUpper(regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(u, "_"))
-}
+func webPasswordEnv(u string) string { return webapi.PasswordEnv(u) }
 
 // siemensDeploySecrets reads the station's secrets from the environment,
 // and refuses (naming each variable) what the station needs and lacks.

@@ -20,6 +20,10 @@
 //     entries (default 3200, the manual's example; a 1510SP's size is
 //     unmeasured).
 //
+// Permissions, per the manual: PlcProgram.Read and Browse need read_value,
+// Write write_value, Plc.ReadOperatingMode and DiagnosticBuffer.Browse
+// read_diagnostics, Plc.RequestChangeOperatingMode change_operating_mode.
+//
 // Values: BOOL takes a JSON boolean; the integer types (SINT…ULINT, BYTE…
 // LWORD) take a whole number in the type's range; REAL and LREAL any
 // number; STRING and WSTRING a string no longer than MaxLength (default
@@ -35,6 +39,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -99,6 +104,13 @@ type Server struct {
 	MaxSessions int
 	// Now is the clock; default time.Now.
 	Now func() time.Time
+	// KeepAliveMax, when > 0, closes a connection after that many requests
+	// on it (the answer to the last says Connection: close), as a 1510SP on
+	// FW 3.1 does after 100 (#1500 bench). HandshakeDelay is what each new
+	// connection costs before its TLS handshake (~160 ms on that CPU).
+	// Set both before Start.
+	KeepAliveMax   int
+	HandshakeDelay time.Duration
 	// FailAfter, when > 0, answers HTTP 503 to every request after the
 	// FailAfter-th, to test what a caller does when a bulk request is lost.
 	FailAfter int
@@ -117,7 +129,11 @@ type Server struct {
 	browseError   int            // when set, every PlcProgram.Browse answers this code
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
 	holdWrite     *writeHold
-	delay         time.Duration // SetDelay
+	delay         time.Duration  // SetDelay
+	conns         int            // Conns
+	inFlight      int            // requests being served now
+	maxInFlight   int            // MaxInFlight
+	perConn       map[string]int // requests per connection (KeepAliveMax)
 }
 
 type session struct {
@@ -134,10 +150,37 @@ func New() *Server {
 // It returns the base URL and the SHA-256 of its certificate, to pin.
 func (s *Server) Start(t testing.TB) (url, certSHA256 string) {
 	t.Helper()
-	srv := httptest.NewTLSServer(s)
+	srv := httptest.NewUnstartedServer(s)
+	srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			s.mu.Lock()
+			s.conns++
+			d := s.HandshakeDelay
+			s.mu.Unlock()
+			if d > 0 {
+				time.Sleep(d) // before the TLS handshake: a new connection's cost
+			}
+		}
+	}
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	return srv.URL, hex.EncodeToString(sum[:])
+}
+
+// Conns counts the TCP connections clients opened to the fake: a client
+// that reuses its keep-alive connection opens one.
+func (s *Server) Conns() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conns
+}
+
+// MaxInFlight is the most requests the fake was serving at once.
+func (s *Server) MaxInFlight() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxInFlight
 }
 
 // Expire forgets every token, as a CPU restart would.
@@ -194,6 +237,14 @@ func (s *Server) StopAnswering() {
 	if s.FailAfter == 0 {
 		s.FailAfter = -1
 	}
+}
+
+// Answer undoes StopAnswering (and FailAfter): every later request is
+// answered again, as a CPU back on the network would.
+func (s *Server) Answer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.FailAfter = 0
 }
 
 // FailWrites makes every later PlcProgram.Write answer the CPU error code
@@ -357,6 +408,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.mu.Lock()
+	s.inFlight++
+	s.maxInFlight = max(s.maxInFlight, s.inFlight)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight--
+		s.mu.Unlock()
+	}()
 	// Read before the lock, so a held write (HoldWrites) waits without
 	// holding up the fake's other requests.
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<24))
@@ -384,6 +444,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.defaults()
 	s.Requests++
+	if s.KeepAliveMax > 0 {
+		if s.perConn == nil {
+			s.perConn = map[string]int{}
+		}
+		s.perConn[r.RemoteAddr]++
+		if s.perConn[r.RemoteAddr] >= s.KeepAliveMax {
+			w.Header().Set("Connection", "close")
+		}
+	}
 	if s.FailAfter < 0 || s.FailAfter > 0 && s.Requests > s.FailAfter {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
@@ -503,6 +572,9 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 		}
 		return ok(out)
 	case "Plc.ReadOperatingMode":
+		if !can("read_diagnostics") {
+			return fail(2, "Permission denied")
+		}
 		return ok(s.Mode)
 	case "Plc.RequestChangeOperatingMode":
 		if !can("change_operating_mode") {

@@ -142,19 +142,11 @@ func (p *Poller) PollOnce(ctx context.Context) {
 	p.backoff, p.nextTry = 0, time.Time{}
 	for i, r := range rs {
 		name := p.pts[i].Name
-		if r.Err != nil {
-			p.failing[name] = true
-			p.lastErr = fmt.Sprintf("read %s: %v", p.pts[i].Symbol, r.Err)
-			if p.onGone != nil && webapi.Code(r.Err) == webapi.CodeAddressDoesNotExist {
-				p.onGone()
-			}
-			continue // the last value is held; Quality says it is Bad
-		}
-		v, err := Decode(p.pts[i].Type, r.Value)
+		v, gone, err := readResult(p.pts[i], r)
 		if err != nil {
-			p.failing[name] = true
-			p.lastErr = fmt.Sprintf("read %s: %v", p.pts[i].Symbol, err)
-			if p.onGone != nil { // retyped under us, most likely
+			p.failing[name] = true // the last value is held; Quality says it is Bad
+			p.lastErr = err.Error()
+			if gone && p.onGone != nil {
 				p.onGone()
 			}
 			continue
@@ -162,6 +154,21 @@ func (p *Poller) PollOnce(ctx context.Context) {
 		delete(p.failing, name)
 		p.values[name] = v
 	}
+}
+
+// readResult is one read's value for pt, decoded, or why there is none.
+// gone says the symbol no longer exists or reads a value its bound type
+// cannot hold (a download changed the program, most likely). The poller
+// and the field driver both merge a read through it.
+func readResult(pt Point, r webapi.Result) (v any, gone bool, err error) {
+	if r.Err != nil {
+		return nil, webapi.Code(r.Err) == webapi.CodeAddressDoesNotExist, fmt.Errorf("read %s: %v", pt.Symbol, r.Err)
+	}
+	v, err = Decode(pt.Type, r.Value)
+	if err != nil {
+		return nil, true, fmt.Errorf("read %s: %v", pt.Symbol, err) // retyped under us, most likely
+	}
+	return v, false, nil
 }
 
 // ReadInputs returns the held values. It never fails: before the first
