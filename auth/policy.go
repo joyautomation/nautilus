@@ -13,7 +13,8 @@ import (
 // reads the YAML). Names are matched ignoring case.
 type Settings struct {
 	// Anonymous is what a request with no credential may do: "none" (the
-	// default: sign-in required) or "viewer" (a wallboard).
+	// default: sign-in required), "viewer" (a wallboard), or a role of the
+	// project's own whose permissions are only read and camera.
 	Anonymous string
 	// TokenRole is NAUTILUS_TOKEN's role; "" is administrator, as before
 	// the auth: block existed.
@@ -182,14 +183,31 @@ func Compile(c Settings) (*Policy, error) {
 		return nil, err
 	}
 
-	switch lower(c.Anonymous) {
+	// Never more than viewing: a role that writes would need the
+	// cross-site defences the credential gives (#811, #815). viewer, or a
+	// role of the project's own that views less (read without camera: a
+	// wall screen in a lobby), never one that allows anything else.
+	switch a := lower(c.Anonymous); a {
 	case "", "none":
 	case Viewer:
 		p.anonymous = []Grant{{Role: Viewer}}
 	default:
-		// Never more than viewing: a role that writes would need the
-		// cross-site defences the credential gives (#811, #815).
-		return nil, fmt.Errorf("auth: anonymous: use none or viewer")
+		set := p.roles[a]
+		if set == nil {
+			// Not echoed: a value pasted into the wrong field may be a secret.
+			return nil, fmt.Errorf("auth: anonymous is not a role: use none, viewer, or a role of your own that only views (inherits: viewer, with deny: [camera] to hide the cameras): %s", p.roleList())
+		}
+		var more []string
+		for perm := range set {
+			if perm != Read && perm != Camera {
+				more = append(more, perm)
+			}
+		}
+		if len(more) > 0 {
+			sort.Strings(more)
+			return nil, fmt.Errorf("auth: anonymous: role %q allows %s: a request with no credential may only view (read, camera); name viewer, or a role that allows no more", c.Anonymous, strings.Join(more, ", "))
+		}
+		p.anonymous = []Grant{{Role: a}}
 	}
 
 	tokenRole := lower(c.TokenRole)

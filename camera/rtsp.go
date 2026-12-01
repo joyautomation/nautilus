@@ -162,7 +162,9 @@ func scrubRTSP(err error) error {
 	return scrub(err, "")
 }
 
-func dialRTSP(ctx context.Context, raw, user, pass string) (*rtspClient, error) {
+// dialRTSP connects to the camera at raw. pin is the camera's auth:
+// (digest: never basic, from the first request).
+func dialRTSP(ctx context.Context, raw, user, pass, pin string) (*rtspClient, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "rtsp" && u.Scheme != "rtsps") {
 		return nil, errors.New("rtsp: the camera's URL is not an rtsp:// or rtsps:// URL")
@@ -186,7 +188,9 @@ func dialRTSP(ctx context.Context, raw, user, pass string) (*rtspClient, error) 
 		return nil, scrubRTSP(err)
 	}
 	u.User = nil
-	c := &rtspClient{conn: conn, r: bufio.NewReaderSize(conn, 64<<10), base: u.String(), host: addr, user: user, pass: pass, timeout: 60 * time.Second}
+	c := &rtspClient{conn: conn, r: bufio.NewReaderSize(conn, 64<<10), base: u.String(), host: addr, user: user, pass: pass, timeout: 60 * time.Second,
+		// pinned to digest: as if the camera had asked for it already
+		sawDigest: pin == AuthDigest}
 	return c, nil
 }
 

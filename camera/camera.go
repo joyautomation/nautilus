@@ -38,6 +38,12 @@ const (
 	MaxLive = 4
 )
 
+// The schemes a camera's auth: pins.
+const (
+	AuthDigest = "digest"
+	AuthBasic  = "basic"
+)
+
 // Camera is one manifest row.
 type Camera struct {
 	ID    string `yaml:"id" json:"id"`
@@ -54,6 +60,11 @@ type Camera struct {
 	// `naut alarms secrets set camera.<id>` ("user:password" on stdin). They
 	// are never in the manifest, a URL, a log or an answer.
 	Credentials bool `yaml:"credentials" json:"-"`
+	// Auth pins how the credentials go out: "digest" (never basic, from
+	// the first request: something in the middle asking for basic is
+	// refused) or "basic". Empty: the scheme the camera asks for, and once
+	// it has asked for digest never basic (trust on first use).
+	Auth string `yaml:"auth" json:"-"`
 	// SnapshotURL is a JPEG at a URL; a snapshot camera's URL is this.
 	SnapshotURL string `yaml:"snapshot-url" json:"-"`
 	// IntervalSeconds is how often the asset panel refreshes the snapshot.
@@ -230,6 +241,14 @@ func Validate(cams []Camera) []error {
 			if strings.TrimSpace(id) == "" {
 				bad("snapshot-alarms holds an empty alarm id")
 			}
+		}
+		switch c.Auth {
+		case "", AuthDigest, AuthBasic:
+		default:
+			bad("auth is %q: digest or basic (or leave it out: the scheme the camera asks for)", c.Auth)
+		}
+		if c.Auth != "" && !c.Credentials {
+			bad("auth: %s needs credentials: true (and the camera's user name and password in the secrets file: naut alarms secrets set camera.<id>)", c.Auth)
 		}
 		if c.MaxViewers < 0 || c.MaxViewers > MaxMaxViewers {
 			bad("max-viewers is %d: between 1 and %d", c.MaxViewers, MaxMaxViewers)

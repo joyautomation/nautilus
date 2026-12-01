@@ -626,3 +626,50 @@ func TestStreamPolicyBounds(t *testing.T) {
 		}
 	}
 }
+
+// auth: pins the scheme (auth batch, #1568): digest is never sent in basic,
+// even on the first request; basic goes out at once; an unknown scheme, or
+// a pin with no credentials, is refused at load.
+func TestACameraPinnedToAScheme(t *testing.T) {
+	jb := jpegBytes()
+	var basicSeen, bare atomic.Int64
+	cam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch a := r.Header.Get("Authorization"); {
+		case strings.HasPrefix(a, "Basic "):
+			basicSeen.Add(1)
+			w.Write(jb)
+		case a == "":
+			bare.Add(1)
+			w.Header().Set("Www-Authenticate", `Basic realm="cam"`)
+			w.WriteHeader(401)
+		default:
+			w.WriteHeader(401)
+		}
+	}))
+	defer cam.Close()
+	f := &Fetcher{Secret: secrets(map[string]string{"camera.d": "viewer:pw"})}
+	c := Camera{ID: "d", Asset: "A", Kind: KindSnapshot, URL: cam.URL, Credentials: true, Auth: AuthDigest}
+	if _, err := f.Snapshot(context.Background(), c); err == nil || !strings.Contains(err.Error(), "its auth: is digest") {
+		t.Errorf("a digest-pinned camera asking for basic: %v", err)
+	}
+	if basicSeen.Load() != 0 {
+		t.Errorf("the password went out in basic %d times", basicSeen.Load())
+	}
+	// pinned to basic: sent at once, no bare request first
+	bare.Store(0)
+	c.Auth = AuthBasic
+	if _, err := f.Snapshot(context.Background(), c); err != nil || bare.Load() != 0 || basicSeen.Load() != 1 {
+		t.Errorf("a basic-pinned camera: %v (bare %d, basic %d)", err, bare.Load(), basicSeen.Load())
+	}
+	for name, row := range map[string]Camera{
+		"an unknown scheme":  {ID: "a", Asset: "A", Kind: KindSnapshot, URL: "http://10.0.0.1/s.jpg", Credentials: true, Auth: "ntlm"},
+		"a pin, no password": {ID: "a", Asset: "A", Kind: KindSnapshot, URL: "http://10.0.0.1/s.jpg", Auth: AuthDigest},
+	} {
+		if errs := Validate([]Camera{row}); len(errs) == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if errs := Validate([]Camera{{ID: "a", Asset: "A", Kind: KindSnapshot, URL: "http://10.0.0.1/s.jpg", Credentials: true, Auth: AuthDigest}}); len(errs) != 0 {
+		t.Errorf("a digest pin refused: %v", errs)
+	}
+}

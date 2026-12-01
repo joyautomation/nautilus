@@ -18,7 +18,8 @@ import (
 // permission, a bad tag pattern) fails `naut check`.
 type AuthConfig struct {
 	// Anonymous is what a request with no credential may do: none (the
-	// default: sign-in required) or viewer.
+	// default: sign-in required), viewer, or a role of the project's own
+	// that only views (read, camera).
 	Anonymous string `yaml:"anonymous"`
 	// TokenRole is NAUTILUS_TOKEN's role (default administrator).
 	TokenRole string `yaml:"token-role"`

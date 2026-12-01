@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -501,4 +502,61 @@ type flushRecorder struct {
 func (f *flushRecorder) Write(p []byte) (int, error) {
 	f.once.Do(func() { close(f.began) })
 	return f.ResponseRecorder.Write(p)
+}
+
+// A browser that stops reading does not hold its place: a write to it that
+// cannot finish within liveWriteTimeout ends the view, and the camera's one
+// place is free again while that browser's connection is still open (auth
+// batch, #1568: cameras re-check item 2).
+func TestALiveViewWhoseBrowserStopsReadingEnds(t *testing.T) {
+	old := liveWriteTimeout
+	liveWriteTimeout = 300 * time.Millisecond
+	defer func() { liveWriteTimeout = old }()
+	// a camera that sends large frames as fast as they are taken
+	frame := append(camJPEG(t), make([]byte, 64<<10)...)
+	back := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=cam")
+		for r.Context().Err() == nil {
+			fmt.Fprintf(w, "--cam\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(frame))
+			if _, err := w.Write(frame); err != nil {
+				return
+			}
+			io.WriteString(w, "\r\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Millisecond)
+		}
+	}))
+	defer back.Close()
+	srv, toks := camServer(t, []camera.Camera{{ID: "one", Asset: "A1", Kind: camera.KindMJPEG, URL: back.URL, MaxViewers: 1}}, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// the stalled browser: asks for the stream, reads its headers, then
+	// reads nothing more, with a small receive buffer
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.(*net.TCPConn).SetReadBuffer(4 << 10)
+	fmt.Fprintf(conn, "GET /api/cameras/one/stream HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n\r\n", ts.Listener.Addr(), toks["akhan"])
+	status, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(status, " 200 ") {
+		t.Fatalf("the stalled browser's stream: %q %v", status, err)
+	}
+	// its place frees once a write to it times out
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r2, stop2 := camOpen(t, ts, "one", toks["akhan"])
+		code := r2.StatusCode
+		r2.Body.Close()
+		stop2()
+		if code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a browser that stopped reading still holds the camera's one place: %d", code)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
