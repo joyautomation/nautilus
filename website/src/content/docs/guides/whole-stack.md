@@ -21,6 +21,7 @@ on this page as plainly as the list of what it does.
 `setpoint`, or internal `state`), a unit and limits, write the logic
 in Structured Text, Ladder, Function Block or SFC, and run it on a scan loop
 (read the inputs, run the logic, write the outputs, over and over) from your laptop with `naut run`.
+To follow along, scaffold a project with `naut new my-plant --template minimal`.
 
 - [Your first program](/guides/first-program/): a pump with a level input.
 - [The tag model](/guides/tag-model/): roles, and the one rule that bites.
@@ -127,8 +128,12 @@ audit:             # in nautilus.yaml
 ```
 
 ```sh
-naut audit verify --anchor postgres   # exit 0 verified, 1 BROKEN, 3 UNPROTECTED
+naut audit verify --anchor postgres   # exit 0 verified, 1 BROKEN, 3 UNPROTECTED, 2 usage error or no anchors
 ```
+
+Without `--anchor`, `naut audit verify` only walks the journal's own chain and
+says `ok`: someone who can write the files can rewrite the whole chain, so
+that is not tamper protection.
 
 - [Users, roles and sign-in](/guides/auth/).
 - [Audit trail](/guides/audit-trail/).
@@ -150,7 +155,9 @@ redundancy:
   floating-ip: {address: 10.0.0.50/24, interface: eth0}
 ```
 
-`naut check` loads that block. Commissioning the pair, the witness and the
+`naut auth init` writes `server.tls: self-signed`, which a pair refuses: use
+`--no-tls`, or name one certificate and key copied to both controllers
+(`server.tls: {cert: ..., key: ...}`). `naut check` loads that block. Commissioning the pair, the witness and the
 takeover time you can expect are in [Redundancy](/guides/redundancy/): with
 the default 1 s lease the new leader was in place in about a second, on a
 test bench. And
