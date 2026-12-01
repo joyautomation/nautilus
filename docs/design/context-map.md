@@ -64,6 +64,7 @@ into another's.
 | **Struct wiring** | `wiring` `wirebind` ([one-struct-model.md](one-struct-model.md)) | wiring, instance, member kind (from, to, memory, expr, both), source, fill, param, read-back. A wiring says where each member of a plain IEC `TYPE` comes from; an instance is a tag of the type. | Manifest, Device library (`devbind` produces wiring), Languages (the expression compile), CLI | **Published language** (`wiring`, a leaf: the file format, kinds, params and its checks; imports only `lang/ir` and `lang/st`, and learns drivers and types through hooks the manifest hands it). `wirebind` resolves the instances (params, overrides, kinds) and derives each driver's manifest, naming each binding by the member's full path, the key the runtime delivers and pushes, so the drivers never learn of it (Modbus from slice 5) |
 | **IO-Link** | `iolink/iodd` `iolink` (planned, [iolink.md](iolink.md)) | IODD, port, port device, process data in and out, record item, identity, ISDU, variable. | Device library (`devbind` reads a master's `ports:`), CLI | **Published language** (`iolink/iodd`, a leaf like `devprofile`: the IODD model and the process data codec). `iolink` derives a port device's type and tags from its IODD and the master profile's `iolink:` block, and adapts the master's driver so a port arrives decoded and identity-checked; the IODD's names stop there |
 | **Virtual devices** | `virtdev` | instance, simulator, process model, plant, wire face, in-process face. | CLI, Verification | Serves a device's store through the protocol packages' servers (`modbus/slave`, `opcua/server`); hosts its simulators and process model in a plant `runtime`. A test-time context: only the CLI and Verification import it, and it imports no manifest |
+| **Problem reports** | `internal/report` | report, field, scrubber, placeholder, declared name, allowed value (#1600). | CLI (`naut report`) | **Leaf, standard library only.** The CLI hands it the names a report takes out (the manifest's, the host's, the user's); it learns no manifest, store or driver. It cannot reach the network or start a program: a report is sent only by the person who reads it. Never linked by the playground |
 
 Two packages are substrates rather than contexts and import nothing of
 ours: `lang/ir` (types and values) and `io` (the driver seam and `Quality`).
@@ -114,6 +115,11 @@ break one changes this section first and says why.
   redundancy design §3.4) imports only `io`, so every field and IT driver
   may use it without learning the vote protocol: the pair's gate reaches a
   driver only as `io.SendGate`.
+- `internal/report` (the problem report `naut report` builds, #1600)
+  imports only the standard library, and not `net`, `net/http`,
+  `crypto/tls` or `os/exec`: a controller never calls out, so a report
+  is built here and sent only by the person who reads it. Only the CLI
+  imports it, and the playground never links it.
 - `internal/floatip` (the pair's floating address, #716) imports no other
   nautilus package, and only the manifest (`internal/project`, to check
   `redundancy.floating-ip`) and the CLI import it: it is given the write gate

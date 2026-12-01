@@ -185,6 +185,16 @@ func rules(u universe) []rule {
 			why:  "only the CLI wires OIDC sign-in (naut run hands auth/oidc to the server through internal/oidcseam), so nothing else links go-oidc and x/oauth2",
 		},
 		{
+			from: []string{"internal/report"},
+			to:   u.allBut(),
+			why:  "the problem report (#1600) is a leaf: the CLI hands it the names to take out, so it knows no manifest, store or driver",
+		},
+		{
+			from: u.allBut("cmd", "internal/report"),
+			to:   []string{"internal/report"},
+			why:  "only the CLI makes a problem report (naut report), so nothing that runs on a controller links it",
+		},
+		{
 			from: []string{"internal/oidcseam"},
 			to:   u.allBut(),
 			why:  "the OIDC seam is a leaf: the server and the CLI share its types, and it knows neither",
@@ -308,7 +318,7 @@ func TestContextMap(t *testing.T) {
 // stdlibOnly are packages that import nothing outside the standard library,
 // not even a third-party module: the audit journal's integrity rests on it
 // (docs/design/identity-audit.md §4).
-var stdlibOnly = []string{"audit", "internal/oidcseam", "internal/pairkey", "alarm/acklink"}
+var stdlibOnly = []string{"audit", "internal/oidcseam", "internal/pairkey", "alarm/acklink", "internal/report"}
 
 // moduleAllowed are the packages that may import, beyond the standard
 // library, only the named module path prefixes: auth/users takes argon2id
@@ -379,9 +389,10 @@ var (
 		module + "/auth/users",         // the user store (argon2, blake2b)
 		"golang.org/x/crypto/argon2",
 		"golang.org/x/crypto/blake2b",
-		module + "/notes",    // operator notes store
-		module + "/oplog",    // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
-		module + "/checkout", // the I/O checkout (#719): controller-only, mounted by cmd/naut
+		module + "/notes",           // operator notes store
+		module + "/oplog",           // the replicated operator log (notes, shift log, alarm intent); the playground keeps those local: server/oplog_js.go
+		module + "/checkout",        // the I/O checkout (#719): controller-only, mounted by cmd/naut
+		module + "/internal/report", // naut report (#1600): the CLI's, never the playground's
 		"html/template",
 		"github.com/lib/pq", // the Postgres driver
 		"database/sql",
@@ -522,6 +533,28 @@ func TestStdlibOnlyPackages(t *testing.T) {
 			if std != "true" && imp != module+"/"+pkg {
 				t.Errorf("%s depends on %s: it imports only the standard library (docs/design/context-map.md §2)", pkg, imp)
 			}
+		}
+	}
+}
+
+// TestReportCannotReachTheNetwork: a problem report is only ever sent by a
+// person (#1600: "controllers never call out"). Its package cannot open a
+// connection or start a program, so `naut report` sends nothing itself.
+func TestReportCannotReachTheNetwork(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		t.Fatalf("go env GOMOD: %v", err)
+	}
+	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "./internal/report")
+	cmd.Dir = filepath.Dir(strings.TrimSpace(string(out)))
+	listed, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps ./internal/report: %v", err)
+	}
+	for _, imp := range strings.Split(strings.TrimSpace(string(listed)), "\n") {
+		switch imp {
+		case "net", "net/http", "net/smtp", "net/rpc", "crypto/tls", "os/exec":
+			t.Errorf("internal/report depends on %s: a report is built here and sent only by a person (docs/design/context-map.md §2)", imp)
 		}
 	}
 }

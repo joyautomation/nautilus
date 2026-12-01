@@ -1,0 +1,243 @@
+package report
+
+import (
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The canary project: every name it declares, every address, host, path,
+// user and serial carries "canary" (any case) or is one of the canary
+// addresses, so "no canary in the report" means nothing of it survived.
+var canaryNames = []Name{
+	{"project", "CanaryWorks"},
+	{"program", "CanaryMain"},
+	{"fb", "CanaryPID"},
+	{"tag", "CanaryPump_7"},
+	{"tag", "CanaryFlow"},
+	{"tag", "CANARYLEVEL"},
+	{"tag", "CanaryTank.Level"},
+	{"device", "canary-vfd"},
+	{"channel", "CanaryModbus"},
+	{"user", "canary.operator"},
+	// What naut report adds of its own (R2): the machine's host name, the
+	// OS user and the project's auth areas, which no pattern can tell from
+	// an English word.
+	{"host", "canaryhost"},
+	{"area", "canary-east"},
+}
+
+var canaryAddrs = []string{"10.99.88.77", "fe80::1ff:fe23:4567:890a", "00:1B:44:11:3A:B7", "2001:db8:ca:7::1"}
+
+// leaked names what of the canary project s still carries.
+func leaked(s string) []string {
+	var out []string
+	if i := strings.Index(strings.ToLower(s), "canary"); i >= 0 {
+		out = append(out, "canary at "+s[max(0, i-20):min(len(s), i+30)])
+	}
+	for _, a := range canaryAddrs {
+		if strings.Contains(strings.ToLower(s), strings.ToLower(a)) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// What a check, a driver, a deploy and the audit journal actually say,
+// with the canary project's names in them.
+var canaryLines = []string{
+	`undefined variable "CanaryPmp_8"`, // misspelled: declared nowhere
+	`tag CanaryFlow has no driver`,
+	`tag CANARYLEVEL is written by two tasks (CanaryMain, CanaryPID)`,
+	`CanaryTank.Level: REAL to INT loses precision`,
+	`program canarymain: FOR loop bound is not constant`,
+	`source canary-vfd: dial tcp 10.99.88.77:502: i/o timeout`,
+	`modbus: canary-vfd at plc-canary.site.local:502 refused the connection`,
+	`opcua: opc.tcp://canary-gw.example.com:4840/ua: BadCertificateInvalid`,
+	`sparkplug: mqtt://broker.canary.lan:1883 not reachable`,
+	`open /home/canaryuser/sites/canary/nautilus.yaml: permission denied`,
+	`C:\Users\canary\Documents\CanaryWorks\nautilus.yaml: not found`,
+	`\\canary-nas\share\nautilus.yaml: access is denied`,
+	`~/canary/plant.yaml: line 4: unknown key`,
+	`siemens: CPU at [fe80::1ff:fe23:4567:890a]:102 answered: download refused`,
+	`user canary.operator refused: tag.write needs operator in area canary-east`,
+	`pairing with 2001:db8:ca:7::1 failed, witness at canary-witness:9443`,
+	`notify canary.ops@client-canary.example failed`,
+	`camera MAC 00:1B:44:11:3A:B7 serial SNCANARY4471A not found`,
+	`Pump CanaryPump_7 at canaryhost: overload`,
+	"line one is fine\nsecond line names CanaryWorks",
+	`a "short" quote and a 'Canary' one and ` + "`canary`",
+	`the HMI CanaryWorksHMI page failed`,
+	`device type CanaryVFD_X200 has no profile`,
+}
+
+func TestCanaryLinesLeaveNothing(t *testing.T) {
+	s := NewScrubber(canaryNames)
+	for _, in := range canaryLines {
+		out := s.Text(in)
+		if l := leaked(out); l != nil {
+			t.Errorf("%q\n  became %q\n  which still names %v", in, out, l)
+		}
+		if strings.Contains(out, "\n") {
+			t.Errorf("%q became more than one line: %q", in, out)
+		}
+	}
+}
+
+// Useful text survives: the scrubber is not a blank-out.
+func TestScrubbingKeepsWhatHelps(t *testing.T) {
+	s := NewScrubber(canaryNames)
+	for in, want := range map[string]string{
+		`tag CanaryFlow has no driver`:                             `tag <tag1> has no driver`,
+		`source canary-vfd: dial tcp 10.99.88.77:502: i/o timeout`: `source <device1>: dial tcp <addr>: i/o timeout`,
+		`nautilus.yaml: line 12: unknown key "pollinterval"`:       `nautilus.yaml: line 12: unknown key "…"`,
+		`runtime error: index out of range [3] with length 3`:      `runtime error: index out of range [3] with length 3`,
+		`naut check: 3 errors, 1 warning`:                          `naut check: 3 errors, 1 warning`,
+		`scan overran by 12.5 ms at 12:30:45`:                      `scan overran by 12.5 ms at 12:30:45`,
+		// One case per rule, each giving its own placeholder.
+		`see https://docs.example.com/x for more`: `see <url> for more`,
+		`mail ops@site.example failed`:            `mail <email> failed`,
+		`MAC 00:1B:44:11:3A:B7 seen`:              `MAC <mac> seen`,
+		`peer fe80::1 down`:                       `peer <addr> down`,
+		`open /var/lib/naut/state: denied`:        `open <path>: denied`,
+		`read sites/plant/x.st failed`:            `read <path> failed`,
+		"first line\nsecond line":                 `first line`,
+	} {
+		if got := s.Text(in); got != want {
+			t.Errorf("%q\n  got  %q\n  want %q", in, got, want)
+		}
+	}
+}
+
+func TestANameKeepsItsPlaceholder(t *testing.T) {
+	s := NewScrubber(canaryNames)
+	a := s.Text(`CanaryFlow low`)
+	b := s.Text(`canaryflow high, CanaryPump_7 off`)
+	if a != `<tag1> low` || b != `<tag1> high, <tag2> off` {
+		t.Errorf("got %q and %q", a, b)
+	}
+	if got := s.Text(`CanaryFlowMeter`); got != `<name>` {
+		t.Errorf("a longer word is not the name, but still an identifier: %q", got)
+	}
+}
+
+func TestALineIsBounded(t *testing.T) {
+	s := NewScrubber(nil)
+	got := s.Text("a" + strings.Repeat("é", 300)) // the bound falls inside an é
+	if len(got) > MaxLine+len("…") || !strings.HasSuffix(got, "…") {
+		t.Errorf("len %d: %q", len(got), got)
+	}
+	if !regexp.MustCompile(`^a(é)+…$`).MatchString(got) {
+		t.Errorf("cut inside a UTF-8 sequence: %q", got[len(got)-8:])
+	}
+}
+
+// fill sets every string in v (recursively: fields, pointers, slices) to
+// text naming the canary project, and every slice to two entries.
+func fill(v reflect.Value) {
+	const canary = `CanaryPump_7 at 10.99.88.77 in /home/canaryuser/site, host canary-gw.example.com, "CanaryQuoted"`
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(canary)
+	case reflect.Int:
+		v.SetInt(7)
+	case reflect.Pointer:
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		fill(v.Elem())
+	case reflect.Slice:
+		s := reflect.MakeSlice(v.Type(), 2, 2)
+		for i := range 2 {
+			fill(s.Index(i))
+		}
+		v.Set(s)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			fill(v.Field(i))
+		}
+	default:
+		panic("fill: add " + v.Kind().String())
+	}
+}
+
+// Every string field, whatever is added later, is either an allowed value
+// or scrubbed: a report filled with the canary project everywhere comes out
+// naming none of it.
+func TestEveryFieldIsScrubbed(t *testing.T) {
+	var r Report
+	fill(reflect.ValueOf(&r).Elem())
+	out := r.Scrubbed(NewScrubber(canaryNames)).Markdown()
+	if l := leaked(out); l != nil {
+		t.Errorf("a filled report still names %v:\n%s", l, out)
+	}
+}
+
+// fields lists every field path of t.
+func fields(t reflect.Type, prefix string, out *[]string) {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice:
+		fields(t.Elem(), prefix+"[]", out)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			*out = append(*out, prefix+f.Name+" "+f.Type.Kind().String())
+			fields(f.Type, prefix+f.Name+".", out)
+		}
+	}
+}
+
+// The allowlist: what a report may carry. A new field fails here until it
+// is listed, and TestEveryFieldIsScrubbed until Scrubbed handles it.
+func TestTheFieldsAreTheAllowlist(t *testing.T) {
+	want := []string{
+		"Arch string", "Check ptr", "Check.[]Diagnostics slice", "Check.[]Diagnostics.[]FileKind string",
+		"Check.[]Diagnostics.[]Line int", "Check.[]Diagnostics.[]Message string", "Check.[]Diagnostics.[]Rule string",
+		"Check.[]Diagnostics.[]Severity string", "Check.[]Errors int", "Check.[]Infos int", "Check.[]Warnings int",
+		"Command struct", "Command.Flags slice", "Command.Verb slice", "Errors slice", "Extension string",
+		"Go string", "Naut string", "OS string", "OSRelease string", "Refusals slice", "Refusals.[]Action string",
+		"Refusals.[]Class string", "Refusals.[]Count int", "Refusals.[]Result string", "VSCode string",
+	}
+	var got []string
+	fields(reflect.TypeFor[Report](), "", &got)
+	sort.Strings(got)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the report's fields changed:\n got  %q\n want %q\nList a new field here only once Scrubbed allows or scrubs it.", got, want)
+	}
+}
+
+func TestAllowedValuesStayReadable(t *testing.T) {
+	r := Report{
+		Naut: "v0.23.1-3-gabc", Go: "go1.25.4", OS: "linux", Arch: "arm64", OSRelease: "Ubuntu 24.04.1 LTS",
+		Command:  Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m", "--token=" + "secret"}},
+		Check:    &CheckSummary{Errors: 1, Diagnostics: []Diagnostic{{Rule: "logix/fb", Severity: "error", FileKind: ".st", Line: 4, Message: "x"}}},
+		Refusals: []Refusal{{Action: "tag.write", Result: "refused", Class: "auth", Count: 3}},
+	}
+	got := r.Scrubbed(NewScrubber(nil))
+	if got.Naut != "v0.23.1-3-gabc" || got.Go != "go1.25.4" || got.OS != "linux" || got.Arch != "arm64" || got.OSRelease != "Ubuntu 24.04.1 LTS" {
+		t.Errorf("platform: %+v", got)
+	}
+	if !reflect.DeepEqual(got.Command, Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m"}}) {
+		t.Errorf("a flag with a value is dropped, never shown: %+v", got.Command)
+	}
+	if d := got.Check.Diagnostics[0]; d.Rule != "logix/fb" || d.FileKind != ".st" || d.Severity != "error" {
+		t.Errorf("diagnostic: %+v", d)
+	}
+	if got.Refusals[0] != r.Refusals[0] {
+		t.Errorf("refusal: %+v", got.Refusals[0])
+	}
+}
+
+func TestBounds(t *testing.T) {
+	r := Report{Errors: make([]string, MaxErrors+5), Check: &CheckSummary{Diagnostics: make([]Diagnostic, MaxDiagnostics+5)}}
+	for i := range r.Errors {
+		r.Errors[i] = "boom"
+	}
+	got := r.Scrubbed(NewScrubber(nil))
+	if len(got.Errors) != MaxErrors || len(got.Check.Diagnostics) != MaxDiagnostics {
+		t.Errorf("%d errors, %d diagnostics", len(got.Errors), len(got.Check.Diagnostics))
+	}
+}
