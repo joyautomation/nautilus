@@ -119,6 +119,21 @@ release then ships the vote protocol, and every later version must read its
 frames, so a redundant pair's rolling upgrade keeps a leader and pages
 nobody (design, "Wire"; #1436).
 
+Runtime image (#1581): `release.yml`'s `image` job publishes
+`ghcr.io/joyautomation/naut` (linux/amd64 and linux/arm64) on every `v*`
+tag, built from the Release's own archives (`packaging/image/`), smoke-tested
+on both arches before the push. A stable tag pushes `vX.Y.Z`, `X.Y` and
+`latest`; a prerelease pushes only its own tag (`packaging/image/tags.sh`,
+table-tested). After tagging: the job is green, then
+`docker buildx imagetools inspect ghcr.io/joyautomation/naut:vX.Y.Z` shows
+both platforms. The first push to a new package is private until its
+visibility is set to public once (GitHub: Packages, naut, Package settings),
+and linked to the repo through the `image.source` label. The base image is
+pinned by digest in `packaging/image/Dockerfile`; bump it on purpose. CI
+runs the same build without the push (the `image` job in `ci.yml`) only when
+`packaging/image/`, `release.yml`, `.goreleaser.yaml` or `ci.yml` change.
+A failed image job after a good Release: re-run it; it is idempotent.
+
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
 the named fixes on a branch off it, and open a draft PR into

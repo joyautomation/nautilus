@@ -46,6 +46,8 @@ jobs:
       hmibuild: ${{ steps.scope.outputs.hmibuild }}
       lessons: ${{ steps.scope.outputs.lessons }}
       extension: ${{ steps.scope.outputs.extension }}
+      # The runtime image's inputs changed (ci-scope.sh `image`, #1581).
+      image: ${{ steps.scope.outputs.image }}
       # The CLI-discovery e2e's OS legs: all three when what it reads or its
       # own definition changed (e2e-all); Linux only otherwise (it
       # drives a naut built from the PR, so a Go change still runs it,
@@ -1100,6 +1102,50 @@ jobs:
         with: {version: 0.17.0, use-cache: false}
       - name: Build nautilus_io (PLCnext, ARMv7)
         run: rt/plcnext-io/build.sh
+  # The official runtime image (#1581): the release job's image build, without
+  # the push. Runs only when its inputs change (ci-scope.sh `image`: the
+  # Dockerfile and scripts, release.yml, the GoReleaser config, this file), so
+  # an ordinary PR does not pay for it. A GoReleaser snapshot makes the same
+  # archives a tag would, they are staged exactly as the release stages them,
+  # and both arches are built and smoke-tested (arm64 under QEMU: boot the
+  # minimal template, read the tag API, assert a value).
+  image:
+    needs: changes
+    if: needs.changes.outputs.image != 'false'
+    name: Runtime image — snapshot build, both arches, smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the tag rules pass their own table test (a prerelease never moves latest)
+        run: packaging/image/tags.test.sh
+      - name: release.yml pushes exactly what tags.sh says
+        run: |
+          set -euo pipefail
+          yq -e '.jobs.image.steps[] | select(.id == "tags") | .run | contains("packaging/image/tags.sh")' .github/workflows/release.yml
+          # (the expression is spelled in two pieces: this file's own run block must not evaluate it)
+          want="\$"'{{ steps.tags.outputs.list }}'
+          [ "$(yq '.jobs.image.steps[] | select(.uses == "docker/build-push-action@v6") | .with.tags' .github/workflows/release.yml)" = "$want" ]
+          [ "$(yq '.jobs.image.needs' .github/workflows/release.yml)" = cli ]
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.25'}
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --snapshot --clean --skip=publish,announce,validate
+      - name: Stage the snapshot's linux archives
+        run: packaging/image/stage.sh dist "$RUNNER_TEMP/ctx"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both arches and smoke-test them
+        run: |
+          set -euo pipefail
+          tar -xzf dist/nautilus_*_linux_amd64.tar.gz -C "$RUNNER_TEMP" naut
+          "$RUNNER_TEMP/naut" new --template minimal --no-input "$RUNNER_TEMP/project"
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --load -t "naut-smoke:$arch" "$RUNNER_TEMP/ctx"
+            packaging/image/smoke.sh "naut-smoke:$arch" "linux/$arch" "$RUNNER_TEMP/project"
+          done
+
   postgres:
     needs: changes
     if: needs.changes.outputs.full != 'false'
@@ -1581,7 +1627,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, go, go-race, siemens-tiad, examples, go-crossbuild, go-naut-rig, go-windows, profinet-veth, profinet-fuzz, sparkplug-tck, hmi-kit, hmi-3d, hmi-packs, vscode-iec, playground, vscode-iec-gestures, vscode-iec-e2e, version-sync, release-config, postgres, modbus-sim, opcua-foreign, opcua-client-matrix, snmp-sim, redfish-sim, prom-sim, blackbox-gate, sourcing, l5x-reader]
+    needs: [changes, go, go-race, siemens-tiad, examples, go-crossbuild, go-naut-rig, go-windows, profinet-veth, profinet-fuzz, sparkplug-tck, hmi-kit, hmi-3d, hmi-packs, vscode-iec, playground, vscode-iec-gestures, vscode-iec-e2e, version-sync, release-config, image, postgres, modbus-sim, opcua-foreign, opcua-client-matrix, snmp-sim, redfish-sim, prom-sim, blackbox-gate, sourcing, l5x-reader]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
