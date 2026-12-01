@@ -3,6 +3,10 @@ title: Struct wiring
 description: Give a plain IEC TYPE its I/O member by member, and declare its tags as instances, so one struct holds a device's readings, its commands and the program's own values.
 ---
 
+:::note[Not in a release yet]
+Struct wiring is on `main` and ships in v0.24. The v0.23 releases (v0.23.0, v0.23.1) do not have it, and neither do the VS Code extension and CLI you install today. Build `naut` from `main` to try it.
+:::
+
 **Struct wiring** gives a plain IEC `TYPE` its I/O member by member. The
 type stays plain ST, written like any other. Beside it, a **wiring** says
 where each member's value comes from, and an **instance** is a tag of the

@@ -69,6 +69,8 @@ nothing. On a pair a standby forwards the request to the leader.
 
 ## Values a redeploy kept
 
+*The list of kept values and `naut params pull` and `reset` ship in v0.24; v0.23 releases have `naut params diff` only.*
+
 A retained value wins over `init:` on a restart and on a redeploy, so a new
 `init:` in the project does not reach a setpoint an operator has tuned. That
 is deliberate, and it is never silent: after a successful `naut deploy

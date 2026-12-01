@@ -147,6 +147,28 @@ func (f *oidcFlows) put(state string, fl oidcFlow) bool {
 	return true
 }
 
+// peek is the sign-in state names, left in place: the callback checks the
+// request is the browser that started it (the binding cookie) before it
+// spends the state, so a request that fails that check (another browser,
+// a link opened elsewhere) cannot use it up (#1573). An expired one is
+// removed, and is no sign-in.
+func (f *oidcFlows) peek(state string) (oidcFlow, bool) {
+	if state == "" {
+		return oidcFlow{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fl, ok := f.m[state]
+	if !ok {
+		return oidcFlow{}, false
+	}
+	if f.now().Sub(fl.at) >= oidcFlowLife {
+		delete(f.m, state)
+		return oidcFlow{}, false
+	}
+	return fl, true
+}
+
 // take hands over the sign-in state names, once: it is gone afterwards,
 // whatever the callback then decides. An expired one is no sign-in.
 func (f *oidcFlows) take(state string) (oidcFlow, bool) {
@@ -343,19 +365,27 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	next := "/"
 	state := r.URL.Query().Get("state")
 	detail := map[string]any{"method": "oidc"}
+	// keep: the state is not spent, so its cookie stays for the browser
+	// that started the sign-in (a refusal before the binding check).
+	keep := false
 	refuse := func(status int, msg, reason string) {
 		detail["status"], detail["reason"] = status, reason
 		e.Detail = detail
 		s.audit.record(e)
-		s.clearOIDCCookie(w, r, state)
+		if !keep {
+			s.clearOIDCCookie(w, r, state)
+		}
 		s.signInPage(w, r, status, msg, next)
 	}
 	if !s.signInTransport(r) {
+		keep = true
 		refuse(http.StatusForbidden, "OIDC sign-in needs HTTPS: set server.tls, or name the TLS proxy in server.trusted-proxies", "not over TLS")
 		return
 	}
 	q := r.URL.Query()
-	fl, ok := s.oidcFlows.take(state)
+	// Looked at, not yet spent: only the browser that started the flow
+	// (its binding cookie) spends the state (#1573).
+	fl, ok := s.oidcFlows.peek(state)
 	if !ok {
 		refuse(http.StatusBadRequest, "this sign-in has expired or was already used: start it again", "unknown or expired state")
 		return
@@ -366,7 +396,12 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	next = fl.next
 	if !s.oidcBound(r, state, fl.binding) {
+		keep = true
 		refuse(http.StatusBadRequest, "this sign-in was started in another browser, or its cookie was blocked: start it again here", "binding cookie missing or wrong")
+		return
+	}
+	if _, ok := s.oidcFlows.take(state); !ok {
+		refuse(http.StatusBadRequest, "this sign-in has expired or was already used: start it again", "unknown or expired state")
 		return
 	}
 	if code := q.Get("error"); code != "" {

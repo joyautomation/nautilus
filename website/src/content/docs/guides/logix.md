@@ -39,7 +39,7 @@ naut logix convert DemoLine.ACD DemoLine.L5X
 for f in projects/*.ACD; do naut logix convert "$f" "${f%.*}.L5X"; done
 ```
 
-`--agent` and `--token-file` (a copy of the agent's `logixd.token`) set the same
+`--agent` and `--token-file` (new in v0.24; v0.23 has only `--token` and `NAUTILUS_LOGIXD_TOKEN`; a copy of the agent's `logixd.token`) set the same
 two things per command. `--token <value>` works too, but a command line shows
 in any process list, so naut warns when it is used. With neither,
 `naut` tries `http://127.0.0.1:8188`, so if `logixd` stays on loopback

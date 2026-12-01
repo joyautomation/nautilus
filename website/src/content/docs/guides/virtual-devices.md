@@ -73,7 +73,7 @@ load: the struct types, the tags and the driver bindings. With
 `Cmd` member of its device (`PUMP.Cmd.ControlWord`, read back at
 `PUMP.ControlWord`) instead of a command tag (`PUMP_ControlWord`), and
 `render` prints the types and the struct wiring (`-wiring` shows it for a
-project still on command tags). `naut devices migrate -dry-run` shows what
+project still on command tags). `naut devices migrate -dry-run` (v0.24 and later) shows what
 switching a project over would change; without `-dry-run` it does it, in a
 git work tree with nothing uncommitted, and renames every use by token. A
 virtual device's own plant keeps the command-tag names.

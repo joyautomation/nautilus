@@ -48,6 +48,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/writable"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/opcua/internal/uasc"
 	opcserver "github.com/joyautomation/nautilus/opcua/internal/uaserver"
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -790,16 +791,18 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 	requal := map[string]struct{}{}      // roots whose quality moved this tick
 	// Whether each subscription's owner may read, judged again every tick
 	// (a user removed, a certificate revoked, a role changed stops the
-	// delivery at the next sweep) and once per subscription: judging parses
-	// the channel's certificate.
+	// delivery at the next sweep): the owner once per subscription per
+	// tick, its secure channel (the client certificate, read against
+	// trusted/) once per channel per tick.
 	readOf := map[*opcserver.Subscription]bool{}
+	chanOf := map[*uasc.SecureChannel]client{}
 	reads := func(item *opcserver.MonitoredItem) bool {
 		if s.w == nil || s.w.id == nil {
 			return true
 		}
 		ok, seen := readOf[item.Sub]
 		if !seen {
-			ok = s.subscriberMayRead(item.Sub)
+			ok = s.subscriberMayRead(item.Sub, chanOf)
 			readOf[item.Sub] = ok
 		}
 		return ok
@@ -827,6 +830,7 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 		clear(liveRoots)
 		clear(requal)
 		clear(readOf)
+		clear(chanOf)
 		mons := s.monitored()
 		// A quality change writes nothing to the store, so no generation
 		// moves with it; the default DataChangeFilter trigger is
@@ -1146,12 +1150,21 @@ func freePort(host string) (int, error) {
 
 // subscriberMayRead reports whether the session that owns sub may read, as
 // the auth: block stands now: the sweep has no request, so it asks the
-// subscription for its owner and the owner's channel.
-func (s *Server) subscriberMayRead(sub *opcserver.Subscription) bool {
+// subscription for its owner and the owner's channel. chans holds this
+// tick's judgement of each channel (its certificate checked against
+// trusted/), so a channel is judged once per tick, not per subscription.
+func (s *Server) subscriberMayRead(sub *opcserver.Subscription, chans map[*uasc.SecureChannel]client) bool {
 	sess, sc := sub.Owner()
 	if sess == nil {
 		return false
 	}
+	c, seen := chans[sc]
+	if !seen {
+		c = s.w.channel(sc)
+		if sc != nil {
+			chans[sc] = c
+		}
+	}
 	ident, cred := sess.Identity()
-	return s.w.mayRead(s.w.standing(s.w.channel(sc), sess.ID, ident, cred))
+	return s.w.mayRead(s.w.standing(c, sess.ID, ident, cred))
 }
