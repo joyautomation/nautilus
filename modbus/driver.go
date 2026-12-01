@@ -254,6 +254,11 @@ type Driver struct {
 	// Stop has begun waiting on it.
 	lifeMu  sync.Mutex
 	stopped bool
+
+	// links is one connection per device address (link.go, #1531), made
+	// on first use and kept for the life of the driver.
+	linkMu sync.Mutex
+	links  map[string]*hostLink
 }
 
 // outBinding is one writable binding with its source resolved.
@@ -356,6 +361,18 @@ type source struct {
 	// (a dial that failed, or the first round of reads on a connection,
 	// answered or not). InputsReady's per-source fact; never cleared.
 	settled atomic.Bool
+
+	// link is the connection the source shares with the others at its
+	// address (linkOf); dialSeen is how many of its failed dials the
+	// source has been told of (under the link's mu).
+	link     atomic.Pointer[hostLink]
+	dialSeen uint64
+	// probeAt/probeBack pace a source that is offline by no-answer on a
+	// shared link: only its first due block is polled, once per backoff
+	// (RetryMin doubling to RetryMax, reset on an answer). probeAt is the
+	// loop's; probeBack is under mu.
+	probeAt   time.Time
+	probeBack time.Duration
 }
 
 // stuckWrite is one tag's command that did not run. Until retryAt the
@@ -381,6 +398,10 @@ type blockRun struct {
 	bad         bool      // tags Bad while true (guarded by source.mu)
 	gwFail      bool      // latest read got a gateway no-answer (guarded by source.mu)
 	live        bool      // the device answered a read of it on this connection (guarded by source.mu)
+	landed      time.Time // when a read of it last landed (guarded by source.mu)
+	// clean: its last read timed out Blind on a shared link, so the next is
+	// resent only when nothing is outstanding (turnClean). The loop's.
+	clean bool
 }
 
 // rewriteRun schedules one Rewrite binding's re-assert (brief §4.1).
@@ -1313,10 +1334,12 @@ func sameScalar(a, b any) bool {
 // the device has answered on a connection, not on a successful dial, and
 // __Online goes true on that answer too (heardLocked), never on the dial.
 func (d *Driver) run(ctx context.Context, s *source) {
-	backoff := s.cfg.RetryMin
+	l := d.linkOf(s)
+	defer l.detach(s)
 	for ctx.Err() == nil {
 		d.gateOpen() // a look (see SetWriteGate), on every connect attempt
 		if !s.isEnabled() {
+			l.detach(s) // a parked source holds no connection open
 			s.setState("parked", nil)
 			select {
 			case <-ctx.Done():
@@ -1326,10 +1349,15 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			continue
 		}
 
-		c, err := d.dialSource(ctx, s)
+		// The link dials once for all its sources, after its backoff, and
+		// reports a failed dial to each (link.connect).
+		c, err := l.connect(ctx, s)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
+			}
+			if errors.Is(err, errKicked) {
+				continue // an enable flip should park promptly
 			}
 			d.errs.Add(1)
 			s.mu.Lock()
@@ -1337,16 +1365,7 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			s.mu.Unlock()
 			s.setState("error", err)
 			s.settled.Store(true) // a failed first attempt counts (InputsReady)
-			d.log.Warn("modbus: connect failed", "source", s.cfg.ID, "addr", s.cfg.Addr(), "error", err, "retryIn", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			case <-s.kick: // an enable flip should park promptly
-			}
-			if backoff *= 2; backoff > s.cfg.RetryMax {
-				backoff = s.cfg.RetryMax
-			}
+			d.log.Warn("modbus: connect failed", "source", s.cfg.ID, "addr", s.cfg.Addr(), "error", err, "retryIn", l.retryIn())
 			continue
 		}
 		s.mu.Lock()
@@ -1355,7 +1374,9 @@ func (d *Driver) run(ctx context.Context, s *source) {
 		s.gwFailed, s.gwMisses = 0, 0
 		for _, br := range s.blocks {
 			br.gwFail = false
+			br.clean = false
 		}
+		s.probeAt, s.probeBack = time.Time{}, 0
 		if len(s.blocks) == 0 && len(s.rewrites) == 0 {
 			// Write-only, nothing re-asserted: nothing to ask the device
 			// until the program commands it (see suffixOnline).
@@ -1375,36 +1396,23 @@ func (d *Driver) run(ctx context.Context, s *source) {
 		if testHookAfterConnected != nil {
 			testHookAfterConnected(s.cfg.ID)
 		}
-		d.log.Info("modbus: connected", "source", s.cfg.ID, "addr", s.cfg.Addr(), "blocks", len(s.blocks))
+		d.log.Info("modbus: connected", "source", s.cfg.ID, "addr", s.cfg.Addr(), "blocks", len(s.blocks), "linkSources", l.sources.Load())
 
 		// A device that closes a connection it has been idle on (a
-		// server-side idle timeout) is not an outage: reconnect on the
-		// spot and carry on as if nothing happened, online and uncounted.
-		// Only a reconnect that fails makes it one, below.
-		closed := d.serve(ctx, s, c)
-		for closed && ctx.Err() == nil && s.isEnabled() {
-			_ = c.Close()
-			nc, err := d.dialSource(ctx, s)
-			if err != nil {
-				if ctx.Err() == nil {
-					d.errs.Add(1)
-					s.mu.Lock()
-					s.lastErr = fmt.Errorf("reconnect after an idle close: %w", err)
-					s.retries++
-					s.mu.Unlock()
-				}
-				break
-			}
-			// Debug: a device with a short idle timeout does this all day.
-			d.log.Debug("modbus: device closed an idle connection; reconnected",
-				"source", s.cfg.ID, "addr", s.cfg.Addr())
-			c = nc
-			closed = d.resume(ctx, s, c)
+		// server-side idle timeout) is not an outage: the link redials on
+		// the spot and the source carries on, online and uncounted
+		// (linkConn.checkIdle). Only a redial that fails makes it one.
+		d.serve(ctx, s, c)
+		if ctx.Err() == nil && s.isEnabled() {
+			// serve ends with the link already failed by whatever broke;
+			// should anything else end it, the connection is not trusted.
+			s.mu.Lock()
+			why := s.lastErr
+			s.mu.Unlock()
+			l.fail(c.epoch, s, why, nil)
 		}
 
-		_ = c.Close()
 		s.mu.Lock()
-		answered := s.answered
 		// An outage is __Online falling: a connection the device never
 		// answered on (a gateway that accepts TCP and stays silent) never
 		// went online, so losing it is not one, and neither is the driver
@@ -1415,41 +1423,12 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			continue // shutting down, or parking: no wait, no escalation
 		}
 		s.setState("error", nil) // lastErr already set by whatever broke it
-		// A connection that broke is a failure like a dial that failed, and
-		// waits the same way — otherwise a device that accepts TCP and never
-		// answers (a hung gateway, the wrong port) is re-dialed every Timeout
-		// forever with no backoff at all. A link that did answer starts the
-		// ladder over; one that never did keeps climbing it.
-		if answered {
-			backoff = s.cfg.RetryMin
-		}
-		d.log.Warn("modbus: connection lost", "source", s.cfg.ID, "addr", s.cfg.Addr(), "retryIn", backoff)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		case <-s.kick:
-		}
-		if backoff *= 2; backoff > s.cfg.RetryMax {
-			backoff = s.cfg.RetryMax
-		}
+		// The link waits its backoff before it dials again: a link that
+		// broke is a failure like a dial that failed, so a device that
+		// accepts TCP and never answers is not re-dialed every Timeout. A
+		// link a device answered on starts the ladder over.
+		d.log.Warn("modbus: connection lost", "source", s.cfg.ID, "addr", s.cfg.Addr(), "retryIn", l.retryIn())
 	}
-}
-
-// dialSource opens the TCP connection and wraps it in the framing layer.
-func (d *Driver) dialSource(ctx context.Context, s *source) (*tcpConn, error) {
-	dctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
-	defer cancel()
-	nc, err := d.dial(dctx, s.cfg.Addr())
-	if err != nil {
-		return nil, err
-	}
-	if tc, ok := nc.(*net.TCPConn); ok {
-		// Best effort: a platform that refuses the counts keeps its own
-		// keepalive, and the idle check still sees a closed or reset link.
-		_ = tc.SetKeepAliveConfig(linkKeepAlive)
-	}
-	return newTCPConn(nc, s.cfg.Timeout), nil
 }
 
 // idleChecker is the part of a connection that can tell, between
@@ -1508,28 +1487,11 @@ var linkKeepAlive = net.KeepAliveConfig{
 // command must not wait behind a full poll cycle), re-assert every Rewrite
 // binding that has a value, then prime every block so the snapshot fills
 // without waiting a slow class's interval.
-//
-// It returns true only when the device closed the connection cleanly while
-// no request was outstanding (an idle timeout on the device), which run
-// answers with a quiet reconnect (see resume) rather than an outage.
-func (d *Driver) serve(ctx context.Context, s *source, c conn) (idleClosed bool) {
+func (d *Driver) serve(ctx context.Context, s *source, c conn) {
 	if !d.prime(ctx, s, c) {
-		return false
+		return
 	}
-	return d.loop(ctx, s, c)
-}
-
-// resume carries a source over to the connection that replaced one the
-// device closed while idle: the queued writes go out, then the loop
-// carries on with the poll and rewrite schedule as it was, nothing
-// re-asserted or primed, so a device whose idle timeout is shorter than a
-// slow scan class is not read more often than configured. It returns what
-// serve does.
-func (d *Driver) resume(ctx context.Context, s *source, c conn) bool {
-	if !d.flushWrites(ctx, s, c) {
-		return false
-	}
-	return d.loop(ctx, s, c)
+	d.loop(ctx, s, c)
 }
 
 // testHookAfterConnected, when set, runs once the source reports connected
@@ -1588,23 +1550,29 @@ func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 }
 
 // loop is serve's steady state: wait for the next due block, rewrite or
-// command, and check the link while nothing is due. It returns true when
-// the device closed the connection while idle.
-func (d *Driver) loop(ctx context.Context, s *source, c conn) bool {
+// command, and check the link while nothing is due. It returns when the
+// connection is gone (this source saw it break, or the link says another
+// did), the source is disabled, or ctx ends.
+func (d *Driver) loop(ctx context.Context, s *source, c conn) {
+	var lost <-chan struct{}
+	if lc, ok := c.(*linkConn); ok {
+		lost = lc.lost
+	}
 	for {
 		if ctx.Err() != nil || !s.isEnabled() {
-			return false
+			return
 		}
 		d.gateOpen() // a look (see SetWriteGate), at least once a second
 		wake := time.Hour
 		now := time.Now()
-		for _, br := range s.blocks {
-			next := br.next
-			if br.parkedUntil.After(next) {
-				next = br.parkedUntil
-			}
-			if until := next.Sub(now); until < wake {
-				wake = until
+		probing := d.probing(s)
+		if probing {
+			wake = s.probeAt.Sub(now)
+		} else {
+			for _, br := range s.blocks {
+				if until := br.due().Sub(now); until < wake {
+					wake = until
+				}
 			}
 		}
 		for _, rw := range s.rewrites {
@@ -1640,25 +1608,29 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) bool {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false
+			return
+		case <-lost:
+			timer.Stop()
+			d.linkLost(s, c)
+			return
 		case <-s.kick:
 			timer.Stop()
 			if !s.isEnabled() {
-				return false
+				return
 			}
-			if up, closed := d.linkUp(ctx, s, c, checkBeforeSendAfter); !up {
-				return closed
+			if !d.linkUp(ctx, s, c, checkBeforeSendAfter) {
+				return
 			}
 			if !d.flushWrites(ctx, s, c) {
-				return false
+				return
 			}
 		case <-timer.C:
 			quiet := checkBeforeSendAfter
 			if idle {
 				quiet = 0 // woke only to look
 			}
-			if up, closed := d.linkUp(ctx, s, c, quiet); !up {
-				return closed
+			if !d.linkUp(ctx, s, c, quiet) {
+				return
 			}
 			now := time.Now()
 			d.releaseStuck(s, now)
@@ -1677,14 +1649,20 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) bool {
 				s.mu.Unlock()
 			}
 			if !d.flushWrites(ctx, s, c) {
-				return false
+				return
+			}
+			if probing {
+				if !d.probe(ctx, s, c, now) {
+					return
+				}
+				continue
 			}
 			for _, br := range s.blocks {
 				if br.next.After(now) || br.parkedUntil.After(now) {
 					continue
 				}
 				if !d.pollBlock(ctx, s, c, br) {
-					return false
+					return
 				}
 				br.next = time.Now().Add(br.rate)
 			}
@@ -1692,32 +1670,95 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) bool {
 	}
 }
 
+// due is when the block is next polled: its schedule, or its parking.
+func (br *blockRun) due() time.Time {
+	if br.parkedUntil.After(br.next) {
+		return br.parkedUntil
+	}
+	return br.next
+}
+
+// probing: the source is offline because nothing answers it, on a link
+// shared with other units, so it polls only its first due block once per
+// backoff instead of spending every block's Timeout of the others' line.
+func (d *Driver) probing(s *source) bool {
+	l := s.link.Load()
+	if l == nil || !l.shared() {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.online && len(s.blocks) > 0 && s.gwFailed == len(s.blocks)
+}
+
+// probe polls a probing source's first due block, when its backoff is up.
+func (d *Driver) probe(ctx context.Context, s *source, c conn, now time.Time) bool {
+	if now.Before(s.probeAt) {
+		return true
+	}
+	var first *blockRun
+	for _, br := range s.blocks {
+		if first == nil || br.due().Before(first.due()) {
+			first = br
+		}
+	}
+	if !d.pollBlock(ctx, s, c, first) {
+		return false
+	}
+	first.next = time.Now().Add(first.rate)
+	s.mu.Lock()
+	if s.probeBack == 0 {
+		s.probeBack = s.cfg.RetryMin
+	} else {
+		s.probeBack = min(2*s.probeBack, s.cfg.RetryMax)
+	}
+	back := s.probeBack
+	s.mu.Unlock()
+	s.probeAt = time.Now().Add(back)
+	return true
+}
+
+// linkLost records, for a source whose link another source saw break, why
+// it goes offline: "connection to host:port lost: <cause> (seen by S)".
+func (d *Driver) linkLost(s *source, c conn) {
+	lc, ok := c.(*linkConn)
+	if !ok {
+		return
+	}
+	lc.l.mu.Lock()
+	why := lc.l.causeFor(lc)
+	lc.l.mu.Unlock()
+	s.mu.Lock()
+	s.lastErr = why
+	s.retries++
+	s.mu.Unlock()
+}
+
 // linkUp runs the idle check on c, if it has one and nothing has been sent
-// on it for at least quiet. up false means the link is gone and serve
-// returns. closed true says how: the device closed it cleanly with nothing
-// outstanding, after keeping it at least quietCloseAfter, which run
-// answers with a quiet reconnect. A close sooner than that is an outage
-// like the rest. Anything else (a reset, a keepalive that went unanswered,
-// unsolicited bytes, a socket closed under us) is recorded as the error,
-// and run drops the connection, takes the source offline (an outage if it
-// was online), and reconnects with backoff, as for a failed read.
-func (d *Driver) linkUp(ctx context.Context, s *source, c conn, quiet time.Duration) (up, closed bool) {
+// on it for at least quiet. False means the link is gone and serve
+// returns: the device reset it, a keepalive went unanswered, unsolicited
+// bytes came, or it closed the connection before keeping it
+// quietCloseAfter. That is recorded as the error, and run takes the
+// source offline (an outage if it was online) and reconnects with
+// backoff, as for a failed read. A clean close after the device kept the
+// connection that long is its idle timeout: the link redials quietly
+// (linkConn.checkIdle) and the check reports the link up.
+func (d *Driver) linkUp(ctx context.Context, s *source, c conn, quiet time.Duration) bool {
 	ic, ok := c.(idleChecker)
 	if !ok || ic.quietFor() < quiet {
-		return true, false
+		return true
 	}
 	err := ic.checkIdle()
 	if err == nil {
-		return true, false
+		return true
 	}
 	if ctx.Err() != nil {
-		return false, false
+		return false
 	}
-	if held := ic.heldFor(); errors.Is(err, errIdleClosed) {
-		if held >= quietCloseAfter {
-			return false, true
-		}
-		err = fmt.Errorf("%w before it had been held %v", err, quietCloseAfter)
+	var le *lostError
+	if errors.As(err, &le) {
+		d.linkLost(s, c)
+		return false
 	}
 	d.errs.Add(1)
 	s.mu.Lock()
@@ -1725,7 +1766,7 @@ func (d *Driver) linkUp(ctx context.Context, s *source, c conn, quiet time.Durat
 	s.retries++
 	s.mu.Unlock()
 	d.log.Warn("modbus: link lost while idle", "source", s.cfg.ID, "addr", s.cfg.Addr(), "error", err)
-	return false, false
+	return false
 }
 
 // pollBlock executes one block read and decodes it into the snapshot.
@@ -1738,13 +1779,33 @@ func (d *Driver) pollBlock(ctx context.Context, s *source, c conn, br *blockRun)
 	var regs []uint16
 	var bits []bool
 	var err error
-	if registerTable(br.Table) {
-		regs, err = readRegisters(ctx, c, s.cfg.UnitID, br.FC(), br.Start, br.Count)
-	} else {
-		bits, err = readBits(ctx, c, s.cfg.UnitID, br.FC(), br.Start, br.Count)
+	rctx := ctx
+	if br.clean && !mut("clean_resend_off") {
+		rctx = withClean(ctx) // its last timeout was blind: resend it alone
 	}
+	if registerTable(br.Table) {
+		regs, err = readRegisters(rctx, c, s.cfg.UnitID, br.FC(), br.Start, br.Count)
+	} else {
+		bits, err = readBits(rctx, c, s.cfg.UnitID, br.FC(), br.Start, br.Count)
+	}
+	var lt *linkTimeout
+	br.clean = errors.As(err, &lt) && lt.blind
 	if err != nil {
 		d.errs.Add(1)
+		where := fmt.Sprintf("%s %d..%d", br.Table, br.Start, int(br.Start)+int(br.Count)-1)
+		if lt != nil {
+			// No reply on a link other units answer on: this unit's
+			// no-answer, like a gateway's 0x0B. A blind one counts for
+			// nothing; the read is resent alone next time.
+			s.mu.Lock()
+			s.lastErr = fmt.Errorf("%s: %w", where, err)
+			if !lt.blind {
+				br.bad = true
+				s.blockNoAnswerLocked(br, ctx.Err() == nil)
+			}
+			s.mu.Unlock()
+			return true
+		}
 		var exc ExceptionError
 		if errors.As(err, &exc) {
 			br.excCount++
@@ -1801,6 +1862,7 @@ func (d *Driver) pollBlock(ctx context.Context, s *source, c conn, br *blockRun)
 	br.bad = false
 	s.blockAnsweredLocked(br)
 	br.live = true
+	br.landed = time.Now()
 	queued, aware := false, d.scanAware.Load()
 	for _, t := range br.Bindings {
 		off := int(t.Address) - int(br.Start)
@@ -1949,21 +2011,44 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 		}
 		wctx, cancel := fence.Context(ctx, deadline)
 		wctx = fence.WithDevice(wctx, d.CutName(s.cfg.ID))
+		// A write that waits for the link's turn looks again when it gets
+		// it: the gate may have closed, or reopened under another term,
+		// while it waited (link.request).
+		wctx = withSendCheck(wctx, func() bool { return d.gateOpen() && d.reopens.Load() == gen })
 		// The caller's cancel, after the request has returned (answered,
 		// failed, or its socket reset), ends the send for a drain.
 		return wctx, func() { cancel(); done() }, true
 	}
 
+	// notSent: the write waited for the link (its turn, or a timed-out
+	// request to be accounted for) and its send budget ran out, or the
+	// gate closed meanwhile. Nothing went on the wire: it and the rest are
+	// dropped and asked for again, as when send finds the budget spent; the
+	// link is fine and the device did not fail to answer.
+	notSent := func(err error, bi, ri, ci int) bool {
+		if !errors.Is(err, errNotSent) || ctx.Err() != nil {
+			return false
+		}
+		drop(rest(bi, ri, ci), "the write waited for the connection and its time ran out, or the write gate closed meanwhile")
+		return true
+	}
+
 	// bit:N writables read-modify-write their register one at a time — the
-	// other 15 bits belong to the device (or to sibling bindings).
+	// other 15 bits belong to the device (or to sibling bindings). On a
+	// link the read and the write run in one write turn (link.exclusive):
+	// the read comes after any hold on the line, so it is never a Timeout
+	// old, and no other source's write lands between the two.
 	for i, bw := range bitWrites {
 		rctx, cancel, ok := send(i, 0, 0)
 		if !ok {
 			return true
 		}
-		cur, err := readRegisters(rctx, c, s.cfg.UnitID, FCReadHoldingRegisters, bw.addr, 1)
-		cancel()
-		if err == nil {
+		var gone bool // the second gate look dropped the rest
+		rmw := func(c conn) error {
+			cur, err := readRegisters(rctx, c, s.cfg.UnitID, FCReadHoldingRegisters, bw.addr, 1)
+			if err != nil {
+				return err
+			}
 			// Merge in normalized (big-endian) space, then restore the
 			// source's wire order — wireOrder is its own inverse.
 			w := wireOrder(cur, s.cfg.WordOrder, s.cfg.ByteOrder)[0]
@@ -1972,10 +2057,24 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 			// The write is its own send: the gate is looked at again.
 			wctx, cancel, ok := send(i, 0, 0)
 			if !ok {
-				return true
+				gone = true
+				return nil
 			}
-			err = writeSingleRegister(wctx, c, s.cfg.UnitID, bw.addr, out)
-			cancel()
+			defer cancel()
+			return writeSingleRegister(wctx, c, s.cfg.UnitID, bw.addr, out)
+		}
+		var err error
+		if lc, isLink := c.(*linkConn); isLink && !mut("rmw_read_before_hold") {
+			err = lc.l.exclusive(rctx, lc, rmw)
+		} else {
+			err = rmw(c)
+		}
+		cancel()
+		if gone {
+			return true
+		}
+		if notSent(err, i, 0, 0) {
+			return true
 		}
 		if !d.wroteOK(ctx, s, work, bw.names, retryAt, err) {
 			requeue(i, 0, 0)
@@ -1995,6 +2094,9 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 			err = writeMultipleRegisters(wctx, c, s.cfg.UnitID, run.addr, run.values)
 		}
 		cancel()
+		if notSent(err, len(bitWrites), i, 0) {
+			return true
+		}
 		if !d.wroteOK(ctx, s, work, run.names, retryAt, err) {
 			requeue(len(bitWrites), i, 0)
 			return false
@@ -2012,6 +2114,9 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 			err = writeMultipleCoils(wctx, c, s.cfg.UnitID, run.addr, run.values)
 		}
 		cancel()
+		if notSent(err, len(bitWrites), len(regRuns), i) {
+			return true
+		}
 		if !d.wroteOK(ctx, s, work, run.names, retryAt, err) {
 			requeue(len(bitWrites), len(regRuns), i)
 			return false
@@ -2068,6 +2173,11 @@ func (d *Driver) wroteOK(ctx context.Context, s *source, work map[string]any, na
 		return true
 	}
 	d.errs.Add(1)
+	var lt *linkTimeout
+	if errors.As(err, &lt) {
+		d.writeNoReply(ctx, s, work, names, retryAt, err)
+		return true
+	}
 	var exc ExceptionError
 	if errors.As(err, &exc) {
 		s.mu.Lock()
@@ -2116,6 +2226,46 @@ func (d *Driver) wroteOK(ctx context.Context, s *source, work map[string]any, na
 		d.log.Warn("modbus: write failed", "source", s.cfg.ID, "tags", names, "error", err)
 	}
 	return false
+}
+
+// writeNoReply accounts a write that got no reply by its timeout on a
+// link other units still answer on: it may or may not have run. A press
+// (an event command not at rest) is dropped and counted (DroppedEvents),
+// as at a reconnect: a trigger is never re-sent, since it may have fired.
+// Anything else takes the not-run path (stuck, resent after its backoff;
+// a rewrite: keep-alive by its own re-assert), and counts toward a
+// write-only source's no-answer streak like a gateway's 0x0B.
+func (d *Driver) writeNoReply(ctx context.Context, s *source, work map[string]any, names []string, retryAt time.Time, err error) {
+	s.mu.Lock()
+	s.lastErr = fmt.Errorf("write %v: %w", names, err)
+	s.writeNoAnswerLocked(ctx.Err() == nil)
+	var pressed, stuck []string
+	for _, n := range names {
+		if s.byName[n].b.Event && !atRest(work[n]) {
+			s.dropped++
+			pressed = append(pressed, n)
+			continue
+		}
+		stuck = append(stuck, n)
+		st := s.stuck[n]
+		if st == nil {
+			st = &stuckWrite{}
+			s.stuck[n] = st
+		}
+		st.attempts++
+		if s.byName[n].b.Rewrite > 0 {
+			continue // its own re-assert is its retry
+		}
+		st.value, st.retryAt = work[n], retryAt
+	}
+	s.mu.Unlock()
+	if len(pressed) > 0 {
+		d.log.Warn("modbus: event command dropped: its write got no reply, so it may have fired, and a trigger is never sent twice",
+			"source", s.cfg.ID, "tags", pressed, "error", err)
+	}
+	if len(stuck) > 0 {
+		d.log.Warn("modbus: write got no reply; will resend", "source", s.cfg.ID, "tags", stuck, "error", err, "retryIn", s.cfg.RetryMin)
+	}
 }
 
 // landedLocked ends the stuck state of names, whose write just landed,
@@ -2325,6 +2475,7 @@ func (s *source) heardLocked() {
 	s.online = true
 	s.answered = true
 	s.gwMisses = 0
+	s.probeBack = 0
 }
 
 // blockAnsweredLocked records an answer to br's read (data, or an

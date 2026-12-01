@@ -131,6 +131,7 @@ type tcpConn struct {
 	last    time.Time // when the last request went out (or the dial)
 	born    time.Time // when the connection was made
 	seen    time.Time // when the link was last known up: a response, or a quiet idle check
+	heard   time.Time // when the last whole frame arrived, a discarded late reply included
 
 	buf         []byte      // bytes read that do not make a whole frame yet
 	outstanding []abandoned // timed-out requests not yet accounted for, oldest first
@@ -321,6 +322,7 @@ func (c *tcpConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, 
 			}
 			return nil, readErr(where, err)
 		}
+		c.heard = time.Now()
 		if f.txid == txid {
 			break
 		}
@@ -529,6 +531,7 @@ func (c *tcpConn) awaitOutstanding(ctx context.Context) error {
 		f, where, err := c.readFrame()
 		switch {
 		case err == nil:
+			c.heard = time.Now()
 			if !c.retire(f.txid) {
 				return fmt.Errorf("modbus: unsolicited reply (transaction id %d) while a write waited", f.txid)
 			}
@@ -589,6 +592,7 @@ func (c *tcpConn) checkIdle() error {
 		f, _, err := c.readFrame()
 		switch {
 		case err == nil:
+			c.heard = time.Now()
 			if !c.retire(f.txid) {
 				return fmt.Errorf("modbus: unsolicited data from the device while idle")
 			}
@@ -608,6 +612,22 @@ func (c *tcpConn) checkIdle() error {
 		}
 		return fmt.Errorf("modbus: idle check: %w", err)
 	}
+}
+
+// outstandingNow reports whether a timed-out request is still
+// outstanding (see tcpConn), forgetting the ones past their expiry.
+func (c *tcpConn) outstandingNow() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire(time.Now())
+	return len(c.outstanding) > 0
+}
+
+// heardAt is when the last whole frame arrived (zero: none yet).
+func (c *tcpConn) heardAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.heard
 }
 
 // heldFor is how long the device is known to have kept the connection:
