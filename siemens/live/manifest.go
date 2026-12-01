@@ -45,6 +45,13 @@ type Tag struct {
 	ScanClass string
 	// Desc is the variable's comment, for the tag file.
 	Desc string
+	// Area is where the variable lives: "DB" for a data block member, the
+	// CPU's area ("I", "Q", "M") for a PLC tag-table tag. It prices the
+	// read in the scan-rate floor, as the bench measured them apart: a
+	// tag-table read costs several times a data block member's, so
+	// anything but "DB", an empty area included, is priced as one (the
+	// conservative side). `naut siemens import` writes it.
+	Area string
 }
 
 // DefaultClass is the scan class of every binding that isn't assigned one.

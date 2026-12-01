@@ -102,7 +102,7 @@ func Import(ctx context.Context, c *webapi.Client, o ImportOptions) (ImportResul
 	}
 	res.TagTable = len(tags)
 	for _, v := range tags {
-		if err := w.member(nil, v, 0); err != nil {
+		if err := w.member(nil, v, v.Area, 0); err != nil {
 			return res, err
 		}
 	}
@@ -137,7 +137,7 @@ func Import(ctx context.Context, c *webapi.Client, o ImportOptions) (ImportResul
 		}
 		if db.Imported {
 			for _, m := range members {
-				if err := w.member([]string{v.Name}, m, 1); err != nil {
+				if err := w.member([]string{v.Name}, m, "DB", 1); err != nil {
 					return res, err
 				}
 			}
@@ -201,6 +201,7 @@ type found struct {
 	symbol string
 	typ    string
 	desc   string
+	area   string
 }
 
 type walker struct {
@@ -211,7 +212,8 @@ type walker struct {
 }
 
 // member handles one browsed entry below parent (nil at the top level).
-func (w walker) member(parent []string, v webapi.Var, depth int) error {
+// area is where it lives: "DB" in a data block, else the tag-table tag's.
+func (w walker) member(parent []string, v webapi.Var, area string, depth int) error {
 	p := append(append([]string(nil), parent...), v.Name)
 	where := strings.Join(p, ".")
 	sym, err := webapi.Symbol(p[0], p[1:]...)
@@ -236,7 +238,7 @@ func (w walker) member(parent []string, v webapi.Var, depth int) error {
 			return fmt.Errorf("browse %s: %w", sym, err)
 		}
 		for _, ch := range children {
-			if err := w.member(p, ch, depth+1); err != nil {
+			if err := w.member(p, ch, area, depth+1); err != nil {
 				return err
 			}
 		}
@@ -247,7 +249,7 @@ func (w walker) member(parent []string, v webapi.Var, depth int) error {
 		*w.skipped = append(*w.skipped, fmt.Sprintf("%s: type %s is not read by the driver yet", where, v.Datatype))
 		return nil
 	}
-	f := found{path: p, symbol: sym, typ: t}
+	f := found{path: p, symbol: sym, typ: t, area: area}
 	if v.Address != "" {
 		f.desc = "PLC tag " + v.Address
 	}
@@ -277,7 +279,7 @@ func bindings(fs []found, o ImportOptions) (Manifest, int, error) {
 				name, prev.symbol, f.symbol)
 		}
 		by[key] = f
-		m.Tags = append(m.Tags, Tag{Name: name, Symbol: f.symbol, Type: f.typ, Desc: f.desc})
+		m.Tags = append(m.Tags, Tag{Name: name, Symbol: f.symbol, Type: f.typ, Area: f.area, Desc: f.desc})
 	}
 	sort.Slice(m.Tags, func(i, j int) bool { return m.Tags[i].Name < m.Tags[j].Name })
 	return m, filtered, nil
@@ -339,6 +341,9 @@ func (m Manifest) YAML(header []string) ([]byte, error) {
 		add("name", str(t.Name))
 		add("symbol", str(t.Symbol))
 		add("type", str(t.Type))
+		if t.Area != "" {
+			add("area", str(t.Area))
+		}
 		if t.Writable {
 			add("writable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 		}

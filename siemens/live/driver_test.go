@@ -419,7 +419,7 @@ func TestDriverFloor(t *testing.T) {
 	tags := func(n int, class string) []Tag {
 		var out []Tag
 		for i := 0; i < n; i++ {
-			out = append(out, Tag{Name: fmt.Sprintf("%s%d", class, i), Symbol: fmt.Sprintf(`"T".t%s%d`, class, i), Type: "INT", ScanClass: class})
+			out = append(out, Tag{Name: fmt.Sprintf("%s%d", class, i), Symbol: fmt.Sprintf(`"T".t%s%d`, class, i), Type: "INT", ScanClass: class, Area: "DB"})
 		}
 		return out
 	}
@@ -777,5 +777,50 @@ func TestDriverRefusesAmbiguousClassesAndCompanionNames(t *testing.T) {
 	_, err = New("192.0.2.10", m, WithAuth("u", "p"), WithCertSHA256(cert), WithName("plc"))
 	if err == nil || !strings.Contains(err.Error(), "name of the driver's own companion") {
 		t.Fatalf("companion name: %v", err)
+	}
+}
+
+// A tag-table read costs several times a data block member's (#1500 PR4
+// ramp), and a binding of unknown area is priced as the dearer kind: a
+// hand-written manifest without area: still loads, with the conservative
+// floor.
+func TestDriverFloorPricesByArea(t *testing.T) {
+	if got := RoundEstimate(10, 0); got != 2500*time.Microsecond+11*310*time.Microsecond {
+		t.Errorf("10 data block members: %v", got)
+	}
+	if got := RoundEstimate(0, 10); got != 2500*time.Microsecond+310*time.Microsecond+10*2*time.Millisecond {
+		t.Errorf("10 tag-table tags: %v", got)
+	}
+	cert := strings.Repeat("ab", 32)
+	tags := func(n int, area string) Manifest {
+		var m Manifest
+		for i := 0; i < n; i++ {
+			m.Tags = append(m.Tags, Tag{Name: fmt.Sprintf("t%d", i), Symbol: fmt.Sprintf(`"t%d"`, i), Type: "INT", Area: area})
+		}
+		return m
+	}
+	build := func(m Manifest, rate time.Duration) error {
+		_, err := New("192.0.2.10", m, WithAuth("u", "p"), WithCertSHA256(cert), WithScanRate(rate))
+		return err
+	}
+	// 48 tags: a 98.8 ms round priced as tag-table tags, 17.7 ms as data
+	// block members.
+	for _, area := range []string{"", "I", "M", "PE"} {
+		if err := build(tags(48, area), 150*time.Millisecond); err == nil || !strings.Contains(err.Error(), "needs at least 198ms") {
+			t.Errorf("area %q at 150 ms: %v, want the tag-table floor", area, err)
+		}
+		if err := build(tags(48, area), 200*time.Millisecond); err != nil {
+			t.Errorf("area %q at 200 ms: %v", area, err)
+		}
+	}
+	for _, area := range []string{"DB", "db"} {
+		if err := build(tags(48, area), 100*time.Millisecond); err != nil {
+			t.Errorf("area %q at 100 ms: %v, want the data block price", area, err)
+		}
+	}
+	// A manifest without area: decodes and validates.
+	m, err := ParseManifest([]byte("tags:\n  - {name: A, symbol: '\"Start\"', type: BOOL}\n"))
+	if err != nil || m.Validate() != nil || m.Tags[0].Area != "" {
+		t.Fatalf("%+v %v", m, err)
 	}
 }

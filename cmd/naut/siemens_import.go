@@ -323,10 +323,20 @@ func siemensImportSummary(w io.Writer, res slive.ImportResult, f siemensImportFl
 // and, when the project's driver is configured, whether naut check will
 // accept it (slive.New's own floor, not a copy of its constants).
 func siemensFloorNote(w io.Writer, m slive.Manifest, conn siemensConn) {
-	round := slive.RoundEstimate(len(m.Tags))
+	pts := make([]slive.Point, len(m.Tags))
+	for i, t := range m.Tags {
+		pts[i] = slive.Point{Area: t.Area}
+	}
+	round := slive.Estimate(pts)
 	least := max(2*round, 100*time.Millisecond)
-	fmt.Fprintf(w, "read cost: about %v per round for %d tags in one scan class (measured on one 1510SP FW 3.1), so a class period of at least %v\n",
-		round.Round(100*time.Microsecond), len(m.Tags), least.Round(time.Millisecond))
+	db := 0
+	for _, p := range pts {
+		if slive.IsDataBlockArea(p.Area) {
+			db++
+		}
+	}
+	fmt.Fprintf(w, "read cost: about %v per round for %d tags in one scan class (%d data block members, %d tag-table tags; measured on one 1510SP FW 3.1), so a class period of at least %v\n",
+		round.Round(100*time.Microsecond), len(m.Tags), db, len(m.Tags)-db, least.Round(time.Millisecond))
 	// The connection is known good (the import just used it): only the
 	// scan settings are in question.
 	opts := []slive.Option{slive.WithName(conn.driver.Name), slive.WithAuth(conn.user, ""), slive.WithCertSHA256(conn.pin)}

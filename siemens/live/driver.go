@@ -51,15 +51,21 @@ import (
 // issuecomment-7319665094: measured on one 1510SP FW 3.1, 10 to 200 tags,
 // 200 ms to 1 s).
 const (
-	perTagCost   = 310 * time.Microsecond  // each variable in a bulk read
-	perBulkCost  = 2500 * time.Microsecond // each bulk request
-	minPeriod    = 100 * time.Millisecond  // faster is not measured
-	minTimeout   = time.Second             // a round's least wait
-	offlineAfter = 2                       // failed rounds in a row before __Online FALSE
-	busyShare    = 0.5                     // the most of the session's time all classes may take
-	backoffMin   = time.Second
-	backoffMax   = 30 * time.Second
-	logoutWait   = time.Second
+	perTagCost = 310 * time.Microsecond // each data block member in a bulk read
+	// perTagTableCost is each PLC tag-table (I, Q, M) variable, or one of
+	// unknown area: the #1500 PR4 ramp on the same CPU read 6/24/48
+	// tag-table tags in 13.5/49.4/95.6 ms (p50), 1.96 ms each against a
+	// data block member's 0.29 ms; mixed rounds added up the same way.
+	// Rounded up, as the floor errs slow.
+	perTagTableCost = 2 * time.Millisecond
+	perBulkCost     = 2500 * time.Microsecond // each bulk request
+	minPeriod       = 100 * time.Millisecond  // faster is not measured
+	minTimeout      = time.Second             // a round's least wait
+	offlineAfter    = 2                       // failed rounds in a row before __Online FALSE
+	busyShare       = 0.5                     // the most of the session's time all classes may take
+	backoffMin      = time.Second
+	backoffMax      = 30 * time.Second
+	logoutWait      = time.Second
 	// loginAllowance is added to the timeout of a round that must log in
 	// first: on the bench the first round (TLS handshake, Api.Login, ping,
 	// the reads) took 844 ms, near a 200 ms class's 1 s timeout, and a
@@ -321,7 +327,7 @@ func (d *Driver) buildClasses(m Manifest) error {
 			c = &class{name: cl, period: rate, timeout: max(2*rate, minTimeout)}
 			byClass[cl] = c
 		}
-		pt := Point{Name: t.Name, Symbol: t.Symbol, Type: t.Type}
+		pt := Point{Name: t.Name, Symbol: t.Symbol, Type: t.Type, Area: t.Area}
 		c.pts = append(c.pts, pt)
 		d.byName[t.Name] = pt
 		d.inputs = append(d.inputs, t.Name)
@@ -340,12 +346,30 @@ func (d *Driver) buildClasses(m Manifest) error {
 	return d.checkFloor()
 }
 
-// RoundEstimate is the measured cost of one round reading n variables
-// (and the mode): 2.5 ms per bulk request plus 0.31 ms per call.
-func RoundEstimate(n int) time.Duration {
-	calls := n + 1
+// RoundEstimate is the measured cost of one round reading db data block
+// members and other variables (tag-table tags, or of unknown area), and
+// the mode: 2.5 ms per bulk request, 0.31 ms per data block member and
+// the mode read, 2 ms per other variable.
+func RoundEstimate(db, other int) time.Duration {
+	calls := db + other + 1
 	bulks := (calls + webapi.DefaultMaxBatch - 1) / webapi.DefaultMaxBatch
-	return time.Duration(bulks)*perBulkCost + time.Duration(calls)*perTagCost
+	return time.Duration(bulks)*perBulkCost + time.Duration(db+1)*perTagCost + time.Duration(other)*perTagTableCost
+}
+
+// IsDataBlockArea reports a binding priced as a data block member: area
+// "DB". Anything else, an empty area included, is priced as a tag-table
+// tag.
+func IsDataBlockArea(area string) bool { return strings.EqualFold(area, "DB") }
+
+// Estimate is RoundEstimate for these points.
+func Estimate(pts []Point) time.Duration {
+	db := 0
+	for _, p := range pts {
+		if IsDataBlockArea(p.Area) {
+			db++
+		}
+	}
+	return RoundEstimate(db, len(pts)-db)
 }
 
 // checkFloor refuses a class faster than twice its measured round or than
@@ -356,7 +380,7 @@ func (d *Driver) checkFloor() error {
 	const basis = "measured on one 1510SP FW 3.1, #1500"
 	var share float64
 	for _, c := range d.classes {
-		round := RoundEstimate(len(c.pts))
+		round := Estimate(c.pts)
 		if c.period < minPeriod {
 			return fmt.Errorf("scan class %s every %v is faster than %v, which is not measured on a CPU (%s): %s", c.name, c.period, minPeriod, basis, fix)
 		}

@@ -113,7 +113,7 @@ func memberSymbol(n string) string {
 func points(bs []Binding) []live.Point {
 	out := make([]live.Point, len(bs))
 	for i, b := range bs {
-		out[i] = live.Point{Name: b.Name, Symbol: b.Symbol, Type: b.Type}
+		out[i] = live.Point{Name: b.Name, Symbol: b.Symbol, Type: b.Type, Area: "DB"} // the facade binds data block members only
 	}
 	return out
 }

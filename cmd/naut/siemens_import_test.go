@@ -11,8 +11,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/internal/project"
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
 	slive "github.com/joyautomation/nautilus/siemens/live"
 	"github.com/joyautomation/nautilus/siemens/webapi"
@@ -70,7 +70,6 @@ Seen := cpu1__Online AND cpu1__Run AND Start AND Speed > 12.0 AND Plant_Level > 
 END_PROGRAM`)
 	return dir
 }
-
 
 // runImport resolves and imports as `naut siemens import` does.
 func runImport(t *testing.T, f siemensImportFlags, getenv func(string) string) (int, string) {
@@ -242,8 +241,14 @@ func TestSiemensImportWarnsAboutTheFloor(t *testing.T) {
 	m := slive.Manifest{Tags: []slive.Tag{{Name: "A", Symbol: `"T".a`, Type: "BOOL"}}}
 	cfg := project.DriverConfig{ScanRate: project.Duration(50 * time.Millisecond)}
 	siemensFloorNote(&b, m, siemensConn{host: "cpu", user: "naut", pin: strings.Repeat("ab", 32), driver: project.SiemensDriver{Config: &cfg}})
-	if !strings.Contains(b.String(), "about 3.1ms per round for 1 tags") || !strings.Contains(b.String(), "warning: with the driver's scan settings, naut check will refuse this manifest: siemens driver siemens: scan class default every 50ms is faster than 100ms") {
+	if !strings.Contains(b.String(), "about 4.8ms per round for 1 tags in one scan class (0 data block members, 1 tag-table tags") || !strings.Contains(b.String(), "warning: with the driver's scan settings, naut check will refuse this manifest: siemens driver siemens: scan class default every 50ms is faster than 100ms") {
 		t.Errorf("note:\n%s", b.String())
+	}
+	b.Reset()
+	db := slive.Manifest{Tags: []slive.Tag{{Name: "A", Symbol: `"T".a`, Type: "BOOL", Area: "DB"}}}
+	siemensFloorNote(&b, db, siemensConn{host: "cpu", user: "naut", pin: strings.Repeat("ab", 32)})
+	if !strings.Contains(b.String(), "about 3.1ms per round for 1 tags in one scan class (1 data block members, 0 tag-table tags") {
+		t.Errorf("a data block member's note:\n%s", b.String())
 	}
 	b.Reset()
 	cfg.ScanRate = project.Duration(time.Second)
@@ -312,4 +317,3 @@ func TestResolveSiemensImport(t *testing.T) {
 		t.Errorf("--name: %+v %v", got.driver, err)
 	}
 }
-
