@@ -230,7 +230,7 @@ var (
 	// Phone numbers: (972) 555-1234, +1 972 555 1234, 555-1234.
 	rePhone = regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\b\d{3})[\s.-]?\d{3}[\s.-]\d{4}\b|\b\d{3}-\d{4}\b`)
 	// A timestamp names no one: kept whole, before the number rules.
-	reStamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b`)
+	reStamp = regexp.MustCompile(`\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b`)
 	// What follows these is a name whatever words it is made of: the host a
 	// lookup asked for, a certificate's subject values, a namespace, a
 	// client id.

@@ -408,3 +408,25 @@ func TestCommandKeepsOnlyOurWords(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// The Fable re-check of #1607 (514dfc2b).
+func TestFableRecheck(t *testing.T) {
+	s := NewScrubber([]Name{{"tag", "OK_Lamp"}, {"tag", "Check_Valve"}})
+	if got := s.Text("serial 4471-20-33"); got != "serial <num>" {
+		t.Errorf("a date-shaped serial is a number: %q", got)
+	}
+	if got := s.Text("ok"); got != "<word>" {
+		t.Errorf("a declared name's two-letter word is not kept: %q", got)
+	}
+	r := Report{Naut: "0.23.2-0.20261201180710-514dfc2b429c+dirty", Command: Command{Verb: []string{"check"}}, Check: &CheckSummary{Diagnostics: []Diagnostic{{Rule: "LD001", Severity: "error", FileKind: ".ld"}, {Rule: "logix/fn", Severity: "error", FileKind: ".st"}}}}
+	got := r.Scrubbed(s).Report()
+	if got.Naut != r.Naut {
+		t.Errorf("a source build's version: %q", got.Naut)
+	}
+	if len(got.Command.Verb) != 0 {
+		t.Errorf("a verb that is a declared name's word is dropped: %v", got.Command.Verb)
+	}
+	if got.Check.Diagnostics[0].Rule != "LD001" || got.Check.Diagnostics[1].Rule != "logix/fn" {
+		t.Errorf("rule codes: %+v", got.Check.Diagnostics)
+	}
+}

@@ -63,14 +63,15 @@ const (
 
 var (
 	// A release (v0.23.1, 1.95.3), a pre-release (-rc.1), a git describe
-	// suffix (-3-gabc1234) or the playground's build id (-0123456789ab);
+	// suffix (-3-gabc1234), a Go pseudo-version's (-0.20261201180710-
+	// 514dfc2b429c, a source build) or the playground's build id;
 	// never any other suffix, which could be a name.
-	reVersion  = regexp.MustCompile(`^(?:v?[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}(?:-(?:rc|beta|alpha|pre)\.?[0-9]{1,3})?(?:-[0-9]{1,5}-g[0-9a-f]{7,12})?(?:-[0-9a-f]{12})?(?:\+dirty)?|dev)$`)
+	reVersion  = regexp.MustCompile(`^(?:v?[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}(?:-(?:rc|beta|alpha|pre)\.?[0-9]{1,3})?(?:-[0-9]{1,5}-g[0-9a-f]{7,12})?(?:-0\.[0-9]{14}-[0-9a-f]{12})?(?:-[0-9a-f]{12})?(?:\+dirty)?|dev)$`)
 	reGoVer    = regexp.MustCompile(`^go[0-9]\.[0-9]{1,2}(?:\.[0-9]{1,2})?(?:rc[0-9]|beta[0-9])?$`)
 	arches     = map[string]bool{"amd64": true, "arm64": true, "arm": true, "386": true, "riscv64": true, "ppc64le": true, "ppc64": true, "s390x": true, "wasm": true, "loong64": true, "mips": true, "mipsle": true, "mips64": true, "mips64le": true}
 	reVerb     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 	reFlag     = regexp.MustCompile(`^--?[a-z][a-z0-9-]{0,31}$`)
-	reRule     = regexp.MustCompile(`^[a-z][a-z0-9/._-]{0,47}$`)
+	reRule     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9/._-]{0,47}$`)
 	reAction   = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,47}$`)
 	severities = map[string]bool{"error": true, "warning": true, "info": true}
 	fileKinds  = map[string]bool{

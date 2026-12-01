@@ -129,7 +129,9 @@ func harvestRepo(t *testing.T, into map[string]bool) {
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+		// Outside a git checkout (an exported tree) there is no list of
+		// tracked files to read; CI always runs in one.
+		t.Skipf("not a git checkout (git ls-files: %v): the vocabulary is checked in CI", err)
 	}
 	for _, rel := range strings.Split(string(out), "\x00") {
 		if rel == "" || strings.HasSuffix(rel, "_test.go") {

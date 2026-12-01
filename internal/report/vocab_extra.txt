@@ -77,3 +77,8 @@ fb
 db
 pv
 sp
+fn
+op
+ca
+rm
+ns
