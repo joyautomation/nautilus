@@ -881,14 +881,14 @@ func decodeASCII(s string) string {
 			b.WriteByte('\r')
 		case 'T', 't':
 			b.WriteByte('\t')
-		case 'L', 'l':
+		case 'L', 'l': // line feed, as st.UnquoteString reads it
+			b.WriteByte('\n')
+		case 'P', 'p': // page: form feed
 			b.WriteByte('\f')
-		case 'P', 'p':
-			b.WriteByte('\v')
 		default:
 			if i+1 < len(s) {
 				if n, err := strconv.ParseUint(s[i:i+2], 16, 8); err == nil {
-					b.WriteByte(byte(n))
+					b.WriteRune(rune(n)) // the character hh, as ST's '$hh'
 					i++
 					continue
 				}
