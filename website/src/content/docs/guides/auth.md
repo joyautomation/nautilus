@@ -32,6 +32,15 @@ naut run                               # restart it if it was running: auth: is 
 
 With `auth:`, every request needs a credential, reads included, unless you set `anonymous: viewer`.
 
+**Try it from a terminal.** A browser is the usual way in. From a script, send a personal access token (`naut users token alice` prints it once). The controller's self-signed certificate is not trusted by `curl` yet, hence `-k`; the endpoints are in the [HTTP API](/guides/http-api/):
+
+```sh
+curl -sk https://localhost:8080/api/me -H "Authorization: Bearer $TOKEN"
+curl -sk -X POST https://localhost:8080/api/tags -H "Authorization: Bearer $TOKEN" -d '{"name":"Setpoint","value":61.5}'
+```
+
+A sign-in with `curl` (`POST /api/signin`) must send an `Origin` header that is the controller's own (`-H 'Origin: https://localhost:8080'`), the same rule as a browser write. A forced tag refuses a write (`409`) until the force is removed. Values written this way are kept across a restart only when the project has a `retain:` section.
+
 ## The `auth:` block
 
 ```yaml
