@@ -239,3 +239,177 @@ func TestCorpus(t *testing.T) {
 		})
 	}
 }
+
+func TestTypesAndValuesBeyondTheBasics(t *testing.T) {
+	f := load(t, "graph_extras.xml")
+	lvl := f.DataTypes[0].Base
+	if lvl.Kind != "enum" || lvl.Base == nil || lvl.Base.Name != "INT" {
+		t.Errorf("enum base type: %+v", lvl)
+	}
+	pct := f.DataTypes[1]
+	if pct.Base.Kind != "subrange" || pct.Base.Lower != "0" || pct.Base.Upper != "100" || pct.Base.Base.Name != "INT" ||
+		pct.Init == nil || pct.Init.Simple != "50" {
+		t.Errorf("subrange: %+v", pct)
+	}
+	if s := f.DataTypes[2].Base; s.Kind != "string" || s.Length != "16" {
+		t.Errorf("string: %+v", s)
+	}
+	cfg := f.DataTypes[3].Base
+	gains := cfg.Members[0].Init
+	if gains == nil || gains.Kind != "array" || len(gains.Array) != 2 || gains.Array[0].Repeat != 3 ||
+		gains.Array[0].Value.Simple != "1.5" || gains.Array[1].Repeat != 1 {
+		t.Errorf("arrayValue: %+v", gains)
+	}
+	lim := cfg.Members[1].Init
+	if lim == nil || lim.Kind != "struct" || lim.Members[0].Member != "Lo" || lim.Members[0].Value.Simple != "5" {
+		t.Errorf("structValue: %+v", lim)
+	}
+	if g := f.Configurations[0].GlobalVars[0]; g.Name != "Plant" || g.Variables[0].Name != "Run" {
+		t.Errorf("named globalVars: %+v", g)
+	}
+}
+
+func TestFBDExtras(t *testing.T) {
+	f := load(t, "graph_extras.xml")
+	nodes := f.POUs[0].Body.Nodes
+	byKind := map[string]Node{}
+	for _, n := range nodes {
+		byKind[n.Kind] = n
+	}
+	if c := byKind["comment"]; c.Text != "explain this" {
+		t.Errorf("comment: %+v", c)
+	}
+	if n := byKind["inOutVariable"]; n.Expression != "Cnt" || len(n.In) != 1 || n.In[0].RefLocalID != 1 {
+		t.Errorf("inOutVariable: %+v", n)
+	}
+	blk := byKind["block"]
+	if blk.Attrs["executionOrderId"] != "1" {
+		t.Errorf("block attrs: %+v", blk.Attrs)
+	}
+	in1, in2 := blk.Inputs[0], blk.Inputs[1]
+	if in1.Negated != "true" || in1.Edge != "rising" || in1.Storage != "none" || in1.Hidden != "false" ||
+		in1.InExpression != "A" || in2.InExpression != "TRUE" || len(in2.In) != 0 {
+		t.Errorf("pins: %+v %+v", in1, in2)
+	}
+	if blk.Outputs[0].Expression != "B" {
+		t.Errorf("output pin: %+v", blk.Outputs[0])
+	}
+	if k := byKind["connector"]; k.Attrs["name"] != "C1" || k.In[0].FormalParameter != "OUT" {
+		t.Errorf("connector: %+v", k)
+	}
+	if byKind["continuation"].Attrs["name"] != "C1" {
+		t.Errorf("continuation: %+v", byKind["continuation"])
+	}
+	// A vendor element with a localId is a node (kept, not dropped); the
+	// graph's own addData is not a node and does not stop the parse.
+	if v, ok := byKind["vendorWidget"]; !ok || v.Attrs["kind"] != "x" {
+		t.Errorf("unknown node dropped: %+v", nodes)
+	}
+	for _, n := range nodes {
+		if n.Kind == "addData" {
+			t.Errorf("addData became a node")
+		}
+	}
+}
+
+func TestSFCExtras(t *testing.T) {
+	f := load(t, "graph_extras.xml")
+	p := f.POUs[1]
+	if len(p.Transitions) != 1 || p.Transitions[0].Name != "ToB" || p.Transitions[0].Body.Text != "Mode = 2" {
+		t.Fatalf("transitions: %+v", p.Transitions)
+	}
+	by := map[int]Node{}
+	for _, n := range p.Body.Nodes {
+		by[n.LocalID] = n
+	}
+	div := by[2]
+	if div.Kind != "selectionDivergence" || len(div.OutParams) != 2 || div.OutParams[0] != "2" || div.OutParams[1] != "1" {
+		t.Errorf("divergence order: %+v", div)
+	}
+	if by[3].ConditionRef != "ToB" || by[3].Attrs["priority"] != "1" {
+		t.Errorf("named transition: %+v", by[3])
+	}
+	if c := by[4]; len(c.ConditionIn) != 1 || c.ConditionIn[0].RefLocalID != 7 || c.Condition != nil {
+		t.Errorf("graphical condition: %+v", c)
+	}
+	conv := by[8]
+	if len(conv.InGroups) != 2 || conv.InGroups[0][0].RefLocalID != 5 || conv.InGroups[1][0].RefLocalID != 6 || len(conv.In) != 2 {
+		t.Errorf("convergence groups: %+v", conv)
+	}
+	if by[10].Condition == nil || by[10].ConditionName != "back" || by[10].Condition.Text != "TRUE" {
+		t.Errorf("inline condition: %+v", by[10])
+	}
+}
+
+// CODESYS writes ST as <xhtml xmlns=...>text</xhtml>; Beremiz as <xhtml:p>.
+// Both must read, with nested markup contributing its text.
+func TestSTTextXHTMLForms(t *testing.T) {
+	doc := func(body string) string {
+		return `<project xmlns="` + Namespace + `"><types><pous><pou name="P" pouType="program"><body>` + body + `</body></pou></pous></types></project>`
+	}
+	for name, c := range map[string]struct{ body, want string }{
+		"bare xhtml":    {`<ST><xhtml xmlns="http://www.w3.org/1999/xhtml">A := 1;&#10;B := 2;</xhtml></ST>`, "A := 1;\nB := 2;"},
+		"prefixed p":    {`<ST><xhtml:p xmlns:xhtml="http://www.w3.org/1999/xhtml"><![CDATA[A := 1 < 2;]]></xhtml:p></ST>`, "A := 1 < 2;"},
+		"nested spans":  {`<ST><xhtml xmlns="http://www.w3.org/1999/xhtml"><p>A := </p><span>1;</span></xhtml></ST>`, "A := 1;"},
+		"no wrapper":    {`<IL>LD x</IL>`, "LD x"},
+		"empty ST body": {`<ST/>`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := Parse([]byte(doc(c.body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := f.POUs[0].Body.Text; got != c.want {
+				t.Errorf("text = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// Raw must be the element's exact bytes whatever is inside it.
+func TestAddDataRawShapes(t *testing.T) {
+	for name, data := range map[string]string{
+		"self-closing": `<data name="u:a" handleUnknown="discard"/>`,
+		"cdata":        `<data name="u:b" handleUnknown="implementation"><X><![CDATA[a < b && c]]></X></data>`,
+		"entities":     `<data name="u:c" handleUnknown="discard"><X v="&lt;&amp;&quot;">&gt;&#x41;</X></data>`,
+		"crlf":         "<data name=\"u:d\" handleUnknown=\"discard\">\r\n  <X/>\r\n</data>",
+		"nested same":  `<data name="u:e" handleUnknown="discard"><data name="inner"><X/></data></data>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := `<project xmlns="` + Namespace + `"><fileHeader/><contentHeader name="n"><addData>` + data + `</addData></contentHeader></project>`
+			f, err := Parse([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.Content.AddData) != 1 || f.Content.AddData[0].Raw != data {
+				t.Fatalf("raw = %q, want %q", f.Content.AddData[0].Raw, data)
+			}
+		})
+	}
+}
+
+func TestCountAddDataWalksEveryLevel(t *testing.T) {
+	f := load(t, "graph_extras.xml")
+	if n := f.CountAddData(); n != 1 {
+		t.Errorf("graph_extras has 1 addData (on the FBD body), counted %d", n)
+	}
+	g := load(t, "unknown_adddata.xml")
+	if n := g.CountAddData(); n != 3 {
+		t.Errorf("unknown_adddata has 3, counted %d", n)
+	}
+	// One at every depth the model carries.
+	src := `<project xmlns="` + Namespace + `"><types><dataTypes><dataType name="D"><baseType><struct>` +
+		`<variable name="m"><type><BOOL/></type><addData><data name="a"/></addData></variable></struct></baseType></dataType></dataTypes>` +
+		`<pous><pou name="P" pouType="program"><interface><localVars><addData><data name="b"/></addData>` +
+		`<variable name="v"><type><BOOL/></type><addData><data name="c"/></addData></variable></localVars></interface>` +
+		`<body><SFC><step localId="1" name="S"><addData><data name="d"/></addData></step></SFC></body></pou></pous></types>` +
+		`<instances><configurations><configuration name="C"><resource name="R"><task name="T"><addData><data name="e"/></addData></task>` +
+		`</resource></configuration></configurations></instances></project>`
+	h, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := h.CountAddData(); n != 5 {
+		t.Errorf("counted %d, want 5 (member, var list, variable, node, task)", n)
+	}
+}

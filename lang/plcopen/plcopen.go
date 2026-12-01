@@ -81,7 +81,7 @@ type Type struct {
 	Length string
 	// Dims are an array's dimensions, outermost first.
 	Dims []Dim
-	// Base is the element type of an array, subrange or pointer.
+	// Base is the element type of an array, subrange or pointer, or an enum's declared base type.
 	Base *Type
 	// Members are a struct's variables.
 	Members []Variable
@@ -143,7 +143,9 @@ type DataType struct {
 type VarList struct {
 	// Kind is the element name: inputVars, outputVars, inOutVars,
 	// localVars, tempVars, externalVars, globalVars.
-	Kind                                    string
+	Kind string
+	// Name is the name attribute of a named globalVars block (a CODESYS GVL), "" otherwise.
+	Name                                    string
 	Constant, Retain, NonRetain, Persistent bool
 	Variables                               []Variable
 	AddData                                 []AddData
@@ -166,8 +168,11 @@ type POU struct {
 	// Body is nil for a POU with no body (an interface-only declaration).
 	Body    *Body
 	Actions []Action
-	Doc     string
-	AddData []AddData
+	// Transitions are the named transition bodies an SFC graph refers to
+	// by name (Node.ConditionRef).
+	Transitions []Action
+	Doc         string
+	AddData     []AddData
 }
 
 // Action is an <action> of a POU: a named body (an SFC action, usually).
@@ -208,12 +213,23 @@ type Node struct {
 	// In are the connections arriving at the element itself
 	// (connectionPointIn), or at a divergence/convergence's inputs.
 	In []Connection
+	// InGroups is In kept per connectionPointIn element: a convergence has
+	// one per branch, and the grouping says which branch a connection is on.
+	InGroups [][]Connection
+	// OutParams are the formalParameter names of the element's
+	// connectionPointOut children, in document order. A selection
+	// divergence's branch priority is that order.
+	OutParams []string
 	// Inputs, InOuts and Outputs are a block's pins, keyed by formalParameter.
 	Inputs, InOuts, Outputs []Pin
 	// Condition is a transition's condition: an inline body, or the name of
 	// a transition POU in ConditionRef.
 	Condition    *Body
 	ConditionRef string
+	// ConditionIn are the connections of a graphical condition
+	// (condition/connectionPointIn), and ConditionName the inline's name.
+	ConditionIn   []Connection
+	ConditionName string
 	// Actions are an actionBlock's associations.
 	Actions []ActionAssoc
 	// Text is a comment's text.
@@ -233,10 +249,12 @@ type Pin struct {
 	FormalParameter string
 	// In are the connections arriving at an input or in/out pin.
 	In []Connection
-	// Negated and the edge flags are the pin's attributes as written.
-	Negated, Edge string
-	// Expression is an output pin's connection point expression, if any.
-	Expression string
+	// Negated, Edge, Storage and Hidden are the pin's attributes as written.
+	Negated, Edge, Storage, Hidden string
+	// Expression is an output pin's connectionPointOut expression;
+	// InExpression an input pin's connectionPointIn expression (a literal
+	// or variable written on the pin).
+	Expression, InExpression string
 }
 
 // ActionAssoc is one <action> of an SFC actionBlock.
@@ -405,23 +423,40 @@ func readPOU(p *element) (POU, error) {
 	}
 	if as := p.child("actions"); as != nil {
 		for _, a := range as.children("action") {
-			act := Action{Name: a.attr("name"), AddData: addData(a)}
-			if b := a.child("body"); b != nil {
-				body, err := readBody(b)
-				if err != nil {
-					return pou, fmt.Errorf("plcopen: pou %s action %s: %w", pou.Name, act.Name, err)
-				}
-				act.Body = body
+			act, err := readNamedBody(a)
+			if err != nil {
+				return pou, fmt.Errorf("plcopen: pou %s action %s: %w", pou.Name, act.Name, err)
 			}
 			pou.Actions = append(pou.Actions, act)
+		}
+	}
+	if ts := p.child("transitions"); ts != nil {
+		for _, a := range ts.children("transition") {
+			tr, err := readNamedBody(a)
+			if err != nil {
+				return pou, fmt.Errorf("plcopen: pou %s transition %s: %w", pou.Name, tr.Name, err)
+			}
+			pou.Transitions = append(pou.Transitions, tr)
 		}
 	}
 	return pou, nil
 }
 
+func readNamedBody(a *element) (Action, error) {
+	act := Action{Name: a.attr("name"), AddData: addData(a)}
+	if b := a.child("body"); b != nil {
+		body, err := readBody(b)
+		if err != nil {
+			return act, err
+		}
+		act.Body = body
+	}
+	return act, nil
+}
+
 func readVarList(l *element) VarList {
 	vl := VarList{
-		Kind: l.Name, Constant: l.attr("constant") == "true", Retain: l.attr("retain") == "true",
+		Kind: l.Name, Name: l.attr("name"), Constant: l.attr("constant") == "true", Retain: l.attr("retain") == "true",
 		NonRetain: l.attr("nonretain") == "true", Persistent: l.attr("persistent") == "true",
 		AddData: addData(l),
 	}
@@ -516,6 +551,10 @@ func readType(e *element) Type {
 			return t
 		case "enum":
 			t := Type{Kind: "enum"}
+			if b := c.child("baseType"); b != nil {
+				base := readType(b)
+				t.Base = &base
+			}
 			if vs := c.child("values"); vs != nil {
 				for _, v := range vs.children("value") {
 					t.Values = append(t.Values, EnumValue{v.attr("name"), v.attr("value")})
@@ -557,7 +596,13 @@ func readBody(b *element) (Body, error) {
 			return body, nil
 		case "LD", "FBD", "SFC":
 			body.Lang = c.Name
+			// addData directly under the graph element (CODESYS puts layout
+			// and CFC data there) belongs to the body.
+			body.AddData = append(body.AddData, addData(c)...)
 			for _, n := range c.elems {
+				if n.Name == "addData" || n.Name == "documentation" {
+					continue
+				}
 				node, err := readNode(n)
 				if err != nil {
 					return body, fmt.Errorf("%s: %w", c.Name, err)
@@ -593,7 +638,12 @@ func readNode(e *element) (Node, error) {
 		n.Expression = strings.TrimSpace(x.text())
 	}
 	for _, c := range e.children("connectionPointIn") {
-		n.In = append(n.In, readConnections(c)...)
+		cs := readConnections(c)
+		n.In = append(n.In, cs...)
+		n.InGroups = append(n.InGroups, cs)
+	}
+	for _, c := range e.children("connectionPointOut") {
+		n.OutParams = append(n.OutParams, c.attr("formalParameter"))
 	}
 	n.Inputs = readPins(e.child("inputVariables"))
 	n.InOuts = readPins(e.child("inOutVariables"))
@@ -602,12 +652,16 @@ func readNode(e *element) (Node, error) {
 		if r := c.child("reference"); r != nil {
 			n.ConditionRef = r.attr("name")
 		}
+		for _, cp := range c.children("connectionPointIn") {
+			n.ConditionIn = append(n.ConditionIn, readConnections(cp)...)
+		}
 		if in := c.child("inline"); in != nil {
 			body, err := readBody(in)
 			if err != nil {
 				return n, err
 			}
 			n.Condition = &body
+			n.ConditionName = in.attr("name")
 		}
 	}
 	for _, a := range e.children("action") {
@@ -645,9 +699,13 @@ func readPins(group *element) []Pin {
 	}
 	var out []Pin
 	for _, v := range group.children("variable") {
-		p := Pin{FormalParameter: v.attr("formalParameter"), Negated: v.attr("negated"), Edge: v.attr("edge")}
+		p := Pin{FormalParameter: v.attr("formalParameter"), Negated: v.attr("negated"), Edge: v.attr("edge"),
+			Storage: v.attr("storage"), Hidden: v.attr("hidden")}
 		for _, cp := range v.children("connectionPointIn") {
 			p.In = append(p.In, readConnections(cp)...)
+			if x := cp.child("expression"); x != nil {
+				p.InExpression = strings.TrimSpace(x.text())
+			}
 		}
 		if co := v.child("connectionPointOut"); co != nil {
 			if x := co.child("expression"); x != nil {
@@ -677,14 +735,19 @@ func docText(e *element) string {
 	return ""
 }
 
-// xhtmlText returns the text of an ST/IL/documentation element: the
-// character data of its <xhtml:p> child, or of the element itself.
+// xhtmlText returns the text of an ST/IL/documentation element. PLCopen
+// wraps it in XHTML, and exporters differ: Beremiz writes <xhtml:p>text</xhtml:p>,
+// CODESYS writes <xhtml xmlns="...">text</xhtml>. Both are read the same
+// way: the text of the first child element and everything under it; an
+// element with no child element gives its own text.
 func xhtmlText(e *element) string {
 	if e == nil {
 		return ""
 	}
-	if p := e.child("p"); p != nil {
-		return p.text()
+	for _, c := range e.elems {
+		if c.Name != "addData" {
+			return c.allText()
+		}
 	}
 	return e.text()
 }
@@ -730,6 +793,18 @@ func (e *element) children(name string) []*element {
 
 func (e *element) text() string { return e.chars.String() }
 
+// allText is the character data of the element and everything under it.
+// Text before and after a child is not interleaved in order: an XHTML
+// wrapper holds one run of text, which is all PLCopen puts there.
+func (e *element) allText() string {
+	var b strings.Builder
+	b.WriteString(e.chars.String())
+	for _, c := range e.elems {
+		b.WriteString(c.allText())
+	}
+	return b.String()
+}
+
 func readTree(src []byte) (*element, error) {
 	dec := xml.NewDecoder(bytes.NewReader(src))
 	dec.Strict = true
@@ -773,4 +848,66 @@ func readTree(src []byte) (*element, error) {
 		return nil, fmt.Errorf("plcopen: not a PLCopen document: no root element")
 	}
 	return root, nil
+}
+
+// CountAddData counts every vendor <data> block in the document, at every
+// level the model carries them: file, content header, data types, POUs and
+// their interfaces, variables, var lists, bodies, graph nodes, actions,
+// transitions, configurations, resources and tasks.
+func (f *File) CountAddData() int {
+	n := len(f.AddData) + len(f.Content.AddData)
+	vars := func(vs []Variable) {
+		for _, v := range vs {
+			n += len(v.AddData)
+		}
+	}
+	lists := func(ls []VarList) {
+		for _, l := range ls {
+			n += len(l.AddData)
+			vars(l.Variables)
+		}
+	}
+	var typ func(t Type)
+	typ = func(t Type) {
+		vars(t.Members)
+		if t.Base != nil {
+			typ(*t.Base)
+		}
+	}
+	var body func(b *Body)
+	body = func(b *Body) {
+		if b == nil {
+			return
+		}
+		n += len(b.AddData)
+		for _, nd := range b.Nodes {
+			n += len(nd.AddData)
+			body(nd.Condition)
+		}
+	}
+	for _, d := range f.DataTypes {
+		n += len(d.AddData)
+		typ(d.Base)
+	}
+	for _, p := range f.POUs {
+		n += len(p.AddData) + len(p.Interface.AddData)
+		lists(p.Interface.Lists)
+		body(p.Body)
+		for _, a := range append(append([]Action{}, p.Actions...), p.Transitions...) {
+			n += len(a.AddData)
+			body(&a.Body)
+		}
+	}
+	for _, c := range f.Configurations {
+		n += len(c.AddData)
+		lists(c.GlobalVars)
+		for _, r := range c.Resources {
+			n += len(r.AddData)
+			lists(r.GlobalVars)
+			for _, t := range r.Tasks {
+				n += len(t.AddData)
+			}
+		}
+	}
+	return n
 }

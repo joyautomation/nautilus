@@ -60,13 +60,12 @@ func runCodesysInfo(args []string) int {
 
 	byKind := map[string]int{}
 	byLang := map[string]int{}
-	addData := len(f.Content.AddData) + len(f.AddData)
+	addData := f.CountAddData()
 	for _, p := range f.POUs {
 		byKind[p.Kind]++
 		if p.Body != nil {
 			byLang[p.Body.Lang]++
 		}
-		addData += len(p.AddData) + len(p.Interface.AddData)
 	}
 	fmt.Printf("POUs by kind: %s\n", counts(byKind))
 	fmt.Printf("POUs by language: %s\n", counts(byLang))
@@ -80,7 +79,6 @@ func runCodesysInfo(args []string) int {
 				fmt.Printf("task %s/%s: interval %s, priority %s, runs %s\n",
 					r.Name, t.Name, orDash(t.Interval), orDash(t.Priority), orDash(strings.Join(names, ", ")))
 			}
-			addData += len(r.AddData)
 		}
 	}
 	if addData > 0 {

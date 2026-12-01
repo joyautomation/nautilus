@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <fileHeader companyName="Example" productName="hand-built" productVersion="1" creationDateTime="2026-01-01T00:00:00"/>
+  <contentHeader name="GraphExtras" modificationDateTime="2026-01-01T00:00:00">
+    <coordinateInfo><fbd><scaling x="1" y="1"/></fbd><ld><scaling x="1" y="1"/></ld><sfc><scaling x="1" y="1"/></sfc></coordinateInfo>
+  </contentHeader>
+  <types>
+    <dataTypes>
+      <dataType name="Level">
+        <baseType><enum><baseType><INT/></baseType><values><value name="Lo" value="0"/><value name="Hi" value="1"/></values></enum></baseType>
+      </dataType>
+      <dataType name="Pct">
+        <baseType><subrangeSigned><range lower="0" upper="100"/><baseType><INT/></baseType></subrangeSigned></baseType>
+        <initialValue><simpleValue value="50"/></initialValue>
+      </dataType>
+      <dataType name="Tag16">
+        <baseType><string length="16"/></baseType>
+      </dataType>
+      <dataType name="Cfg">
+        <baseType>
+          <struct>
+            <variable name="Gains"><type><array><dimension lower="1" upper="4"/><baseType><REAL/></baseType></array></type>
+              <initialValue><arrayValue><value repetitionValue="3"><simpleValue value="1.5"/></value><value><simpleValue value="2.5"/></value></arrayValue></initialValue>
+            </variable>
+            <variable name="Limits"><type><derived name="Pct"/></type>
+              <initialValue><structValue><value member="Lo"><simpleValue value="5"/></value></structValue></initialValue>
+            </variable>
+          </struct>
+        </baseType>
+      </dataType>
+    </dataTypes>
+    <pous>
+      <pou name="Mix" pouType="program">
+        <interface>
+          <localVars><variable name="A"><type><BOOL/></type></variable><variable name="B"><type><BOOL/></type></variable>
+            <variable name="Cnt"><type><INT/></type></variable></localVars>
+        </interface>
+        <body>
+          <FBD>
+            <comment localId="9"><position x="0" y="0"/><content><xhtml:p>explain this</xhtml:p></content></comment>
+            <inVariable localId="1"><position x="0" y="0"/><connectionPointOut><expression>A</expression></connectionPointOut><expression>A</expression></inVariable>
+            <inOutVariable localId="2">
+              <position x="0" y="10"/>
+              <connectionPointIn><connection refLocalId="1"/></connectionPointIn>
+              <connectionPointOut><expression>Cnt</expression></connectionPointOut>
+              <expression>Cnt</expression>
+            </inOutVariable>
+            <block localId="3" typeName="AND" executionOrderId="1">
+              <position x="40" y="0"/>
+              <inputVariables>
+                <variable formalParameter="IN1" negated="true" edge="rising" storage="none" hidden="false">
+                  <connectionPointIn><connection refLocalId="1"/><expression>A</expression></connectionPointIn>
+                </variable>
+                <variable formalParameter="IN2"><connectionPointIn><expression>TRUE</expression></connectionPointIn></variable>
+              </inputVariables>
+              <inOutVariables/>
+              <outputVariables><variable formalParameter="OUT"><connectionPointOut><expression>B</expression></connectionPointOut></variable></outputVariables>
+            </block>
+            <connector localId="4" name="C1"><position x="0" y="0"/><connectionPointIn><connection refLocalId="3" formalParameter="OUT"/></connectionPointIn></connector>
+            <continuation localId="5" name="C1"><position x="0" y="0"/><connectionPointOut/></continuation>
+            <vendorWidget localId="6" kind="x"/>
+            <addData><data name="http://example.invalid/vendor/layout" handleUnknown="discard"><Layout/></data></addData>
+          </FBD>
+        </body>
+      </pou>
+      <pou name="Branch" pouType="program">
+        <interface><localVars><variable name="Mode"><type><INT/></type></variable></localVars></interface>
+        <transitions>
+          <transition name="ToB">
+            <body><ST><xhtml xmlns="http://www.w3.org/1999/xhtml">Mode = 2</xhtml></ST></body>
+          </transition>
+        </transitions>
+        <body>
+          <SFC>
+            <step localId="1" name="S0" initialStep="true"><position x="0" y="0"/><connectionPointOut formalParameter="none"/></step>
+            <selectionDivergence localId="2">
+              <position x="0" y="10"/>
+              <connectionPointIn><connection refLocalId="1"/></connectionPointIn>
+              <connectionPointOut formalParameter="2"/>
+              <connectionPointOut formalParameter="1"/>
+            </selectionDivergence>
+            <transition localId="3" priority="1"><position x="0" y="20"/><connectionPointIn><connection refLocalId="2" formalParameter="1"/></connectionPointIn>
+              <condition><reference name="ToB"/></condition></transition>
+            <transition localId="4" priority="2"><position x="40" y="20"/><connectionPointIn><connection refLocalId="2" formalParameter="2"/></connectionPointIn>
+              <condition><connectionPointIn><connection refLocalId="7"/></connectionPointIn></condition></transition>
+            <step localId="5" name="S1"><position x="0" y="30"/><connectionPointIn><connection refLocalId="3"/></connectionPointIn><connectionPointOut/></step>
+            <step localId="6" name="S2"><position x="40" y="30"/><connectionPointIn><connection refLocalId="4"/></connectionPointIn><connectionPointOut/></step>
+            <inVariable localId="7"><position x="60" y="20"/><connectionPointOut><expression>Mode</expression></connectionPointOut><expression>Mode</expression></inVariable>
+            <selectionConvergence localId="8">
+              <position x="0" y="40"/>
+              <connectionPointIn><connection refLocalId="5"/></connectionPointIn>
+              <connectionPointIn><connection refLocalId="6"/></connectionPointIn>
+              <connectionPointOut/>
+            </selectionConvergence>
+            <transition localId="10"><position x="0" y="50"/><connectionPointIn><connection refLocalId="8"/></connectionPointIn>
+              <condition><inline name="back"><ST><xhtml:p>TRUE</xhtml:p></ST></inline></condition></transition>
+            <jumpStep localId="11" targetName="S0"><position x="0" y="60"/><connectionPointIn><connection refLocalId="10"/></connectionPointIn></jumpStep>
+          </SFC>
+        </body>
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations>
+      <configuration name="C">
+        <globalVars name="Plant"><variable name="Run"><type><BOOL/></type></variable></globalVars>
+        <resource name="R"><task name="T" interval="T#10ms" priority="2"><pouInstance name="m" typeName="Mix"/></task></resource>
+      </configuration>
+    </configurations>
+  </instances>
+</project>
