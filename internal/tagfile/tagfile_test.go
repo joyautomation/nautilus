@@ -216,3 +216,14 @@ func TestRenderReadsBack(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderRetain(t *testing.T) {
+	raw, err := Render(nil, []Tag{{Name: "Hours", Role: "state", Init: 0.0, Retain: true}, {Name: "Mode", Role: "state", Init: 0.0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "- { name: Hours, role: state, init: 0.0, retain: true }\n- { name: Mode, role: state, init: 0.0 }\n"
+	if string(raw) != want {
+		t.Errorf("got:\n%swant:\n%s", raw, want)
+	}
+}
