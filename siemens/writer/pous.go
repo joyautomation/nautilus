@@ -430,8 +430,8 @@ func (w *writer) writeOne(p *pou, s site) *pouFile {
 		// Measured on TIA (#1305 B1 bench window): an FB whose interface
 		// is empty fails its import, "A structure without components is
 		// not allowed", and nothing is downloaded.
-		pw.gap("siemens/var", p.lineOf(), gapOther, "a FUNCTION_BLOCK with no variables",
-			"TIA refuses an FB whose interface is empty; declare one variable in it for now")
+		pw.gap("siemens/var", p.lineOf(), gapOther, "a FUNCTION_BLOCK with no inputs, outputs, in-outs or statics",
+			"TIA refuses an FB whose interface is empty (VAR_EXTERNAL names the tags DB, not the FB's own); declare one variable in it for now")
 		ok = false
 	}
 	for i := mark; i < len(w.diags); i++ {
