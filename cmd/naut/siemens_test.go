@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/siemens/facade"
 	"github.com/joyautomation/nautilus/siemens/webapi"
 	"github.com/joyautomation/nautilus/siemens/webapi/webapitest"
+	swriter "github.com/joyautomation/nautilus/siemens/writer"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -263,5 +265,24 @@ func TestSiemensServeReadsThePasswordFromAFile(t *testing.T) {
 		env(map[string]string{"NAUTILUS_SIEMENS_PASSWORD_FILE": f + ".missing"}))
 	if err == nil || !strings.Contains(err.Error(), "NAUTILUS_SIEMENS_PASSWORD_FILE") {
 		t.Fatalf("a missing file must name the variable: %v", err)
+	}
+}
+
+// TestSiemensFacadeDefaultRootIsTheWritersTagsDB: the facade's own default
+// root (a serve with no roots) is the tags DB the writer names under the
+// project's default block prefix; siemens/facade may not import
+// internal/project, so this pins the two together.
+func TestSiemensFacadeDefaultRootIsTheWritersTagsDB(t *testing.T) {
+	out, diags, err := swriter.Write(swriter.Input{
+		Programs:    []swriter.Program{{Path: "p.st", Source: "PROGRAM P\nVAR x : INT; END_VAR\nx := 1;\nEND_PROGRAM\n"}},
+		Globals:     []swriter.Global{{Name: "A", Type: "INT"}},
+		Tasks:       []swriter.Task{{Name: "main", Program: "P", Interval: 100 * time.Millisecond}},
+		BlockPrefix: project.DefaultSiemensBlockPrefix,
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	if got, want := `"`+facade.DefaultTagsDB+`"`, out.Roots[""]; got != want {
+		t.Fatalf("facade.DefaultTagsDB = %s, the writer's tags DB under the default prefix = %s", got, want)
 	}
 }
