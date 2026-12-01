@@ -744,6 +744,10 @@ jobs:
         with: {node-version: '22'}
       - run: npm ci
         working-directory: hmi
+      # Types: svelte-check over the kit and its tests (CONTRIBUTING.md's
+      # hmi check). npm test alone runs the tests without type-checking them.
+      - run: npm run check
+        working-directory: hmi
       # The output is kept as runtime evidence: claims cite kit tests as
       # `npm hmi <describe> / <it>` (docs/claims/README.md).
       - name: npm test
