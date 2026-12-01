@@ -605,6 +605,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}
+	for _, w := range sharedHostWarnings(proj.Runtime.Driver) {
+		warns++
+		fmt.Printf("%s: warning: %s\n", loc.file, w)
+	}
 	for _, w := range sendBudgetWarnings(proj) {
 		warns++
 		fmt.Printf("%s: warning: %s\n", loc.file, w)
@@ -1518,6 +1522,21 @@ func sendBudgetWarnings(proj *project.Project) []string {
 		case interface {
 			WriteTimeouts() map[string]time.Duration
 		}:
+			if nb, ok := d.(interface {
+				NeighbourTimeouts() map[string]time.Duration
+			}); ok {
+				neighbours := nb.NeighbourTimeouts()
+				ids := make([]string, 0, len(neighbours))
+				for id := range neighbours {
+					ids = append(ids, id)
+				}
+				sort.Strings(ids)
+				for _, id := range ids {
+					if t := neighbours[id]; t > budget {
+						out = append(out, fmt.Sprintf("%ssource %s: it shares one connection with a source whose request timeout is %s, longer than this pair's send budget (as little as %s at the %s lease): a write of this source can wait that long behind the neighbour's unanswered request, so it is cut at its send deadline and dropped or sent again. Lower the neighbour's timeout below the budget, or lengthen redundancy.lease", prefix, id, t, budget.Round(time.Millisecond), lease))
+					}
+				}
+			}
 			wt := drv.WriteTimeouts()
 			ids := make([]string, 0, len(wt))
 			for id := range wt {
@@ -1532,6 +1551,48 @@ func sendBudgetWarnings(proj *project.Project) []string {
 		}
 	}
 	walk("", proj.Runtime.Driver)
+	return out
+}
+
+// sharedHostWarnings names a Modbus host:port two drivers: entries both
+// use. Sources of one driver share one connection to a host; two drivers
+// do not (each dials its own), so a device that allows one connection is
+// refused the second (#1531).
+func sharedHostWarnings(d nio.Driver) []string {
+	byHost := map[string][]string{} // host:port -> "driver: source"
+	var walk func(prefix string, d nio.Driver)
+	walk = func(prefix string, d nio.Driver) {
+		switch drv := d.(type) {
+		case *nio.Multi:
+			for _, c := range drv.Children() {
+				walk(c.Name, c.Driver)
+			}
+		case interface{ LinkHosts() map[string][]string }:
+			for host, ids := range drv.LinkHosts() {
+				for _, id := range ids {
+					byHost[host] = append(byHost[host], prefix+": "+id)
+				}
+			}
+		}
+	}
+	walk("", d)
+	hosts := make([]string, 0, len(byHost))
+	for h := range byHost {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	var out []string
+	for _, h := range hosts {
+		drivers := map[string]bool{}
+		for _, who := range byHost[h] {
+			drivers[strings.SplitN(who, ": ", 2)[0]] = true
+		}
+		if len(drivers) < 2 {
+			continue
+		}
+		sort.Strings(byHost[h])
+		out = append(out, fmt.Sprintf("modbus host %s is used by %d drivers (%s): sources of one driver share one connection to a host, drivers do not, so a device that allows one connection refuses the second; put every source of that host in one drivers: entry", h, len(drivers), strings.Join(byHost[h], ", ")))
+	}
 	return out
 }
 

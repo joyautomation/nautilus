@@ -818,3 +818,47 @@ func TestDeviceEventForceReleaseBothModes(t *testing.T) {
 		t.Errorf("way 1 differs: tags %s, members %s", tags["way 1 released"], members["way 1 released"])
 	}
 }
+
+// Two rows on one gateway that allows ONE connection, in either mode: the
+// driver reads both over the one connection the gateway serves, and the
+// gateway refuses nothing (#1531). The sibling of
+// TestDeviceCommandsMembersKeepTheConnectionCount, which counts sources.
+func TestDeviceRowsShareOneConnectionInBothModes(t *testing.T) {
+	raw := strings.Replace(string(acs355(t)), "modbus:\n  port: 502\n", "modbus:\n  port: 502\n  max-connections: 1\n  max-connections-doc: \"fena §7.1\"\n", 1)
+	if !strings.Contains(raw, "max-connections: 1") {
+		t.Fatal("the fixture edit did not apply")
+	}
+	for _, key := range []string{"", "device-commands: members\n"} {
+		srv := slave.NewServer("", nil)
+		srv.SetMaxConnections(1)
+		if err := srv.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(srv.Stop)
+		srv.Unit(1)
+		srv.Unit(2)
+		fsys := devicesProject(t, "name: d\ntasks: [{ program: main.st, scan: 20ms }]\ndrivers: [{ type: modbus, scan-rate: 20ms, validate: static }]\n"+key+
+			"devices:\n"+
+			"  - { name: A, profile: abb-acs355-fmbt21, endpoint: \""+srv.Addr()+"\", unit-id: 1 }\n"+
+			"  - { name: B, profile: abb-acs355-fmbt21, endpoint: \""+srv.Addr()+"\", unit-id: 2 }\n",
+			"PROGRAM Main\nEND_PROGRAM\n")
+		fsys["profiles/abb-acs355-fmbt21.yaml"] = &fstest.MapFile{Data: []byte(raw)}
+		proj, err := Load(fsys, "")
+		if err != nil {
+			t.Fatalf("%q: %v", key, err)
+		}
+		drv := proj.Runtime.Driver
+		ctx, cancel := context.WithCancel(context.Background())
+		drv.(interface{ Start(context.Context) }).Start(ctx)
+		eventually(t, "both rows online over the one connection ("+key+")", func() bool {
+			vals, err := drv.ReadInputs()
+			return err == nil && vals["A__Online"] == true && vals["B__Online"] == true
+		})
+		time.Sleep(150 * time.Millisecond)
+		if n := srv.Refused(); n != 0 {
+			t.Errorf("%q: the gateway refused %d connections", key, n)
+		}
+		cancel()
+		drv.(interface{ Stop() }).Stop()
+	}
+}

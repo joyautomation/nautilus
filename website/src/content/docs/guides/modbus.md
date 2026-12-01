@@ -181,6 +181,47 @@ garbage whose magnitude still looks plausible, flip `wordorder` first —
 `naut modbus browse` settles it in seconds by printing every candidate
 format side by side.
 
+## Several sources on one host: one connection
+
+Sources whose `host` and `port` match share **one TCP connection**, however
+many unit ids they use. That is how a protocol gateway or a small device with a
+limited connection table wants to be talked to: put each unit behind it in its
+own source and they take turns on the one socket. The host is compared lower-cased
+as you spelled it, so `localhost` and `127.0.0.1` are two connections. Sources
+in different `drivers:` entries do not share one; `naut check` warns when two
+entries use one host.
+
+Each source keeps its own unit id, word and byte order, `maxblock`, `enable:`
+and `timeout`. What changes when a connection carries several units:
+
+- **A unit that stops answering is that unit's outage, not the connection's.**
+  A request that gets no reply by its `timeout` counts like a gateway's 0x0B
+  for that unit (its `__Online` goes false after three in a row, so a dead
+  unit shows offline after about nine seconds rather than one). The
+  connection is dropped only when every unit on it has stopped answering, or
+  on a reset or a broken frame; then every source on it goes offline and
+  counts one outage, and the connection is redialled once.
+- **Reads wait for nothing; writes wait for a clear line.** A write is not sent
+  while a request that got no reply may still be answered late. A read
+  sent in that time and left unanswered is sent again once the line clears,
+  ahead of waiting writes, so the wait is about one `timeout` plus the request in
+  flight. While it waits, its tags go Stale.
+- **A button press that cannot get the line is dropped, not sent late.** An
+  `event:` command waits at most one `timeout`; past that it is dropped. The log
+  says `press dropped, line busy` once for each press, with its source and
+  tag, and the device row's `droppedEvents` counts it (the driver status shows
+  `late commands dropped`). The operator presses again.
+- **A source that stopped answering polls once per `retrymin`** (doubling to
+  `retrymax`) rather than every scan, and its writes wait until it answers.
+- **`retrymin` and `retrymax` belong to the connection.** Set the same on every
+  source of one host; `naut check` warns, naming both sources, when they differ
+  (the connection uses the smaller). It also warns when a `rewrite:` period is
+  shorter than another source's `timeout` on the same connection, and, on a
+  redundant pair, when a neighbour's `timeout` is longer than the pair's send
+  budget.
+- **One device given by two rows** is refused by the I/O change check as "one device wired
+  twice" when both rows write one register.
+
 ## The `__Online` companion and `enable:`
 
 Each source gets a driver-synthesized `<source>__Online` BOOL input, true
