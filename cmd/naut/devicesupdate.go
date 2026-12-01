@@ -564,9 +564,10 @@ func checkWithReplaced(dir string, replace []*updateItem) (out string, ok bool) 
 	return strings.Join(added, "\n") + "\n", false
 }
 
-// runCheckCaptured runs `naut check` on dir and returns what it printed.
+// runCheckCaptured runs `naut check` on dir (extra flags before it) and
+// returns what it printed.
 // Standard output and error are put back however it ends.
-func runCheckCaptured(dir string) (out string, code int, err error) {
+func runCheckCaptured(dir string, extra ...string) (out string, code int, err error) {
 	prevRender, prevVerbose := renderScreens, checkVerbose
 	oo, oe := os.Stdout, os.Stderr
 	r, wr, err := os.Pipe()
@@ -586,7 +587,7 @@ func runCheckCaptured(dir string) (out string, code int, err error) {
 			renderScreens, checkVerbose = prevRender, prevVerbose
 			wr.Close()
 		}()
-		code = runCheck([]string{"-render=false", dir})
+		code = runCheck(append(append([]string{"-render=false"}, extra...), dir))
 	}()
 	return <-done, code, nil
 }
