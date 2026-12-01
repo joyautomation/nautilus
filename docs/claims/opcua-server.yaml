@@ -566,10 +566,10 @@ claims:
       - go ./internal/project TestOPCUAAnonymousWritesConfig
       - go ./internal/project TestOPCUAStatusCarriesAnonymousWrites
       - go ./cmd/naut TestCheckWarnsOnAnonymousWrites
+      - go ./cmd/naut TestNautRunBannerSaysAnonymousWritesOn
     partial: true
     note: >-
-      The banner text is not asserted by a test. No black-box check covers
-      anonymous writes yet.
+      No black-box check covers anonymous writes yet.
 
   - id: OPC-030
     claim: >-
