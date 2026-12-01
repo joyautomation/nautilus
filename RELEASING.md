@@ -119,6 +119,14 @@ release then ships the vote protocol, and every later version must read its
 frames, so a redundant pair's rolling upgrade keeps a leader and pages
 nobody (design, "Wire"; #1436).
 
+publish.yml pins to the bump (#1578): GitHub keeps one pending run per
+concurrency group, so a version bump's run can be replaced by a later push's.
+Each publish job therefore checks out the commit that set the version it is
+publishing (`.github/scripts/bump-commit.sh`, table-tested) before it
+builds, so what reaches npm, the Marketplace and Open VSX under a version is
+always the tree that version was bumped in, whichever run survives. A
+package.json edit that keeps the version (a dependency bump) after the bump
+commit is NOT in that version's published package: it ships with the next bump.
 Runtime image (#1581): `release.yml`'s `image` job publishes
 `ghcr.io/joyautomation/naut` (linux/amd64 and linux/arm64) on every `v*`
 tag, built from the Release's own archives (`packaging/image/`), smoke-tested

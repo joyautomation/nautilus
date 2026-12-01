@@ -8,6 +8,10 @@ name: publish
 on:
   push:
     branches: [main]
+# One run at a time, and a later push never publishes a different tree under a
+# version: each job pins to the commit that set the version it publishes
+# (bump-commit.sh, #1578), so a bump's run replaced in the group's one pending
+# slot is still published from the bump's own tree by the run that replaced it.
 concurrency: publish-main
 
 jobs:
@@ -22,6 +26,7 @@ jobs:
       run: {working-directory: hmi}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0} # the bump commit is found in history (#1578)
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -39,6 +44,17 @@ jobs:
             echo "::error::npm has $reg, ahead of the repo's $repo — out-of-band publish"; exit 1
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
+      # Build the tree the version was bumped in, not whatever push ran last
+      # (#1578): the concurrency group keeps one pending run, so a bump's run
+      # can be replaced by a later push's, which would publish its own tree
+      # under this version. working-directory is the repo root for the script.
+      - name: Pin to the commit that set this version
+        if: steps.v.outputs.publish == 'true'
+        working-directory: .
+        run: |
+          sha=$(.github/scripts/bump-commit.sh hmi/package.json)
+          echo "publishing the tree of $sha (HEAD is $(git rev-parse HEAD))"
+          git checkout --detach "$sha"
       - if: steps.v.outputs.publish == 'true'
         run: npm ci
       - name: Publish to npm (trusted publisher)
@@ -63,6 +79,7 @@ jobs:
       run: {working-directory: hmi-3d}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0} # the bump commit is found in history (#1578)
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -80,6 +97,17 @@ jobs:
             echo "::error::npm has $reg, ahead of the repo's $repo — out-of-band publish"; exit 1
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
+      # Build the tree the version was bumped in, not whatever push ran last
+      # (#1578): the concurrency group keeps one pending run, so a bump's run
+      # can be replaced by a later push's, which would publish its own tree
+      # under this version. working-directory is the repo root for the script.
+      - name: Pin to the commit that set this version
+        if: steps.v.outputs.publish == 'true'
+        working-directory: .
+        run: |
+          sha=$(.github/scripts/bump-commit.sh hmi-3d/package.json)
+          echo "publishing the tree of $sha (HEAD is $(git rev-parse HEAD))"
+          git checkout --detach "$sha"
       - if: steps.v.outputs.publish == 'true'
         run: npm ci
       - name: Publish to npm (trusted publisher)
@@ -102,6 +130,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0} # the bump commit is found in history (#1578)
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       # Fails on an even minor on main, on a registry pre-release ahead of the
@@ -112,6 +141,14 @@ jobs:
         run: |
           repo=$(node -p "require('./tools/vscode-iec/package.json').version")
           .github/scripts/vscode-channel-guard.sh publish-pre "$repo"
+      # Package and publish the tree the version was bumped in (#1578), not
+      # whichever push's run survived the concurrency group's one pending slot.
+      - name: Pin to the commit that set this version
+        if: steps.v.outputs.mkt == 'true' || steps.v.outputs.ovsx == 'true'
+        run: |
+          sha=$(.github/scripts/bump-commit.sh tools/vscode-iec/package.json)
+          echo "publishing the tree of $sha (HEAD is $(git rev-parse HEAD))"
+          git checkout --detach "$sha"
       - name: Package VSIX (pre-release)
         id: pkg
         if: steps.v.outputs.mkt == 'true' || steps.v.outputs.ovsx == 'true'
