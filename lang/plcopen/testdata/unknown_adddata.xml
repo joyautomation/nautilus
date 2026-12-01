@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <fileHeader companyName="Example" productName="hand-built" productVersion="1" creationDateTime="2026-01-01T00:00:00"/>
+  <contentHeader name="AddData" modificationDateTime="2026-01-01T00:00:00">
+    <coordinateInfo><fbd><scaling x="1" y="1"/></fbd><ld><scaling x="1" y="1"/></ld><sfc><scaling x="1" y="1"/></sfc></coordinateInfo>
+    <addData>
+      <data name="http://example.invalid/vendor/projectinfo" handleUnknown="discard">
+        <ProjectInfo owner="nobody"/>
+      </data>
+    </addData>
+  </contentHeader>
+  <types>
+    <dataTypes/>
+    <pous>
+      <pou name="Fb1" pouType="functionBlock">
+        <interface>
+          <localVars><variable name="X"><type><BOOL/></type></variable></localVars>
+          <addData>
+            <data name="http://example.invalid/vendor/attributes" handleUnknown="implementation">
+              <Attributes><Attribute Name="qualified_only" Value=""/></Attributes>
+            </data>
+          </addData>
+        </interface>
+        <body><ST><xhtml:p><![CDATA[X := NOT X;]]></xhtml:p></ST></body>
+        <addData>
+          <data name="http://example.invalid/vendor/method" handleUnknown="implementation">
+            <Method name="Reset"><body><ST><xhtml:p><![CDATA[X := FALSE;]]></xhtml:p></ST></body></Method>
+          </data>
+        </addData>
+      </pou>
+    </pous>
+  </types>
+  <instances><configurations/></instances>
+</project>
