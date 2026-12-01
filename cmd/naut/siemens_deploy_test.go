@@ -439,9 +439,11 @@ func TestSiemensDeployPlanListsForeignBlocks(t *testing.T) {
 	}
 	r.base = len(r.fake.Downloads())
 	p = plan(r)
-	// The CPU compared equal to the last deploy, these blocks included:
-	// the plan says so, not that they were never compared (#1568).
+	// The CPU compared equal to the last deploy: the plan says so beside
+	// "not compared with this project", not that nothing compared them
+	// (#1568).
 	if !strings.Contains(p, "  also loads, not nautilus's: the program blocks' root (1 block: Main [OB1])\n    the CPU compared equal to the last deploy d-") ||
+		!strings.Contains(p, "; these were not compared with this project before the download") ||
 		strings.Contains(p, "not compared with the CPU before this download") {
 		t.Errorf("a deploy after one the CPU still compares equal to:\n%s", p)
 	}

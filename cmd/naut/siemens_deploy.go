@@ -1971,9 +1971,9 @@ func (d *siemensDeployer) sayForeign(foreign []tiad.ForeignBlock) {
 		d.say("    on the CPU as they are: the adopted project compared equal with it before the import, which changes no block outside group %s", d.group)
 	case d.lastEqual != "":
 		// The verify above compared the CPU with the last deploy's
-		// archive, these blocks included: only a change made to them in
-		// the TIA project since can be new to the CPU.
-		d.say("    the CPU compared equal to the last deploy %s, these included: they are new or changed only where the TIA project was edited since (the compare after the download covers every block)", d.lastEqual)
+		// archive, not with this project: say both facts, so the line does
+		// not read as contradicting the "compares equal" one above it.
+		d.say("    the CPU compared equal to the last deploy %s; these were not compared with this project before the download, so a change to them in it is not shown (the compare after the download covers every block)", d.lastEqual)
 	default:
 		d.say("    not compared with the CPU before this download, so new or changed ones are not shown (the compare after it covers every block)")
 	}
