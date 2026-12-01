@@ -862,3 +862,24 @@ func TestWriteRestartDropsTheLastRunsQueue(t *testing.T) {
 	waitWritable(t, d)
 	noWrites(t, s, "nothing was pushed since the restart")
 }
+
+// A write request that fails with only a slow class: the round that
+// lets the writes resume comes at once, not a whole period later.
+func TestWriteFailedRequestBringsTheRoundForward(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithScanRate(5*time.Second))
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	held, release := s.HoldWrites()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	<-held
+	waitUntil(t, "the write timed out", func() bool { return d.Health().Timeouts == 1 })
+	release()
+	t0 := time.Now()
+	waitUntil(t, "sent again", func() bool { return d.Health().Writes == 1 })
+	if took := time.Since(t0); took > 2*time.Second {
+		t.Fatalf("the retry took %v: a failed write waits for a round, which must come at once", took)
+	}
+	s.Writes()
+}

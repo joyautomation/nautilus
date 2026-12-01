@@ -521,7 +521,7 @@ func (d *Driver) Start(ctx context.Context) {
 	// A restart knows nothing of the CPU until its first round: not
 	// online, mode unknown, no class read, and nothing left to send of
 	// what the last run queued or wrote.
-	d.online, d.run, d.mode, d.lastMode, d.fails = false, false, "", "", 0
+	d.online, d.everUp, d.run, d.mode, d.lastMode, d.fails = false, false, false, "", "", 0
 	for _, k := range d.classes {
 		k.live = false
 	}

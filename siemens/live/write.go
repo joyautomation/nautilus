@@ -476,6 +476,7 @@ func (d *Driver) flush(ctx context.Context) {
 			// leave, not before a login that may take seconds.
 			lctx, cancel := context.WithTimeout(ctx, loginAllowance)
 			err := d.c.Login(lctx)
+			timedOut := lctx.Err() == context.DeadlineExceeded
 			cancel()
 			if ctx.Err() != nil {
 				return
@@ -485,7 +486,8 @@ func (d *Driver) flush(ctx context.Context) {
 				if code := webapi.Code(err); code == webapi.CodeLoginFailed || code == webapi.CodePasswordExpired {
 					d.loginRefused(nil, err, d.now())
 				} else {
-					d.failed(nil, err, false, loginAllowance, d.now())
+					d.failed(nil, err, timedOut, loginAllowance, d.now())
+					d.probeSoonLocked()
 				}
 				d.noteHoldLocked()
 				d.mu.Unlock()
@@ -526,6 +528,7 @@ func (d *Driver) flush(ctx context.Context) {
 				err = fmt.Errorf("%d replies to %d calls", len(replies), len(chunk))
 			}
 			d.failed(nil, err, timedOut, timeout, end)
+			d.probeSoonLocked()
 		default:
 			d.noteModeLocked(replies[0], false)
 			for i, n := range batch {
@@ -561,6 +564,26 @@ func (d *Driver) flush(ctx context.Context) {
 		d.mu.Unlock()
 		requeue(sent[at:])
 		return
+	}
+}
+
+// probeSoonLocked brings the earliest class's round forward after a
+// failed write request: the writes wait for a round that answers, and a
+// slow class alone would hold them for its whole period. Online only: an
+// offline driver keeps its backoff.
+func (d *Driver) probeSoonLocked() {
+	if !d.online || len(d.classes) == 0 {
+		return
+	}
+	now := d.now()
+	c := d.classes[0]
+	for _, k := range d.classes[1:] {
+		if k.next.Before(c.next) {
+			c = k
+		}
+	}
+	if c.next.After(now) {
+		c.next = now
 	}
 }
 
