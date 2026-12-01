@@ -6,3 +6,4 @@
 *.golden.* -text
 *.L5X -text
 *.ACD binary
+tools/vscode-iec/webview-ui/gesture-harness/layout-fixtures/*.json -text
