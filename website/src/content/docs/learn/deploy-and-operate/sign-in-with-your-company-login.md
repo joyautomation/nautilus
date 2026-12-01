@@ -145,7 +145,7 @@ it), and then, if 8080 is taken, the port it moved to:
 
 ```text
 auth: OIDC sign-in at http://localhost:8180/realms/plant: register the redirect URI http://<the address you open the controller at>/auth/oidc/callback with the provider (...)
-nautilus · signin — hmi (the project's mimics, 3 pages, built in 3s) + tag API on http://localhost:8080 — Ctrl+C to stop
+nautilus · signin — hmi (the project's mimics, 7 pages, built in 3s) + tag API on http://localhost:8080 — Ctrl+C to stop
 ```
 
 ## 3. Sign in
