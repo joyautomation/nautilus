@@ -109,6 +109,7 @@ END_PROGRAM
 func TestOONearMissesStillParse(t *testing.T) {
 	for name, src := range map[string]string{
 		"a function block named Final":     "FUNCTION_BLOCK Final\nVAR x : INT; END_VAR\nx := 1;\nEND_FUNCTION_BLOCK\n",
+		"a function block named Final, body first": "FUNCTION_BLOCK Final\nx := 1;\nEND_FUNCTION_BLOCK\n",
 		"a function block named Abstract":  "FUNCTION_BLOCK Abstract\nVAR x : INT; END_VAR\nx := 1;\nEND_FUNCTION_BLOCK\n",
 		"a call to a function Method":      "FUNCTION Method : INT\nVAR_INPUT a : INT; END_VAR\nMethod := a;\nEND_FUNCTION\nPROGRAM P\nVAR x : INT; END_VAR\nx := Method(1);\nMethod(2);\nEND_PROGRAM\n",
 		"a member of a variable Interface": "TYPE T : STRUCT m : INT; END_STRUCT END_TYPE\nPROGRAM P\nVAR Interface : T; END_VAR\nInterface.m := 1;\nEND_PROGRAM\n",
