@@ -11,6 +11,7 @@ package acceptance
 // programming language one key at a time.
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -342,15 +343,30 @@ func countSteps(steps []*Step) int {
 	return total
 }
 
-// validateSteps checks a list of steps, groups included.
+// validateSteps checks a list of steps, groups included. An error carries
+// the line of the innermost step that is wrong (stepLineError), which the
+// suite's loader puts after the file name, once.
 func validateSteps(testName string, steps []*Step) error {
 	for _, st := range steps {
 		if err := st.validate(testName); err != nil {
-			return fmt.Errorf("%d: %w", st.Line, err)
+			var se *stepLineError
+			if errors.As(err, &se) {
+				return err
+			}
+			return &stepLineError{line: st.Line, err: err}
 		}
 	}
 	return nil
 }
+
+// stepLineError is a step's mistake and the line that step is on.
+type stepLineError struct {
+	line int
+	err  error
+}
+
+func (e *stepLineError) Error() string { return e.err.Error() }
+func (e *stepLineError) Unwrap() error { return e.err }
 
 // stepRun is one executed step of a test: the step as written, and where
 // it sits. Index is the 1-based position of its top-level step (what
@@ -492,7 +508,12 @@ func LoadSuite(fsys fs.FS, name string) (*Suite, error) {
 		}
 		for _, st := range steps {
 			if err := st.validate(t.Name); err != nil {
-				return nil, fmt.Errorf("%s:%d: %w", name, st.Line, err)
+				line := st.Line
+				var se *stepLineError
+				if errors.As(err, &se) {
+					line = se.line
+				}
+				return nil, fmt.Errorf("%s:%d: %w", name, line, err)
 			}
 		}
 		if n := countSteps(steps); n > MaxExpandedSteps {

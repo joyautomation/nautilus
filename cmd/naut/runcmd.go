@@ -844,7 +844,15 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		}
 	}
 	if alarms != nil {
-		banner += fmt.Sprintf(" — %d alarms", len(alarms.Defs))
+		// The project's alarms: naut's own (nautilus.*) are not ones its
+		// author declared (#1568: one declared alarm read "3 alarms").
+		n := 0
+		for _, d := range alarms.Defs {
+			if !d.System() {
+				n++
+			}
+		}
+		banner += " — " + plural(n, "alarm")
 	}
 	if proj.Runtime.Retain != nil {
 		banner += " — retain: " + proj.Runtime.Retain.Kind()

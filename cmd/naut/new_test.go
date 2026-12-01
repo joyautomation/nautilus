@@ -387,3 +387,42 @@ func TestDeployK8sAllowsTheServiceNames(t *testing.T) {
 		}
 	}
 }
+
+// The scaffolded CI follows the project's toolchain and installs the naut
+// that made it (#1568: it pinned go 1.24, older than naut's own go.mod, and
+// installed naut@latest, which can be a release the project was never
+// checked with). A development build of naut has no release to pin.
+func TestScaffoldCIPinsToolchainAndNaut(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sc         scaffold
+		want, nope []string
+	}{
+		{"manifest, release naut", scaffold{Name: "m", Program: "M", Template: tmplMinimal, CI: true, NautVersion: "v0.23.1"},
+			[]string{"go-version: stable", "cmd/naut@v0.23.1"}, []string{"1.24", "@latest"}},
+		{"manifest, dev naut", scaffold{Name: "d", Program: "D", Template: tmplMinimal, CI: true},
+			[]string{"go-version: stable", "cmd/naut@latest"}, []string{"1.24"}},
+		{"sdk", scaffold{Name: "s", Module: "example.com/s", Program: "S", Template: tmplSDKDemo, CI: true, NautVersion: "v0.23.1"},
+			[]string{"go-version-file: go.mod"}, []string{"1.24", "go-version:"}},
+	} {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		if err := write(&tc.sc); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, tc.sc.Name, ".github/workflows/ci.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(string(raw), w) {
+				t.Errorf("%s: ci.yml lacks %q:\n%s", tc.name, w, raw)
+			}
+		}
+		for _, n := range tc.nope {
+			if strings.Contains(string(raw), n) {
+				t.Errorf("%s: ci.yml has %q:\n%s", tc.name, n, raw)
+			}
+		}
+	}
+}
