@@ -127,8 +127,8 @@ func TestGlobalRetainPersistentAndCollisions(t *testing.T) {
 			t.Errorf("tag file lacks %q:\n%s", want, tags)
 		}
 	}
-	if strings.Contains(tags, "Clock") {
-		t.Errorf("a TIME global was written though it is not carried:\n%s", tags)
+	if !strings.Contains(tags, `- { name: Clock, role: state, type: TIME, init: "T#0s" }`) {
+		t.Errorf("a TIME global is carried as a TIME tag:\n%s", tags)
 	}
 	if got := strings.Join(p.Retained, ","); got != "Count,GVL_B_Same,Hours,Same" {
 		t.Errorf("retained = %q", got)
@@ -136,7 +136,6 @@ func TestGlobalRetainPersistentAndCollisions(t *testing.T) {
 	for _, want := range []struct{ owner, reason, text string }{
 		{"Same", "rename", "imported as GVL_B_Same, and a program's GVL_B.Same becomes GVL_B_Same"},
 		{"Count", "retain", "survives a program download"},
-		{"Clock", "type", "not carried yet"},
 		{"Hw", "address", "%IX0.0 is not carried"},
 	} {
 		if !noteWith(p, want.owner, want.reason, want.text) {
@@ -218,5 +217,141 @@ func TestWStringIsRefusedByName(t *testing.T) {
 	p, _ := Import(f, Options{})
 	if !noteWith(p, "W", "type", "WSTRING is not supported") || p.Types != 0 {
 		t.Errorf("notes: %v, types %d", p.Notes, p.Types)
+	}
+}
+
+func parseDoc(t *testing.T, globals, types string) *Project {
+	t.Helper()
+	doc := `<project xmlns="` + plcopen.Namespace + `"><types><dataTypes>` + types + `</dataTypes><pous/></types><instances><configurations><configuration name="C"><resource name="R">` +
+		globals + `</resource></configuration></configurations></instances></project>`
+	f, err := plcopen.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTagsOfTypesTheExportDoesNotDeclareAreRefused(t *testing.T) {
+	p := parseDoc(t, `<globalVars>
+<variable name="Timer"><type><derived name="TON"/></type></variable>
+<variable name="Lib"><type><derived name="LibStruct"/></type></variable>
+<variable name="Ptr"><type><derived name="Gone"/></type></variable>
+<variable name="Ok"><type><derived name="Good"/></type></variable>
+</globalVars>`, `<dataType name="Good"><baseType><struct><variable name="a"><type><INT/></type></variable></struct></baseType></dataType>
+<dataType name="UsesUses"><baseType><struct><variable name="u"><type><derived name="Uses"/></type></variable></struct></baseType></dataType>
+<dataType name="Uses"><baseType><struct><variable name="g"><type><derived name="Gone"/></type></variable></struct></baseType></dataType>
+<dataType name="Gone"><baseType><pointer><baseType><INT/></baseType></pointer></baseType></dataType>`)
+	tags := string(p.Files["tags/codesys.yaml"])
+	if !strings.Contains(tags, "name: Ok, role: state, type: Good") {
+		t.Errorf("a tag of a declared type was lost:\n%s", tags)
+	}
+	for _, bad := range []string{"Timer", "Lib", "Ptr"} {
+		if strings.Contains(tags, "name: "+bad+",") {
+			t.Errorf("%s was written though its type cannot load:\n%s", bad, tags)
+		}
+	}
+	for _, w := range []struct{ owner, text string }{
+		{"Timer", "TON is not a type the export declares"},
+		{"Lib", "LibStruct is not a type the export declares"},
+		{"Ptr", "Gone was not imported"},
+		{"Gone", "POINTER type is not supported yet"},
+		{"Uses.g", "Gone was not imported"},
+		{"UsesUses.u", "Uses was not imported"},
+	} {
+		if !noteWith(p, w.owner, "type", w.text) {
+			t.Errorf("no note %q for %s: %v", w.text, w.owner, p.Notes)
+		}
+	}
+	src := string(p.Files["lib/codesys_types.st"])
+	if strings.Contains(src, "Uses") || strings.Contains(src, "Gone") || !strings.Contains(src, "TYPE Good") {
+		t.Errorf("types file:\n%s", src)
+	}
+}
+
+func TestStringsAndIntegerLiterals(t *testing.T) {
+	p := parseDoc(t, `<globalVars>
+<variable name="Name"><type><string/></type><initialValue><simpleValue value="'it$'s $41'"/></initialValue></variable>
+<variable name="Hex"><type><INT/></type><initialValue><simpleValue value="16#FF"/></initialValue></variable>
+<variable name="Typed"><type><DINT/></type><initialValue><simpleValue value="DINT#-5"/></initialValue></variable>
+<variable name="Bin"><type><BYTE/></type><initialValue><simpleValue value="2#1010_0001"/></initialValue></variable>
+<variable name="Pi"><type><REAL/></type><initialValue><simpleValue value="REAL#3.5"/></initialValue></variable>
+<variable name="Wait"><type><TIME/></type><initialValue><simpleValue value="T#1s500ms"/></initialValue></variable>
+<variable name="Bad"><type><INT/></type><initialValue><simpleValue value="SomeConst"/></initialValue></variable>
+</globalVars>
+<globalVars constant="true"><variable name="Greeting"><type><string/></type><initialValue><simpleValue value="hello"/></initialValue></variable></globalVars>`,
+		`<dataType name="Msg"><baseType><string/></baseType><initialValue><simpleValue value="it's"/></initialValue></dataType>`)
+	tags := string(p.Files["tags/codesys.yaml"])
+	for _, want := range []string{
+		`name: Name, role: state, init: "it's A"`,
+		"name: Hex, role: state, init: 255",
+		"name: Typed, role: state, init: -5",
+		"name: Bin, role: state, init: 161",
+		"name: Pi, role: state, init: 3.5",
+		`name: Wait, role: state, type: TIME, init: "T#1s500ms"`,
+		"name: Bad, role: state, init: 0",
+	} {
+		if !strings.Contains(tags, want) {
+			t.Errorf("tag file lacks %q:\n%s", want, tags)
+		}
+	}
+	if !noteWith(p, "Bad", "init", "SomeConst") {
+		t.Errorf("an init that is not a literal is not reported: %v", p.Notes)
+	}
+	c := string(p.Files["lib/codesys_constants.st"])
+	if !strings.Contains(c, "Greeting : STRING := 'hello';") {
+		t.Errorf("an unquoted string constant must be quoted:\n%s", c)
+	}
+	ty := string(p.Files["lib/codesys_types.st"])
+	if !strings.Contains(ty, "TYPE Msg : STRING := 'it$'s';") {
+		t.Errorf("a string type init is quoted and escaped:\n%s", ty)
+	}
+	if _, err := st.Parse(ty); err != nil {
+		t.Errorf("types do not parse: %v", err)
+	}
+}
+
+func TestRenamedTagNeverCollidesWithAnotherTag(t *testing.T) {
+	p := parseDoc(t, `<globalVars><variable name="B_X"><type><INT/></type></variable></globalVars>
+<globalVars name="A"><variable name="X"><type><INT/></type></variable></globalVars>
+<globalVars name="B"><variable name="X"><type><INT/></type></variable></globalVars>
+<globalVars><variable name="X"><type><INT/></type></variable></globalVars>`, "")
+	tags := string(p.Files["tags/codesys.yaml"])
+	if tags == "" {
+		t.Fatalf("the tag file was dropped; notes: %v", p.Notes)
+	}
+	// B_X taken first, X from A, B's X renamed past the taken B_X, and a
+	// later plain X reported rather than written twice.
+	for _, want := range []string{"name: B_X,", "name: X,", "name: B_X_2,"} {
+		if !strings.Contains(tags, want) {
+			t.Errorf("tag file lacks %q:\n%s", want, tags)
+		}
+	}
+	if p.Tags != 3 || !noteWith(p, "X", "rename", "declared twice") {
+		t.Errorf("tags = %d, notes %v", p.Tags, p.Notes)
+	}
+}
+
+func TestScanOfMoreCases(t *testing.T) {
+	for lit, want := range map[string]string{"T#1d": "86400s", "T#1.5ms": "1500us", "t#20MS": "20ms"} {
+		if got, ok := scanOf(lit); !ok || got != want {
+			t.Errorf("scanOf(%q) = %q, %v; want %q", lit, got, ok, want)
+		}
+	}
+	if got, ok := scanOf("T#-5s"); ok {
+		t.Errorf("a negative interval was read as %q", got)
+	}
+}
+
+func TestUnquoteStringEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		`'a$$b'`: "a$b", `'$'q$''`: "'q'", `'x$Ly'`: "x\ny", `'$T|'`: "\t|", `'$7F'`: "\x7f", `'plain'`: "plain", `bare`: "bare", `'$z'`: "$z",
+	} {
+		if got := unquoteString(in); got != want {
+			t.Errorf("unquoteString(%s) = %q, want %q", in, got, want)
+		}
 	}
 }
