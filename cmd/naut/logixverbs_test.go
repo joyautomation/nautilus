@@ -131,7 +131,7 @@ func TestLogixAgentReportsAWrongToken(t *testing.T) {
 	if code == 0 {
 		t.Error("a refused token should be an error")
 	}
-	want := "logixd: unauthorized: " + srv.URL + " refused the token; check --token or NAUTILUS_LOGIXD_TOKEN against " +
+	want := "logixd: unauthorized: " + srv.URL + " refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against " +
 		`%ProgramData%\logixd\logixd.token on the agent's machine`
 	if !strings.Contains(out, want) {
 		t.Errorf("stderr missing %q:\n%s", want, out)

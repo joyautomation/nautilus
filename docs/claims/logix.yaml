@@ -207,8 +207,8 @@ claims:
     claim: >-
       An agent that is not running is reported as `logixd: unreachable ...
       connection refused`; a wrong bearer token (HTTP 401) as `logixd:
-      unauthorized: <agent URL> refused the token; check --token or
-      NAUTILUS_LOGIXD_TOKEN against %ProgramData%\logixd\logixd.token on the
+      unauthorized: <agent URL> refused the token; check --token-file (or
+      NAUTILUS_LOGIXD_TOKEN) against %ProgramData%\logixd\logixd.token on the
       agent's machine`, and no token at all as `... wants a token and none
       was sent`.
     source: "#when-something-isnt-working"

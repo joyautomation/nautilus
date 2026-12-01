@@ -39,7 +39,9 @@ naut logix convert DemoLine.ACD DemoLine.L5X
 for f in projects/*.ACD; do naut logix convert "$f" "${f%.*}.L5X"; done
 ```
 
-`--agent` and `--token` set the same two things per command. With neither,
+`--agent` and `--token-file` (a copy of the agent's `logixd.token`) set the same
+two things per command. `--token <value>` works too, but a command line shows
+in any process list, so naut warns when it is used. With neither,
 `naut` tries `http://127.0.0.1:8188`, so if `logixd` stays on loopback
 (the installer's default) reach it through an SSH tunnel instead of opening
 a port:
@@ -316,7 +318,7 @@ the symptom is in a verb rather than a gate, find it here.
 | What you see | What it is | What to do |
 |---|---|---|
 | `logixd: unreachable ... connection refused` | The agent is not running. After a reboot this is almost always it. | Log in at the machine's console, then `Start-ScheduledTask -TaskName logixd`. The agent is an interactive task, not a service — see above. |
-| `logixd: unauthorized: http://plc-box:8188 refused the token; check --token or NAUTILUS_LOGIXD_TOKEN against %ProgramData%\logixd\logixd.token on the agent's machine` | The agent answered HTTP 401: wrong bearer token. Re-installing mints a new one. With no token set at all the message reads `... wants a token and none was sent; set --token or NAUTILUS_LOGIXD_TOKEN from ...`. | Re-read `%ProgramData%\logixd\logixd.token` and pass it as `--token` or `NAUTILUS_LOGIXD_TOKEN`. |
+| `logixd: unauthorized: http://plc-box:8188 refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against %ProgramData%\logixd\logixd.token on the agent's machine` | The agent answered HTTP 401: wrong bearer token. Re-installing mints a new one. With no token set at all the message reads `... wants a token and none was sent; set --token-file (or NAUTILUS_LOGIXD_TOKEN) from ...`. | Re-read `%ProgramData%\logixd\logixd.token` and pass it as `--token-file` or `NAUTILUS_LOGIXD_TOKEN`. |
 | A bare `System.TimeoutException` from any SDK call, nothing in any log | `DOTNET_ROOT` is set to an x64 .NET. | Unset it, set `DOTNET_ROOT_X64` instead, restart the agent. The installer refuses to proceed while it is set. |
 | `RxCMP_E_AUDIT_INVALIDOPTYPE - Invalid type.` on `build` or `download` | An instruction the project uses does not exist under that name. The L5X importer does **not** validate instruction names, so a bad one imports cleanly and only fails at verify. | Check the mnemonic. Neutral text uses the short spellings: `GE` `GT` `LE` `LT` `EQ` `NE` `MOVE` `LIMIT` — **not** the `GEQ`/`GRT`/`MOV`/`LIM` captions the ladder editor shows. Opening the project in Logix Designer and verifying names the rung and the fix; the SDK does not pass that detail through. |
 | `RxCL_E_CANNOT_UPLOAD_PHYS_ADDR` going online | You passed a project file to an online edit. | Don't — an online edit takes no project file. See [Online edits](#online-edits). |
@@ -330,7 +332,7 @@ found installed.
 ### Check it before you trust it
 
 ```bash
-naut logix probe --agent http://plc-box:8188 --token $TOKEN
+naut logix probe --agent http://plc-box:8188 --token-file logixd.token
 ```
 
 ```

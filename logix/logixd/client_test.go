@@ -317,7 +317,7 @@ func TestUnauthorizedNamesTheAgentAndTheToken(t *testing.T) {
 	_, healthErr := wrong.Health(ctx)
 	_, getErr := wrong.GetFile(ctx, "a.L5X")
 	putErr := wrong.PutFile(ctx, "a.L5X", []byte("x"))
-	want := "logixd: unauthorized: " + srv.URL + " refused the token; check --token or NAUTILUS_LOGIXD_TOKEN against " +
+	want := "logixd: unauthorized: " + srv.URL + " refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against " +
 		`%ProgramData%\logixd\logixd.token on the agent's machine`
 	for name, err := range map[string]error{"Health": healthErr, "GetFile": getErr, "PutFile": putErr} {
 		var e *Error
