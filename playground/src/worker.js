@@ -11,6 +11,7 @@
 //                  {event: 'fs', path, kind}         Go changed a file
 //                  {event: 'log', fd, text}          Go's stdout/stderr
 //                  {event: 'exit', code, error?}     Go stopped (a panic: code 2)
+//                  {event: 'error', kind, error}     a failure for the error reporter
 // Assets resolve against the worker's own URL, or against NAUTILUS_BASE when
 // a host starts it from a blob: (VS Code's web extension host does).
 const BASE = self.NAUTILUS_BASE || self.location.href;
@@ -55,6 +56,12 @@ function hmiStop(message) {
 	for (const { reject } of hmiWaiting.values()) reject(new Error(message));
 	hmiWaiting.clear();
 }
+// The screen builder's worker failing (not a timeout: a slow link is not
+// ours to report) is also told to the page, for its error reporter (#1600).
+function hmiFailed(message) {
+	postMessage({ event: 'error', kind: 'hmi-worker', error: message });
+	hmiStop(message);
+}
 function hmiStart() {
 	if (hmiWorker) return hmiWorker;
 	const url = new URL('hmi-worker.js' + vq, BASE).href;
@@ -65,14 +72,14 @@ function hmiStart() {
 		: new Worker(url);
 	w.onmessage = (e) => {
 		const m = e.data;
-		if (m.event === 'fatal') return hmiStop("the screen builder couldn't be downloaded or started: " + m.error + ". Check the connection and press Restart.");
+		if (m.event === 'fatal') return hmiFailed("the screen builder couldn't be downloaded or started: " + m.error + ". Check the connection and press Restart.");
 		if (m.event === 'ready') return;
 		const p = hmiWaiting.get(m.id);
 		if (!p) return;
 		hmiWaiting.delete(m.id);
 		p.resolve(m);
 	};
-	w.onerror = (e) => hmiStop("the screen builder couldn't be started: " + ((e && e.message) || 'worker error') + ". Check the connection and press Restart.");
+	w.onerror = (e) => hmiFailed("the screen builder couldn't be started: " + ((e && e.message) || 'worker error') + ". Check the connection and press Restart.");
 	hmiWorker = w;
 	return w;
 }

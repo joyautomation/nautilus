@@ -52,7 +52,7 @@ export class Playground {
 		this.seq = 0;
 		this.pending = new Map();
 		this.streams = new Map();
-		this.listeners = { lsp: new Set(), fs: new Set(), log: new Set(), exit: new Set() };
+		this.listeners = { lsp: new Set(), fs: new Set(), log: new Set(), exit: new Set(), error: new Set() };
 		this.version = '';
 		this.timing = null;
 		// The end of what Go wrote to stderr: a panic's text, for the error
@@ -125,7 +125,7 @@ export class Playground {
 		});
 	}
 
-	/** Subscribe to 'lsp' | 'fs' | 'log' | 'exit' events; returns unsubscribe. */
+	/** Subscribe to 'lsp' | 'fs' | 'log' | 'exit' | 'error' events; returns unsubscribe. */
 	on(event, fn) {
 		this.listeners[event].add(fn);
 		return () => this.listeners[event].delete(fn);

@@ -85,3 +85,14 @@ test('exitMessage: the last stderr line when no panic line, and a bounded cause'
 	assert.equal(exitMessage({ code: 0 }, ''), 'naut.wasm stopped (exit code 0)');
 	assert.equal(exitMessage({}, 'panic: ' + 'x'.repeat(500) + '\n').length, 'naut.wasm stopped: '.length + 200);
 });
+
+test("the screen builder's failure reaches 'error' listeners (#1600 P1)", async () => {
+	const { pg, send } = fake();
+	send({ event: 'ready', version: 'v-test', timing: {} });
+	await within(pg.ready);
+	const heard = [];
+	pg.on('error', (m) => heard.push([m.kind, m.error]));
+	send({ event: 'error', kind: 'hmi-worker', error: "the screen builder couldn't be started" });
+	assert.deepEqual(heard, [['hmi-worker', "the screen builder couldn't be started"]]);
+	assert.equal(pg.exited, null, 'the engine itself is still up');
+});

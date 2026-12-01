@@ -96,6 +96,18 @@ self.MonacoEnvironment = {
 
 const splash = document.getElementById('splash');
 const say = (t) => splash && (splash.querySelector('p').textContent = t);
+// Failures that are not uncaught errors, for the site's error reporter
+// (website/src/errors, #1600): it drains this list whenever it loads. With
+// no reporter (any host but the docs site) it is only a list in the page.
+// Once each: a stop after startup also fails the start's waiting call.
+const reported = new Set();
+const reportError = (kind, e) => {
+	const message = String((e && e.message) || e);
+	if (reported.has(kind + '\n' + message)) return;
+	reported.add(kind + '\n' + message);
+	(window.nautilusErrors ||= []).push({ kind, message });
+};
+
 const fail = (t) => {
 	if (!splash) return;
 	splash.classList.add('failed');
@@ -315,6 +327,10 @@ async function main() {
 		Playground.start({ base: ENGINE.href, version: params.get('v') || undefined }),
 		loadSource(params)
 	]);
+	pg.on('exit', () => reportError('wasm-exit', pg.exited));
+	pg.on('error', (m) => reportError(m.kind, m.error));
+	// A stop between 'ready' and the line above came before the listener.
+	if (pg.exited) reportError('wasm-exit', pg.exited);
 	source.project.version = await kept.fingerprint(source.project.files);
 	const tutorial = params.get('tutorial') === '1';
 	const copy = tutorial ? null : await kept.mine(source.key);
@@ -652,5 +668,6 @@ function relayWebviewKeys(commands, keybindings) {
 
 main().catch((e) => {
 	console.error(e);
+	reportError(e && e.name === 'NautWasmExit' ? 'wasm-exit' : 'startup', e);
 	fail('The playground could not start: ' + (e && e.message ? e.message : e));
 });

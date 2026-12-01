@@ -17,7 +17,8 @@ you would rather none of it did.
 ## JavaScript errors, to a server we run
 
 When a page or the [playground](/playground/) throws an uncaught JavaScript
-error, your browser sends a short report to our own error-monitoring server
+error, or the playground's engine fails to start or stops, your browser sends
+a short report to our own error-monitoring server
 at `errors.joyautomation.com` (GlitchTip), so we hear about breakage before
 you have to tell us. No third party receives it.
 
@@ -29,7 +30,9 @@ you have to tell us. No third party receives it.
 - the address of the page **without** its query string or `#` fragment, so the
   path only (a saved playground project's id is replaced too);
 - your browser and operating system name and version;
-- the site's build, and whether the error came from the docs or the playground.
+- the site's build, and whether the error came from the docs or the playground;
+- for the playground's engine, which of three things happened: it failed to
+  start, it stopped, or its screen builder failed.
 
 **A report never contains:**
 

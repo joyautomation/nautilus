@@ -18,6 +18,11 @@
 // ever does, the fix belongs here, with a case in scrub.test.mjs.
 
 const MAX_TEXT = 200;
+
+// The playground's own failures that are not uncaught errors (#1600), each
+// reported with one of these as its `kind` tag and nothing else added:
+// startup failed, naut.wasm stopped, the screen builder's worker failed.
+export const KINDS = ['startup', 'wasm-exit', 'hmi-worker'];
 const MAX_FRAMES = 50;
 const MAX_QUOTED = 24;
 
@@ -95,7 +100,11 @@ export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent 
 	if (browser) contexts.browser = browser;
 	if (os) contexts.os = os;
 	if (Object.keys(contexts).length) out.contexts = contexts;
+	const tags = {};
 	const app = event.tags?.app;
-	if (app === 'docs' || app === 'playground') out.tags = { app };
+	if (app === 'docs' || app === 'playground') tags.app = app;
+	const kind = event.tags?.kind;
+	if (KINDS.includes(kind)) tags.kind = kind;
+	if (Object.keys(tags).length) out.tags = tags;
 	return out;
 }

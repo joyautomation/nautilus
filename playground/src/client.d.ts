@@ -57,6 +57,8 @@ export declare class Playground {
 	on(event: 'log', fn: (m: { fd: number; text: string }) => void): () => void;
 	on(event: 'fs', fn: (m: { path: string; kind: 'write' | 'delete' }) => void): () => void;
 	on(event: 'exit', fn: (m: { code: number | null; error?: string }) => void): () => void;
+	/** A failure the page's error reporter should hear (the screen builder's worker failing). */
+	on(event: 'error', fn: (m: { kind: 'hmi-worker'; error: string }) => void): () => void;
 
 	setProject(files: Files): Promise<void>;
 	writeFile(rel: string, text: string): Promise<void>;

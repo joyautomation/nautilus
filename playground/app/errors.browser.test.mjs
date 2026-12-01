@@ -32,8 +32,17 @@ function build(dir, args) {
 // failures. The URL it is served at carries a share id, a query and a #fragment.
 const page = (script) => `<!doctype html><meta charset=utf-8><title>t</title>
 <button id=b>press ${SECRET}</button>
+<script>window.nautilusErrors = [{ kind: 'wasm-exit', message: 'naut.wasm stopped (exit code 2): panic: queued before the reporter' }];</script>
 <script src="${script}"></script>
 <script>
+// The playground's own failures (#1600): pushed after the reporter loaded,
+// and a kind that is not one of ours (never sent).
+(window.nautilusErrors ||= []).push({ kind: 'hmi-worker', message: 'the screen builder could not be started' });
+(window.nautilusErrors ||= []).push({ kind: '${SECRET}', message: '${SECRET}' });
+// Noise the reporter filters: VS Code's CancellationError, a browser
+// extension's frameless rejection.
+setTimeout(() => { const c = new Error('Canceled'); c.name = 'Canceled'; throw c; }, 350);
+setTimeout(() => { Promise.reject(new Error('Could not establish connection. runtime.sendMessage: Tab not found')); }, 400);
 console.log('${SECRET} on the console');
 document.getElementById('b').click();
 fetch('/ping?token=${SECRET}').catch(() => {});
@@ -120,6 +129,14 @@ test('with a DSN: only error events are sent, scrubbed to path, stack and browse
 	assert.ok(typeError.exception.values[0].stacktrace.frames.length > 0, 'it has a stack');
 	assert.equal(typeError.release, 'nautilus-docs@test');
 	assert.deepEqual(typeError.tags, { app: 'docs' });
+	// The playground's own failures, with their kind and nothing else added.
+	const own = (kind) => events.find((e) => e.tags?.kind === kind);
+	assert.equal(own('wasm-exit')?.exception.values[0].value, 'naut.wasm stopped (exit code 2): panic: queued before the reporter', 'a failure queued before the reporter loaded is sent');
+	assert.equal(own('wasm-exit').exception.values[0].type, 'NautWasmExit');
+	assert.deepEqual(own('wasm-exit').tags, { app: 'docs', kind: 'wasm-exit' });
+	assert.equal(own('hmi-worker')?.exception.values[0].value, 'the screen builder could not be started', 'a failure pushed after it loaded is sent');
+	const values = events.map((e) => e.exception?.values?.[0]?.value ?? '');
+	assert.ok(!values.some((v) => /^Canceled$|runtime\.sendMessage/.test(v)), `noise was filtered: ${JSON.stringify(values)}`);
 	const rejection = events.find((e) => e.exception?.values?.[0]?.value === 'Non-Error value thrown');
 	assert.ok(rejection, 'the non-Error rejection is reported without its value: ' + JSON.stringify(events.map((e) => e.exception?.values?.[0]?.value)));
 	for (const e of events) {
