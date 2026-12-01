@@ -177,6 +177,7 @@ type Driver struct {
 	lastErr   string
 	since     time.Time
 	lastRound time.Duration
+	maxRound  time.Duration // longest round since New
 	h         counters
 }
 
@@ -501,7 +502,11 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.h.polls++
+	// The round's time includes any dial and TLS handshake: a new
+	// connection is opened inside Bulk (the CPU closes keep-alive after 100
+	// requests), so this is the cost the floor and the overruns are about.
 	d.lastRound = end.Sub(start)
+	d.maxRound = max(d.maxRound, d.lastRound)
 	// A round late because the session was down, or not up yet (the first
 	// rounds carry the TLS handshake and the login), is no overrun.
 	up := d.online && d.fails == 0
@@ -743,6 +748,9 @@ type DriverHealth struct {
 	Overruns    uint64  `json:"overruns"`
 	Reconnects  uint64  `json:"reconnects"`
 	LastRoundMs float64 `json:"lastRoundMs"`
+	// MaxRoundMs is the longest round since start, a new connection's
+	// handshake included.
+	MaxRoundMs float64 `json:"maxRoundMs"`
 	LastError   string  `json:"lastError,omitempty"`
 	SinceMs     int64   `json:"sinceMs"`
 }
@@ -754,7 +762,7 @@ func (d *Driver) Health() DriverHealth {
 	h := DriverHealth{Name: d.name, Host: d.host, Online: d.online, Run: d.online && d.run, Mode: d.mode,
 		RunError: d.runErr, Tags: len(d.byName), Failing: len(d.failing), Classes: len(d.classes),
 		Polls: d.h.polls, PollErrors: d.h.pollErrors, Timeouts: d.h.timeouts, Overruns: d.h.overruns,
-		Reconnects: d.h.reconnects, LastRoundMs: float64(d.lastRound) / float64(time.Millisecond),
+		Reconnects: d.h.reconnects, LastRoundMs: float64(d.lastRound) / float64(time.Millisecond), MaxRoundMs: float64(d.maxRound) / float64(time.Millisecond),
 		LastError: d.lastErr, SinceMs: d.since.UnixMilli()}
 	if d.c == nil {
 		h.NoPassword = d.noPassword

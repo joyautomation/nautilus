@@ -104,6 +104,13 @@ type Server struct {
 	MaxSessions int
 	// Now is the clock; default time.Now.
 	Now func() time.Time
+	// KeepAliveMax, when > 0, closes a connection after that many requests
+	// on it (the answer to the last says Connection: close), as a 1510SP on
+	// FW 3.1 does after 100 (#1500 bench). HandshakeDelay is what each new
+	// connection costs before its TLS handshake (~160 ms on that CPU).
+	// Set both before Start.
+	KeepAliveMax   int
+	HandshakeDelay time.Duration
 	// FailAfter, when > 0, answers HTTP 503 to every request after the
 	// FailAfter-th, to test what a caller does when a bulk request is lost.
 	FailAfter int
@@ -124,6 +131,7 @@ type Server struct {
 	holdWrite     *writeHold
 	delay         time.Duration // SetDelay
 	conns         int           // Conns
+	perConn       map[string]int // requests per connection (KeepAliveMax)
 }
 
 type session struct {
@@ -145,7 +153,11 @@ func (s *Server) Start(t testing.TB) (url, certSHA256 string) {
 		if st == http.StateNew {
 			s.mu.Lock()
 			s.conns++
+			d := s.HandshakeDelay
 			s.mu.Unlock()
+			if d > 0 {
+				time.Sleep(d) // before the TLS handshake: a new connection's cost
+			}
 		}
 	}
 	srv.StartTLS()
@@ -414,6 +426,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.defaults()
 	s.Requests++
+	if s.KeepAliveMax > 0 {
+		if s.perConn == nil {
+			s.perConn = map[string]int{}
+		}
+		s.perConn[r.RemoteAddr]++
+		if s.perConn[r.RemoteAddr] >= s.KeepAliveMax {
+			w.Header().Set("Connection", "close")
+		}
+	}
 	if s.FailAfter < 0 || s.FailAfter > 0 && s.Requests > s.FailAfter {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return

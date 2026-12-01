@@ -931,6 +931,7 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 	s.Metrics = []server.DriverMetric{
 		{Label: "tags", Value: float64(h.Tags), Text: fmt.Sprintf("%d / %d", h.Tags-h.Failing, h.Tags)},
 		{Label: "round ms", Value: h.LastRoundMs, Volatile: true},
+		{Label: "longest round ms", Value: h.MaxRoundMs}, // a new connection's handshake included
 		{Label: "polls", Value: float64(h.Polls), Volatile: true},
 		{Label: "poll errors", Value: float64(h.PollErrors)},
 		{Label: "timeouts", Value: float64(h.Timeouts)},

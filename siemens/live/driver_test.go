@@ -556,3 +556,37 @@ func TestDriverFirstRoundIsNoOverrun(t *testing.T) {
 		t.Fatalf("health %+v, want the late round counted once up", h)
 	}
 }
+
+// The round's time includes the new connection the CPU forces every 100
+// requests (on the bench ~160 ms, mostly the TLS handshake; Go resumes no
+// TLS session, the client keeps no session cache): the dial happens inside
+// the timed round, so the floor and the overruns see it. A 160 ms
+// handshake in a 200 ms class marks nothing and is no overrun.
+func TestDriverRoundTimeIncludesTheNewConnection(t *testing.T) {
+	s := webapitest.New()
+	s.KeepAliveMax, s.HandshakeDelay = 5, 160*time.Millisecond
+	s.Users["naut"] = webapitest.User{Password: "pw", Permissions: []string{"read_value", "read_diagnostics"}}
+	s.Put(`"Tags".Level`, &webapitest.Var{Datatype: "real", Value: 1.5})
+	s.Put(`"Tags".Pump`, &webapitest.Var{Datatype: "bool", Value: true})
+	s.Put(`"Tags".Count`, &webapitest.Var{Datatype: "int", Value: 7})
+	url, cert := s.Start(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(200*time.Millisecond))
+	c := classOf(t, d, DefaultClass)
+	ctx := context.Background()
+	c.next = time.Now() // as the run loop starts it
+	d.round(ctx, c) // connection 1: login, ping, read (requests 1-3)
+	d.round(ctx, c) // 4
+	d.round(ctx, c) // 5: the CPU closes after it
+	if h := d.Health(); h.LastRoundMs >= 100 {
+		t.Fatalf("a round on the open connection took %.0f ms", h.LastRoundMs)
+	}
+	time.Sleep(time.Until(c.next)) // on its tick, as the run loop would
+	d.round(ctx, c) // connection 2: the dial is in this round
+	h := d.Health()
+	if s.Conns() != 2 || h.LastRoundMs < 160 || h.MaxRoundMs < 160 {
+		t.Fatalf("%d connections, last round %.0f ms, max %.0f ms: want the new connection's 160 ms inside the round", s.Conns(), h.LastRoundMs, h.MaxRoundMs)
+	}
+	if q := d.Quality(); h.PollErrors != 0 || h.Timeouts != 0 || h.Overruns != 0 || q["Level"] != nio.Good || q["Pump"] != nio.Good {
+		t.Fatalf("health %+v quality %v: a handshake within the period marks nothing", h, d.Quality())
+	}
+}
