@@ -1,0 +1,51 @@
+# GlitchTip → GitHub issues (#1600 L1): the errors the docs site and the
+# playground report to our own GlitchTip become one GitHub issue each,
+# labelled `glitchtip`, so they reach the issue list the lead reads. Daily,
+# and by hand (Actions → GlitchTip → issues → Run workflow; dry run prints
+# the plan and changes nothing).
+#
+# What a public issue carries is an allowlist (tools/glitchtip-sync/sync.mjs):
+# the scrubbed title, the event count, first and last seen, and a link.
+# Stacks, URLs, browsers and tags stay in GlitchTip, which needs a login.
+#
+# Needs: the secret GLITCHTIP_TOKEN (a GlitchTip auth token with only
+# project:read and event:read) and the variable GLITCHTIP_ORG (the
+# organization's slug). Without either the job says so and does nothing.
+name: GlitchTip → issues
+
+on:
+  schedule:
+    - cron: '23 6 * * *' # daily, 06:23 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the plan, change nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: glitchtip-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync GlitchTip issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: sync
+        env:
+          GLITCHTIP_TOKEN: ${{ secrets.GLITCHTIP_TOKEN }}
+          GLITCHTIP_URL: https://errors.joyautomation.com
+          GLITCHTIP_ORG: ${{ vars.GLITCHTIP_ORG }}
+          GLITCHTIP_PROJECT: ${{ vars.GLITCHTIP_PROJECT || 'nautilus-web' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node tools/glitchtip-sync/main.mjs
