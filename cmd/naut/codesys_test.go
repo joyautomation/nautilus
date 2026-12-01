@@ -62,7 +62,7 @@ func TestCodesysImportReportOnly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, want := range []string{"0 of 3 POUs", "LD bodies are not imported yet (#713)", "nothing written"} {
+	for _, want := range []string{"2 of 3 POUs", "SFC bodies are not imported yet (#713)", "nothing written"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -122,5 +122,24 @@ func TestCodesysImportOfTrickyShapesStillChecks(t *testing.T) {
 	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
 	if code != 0 {
 		t.Fatalf("naut check on the imported project exit %d:\n%s", code, chk)
+	}
+}
+
+func TestCodesysImportOfLadderAndFBDChecks(t *testing.T) {
+	dir := t.TempDir()
+	out, code := capture(t, func() int {
+		return runCodesys([]string{"import", "--project", dir, "../../lang/plcopen/testdata/plain_graphical.xml"})
+	})
+	if code != 0 {
+		t.Fatalf("import exit %d:\n%s", code, out)
+	}
+	for _, f := range []string{"Latch.ld", "Delay.fbd"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("not written: %s", f)
+		}
+	}
+	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
+	if code != 0 {
+		t.Fatalf("naut check on the imported ladder and FBD exit %d:\n%s", code, chk)
 	}
 }

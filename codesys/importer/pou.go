@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
@@ -48,7 +49,10 @@ func (im *importer) pous(f *plcopen.File) {
 		if !ok {
 			continue
 		}
-		dir, ext := "lib/", ".st"
+		dir, ext := "lib/", map[string]string{"LD": ".ld", "FBD": ".fbd"}[p.Body.Lang]
+		if ext == "" {
+			ext = ".st"
+		}
 		if p.Kind == "program" {
 			dir = ""
 		}
@@ -114,8 +118,12 @@ func (im *importer) refusal(p plcopen.POU) string {
 		return "it has no body"
 	case p.Body.Lang == "ST":
 		return ""
-	case p.Body.Lang == "LD" || p.Body.Lang == "FBD" || p.Body.Lang == "SFC":
-		return p.Body.Lang + " bodies are not imported yet (#713)"
+	case (p.Body.Lang == "LD" || p.Body.Lang == "FBD") && p.Kind != "function":
+		return ""
+	case p.Body.Lang == "LD" || p.Body.Lang == "FBD":
+		return "a function with a " + p.Body.Lang + " body is not supported: nautilus writes " + p.Body.Lang + " as a program or a function block"
+	case p.Body.Lang == "SFC":
+		return "SFC bodies are not imported yet (#713)"
 	case p.Body.Lang == "IL":
 		return "Instruction List is not supported"
 	}
@@ -183,8 +191,18 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 	if varData > 0 {
 		im.p.note(p.Name, "addData", "%d vendor addData blocks on its variables are kept in the export and not read", varData)
 	}
-	body := rewriteQualified(p.Body.Text, im.qual, im.enumNames(), locals)
-	if body != p.Body.Text {
+	var body string
+	if p.Body.Lang == "LD" || p.Body.Lang == "FBD" {
+		g, err := im.graphBody(p, locals)
+		if err != nil {
+			im.p.note(p.Name, "pou", "not imported: %v", err)
+			return "", false
+		}
+		body = g
+	} else {
+		body = rewriteQualified(p.Body.Text, im.qual, im.enumNames(), locals)
+	}
+	if body != p.Body.Text && p.Body.Lang == "ST" {
 		im.p.note(p.Name, "rename", "qualified names in the body were rewritten: GVL.x to the plain tag name, Enum.Member to Enum#Member")
 	}
 	b.WriteString(strings.TrimRight(body, "\n\t "))
@@ -198,7 +216,13 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 		b.WriteString("END_FUNCTION_BLOCK\n")
 	}
 	text := b.String()
-	if _, err := st.Parse(text); err != nil {
+	var err error
+	if p.Body.Lang == "ST" {
+		_, err = st.Parse(text)
+	} else {
+		err = validateGraphical(p.Body.Lang, text)
+	}
+	if err != nil {
 		im.p.note(p.Name, "pou", "not imported: the converted source does not parse: %v", err)
 		return "", false
 	}
@@ -406,12 +430,29 @@ func (im *importer) manifest(f *plcopen.File, opts Options) {
 			}
 		}
 	}
-	if n == 0 {
+	if n == 0 && len(im.programFile) > 0 {
+		// A project with no task does not load. The export schedules nothing
+		// this import can use, so the programs run on a default scan, and
+		// the report says that is a guess.
+		names := make([]string, 0, len(im.programFile))
+		for _, file := range im.programFile {
+			names = append(names, file)
+		}
+		sort.Strings(names)
+		b.WriteString("\n")
+		for _, file := range names {
+			fmt.Fprintf(&b, "  - program: %s\n    scan: 100ms\n", file)
+		}
+		im.p.note("", "task", "the export schedules none of the imported programs, so each runs on a default 100ms scan (nautilus.yaml needs a task); set the scan each one needs")
+		for up := range im.programFile {
+			scheduled[up] = true
+		}
+	} else if n == 0 {
 		b.WriteString(" []\n")
 	}
 	for up, file := range im.programFile {
 		if !scheduled[up] {
-			im.p.note(strings.TrimSuffix(file, ".st"), "task", "no task runs this program in the export; it is written but not scheduled")
+			im.p.note(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(file, ".st"), ".ld"), ".fbd"), "task", "no task runs this program in the export; it is written but not scheduled")
 		}
 	}
 	if _, ok := im.p.Files["tags/codesys.yaml"]; ok {
