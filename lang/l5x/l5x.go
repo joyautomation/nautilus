@@ -888,7 +888,9 @@ func decodeASCII(s string) string {
 		default:
 			if i+1 < len(s) {
 				if n, err := strconv.ParseUint(s[i:i+2], 16, 8); err == nil {
-					b.WriteRune(rune(n)) // the character hh, as ST's '$hh'
+					// A Logix STRING is SINTs: $hh is the byte hh, as a
+					// live read of the tag gives it (eip/logix decode).
+					b.WriteByte(byte(n))
 					i++
 					continue
 				}

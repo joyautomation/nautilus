@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/joyautomation/nautilus/internal/tagfile"
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -186,6 +187,14 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 				if lost {
 					p.note("", -1, "init", t.Name+": starts at zero in nautilus; the export's values for it ("+logixTypeOf(src)+") are not carried")
 				}
+			}
+			// A STRING's export value is SINTs. A byte above $7F cannot go
+			// through the tag file as it is (YAML is Unicode: it would come
+			// back as U+FFFD), so that tag starts empty and the note says
+			// so, rather than starting at other bytes than the export's.
+			if s, isStr := t.Init.(string); isStr && !utf8.ValidString(s) {
+				t.Init = ""
+				p.note("", -1, "init", t.Name+": starts empty in nautilus; the export's value has bytes above $7F, which a tag file cannot carry byte for byte")
 			}
 			// A structure starts at the export's values, member arrays
 			// included; one the export gives no values for still starts,
