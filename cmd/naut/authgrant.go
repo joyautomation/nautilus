@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -28,15 +29,53 @@ type userGrantEdit struct {
 	name      string
 	was, want []project.AuthGrant
 	noop      bool // the user holds exactly this already (grant) or nothing to take (never: revoke refuses)
+	oidc      bool // an OIDC name's grant, in auth.oidc.users (#1568)
+}
+
+// section is the block the edit writes: auth.users or auth.oidc.users.
+func (p *userGrantEdit) section() string {
+	if p.oidc {
+		return "auth.oidc.users"
+	}
+	return "auth.users"
+}
+
+// grantsOf are a manifest's grants for local users, or for OIDC names.
+func grantsOf(a *project.AuthConfig, oidc bool) map[string][]project.AuthGrant {
+	out := map[string][]project.AuthGrant{}
+	if a == nil {
+		return out
+	}
+	if !oidc {
+		for k, gs := range a.Users {
+			out[k] = gs
+		}
+		return out
+	}
+	if a.OIDC != nil {
+		for k, gs := range a.OIDC.Users {
+			out[k] = gs
+		}
+	}
+	return out
 }
 
 // planUserGrant plans granting (revoke false) or taking away (revoke true)
 // role, on areas (none: the whole controller; on revoke, none means every
-// grant of the role), for the local user name in the manifest at dir.
-func planUserGrant(dir, manifest, name, role string, areas []string, revoke bool) (*userGrantEdit, error) {
-	name = strings.ToLower(name)
-	if err := users.ValidName(name); err != nil {
-		return nil, err
+// grant of the role), for the local user name in the manifest at dir, or
+// (oidc) the OIDC name in auth.oidc.users.
+func planUserGrant(dir, manifest, name, role string, areas []string, revoke, oidc bool) (*userGrantEdit, error) {
+	if oidc {
+		n, err := auth.OIDCName(name)
+		if err != nil {
+			return nil, err
+		}
+		name = n
+	} else {
+		name = strings.ToLower(name)
+		if err := users.ValidName(name); err != nil {
+			return nil, err
+		}
 	}
 	for _, p := range append([]string{role}, areas...) {
 		if !plainName(p) {
@@ -50,6 +89,9 @@ func planUserGrant(dir, manifest, name, role string, areas []string, revoke bool
 	authK, authV := child(e.root, "auth")
 	if authK == nil || e.m.Auth == nil {
 		return nil, fmt.Errorf("%s has no auth: block, so there is no role to grant yet: turn auth on first with naut auth init --user %s:%s", e.path, name, role)
+	}
+	if oidc && e.m.Auth.OIDC == nil {
+		return nil, fmt.Errorf("%s has no auth.oidc block, so no one signs in with an OIDC name: give the grant to a local user (without --oidc), or turn OIDC on first (naut auth init --oidc)", e.path)
 	}
 	if !knownRole(e.m.Auth, role) {
 		return nil, fmt.Errorf("no role %q: the roles are %s (or add a custom one under auth.roles)", role, strings.Join(roleNames(e.m.Auth), ", "))
@@ -68,9 +110,9 @@ func planUserGrant(dir, manifest, name, role string, areas []string, revoke bool
 			return nil, fmt.Errorf("no area %q: %s", a, have)
 		}
 	}
-	p := &userGrantEdit{e: e, name: name}
+	p := &userGrantEdit{e: e, name: name, oidc: oidc}
 	key := name
-	for k, gs := range e.m.Auth.Users {
+	for k, gs := range grantsOf(e.m.Auth, oidc) {
 		if strings.EqualFold(k, name) {
 			key, p.was = k, gs
 		}
@@ -84,7 +126,7 @@ func planUserGrant(dir, manifest, name, role string, areas []string, revoke bool
 			p.want = append(p.want, h)
 		}
 		if len(p.want) == len(p.was) {
-			return nil, fmt.Errorf("%s holds no %s grant%s to revoke (holds: %s)", name, role, onAreas(areas), grantsText(p.was))
+			return nil, nothingToRevoke(fmt.Sprintf("%s holds no %s grant%s to revoke in %s (holds: %s)", name, role, onAreas(areas), p.section(), grantsText(p.was)))
 		}
 	} else {
 		for _, h := range p.was {
@@ -116,7 +158,7 @@ func (p *userGrantEdit) save() error {
 			return false
 		}
 		var got []project.AuthGrant
-		for k, gs := range post.Auth.Users {
+		for k, gs := range grantsOf(post.Auth, p.oidc) {
 			if strings.EqualFold(k, p.name) {
 				got = gs
 			}
@@ -126,6 +168,21 @@ func (p *userGrantEdit) save() error {
 				return
 			}
 			a := *m.Auth
+			if p.oidc {
+				if a.OIDC == nil {
+					return
+				}
+				o := *a.OIDC
+				o.Users = map[string]project.AuthGrants{}
+				for k, gs := range a.OIDC.Users {
+					if !strings.EqualFold(k, p.name) {
+						o.Users[k] = gs
+					}
+				}
+				a.OIDC = &o
+				m.Auth = &a
+				return
+			}
 			a.Users = map[string][]project.AuthGrant{}
 			for k, gs := range m.Auth.Users {
 				if !strings.EqualFold(k, p.name) {
@@ -145,11 +202,22 @@ func (p *userGrantEdit) write(authK, authV *yaml.Node, key string) error {
 	if authV == nil || authV.Kind != yaml.MappingNode || authV.Style&yaml.FlowStyle != 0 {
 		return fmt.Errorf("%s: auth: (line %d) is not written as a block (one key per line), so a command cannot edit it: write it that way and run again", e.path, authK.Line)
 	}
-	entry := key + ": " + grantsText(p.want)
-	usersK, usersV := child(authV, "users")
+	entry := yamlKey(key) + ": " + grantsText(p.want)
+	parentK, parentV := authK, authV
+	if p.oidc {
+		parentK, parentV = child(authV, "oidc")
+		if parentK == nil || parentV == nil || parentV.Kind != yaml.MappingNode || parentV.Style&yaml.FlowStyle != 0 {
+			line := authK.Line
+			if parentK != nil {
+				line = parentK.Line
+			}
+			return fmt.Errorf("%s: auth.oidc (line %d) is not written as a block (one key per line), so a command cannot edit it: write it that way and run again", e.path, line)
+		}
+	}
+	usersK, usersV := child(parentV, "users")
 	switch {
 	case usersK == nil:
-		return e.insertUnder(authK, authV, []string{"users:", "  " + entry})
+		return e.insertUnder(parentK, parentV, []string{"users:", "  " + entry})
 	case usersV.Kind == yaml.MappingNode && usersV.Style&yaml.FlowStyle != 0 && len(usersV.Content) == 0:
 		// users: {} (naut auth init's starter with no users): the {} goes,
 		// the entry comes under it.
@@ -158,7 +226,7 @@ func (p *userGrantEdit) write(authK, authV *yaml.Node, key string) error {
 		}
 		return e.insertAfterLine(usersK.Line, strings.Repeat(" ", usersK.Column+1)+entry+e.nl)
 	case !blockMapping(usersV):
-		return fmt.Errorf("%s: auth.users (line %d) is not written as a block (one user per line), so a command cannot edit it: write it that way and run again", e.path, usersK.Line)
+		return fmt.Errorf("%s: %s (line %d) is not written as a block (one user per line), so a command cannot edit it: write it that way and run again", e.path, p.section(), usersK.Line)
 	}
 	nameK, nameV := child(usersV, key)
 	if nameK == nil {
@@ -316,4 +384,19 @@ func onAreas(areas []string) string {
 
 // errNoProject is naut users add --role where no project's manifest is at
 // hand (a built controller's embedded one).
-var errNoProject = errors.New("--role edits the project's nautilus.yaml, and there is none here, so nothing changed: on the box add the password without --role; in the project's checkout run naut auth grant <name> <role>, then deploy it")
+var errNoProject = errors.New("--role edits the project's nautilus.yaml, and there is none here, so nothing changed: give --host <controller> too to grant it on the running controller at once, or add the password without --role and run naut auth grant <name> <role> in the project's checkout")
+
+// yamlKey is a name as a mapping key: an OIDC name with '@' or '+' is
+// quoted, a plain name is not.
+func yamlKey(name string) string {
+	if plainName(name) {
+		return name
+	}
+	return strconv.Quote(name)
+}
+
+// nothingToRevoke is a revoke the manifest has nothing for: with --host
+// the controller is still asked (its grant may have been given there).
+type nothingToRevoke string
+
+func (e nothingToRevoke) Error() string { return string(e) }

@@ -121,6 +121,11 @@ var actionClass = map[string]string{
 	"force.clear-all":  recovery,
 	"program.rollback": recovery,
 
+	// A role taken away on the running controller (#1568) is a way back;
+	// one given, or the manifest's put back, is never unrecorded.
+	"auth.revoke":      recovery,
+	"auth.grant":       strict,
+	"auth.reset":       strict,
 	"force.set":        strict,
 	"substitute.start": strict,
 	// Hides a piece of equipment's alarms for up to a week: never unrecorded.
@@ -1160,7 +1165,11 @@ func readRefusedBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // form body: checkLink answers them itself, with its own target, before
 // the seam's preAuthorize (acklink.go).
 var refusalTargets = map[string]targetFunc{
-	"tag.write":            nameValueTarget,
+	"tag.write": nameValueTarget,
+	// who a refused role change was for, and the role (#1568)
+	"auth.grant":           grantTarget,
+	"auth.revoke":          grantTarget,
+	"auth.reset":           grantTarget,
 	"force.set":            nameValueTarget,
 	"substitute.start":     nameValueTarget,
 	"force.clear":          pathTarget("name"),

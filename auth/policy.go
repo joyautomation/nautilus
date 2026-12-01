@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -122,6 +123,9 @@ type Policy struct {
 	warnings  []string
 	session   time.Duration
 	elevation time.Duration
+	// live is the layer of grants changed on the running controller
+	// (live.go): nil until SetLive, the manifest alone.
+	live atomic.Pointer[Live]
 }
 
 // Compile checks c and builds its Policy. Every name it refers to must
@@ -313,7 +317,10 @@ func (p *Policy) OIDC() bool { return p.oidc }
 // HasGrants reports whether the block grants pr anything at all: an OIDC
 // sign-in that none of auth.oidc.users and auth.oidc.groups grants a role
 // is refused.
-func (p *Policy) HasGrants(pr Principal) bool { return len(p.grants(pr)) > 0 }
+func (p *Policy) HasGrants(pr Principal) bool {
+	gs, also, both := p.grantSets(pr)
+	return len(gs) > 0 && (!both || len(also) > 0)
+}
 
 // compileCerts checks opcua-certificates: each a valid name, matched by
 // exactly one of a full thumbprint (40 hex digits) or a subject, no two
@@ -475,7 +482,39 @@ func (p *Policy) compileRoles(defs map[string]RoleDef) error {
 	return nil
 }
 
-// grants are a principal's grants; nil when it has none.
+// grantSets are a principal's grants; nil when it has none. When both is
+// set, also is a second list that must allow an action too (a live entry
+// that differs from a manifest changed since: the lesser applies).
+func (p *Policy) grantSets(pr Principal) (gs, also []Grant, both bool) {
+	return p.grantSetsIn(p.live.Load(), pr)
+}
+
+// grantSetsIn is grantSets with the live layer l in place of the one in
+// service.
+func (p *Policy) grantSetsIn(l *Live, pr Principal) (gs, also []Grant, both bool) {
+	switch pr.Kind {
+	case KindUser:
+		return p.nameGrants(l, false, pr.Name)
+	case KindOIDC:
+		if !p.oidc {
+			return nil, nil, false
+		}
+		gs, also, both = p.nameGrants(l, true, pr.Name)
+		gs = slices.Clone(gs)
+		also = slices.Clone(also)
+		for _, id := range pr.Groups() {
+			gs = append(gs, p.oidcGroup[id]...)
+			if both {
+				also = append(also, p.oidcGroup[id]...)
+			}
+		}
+		return gs, also, both
+	}
+	return p.grants(pr), nil, false
+}
+
+// grants are the grants of a principal that is not a local user or an
+// OIDC name (grantSets answers those); nil when it has none.
 func (p *Policy) grants(pr Principal) []Grant {
 	switch pr.Kind {
 	case KindAnonymous, "":
@@ -484,21 +523,10 @@ func (p *Policy) grants(pr Principal) []Grant {
 		return p.token
 	case KindService:
 		return p.services[lower(pr.Name)]
-	case KindUser:
-		return p.users[lower(pr.Name)]
 	case KindOPCUACert:
 		return p.certs[lower(pr.Name)]
 	case KindSparkplug:
 		return p.sparkplug
-	case KindOIDC:
-		if !p.oidc {
-			return nil
-		}
-		gs := slices.Clone(p.oidcUsers[lower(pr.Name)])
-		for _, id := range pr.Groups() {
-			gs = append(gs, p.oidcGroup[id]...)
-		}
-		return gs
 	}
 	return nil
 }
@@ -527,12 +555,24 @@ func (p *Policy) Elevation() time.Duration { return p.elevation }
 
 // HasUser reports whether the block grants the user name anything: a box
 // user it does not name may not sign in.
-func (p *Policy) HasUser(name string) bool { return len(p.users[lower(name)]) > 0 }
+func (p *Policy) HasUser(name string) bool { return p.HasGrants(User(name)) }
 
 // HasUsers reports whether the block grants any user a role: without
 // one, no local user could do anything, and a controller needs no users
-// file.
-func (p *Policy) HasUsers() bool { return len(p.users) > 0 }
+// file. A live grant counts too (live.go).
+func (p *Policy) HasUsers() bool {
+	if len(p.users) > 0 {
+		return true
+	}
+	if l := p.live.Load(); l != nil {
+		for _, e := range l.users {
+			if len(e.Grants) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Decision is Can's answer: whether the action is allowed, and if not,
 // a sentence saying why.
@@ -551,7 +591,19 @@ func (p *Policy) Can(pr Principal, perm, target string) Decision {
 	if !IsPermission(perm) {
 		return Decision{Reason: fmt.Sprintf("%s: no permission %q", pr, perm)}
 	}
-	gs := p.grants(pr)
+	gs, also, both := p.grantSets(pr)
+	d := p.decide(pr, gs, perm, target)
+	if d.Allowed && both {
+		if d2 := p.decide(pr, also, perm, target); !d2.Allowed {
+			d2.Reason += " (the manifest's grants differ from those changed on this controller, so the lesser applies: naut auth status)"
+			return d2
+		}
+	}
+	return d
+}
+
+// decide is Can over the grants gs.
+func (p *Policy) decide(pr Principal, gs []Grant, perm, target string) Decision {
 	if len(gs) == 0 {
 		return Decision{Reason: fmt.Sprintf("%s has no role here", pr)}
 	}
@@ -605,8 +657,17 @@ func (p *Policy) Can(pr Principal, perm, target string) Decision {
 // Holds reports whether pr holds perm anywhere: on the whole controller
 // or in some area. A request's credential is checked against it before
 // its body is read; Can, with the target, decides.
-func (p *Policy) Holds(pr Principal, perm string) bool {
-	for _, g := range p.grants(pr) {
+func (p *Policy) Holds(pr Principal, perm string) bool { return p.HoldsWith(p.live.Load(), pr, perm) }
+
+// HoldsWith is Holds with the live layer l in place of the one in service:
+// what a live change would leave, asked before it is made.
+func (p *Policy) HoldsWith(l *Live, pr Principal, perm string) bool {
+	gs, also, both := p.grantSetsIn(l, pr)
+	return p.holds(gs, perm) && (!both || p.holds(also, perm))
+}
+
+func (p *Policy) holds(gs []Grant, perm string) bool {
+	for _, g := range gs {
 		if p.roles[g.Role][lower(perm)] {
 			return true
 		}
@@ -672,8 +733,75 @@ type Me struct {
 	Areas map[string][]string `json:"areas,omitempty"`
 }
 
-// Describe is pr's Me.
+// Describe is pr's Me. When the live grants and a manifest changed since
+// differ, it is what both allow: a permission on the whole controller in
+// one and in areas in the other is held in those areas; held in areas in
+// both, in the areas both name.
 func (p *Policy) Describe(pr Principal) Me {
+	gs, also, both := p.grantSets(pr)
+	me := p.describe(pr, gs)
+	if !both {
+		return me
+	}
+	return p.meet(me, p.describe(pr, also))
+}
+
+// meet is what a and b both allow (Describe's lesser).
+func (p *Policy) meet(a, b Me) Me {
+	out := Me{Principal: a.Principal, Roles: []string{}, Permissions: map[string][]string{}}
+	for _, r := range a.Roles {
+		if slices.Contains(b.Roles, r) {
+			out.Roles = append(out.Roles, r)
+		}
+	}
+	scopes := func(m Me, perm string) (all bool, areas []string) {
+		for scope, perms := range m.Permissions {
+			if slices.Contains(perms, perm) {
+				if scope == All {
+					all = true
+				} else {
+					areas = append(areas, scope)
+				}
+			}
+		}
+		return all, areas
+	}
+	for _, perm := range Permissions {
+		aAll, aAreas := scopes(a, perm)
+		bAll, bAreas := scopes(b, perm)
+		switch {
+		case aAll && bAll:
+			out.Permissions[All] = append(out.Permissions[All], perm)
+		case aAll:
+			for _, s := range bAreas {
+				out.Permissions[s] = append(out.Permissions[s], perm)
+			}
+		case bAll:
+			for _, s := range aAreas {
+				out.Permissions[s] = append(out.Permissions[s], perm)
+			}
+		default:
+			for _, s := range aAreas {
+				if slices.Contains(bAreas, s) {
+					out.Permissions[s] = append(out.Permissions[s], perm)
+				}
+			}
+		}
+	}
+	for scope := range out.Permissions {
+		if scope == All {
+			continue
+		}
+		if out.Areas == nil {
+			out.Areas = map[string][]string{}
+		}
+		out.Areas[scope] = append([]string(nil), p.areas[scope]...)
+	}
+	return out
+}
+
+// describe is Me over the grants gs.
+func (p *Policy) describe(pr Principal, gs []Grant) Me {
 	me := Me{Principal: pr.String(), Roles: []string{}, Permissions: map[string][]string{}}
 	held := map[string]map[string]bool{}
 	add := func(scope, perm string) {
@@ -682,7 +810,6 @@ func (p *Policy) Describe(pr Principal) Me {
 		}
 		held[scope][perm] = true
 	}
-	gs := p.grants(pr)
 	for _, g := range gs {
 		for perm := range p.roles[g.Role] {
 			if !areaScoped[perm] || len(g.Areas) == 0 {

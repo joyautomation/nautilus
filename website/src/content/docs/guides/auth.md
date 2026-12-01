@@ -25,10 +25,10 @@ naut run                               # restart it if it was running: auth: is 
 - **What it leaves alone.** Nothing else in the file changes. It refuses a manifest that already has an `auth:` block, and it checks that the result loads before writing it.
 - **Next steps.** Each command prints the next step.
 
-- **Another user, or another role:** `naut auth grant bob supervisor` writes `bob: [supervisor]` into `auth.users` (`--area <area>` to scope it). `naut auth revoke bob supervisor` takes it away again, and a user left with no role is removed. Either keeps the rest of the file, comments included, says what it changed, and refuses a role or area the block doesn't define, naming those there are. `naut users add bob --role supervisor` adds the password and the grant in one step, in a project's checkout. This covers local users; an OIDC name's grant is still an edit of `auth.oidc.users`.
+- **Another user, or another role:** `naut auth grant bob supervisor` writes `bob: [supervisor]` into `auth.users` (`--area <area>` to scope it). `naut auth revoke bob supervisor` takes it away again, and a user left with no role is removed. Either keeps the rest of the file, comments included, says what it changed, and refuses a role or area the block doesn't define, naming those there are. `naut users add bob --role supervisor` adds the password and the grant in one step, in a project's checkout. `--oidc` does the same for an OIDC name in `auth.oidc.users`. Add `--host <controller>` to any of them and the running controller takes the change at once, with no restart (see [Changing a role on a running controller](#changing-a-role-on-a-running-controller)).
 - **A token for a script or VS Code:** `naut users token alice`.
 - **An OPC UA client that writes as itself:** `naut opcua trust <thumbprint> --as scada:operator` (see [OPC UA](#opc-ua)).
-- **Restart `naut run` after a change to `nautilus.yaml`.** The `auth:` block is read at start. Changes to users and tokens (`naut users`) take effect at once.
+- **Restart `naut run` after a change to `nautilus.yaml`.** The `auth:` block is read at start. Changes to users and tokens (`naut users`) take effect at once, and so does a grant or revoke given `--host`.
 
 With `auth:`, every request needs a credential, reads included, unless you set `anonymous: viewer`.
 
@@ -142,6 +142,46 @@ sudo naut users list               # also the OIDC pins
 - **A box user the manifest doesn't name can't sign in.** The file holds credentials only; `auth.users` grants the roles.
 
 A **personal access token** acts as its user, with the user's roles. Scripts and the VS Code extension (`nautilus.token`) use one.
+
+## Changing a role on a running controller
+
+`--host` sends a grant or revoke to the running controller, which applies it to the next request. It sends `NAUTILUS_TOKEN`, which must hold the `users` permission (an administrator's personal access token, or the controller's own token):
+
+```sh
+export NAUTILUS_TOKEN=...                          # naut users token <you> on the box
+naut auth revoke jsmith operator --host plc1      # the manifest here, and plc1 now
+naut auth grant --oidc lee@corp.example viewer --host plc1
+```
+
+- **In a project's checkout** the command edits `nautilus.yaml` as without `--host`, then changes the controller. It prints both. If the controller refuses, it says the manifest changed and the controller did not.
+- **On the box, or anywhere without the project**, it changes the controller only and says so: make the same change in the project, or the next deploy shows a difference (below). A built controller answers the same commands (`/opt/nautilus/current/controller auth revoke jsmith operator --host <its address>`).
+- **What changes:** a local user's grants and an OIDC name's (`auth.oidc.users`). Roles, areas, `anonymous`, `token-role`, service tokens, OPC UA certificates, OIDC groups, `session` and `elevation` still take a restart.
+
+**A revoke takes effect when the command returns.** If it takes away anything the person held, even one role of two:
+
+- every browser session they hold ends, so their next page asks them to sign in again
+- their open live streams and camera views are checked again at once, and close if they may no longer read or view
+- their personal access tokens, OPC UA sessions and subscriptions, ack links and push subscriptions are judged against the new grants at their next use (an OPC UA subscription within its next sweep, 100 ms by default)
+
+A grant that only adds ends nothing.
+
+**Where it is kept.** The controller writes the change to `live-grants.json` beside the users file (same directory, mode 0600, controller-owned). Each entry holds the person's whole grant list and the manifest's list it replaced. When the controller starts, it holds each entry against the manifest it was built with:
+
+| The manifest says | What applies | Journal |
+| --- | --- | --- |
+| the same as the live change (it reached git and was deployed) | the manifest's; the entry is dropped | `auth.grants-reconciled` |
+| what the live change replaced (an older build) | the live change | `auth.grants-kept` |
+| something else (git changed since) | the **lesser** of the two: only what both allow | `auth.grants-differ` |
+
+A difference raises the `nautilus.live-grants` system alarm until someone settles it. `naut auth status --host <controller>` lists every entry, and for a difference names both lists and the command that settles it: `naut auth reset <name> --host <controller>`, which takes the manifest's grants. A grant to that person is refused until then (their live list alone may hold more than the lesser does). A revoke is allowed and keeps the lesser.
+
+**A revoke never comes back by accident.** A restart on a manifest that still grants the role keeps it revoked. Once a deploy carries the revoke, the entry is dropped and the manifest rules again: deploying an older build after that (a rollback) brings back what that build grants, as it would without live changes. If `live-grants.json` cannot be read (bad JSON, open to other users, not the controller's own), no local user and no OIDC name holds any role until it is fixed and the controller restarted: the alarm stands and the journal says `auth.live-grants-unavailable`. OIDC groups, service tokens and `NAUTILUS_TOKEN` keep working, so an administrator can still get in.
+
+**Who may change what.** A grant gives only a role whose permissions the giver holds: a custom role with `users` and little else can't make anyone an administrator. A revoke that would leave no one able to manage users (no user, OIDC name or group, service token or `NAUTILUS_TOKEN` with `users`) is refused, since no deploy would undo it.
+
+**The journal** records each change as `auth.grant`, `auth.revoke` or `auth.reset`. The row is under who sent it (`token`, `user:<name>`), with the target `user:<name>` or `oidc:<name>`. Its detail holds the role, and the answer holds the grants before and after, and how many sessions ended.
+
+**Not yet on a redundant pair.** A controller with `redundancy:` refuses a grant or revoke: its partner would not see it, and a takeover would bring a revoked role back. Change the manifest and deploy it to both controllers. A box made redundant after a live change raises the `nautilus.live-grants` alarm, and takes `naut auth reset` to settle each entry.
 
 ## Browser sign-in
 
@@ -381,6 +421,7 @@ Every command write is journalled, written or refused: action `tag.write`, sourc
 - **Not with the Kubernetes Lease mode.** Its replicas share no operator log, so `auth.oidc` is refused with `redundancy:` without `peers:`.
 - **During an election** a controller that knows no leader refuses a new sign-in (`503`, try again shortly). Sessions it issued still work there and can be signed out. If it then leads again without ever having seen another leader, those sessions carry on: no failover happened as far as it knows.
 - **`naut users signout` reaches one box.** Sessions live on the leader, so run it there.
+- **A role change needs a deploy.** `naut auth grant` and `revoke` with `--host` are refused on a pair for now (see [Changing a role on a running controller](#changing-a-role-on-a-running-controller)): change the manifest and deploy it to both controllers.
 - **Sign-out needs the leader.** If no leader is reachable, signing out can't revoke the session. It ends at the next failover or when it expires.
 - **A standby never reads for a browser.** A browser's read reaching a standby gets the same `503` with the leader's address, even for `/api/cluster` and `/api/history`, which the standby otherwise answers itself.
 - **A view of both controllers** (each one's `/api/cluster`, read from one page) needs a token or `anonymous: viewer`: a browser's session cookie belongs to one controller and is never sent to the other.

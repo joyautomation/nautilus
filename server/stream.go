@@ -784,8 +784,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	// may read (readgate.go): checked once now it is registered (a session
 	// ended since the gate checked it is not one endSessionStreams could
 	// see), then every streamRecheck.
+	// A role changed on the running controller (#1568) re-checks at once.
 	var recheck <-chan time.Time
+	var changed <-chan struct{}
 	if s.policy != nil {
+		changed = s.grantsWake.C()
 		if !s.streamMayRead(r) {
 			return
 		}
@@ -800,6 +803,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-c.done:
 			return
+		case <-changed:
+			changed = s.grantsWake.C()
+			if !s.streamMayRead(r) {
+				return
+			}
 		case <-recheck:
 			if !s.streamMayRead(r) {
 				return

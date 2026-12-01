@@ -22,6 +22,10 @@ func (s *Server) wireUsers(o *Options) {
 				s.oidcIssuer, s.oidcPair = o.OIDCIssuer, o.SessionLog != nil
 			}
 		}
+		if s.policy != nil {
+			// the role grants changed live (#1568), before any request
+			s.wireLiveGrants()
+		}
 		u.OnChange(s.journalUsersChange)
 		u.OnHealth(s.journalUsersHealth)
 		// What changed while the controller was stopped: first, so an

@@ -46,6 +46,9 @@ import "os"
 //   - link_replay_applied: a committed ack naming a spent ack link is applied again (#715);
 //   - link_spent_unchecked: an ack link already used is not refused before it is proposed or applied (#715);
 //   - link_ignores_standing: an ack link acts for a user who is not enabled or not in the users file (#715);
+//   - revoke_keeps_sessions: a role taken away on the running controller leaves the person's browser sessions open (#1568);
+//   - grant_beyond_giver: a live grant gives a role allowing what its giver does not hold (#1568);
+//   - revoke_last_users: a live revoke takes the users permission from the last who holds it (#1568);
 //   - link_sign_in_ignored: ack-from-notification: sign-in lets the link alone acknowledge (#715);
 //   - link_needs_write_rule: an ack link without an auth: block needs NAUTILUS_TOKEN too (#715);
 //   - link_not_forwarded: a standby answers an ack link itself instead of forwarding it to the leader (#715);

@@ -45,7 +45,12 @@ const (
 // one missing here. With an auth: block, an action missing here is
 // refused.
 var actionPerm = map[string]string{
-	"tag.write":             PermWrite,
+	"tag.write": PermWrite,
+	// role grants changed on the running controller (#1568): managing
+	// who may do what, elevated
+	"auth.grant":            auth.Users,
+	"auth.revoke":           auth.Users,
+	"auth.reset":            auth.Users,
 	"push.subscribe":        auth.Read, // any person who may read may be paged; read-gated per alarm at send
 	"push.unsubscribe":      auth.Read,
 	"camera.view":           auth.Camera, // watching a camera live (#724)

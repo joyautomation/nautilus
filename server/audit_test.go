@@ -284,6 +284,11 @@ func auditRows() []auditRow {
 		ckHdr["Cookie"], ckHdr["Origin"] = c.Name+"="+c.Value, "http://localhost"
 		return srv
 	}
+	// the live role change rows (#1568): NAUTILUS_TOKEN, an administrator
+	liveHdr := map[string]string{"Authorization": "Bearer " + liveAdmin}
+	liveSrv := func(t *testing.T) *Server {
+		return liveServer(t, t.TempDir(), liveSettings(), map[string]string{}, Options{})
+	}
 	// the camera snapshot purge rows: akhan (an engineer: config) signs in
 	camHdr := map[string]string{}
 	camSrv := func(t *testing.T) *Server {
@@ -363,6 +368,25 @@ func auditRows() []auditRow {
 		{name: "camera ptz stop with no credential", pattern: "POST /api/cameras/{id}/ptz/stop", server: ptzSrv, person: true,
 			method: "POST", path: "/api/cameras/dome/ptz/stop",
 			action: "camera.ptz-stop", target: "", user: "anonymous", source: "api", result: "refused"},
+		{name: "live grant", pattern: "POST /api/auth/grant", server: liveSrv, person: true, header: liveHdr,
+			method: "POST", path: "/api/auth/grant", body: `{"name":"ghost","role":"viewer"}`,
+			action: "auth.grant", target: "user:ghost", user: "token", source: "api", result: "ok"},
+		{name: "live grant with no credential", pattern: "POST /api/auth/grant", server: liveSrv, person: true,
+			method: "POST", path: "/api/auth/grant", body: `{"name":"ghost","role":"viewer"}`,
+			action: "auth.grant", target: "", user: "anonymous", source: "api", result: "refused"},
+		{name: "live revoke", pattern: "POST /api/auth/revoke", server: liveSrv, person: true, header: liveHdr,
+			method: "POST", path: "/api/auth/revoke", body: `{"name":"jsmith","role":"operator"}`,
+			action: "auth.revoke", target: "user:jsmith", user: "token", source: "api", result: "ok"},
+		{name: "live revoke with no credential", pattern: "POST /api/auth/revoke", server: liveSrv, person: true,
+			method: "POST", path: "/api/auth/revoke", body: `{"name":"jsmith","role":"operator"}`,
+			action: "auth.revoke", target: "", user: "anonymous", source: "api", result: "refused"},
+		{name: "live reset", pattern: "POST /api/auth/reset", server: liveSrv, person: true, header: liveHdr,
+			prep:   func(t *testing.T, s *Server) { liveChange(t, s, "revoke", `{"name":"akhan","role":"engineer"}`) },
+			method: "POST", path: "/api/auth/reset", body: `{"name":"akhan"}`,
+			action: "auth.reset", target: "user:akhan", user: "token", source: "api", result: "ok"},
+		{name: "live reset with no credential", pattern: "POST /api/auth/reset", server: liveSrv, person: true,
+			method: "POST", path: "/api/auth/reset", body: `{"name":"akhan"}`,
+			action: "auth.reset", target: "", user: "anonymous", source: "api", result: "refused"},
 		{name: "camera snapshot purge", pattern: "POST /api/camera-snapshots/purge", server: camSrv, person: true, header: camHdr,
 			method: "POST", path: "/api/camera-snapshots/purge", body: `{"all":true}`,
 			action: "camera.snapshot-purge", target: "camera-snapshots", user: "user:akhan", source: "hmi", result: "ok"},

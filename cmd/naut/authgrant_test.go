@@ -158,7 +158,7 @@ func TestAuthGrantRefuses(t *testing.T) {
 		{"an unknown area", grantManifest, []string{"grant", "alice", "operator", "--area", "yard"}, `no area "yard": the areas are receiving`},
 		{"a name naut users refuses", grantManifest, []string{"grant", "al ice", "operator"}, "al ice"},
 		{"a role that is not a plain name", grantManifest, []string{"grant", "alice", "op: x"}, "not a plain name"},
-		{"a role the user does not hold", grantManifest, []string{"revoke", "akhan", "operator"}, "akhan holds no operator grant to revoke (holds: [engineer])"},
+		{"a role the user does not hold", grantManifest, []string{"revoke", "akhan", "operator"}, "akhan holds no operator grant to revoke in auth.users (holds: [engineer])"},
 		{"inline users", "name: line1\ntasks:\n  - program: main.st\n    scan: 100ms\nauth:\n  users: {akhan: [engineer]}\n", []string{"grant", "alice", "operator"}, "write it that way and run again"},
 		{"no role given", grantManifest, []string{"grant", "alice"}, "takes a user's name and a role"},
 	} {
@@ -216,7 +216,7 @@ func TestUsersAddWithARoleOnABuiltController(t *testing.T) {
 	var out, errb strings.Builder
 	code := usersMain([]string{"--state-dir", state, "add", "carol", "--role", "viewer"}, func(string) (*project.Manifest, string, error) { return m, "", nil },
 		false, func(string) string { return "" }, strings.NewReader("hunter22\n"), &out, &errb)
-	if code != 1 || !strings.Contains(errb.String(), "naut auth grant <name> <role>, then deploy") {
+	if code != 1 || !strings.Contains(errb.String(), "give --host <controller> too") {
 		t.Errorf("--role on a built controller: %d %s", code, errb.String())
 	}
 }

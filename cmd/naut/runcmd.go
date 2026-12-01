@@ -967,7 +967,7 @@ const runStopTimeout = 5 * time.Second
 func systemAlarms(proj *project.Project, pair *pairMember, srv *atomic.Pointer[server.Server]) []project.SystemAlarm {
 	sys := []project.SystemAlarm{auditAlarm(srv)}
 	if proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()) {
-		sys = append(sys, usersAlarm(srv))
+		sys = append(sys, usersAlarm(srv), liveGrantsAlarm(srv))
 	}
 	if proj.Alarms != nil && proj.Alarms.Channels != nil && proj.Alarms.Channels.Push != nil {
 		sys = append(sys, pushHeldAlarm(srv))
@@ -1054,6 +1054,27 @@ func usersAlarm(srv *atomic.Pointer[server.Server]) project.SystemAlarm {
 		Active: func() bool {
 			s := srv.Load()
 			return s != nil && s.UsersFileDown()
+		},
+	}
+}
+
+// LiveGrantsAlarmID is the system alarm raised while the role grants
+// changed on the running controller need a person (#1568): their file
+// cannot be read, or a name's live grants and the manifest differ.
+const LiveGrantsAlarmID = "nautilus.live-grants"
+
+// liveGrantsAlarm is the live grants' system alarm.
+func liveGrantsAlarm(srv *atomic.Pointer[server.Server]) project.SystemAlarm {
+	return project.SystemAlarm{
+		Def: alarm.Def{
+			ID: LiveGrantsAlarmID, Tag: "__nautilus.live-grants",
+			Name:     "Role grants changed on this controller need attention: the manifest differs (the lesser applies) or their file cannot be read (naut auth status)",
+			Priority: alarm.Medium, Class: "system",
+			AckRequired: true, AutoClear: true,
+		},
+		Active: func() bool {
+			s := srv.Load()
+			return s != nil && s.LiveGrantsTrouble()
 		},
 	}
 }
