@@ -264,6 +264,9 @@ func (p *Parser) parseFunctionBlock() (*FunctionBlockDecl, error) {
 	if err != nil {
 		return nil, fmt.Errorf("line %d: FUNCTION_BLOCK: expected a name, got %s", nameTok.Line, nameTok.describe())
 	}
+	if err := p.ooFunctionBlockHeaderErr(nameTok); err != nil {
+		return nil, err
+	}
 	fb := &FunctionBlockDecl{Name: nameTok.Literal, Pos: tokPos(startTok)}
 	for p.peek().Type != TokenEndFunctionBlock && p.peek().Type != TokenEOF {
 		switch {
@@ -509,6 +512,9 @@ func (p *Parser) parseTypeExpr() (TypeExpr, error) {
 	case TokenLParen:
 		return p.parseEnumType()
 	}
+	if err := p.ooTypeErr(); err != nil {
+		return nil, err
+	}
 	// A scalar or named type: consume a single identifier-like token.
 	tok := p.advance()
 	name := strings.ToUpper(tok.Literal)
@@ -666,6 +672,9 @@ func (p *Parser) parseStatement() (Statement, error) {
 		}
 		if p.atEndRegion() {
 			return nil, fmt.Errorf("line %d: END_REGION without a matching REGION", p.peek().Line)
+		}
+		if err := p.ooStatementErr(); err != nil {
+			return nil, err
 		}
 		return p.parseAssignOrCall()
 	case TokenCaret:
@@ -1320,6 +1329,9 @@ func (p *Parser) continuePostfix(expr Expression) (Expression, error) {
 	for {
 		switch p.peek().Type {
 		case TokenCaret:
+			if err := ooCaretErr(expr, p.peek()); err != nil {
+				return nil, err
+			}
 			return nil, derefErr(p.advance())
 		case TokenDot:
 			p.advance()
