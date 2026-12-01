@@ -316,7 +316,7 @@ func TestBlockRefusals(t *testing.T) {
 // project with several tasks (each task has its own copy); with one task
 // it reads the tags DB.
 func TestTagInABlockWithSeveralTasks(t *testing.T) {
-	lib := "FUNCTION_BLOCK H\nVAR_EXTERNAL A : INT; END_VAR\nA := 1;\nEND_FUNCTION_BLOCK\n"
+	lib := "FUNCTION_BLOCK H\nVAR_INPUT x : INT; END_VAR\nVAR_EXTERNAL A : INT; END_VAR\nA := 1;\nEND_FUNCTION_BLOCK\n"
 	prog := "PROGRAM P\nVAR h : H; END_VAR\nh();\nEND_PROGRAM\n"
 	out, diags := writePOU(t, prog, lib)
 	if len(diags) > 0 {
@@ -362,7 +362,7 @@ func TestBlockDeclaredTwiceDifferently(t *testing.T) {
 
 // TestBlockNameCollides: a block's name is claimed like every other.
 func TestBlockNameCollides(t *testing.T) {
-	_, diags := writePOU(t, "PROGRAM P\nVAR h : P_DB; END_VAR\nh();\nEND_PROGRAM\n", "FUNCTION_BLOCK P_DB\nEND_FUNCTION_BLOCK\n")
+	_, diags := writePOU(t, "PROGRAM P\nVAR h : P_DB; END_VAR\nh();\nEND_PROGRAM\n", "FUNCTION_BLOCK P_DB\nVAR_INPUT x : INT; END_VAR\nEND_FUNCTION_BLOCK\n")
 	if len(diags) == 0 || !strings.Contains(diags[0].Message, `block "naut_P_DB"`) {
 		t.Errorf("collision: %v", diags)
 	}
@@ -418,4 +418,32 @@ func TestCountersInBlocksAndBindings(t *testing.T) {
 		"\t\"naut_Tags\".B := #h.cnt.QU;\n",
 		"\t#c.CTU(CU := \"naut_Tags\".B, R := #c.R, PV := #c.PV);\n\t#n := "+wrap("#c.CV")+";\n",
 		"\t#c.CTU(CU := \"naut_Tags\".B, R := #c.R, PV := #c.PV);\n\t\"naut_Tags\".A := "+wrap("#c.CV")+";\n\t\"naut_Tags\".B := #c.QU;\n")
+}
+
+// TestAFunctionBlockWithNoVariablesIsAGap: TIA refuses to import an FB
+// whose interface is empty ("A structure without components is not
+// allowed", #1305 bench window), so the writer refuses it at check time
+// as its own gap; an FB with one input is written.
+func TestAFunctionBlockWithNoVariablesIsAGap(t *testing.T) {
+	lib := "FUNCTION_BLOCK E\nVAR_INPUT x : INT; END_VAR\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK G\nEND_FUNCTION_BLOCK\n"
+	_, diags := writePOU(t, "PROGRAM P\nVAR e : E; g : G; END_VAR\ne(x := A);\ng();\nEND_PROGRAM\n", lib)
+	var got []string
+	for _, d := range diags {
+		if d.Rule == "siemens/var" {
+			got = append(got, d.Message)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "FUNCTION_BLOCK G") || !strings.Contains(got[0], "a FUNCTION_BLOCK with no inputs, outputs, in-outs or statics yet (#1305)") {
+		t.Fatalf("siemens/var diagnostics = %q, want one for G", got)
+	}
+	// VAR_EXTERNAL alone names the tags DB: the FB's interface is still empty.
+	_, diags = writePOU(t, "PROGRAM P\nVAR k : K; END_VAR\nk();\nEND_PROGRAM\n", "FUNCTION_BLOCK K\nVAR_EXTERNAL A : INT; END_VAR\nA := 1;\nEND_FUNCTION_BLOCK\n")
+	if len(diags) != 1 || diags[0].Rule != "siemens/var" || !strings.Contains(diags[0].Message, "FUNCTION_BLOCK K") {
+		t.Fatalf("VAR_EXTERNAL only: %v", diags)
+	}
+	out, diags := writePOU(t, "PROGRAM P\nVAR e : E; END_VAR\ne(x := A);\nEND_PROGRAM\n", lib)
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	fileOf(t, out, "naut_E.scl")
 }

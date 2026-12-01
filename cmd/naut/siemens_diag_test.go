@@ -173,3 +173,29 @@ func TestSiemensDiagReadsThePasswordFromAFile(t *testing.T) {
 		t.Fatalf("a missing file must name the variable: %v", err)
 	}
 }
+
+// TestSiemensServeAndDiagRefuseAnUnreadableManifest: a nautilus.yaml that
+// is there but cannot be read (here a directory) is an error, not "no
+// project": serve would otherwise run without the project's auth: block.
+// Only a missing manifest means no project.
+func TestSiemensServeAndDiagRefuseAnUnreadableManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "nautilus.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pin := strings.Repeat("ab", 32)
+	if _, err := resolveSiemensDiag(siemensDiagConfig{count: 5}, "192.0.2.10", "naut", pin, dir, pw); err == nil || !strings.Contains(err.Error(), "nautilus.yaml") {
+		t.Errorf("diag: err = %v, want the manifest's read error", err)
+	}
+	if _, err := resolveSiemensServe("192.0.2.10", "naut", pin, dir, nil, 10*time.Millisecond, "127.0.0.1:0", pw); err == nil || !strings.Contains(err.Error(), "nautilus.yaml") {
+		t.Errorf("serve: err = %v, want the manifest's read error", err)
+	}
+	// No manifest at all is still no project.
+	none := t.TempDir()
+	if _, err := resolveSiemensDiag(siemensDiagConfig{count: 5}, "192.0.2.10", "naut", pin, none, pw); err != nil {
+		t.Errorf("diag with no manifest: %v", err)
+	}
+	if _, err := resolveSiemensServe("192.0.2.10", "naut", pin, none, nil, 10*time.Millisecond, "127.0.0.1:0", pw); err != nil {
+		t.Errorf("serve with no manifest: %v", err)
+	}
+}

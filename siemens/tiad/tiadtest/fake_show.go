@@ -43,7 +43,9 @@ func (f *Fake) show(r *http.Request) (any, *failure) {
 			name = b.group + "/" + b.name
 		}
 		f.shown = append(f.shown, name)
-		return tiad.Shown{Block: b.name, Type: b.kind, Number: b.number, Group: b.group}, nil
+		// Openness's own type name, as the agent's Show.cs answers
+		// (GlobalDB for a data block, not DB).
+		return tiad.Shown{Block: b.name, Type: layoutType(b), Number: b.number, Group: b.group}, nil
 	}
 	return nil, fail(http.StatusNotFound, tiad.KindNotFound, "no program block %q in %s", req.Block, s.project)
 }

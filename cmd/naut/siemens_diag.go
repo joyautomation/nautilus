@@ -99,7 +99,7 @@ func resolveSiemensDiag(c siemensDiagConfig, host, user, pin, projectDir string,
 	c.password = pass
 	if projectDir != "" {
 		m, err := project.ReadManifest(os.DirFS(projectDir), "")
-		if err != nil && !errors.Is(err, os.ErrNotExist) && !strings.Contains(err.Error(), "no nautilus.yaml") {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return c, err
 		}
 		if err == nil {

@@ -233,10 +233,20 @@ func siemensShow(ctx context.Context, o siemensShowOptions) int {
 	if r.Group != "" {
 		where = "group " + r.Group
 	}
-	say("TIA Portal's editor shows %s [%s%d], in %s", r.Block, r.Type, r.Number, where)
+	say("TIA Portal's editor shows %s [%s%d], in %s", r.Block, shownKind(r.Type), r.Number, where)
 	say("  %s stays open in TIA (session %s); close it with naut siemens show --close before verify or deploy", saved, open.ID)
 	if o.online {
 		say("  it stays online until then: --close takes it offline first")
 	}
 	return 0
+}
+
+// shownKind is a shown block's kind as compare and verify label it:
+// Openness's type name for a data block (GlobalDB, InstanceDB, ArrayDB)
+// reads DB, so one block has one label ("naut_Tags [DB1]").
+func shownKind(typ string) string {
+	if tiad.IsDataBlock(typ) {
+		return "DB"
+	}
+	return typ
 }
