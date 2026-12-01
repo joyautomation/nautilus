@@ -28,6 +28,21 @@ means pursued in the parity batch and **not available yet**.
 | Library manager, `.library` files | not available. A project's reusable blocks live in `lib/`; share them between projects by copying files or vendoring with git | Declined for now, [#193](https://github.com/joyautomation/nautilus/issues/193) |
 | Online force | **Force…** in VS Code on any identifier or diagram element, a forces list in the status bar and the Live Values panel; see [Forcing](/guides/forcing/) | Today, [#192](https://github.com/joyautomation/nautilus/issues/192) |
 
+## Object-oriented ST
+
+nautilus has `STRUCT EXTENDS` and nothing else of the object-oriented
+extension yet. `naut check` names each of these and points at
+[#713](https://github.com/joyautomation/nautilus/issues/713), which also
+tracks reading a Codesys project exported as PLCopen XML.
+
+| Codesys | nautilus | Status |
+| --- | --- | --- |
+| `STRUCT EXTENDS` | the same | Today, [#1458](https://github.com/joyautomation/nautilus/issues/1458) |
+| `METHOD`, `PROPERTY`, `THIS^`, `SUPER^` | not available: the logic goes in the function block's body or in a `FUNCTION` | Planned, [#713](https://github.com/joyautomation/nautilus/issues/713) |
+| `FUNCTION_BLOCK … EXTENDS`, `ABSTRACT`, `FINAL` | not available | Planned, [#713](https://github.com/joyautomation/nautilus/issues/713) |
+| `INTERFACE`, `IMPLEMENTS` | not available | Planned, [#713](https://github.com/joyautomation/nautilus/issues/713) |
+| `POINTER TO`, `REFERENCE TO`, `REF_TO`, `^` | not available: use the variable directly, or `VAR_IN_OUT` | Planned for the common patterns, [#713](https://github.com/joyautomation/nautilus/issues/713) |
+
 ## SFC
 
 nautilus SFC is the IEC textual form (`STEP`, `TRANSITION`, `ACTION`), and
