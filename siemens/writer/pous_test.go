@@ -419,3 +419,26 @@ func TestCountersInBlocksAndBindings(t *testing.T) {
 		"\t#c.CTU(CU := \"naut_Tags\".B, R := #c.R, PV := #c.PV);\n\t#n := "+wrap("#c.CV")+";\n",
 		"\t#c.CTU(CU := \"naut_Tags\".B, R := #c.R, PV := #c.PV);\n\t\"naut_Tags\".A := "+wrap("#c.CV")+";\n\t\"naut_Tags\".B := #c.QU;\n")
 }
+
+// TestAFunctionBlockWithNoVariablesIsAGap: TIA refuses to import an FB
+// whose interface is empty ("A structure without components is not
+// allowed", #1305 bench window), so the writer refuses it at check time
+// as its own gap; an FB with one input is written.
+func TestAFunctionBlockWithNoVariablesIsAGap(t *testing.T) {
+	lib := "FUNCTION_BLOCK E\nVAR_INPUT x : INT; END_VAR\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK G\nEND_FUNCTION_BLOCK\n"
+	_, diags := writePOU(t, "PROGRAM P\nVAR e : E; g : G; END_VAR\ne(x := A);\ng();\nEND_PROGRAM\n", lib)
+	var got []string
+	for _, d := range diags {
+		if d.Rule == "siemens/var" {
+			got = append(got, d.Message)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "FUNCTION_BLOCK G") || !strings.Contains(got[0], "a FUNCTION_BLOCK with no variables yet (#1305)") {
+		t.Fatalf("siemens/var diagnostics = %q, want one for G", got)
+	}
+	out, diags := writePOU(t, "PROGRAM P\nVAR e : E; END_VAR\ne(x := A);\nEND_PROGRAM\n", lib)
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	fileOf(t, out, "naut_E.scl")
+}
