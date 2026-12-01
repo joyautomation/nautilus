@@ -394,32 +394,36 @@ func (s *Store) Err() error {
 // naut users token issued a moment ago works at once, as it says, not at
 // the next poll.
 func (s *Store) TokenUser(token string) (string, bool) {
-	if u, ok := s.Current().TokenUser(token); ok {
+	f := s.Current()
+	if u, ok := f.TokenUser(token); ok {
 		return u, true
 	}
-	if s.ReloadOnMiss() {
+	if s.ReloadOnMiss(f) {
 		return s.Current().TokenUser(token)
 	}
 	return "", false
 }
 
 // ReloadOnMiss re-reads the files (Reload: a stat of each when nothing
-// changed) for a credential they did not know, at most once per
-// missReloadEvery, and reports whether what is served changed, so the
-// caller looks again.
-func (s *Store) ReloadOnMiss() bool {
+// changed) for a credential seen (the file the caller looked in) did not
+// know, at most once per missReloadEvery, and reports whether what is
+// served now is another file than seen, so the caller looks again (also
+// when Run's poll read the change first). The interval is shared: a flood
+// of unknown credentials can hold a real new one to the next poll (a
+// second), never more; and when the file did change, a password check
+// hashes once more, at most four times a second.
+func (s *Store) ReloadOnMiss(seen *File) bool {
 	s.missMu.Lock()
 	if now := time.Now(); now.Sub(s.lastMiss) >= missReloadEvery {
 		s.lastMiss = now
 	} else {
 		s.missMu.Unlock()
-		return false
+		return s.Current() != seen
 	}
 	s.missMu.Unlock()
 	s.missReloads.Add(1)
-	before := s.Current()
 	s.Reload()
-	return s.Current() != before
+	return s.Current() != seen
 }
 
 // seenRecord is the controller's record of what it last saw: the users

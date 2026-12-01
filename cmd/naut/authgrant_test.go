@@ -21,9 +21,11 @@ tasks:
 auth:
   users:                     # viewer < operator < ...
     akhan: [engineer]        # the integrator
+      # (a note under akhan)
     jsmith:
       - operator
       - {role: lead, areas: [receiving]}
+      # (a note under jsmith)
   areas:
     receiving: { tags: [RCV_*] }
   roles:
@@ -77,8 +79,15 @@ func TestAuthGrantAndRevoke(t *testing.T) {
 	if !p.Can(auth.User("jsmith"), auth.Force, "RCV_1").Allowed || p.Can(auth.User("jsmith"), auth.Force, "TANK_1").Allowed {
 		t.Error("jsmith's engineer grant is not on receiving only")
 	}
+	// carol's line comment survives her next grant
+	s := readManifestText(t, dir)
+	os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(strings.Replace(s, "carol: [supervisor]", "carol: [supervisor] # oncall", 1)), 0o644)
+	if code, _, errs := nautAuth("grant", "carol", "viewer", "--project", dir); code != 0 || !strings.Contains(readManifestText(t, dir), "carol: [supervisor, viewer]  # oncall") {
+		t.Errorf("a grant lost the user's line comment: %d %s\n%s", code, errs, readManifestText(t, dir))
+	}
+	nautAuth("revoke", "carol", "viewer", "--project", dir)
 	text := readManifestText(t, dir)
-	for _, keep := range []string{"name: line1   # the line", "# who may do what", "users:                     # viewer < operator < ...", "akhan: [engineer]        # the integrator", "  # session: 12h"} {
+	for _, keep := range []string{"      # (a note under akhan)", "      # (a note under jsmith)", "name: line1   # the line", "# who may do what", "users:                     # viewer < operator < ...", "akhan: [engineer]        # the integrator", "  # session: 12h"} {
 		if !strings.Contains(text, keep) {
 			t.Errorf("lost %q:\n%s", keep, text)
 		}

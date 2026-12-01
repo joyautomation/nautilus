@@ -461,3 +461,29 @@ func TestStoreReloadsOnAMissAtMostFourTimesASecond(t *testing.T) {
 		t.Errorf("after the interval a miss does not re-read the files again: %d", s.missReloads.Load()-before)
 	}
 }
+
+// When Run's poll read the change before the miss's own re-read, the miss
+// still looks again: what is served is another file than the one the
+// caller looked in (#1574 review).
+func TestReloadOnMissAfterThePollGotThereFirst(t *testing.T) {
+	cheap(t)
+	path := filepath.Join(stateDir(t), FileName)
+	f := New()
+	f.Add("jsmith", "hunter22")
+	f.Save(path, "opsadmin")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := s.Current()
+	if err := Update(path, "opsadmin", func(f *File) error { _, _, err := f.NewToken("jsmith"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	s.Reload() // the poll
+	if !s.ReloadOnMiss(seen) {
+		t.Error("a miss after the poll read the change does not look again")
+	}
+	if s.ReloadOnMiss(s.Current()) {
+		t.Error("a miss with nothing changed says to look again")
+	}
+}

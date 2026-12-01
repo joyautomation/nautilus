@@ -160,7 +160,7 @@ func (p *userGrantEdit) write(authK, authV *yaml.Node, key string) error {
 	case !blockMapping(usersV):
 		return fmt.Errorf("%s: auth.users (line %d) is not written as a block (one user per line), so a command cannot edit it: write it that way and run again", e.path, usersK.Line)
 	}
-	nameK, _ := child(usersV, key)
+	nameK, nameV := child(usersV, key)
 	if nameK == nil {
 		return e.insertUnder(usersK, usersV, []string{entry})
 	}
@@ -174,7 +174,25 @@ func (p *userGrantEdit) write(authK, authV *yaml.Node, key string) error {
 		}
 		return nil
 	}
-	return e.replaceLines(from, to, strings.Repeat(" ", nameK.Column-1)+entry+e.nl)
+	return e.replaceLines(from, to, strings.Repeat(" ", nameK.Column-1)+entry+e.lineComment(nameK, nameV)+e.nl)
+}
+
+// lineComment is the " # ..." a key's own line ends in (its user's note,
+// kept when the entry is rewritten), "" when none. Only a value that ends
+// on the key's line carries one there; a "#" inside a quoted key is not
+// taken for one.
+func (e *manifestEdit) lineComment(k, v *yaml.Node) string {
+	lines := bytes.SplitAfter(e.raw, []byte("\n"))
+	if k.Line < 1 || k.Line > len(lines) {
+		return ""
+	}
+	l := strings.TrimRight(string(lines[k.Line-1]), "\r\n")
+	for _, c := range []string{k.LineComment, v.LineComment} {
+		if c != "" && strings.HasPrefix(c, "#") && strings.HasSuffix(l, c) {
+			return "  " + c
+		}
+	}
+	return ""
 }
 
 // entryEnd is the last line of the mapping entry whose key is k: its own
@@ -190,6 +208,9 @@ func (e *manifestEdit) entryEnd(k *yaml.Node) int {
 		}
 		if len(l)-len(strings.TrimLeft(l, " ")) <= k.Column-1 {
 			break
+		}
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue // a comment line is kept unless more of the entry follows it
 		}
 		end = i + 1
 	}

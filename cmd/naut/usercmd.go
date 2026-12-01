@@ -304,11 +304,15 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 	fmt.Fprintf(stderr, "%s: %s %s\n", path, cmd, name)
 	if grant != nil {
 		if err := grant.save(); err != nil {
-			return fail(fmt.Errorf("%s is added, but the role is not: %w (run naut auth grant %s %s)", name, err, name, *role))
+			again := "naut auth grant " + name + " " + *role
+			if len(areas) > 0 {
+				again += " --area " + strings.Join(areas, ",")
+			}
+			return fail(fmt.Errorf("%s is added, but the role is not: %w (run %s)", name, err, again))
 		}
 		reportUserGrant(stderr, grant)
 		if !grant.noop {
-			fmt.Fprintf(stderr, "Next: %s\n", restartNote)
+			fmt.Fprintf(stderr, "Next: %s; then %s signs in at /signin on the controller (over HTTPS, or from its own loopback)\n", restartNote, name)
 		}
 		return 0
 	}
