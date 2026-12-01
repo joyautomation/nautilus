@@ -14,6 +14,7 @@ import (
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/siemens/live"
+	"github.com/joyautomation/nautilus/siemens/webapi/webapitest"
 )
 
 const siemensManifestYAML = `tags:
@@ -117,13 +118,13 @@ func TestSiemensProjectErrors(t *testing.T) {
 	for _, tc := range []struct{ name, extra, want string }{
 		{"both password keys", "  password-env: A\n  password-file: /x\n", "password-env and password-file are both set"},
 		{"too fast", "  tag-classes: { slow: ['*'] }\n  scan-classes: { slow: 50ms }\n", "not measured"},
-		{"writable", "", ""},
+		{"writable", "", ""}, // TIME: its write encoding is not measured
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := siemensProject("192.0.2.10", tc.extra)
 			if tc.name == "writable" {
-				files["siemens_manifest.yaml"] = &fstest.MapFile{Data: []byte(siemensManifestYAML + "  - { name: Alarm, symbol: '\"Tags\".A', type: BOOL, writable: true }\n")}
-				tc.want = "#1500 PR5"
+				files["siemens_manifest.yaml"] = &fstest.MapFile{Data: []byte(siemensManifestYAML + "  - { name: Alarm, symbol: '\"Tags\".A', type: TIME, writable: true }\n")}
+				tc.want = "writable: true on a TIME"
 			}
 			if tc.name == "too fast" {
 				// scan-classes appears twice: drop the first.
@@ -135,6 +136,47 @@ func TestSiemensProjectErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// End to end: a project whose manifest has a writable tag runs, and the
+// program's output reaches the CPU; reassert-on-reconnect reaches the
+// driver.
+func TestSiemensProjectWritesTheCPU(t *testing.T) {
+	cpu := webapitest.New()
+	cpu.Users["naut"] = webapitest.User{Password: "pw", Permissions: []string{"read_value", "write_value", "read_diagnostics"}}
+	cpu.Put(`"Tags".Level`, &webapitest.Var{Datatype: "real", Value: 11.0})
+	cpu.Put(`"Tags".Count`, &webapitest.Var{Datatype: "int", Value: 1})
+	cpu.Put(`"Tags".A`, &webapitest.Var{Datatype: "bool", Value: false})
+	url, cert := cpu.Start(t)
+	t.Setenv("NAUTILUS_SIEMENS_WEB_PASSWORD_NAUT", "pw")
+	files := siemensProject(url, "  reassert-on-reconnect: false\n")
+	files["nautilus.yaml"].Data = []byte(strings.Replace(string(files["nautilus.yaml"].Data), pin, cert, 1))
+	files["siemens_manifest.yaml"] = &fstest.MapFile{Data: []byte(siemensManifestYAML + "  - { name: Alarm, symbol: '\"Tags\".A', type: BOOL, writable: true }\n")}
+	p, err := Load(files, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := p.Runtime.Driver.(*live.Driver)
+	if got := drv.OutputNames(); len(got) != 1 || got[0] != "Alarm" {
+		t.Fatalf("outputs %v", got)
+	}
+	if drv.ReassertOnReconnect() {
+		t.Fatal("reassert-on-reconnect: false did not reach the driver")
+	}
+	rt, err := runtime.New(p.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv.Start(context.Background())
+	defer drv.Stop()
+	deadline := time.Now().Add(10 * time.Second)
+	for cpu.Value(`"Tags".A`) != true {
+		if time.Now().After(deadline) {
+			t.Fatalf("the program's Alarm never reached the CPU: %+v", drv.Health())
+		}
+		rt.Scan()
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -242,7 +284,20 @@ func TestSiemensStatus(t *testing.T) {
 	if s := siemensStatus(h); s.State != "error" || s.Message != h.LoginRefused {
 		t.Fatalf("login refused: %+v", s)
 	}
-	h.LoginRefused = ""
+	h = live.DriverHealth{Name: "cpu1", Host: "192.0.2.10", Online: true, Mode: "stop", Tags: 3, Classes: 1, Outputs: 1,
+		WritesHeld: "the CPU is in STOP, not RUN", Queued: 1}
+	if s := siemensStatus(h); s.State != "degraded" || s.Message != "STOP · writes held: the CPU is in STOP, not RUN (1 queued)" {
+		t.Fatalf("held: %+v", s)
+	}
+	h.Queued = 0 // nothing waits: a CPU in STOP is no fault of the driver's
+	if s := siemensStatus(h); s.State != "connected" || s.Message != "STOP · reading 3 tags in 1 scan class, writing 1" {
+		t.Fatalf("stop, nothing queued: %+v", s)
+	}
+	h.Mode, h.Run, h.WritesHeld, h.WriteErrors, h.LastWriteError = "run", true, "", 1, "write Alarm (\"Tags\".A): permission denied"
+	if s := siemensStatus(h); s.State != "degraded" || !strings.HasSuffix(s.Message, h.LastWriteError) {
+		t.Fatalf("a write refused: %+v", s)
+	}
+	h = live.DriverHealth{Name: "cpu1", Host: "192.0.2.10", LastError: "no answer", LoginRefused: ""}
 	h.NoPassword = "no password: set X"
 	if s := siemensStatus(h); s.State != "error" || s.Message != h.NoPassword {
 		t.Fatalf("no password: %+v", s)

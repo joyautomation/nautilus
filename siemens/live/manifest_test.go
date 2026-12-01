@@ -39,7 +39,7 @@ func TestManifestValidate(t *testing.T) {
 		{[]Tag{{Name: "X", Symbol: `T.X`, Type: "INT"}}, "must start with a quoted"},
 		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "STRING"}}, `type "STRING" is not one the driver reads`},
 		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "int"}}, `type "int"`},
-		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "INT", Writable: true}}, "writes come with the write gate (#1500 PR5)"},
+		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "TIME", Writable: true}}, "writable: true on a TIME"},
 	} {
 		err := Manifest{Tags: tc.tags}.Validate()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

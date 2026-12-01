@@ -36,8 +36,10 @@ type Tag struct {
 	// Type is the tag's IEC type: BOOL, SINT … ULINT, BYTE … LWORD, REAL,
 	// LREAL or TIME (read as milliseconds).
 	Type string
-	// Writable would make this an output. Refused until the write gate
-	// comes (#1500 PR5).
+	// Writable makes this an output too: the program's value is written
+	// to the CPU through the write gate, held while the CPU is not in RUN
+	// (driver.go). The tag is still read, for the start-up baseline and
+	// the read-back. TIME is not written yet (ConvertWrite).
 	Writable bool
 	// ScanClass names the poll group; "" is the default class. The
 	// driver's tag-classes: override it, so the manifest can be
@@ -81,7 +83,7 @@ func ParseManifest(raw []byte) (Manifest, error) { return LoadManifest(bytes.New
 
 // Validate checks the manifest offline: every tag named once (case
 // folded, as ST names are), a symbol the Web API could resolve, a type the
-// driver reads, and no writable tag yet.
+// driver reads, and writable only on a type the driver writes.
 func (m Manifest) Validate() error {
 	var errs []string
 	seen := map[string]string{}
@@ -106,8 +108,8 @@ func (m Manifest) Validate() error {
 		if !knownType(t.Type) {
 			errs = append(errs, fmt.Sprintf("%s: type %q is not one the driver reads (%s)", where, t.Type, strings.Join(Types, ", ")))
 		}
-		if t.Writable {
-			errs = append(errs, where+": writable: true is not supported yet: writes come with the write gate (#1500 PR5); read the tag for now")
+		if t.Writable && t.Type == "TIME" {
+			errs = append(errs, where+": writable: true on a TIME: the Web API's encoding of a TIME write is not measured on a CPU yet (#789), so it is read only")
 		}
 	}
 	const shown = 5
