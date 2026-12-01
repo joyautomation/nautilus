@@ -593,6 +593,9 @@ type siemensDeployer struct {
 	// adoptedEqual is set when this deploy compared the adopted project
 	// equal with the CPU before the import (compareAdopted).
 	adoptedEqual bool
+	// lastEqual is the last deploy's id when this deploy's check found
+	// the CPU comparing equal to it (checkLastDeploy), "" otherwise.
+	lastEqual string
 	// obNow is what the import made of each cyclic interrupt OB
 	// (lower-cased name: "OB30, cyclic interrupt, 100 ms"), for the plan.
 	obNow map[string]string
@@ -1312,6 +1315,9 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 			return 1
 		}
 		d.say("  %s", last.why)
+		if last.verdict == tiad.VerifyEqual {
+			d.lastEqual = last.id
+		}
 		if last.outside && o.adopt == adoptLastDeploy {
 			d.fail("--adopt last-deploy: %s, so that archive is not what the CPU runs; adopt the CPU's project archive (--adopt FILE.zap21) or an upload (--adopt upload)", last.why)
 			return 1
@@ -1960,9 +1966,15 @@ func (d *siemensDeployer) sayForeign(foreign []tiad.ForeignBlock) {
 		}
 		d.say("  also loads, not nautilus's: %s (%d %s: %s)", at, n, noun, strings.Join(byGroup[w], ", "))
 	}
-	if d.adoptedEqual {
+	switch {
+	case d.adoptedEqual:
 		d.say("    on the CPU as they are: the adopted project compared equal with it before the import, which changes no block outside group %s", d.group)
-	} else {
+	case d.lastEqual != "":
+		// The verify above compared the CPU with the last deploy's
+		// archive, these blocks included: only a change made to them in
+		// the TIA project since can be new to the CPU.
+		d.say("    the CPU compared equal to the last deploy %s, these included: they are new or changed only where the TIA project was edited since (the compare after the download covers every block)", d.lastEqual)
+	default:
 		d.say("    not compared with the CPU before this download, so new or changed ones are not shown (the compare after it covers every block)")
 	}
 }
