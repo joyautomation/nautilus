@@ -911,6 +911,8 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 	switch {
 	case h.NoPassword != "":
 		s.State, s.Message = "error", h.NoPassword
+	case h.LoginRefused != "":
+		s.State, s.Message = "error", h.LoginRefused
 	case h.Online && h.RunError != "":
 		s.State, s.Message = "degraded", h.RunError
 	case h.Online && h.Failing > 0:

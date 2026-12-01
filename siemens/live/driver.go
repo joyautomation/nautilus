@@ -65,6 +65,10 @@ const (
 	// the reads) took 844 ms, near a 200 ms class's 1 s timeout, and a
 	// login that never fits the timeout would retry forever.
 	loginAllowance = 5 * time.Second
+	// loginRetry is the wait after the CPU refuses the login (wrong or
+	// expired password): the password is fixed at start, so retrying
+	// sooner only adds failed logins, which can lock a web server.
+	loginRetry = 10 * time.Minute
 
 	// DefaultScanRate is the default class's period.
 	DefaultScanRate = time.Second
@@ -93,8 +97,9 @@ func WithScanClass(name string, rate time.Duration) Option {
 }
 
 // WithTagClass puts the tags whose names match any of the glob patterns
-// (path.Match) in class. Later assignments override earlier ones and the
-// manifest's scanclass.
+// (path.Match) in class, over the manifest's scanclass. A tag matched by
+// two classes' patterns is refused at New: which one wins would depend on
+// the order the options came in (a project's tag-classes: is a map).
 func WithTagClass(class string, patterns ...string) Option {
 	return func(d *Driver) { d.assignments = append(d.assignments, assignment{class, patterns}) }
 }
@@ -143,6 +148,7 @@ type class struct {
 	// round failed, or the session dropped since (Stale until read again).
 	lastGood time.Time
 	failed   bool
+	rounds   int // rounds run, answered or not (InputsReady)
 }
 
 // Driver reads one CPU's variables for a nautilus program. It implements
@@ -162,6 +168,7 @@ type Driver struct {
 	byName  map[string]Point
 	inputs  []string
 
+	life    sync.Mutex // Start and Stop
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	started atomic.Bool
@@ -179,6 +186,8 @@ type Driver struct {
 	fails     int  // failed rounds in a row
 	backoff   time.Duration
 	probeAt   time.Time
+	refused   string // the CPU refused the login: why, and what to do
+	freshConn bool   // the last round failed: open a new connection first
 	lastErr   string
 	since     time.Time
 	lastRound time.Duration
@@ -284,12 +293,24 @@ func (d *Driver) buildClasses(m Manifest) error {
 		if cl == "" {
 			cl = DefaultClass
 		}
+		matched := ""
 		for _, a := range d.assignments {
 			for _, p := range a.patterns {
-				if ok, _ := path.Match(p, t.Name); ok {
-					cl = a.class
+				if ok, _ := path.Match(p, t.Name); !ok {
+					continue
 				}
+				if matched != "" && matched != a.class {
+					first, second := min(matched, a.class), max(matched, a.class)
+					return fmt.Errorf("tag %s matches the tag-classes of both %s and %s: make the patterns exclusive", t.Name, first, second)
+				}
+				matched = a.class
 			}
+		}
+		if matched != "" {
+			cl = matched
+		}
+		if strings.EqualFold(t.Name, d.onlineTag) || strings.EqualFold(t.Name, d.runTag) {
+			return fmt.Errorf("tag %s has the name of the driver's own companion (%s, %s): rename the tag", t.Name, d.onlineTag, d.runTag)
 		}
 		rate, ok := d.classRates[cl]
 		if !ok {
@@ -417,7 +438,11 @@ func (d *Driver) Warnings() []string {
 // Start runs the rounds until Stop. It returns at once. Without a
 // password nothing is sent: every tag stays NotConnected, __Online FALSE.
 func (d *Driver) Start(ctx context.Context) {
-	d.started.Store(true)
+	d.life.Lock()
+	defer d.life.Unlock()
+	if !d.started.CompareAndSwap(false, true) {
+		return // one run loop only: requests go one at a time
+	}
 	if d.c == nil || len(d.classes) == 0 {
 		d.settled.Store(true)
 		return
@@ -434,10 +459,13 @@ func (d *Driver) Start(ctx context.Context) {
 // out (best effort, bounded) so a restart does not hold one of the CPU's
 // few session slots until it times out.
 func (d *Driver) Stop() {
+	d.life.Lock()
+	defer d.life.Unlock()
 	if d.cancel == nil {
 		return
 	}
 	d.cancel()
+	d.cancel = nil
 	d.wg.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), logoutWait)
 	defer cancel()
@@ -481,7 +509,7 @@ func (d *Driver) due() (*class, time.Time) {
 		}
 	}
 	at := c.next
-	if d.fails >= offlineAfter && d.probeAt.After(at) {
+	if (d.fails >= offlineAfter || d.refused != "") && d.probeAt.After(at) {
 		at = d.probeAt
 	}
 	return c, at
@@ -495,11 +523,25 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	for _, p := range c.pts {
 		calls = append(calls, webapi.Call{Method: "PlcProgram.Read", Params: map[string]string{"var": p.Symbol}})
 	}
+	d.mu.Lock()
+	// Offline (at start, or probing after an outage) the round may log in
+	// again first: the CPU restarted, so the token it holds is dead. A
+	// round on a live session keeps its class's timeout: two of those
+	// timing out is what takes __Online down.
+	settling := !d.online
+	fresh := d.freshConn
+	d.freshConn = false
+	d.mu.Unlock()
+	if fresh {
+		// Again here, not only when the round failed: the transport may
+		// have put the failed round's connection back in its pool after
+		// that call.
+		d.c.CloseIdleConnections()
+	}
 	timeout := c.timeout
-	issued, _ := d.c.Session()
-	login := issued.IsZero() // no token: this round logs in first
-	if login {
-		timeout += loginAllowance
+	issued, loginsBefore := d.c.Session()
+	if issued.IsZero() || settling {
+		timeout += loginAllowance // this round may log in first
 	}
 	start := d.now()
 	rctx, cancel := context.WithTimeout(ctx, timeout)
@@ -510,6 +552,8 @@ func (d *Driver) round(ctx context.Context, c *class) {
 		return // stopping: the round says nothing about the CPU
 	}
 	end := d.now()
+	_, loginsAfter := d.c.Session()
+	login := loginsAfter > loginsBefore // this round logged in
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -528,13 +572,48 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	// A round late because the session was down, or not up yet (the first
 	// rounds carry the TLS handshake and the login), is no overrun.
 	up := d.online && d.fails == 0
-	if err != nil || timedOut {
+	c.rounds++
+	switch code := webapi.Code(err); {
+	case code == webapi.CodeLoginFailed || code == webapi.CodePasswordExpired:
+		d.loginRefused(c, err, end)
+	case err != nil || timedOut:
 		d.failed(c, err, timedOut, timeout, end)
-	} else {
+	default:
 		d.answered(c, replies, end)
 	}
 	d.schedule(c, end, up)
-	d.settled.Store(true) // InputsReady: after the merge, which ReadInputs waits for
+	// InputsReady, after the merge (which ReadInputs waits for): every
+	// class has had a round, or the CPU is not answering (or refuses the
+	// login), so waiting longer only holds the first scan.
+	ready := d.fails >= offlineAfter || d.refused != ""
+	if !ready {
+		ready = true
+		for _, k := range d.classes {
+			ready = ready && k.rounds > 0
+		}
+	}
+	if ready {
+		d.settled.Store(true)
+	}
+}
+
+// loginRefused records a round whose login the CPU refused: nothing can be
+// read, and logging in again with the same password only adds failed
+// logins, so the next try waits loginRetry.
+func (d *Driver) loginRefused(c *class, err error, now time.Time) {
+	d.h.pollErrors++
+	d.refused = fmt.Sprintf("the CPU refused web user %q's login (%v): check the password the driver was given; it tries again every %v, since repeated failed logins can lock the CPU's web server",
+		d.user, err, loginRetry)
+	d.lastErr = d.refused
+	if d.online {
+		d.log.Warn("siemens: login refused", "driver", d.name, "err", err)
+	}
+	d.online, d.run, d.mode, d.modeSeen = false, false, "", false
+	for _, k := range d.classes {
+		k.failed = true
+	}
+	d.fails = max(d.fails+1, offlineAfter)
+	d.probeAt = now.Add(loginRetry)
 }
 
 // failed records a round with no answer, or an error for an answer.
@@ -551,15 +630,13 @@ func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duratio
 	// The next request goes out on a fresh connection: the CPU may have
 	// stopped serving this one (it closes keep-alive after 100 requests).
 	d.c.CloseIdleConnections()
+	d.freshConn = true
 	if d.fails < offlineAfter {
 		return
 	}
 	if d.online {
 		d.log.Warn("siemens: CPU not answering", "driver", d.name, "err", d.lastErr)
 		d.online, d.since = false, now
-	}
-	if !d.everUp {
-		d.since = now
 	}
 	d.run, d.mode, d.modeSeen = false, "", false
 	for _, k := range d.classes {
@@ -589,14 +666,18 @@ func (d *Driver) answered(c *class, replies []webapi.Reply, now time.Time) {
 			}
 		}
 	}
-	d.fails, d.backoff, d.probeAt = 0, 0, time.Time{}
+	d.fails, d.backoff, d.probeAt, d.refused = 0, 0, time.Time{}, ""
 	c.failed, c.lastGood = false, now
 	d.lastErr = ""
 
 	var mode string
-	if err := decodeMode(replies[0], &mode); err != nil {
+	if err := decodeMode(replies[0], &mode); webapi.Code(err) == webapi.CodePermissionDenied {
 		d.run, d.mode, d.modeSeen = false, "", false
 		d.runErr = fmt.Sprintf("the operating mode is unreadable (%v); %s stays FALSE: the web user needs read_diagnostics", err, d.runTag)
+	} else if err != nil {
+		// Busy, or no reply this round: the mode last read holds (FALSE
+		// if none was read yet).
+		d.runErr = fmt.Sprintf("the operating mode was unreadable in the last round (%v); %s holds its last value", err, d.runTag)
 	} else {
 		wasRun, seen := d.run, d.modeSeen
 		d.mode, d.runErr, d.modeSeen = mode, "", true
@@ -756,16 +837,19 @@ type DriverHealth struct {
 	RunError string `json:"runError,omitempty"`
 	// NoPassword, when set, is why nothing is sent: it names the routes
 	// to a password.
-	NoPassword  string  `json:"noPassword,omitempty"`
-	Tags        int     `json:"tags"`
-	Failing     int     `json:"failing"`
-	Classes     int     `json:"classes"`
-	Polls       uint64  `json:"polls"`
-	PollErrors  uint64  `json:"pollErrors"`
-	Timeouts    uint64  `json:"timeouts"`
-	Overruns    uint64  `json:"overruns"`
-	Reconnects  uint64  `json:"reconnects"`
-	LastRoundMs float64 `json:"lastRoundMs"`
+	NoPassword string `json:"noPassword,omitempty"`
+	// LoginRefused, when set, is why the CPU refused the login and when
+	// the driver tries again.
+	LoginRefused string  `json:"loginRefused,omitempty"`
+	Tags         int     `json:"tags"`
+	Failing      int     `json:"failing"`
+	Classes      int     `json:"classes"`
+	Polls        uint64  `json:"polls"`
+	PollErrors   uint64  `json:"pollErrors"`
+	Timeouts     uint64  `json:"timeouts"`
+	Overruns     uint64  `json:"overruns"`
+	Reconnects   uint64  `json:"reconnects"`
+	LastRoundMs  float64 `json:"lastRoundMs"`
 	// MaxRoundMs is the longest round since start that did not log in, a
 	// new connection's handshake included (the CPU closes keep-alive every
 	// 100 requests). LastLoginMs is the last round that logged in first
@@ -785,7 +869,7 @@ func (d *Driver) Health() DriverHealth {
 		Polls: d.h.polls, PollErrors: d.h.pollErrors, Timeouts: d.h.timeouts, Overruns: d.h.overruns,
 		Reconnects: d.h.reconnects, LastRoundMs: float64(d.lastRound) / float64(time.Millisecond), MaxRoundMs: float64(d.maxRound) / float64(time.Millisecond),
 		LastLoginMs: float64(d.lastLogin) / float64(time.Millisecond),
-		LastError:   d.lastErr, SinceMs: d.since.UnixMilli()}
+		LastError:   d.lastErr, SinceMs: d.since.UnixMilli(), LoginRefused: d.refused}
 	if d.c == nil {
 		h.NoPassword = d.noPassword
 	}

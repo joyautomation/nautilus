@@ -131,6 +131,8 @@ type Server struct {
 	holdWrite     *writeHold
 	delay         time.Duration  // SetDelay
 	conns         int            // Conns
+	inFlight      int            // requests being served now
+	maxInFlight   int            // MaxInFlight
 	perConn       map[string]int // requests per connection (KeepAliveMax)
 }
 
@@ -172,6 +174,13 @@ func (s *Server) Conns() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.conns
+}
+
+// MaxInFlight is the most requests the fake was serving at once.
+func (s *Server) MaxInFlight() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxInFlight
 }
 
 // Expire forgets every token, as a CPU restart would.
@@ -399,6 +408,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.mu.Lock()
+	s.inFlight++
+	s.maxInFlight = max(s.maxInFlight, s.inFlight)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight--
+		s.mu.Unlock()
+	}()
 	// Read before the lock, so a held write (HoldWrites) waits without
 	// holding up the fake's other requests.
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<24))

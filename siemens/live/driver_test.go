@@ -613,3 +613,147 @@ func TestDriverLoginRoundGetsAnAllowance(t *testing.T) {
 		t.Fatalf("a round with a session: %+v, want it timed out at 1 s", h)
 	}
 }
+
+// After an outage the CPU has restarted: the token the driver kept is
+// dead, and the probe that finds the CPU again logs in again inside one
+// round (denied read, ping, logout, login, ping, reads). It gets the login
+// allowance, and its time is a login, not a round.
+func TestDriverReloginAfterRestartGetsTheAllowance(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(100*time.Millisecond))
+	c := classOf(t, d, DefaultClass)
+	ctx := context.Background()
+	d.round(ctx, c)
+	s.StopAnswering()
+	d.round(ctx, c)
+	d.round(ctx, c) // offline; the token is kept
+	s.Answer()
+	s.Expire() // the CPU restarted: tokens gone, a new ping ID
+	s.SetDelay(250 * time.Millisecond)
+	d.round(ctx, c) // six requests: 1.5 s, past the class's 1 s
+	h := d.Health()
+	if !h.Online || h.Timeouts != 0 {
+		t.Fatalf("the probe after a restart: %+v, want it answered within the allowance", h)
+	}
+	if h.LastLoginMs < 1000 || h.MaxRoundMs >= 1000 {
+		t.Fatalf("last login %.0f ms, max round %.0f ms: the re-login is a login", h.LastLoginMs, h.MaxRoundMs)
+	}
+}
+
+// New never dials; Start twice runs one loop; with two classes and a slow
+// CPU the requests still go one at a time.
+func TestDriverOneRequestAtATime(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(100*time.Millisecond), WithScanClass("slow", 200*time.Millisecond))
+	time.Sleep(50 * time.Millisecond)
+	if n := s.Conns(); n != 0 {
+		t.Fatalf("New opened %d connections: it must never dial", n)
+	}
+	s.SetDelay(30 * time.Millisecond)
+	d.Start(context.Background())
+	d.Start(context.Background()) // a second Start is a no-op
+	t.Cleanup(d.Stop)
+	waitUntil(t, "both classes read a few times", func() bool { return d.Health().Polls >= 8 })
+	if n := s.MaxInFlight(); n != 1 {
+		t.Fatalf("%d requests in flight at once, want 1", n)
+	}
+}
+
+// Above the 1 s floor a round waits twice its period: 1.4 s for a 700 ms
+// class, so a 1.2 s answer is no timeout.
+func TestDriverTimeoutAboveTheFloor(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(700*time.Millisecond))
+	c := classOf(t, d, DefaultClass)
+	d.round(context.Background(), c) // log in
+	s.SetDelay(1200 * time.Millisecond)
+	d.round(context.Background(), c)
+	if h := d.Health(); h.Timeouts != 0 || h.PollErrors != 0 {
+		t.Fatalf("health %+v: a 1.2 s answer is within a 700 ms class's 1.4 s", h)
+	}
+}
+
+// Inputs are ready once every class has had a round (the first scan sees
+// every class's first values), or once the CPU is found not answering.
+func TestDriverInputsReadyAfterEveryClass(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags)
+	ctx := context.Background()
+	d.round(ctx, classOf(t, d, DefaultClass))
+	if d.InputsReady() {
+		t.Fatal("ready before the slow class's first round")
+	}
+	d.round(ctx, classOf(t, d, "slow"))
+	if !d.InputsReady() {
+		t.Fatal("not ready after every class's round")
+	}
+	s.StopAnswering()
+	d2 := newDriver(t, url, cert, threeTags)
+	fast := classOf(t, d2, DefaultClass)
+	d2.round(ctx, fast)
+	if d2.InputsReady() {
+		t.Fatal("ready after one failed round of one class")
+	}
+	d2.round(ctx, fast)
+	if !d2.InputsReady() {
+		t.Fatal("not ready once the CPU is found not answering")
+	}
+}
+
+// A refused login (a wrong password) is not retried every probe: one
+// login, then the next try in 10 minutes, with the reason in Health.
+func TestDriverRefusedLoginWaits(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	clk := &clock{t: time.Unix(1_000_000, 0)}
+	d, err := New(url, threeTags, WithAuth("naut", "wrong"), WithCertSHA256(cert), WithName("cpu1"),
+		WithScanClass("slow", 2*time.Second), withClock(clk.now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	c, _ := d.due()
+	d.round(ctx, c)
+	if n := s.LoginAttempts(); n != 1 {
+		t.Fatalf("%d logins", n)
+	}
+	h := d.Health()
+	if h.Online || !strings.Contains(h.LoginRefused, "check the password") || !strings.Contains(h.LoginRefused, "10m") || !d.InputsReady() {
+		t.Fatalf("health %+v ready %v", h, d.InputsReady())
+	}
+	if _, at := d.due(); at.Sub(clk.now()) != loginRetry {
+		t.Fatalf("next try in %v, want %v", at.Sub(clk.now()), loginRetry)
+	}
+	if v := values(t, d); v["cpu1__Online"] != false {
+		t.Fatalf("values %v", v)
+	}
+}
+
+// A mode read that fails for another reason than a permission (busy, a
+// firmware without the method) holds the last mode and does not blame
+// read_diagnostics.
+func TestDriverModeReadOtherErrorHolds(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags)
+	c := classOf(t, d, DefaultClass)
+	d.round(context.Background(), c)
+	s.Methods = []string{"Api.Login", "Api.Logout", "Api.Ping", "PlcProgram.Read"} // Plc.ReadOperatingMode: method not found
+	d.round(context.Background(), c)
+	h := d.Health()
+	if !h.Run || strings.Contains(h.RunError, "read_diagnostics") || !strings.Contains(h.RunError, "holds its last value") {
+		t.Fatalf("health %+v", h)
+	}
+}
+
+func TestDriverRefusesAmbiguousClassesAndCompanionNames(t *testing.T) {
+	cert := strings.Repeat("ab", 32)
+	_, err := New("192.0.2.10", threeTags, WithAuth("u", "p"), WithCertSHA256(cert), WithScanClass("slow", time.Second),
+		WithScanClass("a", time.Second), WithScanClass("b", time.Second), WithTagClass("b", "L*"), WithTagClass("a", "Lev*"))
+	if err == nil || !strings.Contains(err.Error(), "tag Level matches the tag-classes of both a and b") {
+		t.Fatalf("ambiguous: %v", err)
+	}
+	m := Manifest{Tags: []Tag{{Name: "plc__Run", Symbol: `"T".r`, Type: "BOOL"}}}
+	_, err = New("192.0.2.10", m, WithAuth("u", "p"), WithCertSHA256(cert), WithName("plc"))
+	if err == nil || !strings.Contains(err.Error(), "name of the driver's own companion") {
+		t.Fatalf("companion name: %v", err)
+	}
+}

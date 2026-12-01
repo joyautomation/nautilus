@@ -11,9 +11,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -852,8 +855,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		for name, rate := range d.ScanClasses {
 			opts = append(opts, live.WithScanClass(name, time.Duration(rate)))
 		}
-		for class, patterns := range d.TagClasses {
-			opts = append(opts, live.WithTagClass(class, patterns...))
+		for _, class := range slices.Sorted(maps.Keys(d.TagClasses)) { // a fixed order: the driver refuses a tag two classes match
+			opts = append(opts, live.WithTagClass(class, d.TagClasses[class]...))
 		}
 		return live.New(d.Host, m, opts...)
 	case "profinet-device":
@@ -1073,6 +1076,11 @@ func siemensPassword(name string, d DriverConfig, getenv func(string) string) (p
 		if pw = getenv(d.PasswordEnv); pw == "" {
 			missing = fmt.Sprintf("siemens driver %s: no password for web user %q: password-env: %s is unset here (or %s)", name, d.Username, d.PasswordEnv, routes)
 		}
+	case d.PasswordFile != "" && !filepath.IsAbs(d.PasswordFile):
+		// Relative to what? The project's files are read through its own
+		// file system, a service runs from another directory, and a secret
+		// does not belong in the project anyway.
+		return "", "", fmt.Errorf("driver %s: password-file %s must be an absolute path (keep the secret outside the project)", name, d.PasswordFile)
 	case d.PasswordFile != "":
 		b, rerr := os.ReadFile(d.PasswordFile)
 		if pw = strings.TrimRight(string(b), "\r\n"); rerr != nil || pw == "" {

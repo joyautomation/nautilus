@@ -1876,7 +1876,8 @@
         "password-file": {
           "type": "string",
           "minLength": 1,
-          "description": "siemens: a file holding the web user's password (one line). Not with password-env."
+          "pattern": "^/",
+          "description": "siemens: the absolute path of a file holding the web user's password (one line), outside the project. Not with password-env."
         },
         "reassert-on-reconnect": {
           "type": "boolean",

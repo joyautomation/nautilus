@@ -174,6 +174,9 @@ func TestSiemensPassword(t *testing.T) {
 			}
 		}
 	}
+	if _, _, err := siemensPassword("cpu1", DriverConfig{Username: "x", PasswordFile: "secrets/pw"}, get); err == nil || !strings.Contains(err.Error(), "must be an absolute path") {
+		t.Errorf("a relative password-file: %v", err)
+	}
 	env["NAUTILUS_SIEMENS_WEB_PASSWORD_VIAFILE_FILE"] = file
 	if pw, _, _ := siemensPassword("cpu1", DriverConfig{Username: "viafile"}, get); pw != "fromfile" {
 		t.Errorf("the default variable's _FILE: %q", pw)
@@ -235,6 +238,11 @@ func TestSiemensStatus(t *testing.T) {
 	if s := siemensStatus(h); s.State != "error" || s.Devices[0].Online {
 		t.Fatalf("down: %+v", s)
 	}
+	h.LoginRefused = "the CPU refused web user \"naut\"'s login: check the password"
+	if s := siemensStatus(h); s.State != "error" || s.Message != h.LoginRefused {
+		t.Fatalf("login refused: %+v", s)
+	}
+	h.LoginRefused = ""
 	h.NoPassword = "no password: set X"
 	if s := siemensStatus(h); s.State != "error" || s.Message != h.NoPassword {
 		t.Fatalf("no password: %+v", s)
