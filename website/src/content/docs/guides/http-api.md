@@ -1,12 +1,17 @@
 ---
 title: HTTP API
-description: Every endpoint a running controller serves — method, request and response, status codes, the write token, and which tags a write may touch.
+description: The endpoints a running controller serves for its tags, forces, alarms, programs and configuration — method, request and response, status codes, the write token, and which tags a write may touch.
 ---
 
 `naut run` and a controller built with `naut build` serve one HTTP API: the
 live tag store, the scan diagnostics, the force table, alarms, and the
 running programs. The built-in dashboard and the VS Code extension use it,
-and so can `curl`. This page lists every endpoint.
+and so can `curl`. This page lists the core endpoints. A feature's own
+endpoints are in its guide: [cameras](/guides/cameras/),
+[I/O checkout](/guides/checkout/), [notes](/guides/notes/) and
+[sign-in](/guides/auth/). The redundancy commands (switchover, failback,
+commissioning and the rest) are `naut redundancy …`; see
+[Redundancy](/guides/redundancy/).
 
 The API listens on `server.addr` in `nautilus.yaml` (default
 `localhost:8080`). The `NAUTILUS_ADDR` environment variable overrides it.
@@ -252,6 +257,20 @@ check comes before the token check. See [Online edits](/guides/online-edits/).
 | `POST` | [`/api/elevate`](/guides/auth/#elevation) | A signed-in browser enters its password again, for the elevated permissions |
 | `GET` | [`/healthz`](#healthz-and-readyz) | Liveness: `200 ok` |
 | `GET` | [`/readyz`](#healthz-and-readyz) | Readiness: `200 ok` on the controller that runs the process, `503` on a standby |
+
+### Served for a feature's guide
+
+These routes exist for one feature each. Their request and response shapes
+are in that feature's guide, or not documented yet where the last column
+says so.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/alarms/chatter` | Each chattering alarm with a delay suggestion computed from its own journal rows (advisory; changes nothing). See [Alarm management](/guides/alarm-management/). Shapes: not documented yet |
+| `GET` | `/api/notes/counts?target=alarm` | How many live notes each alarm has (for an "N notes" beside it). See [Notes](/guides/notes/). Shapes: not documented yet |
+| `GET`, `PUT` | `/api/iolink/{port}/params`, `/api/iolink/{port}/params/{ref}` | List, read and write an IO-Link device's parameters. See [IO-Link](/guides/io-link/). Shapes: not documented yet |
+| `POST` | `/api/cluster/switchover`, `failback`, `release-hold`, `commission`, `recommission`, `vouch`, `unpin`, `clear-duplicate` | What `naut redundancy <command>` calls, on a standby forwarded to the leader. Use the command. See [Redundancy](/guides/redundancy/) |
+| `GET`, `POST` | `/api/camera-snapshots…`, `/api/cameras/{id}/hls/{name}` | Camera snapshots and HLS segments. See [Cameras](/guides/cameras/). Shapes: not documented yet |
 
 Outside `/api/`, `GET /` is the built-in dashboard and `/assets/…` its logo
 and fonts. With `server.hmi` set, your HMI build takes `/` and the

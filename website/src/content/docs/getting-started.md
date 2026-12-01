@@ -101,7 +101,7 @@ after, so an edit there would be discarded within a scan. `POST /api/tags` to
 a `role: input` tag is refused for the same reason. To drive an input during
 bring-up, [force it](/guides/forcing/): `POST /api/forces` with
 `{"name": "LevelPct", "value": 65}` (a tag of the default `naut new` project; use one of yours) holds the value against the driver until you
-remove the force with `DELETE /api/forces/LevelPct`. Every endpoint, with its status codes, is in the
+remove the force with `DELETE /api/forces/LevelPct`. The core endpoints, with their status codes, are in the
 [HTTP API](/guides/http-api/) reference.
 
 ## 3. Develop in VS Code
