@@ -1,0 +1,450 @@
+package main
+
+// `naut siemens import` and `naut siemens tags`: the commissioning side of
+// the type: siemens driver (#1500 PR4), shaped like `naut opcua import |
+// tags`. import browses a CPU over its PLC Web API (PlcProgram.Browse
+// only: it reads, it never writes) and writes siemens_manifest.yaml plus
+// the tag file; tags re-derives the tag file from a committed manifest,
+// with no CPU.
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	iofs "io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/tagfile"
+	"github.com/joyautomation/nautilus/lang/st"
+	slive "github.com/joyautomation/nautilus/siemens/live"
+	"github.com/joyautomation/nautilus/siemens/webapi"
+)
+
+const siemensImportUsage = `naut siemens import — a CPU's variables as tag bindings for the siemens driver
+
+Usage:
+  naut siemens import [--host <cpu>] [--root <DB>]... [--all-dbs] [flags]
+
+Browses the CPU over its PLC Web API and writes siemens_manifest.yaml and
+tags/siemens.yaml. It only reads: nothing it does writes to the CPU.
+Byte-identical on re-run against an unchanged CPU.
+
+What is imported: the PLC tag-table tags, and the data blocks you name.
+The CPU does not say which data blocks are an FB's instance data, so none
+is imported unless named; the summary lists every data block with its
+number and member count, and the command to import it. Arrays and types
+the driver does not read (STRING, DTL, …) are listed as skipped.
+
+Connection (each defaults to the project's type: siemens driver: the one
+whose host: is --host, else the only one):
+  --host         CPU address (driver host:)
+  --user         Web server user (driver username:)
+  --cert-sha256  The CPU certificate's SHA-256 (driver cert-sha256:; get it
+                 with naut siemens cert --host <cpu>)
+  --timeout      Each request's timeout (default 10s)
+The password is never a flag: the driver's own route (password-env:,
+password-file:, else NAUTILUS_SIEMENS_WEB_PASSWORD_<USER> or its _FILE),
+else NAUTILUS_SIEMENS_PASSWORD (or _FILE).
+
+Scope:
+  --root       A data block to import, by name; repeatable. A named block
+               that refuses to browse fails the import.
+  --all-dbs    Import every data block; one that refuses is skipped and
+               listed.
+  --tags       Comma-separated globs on the generated tag names to keep
+  --prefix     Prepended to every tag name
+
+Names: the variable's path from the top, joined with "_" ("Tank"."Level"
+is Tank_Level; a tag-table tag keeps its name), reduced to an identifier.
+Narrowing with --root or --tags never renames a tag. Two variables that
+would share a name fail the import (leave one out with --tags).
+
+Output:
+  --name       Driver name; its companions <name>__Online and <name>__Run
+               go into the tag file (default: the project's driver, else
+               siemens)
+  --out        Project directory (default ".")
+  --tags-out   Tag file, relative to --out (default tags/siemens.yaml)
+  --tags-skip  Comma-separated globs to leave OUT of the tag file, for tags
+               the project declares by hand
+
+  naut siemens tags [-o tags/siemens.yaml] [--name <driver>] [--skip globs] <siemens_manifest.yaml>
+        Re-derive the tag file from a committed manifest, no CPU needed.
+`
+
+const siemensManifestFile = "siemens_manifest.yaml"
+
+type siemensImportFlags struct {
+	host, user, pin, name, outDir, tagsOut string
+	tags, tagsSkip, prefix                 string
+	roots                                  dbList
+	allDBs                                 bool
+	timeout                                time.Duration
+}
+
+// dbList is the repeatable --root flag: one data block name each, taken
+// whole (a name may hold a comma).
+type dbList []string
+
+func (s *dbList) String() string     { return strings.Join(*s, ",") }
+func (s *dbList) Set(v string) error { *s = append(*s, strings.TrimSpace(v)); return nil }
+
+func runSiemensImport(args []string) int {
+	fs := flag.NewFlagSet("siemens import", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, siemensImportUsage) }
+	var f siemensImportFlags
+	fs.StringVar(&f.host, "host", "", "CPU address")
+	fs.StringVar(&f.user, "user", "", "web server user")
+	fs.StringVar(&f.pin, "cert-sha256", "", "CPU certificate SHA-256")
+	fs.DurationVar(&f.timeout, "timeout", 10*time.Second, "each request's timeout")
+	fs.Var(&f.roots, "root", "a data block to import (repeatable)")
+	fs.BoolVar(&f.allDBs, "all-dbs", false, "import every data block")
+	fs.StringVar(&f.tags, "tags", "", "comma-separated globs selecting generated tags")
+	fs.StringVar(&f.prefix, "prefix", "", "prepended to every tag name")
+	fs.StringVar(&f.name, "name", "", "driver name, for its companions")
+	fs.StringVar(&f.outDir, "out", ".", "project directory")
+	fs.StringVar(&f.tagsOut, "tags-out", "tags/siemens.yaml", "tag file, relative to --out")
+	fs.StringVar(&f.tagsSkip, "tags-skip", "", "comma-separated globs to leave out of the tag file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "naut siemens import: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	conn, err := resolveSiemensImport(f, os.DirFS(f.outDir), os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut siemens import:", err)
+		return 2
+	}
+	client, err := webapi.New(conn.host, webapi.Options{User: conn.user, Password: conn.password, CertSHA256: conn.pin, Timeout: f.timeout})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut siemens import:", err)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	return siemensImport(ctx, f, conn, client, os.Stdout, os.Stderr)
+}
+
+// siemensConn is the resolved connection and the driver it is for.
+type siemensConn struct {
+	host, user, pin, password string
+	driver                    project.SiemensDriver
+}
+
+// resolveSiemensImport merges the flags over the project's siemens driver
+// and finds the password: the driver's route, then the CLI's.
+func resolveSiemensImport(f siemensImportFlags, projectFS iofs.FS, getenv func(string) string) (siemensConn, error) {
+	var c siemensConn
+	d, err := project.SiemensDriverFor(projectFS, f.host, siemensManifestFile)
+	if err != nil && f.name == "" {
+		return c, err
+	}
+	if f.name != "" {
+		cfg := d.Config
+		d = project.SiemensNamed(f.name)
+		d.Config, d.How = cfg, "--name "+f.name
+	}
+	c.driver = d
+	c.host, c.user, c.pin = f.host, f.user, f.pin
+	if cfg := d.Config; cfg != nil {
+		c.host = firstNonEmpty(c.host, cfg.Host)
+		c.user = firstNonEmpty(c.user, cfg.Username)
+		c.pin = firstNonEmpty(c.pin, cfg.CertSHA256)
+	}
+	var missing []string
+	for _, m := range []struct{ v, flag, key string }{
+		{c.host, "--host", "host:"}, {c.user, "--user", "username:"}, {c.pin, "--cert-sha256", "cert-sha256:"},
+	} {
+		if m.v == "" {
+			missing = append(missing, m.flag+" (or the siemens driver's "+m.key+")")
+		}
+	}
+	if len(missing) > 0 {
+		return c, fmt.Errorf("no %s: the CPU to read is unknown", strings.Join(missing, ", no "))
+	}
+	// The driver's route when the user is the driver's; else the default
+	// variable for this user.
+	route := project.DriverConfig{Username: c.user}
+	if cfg := d.Config; cfg != nil && cfg.Username == c.user {
+		route = *cfg
+	}
+	pw, miss, err := project.SiemensPassword(d.Name, route, getenv)
+	if err != nil {
+		return c, err
+	}
+	if pw == "" {
+		if pw, err = webapi.Secret(getenv, "NAUTILUS_SIEMENS_PASSWORD"); err != nil {
+			return c, err
+		}
+	}
+	if pw == "" {
+		return c, fmt.Errorf("%s; or set NAUTILUS_SIEMENS_PASSWORD (or NAUTILUS_SIEMENS_PASSWORD_FILE)", miss)
+	}
+	c.password = pw
+	return c, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// siemensImport browses, reports and writes. Both files are rendered
+// before either is written, and nothing is written on any failure.
+func siemensImport(ctx context.Context, f siemensImportFlags, conn siemensConn, c *webapi.Client, stdout, stderr io.Writer) int {
+	defer func() {
+		lctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.Logout(lctx) // never keep one of the CPU's few sessions
+	}()
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "naut siemens import:", err)
+		return 1
+	}
+	res, err := slive.Import(ctx, c, slive.ImportOptions{
+		Roots: f.roots, AllDBs: f.allDBs, Patterns: splitPatterns(f.tags), Prefix: f.prefix,
+		Ident:    st.EscapeKeyword,
+		Progress: func(s string) { fmt.Fprintln(stderr, "  "+s) },
+	})
+	if err != nil {
+		return fail(fmt.Errorf("%w; nothing was written", err))
+	}
+	siemensImportSummary(stderr, res, f)
+	if len(res.Manifest.Tags) == 0 {
+		return fail(errors.New("nothing to import: no variable the driver reads was selected; name a data block with --root, or widen --tags. Nothing was written"))
+	}
+
+	command := siemensImportCommand(f)
+	manifest, err := res.Manifest.YAML([]string{
+		fmt.Sprintf("Generated by `%s` from the CPU's variables.", command),
+		"Do not edit: re-run the import to refresh. The driver's scan-rate,",
+		"scan-classes and tag-classes stay in nautilus.yaml.",
+	})
+	if err != nil {
+		return fail(err)
+	}
+	tags, err := siemensTagsYAML(res.Manifest, command, conn.driver, splitPatterns(f.tagsSkip))
+	if err != nil {
+		return fail(fmt.Errorf("%w; nothing was written", err))
+	}
+	manifestPath := filepath.Join(f.outDir, siemensManifestFile)
+	tagsPath := filepath.Join(f.outDir, f.tagsOut)
+	if err := writeGenerated(manifestPath, manifest); err != nil {
+		return fail(err)
+	}
+	if err := writeGenerated(tagsPath, tags); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "wrote %s (%d tag bindings) and %s; compose it with `tag-files: [%s]`\n",
+		manifestPath, len(res.Manifest.Tags), tagsPath, f.tagsOut)
+	fmt.Fprintf(stdout, "companions: %s, %s (%s)\n", conn.driver.Online, conn.driver.Run, conn.driver.How)
+	siemensFloorNote(stdout, res.Manifest, conn)
+	return 0
+}
+
+// siemensImportCommand is the import to repeat, in the generated headers:
+// the scope flags only, so a header does not change with the address the
+// CPU was reached at.
+func siemensImportCommand(f siemensImportFlags) string {
+	cmd := "naut siemens import"
+	for _, r := range f.roots {
+		cmd += " --root " + quoteArg(r)
+	}
+	if f.allDBs {
+		cmd += " --all-dbs"
+	}
+	if f.tags != "" {
+		cmd += " --tags " + quoteArg(f.tags)
+	}
+	if f.prefix != "" {
+		cmd += " --prefix " + quoteArg(f.prefix)
+	}
+	return cmd
+}
+
+func quoteArg(s string) string {
+	if strings.ContainsAny(s, " *?[\"'") {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
+}
+
+// siemensImportSummary lists what was found, what was skipped, and every
+// data block with the command to import the ones that were not.
+func siemensImportSummary(w io.Writer, res slive.ImportResult, f siemensImportFlags) {
+	fmt.Fprintf(w, "found %d tag-table tags and %d data blocks; %d bindings", res.TagTable, len(res.DBs), len(res.Manifest.Tags))
+	if res.Filtered > 0 {
+		fmt.Fprintf(w, " (%d left out by --tags)", res.Filtered)
+	}
+	fmt.Fprintln(w)
+	for _, s := range res.Skipped {
+		fmt.Fprintln(w, "  skipped:", s)
+	}
+	if len(res.DBs) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "data blocks:")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  NAME\tDB\tMEMBERS\t")
+	notImported := 0
+	for _, db := range res.DBs {
+		members, state := fmt.Sprint(db.Members), "not imported"
+		switch {
+		case db.Refused != "":
+			members, state = "-", "refused to browse: "+db.Refused
+		case db.Imported:
+			state = "imported"
+		default:
+			notImported++
+		}
+		fmt.Fprintf(tw, "  %s\tDB%d\t%s\t%s\n", db.Name, db.Number, members, state)
+	}
+	tw.Flush()
+	if notImported > 0 {
+		fmt.Fprintln(w, "the CPU does not say which data blocks are FB instance data, so a block is imported only when named:")
+		fmt.Fprintf(w, "  %s --root <name> (repeatable), or --all-dbs for every one\n", siemensImportCommand(f))
+	}
+}
+
+// siemensFloorNote states the measured read cost of the generated tags
+// and, when the project's driver is configured, whether naut check will
+// accept it (slive.New's own floor, not a copy of its constants).
+func siemensFloorNote(w io.Writer, m slive.Manifest, conn siemensConn) {
+	round := slive.RoundEstimate(len(m.Tags))
+	least := max(2*round, 100*time.Millisecond)
+	fmt.Fprintf(w, "read cost: about %v per round for %d tags in one scan class (measured on one 1510SP FW 3.1), so a class period of at least %v\n",
+		round.Round(100*time.Microsecond), len(m.Tags), least.Round(time.Millisecond))
+	// The connection is known good (the import just used it): only the
+	// scan settings are in question.
+	opts := []slive.Option{slive.WithName(conn.driver.Name), slive.WithAuth(conn.user, ""), slive.WithCertSHA256(conn.pin)}
+	if cfg := conn.driver.Config; cfg != nil {
+		if cfg.ScanRate != 0 {
+			opts = append(opts, slive.WithScanRate(time.Duration(cfg.ScanRate)))
+		}
+		for name, rate := range cfg.ScanClasses {
+			opts = append(opts, slive.WithScanClass(name, time.Duration(rate)))
+		}
+		for _, class := range slices.Sorted(maps.Keys(cfg.TagClasses)) { // the order buildDriver uses
+			opts = append(opts, slive.WithTagClass(class, cfg.TagClasses[class]...))
+		}
+	}
+	if _, err := slive.New(conn.host, m, opts...); err != nil {
+		fmt.Fprintf(w, "warning: with the driver's scan settings, naut check will refuse this manifest: %v\n", err)
+	}
+}
+
+// siemensTagsYAML renders the tag file: every binding an input with its
+// IEC type, and the driver's two companions.
+func siemensTagsYAML(m slive.Manifest, command string, d project.SiemensDriver, skip []string) ([]byte, error) {
+	header := []string{
+		fmt.Sprintf("Generated by `%s` from the CPU's variables.", command),
+		"Do not edit: re-run the import, or `naut siemens tags siemens_manifest.yaml`",
+		"to re-derive this file from the committed manifest (no CPU needed).",
+	}
+	if len(skip) > 0 {
+		header = append(header, "", "Not generated (declared by hand in the project): "+strings.Join(skip, ", "))
+	}
+	var out []tagfile.Tag
+	skipped := 0
+	for _, t := range m.Tags {
+		if matchesAnyGlob(t.Name, skip) {
+			skipped++
+			continue
+		}
+		desc := t.Desc
+		if desc == "" {
+			desc = t.Symbol
+		}
+		out = append(out, tagfile.Tag{Name: t.Name, Role: "input", Type: t.Type, Desc: desc})
+	}
+	for _, c := range []struct{ name, desc string }{
+		{d.Online, "true while the CPU answers the driver's reads (driver companion)"},
+		{d.Run, "true while the CPU is in RUN (driver companion)"},
+	} {
+		if !matchesAnyGlob(c.name, skip) {
+			out = append(out, tagfile.Tag{Name: c.name, Role: "input", Type: "BOOL", Desc: c.desc})
+		} else {
+			skipped++
+		}
+	}
+	if len(skip) > 0 && skipped == 0 {
+		return nil, fmt.Errorf("no binding matches any of the skip patterns (%s): a stale exclusion would silently regenerate a tag you declare by hand", strings.Join(skip, ", "))
+	}
+	return tagfile.Render(header, out)
+}
+
+func matchesAnyGlob(name string, pats []string) bool {
+	for _, p := range pats {
+		if ok, _ := filepath.Match(p, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// writeGenerated writes a generated file atomically (writeFileAtomic),
+// making its directory first.
+func writeGenerated(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+// runSiemensTags re-derives the tag file from a committed manifest.
+func runSiemensTags(args []string) int {
+	fs := flag.NewFlagSet("siemens tags", flag.ContinueOnError)
+	out := fs.String("o", "tags/siemens.yaml", "output tag file")
+	name := fs.String("name", "", "driver name, for its companions (default: from ./nautilus.yaml, else siemens)")
+	skip := fs.String("skip", "", "comma-separated globs to leave out, for tags the project declares by hand")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: naut siemens tags [-o tags/siemens.yaml] [--name <driver>] [--skip globs] <siemens_manifest.yaml>")
+		return 2
+	}
+	raw, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut siemens tags:", err)
+		return 1
+	}
+	m, err := slive.ParseManifest(raw)
+	if err == nil {
+		err = m.Validate()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "naut siemens tags: %s: %v\n", fs.Arg(0), err)
+		return 1
+	}
+	d := project.SiemensNamed(*name)
+	if *name == "" {
+		if d, err = project.SiemensDriverFor(os.DirFS("."), "", filepath.ToSlash(fs.Arg(0))); err != nil {
+			fmt.Fprintln(os.Stderr, "naut siemens tags:", err)
+			return 2
+		}
+	}
+	tags, err := siemensTagsYAML(m, "naut siemens tags "+fs.Arg(0), d, splitPatterns(*skip))
+	if err == nil {
+		err = writeGenerated(*out, tags)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut siemens tags:", err)
+		return 1
+	}
+	fmt.Printf("wrote %s (%d tag bindings); compose it with `tag-files: [%s]`\n", *out, len(m.Tags), *out)
+	return 0
+}

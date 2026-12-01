@@ -1,8 +1,8 @@
 // manifest.go is the committed description of what a project reads from
 // one S7 CPU over its PLC Web API: each nautilus tag, the CPU symbol it is
-// bound to, and its IEC type. Written by hand for now (`naut siemens
-// import` writes it in a later step of #1500); validated offline in New,
-// so `naut check` and `naut build` pass with no CPU in sight.
+// bound to, and its IEC type. `naut siemens import` writes it from a
+// CPU's browse (import.go), or it is written by hand; validated offline in
+// New, so `naut check` and `naut build` pass with no CPU in sight.
 //
 // The YAML shapes carry NO yaml struct tags, so the on-disk keys are the
 // lowercased Go field names ("symbol", "scanclass"), the opcua and modbus

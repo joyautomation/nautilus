@@ -293,3 +293,44 @@ func TestSiemensRunTagForMatchesTheDriver(t *testing.T) {
 		}
 	}
 }
+
+// `naut siemens import` names the companions exactly as Load does: found
+// by host, by manifest, or as the only one, and for an unnamed driver.
+func TestSiemensDriverForAgreesWithLoad(t *testing.T) {
+	t.Setenv("NAUTILUS_SIEMENS_WEB_PASSWORD_NAUT", "pw")
+	for _, tc := range []struct {
+		name, host, manifest, project string
+	}{
+		{"by host", "192.0.2.10", "", "cpu1"},
+		{"by host and port", "192.0.2.10:443", "", "cpu1"},
+		{"by manifest", "", "siemens_manifest.yaml", "cpu1"},
+		{"the only one", "", "", "cpu1"},
+		{"unnamed", "192.0.2.10", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := siemensProject("192.0.2.10", "")
+			if tc.project == "" {
+				raw := strings.Replace(string(fsys["nautilus.yaml"].Data), "  name: cpu1\n", "", 1)
+				raw = strings.ReplaceAll(raw, "cpu1__", "siemens__")
+				fsys["nautilus.yaml"] = &fstest.MapFile{Data: []byte(raw)}
+				fsys["program.st"] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(string(fsys["program.st"].Data), "cpu1__", "siemens__"))}
+			}
+			p, err := Load(fsys, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			drv := p.Runtime.Driver.(*live.Driver)
+			d, err := SiemensDriverFor(fsys, tc.host, tc.manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Config == nil || d.Name != drv.Name() || d.Online != drv.OnlineTagName() || d.Run != drv.RunTagName() {
+				t.Errorf("import names %+v, Load names %s %s %s", d, drv.Name(), drv.OnlineTagName(), drv.RunTagName())
+			}
+		})
+	}
+	d, err := SiemensDriverFor(fstest.MapFS{}, "h", "")
+	if err != nil || d.Config != nil || d.Online != "siemens__Online" || d.Run != "siemens__Run" {
+		t.Errorf("no project: %+v %v", d, err)
+	}
+}

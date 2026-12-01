@@ -1061,6 +1061,12 @@ func hostConfig(d DriverConfig) sphost.Config {
 	}
 }
 
+// SiemensPassword is siemensPassword for `naut siemens import`, which
+// reads the CPU with the driver's own credentials.
+func SiemensPassword(name string, d DriverConfig, getenv func(string) string) (pw, missing string, err error) {
+	return siemensPassword(name, d, getenv)
+}
+
 // siemensPassword is a siemens driver's web user password: from the
 // variable password-env names, the file password-file names, or else
 // NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME> (or _FILE). Naming both keys is
