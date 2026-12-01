@@ -518,6 +518,16 @@ func (d *Driver) Start(ctx context.Context) {
 		return // one run loop only: requests go one at a time
 	}
 	d.mu.Lock()
+	// A restart knows nothing of the CPU until its first round: not
+	// online, mode unknown, no class read, and nothing left to send of
+	// what the last run queued or wrote.
+	d.online, d.run, d.mode, d.lastMode, d.fails = false, false, "", "", 0
+	for _, k := range d.classes {
+		k.live = false
+	}
+	clear(d.written)
+	clear(d.pending)
+	clear(d.undecided)
 	d.baseline = !d.sawShut.Load() // a replica that saw the gate shut has none (#606)
 	d.holdBaseline = false
 	d.heldWhy = d.holdWhyLocked()
@@ -563,17 +573,24 @@ func (d *Driver) loop(ctx context.Context) {
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	wrote := false // the last request was a write
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		d.gateOpen() // a look, even with nothing queued
-		if d.flushDue() {
+		c, at := d.due()
+		wait := at.Sub(d.now())
+		// A write request, unless the last request was one and a round is
+		// due: an output that changes as fast as a write takes must not
+		// starve the reads.
+		if d.flushDue() && (!wrote || wait > 0) {
 			d.flush(ctx)
+			wrote = true
 			continue
 		}
-		c, at := d.due()
-		if wait := at.Sub(d.now()); wait > 0 {
+		wrote = false
+		if wait > 0 {
 			timer.Reset(min(wait, gateLook))
 			select {
 			case <-ctx.Done():
@@ -774,10 +791,13 @@ func (d *Driver) answered(c *class, replies []webapi.Reply, now time.Time) {
 		}
 	}
 	d.fails, d.backoff, d.probeAt, d.refused = 0, 0, time.Time{}, ""
-	c.failed, c.lastGood, c.live = false, now, true
+	c.failed, c.lastGood = false, now
 	d.lastErr = ""
 
 	d.noteModeLocked(replies[0], cameBack)
+	// After the mode: a mode change makes every class unread, and this
+	// round's reads came after its mode read, in the same bulk.
+	c.live = true
 	for i, p := range c.pts {
 		r := webapi.Result{Var: p.Symbol, Value: replies[i+1].Result, Err: replies[i+1].Err}
 		v, _, err := readResult(p, r)
@@ -809,6 +829,14 @@ func (d *Driver) noteModeLocked(r webapi.Reply, cameBack bool) {
 		d.runErr = fmt.Sprintf("the operating mode was unreadable in the last round (%v); %s holds its last value", err, d.runTag)
 	} else {
 		entry := mode == webapi.ModeRun && d.lastMode != "" && d.lastMode != webapi.ModeRun
+		if mode != d.lastMode {
+			// Values read in another mode say nothing of this one (a
+			// restart puts the start values back): the baseline waits for
+			// every class to be read again.
+			for _, k := range d.classes {
+				k.live = false
+			}
+		}
 		d.mode, d.runErr, d.lastMode = mode, "", mode
 		d.run = mode == webapi.ModeRun
 		if entry {
@@ -816,7 +844,9 @@ func (d *Driver) noteModeLocked(r webapi.Reply, cameBack bool) {
 				d.h.reconnects++
 			}
 			d.log.Info("siemens: CPU entered RUN", "driver", d.name)
-			d.reassertLocked("the CPU entered RUN: its program restarted from its start values")
+			if !cameBack || !d.reassert { // coming back already re-sent them
+				d.reassertLocked("the CPU entered RUN: its program restarted from its start values")
+			}
 		}
 	}
 }

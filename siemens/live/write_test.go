@@ -294,6 +294,7 @@ func TestWriteGateReadBeforeEveryRequest(t *testing.T) {
 	if n := s.WriteRequests() - before; n != 1 {
 		t.Fatalf("%d write requests: the gate closed after the first", n)
 	}
+	d.OutputsWanted() // the mid-batch drop asked: drain it, so the next wait is the reopen's
 	open.Store(true)
 	waitUntil(t, "the reopen asks for the outputs", d.OutputsWanted)
 	push(t, d, with(cpuValues, "Speed", int64(9), "Valve", true, "Setpt", 4.0))
@@ -654,4 +655,210 @@ func TestWriteBaselineWaitsForItsClassRead(t *testing.T) {
 	if pending != 1 {
 		t.Fatalf("%d queued after the read, want Speed alone", pending)
 	}
+}
+
+// Fable on PR5a: outputs in a slow class, read while the CPU is in STOP;
+// the CPU restarts (start value back) and a fast class's round sees RUN
+// first. The baseline must wait for a read made in RUN.
+func TestWriteBaselineNotDecidedOnValuesReadInStop(t *testing.T) {
+	for _, aware := range []bool{false, true} {
+		s, url, cert := writeCPU(t)
+		s.SetMode("stop")
+		s.Set(`"W".Speed`, 9)
+		m := Manifest{Tags: append([]Tag(nil), writeTags.Tags...)}
+		for i := range m.Tags {
+			if m.Tags[i].Writable {
+				m.Tags[i].ScanClass = "slow"
+			}
+		}
+		d := newDriver(t, url, cert, m, WithScanRate(100*time.Millisecond), WithScanClass("slow", 3*time.Second))
+		start(t, d)
+		if aware {
+			d.BeginScan()
+		}
+		push(t, d, with(cpuValues, "Speed", int64(9)))
+		waitUntil(t, "slow read in STOP", func() bool {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return classOf(t, d, "slow").live && d.mode == "stop"
+		})
+		s.Set(`"W".Speed`, 7) // the restart's start value
+		s.SetMode("run")
+		deadline := time.Now().Add(6 * time.Second)
+		var got []string
+		for time.Now().Before(deadline) && len(got) == 0 {
+			if aware {
+				d.BeginScan()
+			}
+			if d.OutputsWanted() {
+				push(t, d, with(cpuValues, "Speed", int64(9)))
+			}
+			time.Sleep(20 * time.Millisecond)
+			got = append(got, s.Writes()...)
+		}
+		t.Logf("aware=%v writes=%v cpu Speed=%v health=%+v", aware, got, s.Value(`"W".Speed`), d.Health())
+		if len(got) == 0 {
+			t.Errorf("aware=%v: the program wants Speed=9, the CPU holds %v, and nothing was written", aware, s.Value(`"W".Speed`))
+		}
+	}
+}
+
+// An output that changes as fast as a write request takes: the rounds
+// still run (a due round goes after each write request).
+func TestWriteDoesNotStarveTheReads(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	start(t, d)
+	waitWritable(t, d)
+	d.DisarmBaseline()
+	s.SetDelay(15 * time.Millisecond)
+	stop := make(chan struct{})
+	go func() {
+		for i := int64(0); ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = d.WriteOutputs(with(cpuValues, "Speed", i%1000))
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	p0 := d.Health().Polls
+	time.Sleep(2 * time.Second)
+	h := d.Health()
+	close(stop)
+	t.Logf("polls in 2 s at a 100 ms class: %d; writes %d; quality %v", h.Polls-p0, h.Writes, d.Quality())
+	if h.Polls-p0 < 10 {
+		t.Errorf("only %d rounds in 2 s (want ~20): writes starve the reads", h.Polls-p0)
+	}
+}
+
+// Stop, the CPU goes to STOP, a push while stopped, Start: no write may
+// reach the CPU on the mode read before the Stop.
+func TestWriteRestartForgetsTheOldMode(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	d.Start(context.Background())
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	d.Stop()
+	s.SetMode("stop")
+	s.Writes()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	start(t, d)
+	time.Sleep(500 * time.Millisecond)
+	if got := s.Writes(); len(got) != 0 {
+		t.Errorf("writes %v reached a CPU in STOP after a restart (mode %q held from before the Stop)", got, "run")
+	}
+}
+
+// A write request that fails while the gate closes and reopens in flight:
+// what it carried is the old opening's and is not put back.
+func TestWriteFailedRequestAcrossAReopenIsNotRequeued(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	var open atomic.Bool
+	open.Store(true)
+	d.SetWriteGate(open.Load)
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	held, release := s.HoldWrites()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	<-held
+	open.Store(false)
+	d.gateOpen()
+	open.Store(true)
+	d.gateOpen() // reopened while the request is out
+	waitUntil(t, "the write timed out", func() bool { return d.Health().Timeouts == 1 })
+	release() // it lands late
+	waitWritable(t, d)
+	settle()
+	if got := s.Writes(); len(got) != 1 {
+		t.Fatalf("writes %v: only the late one; the old opening's command is not sent again", got)
+	}
+}
+
+// STOP, an outage, then RUN with reassert-on-reconnect on: one event, one
+// reassert.
+func TestWriteOneReassertForStopOutageRun(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	s.SetMode("stop")
+	waitUntil(t, "STOP read", func() bool { return d.Health().Mode == "stop" })
+	s.StopAnswering()
+	waitUntil(t, "offline", func() bool { return !d.Health().Online })
+	s.SetMode("run")
+	s.Answer()
+	waitWritable(t, d)
+	if h := d.Health(); h.Reasserts != 1 || h.Reconnects != 1 {
+		t.Fatalf("reasserts %d reconnects %d, want 1 and 1", h.Reasserts, h.Reconnects)
+	}
+}
+
+// One round failed (the CPU stopped answering): __Online is still TRUE,
+// but the mode it holds is older than the failure, so nothing is written
+// until a round answers again.
+func TestWriteHeldAfterAFailedRound(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithScanRate(time.Second))
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	s.StopAnswering()
+	waitUntil(t, "one failed round", func() bool { return d.Health().PollErrors >= 1 })
+	before := s.WriteRequests()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	time.Sleep(200 * time.Millisecond)
+	if h := d.Health(); !h.Online || h.WritesHeld != "the CPU is not answering" {
+		t.Fatalf("online %v held %q: one failed round holds the writes, __Online stays", h.Online, h.WritesHeld)
+	}
+	if n := s.WriteRequests() - before; n != 0 {
+		t.Fatalf("%d write requests after a failed round", n)
+	}
+	s.Answer()
+	waitWrites(t, s, `"W".Speed=9`)
+}
+
+// Right after a restart, before its first round, the mode is unknown: a
+// push then is held, whatever the CPU was in before the Stop.
+func TestWriteRestartHoldsUntilTheFirstRound(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithScanRate(2*time.Second))
+	d.Start(context.Background())
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	d.Stop()
+	s.SetMode("stop")
+	s.SetDelay(300 * time.Millisecond) // the first round takes a while
+	start(t, d)
+	if v := values(t, d); v["cpu1__Online"] != false || v["cpu1__Run"] != false || d.Health().Mode != "" {
+		t.Fatalf("companions %v %v mode %q before the restart's first round: nothing is known yet", v["cpu1__Online"], v["cpu1__Run"], d.Health().Mode)
+	}
+	d.DisarmBaseline()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	time.Sleep(700 * time.Millisecond) // a write sent at once would have landed by now
+	if got := s.Writes(); len(got) != 0 {
+		t.Fatalf("writes %v before the restart's first round: the mode from before the Stop is no guide", got)
+	}
+}
+
+// A command queued while the driver was stopped is the last run's: a
+// restart does not send it.
+func TestWriteRestartDropsTheLastRunsQueue(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	d.Start(context.Background())
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	d.Stop()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	start(t, d)
+	waitWritable(t, d)
+	noWrites(t, s, "nothing was pushed since the restart")
 }

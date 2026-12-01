@@ -42,6 +42,17 @@
 //     value changes; both are logged once, counted and named in Health.
 //     WriteOutputs never fails: what it cannot send it says, as the OPC
 //     UA client does.
+//  7. SHARING. Writes and rounds share the one session: after a write
+//     request a due round goes first, so an output that changes as fast
+//     as a write takes does not starve the reads. The scan-rate floor
+//     prices the rounds only; Health's write times show the rest.
+//
+// Known limits: a STOP and RUN again between two mode reads (faster than
+// the fastest class's period) is not seen, so nothing is re-sent; and a
+// write request that timed out can still land after the newer value sent
+// on the fresh connection, leaving the older level until the next change.
+// The Web API's own re-login inside a request (a token found expired)
+// re-sends that request with no second look at the gate.
 package live
 
 import (
@@ -113,8 +124,8 @@ func (d *Driver) gateOpen() bool {
 			d.baseline = false // a replica that saw the gate shut has none (#606)
 			d.mu.Unlock()
 		case open && d.gateShut.Load():
+			d.mu.Lock() // the bump and the clear together: flush takes its queue and gen under mu
 			d.reopens.Add(1)
-			d.mu.Lock()
 			clear(d.written)
 			clear(d.pending)
 			clear(d.undecided)
@@ -242,10 +253,10 @@ func (d *Driver) clearWriteErrLocked(name string) {
 	}
 }
 
-// writableLocked: the CPU takes writes now (online, in RUN, its mode read
-// in the last round).
+// writableLocked: the CPU takes writes now (online, its last request
+// answered, in RUN, its mode read in the last round).
 func (d *Driver) writableLocked() bool {
-	return d.c != nil && d.online && d.run && d.runErr == ""
+	return d.c != nil && d.online && d.fails == 0 && d.run && d.runErr == ""
 }
 
 // holdWhyLocked is why writes are held, "" when they are not.
@@ -257,7 +268,7 @@ func (d *Driver) holdWhyLocked() string {
 		return "the CPU refused the login"
 	case !d.online && !d.everUp:
 		return "the CPU has not answered yet"
-	case !d.online:
+	case !d.online || d.fails > 0:
 		return "the CPU is not answering"
 	case d.runErr != "":
 		return "the CPU's operating mode is unknown: " + d.runErr
@@ -389,12 +400,12 @@ func (d *Driver) flushDue() bool {
 // the mode read and as many writes as the client's limits allow, the gate
 // read right before it. Runs on the loop goroutine.
 func (d *Driver) flush(ctx context.Context) {
-	gen := d.reopens.Load()
 	d.mu.Lock()
 	if len(d.pending) == 0 || !d.writableLocked() {
 		d.mu.Unlock()
 		return
 	}
+	gen := d.reopens.Load() // with the queue, under mu: a reopen clears both at once
 	work := d.pending
 	d.pending = map[string]any{}
 	d.mu.Unlock()
@@ -448,6 +459,9 @@ func (d *Driver) flush(ctx context.Context) {
 	if err != nil {
 		d.mu.Lock()
 		d.w.errors += uint64(len(sent))
+		for _, n := range sent {
+			delete(d.written, n) // not sent: a later push of the same value tries again
+		}
 		d.errTag = ""
 		d.lastWriteErr = fmt.Sprintf("writes %v not sent: %v", sent, err)
 		d.mu.Unlock()
@@ -457,6 +471,28 @@ func (d *Driver) flush(ctx context.Context) {
 	at := 0
 	for _, chunk := range chunks {
 		batch := sent[at : at+len(chunk)-1]
+		if issued, _ := d.c.Session(); issued.IsZero() {
+			// Log in first, so the gate is read right before the writes
+			// leave, not before a login that may take seconds.
+			lctx, cancel := context.WithTimeout(ctx, loginAllowance)
+			err := d.c.Login(lctx)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				d.mu.Lock()
+				if code := webapi.Code(err); code == webapi.CodeLoginFailed || code == webapi.CodePasswordExpired {
+					d.loginRefused(nil, err, d.now())
+				} else {
+					d.failed(nil, err, false, loginAllowance, d.now())
+				}
+				d.noteHoldLocked()
+				d.mu.Unlock()
+				requeue(sent[at:])
+				return
+			}
+		}
 		// The gate right before the request, the first too: a gate that
 		// closed while an earlier request was out stops the rest.
 		if !d.gateOpen() {
@@ -470,9 +506,6 @@ func (d *Driver) flush(ctx context.Context) {
 			return
 		}
 		timeout := minTimeout
-		if issued, _ := d.c.Session(); issued.IsZero() {
-			timeout += loginAllowance // this request may log in first
-		}
 		start := d.now()
 		rctx, cancel := context.WithTimeout(ctx, timeout)
 		replies, err := d.c.Do(rctx, chunk...)
