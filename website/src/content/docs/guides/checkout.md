@@ -236,7 +236,8 @@ It refuses when
   are one person, so a local account and an OIDC identity of the same name
   cannot be the two people. Two people who share a name are refused too:
   someone with another name signs off. It cannot tell one human with two
-  accounts of different names from two people.
+  accounts of different names from two people, and OIDC names are often
+  e-mail addresses: `user:bob` and `oidc:bob@corp.example` are two names.
 
 A sealed run takes no more results, forces or abandon; a new run may begin. A
 signed record left by a crash for a run the results file does not call sealed
@@ -271,7 +272,13 @@ carries this record's hash, after checking the journal's own hash chain (a
 line edited, removed or inserted fails it): the journal is a second,
 hash-chained place the seal is written, and a site that copies it off the box
 (`audit.copy`) has an anchor the state directory's owner cannot rewrite. A copy
-that holds only the later files is checked from its first entry, and says so.
+that holds only the later files is checked from its first entry, and says so. A
+directory is read for the journal's own files (`audit-YYYYMMDD[-N].jsonl`).
+The chain shows the copy's lines were not edited since they were written, not
+whose journal it is (anyone can write a chained file): the command prints the
+copy's head (seq and hash) to compare with an anchor kept elsewhere
+(`naut audit verify --anchor`) or with the controller's own journal, and says
+so under "not checked".
 
 **What this is, and is not.** It is a tamper-evident record signed by the
 controller: the signature proves the record came from that controller's key and

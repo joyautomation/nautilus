@@ -73,7 +73,7 @@ func Verify(dir string) (Report, error) {
 	for i, name := range files {
 		paths[i] = filepath.Join(dir, name)
 	}
-	return verify(paths, true)
+	return verify(paths, true, nil)
 }
 
 // VerifyCopy is Verify of a copy of the journal kept elsewhere: paths are
@@ -81,15 +81,22 @@ func Verify(dir string) (Report, error) {
 // files, or begin after a prune whose record it does not hold: it is then
 // checked from its first entry (FirstSeq, with Start the hash it chains
 // from), and what came before is not in it to check. Everything after
-// that first entry is checked as Verify checks it.
-func VerifyCopy(paths []string) (Report, error) {
-	return verify(paths, false)
+// that first entry is checked as Verify checks it. visit, when set, is
+// handed each entry the walk checked, in order, and nothing else (not a
+// torn last line): a caller looking for an entry looks only there, and
+// trusts what it found only when the Report is OK.
+//
+// A chain proves the lines were not edited since they were chained, not
+// whose journal it is: anyone can write a chained file. Compare Head with
+// an anchor kept elsewhere for that.
+func VerifyCopy(paths []string, visit func(Entry)) (Report, error) {
+	return verify(paths, false, visit)
 }
 
 // verify walks paths, oldest first. strictStart: the first entry must be
 // the journal's first (seq 1), or start where an audit.prune entry says
 // the pruned files ended.
-func verify(paths []string, strictStart bool) (Report, error) {
+func verify(paths []string, strictStart bool, visit func(Entry)) (Report, error) {
 	var r Report
 	prev := ""
 	first := true
@@ -147,6 +154,9 @@ func verify(paths []string, strictStart bool) (Report, error) {
 			}
 			prev, seq = lineHash(line), e.Seq
 			r.Entries++
+			if visit != nil {
+				visit(e)
+			}
 		}
 	}
 	r.Head, r.HeadSeq = prev, seq

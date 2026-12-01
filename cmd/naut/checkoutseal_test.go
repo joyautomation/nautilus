@@ -161,7 +161,7 @@ func TestCheckoutVerifyCommand(t *testing.T) {
 	}
 	aud := auds[0]
 	out.Reset()
-	if code := checkoutMain([]string{"verify", rec, "--audit", aud}, &out, &errb); code != 0 || !strings.Contains(out.String(), "matches the controller's audit entry") || !strings.Contains(out.String(), "(seq 2, user:bob") || !strings.Contains(out.String(), "chain holds from its first entry to seq 3") {
+	if code := checkoutMain([]string{"verify", rec, "--audit", aud}, &out, &errb); code != 0 || !strings.Contains(out.String(), "the seal's entry is in this copy of the journal") || !strings.Contains(out.String(), "(seq 2, user:bob") || !strings.Contains(out.String(), "holds from the journal's first entry to seq 3") || !strings.Contains(out.String(), "not checked: that this copy is the controller's journal") {
 		t.Errorf("--audit: %d %s", code, out.String())
 	}
 	out.Reset()
@@ -173,11 +173,10 @@ func TestCheckoutVerifyCommand(t *testing.T) {
 	tail := filepath.Join(dir, "copy.jsonl")
 	os.WriteFile(tail, []byte(lines[1]+lines[2]), 0o600)
 	out.Reset()
-	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 0 || !strings.Contains(out.String(), "holds from seq 2 to seq 3 (this copy starts there") {
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 0 || !strings.Contains(out.String(), "holds from seq 2 to seq 3") || !strings.Contains(out.String(), "not checked: what came before seq 2") {
 		t.Errorf("--audit with a copy of the later lines: %d %s", code, out.String())
 	}
-	// a line removed before the seal entry: the chain breaks, the seal entry
-	// in it proves nothing
+	// lines moved: the chain breaks, the seal entry in it proves nothing
 	os.WriteFile(tail, []byte(lines[0]+lines[2]+lines[1]), 0o600)
 	out.Reset()
 	errb.Reset()
@@ -190,6 +189,22 @@ func TestCheckoutVerifyCommand(t *testing.T) {
 	errb.Reset()
 	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "chain is broken") {
 		t.Errorf("--audit with an edited line: %d %s%s", code, out.String(), errb.String())
+	}
+	// a seal entry tacked on as an unterminated last line (any seq, any
+	// prev): set aside as a torn line by the chain check, so never searched
+	forged := strings.Replace(strings.TrimSuffix(lines[1], "\n"), `"seq":2`, `"seq":99`, 1)
+	os.WriteFile(tail, []byte(lines[0]+forged), 0o600)
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no accepted checkout.seal entry") {
+		t.Errorf("--audit with a seal tacked on as a partial last line: %d %s%s", code, out.String(), errb.String())
+	}
+	// only a partial line: nothing checked
+	os.WriteFile(tail, []byte(forged), 0o600)
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no complete entry") {
+		t.Errorf("--audit with only a partial line: %d %s%s", code, out.String(), errb.String())
 	}
 	// a chained journal without the entry: not a match
 	odir := filepath.Join(dir, "other")

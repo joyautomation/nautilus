@@ -378,11 +378,15 @@ func (s *Store) sealOnce(in SealInput) (SealedRecord, error) {
 		for _, f := range fs {
 			if f.rec.Principal != "" {
 				recorders[f.rec.Principal] = true
+			} else if f.rec.By != "" {
+				recorders[f.rec.By] = true // by name alone: compared by person
 			}
 		}
 	}
 	if r.Principal != "" {
 		recorders[r.Principal] = true
+	} else if r.By != "" {
+		recorders[r.By] = true
 	}
 	// every result was recorded while the controller was connected to the
 	// devices the run began against: a simulator deployed for part of the run
