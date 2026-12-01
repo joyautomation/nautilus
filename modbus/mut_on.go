@@ -38,6 +38,10 @@ import "os"
 //     failed, before its own first attempt, waits for the next dial.
 //   - fenced_resets_ladder: a reset by a fenced write's deadline starts the
 //     ladder over when others answered.
+//   - suspect_ignored: a source whose last connection ended with it not
+//     answering writes before it reads on the next.
+//   - held_clean_uncapped: with the line held, clean reads keep passing a
+//     write that one already passed.
 //   - overdue_good: an overdue block on a shared link stays Good.
 var mutOn = os.Getenv("QUORUM_MUT")
 

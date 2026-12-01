@@ -1244,3 +1244,139 @@ func TestLinkFailedDialIsReportedToEverySource(t *testing.T) {
 		t.Errorf("%d dials for the first attempt, want the link's one", n)
 	}
 }
+
+// ── re-check fixes ────────────────────────────────────────────────────────
+
+// A polled unit whose fenced keep-alive reset the shared link reads first
+// on the next connection, and holds its writes while it does not answer:
+// one reset, not one per reconnect, and the others stay online.
+func TestLinkSuspectUnitReadsBeforeItWrites(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetSilent(true)
+	srv.Unit(2).SetHolding(0, 2)
+	w := &wireLog{}
+	a := unitSource("A", srv.Addr(), 1, 500*time.Millisecond)
+	b := unitSource("B", srv.Addr(), 2, 500*time.Millisecond)
+	for _, s := range []*Source{&a, &b} {
+		s.RetryMin, s.RetryMax = 50*time.Millisecond, 800*time.Millisecond
+	}
+	d, err := New(Manifest{
+		Sources: []Source{a, b},
+		Tags: []TagBinding{polled("A"), polled("B"),
+			{Name: "KA", Source: "A", Table: TableHolding, Address: 9, Format: "uint16", Writable: true, WriteOnly: true, Rewrite: 30 * time.Millisecond}},
+	}, WithScanRate(20*time.Millisecond), WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetSendGate(func() (bool, time.Duration, uint64) { return true, 60 * time.Millisecond, 1 })
+	startDriver(t, d)
+	d.WriteOutputs(nio.Values{"KA": int64(1)}) // a keep-alive is sent at the baseline
+	waitFor(t, "the first reset", func() bool { return w.dialCount() >= 2 })
+	time.Sleep(2 * time.Second)
+	if n := w.dialCount(); n > 2 {
+		t.Errorf("%d dials: the silent unit's keep-alive reset the link at every reconnect", n)
+	}
+	if !online(d, "B") {
+		t.Error("B is not online")
+	}
+}
+
+// A lone source keeps the rule it always had: a connection that answered
+// starts the ladder over after any loss, a fenced reset included. The
+// ladder is first climbed by refused dials; after a healthy connection,
+// one fenced reset redials at RetryMin, not at the height it had reached.
+func TestLinkLoneSourceFencedResetRestartsTheLadder(t *testing.T) {
+	srv := newSlave(t)
+	u := srv.Unit(1)
+	u.SetHolding(0, 1)
+	w := &wireLog{down: true}
+	a := unitSource("A", srv.Addr(), 1, time.Second)
+	a.RetryMin, a.RetryMax = 50*time.Millisecond, 5*time.Second
+	d, err := New(Manifest{
+		Sources: []Source{a},
+		Tags: []TagBinding{polled("A"),
+			{Name: "CMD", Source: "A", Table: TableHolding, Address: 9, Format: "uint16", Writable: true, WriteOnly: true}},
+	}, WithScanRate(20*time.Millisecond), WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetSendGate(func() (bool, time.Duration, uint64) { return true, 60 * time.Millisecond, 1 })
+	startDriver(t, d)
+	waitFor(t, "the ladder climbed", func() bool { return w.dialCount() >= 5 }) // 50, 100, 200, 400: next 800 ms
+	w.restore()
+	waitFor(t, "online", func() bool { return online(d, "A") })
+	d.WriteOutputs(nio.Values{"CMD": int64(0)}) // the baseline: write-only, sent once
+	waitFor(t, "the baseline written", func() bool { return u.Holding(9) == 0 && w.count(1, FCWriteSingleRegister, 9) == 1 })
+	u.SetLatency(100 * time.Millisecond) // the next write misses its 60 ms budget
+	n0 := w.dialCount()
+	d.WriteOutputs(nio.Values{"CMD": int64(5)})
+	waitFor(t, "the reset", func() bool { return offline(d, "A") })
+	t0 := time.Now()
+	waitFor(t, "the redial", func() bool { return w.dialCount() > n0 })
+	if el := time.Since(t0); el > 400*time.Millisecond {
+		t.Errorf("redialled %v after the reset: the ladder did not start over for a connection that answered", el)
+	}
+}
+
+// Stop during the first dial is not a failure of the device's: after a new
+// Start the source has had no attempt yet (InputsReady stays false).
+func TestLinkStopDuringTheFirstDialIsNoAttempt(t *testing.T) {
+	hang := func(ctx context.Context, addr string) (net.Conn, error) { <-ctx.Done(); return nil, ctx.Err() }
+	d, err := New(Manifest{Sources: []Source{unitSource("A", "192.0.2.1:502", 1, 5*time.Second)}, Tags: []TagBinding{polled("A")}}, WithDialer(hang))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.Start(ctx)
+	time.Sleep(50 * time.Millisecond)
+	d.Stop()
+	cancel()
+	startDriver(t, d)
+	time.Sleep(100 * time.Millisecond)
+	if d.InputsReady() {
+		t.Error("InputsReady after a restart with nothing read: the cancelled dial was reported as the first attempt")
+	}
+}
+
+// With the line held, a write already passed by one clean read drains
+// next, ahead of another clean read.
+func TestLinkHeldWriteIsPassedByOneCleanRead(t *testing.T) {
+	c := newTCPConn(newScript(nil), 0)
+	c.outstanding = []abandoned{{txid: 1, expires: time.Now().Add(time.Hour)}}
+	l := &hostLink{members: map[*source]bool{{}: true, {}: true}, conn: c}
+	wr := &waiter{kind: turnWrite, seq: 1, ready: make(chan struct{})}
+	c1 := &waiter{kind: turnClean, seq: 2, ready: make(chan struct{})}
+	c2 := &waiter{kind: turnClean, seq: 3, ready: make(chan struct{})}
+	l.waiters = []*waiter{wr, c1, c2}
+	l.scheduleLocked()
+	if !c1.granted {
+		t.Fatal("the first clean read did not drain first")
+	}
+	l.busy = false
+	l.scheduleLocked()
+	if !wr.granted || c2.granted {
+		t.Errorf("after one clean read the write did not drain next (write %v, second clean %v)", wr.granted, c2.granted)
+	}
+}
+
+// A read inside a write turn (a bit's read-modify-write) whose context
+// ended before it went out reports errNotSent: the write was not sent.
+func TestLinkRMWReadNotStartedIsNotSent(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1)
+	srv.Unit(2)
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, time.Second), unitSource("B", srv.Addr(), 2, time.Second)},
+		Tags:    []TagBinding{polled("A"), polled("B")},
+	})
+	h := r.h["A"]
+	err := h.l.exclusive(context.Background(), h, func(c conn) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := readRegisters(ctx, c, 1, FCReadHoldingRegisters, 0, 1)
+		return err
+	})
+	if !errors.Is(err, errNotSent) || !h.l.alive(h.epoch) {
+		t.Errorf("err %v, link alive %v: want errNotSent and the link kept", err, h.l.alive(h.epoch))
+	}
+}

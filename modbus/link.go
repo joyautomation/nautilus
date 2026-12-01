@@ -87,7 +87,11 @@ type hostLink struct {
 	dialing  chan struct{} // non-nil while a dial is in flight; closed when it ends
 	dialFail uint64        // failed dials so far (each is reported to every member once)
 	dialErr  error
-	timedOut map[uint8]time.Time // each unit's last non-blind timeout, this epoch
+	// spellFail: a dial has failed since the link was last up (or last
+	// had no member): the failure a source that has had no attempt yet
+	// is told of when it joins.
+	spellFail bool
+	timedOut  map[uint8]time.Time // each unit's last non-blind timeout, this epoch
 
 	// The connection's clocks, copied at each turn's end, so a source's
 	// loop reads them without waiting for another's request in flight.
@@ -127,13 +131,14 @@ func (l *hostLink) attachLocked(s *source) {
 	if len(l.members) == 0 {
 		l.backoff = 0
 		l.nextDial = time.Time{}
+		l.spellFail = false
 	}
 	l.members[s] = true
 	// A dial that failed before it joined is not its own, unless it has
 	// had no attempt yet: then the link's latest failure is its first
 	// (InputsReady), not a wait of a backoff step for the next.
 	s.dialSeen = l.dialFail
-	if !s.settled.Load() && l.dialFail > 0 && l.conn == nil && !mut("join_skips_failure") {
+	if !s.settled.Load() && l.spellFail && l.conn == nil && !mut("join_skips_failure") {
 		s.dialSeen--
 	}
 	l.countLocked()
@@ -303,15 +308,19 @@ func (l *hostLink) connect(ctx context.Context, s *source) (*linkConn, error) {
 // dialOnce dials the link and records the result.
 func (l *hostLink) dialOnce(timeout time.Duration) {
 	defer l.d.wg.Done()
-	c, err := l.d.dialLink(l.d.linkCtx(), l.addr, timeout)
+	ctx := l.d.linkCtx()
+	c, err := l.d.dialLink(ctx, l.addr, timeout)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	close(l.dialing)
 	l.dialing = nil
 	switch {
+	case err != nil && ctx.Err() != nil:
+		// Stop ended it: not a failure of the device's, told to nobody.
 	case err != nil:
 		l.dialFail++
 		l.dialErr = err
+		l.spellFail = true
 		l.stepLocked()
 	case len(l.members) == 0:
 		_ = c.Close() // everyone left while it dialled
@@ -319,6 +328,7 @@ func (l *hostLink) dialOnce(timeout time.Duration) {
 		l.conn = c
 		l.lost = make(chan struct{})
 		l.answered = false
+		l.spellFail = false
 		l.born, l.seen, l.lastSent = c.born, c.seen, c.last
 	}
 }
@@ -354,8 +364,9 @@ func (l *hostLink) fail(epoch uint64, s *source, err error, bystander error) {
 }
 
 // failAs is fail; fenced says a fenced write's deadline reset the socket.
-// That reset does not start the ladder over even when others answered on
-// the connection: a unit that misses its send budget every time would
+// On a shared link that reset does not start the ladder over even when
+// others answered on the connection (a link of one unit id keeps the rule
+// it always had): a unit that misses its send budget every time would
 // otherwise take the link down every RetryMin + Timeout for as long as it
 // is silent; this way the resets slow to one per RetryMax.
 func (l *hostLink) failAs(epoch uint64, s *source, err error, bystander error, fenced bool) {
@@ -368,7 +379,7 @@ func (l *hostLink) failAs(epoch uint64, s *source, err error, bystander error, f
 	if bystander == nil {
 		bystander = fmt.Errorf("connection to %s lost: %v (seen by %s)", l.addr, err, s.cfg.ID)
 	}
-	if l.answered && !(fenced && !mut("fenced_resets_ladder")) {
+	if l.answered && !(fenced && l.units.Load() >= 2 && !mut("fenced_resets_ladder")) {
 		l.backoff = 0 // to RetryMin
 	}
 	l.endEpochLocked(bystander)
@@ -623,9 +634,23 @@ func (l *hostLink) scheduleLocked() {
 	} else {
 		pick = first(turnRead)
 		if pick < 0 {
-			pick, drain = first(turnClean), true
+			drain = true
+			// A write already passed by a clean read drains next; else a
+			// clean read, which then passes the writes waiting.
+			pick = -1
+			if !mut("held_clean_uncapped") {
+				pick = slices.IndexFunc(l.waiters, func(w *waiter) bool { return w.kind == turnWrite && w.cleans >= 1 })
+			}
 			if pick < 0 {
-				pick = first(turnWrite)
+				if pick = first(turnClean); pick >= 0 {
+					for _, w := range l.waiters {
+						if w.kind == turnWrite {
+							w.cleans++
+						}
+					}
+				} else {
+					pick = first(turnWrite)
+				}
 			}
 		}
 	}
@@ -683,7 +708,11 @@ type turnConn struct {
 }
 
 func (t turnConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) ([]byte, error) {
-	return t.l.do(ctx, t.h, t.c, unit, fc, pdu)
+	data, err := t.l.do(ctx, t.h, t.c, unit, fc, pdu)
+	if errors.Is(err, errNotStarted) {
+		err = errNotSent // a read inside a write turn: the write was not sent either
+	}
+	return data, err
 }
 
 // do sends one request on c (the turn held) and gives the verdict.
@@ -724,6 +753,7 @@ func (l *hostLink) verdict(ctx context.Context, h *linkConn, c *tcpConn, unit ui
 	case errors.As(err, &exc), errors.Is(err, errNotSent):
 		return err
 	case fence.Fenced(ctx) && !mut("fenced_plain"):
+		h.s.suspect.Store(true) // it reads before it writes again (prime)
 		l.failAs(h.epoch, h.s, err, fmt.Errorf("connection reset by %s's fenced write deadline", h.s.cfg.ID), true)
 		return err
 	}

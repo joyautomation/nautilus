@@ -374,6 +374,12 @@ type source struct {
 	// loop's; probeBack is under mu.
 	probeAt   time.Time
 	probeBack time.Duration
+	// suspect: on a shared link, the source's last connection ended with
+	// it not answering (offline by no-answer, or its fenced write reset
+	// the link). On the next it reads before it writes, and its writes
+	// wait until it answers (holding), so a silent unit's keep-alive does
+	// not reset everyone's connection again at every reconnect.
+	suspect atomic.Bool
 }
 
 // stuckWrite is one tag's command that did not run. Until retryAt the
@@ -1371,6 +1377,9 @@ func (d *Driver) run(ctx context.Context, s *source) {
 			d.log.Warn("modbus: connect failed", "source", s.cfg.ID, "addr", s.cfg.Addr(), "error", err, "retryIn", l.retryIn())
 			continue
 		}
+		if d.probing(s) {
+			s.suspect.Store(true) // it left the last connection not answering
+		}
 		s.mu.Lock()
 		s.answered = false
 		s.resetLiveLocked()
@@ -1554,7 +1563,9 @@ func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 		rw.next = now.Add(rw.period)
 	}
 	s.mu.Unlock()
-	if !d.flushWrites(ctx, s, c) {
+	// A suspect source reads first: its writes go only once it answers.
+	held := d.holding(s)
+	if !held && !d.flushWrites(ctx, s, c) {
 		return false
 	}
 	for _, br := range s.blocks {
@@ -1563,7 +1574,23 @@ func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 		}
 		br.next = time.Now().Add(br.rate)
 	}
+	if held && !d.holding(s) {
+		return d.flushWrites(ctx, s, c) // it answered: its writes go
+	}
 	return true
+}
+
+// holding: the source's writes wait, because on a shared link its unit is
+// not answering: offline by no-answer (probing), or suspect from its last
+// connection and not heard from on this one.
+func (d *Driver) holding(s *source) bool {
+	if mut("suspect_ignored") {
+		return d.probing(s)
+	}
+	if l := s.link.Load(); l != nil && l.shared() && len(s.blocks) > 0 && s.suspect.Load() {
+		return true
+	}
+	return d.probing(s)
 }
 
 // loop is serve's steady state: wait for the next due block, rewrite or
@@ -1575,9 +1602,24 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) {
 	if lc, ok := c.(*linkConn); ok {
 		lost = lc.lost
 	}
+	wasHeld := d.holding(s)
 	for {
 		if ctx.Err() != nil || !s.isEnabled() {
 			return
+		}
+		if held := d.holding(s); wasHeld && !held {
+			// Its unit answers again: its writes go, but a press raised
+			// while it did not is dropped, as at a reconnect.
+			s.mu.Lock()
+			dropped := dropOfflineEventsLocked(s)
+			s.mu.Unlock()
+			for _, name := range dropped {
+				d.log.Warn("modbus: event command dropped: it was raised while the device did not answer, and a trigger is never sent late",
+					"source", s.cfg.ID, "tag", name)
+			}
+			wasHeld = false
+		} else {
+			wasHeld = held
 		}
 		d.gateOpen() // a look (see SetWriteGate), at least once a second
 		wake := time.Hour
@@ -1638,7 +1680,7 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) {
 			if !d.linkUp(ctx, s, c, checkBeforeSendAfter) {
 				return
 			}
-			if !d.probing(s) && !d.flushWrites(ctx, s, c) {
+			if !d.holding(s) && !d.flushWrites(ctx, s, c) {
 				return
 			}
 		case <-timer.C:
@@ -1668,7 +1710,7 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) {
 			// A probing source's writes wait for its probe to be answered:
 			// each would spend a Timeout of the others' line, and a fenced
 			// one would reset it for everyone.
-			if !probing && !d.flushWrites(ctx, s, c) {
+			if !d.holding(s) && !d.flushWrites(ctx, s, c) {
 				return
 			}
 			if probing {
@@ -2567,6 +2609,7 @@ func (s *source) setState(state string, err error) {
 // heardLocked records an answer from the device: the source is online
 // and the backoff ladder resets. Caller holds s.mu.
 func (s *source) heardLocked() {
+	s.suspect.Store(false)
 	s.online = true
 	s.answered = true
 	s.gwMisses = 0
