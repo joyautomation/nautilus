@@ -320,7 +320,7 @@ func TestSiemensDriverForAgreesWithLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			drv := p.Runtime.Driver.(*live.Driver)
-			d, err := SiemensDriverFor(fsys, tc.host, tc.manifest)
+			d, err := SiemensDriverFor(fsys, "", tc.host, tc.manifest)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -335,10 +335,13 @@ func TestSiemensDriverForAgreesWithLoad(t *testing.T) {
 	}
 	// Among several, host:port finds the one at that host.
 	two := fstest.MapFS{"nautilus.yaml": &fstest.MapFile{Data: []byte("name: x\ndrivers:\n  - { type: siemens, name: a, host: 192.0.2.10 }\n  - { type: siemens, name: b, host: 192.0.2.11 }\n")}}
-	if d, err := SiemensDriverFor(two, "192.0.2.11:443", ""); err != nil || d.Name != "b" {
+	if d, err := SiemensDriverFor(two, "", "192.0.2.11:443", ""); err != nil || d.Name != "b" {
 		t.Errorf("by host:port among several: %+v %v", d, err)
 	}
-	d, err := SiemensDriverFor(fstest.MapFS{}, "h", "")
+	if d, err := SiemensDriverFor(two, "b", "192.0.2.10", ""); err != nil || d.Name != "b" || d.Config.Host != "192.0.2.11" {
+		t.Errorf("by name first: %+v %v", d, err)
+	}
+	d, err := SiemensDriverFor(fstest.MapFS{}, "", "h", "")
 	if err != nil || d.Config != nil || d.Online != "siemens__Online" || d.Run != "siemens__Run" {
 		t.Errorf("no project: %+v %v", d, err)
 	}

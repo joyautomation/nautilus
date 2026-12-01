@@ -354,3 +354,100 @@ func TestManifestYAMLRoundTrips(t *testing.T) {
 		t.Errorf("empty: %s -> %+v %v", empty, m, err)
 	}
 }
+
+// Fable on PR4: only a no to that block is a refusal. An internal error,
+// or a session that dies mid-walk (every browse after it denied), fails
+// the import under AllDBs instead of writing a manifest cut short.
+func TestImportAllDBsRefusalIsThatBlocksOnly(t *testing.T) {
+	t.Run("internal error", func(t *testing.T) {
+		s, c := importCPU(t)
+		s.FailBrowseOf(`"Main_DB"`, webapi.CodeInternalError)
+		if _, err := Import(context.Background(), c, ImportOptions{AllDBs: true}); err == nil {
+			t.Fatal("an internal error was taken as a refusal")
+		}
+	})
+	t.Run("session dies", func(t *testing.T) {
+		s, c := importCPU(t)
+		dead := false
+		s.OnBrowse(func(sym string) int {
+			if sym == `"Line 2"` {
+				dead = true
+			}
+			if dead {
+				return webapi.CodePermissionDenied
+			}
+			return 0
+		})
+		_, err := Import(context.Background(), c, ImportOptions{AllDBs: true})
+		if err == nil || !strings.Contains(err.Error(), "then the top level did too") {
+			t.Fatalf("err = %v, want the dead session to fail the import", err)
+		}
+	})
+	t.Run("listed block with members answering 202", func(t *testing.T) {
+		s, c := importCPU(t)
+		s.FailBrowseOf(`"Tags"`, webapi.CodeNotAStructure)
+		for _, o := range []ImportOptions{{Roots: []string{"Tags"}}, {AllDBs: true}} {
+			if _, err := Import(context.Background(), c, o); err == nil {
+				t.Errorf("%+v: a block listed with children that answers 'not a structure' imported as empty", o)
+			}
+		}
+	})
+}
+
+func TestImportRefusesBadOptions(t *testing.T) {
+	_, c := importCPU(t)
+	for _, o := range []ImportOptions{{Prefix: "1x"}, {Prefix: "a-b"}, {Patterns: []string{"[x"}}} {
+		if _, err := Import(context.Background(), c, o); err == nil {
+			t.Errorf("%+v accepted", o)
+		}
+	}
+	res, err := Import(context.Background(), c, ImportOptions{Prefix: "S7__"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tg := range res.Manifest.Tags {
+		if strings.Contains(tg.Name, "__") {
+			t.Errorf("%s: a prefix made a double underscore, a companion's mark", tg.Name)
+		}
+	}
+	if got := res.Manifest.Tags[0].Name; got != "S7_DC_Bus_Volts" {
+		t.Errorf("first name %s", got)
+	}
+}
+
+func TestIsDataBlock(t *testing.T) {
+	for _, c := range []struct {
+		v    webapi.Var
+		want bool
+	}{
+		{webapi.Var{Datatype: "datablock", DBNumber: 1}, true},
+		{webapi.Var{Datatype: "DataBlock"}, true},
+		{webapi.Var{Datatype: "struct", DBNumber: 3}, true}, // another firmware's spelling, with its number
+		{webapi.Var{Datatype: "real", Area: "I", Address: "%ID0"}, false},
+	} {
+		if got := isDataBlock(c.v); got != c.want {
+			t.Errorf("isDataBlock(%+v) = %v", c.v, got)
+		}
+	}
+}
+
+// A name YAML would read as null or a bool is quoted (Fable on PR4).
+func TestManifestYAMLQuotesWordsYAMLReads(t *testing.T) {
+	m := Manifest{Tags: []Tag{
+		{Name: "null", Symbol: `"null"`, Type: "BOOL", Area: "M"},
+		{Name: "True", Symbol: `"True"`, Type: "BOOL", Area: "M"},
+		{Name: "No", Symbol: `"T".No`, Type: "INT", Area: "DB", Desc: "~"},
+	}}
+	raw, err := m.YAML(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Manifest{Tags: []Tag{m.Tags[2], m.Tags[1], m.Tags[0]}}
+	if !reflect.DeepEqual(back, want) {
+		t.Fatalf("%s read back as %+v", raw, back)
+	}
+}

@@ -806,8 +806,11 @@ func TestDriverFloorPricesByArea(t *testing.T) {
 	// 48 tags: a 98.8 ms round priced as tag-table tags, 17.7 ms as data
 	// block members.
 	for _, area := range []string{"", "I", "M", "PE"} {
-		if err := build(tags(48, area), 150*time.Millisecond); err == nil || !strings.Contains(err.Error(), "needs at least 198ms") {
+		err := build(tags(48, area), 150*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "needs at least 198ms") {
 			t.Errorf("area %q at 150 ms: %v, want the tag-table floor", area, err)
+		} else if strings.Contains(err.Error(), "give each data block member area: DB") != (area == "") {
+			t.Errorf("area %q: the area: DB hint is for bindings without area only: %v", area, err)
 		}
 		if err := build(tags(48, area), 200*time.Millisecond); err != nil {
 			t.Errorf("area %q at 200 ms: %v", area, err)

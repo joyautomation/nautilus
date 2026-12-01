@@ -57,18 +57,18 @@ func OPCUAOnlineTag(fsys fs.FS, endpoint, manifest string) (name, how string, er
 func onlineTagInProject(fsys fs.FS, typ, key, addr, manifest string,
 	addrOf func(DriverConfig) string, exactAddr, looseAddr func(a, b string) bool,
 	hint string) (name, how string, err error) {
-	_, driver, how, err := driverInProject(fsys, typ, key, addr, manifest, addrOf, exactAddr, looseAddr, hint)
+	_, driver, how, err := driverInProject(fsys, typ, "", key, addr, manifest, addrOf, exactAddr, looseAddr, hint)
 	if err != nil {
 		return "", "", err
 	}
 	return onlineTagFor(driver, typ), how, nil
 }
 
-// driverInProject finds the driver an import is for (see EIPOnlineTag):
-// its config (nil when the project has none: no nautilus.yaml, or no
-// driver of the type), its name as Load gives it ("" for none), and how it
-// was found.
-func driverInProject(fsys fs.FS, typ, key, addr, manifest string,
+// driverInProject finds the driver an import is for (see EIPOnlineTag),
+// by want (its name, when given) first: its config (nil when the project
+// has none: no nautilus.yaml, or no driver of the type), its name as Load
+// gives it ("" for none), and how it was found.
+func driverInProject(fsys fs.FS, typ, want, key, addr, manifest string,
 	addrOf func(DriverConfig) string, exactAddr, looseAddr func(a, b string) bool,
 	hint string) (cfg *DriverConfig, name, how string, err error) {
 	raw, err := fs.ReadFile(fsys, ManifestName)
@@ -103,6 +103,11 @@ func driverInProject(fsys fs.FS, typ, key, addr, manifest string,
 	}
 	pick := func(c cand, why string) (*DriverConfig, string, string, error) {
 		return &c.cfg, c.name, fmt.Sprintf("%s's %s driver %q (%s)", ManifestName, typ, c.name, why), nil
+	}
+	for _, c := range found {
+		if want != "" && c.name == want {
+			return pick(c, "name "+c.name)
+		}
 	}
 	if addr != "" {
 		// An exact address first, so two emulators on one address told
@@ -147,10 +152,10 @@ type SiemensDriver struct {
 	How               string
 }
 
-// SiemensDriverFor finds the project's siemens driver for host or
-// manifest (either may be "").
-func SiemensDriverFor(fsys fs.FS, host, manifest string) (SiemensDriver, error) {
-	cfg, name, how, err := driverInProject(fsys, "siemens", "host", host, manifest,
+// SiemensDriverFor finds the project's siemens driver by name, else host,
+// else manifest (any may be "").
+func SiemensDriverFor(fsys fs.FS, name, host, manifest string) (SiemensDriver, error) {
+	cfg, name, how, err := driverInProject(fsys, "siemens", name, "host", host, manifest,
 		func(c DriverConfig) string { return c.Host },
 		func(a, b string) bool { return strings.EqualFold(a, b) }, sameHost,
 		"pass --name with the one this CPU is")

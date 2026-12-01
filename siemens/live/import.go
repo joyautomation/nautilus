@@ -77,6 +77,9 @@ const maxImportDepth = 16
 // so a regenerated manifest never silently loses bindings.
 func Import(ctx context.Context, c *webapi.Client, o ImportOptions) (ImportResult, error) {
 	var res ImportResult
+	if err := checkOptions(o); err != nil {
+		return res, err
+	}
 	top, err := c.Browse(ctx, "", false)
 	if err != nil {
 		return res, fmt.Errorf("browse the CPU's top level: %w", err)
@@ -122,11 +125,16 @@ func Import(ctx context.Context, c *webapi.Client, o ImportOptions) (ImportResul
 		switch {
 		case err == nil:
 			db.Members = len(members)
-		case webapi.Code(err) == webapi.CodeNotAStructure: // the CPU's answer for an empty block
+		case webapi.Code(err) == webapi.CodeNotAStructure && !v.HasChildren: // the CPU's answer for an empty block
 			members = nil
 		case refused(err) && !wanted[v.Name]:
 			// Listed (or under AllDBs) but not named: a block that refuses
-			// to browse is reported, not fatal.
+			// to browse is reported, not fatal, once the session is shown
+			// to still read (a token that died mid-walk would refuse every
+			// block after it, and the manifest would be cut short).
+			if _, serr := c.Browse(ctx, "", false); serr != nil {
+				return res, fmt.Errorf("data block %s refused to browse (%v), and then the top level did too: %w", v.Name, err, serr)
+			}
 			db.Members, db.Refused = -1, err.Error()
 			if db.Imported {
 				res.Skipped = append(res.Skipped, fmt.Sprintf("%s: the data block refused to browse: %v", v.Name, err))
@@ -158,19 +166,39 @@ func Import(ctx context.Context, c *webapi.Client, o ImportOptions) (ImportResul
 	return res, nil
 }
 
-// isDataBlock reports a top-level entry that is a data block (measured:
-// datatype "datablock"; a tag-table tag has an area).
-func isDataBlock(v webapi.Var) bool { return strings.EqualFold(v.Datatype, "datablock") }
+// checkOptions refuses a prefix that is not the start of an identifier
+// and a glob that does not parse, before anything is browsed.
+func checkOptions(o ImportOptions) error {
+	for i, r := range o.Prefix {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+			return fmt.Errorf("--prefix %q: a prefix starts a tag name, so it must be letters, digits and underscores, not starting with a digit", o.Prefix)
+		}
+	}
+	for _, p := range o.Patterns {
+		if _, err := path.Match(p, ""); err != nil {
+			return fmt.Errorf("--tags %q: %w", p, err)
+		}
+	}
+	return nil
+}
 
-// refused is a CPU's no to one browse (a protected or missing block, no
-// permission): the CPU answered. A busy or out-of-resources CPU, or no
-// answer at all, is not a refusal: the import stops and says so.
+// isDataBlock reports a top-level entry that is a data block (measured:
+// datatype "datablock" with a db_number; a tag-table tag has an area and no
+// number).
+func isDataBlock(v webapi.Var) bool {
+	return strings.EqualFold(v.Datatype, "datablock") || v.DBNumber != 0
+}
+
+// refused is a CPU's no to one block's browse: no permission for it, or an
+// address it will not resolve (a protected block). Anything else (busy, out
+// of resources, an internal error, no answer at all) is not a refusal: the
+// import stops and says so.
 func refused(err error) bool {
 	switch webapi.Code(err) {
-	case 0, webapi.CodeSystemIsBusy, webapi.CodeNoResources:
-		return false
+	case webapi.CodePermissionDenied, webapi.CodeAddressDoesNotExist, webapi.CodeInvalidAddress, webapi.CodeUnsupportedAddress:
+		return true
 	}
-	return true
+	return false
 }
 
 func missingRoots(roots []string, dbs map[string]bool) []string {
@@ -265,7 +293,7 @@ func bindings(fs []found, o ImportOptions) (Manifest, int, error) {
 	filtered := 0
 	by := map[string]found{}
 	for _, f := range fs {
-		name := o.Prefix + TagName(f.path)
+		name := collapse(o.Prefix + TagName(f.path))
 		if o.Ident != nil {
 			name = o.Ident(name)
 		}
@@ -275,7 +303,7 @@ func bindings(fs []found, o ImportOptions) (Manifest, int, error) {
 		}
 		key := strings.ToLower(name)
 		if prev, dup := by[key]; dup {
-			return m, 0, fmt.Errorf("tag name %s is generated for both %s and %s: leave one out with --tags, or rename one on the CPU",
+			return m, 0, fmt.Errorf("tag name %s is generated for both %s and %s: rename one on the CPU, or leave one out (drop its --root, or a --tags glob that matches only one: globs are case-sensitive)",
 				name, prev.symbol, f.symbol)
 		}
 		by[key] = f
@@ -304,16 +332,22 @@ func TagName(p []string) string {
 			}
 		}
 	}
-	s := b.String()
-	for strings.Contains(s, "__") {
-		s = strings.ReplaceAll(s, "__", "_")
-	}
-	s = strings.Trim(s, "_")
+	s := strings.Trim(collapse(b.String()), "_")
 	if s == "" {
 		return "_"
 	}
 	if s[0] >= '0' && s[0] <= '9' {
 		s = "_" + s
+	}
+	return s
+}
+
+// collapse reduces every run of underscores to one: no generated name has
+// the double underscore a companion's has (<name>__Online), a prefix
+// included.
+func collapse(s string) string {
+	for strings.Contains(s, "__") {
+		s = strings.ReplaceAll(s, "__", "_")
 	}
 	return s
 }
@@ -334,7 +368,9 @@ func (m Manifest) YAML(header []string) ([]byte, error) {
 	tags := append([]Tag(nil), m.Tags...)
 	sort.Slice(tags, func(i, j int) bool { return tags[i].Name < tags[j].Name })
 	seq := &yaml.Node{Kind: yaml.SequenceNode}
-	str := func(s string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Value: s} }
+	// Tagged as strings, so a name like null or true is quoted rather than
+	// read back as a null or a bool.
+	str := func(s string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s} }
 	for _, t := range tags {
 		mp := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
 		add := func(k string, v *yaml.Node) { mp.Content = append(mp.Content, str(k), v) }

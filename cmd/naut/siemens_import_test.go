@@ -182,7 +182,7 @@ func TestSiemensImportIsByteIdentical(t *testing.T) {
 		}
 	}
 	// naut siemens tags re-derives the same rows from the manifest.
-	d, err := project.SiemensDriverFor(os.DirFS(dir), "", "siemens_manifest.yaml")
+	d, err := project.SiemensDriverFor(os.DirFS(dir), "", "", "siemens_manifest.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +209,8 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 			siemensImportFlags{tags: "Nope*"}, "nothing to import"},
 		{"stale tags-skip", func(*webapitest.Server) {},
 			siemensImportFlags{tagsSkip: "Gone*"}, "stale exclusion"},
+		{"tag file cannot be written", func(*webapitest.Server) {},
+			siemensImportFlags{tagsOut: "program.st/siemens.yaml"}, "nothing was written"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, url, cert := importFakeCPU(t)
@@ -217,6 +219,9 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "siemens_manifest.yaml"), old, 0o644)
 			tc.setup(s)
 			tc.flags.outDir = dir
+			if tc.flags.tagsOut == "" {
+				tc.flags.tagsOut = "tags/siemens.yaml"
+			}
 			code, log := runImport(t, tc.flags, env(map[string]string{"NAUTILUS_SIEMENS_WEB_PASSWORD_NAUT": "pw"}))
 			if code == 0 || !strings.Contains(log, tc.want) {
 				t.Fatalf("code %d, want a failure naming %q:\n%s", code, tc.want, log)
@@ -247,7 +252,7 @@ func TestSiemensImportWarnsAboutTheFloor(t *testing.T) {
 	b.Reset()
 	db := slive.Manifest{Tags: []slive.Tag{{Name: "A", Symbol: `"T".a`, Type: "BOOL", Area: "DB"}}}
 	siemensFloorNote(&b, db, siemensConn{host: "cpu", user: "naut", pin: strings.Repeat("ab", 32)})
-	if !strings.Contains(b.String(), "about 3.1ms per round for 1 tags in one scan class (1 data block members, 0 tag-table tags") {
+	if !strings.Contains(b.String(), "about 3.1ms per round for 1 tags in one scan class (1 data block members, 0 tag-table tags") || strings.Contains(b.String(), "warning") {
 		t.Errorf("a data block member's note:\n%s", b.String())
 	}
 	b.Reset()

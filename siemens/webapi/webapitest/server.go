@@ -142,6 +142,7 @@ type Server struct {
 	writeError    int            // when set, every PlcProgram.Write answers this code
 	browseError   int            // when set, every PlcProgram.Browse answers this code
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
+	onBrowse      func(sym string) int
 	holdWrite     *writeHold
 	delay         time.Duration  // SetDelay
 	conns         int            // Conns
@@ -316,6 +317,15 @@ func (s *Server) FailBrowseOf(sym string, code int) {
 		return
 	}
 	s.browseErrorOf[sym] = code
+}
+
+// OnBrowse calls f with every PlcProgram.Browse's symbol ("" for the top
+// level) before answering it; a nonzero code is answered instead. It runs
+// under the server's lock, so f must not call the server. nil clears it.
+func (s *Server) OnBrowse(f func(sym string) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onBrowse = f
 }
 
 // SetMode sets the CPU's operating mode ("run" or "stop") while the
@@ -663,6 +673,11 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 		}
 		if code := s.browseErrorOf[p.Var]; code != 0 {
 			return fail(code, "browse failed")
+		}
+		if s.onBrowse != nil {
+			if code := s.onBrowse(p.Var); code != 0 {
+				return fail(code, "browse failed")
+			}
 		}
 		return s.browse(resp, p.Var, p.Mode)
 	case "DiagnosticBuffer.Browse":

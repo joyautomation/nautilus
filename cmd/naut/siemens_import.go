@@ -16,9 +16,12 @@ import (
 	iofs "io/fs"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -42,7 +45,9 @@ What is imported: the PLC tag-table tags, and the data blocks you name.
 The CPU does not say which data blocks are an FB's instance data, so none
 is imported unless named; the summary lists every data block with its
 number and member count, and the command to import it. Arrays and types
-the driver does not read (STRING, DTL, …) are listed as skipped.
+the driver does not read (STRING, WSTRING, CHAR, …) are listed as
+skipped; a structured type the CPU lists with members (a DTL, an IEC
+timer) is imported member by member.
 
 Connection (each defaults to the project's type: siemens driver: the one
 whose host: is --host, else the only one):
@@ -131,7 +136,12 @@ func runSiemensImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut siemens import:", err)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	// Ctrl-C cancels the walk and still logs out (the deferred logout has
+	// its own context): an interrupted import must not keep one of the
+	// CPU's few web sessions.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	return siemensImport(ctx, f, conn, client, os.Stdout, os.Stderr)
 }
@@ -146,11 +156,14 @@ type siemensConn struct {
 // and finds the password: the driver's route, then the CLI's.
 func resolveSiemensImport(f siemensImportFlags, projectFS iofs.FS, getenv func(string) string) (siemensConn, error) {
 	var c siemensConn
-	d, err := project.SiemensDriverFor(projectFS, f.host, siemensManifestFile)
+	d, err := project.SiemensDriverFor(projectFS, f.name, f.host, siemensManifestFile)
 	if err != nil && f.name == "" {
 		return c, err
 	}
-	if f.name != "" {
+	if f.name != "" && d.Name != f.name {
+		// --name names the companions; the settings come from the
+		// project's driver of that name, else the one host or manifest
+		// finds.
 		cfg := d.Config
 		d = project.SiemensNamed(f.name)
 		d.Config, d.How = cfg, "--name "+f.name
@@ -240,12 +253,17 @@ func siemensImport(ctx context.Context, f siemensImportFlags, conn siemensConn, 
 	if err != nil {
 		return fail(fmt.Errorf("%w; nothing was written", err))
 	}
-	manifestPath := filepath.Join(f.outDir, siemensManifestFile)
-	tagsPath := filepath.Join(f.outDir, f.tagsOut)
-	if err := writeGenerated(manifestPath, manifest); err != nil {
-		return fail(err)
+	// Bindings that would not load back as themselves are not written
+	// (a name YAML reads as something else).
+	if back, err := slive.ParseManifest(manifest); err != nil || !reflect.DeepEqual(back, res.Manifest) {
+		return fail(fmt.Errorf("the rendered manifest does not read back as generated (a bug in the import): %v; nothing was written", err))
 	}
-	if err := writeGenerated(tagsPath, tags); err != nil {
+	manifestPath := filepath.Join(f.outDir, siemensManifestFile)
+	tagsPath := f.tagsOut
+	if !filepath.IsAbs(tagsPath) {
+		tagsPath = filepath.Join(f.outDir, tagsPath)
+	}
+	if err := writeGeneratedPair(manifestPath, manifest, tagsPath, tags); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(stdout, "wrote %s (%d tag bindings) and %s; compose it with `tag-files: [%s]`\n",
@@ -405,6 +423,48 @@ func matchesAnyGlob(name string, pats []string) bool {
 	return false
 }
 
+// writeGeneratedPair stages both files beside their targets and renames
+// them in only when both are staged, so a failure (a tag-file directory
+// that cannot be made) leaves both old files as they were.
+func writeGeneratedPair(path1 string, data1 []byte, path2 string, data2 []byte) error {
+	var staged []string
+	cleanup := func() {
+		for _, s := range staged {
+			os.Remove(s)
+		}
+	}
+	for _, f := range []struct {
+		path string
+		data []byte
+	}{{path1, data1}, {path2, data2}} {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+			cleanup()
+			return fmt.Errorf("%w; nothing was written", err)
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(f.path), "."+filepath.Base(f.path)+".*")
+		if err != nil {
+			cleanup()
+			return fmt.Errorf("%w; nothing was written", err)
+		}
+		staged = append(staged, tmp.Name())
+		_, werr := tmp.Write(f.data)
+		cerr := tmp.Close()
+		if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
+			cleanup()
+			return fmt.Errorf("%w; nothing was written", err)
+		}
+	}
+	if err := os.Rename(staged[0], path1); err != nil {
+		cleanup()
+		return fmt.Errorf("%w; nothing was written", err)
+	}
+	if err := os.Rename(staged[1], path2); err != nil {
+		os.Remove(staged[1])
+		return fmt.Errorf("%s was written but %s was not: %w; run the import again", path1, path2, err)
+	}
+	return nil
+}
+
 // writeGenerated writes a generated file atomically (writeFileAtomic),
 // making its directory first.
 func writeGenerated(path string, data []byte) error {
@@ -442,7 +502,7 @@ func runSiemensTags(args []string) int {
 	}
 	d := project.SiemensNamed(*name)
 	if *name == "" {
-		if d, err = project.SiemensDriverFor(os.DirFS("."), "", filepath.ToSlash(fs.Arg(0))); err != nil {
+		if d, err = project.SiemensDriverFor(os.DirFS("."), "", "", filepath.ToSlash(fs.Arg(0))); err != nil {
 			fmt.Fprintln(os.Stderr, "naut siemens tags:", err)
 			return 2
 		}

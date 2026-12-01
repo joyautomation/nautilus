@@ -385,8 +385,15 @@ func (d *Driver) checkFloor() error {
 			return fmt.Errorf("scan class %s every %v is faster than %v, which is not measured on a CPU (%s): %s", c.name, c.period, minPeriod, basis, fix)
 		}
 		if c.period < 2*round {
-			return fmt.Errorf("scan class %s: %d tags every %v needs at least %v (twice a %d-tag round of %v, %s): %s",
-				c.name, len(c.pts), c.period, (2 * round).Round(time.Millisecond), len(c.pts), round.Round(100*time.Microsecond), basis, fix)
+			note := ""
+			for _, p := range c.pts {
+				if p.Area == "" {
+					note = "; a binding without area: is priced as a PLC tag-table tag, so give each data block member area: DB"
+					break
+				}
+			}
+			return fmt.Errorf("scan class %s: %d tags every %v needs at least %v (twice a %d-tag round of %v, %s): %s%s",
+				c.name, len(c.pts), c.period, (2 * round).Round(time.Millisecond), len(c.pts), round.Round(100*time.Microsecond), basis, fix, note)
 		}
 		share += float64(round) / float64(c.period)
 	}
