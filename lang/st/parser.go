@@ -1259,7 +1259,7 @@ func (p *Parser) parsePrimary() (Expression, error) {
 	switch tok.Type {
 	case TokenNumber:
 		p.advance()
-		return &NumberLit{Value: tok.Literal, Base: 10, Pos: pos}, nil
+		return &NumberLit{Value: noUnderscores(tok.Literal), Base: 10, Pos: pos}, nil
 	case TokenBasedNumber:
 		p.advance()
 		base, digits := splitBasedLiteral(tok.Literal)
@@ -1448,8 +1448,12 @@ func splitBasedLiteral(lit string) (int, string) {
 	case "16":
 		base = 16
 	}
-	return base, lit[idx+1:]
+	return base, noUnderscores(lit[idx+1:])
 }
+
+// noUnderscores drops the IEC digit separators (16#FFFF_FFFF, 1_000):
+// NumberLit.Value holds the bare digits strconv parses.
+func noUnderscores(digits string) string { return strings.ReplaceAll(digits, "_", "") }
 
 // buildTypedLit converts a captured typed literal like "INT#42" or "BOOL#TRUE"
 // into an Expression. The inner payload is re-parsed as the narrowest literal
@@ -1496,10 +1500,7 @@ func buildTypedLit(raw string, pos Pos) Expression {
 	}
 
 	// Default: numeric literal. Detect real by presence of '.' or exponent.
-	if strings.ContainsAny(payload, ".eE") {
-		return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: payload, Base: 10, Pos: pos}, Pos: pos}
-	}
-	return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: payload, Base: 10, Pos: pos}, Pos: pos}
+	return &TypedLit{TypeName: typeName, Inner: &NumberLit{Value: noUnderscores(payload), Base: 10, Pos: pos}, Pos: pos}
 }
 
 // nodePos extracts the source position of an AST node, returning a zero

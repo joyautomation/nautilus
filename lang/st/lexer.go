@@ -396,9 +396,7 @@ func QuoteString(s string) string {
 func (l *Lexer) lexNumber() {
 	start := l.pos
 	line, col := l.line, l.col
-	for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-		l.advance(1)
-	}
+	l.digits()
 	// Based integer: <base>#<digits>
 	if l.pos < len(l.input) && l.input[l.pos] == '#' {
 		baseStr := l.input[start:l.pos]
@@ -414,9 +412,7 @@ func (l *Lexer) lexNumber() {
 	// Decimal fractional part
 	if l.pos < len(l.input) && l.input[l.pos] == '.' && l.peek(1) != '.' {
 		l.advance(1)
-		for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-			l.advance(1)
-		}
+		l.digits()
 	}
 	// Exponent
 	if l.pos < len(l.input) && (l.input[l.pos] == 'e' || l.input[l.pos] == 'E') {
@@ -429,6 +425,19 @@ func (l *Lexer) lexNumber() {
 		}
 	}
 	l.tokens = append(l.tokens, Token{Type: TokenNumber, Literal: l.input[start:l.pos], Line: line, Col: col})
+}
+
+// digits consumes decimal digits, with IEC single underscores between
+// them (1_000): an underscore counts only between two digits.
+func (l *Lexer) digits() {
+	for l.pos < len(l.input) {
+		ch := l.input[l.pos]
+		if isDigit(ch) || (ch == '_' && l.pos > 0 && isDigit(l.input[l.pos-1]) && isDigit(l.peek(1))) {
+			l.advance(1)
+			continue
+		}
+		return
+	}
 }
 
 func (l *Lexer) lexIdentOrKeyword() {
