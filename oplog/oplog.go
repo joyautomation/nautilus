@@ -413,6 +413,14 @@ type Options struct {
 	// node (Options.Node) at the URL from, comes from that member by its
 	// peer TLS certificate. A refusal is answered 403.
 	Sender func(r *http.Request, node, from string) bool
+	// Proposer, when set, binds a forwarded proposal (POST
+	// /api/oplog/propose) to its connection: it reports whether r comes
+	// from the member whose URL is origin (the proposal's Origin, its
+	// Self) by its peer TLS certificate, and whether that member takes
+	// operator writes at all (a controller, never the witness). A refusal
+	// is answered 403. Nil: any holder of the cluster token proposes, as
+	// any origin.
+	Proposer func(r *http.Request, origin string) bool
 	// Timeout bounds one replica call (default 2s).
 	Timeout time.Duration
 	Now     func() time.Time
@@ -3329,6 +3337,15 @@ func (n *Node) Handler() http.Handler {
 		var e Entry
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, n.o.lim.body)).Decode(&e); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// The proposer is the member its connection's certificate names,
+		// proposing as itself: the witness, or a member naming the other
+		// as the origin, is refused. The person in the entry (Principal,
+		// By) is the proposer's word: only the member that signed them in
+		// knows them.
+		if n.o.Proposer != nil && !mutOplog("propose_sender_unbound") && !n.o.Proposer(r, e.Origin) {
+			http.Error(w, fmt.Sprintf("a proposal from %q refused: the connection's certificate names another member, or that member takes no operator writes", e.Origin), http.StatusForbidden)
 			return
 		}
 		out, err := n.sequence(r.Context(), e)

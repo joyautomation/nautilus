@@ -377,7 +377,7 @@ Every command write is journalled, written or refused: action `tag.write`, sourc
 
 ## Limits
 
-- **A pair's controllers trust each other's journal names.** A change passed between them through the operator-intent log carries who made it. A peer that holds the cluster token is trusted to say so truthfully, just as it is trusted with the change itself.
+- **A pair's controllers trust each other's journal names.** A change passed between them through the operator-intent log carries who made it. The controller that passes it on is trusted to say so truthfully, just as it is trusted with the change itself. With peer TLS (the default), the leader takes such a change only from the controller its certificate names, as that controller, and never from the witness. With `--peer-tls=off` (the lab opt-out) nothing binds it to a box: any holder of the cluster token can pass on a change from either controller.
 - **A Sparkplug command is not authenticated.** Its principal, `sparkplug:<host>`, is a label: anyone who can publish to the broker has `sparkplug:`'s grants (see [Sparkplug](#sparkplug)). The broker's own access control decides who may publish.
 - **`naut historian`'s own port is not covered.** It answers its archive by `localhost`, an IP address or an allowed name, or with `NAUTILUS_TOKEN`, as before, with no roles. Reads through the controller's `/api/history` need `read`; keep the historian's port off networks that shouldn't read the archive.
 - **A standby answers some reads from its own users file.** `/api/cluster` and `/api/history` are answered by the standby itself, so a token revoked or a user disabled only on the leader can still read them there until the users file is copied to the standby.

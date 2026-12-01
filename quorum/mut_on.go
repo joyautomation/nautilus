@@ -443,6 +443,7 @@ var Mutations = []string{
 	"stream_sender_unbound",             // naut: the state stream, ack, hand-back and switch-ask are taken from another member than the peer by certificate (#710 per-box keys)
 	"witness_log_cluster_unbound",       // naut: the witness's log of a cluster answers a member of another cluster (#710 per-box keys)
 	"log_sender_unbound",                // oplog: replication naming another member than its certificate is taken (#710 per-box keys)
+	"propose_sender_unbound",            // oplog: a forwarded proposal is taken from another member than its Origin by certificate, or from the witness (auth batch)
 	"handback_no_standdown_wait",        // naut: a hand-back's judge refuses while its runtime has not yet stood down from a lead its elector no longer holds (#710 per-box keys, test race)
 	"peer_tls_default_off",              // naut: a pair and a witness run plain HTTP unless peer TLS is asked for (#710)
 	"peer_tls_log_plain",                // oplog: the log's calls ignore peer TLS and go out plain (#710)
