@@ -103,6 +103,9 @@ func TestSiemensProjectCPUDownAtStart(t *testing.T) {
 	if snap["cpu1__Online"].B || snap["cpu1__Run"].B {
 		t.Fatalf("companions %v %v, want FALSE", snap["cpu1__Online"], snap["cpu1__Run"])
 	}
+	if up := driverHealth(drv); up == nil || up() {
+		t.Fatal("driverHealth must follow __Online (FALSE with the CPU down)")
+	}
 	rows := p.DriverStatus(nil, nil)()
 	if len(rows) != 1 || rows[0].Kind != "siemens" || rows[0].Name != "cpu1" {
 		t.Fatalf("status rows %+v", rows)
@@ -269,6 +272,16 @@ func TestSchemaRequiresWhatSiemensRequires(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("the loader requires siemens %s, the schema lists %v", key, req)
+		}
+	}
+}
+
+// The browser build names a siemens driver's __Run without importing the
+// driver: the same name the driver delivers.
+func TestSiemensRunTagForMatchesTheDriver(t *testing.T) {
+	for _, name := range []string{"", "cpu1", "plc-1", "9x"} {
+		if got, want := siemensRunTagFor(name), live.RunTagFor(onlineTagFor(name, "siemens")); got != want {
+			t.Errorf("%q: %s, the driver delivers %s", name, got, want)
 		}
 	}
 }

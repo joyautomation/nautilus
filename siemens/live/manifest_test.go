@@ -34,7 +34,7 @@ func TestManifestValidate(t *testing.T) {
 		want string
 	}{
 		{[]Tag{{Symbol: `"T".X`, Type: "INT"}}, "name is required"},
-		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "INT"}, {Name: "x", Symbol: `"T".Y`, Type: "INT"}}, "name x is already tags[0]"},
+		{[]Tag{{Name: "x", Symbol: `"T".X`, Type: "INT"}, {Name: "X", Symbol: `"T".Y`, Type: "INT"}}, "name X is already tags[0]"},
 		{[]Tag{{Name: "X", Type: "INT"}}, "symbol is required"},
 		{[]Tag{{Name: "X", Symbol: `T.X`, Type: "INT"}}, "must start with a quoted"},
 		{[]Tag{{Name: "X", Symbol: `"T".X`, Type: "STRING"}}, `type "STRING" is not one the driver reads`},

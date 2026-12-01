@@ -495,3 +495,41 @@ func TestRunTagFor(t *testing.T) {
 		t.Error("OnlineTagFor")
 	}
 }
+
+// A round waits max(2 × its period, 1 s).
+func TestDriverRoundTimeout(t *testing.T) {
+	d, err := New("192.0.2.10", threeTags, WithAuth("u", "p"), WithCertSHA256(strings.Repeat("ab", 32)),
+		WithScanRate(100*time.Millisecond), WithScanClass("slow", 3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fast, slow := classOf(t, d, DefaultClass).timeout, classOf(t, d, "slow").timeout; fast != time.Second || slow != 6*time.Second {
+		t.Fatalf("timeouts %v and %v, want 1s and 6s", fast, slow)
+	}
+}
+
+// A class that was not read during an outage is Stale once the CPU
+// answers again, until its own round: the CPU may have restarted since,
+// though that class's deadline has not passed.
+func TestDriverOutageStalesUnreadClasses(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	clk := &clock{t: time.Unix(1_000_000, 0)}
+	d := newDriver(t, url, cert, threeTags, withClock(clk.now))
+	ctx := context.Background()
+	fast, slow := classOf(t, d, DefaultClass), classOf(t, d, "slow")
+	d.round(ctx, fast)
+	d.round(ctx, slow)
+	s.StopAnswering()
+	d.round(ctx, fast)
+	d.round(ctx, fast) // offline; slow had no round meanwhile
+	s.Answer()
+	d.round(ctx, fast)
+	q := d.Quality()
+	if q["Count"] != nio.Stale || q["Level"] != nio.Good {
+		t.Fatalf("after the outage: %v, want the unread class Stale, the read one Good", q)
+	}
+	d.round(ctx, slow)
+	if q := d.Quality(); len(q) != 0 {
+		t.Fatalf("after its own round: %v", q)
+	}
+}
