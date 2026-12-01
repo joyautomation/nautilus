@@ -244,9 +244,10 @@ func pragmas(src string) ([]allowance, []Finding) {
 			}
 		}
 		// In a rung header: that rung, to the line before the next RUNG
-		// header, END_LD or the POU's end.
+		// header, END_LD or the POU's end. The header runs from the RUNG
+		// line to the end of its (* … *) comment, which can span lines.
 		for k, r := range rungs {
-			if r != line {
+			if line < r || line > rungHeaderEnd(lines, r) {
 				continue
 			}
 			to := len(lines)
@@ -258,13 +259,43 @@ func pragmas(src string) ([]allowance, []Finding) {
 					to = e - 1
 				}
 			}
-			a.from, a.to = line, to
+			a.from, a.to = r, to
 			break
 		}
 		out = append(out, a)
 	}
 	return out, bad
 }
+
+// rungHeaderEnd is the 1-based line on which the RUNG header on line r
+// ends: r itself, or the line closing a header comment that opens on r
+// right after the RUNG keyword and name (comments nest, as in IEC 61131-3).
+func rungHeaderEnd(lines []string, r int) int {
+	l := lines[r-1]
+	m := rungHeadRe.FindStringIndex(l)
+	if m == nil || !strings.HasPrefix(l[m[1]:], "(*") {
+		return r
+	}
+	depth, i, col := 0, r-1, m[1]
+	for ; i < len(lines); i, col = i+1, 0 {
+		for t := lines[i]; col+1 < len(t); col++ {
+			switch t[col : col+2] {
+			case "(*":
+				depth++
+				col++
+			case "*)":
+				depth--
+				col++
+				if depth == 0 {
+					return i + 1
+				}
+			}
+		}
+	}
+	return r
+}
+
+var rungHeadRe = regexp.MustCompile(`(?i)^\s*RUNG\b(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*`)
 
 // ── shared rule helpers ────────────────────────────────────────────────────
 

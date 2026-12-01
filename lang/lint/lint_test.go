@@ -90,6 +90,26 @@ END_FUNCTION_BLOCK
 	}
 }
 
+// A rung header comment can run over several lines; a pragma written
+// after it on its last line is that rung's, as it is after a one-line
+// header comment, not the POU's (#1568).
+func TestFilterPragmaInMultiLineRungHeader(t *testing.T) {
+	src := `PROGRAM A
+LD
+  RUNG one (* the vendor's trip point,
+              kept as imported *) (* @allow LD006 *)
+    GT(L, 90.0) ( x )
+  RUNG two (* r *)
+    GT(L, 80.0) ( y )
+END_LD
+END_PROGRAM
+`
+	got := Filter(src, Defaults(), []Finding{{Rule: "LD006", Line: 5}, {Rule: "LD006", Line: 7}})
+	if len(got) != 1 || got[0].Line != 7 {
+		t.Errorf("want rung one allowed and rung two reported, got %v", got)
+	}
+}
+
 func TestIsPragma(t *testing.T) {
 	if !IsPragma(" @allow LD005: x") || IsPragma("why the rung exists") || IsPragma("") {
 		t.Error("IsPragma")
