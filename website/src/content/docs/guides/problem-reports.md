@@ -55,10 +55,16 @@ two lines are about the same tag. It finds names in these places:
 - every YAML file in the project: the manifest, tag, alarm and wiring
   files, virtual devices, the plant, test files. A YAML file that does
   not load is read line by line instead.
+- the ids, names, labels and tags in the project's JSON drawings
+  (screens, scenes, kinds, components).
 - every name the sources declare: programs, function blocks, functions,
-  types, variables, struct members, SFC steps and transitions.
+  types, variables, struct members, enumeration values, SFC steps and
+  transitions.
 - the machine's host name, your login, your full name, and the folders
   the project sits in.
+- the arguments and flag values of the command you name. Only naut's own
+  command words are kept (`naut siemens deploy`); anything else you gave
+  it is replaced.
 
 It also replaces addresses, host names, paths, URLs, e-mail addresses,
 MAC addresses, serial-like numbers and quoted text. Any word that
@@ -76,6 +82,11 @@ If you find one, edit the file before you send it, and tell us. Each
 miss we hear about becomes a test.
 
 ## Flags
+
+Give `naut report`'s own flags before the command that failed: in
+`naut report --open siemens deploy`, `--open` is the report's, while in
+`naut report siemens deploy --open` it is taken as a flag of
+`siemens deploy`.
 
 | Flag | Meaning |
 |---|---|

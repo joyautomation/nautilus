@@ -131,10 +131,14 @@ func reportMain(args []string, env reportEnv, stdin io.Reader, stdout, stderr io
 		OSRelease: env.osRelease(),
 		Extension: *extVersion,
 		VSCode:    *codeVersion,
-		Command:   failedCommand(fs.Args()),
 	}
+	var rest []string
+	r.Command, rest = failedCommand(fs.Args())
 
 	names := reportNames(*dir, *manifest, env)
+	for _, a := range rest {
+		names = append(names, problem.Name{Kind: "arg", Text: a})
+	}
 	s := problem.NewScrubber(names)
 
 	if text, code, err := env.check(*dir, *manifest); err != nil {
@@ -198,30 +202,60 @@ func reportMain(args []string, env reportEnv, stdin io.Reader, stdout, stderr io
 }
 
 // failedCommand is the command a report is about, as given after the
-// flags (`naut report siemens deploy --target x`): its leading words and
-// the names of its flags, never a value. internal/report keeps only words
-// of ours.
-func failedCommand(args []string) problem.Command {
+// report's own flags (`naut report siemens deploy --target x`): its verbs
+// (naut's own command words, leading) and its flags' names. Everything
+// else it was given, an argument or a flag's value, is returned as rest:
+// it may be a project, a host or a file, and is declared to the scrubber
+// so an error line that repeats it is scrubbed too.
+func failedCommand(args []string) (c problem.Command, rest []string) {
 	if len(args) > 0 && (args[0] == "naut" || strings.HasSuffix(args[0], "/naut")) {
 		args = args[1:]
 	}
-	var c problem.Command
 	verbs := true
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			verbs = false
 			if a == "--" {
-				break
+				continue
 			}
-			name, _, _ := strings.Cut(a, "=")
+			name, value, ok := strings.Cut(a, "=")
 			c.Flags = append(c.Flags, name)
+			if ok {
+				rest = append(rest, value)
+			}
 			continue
 		}
-		if verbs {
+		if verbs && (len(c.Verb) == 0 && nautCommands[a] || len(c.Verb) > 0 && (nautCommands[a] || nautSubcommands[a])) {
 			c.Verb = append(c.Verb, a)
+			continue
 		}
+		verbs = false
+		rest = append(rest, a)
 	}
-	return c
+	return c, rest
+}
+
+// nautCommands are naut's commands (main's switch); nautSubcommands the
+// words its commands take after them. A report keeps only these as the
+// failed command's verbs: any other word is an argument.
+var (
+	nautCommands = wordSet(`lsp check run build deploy hmi test new agents eip logix siemens sparkplug modbus opcua
+		devices iolink optommp plcnext profinet snmp redfish prometheus tags scene notes checkout camera alarms
+		pull params compose historian witness redundancy audit users auth fbd ld sfc version help report`)
+	nautSubcommands = wordSet(`add backup browse cert certs clear-duplicate commission contacts convert diag diff
+		disable download drift edit emulate enable escalation export failback failover force generate get grant
+		graph gsdml import import-csv info init install instances lint list live migrate normalize oncall passwd
+		pg-schema probe profiles push read recommission release release-hold render reset restore revoke rm
+		rollback secrets serve set show signout status switchover token trust uninstall unpin up update verify
+		vouch write tasks`)
+)
+
+func wordSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
 }
 
 // checkForReport runs `naut check` in this process, its output captured.

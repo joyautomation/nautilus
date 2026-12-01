@@ -23,33 +23,38 @@ import (
 // like CanaryPump_7 would be scrubbed by the identifier rule anyway, and
 // would prove nothing about the wiring.)
 var canarySources = map[string]string{
-	"project name (manifest name:)":          "bridge",
-	"tag (manifest tags:)":                   "salt",
-	"tag in a tag file":                      "cookie",
-	"channel":                                "wave",
-	"driver":                                 "delta",
-	"auth user":                              "fire",
-	"auth area":                              "press",
-	"alarm id":                               "gate",
-	"tag-meta entry (a mapping key)":         "apple",
-	"program (PROGRAM in a source)":          "station",
-	"function block (FUNCTION_BLOCK)":        "window",
-	"variable (VAR … END_VAR)":               "anchor",
-	"struct member (TYPE … STRUCT)":          "paper",
-	"SFC step":                               "island",
-	"SFC transition (named, no colon)":       "white",
-	"host name":                              "table",
-	"OS user login":                          "fan",
-	"OS user full name":                      "green",
-	"project folder":                         "field",
-	"working directory":                      "center",
-	"test file expectation (a key)":          "red",
-	"virtual device (virtual-devices)":       "light",
-	"device row (manifest devices:)":         "water",
-	"wiring expression identifier":           "heater",
-	"description, a short phrase":            "north",
-	"value in a YAML that does not load":     "motor",
-	"list item in a YAML that does not load": "black",
+	"project name (manifest name:, four words)": "south",
+	"tag in a second YAML document":             "flow",
+	"auth user spelled like a key of ours":      "scan",
+	"enumeration value":                         "valve",
+	"mimic equipment id (JSON)":                 "east",
+	"failed command's argument":                 "level",
+	"tag (manifest tags:)":                      "salt",
+	"tag in a tag file":                         "cookie",
+	"channel":                                   "wave",
+	"driver":                                    "delta",
+	"auth user":                                 "fire",
+	"auth area":                                 "press",
+	"alarm id":                                  "gate",
+	"tag-meta entry (a mapping key)":            "apple",
+	"program (PROGRAM in a source)":             "station",
+	"function block (FUNCTION_BLOCK)":           "window",
+	"variable (VAR … END_VAR)":                  "anchor",
+	"struct member (TYPE … STRUCT)":             "paper",
+	"SFC step":                                  "island",
+	"SFC transition (named, no colon)":          "white",
+	"host name":                                 "table",
+	"OS user login":                             "fan",
+	"OS user full name":                         "green",
+	"project folder":                            "field",
+	"working directory":                         "center",
+	"test file expectation (a key)":             "red",
+	"virtual device (virtual-devices)":          "light",
+	"device row (manifest devices:)":            "water",
+	"wiring expression identifier":              "heater",
+	"description, a short phrase":               "north",
+	"value in a YAML that does not load":        "motor",
+	"list item in a YAML that does not load":    "black",
 }
 
 // writeCanaryProject lays the canary project out under root and returns
@@ -58,7 +63,7 @@ func writeCanaryProject(t *testing.T, root string, brokenManifest bool) string {
 	t.Helper()
 	dir := filepath.Join(root, "field")
 	files := map[string]string{
-		"nautilus.yaml": `name: bridge
+		"nautilus.yaml": `name: South West Power Pump
 tag-files: [tags/extra.yaml]
 tasks:
   - program: prog.st
@@ -80,11 +85,14 @@ auth:
     press: { tags: [salt] }
   users:
     fire: [{ role: operator, areas: [press] }]
+    scan: [{ role: viewer }]
 alarms:
   defs:
     - { id: gate, tag: salt, name: "Canary tank high" }
 `,
-		"tags/extra.yaml": "- { name: cookie, role: input, type: BOOL }\n",
+		"tags/extra.yaml":   "- { name: cookie, role: input, type: BOOL }\n---\n- { name: flow, role: input, type: BOOL }\n",
+		"bridge.mimic.json": `{"equipment":[{"id":"east","label":"Canary Lift"}],"pipes":[{"from":"east","to":"CanaryWell"}]}`,
+		"names.st":          "TYPE CanaryState : (valve, CanaryRun);\nEND_TYPE\n",
 		"prog.st": `PROGRAM station
 VAR
   anchor, CanaryLocal : INT;
@@ -190,7 +198,7 @@ func reportOutputs(t *testing.T, broken bool, extra ...string) (all string, open
 	dir := writeCanaryProject(t, root, broken)
 	out := filepath.Join(root, "nautilus-report-2026-12-01.md")
 	args := append([]string{"--project", dir, "--out", out, "--stdin-errors"}, extra...)
-	args = append(args, "siemens", "deploy", "--target=CanarySecret", "-m", "bridge.yaml")
+	args = append(args, "siemens", "deploy", "level", "--target=CanarySecret", "-m", "bridge.yaml")
 	var stdout, stderr bytes.Buffer
 	env := canaryEnv(root, &opened)
 	if code := reportMain(args, env, strings.NewReader(canaryErrors()), &stdout, &stderr); code != 0 {
@@ -239,6 +247,9 @@ func canaryLeaks(all string) []string {
 // Each canary word is one the scrubber keeps when nothing declares it;
 // otherwise the canary test below proves nothing about naut report.
 func TestCanaryWordsAreOrdinary(t *testing.T) {
+	if !schemaKey("scan") {
+		t.Error(`"scan" is no longer a key of ours: pick another for the auth user spelled like one`)
+	}
 	s := problem.NewScrubber(nil)
 	for src, w := range canarySources {
 		if got := s.Text("error: " + w + " refused"); got != "error: "+w+" refused" {
@@ -368,13 +379,48 @@ func TestReportReadsStdinOnlyWhenGiven(t *testing.T) {
 	}
 }
 
-// The command is its verbs and its flags' names: never a value, a path or
-// an argument.
+// The command is naut's own words and its flags' names: never a value, a
+// path or an argument, even one that is an ordinary word.
 func TestReportCommandKeepsNoValues(t *testing.T) {
-	c := failedCommand([]string{"naut", "siemens", "deploy", "--target=CanarySecret", "-m", "canary.yaml", "./canary-dir", "--force"})
-	if got := fmt.Sprint(c.Verb, c.Flags); got != "[siemens deploy] [--target -m --force]" {
-		t.Errorf("command = %s", got)
+	for _, tc := range []struct {
+		args       []string
+		want, rest string
+	}{
+		{[]string{"naut", "siemens", "deploy", "--target=CanarySecret", "-m", "canary.yaml", "./canary-dir", "--force"}, "[siemens deploy] [--target -m --force]", "[CanarySecret canary.yaml ./canary-dir]"},
+		{[]string{"deploy", "bridge"}, "[deploy] []", "[bridge]"},
+		{[]string{"bridge", "deploy"}, "[] []", "[bridge deploy]"},
+		{[]string{"logix", "write", "salt", "check"}, "[logix write] []", "[salt check]"},
+	} {
+		c, rest := failedCommand(tc.args)
+		if got := fmt.Sprint(c.Verb, c.Flags); got != tc.want || fmt.Sprint(rest) != tc.rest {
+			t.Errorf("%v: command %s rest %v, want %s rest %s", tc.args, got, rest, tc.want, tc.rest)
+		}
 	}
+	// Every command main dispatches is a verb a report keeps.
+	for _, cmd := range dispatchedCommands(t) {
+		if !nautCommands[cmd] {
+			t.Errorf("naut %s is not in nautCommands", cmd)
+		}
+	}
+}
+
+// dispatchedCommands are the commands main.go's switch dispatches.
+func dispatchedCommands(t *testing.T) []string {
+	t.Helper()
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(src), "switch os.Args[1] {")
+	body, _, _ = strings.Cut(body, "default:")
+	var out []string
+	for _, m := range regexp.MustCompile(`case "([a-z][a-z0-9-]*)"`).FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	if len(out) < 30 {
+		t.Fatalf("found only %d commands in main.go's switch", len(out))
+	}
+	return out
 }
 
 func TestParseCheckLines(t *testing.T) {
