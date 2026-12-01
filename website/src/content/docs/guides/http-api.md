@@ -258,6 +258,20 @@ check comes before the token check. See [Online edits](/guides/online-edits/).
 | `GET` | [`/healthz`](#healthz-and-readyz) | Liveness: `200 ok` |
 | `GET` | [`/readyz`](#healthz-and-readyz) | Readiness: `200 ok` on the controller that runs the process, `503` on a standby |
 
+### Served for a feature's guide
+
+These routes exist for one feature each. Their request and response shapes
+are in that feature's guide, or not documented yet where the last column
+says so.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/alarms/chatter` | Each chattering alarm with a delay suggestion computed from its own journal rows (advisory; changes nothing). See [Alarm management](/guides/alarm-management/). Shapes: not documented yet |
+| `GET` | `/api/notes/counts?target=alarm` | How many live notes each alarm has (for an "N notes" beside it). See [Notes](/guides/notes/). Shapes: not documented yet |
+| `GET`, `PUT` | `/api/iolink/{port}/params`, `/api/iolink/{port}/params/{ref}` | List, read and write an IO-Link device's parameters. See [IO-Link](/guides/io-link/). Shapes: not documented yet |
+| `POST` | `/api/cluster/switchover`, `failback`, `release-hold`, `commission`, `recommission`, `vouch`, `unpin`, `clear-duplicate` | What `naut redundancy <command>` calls, on a standby forwarded to the leader. Use the command. See [Redundancy](/guides/redundancy/) |
+| `GET`, `POST` | `/api/camera-snapshots…`, `/api/cameras/{id}/hls/{name}` | Camera snapshots and HLS segments. See [Cameras](/guides/cameras/). Shapes: not documented yet |
+
 Outside `/api/`, `GET /` is the built-in dashboard and `/assets/…` its logo
 and fonts. With `server.hmi` set, your HMI build takes `/` and the
 dashboard moves to `/_nautilus/`. See
