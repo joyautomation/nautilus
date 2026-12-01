@@ -69,6 +69,8 @@ Usage:
                           is detectable, info; with a logixd agent, build,
                           drift and online edits. Experimental: write and
                           deploy a nautilus program to a Logix controller.
+  naut codesys <cmd>  CODESYS projects exported as PLCopen XML: info (what an
+                          export holds). Import is tracked in #713.
   naut siemens <cmd>  Siemens S7-1500 (experimental): serve a running CPU on
                           the runtime API over the PLC Web API; cert prints
                           the CPU certificate's SHA-256 to pin.
@@ -222,6 +224,8 @@ func main() {
 		os.Exit(runEIP(os.Args[2:]))
 	case "logix":
 		os.Exit(runLogix(os.Args[2:]))
+	case "codesys":
+		os.Exit(runCodesys(os.Args[2:]))
 	case "siemens":
 		os.Exit(runSiemens(os.Args[2:]))
 	case "sparkplug":

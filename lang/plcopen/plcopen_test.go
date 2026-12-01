@@ -1,0 +1,241 @@
+package plcopen
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, name string) *File {
+	t.Helper()
+	f, err := ParseFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestPlainSTTypesAndPOUs(t *testing.T) {
+	f := load(t, "plain_st.xml")
+	if f.Content.Name != "PlainST" || f.Header.ProductName != "hand-built" {
+		t.Fatalf("headers: %+v %+v", f.Header, f.Content)
+	}
+	if len(f.DataTypes) != 2 || len(f.POUs) != 3 {
+		t.Fatalf("got %d types, %d pous", len(f.DataTypes), len(f.POUs))
+	}
+	mode := f.DataTypes[0]
+	if mode.Name != "Mode" || mode.Base.Kind != "enum" || len(mode.Base.Values) != 3 ||
+		mode.Base.Values[2] != (EnumValue{"Manual", "2"}) {
+		t.Errorf("enum: %+v", mode)
+	}
+	motor := f.DataTypes[1]
+	if motor.Base.Kind != "struct" || len(motor.Base.Members) != 3 {
+		t.Fatalf("struct: %+v", motor)
+	}
+	if sp := motor.Base.Members[1]; sp.Name != "Speed" || sp.Type.Name != "REAL" || sp.Init == nil || sp.Init.Simple != "0.0" {
+		t.Errorf("Speed: %+v", sp)
+	}
+	hist := motor.Base.Members[2].Type
+	if hist.Kind != "array" || len(hist.Dims) != 1 || hist.Dims[0] != (Dim{"0", "3"}) || hist.Base.Name != "INT" {
+		t.Errorf("array: %+v", hist)
+	}
+
+	scale := f.POUs[0]
+	if scale.Kind != "function" || scale.Interface.ReturnType == nil || scale.Interface.ReturnType.Name != "REAL" {
+		t.Errorf("function: %+v", scale)
+	}
+	if scale.Body == nil || scale.Body.Lang != "ST" || !strings.Contains(scale.Body.Text, "INT_TO_REAL(Raw) * Span / 32767.0") {
+		t.Errorf("ST body: %+v", scale.Body)
+	}
+	pulse := f.POUs[1]
+	if pulse.Kind != "functionBlock" || len(pulse.Interface.Lists) != 3 {
+		t.Fatalf("fb: %+v", pulse.Interface)
+	}
+	if v := pulse.Interface.Lists[2].Variables[0]; v.Name != "T1" || v.Type.Kind != "derived" || v.Type.Name != "TON" {
+		t.Errorf("T1: %+v", v)
+	}
+	main := f.POUs[2]
+	if !main.Interface.Lists[1].Retain || main.Interface.Lists[1].Variables[0].Name != "Total" {
+		t.Errorf("retain list: %+v", main.Interface.Lists[1])
+	}
+	if l := main.Interface.Lists[2]; l.Kind != "externalVars" || !l.Constant {
+		t.Errorf("external constant list: %+v", l)
+	}
+	// ST text keeps its line breaks and CDATA verbatim.
+	if !strings.Contains(main.Body.Text, "CASE Cur OF\n  Mode#Off") {
+		t.Errorf("ST text lost its layout: %q", main.Body.Text)
+	}
+}
+
+func TestPlainSTResourceTaskGlobals(t *testing.T) {
+	f := load(t, "plain_st.xml")
+	if len(f.Configurations) != 1 {
+		t.Fatalf("configs: %d", len(f.Configurations))
+	}
+	res := f.Configurations[0].Resources[0]
+	if len(res.Tasks) != 1 {
+		t.Fatalf("tasks: %+v", res.Tasks)
+	}
+	tk := res.Tasks[0]
+	if tk.Name != "Fast" || tk.Interval != "T#20ms" || tk.Priority != "1" ||
+		len(tk.Instances) != 1 || tk.Instances[0] != (PouInstance{"MainInst", "Main"}) {
+		t.Errorf("task: %+v", tk)
+	}
+	if len(res.GlobalVars) != 2 || res.GlobalVars[0].Variables[1].Name != "Level" ||
+		!res.GlobalVars[1].Constant || res.GlobalVars[1].Variables[0].Init.Simple != "1500.0" {
+		t.Errorf("globals: %+v", res.GlobalVars)
+	}
+}
+
+func TestGraphicalBodies(t *testing.T) {
+	f := load(t, "plain_graphical.xml")
+	by := map[string]POU{}
+	for _, p := range f.POUs {
+		by[p.Name] = p
+	}
+
+	ld := by["Latch"].Body
+	if ld.Lang != "LD" || len(ld.Nodes) != 5 {
+		t.Fatalf("LD: %+v", ld)
+	}
+	if c := ld.Nodes[2]; c.Kind != "contact" || c.Variable != "Stop" || c.Attrs["negated"] != "true" ||
+		len(c.In) != 1 || c.In[0].RefLocalID != 2 {
+		t.Errorf("negated contact: %+v", c)
+	}
+	if c := ld.Nodes[3]; c.Kind != "coil" || c.Variable != "Run" || c.Attrs["storage"] != "none" {
+		t.Errorf("coil: %+v", c)
+	}
+
+	fbd := by["Delay"].Body
+	var blk Node
+	for _, n := range fbd.Nodes {
+		if n.Kind == "block" {
+			blk = n
+		}
+	}
+	if blk.Attrs["typeName"] != "TON" || blk.Attrs["instanceName"] != "T1" || len(blk.Inputs) != 2 ||
+		blk.Inputs[1].FormalParameter != "PT" || blk.Inputs[1].In[0].RefLocalID != 3 || len(blk.Outputs) != 2 {
+		t.Errorf("block: %+v", blk)
+	}
+	var out Node
+	for _, n := range fbd.Nodes {
+		if n.Kind == "outVariable" {
+			out = n
+		}
+	}
+	if out.Expression != "Lamp" || out.In[0].RefLocalID != 2 || out.In[0].FormalParameter != "Q" {
+		t.Errorf("outVariable: %+v", out)
+	}
+
+	seq := by["Seq"]
+	if len(seq.Actions) != 1 || seq.Actions[0].Name != "OpenValve" || seq.Actions[0].Body.Text != "Valve := TRUE;" {
+		t.Errorf("actions: %+v", seq.Actions)
+	}
+	sfc := seq.Body.Nodes
+	if len(sfc) != 6 || sfc[0].Kind != "step" || sfc[0].Attrs["initialStep"] != "true" {
+		t.Fatalf("SFC: %+v", sfc)
+	}
+	if tr := sfc[1]; tr.Kind != "transition" || tr.Condition == nil || tr.Condition.Text != "Go" || tr.In[0].RefLocalID != 1 {
+		t.Errorf("transition: %+v", tr)
+	}
+	if ab := sfc[3]; ab.Kind != "actionBlock" || len(ab.Actions) != 1 ||
+		ab.Actions[0].Qualifier != "N" || ab.Actions[0].Reference != "OpenValve" {
+		t.Errorf("actionBlock: %+v", ab)
+	}
+	if j := sfc[5]; j.Kind != "jumpStep" || j.Attrs["targetName"] != "Idle" {
+		t.Errorf("jump: %+v", j)
+	}
+}
+
+// AddData is the reader's whole reason to keep bytes: a vendor's own content
+// comes back exactly as exported, so a writer can return it.
+func TestAddDataKeptVerbatim(t *testing.T) {
+	src, err := os.ReadFile("testdata/unknown_adddata.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Content.AddData) != 1 || f.Content.AddData[0].Name != "http://example.invalid/vendor/projectinfo" ||
+		f.Content.AddData[0].HandleUnknown != "discard" {
+		t.Fatalf("content addData: %+v", f.Content.AddData)
+	}
+	want := `<data name="http://example.invalid/vendor/projectinfo" handleUnknown="discard">
+        <ProjectInfo owner="nobody"/>
+      </data>`
+	if got := f.Content.AddData[0].Raw; got != want {
+		t.Errorf("raw bytes changed:\n got %q\nwant %q", got, want)
+	}
+	pou := f.POUs[0]
+	if len(pou.AddData) != 1 || !strings.HasPrefix(pou.AddData[0].Raw, `<data name="http://example.invalid/vendor/method"`) ||
+		!strings.Contains(pou.AddData[0].Raw, `X := FALSE;`) {
+		t.Errorf("pou addData: %+v", pou.AddData)
+	}
+	if len(pou.Interface.AddData) != 1 || !strings.Contains(pou.Interface.AddData[0].Raw, `Name="qualified_only"`) {
+		t.Errorf("interface addData: %+v", pou.Interface.AddData)
+	}
+	// The raw text is a substring of the source: nothing was re-encoded.
+	for _, a := range []AddData{f.Content.AddData[0], pou.AddData[0], pou.Interface.AddData[0]} {
+		if !strings.Contains(string(src), a.Raw) {
+			t.Errorf("raw is not a slice of the export: %q", a.Raw)
+		}
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	for _, c := range []struct{ name, src, want string }{
+		{"not xml", "hello", "no root element"},
+		{"broken xml", "<project", "not well-formed XML"},
+		{"empty", "", "no root element"},
+		{"wrong root", `<?xml version="1.0"?><plant xmlns="x"/>`, "root element is <plant>"},
+		{"wrong namespace", `<project xmlns="urn:other"/>`, "not a PLCopen TC6 v2.01 document"},
+		{"old schema", `<project xmlns="http://www.plcopen.org/xml/tc6"/>`, "unsupported PLCopen schema"},
+		{"pou without name", `<project xmlns="` + Namespace + `"><types><pous><pou pouType="program"/></pous></types></project>`, "has no name"},
+		{"bad localId", `<project xmlns="` + Namespace + `"><types><pous><pou name="P" pouType="program"><body><LD><contact localId="x"/></LD></body></pou></pous></types></project>`, "not a number"},
+		{"missing localId", `<project xmlns="` + Namespace + `"><types><pous><pou name="P" pouType="program"><body><FBD><block/></FBD></body></pou></pous></types></project>`, "has no localId"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.src))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestBOMIsAccepted(t *testing.T) {
+	src, _ := os.ReadFile("testdata/unknown_adddata.xml")
+	if _, err := Parse(append([]byte("\xef\xbb\xbf"), src...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Real exports are not all in the test data: this runs the reader over a
+// directory of them so the corpus stays usable without entering the repo.
+//
+//	NAUTILUS_PLCOPEN_CORPUS=~/some/dir go test ./lang/plcopen/
+func TestCorpus(t *testing.T) {
+	dir := os.Getenv("NAUTILUS_PLCOPEN_CORPUS")
+	if dir == "" {
+		t.Skip("set NAUTILUS_PLCOPEN_CORPUS to a directory of PLCopen .xml exports")
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if !strings.EqualFold(filepath.Ext(e.Name()), ".xml") {
+			continue
+		}
+		t.Run(e.Name(), func(t *testing.T) {
+			f, err := ParseFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%d types, %d pous, %d configurations", len(f.DataTypes), len(f.POUs), len(f.Configurations))
+		})
+	}
+}
