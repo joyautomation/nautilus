@@ -158,6 +158,7 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 	stateDir := fs.String("state-dir", "", "the controller's state directory")
 	file := fs.String("file", "", "the users file")
 	role := fs.String("role", "", "add: also grant this role in the project's auth.users")
+	host := addGrantHostFlags(fs) // add --role: the running controller too, at once (#1568)
 	var areas []string
 	fs.Func("area", "add --role: an area the grant covers (repeatable, or a,b)", func(s string) error {
 		areas = append(areas, strings.Split(s, ",")...)
@@ -178,8 +179,8 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 		fmt.Fprintln(stderr, "naut users:", err)
 		return 1
 	}
-	if (*role != "" || len(areas) > 0) && (pos[0] != "add" || *role == "") {
-		fmt.Fprintf(stderr, "naut users: --role (and --area with it) go with add: naut users add <name> --role <role>; for an existing user, naut auth grant <name> <role>\n")
+	if (*role != "" || len(areas) > 0 || host.set()) && (pos[0] != "add" || *role == "") {
+		fmt.Fprintf(stderr, "naut users: --role (and --area and --host with it) go with add: naut users add <name> --role <role>; for an existing user, naut auth grant <name> <role>\n")
 		return 2
 	}
 	m, dir, err := load(*projectDir)
@@ -258,11 +259,13 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 	// asked for, and written once the user is added.
 	var grant *userGrantEdit
 	if *role != "" {
-		if dir == "" {
+		switch {
+		case dir != "":
+			if grant, err = planUserGrant(dir, "", name, *role, areas, false, false); err != nil {
+				return fail(err)
+			}
+		case !host.set():
 			return fail(errNoProject)
-		}
-		if grant, err = planUserGrant(dir, "", name, *role, areas, false); err != nil {
-			return fail(err)
 		}
 	}
 	// A password is asked for before the file is read: the change is made
@@ -302,17 +305,31 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 		return 0
 	}
 	fmt.Fprintf(stderr, "%s: %s %s\n", path, cmd, name)
-	if grant != nil {
-		if err := grant.save(); err != nil {
-			again := "naut auth grant " + name + " " + *role
-			if len(areas) > 0 {
-				again += " --area " + strings.Join(areas, ",")
-			}
-			return fail(fmt.Errorf("%s is added, but the role is not: %w (run %s)", name, err, again))
+	if *role != "" {
+		again := "naut auth grant " + name + " " + *role
+		if len(areas) > 0 {
+			again += " --area " + strings.Join(areas, ",")
 		}
-		reportUserGrant(stderr, grant)
+		if host.set() {
+			again += " --host " + *host.host
+		}
+		if grant != nil {
+			if err := grant.save(); err != nil {
+				return fail(fmt.Errorf("%s is added, but the role is not: %w (run %s)", name, err, again))
+			}
+			reportUserGrant(stderr, grant)
+		}
+		if host.set() {
+			a, err := host.applyLive(false, false, name, *role, areas)
+			if err != nil {
+				return fail(fmt.Errorf("%s is added, but the running controller has not the role: %w (run %s)", name, err, again))
+			}
+			reportLive(stderr, *host.host, a)
+			fmt.Fprintf(stderr, "Next: %s signs in at /signin on the controller (over HTTPS, or from its own loopback)\n", name)
+			return 0
+		}
 		if !grant.noop {
-			fmt.Fprintf(stderr, "Next: %s; then %s signs in at /signin on the controller (over HTTPS, or from its own loopback)\n", restartNote, name)
+			fmt.Fprintf(stderr, "Next: %s (or give --host <controller> to apply it now, no restart); then %s signs in at /signin on the controller (over HTTPS, or from its own loopback)\n", restartNote, name)
 		}
 		return 0
 	}

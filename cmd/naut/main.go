@@ -166,6 +166,12 @@ func main() {
 				return m, "", err
 			}, false, os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 		}
+		// naut auth grant|revoke|reset|status --host (#1568): a role
+		// changed on the running controller; there is no project here to
+		// edit, so the controller's grants only.
+		if len(os.Args) > 2 && os.Args[1] == "auth" {
+			os.Exit(authBoxMain(os.Args[2:], os.Stdout, os.Stderr))
+		}
 		// naut alarms contacts|secrets, likewise (#715): who is paged and
 		// the channels' credentials live on the box.
 		if len(os.Args) > 2 && os.Args[1] == "alarms" && (os.Args[2] == "contacts" || os.Args[2] == "secrets") {

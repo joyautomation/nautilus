@@ -702,6 +702,8 @@ type Server struct {
 	tagSnap map[string]any
 
 	users      userDirectory     // the users file; nil without Options.Users (users_wire.go)
+	live       *liveState        // the role grants changed live (#1568); nil without a users file
+	grantsWake wake              // told when grants change (livegrants.go)
 	leaderURLs map[string]string // Options.LeaderURLs
 	sessions   *sessions         // browser sign-ins; nil without users to sign in
 	signin     *signInGate
@@ -997,6 +999,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/parameters", s.handleParameters)
 	mux.HandleFunc("GET /api/parameters/patch", s.handleParametersPatch)
 	s.mountNotes(mux)
+	s.mountLiveGrants(mux)
 	mux.HandleFunc("GET /api/drivers", s.handleDrivers)
 	// Alarms: always registered, 404 when no engine — see server/alarms.go.
 	// Registering them unconditionally is what makes "this controller has

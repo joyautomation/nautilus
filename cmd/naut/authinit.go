@@ -37,19 +37,35 @@ Usage:
         redundant pair, on both controllers). Not with the Kubernetes
         Lease mode.
 
-  naut auth grant <name> <role> [--area <area>]... [--project <dir>] [-m <manifest>]
-        Give the local user <name> the role in auth.users (on those areas
-        only, when given; else the whole controller). The manifest keeps
-        its comments and layout; only that user's line is written.
-  naut auth revoke <name> <role> [--area <area>]... [--project <dir>] [-m <manifest>]
+  naut auth grant <name> <role> [--area <area>]... [--oidc] [--host <controller>]
+                 [--project <dir>] [-m <manifest>]
+        Give the local user <name> (with --oidc, the OIDC name, in
+        auth.oidc.users) the role in the manifest (on those areas only,
+        when given; else the whole controller). The manifest keeps its
+        comments and layout; only that user's line is written. With
+        --host, the running controller takes it at once too, no restart
+        (it sends NAUTILUS_TOKEN, which needs the users permission). Where
+        there is no project (on the box), --host changes the controller
+        only.
+  naut auth revoke <name> <role> [--area <area>]... [--oidc] [--host <controller>]
         Take the role away again (every grant of it, or only the one on
         those areas). A user left with no role is removed from auth.users.
+        With --host, the person's browser sessions end at once and their
+        open streams, camera views and tokens are judged again at once.
+  naut auth reset <name> [--oidc] --host <controller>
+        The controller drops <name>'s live grants: the manifest's apply.
+  naut auth status --host <controller>
+        The grants changed on the controller, and how each stands against
+        the manifest it runs: where they differ, the lesser applies until
+        it is settled (the line says how).
 
 Roles: viewer, operator, supervisor, engineer, administrator (each adds to
 the one before), or a custom one of the block's roles:.
 
 Then: naut users add <name> on the controller (the password lives there,
-never in the project), and restart naut run. Guide: Users, roles & sign-in.
+never in the project). A manifest change applies at the next restart
+(naut run, or a deploy); --host applies a grant or revoke now. Guide:
+Users, roles & sign-in.
 `
 
 func runAuth(args []string) int {
@@ -59,6 +75,12 @@ func runAuth(args []string) int {
 func authMain(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) > 0 && (args[0] == "grant" || args[0] == "revoke") {
 		return authGrantMain(args[0], args[1:], stderr)
+	}
+	if len(args) > 0 && args[0] == "reset" {
+		return authResetMain(args[1:], stderr)
+	}
+	if len(args) > 0 && args[0] == "status" {
+		return authStatusMain(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "init" {
 		if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -345,12 +367,22 @@ func addSelfSignedTLS(e *manifestEdit, noTLS bool) (done bool, why string) {
 }
 
 // authGrantMain is naut auth grant|revoke <name> <role> [--area a]...
+// [--oidc] [--host h]: the manifest's auth.users (or auth.oidc.users) in
+// the project here, and, with --host, the running controller at once.
 func authGrantMain(cmd string, args []string, stderr io.Writer) int {
+	return authGrantRun(cmd, args, stderr, false)
+}
+
+// authGrantRun is authGrantMain; box is a built controller's own
+// command (no project at hand: the running controller only).
+func authGrantRun(cmd string, args []string, stderr io.Writer, box bool) int {
 	fs := flag.NewFlagSet("naut auth "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, authUsage) }
 	dir := fs.String("project", ".", "project directory")
 	manifest := fs.String("m", "", manifestFlagUsage)
+	oidc := fs.Bool("oidc", false, "an OIDC name (auth.oidc.users), not a local user")
+	host := addGrantHostFlags(fs)
 	var areas []string
 	fs.Func("area", "an area the grant covers (repeatable, or a,b); none: the whole controller", func(s string) error {
 		areas = append(areas, strings.Split(s, ",")...)
@@ -367,34 +399,81 @@ func authGrantMain(cmd string, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "naut auth %s takes a user's name and a role, e.g. naut auth %s alice operator\n\n%s", cmd, cmd, authUsage)
 		return 2
 	}
-	p, err := planUserGrant(*dir, *manifest, pos[0], pos[1], areas, cmd == "revoke")
-	if err == nil {
+	if box && !host.set() {
+		fmt.Fprintf(stderr, "naut auth %s: there is no project here to edit: give --host <controller> to change the running controller's grants (sends NAUTILUS_TOKEN)\n", cmd)
+		return 2
+	}
+	revoke := cmd == "revoke"
+	var p *userGrantEdit
+	if box {
+		err = os.ErrNotExist
+	} else {
+		p, err = planUserGrant(*dir, *manifest, pos[0], pos[1], areas, revoke, *oidc)
+	}
+	switch {
+	case err != nil && noManifestHere(err) && host.set():
+		// on a box a built controller runs on: the controller only
+		p, err = nil, nil
+		fmt.Fprintf(stderr, "No nautilus.yaml here: changing the controller only. Make the same change in the project (naut auth %s there), or the next deploy brings the old grants and naut auth status shows the difference.\n", cmd)
+	case err != nil && revoke && host.set() && errors.As(err, new(nothingToRevoke)):
+		// the grant may be the controller's alone: still take it away there
+		fmt.Fprintf(stderr, "%v: the manifest is unchanged; the controller is asked.\n", err)
+		p, err = nil, nil
+	case err == nil:
 		err = p.save()
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "naut auth %s: %v\n", cmd, err)
+		if noManifestHere(err) {
+			fmt.Fprintf(stderr, "Give --host <controller> to change a running controller's grants from here.\n")
+		}
 		return 1
 	}
-	reportUserGrant(stderr, p)
-	if cmd == "grant" && !p.noop {
-		fmt.Fprintf(stderr, "Next: naut users add %s on the controller if %s has no password there yet (sudo on a box), and\n", p.name, p.name)
-	} else if !p.noop {
+	if p != nil {
+		reportUserGrant(stderr, p)
+	}
+	applied := false
+	if host.set() {
+		a, err := host.applyLive(revoke, *oidc, pos[0], pos[1], areas)
+		if err != nil {
+			if p != nil && !p.noop {
+				fmt.Fprintf(stderr, "naut auth %s: the manifest is changed, but the controller is not: %v\n", cmd, err)
+			} else {
+				fmt.Fprintf(stderr, "naut auth %s: %v\n", cmd, err)
+			}
+			return 1
+		}
+		reportLive(stderr, *host.host, a)
+		applied = true
+	}
+	name := pos[0]
+	if p != nil {
+		name = p.name
+	}
+	if cmd == "grant" && !*oidc && (p == nil || !p.noop) {
+		fmt.Fprintf(stderr, "Next: naut users add %s on the controller if %s has no password there yet (sudo on a box)", name, name)
+		if applied {
+			fmt.Fprintln(stderr, ".")
+		} else {
+			fmt.Fprintln(stderr, ", and")
+		}
+	} else if !applied && p != nil && !p.noop {
 		fmt.Fprint(stderr, "Next: ")
 	}
-	if !p.noop {
-		fmt.Fprintln(stderr, restartNote)
+	if !applied && p != nil && !p.noop {
+		fmt.Fprintln(stderr, restartNote+" (or give --host <controller> to apply it now, no restart)")
 	}
 	return 0
 }
 
-// reportUserGrant says what an edit of auth.users changed.
+// reportUserGrant says what an edit of auth.users (or auth.oidc.users) changed.
 func reportUserGrant(w io.Writer, p *userGrantEdit) {
 	switch {
 	case p.noop:
 		fmt.Fprintf(w, "%s: %s holds %s already: nothing changed\n", p.e.path, p.name, grantsText(p.was))
 	case len(p.want) == 0:
-		fmt.Fprintf(w, "%s: removed %s from auth.users (held %s)\n", p.e.path, p.name, grantsText(p.was))
+		fmt.Fprintf(w, "%s: removed %s from %s (held %s)\n", p.e.path, p.name, p.section(), grantsText(p.was))
 	default:
-		fmt.Fprintf(w, "%s: auth.users.%s = %s (was %s)\n", p.e.path, p.name, grantsText(p.want), grantsText(p.was))
+		fmt.Fprintf(w, "%s: %s.%s = %s (was %s)\n", p.e.path, p.section(), p.name, grantsText(p.want), grantsText(p.was))
 	}
 }

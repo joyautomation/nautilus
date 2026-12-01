@@ -96,7 +96,8 @@ func readPolicy(t *testing.T, srv *Server, anonymous string) {
 // the audit journal needs audit; the file text of the live I/O routes
 // (/api/io/files, /api/config/files) needs the permission to edit it.
 func stricterRead(route string) bool {
-	return route == "/api/audit" || route == "/api/audit.csv" || route == "/api/config/files" || route == "/api/config/patch" || route == "/api/parameters/patch" || route == "/api/io/files"
+	// /api/auth/grants needs users (#1568)
+	return route == "/api/audit" || route == "/api/audit.csv" || route == "/api/auth/grants" || route == "/api/config/files" || route == "/api/config/patch" || route == "/api/parameters/patch" || route == "/api/io/files"
 }
 
 func gated(rec *httptest.ResponseRecorder) bool {

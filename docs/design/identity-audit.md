@@ -133,6 +133,13 @@ What changes is that `naut run` journals every action (§3) with `user: anonymou
   - **The cookie:** `HttpOnly`, `Secure` when served over TLS, `SameSite=Strict`, host-only. It carries a random session ID; no claims are kept client-side.
   - **Where they live:** session records stay in memory and are replicated as `oplog` entries once #710's pair runs, so **a takeover keeps sessions**. Until then, a restart signs everyone out, which the guide says.
   - **Revocation:** sign-out and disabling a user revoke at once.
+- **Live role changes (#1568, 2026-12-01, naut-lead rulings).** `naut auth grant|revoke|reset --host` change a local user's or an OIDC name's grants on the running controller; the manifest stays the record.
+  - The controller keeps each change in `live-grants.json` in its state directory: the name's whole list (empty = revoked) and `base`, the manifest's list it replaced. It is the file's only writer.
+  - At start: manifest = live → entry dropped (`auth.grants-reconciled`); manifest = base → live applies (`auth.grants-kept`); neither → the lesser of the two (an action both allow), the `nautilus.live-grants` system alarm, `auth.grants-differ` naming the settling command.
+  - An unreadable or wrong-owner file leaves no local user or OIDC name with a role (never a fall back to the manifest). Roles, areas, groups and the rest of the block stay restart-only.
+  - Settling a difference is `reset` only: a grant there is refused, a revoke keeps the lesser (Fable review: settling by revoke could raise the person to the rest of the live list). A grant gives only roles whose permissions the giver holds; a revoke that leaves no one with `users` is refused.
+  - A change that takes away any permission ends the person's sessions (`endPrincipal`, whose `OnEnd` closes their streams) before the answer, and wakes every stream and camera view to re-check at once. Tokens, OPC UA, push and ack links re-ask the live policy at next use.
+  - PR1 refuses a live change on a redundant controller. PR2 carries it through the operator-intent log (names and role/area names only; the witness may hold them), with a mixed-build guard and refusal under the Kubernetes Lease mode.
   - **EventSource works** with a cookie on the same origin, so a signed-in browser HMI gets the live stream with no token (the gap #818 documented).
 - **CSRF:** writes keep #812's same-origin check. A cookie-authenticated write must also be same-origin; a bearer one may come from anywhere (as today). `SameSite=Strict` is the second layer.
 - **Transport (TLS):** today nautilus serves plain HTTP. A password must not cross a plant LAN in clear, and IdPs accept non-https redirect URIs only for `localhost`. So:
