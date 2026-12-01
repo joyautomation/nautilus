@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -524,10 +525,10 @@ type handRig struct {
 	sv map[string]*source
 }
 
-func newHandRig(t *testing.T, m Manifest) *handRig {
+func newHandRig(t *testing.T, m Manifest, opts ...Option) *handRig {
 	t.Helper()
 	r := &handRig{w: &wireLog{}, h: map[string]*linkConn{}, sv: map[string]*source{}}
-	d, err := New(m, WithDialer(r.w.dial))
+	d, err := New(m, append([]Option{WithDialer(r.w.dial)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1213,6 +1214,45 @@ func TestLinkPressDoesNotWaitPastItsTimeout(t *testing.T) {
 	defer sa.mu.Unlock()
 	if _, kept := sa.written["GO"]; sa.dropped != 1 || !kept {
 		t.Errorf("dropped %d, written kept %v: want the press dropped and counted, not asked for", sa.dropped, kept)
+	}
+}
+
+// A press dropped for a busy line is visible to an operator: one log line
+// per press naming its source, tag and "line busy", and the count in the
+// source's health (SourceHealth.DroppedEvents, which the device card and
+// the status page show).
+func TestLinkDroppedPressIsLoggedAndCounted(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1)
+	srv.Unit(2).SetLatency(800 * time.Millisecond)
+	logs := &syncBuf{}
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, 200*time.Millisecond), unitSource("B", srv.Addr(), 2, 300*time.Millisecond)},
+		Tags: []TagBinding{polled("A"), polled("B"),
+			{Name: "GO", Source: "A", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true},
+			{Name: "GO2", Source: "A", Table: TableCoil, Address: 2, Writable: true, WriteOnly: true, Event: true}},
+	}, WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))))
+	r.timeOut(t, "B")
+	sa := r.sv["A"]
+	for _, n := range []string{"GO", "GO2"} {
+		sa.pending[n], sa.written[n] = true, true
+	}
+	r.d.flushWrites(context.Background(), sa, r.h["A"])
+	out := logs.String()
+	for _, tag := range []string{"GO", "GO2"} {
+		want := "line busy"
+		var line string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "tag="+tag) {
+				line = l
+			}
+		}
+		if !strings.Contains(line, want) || !strings.Contains(line, "source=A") {
+			t.Errorf("no log line naming source A, tag %s and %q:\n%s", tag, want, out)
+		}
+	}
+	if got := r.d.Health().Sources[0].DroppedEvents; got != 2 {
+		t.Errorf("DroppedEvents = %d, want 2", got)
 	}
 }
 

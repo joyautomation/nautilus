@@ -1095,11 +1095,17 @@ func newOutputConflicts(running, cand map[string]ioUnit) []string {
 }
 
 func endpointOf(src modbus.Source) string {
+	return fmt.Sprintf("%s unit %d", hostPortOf(src), src.UnitID)
+}
+
+// hostPortOf is the connection a source uses: units behind one gateway
+// share it, as the driver's own link does (modbus linkKey).
+func hostPortOf(src modbus.Source) string {
 	port := src.Port
 	if port == 0 {
 		port = 502
 	}
-	return fmt.Sprintf("%s:%d unit %d", strings.ToLower(src.Host), port, src.UnitID)
+	return fmt.Sprintf("%s:%d", strings.ToLower(src.Host), port)
 }
 
 func outputConflicts(units map[string]ioUnit) []string {
@@ -1135,7 +1141,7 @@ func outputConflicts(units map[string]ioUnit) []string {
 				at := fmt.Sprintf("%s@%d on %s", t.Table, int(t.Address)+w, ep)
 				for _, c := range words[at] {
 					if c.mask&mask != 0 && c.tag != t.Name {
-						out = append(out, fmt.Sprintf("outputs %s (device %s) and %s (device %s) both write %s", c.tag, c.device, t.Name, u.device, at))
+						out = append(out, fmt.Sprintf("one device wired twice: outputs %s (device %s) and %s (device %s) both write %s", c.tag, c.device, t.Name, u.device, at))
 					}
 				}
 				words[at] = append(words[at], claim{t.Name, u.device, mask})

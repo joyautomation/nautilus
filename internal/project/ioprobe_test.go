@@ -250,6 +250,7 @@ func TestIOProbeOneAtATimePerAddress(t *testing.T) {
 		return probeTarget{
 			IOProbe: IOProbe{Mode: devbind.ValidateLive},
 			addr:    addr,
+			link:    addr,
 			build:   func() (nio.Driver, error) { return nio.NewMemory(), nil },
 			inputs:  func(nio.Driver) []string { return []string{"x"} },
 			quality: func(nio.Driver) map[string]nio.Quality {
@@ -718,5 +719,63 @@ func TestIOAutoRevertIsReported(t *testing.T) {
 	}
 	if got := run(modbusYAML(slavePort(s3), slavePort(s2), "", ""), server.IOApply{By: "user:akhan", ID: "io-8", RevertIfSilent: time.Second}); len(got) != 0 {
 		t.Fatalf("an answered apply reported a revert: %+v", got)
+	}
+}
+
+// Devices behind one gateway (one host:port, a unit id each) are probed one
+// at a time: their probes would be connections of their own to a gateway
+// that may allow one. Grouping by the endpoint with its unit id ran them in
+// parallel (#1531).
+func TestIOProbeGroupsUnitsByHostPort(t *testing.T) {
+	var mu sync.Mutex
+	active, most := 0, 0
+	target := func(unit uint8) probeTarget {
+		src := modbus.Source{Host: "Gateway", Port: 502, UnitID: unit}
+		return probeTarget{
+			IOProbe: IOProbe{Mode: devbind.ValidateLive},
+			addr:    endpointOf(src),
+			link:    hostPortOf(src),
+			build:   func() (nio.Driver, error) { return nio.NewMemory(), nil },
+			inputs:  func(nio.Driver) []string { return []string{"x"} },
+			quality: func(nio.Driver) map[string]nio.Quality {
+				mu.Lock()
+				active++
+				most = max(most, active)
+				mu.Unlock()
+				time.Sleep(50 * time.Millisecond)
+				mu.Lock()
+				active--
+				mu.Unlock()
+				return nil
+			},
+			health: func(nio.Driver) (bool, string, uint64) { return true, "", 0 },
+		}
+	}
+	for _, p := range probe([]probeTarget{target(1), target(2), target(3)}) {
+		if !p.OK {
+			t.Fatalf("probe %+v", p)
+		}
+	}
+	if most != 1 {
+		t.Fatalf("%d probes ran at once on one gateway, want 1", most)
+	}
+	if a, b := hostPortOf(modbus.Source{Host: "GW", UnitID: 1}), hostPortOf(modbus.Source{Host: "gw", Port: 502, UnitID: 9}); a != b {
+		t.Errorf("hostPortOf %q != %q: port 502 is the default, host case does not matter, the unit id is no part of it", a, b)
+	}
+}
+
+// A register two devices: rows both write is refused in words that say
+// what is wrong: one device wired twice.
+func TestOutputConflictSaysOneDeviceWiredTwice(t *testing.T) {
+	src := modbus.Source{Host: "gw", Port: 502, UnitID: 1}
+	tag := func(n string) modbus.TagBinding {
+		return modbus.TagBinding{Name: n, Table: modbus.TableHolding, Address: 5, Format: "uint16", Writable: true}
+	}
+	got := outputConflicts(map[string]ioUnit{
+		"d/A": {device: "A", src: src, tags: []modbus.TagBinding{tag("A.Cmd")}},
+		"d/B": {device: "B", src: src, tags: []modbus.TagBinding{tag("B.Cmd")}},
+	})
+	if len(got) != 1 || !strings.HasPrefix(got[0], "one device wired twice: outputs A.Cmd (device A) and B.Cmd (device B) both write holding@5 on gw:502 unit 1") {
+		t.Fatalf("conflicts %q", got)
 	}
 }

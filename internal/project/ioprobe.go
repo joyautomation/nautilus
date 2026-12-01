@@ -55,7 +55,8 @@ const probeRetries = 3
 // how its connection fares.
 type probeTarget struct {
 	IOProbe
-	addr    string // host:port, the unit of "one probe at a time"
+	addr    string // where the device is, for the words
+	link    string // host:port, the unit of "one probe at a time": units behind one gateway share it
 	build   func() (nio.Driver, error)
 	inputs  func(nio.Driver) []string
 	quality func(nio.Driver) map[string]nio.Quality // by the inputs' own names
@@ -113,6 +114,7 @@ func probeTargets(c *IOCandidate, changes []IOChange, running map[string]ioUnit)
 		return probeTarget{
 			IOProbe: IOProbe{Driver: driver, Device: u.device, Mode: mode, Why: why},
 			addr:    endpointOf(src),
+			link:    hostPortOf(src),
 			build: func() (nio.Driver, error) {
 				// As the apply builds it, its scan classes and tag classes
 				// included, every class polled at the probe's own rate.
@@ -161,6 +163,7 @@ func probeTargets(c *IOCandidate, changes []IOChange, running map[string]ioUnit)
 			out = append(out, probeTarget{
 				IOProbe: IOProbe{Driver: ch.Driver, Device: cfg.opcuaDevice, Mode: mode, Why: why},
 				addr:    cfg.Endpoint,
+				link:    cfg.Endpoint,
 				build:   func() (nio.Driver, error) { return buildDriver(fsys, cfg) },
 				// The OPC UA driver's own names: an OPC UA devices: row's
 				// wrapper rolls its members into the device's struct.
@@ -216,10 +219,10 @@ func probe(targets []probeTarget) []IOProbe {
 			out[i].OK = true
 			continue
 		}
-		if _, ok := byAddr[tg.addr]; !ok {
-			addrs = append(addrs, tg.addr)
+		if _, ok := byAddr[tg.link]; !ok {
+			addrs = append(addrs, tg.link)
 		}
-		byAddr[tg.addr] = append(byAddr[tg.addr], i)
+		byAddr[tg.link] = append(byAddr[tg.link], i)
 	}
 	slots := make(chan struct{}, probeParallel)
 	var wg sync.WaitGroup
