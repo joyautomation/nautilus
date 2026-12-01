@@ -232,8 +232,12 @@ It refuses when
 - under the default `signoff: two-person`, the signer **took part in the run**:
   began it, recorded a result or forced an output. `signoff: single` lets them;
   `naut check` warns, and the sealed record says "single-person sign-off". The
-  rule compares sign-in names, so it cannot tell one human with two accounts
-  from two people.
+  rule compares names, whatever the sign-in kind: `user:bob` and `oidc:bob`
+  are one person, so a local account and an OIDC identity of the same name
+  cannot be the two people. Two people who share a name are refused too:
+  someone with another name signs off. It cannot tell one human with two
+  accounts of different names from two people, and OIDC names are often
+  e-mail addresses: `user:bob` and `oidc:bob@corp.example` are two names.
 
 A sealed run takes no more results, forces or abandon; a new run may begin. A
 signed record left by a crash for a run the results file does not call sealed
@@ -264,9 +268,17 @@ record says, and that the export holds exactly the results the file holds for
 the run. With `--fingerprint` it checks the key is the one you recorded. With
 `--audit` (the controller's audit journal, a `.jsonl` file or its directory, or
 a copy kept off the box) it finds the accepted `checkout.seal` entry that
-carries this record's hash: the journal is a second, hash-chained place the
-seal is written, and a site that copies it off the box (`audit.copy`) has an
-anchor the state directory's owner cannot rewrite.
+carries this record's hash, after checking the journal's own hash chain (a
+line edited, removed or inserted fails it): the journal is a second,
+hash-chained place the seal is written, and a site that copies it off the box
+(`audit.copy`) has an anchor the state directory's owner cannot rewrite. A copy
+that holds only the later files is checked from its first entry, and says so. A
+directory is read for the journal's own files (`audit-YYYYMMDD[-N].jsonl`).
+The chain shows the copy's lines were not edited since they were written, not
+whose journal it is (anyone can write a chained file): the command prints the
+copy's head (seq and hash) to compare with an anchor kept elsewhere
+(`naut audit verify --anchor postgres`) or with the controller's own journal, and says
+so under "not checked".
 
 **What this is, and is not.** It is a tamper-evident record signed by the
 controller: the signature proves the record came from that controller's key and
@@ -279,8 +291,8 @@ keep a copy of the sealed record and the results file somewhere else when a run
 is signed off: a copy made elsewhere is what makes an edit show. The seal's
 hash is also written in the audit journal (the `checkout.seal` entry's `after`),
 so a site that copies the audit journal off the box has an independent anchor
-for `verify --audit`. (`--audit` looks the entry up; it does not check the
-journal's own chain: use `naut audit verify` for that.)
+for `verify --audit`, which checks that journal's chain before it trusts the
+entry.
 
 ## A redundant pair
 
@@ -332,10 +344,9 @@ What a sign-off does not do, stated plainly:
   seal), not from what its drivers actually dialled. Someone with the project
   directory or deploy rights can defeat it; the per-result hash catches a
   simulator deployed for part of a run.
-- `naut checkout verify --audit` finds the seal in a copy of the audit journal;
-  it does not check that journal's own chain (`naut audit verify` does).
-- The two-person rule compares sign-in names: one person with two accounts, or
-  a user and an OIDC identity, passes it.
+- The two-person rule compares names: one person with two accounts of
+  different names passes it (a local user and an OIDC identity of the same
+  name do not).
 - `naut check` does not warn up front when the devices look virtual or
   unreadable. The Checkout page shows why a run can never be signed off as soon
   as it begins, and the refusal names `checkout: real-io`.

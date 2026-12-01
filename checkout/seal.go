@@ -378,11 +378,15 @@ func (s *Store) sealOnce(in SealInput) (SealedRecord, error) {
 		for _, f := range fs {
 			if f.rec.Principal != "" {
 				recorders[f.rec.Principal] = true
+			} else if f.rec.By != "" {
+				recorders[f.rec.By] = true // by name alone: compared by person
 			}
 		}
 	}
 	if r.Principal != "" {
 		recorders[r.Principal] = true
+	} else if r.By != "" {
+		recorders[r.By] = true
 	}
 	// every result was recorded while the controller was connected to the
 	// devices the run began against: a simulator deployed for part of the run
@@ -409,9 +413,9 @@ func (s *Store) sealOnce(in SealInput) (SealedRecord, error) {
 		return SealedRecord{}, refuse("%d point(s) have a force or a substitute standing on their tag: %s (a sign-off over an override says nothing about the wiring: clear them first)", len(in.Overrides), listIDs(in.Overrides))
 	}
 	statement := ""
-	if recorders[in.Principal] {
+	if tookPart(recorders, in.Principal) {
 		if in.Mode == "two-person" {
-			return SealedRecord{}, refuse("%s took part in this run (began it, recorded results or forced an output), and the sign-off rule is two-person: someone who did none of that signs it off", in.By)
+			return SealedRecord{}, refuse("%s took part in this run (began it, recorded results or forced an output), and the sign-off rule is two-person: someone who did none of that signs it off, under another name (one name is one person, whether it signs in as a local user or through OIDC)", in.By)
 		}
 		statement = "single-person sign-off: the signer also took part in this run"
 	}
@@ -499,4 +503,34 @@ func writeFileSynced(path string, b []byte) error {
 	}
 	syncDir(filepath.Dir(path))
 	return nil
+}
+
+// person is who a principal (or, on a result from before principals, a
+// bare sign-in name) names, for the two-person rule: the name after the
+// kind, ASCII-lowered, so user:bob and oidc:bob are one person. A human
+// with a local account and an OIDC identity of the same name cannot sign
+// off a run they took part in; two people who share a name are refused
+// too, the safe side (someone with another name signs off).
+func person(principal string) string {
+	if _, name, ok := strings.Cut(principal, ":"); ok {
+		principal = name
+	}
+	b := []byte(principal)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// tookPart reports whether signer is, by person, one of who took part.
+func tookPart(took map[string]bool, signer string) bool {
+	p := person(signer)
+	for who := range took {
+		if person(who) == p {
+			return true
+		}
+	}
+	return false
 }

@@ -175,7 +175,8 @@ func Sparkplug(name string) Principal { return Principal{Kind: KindSparkplug, Na
 // name is its username claim (ValidOIDCName, lowercased), groups the
 // group ids its ID token carried. Its grants are auth.oidc.users' for the
 // name plus auth.oidc.groups' for each id, never auth.users': an OIDC
-// name and a local user of the same name are two people.
+// name and a local user of the same name are two people for grants
+// (the checkout two-person rule counts them as one: checkout/seal.go).
 func OIDC(name string, groups []string) Principal {
 	gs := slices.Clone(groups)
 	sort.Strings(gs)
