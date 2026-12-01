@@ -118,48 +118,76 @@ func TestWriteNotSentWhileOutstanding(t *testing.T) {
 // before the outstanding request would have expired.
 func TestWriteGoesWhenTheLateReplyComes(t *testing.T) {
 	srv, c := gateway(t)
-	srv.Unit(3).SetLatency(tick + 200*time.Millisecond) // replies at 0.7 s; expiry would be 1 s
-	sent := timeOutOn3(t, c)
+	srv.Unit(3).SetLatency(2*tick + 200*time.Millisecond) // replies at 1.2 s
+	sent := time.Now()
+	// Its own timeout is 1 s, so it would expire at 2 s.
+	if _, err := readHolding0(context.Background(), c, 3, 2*tick); err == nil {
+		t.Fatal("unit 3 answered inside its timeout")
+	}
 	if err := writeSingleRegister(context.Background(), c, 1, 5, 78); err != nil {
 		t.Fatalf("write behind the late reply: %v", err)
 	}
-	if at := time.Since(sent); at > 2*tick-100*time.Millisecond {
-		t.Fatalf("the write went %v after unit 3's request; want at its late reply (0.7 s), not its expiry (1 s)", at)
+	if at := time.Since(sent); at > 3*tick {
+		t.Fatalf("the write went %v after unit 3's request; want at its late reply (1.2 s), not its expiry (2 s)", at)
 	}
 	if got := srv.Unit(1).Holding(5); got != 78 {
 		t.Fatalf("holding 5 = %d, want 78", got)
 	}
 }
 
-// A cancel while a write waits (a drain, a stop) ends the wait at once:
-// errNotSent, and nothing reaches the device, though the late reply comes
-// before the outstanding request would expire.
-func TestWriteCancelledWhileWaiting(t *testing.T) {
-	srv, c := gateway(t)
-	srv.Unit(3).SetLatency(8 * tick)
-	// Its own timeout is 1 s, so it stays outstanding until 2 s: a wait
-	// that only ends on expiry is plainly slower than one the cancel wakes.
+// cancelWhileWaiting times out a read on unit 3 with a 1 s timeout (so it
+// stays outstanding until 2 s), starts a write behind it, cancels the
+// write's context at about 1.1 s, and returns the write's error and how
+// long the cancel took to end it.
+func cancelWhileWaiting(t *testing.T, c *tcpConn) (error, time.Duration) {
+	t.Helper()
 	if _, err := readHolding0(context.Background(), c, 3, 2*tick); err == nil {
 		t.Fatal("unit 3 answered inside its timeout")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- writeSingleRegister(ctx, c, 1, 5, 77) }()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // the write is waiting
 	cancelled := time.Now()
 	cancel()
 	select {
 	case err := <-done:
-		if !errors.Is(err, errNotSent) {
-			t.Fatalf("a write cancelled while waiting: %v, want errNotSent", err)
-		}
-		if d := time.Since(cancelled); d > tick {
-			t.Fatalf("the cancel took %v to end the wait", d)
-		}
+		return err, time.Since(cancelled)
 	case <-time.After(10 * tick):
 		t.Fatal("the cancelled write never returned")
 	}
-	time.Sleep(8 * tick)
+	return nil, 0
+}
+
+// A cancel while a write waits (a drain, a stop) ends the wait at once,
+// errNotSent. Unit 3 replies at 4 s, past the expiry at 2 s: only the
+// cancel can end the wait before 2 s.
+func TestWriteCancelledWhileWaitingEndsAtOnce(t *testing.T) {
+	srv, c := gateway(t)
+	srv.Unit(3).SetLatency(8 * tick)
+	err, took := cancelWhileWaiting(t, c)
+	if !errors.Is(err, errNotSent) {
+		t.Fatalf("a write cancelled while waiting: %v, want errNotSent", err)
+	}
+	if took > tick {
+		t.Fatalf("the cancel took %v to end the wait", took)
+	}
+}
+
+// The scenario the review confirmed: the write is cancelled while it
+// waits, then the late reply comes (1.5 s) before the outstanding request
+// would expire (2 s). The write is not sent, ever.
+func TestWriteCancelledThenLateReplyIsNotSent(t *testing.T) {
+	srv, c := gateway(t)
+	srv.Unit(3).SetLatency(3 * tick)
+	if err, _ := cancelWhileWaiting(t, c); !errors.Is(err, errNotSent) {
+		t.Fatalf("a write cancelled while waiting: %v, want errNotSent", err)
+	}
+	// Past the late reply and the expiry: a write sent on either has landed.
+	if v, err := readHolding0(context.Background(), c, 1, 10*tick); err != nil || v != 11 {
+		t.Fatalf("unit 1 after the late reply: %d, %v", v, err)
+	}
+	time.Sleep(2 * tick)
 	if got := srv.Unit(1).Holding(5); got != 0 {
 		t.Fatalf("the cancelled write reached the device: %d", got)
 	}
