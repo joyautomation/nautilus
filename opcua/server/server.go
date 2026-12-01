@@ -791,9 +791,9 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 	requal := map[string]struct{}{}      // roots whose quality moved this tick
 	// Whether each subscription's owner may read, judged again every tick
 	// (a user removed, a certificate revoked, a role changed stops the
-	// delivery at the next sweep) and once per subscription; what its
-	// secure channel says (the client certificate, read against trusted/)
-	// once per channel per tick, however many subscriptions it carries.
+	// delivery at the next sweep): the owner once per subscription per
+	// tick, its secure channel (the client certificate, read against
+	// trusted/) once per channel per tick.
 	readOf := map[*opcserver.Subscription]bool{}
 	chanOf := map[*uasc.SecureChannel]client{}
 	reads := func(item *opcserver.MonitoredItem) bool {
