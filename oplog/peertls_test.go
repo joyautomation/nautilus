@@ -104,3 +104,48 @@ func TestReplicationIsBoundToItsSender(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A forwarded proposal is the proposer's own (auth batch, #1568): the
+// leader takes it only when Proposer says the connection is the member
+// the proposal names as its Origin, and refuses the rest with 403 before
+// anything is sequenced.
+func TestProposalIsBoundToItsSender(t *testing.T) {
+	var asked []string
+	n, err := New(Options{Self: "http://a:1", Peers: []string{"http://a:1"}, Token: "t",
+		Leadership: Static{Self: "http://a:1", Leader: "http://a:1"}, Ephemeral: true,
+		Proposer: func(r *http.Request, origin string) bool {
+			asked = append(asked, origin)
+			return origin == "http://b:1" && r.Header.Get("X-Test-Cert") == "b"
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	h := n.Handler()
+	post := func(cert, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/oplog/propose", strings.NewReader(`{"kind":"ack","ids":["x"],"by":"op","principal":"user:op","origin":"`+origin+`"}`))
+		r.Header.Set("X-Nautilus-Cluster", "t")
+		r.Header.Set("X-Test-Cert", cert)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, c := range []struct{ what, cert, origin string }{
+		{"b's connection proposing as a", "b", "http://a:1"},
+		{"the witness's connection proposing as b", "witness", "http://b:1"},
+		{"no origin", "b", ""},
+	} {
+		if w := post(c.cert, c.origin); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "takes no operator writes") {
+			t.Errorf("%s: %d %s, want 403", c.what, w.Code, w.Body)
+		}
+	}
+	if last := n.LastSeq(); last != 0 {
+		t.Fatalf("a refused proposal was sequenced: last seq %d", last)
+	}
+	if w := post("b", "http://b:1"); w.Code != http.StatusOK {
+		t.Fatalf("b's own proposal: %d %s", w.Code, w.Body)
+	}
+	if len(asked) != 4 || asked[0] != "http://a:1" {
+		t.Fatalf("Proposer asked %v", asked)
+	}
+}

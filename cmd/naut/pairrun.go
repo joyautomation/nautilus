@@ -1016,6 +1016,17 @@ func (m *pairMember) startLog(rt *runtime.Runtime, wait time.Duration, eng *alar
 		Sender: func(r *http.Request, name, from string) bool {
 			return node.SenderOK(r, m.o.Cluster, name, "log_sender_unbound") && from == map[string]string{"a": a, "b": b}[name]
 		},
+		// A forwarded write from the controller its certificate names, as
+		// itself; the witness proposes nothing (auth batch, #1568).
+		Proposer: func(r *http.Request, origin string) bool {
+			for name, u := range map[string]string{"a": a, "b": b} {
+				if origin == u {
+					return node.SenderOK(r, m.o.Cluster, name, "propose_sender_unbound")
+				}
+			}
+			slog.Warn("redundancy: a forwarded operator write names an origin that is neither controller's peers: address here (do both boxes have the same peers:?)", "origin", origin)
+			return false
+		},
 		// A copy superseded by another history (#1029 3c-3c-2a): the
 		// runtime ends the old history's substitutes at once, leading or
 		// not (driveLog repeats it).

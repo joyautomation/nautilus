@@ -17,6 +17,9 @@ import "os"
 //     so a silent peer holds up every write and catch-up by its timeout;
 //   - log_sender_unbound: replication is taken from a connection whose
 //     peer TLS certificate names another member than the request (#710);
+//   - propose_sender_unbound: a forwarded proposal is taken from a
+//     connection whose certificate names another member than its Origin,
+//     or from the witness (auth batch, #1568);
 //   - admit_skipped: a replica with Admit takes replication from anyone;
 //   - unsynced_counted: an unsynced replica's answer counts;
 //   - log_loss_silent: a log lost under the held mark comes back empty and

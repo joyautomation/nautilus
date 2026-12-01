@@ -111,6 +111,9 @@ func (wl *witnessLogs) open(cluster string) (*witnessLog, int, error) {
 		Sender: func(r *http.Request, name, _ string) bool {
 			return node.SenderOK(r, cluster, name, "log_sender_unbound")
 		},
+		// The witness never leads, so never sequences a proposal; were one
+		// to reach it, it takes none (auth batch, #1568).
+		Proposer: func(*http.Request, string) bool { return false },
 		// No runtime applies the witness's copy: a newer log history
 		// supersedes it in place (#1029 3c-3c-2a).
 		ResetInPlace: !mutNaut("witness_supersede_waits"),
