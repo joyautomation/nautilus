@@ -726,6 +726,28 @@ func TestDriverRefusedLoginWaits(t *testing.T) {
 	if v := values(t, d); v["cpu1__Online"] != false {
 		t.Fatalf("values %v", v)
 	}
+	// The 10-minute try fails on the network instead: the next is still
+	// 10 minutes away, not the outage backoff's 1 s.
+	clk.add(loginRetry)
+	s.StopAnswering()
+	c, _ = d.due()
+	d.round(ctx, c)
+	if _, at := d.due(); at.Sub(clk.now()) != loginRetry {
+		t.Fatalf("after a network failure: next try in %v, want %v", at.Sub(clk.now()), loginRetry)
+	}
+}
+
+// A stopped driver can be started again.
+func TestDriverRestartsAfterStop(t *testing.T) {
+	_, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags)
+	d.Start(context.Background())
+	waitUntil(t, "a round", func() bool { return d.Health().Polls > 0 })
+	d.Stop()
+	n := d.Health().Polls
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	waitUntil(t, "a round after the restart", func() bool { return d.Health().Polls > n })
 }
 
 // A mode read that fails for another reason than a permission (busy, a

@@ -467,6 +467,7 @@ func (d *Driver) Stop() {
 	d.cancel()
 	d.cancel = nil
 	d.wg.Wait()
+	d.started.Store(false) // a stopped driver may be started again
 	ctx, cancel := context.WithTimeout(context.Background(), logoutWait)
 	defer cancel()
 	_ = d.c.Logout(ctx)
@@ -607,6 +608,7 @@ func (d *Driver) loginRefused(c *class, err error, now time.Time) {
 	d.lastErr = d.refused
 	if d.online {
 		d.log.Warn("siemens: login refused", "driver", d.name, "err", err)
+		d.since = now
 	}
 	d.online, d.run, d.mode, d.modeSeen = false, false, "", false
 	for _, k := range d.classes {
@@ -648,6 +650,11 @@ func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duratio
 		d.backoff = min(2*d.backoff, backoffMax)
 	}
 	d.probeAt = now.Add(d.backoff)
+	if d.refused != "" {
+		// The login was refused last time it got that far: a network
+		// failure since does not earn the same password an earlier try.
+		d.probeAt = now.Add(loginRetry)
+	}
 }
 
 // answered merges a round's replies: the mode first, then each read.
