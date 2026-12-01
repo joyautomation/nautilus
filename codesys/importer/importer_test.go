@@ -133,6 +133,9 @@ func TestGlobalRetainPersistentAndCollisions(t *testing.T) {
 	if got := strings.Join(p.Retained, ","); got != "Count,GVL_B_Same,Hours,Same" {
 		t.Errorf("retained = %q", got)
 	}
+	if !noteWith(p, "", "retain", "4 retained tags (Count, GVL_B_Same, Hours, Same) are only kept across a restart if nautilus.yaml has a retain: section; add the line `retain: {}`") {
+		t.Errorf("the report does not tell the person a retain: section is needed: %v", p.Notes)
+	}
 	for _, want := range []struct{ owner, reason, text string }{
 		{"Same", "rename", "imported as GVL_B_Same, and a program's GVL_B.Same becomes GVL_B_Same"},
 		{"Count", "retain", "survives a program download"},
@@ -352,6 +355,15 @@ func TestUnquoteStringEscapes(t *testing.T) {
 	} {
 		if got := unquoteString(in); got != want {
 			t.Errorf("unquoteString(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNoRetainNoteWithoutRetainedTags(t *testing.T) {
+	p := imp(t, "plain_st.xml")
+	for _, n := range p.Notes {
+		if n.Reason == "retain" {
+			t.Errorf("a project with no retained globals was told to add a retain: section: %v", n)
 		}
 	}
 }
