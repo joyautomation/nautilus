@@ -502,7 +502,9 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	defer d.mu.Unlock()
 	d.h.polls++
 	d.lastRound = end.Sub(start)
-	up := d.fails == 0 // a round late because the session was down is no overrun
+	// A round late because the session was down, or not up yet (the first
+	// rounds carry the TLS handshake and the login), is no overrun.
+	up := d.online && d.fails == 0
 	if err != nil || timedOut {
 		d.failed(c, err, timedOut, end)
 	} else {

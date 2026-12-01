@@ -110,6 +110,9 @@ func TestDriverReadsTagsAndCompanions(t *testing.T) {
 	if q := d.Quality(); len(q) != 0 {
 		t.Fatalf("quality %v, want all Good", q)
 	}
+	if h := d.Health(); h.Overruns != 0 {
+		t.Fatalf("overruns %d: the rounds before the session is up (handshake, login) are none", h.Overruns)
+	}
 	if conns, sessions := s.Conns(), s.Sessions(); conns != 1 || sessions != 1 {
 		t.Fatalf("%d connections, %d sessions: every class shares one", conns, sessions)
 	}
@@ -531,5 +534,25 @@ func TestDriverOutageStalesUnreadClasses(t *testing.T) {
 	d.round(ctx, slow)
 	if q := d.Quality(); len(q) != 0 {
 		t.Fatalf("after its own round: %v", q)
+	}
+}
+
+// The first round carries the handshake and the login (on the bench the
+// 200 ms class missed four ticks to it): the ticks a round missed before
+// the session was up are no overruns.
+func TestDriverFirstRoundIsNoOverrun(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(100*time.Millisecond))
+	c := classOf(t, d, DefaultClass)
+	c.next = time.Now()
+	s.SetDelay(150 * time.Millisecond) // login, ping, read: 450 ms
+	d.round(context.Background(), c)
+	if h := d.Health(); !h.Online || h.Overruns != 0 {
+		t.Fatalf("health %+v, want online and no overruns", h)
+	}
+	s.SetDelay(150 * time.Millisecond)
+	d.round(context.Background(), c) // up now: a 150 ms round at 100 ms is one
+	if h := d.Health(); h.Overruns == 0 {
+		t.Fatalf("health %+v, want the late round counted once up", h)
 	}
 }
