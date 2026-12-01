@@ -203,8 +203,17 @@ func (s *Server) serve(c net.Conn) {
 		latency := s.latency
 		u := s.units[unit]
 		s.mu.Unlock()
+		silent := false
+		if u != nil {
+			var ul time.Duration
+			ul, silent = u.wire()
+			latency += ul
+		}
 		if latency > 0 {
 			time.Sleep(latency)
+		}
+		if silent {
+			continue // nothing goes back; the next request is served
 		}
 
 		var resp []byte

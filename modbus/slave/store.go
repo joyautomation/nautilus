@@ -3,7 +3,10 @@
 // values from other goroutines while the server answers requests.
 package slave
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // Unit is one Modbus unit's register and coil space. Every address is
 // implemented and reads as zero until set — the friendliest shape for tests;
@@ -20,6 +23,10 @@ type Unit struct {
 	// defined is the address map Define builds (addrmap.go): table ->
 	// address -> writable. Nil means every address is implemented.
 	defined map[string]map[uint16]bool
+	// latency and silent shape how the server answers this unit on the
+	// wire (SetLatency, SetSilent); Handle ignores them.
+	latency time.Duration
+	silent  bool
 }
 
 // fcAddr keys an exception injected for one function code at one start
@@ -94,6 +101,36 @@ func (u *Unit) Discrete(addr uint16) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.discrete[addr]
+}
+
+// SetLatency holds the line for d before the server answers a request to
+// this unit, on top of the server's own latency: a serial device behind a
+// gateway that is slow, or, with d past the client's timeout, a gateway
+// still waiting out its serial timeout while the client has given up. The
+// connection stays busy meanwhile (requests on one connection are served
+// in turn), so a request to another unit waits behind it, as it does at a
+// real gateway.
+func (u *Unit) SetLatency(d time.Duration) {
+	u.mu.Lock()
+	u.latency = d
+	u.mu.Unlock()
+}
+
+// SetSilent makes the server send nothing back for this unit's requests
+// (after its latency): a gateway that gives up on a silent device without
+// an exception. The request is still taken off the wire, and the next one
+// on the connection is served.
+func (u *Unit) SetSilent(on bool) {
+	u.mu.Lock()
+	u.silent = on
+	u.mu.Unlock()
+}
+
+// wire is how the server answers this unit: its latency and silence.
+func (u *Unit) wire() (time.Duration, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.latency, u.silent
 }
 
 // InjectException makes every request with this function code answer with

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -101,6 +102,26 @@ type conn interface {
 // Sequential is deliberate — Modbus TCP allows pipelining by transaction id,
 // but the gateways in the field (Anybus, ADAM) do not, so one outstanding
 // request is the safe default.
+//
+// A request that times out does not have to end the connection (#1531):
+// behind a gateway, one silent unit is not a dead link. Framing survives a
+// timeout (the bytes of a frame read so far stay in buf), and the timed-out
+// request's transaction id is remembered twice over:
+//
+//   - in discard, so its reply, should it ever come, is thrown away and
+//     never taken for a later request's (at most discardMax ids, for at most
+//     discardFor);
+//   - in outstanding, while it is not yet accounted for: the gateway may
+//     still be working on it. No WRITE goes on the wire while outstanding is
+//     non-empty (a write queued behind it could run seconds late), and a
+//     read sent while it is non-empty times out with its blame unknown
+//     (timeoutError.Blind). A request leaves outstanding when its reply
+//     comes, when a reply to a LATER request comes (the gateway serves one
+//     request at a time, so it is done with the earlier one, answered or
+//     dropped), or one more of its own timeout after its deadline.
+//
+// Whether a timeout ends the connection is the caller's call; the driver
+// closes it on any timeout unless its link carries several units.
 type tcpConn struct {
 	mu      sync.Mutex
 	rw      io.ReadWriter
@@ -110,6 +131,57 @@ type tcpConn struct {
 	last    time.Time // when the last request went out (or the dial)
 	born    time.Time // when the connection was made
 	seen    time.Time // when the link was last known up: a response, or a quiet idle check
+
+	buf         []byte      // bytes read that do not make a whole frame yet
+	outstanding []abandoned // timed-out requests not yet accounted for, oldest first
+	discard     []discardID // timed-out requests whose replies are thrown away, oldest first
+}
+
+// abandoned is one timed-out request still in outstanding.
+type abandoned struct {
+	txid    uint16
+	expires time.Time // its deadline plus its timeout: then it is taken as gone
+}
+
+// discardID is one timed-out request whose reply is thrown away.
+type discardID struct {
+	txid uint16
+	at   time.Time
+}
+
+// discardMax and discardFor bound discard: an id older than discardFor, or
+// beyond the newest discardMax, is forgotten (a reply that late for it is
+// then a transaction-id mismatch, which ends the connection).
+const (
+	discardMax = 64
+	discardFor = 2 * time.Minute
+)
+
+// errNotSent: a write waited for a timed-out request to be accounted for
+// and its context ended first. Nothing went on the wire.
+var errNotSent = errors.New("modbus: write not sent: an earlier request on the connection is still unanswered")
+
+// timeoutError is a request that got no reply by its deadline. The request
+// went out; its reply, if it ever comes, is discarded. Blind: another
+// timed-out request was still outstanding when this one was sent, so the
+// gateway may have been busy with that one: the blame is unknown.
+type timeoutError struct {
+	where string // "header" or "body": how far the reply got
+	err   error
+	Blind bool
+}
+
+func (e *timeoutError) Error() string { return fmt.Sprintf("modbus: read %s: %v", e.where, e.err) }
+func (e *timeoutError) Unwrap() error { return e.err }
+func (e *timeoutError) Timeout() bool { return true }
+
+// isWriteFC reports the function codes that change the device.
+func isWriteFC(fc byte) bool {
+	switch fc {
+	case FCWriteSingleCoil, FCWriteSingleRegister, FCWriteMultipleCoils, FCWriteMultipleRegisters:
+		return true
+	}
+	return false
 }
 
 // newTCPConn wraps an established stream. timeout bounds each Request when
@@ -172,12 +244,34 @@ func appendFrame(dst []byte, txid uint16, unit uint8, fc byte, pdu []byte) []byt
 // (fence.Reset, SO_LINGER 0) instead of leaving it to a FIN: what the
 // kernel still holds of the request is discarded, never delivered after
 // the lease (design §3.4).
-func (c *tcpConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) (data []byte, err error) {
+func (c *tcpConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) ([]byte, error) {
+	return c.request(ctx, unit, fc, pdu, c.timeout)
+}
+
+// request is Request with this request's own timeout (0: none), so
+// sources sharing a connection each keep theirs (#1531).
+//
+// A write first waits until no timed-out request is outstanding (see
+// tcpConn), reading the socket meanwhile so a late reply clears it; if ctx
+// ends first it returns errNotSent, with nothing sent and the socket left
+// as it was. A fenced write's deadline timer is armed only after that
+// wait, at the send.
+func (c *tcpConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, timeout time.Duration) (data []byte, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err // not started: nothing was sent
 	}
+	if len(pdu) > maxPDU-1 {
+		return nil, fmt.Errorf("modbus: request PDU too large (%d bytes)", len(pdu)+1)
+	}
+	if isWriteFC(fc) {
+		if err := c.awaitOutstanding(ctx); err != nil {
+			return nil, err
+		}
+	}
+	c.expire(time.Now())
+	blind := len(c.outstanding) > 0
 	if c.nc != nil && fence.Fenced(ctx) {
 		// A timer resets the socket AT the send deadline (rule 3), whether
 		// or not this goroutine is awake then; a failure after it resets
@@ -195,17 +289,13 @@ func (c *tcpConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) 
 			}
 		}()
 	}
-	if len(pdu) > maxPDU-1 {
-		return nil, fmt.Errorf("modbus: request PDU too large (%d bytes)", len(pdu)+1)
-	}
 
-	c.txid++
+	txid := c.nextTxid()
 	c.last = time.Now()
-	txid := c.txid
+	deadline := time.Time{}
 	if c.nc != nil {
-		deadline := time.Time{}
-		if c.timeout > 0 {
-			deadline = time.Now().Add(c.timeout)
+		if timeout > 0 {
+			deadline = time.Now().Add(timeout)
 		}
 		if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
 			deadline = d
@@ -220,26 +310,31 @@ func (c *tcpConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) 
 		return nil, fmt.Errorf("modbus: write: %w", err)
 	}
 
-	var hdr [mbapLen]byte
-	if _, err := io.ReadFull(c.rw, hdr[:]); err != nil {
-		return nil, fmt.Errorf("modbus: read header: %w", shortRead(err))
+	var f frame
+	for {
+		var where string
+		f, where, err = c.readFrame()
+		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				c.abandon(txid, deadline, timeout)
+				return nil, &timeoutError{where: where, err: err, Blind: blind}
+			}
+			return nil, readErr(where, err)
+		}
+		if f.txid == txid {
+			break
+		}
+		if !c.retire(f.txid) {
+			return nil, fmt.Errorf("modbus: transaction id mismatch: got %d want %d", f.txid, txid)
+		}
+		// A late reply to a timed-out request: discarded, and the link is
+		// up. Reading goes on under this request's deadline.
+		c.seen = time.Now()
 	}
-	if proto := binary.BigEndian.Uint16(hdr[2:4]); proto != 0 {
-		return nil, fmt.Errorf("modbus: response protocol id %d (want 0)", proto)
-	}
-	if rt := binary.BigEndian.Uint16(hdr[0:2]); rt != txid {
-		return nil, fmt.Errorf("modbus: transaction id mismatch: got %d want %d", rt, txid)
-	}
-	length := int(binary.BigEndian.Uint16(hdr[4:6]))
-	if length < 2 || length > maxPDU+1 {
-		return nil, fmt.Errorf("modbus: response length %d out of range", length)
-	}
-	body := make([]byte, length-1) // unit id is hdr[6]; body = fc + data
-	if _, err := io.ReadFull(c.rw, body); err != nil {
-		return nil, fmt.Errorf("modbus: read body: %w", shortRead(err))
-	}
-	if hdr[6] != unit {
-		return nil, fmt.Errorf("modbus: response unit id %d (want %d)", hdr[6], unit)
+	c.outstanding = c.outstanding[:0] // every earlier request is done (see tcpConn)
+	body := f.body
+	if f.unit != unit {
+		return nil, fmt.Errorf("modbus: response unit id %d (want %d)", f.unit, unit)
 	}
 	switch rfc := body[0]; {
 	case rfc == fc|0x80:
@@ -253,6 +348,213 @@ func (c *tcpConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) 
 	}
 	c.seen = time.Now()
 	return body[1:], nil
+}
+
+// frame is one whole MBAP response off the wire.
+type frame struct {
+	txid uint16
+	unit uint8
+	body []byte // function code + data
+}
+
+// readFrame returns the next whole frame, reading the socket as needed.
+// Bytes of a frame not yet whole stay buffered across calls, so a timeout
+// partway through a reply never desyncs the stream. where says how far the
+// current frame got ("header" or "body") when the read failed, and is ""
+// for a frame that cannot be Modbus (a protocol id or length out of range),
+// which is an error of its own: there is no resync.
+func (c *tcpConn) readFrame() (frame, string, error) {
+	var tmp [2 * (mbapLen + maxPDU)]byte
+	for {
+		if f, ok, err := c.takeFrame(); ok || err != nil {
+			return f, "", err
+		}
+		n, err := c.rw.Read(tmp[:])
+		c.buf = append(c.buf, tmp[:n]...)
+		if err != nil {
+			if f, ok, ferr := c.takeFrame(); ok || ferr != nil {
+				return f, "", ferr
+			}
+			where := "header"
+			if len(c.buf) >= mbapLen {
+				where = "body"
+			}
+			return frame{}, where, err
+		}
+	}
+}
+
+// takeFrame cuts one whole frame off buf, if buf holds one.
+func (c *tcpConn) takeFrame() (frame, bool, error) {
+	if len(c.buf) < mbapLen {
+		return frame{}, false, nil
+	}
+	if proto := binary.BigEndian.Uint16(c.buf[2:4]); proto != 0 {
+		return frame{}, false, fmt.Errorf("modbus: response protocol id %d (want 0)", proto)
+	}
+	length := int(binary.BigEndian.Uint16(c.buf[4:6]))
+	if length < 2 || length > maxPDU+1 {
+		return frame{}, false, fmt.Errorf("modbus: response length %d out of range", length)
+	}
+	end := 6 + length // the unit id byte counts in length
+	if len(c.buf) < end {
+		return frame{}, false, nil
+	}
+	f := frame{
+		txid: binary.BigEndian.Uint16(c.buf[0:2]),
+		unit: c.buf[6],
+		body: append([]byte(nil), c.buf[mbapLen:end]...),
+	}
+	c.buf = append(c.buf[:0], c.buf[end:]...)
+	return f, true, nil
+}
+
+// nextTxid is the next transaction id, skipping any still in discard so a
+// late reply to it can never pass for this request's.
+func (c *tcpConn) nextTxid() uint16 {
+	for {
+		c.txid++
+		if !c.discarding(c.txid) {
+			return c.txid
+		}
+	}
+}
+
+func (c *tcpConn) discarding(txid uint16) bool {
+	for _, d := range c.discard {
+		if d.txid == txid {
+			return true
+		}
+	}
+	return false
+}
+
+// abandon records a request that timed out (see tcpConn).
+func (c *tcpConn) abandon(txid uint16, deadline time.Time, timeout time.Duration) {
+	now := time.Now()
+	if deadline.IsZero() {
+		deadline = now
+	}
+	if timeout <= 0 {
+		// No timeout of its own (only the context's deadline): the time it
+		// was given stands in, measured from when it went out.
+		timeout = deadline.Sub(c.last)
+	}
+	c.outstanding = append(c.outstanding, abandoned{txid: txid, expires: deadline.Add(timeout)})
+	c.discard = append(c.discard, discardID{txid: txid, at: now})
+	if len(c.discard) > discardMax {
+		c.discard = append(c.discard[:0], c.discard[len(c.discard)-discardMax:]...)
+	}
+}
+
+// retire accounts for a reply to a timed-out request: false when txid is
+// not one, i.e. the reply answers nothing this connection asked. It leaves
+// discard, and it and every request before it leave outstanding.
+func (c *tcpConn) retire(txid uint16) bool {
+	c.expire(time.Now())
+	i := slices.IndexFunc(c.discard, func(d discardID) bool { return d.txid == txid })
+	if i < 0 {
+		return false
+	}
+	c.discard = slices.Delete(c.discard, i, i+1)
+	if j := slices.IndexFunc(c.outstanding, func(a abandoned) bool { return a.txid == txid }); j >= 0 {
+		c.outstanding = append(c.outstanding[:0], c.outstanding[j+1:]...)
+	}
+	return true
+}
+
+// expire forgets outstanding requests past their expiry (taken as gone)
+// and discard ids older than discardFor.
+func (c *tcpConn) expire(now time.Time) {
+	c.outstanding = slices.DeleteFunc(c.outstanding, func(a abandoned) bool { return !now.Before(a.expires) })
+	c.discard = slices.DeleteFunc(c.discard, func(d discardID) bool { return now.Sub(d.at) >= discardFor })
+}
+
+// awaitOutstanding holds a write until no timed-out request is outstanding,
+// reading the socket meanwhile: a late reply, or a request expiring, clears
+// it. It returns errNotSent if ctx ends (cancelled, or its deadline passed)
+// before the write may go, even when the hold ends in the same moment:
+// nothing sent, the socket as it was. A cancel wakes the read at once. It
+// returns a transport error if the socket fails while it waits.
+func (c *tcpConn) awaitOutstanding(ctx context.Context) error {
+	ended := func() bool { return ctx.Err() != nil || ctxDeadlinePassed(ctx) }
+	waited := false
+	for {
+		c.expire(time.Now())
+		if len(c.outstanding) == 0 {
+			if waited && ended() {
+				return errNotSent // released too late: the write's time is over
+			}
+			return nil
+		}
+		if ended() || c.nc == nil {
+			return errNotSent // a rig without a socket has nothing to wait on
+		}
+		if !waited {
+			waited = true
+			// A cancel (a drain, a stop) has no deadline to wake the read:
+			// wake it. The hook can no longer touch the socket once this
+			// returns, and request sets its own deadline after.
+			var hookMu sync.Mutex
+			done := false
+			stop := context.AfterFunc(ctx, func() {
+				hookMu.Lock()
+				defer hookMu.Unlock()
+				if !done {
+					_ = c.nc.SetReadDeadline(time.Now())
+				}
+			})
+			defer func() {
+				stop()
+				hookMu.Lock()
+				done = true
+				hookMu.Unlock()
+			}()
+		}
+		until := c.outstanding[0].expires
+		for _, a := range c.outstanding[1:] {
+			if a.expires.Before(until) {
+				until = a.expires
+			}
+		}
+		if d, ok := ctx.Deadline(); ok && d.Before(until) {
+			until = d
+		}
+		if err := c.nc.SetReadDeadline(until); err != nil {
+			return fmt.Errorf("modbus: set deadline: %w", err)
+		}
+		if ctx.Err() != nil {
+			return errNotSent // cancelled between the hook and the deadline just set
+		}
+		f, where, err := c.readFrame()
+		switch {
+		case err == nil:
+			if !c.retire(f.txid) {
+				return fmt.Errorf("modbus: unsolicited reply (transaction id %d) while a write waited", f.txid)
+			}
+			c.seen = time.Now()
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			// The write's time ended (the top of the loop says so), or an
+			// outstanding request expired and the loop forgets it.
+		default:
+			return readErr(where, err)
+		}
+	}
+}
+
+// readErr is a failed frame read as a transport error.
+func readErr(where string, err error) error {
+	if where == "" {
+		return err // a frame that cannot be Modbus, already worded
+	}
+	return fmt.Errorf("modbus: read %s: %w", where, shortRead(err))
+}
+
+// ctxDeadlinePassed reports whether ctx carries a deadline that has passed
+// (its Err may lag the deadline by a scheduler tick).
+func ctxDeadlinePassed(ctx context.Context) bool {
+	d, ok := ctx.Deadline()
+	return ok && !time.Now().Before(d)
 }
 
 // idlePeek is how long checkIdle waits for the socket to say something.
@@ -269,10 +571,11 @@ var errIdleClosed = errors.New("modbus: the device closed the idle connection")
 // there, without sending anything: a short read that times out on a
 // healthy, quiet link and fails on one the peer closed (EOF), reset, or
 // the kernel gave up on (a TCP keepalive that went unanswered). No request
-// is outstanding, so the read cannot take bytes of a response. Bytes that
-// arrive anyway are unsolicited and would desync the next transaction's
-// framing, so they break the connection too. Under a test rig with no
-// socket it reports nothing.
+// is waiting for a reply, so the read cannot take bytes of one. A late
+// reply to a timed-out request is discarded (and the link is up); any other
+// bytes are unsolicited and would desync the next transaction's framing, so
+// they break the connection too. Under a test rig with no socket it reports
+// nothing.
 func (c *tcpConn) checkIdle() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -282,20 +585,29 @@ func (c *tcpConn) checkIdle() error {
 	if err := c.nc.SetReadDeadline(time.Now().Add(idlePeek)); err != nil {
 		return fmt.Errorf("modbus: idle check: %w", err)
 	}
-	var b [1]byte
-	n, err := c.nc.Read(b[:])
-	switch {
-	case n > 0:
-		return fmt.Errorf("modbus: unsolicited data from the device while idle")
-	case err == nil:
-		return nil
-	case errors.Is(err, os.ErrDeadlineExceeded):
-		c.seen = time.Now()
-		return nil // quiet and healthy
-	case err == io.EOF:
-		return errIdleClosed
+	for {
+		f, _, err := c.readFrame()
+		switch {
+		case err == nil:
+			if !c.retire(f.txid) {
+				return fmt.Errorf("modbus: unsolicited data from the device while idle")
+			}
+			c.seen = time.Now() // a late reply, discarded: the link is up
+			continue
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			if len(c.buf) > 0 && len(c.discard) == 0 {
+				// Part of a frame nothing was asked for.
+				return fmt.Errorf("modbus: unsolicited data from the device while idle")
+			}
+			c.seen = time.Now()
+			return nil // quiet and healthy (or a late reply still arriving)
+		case err == io.EOF && len(c.buf) == 0:
+			return errIdleClosed
+		case err == io.EOF:
+			return fmt.Errorf("modbus: idle check: %w", io.ErrUnexpectedEOF)
+		}
+		return fmt.Errorf("modbus: idle check: %w", err)
 	}
-	return fmt.Errorf("modbus: idle check: %w", err)
 }
 
 // heldFor is how long the device is known to have kept the connection:
