@@ -1,7 +1,7 @@
 # Design: CODESYS interoperability (PLCopen XML in)
 
 Status: planned (#713). Slices I0-I3 and O0 are scheduled; the object-oriented
-language track (O1-O5) waits on a decision by James.
+language track (O1-O5) waits on a maintainer decision (is `PROPERTY` kept out of nautilus authoring).
 Scope: read a PLCopen XML (TC6 v2.01) export, as CODESYS writes it, into a
 nautilus project. This is the CODESYS *in* leg of "nautilus converts between
 vendors". The CODESYS runtime **target** stays deferred. A PLCopen XML
@@ -24,7 +24,7 @@ vendors". The CODESYS runtime **target** stays deferred. A PLCopen XML
 ## 2. What the document carries
 
 Standard TC6: `fileHeader`, `contentHeader`; `types/dataTypes` (struct, enum,
-array, subrange, string, derived, union); `types/pous` (`program`,
+array, subrange, string, derived; CODESYS adds unions through `addData`); `types/pous` (`program`,
 `function`, `functionBlock`) with `interface` (`inputVars`, `outputVars`,
 `inOutVars`, `localVars`, `tempVars`, `externalVars`, `globalVars`, flags
 `constant`, `retain`, `persistent`) and a `body` in ST, IL, LD, FBD or SFC;
@@ -36,7 +36,9 @@ Graphical bodies are graphs: every element has a `localId`, and a
 coils carry the variable as a `<variable>` child; FBD blocks carry
 `inputVariables`/`outputVariables` keyed by `formalParameter`; SFC has
 `step`, `transition`, `selectionDivergence/Convergence`,
-`simultaneousDivergence/Convergence`, `jumpStep`, `actionBlock`.
+`simultaneousDivergence/Convergence`, `jumpStep`, `actionBlock`, `macroStep`;
+a POU also carries `actions` and (for SFC) `transitions`, named bodies the
+graph refers to.
 
 CODESYS adds its own content in `addData` (methods, properties, interfaces,
 inheritance, attributes, folder structure). Public reports (the CODESYS help
@@ -93,8 +95,8 @@ listing why.
   only (`NAUTILUS_PLCOPEN_CORPUS`), never committed. The TC6 document's own
   examples are "all rights reserved": not copied.
 - Real CODESYS export (I0b): a synthetic project authored in the free IDE on
-  the Windows seat, exported through the IDE and ScriptEngine
-  (`export_xml`). Waits for James to OK the install.
+  a Windows machine, exported through the IDE and ScriptEngine
+  (`export_xml`). Waits for the maintainer's OK to install it (EULA).
 
 ## 6. Slices
 
@@ -107,7 +109,7 @@ listing why.
 | I3 | ST POUs, whole project, `naut check` passes | M |
 | O0 | named diagnostics for the OO constructs | S |
 | I4, I5 | LD/FBD, SFC import | L, M (after I3) |
-| O1-O5 | the OO language track | waits on James |
+| O1-O5 | the OO language track | waits on a maintainer decision |
 
 Tests per slice fail without the change and are mutation-checked. Round trip
 for I3: import, `naut check`, then run the project's `_test.yaml` cases.

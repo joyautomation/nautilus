@@ -24,5 +24,5 @@ The TC6 document itself is "all rights reserved", so its examples are not
 copied either; these files are written fresh from the schema's rules.
 
 When a real CODESYS export is made from a synthetic project (needs the free
-IDE on the Windows seat), it goes in `codesys/` here with a note naming the
+IDE on a Windows machine), it goes in `codesys/` here with a note naming the
 IDE version and the export path (IDE menu or ScriptEngine `export_xml`).
