@@ -26,7 +26,7 @@ means pursued in the parity batch and **not available yet**.
 | `STRUCT`, arrays, `FUNCTION_BLOCK` instances | the same | Today |
 | `VAR_IN_OUT` | the same | Today |
 | Library manager, `.library` files | not available. A project's reusable blocks live in `lib/`; share them between projects by copying files or vendoring with git | Declined for now, [#193](https://github.com/joyautomation/nautilus/issues/193) |
-| Online force | no force table in the IDE yet | Planned, [#192](https://github.com/joyautomation/nautilus/issues/192) |
+| Online force | **Force…** in VS Code on any identifier or diagram element, a forces list in the status bar and the Live Values panel; see [Forcing](/guides/forcing/) | Today, [#192](https://github.com/joyautomation/nautilus/issues/192) |
 
 ## SFC
 
@@ -44,7 +44,7 @@ the editor draws it as a chart.
 | Numeric transition priority | not supported; declaration order is the only rule | Declined |
 | Transition conditions in LD, FBD or IL | not supported; a transition is an ST expression | Declined |
 | Action bodies in LD, FBD or IL | not supported; action bodies are ST | Declined |
-| Force a step or transition online | no | Planned, [#192](https://github.com/joyautomation/nautilus/issues/192) |
+| Force a step or transition online | **Set Active Step** and **Fire Transition** on a running chart, once each, not held; see [Forcing](/guides/forcing/#sfc-set-a-step-fire-a-transition) | Today, [#192](https://github.com/joyautomation/nautilus/issues/192) |
 | Step names in the editor, new action, new POU | gestures to create an `ACTION` ([#182](https://github.com/joyautomation/nautilus/issues/182)) and a new empty POU ([#179](https://github.com/joyautomation/nautilus/issues/179)) | Planned |
 
 See the [SFC page](/languages/sfc/) for the semantics: one transition per
