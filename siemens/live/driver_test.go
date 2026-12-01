@@ -590,3 +590,23 @@ func TestDriverRoundTimeIncludesTheNewConnection(t *testing.T) {
 		t.Fatalf("health %+v quality %v: a handshake within the period marks nothing", h, d.Quality())
 	}
 }
+
+// A round that must log in first gets the login allowance on top of its
+// timeout (the bench's first round took 844 ms against a 200 ms class's
+// 1 s); once the session is up, a round gets its class's timeout alone.
+func TestDriverLoginRoundGetsAnAllowance(t *testing.T) {
+	s, url, cert := driverCPU(t)
+	d := newDriver(t, url, cert, threeTags, WithScanRate(100*time.Millisecond))
+	c := classOf(t, d, DefaultClass)
+	ctx := context.Background()
+	s.SetDelay(400 * time.Millisecond) // login, ping, read: 1.2 s, past the 1 s timeout
+	d.round(ctx, c)
+	if h := d.Health(); !h.Online || h.Timeouts != 0 {
+		t.Fatalf("the login round: %+v, want it answered within timeout + allowance", h)
+	}
+	s.SetDelay(1100 * time.Millisecond) // one request, past 1 s: the session is up, no allowance
+	d.round(ctx, c)
+	if h := d.Health(); h.Timeouts != 1 || !strings.Contains(h.LastError, "within 1s") {
+		t.Fatalf("a round with a session: %+v, want it timed out at 1 s", h)
+	}
+}

@@ -60,6 +60,11 @@ const (
 	backoffMin   = time.Second
 	backoffMax   = 30 * time.Second
 	logoutWait   = time.Second
+	// loginAllowance is added to the timeout of a round that must log in
+	// first: on the bench the first round (TLS handshake, Api.Login, ping,
+	// the reads) took 844 ms, near a 200 ms class's 1 s timeout, and a
+	// login that never fits the timeout would retry forever.
+	loginAllowance = 5 * time.Second
 
 	// DefaultScanRate is the default class's period.
 	DefaultScanRate = time.Second
@@ -489,8 +494,12 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	for _, p := range c.pts {
 		calls = append(calls, webapi.Call{Method: "PlcProgram.Read", Params: map[string]string{"var": p.Symbol}})
 	}
+	timeout := c.timeout
+	if issued, _ := d.c.Session(); issued.IsZero() {
+		timeout += loginAllowance // no token: this round logs in first
+	}
 	start := d.now()
-	rctx, cancel := context.WithTimeout(ctx, c.timeout)
+	rctx, cancel := context.WithTimeout(ctx, timeout)
 	replies, err := d.c.Bulk(rctx, calls)
 	timedOut := rctx.Err() == context.DeadlineExceeded
 	cancel()
@@ -511,7 +520,7 @@ func (d *Driver) round(ctx context.Context, c *class) {
 	// rounds carry the TLS handshake and the login), is no overrun.
 	up := d.online && d.fails == 0
 	if err != nil || timedOut {
-		d.failed(c, err, timedOut, end)
+		d.failed(c, err, timedOut, timeout, end)
 	} else {
 		d.answered(c, replies, end)
 	}
@@ -520,11 +529,11 @@ func (d *Driver) round(ctx context.Context, c *class) {
 }
 
 // failed records a round with no answer, or an error for an answer.
-func (d *Driver) failed(c *class, err error, timedOut bool, now time.Time) {
+func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duration, now time.Time) {
 	d.h.pollErrors++
 	if timedOut {
 		d.h.timeouts++
-		d.lastErr = fmt.Sprintf("scan class %s: no answer within %v", c.name, c.timeout)
+		d.lastErr = fmt.Sprintf("scan class %s: no answer within %v", c.name, timeout)
 	} else {
 		d.lastErr = fmt.Sprintf("scan class %s: %v", c.name, err)
 	}
