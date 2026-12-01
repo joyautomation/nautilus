@@ -1683,7 +1683,7 @@ func (br *blockRun) due() time.Time {
 // backoff instead of spending every block's Timeout of the others' line.
 func (d *Driver) probing(s *source) bool {
 	l := s.link.Load()
-	if l == nil || !l.shared() {
+	if l == nil || !l.shared() || mut("probe_off") {
 		return false
 	}
 	s.mu.Lock()

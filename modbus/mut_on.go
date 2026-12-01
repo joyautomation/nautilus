@@ -16,6 +16,25 @@ import "os"
 //     hold (#710 (b2)).
 //   - hold_safe_never_lands: a safe value's write landing never marks it
 //     delivered (#710 (b2)).
+//
+// The shared link's rules (#1531):
+//
+//   - hold_under_conn: a write gets the link's turn while a timed-out
+//     request is outstanding and waits it out under the connection's lock,
+//     so other sources' reads wait behind it.
+//   - rmw_read_before_hold: a bit's read-modify-write reads before taking
+//     the write turn, so a hold between the two merges into a stale read.
+//   - blind_counted: a Blind timeout counts as the unit's no-answer.
+//   - clean_resend_off: a read whose timeout was blind is resent like any
+//     other, so it can stay blind for ever.
+//   - clean_not_first: when the line clears, a write goes ahead of a read
+//     waiting to be resent alone.
+//   - reads_starve: a waiting read can be passed by any number of writes.
+//   - fenced_plain: a fenced write's failure is not told apart, so the
+//     bystanders do not name its deadline.
+//   - probe_off: a source offline by no-answer on a shared link polls
+//     every block every period.
+//   - overdue_good: an overdue block on a shared link stays Good.
 var mutOn = os.Getenv("QUORUM_MUT")
 
 func mut(name string) bool { return name == mutOn }

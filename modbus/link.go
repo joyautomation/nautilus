@@ -375,7 +375,7 @@ type cleanKey struct{}
 type sendCheckKey struct{}
 
 func withClean(ctx context.Context) context.Context { return context.WithValue(ctx, cleanKey{}, true) }
-func cleanFrom(ctx context.Context) bool             { v, _ := ctx.Value(cleanKey{}).(bool); return v }
+func cleanFrom(ctx context.Context) bool            { v, _ := ctx.Value(cleanKey{}).(bool); return v }
 
 // withSendCheck attaches the look a write makes again when it got the
 // turn only after waiting for it: the gate may have closed meanwhile.
@@ -457,6 +457,13 @@ func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcp
 			return nil, waited, &lostError{l.causeFor(h)}
 		}
 		switch {
+		case derr == nil && kind == turnWrite && !mut("clean_not_first") &&
+			slices.ContainsFunc(l.waiters, func(o *waiter) bool { return o.kind == turnClean }):
+			// The line is clear: a read waiting to be resent alone goes
+			// first, so other units cannot keep it blind for ever.
+			l.releaseLocked()
+			w.granted, w.drain, w.ready = false, false, make(chan struct{})
+			continue
 		case derr == nil:
 			l.mu.Unlock()
 			return c, waited, nil
@@ -535,8 +542,11 @@ func (l *hostLink) scheduleLocked() {
 	if !held || mut("hold_under_conn") {
 		n := len(l.members)
 		starved := slices.IndexFunc(l.waiters, func(w *waiter) bool { return w.kind == turnRead && w.passed >= n-1 })
+		if mut("reads_starve") {
+			starved = -1
+		}
 		switch {
-		case first(turnClean) >= 0:
+		case first(turnClean) >= 0 && !mut("clean_not_first"):
 			pick = first(turnClean)
 		case starved >= 0:
 			pick = starved
@@ -547,8 +557,10 @@ func (l *hostLink) scheduleLocked() {
 					w.passed++
 				}
 			}
-		default:
+		case first(turnRead) >= 0:
 			pick = first(turnRead)
+		default:
+			pick = first(turnClean)
 		}
 	} else {
 		pick = first(turnRead)
@@ -645,7 +657,7 @@ func (l *hostLink) verdict(ctx context.Context, h *linkConn, c *tcpConn, unit ui
 		return err
 	case errors.As(err, &exc), errors.Is(err, errNotSent):
 		return err
-	case fence.Fenced(ctx):
+	case fence.Fenced(ctx) && !mut("fenced_plain"):
 		l.fail(h.epoch, h.s, err, fmt.Errorf("connection reset by %s's fenced write deadline", h.s.cfg.ID))
 		return err
 	}
