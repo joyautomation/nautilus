@@ -173,12 +173,17 @@ export type ReportOutput = {
   email?: string;
 };
 
-/** What naut report said it did. Only the lines after "Wrote …" are read:
+/** What naut report said it did. Only the lines after its "Wrote …" are read:
  * the preview above them holds error lines, and an error line can hold
  * anything, a link included. */
 export function parseReportOutput(stdout: string): ReportOutput {
   const lines = stdout.split(/\r?\n/);
-  const at = lines.findIndex((l) => /^Wrote .+\. Send it one of two ways:$/.test(l));
+  // The last such line: naut report prints it after the preview, so an
+  // error line in the preview that reads like it cannot be taken for it.
+  let at = -1;
+  lines.forEach((l, i) => {
+    if (/^Wrote .+\. Send it one of two ways:$/.test(l)) at = i;
+  });
   if (at < 0) return {};
   const out: ReportOutput = { file: lines[at].replace(/^Wrote /, "").replace(/\. Send it one of two ways:$/, "") };
   for (const raw of lines.slice(at + 1)) {

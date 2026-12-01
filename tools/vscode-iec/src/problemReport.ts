@@ -34,6 +34,7 @@ let running = false;
 async function reportProblem(reportsDir: string, versions: { extensionVersion: string; vscodeVersion: string }): Promise<void> {
   if (running) return;
   running = true;
+  let written: { file: string; issueUrl?: string; email?: string } | undefined;
   try {
     const cli = resolveCliNow();
     if (!cli.found) {
@@ -66,10 +67,13 @@ async function reportProblem(reportsDir: string, versions: { extensionVersion: s
     }
     const doc = await vscode.workspace.openTextDocument({ content: r.stdout, language: "markdown" });
     await vscode.window.showTextDocument(doc, { preview: false });
-    await offerSend(path.resolve(reportsDir, out.file), out.issueUrl, out.email);
+    written = { file: path.resolve(reportsDir, out.file), issueUrl: out.issueUrl, email: out.email };
   } finally {
     running = false;
   }
+  // Outside the guard: the toast's promise stays pending until the person
+  // dismisses it, and a new report must not wait for that.
+  if (written) await offerSend(written.file, written.issueUrl, written.email);
 }
 
 /** The project to report on: undefined for none (naut report still

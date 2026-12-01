@@ -157,6 +157,9 @@ const printed = [
   "Errors:",
   // An error line can carry a link: it must not be taken for the issue link.
   `    ${ISSUE_BASE}?title=from+an+error+line`,
+  // …and so can a line that reads like naut report's own "Wrote" line.
+  "Wrote elsewhere.md. Send it one of two ways:",
+  `    ${ISSUE_BASE}?title=after+a+forged+wrote+line`,
   "",
   'Every <…> and "…" above replaced a name. Read the report before you send it.',
   "",
