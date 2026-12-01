@@ -129,7 +129,13 @@ func (l *hostLink) attachLocked(s *source) {
 		l.nextDial = time.Time{}
 	}
 	l.members[s] = true
-	s.dialSeen = l.dialFail // a dial that failed before it joined is not its own
+	// A dial that failed before it joined is not its own, unless it has
+	// had no attempt yet: then the link's latest failure is its first
+	// (InputsReady), not a wait of a backoff step for the next.
+	s.dialSeen = l.dialFail
+	if !s.settled.Load() && l.dialFail > 0 && l.conn == nil && !mut("join_skips_failure") {
+		s.dialSeen--
+	}
 	l.countLocked()
 }
 

@@ -34,6 +34,10 @@ import "os"
 //     bystanders do not name its deadline.
 //   - probe_off: a source offline by no-answer on a shared link polls
 //     every block every period.
+//   - join_skips_failure: a source that joins after the link's dial
+//     failed, before its own first attempt, waits for the next dial.
+//   - fenced_resets_ladder: a reset by a fenced write's deadline starts the
+//     ladder over when others answered.
 //   - overdue_good: an overdue block on a shared link stays Good.
 var mutOn = os.Getenv("QUORUM_MUT")
 

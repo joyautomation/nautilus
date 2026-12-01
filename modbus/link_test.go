@@ -1215,3 +1215,32 @@ func TestLinkPressDoesNotWaitPastItsTimeout(t *testing.T) {
 		t.Errorf("dropped %d, written kept %v: want the press dropped and counted, not asked for", sa.dropped, kept)
 	}
 }
+
+// A dial that fails is the link's one attempt, reported to every source on
+// it: each counts the retry and has had its first attempt (InputsReady).
+func TestLinkFailedDialIsReportedToEverySource(t *testing.T) {
+	w := &wireLog{down: true}
+	m := Manifest{
+		Sources: []Source{unitSource("A", "127.0.0.1:9", 1, time.Second), unitSource("B", "127.0.0.1:9", 2, time.Second), unitSource("C", "127.0.0.1:9", 3, time.Second)},
+		Tags:    []TagBinding{polled("A"), polled("B"), polled("C")},
+	}
+	for i := range m.Sources {
+		m.Sources[i].RetryMin, m.Sources[i].RetryMax = 2*time.Second, 2*time.Second
+	}
+	d, err := New(m, WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDriver(t, d)
+	waitFor(t, "every source told of the failed dial", func() bool {
+		for _, h := range d.Health().Sources {
+			if h.Retries == 0 {
+				return false
+			}
+		}
+		return d.InputsReady()
+	})
+	if n := w.dialCount(); n != 1 {
+		t.Errorf("%d dials for the first attempt, want the link's one", n)
+	}
+}
