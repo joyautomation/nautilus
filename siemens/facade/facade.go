@@ -39,6 +39,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/server"
+	"github.com/joyautomation/nautilus/siemens/live"
 	"github.com/joyautomation/nautilus/siemens/webapi"
 )
 
@@ -184,7 +185,7 @@ type binder struct {
 	scopes  []string
 	program *Program
 	skipped []string
-	drv     *Driver
+	drv     *live.Poller
 	rt      *runtime.Runtime
 	srv     *server.Server
 	handler http.Handler
@@ -281,12 +282,9 @@ func (f *Facade) build(bs []Binding, skipped []string) (*binder, error) {
 		}
 		names = append(names, x.Name)
 	}
-	b.drv = NewDriver(f.opts.Client, bs, f.opts.Poll)
-	b.drv.onGone = f.Kick
-	b.drv.tags = map[string]bool{}
-	for _, n := range names {
-		b.drv.tags[n] = true
-	}
+	b.drv = live.NewPoller(f.opts.Client, points(bs), f.opts.Poll)
+	b.drv.OnGone(f.Kick)
+	b.drv.ReportOnly(names) // program locals carry no quality in a frame
 	rt, err := runtime.New(runtime.Options{Program: emptyProgram, Driver: b.drv, Inputs: names, Meta: f.opts.Meta})
 	if err != nil {
 		return nil, err
@@ -754,7 +752,7 @@ func (f *Facade) write(name string, value any) error {
 	if err != nil {
 		return err
 	}
-	v, err := convertWrite(t, value)
+	v, err := live.ConvertWrite(t, value)
 	if err != nil {
 		return badRequest(fmt.Sprintf("%s: %v", name, err))
 	}
@@ -797,7 +795,7 @@ func (f *Facade) typeNow(ctx context.Context, b Binding) (string, error) {
 		if v.Name != b.Member {
 			continue
 		}
-		t, ok := types[strings.ToLower(v.Datatype)]
+		t, ok := live.IECType(v.Datatype)
 		switch {
 		case v.HasChildren || strings.EqualFold(v.Datatype, "struct") || len(v.ArrayDimensions) > 0 || !ok:
 			f.Kick()

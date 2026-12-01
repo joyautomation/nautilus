@@ -92,25 +92,6 @@ func TestRootsFromWriterOrder(t *testing.T) {
 	}
 }
 
-// TestBackoffIsCapped: repeated failures double the wait up to BackoffMax
-// and no further.
-func TestBackoffIsCapped(t *testing.T) {
-	s, c := cpu(t)
-	d := NewDriver(c, []Binding{{Name: "Level", Symbol: `"Tags".Level`, Type: "REAL"}}, time.Second)
-	// 3 s doubles past the 8 s cap (3, 6, 12): the cap must clamp it.
-	d.BackoffMin, d.BackoffMax = 3*time.Second, 8*time.Second
-	now := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
-	d.now = func() time.Time { return now }
-	s.StopAnswering()
-	want := []time.Duration{3, 6, 8, 8, 8}
-	for i, w := range want {
-		d.PollOnce(context.Background())
-		if d.backoff != w*time.Second {
-			t.Fatalf("failure %d: backoff %s, want %s", i+1, d.backoff, w*time.Second)
-		}
-	}
-}
-
 // TestAPITokenSurvivesFacadeSetup: New replaces the server options'
 // TagWriter and Drivers, and must keep the rest, the bearer token first.
 func TestAPITokenSurvivesFacadeSetup(t *testing.T) {

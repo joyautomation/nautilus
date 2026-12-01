@@ -229,19 +229,6 @@ func TestTimeReadsAsMilliseconds(t *testing.T) {
 	if code, body := post(t, base, "/api/tags", `{"name":"Main.dwell.ET","value":10}`); code != http.StatusBadRequest || !strings.Contains(body, "TIME is not written") {
 		t.Fatalf("TIME write: %d %s", code, body)
 	}
-	for in, want := range map[string]int64{"T#2s": 2000, "t#1m_30s_5ms": 90005, "TIME#-1h": -3600000, "T#1d2h": 93600000, "T#250MS": 250} {
-		if got, ok := timeLiteralMs(in); !ok || got != want {
-			t.Errorf("timeLiteralMs(%q) = %d %v, want %d", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"2s", "T#", "T#5x", "T#s"} {
-		if _, ok := timeLiteralMs(in); ok {
-			t.Errorf("timeLiteralMs(%q) accepted", in)
-		}
-	}
-	if v, err := decodeTime([]byte(`"T#2s"`)); err != nil || v != int64(2000) {
-		t.Errorf("decodeTime string: %v %v", v, err)
-	}
 }
 
 // TestAKickSettlesFirst: a name gone for a moment (a CPU mid-download)
