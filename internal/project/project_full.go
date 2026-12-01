@@ -34,11 +34,11 @@ import (
 	"github.com/joyautomation/nautilus/redfish"
 	"github.com/joyautomation/nautilus/replay"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/siemens/live"
+	"github.com/joyautomation/nautilus/siemens/webapi"
 	"github.com/joyautomation/nautilus/snmp"
 	"github.com/joyautomation/nautilus/sparkplug"
 	sphost "github.com/joyautomation/nautilus/sparkplug/host"
-	"github.com/joyautomation/nautilus/siemens/live"
-	"github.com/joyautomation/nautilus/siemens/webapi"
 	"github.com/joyautomation/nautilus/wirebind"
 	"github.com/joyautomation/nautilus/wiring"
 )
