@@ -510,7 +510,7 @@ func (f *flushRecorder) Write(p []byte) (int, error) {
 // batch, #1568: cameras re-check item 2).
 func TestALiveViewWhoseBrowserStopsReadingEnds(t *testing.T) {
 	old := liveWriteTimeout
-	liveWriteTimeout = 300 * time.Millisecond
+	liveWriteTimeout = time.Second // wide enough that the 429 below is seen before it frees
 	defer func() { liveWriteTimeout = old }()
 	// a camera that sends large frames as fast as they are taken
 	frame := append(camJPEG(t), make([]byte, 64<<10)...)
