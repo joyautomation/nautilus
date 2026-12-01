@@ -430,11 +430,6 @@ func (d *Driver) flush(ctx context.Context) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if !d.gateOpen() {
-		forget(names)
-		d.log.Warn("siemens: write gate closed; queued writes dropped", "driver", d.name, "count", len(names))
-		return
-	}
 	sent := make([]string, 0, len(names))
 	calls := make([]webapi.Call, 0, len(names))
 	for _, n := range names {

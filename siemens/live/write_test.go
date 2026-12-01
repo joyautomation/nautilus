@@ -184,9 +184,14 @@ func TestWriteBaselineDifferentWritesOnce(t *testing.T) {
 
 // #1123: a push made before the CPU is read is never decided against
 // nothing: it waits for the CPU in RUN, then is decided.
+//
+// Here the CPU in STOP holds the program's value, and its restart puts
+// the start value back: decided in STOP, the output would be taken as
+// held, and nothing would send it.
 func TestWriteBaselineWaitsForTheCPUInRun(t *testing.T) {
 	s, url, cert := writeCPU(t)
 	s.SetMode("stop")
+	s.Set(`"W".Speed`, 9)
 	d := newWriter(t, url, cert)
 	start(t, d)
 	push(t, d, with(cpuValues, "Speed", int64(9)))
@@ -195,8 +200,9 @@ func TestWriteBaselineWaitsForTheCPUInRun(t *testing.T) {
 	if h := d.Health(); !strings.Contains(h.WritesHeld, "STOP") || h.Queued != 3 {
 		t.Fatalf("held %q queued %d, want STOP and the three baseline outputs", h.WritesHeld, h.Queued)
 	}
+	s.Set(`"W".Speed`, 7) // the restart's start value
 	s.SetMode("run")
-	waitWrites(t, s, `"W".Speed=9`)
+	waitWrites(t, s, `"W".Speed=9`) // no push needed: the baseline was waiting
 }
 
 // A runtime driving the driver: the baseline is decided only on a push
@@ -213,6 +219,7 @@ func TestWriteBaselineScanAware(t *testing.T) {
 	}
 	s.Answer()
 	waitWritable(t, d)
+	push(t, d, with(cpuValues, "Speed", int64(9))) // still computed before a scan saw the CPU
 	noWrites(t, s, "the baseline is decided on a push after BeginScan")
 	d.BeginScan()
 	if !d.OutputsWanted() {
@@ -421,6 +428,11 @@ func TestWriteValueOutOfRangeIsNotSent(t *testing.T) {
 	if h.WriteErrors != 1 || !strings.Contains(h.LastWriteError, "Speed") || !strings.Contains(h.LastWriteError, "outside INT") {
 		t.Fatalf("errors %d %q: one, naming the tag", h.WriteErrors, h.LastWriteError)
 	}
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	waitWrites(t, s, `"W".Speed=9`)
+	if h := d.Health(); h.LastWriteError != "" {
+		t.Fatalf("last write error %q: the tag writes now", h.LastWriteError)
+	}
 }
 
 // A write the CPU refuses is counted and named, and not retried until the
@@ -456,4 +468,190 @@ func TestWriteHeldBaselineRecordsOnly(t *testing.T) {
 	noWrites(t, s, "a held baseline only records")
 	push(t, d, with(cpuValues, "Speed", int64(10)))
 	waitWrites(t, s, `"W".Speed=10`)
+}
+
+// A command goes out at once, not on the next round of a slow class.
+func TestWriteGoesOutAtOnce(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithScanRate(5*time.Second))
+	start(t, d)
+	waitWritable(t, d)
+	d.DisarmBaseline()
+	time.Sleep(100 * time.Millisecond) // the loop is waiting for a round 5 s away
+	t0 := time.Now()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	waitUntil(t, "the write", func() bool { return d.Health().Writes > 0 })
+	if took := time.Since(t0); took > 500*time.Millisecond {
+		t.Fatalf("the write took %v: a command waits for nothing", took)
+	}
+	s.Writes()
+}
+
+// The loop looks at the gate while nothing is due or pushed, so a reopen
+// asks for the outputs within about a second.
+func TestWriteGateLookedAtWhileIdle(t *testing.T) {
+	_, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithScanRate(5*time.Second))
+	var open atomic.Bool
+	d.SetWriteGate(open.Load)
+	start(t, d)
+	waitWritable(t, d)
+	open.Store(true)
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	for !d.OutputsWanted() {
+		if time.Now().After(deadline) {
+			t.Fatal("the reopen was not seen: the loop must look at the gate at least once a second")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The gate closes and reopens while a batch is out: the rest of it is the
+// old opening's and is dropped; the push after the reopen sends each
+// output once.
+func TestWriteReopenMidBatchDropsTheOldRest(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, withMaxBatch(2), WithScanRate(5*time.Second))
+	var open atomic.Bool
+	open.Store(true)
+	d.SetWriteGate(open.Load)
+	start(t, d)
+	waitWritable(t, d)
+	d.DisarmBaseline()
+	held, release := s.HoldWrites()
+	all := with(cpuValues, "Speed", int64(9), "Valve", true, "Setpt", 4.0)
+	push(t, d, all)
+	<-held
+	open.Store(false)
+	push(t, d, all) // a look: closed
+	open.Store(true)
+	push(t, d, all) // a look: reopened; every output queued again
+	release()
+	waitWrites(t, s, `"W".Setpt=4`, `"W".Setpt=4`, `"W".Speed=9`, `"W".Valve=true`)
+}
+
+// STOP, then an outage, then the CPU answers in RUN: that is a RUN entry
+// (the program restarted), and every output goes out, whatever
+// reassert-on-reconnect says.
+func TestWriteRunEntryAcrossAnOutage(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert, WithReassertOnReconnect(false))
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	waitWrites(t, s, `"W".Speed=9`)
+	s.SetMode("stop")
+	waitUntil(t, "STOP read", func() bool { return d.Health().Mode == "stop" })
+	s.StopAnswering()
+	waitUntil(t, "offline", func() bool { return !d.Health().Online })
+	s.SetMode("run")
+	s.Answer()
+	waitWritable(t, d)
+	if !d.OutputsWanted() {
+		t.Fatal("a RUN entry across an outage did not ask for the outputs")
+	}
+}
+
+// The gate closed and reopened with nothing pushed: no baseline is left,
+// so the first push after it commands every output (#606), and a replica
+// that looked at a closed gate before Start has none either.
+func TestWriteNoBaselineAfterTheGateWasSeenShut(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		t.Run(map[bool]string{false: "while running", true: "before start"}[before], func(t *testing.T) {
+			s, url, cert := writeCPU(t)
+			d := newWriter(t, url, cert)
+			var open atomic.Bool
+			open.Store(!before)
+			d.SetWriteGate(open.Load)
+			if before {
+				d.gateOpen() // a look before Start: a standby
+			}
+			start(t, d)
+			waitWritable(t, d)
+			if !before {
+				open.Store(false)
+				d.gateOpen()
+			}
+			open.Store(true)
+			d.gateOpen()
+			push(t, d, cpuValues)
+			waitWrites(t, s, `"W".Setpt=2.5`, `"W".Speed=7`, `"W".Valve=false`)
+		})
+	}
+}
+
+// A command held (the CPU in STOP) when the gate closes and reopens is
+// the old opening's: it is forgotten, never sent once the CPU is in RUN.
+func TestWriteReopenForgetsAHeldCommand(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	var open atomic.Bool
+	open.Store(true)
+	d.SetWriteGate(open.Load)
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	s.SetMode("stop")
+	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld != "" })
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	open.Store(false)
+	d.gateOpen()
+	open.Store(true)
+	d.gateOpen()
+	s.SetMode("run")
+	waitUntil(t, "RUN", func() bool { return d.Health().WritesHeld == "" })
+	noWrites(t, s, "the held command belonged to the gate's last opening")
+}
+
+// The mode read failed (busy): __Run holds its last value, but writes
+// wait until the mode is read again.
+func TestWriteHeldWhileTheModeReadFails(t *testing.T) {
+	s, url, cert := writeCPU(t)
+	d := newWriter(t, url, cert)
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, cpuValues)
+	s.FailMode(503)
+	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld != "" })
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	noWrites(t, s, "the mode is unknown")
+	if h := d.Health(); !h.Run || !strings.Contains(h.WritesHeld, "mode is unknown") {
+		t.Fatalf("health %+v: __Run holds, writes wait", h)
+	}
+	s.FailMode(0)
+	waitWrites(t, s, `"W".Speed=9`)
+}
+
+// The CPU answers in RUN, but the class holding the outputs has not been
+// read on this session yet (another class's round came first): the
+// baseline waits for that read rather than deciding against no value.
+func TestWriteBaselineWaitsForItsClassRead(t *testing.T) {
+	_, url, cert := writeCPU(t)
+	m := Manifest{Tags: append([]Tag(nil), writeTags.Tags...)}
+	for i := range m.Tags {
+		if m.Tags[i].Writable {
+			m.Tags[i].ScanClass = "slow"
+		}
+	}
+	d := newDriver(t, url, cert, m)
+	d.mu.Lock()
+	d.baseline, d.online, d.everUp, d.run, d.mode, d.lastMode = true, true, true, true, "run", "run"
+	classOf(t, d, DefaultClass).live = true // Level's class answered; slow not yet
+	d.mu.Unlock()
+	push(t, d, with(cpuValues, "Speed", int64(9)))
+	d.mu.Lock()
+	pending, undecided := len(d.pending), len(d.undecided)
+	d.mu.Unlock()
+	if pending != 0 || undecided != 3 {
+		t.Fatalf("%d queued, %d undecided: the outputs' class is unread, so the baseline waits", pending, undecided)
+	}
+	d.mu.Lock()
+	classOf(t, d, "slow").live = true
+	d.values["Speed"], d.values["Valve"], d.values["Setpt"] = int64(7), false, 2.5
+	d.decideReadLocked()
+	pending = len(d.pending)
+	d.mu.Unlock()
+	if pending != 1 {
+		t.Fatalf("%d queued after the read, want Speed alone", pending)
+	}
 }

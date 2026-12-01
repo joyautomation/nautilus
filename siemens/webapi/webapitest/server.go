@@ -146,6 +146,7 @@ type Server struct {
 	holdWrite     *writeHold
 	writeLog      []string       // Writes
 	writeRequests int            // WriteRequests
+	modeError     int            // FailMode
 	delay         time.Duration  // SetDelay
 	conns         int            // Conns
 	inFlight      int            // requests being served now
@@ -295,6 +296,15 @@ func (s *Server) SetDelay(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.delay = d
+}
+
+// FailMode makes every later Plc.ReadOperatingMode answer the CPU error
+// code (webapi.CodeSystemIsBusy, say) while reads and writes still work;
+// 0 clears it.
+func (s *Server) FailMode(code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modeError = code
 }
 
 // FailBrowse makes every later PlcProgram.Browse answer the CPU error
@@ -620,6 +630,9 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 	case "Plc.ReadOperatingMode":
 		if !can("read_diagnostics") {
 			return fail(2, "Permission denied")
+		}
+		if s.modeError != 0 {
+			return fail(s.modeError, "mode read failed")
 		}
 		return ok(s.Mode)
 	case "Plc.RequestChangeOperatingMode":

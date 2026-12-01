@@ -1,6 +1,7 @@
 package webapi_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,21 @@ func TestChunks(t *testing.T) {
 	chunks, err = c.Chunks([]webapi.Call{mode}, []webapi.Call{big, big, big})
 	if err != nil || len(chunks) != 3 {
 		t.Fatalf("%d chunks (%v), want one ~550-byte write per 1000-byte request", len(chunks), err)
+	}
+	// A big lead counts in every request, the later ones too.
+	lead := webapi.Call{Method: "Plc.ReadOperatingMode", Params: map[string]string{"pad": strings.Repeat("p", 300)}}
+	mid := w(strings.Repeat("y", 150))
+	wide, err := webapi.New("192.0.2.10", webapi.Options{User: "u", CertSHA256: strings.Repeat("ab", 32), MaxBatch: 100, MaxBody: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err = wide.Chunks([]webapi.Call{lead}, []webapi.Call{mid, mid, mid, mid, mid})
+	var sizes []int
+	for _, ch := range chunks {
+		sizes = append(sizes, len(ch)-1)
+	}
+	if err != nil || fmt.Sprint(sizes) != "[2 2 1]" {
+		t.Fatalf("writes per request %v (%v), want [2 2 1]", sizes, err)
 	}
 	if _, err := c.Chunks([]webapi.Call{mode}, []webapi.Call{w(strings.Repeat("x", 1000))}); err == nil {
 		t.Fatal("a call over the body limit must be refused")
