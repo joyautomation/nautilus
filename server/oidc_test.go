@@ -366,6 +366,15 @@ func TestOIDCCallbackRefusals(t *testing.T) {
 		}
 	}
 	noSession("no binding cookie, same state", oidcCallback(t, srv, st, nil, from()), http.StatusBadRequest, "binding cookie missing or wrong")
+	// Plain HTTP from another box: refused before the state is looked at,
+	// and the flow's cookie stays too.
+	rec = oidcCallback(t, srv, st, b, func(r *http.Request) { r.RemoteAddr = "192.0.2.9:40000" })
+	noSession("plain HTTP from another box", rec, http.StatusForbidden, "not over TLS")
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == b.Name {
+			t.Errorf("the TLS refusal clears the flow's cookie: %+v", c)
+		}
+	}
 	if rec := oidcCallback(t, srv, st, b, from()); rec.Code != http.StatusOK {
 		t.Errorf("the starting browser after another's failed attempt: %d %s", rec.Code, rec.Body)
 	}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -853,11 +854,63 @@ func TestOIDCElevateCallbackWithoutBindingKeepsTheState(t *testing.T) {
 	if user != "anonymous" || sess != "" || reason != "binding cookie missing or wrong" {
 		t.Errorf("journalled %s %s %q, want the presenter (anonymous)", user, sess, reason)
 	}
+	// A presenter with a session of its own is journalled as that session.
+	other := signIn(t, srv, "akhan")
+	if rec, tk := elevateCallback(t, srv, fake, nil, withCookie(other.Value)); rec.Code != http.StatusBadRequest || tk != "" {
+		t.Fatalf("callback with another person's session, no binding cookie: %d %s", rec.Code, rec.Body)
+	}
+	if user, sess, _, _ := lastElevate(t, srv); user != "user:akhan" || sess != sessionHash(other.Value) {
+		t.Errorf("journalled %s %s, want the presenter's own session", user, sess)
+	}
 	_, tk = elevateCallback(t, srv, fake, b)
 	if tk == "" {
 		t.Fatal("the starting browser's callback after the refusal gives no ticket")
 	}
 	if rec := elevateFinish(t, srv, tk, c, b); rec.Code != http.StatusSeeOther {
 		t.Errorf("second step: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A probe of a real ticket stays named in the journal: junk tickets from
+// the same address first (anonymous refusals, coalesced past a few) do
+// not fold it into a summary that no longer says whose ticket it was; and
+// a presenter signed in as someone else is journalled as them (#1573
+// review).
+func TestOIDCElevateProbeOfARealTicketStaysNamed(t *testing.T) {
+	srv, fake, _ := oidcServer(t, Options{})
+	c := staleOIDC(t, srv, fake)
+	_, b := elevateStart(t, srv, c, "/")
+	_, tk := elevateCallback(t, srv, fake, b)
+	if tk == "" {
+		t.Fatal("no ticket")
+	}
+	for i := range 12 {
+		elevateFinish(t, srv, "junk"+strconv.Itoa(i), nil, nil)
+	}
+	if rec := elevateFinish(t, srv, tk, nil, nil, header("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusForbidden {
+		t.Fatalf("the probe: %d %s", rec.Code, rec.Body)
+	}
+	named := func(user, session string) bool {
+		for _, e := range srv.audit.ring.Recent() {
+			if e.Action == "auth.elevate" && e.Target == "oidc:eng@corp.example" && e.User == user && e.Session == session && e.Detail["for"] == "oidc:eng@corp.example" {
+				return true
+			}
+		}
+		return false
+	}
+	if !named("anonymous", "") {
+		t.Errorf("the probe of the real ticket is not journalled naming whose it was: %+v", srv.audit.ring.Recent())
+	}
+	// Another person's session cookie, no binding cookie: journalled as
+	// that person, beside whose ticket it was.
+	other := signIn(t, srv, "akhan")
+	if rec := elevateFinish(t, srv, tk, other, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("another person without the binding cookie: %d %s", rec.Code, rec.Body)
+	}
+	if !named("user:akhan", sessionHash(other.Value)) {
+		t.Errorf("the refusal is not journalled under the presenter's own session: %+v", srv.audit.ring.Recent())
+	}
+	if rec := elevateFinish(t, srv, tk, c, b); rec.Code != http.StatusSeeOther {
+		t.Errorf("the starting browser after the probes: %d %s", rec.Code, rec.Body)
 	}
 }

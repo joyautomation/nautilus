@@ -331,19 +331,19 @@ func (s *Server) oidcElevateCallback(w http.ResponseWriter, r *http.Request, sta
 		// redirect), naming whose flow it was; the state and its cookie
 		// stay (#1573).
 		a := s.resolveActor(r)
-		e.User, e.Session = a.pr.String(), ""
+		e.User, e.Session, e.Target = a.pr.String(), "", fl.principal
 		if a.session != nil {
 			e.Session = a.session.hash
 		}
-		detail["for"], detail["forSession"] = fl.principal, fl.session
+		detail["for"], detail["forSession"], detail["class"] = fl.principal, fl.session, audit.ClassAuth
 		refuse(http.StatusBadRequest, "this confirmation was started in another browser, or its cookie was blocked: do the action again", "binding cookie missing or wrong")
 		return
 	}
+	spent = true // from here the flow is over for this browser, taken or gone
 	if _, ok := s.oidcFlows.take(state); !ok {
 		refuse(http.StatusBadRequest, "this confirmation has expired or was already used: do the action again", "unknown or expired state")
 		return
 	}
-	spent = true
 	if _, ok := s.liveSession(fl.session); !ok {
 		refuse(http.StatusUnauthorized, "the sign-in this confirmation was for has ended (signed out, expired or revoked): sign in again (/signin)", "session ended")
 		return
@@ -453,7 +453,12 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next = t.next
-	e.Detail = map[string]any{"for": t.principal, "forSession": t.session}
+	// Whose ticket it was is the entry's target, in the auth class: a
+	// refusal window of its own per owner, so a flood of junk tickets from
+	// the same address cannot fold a probe of a real one into a summary
+	// that no longer names whose it was.
+	e.Target = t.principal
+	e.Detail = map[string]any{"for": t.principal, "forSession": t.session, "class": audit.ClassAuth}
 	if !notCrossSite(r) {
 		refuse(http.StatusForbidden, "a confirmation completes only on this controller's own page", "cross-site")
 		return
@@ -469,12 +474,15 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 	// The browser that started it: the ticket is spent now, once (of two
 	// such requests at the same moment, the second finds it gone), and
 	// whatever follows is journalled under whose confirmation it was.
+	e.User, e.Session, e.Target, e.Detail = t.principal, t.session, "", nil
 	if _, ok := s.oidcTickets.take(id); !ok {
+		// Gone since the look (expired, or the other of two requests at
+		// once spent it): the flow is over for this browser too.
+		spent = true
 		refuse(http.StatusBadRequest, "this confirmation has expired or was already used: do the action again", "unknown or expired ticket")
 		return
 	}
 	spent = true
-	e.User, e.Session, e.Detail = t.principal, t.session, nil
 	if _, live := s.liveSession(t.session); !live {
 		refuse(http.StatusUnauthorized, "the sign-in this confirmation was for has ended (signed out, expired or revoked): sign in again (/signin)", "session ended")
 		return
