@@ -144,6 +144,10 @@ func runHMI(args []string) int {
 	if len(args) > 0 && args[0] == "scheme" {
 		return runHMIScheme(args[1:])
 	}
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		fmt.Print(hmiUsage)
+		return 0
+	}
 	if len(args) == 0 || args[0] != "build" {
 		fmt.Fprint(os.Stderr, hmiUsage)
 		return 2
@@ -183,6 +187,16 @@ func runHMI(args []string) int {
 	for _, w := range res.Warnings {
 		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
+	// What naut check says about the screens' bindings, controls and pipes,
+	// at the same level (#1568: check named a binding to an undeclared tag,
+	// this said 0 warnings).
+	_, merrs, mwarns := proj.CheckMimics(os.DirFS(dir), true)
+	for _, m := range merrs {
+		fmt.Fprintln(os.Stderr, "error: "+m)
+	}
+	for _, m := range mwarns {
+		fmt.Fprintln(os.Stderr, "warning: "+m)
+	}
 	if *out != "" {
 		if err := writeBuiltFiles(*out, res.Files); err != nil {
 			fmt.Fprintln(os.Stderr, "naut hmi build:", err)
@@ -190,7 +204,10 @@ func runHMI(args []string) int {
 		}
 	}
 	fmt.Printf("built %s: %s (%s), %s, %d Svelte files compiled, in %s\n", src, plural(len(res.Pages), "page"),
-		strings.Join(res.Pages, " "), plural(len(res.Warnings), "warning"), res.Compiled, res.Took.Round(100*time.Millisecond))
+		strings.Join(res.Pages, " "), plural(len(merrs), "error")+", "+plural(len(res.Warnings)+len(mwarns), "warning"), res.Compiled, res.Took.Round(100*time.Millisecond))
+	if len(merrs) > 0 {
+		return 1
+	}
 	return 0
 }
 

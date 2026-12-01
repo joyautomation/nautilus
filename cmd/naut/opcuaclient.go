@@ -84,6 +84,9 @@ func runOPCUA(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(opcuaUsage)
+		return 0
 	case "import":
 		return runOPCUAImport(args[1:])
 	case "browse":
