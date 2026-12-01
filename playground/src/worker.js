@@ -10,6 +10,7 @@
 //                  {event: 'lsp', msg}               one JSON-RPC message
 //                  {event: 'fs', path, kind}         Go changed a file
 //                  {event: 'log', fd, text}          Go's stdout/stderr
+//                  {event: 'exit', code, error?}     Go stopped (a panic: code 2)
 // Assets resolve against the worker's own URL, or against NAUTILUS_BASE when
 // a host starts it from a blob: (VS Code's web extension host does).
 const BASE = self.NAUTILUS_BASE || self.location.href;
@@ -109,7 +110,16 @@ self.onNautilusReady = () => {
 		({ instance: inst } = await WebAssembly.instantiate(bytes, go.importObject));
 	}
 	T.instantiated = performance.now();
-	go.run(inst).then(() => postMessage({ event: 'exit' }));
+	// Go stopping, for whatever reason, is an 'exit' with its code (2 after a
+	// panic, whose text went to fd 2 as 'log' events) or, when the module
+	// itself trapped, the error. Before 'ready' it is the page's only word
+	// that startup failed: `await ready` below never returns.
+	let exitCode = null;
+	go.exit = (code) => (exitCode = code);
+	go.run(inst).then(
+		() => postMessage({ event: 'exit', code: exitCode }),
+		(e) => postMessage({ event: 'exit', code: exitCode, error: String((e && e.message) || e) })
+	);
 	await ready;
 	postMessage({ event: 'ready', version: self.nautilus.version, timing: T });
 })().catch((e) => postMessage({ event: 'fatal', error: String((e && e.stack) || e) }));

@@ -873,6 +873,10 @@ jobs:
         with: {node-version: '22'}
       - name: share links (keep.js)
         run: node --test playground/app/keep.test.js
+      # The page's engine handle when naut.wasm stops (#1600): a start fails
+      # with the panic's line, waiting calls fail instead of hanging.
+      - name: engine client (client.js)
+        run: node --test playground/src/client.test.mjs
       # The screen builder module (naut-hmi.wasm) builds a mimic screen and
       # answers a broken app's errors, under Node in the worker's file system.
       - name: playground screen builder module
