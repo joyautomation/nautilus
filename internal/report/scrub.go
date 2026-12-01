@@ -87,8 +87,8 @@ func NewScrubber(names []Name) *Scrubber {
 		}
 		seen[key] = true
 		s.names = append(s.names, Name{Kind: kindWord(n.Kind), Text: t})
-		for _, w := range letterRuns(t) {
-			if len(w) >= 3 {
+		for _, w := range nameParts(t) {
+			if len(w) >= 2 && !isDigits(w) {
 				s.declared[strings.ToLower(w)] = true
 			}
 		}
@@ -97,7 +97,7 @@ func NewScrubber(names []Name) *Scrubber {
 	if len(s.names) > 0 {
 		alts := make([]string, len(s.names))
 		for i, n := range s.names {
-			parts := nameSep.Split(n.Text, -1)
+			parts := nameParts(n.Text)
 			for j := range parts {
 				parts[j] = regexp.QuoteMeta(parts[j])
 			}
@@ -112,8 +112,55 @@ func NewScrubber(names []Name) *Scrubber {
 // nameKey is a name as the matcher sees it: lowercased, separators gone.
 func nameKey(t string) string { return strings.ToLower(nameSep.ReplaceAllString(t, "")) }
 
-func letterRuns(t string) []string {
-	return strings.FieldsFunc(t, func(r rune) bool { return !unicode.IsLetter(r) })
+// nameParts splits a name where a person might put a separator: at its
+// own separators, between letters and digits, and at a lower-to-upper
+// step. LT101 is LT 101 and LT-101; FillValve is Fill Valve.
+func nameParts(t string) []string {
+	var out []string
+	for _, p := range nameSep.Split(t, -1) {
+		start := 0
+		rs := []rune(p)
+		for i := 1; i < len(rs); i++ {
+			a, b := rs[i-1], rs[i]
+			if unicode.IsLetter(a) != unicode.IsLetter(b) || (unicode.IsLower(a) && unicode.IsUpper(b)) {
+				out = append(out, string(rs[start:i]))
+				start = i
+			}
+		}
+		if start < len(rs) {
+			out = append(out, string(rs[start:]))
+		}
+	}
+	return out
+}
+
+func isDigits(w string) bool {
+	for _, r := range w {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return w != ""
+}
+
+// known says every word of v is one the vocabulary keeps (and none is a
+// declared name's): for a value that must look like ours, a verb, a flag,
+// a rule code, an audit action or class.
+func (s *Scrubber) known(v string) bool {
+	for _, w := range reLetters.FindAllString(v, -1) {
+		l := strings.ToLower(w)
+		if !keepWords[l] && !(len(w) == 1 && w[0] < 0x80) && (!vocab[l] || s.declared[l]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Scrubber) knownOr(v, other string) string {
+	if s.known(v) {
+		return v
+	}
+	return other
 }
 
 func kindWord(k string) string {
@@ -179,7 +226,17 @@ var (
 	// row (a serial, a phone number), or three or more groups joined by
 	// . - or : (a phone number, a date, an address in some other spelling),
 	// but not a time of day.
-	reLongNum   = regexp.MustCompile(`\d{6,}|\d+(?:[.:\-]\d+){2,}`)
+	reLongNum = regexp.MustCompile(`\d{5,}|\d+(?:[.:\-]\d+){2,}`)
+	// Phone numbers: (972) 555-1234, +1 972 555 1234, 555-1234.
+	rePhone = regexp.MustCompile(`(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\b\d{3})[\s.-]?\d{3}[\s.-]\d{4}\b|\b\d{3}-\d{4}\b`)
+	// A timestamp names no one: kept whole, before the number rules.
+	reStamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b`)
+	// What follows these is a name whatever words it is made of: the host a
+	// lookup asked for, a certificate's subject values, a namespace, a
+	// client id.
+	reLookup    = regexp.MustCompile(`(?i)\b(lookup|resolve|resolving)\s+([^\s:]+)`)
+	reRDN       = regexp.MustCompile(`\b(CN|OU|O|L|ST|C|DC|UID|E|emailAddress)=([^,/+]+)`)
+	reKeyed     = regexp.MustCompile(`(?i)\b(namespace|client[ _-]?id)([ =:]+)(\S+)`)
 	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
 	// A word, for the vocabulary: a run of letters, any script.
 	reLetters = regexp.MustCompile(`\pL+`)
@@ -197,8 +254,16 @@ func (s *Scrubber) Text(in string) string {
 	var b strings.Builder
 	for _, r := range t {
 		switch {
-		case r == '' || r == '':
+		case r >= 0xff01 && r <= 0xff5e:
+			// Fullwidth forms (１０.１.２.３, Ｐump) are ASCII in disguise.
+			b.WriteRune(r - 0xfee0)
+		case r == 0xe000 || r == 0xe001:
 			b.WriteRune(' ')
+		case unicode.Is(unicode.Mn, r):
+			// Combining marks: a decomposed Zürich is Zurich to the rules.
+		case unicode.Is(unicode.So, r) || unicode.Is(unicode.No, r) || unicode.Is(unicode.Co, r):
+			// Symbols that read as letters or digits (circled letters, ①): not text of ours.
+			b.WriteRune('?')
 		case unicode.Is(unicode.Cf, r):
 			// Format characters (zero-width joiners, bidi overrides) split
 			// a name in two or reorder what is shown: dropped.
@@ -233,6 +298,19 @@ func (s *Scrubber) Text(in string) string {
 		}
 	}
 	with := func(p string) func(string) string { return func(string) string { return put(p) } }
+	t = reStamp.ReplaceAllStringFunc(t, put)
+	t = reLookup.ReplaceAllStringFunc(t, func(m string) string {
+		sub := reLookup.FindStringSubmatch(m)
+		return sub[1] + " " + put("<host>")
+	})
+	t = reRDN.ReplaceAllStringFunc(t, func(m string) string {
+		sub := reRDN.FindStringSubmatch(m)
+		return sub[1] + "=" + put("<name>")
+	})
+	t = reKeyed.ReplaceAllStringFunc(t, func(m string) string {
+		sub := reKeyed.FindStringSubmatch(m)
+		return sub[1] + sub[2] + put("<name>")
+	})
 	t = reURL.ReplaceAllStringFunc(t, with("<url>"))
 	t = reEmail.ReplaceAllStringFunc(t, with("<email>"))
 	t = reIPv4.ReplaceAllStringFunc(t, with("<addr>"))
@@ -271,6 +349,7 @@ func (s *Scrubber) Text(in string) string {
 		}
 		return put("<name>")
 	})
+	t = rePhone.ReplaceAllStringFunc(t, with("<num>"))
 	t = reLongNum.ReplaceAllStringFunc(t, func(m string) string {
 		if reTimeOfDay.MatchString(m) {
 			return m

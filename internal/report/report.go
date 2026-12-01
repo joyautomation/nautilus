@@ -6,9 +6,11 @@ import (
 	"strings"
 )
 
-// Report is everything a problem report may carry. Adding a field means
-// adding it to Scrubbed (as an allowed value or scrubbed text) and to the
-// allowlist in report_test.go; the test fails until both are done.
+// Report is everything a problem report may carry, as gathered. It is
+// never shown or sent as it is: Scrubbed turns it into a Safe, the only
+// type with Markdown. Adding a field means adding it to Scrubbed (as an
+// allowed value or scrubbed text) and to the allowlist in report_test.go;
+// the tests fail until both are done.
 type Report struct {
 	Naut      string // naut's version
 	Go        string // the Go it was built with
@@ -60,9 +62,12 @@ const (
 )
 
 var (
-	reVersion  = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]{0,39}$`)
-	reGoVer    = regexp.MustCompile(`^go[0-9][0-9.]{0,15}$`)
-	reWord     = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+	// A release (v0.23.1, 1.95.3), a pre-release (-rc.1), a git describe
+	// suffix (-3-gabc1234) or the playground's build id (-0123456789ab);
+	// never any other suffix, which could be a name.
+	reVersion  = regexp.MustCompile(`^(?:v?[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}(?:-(?:rc|beta|alpha|pre)\.?[0-9]{1,3})?(?:-[0-9]{1,5}-g[0-9a-f]{7,12})?(?:-[0-9a-f]{12})?(?:\+dirty)?|dev)$`)
+	reGoVer    = regexp.MustCompile(`^go[0-9]\.[0-9]{1,2}(?:\.[0-9]{1,2})?(?:rc[0-9]|beta[0-9])?$`)
+	arches     = map[string]bool{"amd64": true, "arm64": true, "arm": true, "386": true, "riscv64": true, "ppc64le": true, "ppc64": true, "s390x": true, "wasm": true, "loong64": true, "mips": true, "mipsle": true, "mips64": true, "mips64le": true}
 	reVerb     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 	reFlag     = regexp.MustCompile(`^--?[a-z][a-z0-9-]{0,31}$`)
 	reRule     = regexp.MustCompile(`^[a-z][a-z0-9/._-]{0,47}$`)
@@ -99,14 +104,21 @@ func oneOf(set map[string]bool, v, other string) string {
 	return other
 }
 
+// Safe is a scrubbed report: the only form one is shown or sent in.
+type Safe struct{ r Report }
+
+// Report is a copy of the scrubbed fields (for the issue URL's version and
+// platform fields).
+func (x Safe) Report() Report { return x.r }
+
 // Scrubbed is r with every string either an allowed value or text that
-// has been through s. It is the only form a report is shown or sent in.
-func (r Report) Scrubbed(s *Scrubber) Report {
+// has been through s.
+func (r Report) Scrubbed(s *Scrubber) Safe {
 	out := Report{
 		Naut:      keep(reVersion, r.Naut),
 		Go:        keep(reGoVer, r.Go),
 		OS:        oneOf(goos, r.OS, "unknown"),
-		Arch:      keep(reWord, r.Arch),
+		Arch:      oneOf(arches, r.Arch, "unknown"),
 		OSRelease: osRelease(r.OSRelease),
 		Extension: keep(reVersion, r.Extension),
 		VSCode:    keep(reVersion, r.VSCode),
@@ -118,12 +130,12 @@ func (r Report) Scrubbed(s *Scrubber) Report {
 		out.VSCode = ""
 	}
 	for _, v := range r.Command.Verb {
-		if len(out.Command.Verb) < 3 && reVerb.MatchString(v) {
+		if len(out.Command.Verb) < 3 && reVerb.MatchString(v) && s.known(v) {
 			out.Command.Verb = append(out.Command.Verb, v)
 		}
 	}
 	for _, f := range r.Command.Flags {
-		if len(out.Command.Flags) < 16 && reFlag.MatchString(f) {
+		if len(out.Command.Flags) < 16 && reFlag.MatchString(f) && s.known(f) {
 			out.Command.Flags = append(out.Command.Flags, f)
 		}
 	}
@@ -134,7 +146,7 @@ func (r Report) Scrubbed(s *Scrubber) Report {
 				break
 			}
 			rule := d.Rule
-			if !reRule.MatchString(rule) {
+			if !reRule.MatchString(rule) || !s.known(rule) {
 				rule = "uncoded"
 			}
 			c.Diagnostics = append(c.Diagnostics, Diagnostic{
@@ -149,9 +161,9 @@ func (r Report) Scrubbed(s *Scrubber) Report {
 	}
 	for _, f := range r.Refusals {
 		out.Refusals = append(out.Refusals, Refusal{
-			Action: keep(reAction, f.Action),
+			Action: s.knownOr(keep(reAction, f.Action), "unknown"),
 			Result: oneOf(map[string]bool{"refused": true, "error": true, "ok": true, "unknown": true}, f.Result, "unknown"),
-			Class:  keep(reAction, f.Class),
+			Class:  s.knownOr(keep(reAction, f.Class), "unknown"),
 			Count:  f.Count,
 		})
 	}
@@ -163,12 +175,13 @@ func (r Report) Scrubbed(s *Scrubber) Report {
 			out.Errors = append(out.Errors, t)
 		}
 	}
-	return out
+	return Safe{out}
 }
 
 // Markdown is the report as a person reads it and as an issue body carries
-// it. Call it on a Scrubbed report.
-func (r Report) Markdown() string {
+// it.
+func (x Safe) Markdown() string {
+	r := x.r
 	var b strings.Builder
 	b.WriteString("## nautilus problem report\n\n")
 	b.WriteString("Made by `naut report`. Project, tag, user, host and address names are replaced with placeholders such as `<tag1>` before anything is shown.\n\n")
@@ -199,8 +212,10 @@ func (r Report) Markdown() string {
 	}
 	if len(r.Errors) > 0 {
 		b.WriteString("\n### Recent errors\n\n```\n")
+		// Scrubber.Text never leaves three backticks in a row (paired ones are
+		// quoted text), so a line cannot close the fence.
 		for _, e := range r.Errors {
-			b.WriteString(strings.ReplaceAll(e, "```", "'''"))
+			b.WriteString(e)
 			b.WriteByte('\n')
 		}
 		b.WriteString("```\n")
@@ -213,7 +228,7 @@ func (r Report) Markdown() string {
 // HTML tag, a comment could hide the rest, an @name would notify someone
 // and [x](y) would be a link.
 var cellEscape = strings.NewReplacer(
-	"|", "¦", "\n", " ",
+	"|", "¦", "\n", " ", "\\", "\\\\",
 	"&", "&amp;", "<", "&lt;", ">", "&gt;",
 	"@", "@\u200b", "[", "\\[", "]", "\\]", "`", "'",
 )

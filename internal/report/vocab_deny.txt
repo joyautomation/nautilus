@@ -969,3 +969,15 @@ zealand
 zurichpk
 zurichtzif
 tokyo
+# From the Fable review of #1607 and testdata/never.txt.
+phoenix
+taipei
+montevideo
+argentina
+india
+china
+mauritius
+vladivostok
+volgograd
+yukon
+knox

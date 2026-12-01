@@ -138,8 +138,7 @@ func TestALineIsBounded(t *testing.T) {
 
 // fill sets every string in v (recursively: fields, pointers, slices) to
 // text naming the canary project, and every slice to two entries.
-func fill(v reflect.Value) {
-	const canary = `CanaryPump_7 at 10.99.88.77 in /home/canaryuser/site, host canary-gw.example.com, "CanaryQuoted"`
+func fill(v reflect.Value, canary string) {
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString(canary)
@@ -149,16 +148,16 @@ func fill(v reflect.Value) {
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))
 		}
-		fill(v.Elem())
+		fill(v.Elem(), canary)
 	case reflect.Slice:
 		s := reflect.MakeSlice(v.Type(), 2, 2)
 		for i := range 2 {
-			fill(s.Index(i))
+			fill(s.Index(i), canary)
 		}
 		v.Set(s)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			fill(v.Field(i))
+			fill(v.Field(i), canary)
 		}
 	default:
 		panic("fill: add " + v.Kind().String())
@@ -169,11 +168,20 @@ func fill(v reflect.Value) {
 // or scrubbed: a report filled with the canary project everywhere comes out
 // naming none of it.
 func TestEveryFieldIsScrubbed(t *testing.T) {
-	var r Report
-	fill(reflect.ValueOf(&r).Elem())
-	out := r.Scrubbed(NewScrubber(canaryNames)).Markdown()
-	if l := leaked(out); l != nil {
-		t.Errorf("a filled report still names %v:\n%s", l, out)
+	// Free text naming the canary project, and values shaped like the
+	// allowed ones (a version, an arch, a verb, a flag, a rule, an audit
+	// class) that carry it anyway.
+	for _, canary := range []string{
+		`CanaryPump_7 at 10.99.88.77 in /home/canaryuser/site, host canary-gw.example.com, "CanaryQuoted"`,
+		"canary", "v1.0.0-canary", "1.0.0-canary.1", "--canary", "canary/pump.st", "canary.write", "area.canary",
+		"10.99.88.77", "plc-canary", "go1.25-canary",
+	} {
+		var r Report
+		fill(reflect.ValueOf(&r).Elem(), canary)
+		out := r.Scrubbed(NewScrubber(canaryNames)).Markdown()
+		if l := leaked(out); l != nil {
+			t.Errorf("a report filled with %q still names %v:\n%s", canary, l, out)
+		}
 	}
 }
 
@@ -213,13 +221,13 @@ func TestTheFieldsAreTheAllowlist(t *testing.T) {
 
 func TestAllowedValuesStayReadable(t *testing.T) {
 	r := Report{
-		Naut: "v0.23.1-3-gabc", Go: "go1.25.4", OS: "linux", Arch: "arm64", OSRelease: "ubuntu 24.04",
+		Naut: "v0.23.1-3-gabc1234", Go: "go1.25.4", OS: "linux", Arch: "arm64", OSRelease: "ubuntu 24.04",
 		Command:  Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m", "--token=" + "secret"}},
 		Check:    &CheckSummary{Errors: 1, Diagnostics: []Diagnostic{{Rule: "logix/fb", Severity: "error", FileKind: ".st", Line: 4, Message: "x"}}},
 		Refusals: []Refusal{{Action: "tag.write", Result: "refused", Class: "auth", Count: 3}},
 	}
-	got := r.Scrubbed(NewScrubber(nil))
-	if got.Naut != "v0.23.1-3-gabc" || got.Go != "go1.25.4" || got.OS != "linux" || got.Arch != "arm64" || got.OSRelease != "ubuntu 24.04" {
+	got := r.Scrubbed(NewScrubber(nil)).Report()
+	if got.Naut != "v0.23.1-3-gabc1234" || got.Go != "go1.25.4" || got.OS != "linux" || got.Arch != "arm64" || got.OSRelease != "ubuntu 24.04" {
 		t.Errorf("platform: %+v", got)
 	}
 	if !reflect.DeepEqual(got.Command, Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m"}}) {
@@ -238,7 +246,7 @@ func TestBounds(t *testing.T) {
 	for i := range r.Errors {
 		r.Errors[i] = "boom"
 	}
-	got := r.Scrubbed(NewScrubber(nil))
+	got := r.Scrubbed(NewScrubber(nil)).Report()
 	if len(got.Errors) != MaxErrors || len(got.Check.Diagnostics) != MaxDiagnostics {
 		t.Errorf("%d errors, %d diagnostics", len(got.Errors), len(got.Check.Diagnostics))
 	}
@@ -308,7 +316,7 @@ func TestDeclaredNameVariants(t *testing.T) {
 // nothing may notify, link or hide.
 func TestMarkdownCellsAreInert(t *testing.T) {
 	r := Report{Naut: "v1.0.0", OS: "linux", Arch: "amd64", Check: &CheckSummary{Diagnostics: []Diagnostic{{Rule: "x", Severity: "error", FileKind: ".st", Message: "tag <tag1> @octocat [x](y) <!-- hide | more"}}}}
-	md := r.Markdown()
+	md := Safe{r}.Markdown() // the escaping itself, on text Text could have left
 	row := ""
 	for _, l := range strings.Split(md, "\n") {
 		if strings.HasPrefix(l, "| error |") {
@@ -322,5 +330,81 @@ func TestMarkdownCellsAreInert(t *testing.T) {
 	}
 	if !strings.Contains(row, "&lt;tag1&gt;") {
 		t.Errorf("the placeholder is not shown: %s", row)
+	}
+}
+
+// The Fable review of #1607 (e934ac89): what still passed.
+func TestFableReviewInputs(t *testing.T) {
+	s := NewScrubber([]Name{{"tag", "LT101"}, {"tag", "FillValve"}, {"project", "OakStreetLS"}, {"contact", "+19725551234"}})
+	for in, gone := range map[string][]string{
+		"level LT-101 bad and LT 101 and lt101":               {"lt", "101"},
+		"Fill Valve stuck":                                    {"fill", "valve"},
+		"Oak Street LS offline":                               {"oak", "street"},
+		"sms to (972) 555-1234 failed":                        {"972", "555", "1234"},
+		"call +1 972 555 1234 or 555-1234":                    {"972", "555", "1234"},
+		"zip 75001 serial 44710":                              {"75001", "44710"},
+		"lookup water: no such host":                          {"water"},
+		"x509: CN=plant-gw,O=North Water Authority,L=Phoenix": {"plant-gw", "north", "water", "authority", "phoenix"},
+		"mqtt client id naut-phoenix-east-01 rejected":        {"phoenix", "east"},
+		"pod x in namespace bay-city-prod failed":             {"bay", "city"},
+		"１０.１.２.３ and Ｐump":                                   {"１", "10.1.2.3", "Ｐ"},
+		"Zu\u0308rich and Ⓐⓒⓜⓔ":                               {"zurich", "Ⓐ"},
+		"GE ABB BP unit":                                      {"ge ", " bp"}, // ABB is a vendor the repo names; two-letter initials are not kept
+	} {
+		out := strings.ToLower(s.Text(in))
+		for _, g := range gone {
+			if strings.Contains(out, strings.ToLower(g)) {
+				t.Errorf("%q\n  became %q\n  which still carries %q", in, out, g)
+			}
+		}
+	}
+	if got := s.Text("Zu\u0308rich"); got != "<word>" {
+		t.Errorf("a decomposed place name is one word, scrubbed: %q", got)
+	}
+	if got := s.Text("at 2026-12-01T10:00:00Z the scan overran"); got != "at 2026-12-01T10:00:00Z the scan overran" {
+		t.Errorf("a timestamp is kept whole: %q", got)
+	}
+}
+
+// A cell cannot end in a backslash that eats its pipe, or open a code span.
+func TestMarkdownCellEscapesBackslashAndBacktick(t *testing.T) {
+	r := Report{Naut: "v1.0.0", OS: "linux", Arch: "amd64", Check: &CheckSummary{Diagnostics: []Diagnostic{{Rule: "x", Severity: "error", FileKind: ".st", Message: "a ` b \\"}}}}
+	row := ""
+	for _, l := range strings.Split(Safe{r}.Markdown(), "\n") {
+		if strings.HasPrefix(l, "| error |") {
+			row = l
+		}
+	}
+	if !strings.HasSuffix(row, "a ' b \\\\ |") {
+		t.Errorf("row: %q", row)
+	}
+}
+
+// People and places never reach the vocabulary: a list kept apart from
+// vocab_deny.txt, so a regenerated list or a hand edit that lets one in
+// fails here.
+func TestNoPersonOrPlaceInVocabulary(t *testing.T) {
+	never := listFile(t, "testdata/never.txt")
+	if len(never) < 100 {
+		t.Fatalf("testdata/never.txt has %d words", len(never))
+	}
+	var in []string
+	for _, w := range never {
+		if vocab[w] {
+			in = append(in, w)
+		}
+	}
+	if len(in) > 0 {
+		t.Errorf("vocab.txt keeps %d person or place name(s) %v: add them to vocab_deny.txt and go generate ./internal/report", len(in), in)
+	}
+}
+
+// A flag or verb shaped like ours but naming the client is dropped, even
+// beside a valid verb.
+func TestCommandKeepsOnlyOurWords(t *testing.T) {
+	r := Report{Command: Command{Verb: []string{"check", "oakstreet"}, Flags: []string{"--target", "--oakstreet", "-m"}}}
+	got := r.Scrubbed(NewScrubber(nil)).Report().Command
+	if !reflect.DeepEqual(got, Command{Verb: []string{"check"}, Flags: []string{"--target", "-m"}}) {
+		t.Errorf("%+v", got)
 	}
 }
