@@ -1,27 +1,52 @@
 // Package report builds the problem report `naut report` shows a person
 // and lets them send (#1600): versions, platform, a check summary,
-// refusal counts and recent error lines, with everything that could name
-// a client taken out first. Nothing here sends anything; the package
-// imports only the standard library and no networking (the context map
-// pins both).
+// refusal counts and recent error lines, with what could name a client
+// taken out first. Nothing here sends anything; the package imports only
+// the standard library and no networking (the context map pins both).
 //
 // The rule, for every string a report carries: it is either one of a
 // fixed set of values (a severity, an OS, a file kind), or free text that
 // has been through Scrubber.Text. Report.Scrubbed applies it field by
 // field, and a test fills every string field of a Report with client
 // names, addresses and paths and fails if any survive.
+//
+// Scrubber.Text is an ALLOWLIST at its last step: after the rules that
+// give readable placeholders (declared names, addresses, paths, hosts,
+// quoted text, identifiers, long numbers), every remaining word must be in
+// vocab.txt, the words nautilus's own messages and the libraries' errors
+// use, or it is replaced. It is still best effort: a client named in
+// ordinary words ("Oak Street") can pass, which is why a person reads the
+// report, every replaced span marked, before anything is sent.
 package report
 
 import (
+	_ "embed"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // MaxLine is the most a scrubbed line keeps, in bytes.
 const MaxLine = 200
+
+//go:generate go test -run TestVocabulary -update-vocab .
+
+//go:embed vocab.txt
+var vocabFile string
+
+// vocab is the words a scrubbed line may keep, lowercased.
+var vocab = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Split(vocabFile, "\n") {
+		if w != "" && !strings.HasPrefix(w, "#") {
+			m[w] = true
+		}
+	}
+	return m
+}()
 
 // Name is something the project declares, which a report never names:
 // a tag, a program, a device, a user. Kind becomes the placeholder's word
@@ -39,32 +64,56 @@ type Scrubber struct {
 	given  map[string]string
 	counts map[string]int
 	nameRe *regexp.Regexp
+	// The words of the declared names: never kept by the vocabulary, so a
+	// tag called Pump_1 is not "pump 1" in a message either.
+	declared map[string]bool
 }
 
-// NewScrubber takes the project's declared names. Names shorter than two
-// characters are ignored (they would eat ordinary words); the identifier
-// rule below still catches most of them.
+// A name's separators match any separator, or none: Pump_1 is also
+// Pump-1, PUMP.1, "pump 1" and Pump1.
+var nameSep = regexp.MustCompile(`[\s_.\-]+`)
+
+// NewScrubber takes the project's declared names (the manifest's, and the
+// host name, OS user and auth areas the CLI adds). Names shorter than two
+// characters are ignored; the other rules still catch most of them.
 func NewScrubber(names []Name) *Scrubber {
-	s := &Scrubber{given: map[string]string{}, counts: map[string]int{}}
+	s := &Scrubber{given: map[string]string{}, counts: map[string]int{}, declared: map[string]bool{}}
 	seen := map[string]bool{}
 	for _, n := range names {
 		t := strings.TrimSpace(n.Text)
-		if len(t) < 2 || seen[strings.ToLower(t)] {
+		key := nameKey(t)
+		if len(t) < 2 || key == "" || seen[key] {
 			continue
 		}
-		seen[strings.ToLower(t)] = true
+		seen[key] = true
 		s.names = append(s.names, Name{Kind: kindWord(n.Kind), Text: t})
+		for _, w := range letterRuns(t) {
+			if len(w) >= 3 {
+				s.declared[strings.ToLower(w)] = true
+			}
+		}
 	}
 	sort.SliceStable(s.names, func(i, j int) bool { return len(s.names[i].Text) > len(s.names[j].Text) })
 	if len(s.names) > 0 {
 		alts := make([]string, len(s.names))
 		for i, n := range s.names {
-			alts[i] = regexp.QuoteMeta(n.Text)
+			parts := nameSep.Split(n.Text, -1)
+			for j := range parts {
+				parts[j] = regexp.QuoteMeta(parts[j])
+			}
+			alts[i] = strings.Join(parts, `[\s_.\-]*`)
 		}
 		// Whole words only, case-insensitively: "Pump1" in "Pump10" is not Pump1.
-		s.nameRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(` + strings.Join(alts, "|") + `)($|[^A-Za-z0-9_])`)
+		s.nameRe = regexp.MustCompile(`(?i)(^|[^\pL\pN_])(` + strings.Join(alts, "|") + `)($|[^\pL\pN_])`)
 	}
 	return s
+}
+
+// nameKey is a name as the matcher sees it: lowercased, separators gone.
+func nameKey(t string) string { return strings.ToLower(nameSep.ReplaceAllString(t, "")) }
+
+func letterRuns(t string) []string {
+	return strings.FieldsFunc(t, func(r rune) bool { return !unicode.IsLetter(r) })
 }
 
 func kindWord(k string) string {
@@ -82,7 +131,7 @@ func kindWord(k string) string {
 }
 
 func (s *Scrubber) placeholder(n Name) string {
-	key := strings.ToLower(n.Text)
+	key := nameKey(n.Text)
 	if p, ok := s.given[key]; ok {
 		return p
 	}
@@ -93,21 +142,27 @@ func (s *Scrubber) placeholder(n Name) string {
 }
 
 // The patterns, in the order they run. Each replaces what it matches with a
-// placeholder, held as a private-use sentinel (\ue000N\ue001, digits only)
+// placeholder, held as a private-use sentinel (N, digits only)
 // until the end so no later pattern matches inside one.
 var (
 	reURL   = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
-	reEmail = regexp.MustCompile(`(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b`)
-	reMAC   = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b`)
-	// IPv6 before IPv4 (an IPv4-mapped address is both): hex groups with at
-	// least two colons, "::" compression allowed (fe80::1, ::1, 2001:db8::7).
-	reIPv6 = regexp.MustCompile(`(?i)\[?(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})(?:%[a-z0-9]+)?\]?(?::\d{1,5})?`)
-	reIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?(?::\d{1,5})?\b`)
-	// A Windows or UNC path, anywhere; a rooted Unix one (/, ~/, ./) only
-	// after a space, a quote or the line's start ("i/o" is not a path); or
-	// any word with two or more separators (a/b/c).
-	reWinPath  = regexp.MustCompile(`(?i)(?:\b[a-z]:\\|\\\\)[^\s"'<>]*[^\s"'<>:.,;)]`)
-	reUnixPath = regexp.MustCompile(`(^|[\s"'=(\[,])((?:~|\.{1,2})?/[^\s"'<>]*[^\s"'<>:.,;)\]])`)
+	reEmail = regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+(?:\.[a-z]{2,})?\b`)
+	// MACs: 00:1b:…, 00-1b-…, Cisco's 0011.2233.4455, and 12 bare hex
+	// digits (with at least one digit, so no English word).
+	reMAC = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b|\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b|\b[0-9a-f]*[0-9][0-9a-f]*\b`)
+	// IPv4 BEFORE IPv6, so an IPv4-mapped address loses its dotted half
+	// too. No word boundary: ip10.0.0.1 and 10.0.0.1x are addresses, and so
+	// is a run of more groups (10.0.0.1.5) or four-digit octets.
+	reIPv4 = regexp.MustCompile(`\d{1,4}(?:\.\d{1,4}){3,}(?:/\d{1,2})?(?::\d{1,5})?`)
+	// IPv6: hex groups with at least two colons, "::" compression allowed
+	// (fe80::1, ::1, 2001:db8::7, ::ffff:).
+	reIPv6 = regexp.MustCompile(`(?i)\[?(?:\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}|::[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){0,6})(?:%[a-z0-9]+)?\]?(?::\d{1,5})?`)
+	// A Windows or UNC path (either slash), an environment-variable path,
+	// anywhere; a rooted Unix one (/, ~/, ~user/, ./) only after a space, a
+	// quote or the line's start ("i/o" is not a path); or any word with two
+	// or more separators (a/b/c).
+	reWinPath  = regexp.MustCompile(`(?i)(?:\b[a-z]:[\\/]|\\\\|[$%][a-z_][a-z0-9_]*%?[\\/])[^\s"'<>]*`)
+	reUnixPath = regexp.MustCompile(`(^|[\s"'=(\[,])((?:~[\w.-]*|\.{1,2})?/[^\s"'<>]*[^\s"'<>:.,;)\]])`)
 	reRelPath  = regexp.MustCompile(`\b[\w.-]+(?:/[\w.-]+){2,}`)
 	// A host name: two or more dot-separated labels ending in letters
 	// (a.b.example, plc-1.site.local), optionally with a port.
@@ -116,32 +171,48 @@ var (
 	reHostPort = regexp.MustCompile(`(?i)\b[a-z][a-z0-9-]*:\d{2,5}\b`)
 	// Any quoted text: an identifier a message quotes is the project's,
 	// declared or misspelled.
-	reQuoted = regexp.MustCompile("\"[^\"]*\"|'[^']*'|`[^`]*`|“[^”]*”")
+	reQuoted = regexp.MustCompile("\"[^\"]*\"|'[^']*'|`[^`]*`|“[^”]*”|‘[^’]*’")
 	// An identifier-looking word: one with a digit and a letter, an
 	// underscore, or a lower-to-upper step (FillValve, LT101, pump_2, SN4471A).
 	reIdent = regexp.MustCompile(`\b(?:[A-Za-z]+[0-9][A-Za-z0-9_]*|[0-9]+[A-Za-z][A-Za-z0-9_]*|[A-Za-z0-9]*_[A-Za-z0-9_]*|[A-Z]?[a-z]+[A-Z][A-Za-z0-9]*)\b`)
+	// Numbers that identify rather than measure: six or more digits in a
+	// row (a serial, a phone number), or three or more groups joined by
+	// . - or : (a phone number, a date, an address in some other spelling),
+	// but not a time of day.
+	reLongNum   = regexp.MustCompile(`\d{6,}|\d+(?:[.:\-]\d+){2,}`)
+	reTimeOfDay = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?$`)
+	// A word, for the vocabulary: a run of letters, any script.
+	reLetters = regexp.MustCompile(`\pL+`)
 )
 
-// fileNames that stay readable: nautilus's own files, which name no client.
-var keepWords = map[string]bool{
-	"nautilus.yaml": true, "naut": true,
-}
+// The words a report keeps whatever the vocabulary says: nautilus's own.
+var keepWords = map[string]bool{"nautilus.yaml": true, "naut": true, "nautilus": true}
 
-// Text is s scrubbed: its first line only, every declared name a
-// placeholder, every address, path, host, e-mail, URL, quoted text and
-// identifier-looking word replaced, at most MaxLine bytes.
+// Text is s scrubbed: its first line only; every declared name, address,
+// path, host, e-mail, URL, quoted text, identifier-looking word and long
+// number a marked placeholder; then every word not in the vocabulary
+// <word>; at most MaxLine bytes.
 func (s *Scrubber) Text(in string) string {
 	t, _, _ := strings.Cut(strings.ReplaceAll(in, "\r", "\n"), "\n")
-	t = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == '\u2028' || r == '\u2029' || r == '\ue000' || r == '\ue001' {
-			return ' '
+	var b strings.Builder
+	for _, r := range t {
+		switch {
+		case r == '' || r == '':
+			b.WriteRune(' ')
+		case unicode.Is(unicode.Cf, r):
+			// Format characters (zero-width joiners, bidi overrides) split
+			// a name in two or reorder what is shown: dropped.
+		case unicode.IsControl(r) || r == ' ' || r == ' ':
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(r)
 		}
-		return r
-	}, t)
+	}
+	t = b.String()
 	var held []string
 	put := func(p string) string {
 		held = append(held, p)
-		return "\ue000" + strconv.Itoa(len(held)-1) + "\ue001"
+		return "" + strconv.Itoa(len(held)-1) + ""
 	}
 	if s.nameRe != nil {
 		// A name can sit right next to another (a, b): run until it holds.
@@ -149,7 +220,7 @@ func (s *Scrubber) Text(in string) string {
 			next := s.nameRe.ReplaceAllStringFunc(t, func(m string) string {
 				sub := s.nameRe.FindStringSubmatch(m)
 				for _, n := range s.names {
-					if strings.EqualFold(n.Text, sub[2]) {
+					if nameKey(n.Text) == nameKey(sub[2]) {
 						return sub[1] + put(s.placeholder(n)) + sub[3]
 					}
 				}
@@ -164,7 +235,15 @@ func (s *Scrubber) Text(in string) string {
 	with := func(p string) func(string) string { return func(string) string { return put(p) } }
 	t = reURL.ReplaceAllStringFunc(t, with("<url>"))
 	t = reEmail.ReplaceAllStringFunc(t, with("<email>"))
-	t = reMAC.ReplaceAllStringFunc(t, with("<mac>"))
+	t = reIPv4.ReplaceAllStringFunc(t, with("<addr>"))
+	t = reMAC.ReplaceAllStringFunc(t, func(m string) string {
+		// Bare hex runs: only twelve digits make a MAC; a shorter number is
+		// left to the number rule.
+		if strings.ContainsAny(m, ":-.") || len(m) == 12 {
+			return put("<mac>")
+		}
+		return m
+	})
 	t = reIPv6.ReplaceAllStringFunc(t, func(m string) string {
 		// "12:30:45" is a time, not an address: IPv6 needs a hex letter or "::".
 		if strings.Contains(m, "::") || strings.ContainsAny(strings.ToLower(m), "abcdef") {
@@ -172,7 +251,6 @@ func (s *Scrubber) Text(in string) string {
 		}
 		return m
 	})
-	t = reIPv4.ReplaceAllStringFunc(t, with("<addr>"))
 	t = reWinPath.ReplaceAllStringFunc(t, with("<path>"))
 	t = reUnixPath.ReplaceAllStringFunc(t, func(m string) string {
 		sub := reUnixPath.FindStringSubmatch(m)
@@ -193,8 +271,23 @@ func (s *Scrubber) Text(in string) string {
 		}
 		return put("<name>")
 	})
+	t = reLongNum.ReplaceAllStringFunc(t, func(m string) string {
+		if reTimeOfDay.MatchString(m) {
+			return m
+		}
+		return put("<num>")
+	})
+	// The allowlist: a word nautilus or its libraries could have written
+	// stays; any other is the client's until shown otherwise.
+	t = reLetters.ReplaceAllStringFunc(t, func(w string) string {
+		l := strings.ToLower(w)
+		if keepWords[l] || (len(w) == 1 && w[0] < 0x80) || (vocab[l] && !s.declared[l]) {
+			return w
+		}
+		return put("<word>")
+	})
 	t = reHeld.ReplaceAllStringFunc(t, func(m string) string {
-		n, _ := strconv.Atoi(m[len("\ue000") : len(m)-len("\ue001")])
+		n, _ := strconv.Atoi(m[len("") : len(m)-len("")])
 		return held[n]
 	})
 	t = strings.TrimSpace(t)
@@ -208,4 +301,4 @@ func (s *Scrubber) Text(in string) string {
 	return t
 }
 
-var reHeld = regexp.MustCompile("\ue000[0-9]+\ue001")
+var reHeld = regexp.MustCompile("[0-9]+")

@@ -103,6 +103,8 @@ func TestScrubbingKeepsWhatHelps(t *testing.T) {
 		`peer fe80::1 down`:                       `peer <addr> down`,
 		`open /var/lib/naut/state: denied`:        `open <path>: denied`,
 		`read sites/plant/x.st failed`:            `read <path> failed`,
+		"plc-1.site.local down":                   `<host> down`,
+		"dial plc1:502 failed":                    `dial <addr> failed`,
 		"first line\nsecond line":                 `first line`,
 	} {
 		if got := s.Text(in); got != want {
@@ -125,11 +127,11 @@ func TestANameKeepsItsPlaceholder(t *testing.T) {
 
 func TestALineIsBounded(t *testing.T) {
 	s := NewScrubber(nil)
-	got := s.Text("a" + strings.Repeat("é", 300)) // the bound falls inside an é
+	got := s.Text("a" + strings.Repeat("→", 300)) // the bound falls inside an →
 	if len(got) > MaxLine+len("…") || !strings.HasSuffix(got, "…") {
 		t.Errorf("len %d: %q", len(got), got)
 	}
-	if !regexp.MustCompile(`^a(é)+…$`).MatchString(got) {
+	if !regexp.MustCompile(`^a(→)+…$`).MatchString(got) {
 		t.Errorf("cut inside a UTF-8 sequence: %q", got[len(got)-8:])
 	}
 }
@@ -211,13 +213,13 @@ func TestTheFieldsAreTheAllowlist(t *testing.T) {
 
 func TestAllowedValuesStayReadable(t *testing.T) {
 	r := Report{
-		Naut: "v0.23.1-3-gabc", Go: "go1.25.4", OS: "linux", Arch: "arm64", OSRelease: "Ubuntu 24.04.1 LTS",
+		Naut: "v0.23.1-3-gabc", Go: "go1.25.4", OS: "linux", Arch: "arm64", OSRelease: "ubuntu 24.04",
 		Command:  Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m", "--token=" + "secret"}},
 		Check:    &CheckSummary{Errors: 1, Diagnostics: []Diagnostic{{Rule: "logix/fb", Severity: "error", FileKind: ".st", Line: 4, Message: "x"}}},
 		Refusals: []Refusal{{Action: "tag.write", Result: "refused", Class: "auth", Count: 3}},
 	}
 	got := r.Scrubbed(NewScrubber(nil))
-	if got.Naut != "v0.23.1-3-gabc" || got.Go != "go1.25.4" || got.OS != "linux" || got.Arch != "arm64" || got.OSRelease != "Ubuntu 24.04.1 LTS" {
+	if got.Naut != "v0.23.1-3-gabc" || got.Go != "go1.25.4" || got.OS != "linux" || got.Arch != "arm64" || got.OSRelease != "ubuntu 24.04" {
 		t.Errorf("platform: %+v", got)
 	}
 	if !reflect.DeepEqual(got.Command, Command{Verb: []string{"siemens", "deploy"}, Flags: []string{"--target", "-m"}}) {
@@ -239,5 +241,86 @@ func TestBounds(t *testing.T) {
 	got := r.Scrubbed(NewScrubber(nil))
 	if len(got.Errors) != MaxErrors || len(got.Check.Diagnostics) != MaxDiagnostics {
 		t.Errorf("%d errors, %d diagnostics", len(got.Errors), len(got.Check.Diagnostics))
+	}
+}
+
+// What the reviewer of #1607 got through the first scrubber, with NOTHING
+// declared: each line must lose every fragment listed with it.
+var undeclaredLeaks = map[string][]string{
+	"peer ::ffff:10.1.2.3 down":                 {"10.1.2.3", ".1.2.3", "168"},
+	"peer ::ffff:192.168.1.1 down":              {"192.168", "168.1.1"},
+	"ip10.0.0.1 and 10.0.0.1x and 10.0.0.1.5":   {"10.0", "0.0.1"},
+	"at 0300.0250.0001.0001":                    {"0300", "0250"},
+	"at 3232235777":                             {"3232235777"},
+	"host ip-10-0-0-1 down":                     {"10-0-0-1"},
+	"lookup acme-plc: no such host":             {"acme"},
+	"dial tcp: lookup dairy on 10.0.0.53":       {"dairy", "10.0.0.53"},
+	"Linux dairy-gw 6.1.0":                      {"dairy"},
+	"mail bob@host and joe@localhost failed":    {"bob@", "joe@"},
+	`C:/Users/jsmith/x.st`:                      {"jsmith"},
+	`C:\Program Files\Foo Bar\x`:                {"Foo", "Bar"},
+	"open /home/jsmith/my project/x.st: denied": {"jsmith"},
+	"read oakstreet/pumps.st failed":            {"oakstreet"},
+	"My Riverbend.st failed":                    {"Riverbend"},
+	"~bob/x and $HOME/x and %USERPROFILE%\\x":   {"bob", "HOME", "USERPROFILE"},
+	"serial ABCDEFGH":                           {"ABCDEFGH"},
+	"serial 12345678 and S/N 1234567":           {"12345678", "1234567"},
+	"part ABC-1234-XYZ":                         {"ABC", "XYZ"},
+	"MAC 0011.2233.4455 and 001122334455":       {"0011", "001122334455"},
+	"call 555-123-4567":                         {"555-123", "4567"},
+	"tag riverbendplant and xriverbend":         {"riverbend"},
+	"Ｐump_1 and Pu\u200bmp_1":                   {"Ｐ", "\u200b"},
+	"\u202eevil":                                {"\u202e"},
+	"Acme Corp Plant":                           {"Acme"},
+}
+
+func TestUndeclaredLeaksAreScrubbed(t *testing.T) {
+	s := NewScrubber(nil)
+	for in, gone := range undeclaredLeaks {
+		out := s.Text(in)
+		for _, g := range gone {
+			if strings.Contains(strings.ToLower(out), strings.ToLower(g)) {
+				t.Errorf("%q\n  became %q\n  which still carries %q", in, out, g)
+			}
+		}
+	}
+}
+
+// Declared names match through their separators and case.
+func TestDeclaredNameVariants(t *testing.T) {
+	s := NewScrubber([]Name{{"tag", "Pump_1"}, {"tag", "Tank 3"}})
+	for _, in := range []string{"Pump_1", "Pump-1", "pump 1", "PUMP.1", "Pump1", "tank  3", "Tank\u00a03", "tank_3"} {
+		if out := s.Text("x " + in + " y"); strings.Contains(strings.ToLower(out), "pump") || strings.Contains(strings.ToLower(out), "tank") {
+			t.Errorf("%q became %q", in, out)
+		}
+	}
+	// Every spelling is the same tag, under the same placeholder.
+	if a, b := s.Text("Pump-1 off"), s.Text("PUMP.1 off"); a != "<tag1> off" || b != "<tag1> off" {
+		t.Errorf("got %q and %q", a, b)
+	}
+	// And the name's words are not kept by the vocabulary elsewhere.
+	if out := s.Text("the pump stopped"); strings.Contains(out, "pump") {
+		t.Errorf("a declared name's word survived: %q", out)
+	}
+}
+
+// On GitHub a table cell is markup: placeholders must stay visible, and
+// nothing may notify, link or hide.
+func TestMarkdownCellsAreInert(t *testing.T) {
+	r := Report{Naut: "v1.0.0", OS: "linux", Arch: "amd64", Check: &CheckSummary{Diagnostics: []Diagnostic{{Rule: "x", Severity: "error", FileKind: ".st", Message: "tag <tag1> @octocat [x](y) <!-- hide | more"}}}}
+	md := r.Markdown()
+	row := ""
+	for _, l := range strings.Split(md, "\n") {
+		if strings.HasPrefix(l, "| error |") {
+			row = l
+		}
+	}
+	for _, bad := range []string{"<tag1>", "@octocat", "[x](y)", "<!--", "| more"} {
+		if strings.Contains(row, bad) {
+			t.Errorf("row carries %q: %s", bad, row)
+		}
+	}
+	if !strings.Contains(row, "&lt;tag1&gt;") {
+		t.Errorf("the placeholder is not shown: %s", row)
 	}
 }

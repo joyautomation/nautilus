@@ -14,7 +14,7 @@ type Report struct {
 	Go        string // the Go it was built with
 	OS        string // GOOS
 	Arch      string // GOARCH
-	OSRelease string // e.g. "Ubuntu 24.04.1 LTS"
+	OSRelease string // os-release ID and VERSION_ID, e.g. "ubuntu 24.04"
 	Extension string // the VS Code extension's version, when it made the report
 	VSCode    string // VS Code's version, likewise
 	Command   Command
@@ -74,7 +74,15 @@ var (
 		".mimic.json": true, ".scene.json": true, ".kind.json": true, ".component.json": true,
 		"nautilus.yaml": true, "plant.yaml": true, "devices.yaml": true, "other": true,
 	}
-	goos = map[string]bool{"linux": true, "darwin": true, "windows": true, "freebsd": true, "openbsd": true, "netbsd": true, "js": true, "wasip1": true}
+	// os-release IDs a report names; any other distribution is "other".
+	distros = map[string]bool{
+		"ubuntu": true, "debian": true, "raspbian": true, "fedora": true, "rhel": true, "centos": true, "rocky": true,
+		"almalinux": true, "ol": true, "amzn": true, "alpine": true, "arch": true, "manjaro": true, "nixos": true,
+		"opensuse-leap": true, "opensuse-tumbleweed": true, "sles": true, "linuxmint": true, "pop": true, "gentoo": true,
+		"void": true, "poky": true, "buildroot": true, "macos": true, "windows": true,
+	}
+	reDistroVer = regexp.MustCompile(`^[0-9][0-9.]{0,15}$`)
+	goos        = map[string]bool{"linux": true, "darwin": true, "windows": true, "freebsd": true, "openbsd": true, "netbsd": true, "js": true, "wasip1": true}
 )
 
 func keep(re *regexp.Regexp, v string) string {
@@ -99,7 +107,7 @@ func (r Report) Scrubbed(s *Scrubber) Report {
 		Go:        keep(reGoVer, r.Go),
 		OS:        oneOf(goos, r.OS, "unknown"),
 		Arch:      keep(reWord, r.Arch),
-		OSRelease: s.Text(r.OSRelease),
+		OSRelease: osRelease(r.OSRelease),
 		Extension: keep(reVersion, r.Extension),
 		VSCode:    keep(reVersion, r.VSCode),
 	}
@@ -200,7 +208,28 @@ func (r Report) Markdown() string {
 	return b.String()
 }
 
-// cell keeps a value from breaking its table row.
-func cell(s string) string {
-	return strings.NewReplacer("|", "¦", "\n", " ").Replace(s)
+// cell keeps a value from breaking its table row or being read as markup
+// on GitHub: a placeholder (<tag1>) would otherwise vanish as an unknown
+// HTML tag, a comment could hide the rest, an @name would notify someone
+// and [x](y) would be a link.
+var cellEscape = strings.NewReplacer(
+	"|", "¦", "\n", " ",
+	"&", "&amp;", "<", "&lt;", ">", "&gt;",
+	"@", "@\u200b", "[", "\\[", "]", "\\]", "`", "'",
+)
+
+func cell(s string) string { return cellEscape.Replace(s) }
+
+// osRelease keeps a known distribution's id and a version number, nothing
+// else: a custom image's name could be a client's.
+func osRelease(v string) string {
+	if v == "" {
+		return ""
+	}
+	id, ver, _ := strings.Cut(strings.TrimSpace(v), " ")
+	id = oneOf(distros, strings.ToLower(id), "other")
+	if reDistroVer.MatchString(ver) {
+		return id + " " + ver
+	}
+	return id
 }

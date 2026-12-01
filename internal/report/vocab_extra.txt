@@ -1,0 +1,39 @@
+# Words a report line may keep that no harvested string literal happens to
+# hold: the operating system's own error texts, and common English that
+# error messages use. One per line; vocab_gen.go adds them to vocab.txt.
+# Never a name of a person, place or company.
+connection
+refused
+reset
+peer
+broken
+pipe
+timed
+deadline
+exceeded
+unreachable
+misbehaving
+resolution
+temporary
+failure
+overran
+overrun
+lookup
+handshake
+certificate
+expired
+unknown
+authority
+mac
+seen
+mail
+read
+write
+open
+denied
+down
+see
+more
+first
+second
+line
