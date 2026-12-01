@@ -22,6 +22,7 @@ type userDirectory interface {
 	Current() *users.File
 	Err() error
 	TokenUser(token string) (string, bool)
+	ReloadOnMiss(seen *users.File) bool
 	Pin(name string) (users.Pin, bool, error)
 	PinFirst(name, issuer, subject string, now time.Time) (pin users.Pin, fresh bool, err error)
 	SignedOut(principal string) (time.Time, bool, error)

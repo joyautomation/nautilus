@@ -25,6 +25,7 @@ naut run                               # restart it if it was running: auth: is 
 - **What it leaves alone.** Nothing else in the file changes. It refuses a manifest that already has an `auth:` block, and it checks that the result loads before writing it.
 - **Next steps.** Each command prints the next step.
 
+- **Another user, or another role:** `naut auth grant bob supervisor` writes `bob: [supervisor]` into `auth.users` (`--area <area>` to scope it). `naut auth revoke bob supervisor` takes it away again, and a user left with no role is removed. Either keeps the rest of the file, comments included, says what it changed, and refuses a role or area the block doesn't define, naming those there are. `naut users add bob --role supervisor` adds the password and the grant in one step, in a project's checkout. This covers local users; an OIDC name's grant is still an edit of `auth.oidc.users`.
 - **A token for a script or VS Code:** `naut users token alice`.
 - **An OPC UA client that writes as itself:** `naut opcua trust <thumbprint> --as scada:operator` (see [OPC UA](#opc-ua)).
 - **Restart `naut run` after a change to `nautilus.yaml`.** The `auth:` block is read at start. Changes to users and tokens (`naut users`) take effect at once.
@@ -116,6 +117,7 @@ A user named in `auth.users` signs in with a password kept on the controller. `n
 
 ```sh
 sudo naut users add akhan          # asks for the password twice
+naut users add bob --role operator # in a checkout: the password and bob's grant in auth.users
 sudo naut users passwd akhan
 sudo naut users disable akhan      # no sign-in, and none of akhan's tokens works
 sudo naut users token akhan        # a personal access token, shown once
@@ -126,7 +128,7 @@ sudo naut users list               # also the OIDC pins
 ```
 
 - **Where the file lives.** The users file (`users.json`, argon2id password hashes and SHA-256 token hashes) is kept in the controller's state directory: `auth.state-dir`, else systemd's `$STATE_DIRECTORY` (`/var/lib/nautilus` on a box `naut deploy` set up). It is never inside the project. On the box, the built controller answers the same subcommands: `sudo /opt/nautilus/current/controller users --state-dir /var/lib/nautilus list`.
-- **Changes take effect at once.** A running controller picks a change up within a second. It journals each one (`users.change`) under the operating-system user who made it.
+- **Changes take effect at once.** A running controller re-reads the file within a second, and at once when a sign-in or token it doesn't know comes in (at most four times a second, however many). It journals each change (`users.change`) under the operating-system user who made it.
 - **Fails closed.** If the controller can't read the file, or others may read it, no local user can sign in or use a token until it is fixed. The system alarm `nautilus.users-file` is up meanwhile.
 - **A box user the manifest doesn't name can't sign in.** The file holds credentials only; `auth.users` grants the roles.
 

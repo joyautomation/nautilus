@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,7 +48,18 @@ type Store struct {
 	goodOuts *Signouts
 	err      error
 	stamps   [3]stamp // the users file's, the pins file's and the signouts file's
+
+	// A credential the files did not know re-reads them (ReloadOnMiss), at
+	// most once per missReloadEvery.
+	missMu      sync.Mutex
+	lastMiss    time.Time
+	missReloads atomic.Int64 // re-reads a miss asked for (tests)
 }
+
+// missReloadEvery bounds the re-reads that credentials the files do not
+// know ask for: a flood of bad tokens or passwords stats the files at
+// most four times a second, on top of Run's poll.
+const missReloadEvery = 250 * time.Millisecond
 
 // PinsPath and SignoutsPath are the side files' paths, beside the users
 // file at path.
@@ -378,7 +390,41 @@ func (s *Store) Err() error {
 }
 
 // TokenUser is the user a personal access token belongs to (File.TokenUser).
-func (s *Store) TokenUser(token string) (string, bool) { return s.Current().TokenUser(token) }
+// A token the files do not know re-reads them first (ReloadOnMiss): one
+// naut users token issued a moment ago works at once, as it says, not at
+// the next poll.
+func (s *Store) TokenUser(token string) (string, bool) {
+	f := s.Current()
+	if u, ok := f.TokenUser(token); ok {
+		return u, true
+	}
+	if s.ReloadOnMiss(f) {
+		return s.Current().TokenUser(token)
+	}
+	return "", false
+}
+
+// ReloadOnMiss re-reads the files (Reload: a stat of each when nothing
+// changed) for a credential seen (the file the caller looked in) did not
+// know, at most once per missReloadEvery, and reports whether what is
+// served now is another file than seen, so the caller looks again (also
+// when Run's poll read the change first). The interval is shared: a flood
+// of unknown credentials can hold a real new one to the next poll (a
+// second), never more; and when the file did change, a password check
+// hashes once more, at most four times a second.
+func (s *Store) ReloadOnMiss(seen *File) bool {
+	s.missMu.Lock()
+	if now := time.Now(); now.Sub(s.lastMiss) >= missReloadEvery {
+		s.lastMiss = now
+	} else {
+		s.missMu.Unlock()
+		return s.Current() != seen
+	}
+	s.missMu.Unlock()
+	s.missReloads.Add(1)
+	s.Reload()
+	return s.Current() != seen
+}
 
 // seenRecord is the controller's record of what it last saw: the users
 // file as seen() makes it, and the pins and sign-outs as they were.

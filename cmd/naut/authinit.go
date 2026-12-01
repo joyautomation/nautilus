@@ -37,6 +37,14 @@ Usage:
         redundant pair, on both controllers). Not with the Kubernetes
         Lease mode.
 
+  naut auth grant <name> <role> [--area <area>]... [--project <dir>] [-m <manifest>]
+        Give the local user <name> the role in auth.users (on those areas
+        only, when given; else the whole controller). The manifest keeps
+        its comments and layout; only that user's line is written.
+  naut auth revoke <name> <role> [--area <area>]... [--project <dir>] [-m <manifest>]
+        Take the role away again (every grant of it, or only the one on
+        those areas). A user left with no role is removed from auth.users.
+
 Roles: viewer, operator, supervisor, engineer, administrator (each adds to
 the one before), or a custom one of the block's roles:.
 
@@ -49,6 +57,9 @@ func runAuth(args []string) int {
 }
 
 func authMain(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) > 0 && (args[0] == "grant" || args[0] == "revoke") {
+		return authGrantMain(args[0], args[1:], stderr)
+	}
 	if len(args) == 0 || args[0] != "init" {
 		if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 			fmt.Fprint(stdout, authUsage)
@@ -331,4 +342,59 @@ func addSelfSignedTLS(e *manifestEdit, noTLS bool) (done bool, why string) {
 		return false, "server: is not a block a command can add a line to. Add tls: self-signed under it by hand."
 	}
 	return true, ""
+}
+
+// authGrantMain is naut auth grant|revoke <name> <role> [--area a]...
+func authGrantMain(cmd string, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("naut auth "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, authUsage) }
+	dir := fs.String("project", ".", "project directory")
+	manifest := fs.String("m", "", manifestFlagUsage)
+	var areas []string
+	fs.Func("area", "an area the grant covers (repeatable, or a,b); none: the whole controller", func(s string) error {
+		areas = append(areas, strings.Split(s, ",")...)
+		return nil
+	})
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(pos) != 2 {
+		fmt.Fprintf(stderr, "naut auth %s takes a user's name and a role, e.g. naut auth %s alice operator\n\n%s", cmd, cmd, authUsage)
+		return 2
+	}
+	p, err := planUserGrant(*dir, *manifest, pos[0], pos[1], areas, cmd == "revoke")
+	if err == nil {
+		err = p.save()
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "naut auth %s: %v\n", cmd, err)
+		return 1
+	}
+	reportUserGrant(stderr, p)
+	if cmd == "grant" && !p.noop {
+		fmt.Fprintf(stderr, "Next: naut users add %s on the controller if %s has no password there yet (sudo on a box), and\n", p.name, p.name)
+	} else if !p.noop {
+		fmt.Fprint(stderr, "Next: ")
+	}
+	if !p.noop {
+		fmt.Fprintln(stderr, restartNote)
+	}
+	return 0
+}
+
+// reportUserGrant says what an edit of auth.users changed.
+func reportUserGrant(w io.Writer, p *userGrantEdit) {
+	switch {
+	case p.noop:
+		fmt.Fprintf(w, "%s: %s holds %s already: nothing changed\n", p.e.path, p.name, grantsText(p.was))
+	case len(p.want) == 0:
+		fmt.Fprintf(w, "%s: removed %s from auth.users (held %s)\n", p.e.path, p.name, grantsText(p.was))
+	default:
+		fmt.Fprintf(w, "%s: auth.users.%s = %s (was %s)\n", p.e.path, p.name, grantsText(p.want), grantsText(p.was))
+	}
 }

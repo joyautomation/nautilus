@@ -289,3 +289,30 @@ func TestUsersWiringRefusesAnUnauthenticatedWrite(t *testing.T) {
 		t.Errorf("akhan's token: %d %s, want 204", rec.Code, rec.Body)
 	}
 }
+
+// A password changed (or a user added) on the box a moment ago signs in at
+// once, before the next poll: a refused password re-reads the users file
+// first, and the sign-in looks again (#1574 review). A token issued a
+// moment ago works at once too.
+func TestANewPasswordAndTokenWorkAtOnce(t *testing.T) {
+	srv, _, path := patServer(t)
+	var tok string
+	if err := users.Update(path, "opsadmin", func(f *users.File) error {
+		if err := f.SetPassword("akhan", "brand-new-password"); err != nil {
+			return err
+		}
+		var err error
+		tok, _, err = f.NewToken("jsmith")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// no Run, no Reload: the misses read the file
+	rec := call(t, srv, "POST", "/api/signin", `{"name":"akhan","password":"brand-new-password"}`, fromLoopback, ownOrigin, asJSON)
+	if rec.Code != http.StatusOK {
+		t.Errorf("a password changed a moment ago: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(call(t, srv, "GET", "/api/me", "", bearer(tok)).Body.String(), `"principal":"user:jsmith"`) {
+		t.Error("a token issued a moment ago does not name its user")
+	}
+}
