@@ -65,3 +65,39 @@ END_PROGRAM`)
 		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// #1568: a FUNCTION argument takes an integer into a TIME as an FB input
+// does, read as milliseconds with the same warning, named and positional.
+// It used to be refused while PT := 5000 on a TON passed.
+func TestIntegerIntoTimeFunctionArgumentWarnsLikeAnInput(t *testing.T) {
+	got := lowerWarnings(t, `
+FUNCTION Twice : TIME
+VAR_INPUT p : TIME; END_VAR
+Twice := p + p;
+END_FUNCTION
+PROGRAM Main
+VAR n : DINT := 5; a : TIME; b : TIME; c : TIME; END_VAR
+a := Twice(p := 5000);
+b := Twice(n);
+c := Twice(T#5S);
+END_PROGRAM`)
+	want := []string{
+		"8:17: Twice input p: integer 5000 read as milliseconds where a TIME is expected; write T#5S",
+		"9:12: Twice input p: n (a DINT) read as milliseconds where a TIME is expected; write a T# literal, or TO_TIME(n) if milliseconds are meant",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	h, _, _ := scanN(t, `
+FUNCTION Twice : TIME
+VAR_INPUT p : TIME; END_VAR
+Twice := p + p;
+END_FUNCTION
+PROGRAM Main
+VAR_EXTERNAL a : TIME; END_VAR
+a := Twice(p := 5000);
+END_PROGRAM`, 1, nil)
+	if got := h.globals["a"].I; got != 10000 {
+		t.Errorf("Twice(p := 5000) = %d ms, want 10000", got)
+	}
+}

@@ -2183,9 +2183,12 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err))
 			}
 			v = coerce(v, def.Inputs[idx].Type)
-			if !assignable(def.Inputs[idx].Type, v.ExprType()) {
+			// An integer into a TIME is read as milliseconds with a
+			// warning, as an FB input takes it (#1568).
+			if !assignable(def.Inputs[idx].Type, v.ExprType()) && !intAsTime(def.Inputs[idx].Type, v.ExprType()) {
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: cannot pass %s as %s", def.Name, na.Name, v.ExprType(), def.Inputs[idx].Type))
 			}
+			l.warnIntAsTime(na.Value, def.Inputs[idx].Type, v, fmt.Sprintf("%s input %s", def.Name, def.Inputs[idx].Name))
 			if v, err = storeInput(def.Inputs[idx].Type, v, na.Value); err != nil {
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err))
 			}
@@ -2210,9 +2213,10 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err))
 			}
 			v = coerce(v, def.Inputs[i].Type)
-			if !assignable(def.Inputs[i].Type, v.ExprType()) {
+			if !assignable(def.Inputs[i].Type, v.ExprType()) && !intAsTime(def.Inputs[i].Type, v.ExprType()) {
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: cannot pass %s as %s", def.Name, i+1, v.ExprType(), def.Inputs[i].Type))
 			}
+			l.warnIntAsTime(a, def.Inputs[i].Type, v, fmt.Sprintf("%s input %s", def.Name, def.Inputs[i].Name))
 			if v, err = storeInput(def.Inputs[i].Type, v, a); err != nil {
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err))
 			}
