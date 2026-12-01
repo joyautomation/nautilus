@@ -23,8 +23,11 @@ claims:
       - go ./internal/hmibuild TestPWAWorkerClickOpensTheAlarmsAndActsOnNothing
       - go ./internal/hmibuild TestPWAWorkerTapOpensTheAckPage
     note: >-
-      Tested in a JavaScript harness of the worker; what a browser or an
-      installed app does with clients.openWindow is not tested.
+      Tested in a JavaScript harness of the worker. Run once on a real
+      Chrome 157 on Linux (2026-12-01): the tap, delivered by the desktop
+      notification daemon as the default action, opened a new window on the
+      ack page, which acknowledged nothing until Acknowledge was pressed.
+      Not run on Windows, Android or iOS, or from an installed app window.
 
   - id: PWA-004
     claim: >-

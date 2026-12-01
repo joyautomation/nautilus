@@ -130,9 +130,18 @@ taps a page there can acknowledge as you (unless the site sets
 `ack-from-notification: sign-in`).
 
 **What has been verified:** the controller's half against a fake push service
-that decrypts, and the worker and the card in Chromium. The ack-link tap
-(which link the worker takes, which window it opens) is tested in a
-JavaScript harness of the worker, not yet in a browser. Not yet on a real
-phone, a real push service, or iOS, Android and Windows. The controller
+that decrypts, and the worker and the card in Chromium. On a real **Chrome 157
+on Linux** (a fresh profile, over https): Chrome's own install dialog installed
+the app, the card subscribed through Google's push service, a raised alarm
+arrived as a real push and showed as `HIGH: <alarm name>`, tapping the
+notification opened a new window on the ack link's page with the alarm still
+unacknowledged, and pressing **Acknowledge** there acknowledged it (the audit
+trail records `alarm.ack` with `via: link`, `channel: push`). The tap was a
+desktop notification daemon's "default action" on the notification Chrome had
+handed it, so it was Chrome's own click path, not a synthetic event. On a
+Windows 11 machine, **Edge 145** subscribed through Windows' push service and
+the controller accepted the subscription; Edge showing the notification and its
+tap were not seen. Not yet on a real phone, Android, iOS, or an installed
+Windows app. The controller
 sends directly (not through `HTTPS_PROXY`) and refuses a push service that
 resolves to a private address unless `allow-hosts:` names it.

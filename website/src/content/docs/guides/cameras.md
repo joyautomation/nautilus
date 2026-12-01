@@ -251,10 +251,27 @@ the playlist and every segment, as a browser does (one 60-second window each, af
 | two streams watched | 7.6% of one core | 7.6% | 47 MB (peak 49 MB) |
 
 The second stream cost about 1.7 points of one core more than the first: well
-under a tenth of one core per stream at this size. The whole-board figure counts the
+under a tenth of one core per stream at this size.
+
+Measured again on the same board and kernel (6.6.157-rt79), with a controller
+built from the current source, and with **four streams at once**, the most a
+controller relays (one person may hold two, so two of the four were watched from
+the board itself over its loopback, which adds two small fetch loops to the
+whole-board figure):
+
+| | the controller process | whole board (both cores) | the process's memory |
+|---|---|---|---|
+| idle, no viewer | 1.8% of one core | 5.0% | 35 MB |
+| one stream watched | 5.9% of one core | 6.8% | 45 MB |
+| four streams watched | 12.3% of one core | 16.2% | 62 MB (peak 63 MB) |
+
+Four streams cost about 3 points of one core each. Available memory stayed above
+730 MB, the board has no swap, and every viewer received every segment. The source
+here was a stand-in RTSP server (an in-tree fake camera replaying a real 1280x720
+H.264 clip, 15 frames a second, about 1.7 Mbit/s), not a camera. The whole-board figure counts the
 kernel's network threads, which on a PREEMPT_RT kernel run as threads of their own.
-Treat it as one measurement of one board, not a guarantee: other bitrates, more cameras
-and slower links have not been measured, and a controller that is also running a
+Treat it as two measurements of one board, not a guarantee: other bitrates and
+slower links have not been measured, and a controller that is also running a
 real program was not measured either (the program here was an empty one).
 
 Starting `naut run` on such a board builds the screens first, and on these two cores
@@ -271,6 +288,16 @@ four minutes with no stall: the picture started within a few seconds, the buffer
 2 to 4 seconds, and the browser dropped 15 of 1703 frames. The meter read 1.7 to
 2.2 Mbit/s. That was a webcam behind a stand-in RTSP server, not an IP camera with
 its own: such a camera's address, credentials and quirks have not been tried.
+
+The kit's player was also run on a stand-in RTSP server (an in-tree fake camera
+replaying a real 1280x720 H.264 test-pattern clip) in Chrome 157 on Linux: the
+asset page's Watch live played it at 1280x720 for 55 seconds, dropping 3 of 379
+frames, with the meter at 2.1 Mbit/s. On the same project an alarm on the asset's
+equipment, with `snapshot-on-alarm: true` and a `snapshot-url` (a JPEG served by a
+local web server, not by the stand-in), kept a 44 KB still within a second,
+journalled as `camera.snapshot` against the alarm's occurrence, and the page then
+loaded it (journalled as `camera.snapshot-view`). Neither a real camera's own RTSP
+server nor a media server's has been tried.
 
 ### In the playground
 
