@@ -16,6 +16,7 @@ type Point struct {
 	Name   string // nautilus name: "Level", "Main.count"
 	Symbol string // Web API symbol: "\"Tags\".Level"
 	Type   string // IEC type: BOOL, INT, REAL, … (IECType)
+	Area   string // "DB", or a tag-table area; prices the read (Estimate)
 }
 
 // Poller reads the bound symbols into the values the runtime reads. It

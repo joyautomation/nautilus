@@ -30,6 +30,12 @@
 // 254); CHAR a one-character string. NOT modelled, and refused on write
 // as unsupported: TIME, LTIME, DATE, TOD, DT, LDT, DTL, arrays as a whole
 // and structs. Their JSON encoding on a real CPU is unverified until S2b.
+//
+// A top-level browse answers as the bench 1510SP (FW 3.1) did (#1500 PR4):
+// a data block (a top-level "struct") as datatype "datablock" with its
+// db_number, has_children only when it has members; a tag-table tag (a
+// Var with an Area) with its address and area. Nothing tells an instance
+// DB from a global one: the CPU says nothing either.
 package webapitest
 
 import (
@@ -62,6 +68,14 @@ type Var struct {
 	Value     any
 	ReadOnly  bool
 	MaxLength int // STRING/WSTRING; default 254
+	// DBNumber is a data block's number (a top-level "struct").
+	DBNumber int
+	// Area and Address make a top-level variable a tag-table tag: "I",
+	// "Q" or "M", and "%ID0".
+	Area, Address string
+	// Dims are an array's element counts per dimension (browse only; a
+	// read of the whole array is not modelled).
+	Dims []int
 }
 
 // DiagEntry is one diagnostic buffer entry in the fake.
@@ -128,6 +142,7 @@ type Server struct {
 	writeError    int            // when set, every PlcProgram.Write answers this code
 	browseError   int            // when set, every PlcProgram.Browse answers this code
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
+	onBrowse      func(sym string) int
 	holdWrite     *writeHold
 	delay         time.Duration  // SetDelay
 	conns         int            // Conns
@@ -302,6 +317,15 @@ func (s *Server) FailBrowseOf(sym string, code int) {
 		return
 	}
 	s.browseErrorOf[sym] = code
+}
+
+// OnBrowse calls f with every PlcProgram.Browse's symbol ("" for the top
+// level) before answering it; a nonzero code is answered instead. It runs
+// under the server's lock, so f must not call the server. nil clears it.
+func (s *Server) OnBrowse(f func(sym string) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onBrowse = f
 }
 
 // SetMode sets the CPU's operating mode ("run" or "stop") while the
@@ -650,6 +674,11 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 		if code := s.browseErrorOf[p.Var]; code != 0 {
 			return fail(code, "browse failed")
 		}
+		if s.onBrowse != nil {
+			if code := s.onBrowse(p.Var); code != 0 {
+				return fail(code, "browse failed")
+			}
+		}
 		return s.browse(resp, p.Var, p.Mode)
 	case "DiagnosticBuffer.Browse":
 		if !can("read_diagnostics") {
@@ -741,8 +770,25 @@ func (s *Server) browse(resp rpcResp, v, mode string) rpcResp {
 		if i := strings.LastIndex(sym, "."); i >= 0 {
 			name = sym[i+1:]
 		}
-		return map[string]any{"name": strings.Trim(name, `"`), "datatype": x.Datatype,
+		e := map[string]any{"name": strings.Trim(name, `"`), "datatype": x.Datatype,
 			"has_children": x.Datatype == "struct" && s.hasChildren(sym), "read_only": x.ReadOnly}
+		if !strings.Contains(sym, ".") { // top level: a data block or a tag-table tag
+			if x.Datatype == "struct" {
+				e["datatype"] = "datablock"
+				e["db_number"] = x.DBNumber
+			}
+			if x.Area != "" {
+				e["area"], e["address"] = x.Area, x.Address
+			}
+		}
+		if len(x.Dims) > 0 {
+			var dims []map[string]int
+			for _, n := range x.Dims {
+				dims = append(dims, map[string]int{"start_index": 0, "count": n})
+			}
+			e["array_dimensions"] = dims
+		}
+		return e
 	}
 	if mode == "var" {
 		x, found := s.Vars[v]

@@ -31,6 +31,8 @@ Usage:
   naut siemens serve --host <cpu> [flags]   serve the CPU on the nautilus runtime API
   naut siemens cert  --host <cpu>           print the CPU's certificate SHA-256, to pin
   naut siemens diag  --host <cpu> [flags]   read the CPU's diagnostic buffer
+  naut siemens import [flags]               browse a CPU into siemens_manifest.yaml + tags for the siemens driver
+  naut siemens tags <siemens_manifest.yaml> re-derive the tag file from a committed manifest
 
 See docs/design/siemens-ide.md.
 `
@@ -53,6 +55,10 @@ func runSiemens(args []string) int {
 		return runSiemensCert(args[1:])
 	case "diag":
 		return runSiemensDiag(args[1:])
+	case "import":
+		return runSiemensImport(args[1:])
+	case "tags":
+		return runSiemensTags(args[1:])
 	case "-h", "--help", "help":
 		fmt.Print(siemensUsage)
 		return 0

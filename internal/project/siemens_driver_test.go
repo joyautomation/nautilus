@@ -293,3 +293,56 @@ func TestSiemensRunTagForMatchesTheDriver(t *testing.T) {
 		}
 	}
 }
+
+// `naut siemens import` names the companions exactly as Load does: found
+// by host, by manifest, or as the only one, and for an unnamed driver.
+func TestSiemensDriverForAgreesWithLoad(t *testing.T) {
+	t.Setenv("NAUTILUS_SIEMENS_WEB_PASSWORD_NAUT", "pw")
+	for _, tc := range []struct {
+		name, host, manifest, project string
+	}{
+		{"by host", "192.0.2.10", "", "cpu1"},
+		{"by host and port", "192.0.2.10:443", "", "cpu1"},
+		{"by manifest", "", "siemens_manifest.yaml", "cpu1"},
+		{"the only one", "", "", "cpu1"},
+		{"unnamed", "192.0.2.10", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := siemensProject("192.0.2.10", "")
+			if tc.project == "" {
+				raw := strings.Replace(string(fsys["nautilus.yaml"].Data), "  name: cpu1\n", "", 1)
+				raw = strings.ReplaceAll(raw, "cpu1__", "siemens__")
+				fsys["nautilus.yaml"] = &fstest.MapFile{Data: []byte(raw)}
+				fsys["program.st"] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(string(fsys["program.st"].Data), "cpu1__", "siemens__"))}
+			}
+			p, err := Load(fsys, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			drv := p.Runtime.Driver.(*live.Driver)
+			d, err := SiemensDriverFor(fsys, "", tc.host, tc.manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Config == nil || d.Name != drv.Name() || d.Online != drv.OnlineTagName() || d.Run != drv.RunTagName() {
+				t.Errorf("import names %+v, Load names %s %s %s", d, drv.Name(), drv.OnlineTagName(), drv.RunTagName())
+			}
+		})
+	}
+	// A name Load must reduce to an identifier.
+	if d := SiemensNamed("plc-7 a"); d.Online != "plc_7_a__Online" || d.Run != "plc_7_a__Run" {
+		t.Errorf("SiemensNamed: %+v", d)
+	}
+	// Among several, host:port finds the one at that host.
+	two := fstest.MapFS{"nautilus.yaml": &fstest.MapFile{Data: []byte("name: x\ndrivers:\n  - { type: siemens, name: a, host: 192.0.2.10 }\n  - { type: siemens, name: b, host: 192.0.2.11 }\n")}}
+	if d, err := SiemensDriverFor(two, "", "192.0.2.11:443", ""); err != nil || d.Name != "b" {
+		t.Errorf("by host:port among several: %+v %v", d, err)
+	}
+	if d, err := SiemensDriverFor(two, "b", "192.0.2.10", ""); err != nil || d.Name != "b" || d.Config.Host != "192.0.2.11" {
+		t.Errorf("by name first: %+v %v", d, err)
+	}
+	d, err := SiemensDriverFor(fstest.MapFS{}, "", "h", "")
+	if err != nil || d.Config != nil || d.Online != "siemens__Online" || d.Run != "siemens__Run" {
+		t.Errorf("no project: %+v %v", d, err)
+	}
+}

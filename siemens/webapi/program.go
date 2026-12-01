@@ -10,8 +10,11 @@ import (
 
 // Var is one entry of a PlcProgram.Browse reply.
 type Var struct {
-	Name        string `json:"name"`
-	Address     string `json:"address,omitempty"`
+	Name    string `json:"name"`
+	Address string `json:"address,omitempty"`
+	// Area is a tag-table tag's memory area: "I", "Q" or "M". A data block
+	// has none; its Datatype is "datablock" (measured, FW 3.1).
+	Area        string `json:"area,omitempty"`
 	HasChildren bool   `json:"has_children,omitempty"`
 	DBNumber    int    `json:"db_number,omitempty"`
 	Datatype    string `json:"datatype,omitempty"` // "bool", "int", "real", "struct", …
