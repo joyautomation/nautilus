@@ -40,12 +40,13 @@ the editor draws it as a chart.
 | Qualifiers `L`, `D`, `SD`, `DS`, `SL` | the same, as timed associations: `D XV201A_Cmd(T#3S);`. Each association has its own timer; see [timed qualifiers](/languages/sfc/#action-qualifiers) | Today |
 | The IEC textual association `Detergent(D, T#3S);` | read as the same association as `D Detergent(T#3S);` | Today |
 | `SFCError` and step supervision (maximum step time) | `STEP Fill (MAXTIME := T#60S, ERROR := FillOverrun):` sets a retained `Fill.ERR` flag when the step stays active longer than the limit. It raises no alarm by itself; a transition or `ACTION` reads the flag. See [step supervision](/languages/sfc/#step-supervision) | Today |
-| Alternative branch priority | declaration order, first highest. Reordering gestures are planned | Today; gestures [#181](https://github.com/joyautomation/nautilus/issues/181) |
+| Alternative branch priority | declaration order, first highest. The editor draws a priority badge on each alternative branch, and the priority buttons or Alt+←/→ reorder them | Today, [#181](https://github.com/joyautomation/nautilus/issues/181) |
 | Numeric transition priority | not supported; declaration order is the only rule | Declined |
 | Transition conditions in LD, FBD or IL | not supported; a transition is an ST expression | Declined |
 | Action bodies in LD, FBD or IL | not supported; action bodies are ST | Declined |
 | Force a step or transition online | **Set Active Step** and **Fire Transition** on a running chart, once each, not held; see [Forcing](/guides/forcing/#sfc-set-a-step-fire-a-transition) | Today, [#192](https://github.com/joyautomation/nautilus/issues/192) |
-| Step names in the editor, new action, new POU | gestures to create an `ACTION` ([#182](https://github.com/joyautomation/nautilus/issues/182)) and a new empty POU ([#179](https://github.com/joyautomation/nautilus/issues/179)) | Planned |
+| New action in the editor | a double-click on an association whose action does not exist yet opens the ST-body editor and writes the `ACTION` | Today, [#182](https://github.com/joyautomation/nautilus/issues/182) |
+| New empty POU command | not available: `nautilus: Create Project…` scaffolds a project, and a new POU is a new file | Planned, [#179](https://github.com/joyautomation/nautilus/issues/179) |
 
 See the [SFC page](/languages/sfc/) for the semantics: one transition per
 scan from a snapshot, divergence and convergence, and how associations and
