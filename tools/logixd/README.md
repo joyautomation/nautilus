@@ -183,7 +183,7 @@ C:\dotnet10\dotnet.exe C:\logixd-bin\logixd.dll probe     # no port bound; exits
 or from anywhere:
 
 ```bash
-naut logix probe --agent http://host:8188 --token ...
+naut logix probe --agent http://host:8188 --token-file logixd.token
 ```
 
 A probe **always answers 200** — "the SDK is unusable" is the answer you
