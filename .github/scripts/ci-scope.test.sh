@@ -14,9 +14,10 @@ check() { # check <want output, \n-separated> <paths...>
   fi
 }
 # light <roots> <hmibuild> [lessons]
-light() { printf 'full=false\nexamples=%s\nhmibuild=%s\nlessons=%s\nextension=false\ne2e-all=false' "$1" "$2" "${3:-false}"; }
+# IMG=true before a call says the image scope (#1581) is expected on.
+light() { printf 'full=false\nexamples=%s\nhmibuild=%s\nlessons=%s\nextension=false\ne2e-all=false\nimage=%s' "$1" "$2" "${3:-false}" "${IMG:-false}"; }
 # full <roots> <hmibuild> [extension] [e2e-all, default: as extension] [lessons]
-full() { printf 'full=true\nexamples=%s\nhmibuild=%s\nlessons=%s\nextension=%s\ne2e-all=%s' "$1" "$2" "${5:-false}" "${3:-false}" "${4:-${3:-false}}"; }
+full() { printf 'full=true\nexamples=%s\nhmibuild=%s\nlessons=%s\nextension=%s\ne2e-all=%s\nimage=%s' "$1" "$2" "${5:-false}" "${3:-false}" "${4:-${3:-false}}" "${IMG:-false}"; }
 
 # The #747 shape: one Svelte line in an example HMI.
 check "$(light examples/plcnext-bench false)" examples/plcnext-bench/hmi/src/routes/+page.svelte
@@ -43,7 +44,7 @@ check "$(full '' false true false)" examples/lift-station/hmi/lib/motor.ld
 check "$(full '' false)" examples/lift-station/nautilus.yaml
 check "$(full '' false)" examples/batch-skid/screens/line.mimic.json
 check "$(full '' false)" README.md
-check "$(full '' false true)" .github/workflows/ci.yml
+check "$(IMG=true full '' false true)" .github/workflows/ci.yml
 check "$(full '' false)" go.mod
 check "$(full '' false)" playground/scripts/build.sh
 check "$(full '' false true)" hmi/src/lib/Tank.svelte
@@ -58,16 +59,27 @@ check "$(full '' false)" cmd/naut/main.go internal/lsp/server.go
 # they leave its macOS and Windows legs out (#916)...
 check "$(full '' false true false)" examples/new-project/main.ld
 check "$(full '' false true false)" examples/batch-skid/dosing.fbd examples/batch-skid/phases.sfc
-printf -v want 'full=false\nexamples=examples/lift-station\nhmibuild=true\nlessons=false\nextension=true\ne2e-all=false'
+printf -v want 'full=false\nexamples=examples/lift-station\nhmibuild=true\nlessons=false\nextension=true\ne2e-all=false\nimage=false'
 check "$want" examples/lift-station/hmi/src/lib/Rain.svelte
 # ...unless what the e2e does read changed alongside, in either order.
 check "$(full '' false true)" examples/new-project/main.ld tools/vscode-iec/src/e2e/suite.ts
 check "$(full '' false true)" hmi/src/lib/Tank.svelte examples/batch-skid/dosing.fbd
-printf -v want 'full=true\nexamples=examples/lift-station\nhmibuild=true\nlessons=false\nextension=true\ne2e-all=true'
+printf -v want 'full=true\nexamples=examples/lift-station\nhmibuild=true\nlessons=false\nextension=true\ne2e-all=true\nimage=false'
 check "$want" examples/lift-station/hmi/src/lib/Rain.svelte hmi-3d/src/lib/Scene.svelte
 check "$(light examples/lift-station true)" examples/lift-station/hmi/src/routes/+page.svelte
 # Nothing changed (or the diff failed): full, extension included.
-check "$(full '' false true)"
+check "$(IMG=true full '' false true)"
+
+# The runtime image's scope (#1581): its own inputs turn it on, whatever
+# else changed; nothing else does.
+check "$(IMG=true full '' false)" packaging/image/Dockerfile
+check "$(IMG=true full '' false)" packaging/image/smoke.sh cmd/naut/main.go
+check "$(IMG=true full '' false true)" .github/workflows/release.yml
+check "$(IMG=true full '' false)" .goreleaser.yaml
+check "$(full '' false true)" .github/workflows/race-nightly.yml
+check "$(full '' false)" packaging/plcnext/build.sh
+check "$(IMG=true full '' false true)" .github/workflows/release.yml hmi/src/lib/Tank.svelte
+check "$(light '' false)" website/src/content/docs/guides/deployment.md
 
 # e2e-all: a .github/ change runs the e2e's macOS and Windows legs only when
 # the e2e's own definition changed, judged against a base ci.yml. The cases

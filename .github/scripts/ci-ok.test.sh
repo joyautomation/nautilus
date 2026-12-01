@@ -30,6 +30,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full != 'false' && needs.changes.outputs.extension != 'false'
     runs-on: ubuntu-latest
+  img:
+    needs: changes
+    if: needs.changes.outputs.image != 'false'
+    runs-on: ubuntu-latest
   other-if:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -40,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
   ci-ok:
     if: always()
-    needs: [changes, always, heavy, ext, both, other-if]
+    needs: [changes, always, heavy, ext, both, img, other-if]
     runs-on: ubuntu-latest
 EOF
 
@@ -49,13 +53,13 @@ EOF
 # extension "" leaves that scope output out.
 needs() {
   local full=$1 ext=$2; shift 2
-  local j='{"changes":"success","always":"success","heavy":"success","ext":"success","both":"success","other-if":"success"}'
+  local j='{"changes":"success","always":"success","heavy":"success","ext":"success","both":"success","img":"success","other-if":"success"}'
   local kv
   for kv in "$@"; do j=$(jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' <<<"$j"); done
-  jq --arg full "$full" --arg ext "$ext" '
+  jq --arg full "$full" --arg ext "$ext" --arg img "${IMG-true}" '
     with_entries(select(.value != "-"))
     | with_entries(.value = {result: .value, outputs: {}})
-    | if has("changes") then .changes.outputs = ({full: $full, extension: $ext} | with_entries(select(.value != ""))) else . end' <<<"$j"
+    | if has("changes") then .changes.outputs = ({full: $full, extension: $ext, image: $img} | with_entries(select(.value != ""))) else . end' <<<"$j"
 }
 check() { # check pass|fail <label> <needs json>
   local want=$1 label=$2 got
@@ -77,6 +81,13 @@ check fail "heavy skipped though the scope said full"       "$(needs true true h
 check fail "ext skipped though the scope said extension"    "$(needs true true ext=$K)"
 check fail "both-gated job skipped though both said true"   "$(needs true true both=$K)"
 check fail "an always-run job skipped"                      "$(needs false false heavy=$K ext=$K both=$K always=$K)"
+# The runtime image's own scope output (#1581).
+check pass "image=false: the image job skipped"             "$(IMG=false needs true true img=$K)"
+check fail "image=true but the image job skipped"           "$(IMG=true needs true true img=$K)"
+check fail "no image output, the image job skipped"         "$(IMG= needs true true img=$K)"
+check fail "image garbled (False), the image job skipped"   "$(IMG=False needs true true img=$K)"
+check fail "full=false does not skip the image job"         "$(IMG=true needs false true heavy=$K img=$K)"
+check fail "the image job failed"                           "$(IMG=true needs true true img=failure)"
 check fail "a job skipped by a non-scope if"                "$(needs true true other-if=$K)"
 check fail "the scope job failed (its outputs say light)"   "$(needs false false changes=failure heavy=$K ext=$K both=$K)"
 check fail "the scope job was cancelled"                    "$(needs true true changes=cancelled)"

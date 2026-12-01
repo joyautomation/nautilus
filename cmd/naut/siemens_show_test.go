@@ -61,7 +61,13 @@ func TestSiemensShowOpensTheDeployedProject(t *testing.T) {
 	if code != 0 || strings.Contains(out, "opened ") || !strings.Contains(out, "Main [OB1], in the program blocks' root") || len(r.sessions()) != 1 {
 		t.Fatalf("second show: exit %d, sessions %d:\n%s", code, len(r.sessions()), out)
 	}
-	if got, want := r.fake.Shown(), []string{"nautilus/naut_main", "Main"}; !slices.Equal(got, want) {
+	// A data block reads [DB<n>], as compare and verify label it, not
+	// Openness's [GlobalDB<n>].
+	out, code = r.show("naut_Tags")
+	if code != 0 || !strings.Contains(out, "TIA Portal's editor shows naut_Tags [DB") || strings.Contains(out, "GlobalDB") {
+		t.Fatalf("show of a DB: exit %d:\n%s", code, out)
+	}
+	if got, want := r.fake.Shown(), []string{"nautilus/naut_main", "Main", "nautilus/naut_Tags"}; !slices.Equal(got, want) {
 		t.Fatalf("shown %v, want %v", got, want)
 	}
 	if out, code := r.verify(nil); code != 1 || !strings.Contains(out, "close it first") {

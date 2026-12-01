@@ -2120,14 +2120,16 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 		s.mu.Lock()
 		for _, n := range cur {
 			if s.pressLocked(n, work[n]) {
-				s.dropped++
+				s.dropped++ // DroppedEvents: the device card and status page show the count
 				pressed = append(pressed, n)
 			}
 		}
 		s.mu.Unlock()
-		if len(pressed) > 0 {
-			d.log.Warn("modbus: event command dropped: it waited for the connection past its timeout, and a trigger is never sent late",
-				"source", s.cfg.ID, "tags", pressed)
+		// One line per press, each naming its source and tag: an operator
+		// whose button did nothing finds out why, and which button.
+		for _, n := range pressed {
+			d.log.Warn("modbus: press dropped, line busy: the command waited for the shared connection past its timeout, and a trigger is never sent late",
+				"source", s.cfg.ID, "tag", n)
 		}
 		names := slices.DeleteFunc(rest(bi, ri, ci), func(n string) bool { return slices.Contains(pressed, n) })
 		drop(names, "the write waited for the connection and its time ran out, or the write gate closed meanwhile")

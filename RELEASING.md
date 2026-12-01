@@ -124,7 +124,24 @@ concurrency group, so a version bump's run can be replaced by a later push's.
 Each publish job therefore checks out the commit that set the version it is
 publishing (`.github/scripts/bump-commit.sh`, table-tested) before it
 builds, so what reaches npm, the Marketplace and Open VSX under a version is
-always the tree that version was bumped in, whichever run survives.
+always the tree that version was bumped in, whichever run survives. A
+package.json edit that keeps the version (a dependency bump) after the bump
+commit is NOT in that version's published package: it ships with the next bump.
+Runtime image (#1581): `release.yml`'s `image` job publishes
+`ghcr.io/joyautomation/naut` (linux/amd64 and linux/arm64) on every `v*`
+tag, built from the Release's own archives (`packaging/image/`), smoke-tested
+on both arches before the push. A stable tag pushes `vX.Y.Z`, plus `X.Y` when it is the highest patch of its
+minor and `latest` when it is the highest stable tag (v0.23.2 cut after
+v0.24.0 leaves `latest` on 0.24.x; the job fetches every tag to know); a prerelease pushes only its own tag (`packaging/image/tags.sh`,
+table-tested). After tagging: the job is green, then
+`docker buildx imagetools inspect ghcr.io/joyautomation/naut:vX.Y.Z` shows
+both platforms. The first push to a new package is private until its
+visibility is set to public once (GitHub: Packages, naut, Package settings),
+and linked to the repo through the `image.source` label. The base image is
+pinned by digest in `packaging/image/Dockerfile`; bump it on purpose. CI
+runs the same build without the push (the `image` job in `ci.yml`) only when
+`packaging/image/`, `release.yml`, `.goreleaser.yaml` or `ci.yml` change.
+A failed image job after a good Release: re-run it; it is idempotent.
 
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only

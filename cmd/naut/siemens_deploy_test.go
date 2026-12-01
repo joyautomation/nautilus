@@ -439,15 +439,31 @@ func TestSiemensDeployPlanListsForeignBlocks(t *testing.T) {
 	}
 	r.base = len(r.fake.Downloads())
 	p = plan(r)
-	if !strings.Contains(p, "  also loads, not nautilus's: the program blocks' root (1 block: Main [OB1])\n    not compared with the CPU before this download") {
-		t.Errorf("a deploy with no compare before the import:\n%s", p)
+	// The CPU compared equal to the last deploy: the plan says so beside
+	// "not compared with this project", not that nothing compared them
+	// (#1568).
+	if !strings.Contains(p, "  also loads, not nautilus's: the program blocks' root (1 block: Main [OB1])\n    the CPU compared equal to the last deploy d-") ||
+		!strings.Contains(p, "; these were not compared with this project before the download") ||
+		strings.Contains(p, "not compared with the CPU before this download") {
+		t.Errorf("a deploy after one the CPU still compares equal to:\n%s", p)
 	}
-
 	r.fake.OmitForeign = true
 	p = plan(r)
 	if !strings.Contains(p, "other program blocks: this agent does not report the blocks outside group nautilus, which the download loads too (an agent older than #1326)") ||
 		strings.Contains(p, "also loads") {
 		t.Errorf("an agent that reports no foreign list:\n%s", p)
+	}
+	r.fake.OmitForeign = false
+
+	// Changed outside nautilus since: accepted, and then nothing compared
+	// these blocks with the CPU.
+	r.fake.LoadOutside(deployCPU)
+	out, code := r.run("", false, "--download", "--accept-outside-changes")
+	if code != 1 || !strings.Contains(out, "PLAN") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if p = out[strings.Index(out, "PLAN"):]; !strings.Contains(p, "  also loads, not nautilus's: the program blocks' root (1 block: Main [OB1])\n    not compared with the CPU before this download") {
+		t.Errorf("a deploy after the CPU changed outside nautilus:\n%s", p)
 	}
 }
 

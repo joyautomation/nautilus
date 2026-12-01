@@ -195,6 +195,12 @@ type binder struct {
 // emptyProgram is the runtime's program: the CPU runs the logic.
 const emptyProgram = "PROGRAM Siemens\nEND_PROGRAM\n"
 
+// DefaultTagsDB is the root New browses when Options.Roots is empty: the
+// writer's tags DB under the default block prefix. cmd/naut's tests pin
+// it to project.DefaultSiemensBlockPrefix, which this package may not
+// import.
+const DefaultTagsDB = "naut_Tags"
+
 // New browses the roots and builds the facade. It does not start polling;
 // Run does. The browse is the one step that must reach the CPU up front,
 // because the tag set comes from it.
@@ -206,7 +212,7 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		o.Log = slog.Default()
 	}
 	if len(o.Roots) == 0 {
-		o.Roots = []Root{{DB: "naut_Tags"}} // the writer's default block prefix
+		o.Roots = []Root{{DB: DefaultTagsDB}}
 	}
 	if o.Poll <= 0 {
 		o.Poll = 250 * time.Millisecond

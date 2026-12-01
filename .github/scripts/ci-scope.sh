@@ -42,6 +42,13 @@
 #                       missing or a file that does not parse counts as
 #                       changed.
 #
+#   image=true|false    the official runtime image's inputs changed (#1581):
+#                       packaging/image/, the release workflow, the
+#                       GoReleaser config, or ci.yml (the image job's own
+#                       definition). Independent of full: it only decides
+#                       whether CI's image job (a snapshot build, both
+#                       arches, an arm64 smoke under QEMU) runs.
+#
 # The light list is paths no Go test, embed or naut binary reads, found by
 # grepping the tests and by changing one file per area with a warm test
 # cache and watching which packages re-ran. Anything not on it, an empty
@@ -67,6 +74,7 @@ hmibuild=false
 lessons=false
 extension=false
 e2eall=false
+image=false
 roots=()
 # e2e_unchanged: the e2e's definition is the same at the base and the head,
 # compared parsed (so comments and layout do not count).
@@ -89,6 +97,9 @@ add_root() {
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   any=true
+  case "$path" in
+    packaging/image/*|.github/workflows/release.yml|.github/workflows/ci.yml|.goreleaser.yaml|.goreleaser.yml) image=true ;;
+  esac
   case "$path" in
     tools/vscode-iec/*|hmi/*|hmi-3d/*) extension=true; e2eall=true ;;
     .github/*)
@@ -119,10 +130,11 @@ while IFS= read -r path; do
       full=true ;;
   esac
 done
-if [ "$any" != true ]; then full=true; extension=true; e2eall=true; fi
+if [ "$any" != true ]; then full=true; extension=true; e2eall=true; image=true; fi
 echo "full=$full"
 echo "examples=${roots[*]+"${roots[*]}"}"
 echo "hmibuild=$hmibuild"
 echo "lessons=$lessons"
 echo "extension=$extension"
 echo "e2e-all=$e2eall"
+echo "image=$image"

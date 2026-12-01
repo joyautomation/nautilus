@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strconv"
@@ -425,6 +426,14 @@ func (w *writer) writeOne(p *pou, s site) *pouFile {
 		}
 	}
 	ok := len(w.diags) == mark && pw.block(header, footer, p.vbs, p.stmts)
+	if ok && p.kind != kindFC && !bytes.Contains(pw.fb, []byte("\n   VAR")) {
+		// Measured on TIA (#1305 B1 bench window): an FB whose interface
+		// is empty fails its import, "A structure without components is
+		// not allowed", and nothing is downloaded.
+		pw.gap("siemens/var", p.lineOf(), gapOther, "a FUNCTION_BLOCK with no inputs, outputs, in-outs or statics",
+			"TIA refuses an FB whose interface is empty (VAR_EXTERNAL names the tags DB, not the FB's own); declare one variable in it for now")
+		ok = false
+	}
 	for i := mark; i < len(w.diags); i++ {
 		w.diags[i] = pw.relocate(w.diags[i])
 	}

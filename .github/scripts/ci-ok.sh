@@ -12,7 +12,7 @@
 #   - success passes; failure, cancelled or anything else fails.
 #   - skipped passes only when the job's `if:` is, or &&-contains, the exact
 #     scope gate `needs.changes.outputs.full != 'false'` (or the same for
-#     `extension`) and the scope said "false" for it. An `if:` with `||`, any
+#     `extension` or `image`) and the scope said "false" for it. An `if:` with `||`, any
 #     other `if:`, or none, must never be skipped.
 #   - a job missing from the gate's needs fails ("add it to ci-ok's needs").
 #   - a job with `continue-on-error: true` (the literal, at job level) is
@@ -49,6 +49,7 @@ verdict=$(jq -r --argjson needs "$needs" --arg self "$self" '
   ($needs.changes.result // "missing") as $scope
   | ($needs.changes.outputs.full // "") as $full
   | ($needs.changes.outputs.extension // "") as $ext
+  | ($needs.changes.outputs.image // "") as $img
   | [ if $scope == "success"
       then {ok: true, msg: "✓ changes (scope: full=\($full) extension=\($ext))"}
       else {ok: false, msg: "✗ changes: \($scope) (the scope job must succeed; without it no skip can be trusted)"} end ]
@@ -63,6 +64,7 @@ verdict=$(jq -r --argjson needs "$needs" --arg self "$self" '
               (if $job | has("if") then $job.if | terms else [] end) as $t
               | if has_gate($t; "full") and $full == "false" then {ok: true, msg: "✓ \($id): skipped (scope: full=false)"}
                 elif has_gate($t; "extension") and $ext == "false" then {ok: true, msg: "✓ \($id): skipped (scope: extension=false)"}
+                elif has_gate($t; "image") and $img == "false" then {ok: true, msg: "✓ \($id): skipped (scope: image=false)"}
                 else {ok: false, msg: "✗ \($id): skipped, but the scope did not skip it (if: \($job.if // "none"))"} end
             elif $r == "missing" then {ok: false, msg: "✗ \($id): not among ci-ok'"'"'s needs: add it there"}
             else {ok: false, msg: "✗ \($id): \($r)"} end
