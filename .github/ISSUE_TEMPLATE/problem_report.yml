@@ -1,0 +1,38 @@
+name: Problem report (from naut report)
+description: A report made by `naut report`, with project and site names already replaced. Opened from the link it prints.
+labels: [bug, user-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. `naut report` replaced the project's names, hosts, users and addresses with placeholders such as `<tag1>`; read the report below once more before you submit it. To send it privately instead, e-mail the report file to contact@joyautomation.com.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Filled in by `naut report`. If it says it was cut short, attach the nautilus-report file it wrote.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you were doing
+      placeholder: |
+        1. naut ...
+        2. ...
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead

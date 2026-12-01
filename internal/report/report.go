@@ -249,3 +249,25 @@ func osRelease(v string) string {
 	}
 	return id
 }
+
+// rePlaced finds what Scrubber.Text put in place of something, as Markdown
+// carries it: a placeholder escaped in a table cell (&lt;tag1&gt;), one
+// raw in the errors block (<tag1>), or quoted text ("…").
+var rePlaced = regexp.MustCompile(`&lt;([a-z]{1,12}[0-9]*)&gt;|<([a-z]{1,12}[0-9]*)>|"…"`)
+
+// Preview is Markdown for a person to read before sending it: every span
+// the scrubber replaced is passed through mark (a terminal shows it in
+// reverse video), so nothing replaced reads as the person's own text. A
+// placeholder is given to mark as it reads, <tag1>, never escaped.
+func (x Safe) Preview(mark func(string) string) string {
+	return rePlaced.ReplaceAllStringFunc(x.Markdown(), func(m string) string {
+		sub := rePlaced.FindStringSubmatch(m)
+		switch {
+		case sub[1] != "":
+			return mark("<" + sub[1] + ">")
+		case sub[2] != "":
+			return mark("<" + sub[2] + ">")
+		}
+		return mark(m)
+	})
+}

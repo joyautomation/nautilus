@@ -60,3 +60,11 @@ in the repository, with tests that fail if a report ever carries more.
 The playground itself runs entirely in your browser. Nothing you build in it
 leaves the browser unless you press Share, which saves the project on this site
 so a link can open it.
+
+## The `naut` command line
+
+`naut` and the controllers it builds send no telemetry and no error reports
+of their own. `naut report` makes a
+problem report on your machine, with your project's names replaced, and
+sends nothing: you read it, then send it yourself, as a GitHub issue or by
+e-mail. See [Report a problem](/guides/problem-reports/).

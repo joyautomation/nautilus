@@ -142,6 +142,7 @@ export default defineConfig({
             { slug: 'guides/deployment' },
             { slug: 'guides/auth' },
             { slug: 'guides/audit-trail' },
+            { slug: 'guides/problem-reports' },
             { slug: 'guides/real-time' },
             { slug: 'guides/redundancy' },
           ],

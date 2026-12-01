@@ -147,6 +147,9 @@ Usage:
                           (used by the VS Code FBD preview).
   naut sfc check <f>  Parse a .sfc file and run its structural checks
                           (early — see "naut sfc" for details).
+  naut report         A problem report to send us: naut check, refusal
+                          counts and piped-in errors, every name replaced;
+                          shown, written to a file, never sent by itself.
   naut version        Print version.
 `
 
@@ -282,6 +285,8 @@ func main() {
 		os.Exit(runLD(os.Args[2:]))
 	case "sfc":
 		os.Exit(runSFC(os.Args[2:]))
+	case "report":
+		os.Exit(runReport(os.Args[2:]))
 	case "version", "--version", "-v":
 		fmt.Println("nautilus", lsp.Version)
 	case "help", "--help", "-h":
