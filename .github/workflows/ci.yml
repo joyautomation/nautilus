@@ -67,6 +67,8 @@ jobs:
       # (website-only) PR runs it too; the real-Chrome one is in the playground job.
       - name: the error reporter's scrubber passes its own test
         run: node --test website/src/errors/scrub.test.mjs
+      - name: bump-commit.sh (publish.yml pins to the commit that set a version) passes its own test
+        run: .github/scripts/bump-commit.test.sh
       - name: the rig-test list is sound (naut-rig-tests.txt)
         run: .github/scripts/naut-rig.test.sh
       - name: merge-cover passes its own table test

@@ -119,6 +119,13 @@ release then ships the vote protocol, and every later version must read its
 frames, so a redundant pair's rolling upgrade keeps a leader and pages
 nobody (design, "Wire"; #1436).
 
+publish.yml pins to the bump (#1578): GitHub keeps one pending run per
+concurrency group, so a version bump's run can be replaced by a later push's.
+Each publish job therefore checks out the commit that set the version it is
+publishing (`.github/scripts/bump-commit.sh`, table-tested) before it
+builds, so what reaches npm, the Marketplace and Open VSX under a version is
+always the tree that version was bumped in, whichever run survives.
+
 Patch releases (v0.23.1, 2026-11-30): cut from the minor's tag, not from
 main. Push the tag's commit as `release/v0.23.x`, cherry-pick (`-x`) only
 the named fixes on a branch off it, and open a draft PR into
