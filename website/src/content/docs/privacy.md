@@ -32,7 +32,11 @@ you have to tell us. No third party receives it.
 - your browser and operating system name and version;
 - the site's build, and whether the error came from the docs or the playground;
 - for the playground's engine, which of three things happened: it failed to
-  start, it stopped, or its screen builder failed.
+  start, it stopped, or its screen builder failed. When it stopped, the report
+  keeps the cause only when Go's runtime wrote it (an index out of range, say),
+  never a message that could name something in your project. A link that names
+  no project, or one that cannot be loaded, is never reported: what you typed
+  stays yours.
 
 **A report never contains:**
 

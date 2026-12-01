@@ -17,6 +17,25 @@ const STDERR_TAIL = 4096;
 // A whole line naming why Go stopped.
 const CAUSE = /(^|\n)(panic|fatal error): [^\n]*\n/;
 
+// Go's own runtime failures, which name no project: what a report may keep
+// of a stop's cause. Any other cause (a panic naut raised itself, or a last
+// log line) may name a tag, a file or a device, so a report says only that
+// it was withheld (#1600); the page itself still shows all of it.
+const RUNTIME_CAUSE = /^(panic: runtime error: |panic: assignment to entry in nil map$|panic: interface conversion: |fatal error: |RuntimeError: )/;
+
+/**
+ * A stop's message as the site's error reporter may send it: the exit code,
+ * and the cause only when Go's runtime wrote it.
+ * @param {string} message  an exitMessage()
+ */
+export function publicExitMessage(message) {
+	const m = /^(naut\.wasm stopped(?: \(exit code -?\d+\))?)(?:: (.*))?$/s.exec(String(message || ''));
+	if (!m) return 'naut.wasm stopped';
+	if (!m[2]) return m[1];
+	if (RUNTIME_CAUSE.test(m[2])) return `${m[1]}: ${m[2]}`;
+	return `${m[1]}: ${m[2].startsWith('panic: ') ? 'panic' : 'cause'} withheld (it may name the project)`;
+}
+
 /**
  * What a stop of naut.wasm says: its exit code, and the line that names the
  * cause (Go's "panic: …" or "fatal error: …", else the module's own trap).

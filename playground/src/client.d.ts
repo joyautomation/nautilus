@@ -84,5 +84,8 @@ export declare class Playground {
 /** The file:// URI the language server knows a project file by. */
 export declare function fileUri(rel: string): string;
 
+/** A stop's message as the error reporter may send it: the cause only when Go's runtime wrote it. */
+export declare function publicExitMessage(message: string): string;
+
 /** The message a stop of naut.wasm rejects with: its exit code and the line naming the cause. */
 export declare function exitMessage(m: { code?: number | null; error?: string }, stderr: string): string;

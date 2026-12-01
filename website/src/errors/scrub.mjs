@@ -86,6 +86,12 @@ function ctx(c, keys) {
 /** The SDK's beforeSend: the event to send, or null to send nothing. */
 export function scrubEvent(event, { base = 'http://invalid.invalid/', userAgent } = {}) {
 	if (!event || typeof event !== 'object') return null;
+	// A stop of the playground's engine is reported once, by the page, with
+	// its kind and a message it chose (#1600). The same error reaching the
+	// SDK any other way (a call it failed, left unhandled) carries the raw
+	// panic line: never sent.
+	const types = (event.exception?.values || []).map((v) => v && v.type);
+	if (types.includes('NautWasmExit') && event.tags?.kind !== 'wasm-exit') return null;
 	const out = pick(event, ['event_id', 'timestamp', 'platform', 'level', 'release', 'environment']);
 	if (event.sdk) out.sdk = pick(event.sdk, ['name', 'version']);
 	if (event.exception?.values) out.exception = { values: event.exception.values.map((v) => exceptionValue(v, base)) };

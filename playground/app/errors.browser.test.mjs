@@ -43,6 +43,8 @@ const page = (script) => `<!doctype html><meta charset=utf-8><title>t</title>
 // extension's frameless rejection.
 setTimeout(() => { const c = new Error('Canceled'); c.name = 'Canceled'; throw c; }, 350);
 setTimeout(() => { Promise.reject(new Error('Could not establish connection. runtime.sendMessage: Tab not found')); }, 400);
+// A call the engine's stop failed, left unhandled: the raw panic line, never sent.
+setTimeout(() => { const s = new Error('naut.wasm stopped (exit code 2): panic: ${SECRET}'); s.name = 'NautWasmExit'; Promise.reject(s); }, 450);
 console.log('${SECRET} on the console');
 document.getElementById('b').click();
 fetch('/ping?token=${SECRET}').catch(() => {});
@@ -134,6 +136,7 @@ test('with a DSN: only error events are sent, scrubbed to path, stack and browse
 	assert.equal(own('wasm-exit')?.exception.values[0].value, 'naut.wasm stopped (exit code 2): panic: queued before the reporter', 'a failure queued before the reporter loaded is sent');
 	assert.equal(own('wasm-exit').exception.values[0].type, 'NautWasmExit');
 	assert.deepEqual(own('wasm-exit').tags, { app: 'docs', kind: 'wasm-exit' });
+	assert.equal(events.filter((e) => e.exception?.values?.[0]?.type === 'NautWasmExit').length, 1, 'the stray stop is not sent');
 	assert.equal(own('hmi-worker')?.exception.values[0].value, 'the screen builder could not be started', 'a failure pushed after it loaded is sent');
 	const values = events.map((e) => e.exception?.values?.[0]?.value ?? '');
 	assert.ok(!values.some((v) => /^Canceled$|runtime\.sendMessage/.test(v)), `noise was filtered: ${JSON.stringify(values)}`);

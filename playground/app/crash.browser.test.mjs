@@ -22,8 +22,10 @@ import { Browser } from '../../tools/vscode-iec/webview-ui/gesture-harness/cdp.m
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css' };
 
-// Two engines that panic: one while starting, one after it said it was
-// ready (it sets the version the worker reads, then panics a few seconds on).
+// Two engines that panic: one while starting, with a message of its own
+// (what naut's own panics may carry: a report withholds it), and one after
+// it said it was ready (it sets the version the worker reads), a few
+// seconds on, with a Go runtime error (a report keeps that).
 const PROGRAMS = {
 	starting: 'package main\n\nfunc main() { panic("engine broke while starting") }\n',
 	started: `package main
@@ -37,7 +39,9 @@ func main() {
 	js.Global().Set("nautilus", js.ValueOf(map[string]any{"version": "crash-test"}))
 	js.Global().Call("onNautilusReady")
 	time.Sleep(4 * time.Second)
-	panic("engine broke after starting")
+	xs := make([]int, 3)
+	i := 3
+	xs[i] = 1
 }
 `
 };
@@ -92,7 +96,8 @@ test('a panic while naut.wasm starts fails the start with the panic line', { tim
 		assert.equal(last.text, 'The playground could not start: naut.wasm stopped (exit code 2): panic: engine broke while starting');
 		// What the site's error reporter would send (#1600): on this host it
 		// is not loaded, so the page's list is left as it was pushed.
-		assert.deepEqual(JSON.parse(await b.eval('JSON.stringify(window.nautilusErrors)')), [{ kind: 'wasm-exit', message: 'naut.wasm stopped (exit code 2): panic: engine broke while starting' }]);
+		// The page shows the panic's own text; a report only says it was one.
+		assert.deepEqual(JSON.parse(await b.eval('JSON.stringify(window.nautilusErrors)')), [{ kind: 'wasm-exit', message: 'naut.wasm stopped (exit code 2): panic withheld (it may name the project)' }]);
 	} finally {
 		await b.close();
 	}
@@ -103,7 +108,7 @@ test('a panic after naut.wasm started is queued for the error reporter', { timeo
 	const b = await Browser.launch();
 	try {
 		await b.navigate(`${base}/app/?example=lift-station`);
-		const want = { kind: 'wasm-exit', message: 'naut.wasm stopped (exit code 2): panic: engine broke after starting' };
+		const want = { kind: 'wasm-exit', message: 'naut.wasm stopped (exit code 2): panic: runtime error: index out of range [3] with length 3' };
 		const deadline = Date.now() + 60000;
 		let got = null;
 		while (Date.now() < deadline) {
@@ -116,6 +121,30 @@ test('a panic after naut.wasm started is queued for the error reporter', { timeo
 		await new Promise((r) => setTimeout(r, 3000));
 		got = JSON.parse(await b.eval('JSON.stringify(window.nautilusErrors)'));
 		assert.equal(got.filter((r) => r.kind === 'wasm-exit').length, 1, `queued once: ${JSON.stringify(got)}`);
+	} finally {
+		serving = 'starting';
+		await b.close();
+	}
+});
+
+test("a link that names no project fails the start and reports nothing: its text is the visitor's", { timeout: 180000 }, async () => {
+	serving = 'started';
+	const b = await Browser.launch();
+	try {
+		await b.navigate(`${base}/app/?example=CANARY-site-pump-station`);
+		const splash = `(() => { const s = document.getElementById('splash'); return s ? JSON.stringify({ failed: s.classList.contains('failed'), text: s.querySelector('p').textContent }) : null })()`;
+		const deadline = Date.now() + 60000;
+		let last = null;
+		while (Date.now() < deadline) {
+			last = JSON.parse((await b.eval(splash)) || 'null');
+			if (last?.failed) break;
+			await new Promise((r) => setTimeout(r, 250));
+		}
+		assert.equal(last?.text, 'The playground could not start: no example named "CANARY-site-pump-station"');
+		// Past the engine's own stop too (4 s after it started): the start had
+		// already failed, so nothing listens, and nothing is queued.
+		await new Promise((r) => setTimeout(r, 6000));
+		assert.equal(await b.eval('JSON.stringify(window.nautilusErrors ?? null)'), 'null');
 	} finally {
 		serving = 'starting';
 		await b.close();
