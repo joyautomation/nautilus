@@ -265,7 +265,7 @@ whole-board figure):
 | one stream watched | 5.9% of one core | 6.8% | 45 MB |
 | four streams watched | 12.3% of one core | 16.2% | 62 MB (peak 63 MB) |
 
-Four streams cost about 3 points of one core each. Available memory stayed above
+Four streams cost about 2.5 points of one core each, over idle. Available memory stayed above
 730 MB, the board has no swap, and every viewer received every segment. The source
 here was a stand-in RTSP server (an in-tree fake camera replaying a real 1280x720
 H.264 clip, 15 frames a second, about 1.7 Mbit/s), not a camera. The whole-board figure counts the
@@ -291,10 +291,10 @@ its own: such a camera's address, credentials and quirks have not been tried.
 
 The kit's player was also run on a stand-in RTSP server (an in-tree fake camera
 replaying a real 1280x720 H.264 test-pattern clip) in Chrome 157 on Linux: the
-asset page's Watch live played it at 1280x720 for 55 seconds, dropping 3 of 379
-frames, with the meter at 2.1 Mbit/s. On the same project an alarm on the asset's
+asset page's Watch live played it at 1280x720 for 55 seconds, dropping 3 of the 379
+frames it was given (the stand-in's pacing was not exact, so the frame rate is not a result), with the meter at 2.1 Mbit/s. On the same project an alarm on the asset's
 equipment, with `snapshot-on-alarm: true` and a `snapshot-url` (a JPEG served by a
-local web server, not by the stand-in), kept a 44 KB still within a second,
+local web server, not by the stand-in), kept a 44 KB still at the moment the alarm activated,
 journalled as `camera.snapshot` against the alarm's occurrence, and the page then
 loaded it (journalled as `camera.snapshot-view`). Neither a real camera's own RTSP
 server nor a media server's has been tried.

@@ -506,7 +506,9 @@ claims:
       Mbit/s, one and two streams watched, a 60-second window each; repeated
       2026-12-01 with idle, one and four streams (two of the four viewers on the
       board's own loopback, the two-streams-a-person cap), against a stand-in
-      RTSP server (an in-tree fake camera replaying a real 720p H.264 clip).
+      RTSP server (an in-tree fake camera replaying a real 720p H.264 clip; not a
+      camera). Process figures: idle 1.8% of one core / 35 MB, one stream 5.9% /
+      45 MB, four streams 12.3% / 62 MB; whole board (both cores) 16.2% at four.
     source: "#what-the-cpu-cost-is"
     tests: []
     note: >-

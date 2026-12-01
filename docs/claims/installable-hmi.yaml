@@ -27,7 +27,8 @@ claims:
       Chrome 157 on Linux (2026-12-01): the tap, delivered by the desktop
       notification daemon as the default action, opened a new window on the
       ack page, which acknowledged nothing until Acknowledge was pressed.
-      Not run on Windows, Android or iOS, or from an installed app window.
+      Windows: Edge subscribed only (display and tap not seen); not run on
+      Android or iOS, or from an installed app window.
 
   - id: PWA-004
     claim: >-
