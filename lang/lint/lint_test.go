@@ -108,6 +108,23 @@ END_PROGRAM
 	if len(got) != 1 || got[0].Line != 7 {
 		t.Errorf("want rung one allowed and rung two reported, got %v", got)
 	}
+	// The line after the RUNG line, inside the header comment (comments
+	// nest): still the header.
+	nested := strings.Replace(src, "  RUNG one (* the vendor's trip point,\n              kept as imported *) (* @allow LD006 *)",
+		"  RUNG one (* the vendor's trip point,\n              (* @allow LD006 *) kept as imported *)", 1)
+	if nested == src {
+		t.Fatal("test source not rewritten")
+	}
+	got = Filter(nested, Defaults(), []Finding{{Rule: "LD006", Line: 5}, {Rule: "LD006", Line: 7}})
+	if len(got) != 1 || got[0].Line != 7 {
+		t.Errorf("nested in the header: want rung one allowed and rung two reported, got %v", got)
+	}
+	// On its own line below the header it is not in the header, with a
+	// one-line header comment or a longer one: the POU's.
+	below := strings.Replace(src, " (* @allow LD006 *)\n", "\n  (* @allow LD006 *)\n", 1)
+	if got := Filter(below, Defaults(), []Finding{{Rule: "LD006", Line: 6}, {Rule: "LD006", Line: 8}}); len(got) != 0 {
+		t.Errorf("below the header: want the POU covered, got %v", got)
+	}
 }
 
 func TestIsPragma(t *testing.T) {

@@ -131,6 +131,11 @@ that rung only:
     GT(Level, 95.0) ( Trip )
 ```
 
+The header is the `RUNG` line and, when its comment runs over several
+lines, every line of that comment: a pragma after the comment on its last
+line, or nested inside it, is still that rung's. One on a line of its own
+below the header covers the POU.
+
 The rule IDs come first, separated by spaces or commas. A colon, or the
 first word that is not shaped like a rule ID, ends the list and starts the
 reason. An ID that is not a rule, such as a typo (`LD0O5`), switches
