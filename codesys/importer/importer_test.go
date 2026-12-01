@@ -475,3 +475,125 @@ func TestSchedulingEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func pouDoc(t *testing.T, types, pous, globals string) *Project {
+	t.Helper()
+	doc := `<project xmlns="` + plcopen.Namespace + `" xmlns:xhtml="http://www.w3.org/1999/xhtml"><types><dataTypes>` + types + `</dataTypes><pous>` + pous + `</pous></types><instances><configurations><configuration name="C"><resource name="R">` + globals + `</resource></configuration></configurations></instances></project>`
+	f, err := plcopen.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Import(f, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func stPOU(name, kind, iface, body string) string {
+	return `<pou name="` + name + `" pouType="` + kind + `"><interface>` + iface + `</interface><body><ST><xhtml:p><![CDATA[` + body + `]]></xhtml:p></ST></body></pou>`
+}
+
+func TestEnumInitIsWrittenTypeHashMember(t *testing.T) {
+	p := pouDoc(t, `<dataType name="Mode"><baseType><enum><values><value name="Off"/><value name="On"/></values></enum></baseType></dataType>`,
+		stPOU("Main", "program", `<localVars><variable name="m"><type><derived name="Mode"/></type><initialValue><simpleValue value="Mode.On"/></initialValue></variable></localVars>`, ";"), "")
+	if got := string(p.Files["Main.st"]); !strings.Contains(got, "m : Mode := Mode#On;") {
+		t.Errorf("Main.st:\n%s", got)
+	}
+}
+
+func TestPOUsUsingAFunctionBlockThatIsNotImportedAreRefused(t *testing.T) {
+	p := pouDoc(t, "",
+		stPOU("Good", "functionBlock", "", ";")+
+			`<pou name="Ld" pouType="functionBlock"><interface/><body><LD/></body></pou>`+
+			stPOU("UsesLd", "functionBlock", `<localVars><variable name="l"><type><derived name="Ld"/></type></variable></localVars>`, ";")+
+			stPOU("UsesUsesLd", "program", `<localVars><variable name="u"><type><derived name="UsesLd"/></type></variable><variable name="g"><type><derived name="Good"/></type></variable></localVars>`, ";"), "")
+	if p.Imported != 1 || p.Files["lib/Good.st"] == nil {
+		t.Errorf("imported %d: %v", p.Imported, p.Notes)
+	}
+	for _, w := range []struct{ owner, text string }{
+		{"UsesLd.l", "Ld is a function block that is not imported"},
+		{"UsesUsesLd.u", "UsesLd is a function block that is not imported"},
+	} {
+		if !noteWith(p, w.owner, "type", w.text) {
+			t.Errorf("no note %q for %s: %v", w.text, w.owner, p.Notes)
+		}
+	}
+}
+
+func TestFileNamesNeverClobber(t *testing.T) {
+	p := pouDoc(t, "",
+		stPOU("Fb1", "program", "", ";")+stPOU("fb1", "program", "", ";")+stPOU("zed", "program", "", ";")+stPOU("Zed", "program", "", ";")+
+			stPOU("codesys_types", "function", `<returnType><INT/></returnType>`, "codesys_types := 1;")+
+			stPOU("CON", "program", "", ";"), "")
+	for _, want := range []string{"Fb1.st", "fb1_2.st", "zed.st", "Zed_2.st", "lib/codesys_types_2.st", "CON_2.st"} {
+		if p.Files[want] == nil {
+			t.Errorf("no %s in %v", want, keys(p.Files))
+		}
+	}
+	if p.Files["lib/codesys_types.st"] != nil {
+		t.Errorf("a function overwrote the generated types file")
+	}
+	if p.Imported != 6 || !noteWith(p, "fb1", "rename", "written as fb1_2.st") {
+		t.Errorf("imported %d: %v", p.Imported, p.Notes)
+	}
+}
+
+func keys(m map[string][]byte) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func TestManifestNameIsSanitised(t *testing.T) {
+	f, _ := plcopen.Parse([]byte(`<project xmlns="` + plcopen.Namespace + `"><contentHeader name="My Plant: 1&#10;evil: 1"/><types><dataTypes/><pous/></types></project>`))
+	for _, name := range []string{"", "x\nevil: 1\ntasks: []"} {
+		p, _ := Import(f, Options{Name: name})
+		m := string(p.Files["nautilus.yaml"])
+		if strings.Contains(m, "evil: 1") || strings.Count(m, "\ntasks:") != 1 {
+			t.Errorf("name %q injected into the manifest:\n%s", name, m)
+		}
+	}
+}
+
+func TestNoSilentDropsInAPOU(t *testing.T) {
+	const pou = `<pou name="P" pouType="function"><interface><localVars><variable name="v"><type><INT/></type><addData><data name="u:x"/></addData></variable></localVars></interface>
+<actions><action name="A"><body><ST><xhtml:p>;</xhtml:p></ST></body></action></actions>
+<body><ST><xhtml:p>P := 1;</xhtml:p></ST></body><documentation><xhtml:p>Does a *) thing</xhtml:p></documentation></pou>`
+	p := pouDoc(t, "", pou, "")
+	for _, w := range []struct{ reason, text string }{
+		{"type", "no return type in the export; it returns BOOL"},
+		{"pou", "1 action(s) are not imported"},
+		{"addData", "1 vendor addData blocks on its variables"},
+	} {
+		if !noteWith(p, "P", w.reason, w.text) {
+			t.Errorf("no %s note %q: %v", w.reason, w.text, p.Notes)
+		}
+	}
+	if got := string(p.Files["lib/P.st"]); !strings.Contains(got, "(* Does a * ) thing *)") {
+		t.Errorf("documentation not carried as a comment:\n%s", got)
+	}
+}
+
+func TestRewriterEdgeCases(t *testing.T) {
+	q := map[string]string{"g.x": "x", "rec.f": "f"}
+	for _, c := range []struct {
+		in, want string
+		locals   map[string]bool
+	}{
+		{"a := G.x;", "a := x;", nil},
+		{"(* a (* b *) 'don't *) a := G.x;", "(* a (* b *) 'don't *) a := x;", nil},
+		{`s := "G.x"; a := G.x;`, `s := "G.x"; a := x;`, nil},
+		{"a := Rec.f + G.x;", "a := Rec.f + x;", map[string]bool{"rec": true}},
+		{"a := G.x2; b := G.x;", "a := G.x2; b := x;", nil},
+		{"a := 2G.x;", "a := 2G.x;", nil},
+		{"m := Mode.On; n := mode.Off;", "m := Mode#On; n := mode#Off;", nil},
+		{"m := Mode.On;", "m := Mode.On;", map[string]bool{"mode": true}},
+	} {
+		if got := rewriteQualified(c.in, q, map[string]bool{"mode": true}, c.locals); got != c.want {
+			t.Errorf("rewrite(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

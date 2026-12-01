@@ -95,3 +95,32 @@ func TestCodesysImportWritesACheckableProject(t *testing.T) {
 		t.Fatalf("naut check on the imported project exit %d:\n%s", code, chk)
 	}
 }
+
+// Shapes a first version wrote that naut check then refused, though the
+// import said it succeeded.
+func TestCodesysImportOfTrickyShapesStillChecks(t *testing.T) {
+	const doc = `<project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml"><contentHeader name="Tricky"/><types>
+<dataTypes><dataType name="Mode"><baseType><enum><values><value name="Off"/><value name="On"/></values></enum></baseType></dataType></dataTypes>
+<pous>
+<pou name="Ld" pouType="functionBlock"><interface/><body><LD/></body></pou>
+<pou name="UsesLd" pouType="program"><interface><localVars><variable name="l"><type><derived name="Ld"/></type></variable></localVars></interface><body><ST><xhtml:p>;</xhtml:p></ST></body></pou>
+<pou name="Main" pouType="program"><interface><localVars><variable name="m"><type><derived name="Mode"/></type><initialValue><simpleValue value="Mode.On"/></initialValue></variable></localVars></interface><body><ST><xhtml:p>m := Mode.Off;</xhtml:p></ST></body></pou>
+<pou name="main" pouType="program"><interface/><body><ST><xhtml:p>;</xhtml:p></ST></body></pou>
+</pous></types><instances><configurations><configuration name="C"><resource name="R"><task name="T" interval="T#10ms"><pouInstance name="a" typeName="Main"/></task></resource></configuration></configurations></instances></project>`
+	src := filepath.Join(t.TempDir(), "tricky.xml")
+	if err := os.WriteFile(src, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	out, code := capture(t, func() int { return runCodesys([]string{"import", "--project", dir, "--name", "x\nevil: 1", src}) })
+	if code != 0 {
+		t.Fatalf("import exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "2 of 4 POUs") {
+		t.Errorf("report:\n%s", out)
+	}
+	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
+	if code != 0 {
+		t.Fatalf("naut check on the imported project exit %d:\n%s", code, chk)
+	}
+}

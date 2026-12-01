@@ -13,27 +13,59 @@ import (
 // project root, a function or function block in lib/. A POU that cannot be
 // carried whole is left out and a note names why; nothing is half-written.
 func (im *importer) pous(f *plcopen.File) {
-	fbs := map[string]bool{}
+	im.fbs = map[string]bool{}
+	im.refusedFB = map[string]bool{}
 	for _, p := range f.POUs {
 		if p.Kind == "functionBlock" {
-			fbs[strings.ToUpper(p.Name)] = true
+			im.fbs[strings.ToUpper(p.Name)] = true
 		}
 	}
-	im.fbs = fbs
+	// A function block that cannot be imported takes every POU that uses it
+	// with it, and that can chain: convert silently until no new function
+	// block drops, then once more for the files and the notes.
+	base, retain := len(im.p.Notes), im.localRetain
+	for changed := true; changed; {
+		changed = false
+		for _, p := range f.POUs {
+			if p.Kind != "functionBlock" || im.refusedFB[strings.ToUpper(p.Name)] {
+				continue
+			}
+			if _, ok := im.convert(p); !ok {
+				im.refusedFB[strings.ToUpper(p.Name)] = true
+				changed = true
+			}
+		}
+	}
+	im.p.Notes, im.localRetain = im.p.Notes[:base], retain
+	used := map[string]string{
+		"lib/codesys_types.st": "the generated types file", "lib/codesys_constants.st": "the generated constants file",
+		"nautilus.yaml": "the manifest",
+	}
 	im.programFile = map[string]string{}
 	for _, p := range f.POUs {
 		im.p.POUs++
-		if why := im.refusal(p); why != "" {
-			im.p.note(p.Name, "pou", "not imported: %s", why)
-			continue
-		}
-		text, ok := im.pou(p)
+		text, ok := im.convert(p)
 		if !ok {
 			continue
 		}
-		path := "lib/" + p.Name + ".st"
+		dir, ext := "lib/", ".st"
 		if p.Kind == "program" {
-			path = p.Name + ".st"
+			dir = ""
+		}
+		path := dir + p.Name + ext
+		if prev, clash := used[strings.ToLower(path)]; clash || reservedFileName(p.Name) {
+			alt := path
+			for n := 2; ; n++ {
+				alt = fmt.Sprintf("%s%s_%d%s", dir, p.Name, n, ext)
+				if _, taken := used[strings.ToLower(alt)]; !taken {
+					break
+				}
+			}
+			im.p.note(p.Name, "rename", "its file %s would collide with %s (or is a reserved file name); written as %s", path, orSomething(prev), alt)
+			path = alt
+		}
+		used[strings.ToLower(path)] = "the file for " + p.Name
+		if p.Kind == "program" {
 			im.programFile[strings.ToUpper(p.Name)] = path
 		}
 		im.p.Files[path] = []byte(text)
@@ -41,9 +73,35 @@ func (im *importer) pous(f *plcopen.File) {
 	}
 }
 
+func orSomething(s string) string {
+	if s == "" {
+		return "another file"
+	}
+	return s
+}
+
+// reservedFileName reports a name Windows will not use for a file.
+func reservedFileName(name string) bool {
+	switch strings.ToUpper(name) {
+	case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
+}
+
+// convert is refusal then pou: the file text, or ok false with a note.
+func (im *importer) convert(p plcopen.POU) (string, bool) {
+	if why := im.refusal(p); why != "" {
+		im.p.note(p.Name, "pou", "not imported: %s", why)
+		return "", false
+	}
+	return im.pou(p)
+}
+
 // refusal says why a POU cannot be imported yet, or "" when it can.
 func (im *importer) refusal(p plcopen.POU) string {
-	for _, a := range p.AddData {
+	for _, a := range append(append([]plcopen.AddData{}, p.AddData...), p.Interface.AddData...) {
 		lower := strings.ToLower(a.Name)
 		for _, w := range []string{"method", "property", "interface", "inherit", "extend", "implement"} {
 			if strings.Contains(lower, w) {
@@ -73,12 +131,24 @@ var varBlockKind = map[string]string{
 func (im *importer) pou(p plcopen.POU) (string, bool) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "(* Imported from %s by `naut codesys import`. *)\n", im.src)
+	if doc := strings.TrimSpace(strings.ReplaceAll(p.Doc, "*)", "* )")); doc != "" {
+		fmt.Fprintf(&b, "(* %s *)\n", doc)
+	}
+	if len(p.Actions) > 0 {
+		im.p.note(p.Name, "pou", "its %d action(s) are not imported: nautilus POUs have no actions outside an SFC", len(p.Actions))
+	}
+	if len(p.Transitions) > 0 {
+		im.p.note(p.Name, "pou", "its %d named transition(s) are not imported", len(p.Transitions))
+	}
+	locals := map[string]bool{}
 	switch p.Kind {
 	case "program":
 		fmt.Fprintf(&b, "PROGRAM %s\n", p.Name)
 	case "function":
 		ret := "BOOL"
-		if p.Interface.ReturnType != nil {
+		if p.Interface.ReturnType == nil {
+			im.p.note(p.Name, "type", "the function has no return type in the export; it returns BOOL")
+		} else {
 			t, ok := im.varType(p.Name, *p.Interface.ReturnType)
 			if !ok {
 				return "", false
@@ -92,7 +162,13 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 		im.p.note(p.Name, "pou", "not imported: pouType %q", p.Kind)
 		return "", false
 	}
+	varData := 0
 	for _, l := range p.Interface.Lists {
+		varData += len(l.AddData)
+		for _, v := range l.Variables {
+			locals[strings.ToLower(v.Name)] = true
+			varData += len(v.AddData)
+		}
 		kw, ok := varBlockKind[l.Kind]
 		if !ok {
 			im.p.note(p.Name, "pou", "not imported: a %s block has no nautilus form", l.Kind)
@@ -104,9 +180,12 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 		}
 		b.WriteString(text)
 	}
-	body := rewriteQualified(p.Body.Text, im.qual)
+	if varData > 0 {
+		im.p.note(p.Name, "addData", "%d vendor addData blocks on its variables are kept in the export and not read", varData)
+	}
+	body := rewriteQualified(p.Body.Text, im.qual, im.enumNames(), locals)
 	if body != p.Body.Text {
-		im.p.note(p.Name, "rename", "qualified global names (GVL.x) in the body were written as the plain tag name")
+		im.p.note(p.Name, "rename", "qualified names in the body were rewritten: GVL.x to the plain tag name, Enum.Member to Enum#Member")
 	}
 	b.WriteString(strings.TrimRight(body, "\n\t "))
 	b.WriteString("\n")
@@ -161,7 +240,7 @@ func (im *importer) varBlock(owner, kw string, l plcopen.VarList) (string, bool)
 		}
 		fmt.Fprintf(&b, "  %s : %s", v.Name, t)
 		if v.Init != nil {
-			if init, ok := simpleInit(v.Init, v.Type); ok {
+			if init, ok := im.initText(v.Init, v.Type); ok {
 				b.WriteString(" := " + init)
 			} else {
 				im.p.note(owner+"."+v.Name, "init", "its initial value is not a single literal; it starts at zero")
@@ -181,6 +260,10 @@ func (im *importer) varBlock(owner, kw string, l plcopen.VarList) (string, bool)
 func (im *importer) varType(owner string, t plcopen.Type) (string, bool) {
 	if t.Kind == "derived" {
 		up := strings.ToUpper(t.Name)
+		if im.refusedFB[up] {
+			im.p.note(owner, "type", "%s is a function block that is not imported, so this cannot be", t.Name)
+			return "", false
+		}
 		if im.fbs[up] || fbcatalog.IsStandard(t.Name) {
 			return t.Name, true
 		}
@@ -190,8 +273,8 @@ func (im *importer) varType(owner string, t plcopen.Type) (string, bool) {
 
 // rewriteQualified rewrites GVL-qualified names (Gvl.Name) to their nautilus
 // name, outside strings and comments.
-func rewriteQualified(src string, qual map[string]string) string {
-	if len(qual) == 0 {
+func rewriteQualified(src string, qual map[string]string, enums, locals map[string]bool) string {
+	if len(qual) == 0 && len(enums) == 0 {
 		return src
 	}
 	var out strings.Builder
@@ -211,13 +294,37 @@ func rewriteQualified(src string, qual map[string]string) string {
 			j = min(j+1, len(src))
 			out.WriteString(src[i:j])
 			i = j
-		case strings.HasPrefix(src[i:], "(*"):
-			j := len(src) - i
-			if idx := strings.Index(src[i:], "*)"); idx >= 0 {
-				j = idx + 2
+		case src[i] == '"':
+			j := i + 1
+			for j < len(src) && src[j] != '"' {
+				if src[j] == '$' {
+					j++
+				}
+				j++
 			}
-			out.WriteString(src[i : i+j])
-			i += j
+			j = min(j+1, len(src))
+			out.WriteString(src[i:j])
+			i = j
+		case strings.HasPrefix(src[i:], "(*"):
+			// Block comments nest, as the lexer reads them.
+			depth, j := 0, i
+			for j < len(src) {
+				switch {
+				case strings.HasPrefix(src[j:], "(*"):
+					depth++
+					j += 2
+				case strings.HasPrefix(src[j:], "*)"):
+					depth--
+					j += 2
+				default:
+					j++
+				}
+				if depth == 0 {
+					break
+				}
+			}
+			out.WriteString(src[i:j])
+			i = j
 		case strings.HasPrefix(src[i:], "//"):
 			j := strings.IndexByte(src[i:], '\n')
 			if j < 0 {
@@ -235,8 +342,14 @@ func rewriteQualified(src string, qual map[string]string) string {
 				for k < len(src) && isIdent(src[k]) {
 					k++
 				}
-				if to, ok := qual[strings.ToLower(src[i:k])]; ok {
+				if to, ok := qual[strings.ToLower(src[i:k])]; ok && !locals[strings.ToLower(src[i:j])] {
 					out.WriteString(to)
+					i = k
+					continue
+				}
+				// Enum.Member is how CODESYS writes a member; nautilus writes Enum#Member.
+				if enums[strings.ToLower(src[i:j])] && !locals[strings.ToLower(src[i:j])] {
+					out.WriteString(src[i:j] + "#" + src[j+1:k])
 					i = k
 					continue
 				}
@@ -251,12 +364,20 @@ func rewriteQualified(src string, qual map[string]string) string {
 	return out.String()
 }
 
+func (im *importer) enumNames() map[string]bool {
+	out := map[string]bool{}
+	for up := range im.enums {
+		out[strings.ToLower(up)] = true
+	}
+	return out
+}
+
 // manifest writes nautilus.yaml: the project name, the tasks that schedule
 // the imported programs, the tag file and the retain section when anything
 // is retained.
 func (im *importer) manifest(f *plcopen.File, opts Options) {
-	name := opts.Name
-	if name == "" {
+	name := identName(opts.Name)
+	if opts.Name == "" {
 		name = identName(f.Content.Name)
 	}
 	var b strings.Builder

@@ -110,7 +110,7 @@ func Import(f *plcopen.File, opts Options) (*Project, error) {
 	if src == "" {
 		src = "the export"
 	}
-	im := &importer{p: p, src: src, dropped: map[string]bool{}, qual: map[string]string{}, consts: map[string]bool{}}
+	im := &importer{p: p, src: src, dropped: map[string]bool{}, enums: map[string]bool{}, qual: map[string]string{}, consts: map[string]bool{}}
 	im.types(f)
 	im.globals(f)
 	im.pous(f)
@@ -137,7 +137,11 @@ type importer struct {
 	// fbs are the function blocks the export declares; programFile maps a
 	// program (upper-cased) to the file it became.
 	fbs         map[string]bool
+	refusedFB   map[string]bool
 	programFile map[string]string
+	// enums maps an enum type's upper-cased name to nothing; a value
+	// written Type.Member is read as Type#Member.
+	enums map[string]bool
 	// localRetain is set when a POU declares VAR RETAIN.
 	localRetain bool
 	// dropped are declared types the import could not render; anything that
@@ -151,6 +155,9 @@ func (im *importer) types(f *plcopen.File) {
 	im.declared = map[string]bool{}
 	for _, d := range f.DataTypes {
 		im.declared[strings.ToUpper(d.Name)] = true
+		if d.Base.Kind == "enum" {
+			im.enums[strings.ToUpper(d.Name)] = true
+		}
 	}
 	// A type that names a dropped type is dropped too, and that can chain
 	// through the declaration order. Find the dropped set silently first,
@@ -178,7 +185,7 @@ func (im *importer) types(f *plcopen.File) {
 		}
 		line := "TYPE " + d.Name + " : " + expr
 		if d.Init != nil {
-			if v, ok := simpleInit(d.Init, d.Base); ok {
+			if v, ok := im.initText(d.Init, d.Base); ok {
 				line += " := " + v
 			} else {
 				im.p.note(d.Name, "init", "its initial value is not a single literal; the type starts at zero")
@@ -255,7 +262,7 @@ func (im *importer) typeExpr(owner string, t plcopen.Type, depth int) (string, b
 			}
 			fmt.Fprintf(&b, "%s%s : %s", pad, m.Name, mt)
 			if m.Init != nil {
-				if v, ok := simpleInit(m.Init, m.Type); ok {
+				if v, ok := im.initText(m.Init, m.Type); ok {
 					b.WriteString(" := " + v)
 				} else {
 					im.p.note(owner+"."+m.Name, "init", "its initial value is not a single literal; the member starts at zero")
@@ -307,6 +314,21 @@ func simpleInit(v *plcopen.Value, t plcopen.Type) (string, bool) {
 		return quoteString(v.Simple), true
 	}
 	return v.Simple, true
+}
+
+// initText is simpleInit for an importer: an enum's value written
+// Type.Member is rewritten to Type#Member, which is how nautilus spells it.
+func (im *importer) initText(v *plcopen.Value, t plcopen.Type) (string, bool) {
+	out, ok := simpleInit(v, t)
+	if !ok {
+		return out, ok
+	}
+	if t.Kind == "derived" && im.enums[strings.ToUpper(t.Name)] {
+		if typ, member, dotted := strings.Cut(strings.TrimSpace(out), "."); dotted && strings.EqualFold(typ, t.Name) {
+			return t.Name + "#" + member, true
+		}
+	}
+	return out, true
 }
 
 // quoteString returns s as a single-quoted ST string, leaving an already
