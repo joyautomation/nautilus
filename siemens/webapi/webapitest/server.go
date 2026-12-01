@@ -117,6 +117,7 @@ type Server struct {
 	browseError   int            // when set, every PlcProgram.Browse answers this code
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
 	holdWrite     *writeHold
+	delay         time.Duration // SetDelay
 }
 
 type session struct {
@@ -217,6 +218,15 @@ func (s *Server) HoldWrites() (held <-chan struct{}, release func()) {
 	s.mu.Unlock()
 	var once sync.Once
 	return h.held, func() { once.Do(func() { close(h.release) }) }
+}
+
+// SetDelay makes every later request wait d before it is answered (outside
+// the fake's lock), as a CPU whose web server is slow or stalls would; 0
+// clears it.
+func (s *Server) SetDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = d
 }
 
 // FailBrowse makes every later PlcProgram.Browse answer the CPU error
@@ -353,6 +363,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	s.mu.Lock()
+	delay := s.delay
+	s.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
 	}
 	if bytes.Contains(body, []byte(`"PlcProgram.Write"`)) {
 		s.mu.Lock()

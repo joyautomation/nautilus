@@ -590,3 +590,41 @@ func TestDenialOnAReplacedTokenRetries(t *testing.T) {
 		t.Fatalf("read across a re-login: %s %v", v, err)
 	}
 }
+
+// TestSessionReportsTheTokensIssueAndLogins: Session says when the token
+// in use was issued and counts every login, so a tool can tell a stall on
+// an old token from one just after a re-login (#1500).
+func TestSessionReportsTheTokensIssueAndLogins(t *testing.T) {
+	ctx := context.Background()
+	_, c, clk := cpu(t)
+	if at, n := c.Session(); !at.IsZero() || n != 0 {
+		t.Fatalf("before any call: %v %d", at, n)
+	}
+	if _, err := c.Read(ctx, `"Tags".Level`); err != nil {
+		t.Fatal(err)
+	}
+	first, n := c.Session()
+	if first.IsZero() || n != 1 {
+		t.Fatalf("after the first call: %v %d", first, n)
+	}
+	clk.add(10 * time.Second)
+	if _, err := c.Read(ctx, `"Tags".Level`); err != nil {
+		t.Fatal(err)
+	}
+	if at, n := c.Session(); !at.Equal(first) || n != 1 {
+		t.Fatalf("a call on the same token: %v %d, want %v 1", at, n, first)
+	}
+	clk.add(121 * time.Second) // idle past the timeout: the next call logs in again
+	if _, err := c.Read(ctx, `"Tags".Level`); err != nil {
+		t.Fatal(err)
+	}
+	if at, n := c.Session(); !at.After(first) || n != 2 {
+		t.Fatalf("after a re-login: %v %d, want a later issue and 2 logins", at, n)
+	}
+	if err := c.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if at, n := c.Session(); !at.IsZero() || n != 2 {
+		t.Fatalf("after logout: %v %d, want no token and 2 logins", at, n)
+	}
+}
