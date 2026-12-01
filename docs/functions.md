@@ -544,6 +544,13 @@ and words 0..1, so `d.%X32` or `w.16` on a `WORD` is a compile error that
 names the type. Ladder contacts and coils and FBD wires take every form
 (`Alarms.%X3`). Pinned in `lang/conformance/st-partial-access`.
 
+A value from outside the program can sit outside its type's range (an
+`INT` forced to 70000; see the integer rules above). A bit or part write
+that holds the sign bit cuts it to the declared width: `x.15 := TRUE` on
+that `INT` gives 16#9170, -28304. Any other bit or part write leaves the
+bits above the width as they are (`x.%B0 := 1` gives 16#1_1101), and the
+program's next assignment of `x` cuts them.
+
 Shifts and rotates act on the first operand's declared width (#782): `ROL`
 of a `WORD` at 16#8000 by 1 is 1, `SHL` past 16 bits leaves 0, and
 `ROL(BYTE#1, 9)` is 2. A computed operand keeps its type (`w AND 16#FFFF`
