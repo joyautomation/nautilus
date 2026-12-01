@@ -211,12 +211,12 @@ func TestDialErrorsNameNeitherTheAddressNorTheURL(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close() // nothing listens there now
-	_, err := dialRTSP(context.Background(), "rtsp://viewer:hunter2@"+addr+"/x", "viewer", "hunter2")
+	_, err := dialRTSP(context.Background(), "rtsp://viewer:hunter2@"+addr+"/x", "viewer", "hunter2", "")
 	if err == nil {
 		t.Fatal("dialled a closed port")
 	}
 	noLeak(t, "dial", err, addr)
-	if _, err := dialRTSP(context.Background(), "http://x/y", "", ""); err == nil || strings.Contains(err.Error(), "x/y") {
+	if _, err := dialRTSP(context.Background(), "http://x/y", "", "", ""); err == nil || strings.Contains(err.Error(), "x/y") {
 		t.Errorf("a URL that is not RTSP: %v", err)
 	}
 }
@@ -300,5 +300,24 @@ func TestAChallengeWithALineBreakInItIsRefused(t *testing.T) {
 		if _, err := digest(ch, "viewer", "pw", "GET", "/x"); err == nil {
 			t.Errorf("%q was answered", ch)
 		}
+	}
+}
+
+// A camera pinned to digest (auth: digest) is never sent the password in
+// basic, even when the first thing it (or something in its place) asks for
+// is basic: no first use to trust (auth batch, #1568).
+func TestARTSPCameraPinnedToDigestNeverSendsBasic(t *testing.T) {
+	f := cameratest.Start(t, cameratest.Opts{Auth: "basic", User: "viewer", Pwd: "hunter2"})
+	c := rtspCam(f, true)
+	c.Auth = AuthDigest
+	if _, err := wait(t, hubFor(t, "viewer:hunter2"), c); err == nil || !strings.Contains(err.Error(), "its auth: is digest") {
+		t.Errorf("a digest-pinned camera asking for basic: %v", err)
+	}
+	if f.Basic.Load() != 0 {
+		t.Errorf("the password went out in basic %d times", f.Basic.Load())
+	}
+	// unpinned, the same camera is answered in basic (trust on first use)
+	if _, err := wait(t, hubFor(t, "viewer:hunter2"), rtspCam(f, true)); err != nil || f.Basic.Load() == 0 {
+		t.Errorf("an unpinned basic camera: %v (basic seen %d)", err, f.Basic.Load())
 	}
 }

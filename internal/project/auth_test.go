@@ -96,7 +96,7 @@ func TestLoadAuthRefuses(t *testing.T) {
 		{"auth:\n  service-tokens:\n    s: [{role: operator, areas: []}]\n", "areas is empty"},
 		{"auth:\n  service-tokens:\n    s: [{role: viewer, role: administrator}]\n", "role is given twice"},
 		{"auth:\n  areas:\n    r: {tags: []}\n", `area "r" names no tags`},
-		{"auth:\n  anonymous: operator\n", `use none or viewer`},
+		{"auth:\n  anonymous: operator\n", `may only view (read, camera)`},
 		{"auth:\n  elevation: -1m\n", "elevation -1m0s is out of range"},
 		{"auth:\n  elevation: 30s\n", "elevation 30s is out of range"},
 		{"auth:\n  elevation: 12h1m\n", "elevation 12h1m0s is out of range"},

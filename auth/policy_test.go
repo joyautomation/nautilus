@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,33 @@ func TestAnonymousViewer(t *testing.T) {
 	}
 }
 
+// anonymous: may name a role of the project's own that only views: a
+// lobby screen that reads the plant but sees no camera (auth batch,
+// #1568: deny: [camera] could not reach anonymous viewers before).
+func TestAnonymousViewsLessThanViewer(t *testing.T) {
+	p := mustCompile(t, Settings{Anonymous: "Lobby", Roles: map[string]RoleDef{"lobby": {Inherits: Viewer, Deny: []string{Camera}}}})
+	if !p.Can(Anonymous, Read, "").Allowed {
+		t.Error("anonymous: lobby does not read")
+	}
+	if p.Can(Anonymous, Camera, "").Allowed || p.Can(Anonymous, Write, "X").Allowed {
+		t.Error("anonymous: lobby views a camera or writes")
+	}
+	// viewer still includes the cameras, and is exactly read and camera:
+	// anonymous: viewer skips the subset check, so a permission added to
+	// viewer must be a viewing one
+	if v := mustCompile(t, Settings{Anonymous: Viewer}); !v.Can(Anonymous, Camera, "").Allowed {
+		t.Error("anonymous: viewer sees no camera")
+	}
+	var set []string
+	for p := range builtinRoles[Viewer] {
+		set = append(set, p)
+	}
+	sort.Strings(set)
+	if strings.Join(set, ",") != Camera+","+Read {
+		t.Errorf("viewer allows %v: anonymous: viewer would get it unchecked; keep viewer to read and camera", set)
+	}
+}
+
 func TestTokenRole(t *testing.T) {
 	p := mustCompile(t, Settings{TokenRole: "operator"})
 	if !p.Can(Token, Write, "X").Allowed || p.Can(Token, Force, "X").Allowed {
@@ -145,7 +173,9 @@ func TestCompileRefuses(t *testing.T) {
 		c    Settings
 		want string
 	}{
-		{Settings{Anonymous: "operator"}, `anonymous: use none or viewer`},
+		{Settings{Anonymous: "operator"}, `anonymous: role "operator" allows `},
+		{Settings{Anonymous: "lobby"}, `anonymous is not a role`},
+		{Settings{Anonymous: "kiosk", Roles: map[string]RoleDef{"kiosk": {Inherits: Viewer, Allow: []string{"ack"}}}}, `role "kiosk" allows ack: a request with no credential may only view`},
 		{Settings{TokenRole: "admin"}, `token-role is not a role: the roles are viewer, operator`},
 		{Settings{Areas: map[string][]string{"a": {}}}, `area "a" names no tags`},
 		{Settings{Areas: map[string][]string{"a": {"[x"}}}, `area "a": tag pattern "[x"`},

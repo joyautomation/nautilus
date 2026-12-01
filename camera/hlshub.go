@@ -120,7 +120,7 @@ func (h *HLSHub) Session(c Camera) (*HLSSession, error) {
 				h.mu.Unlock()
 			}
 		}()
-		err := runRTSPHLS(ctx, c.URL, user, pass, s.Stream)
+		err := runRTSPHLS(ctx, c.URL, user, pass, c.Auth, s.Stream)
 		s.Stream.Close(err)
 		if err != nil && ctx.Err() == nil {
 			h.mu.Lock()
@@ -199,13 +199,13 @@ func (h *HLSHub) Active() int {
 // runRTSPHLS is the pipeline: the camera's H.264 from RTSP into the stream, until
 // ctx ends, the camera stops or something it sends cannot be relayed. What it
 // returns names neither the camera nor a credential.
-func runRTSPHLS(ctx context.Context, raw, user, pass string, st *HLSStream) error {
+func runRTSPHLS(ctx context.Context, raw, user, pass, pin string, st *HLSStream) error {
 	// a stream refused its memory at birth never dials the camera
 	if err := st.Err(); err != nil {
 		return err
 	}
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	c, err := dialRTSP(dctx, raw, user, pass)
+	c, err := dialRTSP(dctx, raw, user, pass, pin)
 	if err != nil {
 		cancel()
 		return err

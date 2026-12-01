@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joyautomation/nautilus/auth"
 	"github.com/joyautomation/nautilus/camera"
 )
 
@@ -330,6 +331,13 @@ func (a *cameraAPI) ptz(w http.ResponseWriter, r *http.Request) {
 func (a *cameraAPI) ptzStop(w http.ResponseWriter, r *http.Request) {
 	if code, msg := a.s.authorizeWrite(r); code != 0 {
 		writeJSON(w, code, map[string]string{"error": msg})
+		return
+	}
+	// A request with no credential only views (auth.anonymous): a stop
+	// reaches the device, and with no credential there is no cross-site
+	// defence to tell its page from another site's.
+	if a.s.policy != nil && a.s.actorOf(r).pr.Kind == auth.KindAnonymous {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "stopping a camera needs a sign-in: a request with no credential only views"})
 		return
 	}
 	c, ok := a.ptzCamera(w, r)

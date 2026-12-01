@@ -204,11 +204,18 @@
       "properties": {
         "anonymous": {
           "type": "string",
-          "enum": [
-            "none",
-            "viewer"
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "viewer"
+              ]
+            },
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+            }
           ],
-          "description": "What a request with no credential may do: none (the default: sign-in required) or viewer (a wallboard)."
+          "description": "What a request with no credential may do: none (the default: sign-in required), viewer (a wallboard), or a role of your own that only views (read, camera), e.g. one that inherits viewer and denies camera."
         },
         "token-role": {
           "type": "string",
@@ -704,6 +711,10 @@
           "credentials": {
             "type": "boolean",
             "description": "The camera needs a user name and password, kept as the secret camera.<id>."
+          },
+          "auth": {
+            "enum": ["digest", "basic"],
+            "description": "Pins the scheme the credentials go out in: digest never sends the password in basic, even when the first thing asked for is basic. Leave it out to answer the scheme the camera asks for. Needs credentials: true."
           },
           "snapshot-url": {
             "type": "string",

@@ -172,11 +172,23 @@ func (f *Fetcher) request(ctx context.Context, c Camera, method, u string, body 
 	// No credential goes out before the camera asks for one, and then only in
 	// the scheme it asked for: a digest camera is never sent the password in
 	// basic. A camera that asked for basic once is sent it straight away after.
-	first := ""
-	if user != "" {
-		if v, _ := f.learned.Load(learnKey(c.ID, u)); v == "basic" {
-			first = basic(user, pass)
+	// What the camera asked for before, or what the manifest pins (auth:):
+	// a pin wins, so a camera pinned to digest is never sent basic, even on
+	// the first request after a start.
+	learnedScheme := func() any {
+		switch c.Auth {
+		case "":
+		case AuthBasic:
+			return AuthBasic
+		default: // digest, or a value Validate never saw: the safe side
+			return AuthDigest
 		}
+		v, _ := f.learned.Load(learnKey(c.ID, u))
+		return v
+	}
+	first := ""
+	if user != "" && learnedScheme() == AuthBasic {
+		first = basic(user, pass)
 	}
 	resp, err := do(first)
 	if err != nil {
@@ -187,7 +199,7 @@ func (f *Fetcher) request(ctx context.Context, c Camera, method, u string, body 
 		resp.Body.Close()
 		var authz string
 		dig, basicOK := pickChallenge(ch)
-		learned, _ := f.learned.Load(learnKey(c.ID, u))
+		learned := learnedScheme()
 		switch {
 		case dig != "":
 			d, err := digest(dig, user, pass, method, requestURI(u))
@@ -196,9 +208,12 @@ func (f *Fetcher) request(ctx context.Context, c Camera, method, u string, body 
 			}
 			authz = d
 			f.learned.Store(learnKey(c.ID, u), "digest")
-		case learned == "digest":
-			// a camera that asked for digest is never sent the password in basic,
-			// whoever answers in its place
+		case learned == AuthDigest:
+			// a camera that asked for digest (or is pinned to it) is never sent
+			// the password in basic, whoever answers in its place
+			if c.Auth != "" {
+				return nil, errors.New("the camera asks for basic, and its auth: is digest: not sending the password")
+			}
 			return nil, errors.New("the camera asked for digest before and now asks for basic: not sending the password")
 		case basicOK:
 			authz = basic(user, pass)

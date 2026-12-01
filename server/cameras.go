@@ -310,7 +310,7 @@ var maxLiveView = 15 * time.Minute
 
 // liveWriteTimeout bounds one write to the browser: a client that stops reading
 // does not hold its place.
-const liveWriteTimeout = 10 * time.Second
+var liveWriteTimeout = 10 * time.Second // a variable so a test need not wait
 
 func (a *cameraAPI) stream(w http.ResponseWriter, r *http.Request) {
 	c, ok := a.camera(w, r)
