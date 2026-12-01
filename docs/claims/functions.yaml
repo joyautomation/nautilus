@@ -1135,7 +1135,7 @@ claims:
       - go ./lang/conformance TestConformance/st-partial-access
       - go ./lang/st TestPartialAccessReadWrite
       - go ./lang/st TestPartialAccessUnsignedAndL
-      - go ./lang/st TestBitWriteOnOutOfRangeValueTruncates
+      - go ./lang/st TestBitWriteOnOutOfRangeValue
     note: >-
       %X, %B, %W, %D and %L read and write back only their own bits, and parts
       with their top bit set read unsigned (128, 32768, 2147486216), in ST and
@@ -1146,7 +1146,7 @@ claims:
       assignment elements. On a value forced outside its type's range, a
       write that holds the sign bit cuts it to the declared width (FN-161);
       any other bit or part write leaves the bits above the width for the
-      next assignment to cut (TestBitWriteOnOutOfRangeValueTruncates).
+      next assignment to cut (TestBitWriteOnOutOfRangeValue).
 
   - id: FN-083
     claim: >-

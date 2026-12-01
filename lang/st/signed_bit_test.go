@@ -142,7 +142,7 @@ func TestUnsignedTopBitIsAValueBit(t *testing.T) {
 // declared width; any other bit or part write leaves the bits above the
 // width alone, for the next assignment to cut (docs/functions.md "Bit
 // operations", FN-082).
-func TestBitWriteOnOutOfRangeValueTruncates(t *testing.T) {
+func TestBitWriteOnOutOfRangeValue(t *testing.T) {
 	src := `
 PROGRAM P
 VAR_EXTERNAL x : INT; out : INT; END_VAR

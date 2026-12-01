@@ -1,0 +1,22 @@
+# st-literal-underscores — IEC 61131-3 numeric literals with single
+# underscores between digits: decimal (1_000), based (16#FFFF_FFFF,
+# 2#1010_1010), typed (DINT#16#FF_FF, DINT#1_000) and real (1_000.5), and a
+# bit number (W.1_5). docs/st.md "Literals".
+#
+#   go test ./lang/conformance/ -run 'TestConformance/st-literal-underscores'
+#   go run ./cmd/naut test lang/conformance/st-literal-underscores
+name: st-literal-underscores
+
+tasks:
+  - program: st-literal-underscores.st
+    scan: 10ms
+
+tags:
+  - { name: W, role: state, type: WORD, init: 0 }
+  - { name: st_Dec,   role: state, type: DINT, init: 0 }
+  - { name: st_Hex,   role: state, type: LWORD, init: 0 }
+  - { name: st_Bin,   role: state, type: DINT, init: 0 }
+  - { name: st_Typed, role: state, type: DINT, init: 0 }
+  - { name: st_TDec,  role: state, type: DINT, init: 0 }
+  - { name: st_Real,  role: state, type: LREAL, init: 0 }
+  - { name: st_Bit15, role: state, type: BOOL, init: false }

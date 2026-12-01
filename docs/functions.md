@@ -317,6 +317,9 @@ details, `type:` forms and `init:` forms (TIME members, arrays).
   the way of ordinary mixed arithmetic.
 - `TIME` counts **milliseconds** internally. Literals: `T#500MS`, `T#5S`,
   `T#2M30S`. TIME values compare with the ordinary comparisons.
+- Numeric literals take single `_` separators between digits, as IEC
+  61131-3 writes them: `1_000_000`, `16#FFFF_FFFF`, `2#1010_1010`,
+  `DINT#16#FF_FF`, `1_000.5`. Pinned in `lang/conformance/st-literal-underscores`.
 - Mixed numeric arguments promote to REAL; comparing or combining a
   STRING with a number is an error, not a coercion.
 - A `TYPE` is a first-class type: a UDT can be a variable, a tag, a struct

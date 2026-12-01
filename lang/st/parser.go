@@ -1328,7 +1328,7 @@ func (p *Parser) continuePostfix(expr Expression) (Expression, error) {
 			// is an integer; here it is a member whose name is a number.
 			if p.peek().Type == TokenNumber {
 				bitTok := p.advance()
-				expr = &MemberExpr{Object: expr, Member: bitTok.Literal, Pos: nodePos(expr), MemberPos: tokPos(bitTok)}
+				expr = &MemberExpr{Object: expr, Member: noUnderscores(bitTok.Literal), Pos: nodePos(expr), MemberPos: tokPos(bitTok)}
 				continue
 			}
 			// w.%X3, w.%B1, w.%W0, w.%D0: the IEC partial access (#222).
