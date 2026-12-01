@@ -32,7 +32,7 @@ func TestCheckRejects(t *testing.T) {
 	}{
 		// Structured Text (ST-050 .. ST-056)
 		{name: "REF_TO", file: "p.st", src: stVars + "  q : REF_TO INT;\n" + stTail,
-			want: `p.st:5:1: var decl: line 5: expected an identifier, got "INT"`},
+			want: `p.st:5:1: var decl: line 5: REF_TO is not supported yet (#713)`},
 		{name: "VAR_ACCESS", file: "p.st", src: "VAR_ACCESS\n  a : x : INT READ_ONLY;\nEND_VAR\n" + stVars + stTail,
 			want: `"VAR_ACCESS" alone is not a statement`},
 		{name: "CONFIGURATION", file: "p.st", src: "CONFIGURATION c\nEND_CONFIGURATION\n",
