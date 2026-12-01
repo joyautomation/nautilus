@@ -33,6 +33,9 @@ type Tag struct {
 	// Alias is the vendor-side binding a tag carries (a Logix alias tag's
 	// AliasFor: "Local:1:I.Data.3"); empty for a plain tag.
 	Alias string
+	// Retain keeps the tag across a restart (a state tag only; needs the
+	// manifest's retain: section).
+	Retain bool
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -79,6 +82,9 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		}
 		if t.Alias != "" {
 			fmt.Fprintf(&b, ", alias: %s", quote(t.Alias))
+		}
+		if t.Retain {
+			b.WriteString(", retain: true")
 		}
 		if t.Desc != "" {
 			fmt.Fprintf(&b, ", desc: %s", quote(t.Desc))
