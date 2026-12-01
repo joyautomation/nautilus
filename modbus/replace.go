@@ -166,10 +166,21 @@ func (d *Driver) ReplaceSource(src Source, tags []TagBinding, opts ReplaceOption
 		cancel, done := old.cancel, old.done
 		d.lifeMu.Unlock()
 		if done != nil {
+			// At the same address the new source joins the link before the
+			// old one leaves it, so the connection stays open (#1531): no
+			// reconnect for a change of unit id, order or timeout.
+			if l := old.link.Load(); l != nil && linkKey(src) == linkKey(old.cfg) && !ns.held && ns.enabled {
+				ns.link.Store(l)
+				l.attach(ns)
+			}
 			cancel()
 			<-done // its request in flight is done or timed out
 		}
-		d.startSource(ns)
+		if !d.startSource(ns) {
+			if l := ns.link.Load(); l != nil {
+				l.detach(ns) // pre-attached above, and it will not run
+			}
+		}
 	}
 	d.wanted.Store(true) // the new connection starts from the current commands
 	d.log.Info("modbus: source replaced", "source", src.ID, "addr", src.Addr(), "unit", src.UnitID, "bindings", len(eff), "held", opts.Held)

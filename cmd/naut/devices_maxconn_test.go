@@ -224,3 +224,94 @@ func TestDevicesOneConnectionLiveCheck(t *testing.T) {
 		t.Fatalf("the device refused %d connections: something connected to it", n)
 	}
 }
+
+// #1531's proof through the device library: three drives behind one
+// endpoint whose profile documents one Modbus connection. The project's
+// driver reads all three over the one connection the endpoint serves, and
+// the endpoint refuses nothing. Before #1531 each row dialled its own and
+// two of the three were refused.
+func TestDevicesShareOneConnection(t *testing.T) {
+	dir := driveProject(t)
+	pf := filepath.Join(dir, devprofile.ProjectFile("abb-acs355-fmbt21"))
+	raw, err := os.ReadFile(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := strings.Replace(string(raw), "modbus:\n  port: 502\n", "modbus:\n  port: 502\n  max-connections: 1\n  max-connections-doc: \"fena §7.1\"\n", 1)
+	if limited == string(raw) {
+		t.Fatal("the fixture edit did not apply")
+	}
+	if err := os.WriteFile(pf, []byte(limited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(dir, project.ManifestName)
+	orig, _ := os.ReadFile(manifest)
+	row := "  - { name: CONV, profile: abb-acs355-fmbt21, endpoint: 10.0.0.11, unit-id: 3 }\n"
+	three := strings.Replace(string(orig), row, row+
+		"  - { name: CONV2, profile: abb-acs355-fmbt21, endpoint: 10.0.0.11, unit-id: 4 }\n"+
+		"  - { name: CONV3, profile: abb-acs355-fmbt21, endpoint: 10.0.0.11, unit-id: 5 }\n", 1)
+	if three == string(orig) {
+		t.Fatal("the manifest edit did not apply")
+	}
+	if err := os.WriteFile(manifest, []byte(three), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := loadVirtualDevices(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	run, err := virtdev.Start(ctx, set, virtdev.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Stop()
+	listen := run.Endpoints[0].Listen
+	for _, ep := range run.Endpoints {
+		if ep.MaxConnections != 1 || ep.Listen != listen {
+			t.Fatalf("endpoints %+v, want one endpoint serving one connection", run.Endpoints)
+		}
+	}
+	rows := m.DeviceSet().Rows()
+	for i := range rows {
+		rows[i].Endpoint = listen
+	}
+	devs, err := devbind.Resolve(os.DirFS(dir), rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mm, err := devs.MergeModbus(modbus.Manifest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := modbus.New(mm, modbus.WithScanRate(10*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := devs.WrapModbus(md)
+	w.Start(ctx)
+	defer w.Stop()
+	waitFor(t, "the project's driver reads all three drives", func() bool {
+		vals, err := w.ReadInputs()
+		if err != nil {
+			return false
+		}
+		for _, name := range []string{"CONV", "CONV2", "CONV3"} {
+			v, ok := vals[name].(ir.Value)
+			if !ok || v.Fld[v.Struct.FieldIndex["StatusWord"]].I != 0x1240 || vals[name+"__Online"] != true {
+				return false
+			}
+		}
+		return true
+	})
+	for _, name := range []string{"CONV", "CONV2", "CONV3"} {
+		if n := run.Refused(name); n != 0 {
+			t.Errorf("%s's endpoint refused %d connections", name, n)
+		}
+	}
+}
