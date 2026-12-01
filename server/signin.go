@@ -368,6 +368,13 @@ func (s *Server) checkPassword(ctx context.Context, from, name, password string)
 	}
 	file := s.users.Current()
 	err := file.Authenticate(name, password)
+	if err != nil && s.users.ReloadOnMiss() {
+		// The files changed since they were read (naut users add or
+		// passwd a moment ago): looked at again, at once, not at the next
+		// poll. At most four re-reads a second, however many refusals.
+		file = s.users.Current()
+		err = file.Authenticate(name, password)
+	}
 	release()
 	if err == nil && !s.policy.HasUser(name) {
 		err = errNoGrant

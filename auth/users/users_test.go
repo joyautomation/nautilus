@@ -417,3 +417,47 @@ func TestUpdateSerializesWriters(t *testing.T) {
 		t.Error("the second writer's change is lost: b is enabled or its token back")
 	}
 }
+
+// A token issued a moment ago works at once, before the next poll: an
+// unknown token re-reads the files first (#1574 review, naut users token
+// says "at once"). A flood of unknown tokens re-reads them at most once
+// per missReloadEvery, not once a request.
+func TestStoreReloadsOnAMissAtMostFourTimesASecond(t *testing.T) {
+	cheap(t)
+	path := filepath.Join(stateDir(t), FileName)
+	f := New()
+	f.Add("jsmith", "hunter22")
+	f.Save(path, "opsadmin")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok string
+	if err := Update(path, "opsadmin", func(f *File) error {
+		var err error
+		tok, _, err = f.NewToken("jsmith")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// no Run, no Reload: the miss reads the file
+	if u, ok := s.TokenUser(tok); !ok || u != "jsmith" {
+		t.Fatal("a token issued a moment ago is not taken at once")
+	}
+	junk := tok[:len(tok)-4] + "zzzz"
+	start := time.Now()
+	before := s.missReloads.Load()
+	for i := 0; i < 2000; i++ {
+		if _, ok := s.TokenUser(junk); ok {
+			t.Fatal("a junk token passed")
+		}
+	}
+	n := s.missReloads.Load() - before
+	if limit := int64(time.Since(start)/missReloadEvery) + 1; n > limit {
+		t.Errorf("2000 unknown tokens re-read the files %d times in %v, want at most %d", n, time.Since(start), limit)
+	}
+	time.Sleep(missReloadEvery)
+	if _, ok := s.TokenUser(junk); ok || s.missReloads.Load()-before != n+1 {
+		t.Errorf("after the interval a miss does not re-read the files again: %d", s.missReloads.Load()-before)
+	}
+}

@@ -22,7 +22,10 @@ import (
 const usersUsage = `naut users — the local users of a controller with an auth: block (#708)
 
 Usage:
-  naut users [flags] add <name>               add a user (asks for the password twice)
+  naut users [flags] add <name> [--role <role> [--area <area>]...]
+                                              add a user (asks for the password twice);
+                                              --role also grants it in the project's
+                                              auth.users (naut auth grant)
   naut users [flags] passwd <name>            change a user's password
   naut users [flags] disable <name>           no sign-in, and none of the user's tokens works
   naut users [flags] enable <name>
@@ -154,19 +157,30 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 	projectDir := fs.String("project", ".", "project directory")
 	stateDir := fs.String("state-dir", "", "the controller's state directory")
 	file := fs.String("file", "", "the users file")
-	if err := fs.Parse(args); err != nil {
+	role := fs.String("role", "", "add: also grant this role in the project's auth.users")
+	var areas []string
+	fs.Func("area", "add --role: an area the grant covers (repeatable, or a,b)", func(s string) error {
+		areas = append(areas, strings.Split(s, ",")...)
+		return nil
+	})
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() == 0 {
+	if len(pos) == 0 {
 		fmt.Fprint(stderr, usersUsage)
 		return 2
 	}
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "naut users:", err)
 		return 1
+	}
+	if (*role != "" || len(areas) > 0) && (pos[0] != "add" || *role == "") {
+		fmt.Fprintf(stderr, "naut users: --role (and --area with it) go with add: naut users add <name> --role <role>; for an existing user, naut auth grant <name> <role>\n")
+		return 2
 	}
 	m, dir, err := load(*projectDir)
 	if err != nil && *file == "" && *stateDir == "" {
@@ -187,7 +201,7 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 	} else if err := outsideProject(filepath.Dir(path), dir); err != nil {
 		return fail(err)
 	}
-	cmd, rest := fs.Arg(0), fs.Args()[1:]
+	cmd, rest := pos[0], pos[1:]
 	want := map[string]int{"add": 1, "passwd": 1, "disable": 1, "enable": 1, "list": 0, "token": 1, "revoke": 2, "signout": 1, "unpin": 1}
 	n, ok := want[cmd]
 	if !ok {
@@ -240,6 +254,17 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 			return fail(errors.New(why))
 		}
 	}
+	// --role: the grant is planned (and refused) before the password is
+	// asked for, and written once the user is added.
+	var grant *userGrantEdit
+	if *role != "" {
+		if dir == "" {
+			return fail(errNoProject)
+		}
+		if grant, err = planUserGrant(dir, "", name, *role, areas, false); err != nil {
+			return fail(err)
+		}
+	}
 	// A password is asked for before the file is read: the change is made
 	// under the file's lock (users.Update), never on a copy read before a
 	// prompt another run may have changed the file behind.
@@ -277,10 +302,20 @@ func usersMain(args []string, load func(dir string) (*project.Manifest, string, 
 		return 0
 	}
 	fmt.Fprintf(stderr, "%s: %s %s\n", path, cmd, name)
+	if grant != nil {
+		if err := grant.save(); err != nil {
+			return fail(fmt.Errorf("%s is added, but the role is not: %w (run naut auth grant %s %s)", name, err, name, *role))
+		}
+		reportUserGrant(stderr, grant)
+		if !grant.noop {
+			fmt.Fprintf(stderr, "Next: %s\n", restartNote)
+		}
+		return 0
+	}
 	if m != nil && cmd == "add" && !manifestNames(m)[name] {
 		fmt.Fprintf(stderr, "naut users: warning: %s is not in nautilus.yaml's auth.users, so it holds no role and cannot sign in until it is\n", name)
 	} else if cmd == "add" {
-		fmt.Fprintf(stderr, "Next: %s signs in at /signin on the controller (over HTTPS, or from its own loopback); for a script or VS Code, naut users token %s. A running controller has the password within a second: no restart.\n", name, name)
+		fmt.Fprintf(stderr, "Next: %s signs in at /signin on the controller (over HTTPS, or from its own loopback); for a script or VS Code, naut users token %s. A running controller has the password at once: no restart.\n", name, name)
 	}
 	return 0
 }
