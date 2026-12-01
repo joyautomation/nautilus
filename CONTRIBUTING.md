@@ -35,6 +35,12 @@ go test ./internal/contextmap/   # the context-map import rules (below)
 | VS Code extension | `tools/vscode-iec/` | `npm ci && npm test` |
 | docs site | `website/` | `npm ci && npm run build` |
 
+A change to an example's `.ld`, `.fbd` or `.sfc` file, or to what
+`naut <ld|fbd|sfc> graph` writes (a new standard block, say), also needs
+`tools/vscode-iec/webview-ui/gesture-harness/layout-fixtures/regen.sh`
+run and its JSON committed: `go test ./internal/diagram/` fails until it
+is.
+
 CI also runs staticcheck. Its findings are a report, not a gate, but a PR
 should not add new ones in the packages it touches.
 

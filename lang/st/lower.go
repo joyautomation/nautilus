@@ -1971,7 +1971,47 @@ func realRule(t *ir.Type, v ir.Expr) error {
 	if from == to || ir.ImplicitRealConversion(from, to) {
 		return nil
 	}
+	// REAL := d * 1.0 with d a DINT: the DINT made the arithmetic LREAL,
+	// so the step to write is DINT_TO_REAL on it (#1568).
+	if from == "LREAL" && to == "REAL" {
+		if name := lrealFromInteger(v); name != "" {
+			return fmt.Errorf("cannot assign LREAL to REAL implicitly; write %s_TO_REAL(…) on the %s operand", name, name)
+		}
+	}
 	return fmt.Errorf("cannot assign %s to %s implicitly; write %s_TO_%s(…)", from, to, from, to)
+}
+
+// lrealFromInteger names the integer type that made arithmetic v an LREAL
+// (a DINT beside a REAL), or "" when an LREAL operand did or v is not
+// arithmetic. A widened integer is itself arithmetic (d + 0.0), so the
+// walk goes through every BinOp.
+func lrealFromInteger(v ir.Expr) string {
+	b, ok := v.(*ir.BinOp)
+	if !ok {
+		return ""
+	}
+	name := ""
+	for _, o := range []ir.Expr{b.L, b.R} {
+		ot := o.ExprType()
+		if _, inner := o.(*ir.BinOp); inner {
+			n := lrealFromInteger(o)
+			if n == "" && ot != nil && ot.Name == "LREAL" {
+				return ""
+			}
+			if n != "" {
+				name = n
+			}
+			continue
+		}
+		switch {
+		case ot == nil:
+		case ot.Kind == ir.TypeReal && ot.Name == "LREAL":
+			return ""
+		case ot.IsInteger() && ot.Name != "" && !ir.ImplicitRealConversion(ot.Name, "REAL"):
+			name = ot.Name
+		}
+	}
+	return name
 }
 
 // builtinFB reports a standard function block (TON, CTU, PID, ...), whose
@@ -2183,9 +2223,12 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err))
 			}
 			v = coerce(v, def.Inputs[idx].Type)
-			if !assignable(def.Inputs[idx].Type, v.ExprType()) {
+			// An integer into a TIME is read as milliseconds with a
+			// warning, as an FB input takes it (#1568).
+			if !assignable(def.Inputs[idx].Type, v.ExprType()) && !intAsTime(def.Inputs[idx].Type, v.ExprType()) {
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: cannot pass %s as %s", def.Name, na.Name, v.ExprType(), def.Inputs[idx].Type))
 			}
+			l.warnIntAsTime(na.Value, def.Inputs[idx].Type, v, fmt.Sprintf("%s input %s", def.Name, def.Inputs[idx].Name))
 			if v, err = storeInput(def.Inputs[idx].Type, v, na.Value); err != nil {
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err))
 			}
@@ -2210,9 +2253,10 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err))
 			}
 			v = coerce(v, def.Inputs[i].Type)
-			if !assignable(def.Inputs[i].Type, v.ExprType()) {
+			if !assignable(def.Inputs[i].Type, v.ExprType()) && !intAsTime(def.Inputs[i].Type, v.ExprType()) {
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: cannot pass %s as %s", def.Name, i+1, v.ExprType(), def.Inputs[i].Type))
 			}
+			l.warnIntAsTime(a, def.Inputs[i].Type, v, fmt.Sprintf("%s input %s", def.Name, def.Inputs[i].Name))
 			if v, err = storeInput(def.Inputs[i].Type, v, a); err != nil {
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err))
 			}

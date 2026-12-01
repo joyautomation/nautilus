@@ -95,3 +95,40 @@ func TestExprWrittenMainFileClashAnyLanguage(t *testing.T) {
 		}
 	}
 }
+
+// #1568: an expr: calling a FUNCTION declared in the main program file
+// compiles at the stage, which lowers with the main file's own FUNCTIONs and
+// blocks, so check passes it too (it said "unknown function"). A
+// main-file FUNCTION that reads a tag is refused as the stage refuses it,
+// and a main-file error stays the program's own.
+func TestExprCallsAMainFileFunction(t *testing.T) {
+	const scale = "FUNCTION Scale : REAL\nVAR_INPUT x : REAL; END_VAR\nScale := x * 2.0;\nEND_FUNCTION\n"
+	const member = "      Healthy: { expr: \"Scale(1.5) > 2.0\" }\n"
+	for _, c := range []struct{ name, main, want string }{
+		{"a main-file FUNCTION", scale + "PROGRAM Main\nEND_PROGRAM\n", ""},
+		{"no such FUNCTION", "PROGRAM Main\nEND_PROGRAM\n", `unknown function "Scale"`},
+		// Far down the file, so its line is past the libraries' prelude.
+		{"a main-file FUNCTION that does not compile: the program's own error", strings.Repeat("\n", 40) + "FUNCTION Scale : REAL\nVAR_INPUT x : REAL; END_VAR\nScale := x * 'a';\nEND_FUNCTION\nPROGRAM Main\nEND_PROGRAM\n", ""},
+		{"an impure main-file FUNCTION", "FUNCTION Scale : REAL\nVAR_INPUT x : REAL; END_VAR\nVAR_EXTERNAL Fault : BOOL; END_VAR\nScale := x;\nEND_FUNCTION\nPROGRAM Main\nEND_PROGRAM\n", "calls Scale, which at main.st:3 "},
+	} {
+		fsys := gaugeProject(member, oneGauge, "", "")
+		fsys["main.st"].Data = []byte(c.main)
+		_, err := Load(fsys, "")
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v, want it to load", c.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s:\n got %v\nwant %q", c.name, err, c.want)
+		}
+	}
+	// With the main file's declarations in, a bad expression is still
+	// reported on its member's line.
+	fsys := gaugeProject("      Healthy: { expr: \"Scale(TRUE) > 2.0\" }\n", oneGauge, "", "")
+	fsys["main.st"].Data = []byte(scale + "PROGRAM Main\nEND_PROGRAM\n")
+	if _, err := Load(fsys, ""); err == nil || !strings.Contains(err.Error(), `expr: "Scale(TRUE) > 2.0" does not compile`) {
+		t.Errorf("a bad expression beside main-file declarations: got %v, want it reported", err)
+	}
+}

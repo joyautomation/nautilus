@@ -1,0 +1,8 @@
+# The underscores are separators only: each literal is the number written
+# without them.
+tests:
+  - name: every literal form reads as its digits
+    steps:
+      - given: { W: 32768 }
+        scans: 1
+        expect: { st_Dec: 1000000, st_Hex: 4294967295, st_Bin: 170, st_Typed: 65535, st_TDec: 1000, st_Real: 1000.5, st_Bit15: true }

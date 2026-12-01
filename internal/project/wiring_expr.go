@@ -137,9 +137,18 @@ func checkExprs(fsys fs.FS, m *Manifest, set *wirebind.Set, types map[string]*ir
 	preludeLines := strings.Count(prelude, "\n")
 	where := libLocator(libs)
 
-	exprCompile(units, prelude, preludeLines, m, &f)
-	exprMainClash(fsys, m, units, &f)
-	exprPurity(units, prelude, where, &f)
+	// The stage lowers with the main program file's own FUNCTIONs, blocks
+	// and TYPEs, which the libraries' prelude lacks (#1568).
+	main := exprMainProgram(fsys, m)
+	clashed := exprMainClash(main, m, units, &f)
+	var rest []*exprUnit
+	for _, u := range units {
+		if !clashed[u] {
+			rest = append(rest, u)
+		}
+	}
+	exprCompile(rest, prelude, preludeLines, main, m, &f)
+	exprPurity(units, prelude, main, m, where, &f)
 	exprCycles(units, &f)
 	return shadows, f.problems()
 }
@@ -147,13 +156,26 @@ func checkExprs(fsys fs.FS, m *Manifest, set *wirebind.Set, types map[string]*ir
 // exprCompile lowers the units as one program; a unit that does not
 // compile is reported on its member's line and dropped, and the rest are
 // lowered again, so every bad unit is named in one check.
-func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifest, f *exprFindings) {
+func exprCompile(units []*exprUnit, prelude string, preludeLines int, main *st.Program, m *Manifest, f *exprFindings) {
 	defs, err := TagDefs(m)
 	if err != nil {
 		return // the tags report their own problem
 	}
-	if _, err := st.Parse(prelude + "PROGRAM nautilus_prelude\nEND_PROGRAM\n"); err != nil {
+	base, err := st.Parse(prelude + "PROGRAM nautilus_prelude\nEND_PROGRAM\n")
+	if err != nil {
 		return // the library's own error, which its file's check reports
+	}
+	if main != nil {
+		// An error in a main-file declaration is the program's own, and
+		// its line is the main file's, which must not be read as an
+		// expression's: the program's check reports it.
+		withMainDecls(base, main)
+		if _, err := st.LowerWithOpts(base, exprLowerOpts(defs, base)); err != nil {
+			return
+		}
+	}
+	if len(units) == 0 {
+		return
 	}
 	live := append([]*exprUnit(nil), units...)
 	for len(live) > 0 {
@@ -162,6 +184,9 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifes
 			us[i] = st.ExprUnit{Text: u.text, Target: u.full}
 		}
 		prog, err := st.Parse(prelude + st.ExprProgram(us))
+		if err == nil && main != nil {
+			withMainDecls(prog, main)
+		}
 		if err != nil {
 			// Each unit parsed alone and the prelude parses: never
 			// expected, and never passed silently.
@@ -170,12 +195,7 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifes
 			}
 			return
 		}
-		types, _ := st.Types(prog)
-		scope, _ := runtime.ResolveTagScope(defs, types)
-		opts := scope.LowerOpts()
-		opts.Written = runtime.WrittenResolver(defs, types)   // WRITTEN(<path>), as the stage resolves it
-		opts.Accepted = runtime.AcceptedResolver(defs, types) // ACCEPTED(<path>), likewise
-		_, err = st.LowerWithOpts(prog, opts)
+		_, err = st.LowerWithOpts(prog, exprLowerOpts(defs, prog))
 		if err == nil {
 			return
 		}
@@ -199,11 +219,57 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, m *Manifes
 	}
 }
 
-// exprMainClash: the stage compiles with the main program's own source,
-// whose FUNCTIONs and blocks the check's prelude lacks, so one named for a
-// stage built-in (WRITTEN, ACCEPTED) there is refused here as the stage
-// refuses it, for each expression that calls that built-in.
-func exprMainClash(fsys fs.FS, m *Manifest, units []*exprUnit, f *exprFindings) {
+// exprLowerOpts are the options the stage lowers prog with: the tags'
+// scope, and WRITTEN(<path>) and ACCEPTED(<path>) resolved as it resolves
+// them.
+func exprLowerOpts(defs []runtime.TagDef, prog *st.Program) st.LowerOpts {
+	types, _ := st.Types(prog)
+	scope, _ := runtime.ResolveTagScope(defs, types)
+	opts := scope.LowerOpts()
+	opts.Written = runtime.WrittenResolver(defs, types)
+	opts.Accepted = runtime.AcceptedResolver(defs, types)
+	return opts
+}
+
+// exprMainProgram parses the main program file's declarations as the stage
+// reads them, nil when there is none or it does not parse (the program's
+// own error).
+func exprMainProgram(fsys fs.FS, m *Manifest) *st.Program {
+	if len(m.Tasks) == 0 {
+		return nil
+	}
+	src, err := fs.ReadFile(fsys, path.Clean(m.Tasks[0].Program))
+	if err != nil {
+		return nil
+	}
+	// By content, as the runtime reads it: a ladder or FBD main file
+	// declares its blocks in its own language.
+	text, err := stproject.LibraryST("main."+runtime.Language(string(src)), string(src))
+	if err != nil {
+		return nil
+	}
+	prog, err := st.Parse(text)
+	if err != nil {
+		return nil
+	}
+	return prog
+}
+
+// withMainDecls adds the main file's FUNCTIONs, blocks, TYPEs and global
+// constants to prog, as the stage combines them with the expressions.
+func withMainDecls(prog, main *st.Program) {
+	prog.TypeDecls = append(prog.TypeDecls, main.TypeDecls...)
+	prog.FBDecls = append(prog.FBDecls, main.FBDecls...)
+	prog.FuncDecls = append(prog.FuncDecls, main.FuncDecls...)
+	prog.GlobalConsts = append(prog.GlobalConsts, main.GlobalConsts...)
+}
+
+// exprMainClash: a main-file FUNCTION or block named for a stage built-in
+// (WRITTEN, ACCEPTED) is refused here as the stage refuses it, naming the
+// file, for each expression that calls that built-in. It returns the units
+// it refused, which the compile then leaves out (one message each).
+func exprMainClash(prog *st.Program, m *Manifest, units []*exprUnit, f *exprFindings) map[*exprUnit]bool {
+	done := map[*exprUnit]bool{}
 	calls := map[string][]*exprUnit{}
 	for _, u := range units {
 		for _, b := range st.StageBuiltins {
@@ -212,22 +278,8 @@ func exprMainClash(fsys fs.FS, m *Manifest, units []*exprUnit, f *exprFindings) 
 			}
 		}
 	}
-	if len(calls) == 0 || len(m.Tasks) == 0 {
-		return
-	}
-	src, err := fs.ReadFile(fsys, path.Clean(m.Tasks[0].Program))
-	if err != nil {
-		return
-	}
-	// By content, as the runtime reads it: a ladder or FBD main file
-	// declares its blocks in its own language.
-	text, err := stproject.LibraryST("main."+runtime.Language(string(src)), string(src))
-	if err != nil {
-		return // the program's own error
-	}
-	prog, err := st.Parse(text)
-	if err != nil {
-		return
+	if len(calls) == 0 || prog == nil {
+		return done
 	}
 	for _, b := range st.StageBuiltins {
 		if len(calls[b]) == 0 {
@@ -248,9 +300,11 @@ func exprMainClash(fsys fs.FS, m *Manifest, units []*exprUnit, f *exprFindings) 
 			continue
 		}
 		for _, u := range calls[b] {
+			done[u] = true
 			f.add(u.mem.Pos, u.mem.Path, u.in.Name, fmt.Sprintf("%q does not compile: the project's %s (%s) hides the built-in %s(<path>) this expression calls: rename it", u.mem.Expr, what, m.Tasks[0].Program, b))
 		}
 	}
+	return done
 }
 
 // exprErrText says a compile error in the member's words, not the
@@ -271,10 +325,17 @@ var assignRE = regexp.MustCompile(`^cannot assign (\S+) to (\S+?)(?: implicitly)
 
 // exprPurity applies st.ExprPurity to each unit, naming the function, its
 // file and line, the rule, and the fix (§6).
-func exprPurity(units []*exprUnit, prelude string, where func(line int) string, f *exprFindings) {
+func exprPurity(units []*exprUnit, prelude string, main *st.Program, m *Manifest, where func(line int) string, f *exprFindings) {
 	prog, err := st.Parse(prelude + "PROGRAM nautilus_purity\nEND_PROGRAM\n")
 	if err != nil {
 		return
+	}
+	inMain := map[string]bool{}
+	if main != nil {
+		withMainDecls(prog, main)
+		for _, fd := range main.FuncDecls {
+			inMain[ir.NameKey(fd.Name)] = true
+		}
 	}
 	for _, u := range units {
 		for _, p := range st.ExprPurity(prog, u.expr) {
@@ -287,8 +348,12 @@ func exprPurity(units []*exprUnit, prelude string, where func(line int) string, 
 			if len(p.Via) > 1 {
 				chain = " (through " + strings.Join(p.Via, " → ") + ")"
 			}
+			at := where(p.Pos.Line)
+			if inMain[ir.NameKey(p.Func)] {
+				at = fmt.Sprintf("%s:%d", m.Tasks[0].Program, p.Pos.Line)
+			}
 			f.add(u.mem.Pos, u.mem.Path, u.in.Name, fmt.Sprintf("calls %s%s, which at %s %s; %s, so a function it calls must too: make %s a program or a block instead",
-				p.Via[0], chain, where(p.Pos.Line), p.Rule, fix, p.Func))
+				p.Via[0], chain, at, p.Rule, fix, p.Func))
 		}
 	}
 }

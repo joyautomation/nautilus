@@ -136,3 +136,31 @@ func TestUnsignedTopBitIsAValueBit(t *testing.T) {
 		})
 	}
 }
+
+// A value forced out of its type's range (an INT at 70000, from a driver or
+// a force): a bit or part write that holds the sign bit cuts it to the
+// declared width; any other bit or part write leaves the bits above the
+// width alone, for the next assignment to cut (docs/functions.md "Bit
+// operations", FN-082).
+func TestBitWriteOnOutOfRangeValue(t *testing.T) {
+	src := `
+PROGRAM P
+VAR_EXTERNAL x : INT; out : INT; END_VAR
+x.15 := TRUE; out := x;
+END_PROGRAM`
+	// 70000 is 16#1_1170: the low 16 bits 16#1170, sign bit set: 16#9170.
+	if got := runOne(t, src, map[string]ir.Value{"x": ir.IntVal(70000)}, "x"); got != int64(int16(-0x6e90)) {
+		t.Errorf("x = %d, want %d (16#9170 as an INT)", got, int16(-0x6e90))
+	}
+	src = `
+PROGRAM P
+VAR_EXTERNAL x : INT; out : INT; END_VAR
+x.%B0 := 16#01; out := x;
+END_PROGRAM`
+	if got := runOne(t, src, map[string]ir.Value{"x": ir.IntVal(70000)}, "x"); got != 0x11101 {
+		t.Errorf("x = %d, want %d (16#1_1101: only byte 0 written)", got, 0x11101)
+	}
+	if got := runOne(t, src, map[string]ir.Value{"x": ir.IntVal(70000)}, "out"); got != 0x1101 {
+		t.Errorf("out = %d, want %d (the assignment cuts to 16 bits)", got, 0x1101)
+	}
+}

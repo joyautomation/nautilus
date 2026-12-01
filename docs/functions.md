@@ -317,6 +317,9 @@ details, `type:` forms and `init:` forms (TIME members, arrays).
   the way of ordinary mixed arithmetic.
 - `TIME` counts **milliseconds** internally. Literals: `T#500MS`, `T#5S`,
   `T#2M30S`. TIME values compare with the ordinary comparisons.
+- Numeric literals take single `_` separators between digits, as IEC
+  61131-3 writes them: `1_000_000`, `16#FFFF_FFFF`, `2#1010_1010`,
+  `DINT#16#FF_FF`, `1_000.5`. Pinned in `lang/conformance/st-literal-underscores`.
 - Mixed numeric arguments promote to REAL; comparing or combining a
   STRING with a number is an error, not a coercion.
 - A `TYPE` is a first-class type: a UDT can be a variable, a tag, a struct
@@ -543,6 +546,13 @@ part must fit the **declared** type: a `DINT` has bits 0..31, bytes 0..3
 and words 0..1, so `d.%X32` or `w.16` on a `WORD` is a compile error that
 names the type. Ladder contacts and coils and FBD wires take every form
 (`Alarms.%X3`). Pinned in `lang/conformance/st-partial-access`.
+
+A value from outside the program can sit outside its type's range (an
+`INT` forced to 70000; see the integer rules above). A bit or part write
+that holds the sign bit cuts it to the declared width: `x.15 := TRUE` on
+that `INT` gives 16#9170, -28304. Any other bit or part write leaves the
+bits above the width as they are (`x.%B0 := 1` gives 16#1_1101), and the
+program's next assignment of `x` cuts them.
 
 Shifts and rotates act on the first operand's declared width (#782): `ROL`
 of a `WORD` at 16#8000 by 1 is 1, `SHL` past 16 bits leaves 0, and
