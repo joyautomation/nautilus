@@ -24,7 +24,22 @@ const ooIssue = "#713"
 // for anything else, including `Method := 1;`.
 func (p *Parser) ooStatementErr() error {
 	tok := p.peek()
-	if tok.Type != TokenIdent || p.peekAt(1).Type != TokenIdent {
+	if tok.Type != TokenIdent {
+		return nil
+	}
+	// Access and override modifiers may come first: PUBLIC METHOD Foo,
+	// ABSTRACT METHOD Foo, FINAL OVERRIDE METHOD Foo. Skip them to the
+	// keyword they decorate.
+	i := 0
+	for isOOModifier(p.peekAt(i)) && p.peekAt(i+1).Type == TokenIdent {
+		i++
+	}
+	if i > 0 {
+		if kw := strings.ToUpper(p.peekAt(i).Literal); (kw != "METHOD" && kw != "PROPERTY") || p.peekAt(i+1).Type != TokenIdent {
+			return nil
+		}
+		tok = p.peekAt(i)
+	} else if p.peekAt(1).Type != TokenIdent {
 		return nil
 	}
 	switch kw := strings.ToUpper(tok.Literal); kw {
@@ -38,6 +53,17 @@ func (p *Parser) ooStatementErr() error {
 	return nil
 }
 
+func isOOModifier(t Token) bool {
+	if t.Type != TokenIdent {
+		return false
+	}
+	switch strings.ToUpper(t.Literal) {
+	case "PUBLIC", "PRIVATE", "PROTECTED", "INTERNAL", "ABSTRACT", "FINAL", "OVERRIDE":
+		return true
+	}
+	return false
+}
+
 // ooFunctionBlockHeaderErr refuses the words that can follow a function
 // block's name or precede it: EXTENDS, IMPLEMENTS, and ABSTRACT or FINAL
 // before the name. name is the token just read as the name.
@@ -48,6 +74,9 @@ func (p *Parser) ooFunctionBlockHeaderErr(name Token) error {
 	}
 	switch strings.ToUpper(name.Literal) {
 	case "ABSTRACT", "FINAL":
+		if next.Line != name.Line {
+			return nil // a function block named Final, with a body below
+		}
 		return fmt.Errorf("line %d: FUNCTION_BLOCK %s is not supported yet (%s): there are no abstract or final function blocks", name.Line, strings.ToUpper(name.Literal), ooIssue)
 	}
 	switch strings.ToUpper(next.Literal) {
@@ -68,10 +97,10 @@ func (p *Parser) ooTypeErr() error {
 	}
 	switch strings.ToUpper(tok.Literal) {
 	case "REF_TO":
-		return fmt.Errorf("line %d: REF_TO is not supported yet (%s): nautilus has no references. Use the variable directly, or VAR_IN_OUT to hand one to a function block", tok.Line, ooIssue)
+		return fmt.Errorf("line %d: REF_TO is not supported yet (%s): nautilus does not have references yet. Use the variable directly, or VAR_IN_OUT to hand one to a function block", tok.Line, ooIssue)
 	case "POINTER", "REFERENCE":
 		if p.peekAt(1).Type == TokenTo {
-			return fmt.Errorf("line %d: %s TO is not supported yet (%s): nautilus has no pointers or references. Use the variable directly, or VAR_IN_OUT to hand one to a function block", tok.Line, strings.ToUpper(tok.Literal), ooIssue)
+			return fmt.Errorf("line %d: %s TO is not supported yet (%s): nautilus does not have pointers or references yet. Use the variable directly, or VAR_IN_OUT to hand one to a function block", tok.Line, strings.ToUpper(tok.Literal), ooIssue)
 		}
 	}
 	return nil
