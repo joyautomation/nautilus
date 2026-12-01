@@ -44,6 +44,9 @@ func runFBD(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(fbdUsage)
+		return 0
 	case "graph":
 		return runFBDGraph(args[1:])
 	case "edit":

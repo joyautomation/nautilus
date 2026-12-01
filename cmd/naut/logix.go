@@ -160,6 +160,9 @@ func runLogix(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(logixUsage)
+		return 0
 	case "import":
 		return runLogixImport(args[1:])
 	case "graph":

@@ -58,6 +58,9 @@ func runSFC(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(sfcUsage)
+		return 0
 	case "check":
 		return runSFCCheck(args[1:])
 	case "graph":

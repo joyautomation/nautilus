@@ -95,7 +95,19 @@ func runTest(args []string) int {
 	noSkip := fs.Bool("no-skip", false, "run the tests marked skip: anyway")
 	failOnSkip := fs.Bool("fail-on-skip", false, "exit non-zero when any test was skipped (for CI)")
 	target := fs.String("target", "", "run the scenarios against the deployed controller instead of the nautilus runtime (experimental): \"logix\" drives the project's target: logix controller over EtherNet/IP, in real time")
+	fs.Usage = func() {
+		fmt.Fprint(fs.Output(), "usage: naut test [flags] [dir]\n\nRuns a manifest project's acceptance tests (*_test.yaml).\n\nFlags:\n")
+		fs.PrintDefaults()
+	}
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fs.SetOutput(os.Stdout)
+		fs.Usage()
+		return 0
+	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if *target != "" && *target != "logix" {

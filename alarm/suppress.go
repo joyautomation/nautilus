@@ -114,6 +114,10 @@ func systemAlarm(d Def) bool {
 	return strings.HasPrefix(d.Tag, "__nautilus.") || strings.HasPrefix(d.ID, "nautilus.")
 }
 
+// System reports whether d is one of the controller's own alarms, not one
+// the project declares or its devices bring.
+func (d Def) System() bool { return systemAlarm(d) }
+
 // EquipmentOf is a definition's equipment as the engine takes it: the
 // definition's own, else the root of its condition path.
 func EquipmentOf(d Def) string {

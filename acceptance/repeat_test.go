@@ -219,3 +219,17 @@ tests:
 		t.Error("repeat: 1 reads 'repeat 1 of 1'")
 	}
 }
+
+// A mistake in a step inside a group is named once, at the inner step's own
+// line: "counter_test.yaml:7: test …", not "counter_test.yaml:5: 7: test …"
+// (#1568: the group and the step each added a line prefix).
+func TestNestedStepErrorHasOnePosition(t *testing.T) {
+	fsys := counterFS("tests:\n  - name: t\n    steps:\n      - steps:\n          - { scans: 1 }\n          - { repeat: 0, scans: 1 }\n")
+	_, err := acceptance.LoadSuite(fsys, "counter_test.yaml")
+	if err == nil {
+		t.Fatal("no error for repeat: 0 inside a group")
+	}
+	if got, want := err.Error(), `counter_test.yaml:6: test "t": repeat must be between 1 and`; !strings.HasPrefix(got, want) {
+		t.Errorf("error %q, want it to start %q", got, want)
+	}
+}

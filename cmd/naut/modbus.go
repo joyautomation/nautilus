@@ -91,6 +91,9 @@ func runModbus(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(modbusUsage)
+		return 0
 	case "import":
 		return runModbusImport(args[1:])
 	case "browse":
