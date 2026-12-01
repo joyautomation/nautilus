@@ -11,6 +11,27 @@
 
 export const ROOT = '/project';
 
+// How much of Go's stderr a stop's message may quote from: a panic's first
+// line and its goroutine header fit many times over.
+const STDERR_TAIL = 4096;
+// A whole line naming why Go stopped.
+const CAUSE = /(^|\n)(panic|fatal error): [^\n]*\n/;
+
+/**
+ * What a stop of naut.wasm says: its exit code, and the line that names the
+ * cause (Go's "panic: …" or "fatal error: …", else the module's own trap).
+ * @param {{ code?: number | null, error?: string }} m  the worker's 'exit'
+ * @param {string} stderr  the end of what Go wrote to fd 2
+ */
+export function exitMessage(m, stderr) {
+	const lines = (stderr || '').split('\n');
+	let cause = lines.find((l) => /^(panic|fatal error): /.test(l));
+	if (!cause && m.error) cause = String(m.error).split('\n', 1)[0];
+	if (!cause) cause = lines.map((l) => l.trim()).filter(Boolean).pop();
+	const code = m.code == null ? '' : ` (exit code ${m.code})`;
+	return `naut.wasm stopped${code}${cause ? ': ' + cause.slice(0, 200) : ''}`;
+}
+
 export class Playground {
 	/**
 	 * Start the worker and wait for naut.wasm to be ready.
@@ -34,6 +55,11 @@ export class Playground {
 		this.listeners = { lsp: new Set(), fs: new Set(), log: new Set(), exit: new Set() };
 		this.version = '';
 		this.timing = null;
+		// The end of what Go wrote to stderr: a panic's text, for the error
+		// a stop rejects with. Bounded, and never sent anywhere.
+		this.stderrTail = '';
+		/** Why naut.wasm stopped, once it has: every call rejects with it. */
+		this.exited = null;
 		this.ready = new Promise((resolve, reject) => {
 			this._ready = resolve;
 			this._fatal = reject;
@@ -53,16 +79,35 @@ export class Playground {
 				case 'fatal':
 					this._fatal(new Error(m.error));
 					return;
+				case 'log':
+					// Whole lines, their last newline dropped (memfs.js). Kept
+					// until it holds a cause line, then frozen: the goroutine
+					// dump after a panic can run far past the bound.
+					if (m.fd === 2 && !CAUSE.test(this.stderrTail)) this.stderrTail = (this.stderrTail + m.text + '\n').slice(-STDERR_TAIL);
+					break;
+				case 'exit': {
+					// Before 'ready' this is startup failing (without it the
+					// page waited on "Loading…" for good); after, every call
+					// waiting on the engine would wait for good too.
+					const err = new Error(exitMessage(m, this.stderrTail));
+					err.name = 'NautWasmExit';
+					this.exited = err;
+					this._fatal(err);
+					for (const p of this.pending.values()) p.reject(err);
+					this.pending.clear();
+					for (const s of this.streams.values()) s(null);
+					this.streams.clear();
+					break;
+				}
 				case 'stream': {
 					const s = this.streams.get(m.sid);
 					if (s) s(m.chunk);
 					if (m.chunk === null) this.streams.delete(m.sid);
 					return;
 				}
-				default:
-					for (const fn of this.listeners[m.event] || []) fn(m);
-					return;
 			}
+			for (const fn of this.listeners[m.event] || []) fn(m);
+			return;
 		}
 		const p = this.pending.get(m.id);
 		if (!p) return;
@@ -73,6 +118,7 @@ export class Playground {
 	/** Low-level RPC into the worker. */
 	call(op, ...args) {
 		return new Promise((resolve, reject) => {
+			if (this.exited) return reject(this.exited);
 			const id = ++this.seq;
 			this.pending.set(id, { resolve, reject });
 			this.worker.postMessage({ id, op, args });
