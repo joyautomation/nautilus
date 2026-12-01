@@ -255,8 +255,10 @@ func siemensImport(ctx context.Context, f siemensImportFlags, conn siemensConn, 
 	}
 	// Bindings that would not load back as themselves are not written
 	// (a name YAML reads as something else).
-	if back, err := slive.ParseManifest(manifest); err != nil || !reflect.DeepEqual(back, res.Manifest) {
-		return fail(fmt.Errorf("the rendered manifest does not read back as generated (a bug in the import): %v; nothing was written", err))
+	if back, err := slive.ParseManifest(manifest); err != nil {
+		return fail(fmt.Errorf("the rendered manifest does not load (a bug in the import): %w; nothing was written", err))
+	} else if !reflect.DeepEqual(back, res.Manifest) {
+		return fail(errors.New("the rendered manifest loads as other bindings than were generated (a bug in the import); nothing was written"))
 	}
 	manifestPath := filepath.Join(f.outDir, siemensManifestFile)
 	tagsPath := f.tagsOut
@@ -384,6 +386,11 @@ func siemensTagsYAML(m slive.Manifest, command string, d project.SiemensDriver, 
 	}
 	if len(skip) > 0 {
 		header = append(header, "", "Not generated (declared by hand in the project): "+strings.Join(skip, ", "))
+	}
+	for _, p := range skip {
+		if _, err := filepath.Match(p, ""); err != nil {
+			return nil, fmt.Errorf("skip pattern %q: %w", p, err)
+		}
 	}
 	var out []tagfile.Tag
 	skipped := 0

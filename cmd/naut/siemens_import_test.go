@@ -209,6 +209,8 @@ func TestSiemensImportFailsClosed(t *testing.T) {
 			siemensImportFlags{tags: "Nope*"}, "nothing to import"},
 		{"stale tags-skip", func(*webapitest.Server) {},
 			siemensImportFlags{tagsSkip: "Gone*"}, "stale exclusion"},
+		{"bad tags-skip glob", func(*webapitest.Server) {},
+			siemensImportFlags{tagsSkip: "[x"}, "skip pattern"},
 		{"tag file cannot be written", func(*webapitest.Server) {},
 			siemensImportFlags{tagsOut: "program.st/siemens.yaml"}, "nothing was written"},
 	} {
