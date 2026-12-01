@@ -503,7 +503,12 @@ claims:
       The guide's CPU and memory figures for relaying RTSP to HLS are a
       measurement, not a claim: one Verdin AM62 (two Cortex-A53 cores, a
       PREEMPT_RT Yocto image), 1280x720 at 15 frames a second and about 1.7
-      Mbit/s, one and two streams watched, a 60-second window each.
+      Mbit/s, one and two streams watched, a 60-second window each; repeated
+      2026-12-01 with idle, one and four streams (two of the four viewers on the
+      board's own loopback, the two-streams-a-person cap), against a stand-in
+      RTSP server (an in-tree fake camera replaying a real 720p H.264 clip; not a
+      camera). Process figures: idle 1.8% of one core / 35 MB, one stream 5.9% /
+      45 MB, four streams 12.3% / 62 MB; whole board (both cores) 16.2% at four.
     source: "#what-the-cpu-cost-is"
     tests: []
     note: >-
