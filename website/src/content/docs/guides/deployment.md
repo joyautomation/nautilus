@@ -50,7 +50,7 @@ with the official image, `ghcr.io/joyautomation/naut` (linux/amd64 and
 linux/arm64, the release's own static `naut` on distroless, no shell):
 
 ```sh
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v "$PWD/myproject:/project" --user "$(id -u):$(id -g)" \
   ghcr.io/joyautomation/naut:latest
 ```
@@ -59,11 +59,16 @@ It runs `naut run /project`, so the folder you mount is any project with a
 `nautilus.yaml`. `--user` makes the container write the project's own state
 (the audit journal, retained values) as you; without it the image runs as
 `nonroot` (65532), which needs a folder it can write. The tag API and
-dashboard are on port 8080. Set `NAUTILUS_TOKEN` to require a token for
-writes.
+dashboard are on port 8080 of the container.
+
+**The image serves that port on every interface, and a project without
+`auth:` has a writable tag API for whoever can reach it.** Set `auth:` (see
+[Auth](/guides/auth/)) before you expose the port beyond a lab network, or
+publish it on `127.0.0.1` only, as the command above does.
 
 Tags: `vX.Y.Z` for each release, `X.Y` for the latest patch of a minor, and
-`latest` for the newest stable release. A prerelease (`vX.Y.Z-rc1`) is only
+`latest` for the newest stable release (a patch cut from an older release
+branch never moves `latest` or `X.Y` backwards). A prerelease (`vX.Y.Z-rc1`) is only
 ever its own tag. Pin a `vX.Y.Z` in production.
 
 To bake a project into your own image, start `FROM` it:

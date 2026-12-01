@@ -85,7 +85,8 @@ jobs:
   # The official runtime image (#1581): ghcr.io/joyautomation/naut, linux
   # amd64 + arm64, built from the Release's own archives (nothing is compiled
   # here), smoke-tested on both arches before anything is pushed. A stable tag
-  # also moves latest and X.Y; a prerelease (v0.24.0-rc1) pushes only its own
+  # also moves X.Y (when it is the highest patch of its minor) and latest (when it is the
+  # highest stable tag: a patch cut from an older release branch never moves it backwards); a prerelease (v0.24.0-rc1) pushes only its own
   # tag (packaging/image/tags.sh, table-tested in CI). Uses the workflow's
   # GITHUB_TOKEN; no new secret. The arm64 smoke runs under QEMU.
   image:
@@ -97,6 +98,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0} # every release tag, for tags.sh's latest rule
       - name: Stage the Release's linux archives
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

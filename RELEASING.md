@@ -122,8 +122,9 @@ nobody (design, "Wire"; #1436).
 Runtime image (#1581): `release.yml`'s `image` job publishes
 `ghcr.io/joyautomation/naut` (linux/amd64 and linux/arm64) on every `v*`
 tag, built from the Release's own archives (`packaging/image/`), smoke-tested
-on both arches before the push. A stable tag pushes `vX.Y.Z`, `X.Y` and
-`latest`; a prerelease pushes only its own tag (`packaging/image/tags.sh`,
+on both arches before the push. A stable tag pushes `vX.Y.Z`, plus `X.Y` when it is the highest patch of its
+minor and `latest` when it is the highest stable tag (v0.23.2 cut after
+v0.24.0 leaves `latest` on 0.24.x; the job fetches every tag to know); a prerelease pushes only its own tag (`packaging/image/tags.sh`,
 table-tested). After tagging: the job is green, then
 `docker buildx imagetools inspect ghcr.io/joyautomation/naut:vX.Y.Z` shows
 both platforms. The first push to a new package is private until its
