@@ -740,11 +740,23 @@ func TestWriteGateClosingMidBatchStopsTheRest(t *testing.T) {
 	var open atomic.Bool
 	open.Store(true)
 	var writeCalls atomic.Int64
+	// What the server received, node by node: each tag has a node of its
+	// own, so a value that slipped past the gate is seen (#1568: all three
+	// wrote one node and only the requests were counted).
+	var recvMu sync.Mutex
+	received := map[string]any{}
 	ts := startServerHooked(t, freePort(t), "urn:nautilus:test", 12.5, func(s *server.Server) {
 		s.RegisterHandler(id.WriteRequest_Encoding_DefaultBinary,
 			func(_ *uasc.SecureChannel, r ua.Request, _ uint32) (ua.Response, error) {
 				req := r.(*ua.WriteRequest)
 				writeCalls.Add(1)
+				recvMu.Lock()
+				for _, w := range req.NodesToWrite {
+					if w.Value != nil && w.Value.Value != nil {
+						received[w.NodeID.StringID()] = w.Value.Value.Value()
+					}
+				}
+				recvMu.Unlock()
 				open.Store(false) // demoted while this chunk is on the wire
 				res := make([]ua.StatusCode, len(req.NodesToWrite))
 				return &ua.WriteResponse{
@@ -762,7 +774,8 @@ func TestWriteGateClosingMidBatchStopsTheRest(t *testing.T) {
 	})
 	m := manifest(2)
 	for _, n := range []string{"SetA", "SetB"} {
-		m.Tags = append(m.Tags, TagBinding{Name: n, NodeID: "ns=2;s=Setpoint", Namespace: "urn:nautilus:test", Type: "Double", Writable: true})
+		addRW(t, ts, n)
+		m.Tags = append(m.Tags, TagBinding{Name: n, NodeID: "ns=2;s=" + n, Namespace: "urn:nautilus:test", Type: "Double", Writable: true})
 	}
 	logs := &lockedBuffer{}
 	d := startDriver(t, ts.url, m, WithMaxNodes(1),
@@ -776,6 +789,23 @@ func TestWriteGateClosingMidBatchStopsTheRest(t *testing.T) {
 	time.Sleep(500 * time.Millisecond) // time for further chunks, were they sent
 	if n := writeCalls.Load(); n != 1 {
 		t.Errorf("%d write requests reached the server; the gate closed during the first, so only it may", n)
+	}
+	// Exactly one of the three new values reached the server, at its own
+	// node; the two after the gate closed never did.
+	recvMu.Lock()
+	got := map[string]any{}
+	for k, v := range received {
+		got[k] = v
+	}
+	recvMu.Unlock()
+	want := map[string]float64{"Setpoint": 1.0, "SetA": 2.0, "SetB": 3.0}
+	if len(got) != 1 {
+		t.Errorf("the server received %v; want exactly one tag's new value (one chunk of one node went out)", got)
+	}
+	for node, v := range got {
+		if w, ok := want[node]; !ok || v != w {
+			t.Errorf("the server received %v at %s, want that node's new value %v", v, node, w)
+		}
 	}
 	if h := d.Health(); h.Writes != 1 {
 		t.Errorf("health counts %d writes, want 1", h.Writes)
@@ -807,6 +837,16 @@ func TestWriteGateClosingMidBatchStopsTheRest(t *testing.T) {
 	if named != 2 {
 		t.Errorf("log line names %d of the tags, want the 2 dropped: %s", named, line)
 	}
+}
+
+// addRW adds a writable Double node to the test server's Plant folder.
+func addRW(t *testing.T, ts *testServer, name string) {
+	t.Helper()
+	n := ts.ns.AddNewVariableStringNode(name, 0.0)
+	_ = n.SetAttribute(ua.AttributeIDDataType, server.DataValueFromValue(ua.NewNumericNodeID(0, id.Double)))
+	_ = n.SetAttribute(ua.AttributeIDAccessLevel, server.DataValueFromValue(uint8(ua.AccessLevelTypeCurrentRead|ua.AccessLevelTypeCurrentWrite)))
+	ts.srv.Node(ua.NewStringNodeID(ts.ns.ID(), "Plant")).AddRef(n, id.HasComponent, true)
+	ts.vars[name] = n
 }
 
 // lockedBuffer is a log sink the driver's goroutines and the test can share.
