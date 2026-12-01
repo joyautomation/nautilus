@@ -26,6 +26,11 @@ type LiveGrants struct {
 	Version int                  `json:"version"`
 	Users   map[string]LiveEntry `json:"users"`
 	OIDC    map[string]LiveEntry `json:"oidc"`
+	// Seq and Hist, on a redundant pair, are the last operator-intent log
+	// entry applied to this file and its log history: a start's replay
+	// never folds an older change over what the file already holds.
+	Seq  uint64 `json:"seq,omitempty"`
+	Hist uint64 `json:"hist,omitempty,string"`
 }
 
 // LiveEntry is one name's live grants.
@@ -38,6 +43,13 @@ type LiveEntry struct {
 	Base []LiveGrant `json:"base"`
 	By   string      `json:"by"`
 	At   time.Time   `json:"at"`
+	// Seq is the operator-intent log entry that carried it, on a
+	// redundant pair (both controllers hold it); 0 when it was made on
+	// this controller alone. Hist is the log history (oplog.Lineage's
+	// HistoryID) it was applied under: after a person accepted a log's
+	// loss, an entry of the older history is this controller's alone.
+	Seq  uint64 `json:"seq,omitempty"`
+	Hist uint64 `json:"hist,omitempty,string"`
 }
 
 // LiveGrant is one grant: a role, over the whole controller or areas.

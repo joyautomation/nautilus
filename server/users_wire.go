@@ -8,6 +8,11 @@ package server
 // store's parser, diff and pin code); newServer calls it for every other
 // server.
 func (s *Server) wireUsers(o *Options) {
+	if gl := o.GrantsLog; gl != nil {
+		// after the live grants took what the log replayed, or, with none
+		// in service, so the log stops keeping it
+		defer gl.bind(s)
+	}
 	if u := o.Users; u != nil {
 		s.users = u
 		if s.policy != nil {
@@ -23,7 +28,8 @@ func (s *Server) wireUsers(o *Options) {
 			}
 		}
 		if s.policy != nil {
-			// the role grants changed live (#1568), before any request
+			// the role grants changed live (#1568), before any request;
+			// on a pair, with those the log replayed at start
 			s.wireLiveGrants()
 		}
 		u.OnChange(s.journalUsersChange)

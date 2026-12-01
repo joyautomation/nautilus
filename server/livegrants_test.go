@@ -65,11 +65,17 @@ func liveServer(t *testing.T, dir string, settings auth.Settings, toks map[strin
 		t.Fatal(err)
 	}
 	o.Auth, o.Users, o.AuthToken = p, store, liveAdmin
-	return auditServerRT(t, newTestRuntime(t), o)
+	srv := auditServerRT(t, newTestRuntime(t), o)
+	t.Cleanup(func() {
+		if srv.live != nil {
+			srv.live.saved() // a pair's apply writes the file apart from it
+		}
+	})
+	return srv
 }
 
-// liveChange calls a live grant route as NAUTILUS_TOKEN and decodes the answer.
-func liveChange(t *testing.T, srv *Server, op, body string) grantAnswer {
+// callGrant calls a live grant route as NAUTILUS_TOKEN and decodes the answer.
+func callGrant(t *testing.T, srv *Server, op, body string) grantAnswer {
 	t.Helper()
 	rec := call(t, srv, "POST", "/api/auth/"+op, body, bearer(liveAdmin), asJSON)
 	if rec.Code != http.StatusOK {
@@ -127,7 +133,7 @@ func TestLiveRevokeDropsAccessAtOnce(t *testing.T) {
 		t.Fatal("jsmith's push row does not stand before")
 	}
 
-	a := liveChange(t, srv, "revoke", `{"name":"jsmith","role":"operator"}`)
+	a := callGrant(t, srv, "revoke", `{"name":"jsmith","role":"operator"}`)
 	if !a.Changed || a.Now != "none" || a.SessionsEnded != 1 || !a.Live {
 		t.Errorf("the revoke answered %+v", a)
 	}
@@ -178,14 +184,14 @@ func TestLiveDowngradeEndsSessionsAndAGrantEndsNone(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	c := signIn(t, srv, "jsmith")
-	if a := liveChange(t, srv, "grant", `{"name":"jsmith","role":"viewer"}`); !a.Changed || a.SessionsEnded != 0 || a.Now != "[operator on sp, viewer]" {
+	if a := callGrant(t, srv, "grant", `{"name":"jsmith","role":"viewer"}`); !a.Changed || a.SessionsEnded != 0 || a.Now != "[operator on sp, viewer]" {
 		t.Errorf("a grant that adds: %+v", a)
 	}
 	if rec := call(t, srv, "GET", "/api/me", "", withCookie(c.Value), fromLoopback); rec.Code != http.StatusOK {
 		t.Errorf("a grant ended her session: %d", rec.Code)
 	}
 	_, patStream := openAuthStream(t, ts, bearer(toks["jsmith"]))
-	a := liveChange(t, srv, "revoke", `{"name":"jsmith","role":"operator","areas":["sp"]}`)
+	a := callGrant(t, srv, "revoke", `{"name":"jsmith","role":"operator","areas":["sp"]}`)
 	if a.SessionsEnded != 1 || a.Now != "[viewer]" {
 		t.Errorf("the downgrade: %+v", a)
 	}
@@ -204,7 +210,7 @@ func TestLiveDowngradeEndsSessionsAndAGrantEndsNone(t *testing.T) {
 	if rec := call(t, srv, "GET", "/api/state", "", bearer(toks["ghost"])); rec.Code != http.StatusForbidden {
 		t.Fatalf("ghost reads before any grant: %d", rec.Code)
 	}
-	liveChange(t, srv, "grant", `{"name":"ghost","role":"viewer"}`)
+	callGrant(t, srv, "grant", `{"name":"ghost","role":"viewer"}`)
 	if rec := call(t, srv, "GET", "/api/state", "", bearer(toks["ghost"])); rec.Code != http.StatusOK {
 		t.Errorf("ghost after a live grant: %d", rec.Code)
 	}
@@ -218,11 +224,11 @@ func TestLiveResetAndReturnToTheManifest(t *testing.T) {
 	toks := map[string]string{}
 	dir := t.TempDir()
 	srv := liveServer(t, dir, liveSettings(), toks, Options{})
-	liveChange(t, srv, "revoke", `{"name":"akhan","role":"engineer"}`)
+	callGrant(t, srv, "revoke", `{"name":"akhan","role":"engineer"}`)
 	if rec := call(t, srv, "GET", "/api/state", "", bearer(toks["akhan"])); rec.Code != http.StatusForbidden {
 		t.Fatalf("akhan after the revoke: %d", rec.Code)
 	}
-	a := liveChange(t, srv, "reset", `{"name":"akhan"}`)
+	a := callGrant(t, srv, "reset", `{"name":"akhan"}`)
 	if a.Now != "[engineer]" || a.Live {
 		t.Errorf("the reset: %+v", a)
 	}
@@ -239,7 +245,7 @@ func TestLiveResetAndReturnToTheManifest(t *testing.T) {
 	if rec := call(t, srv, "POST", "/api/auth/revoke", `{"name":"akhan","role":"viewer"}`, bearer(liveAdmin), asJSON); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "holds no viewer grant") {
 		t.Errorf("a revoke of what she does not hold: %d %s", rec.Code, rec.Body)
 	}
-	if a := liveChange(t, srv, "grant", `{"name":"akhan","role":"engineer"}`); a.Changed {
+	if a := callGrant(t, srv, "grant", `{"name":"akhan","role":"engineer"}`); a.Changed {
 		t.Errorf("a grant she holds: %+v", a)
 	}
 	if rec := call(t, srv, "POST", "/api/auth/grant", `{"name":"akhan","role":"wizard"}`, bearer(liveAdmin), asJSON); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not a role") {
@@ -274,7 +280,7 @@ func TestLiveGrantNeedsTheUsersPermission(t *testing.T) {
 func TestLiveGrantRefusedOnARedundantController(t *testing.T) {
 	toks := map[string]string{}
 	dir := t.TempDir()
-	liveChange(t, liveServer(t, dir, liveSettings(), toks, Options{}), "revoke", `{"name":"jsmith","role":"operator"}`)
+	callGrant(t, liveServer(t, dir, liveSettings(), toks, Options{}), "revoke", `{"name":"jsmith","role":"operator"}`)
 	srv := liveServer(t, dir, liveSettings(), toks, Options{Cluster: fakeCluster{status: leader.Status{Mode: "quorum", Pod: "a", IsLeader: true}}})
 	rec := call(t, srv, "POST", "/api/auth/revoke", `{"name":"akhan","role":"engineer"}`, bearer(liveAdmin), asJSON)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "deploy it to both") {
@@ -283,7 +289,7 @@ func TestLiveGrantRefusedOnARedundantController(t *testing.T) {
 	if !srv.LiveGrantsTrouble() {
 		t.Error("a redundant controller holding a live change raises no alarm")
 	}
-	liveChange(t, srv, "reset", `{"name":"jsmith"}`)
+	callGrant(t, srv, "reset", `{"name":"jsmith"}`)
 	if srv.LiveGrantsTrouble() {
 		t.Error("the reset did not settle it")
 	}
@@ -362,11 +368,11 @@ func TestLiveGrantsAtStart(t *testing.T) {
 	if rec := call(t, srv, "POST", "/api/auth/grant", `{"name":"jsmith","role":"viewer"}`, bearer(liveAdmin), asJSON); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "naut auth reset jsmith") {
 		t.Errorf("a grant on a difference: %d %s", rec.Code, rec.Body)
 	}
-	liveChange(t, srv, "revoke", `{"name":"jsmith","role":"supervisor"}`)
+	callGrant(t, srv, "revoke", `{"name":"jsmith","role":"supervisor"}`)
 	if !srv.LiveGrantsTrouble() || srv.policy.Can(jsmith, auth.Write, "SP").Allowed {
 		t.Error("a revoke on a difference settled it, or left her more than both allow")
 	}
-	liveChange(t, srv, "reset", `{"name":"jsmith"}`)
+	callGrant(t, srv, "reset", `{"name":"jsmith"}`)
 	if srv.LiveGrantsTrouble() || !srv.policy.Can(jsmith, auth.Write, "SP").Allowed || srv.policy.Can(jsmith, auth.Shelve, "SP").Allowed {
 		t.Error("a reset did not settle the difference to the manifest's grants")
 	}
@@ -387,7 +393,7 @@ func TestLiveRevokeOnADifferenceNeverRaises(t *testing.T) {
 	if srv.policy.Holds(vera, auth.Read) {
 		t.Fatal("the lesser of [operator, engineer] and nothing holds something")
 	}
-	liveChange(t, srv, "revoke", `{"name":"vera","role":"operator"}`)
+	callGrant(t, srv, "revoke", `{"name":"vera","role":"operator"}`)
 	if srv.policy.Holds(vera, auth.Force) || srv.policy.Holds(vera, auth.Read) {
 		t.Error("a revoke raised vera to the rest of her live list")
 	}
@@ -481,7 +487,7 @@ func TestLiveOIDCNameAndSurfaces(t *testing.T) {
 	if !srv.policy.Holds(pat, auth.Write) {
 		t.Fatal("pat does not write before")
 	}
-	a := liveChange(t, srv, "revoke", `{"name":"Pat@Corp.example","oidc":true,"role":"operator"}`)
+	a := callGrant(t, srv, "revoke", `{"name":"Pat@Corp.example","oidc":true,"role":"operator"}`)
 	if a.Principal != "oidc:pat@corp.example" || a.Now != "none" {
 		t.Errorf("the OIDC revoke: %+v", a)
 	}
@@ -492,7 +498,7 @@ func TestLiveOIDCNameAndSurfaces(t *testing.T) {
 	if !ua.May(auth.User("jsmith"), auth.Write, "SP") {
 		t.Fatal("jsmith may not write over OPC UA before")
 	}
-	liveChange(t, srv, "revoke", `{"name":"jsmith","role":"operator"}`)
+	callGrant(t, srv, "revoke", `{"name":"jsmith","role":"operator"}`)
 	if ua.May(auth.User("jsmith"), auth.Write, "SP") || ua.May(auth.User("jsmith"), auth.Read, "SP") {
 		t.Error("the OPC UA surface still lets jsmith act: its subscriptions' sweep asks May each tick")
 	}
@@ -521,6 +527,6 @@ func TestLiveRevokeEndsACameraView(t *testing.T) {
 	ended := make(chan struct{})
 	go func() { io.Copy(io.Discard, resp.Body); close(ended) }()
 	staysOpen(t, "akhan's view before", ended, 100*time.Millisecond)
-	liveChange(t, srv, "revoke", `{"name":"akhan","role":"engineer"}`)
+	callGrant(t, srv, "revoke", `{"name":"akhan","role":"engineer"}`)
 	endsWithin(t, "akhan's camera view after the revoke", ended, 2*time.Second)
 }

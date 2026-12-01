@@ -381,7 +381,7 @@ func auditRows() []auditRow {
 			method: "POST", path: "/api/auth/revoke", body: `{"name":"jsmith","role":"operator"}`,
 			action: "auth.revoke", target: "", user: "anonymous", source: "api", result: "refused"},
 		{name: "live reset", pattern: "POST /api/auth/reset", server: liveSrv, person: true, header: liveHdr,
-			prep:   func(t *testing.T, s *Server) { liveChange(t, s, "revoke", `{"name":"akhan","role":"engineer"}`) },
+			prep:   func(t *testing.T, s *Server) { callGrant(t, s, "revoke", `{"name":"akhan","role":"engineer"}`) },
 			method: "POST", path: "/api/auth/reset", body: `{"name":"akhan"}`,
 			action: "auth.reset", target: "user:akhan", user: "token", source: "api", result: "ok"},
 		{name: "live reset with no credential", pattern: "POST /api/auth/reset", server: liveSrv, person: true,

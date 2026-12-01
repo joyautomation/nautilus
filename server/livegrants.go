@@ -19,8 +19,11 @@ package server
 // A file that cannot be read leaves no local user and no OIDC name with
 // anything: a revoke never comes back through a fallback.
 //
-// A redundant controller refuses a live change for now: its partner would
-// not see it, and a takeover would bring a revoked grant back.
+// On a redundant pair with an operator-intent log (peers: and a witness)
+// a change goes through the log and applies on both controllers
+// (livegrants_log.go). A pair without one (redundancy: alone, a Lease)
+// refuses a live change but a reset: its partner would not see it, and a
+// takeover would bring a revoked grant back.
 
 import (
 	"encoding/json"
@@ -43,8 +46,19 @@ import (
 // the manifest's grants. wireUsers calls it once the users file is.
 func (s *Server) wireLiveGrants() {
 	path := users.LiveGrantsPath(s.users.Path())
-	st := &liveState{path: path, differ: map[string]liveDiffer{}, invalid: map[string]string{}, paired: s.cluster != nil}
+	st := &liveState{path: path, differ: map[string]liveDiffer{}, invalid: map[string]string{}, paired: s.cluster != nil, logged: s.grantsLog != nil,
+		hist: func() (uint64, bool) { return 0, false }}
+	if s.grantsLog != nil {
+		s.grantsLog.readHistory() // before st.mu: it asks the log node
+		st.hist = s.grantsLog.history
+	}
+	st.mu.Lock() // a change the log applies from now waits for the start
+	defer st.mu.Unlock()
 	s.live = st
+	var replay []loggedChange
+	if s.grantsLog != nil {
+		replay = s.grantsLog.bind(s)
+	}
 	f, err := users.LoadLiveGrants(path)
 	if err != nil {
 		st.err = err
@@ -56,7 +70,9 @@ func (s *Server) wireLiveGrants() {
 			Detail: map[string]any{"reason": err.Error(), "effect": "no local user or OIDC name holds a role"}})
 		return
 	}
-	dropped := false
+	// The log is the record on a pair: what it replayed goes over the file
+	// before the file is held against the manifest.
+	dropped := st.foldReplay(f, replay)
 	for _, oidc := range []bool{false, true} {
 		set := f.Users
 		if oidc {
@@ -109,9 +125,65 @@ func (s *Server) wireLiveGrants() {
 	st.invalid = invalid
 	s.policy.SetLive(l)
 	st.settle()
-	if st.paired && len(f.Users)+len(f.OIDC) > 0 {
+	if st.paired && st.unshared() > 0 {
 		slog.Error("live grants: this controller is redundant and holds role changes made on it alone; its partner may not hold them. Settle each with naut auth reset <name> --host (the manifest's), then deploy the manifest to both", "file", path)
 	}
+}
+
+// foldReplay puts the changes the log replayed over f, as the apply
+// would (foldLive; the start then holds each against the manifest), and
+// reports whether f changed. A change the file already took (its Seq,
+// under the same log history) is not folded again: a crash after the file
+// was written and before the log kept its commit leaves the log behind the
+// file, and an older change must not go over a newer one.
+func (st *liveState) foldReplay(f *users.LiveGrants, replay []loggedChange) bool {
+	if len(replay) == 0 {
+		return false
+	}
+	cur, known := st.hist()
+	before, _ := json.Marshal(f)
+	for _, lc := range replay {
+		if known && f.Hist == cur && lc.seq <= f.Seq && !mutServer("grants_replay_over_newer") {
+			continue
+		}
+		set := f.Users
+		if lc.c.OIDC {
+			set = f.OIDC
+		}
+		f.Seq, f.Hist = lc.seq, cur
+		if lc.c.Reset {
+			delete(set, lc.c.Name)
+			continue
+		}
+		e := users.LiveEntry{Grants: lc.c.Grants, Base: lc.c.Base, By: lc.c.By, At: lc.c.At, Seq: lc.seq, Hist: cur}
+		if !known {
+			e.Hist = 0
+		}
+		if old, had := set[lc.c.Name]; had && !st.shared(old) && !mutServer("grants_alone_overwritten") {
+			e.Grants, e.Base, e.Seq, e.Hist = intersectGrants(old.Grants, lc.c.Grants), old.Base, 0, 0
+		}
+		set[lc.c.Name] = e
+	}
+	after, _ := json.Marshal(f)
+	return string(before) != string(after)
+}
+
+// unshared is how many live entries this controller holds that its
+// partner may not: on a pair without the log, every one; with it, those
+// made before (no log entry carried them). st.mu held.
+func (st *liveState) unshared() int {
+	if st.file == nil {
+		return 0
+	}
+	k := 0
+	for _, set := range []map[string]users.LiveEntry{st.file.Users, st.file.OIDC} {
+		for _, e := range set {
+			if !st.shared(e) || mutServer("grants_logged_alarm") {
+				k++
+			}
+		}
+	}
+	return k
 }
 
 // compileLive is the policy's live layer for f, the names in differ
@@ -159,13 +231,14 @@ func (s *Server) compileLive(differ map[string]liveDiffer, f *users.LiveGrants) 
 // without the lock (it is asked on the alarm engine's pass, and a change
 // holds the lock across a file write).
 func (st *liveState) settle() {
-	st.trouble.Store(st.err != nil || len(st.differ) > 0 || len(st.invalid) > 0 || st.paired && st.file != nil && len(st.file.Users)+len(st.file.OIDC) > 0)
+	st.trouble.Store(st.err != nil || len(st.differ) > 0 || len(st.invalid) > 0 || st.paired && st.unshared() > 0)
 }
 
 // LiveGrantsTrouble reports whether the nautilus.live-grants system alarm
 // stands: the live grants file cannot be read, a name's live grants and
 // manifest differ or name what the manifest no longer declares, or a
-// redundant controller holds live grants its partner may not.
+// redundant controller holds live grants its partner may not (made before
+// the operator log carried them, or on a pair without one).
 func (s *Server) LiveGrantsTrouble() bool {
 	st := s.live
 	if st == nil {
@@ -211,13 +284,18 @@ func (s *Server) liveRefused(oidc, reset bool) (int, string) {
 		return http.StatusNotFound, "this controller has no auth: block, so there are no roles to change"
 	case s.live == nil:
 		return http.StatusConflict, "this controller started with no users file in service (its manifest granted no local user or OIDC name a role): put the grant in auth.users and restart"
-	case s.cluster != nil && !reset:
-		return http.StatusConflict, "a redundant controller does not take a live role change yet (its partner would not see it): change the grants in the project's nautilus.yaml and deploy it to both"
+	case s.cluster != nil && s.grantsLog == nil && !reset:
+		return http.StatusConflict, "this redundant controller has no operator-intent log (redundancy: without peers: and a witness), so its partner would not see a live role change: change the grants in the project's nautilus.yaml and deploy it to both"
 	case oidc && !s.policy.OIDC():
 		return http.StatusConflict, "this controller signs no one in with OIDC (no auth.oidc)"
 	}
 	if err := s.live.err; err != nil {
 		return http.StatusServiceUnavailable, "the live grants file cannot be read, so no local user or OIDC name holds a role: fix it (" + err.Error() + ") and restart"
+	}
+	if s.grantsLog != nil {
+		if why := s.liveLogRefused(); why != "" {
+			return http.StatusConflict, why
+		}
 	}
 	return 0, ""
 }
@@ -333,7 +411,9 @@ const (
 // grants now (the live entry's, else the manifest's), or, for a reset,
 // the manifest's. The file is written first; only then does the change
 // apply, and what it took away ends the person's sessions before the
-// answer.
+// answer. On a redundant pair the change goes through the operator log
+// instead (changeThroughLog), and applies on both controllers as it
+// commits.
 //
 // A name whose live grants and manifest differ holds the lesser of the
 // two. A revoke there stays the lesser (it can only take away); a grant is
@@ -347,7 +427,44 @@ func (s *Server) changeGrants(w http.ResponseWriter, r *http.Request, oidc bool,
 	}
 	st := s.live
 	st.mu.Lock()
+	c, ans, n, code, msg := s.planChange(st, r, oidc, name, next, op)
+	if code != 0 || !ans.Changed {
+		st.mu.Unlock()
+		if code != 0 {
+			writeJSON(w, code, map[string]string{"error": msg})
+		} else {
+			writeJSON(w, http.StatusOK, ans) // nothing to change
+		}
+		return
+	}
+	if gl := s.grantsLog; gl != nil {
+		c.Prev = gl.Version() // st.mu held: what c was planned on
+		st.mu.Unlock()
+		s.changeThroughLog(w, r, gl, c, ans)
+		return
+	}
 	defer st.mu.Unlock()
+	if err := users.SaveLiveGrants(st.path, n.file); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the live grants file could not be written, so nothing changed: " + err.Error()})
+		return
+	}
+	pr := liveName(oidc, name)
+	was := s.policy.Describe(pr)
+	st.install(s, n)
+	_, ans.Live = n.set(oidc)[name]
+	if auth.Lost(was, s.policy.Describe(pr)) {
+		if s.sessions != nil && !mutServer("revoke_keeps_sessions") {
+			ans.SessionsEnded = s.sessions.endPrincipal(ans.Principal)
+		}
+	}
+	s.grantsWake.fire()
+	writeJSON(w, http.StatusOK, ans)
+}
+
+// planChange is the change a request makes, checked, st.mu held: the
+// change (c), the answer so far (Changed false: nothing to change), and
+// the state it gives (n). code is a refusal's status.
+func (s *Server) planChange(st *liveState, r *http.Request, oidc bool, name string, next func([]auth.Grant) ([]auth.Grant, error), op grantOp) (c liveChange, ans grantAnswer, n liveNext, code int, msg string) {
 	key := grantsKey(oidc, name)
 	set := st.file.Users
 	if oidc {
@@ -360,38 +477,33 @@ func (s *Server) changeGrants(w http.ResponseWriter, r *http.Request, oidc bool,
 		cur = fromLive(entry.Grants)
 	}
 	_, differs := st.differ[key]
+	if had && st.logged && !st.shared(entry) && op != opReset && !mutServer("grants_alone_spread") {
+		// its list is this controller's alone: a change on top would carry
+		// it to the other controller
+		return c, ans, n, http.StatusConflict, fmt.Sprintf("%s's live grants (%s) are on this controller alone (made before it was in a pair, or under an operator-intent log history a person has since replaced), so the other controller may not hold them: settle it first with naut auth reset %s (the manifest's, on both), then change it", key, auth.GrantsText(cur), resetArgs(oidc, name))
+	}
 	if why := st.invalid[key]; why != "" && op != opReset {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s holds nothing: its live grants name what the manifest does not declare (%s). Settle it first: naut auth reset %s", key, why, resetArgs(oidc, name))})
-		return
+		return c, ans, n, http.StatusConflict, fmt.Sprintf("%s holds nothing: its live grants name what the manifest does not declare (%s). Settle it first: naut auth reset %s", key, why, resetArgs(oidc, name))
 	}
 	if differs && op == opGrant {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s's live grants (%s) and the manifest's (%s) differ, so the lesser applies: settle it first with naut auth reset %s (the manifest's), then grant", key, auth.GrantsText(cur), auth.GrantsText(manifest), resetArgs(oidc, name))})
-		return
+		return c, ans, n, http.StatusConflict, fmt.Sprintf("%s's live grants (%s) and the manifest's (%s) differ, so the lesser applies: settle it first with naut auth reset %s (the manifest's), then grant", key, auth.GrantsText(cur), auth.GrantsText(manifest), resetArgs(oidc, name))
 	}
-	pr := auth.User(name)
-	if oidc {
-		pr = auth.OIDC(name, nil)
-	}
-	was := s.policy.Describe(pr)
 	var want []auth.Grant
 	if op == opReset {
 		if !had {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("%s: %v here; it holds the manifest's %s", key, errNoLiveEntry, auth.GrantsText(manifest))})
-			return
+			return c, ans, n, http.StatusNotFound, fmt.Sprintf("%s: %v here; it holds the manifest's %s", key, errNoLiveEntry, auth.GrantsText(manifest))
 		}
 		want = manifest
 	} else {
 		var err error
 		if want, err = next(cur); err != nil {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-			return
+			return c, ans, n, http.StatusConflict, err.Error()
 		}
 	}
-	ans := grantAnswer{Principal: key, Was: auth.GrantsText(cur), Now: auth.GrantsText(want), Manifest: auth.GrantsText(manifest)}
+	ans = grantAnswer{Principal: key, Was: auth.GrantsText(cur), Now: auth.GrantsText(want), Manifest: auth.GrantsText(manifest)}
 	if auth.SameGrants(cur, want) && op != opReset {
 		ans.Live = had
-		writeJSON(w, http.StatusOK, ans) // nothing to change
-		return
+		return c, ans, n, 0, "" // nothing to change
 	}
 	check := map[string]auth.LiveEntry{name: {Grants: want}}
 	var err error
@@ -401,68 +513,177 @@ func (s *Server) changeGrants(w http.ResponseWriter, r *http.Request, oidc bool,
 		_, err = s.policy.CompileLive(check, nil)
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+		return c, ans, n, http.StatusBadRequest, err.Error()
 	}
 	// A grant gives only what the giver holds: the users permission is not
 	// a way to an administrator's role.
+	actor := s.actorOf(r).pr
 	if op == opGrant {
-		actor := s.actorOf(r).pr
 		for _, g := range want {
 			for _, perm := range s.policy.RolePermissions(g.Role) {
 				if !s.policy.Holds(actor, perm) && !mutServer("grant_beyond_giver") {
-					writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("%s may not give the role %s: it allows %s, which %s does not hold", actor, g.Role, perm, actor)})
-					return
+					return c, ans, n, http.StatusForbidden, fmt.Sprintf("%s may not give the role %s: it allows %s, which %s does not hold", actor, g.Role, perm, actor)
 				}
 			}
 		}
 	}
-	// The file as it will be, and the layer it gives.
-	nf := cloneLiveFile(st.file)
-	nset := nf.Users
-	if oidc {
-		nset = nf.OIDC
-	}
-	keepDiffer := differs && op == opRevoke
-	if auth.SameGrants(want, manifest) && !keepDiffer {
-		delete(nset, name)
-	} else {
-		base := toLive(manifest)
-		if keepDiffer {
-			base = entry.Base // still the lesser: the manifest changed since
+	c = liveChange{V: liveChangeVersion, Name: name, OIDC: oidc, Reset: op == opReset,
+		By: actor.String(), At: time.Now().UTC().Truncate(time.Second)}
+	if !c.Reset {
+		c.Grants, c.Base = toLive(want), toLive(manifest)
+		if differs && op == opRevoke {
+			c.Base = entry.Base // still the lesser: the manifest changed since
 		}
-		nset[name] = users.LiveEntry{Grants: toLive(want), Base: base, By: s.actorOf(r).pr.String(), At: time.Now().UTC().Truncate(time.Second)}
 	}
-	ndiffer := maps.Clone(st.differ)
-	if keepDiffer {
-		ndiffer[key] = liveDiffer{Live: want, Manifest: manifest}
-	} else {
-		delete(ndiffer, key) // a reset settles a difference
-	}
-	nl, ninvalid := s.compileLive(ndiffer, nf)
+	n = s.foldLive(st, c, nil)
 	// Someone must still be able to manage users afterwards: a revoke of the
 	// last one would lock everyone out until the file is deleted on the box.
 	// (The caller holds it now, so someone does before.)
-	if op != opGrant && !s.someoneManagesUsers(nl) && !mutServer("revoke_last_users") {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "that would leave no one who may manage users (the users permission) on this controller: grant it to someone else first"})
-		return
+	if op != opGrant && !s.someoneManagesUsers(n.layer) && !mutServer("revoke_last_users") {
+		return c, ans, n, http.StatusConflict, "that would leave no one who may manage users (the users permission) on this controller: grant it to someone else first"
 	}
-	if err := users.SaveLiveGrants(st.path, nf); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the live grants file could not be written, so nothing changed: " + err.Error()})
-		return
-	}
-	st.file, st.differ, st.invalid = nf, ndiffer, ninvalid
-	s.policy.SetLive(nl)
-	st.settle()
 	ans.Changed = true
-	_, ans.Live = nset[name]
-	if auth.Lost(was, s.policy.Describe(pr)) {
-		if s.sessions != nil && !mutServer("revoke_keeps_sessions") {
-			ans.SessionsEnded = s.sessions.endPrincipal(key)
+	return c, ans, n, 0, ""
+}
+
+// liveChangeVersion is liveChange's form.
+const liveChangeVersion = 1
+
+// liveChange is one live change as it is applied: the name's whole grant
+// list and the manifest's list it replaced (base), or a reset (the entry
+// goes: the manifest's grants apply). On a redundant pair it travels in
+// the operator log (oplog.KindGrants, livegrants_log.go). It names a
+// person and roles, never a credential: the witness holds it too.
+type liveChange struct {
+	V      int               `json:"v"`
+	Name   string            `json:"name"`
+	OIDC   bool              `json:"oidc,omitempty"`
+	Reset  bool              `json:"reset,omitempty"`
+	Grants []users.LiveGrant `json:"grants,omitempty"`
+	Base   []users.LiveGrant `json:"base,omitempty"`
+	By     string            `json:"by"`
+	At     time.Time         `json:"at"`
+	// Prev is the log entry of the last live change the proposer's state
+	// held (0: none). A change applies only on that state: two made at
+	// once on the two controllers would otherwise each be computed without
+	// the other, and the later could undo a revoke. The log decides, so
+	// every copy agrees which applied.
+	Prev uint64 `json:"prev"`
+}
+
+// liveNext is the state a live change gives.
+type liveNext struct {
+	file    *users.LiveGrants
+	differ  map[string]liveDiffer
+	invalid map[string]string
+	layer   *auth.Live
+}
+
+func (n liveNext) set(oidc bool) map[string]users.LiveEntry {
+	if oidc {
+		return n.file.OIDC
+	}
+	return n.file.Users
+}
+
+// foldLive is st's state with c applied (seq: the log entry carrying it,
+// 0 on a controller alone), held against this controller's manifest as a
+// start holds the file (wireLiveGrants): the manifest's own grants leave
+// no entry; an entry whose base is the manifest's applies; one whose base
+// is not (the two controllers' manifests differ, mid-deploy) applies as
+// the lesser of the two, and says so.
+//
+// A change the log carries (stamp) onto an entry this controller holds
+// alone (made before the pair, or under a log history a person has since
+// replaced) can only take from it: the entry keeps the grants both lists
+// hold, stays this controller's alone, and the alarm stands until a reset
+// settles it.
+func (s *Server) foldLive(st *liveState, c liveChange, stamp *logStamp) liveNext {
+	nf := cloneLiveFile(st.file)
+	nset := nf.Users
+	if c.OIDC {
+		nset = nf.OIDC
+	}
+	key := grantsKey(c.OIDC, c.Name)
+	ndiffer := maps.Clone(st.differ)
+	delete(ndiffer, key) // a reset settles a difference
+	var seq, hist uint64
+	if stamp != nil {
+		nf.Seq, nf.Hist = stamp.seq, stamp.hist
+		seq, hist = stamp.seq, stamp.hist
+		if !stamp.known {
+			hist = 0 // shared by no history this controller knows
+		}
+		if old, had := nset[c.Name]; had && !c.Reset && !st.shared(old) && !mutServer("grants_alone_overwritten") {
+			c.Grants, c.Base = intersectGrants(old.Grants, c.Grants), old.Base
+			seq, hist = 0, 0
 		}
 	}
-	s.grantsWake.fire()
-	writeJSON(w, http.StatusOK, ans)
+	if !c.Reset {
+		want, base := fromLive(c.Grants), fromLive(c.Base)
+		manifest := s.policy.ManifestGrants(c.OIDC, c.Name)
+		if auth.SameGrants(want, manifest) && !mutServer("live_fold_keeps_manifest") {
+			delete(nset, c.Name)
+		} else {
+			nset[c.Name] = users.LiveEntry{Grants: c.Grants, Base: c.Base, By: c.By, At: c.At, Seq: seq, Hist: hist}
+			if !auth.SameGrants(base, manifest) && (!c.OIDC || s.policy.OIDC()) {
+				ndiffer[key] = liveDiffer{Live: want, Manifest: manifest}
+			}
+		}
+	} else {
+		delete(nset, c.Name)
+	}
+	nl, ninvalid := s.compileLive(ndiffer, nf)
+	return liveNext{file: nf, differ: ndiffer, invalid: ninvalid, layer: nl}
+}
+
+// logStamp is the log entry a change came in (seq) and the log history
+// this controller applied it under (hist; known false when it does not
+// know it yet: after its log history was replaced, until it reads the new
+// one).
+type logStamp struct {
+	seq, hist uint64
+	known     bool
+}
+
+// intersectGrants is the grants a and b both hold, exactly (a grant on
+// other areas is not held): what a change may leave of an entry it can
+// only take from.
+func intersectGrants(a, b []users.LiveGrant) []users.LiveGrant {
+	out := []users.LiveGrant{}
+	for _, g := range a {
+		for _, h := range b {
+			if strings.EqualFold(g.Role, h.Role) && sameAreaSet(g.Areas, h.Areas) {
+				out = append(out, g)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// shared reports whether e is on both controllers of a pair: the log
+// carried it, under the log history this controller runs now. st.mu held.
+func (st *liveState) shared(e users.LiveEntry) bool {
+	if !st.logged || st.hist == nil {
+		return false
+	}
+	cur, known := st.hist()
+	return known && e.Seq != 0 && e.Hist == cur
+}
+
+// install puts n in service, st.mu held.
+func (st *liveState) install(s *Server, n liveNext) {
+	st.file, st.differ, st.invalid = n.file, n.differ, n.invalid
+	s.policy.SetLive(n.layer)
+	st.settle()
+}
+
+func liveName(oidc bool, name string) auth.Principal {
+	if oidc {
+		return auth.OIDC(name, nil)
+	}
+	return auth.User(name)
 }
 
 // someoneManagesUsers reports whether anyone could use the users
@@ -490,7 +711,7 @@ func resetArgs(oidc bool, name string) string {
 }
 
 func cloneLiveFile(f *users.LiveGrants) *users.LiveGrants {
-	out := &users.LiveGrants{Version: f.Version, Users: map[string]users.LiveEntry{}, OIDC: map[string]users.LiveEntry{}}
+	out := &users.LiveGrants{Version: f.Version, Users: map[string]users.LiveEntry{}, OIDC: map[string]users.LiveEntry{}, Seq: f.Seq, Hist: f.Hist}
 	for n, e := range f.Users {
 		out.Users[n] = e
 	}

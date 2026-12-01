@@ -19,6 +19,7 @@ type (
 	SubstituteLog struct{}
 	AlarmLog      struct{}
 	SessionLog    struct{}
+	GrantsLog     struct{}
 	unknowns      struct{}
 )
 

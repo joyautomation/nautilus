@@ -330,6 +330,21 @@ func startPairNodeFull(t *testing.T, files fstest.MapFS, env map[string]string, 
 		sopts.LeaderURLs = proj.Redundancy.LeaderURLs() // as runProject does (#716)
 		sopts.SubstituteLog = sl
 		sopts.NotesLog, sopts.SessionLog = nl, m.sess // as runProject does (#720)
+		sopts.GrantsLog = m.grants                    // as runProject does (#1568)
+		if proj.Auth != nil {
+			// the auth: block and the users file in the member's state
+			// directory, as runProject wires them (#708)
+			if err := withAuth(&sopts, proj.Auth, pairEnv(env)); err != nil {
+				t.Fatal(err)
+			}
+			store, err := openUsers(proj, "", pairEnv(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if store != nil {
+				sopts.Users = store
+			}
+		}
 		if eng != nil {
 			sopts.Alarms, sopts.AlarmLog = eng, al
 		}

@@ -369,8 +369,22 @@ func (ss *sessions) endAll() int {
 // endPrincipal ends every session of the principal key names ("user:alice"
 // disabled, its password changed, removed, or signed out; "oidc:x" signed
 // out or unpinned) and says how many there were.
-func (ss *sessions) endPrincipal(key string) int {
+func (ss *sessions) endPrincipal(key string) int { return len(ss.endPrincipalSessions(key)) }
+
+// endPrincipalSessions is endPrincipal, returning the sessions it ended.
+func (ss *sessions) endPrincipalSessions(key string) []session {
+	ended := ss.takePrincipal(key)
+	ss.told(ended)
+	return ended
+}
+
+// takePrincipal takes the principal's sessions out of the store (each
+// leaves a tombstone) without telling anyone: the caller tells (told)
+// when it may. It takes only ss.mu: the log's apply path calls it
+// (livegrants_log.go).
+func (ss *sessions) takePrincipal(key string) []session {
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
 	var ended []session
 	for h, se := range ss.byHash {
 		if se.key() == key {
@@ -379,9 +393,7 @@ func (ss *sessions) endPrincipal(key string) int {
 			ended = append(ended, *se)
 		}
 	}
-	ss.mu.Unlock()
-	ss.told(ended)
-	return len(ended)
+	return ended
 }
 
 // elevated records a re-authentication of the session hash names, against

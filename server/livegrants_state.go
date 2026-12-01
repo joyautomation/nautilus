@@ -33,6 +33,17 @@ type liveState struct {
 	// paired: a redundant controller, whose partner does not see live
 	// changes: it takes only a reset, and a live entry raises the alarm.
 	paired bool
+	// logged: a pair whose operator log carries live changes to both
+	// (livegrants_log.go); only an entry no log entry carried raises the
+	// alarm then.
+	logged bool
+	// hist is the log history this controller runs now (logged only):
+	// known false until it is read.
+	hist func() (uint64, bool)
+	// pending is the file a save has yet to write (save); saveMu keeps
+	// the writes one at a time.
+	pending *users.LiveGrants
+	saveMu  sync.Mutex
 	// trouble is settle's verdict, read by the alarm without the lock.
 	trouble atomic.Bool
 }
