@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/internal/project"
 )
@@ -42,8 +43,9 @@ own chain, that the seal is in it where the record says, and that the export
 holds exactly the results the file holds for the run. With --fingerprint (the
 key's fingerprint, written down from the controller's Checkout page or
 GET /api/checkout earlier) it checks the key is that one. With --audit (the
-controller's audit journal, or a copy kept off the box) it finds the
-checkout.seal entry that carries this record's hash: the audit journal is a
+controller's audit journal, or a copy kept off the box) it checks that
+journal's own hash chain and finds the checkout.seal entry that carries this
+record's hash in it: the audit journal is a
 second, independently kept place the seal is written, so a record that matches
 a copy of the journal made elsewhere was sealed when it says. It exits 1 on any
 failure. The record is tamper-evident and signed by the controller's key: it
@@ -268,12 +270,33 @@ func checkoutVerify(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
 			return 1
 		}
-		hit, err := findSealAudit(*auditPath, sha)
+		files, err := sealAuditFiles(*auditPath)
+		if err != nil {
+			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
+			return 1
+		}
+		// The journal's own chain first: an entry found in a journal whose
+		// lines were edited or removed proves nothing (#1258).
+		chain, err := audit.VerifyCopy(files)
+		if err != nil {
+			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
+			return 1
+		}
+		if !chain.OK() {
+			fmt.Fprintf(stderr, "naut checkout verify: FAILED: the audit journal's own chain is broken at %v: a line was edited, removed or inserted, or a file is missing; this copy cannot anchor the seal (naut audit verify on the controller's journal says more)\n", chain.Break)
+			return 1
+		}
+		hit, err := findSealAudit(files, sha)
 		if err != nil {
 			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "audit: matches the controller's audit entry %s (seq %d, %s, %s)\n", hit.ID, hit.Seq, hit.User, hit.TS)
+		if chain.FirstSeq <= 1 {
+			fmt.Fprintf(stdout, "audit: the journal's chain holds from its first entry to seq %d\n", chain.HeadSeq)
+		} else {
+			fmt.Fprintf(stdout, "audit: the journal's chain holds from seq %d to seq %d (this copy starts there: what came before is not in it to check)\n", chain.FirstSeq, chain.HeadSeq)
+		}
 	}
 	if *fp == "" {
 		fmt.Fprintln(stdout, "not checked: that this key is the controller's: compare the fingerprint with one you recorded from the controller (--fingerprint)")
@@ -300,19 +323,26 @@ type sealAuditHit struct {
 	User string `json:"user"`
 }
 
-// findSealAudit reads an audit journal (a .jsonl file, or a directory of them)
-// for the accepted checkout.seal entry whose after.sealSha256 is sha.
-func findSealAudit(where, sha string) (sealAuditHit, error) {
-	var files []string
-	if fi, err := os.Stat(where); err != nil {
-		return sealAuditHit{}, err
-	} else if fi.IsDir() {
-		m, _ := filepath.Glob(filepath.Join(where, "*.jsonl"))
-		sort.Strings(m)
-		files = m
-	} else {
-		files = []string{where}
+// sealAuditFiles is the journal files --audit names: a directory's
+// journal files (audit-YYYYMMDD[-N].jsonl), oldest first, or the one file.
+func sealAuditFiles(where string) ([]string, error) {
+	fi, err := os.Stat(where)
+	if err != nil {
+		return nil, err
 	}
+	if !fi.IsDir() {
+		return []string{where}, nil
+	}
+	files, err := audit.JournalFiles(where)
+	if err == nil && len(files) == 0 {
+		err = fmt.Errorf("%s holds no audit journal files (audit-YYYYMMDD.jsonl): give the journal's directory, or one of its files", where)
+	}
+	return files, err
+}
+
+// findSealAudit reads the audit journal's files for the accepted
+// checkout.seal entry whose after.sealSha256 is sha.
+func findSealAudit(files []string, sha string) (sealAuditHit, error) {
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {

@@ -17,6 +17,9 @@ type Report struct {
 	// Start is the hash the oldest remaining file chains from: "" for an
 	// unpruned journal, else the last hash of a pruned file.
 	Start string
+	// FirstSeq is the Seq of the first entry checked (1 for an unpruned
+	// journal).
+	FirstSeq uint64
 	// Torn is set when the newest file ends in a partial line (a crash
 	// mid-write); the next OpenFile drops it and records the drop. Not a
 	// break.
@@ -62,24 +65,46 @@ func (r Report) OK() bool { return r.Break == nil }
 // (a Seq and its hash kept somewhere the controller's service user cannot
 // rewrite) closes that: see docs/design/identity-audit.md §4.
 func Verify(dir string) (Report, error) {
-	var r Report
 	files, err := listFiles(dir)
 	if err != nil {
-		return r, err
+		return Report{}, err
 	}
+	paths := make([]string, len(files))
+	for i, name := range files {
+		paths[i] = filepath.Join(dir, name)
+	}
+	return verify(paths, true)
+}
+
+// VerifyCopy is Verify of a copy of the journal kept elsewhere: paths are
+// its files, oldest first, named anything. A copy may hold only the later
+// files, or begin after a prune whose record it does not hold: it is then
+// checked from its first entry (FirstSeq, with Start the hash it chains
+// from), and what came before is not in it to check. Everything after
+// that first entry is checked as Verify checks it.
+func VerifyCopy(paths []string) (Report, error) {
+	return verify(paths, false)
+}
+
+// verify walks paths, oldest first. strictStart: the first entry must be
+// the journal's first (seq 1), or start where an audit.prune entry says
+// the pruned files ended.
+func verify(paths []string, strictStart bool) (Report, error) {
+	var r Report
 	prev := ""
 	first := true
 	pruned := map[string]uint64{} // last hash -> its Seq, recorded by audit.prune
 	var startFile string
 	var startSeq, seq uint64
-	for fi, name := range files {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+	for fi, path := range paths {
+		name := filepath.Base(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return r, err
 		}
 		r.Files++
 		if good := bytes.LastIndexByte(data, '\n') + 1; good < len(data) {
-			if fi == len(files)-1 {
+			if fi == len(paths)-1 {
 				r.Torn = true
 			} else {
 				r.Break = &Break{name, bytes.Count(data[:good], []byte{'\n'}) + 1, "a partial line in a file that is not the newest"}
@@ -97,7 +122,7 @@ func Verify(dir string) (Report, error) {
 				return r, nil
 			}
 			if first {
-				r.Start, startFile, startSeq = e.Prev, name, e.Seq
+				r.Start, r.FirstSeq, startFile, startSeq = e.Prev, e.Seq, name, e.Seq
 				first = false
 				if e.Prev == "" && e.Seq != 1 {
 					r.Break = &Break{name, i + 1, fmt.Sprintf("the journal's first entry has seq %d, want 1", e.Seq)}
@@ -128,9 +153,9 @@ func Verify(dir string) (Report, error) {
 	if r.Start != "" {
 		last, ok := pruned[r.Start]
 		switch {
-		case !ok:
+		case !ok && strictStart:
 			r.Break = &Break{startFile, 1, "the journal starts mid-chain and no audit.prune entry records it: an earlier file was removed"}
-		case last+1 != startSeq:
+		case ok && last+1 != startSeq:
 			r.Break = &Break{startFile, 1, fmt.Sprintf("the journal starts at seq %d, but the audit.prune entry for its start records seq %d", startSeq, last)}
 		}
 	}
