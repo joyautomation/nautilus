@@ -247,6 +247,9 @@ func Validate(cams []Camera) []error {
 		default:
 			bad("auth is %q: digest or basic (or leave it out: the scheme the camera asks for)", c.Auth)
 		}
+		if c.Auth == AuthBasic && c.Kind == KindONVIF {
+			bad("auth: basic on an onvif camera would send the password in the clear with every request, the device's own WS-Security digest besides: leave auth out, or set auth: digest")
+		}
 		if c.Auth != "" && !c.Credentials {
 			bad("auth: %s needs credentials: true (and the camera's user name and password in the secrets file: naut alarms secrets set camera.<id>)", c.Auth)
 		}

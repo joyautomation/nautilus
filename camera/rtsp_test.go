@@ -310,7 +310,7 @@ func TestARTSPCameraPinnedToDigestNeverSendsBasic(t *testing.T) {
 	f := cameratest.Start(t, cameratest.Opts{Auth: "basic", User: "viewer", Pwd: "hunter2"})
 	c := rtspCam(f, true)
 	c.Auth = AuthDigest
-	if _, err := wait(t, hubFor(t, "viewer:hunter2"), c); err == nil || !strings.Contains(err.Error(), "not sending the password") {
+	if _, err := wait(t, hubFor(t, "viewer:hunter2"), c); err == nil || !strings.Contains(err.Error(), "its auth: is digest") {
 		t.Errorf("a digest-pinned camera asking for basic: %v", err)
 	}
 	if f.Basic.Load() != 0 {

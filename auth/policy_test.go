@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -142,9 +143,19 @@ func TestAnonymousViewsLessThanViewer(t *testing.T) {
 	if p.Can(Anonymous, Camera, "").Allowed || p.Can(Anonymous, Write, "X").Allowed {
 		t.Error("anonymous: lobby views a camera or writes")
 	}
-	// viewer still includes the cameras
+	// viewer still includes the cameras, and is exactly read and camera:
+	// anonymous: viewer skips the subset check, so a permission added to
+	// viewer must be a viewing one
 	if v := mustCompile(t, Settings{Anonymous: Viewer}); !v.Can(Anonymous, Camera, "").Allowed {
 		t.Error("anonymous: viewer sees no camera")
+	}
+	var set []string
+	for p := range builtinRoles[Viewer] {
+		set = append(set, p)
+	}
+	sort.Strings(set)
+	if strings.Join(set, ",") != Camera+","+Read {
+		t.Errorf("viewer allows %v: anonymous: viewer would get it unchecked; keep viewer to read and camera", set)
 	}
 }
 

@@ -661,9 +661,16 @@ func TestACameraPinnedToAScheme(t *testing.T) {
 	if _, err := f.Snapshot(context.Background(), c); err != nil || bare.Load() != 0 || basicSeen.Load() != 1 {
 		t.Errorf("a basic-pinned camera: %v (bare %d, basic %d)", err, bare.Load(), basicSeen.Load())
 	}
+	// a pin Validate never saw (a Go caller's row) fails closed: digest
+	basicSeen.Store(0)
+	c.Auth = "Digest"
+	if _, err := f.Snapshot(context.Background(), c); err == nil || basicSeen.Load() != 0 {
+		t.Errorf("an unvalidated pin: %v (basic seen %d)", err, basicSeen.Load())
+	}
 	for name, row := range map[string]Camera{
 		"an unknown scheme":  {ID: "a", Asset: "A", Kind: KindSnapshot, URL: "http://10.0.0.1/s.jpg", Credentials: true, Auth: "ntlm"},
 		"a pin, no password": {ID: "a", Asset: "A", Kind: KindSnapshot, URL: "http://10.0.0.1/s.jpg", Auth: AuthDigest},
+		"basic on onvif":     {ID: "a", Asset: "A", Kind: KindONVIF, URL: "http://10.0.0.1/onvif/device_service", Credentials: true, Auth: AuthBasic},
 	} {
 		if errs := Validate([]Camera{row}); len(errs) == 0 {
 			t.Errorf("%s: accepted", name)

@@ -544,7 +544,15 @@ func TestALiveViewWhoseBrowserStopsReadingEnds(t *testing.T) {
 	if err != nil || !strings.Contains(status, " 200 ") {
 		t.Fatalf("the stalled browser's stream: %q %v", status, err)
 	}
-	// its place frees once a write to it times out
+	// it holds the camera's one place at first, and frees it once a write
+	// to it times out
+	r1, stop1 := camOpen(t, ts, "one", toks["akhan"])
+	held := r1.StatusCode
+	r1.Body.Close()
+	stop1()
+	if held != http.StatusTooManyRequests {
+		t.Fatalf("the stalled browser did not hold the camera's one place: a second viewer got %d", held)
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		r2, stop2 := camOpen(t, ts, "one", toks["akhan"])

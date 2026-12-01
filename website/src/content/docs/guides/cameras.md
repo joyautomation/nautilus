@@ -36,7 +36,7 @@ cameras:
 | `url` | The stream or still. Never a user name or password in it: the manifest is refused. |
 | `snapshot-url` | A JPEG URL the controller fetches for the still, for a kind whose `url` is a stream. |
 | `credentials` | `true` when the camera wants a user name and password. They are kept in the secrets file, never in the manifest. |
-| `auth` | `digest` or `basic`: the scheme the credentials go out in, pinned. Leave it out and the controller answers in the scheme the camera asks for (see below). Needs `credentials: true`. |
+| `auth` | `digest` or `basic`: the scheme the credentials go out in, pinned. Leave it out and the controller answers in the scheme the camera asks for (see below). `basic` sends the password with every request, unasked (HTTP); it is refused on an `onvif` camera. Needs `credentials: true`. |
 | `interval` | Seconds between stills on the asset page (default 5, 1 to 3600). |
 | `max-viewers` | How many people may watch the camera live at once (default 2, up to 16). |
 | `snapshot-on-alarm` | `true` keeps a still when an alarm on the asset's equipment activates (see [Pictures when an alarm activates](#pictures-when-an-alarm-activates)). Needs a still: a `snapshot-url`, or a kind that has one. |
@@ -60,7 +60,9 @@ asked for. A camera that has asked for digest is never sent basic after it, but
 that is trust on first use: something in the middle of a camera that has not
 asked yet (after a restart, or on a new RTSP connection) can ask for basic and
 be answered. Set `auth: digest` on a camera that speaks digest to close that:
-the password then never goes out in basic. Over plain `http://` that is the password in the clear (basic) or
+the password then never goes out in basic. A digest (and the ONVIF token)
+still gives someone on the plant network a hash to attack offline: `https://`
+is the real fix where the camera has it. Over plain `http://` that is the password in the clear (basic) or
 hashed (digest) on the plant network: `naut check` warns, and a camera that has
 `https://` should use it. A URL with a user name, password or token in its query
 (`?user=`, `?pwd=`, `?token=`) is refused like one with them in its authority.

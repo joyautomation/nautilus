@@ -176,8 +176,12 @@ func (f *Fetcher) request(ctx context.Context, c Camera, method, u string, body 
 	// a pin wins, so a camera pinned to digest is never sent basic, even on
 	// the first request after a start.
 	learnedScheme := func() any {
-		if c.Auth != "" {
-			return c.Auth
+		switch c.Auth {
+		case "":
+		case AuthBasic:
+			return AuthBasic
+		default: // digest, or a value Validate never saw: the safe side
+			return AuthDigest
 		}
 		v, _ := f.learned.Load(learnKey(c.ID, u))
 		return v
@@ -207,7 +211,7 @@ func (f *Fetcher) request(ctx context.Context, c Camera, method, u string, body 
 		case learned == AuthDigest:
 			// a camera that asked for digest (or is pinned to it) is never sent
 			// the password in basic, whoever answers in its place
-			if c.Auth == AuthDigest {
+			if c.Auth != "" {
 				return nil, errors.New("the camera asks for basic, and its auth: is digest: not sending the password")
 			}
 			return nil, errors.New("the camera asked for digest before and now asks for basic: not sending the password")

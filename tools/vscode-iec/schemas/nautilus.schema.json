@@ -212,7 +212,7 @@
               ]
             },
             {
-              "pattern": "^[A-Za-z0-9_-]+$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
             }
           ],
           "description": "What a request with no credential may do: none (the default: sign-in required), viewer (a wallboard), or a role of your own that only views (read, camera), e.g. one that inherits viewer and denies camera."

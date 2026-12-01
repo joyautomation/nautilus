@@ -145,6 +145,7 @@ type rtspClient struct {
 	timeout   time.Duration
 	authz     func(method, uri string) string
 	sawDigest bool
+	pinned    bool // auth: digest: refusing basic is the manifest's word, not a change of the camera's
 	rtpCh     byte
 	// frames that arrive while a response is awaited (after PLAY) are kept for run
 	pending []*rtspFrame
@@ -190,7 +191,7 @@ func dialRTSP(ctx context.Context, raw, user, pass, pin string) (*rtspClient, er
 	u.User = nil
 	c := &rtspClient{conn: conn, r: bufio.NewReaderSize(conn, 64<<10), base: u.String(), host: addr, user: user, pass: pass, timeout: 60 * time.Second,
 		// pinned to digest: as if the camera had asked for it already
-		sawDigest: pin == AuthDigest}
+		sawDigest: pin != "" && pin != AuthBasic, pinned: pin != "" && pin != AuthBasic}
 	return c, nil
 }
 
@@ -253,6 +254,8 @@ func (c *rtspClient) do(ctx context.Context, method, uri string, hdr map[string]
 			ch := dig
 			c.sawDigest = true
 			c.authz = func(m, u string) string { a, _ := digest(ch, c.user, c.pass, m, u); return a }
+		case c.pinned:
+			return nil, errors.New("rtsp: the camera asks for basic, and its auth: is digest: not sending the password")
 		case c.sawDigest:
 			return nil, errors.New("rtsp: the camera asked for digest before and now asks for basic: not sending the password")
 		case basicOK:
