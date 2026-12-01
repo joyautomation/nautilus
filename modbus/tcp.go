@@ -435,6 +435,11 @@ func (c *tcpConn) abandon(txid uint16, deadline time.Time, timeout time.Duration
 	if deadline.IsZero() {
 		deadline = now
 	}
+	if timeout <= 0 {
+		// No timeout of its own (only the context's deadline): the time it
+		// was given stands in, measured from when it went out.
+		timeout = deadline.Sub(c.last)
+	}
 	c.outstanding = append(c.outstanding, abandoned{txid: txid, expires: deadline.Add(timeout)})
 	c.discard = append(c.discard, discardID{txid: txid, at: now})
 	if len(c.discard) > discardMax {
@@ -467,16 +472,44 @@ func (c *tcpConn) expire(now time.Time) {
 
 // awaitOutstanding holds a write until no timed-out request is outstanding,
 // reading the socket meanwhile: a late reply, or a request expiring, clears
-// it. It returns errNotSent if ctx ends first (nothing sent, the socket as
-// it was), or a transport error if the socket fails while it waits.
+// it. It returns errNotSent if ctx ends (cancelled, or its deadline passed)
+// before the write may go, even when the hold ends in the same moment:
+// nothing sent, the socket as it was. A cancel wakes the read at once. It
+// returns a transport error if the socket fails while it waits.
 func (c *tcpConn) awaitOutstanding(ctx context.Context) error {
+	ended := func() bool { return ctx.Err() != nil || ctxDeadlinePassed(ctx) }
+	waited := false
 	for {
 		c.expire(time.Now())
 		if len(c.outstanding) == 0 {
+			if waited && ended() {
+				return errNotSent // released too late: the write's time is over
+			}
 			return nil
 		}
-		if ctx.Err() != nil || c.nc == nil {
+		if ended() || c.nc == nil {
 			return errNotSent // a rig without a socket has nothing to wait on
+		}
+		if !waited {
+			waited = true
+			// A cancel (a drain, a stop) has no deadline to wake the read:
+			// wake it. The hook can no longer touch the socket once this
+			// returns, and request sets its own deadline after.
+			var hookMu sync.Mutex
+			done := false
+			stop := context.AfterFunc(ctx, func() {
+				hookMu.Lock()
+				defer hookMu.Unlock()
+				if !done {
+					_ = c.nc.SetReadDeadline(time.Now())
+				}
+			})
+			defer func() {
+				stop()
+				hookMu.Lock()
+				done = true
+				hookMu.Unlock()
+			}()
 		}
 		until := c.outstanding[0].expires
 		for _, a := range c.outstanding[1:] {
@@ -490,6 +523,9 @@ func (c *tcpConn) awaitOutstanding(ctx context.Context) error {
 		if err := c.nc.SetReadDeadline(until); err != nil {
 			return fmt.Errorf("modbus: set deadline: %w", err)
 		}
+		if ctx.Err() != nil {
+			return errNotSent // cancelled between the hook and the deadline just set
+		}
 		f, where, err := c.readFrame()
 		switch {
 		case err == nil:
@@ -498,10 +534,8 @@ func (c *tcpConn) awaitOutstanding(ctx context.Context) error {
 			}
 			c.seen = time.Now()
 		case errors.Is(err, os.ErrDeadlineExceeded):
-			if ctx.Err() != nil || ctxDeadlinePassed(ctx) {
-				return errNotSent
-			}
-			// Otherwise an outstanding request expired: the loop forgets it.
+			// The write's time ended (the top of the loop says so), or an
+			// outstanding request expired and the loop forgets it.
 		default:
 			return readErr(where, err)
 		}
