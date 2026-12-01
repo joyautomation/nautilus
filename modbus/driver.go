@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net"
 	"path"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -930,12 +931,13 @@ func (d *Driver) HoldBaseline() {
 func (d *Driver) Started() bool { return d.started.Load() }
 
 // startSource launches one source's loop under its own cancel, derived
-// from Start's context so Stop still ends it. After Stop it does nothing.
-func (d *Driver) startSource(s *source) {
+// from Start's context so Stop still ends it. After Stop it does nothing,
+// and reports false.
+func (d *Driver) startSource(s *source) bool {
 	d.lifeMu.Lock()
 	defer d.lifeMu.Unlock()
 	if d.stopped || s.held {
-		return
+		return false
 	}
 	var ctx context.Context
 	ctx, s.cancel = context.WithCancel(d.runCtx)
@@ -946,6 +948,7 @@ func (d *Driver) startSource(s *source) {
 		defer close(s.done)
 		d.run(ctx, s)
 	}()
+	return true
 }
 
 // Stop tears every source loop down and waits.
@@ -1403,14 +1406,10 @@ func (d *Driver) run(ctx context.Context, s *source) {
 		// the spot and the source carries on, online and uncounted
 		// (linkConn.checkIdle). Only a redial that fails makes it one.
 		d.serve(ctx, s, c)
-		if ctx.Err() == nil && s.isEnabled() {
-			// serve ends with the link already failed by whatever broke;
-			// should anything else end it, the connection is not trusted.
-			s.mu.Lock()
-			why := s.lastErr
-			s.mu.Unlock()
-			l.fail(c.epoch, s, why, nil)
-		}
+		// serve ends with the link already failed by whatever broke it,
+		// or for this source alone (an enable flipped off and on again
+		// meanwhile): then the link is the others' still, and stays up.
+		alone := l.alive(c.epoch)
 
 		s.mu.Lock()
 		// An outage is __Online falling: a connection the device never
@@ -1427,6 +1426,17 @@ func (d *Driver) run(ctx context.Context, s *source) {
 		// broke is a failure like a dial that failed, so a device that
 		// accepts TCP and never answers is not re-dialed every Timeout. A
 		// link a device answered on starts the ladder over.
+		if alone {
+			// The link is up: rejoin it after RetryMin, never in a loop.
+			d.log.Warn("modbus: source restarting on its connection", "source", s.cfg.ID, "addr", s.cfg.Addr(), "retryIn", s.cfg.RetryMin)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.cfg.RetryMin):
+			case <-s.kick:
+			}
+			continue
+		}
 		d.log.Warn("modbus: connection lost", "source", s.cfg.ID, "addr", s.cfg.Addr(), "retryIn", l.retryIn())
 	}
 }
@@ -1524,6 +1534,13 @@ func dropOfflineEventsLocked(s *source) []string {
 // False when the connection broke.
 func (d *Driver) prime(ctx context.Context, s *source, c conn) bool {
 	defer s.settled.Store(true) // the first round is over, read or broken (InputsReady)
+	// A source joining a link the others hold looks at it first, as
+	// before any request after a quiet spell: the device may have closed
+	// it idle, and a request into that would be an outage for every
+	// source on it. On a fresh dial it costs nothing.
+	if !d.linkUp(ctx, s, c, checkBeforeSendAfter) {
+		return false
+	}
 	// A look at the gate first (see SetWriteGate): one that reopened since
 	// the last look forgets written before it is re-asserted, and a closed
 	// gate re-asserts nothing (a standby's reconnect queues nothing to drop).
@@ -1621,7 +1638,7 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) {
 			if !d.linkUp(ctx, s, c, checkBeforeSendAfter) {
 				return
 			}
-			if !d.flushWrites(ctx, s, c) {
+			if !d.probing(s) && !d.flushWrites(ctx, s, c) {
 				return
 			}
 		case <-timer.C:
@@ -1648,7 +1665,10 @@ func (d *Driver) loop(ctx context.Context, s *source, c conn) {
 				}
 				s.mu.Unlock()
 			}
-			if !d.flushWrites(ctx, s, c) {
+			// A probing source's writes wait for its probe to be answered:
+			// each would spend a Timeout of the others' line, and a fenced
+			// one would reset it for everyone.
+			if !probing && !d.flushWrites(ctx, s, c) {
 				return
 			}
 			if probing {
@@ -1706,6 +1726,28 @@ func (d *Driver) probe(ctx context.Context, s *source, c conn, now time.Time) bo
 		return false
 	}
 	first.next = time.Now().Add(first.rate)
+	s.mu.Lock()
+	answered := s.online
+	var dropped []string
+	if answered {
+		// Answered: its writes go again, from the next pass. A press
+		// raised while it was offline is dropped, as at a reconnect.
+		dropped = dropOfflineEventsLocked(s)
+	}
+	s.mu.Unlock()
+	for _, name := range dropped {
+		d.log.Warn("modbus: event command dropped: it was raised while the device did not answer, and a trigger is never sent late",
+			"source", s.cfg.ID, "tag", name)
+	}
+	if answered {
+		nudge(s.kick)
+		return true
+	}
+	if first.clean {
+		// Blind: blame unknown, so this probe counts for nothing; it is
+		// resent alone at once, the backoff where it was.
+		return true
+	}
 	s.mu.Lock()
 	if s.probeBack == 0 {
 		s.probeBack = s.cfg.RetryMin
@@ -2025,12 +2067,41 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 	// gate closed meanwhile. Nothing went on the wire: it and the rest are
 	// dropped and asked for again, as when send finds the budget spent; the
 	// link is fine and the device did not fail to answer.
-	notSent := func(err error, bi, ri, ci int) bool {
+	// A press among them (an event command not at rest) is not asked for
+	// again: it is dropped and counted, as at a reconnect, since one sent
+	// later would fire late.
+	notSent := func(err error, cur []string, bi, ri, ci int) bool {
 		if !errors.Is(err, errNotSent) || ctx.Err() != nil {
 			return false
 		}
-		drop(rest(bi, ri, ci), "the write waited for the connection and its time ran out, or the write gate closed meanwhile")
+		var pressed []string
+		s.mu.Lock()
+		for _, n := range cur {
+			if s.pressLocked(n, work[n]) {
+				s.dropped++
+				pressed = append(pressed, n)
+			}
+		}
+		s.mu.Unlock()
+		if len(pressed) > 0 {
+			d.log.Warn("modbus: event command dropped: it waited for the connection past its timeout, and a trigger is never sent late",
+				"source", s.cfg.ID, "tags", pressed)
+		}
+		names := slices.DeleteFunc(rest(bi, ri, ci), func(n string) bool { return slices.Contains(pressed, n) })
+		drop(names, "the write waited for the connection and its time ran out, or the write gate closed meanwhile")
 		return true
+	}
+
+	// pressing bounds a press's wait for the line to one Timeout (link.turn).
+	pressing := func(wctx context.Context, names []string) context.Context {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, n := range names {
+			if s.pressLocked(n, work[n]) {
+				return withQueueBy(wctx, time.Now().Add(s.cfg.Timeout))
+			}
+		}
+		return wctx
 	}
 
 	// bit:N writables read-modify-write their register one at a time — the
@@ -2047,7 +2118,7 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 		rmw := func(c conn) error {
 			cur, err := readRegisters(rctx, c, s.cfg.UnitID, FCReadHoldingRegisters, bw.addr, 1)
 			if err != nil {
-				return err
+				return &rmwReadError{err}
 			}
 			// Merge in normalized (big-endian) space, then restore the
 			// source's wire order — wireOrder is its own inverse.
@@ -2065,7 +2136,7 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 		}
 		var err error
 		if lc, isLink := c.(*linkConn); isLink && !mut("rmw_read_before_hold") {
-			err = lc.l.exclusive(rctx, lc, rmw)
+			err = lc.l.exclusive(pressing(rctx, bw.names), lc, rmw)
 		} else {
 			err = rmw(c)
 		}
@@ -2073,7 +2144,7 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 		if gone {
 			return true
 		}
-		if notSent(err, i, 0, 0) {
+		if notSent(err, bw.names, i, 0, 0) {
 			return true
 		}
 		if !d.wroteOK(ctx, s, work, bw.names, retryAt, err) {
@@ -2088,13 +2159,14 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 			return true
 		}
 		var err error
+		wctx = pressing(wctx, run.names)
 		if len(run.values) == 1 {
 			err = writeSingleRegister(wctx, c, s.cfg.UnitID, run.addr, run.values[0])
 		} else {
 			err = writeMultipleRegisters(wctx, c, s.cfg.UnitID, run.addr, run.values)
 		}
 		cancel()
-		if notSent(err, len(bitWrites), i, 0) {
+		if notSent(err, run.names, len(bitWrites), i, 0) {
 			return true
 		}
 		if !d.wroteOK(ctx, s, work, run.names, retryAt, err) {
@@ -2108,13 +2180,14 @@ func (d *Driver) flushWrites(ctx context.Context, s *source, c conn) bool {
 			return true
 		}
 		var err error
+		wctx = pressing(wctx, run.names)
 		if len(run.values) == 1 {
 			err = writeSingleCoil(wctx, c, s.cfg.UnitID, run.addr, run.values[0])
 		} else {
 			err = writeMultipleCoils(wctx, c, s.cfg.UnitID, run.addr, run.values)
 		}
 		cancel()
-		if notSent(err, len(bitWrites), len(regRuns), i) {
+		if notSent(err, run.names, len(bitWrites), len(regRuns), i) {
 			return true
 		}
 		if !d.wroteOK(ctx, s, work, run.names, retryAt, err) {
@@ -2175,7 +2248,8 @@ func (d *Driver) wroteOK(ctx context.Context, s *source, work map[string]any, na
 	d.errs.Add(1)
 	var lt *linkTimeout
 	if errors.As(err, &lt) {
-		d.writeNoReply(ctx, s, work, names, retryAt, err)
+		var rp *rmwReadError
+		d.writeNoReply(ctx, s, work, names, retryAt, err, !errors.As(err, &rp))
 		return true
 	}
 	var exc ExceptionError
@@ -2235,13 +2309,17 @@ func (d *Driver) wroteOK(ctx context.Context, s *source, work map[string]any, na
 // Anything else takes the not-run path (stuck, resent after its backoff;
 // a rewrite: keep-alive by its own re-assert), and counts toward a
 // write-only source's no-answer streak like a gateway's 0x0B.
-func (d *Driver) writeNoReply(ctx context.Context, s *source, work map[string]any, names []string, retryAt time.Time, err error) {
+//
+// sent false: the timeout was the read of a bit's read-modify-write, so
+// nothing was written; a press is still dropped (sent after a retry
+// backoff it would fire late), and logged as not sent.
+func (d *Driver) writeNoReply(ctx context.Context, s *source, work map[string]any, names []string, retryAt time.Time, err error, sent bool) {
 	s.mu.Lock()
 	s.lastErr = fmt.Errorf("write %v: %w", names, err)
 	s.writeNoAnswerLocked(ctx.Err() == nil)
 	var pressed, stuck []string
 	for _, n := range names {
-		if s.byName[n].b.Event && !atRest(work[n]) {
+		if s.pressLocked(n, work[n]) {
 			s.dropped++
 			pressed = append(pressed, n)
 			continue
@@ -2259,14 +2337,31 @@ func (d *Driver) writeNoReply(ctx context.Context, s *source, work map[string]an
 		st.value, st.retryAt = work[n], retryAt
 	}
 	s.mu.Unlock()
-	if len(pressed) > 0 {
+	switch {
+	case len(pressed) > 0 && sent:
 		d.log.Warn("modbus: event command dropped: its write got no reply, so it may have fired, and a trigger is never sent twice",
+			"source", s.cfg.ID, "tags", pressed, "error", err)
+	case len(pressed) > 0:
+		d.log.Warn("modbus: event command dropped: the read before its bit write got no reply, so it was not sent, and a trigger is never sent late",
 			"source", s.cfg.ID, "tags", pressed, "error", err)
 	}
 	if len(stuck) > 0 {
 		d.log.Warn("modbus: write got no reply; will resend", "source", s.cfg.ID, "tags", stuck, "error", err, "retryIn", s.cfg.RetryMin)
 	}
 }
+
+// pressLocked: name's value v is a press, an event command not at rest.
+// Caller holds s.mu.
+func (s *source) pressLocked(name string, v any) bool {
+	return s.byName[name].b.Event && !atRest(v)
+}
+
+// rmwReadError is a failure of the read in a bit's read-modify-write:
+// nothing was written.
+type rmwReadError struct{ err error }
+
+func (e *rmwReadError) Error() string { return e.err.Error() }
+func (e *rmwReadError) Unwrap() error { return e.err }
 
 // landedLocked ends the stuck state of names, whose write just landed,
 // and returns the most attempts any of them took (0 when none was stuck).

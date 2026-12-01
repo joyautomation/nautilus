@@ -54,6 +54,9 @@ type waiter struct {
 	kind   turnKind
 	seq    uint64 // arrival order
 	passed int    // writes granted ahead of this read since it arrived
+	// cleans: clean reads granted ahead of this write. One may pass it
+	// ("that one slot"); after that the write goes when the line clears.
+	cleans int
 	ready  chan struct{}
 	// set when granted, under link.mu:
 	granted bool
@@ -165,6 +168,13 @@ func (l *hostLink) countLocked() {
 	l.units.Store(int32(len(units)))
 }
 
+// alive: epoch's connection is still the link's.
+func (l *hostLink) alive(epoch uint64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epoch == epoch && l.conn != nil
+}
+
 // shared: the link carries several unit ids, so a timeout is one unit's
 // no-answer and not the link's end.
 func (l *hostLink) shared() bool { return l.units.Load() >= 2 }
@@ -271,29 +281,39 @@ func (l *hostLink) connect(ctx context.Context, s *source) (*linkConn, error) {
 			l.mu.Lock()
 			continue
 		}
-		done := make(chan struct{})
-		l.dialing = done
+		// The dial is the link's, on its own goroutine and Start's
+		// context: a park, replace or stop of the source that happened to
+		// start it neither fails it for the rest nor waits for it. The
+		// caller waits for it like any other member (above). The source's
+		// loop is counted in wg, so adding the dial to it here is safe
+		// against Stop's Wait.
+		l.dialing = make(chan struct{})
 		timeout := l.dialTimeoutLocked()
-		l.mu.Unlock()
-		// The link's context, not the caller's: a park, replace or stop of
-		// the source that happens to dial must not fail it for the rest.
-		c, err := l.d.dialLink(l.d.linkCtx(), l.addr, timeout)
-		l.mu.Lock()
-		l.dialing = nil
-		close(done)
-		switch {
-		case err != nil:
-			l.dialFail++
-			l.dialErr = err
-			l.stepLocked()
-		case len(l.members) == 0:
-			_ = c.Close() // everyone left while it dialled
-		default:
-			l.conn = c
-			l.lost = make(chan struct{})
-			l.answered = false
-			l.born, l.seen, l.lastSent = c.born, c.seen, c.last
-		}
+		l.d.wg.Add(1)
+		go l.dialOnce(timeout)
+	}
+}
+
+// dialOnce dials the link and records the result.
+func (l *hostLink) dialOnce(timeout time.Duration) {
+	defer l.d.wg.Done()
+	c, err := l.d.dialLink(l.d.linkCtx(), l.addr, timeout)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	close(l.dialing)
+	l.dialing = nil
+	switch {
+	case err != nil:
+		l.dialFail++
+		l.dialErr = err
+		l.stepLocked()
+	case len(l.members) == 0:
+		_ = c.Close() // everyone left while it dialled
+	default:
+		l.conn = c
+		l.lost = make(chan struct{})
+		l.answered = false
+		l.born, l.seen, l.lastSent = c.born, c.seen, c.last
 	}
 }
 
@@ -324,6 +344,15 @@ func (l *hostLink) endEpochLocked(cause error) {
 // "connection to <addr> lost: <err> (seen by <s>)". A failure of an epoch
 // already over does nothing.
 func (l *hostLink) fail(epoch uint64, s *source, err error, bystander error) {
+	l.failAs(epoch, s, err, bystander, false)
+}
+
+// failAs is fail; fenced says a fenced write's deadline reset the socket.
+// That reset does not start the ladder over even when others answered on
+// the connection: a unit that misses its send budget every time would
+// otherwise take the link down every RetryMin + Timeout for as long as it
+// is silent; this way the resets slow to one per RetryMax.
+func (l *hostLink) failAs(epoch uint64, s *source, err error, bystander error, fenced bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if epoch != l.epoch || l.conn == nil {
@@ -333,7 +362,7 @@ func (l *hostLink) fail(epoch uint64, s *source, err error, bystander error) {
 	if bystander == nil {
 		bystander = fmt.Errorf("connection to %s lost: %v (seen by %s)", l.addr, err, s.cfg.ID)
 	}
-	if l.answered {
+	if l.answered && !(fenced && !mut("fenced_resets_ladder")) {
 		l.backoff = 0 // to RetryMin
 	}
 	l.endEpochLocked(bystander)
@@ -370,9 +399,17 @@ func (e *linkTimeout) Error() string {
 }
 func (e *linkTimeout) Unwrap() error { return e.err }
 
-// ctx keys: a read resent clean, and a write's gate re-look.
+// ctx keys: a read resent clean, a write's gate re-look, and how long a
+// press may wait for the line.
 type cleanKey struct{}
 type sendCheckKey struct{}
+type queueByKey struct{}
+
+// withQueueBy bounds how long the request may wait for the link's turn
+// (the line held included); past it, errNotSent.
+func withQueueBy(ctx context.Context, by time.Time) context.Context {
+	return context.WithValue(ctx, queueByKey{}, by)
+}
 
 func withClean(ctx context.Context) context.Context { return context.WithValue(ctx, cleanKey{}, true) }
 func cleanFrom(ctx context.Context) bool            { v, _ := ctx.Value(cleanKey{}).(bool); return v }
@@ -393,6 +430,13 @@ var errGateWhileQueued = fmt.Errorf("%w (the write gate closed while it waited)"
 // and gives the turn back to any read that arrives meanwhile. A write
 // whose ctx ends first returns errNotSent; a read, ctx.Err().
 func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcpConn, waited bool, err error) {
+	if by, ok := ctx.Value(queueByKey{}).(time.Time); ok {
+		// A press waits for the line at most until by: one sent later
+		// would fire late. The request itself keeps its own deadline.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, by)
+		defer cancel()
+	}
 	notSent := func() error {
 		if kind == turnWrite {
 			return errNotSent
@@ -448,7 +492,7 @@ func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcp
 			cancel()
 		}
 		l.mu.Unlock()
-		derr := c.awaitOutstanding(dctx)
+		derr := c.hold(dctx)
 		cancel()
 		l.mu.Lock()
 		l.drainCancel = nil
@@ -457,10 +501,12 @@ func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcp
 			return nil, waited, &lostError{l.causeFor(h)}
 		}
 		switch {
-		case derr == nil && kind == turnWrite && !mut("clean_not_first") &&
+		case derr == nil && kind == turnWrite && !mut("clean_not_first") && w.cleans < 1 &&
 			slices.ContainsFunc(l.waiters, func(o *waiter) bool { return o.kind == turnClean }):
 			// The line is clear: a read waiting to be resent alone goes
-			// first, so other units cannot keep it blind for ever.
+			// first, so other units cannot keep it blind for ever; one,
+			// so it cannot keep this write waiting for ever either.
+			w.cleans++
 			l.releaseLocked()
 			w.granted, w.drain, w.ready = false, false, make(chan struct{})
 			continue
@@ -546,8 +592,14 @@ func (l *hostLink) scheduleLocked() {
 			starved = -1
 		}
 		switch {
-		case first(turnClean) >= 0 && !mut("clean_not_first"):
+		case first(turnClean) >= 0 && !mut("clean_not_first") &&
+			!slices.ContainsFunc(l.waiters, func(w *waiter) bool { return w.kind == turnWrite && w.cleans >= 1 }):
 			pick = first(turnClean)
+			for _, w := range l.waiters {
+				if w.kind == turnWrite {
+					w.cleans++
+				}
+			}
 		case starved >= 0:
 			pick = starved
 		case first(turnWrite) >= 0:
@@ -631,6 +683,14 @@ func (t turnConn) Request(ctx context.Context, unit uint8, fc byte, pdu []byte) 
 // do sends one request on c (the turn held) and gives the verdict.
 func (l *hostLink) do(ctx context.Context, h *linkConn, c *tcpConn, unit uint8, fc byte, pdu []byte) ([]byte, error) {
 	data, err := c.request(ctx, unit, fc, pdu, h.s.cfg.Timeout)
+	if errors.Is(err, errNotStarted) {
+		// Its context ended before it went out: nothing was sent, the
+		// link is as it was.
+		if isWriteFC(fc) {
+			return nil, errNotSent
+		}
+		return nil, err
+	}
 	return data, l.verdict(ctx, h, c, unit, err)
 }
 
@@ -658,7 +718,7 @@ func (l *hostLink) verdict(ctx context.Context, h *linkConn, c *tcpConn, unit ui
 	case errors.As(err, &exc), errors.Is(err, errNotSent):
 		return err
 	case fence.Fenced(ctx) && !mut("fenced_plain"):
-		l.fail(h.epoch, h.s, err, fmt.Errorf("connection reset by %s's fenced write deadline", h.s.cfg.ID))
+		l.failAs(h.epoch, h.s, err, fmt.Errorf("connection reset by %s's fenced write deadline", h.s.cfg.ID), true)
 		return err
 	}
 	var te *timeoutError
@@ -768,6 +828,7 @@ func (l *hostLink) redialQuiet(h *linkConn, c *tcpConn) error {
 		return &lostError{l.causeFor(h)}
 	}
 	l.conn = nc
+	clear(l.timedOut) // timeouts on the old connection say nothing of the new one's
 	l.born, l.seen, l.lastSent = nc.born, nc.seen, nc.last
 	l.d.log.Debug("modbus: device closed an idle connection; reconnected", "addr", l.addr, "source", h.s.cfg.ID)
 	return nil

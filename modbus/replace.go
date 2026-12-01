@@ -176,7 +176,11 @@ func (d *Driver) ReplaceSource(src Source, tags []TagBinding, opts ReplaceOption
 			cancel()
 			<-done // its request in flight is done or timed out
 		}
-		d.startSource(ns)
+		if !d.startSource(ns) {
+			if l := ns.link.Load(); l != nil {
+				l.detach(ns) // pre-attached above, and it will not run
+			}
+		}
 	}
 	d.wanted.Store(true) // the new connection starts from the current commands
 	d.log.Info("modbus: source replaced", "source", src.ID, "addr", src.Addr(), "unit", src.UnitID, "bindings", len(eff), "held", opts.Held)

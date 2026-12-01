@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/fence"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/modbus/slave"
 )
@@ -303,6 +304,9 @@ func TestLinkLostTakesEverySourceOfflineAndRedialsOnce(t *testing.T) {
 		Sources: []Source{unitSource("A", srv.Addr(), 1, 200*time.Millisecond), unitSource("B", srv.Addr(), 2, 200*time.Millisecond), unitSource("C", srv.Addr(), 3, 200*time.Millisecond)},
 		Tags:    []TagBinding{polled("A"), polled("B"), polled("C")},
 	}
+	for i := range m.Sources {
+		m.Sources[i].RetryMin, m.Sources[i].RetryMax = 100*time.Millisecond, 100*time.Millisecond
+	}
 	d, err := New(m, WithScanRate(10*time.Millisecond), WithDialer(w.dial))
 	if err != nil {
 		t.Fatal(err)
@@ -321,9 +325,9 @@ func TestLinkLostTakesEverySourceOfflineAndRedialsOnce(t *testing.T) {
 		t.Errorf("%d sources name who saw the loss, want the two bystanders: %+v", seen, d.Health().Sources)
 	}
 	before := w.dialCount()
-	time.Sleep(500 * time.Millisecond) // the ladder: 20, 40, 80, 80, ... ms
-	if n := w.dialCount() - before; n > 9 {
-		t.Errorf("%d dials in 500 ms while down, want one per backoff step for the link (≤ 9), not one per source", n)
+	time.Sleep(500 * time.Millisecond) // one dial per 100 ms step: about 5 (one per source would be 15)
+	if n := w.dialCount() - before; n > 7 {
+		t.Errorf("%d dials in 500 ms while down, want one per backoff step for the link (≤ 7), not one per source", n)
 	}
 	w.restore()
 	waitFor(t, "back online", func() bool { return online(d, "A", "B", "C") })
@@ -338,8 +342,9 @@ func TestLinkLostTakesEverySourceOfflineAndRedialsOnce(t *testing.T) {
 // Case 1 of the clean-resend rule: every unit goes silent. The first
 // timeout is the only one sent on a clear line; the rest are blind, and
 // are resent alone, so each unit's silence is soon counted, the link is
-// declared dead (within 2 s here, about ten periods of the 100 ms
-// timeout), and it reconnects once for all three.
+// declared dead, and it reconnects once for all three. With a 100 ms
+// timeout it takes about 1.2 s (12 timeouts); the bound is 4 s (40) for
+// loaded runners.
 func TestLinkAllUnitsSilentReconnectsOnce(t *testing.T) {
 	srv := newSlave(t)
 	us := []*slave.Unit{srv.Unit(1), srv.Unit(2), srv.Unit(3)}
@@ -363,13 +368,14 @@ func TestLinkAllUnitsSilentReconnectsOnce(t *testing.T) {
 	for _, u := range us {
 		u.SetSilent(true)
 	}
-	deadline := t0.Add(2 * time.Second)
+	deadline := t0.Add(4 * time.Second)
 	for w.dialCount() < 2 {
 		if time.Now().After(deadline) {
-			t.Fatalf("the link was not declared dead within 2 s of every unit going silent (dials %d)", w.dialCount())
+			t.Fatalf("the link was not declared dead within 4 s (40 timeouts) of every unit going silent (dials %d)", w.dialCount())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	t.Logf("declared dead after %v", time.Since(t0))
 	if n := w.dialCount(); n != 2 {
 		t.Errorf("%d dials at the reconnect, want exactly one redial for the link", n)
 	}
@@ -807,11 +813,13 @@ func TestLinkReadIsPassedByAtMostNMinusOneWrites(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); readRegisters(ctx, r.h["C"], 3, FCReadHoldingRegisters, 0, 1) }()
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	// Three writes queued behind the read (by hand: a source's loop has one
+	// request out at a time, but three sources' writes queue the same way).
 	for i := range 3 {
 		wg.Add(1)
 		go func() { defer wg.Done(); writeSingleRegister(ctx, r.h["A"], 1, uint16(10+i), 1) }()
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	wg.Wait()
 	read, _ := r.w.sent(time.Time{}, 3, FCReadHoldingRegisters, 0)
@@ -925,20 +933,285 @@ func TestLinkIdleBystanderGoesOfflineAtOnce(t *testing.T) {
 		Tags:    []TagBinding{polled("A"), polled("B")},
 	}
 	for i := range m.Sources {
-		m.Sources[i].RetryMin, m.Sources[i].RetryMax = 2*time.Second, 2*time.Second
+		m.Sources[i].RetryMin, m.Sources[i].RetryMax = 50*time.Millisecond, 50*time.Millisecond
 	}
 	d, err := New(m, WithScanRate(10*time.Millisecond), WithScanClass("slow", time.Hour), WithTagClass("slow", "VA"), WithDialer(w.dial))
 	if err != nil {
 		t.Fatal(err)
 	}
 	startDriver(t, d)
-	waitFor(t, "online", func() bool { return online(d, "A", "B") })
-	time.Sleep(300 * time.Millisecond) // past quietCloseAfter: A wakes only for its idle check
-	w.cut()
-	waitFor(t, "B offline", func() bool { return offline(d, "B") })
+	// Three cuts: A's own idle check (every second) lands within 100 ms
+	// of B's loss by chance about one time in ten, so all three only
+	// pass by chance about once in a thousand runs.
+	for range 3 {
+		waitFor(t, "online", func() bool { return online(d, "A", "B") })
+		time.Sleep(300 * time.Millisecond) // past quietCloseAfter: A wakes only for its idle check
+		w.cut()
+		waitFor(t, "B offline", func() bool { return offline(d, "B") })
+		t0 := time.Now()
+		waitFor(t, "A offline", func() bool { return offline(d, "A") })
+		if lag := time.Since(t0); lag > 100*time.Millisecond {
+			t.Errorf("A went offline %v after B: it waited for its own idle check", lag)
+		}
+		w.restore()
+	}
+}
+
+// ── review fixes ──────────────────────────────────────────────────────────
+
+// A unit that misses its fenced send budget every time resets the link
+// each time it writes; the reset does not start the ladder over even
+// though the others answered, so the resets slow to one per RetryMax
+// instead of one per RetryMin + budget.
+func TestLinkFencedResetsClimbTheLadder(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetSilent(true) // never answers its keep-alive
+	srv.Unit(2).SetHolding(0, 2)
+	w := &wireLog{}
+	a := unitSource("A", srv.Addr(), 1, 500*time.Millisecond)
+	b := unitSource("B", srv.Addr(), 2, 500*time.Millisecond)
+	for _, s := range []*Source{&a, &b} {
+		s.RetryMin, s.RetryMax = 50*time.Millisecond, 800*time.Millisecond
+	}
+	d, err := New(Manifest{
+		Sources: []Source{a, b},
+		Tags: []TagBinding{polled("B"),
+			{Name: "KA", Source: "A", Table: TableHolding, Address: 9, Format: "uint16", Writable: true, WriteOnly: true, Rewrite: 30 * time.Millisecond}},
+	}, WithScanRate(20*time.Millisecond), WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetSendGate(func() (bool, time.Duration, uint64) { return true, 60 * time.Millisecond, 1 })
+	startDriver(t, d)
+	d.WriteOutputs(nio.Values{"KA": int64(1)}) // a keep-alive is sent at the baseline
+	time.Sleep(2500 * time.Millisecond)
+	if n := w.dialCount(); n > 8 {
+		t.Errorf("%d dials in 2.5 s: the fenced resets kept the ladder at RetryMin", n)
+	}
+}
+
+// When the line clears a write is passed by at most one clean read.
+func TestLinkWriteIsPassedByOneCleanRead(t *testing.T) {
+	l := &hostLink{members: map[*source]bool{{}: true, {}: true}, conn: newTCPConn(newScript(nil), 0)}
+	wr := &waiter{kind: turnWrite, seq: 1, ready: make(chan struct{})}
+	c1 := &waiter{kind: turnClean, seq: 2, ready: make(chan struct{})}
+	c2 := &waiter{kind: turnClean, seq: 3, ready: make(chan struct{})}
+	l.waiters = []*waiter{wr, c1, c2}
+	l.scheduleLocked()
+	if !c1.granted {
+		t.Fatal("the first clean read did not go first")
+	}
+	l.busy = false
+	l.scheduleLocked()
+	if !wr.granted || c2.granted {
+		t.Errorf("after one clean read the write did not go (write %v, second clean %v)", wr.granted, c2.granted)
+	}
+}
+
+// A request whose context ended before it went out is not a connection
+// failure, fenced or not: the write reports errNotSent and the link stays.
+func TestLinkNotStartedIsNotAFailure(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1)
+	srv.Unit(2)
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, time.Second), unitSource("B", srv.Addr(), 2, time.Second)},
+		Tags:    []TagBinding{polled("A"), polled("B")},
+	})
+	h := r.h["A"]
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	ctx = fence.WithDevice(ctx, "A")
+	fctx, fcancel := fence.Context(context.Background(), time.Now().Add(-time.Millisecond))
+	defer fcancel()
+	for _, c := range []context.Context{ctx, fctx} {
+		_, err := h.l.do(c, h, h.l.conn, 1, FCWriteSingleRegister, u16pair(5, 1))
+		if !errors.Is(err, errNotSent) {
+			t.Errorf("err %v, want errNotSent", err)
+		}
+	}
+	if !h.l.alive(h.epoch) {
+		t.Error("the link failed for a request that never went out")
+	}
+}
+
+// A replace recorded after Stop does not leave its pre-attached source on
+// the link: the last real detach closes the connection.
+func TestLinkReplaceAfterStopLeavesNoMember(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetHolding(0, 1)
+	w := &wireLog{}
+	d, err := New(Manifest{Sources: []Source{unitSource("A", srv.Addr(), 1, time.Second)}, Tags: []TagBinding{polled("A")}},
+		WithScanRate(10*time.Millisecond), WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.Start(ctx)
+	waitFor(t, "online", func() bool { return online(d, "A") })
+	l := d.bySource["A"].link.Load()
+	d.Stop()
+	if err := d.ReplaceSource(unitSource("A", srv.Addr(), 2, time.Second), []TagBinding{polled("A")}, ReplaceOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := l.sources.Load(); n != 0 {
+		t.Errorf("%d sources still on the link after Stop and a replace", n)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.conn != nil {
+		t.Error("the connection is still open")
+	}
+}
+
+// A quiet redial forgets the old connection's timeouts: they say nothing
+// about the new one, whose heard starts at zero.
+func TestLinkQuietRedialForgetsTimeouts(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1)
+	srv.Unit(2)
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, time.Second), unitSource("B", srv.Addr(), 2, time.Second)},
+		Tags:    []TagBinding{polled("A"), polled("B")},
+	})
+	h := r.h["A"]
+	l := h.l
+	l.mu.Lock()
+	l.timedOut[1] = time.Now()
+	c := l.conn
+	l.mu.Unlock()
+	if err := l.redialQuiet(h, c); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.timedOut) != 0 {
+		t.Errorf("timeouts kept across a quiet redial: %v", l.timedOut)
+	}
+}
+
+// A park while the link's dial hangs (a black-holed host) is prompt: the
+// dial is the link's, not the parking source's.
+func TestLinkParkDuringADialIsPrompt(t *testing.T) {
+	dialing := make(chan struct{}, 1)
+	hang := func(ctx context.Context, addr string) (net.Conn, error) {
+		select {
+		case dialing <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	src := unitSource("A", "192.0.2.1:502", 1, 3*time.Second)
+	src.Enable = "A_EN"
+	d, err := New(Manifest{Sources: []Source{src}, Tags: []TagBinding{polled("A")}}, WithDialer(hang))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDriver(t, d)
+	<-dialing
 	t0 := time.Now()
-	waitFor(t, "A offline", func() bool { return offline(d, "A") })
-	if lag := time.Since(t0); lag > 200*time.Millisecond {
-		t.Errorf("A went offline %v after B: it waited for its own idle check", lag)
+	d.WriteOutputs(nio.Values{"A_EN": false})
+	waitFor(t, "parked", func() bool { return d.Health().Sources[0].State == "parked" })
+	if el := time.Since(t0); el > time.Second {
+		t.Errorf("parked %v after the enable fell: it waited for the dial", el)
+	}
+}
+
+// A source joining a link the device closed while idle looks before it
+// sends: the link redials quietly and nobody takes an outage.
+func TestLinkJoinAfterAnIdleCloseIsQuiet(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetHolding(0, 1)
+	srv.Unit(2).SetHolding(0, 2)
+	ic := newIdleCloser(t, srv.Addr(), 200*time.Millisecond)
+	b := unitSource("B", ic.addr(), 2, time.Second)
+	b.Enable = "B_EN"
+	d, err := New(Manifest{
+		Sources: []Source{unitSource("A", ic.addr(), 1, time.Second), b},
+		Tags:    []TagBinding{polled("A"), polled("B")},
+	}, WithScanRate(10*time.Millisecond), WithScanClass("slow", time.Hour), WithTagClass("slow", "VA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDriver(t, d)
+	waitFor(t, "online", func() bool { return online(d, "A", "B") })
+	d.WriteOutputs(nio.Values{"B_EN": true}) // the baseline
+	d.WriteOutputs(nio.Values{"B_EN": false})
+	waitFor(t, "B parked", func() bool { return offline(d, "B") })
+	time.Sleep(300 * time.Millisecond) // the device hangs up the quiet connection
+	d.WriteOutputs(nio.Values{"B_EN": true})
+	waitFor(t, "B back", func() bool { return online(d, "B") })
+	if v, _ := d.ReadInputs(); v["A__Outages"] != int64(0) {
+		t.Errorf("A__Outages %v: B's join sent into the closed connection", v["A__Outages"])
+	}
+}
+
+// A source offline by no-answer on a shared link holds its writes until
+// its probe is answered: none goes on the line meanwhile. A press raised
+// while it was offline is dropped when it comes back.
+func TestLinkOfflineUnitHoldsItsWrites(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetHolding(0, 1)
+	dead := srv.Unit(2)
+	dead.SetHolding(0, 2)
+	w := &wireLog{}
+	b := unitSource("B", srv.Addr(), 2, 50*time.Millisecond)
+	b.RetryMin, b.RetryMax = 100*time.Millisecond, 100*time.Millisecond
+	d, err := New(Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, 50*time.Millisecond), b},
+		Tags: []TagBinding{polled("A"), polled("B"),
+			{Name: "SP", Source: "B", Table: TableHolding, Address: 5, Format: "uint16", Writable: true, WriteOnly: true},
+			{Name: "GO", Source: "B", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true}},
+	}, WithScanRate(20*time.Millisecond), WithDialer(w.dial))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDriver(t, d)
+	waitFor(t, "online", func() bool { return online(d, "A", "B") })
+	d.WriteOutputs(nio.Values{"SP": int64(0), "GO": false}) // the baseline: write-only, so sent once
+	waitFor(t, "the baseline written", func() bool {
+		return w.count(2, FCWriteSingleRegister, 5) == 1 && w.count(2, FCWriteSingleCoil, 1) == 1
+	})
+	dead.SetSilent(true)
+	waitFor(t, "B offline", func() bool { return offline(d, "B") })
+	d.WriteOutputs(nio.Values{"SP": int64(7), "GO": true})
+	time.Sleep(300 * time.Millisecond)
+	if n := w.count(2, FCWriteSingleRegister, 5) + w.count(2, FCWriteSingleCoil, 1); n != 2 {
+		t.Errorf("%d writes to the dead unit while it was offline", n-2)
+	}
+	dead.SetSilent(false)
+	waitFor(t, "B back and its setpoint written", func() bool { return online(d, "B") && dead.Holding(5) == 7 })
+	time.Sleep(100 * time.Millisecond)
+	if dead.Coil(1) {
+		t.Error("the press raised while B was offline went out late")
+	}
+}
+
+// A press waits for the line at most one Timeout: past that it is dropped
+// and counted, never sent late, and not asked for again.
+func TestLinkPressDoesNotWaitPastItsTimeout(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1)
+	srv.Unit(2).SetLatency(800 * time.Millisecond)
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, 200*time.Millisecond), unitSource("B", srv.Addr(), 2, 300*time.Millisecond)},
+		Tags: []TagBinding{polled("A"), polled("B"),
+			{Name: "GO", Source: "A", Table: TableCoil, Address: 1, Writable: true, WriteOnly: true, Event: true}},
+	})
+	r.timeOut(t, "B") // the line is held until ~600 ms
+	sa := r.sv["A"]
+	sa.pending["GO"], sa.written["GO"] = true, true
+	if !r.d.flushWrites(context.Background(), sa, r.h["A"]) {
+		t.Fatal("the flush reports a broken connection")
+	}
+	if n := r.w.count(1, FCWriteSingleCoil, 1); n != 0 {
+		t.Errorf("the press went out %d times after waiting past its timeout", n)
+	}
+	sa.mu.Lock()
+	defer sa.mu.Unlock()
+	if _, kept := sa.written["GO"]; sa.dropped != 1 || !kept {
+		t.Errorf("dropped %d, written kept %v: want the press dropped and counted, not asked for", sa.dropped, kept)
 	}
 }

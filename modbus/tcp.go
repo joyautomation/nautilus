@@ -162,6 +162,18 @@ const (
 // and its context ended first. Nothing went on the wire.
 var errNotSent = errors.New("modbus: write not sent: an earlier request on the connection is still unanswered")
 
+// errNotStarted: the request's context had ended when it came to be sent,
+// so nothing was sent. It wraps the context's error.
+var errNotStarted = errors.New("modbus: request not started")
+
+// hold is awaitOutstanding under the connection's lock: the link's turn
+// holder waiting for the line to clear (link.turn).
+func (c *tcpConn) hold(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.awaitOutstanding(ctx)
+}
+
 // timeoutError is a request that got no reply by its deadline. The request
 // went out; its reply, if it ever comes, is discarded. Blind: another
 // timed-out request was still outstanding when this one was sent, so the
@@ -261,7 +273,7 @@ func (c *tcpConn) request(ctx context.Context, unit uint8, fc byte, pdu []byte, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err // not started: nothing was sent
+		return nil, fmt.Errorf("%w: %w", errNotStarted, err) // nothing was sent
 	}
 	if len(pdu) > maxPDU-1 {
 		return nil, fmt.Errorf("modbus: request PDU too large (%d bytes)", len(pdu)+1)
