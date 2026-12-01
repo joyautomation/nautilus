@@ -14,6 +14,9 @@
 import { plan, LABEL } from './sync.mjs';
 
 const MAX_PAGES = 20;
+// At most this many new issues a run; the rest come on the next run (the
+// sync is idempotent), so a first run stays under GitHub's rate limits.
+export const MAX_CREATES = 20;
 
 /** The URL of a Link header's rel="next" page, when it has results. */
 function nextPage(link) {
@@ -26,7 +29,13 @@ function nextPage(link) {
 
 async function pages(fetchImpl, url, headers) {
 	const out = [];
-	for (let i = 0; url && i < MAX_PAGES; i++) {
+	const origin = new URL(url).origin;
+	for (let i = 0; url; i++) {
+		// A cut list would look like issues gone (or, on GitHub's side, missing
+		// ones created again): fail instead.
+		if (i === MAX_PAGES) throw new Error(`more than ${MAX_PAGES} pages at ${new URL(url).pathname}`);
+		// The token goes only where it was meant to.
+		if (new URL(url).origin !== origin) throw new Error(`a next page on another host: ${new URL(url).host}`);
 		const r = await fetchImpl(url, { method: 'GET', headers });
 		if (!r.ok) throw new Error(`GET ${new URL(url).pathname}: ${r.status}`);
 		out.push(...(await r.json()));
@@ -55,7 +64,8 @@ export async function run(env, fetchImpl = fetch, log = console.log) {
 		.filter((i) => !i.pull_request)
 		.map((i) => ({ number: i.number, state: i.state, title: i.title, body: i.body || '' }));
 
-	const actions = plan(gt, ghIssues, { base, org });
+	let creates = 0;
+	const actions = plan(gt, ghIssues, { base, org }).filter((a) => a.op !== 'create' || ++creates <= MAX_CREATES);
 	log(`glitchtip-sync: ${gt.length} GlitchTip issue(s), ${ghIssues.length} GitHub issue(s), ${actions.length} action(s)${dry ? ' (dry run)' : ''}`);
 	for (const a of actions) log(`  ${a.op}${a.number ? ' #' + a.number : ''}${a.title ? ': ' + a.title : ''}`);
 	if (dry || !actions.length) return actions;

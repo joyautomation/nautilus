@@ -17,11 +17,14 @@
 import { cleanText } from '../../website/src/errors/scrub.mjs';
 
 export const LABEL = 'glitchtip';
-const MARKER = /<!-- glitchtip:(\{[^\n]*?\}) -->/;
+// A line of its own, and the LAST such line: the title sits above it, and
+// allowed() leaves no < or > in a title anyway.
+const MARKER = /^<!-- glitchtip:(\{[^\n<>]*\}) -->$/gm;
 
 /** What the last sync recorded in a GitHub issue's body, or null. */
 export function readMarker(body) {
-	const m = MARKER.exec(body || '');
+	const all = [...String(body || '').matchAll(MARKER)];
+	const m = all[all.length - 1];
 	if (!m) return null;
 	try {
 		const v = JSON.parse(m[1]);
@@ -31,6 +34,8 @@ export function readMarker(body) {
 	}
 }
 
+// An ISO time as GlitchTip writes it, or '': nothing else reaches the marker.
+const iso = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(t) ? t : '');
 const day = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : 'unknown');
 const shortId = (s) => String(s).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
 
@@ -39,11 +44,18 @@ export function allowed(g) {
 	return {
 		id: shortId(g.shortId),
 		numeric: String(g.id).replace(/\D/g, ''),
-		// cleanText keeps a URL's path (GlitchTip is private); a public issue keeps no URL.
-		title: (cleanText(String(g.title ?? '')) || '(no message)').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>'),
+		// cleanText keeps a URL's path (GlitchTip is private); a public issue
+		// keeps no URL. No < or > (an HTML comment, a fake marker), no | (a
+		// table cell), no line or paragraph separators.
+		title: (cleanText(String(g.title ?? '')) || '(no message)')
+			.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
+			.replace(/</g, '‹')
+			.replace(/>/g, '›')
+			.replace(/\|/g, '¦')
+			.replace(/[\r\n\u2028\u2029]/g, ' '),
 		count: Number(g.count) || 0,
-		firstSeen: String(g.firstSeen ?? ''),
-		lastSeen: String(g.lastSeen ?? ''),
+		firstSeen: iso(g.firstSeen),
+		lastSeen: iso(g.lastSeen),
 		status: ['unresolved', 'resolved', 'ignored'].includes(g.status) ? g.status : 'unresolved'
 	};
 }
@@ -91,9 +103,12 @@ export function plan(gt, gh, opts) {
 		if (m && (!byId.has(m.id) || byId.get(m.id).issue.number > i.number)) byId.set(m.id, { issue: i, marker: m });
 	}
 	const out = [];
+	const seen = new Set();
 	for (const g of gt) {
 		const a = allowed(g);
-		if (!a.id) continue;
+		// Listed twice (a page shift while paging): planned once.
+		if (!a.id || seen.has(a.id)) continue;
+		seen.add(a.id);
 		const have = byId.get(a.id);
 		// Ignored in GlitchTip: not ours to track, and never re-opened.
 		if (a.status === 'ignored') continue;

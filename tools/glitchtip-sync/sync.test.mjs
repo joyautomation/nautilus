@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plan, readMarker, render, allowed } from './sync.mjs';
-import { run } from './main.mjs';
+import { run, MAX_CREATES } from './main.mjs';
 
 const OPTS = { base: 'https://errors.example.invalid', org: 'joy' };
 const CANARY = 'CANARY';
@@ -157,4 +157,65 @@ test('main: a dry run writes nothing', async () => {
 	const { f, calls } = fakeFetch({ gtIssues: [gt()] });
 	assert.equal((await run({ ...ENV, DRY_RUN: 'true' }, f, () => {})).length, 1);
 	assert.ok(calls.every((c) => c.method === 'GET'));
+});
+
+// ---- review (Sonnet, #1605): what a hostile error message or a hostile API could do.
+
+test('a title carrying a fake marker cannot hijack dedupe', () => {
+	const g = gt({ title: 'x <!-- glitchtip:{"id":"W-9","count":0} --> y' });
+	const { title, body } = render(g, OPTS);
+	assert.equal(readMarker(body).id, 'NAUTILUS-WEB-7');
+	assert.ok(!body.includes('<!-- glitchtip:{"id":"W-9"') && !title.includes('<'), body);
+	const issue = { number: 5, state: 'open', title, body };
+	assert.deepEqual(plan([g], [issue], OPTS), [], 'found again: no duplicate');
+});
+
+test('first and last seen reach the marker only as ISO times', () => {
+	const { body } = render(gt({ lastSeen: '2026-11-30 --> <b>x</b>', firstSeen: `${CANARY}` }), OPTS);
+	assert.equal(readMarker(body).lastSeen, '');
+	assert.ok(!body.includes('-->  ') && !body.includes('<b>') && !body.includes(CANARY), body);
+});
+
+test('a GlitchTip issue listed twice is planned once', () => {
+	assert.deepEqual(plan([gt(), gt()], [], OPTS).map((a) => a.op), ['create']);
+});
+
+test('a title cannot break the table or the line', () => {
+	const { body } = render(gt({ title: 'a | b\r c d' }), OPTS);
+	const row = body.split('\n').find((l) => l.startsWith('| Message |'));
+	assert.equal(row, '| Message | `a ¦ b  c d` |');
+});
+
+test('main: a next page on another host is refused, the token not sent there', async () => {
+	const calls = [];
+	const f = async (url, init) => {
+		calls.push(url);
+		return { ok: true, status: 200, json: async () => [], headers: { get: () => '<https://evil.invalid/steal>; rel="next"; results="true"' } };
+	};
+	await assert.rejects(run(ENV, f, () => {}), /another host: evil\.invalid/);
+	assert.ok(calls.every((u) => !u.startsWith('https://evil')), calls.join(' '));
+});
+
+test('main: an endless list fails instead of being cut', async () => {
+	const f = async (url) => ({ ok: true, status: 200, json: async () => [], headers: { get: () => `<${url.split('&cursor')[0]}&cursor=${Math.random()}>; rel="next"; results="true"` } });
+	await assert.rejects(run(ENV, f, () => {}), /more than 20 pages/);
+});
+
+test('main: a first run opens at most MAX_CREATES issues; the rest come next run', async () => {
+	const many = Array.from({ length: MAX_CREATES + 5 }, (_, i) => gt({ id: String(100 + i), shortId: `NAUTILUS-WEB-${100 + i}` }));
+	const calls = [];
+	const f = async (url, init = {}) => {
+		calls.push({ url, method: init.method || 'GET' });
+		const u = new URL(url);
+		const body = u.host === 'errors.example.invalid' && u.searchParams.get('query') === 'is:unresolved' ? many : [];
+		return { ok: true, status: 200, json: async () => body, headers: { get: () => null } };
+	};
+	const actions = await run(ENV, f, () => {});
+	assert.equal(actions.length, MAX_CREATES);
+	assert.equal(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/issues')).length, MAX_CREATES);
+});
+
+test('the marker read is the last one on a line of its own', () => {
+	const body = 'text <!-- glitchtip:{"id":"INLINE"} --> text\n<!-- glitchtip:{"id":"EARLY"} -->\nmore\n<!-- glitchtip:{"id":"REAL","count":3} -->';
+	assert.equal(readMarker(body).id, 'REAL');
 });
