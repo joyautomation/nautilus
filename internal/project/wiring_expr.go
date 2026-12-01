@@ -170,9 +170,7 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, main *st.P
 		// its line is the main file's, which must not be read as an
 		// expression's: the program's check reports it.
 		withMainDecls(base, main)
-		types, _ := st.Types(base)
-		scope, _ := runtime.ResolveTagScope(defs, types)
-		if _, err := st.LowerWithOpts(base, scope.LowerOpts()); err != nil {
+		if _, err := st.LowerWithOpts(base, exprLowerOpts(defs, base)); err != nil {
 			return
 		}
 	}
@@ -197,12 +195,7 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, main *st.P
 			}
 			return
 		}
-		types, _ := st.Types(prog)
-		scope, _ := runtime.ResolveTagScope(defs, types)
-		opts := scope.LowerOpts()
-		opts.Written = runtime.WrittenResolver(defs, types)   // WRITTEN(<path>), as the stage resolves it
-		opts.Accepted = runtime.AcceptedResolver(defs, types) // ACCEPTED(<path>), likewise
-		_, err = st.LowerWithOpts(prog, opts)
+		_, err = st.LowerWithOpts(prog, exprLowerOpts(defs, prog))
 		if err == nil {
 			return
 		}
@@ -224,6 +217,18 @@ func exprCompile(units []*exprUnit, prelude string, preludeLines int, main *st.P
 		f.add(u.mem.Pos, u.mem.Path, u.in.Name, fmt.Sprintf("%q does not compile: %s", u.mem.Expr, exprErrText(le.Err.Error())))
 		live = append(live[:i], live[i+1:]...)
 	}
+}
+
+// exprLowerOpts are the options the stage lowers prog with: the tags'
+// scope, and WRITTEN(<path>) and ACCEPTED(<path>) resolved as it resolves
+// them.
+func exprLowerOpts(defs []runtime.TagDef, prog *st.Program) st.LowerOpts {
+	types, _ := st.Types(prog)
+	scope, _ := runtime.ResolveTagScope(defs, types)
+	opts := scope.LowerOpts()
+	opts.Written = runtime.WrittenResolver(defs, types)
+	opts.Accepted = runtime.AcceptedResolver(defs, types)
+	return opts
 }
 
 // exprMainProgram parses the main program file's declarations as the stage

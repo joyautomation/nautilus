@@ -124,4 +124,11 @@ func TestExprCallsAMainFileFunction(t *testing.T) {
 			t.Errorf("%s:\n got %v\nwant %q", c.name, err, c.want)
 		}
 	}
+	// With the main file's declarations in, a bad expression is still
+	// reported on its member's line.
+	fsys := gaugeProject("      Healthy: { expr: \"Scale(TRUE) > 2.0\" }\n", oneGauge, "", "")
+	fsys["main.st"].Data = []byte(scale + "PROGRAM Main\nEND_PROGRAM\n")
+	if _, err := Load(fsys, ""); err == nil || !strings.Contains(err.Error(), `expr: "Scale(TRUE) > 2.0" does not compile`) {
+		t.Errorf("a bad expression beside main-file declarations: got %v, want it reported", err)
+	}
 }
