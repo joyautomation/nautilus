@@ -15,7 +15,7 @@
 //     anything else the CPU logs);
 //   - round times that keep growing within a step instead of settling.
 //
-// Between steps it waits -gap, then until a mode read answers within
+// Between steps it waits -gap. Before every step it waits until a mode read answers within
 // -ready (the CPU's normal answer is a few milliseconds), so a step never
 // starts on a Web API that is still recovering.
 //
@@ -150,10 +150,10 @@ func run() error {
 				if err := pause(ctx, *gap); err != nil {
 					return err
 				}
-				if err := w.ready(ctx, *ready, 10*time.Second, 5*time.Minute); err != nil {
-					fmt.Printf("\nSTOPPED: %v\n", err)
-					return nil
-				}
+			}
+			if err := w.ready(ctx, *ready, 10*time.Second, 5*time.Minute); err != nil {
+				fmt.Printf("\nSTOPPED: %v\n", err)
+				return nil
 			}
 			first = false
 			m.step = fmt.Sprintf("%d@%s", n, p)
