@@ -6,8 +6,9 @@
 // text becomes a nautilus rung; a TIMER tag driven by TON becomes a TON
 // instance with its preset from the tag's value; the one-shot and reset
 // idioms the writer emits fold back into the +Name / R := forms they came
-// from; an Add-On Instruction becomes a FUNCTION_BLOCK in lib/. What has
-// no nautilus form yet — a MOVE, an ADD, a CMP expression, a JSR — is NOT
+// from; an Add-On Instruction becomes a FUNCTION_BLOCK in lib/; the data
+// operations (MOVE, ADD, CMP, CPT, COP …) become assignments and
+// comparisons. What has no nautilus form yet — a JSR, a BSL — is NOT
 // guessed at: the rung is left out of the program, its text kept in a
 // comment where it stood, and the report says so. A program with a rung
 // left out is not deployable as it is, and the file's header says that
