@@ -89,8 +89,9 @@ behaviour, a Go test can run on the same virtual clock as `naut test`
 [go-sdk example](https://github.com/joyautomation/nautilus/tree/main/examples/go-sdk)
 does.
 
-Open **http://localhost:8080** (set `NAUTILUS_ADDR=127.0.0.1:<port>` to serve elsewhere when 8080 is taken) for the built-in live dashboard, or
-`GET /api/state` for the raw tag snapshot. Setpoints are click-to-set right in
+Open **http://localhost:8080** for the built-in live dashboard, or
+`GET /api/state` for the raw tag snapshot. If 8080 is taken, set
+`NAUTILUS_ADDR=127.0.0.1:<port>` to serve elsewhere. Setpoints are click-to-set right in
 the tag table — click a value and type, or flip a BOOL with its toggle — so you
 can drive the loop before there is an HMI. Inputs and outputs stay read-only in
 the dashboard:

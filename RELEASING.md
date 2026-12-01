@@ -113,6 +113,14 @@ can predate the extension's release PR and so name the wrong version. For an
 offline install, take the VSIX from the latest `vscode-v*` release (stable).
 In the CLI release notes, name the extension versions that go with it.
 
+Minor release, docs: the site describes `main`, so a feature merged after the
+last release carries a version mark (a `:::note[Not in a release yet]` block, or an
+inline `(v0.24)` / `(v0.24 and later)`). In the release PR, grep the docs for
+`Not in a release yet` and for the new minor's `v0.NN` marks
+(`grep -rn 'Not in a release yet\|v0\.24' website/src/content/docs`), and
+delete or reword each one. Write every new mark in one of those two forms so
+the grep finds it.
+
 Before the tag, if `quorum.releasedWire` (`quorum/wirepin_test.go`) is not
 `quorum.WireVersion`, set it to that version in the release commit: the
 release then ships the vote protocol, and every later version must read its
