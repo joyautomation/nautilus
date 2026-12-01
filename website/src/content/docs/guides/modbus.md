@@ -59,7 +59,7 @@ instances:
   - {id: TC_A, type: temp-controller, host: 192.168.10.10, unit-id: 1, enable-tag: CFG_HeatersOn, desc: zone A loop}
   - {id: TC_B, type: temp-controller, host: 192.168.10.10, unit-id: 2, enable-tag: CFG_HeatersOn, desc: zone B loop}
   - {id: GAS,  type: analyser,        host: 192.168.10.51, unit-id: 4, desc: stack analyser}
-  - {id: SIM,  type: analyser,        host: 127.0.0.1, port: 5020, unit-id: 4, desc: the bench simulator}
+  - {id: SIM,  type: analyser,        host: 127.0.0.1, port: 5020, unit-id: 5, desc: the bench simulator}
 ```
 
 A device type may set `port:` (default 502) and an instance overrides it; an
@@ -116,6 +116,9 @@ into as few block reads as the protocol allows:
 ```sh
 naut modbus import --map devices.yaml --plan
 ```
+
+For a fuller map than the two-channel one above (four channels, a flow
+register and a drive output), it prints:
 
 ```
 source GAS: 2 blocks
@@ -513,7 +516,7 @@ polls the same plan `--plan` printed.
 the bench) and see every address raw and decoded:
 
 ```sh
-naut modbus browse --host 127.0.0.1 --port 5020 --unit 4 --from 0 --count 8
+naut modbus browse --host 127.0.0.1 --port 5020 --unit 5 --from 0 --count 8
 naut modbus browse --host 192.168.10.51 --unit 4 --word-order little --format float32 --count 8
 ```
 
