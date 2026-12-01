@@ -600,6 +600,7 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		sopts.NotesLog = notesLog
 		if pair != nil {
 			sopts.SessionLog = pair.sess
+			sopts.GrantsLog = pair.grants
 		}
 	case proj.Auth != nil && (proj.Auth.HasUsers() || proj.Auth.OIDC()):
 		if ns, err := openNotes(proj, dir, os.Getenv); err != nil {

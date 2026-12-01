@@ -63,7 +63,7 @@ func randomLog(r *rand.Rand, n int, start time.Time) []oplog.Entry {
 		ts += r.Int63n(3 * time.Hour.Milliseconds())
 		e := oplog.Entry{Seq: uint64(i), Term: 1, TS: ts, By: "op"}
 		id := pick(alarms)
-		switch k := r.Intn(19); k {
+		switch k := r.Intn(20); k {
 		case 0, 1:
 			e.Kind, e.IDs = oplog.KindAck, []string{id}
 			if r.Intn(3) == 0 {
@@ -141,6 +141,8 @@ func randomLog(r *rand.Rand, n int, start time.Time) []oplog.Entry {
 			e.Kind, e.Value = oplog.KindNote, json.RawMessage(`{"text":"n"}`)
 		case 17:
 			e.Kind = "a-newer-builds-kind"
+		case 19:
+			e.Kind, e.Value = oplog.KindGrants, json.RawMessage(`{"v":1,"name":"u","grants":[],"by":"token","prev":0}`)
 		case 18:
 			// A lapse names starts, acks and shelves of an earlier term.
 			e.Kind, e.By = oplog.KindLapse, "system"
@@ -193,6 +195,8 @@ func TestKeepDecisionMatchesTheFullLog(t *testing.T) {
 			switch {
 			case e.Kind == oplog.KindNote && !kept[e.Seq]:
 				t.Fatalf("seed %d: note %d dropped", i, e.Seq)
+			case e.Kind == oplog.KindGrants && !kept[e.Seq]:
+				t.Fatalf("seed %d: live role change %d dropped (a start replays every one)", i, e.Seq)
 			case e.Kind == "a-newer-builds-kind" && !kept[e.Seq]:
 				t.Fatalf("seed %d: entry %d of a kind no model claims dropped", i, e.Seq)
 			case e.Kind == oplog.KindLapse && !kept[e.Seq]:

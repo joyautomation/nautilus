@@ -27,6 +27,9 @@ func (s *Server) observeLogs() {
 	if s.notesLog != nil {
 		s.notesLog.observe(s.unknowns.applied)
 	}
+	if s.grantsLog != nil {
+		s.grantsLog.observe(s.unknowns.applied)
+	}
 }
 
 func (s *Server) bindSessionLog(sl *SessionLog) {

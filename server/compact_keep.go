@@ -91,9 +91,12 @@ var claimed = map[string]bool{
 }
 
 // alwaysKept are the kinds kept whatever the models say: notes (every
-// revision; the witness keeps their text) and the checkout chain (it
-// counts checkout entries, and seals bind their predecessors).
-var alwaysKept = map[string]bool{oplog.KindNote: true, oplog.KindCheckout: true}
+// revision; the witness keeps their text), the checkout chain (it
+// counts checkout entries, and seals bind their predecessors) and the live
+// role changes (#1568: a start replays them, and each names the one before
+// it). A build without the last kept them too, as a kind it does not
+// claim, so its keep rules need no new version.
+var alwaysKept = map[string]bool{oplog.KindNote: true, oplog.KindCheckout: true, oplog.KindGrants: true}
 
 // Keeper is the pair's keep decision: oplog.Options.Compact is its Decide.
 type Keeper struct {

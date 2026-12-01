@@ -32,6 +32,10 @@ func init() {
 //   - witness_log_any_incarnation: the leader counts the witness's log at
 //     any incarnation, not only the one the election counts;
 //   - witness_not_a_replica: the pair's log leaves the witness out;
+//   - grants_not_applied: the pair's log keeps a live role change without
+//     applying it (#1568);
+//   - grants_old_peer_taken: a live role change is taken though the
+//     peer's build does not apply it (#1568);
 //   - log_sync_not_retried: a leader whose term is not synced is caught up
 //     only by its next write, never by the log's own drive.
 //   - spare_log_runs: a spare's peer listener still answers (votes and the

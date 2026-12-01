@@ -453,6 +453,9 @@ type Options struct {
 	// SessionLog, on a redundant pair, carries browser sessions through the
 	// pair's operator log so they survive a takeover (#716).
 	SessionLog *SessionLog
+	// GrantsLog, on a redundant pair, carries the role grants changed live
+	// (#1568) through the pair's operator log, so a takeover keeps them.
+	GrantsLog *GrantsLog
 
 	// HMI, when set, serves a built HMI — a SvelteKit `adapter-static`
 	// build, or any other static SPA bundle — at "/", so the controller is
@@ -704,6 +707,7 @@ type Server struct {
 	users      userDirectory     // the users file; nil without Options.Users (users_wire.go)
 	live       *liveState        // the role grants changed live (#1568); nil without a users file
 	grantsWake wake              // told when grants change (livegrants.go)
+	grantsLog  *GrantsLog        // a pair's live role changes (livegrants_log.go)
 	leaderURLs map[string]string // Options.LeaderURLs
 	sessions   *sessions         // browser sign-ins; nil without users to sign in
 	signin     *signInGate
@@ -839,6 +843,7 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.ackLinks, s.ackURL, s.ackLinkSignIn = opts[0].AckLinks, opts[0].AckURL, opts[0].AckLinkSignIn
 		s.inbound = opts[0].Inbound
 		s.notes, s.notesLog = opts[0].Notes, opts[0].NotesLog
+		s.grantsLog = opts[0].GrantsLog
 		s.mounts, s.frameHooks = opts[0].Mounts, opts[0].FrameHooks
 		if len(opts[0].ShownPermissions) > 0 {
 			s.shown = map[string]bool{}

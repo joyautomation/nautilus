@@ -49,6 +49,16 @@ import "os"
 //   - revoke_keeps_sessions: a role taken away on the running controller leaves the person's browser sessions open (#1568);
 //   - grant_beyond_giver: a live grant gives a role allowing what its giver does not hold (#1568);
 //   - revoke_last_users: a live revoke takes the users permission from the last who holds it (#1568);
+//   - grants_prev_unchecked: a live role change from the pair's log applies though it was planned on an older state (#1568);
+//   - grants_peer_unchecked: a live role change is proposed though the other controller's build does not apply it (#1568);
+//   - grants_logged_alarm: a live change both controllers hold through the log raises the live-grants alarm (#1568);
+//   - live_fold_keeps_manifest: a live change back to the manifest's grants keeps an entry instead of dropping it (#1568);
+//   - grants_alone_overwritten: a logged live change overwrites an entry the controller holds alone (#1568);
+//   - grants_replay_over_newer: a start's replay or a catch-up folds an older live change over the file's newer one (#1568);
+//   - grants_alone_spread: a live grant or revoke on a name held alone carries that list to the other controller (#1568);
+//   - grants_emptied_kept_shared: a log emptied in process leaves the live entries marked shared (#1568);
+//   - grants_vouch_not_restamped: a vouch that keeps the log leaves the live entries under the older history (#1568);
+//   - grants_tell_refused: a live change that applied nowhere resolves an "outcome unknown" as committed (#1568);
 //   - link_sign_in_ignored: ack-from-notification: sign-in lets the link alone acknowledge (#715);
 //   - link_needs_write_rule: an ack link without an auth: block needs NAUTILUS_TOKEN too (#715);
 //   - link_not_forwarded: a standby answers an ack link itself instead of forwarding it to the leader (#715);

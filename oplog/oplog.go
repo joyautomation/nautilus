@@ -318,6 +318,14 @@ const (
 	// before it can lead.
 	KindSession = "session"
 
+	// KindGrants is a role grant, revoke or reset made on the running
+	// controller (#1568): the server's liveChange, as JSON in Value, so a
+	// build from before it keeps the entry whole and applies it once it is
+	// upgraded and replays. It names a person and roles, never a
+	// credential. It never lapses: a revoke that commits late still
+	// applies.
+	KindGrants = "grants"
+
 	// KindNoop is a new leader's empty entry of its own term (SyncLeader):
 	// committing it commits everything before it, which is how a leader
 	// commits entries an earlier term stored but never committed (Raft

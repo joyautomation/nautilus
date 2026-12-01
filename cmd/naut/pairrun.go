@@ -104,6 +104,7 @@ type pairMember struct {
 	cl           *server.CheckoutLog
 	wantCheckout bool
 	sess         *server.SessionLog // the pair's browser sessions (#716)
+	grants       *server.GrantsLog  // the pair's live role changes (#1568)
 	rt           *runtime.Runtime
 	logStop      context.CancelFunc
 	logDone      chan struct{}
@@ -549,7 +550,7 @@ func pairOptions(r *project.RedundancyConfig, apiAddr, dir string, getenv func(s
 		// Compared at the hello: the section both must agree on, and what
 		// this build does that the peer must too (#1013).
 		Config: node.ConfigHash(r.Peers["a"], r.Peers["b"], r.Witness),
-		Caps:   []string{node.KeepsLiveIO},
+		Caps:   []string{node.KeepsLiveIO, node.KeepsLiveGrants},
 		// The peer's tag API is the one its hello announces, never this
 		// port on its host: the two need not match (#710 demo finding 1).
 		SelfAPI: apiOn(r.Peers[self], apiAddr),
@@ -840,6 +841,28 @@ func (m *pairMember) peersKeepIO() string {
 	return ""
 }
 
+// peersKeepGrants is the live role changes' mixed-build guard (#1568): ""
+// once the peer has said at the hello that its build applies them, else
+// why a change must wait. A revoke waits too: the peer's build would keep
+// it in its log without applying it, and a takeover onto it would bring
+// the role back.
+func (m *pairMember) peersKeepGrants() string {
+	caps, known := m.q.Node().PeerCaps()
+	return grantsGuard(caps, known)
+}
+
+// grantsGuard is peersKeepGrants' rule over what the peer said at the
+// hello (caps) and whether it has said anything (known).
+func grantsGuard(caps []string, known bool) string {
+	switch {
+	case !known:
+		return "the other controller has not answered yet, so whether its build applies a live role change is unknown: try again once it answers (naut redundancy status)"
+	case !slices.Contains(caps, node.KeepsLiveGrants) && !mutNaut("grants_old_peer_taken"):
+		return "the other controller runs a build that does not apply live role changes, so a takeover there would undo this one: finish the upgrade on both controllers, then change roles (or change them in nautilus.yaml and deploy to both)"
+	}
+	return ""
+}
+
 // untrustedAPIs are the hosts of the tag APIs the pair advertises
 // (/api/cluster, the standby's proxy) by a name the server won't answer a
 // browser by: not localhost, not an IP, not in allowed (design §6.1). A
@@ -952,7 +975,17 @@ func (m *pairMember) startLog(rt *runtime.Runtime, wait time.Duration, eng *alar
 	sess := server.NewSessionLog()
 	m.sess = sess
 	sess.SetFile(filepath.Join(filepath.Dir(m.o.StatePath), "session-ends.json"))
+	// Live role changes (#1568): applied to the server's grants on both
+	// controllers; the replay at start waits for the server to take it.
+	gl := server.NewGrantsLog()
+	gl.SetPeers(m.peersKeepGrants)
+	m.grants = gl
 	apply := func(e oplog.Entry) error {
+		if !mutNaut("grants_not_applied") {
+			if done, err := gl.Apply(e); done {
+				return err
+			}
+		}
 		if done, err := nl.Apply(e); done {
 			return err
 		}
@@ -1002,6 +1035,7 @@ func (m *pairMember) startLog(rt *runtime.Runtime, wait time.Duration, eng *alar
 		Apply:  apply,
 		// the log started empty in this process (a rebind to another box): so do its notes
 		OnEmptied: func() {
+			gl.EndSuperseded() // the file keeps what the old history revoked
 			nl.EndSuperseded()
 			if cl != nil {
 				cl.EndSuperseded()
@@ -1075,6 +1109,7 @@ func (m *pairMember) startLog(rt *runtime.Runtime, wait time.Duration, eng *alar
 		cl.Attach(n)
 	}
 	sess.Attach(n)
+	gl.Attach(n)
 	if al != nil {
 		al.Attach(n)
 	}
@@ -1132,6 +1167,9 @@ func (m *pairMember) driveLog(ctx context.Context) {
 		}
 		m.rebindLog()
 		m.learnPeerHistory()
+		if m.grants != nil {
+			m.grants.Refresh() // a vouch here may have started a new history in place
+		}
 		cctx, cancel := context.WithTimeout(ctx, max(m.o.Lease, time.Second))
 		m.retrySync(cctx)
 		m.log.Heartbeat(cctx)
