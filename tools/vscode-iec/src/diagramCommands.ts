@@ -5,6 +5,7 @@
 // behind "Reopen Editor With…".
 
 import * as vscode from "vscode";
+import { showError } from "./errorPopup";
 import { diagramViewTypeFor } from "./diagramKeyPolicy";
 import { afterTextTabClosed, nextSnapshot, GuardedDoc } from "./sourceGuard";
 
@@ -26,7 +27,7 @@ async function openAsDiagram(arg: unknown): Promise<void> {
   const doc = await vscode.workspace.openTextDocument(uri);
   const viewType = diagramViewTypeFor(doc.languageId);
   if (!viewType) {
-    void vscode.window.showErrorMessage("nautilus: no diagram editor for this file");
+    void showError("nautilus: no diagram editor for this file");
     return;
   }
   const active = vscode.window.tabGroups.activeTabGroup.activeTab?.input;

@@ -11,6 +11,7 @@
 // is logixDeployLogic.ts.
 
 import * as path from "node:path";
+import { errorAwareChannel } from "./errorPopup";
 import * as vscode from "vscode";
 import { cliCommand } from "./cli";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
@@ -62,7 +63,7 @@ function activeFileUri(): vscode.Uri | undefined {
 }
 
 export class LogixDeploy implements vscode.Disposable {
-  private out = vscode.window.createOutputChannel("nautilus Logix");
+  private out = errorAwareChannel("nautilus Logix");
   private disposables: vscode.Disposable[] = [];
   private running = false;
 

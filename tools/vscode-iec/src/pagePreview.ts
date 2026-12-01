@@ -13,6 +13,7 @@
 // the pure parts.
 
 import * as vscode from "vscode";
+import { showError } from "./errorPopup";
 import * as fs from "fs";
 import * as net from "net";
 import * as path from "path";
@@ -128,7 +129,7 @@ async function ensureServer(root: string): Promise<DevServer | null> {
   );
   if (!up) {
     servers.delete(root);
-    void vscode.window.showErrorMessage(
+    void showError(
       `nautilus: the HMI dev server in ${path.basename(root)} did not come up on port ${port} — see its terminal (is \`npm install\` done there?).`
     );
     return null;

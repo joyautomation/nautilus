@@ -11,7 +11,11 @@
 //      CodeMirror inline-values idea, ported to VS Code.
 
 import * as vscode from "vscode";
+import { errorAwareChannel, errorRing, showError } from "./errorPopup";
+import { registerProblemReport } from "./problemReport";
 import {
+  CloseAction,
+  ErrorHandler,
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
@@ -110,6 +114,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Before anything resolves the CLI: the managed install's directory is
   // part of the search.
   initCli(context);
+  // First, so an error popup from anything below can offer "Report…".
+  if (!IS_WEB) registerProblemReport(context);
   // Where the origins the user lets their token go to are remembered.
   initApiAuth(context);
   // Real-machine features (a test harness writing files, installing the
@@ -401,9 +407,23 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
     command: cliPath,
     args: ["lsp"],
   };
-  outputChannel ??= vscode.window.createOutputChannel("nautilus Structured Text");
+  outputChannel ??= errorAwareChannel("nautilus Structured Text");
+  // vscode-languageclient's own restart policy, except that its "crashed,
+  // will not be restarted" popup comes through showError, with Report.
+  let restartPolicy: ErrorHandler | undefined;
+  const errorHandler: ErrorHandler = {
+    error: (error, message, count) => restartPolicy!.error(error, message, count),
+    closed: async () => {
+      const r = await restartPolicy!.closed();
+      errorRing.channelLine("nautilus Structured Text", "the language server (naut lsp) crashed");
+      if (r.action !== CloseAction.DoNotRestart || r.handled) return r;
+      void showError(r.message ?? "nautilus: the language server (naut lsp) crashed and was not restarted.");
+      return { ...r, handled: true };
+    },
+  };
   const clientOptions: LanguageClientOptions = {
     outputChannel,
+    errorHandler,
     documentSelector: [
       { language: "iec-st" },
       { language: "iec-fbd" },
@@ -431,6 +451,7 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
     serverOptions,
     clientOptions
   );
+  restartPolicy = client.createDefaultErrorHandler();
 
   try {
     await client.start();

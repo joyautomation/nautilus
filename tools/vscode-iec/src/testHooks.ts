@@ -3,6 +3,7 @@
 
 import * as vscode from "vscode";
 import { testState, TestSnapshot } from "./testState";
+import { showError } from "./errorPopup";
 
 type Level = "info" | "warning" | "error";
 
@@ -23,7 +24,7 @@ export const notifyWarning: typeof vscode.window.showWarningMessage = ((...a: un
 }) as typeof vscode.window.showWarningMessage;
 export const notifyError: typeof vscode.window.showErrorMessage = ((...a: unknown[]) => {
   record("error", a);
-  return (vscode.window.showErrorMessage as (...x: unknown[]) => unknown)(...a);
+  return (showError as (...x: unknown[]) => unknown)(...a);
 }) as typeof vscode.window.showErrorMessage;
 
 /** Name a status-bar item and mirror its text/tooltip into the snapshot;

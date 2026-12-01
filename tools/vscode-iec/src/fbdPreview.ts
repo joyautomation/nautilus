@@ -12,6 +12,7 @@
 // per-document into VS Code's editor lifecycle.
 
 import * as vscode from "vscode";
+import { showError } from "./errorPopup";
 import { nautCompose } from "./compose";
 import { followActiveDoc } from "./previewFollow";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
@@ -246,7 +247,7 @@ async function openPouSource(doc: vscode.TextDocument, pou: string): Promise<voi
   const re = new RegExp(String.raw`^[ \t]*FUNCTION_BLOCK[ \t]+` + pou + String.raw`\b`, "im");
   const composed = await nautCompose(doc.uri);
   if ("error" in composed) {
-    void vscode.window.showErrorMessage(composed.error);
+    void showError(composed.error);
     return;
   }
   const root = vscode.Uri.file(composed.ok.root);
@@ -433,12 +434,12 @@ export class FbdPreview implements vscode.Disposable {
     const doc = await this.activeFbdDoc();
     if (!doc) return;
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: FBD diff needs a file on disk");
+      void showError("nautilus: FBD diff needs a file on disk");
       return;
     }
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: ${path.basename(doc.uri.fsPath)} has no committed version (not in git HEAD)`
       );
       return;
@@ -455,7 +456,7 @@ export class FbdPreview implements vscode.Disposable {
     const info = await fetchControllerProgram(doc.getText());
     if (!info) return;
     if (info.language !== "fbd") {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: the controller runs this program as ${info.language ?? "st"} — use "Diff Program with Controller" for the text diff`
       );
       return;
@@ -475,7 +476,7 @@ export class FbdPreview implements vscode.Disposable {
     const doc = await this.activeFbdDoc();
     if (!doc) return;
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: FBD diff needs a file on disk");
+      void showError("nautilus: FBD diff needs a file on disk");
       return;
     }
     const pair = await pickRevisions(doc.uri.fsPath);
@@ -534,7 +535,7 @@ export class FbdPreview implements vscode.Disposable {
     // The preview panel may have focus; fall back to the tracked document.
     const tracked = await sourceDocument(this.docUri);
     if (tracked) return tracked;
-    void vscode.window.showErrorMessage("nautilus: open a .fbd file first");
+    void showError("nautilus: open a .fbd file first");
     return undefined;
   }
 
@@ -708,7 +709,7 @@ export async function fetchControllerProgram(localSrc: string): Promise<ProgramI
     if (!res.ok) throw new Error(res.statusText);
     return (await res.json()) as ProgramInfo;
   } catch {
-    void vscode.window.showErrorMessage(`nautilus: no controller at ${url}`);
+    void showError(`nautilus: no controller at ${url}`);
     return undefined;
   }
 }
