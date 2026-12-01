@@ -59,6 +59,8 @@ two lines are about the same tag. It finds names in these places:
 - every value in the project's JSON drawings (screens, scenes, kinds,
   components) but colours and looks, and every key in them that looks
   like a name (`P101`, `West Station`).
+  Other JSON files give the values of their `id`, `name` and `label`
+  keys; npm's and TypeScript's own files are not read.
 - the names of the project's own folders, except the ones every project
   has (`tags`, `programs`, `screens`, …), and the folders of every file a
   YAML value names.
@@ -70,6 +72,9 @@ two lines are about the same tag. It finds names in these places:
 - the arguments and flag values of the command you name. Only naut's own
   command words are kept (`naut siemens deploy`); anything else you gave
   it is replaced.
+
+Only YAML, JSON and program sources are read. A file over 32 MB is
+skipped, and `naut report` says so: read that report with extra care.
 
 It also replaces addresses, host names, paths, URLs, e-mail addresses,
 MAC addresses, serial-like numbers and quoted text. Any word that

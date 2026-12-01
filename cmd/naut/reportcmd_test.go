@@ -738,3 +738,45 @@ func TestReportKeepsTheLastPipedLineWhenCheckFails(t *testing.T) {
 		t.Errorf("the last piped line or the check failure is missing:\n%s", stdout.String())
 	}
 }
+
+// Only the files that hold names are read, a big one is skipped out loud,
+// and a lockfile's package names ("is", "in") do not take ordinary words
+// out of the report.
+func TestReportReadsOnlyNameFiles(t *testing.T) {
+	root := neutralDir(t)
+	dir := writeCanaryProject(t, root, false)
+	if err := os.MkdirAll(filepath.Join(dir, "hmi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock := `{"name":"value","packages":{"node_modules/is":{"version":"1.0.0"},"node_modules/in":{"version":"1.0.0"},"node_modules/value":{"version":"1.0.0"}}}`
+	for name, body := range map[string]string{"hmi/package-lock.json": lock, "hmi/package.json": lock, "hmi/other.json": `{"note":"value"}`, "hmi/readme.txt": "VAR\n  value : INT;\nEND_VAR\n"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A file over the cap, made sparse so the test writes nothing.
+	big, err := os.Create(filepath.Join(dir, "huge.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := big.Truncate(maxNameFile + 1); err != nil {
+		t.Fatal(err)
+	}
+	big.Close()
+	var read []string
+	walkProject(dir, func(p string, size int64) { read = append(read, filepath.Base(p)) }, func(string) {})
+	if !strings.Contains(strings.Join(read, " "), "huge.yaml") {
+		t.Fatal("walkProject did not offer huge.yaml")
+	}
+	var warned []string
+	env := canaryEnv(root, nil)
+	env.warn = func(m string) { warned = append(warned, m) }
+	names := reportNames(dir, "", env)
+	if len(warned) != 1 || !strings.Contains(warned[0], "huge.yaml") {
+		t.Errorf("warnings %q, want one naming huge.yaml", warned)
+	}
+	line := "error: the value is not in range"
+	if got := problem.NewScrubber(names).Text(line); got != line {
+		t.Errorf("%q scrubs to %q: a lockfile's or a JSON's ordinary strings were declared", line, got)
+	}
+}

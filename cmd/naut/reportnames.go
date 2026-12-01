@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -62,19 +63,34 @@ func reportNames(dir, manifest string, env reportEnv) []problem.Name {
 		}
 	}
 
-	read := func(path string) {
+	read := func(path string, size int64) {
+		base := strings.ToLower(filepath.Base(path))
+		ext := filepath.Ext(base)
+		switch ext {
+		case ".yaml", ".yml", ".json", ".st", ".ld", ".fbd", ".sfc", ".il":
+		default:
+			return // a database, a binary, a log: never read
+		}
+		if toolFiles[base] || strings.HasPrefix(base, "tsconfig") {
+			return // npm's and TypeScript's, not the project's
+		}
+		if size > maxNameFile {
+			env.warn(fmt.Sprintf("naut report: skipped %s (%d MB): the report does not know the names in it, so read it carefully", path, size>>20))
+			return
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return
 		}
-		switch strings.ToLower(filepath.Ext(path)) {
+		switch ext {
 		case ".yaml", ".yml":
 			yamlNames(data, addPhrase)
 		case ".json":
-			// Drawings (mimic, scene, kind, component): their ids, labels
-			// and bindings show in check's messages.
-			jsonNames(data, addPhrase)
-		case ".st", ".ld", ".fbd", ".sfc", ".il":
+			// A drawing (mimic, scene, kind, component): every value, its
+			// ids, labels and bindings showing in check's messages. Any
+			// other JSON: its naming keys' values.
+			jsonNames(data, addPhrase, isDrawing(base))
+		default:
 			sourceNames(string(data), addProject)
 		}
 	}
@@ -129,7 +145,7 @@ func reportNames(dir, manifest string, env reportEnv) []problem.Name {
 // each real folder once, and folder for every folder name below dir. It
 // skips only .git and node_modules: check reads a tag file anywhere else.
 // It returns how many files it read.
-func walkProject(dir string, read func(path string), folder func(name string)) int {
+func walkProject(dir string, read func(path string, size int64), folder func(name string)) int {
 	seen := map[string]bool{}
 	files := 0
 	var walk func(path string)
@@ -159,12 +175,29 @@ func walkProject(dir string, read func(path string), folder func(name string)) i
 			}
 			if st.Mode().IsRegular() {
 				files++
-				read(p)
+				read(p, st.Size())
 			}
 		}
 	}
 	walk(dir)
 	return files
+}
+
+// maxNameFile is the largest file whose names are read: a bigger one is
+// skipped, and the person told.
+const maxNameFile = 32 << 20
+
+// toolFiles are JSON files of the tools a project uses, whose strings
+// (package names: "is", "in") would take ordinary words out of every line.
+var toolFiles = map[string]bool{"package.json": true, "package-lock.json": true, "npm-shrinkwrap.json": true, "jsconfig.json": true}
+
+func isDrawing(base string) bool {
+	for _, k := range []string{".mimic.json", ".scene.json", ".kind.json", ".component.json"} {
+		if strings.HasSuffix(base, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // projectFolders are the folder names nautilus's own layout uses.
@@ -583,13 +616,14 @@ func sourceNames(src string, add func(kind, v string)) {
 	}
 }
 
-// jsonNames adds a JSON file's names: every string value at any depth
+// jsonNames adds a drawing's names: every string value at any depth
 // (an id, a label, a bound tag, a component, a prop's text), but those of
 // a drawing's fixed-value keys (a colour, a look, a unit); and every
 // object key that looks like a name rather than a field of ours (P101,
 // "West Station", but not pv or heading). A drawing's schema is the HMI
-// kit's, not ours to list, so this errs toward taking out too much.
-func jsonNames(data []byte, add func(kind, v string)) {
+// kit's, not ours to list, so this errs toward taking out too much. Any
+// other JSON gives only its naming keys' values (id, name, label, …).
+func jsonNames(data []byte, add func(kind, v string), drawing bool) {
 	var doc any
 	if json.Unmarshal(data, &doc) != nil {
 		return
@@ -599,7 +633,7 @@ func jsonNames(data []byte, add func(kind, v string)) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, c := range x {
-				if reJSONNameKey.MatchString(k) {
+				if drawing && reJSONNameKey.MatchString(k) {
 					add("name", k)
 				}
 				walk(c, k)
@@ -609,7 +643,7 @@ func jsonNames(data []byte, add func(kind, v string)) {
 				walk(c, key)
 			}
 		case string:
-			if !fixedValueKeys[key] && !jsonFixedKeys[key] && !reColour.MatchString(x) {
+			if drawing && !fixedValueKeys[key] && !jsonFixedKeys[key] && !reColour.MatchString(x) || !drawing && nameKeys[key] {
 				add("name", nameValue(key, x))
 			}
 		}
