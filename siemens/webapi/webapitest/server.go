@@ -129,8 +129,8 @@ type Server struct {
 	browseError   int            // when set, every PlcProgram.Browse answers this code
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
 	holdWrite     *writeHold
-	delay         time.Duration // SetDelay
-	conns         int           // Conns
+	delay         time.Duration  // SetDelay
+	conns         int            // Conns
 	perConn       map[string]int // requests per connection (KeepAliveMax)
 }
 

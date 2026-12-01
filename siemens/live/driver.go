@@ -751,8 +751,8 @@ type DriverHealth struct {
 	// MaxRoundMs is the longest round since start, a new connection's
 	// handshake included.
 	MaxRoundMs float64 `json:"maxRoundMs"`
-	LastError   string  `json:"lastError,omitempty"`
-	SinceMs     int64   `json:"sinceMs"`
+	LastError  string  `json:"lastError,omitempty"`
+	SinceMs    int64   `json:"sinceMs"`
 }
 
 // Health reports the driver's state and counters.

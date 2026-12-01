@@ -574,14 +574,14 @@ func TestDriverRoundTimeIncludesTheNewConnection(t *testing.T) {
 	c := classOf(t, d, DefaultClass)
 	ctx := context.Background()
 	c.next = time.Now() // as the run loop starts it
-	d.round(ctx, c) // connection 1: login, ping, read (requests 1-3)
-	d.round(ctx, c) // 4
-	d.round(ctx, c) // 5: the CPU closes after it
+	d.round(ctx, c)     // connection 1: login, ping, read (requests 1-3)
+	d.round(ctx, c)     // 4
+	d.round(ctx, c)     // 5: the CPU closes after it
 	if h := d.Health(); h.LastRoundMs >= 100 {
 		t.Fatalf("a round on the open connection took %.0f ms", h.LastRoundMs)
 	}
 	time.Sleep(time.Until(c.next)) // on its tick, as the run loop would
-	d.round(ctx, c) // connection 2: the dial is in this round
+	d.round(ctx, c)                // connection 2: the dial is in this round
 	h := d.Health()
 	if s.Conns() != 2 || h.LastRoundMs < 160 || h.MaxRoundMs < 160 {
 		t.Fatalf("%d connections, last round %.0f ms, max %.0f ms: want the new connection's 160 ms inside the round", s.Conns(), h.LastRoundMs, h.MaxRoundMs)
