@@ -16,6 +16,7 @@
 // saves the PDF through the save dialog instead.
 
 import * as fs from "fs";
+import { showError } from "./errorPopup";
 import * as path from "path";
 import * as vscode from "vscode";
 import { fbdGraph } from "./fbdPreview";
@@ -174,14 +175,14 @@ async function exportDiagram(
 ): Promise<vscode.Uri | undefined> {
   const target = await resolveTarget(arg);
   if (!target) {
-    void vscode.window.showErrorMessage("nautilus: open a ladder (.ld, .L5X), FBD (.fbd) or SFC (.sfc) file to export its diagram");
+    void showError("nautilus: open a ladder (.ld, .L5X), FBD (.fbd) or SFC (.sfc) file to export its diagram");
     return undefined;
   }
   let ex: Exporter;
   try {
     ex = loadExporter(context);
   } catch (err) {
-    void vscode.window.showErrorMessage("nautilus: " + (err as Error).message);
+    void showError("nautilus: " + (err as Error).message);
     return undefined;
   }
   if (opts?.format && opts.to) {
@@ -232,14 +233,14 @@ async function printDiagram(context: vscode.ExtensionContext, live: LiveValues |
   }
   const target = await resolveTarget(arg);
   if (!target) {
-    void vscode.window.showErrorMessage("nautilus: open a ladder (.ld, .L5X), FBD (.fbd) or SFC (.sfc) file to print its diagram");
+    void showError("nautilus: open a ladder (.ld, .L5X), FBD (.fbd) or SFC (.sfc) file to print its diagram");
     return;
   }
   let ex: Exporter;
   try {
     ex = loadExporter(context);
   } catch (err) {
-    void vscode.window.showErrorMessage("nautilus: " + (err as Error).message);
+    void showError("nautilus: " + (err as Error).message);
     return;
   }
   const liveSnap = await pickLive(live, ex);
@@ -260,14 +261,14 @@ async function printDiagram(context: vscode.ExtensionContext, live: LiveValues |
 async function render(ex: Exporter, t: Target, format: ExportFormat, liveSnap: unknown): Promise<Uint8Array | undefined> {
   const res = await graph(t);
   if (res.error || res.model === undefined) {
-    void vscode.window.showErrorMessage("nautilus: cannot draw this diagram: " + (res.error ?? "no model"));
+    void showError("nautilus: cannot draw this diagram: " + (res.error ?? "no model"));
     return undefined;
   }
   try {
     if (format === "svg") return Buffer.from(ex.exportSvg(t.lang, res.model, { live: liveSnap }), "utf8");
     return ex.exportPdf(t.lang, res.model, { ...pageOptions(path.basename(t.doc.uri.path)), live: liveSnap });
   } catch (err) {
-    void vscode.window.showErrorMessage("nautilus: export failed: " + String(err));
+    void showError("nautilus: export failed: " + String(err));
     return undefined;
   }
 }

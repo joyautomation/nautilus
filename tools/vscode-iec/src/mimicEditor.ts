@@ -11,6 +11,7 @@
 // bound components animate with the real process.
 
 import * as vscode from "vscode";
+import { errorAwareChannel } from "./errorPopup";
 import { controllerCompiling, controllerStarting, onDidChangeControllerStarting } from "./controllerStatus";
 import { webviewOptions } from "./fbdPreview";
 import { applyMimicOp, parseMimic, type MimicOp } from "./mimicOps";
@@ -27,7 +28,7 @@ const TAG_POLL_MS = 2000;
 
 let mimicLog: vscode.OutputChannel | undefined;
 function logMimic(msg: string): void {
-  mimicLog ??= vscode.window.createOutputChannel("nautilus mimic");
+  mimicLog ??= errorAwareChannel("nautilus mimic");
   mimicLog.appendLine(`[${new Date().toISOString()}] ${msg}`);
 }
 

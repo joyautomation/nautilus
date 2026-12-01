@@ -5,6 +5,7 @@
 // install this file wires into commands and prompts.
 
 import { execFile, ExecFileOptionsWithStringEncoding } from "node:child_process";
+import { errorAwareChannel, showError } from "./errorPopup";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -236,7 +237,7 @@ export async function removeCliFromPathCommand(): Promise<void> {
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       log.appendLine(`[path] couldn't undo every PATH change: ${why}`);
-      void vscode.window.showErrorMessage(`nautilus: couldn't undo every PATH change: ${why}`);
+      void showError(`nautilus: couldn't undo every PATH change: ${why}`);
       return;
     }
   }
@@ -397,7 +398,7 @@ async function runInstall(): Promise<void> {
     log.appendLine(`[install] failed: ${why}`);
     if (/cancel/i.test(why)) return;
     const OPEN = "Open Releases page";
-    const pick = await vscode.window.showErrorMessage(
+    const pick = await showError(
       `nautilus: couldn't install naut: ${why}. You can download it from the Releases page instead ` +
         "(behind a proxy, check VS Code's http.proxy setting).",
       OPEN
@@ -543,6 +544,6 @@ export async function showCliInfo(): Promise<void> {
 
 let out: vscode.OutputChannel | undefined;
 function channel(): vscode.OutputChannel {
-  out ??= vscode.window.createOutputChannel("nautilus");
+  out ??= errorAwareChannel("nautilus");
   return out;
 }

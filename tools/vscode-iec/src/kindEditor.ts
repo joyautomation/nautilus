@@ -12,6 +12,7 @@
 // the mimic bundle hosts the component editor.
 
 import * as vscode from "vscode";
+import { errorAwareChannel } from "./errorPopup";
 import * as fs from "fs";
 import * as path from "path";
 import { webviewOptions } from "./fbdPreview";
@@ -24,7 +25,7 @@ const DEBOUNCE_MS = 150;
 
 let kindLog: vscode.OutputChannel | undefined;
 function logKind(msg: string): void {
-  kindLog ??= vscode.window.createOutputChannel("nautilus kind");
+  kindLog ??= errorAwareChannel("nautilus kind");
   kindLog.appendLine(`[${new Date().toISOString()}] ${msg}`);
 }
 

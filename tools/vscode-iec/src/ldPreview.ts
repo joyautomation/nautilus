@@ -6,6 +6,7 @@
 // source, and the ladder re-renders from the result.
 
 import { execFile } from "child_process";
+import { errorAwareChannel, showError } from "./errorPopup";
 import * as vscode from "vscode";
 import { handleDiagramLiveMessage } from "./diagramSelection";
 import { applyDiagramKey, isDiagramKeyMessage, registerPreviewKeys, serialQueue, sourceDocument } from "./diagramKeys";
@@ -58,7 +59,7 @@ type LdTextEdit = { line: number; col: number; endLine: number; endCol: number; 
 // what op was posted, and how Go answered.
 let ldLog: vscode.OutputChannel | undefined;
 function logLd(msg: string): void {
-  ldLog ??= vscode.window.createOutputChannel("nautilus ladder");
+  ldLog ??= errorAwareChannel("nautilus ladder");
   ldLog.appendLine(`[${new Date().toISOString()}] ${msg}`);
 }
 
@@ -310,16 +311,16 @@ export class LdPreview implements vscode.Disposable {
   async diff(): Promise<void> {
     const doc = await this.activeLdDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .ld or .L5X file first");
+      void showError("nautilus: open a .ld or .L5X file first");
       return;
     }
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: ladder diff needs a file on disk");
+      void showError("nautilus: ladder diff needs a file on disk");
       return;
     }
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: ${doc.uri.path.split("/").pop()} has no committed version (not in git HEAD)`
       );
       return;
@@ -332,11 +333,11 @@ export class LdPreview implements vscode.Disposable {
   async diffController(): Promise<void> {
     const doc = await this.activeLdDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .ld or .L5X file first");
+      void showError("nautilus: open a .ld or .L5X file first");
       return;
     }
     if (isL5XDoc(doc)) {
-      void vscode.window.showErrorMessage(
+      void showError(
         "nautilus: an L5X is a Logix export — diff it against a git revision, or use `naut logix drift` to compare it with what the controller is actually running."
       );
       return;
@@ -344,7 +345,7 @@ export class LdPreview implements vscode.Disposable {
     const info = await fetchControllerProgram(doc.getText());
     if (!info) return;
     if (info.language !== "ld") {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: the controller runs this program as ${info.language ?? "st"} — use "Diff Program with Controller" for the text diff`
       );
       return;
@@ -362,11 +363,11 @@ export class LdPreview implements vscode.Disposable {
   async diffRevisions(): Promise<void> {
     const doc = await this.activeLdDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .ld or .L5X file first");
+      void showError("nautilus: open a .ld or .L5X file first");
       return;
     }
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: ladder diff needs a file on disk");
+      void showError("nautilus: ladder diff needs a file on disk");
       return;
     }
     const pair = await pickRevisions(doc.uri.fsPath);
@@ -423,7 +424,7 @@ export class LdPreview implements vscode.Disposable {
   async preview(): Promise<void> {
     const doc = await this.activeLdDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .ld or .L5X file to preview its ladder");
+      void showError("nautilus: open a .ld or .L5X file to preview its ladder");
       return;
     }
     this.docUri = doc.uri;

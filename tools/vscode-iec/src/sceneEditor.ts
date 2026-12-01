@@ -14,6 +14,7 @@
 // bound node animates with the real process while you place it.
 
 import * as vscode from "vscode";
+import { errorAwareChannel } from "./errorPopup";
 import { controllerCompiling, controllerStarting, onDidChangeControllerStarting } from "./controllerStatus";
 import * as fs from "fs";
 import * as path from "path";
@@ -29,7 +30,7 @@ const TAG_POLL_MS = 2000;
 
 let sceneLog: vscode.OutputChannel | undefined;
 function logScene(msg: string): void {
-  sceneLog ??= vscode.window.createOutputChannel("nautilus scene");
+  sceneLog ??= errorAwareChannel("nautilus scene");
   sceneLog.appendLine(`[${new Date().toISOString()}] ${msg}`);
 }
 

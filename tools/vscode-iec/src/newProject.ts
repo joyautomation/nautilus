@@ -15,6 +15,7 @@
 // plain-Node testable.
 
 import { execFile } from "node:child_process";
+import { showError } from "./errorPopup";
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
@@ -246,9 +247,9 @@ async function createProject(parent: vscode.Uri, name: string, template: string,
           (err, _stdout, stderr) => {
             if (err) {
               if (isMissing(err)) {
-                void vscode.window.showErrorMessage(cliMissingMessage(cli));
+                void showError(cliMissingMessage(cli));
               } else {
-                void vscode.window.showErrorMessage(
+                void showError(
                   `nautilus: naut new failed — ${stderr.trim() || err.message}`
                 );
               }

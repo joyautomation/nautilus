@@ -11,6 +11,7 @@
 // the workspace, nested ones included.
 
 import { execFile } from "node:child_process";
+import { showError } from "./errorPopup";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
@@ -40,11 +41,11 @@ function openAgentsMd(dir: string): void {
 async function apply(dir: string, args: string[]): Promise<boolean> {
   const r = await run([...args, "."], dir);
   if (r.missing) {
-    void vscode.window.showErrorMessage(cliMissingMessage(cliCommand()));
+    void showError(cliMissingMessage(cliCommand()));
     return false;
   }
   if (r.code !== 0) {
-    void vscode.window.showErrorMessage(`nautilus: naut agents failed — ${(r.stderr || r.stdout).trim()}`);
+    void showError(`nautilus: naut agents failed — ${(r.stderr || r.stdout).trim()}`);
     return false;
   }
   const said = r.stdout.trim().split(/\r?\n/).join(" · ");
@@ -105,11 +106,11 @@ async function command(): Promise<void> {
   }
   const { c, missing } = await check(dir);
   if (missing) {
-    void vscode.window.showErrorMessage(cliMissingMessage(cliCommand()));
+    void showError(cliMissingMessage(cliCommand()));
     return;
   }
   if (!c) {
-    void vscode.window.showErrorMessage("nautilus: this naut has no `naut agents` command — update naut (nautilus: Install or Update the naut CLI).");
+    void showError("nautilus: this naut has no `naut agents` command — update naut (nautilus: Install or Update the naut CLI).");
     return;
   }
   if (c.agentsMd === "conflict") {

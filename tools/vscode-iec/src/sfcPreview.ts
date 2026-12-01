@@ -14,6 +14,7 @@
 // never touches this file.
 
 import { execFile } from "child_process";
+import { showError } from "./errorPopup";
 import * as vscode from "vscode";
 import { applyDiagramKey, isDiagramKeyMessage, registerPreviewKeys, serialQueue, sourceDocument } from "./diagramKeys";
 import { handleDiagramLiveMessage } from "./diagramSelection";
@@ -251,7 +252,7 @@ export class SfcPreview implements vscode.Disposable {
   async preview(): Promise<void> {
     const doc = await this.activeSfcDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .sfc file to preview its chart");
+      void showError("nautilus: open a .sfc file to preview its chart");
       return;
     }
     this.docUri = doc.uri;
@@ -264,16 +265,16 @@ export class SfcPreview implements vscode.Disposable {
   async diff(): Promise<void> {
     const doc = await this.activeSfcDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .sfc file first");
+      void showError("nautilus: open a .sfc file first");
       return;
     }
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: SFC diff needs a file on disk");
+      void showError("nautilus: SFC diff needs a file on disk");
       return;
     }
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: ${docTitle(doc)} has no committed version (not in git HEAD)`
       );
       return;
@@ -287,13 +288,13 @@ export class SfcPreview implements vscode.Disposable {
   async diffController(): Promise<void> {
     const doc = await this.activeSfcDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .sfc file first");
+      void showError("nautilus: open a .sfc file first");
       return;
     }
     const info = await fetchControllerProgram(doc.getText());
     if (!info) return;
     if (info.language !== "sfc") {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: the controller runs this program as ${info.language ?? "st"} — use "Diff Program with Controller" for the text diff`
       );
       return;
@@ -311,11 +312,11 @@ export class SfcPreview implements vscode.Disposable {
   async diffRevisions(): Promise<void> {
     const doc = await this.activeSfcDoc();
     if (!doc) {
-      void vscode.window.showErrorMessage("nautilus: open a .sfc file first");
+      void showError("nautilus: open a .sfc file first");
       return;
     }
     if (doc.uri.scheme !== "file") {
-      void vscode.window.showErrorMessage("nautilus: SFC diff needs a file on disk");
+      void showError("nautilus: SFC diff needs a file on disk");
       return;
     }
     const pair = await pickRevisions(doc.uri.fsPath);

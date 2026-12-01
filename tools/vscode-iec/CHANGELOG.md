@@ -9,6 +9,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - A test marked `skip:` (and the file's `skip:` / `skip-until:` keys) shows as
   skipped in the Test Explorer, and the test schema knows both keys.
+- **nautilus: Report a Problem…** runs `naut report` (a naut newer than 0.23;
+  an older one says to update) with the errors this window showed, opens what it wrote for you to read, and
+  offers to open a prefilled GitHub issue (public) or an e-mail (private); you
+  attach the file. It sends nothing itself, and the file goes in the
+  extension's own storage, not your project. An unexpected error (naut
+  panicking, the language server crashing, a bug in the extension) gets a
+  **Report…** button that does the same.
 
 ## [0.21.3] - 2026-11-27
 

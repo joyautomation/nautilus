@@ -15,6 +15,7 @@
 // out) or rewrite equipment in a *.mimic.json to use it (the mimic
 // editor's props panel switches a component by name).
 import * as vscode from "vscode";
+import { showError } from "./errorPopup";
 import * as fs from "fs";
 import * as path from "path";
 import { BUILTIN_COMPONENT_NAMES, BUILTIN_COMPONENT_PORTS, BUILTIN_DEMO_PROPS } from "./builtinComponents";
@@ -54,7 +55,7 @@ async function pickSvelteKitRoot(): Promise<string | undefined> {
   const configs = await vscode.workspace.findFiles("**/svelte.config.{js,ts,mjs,cjs}", EXCLUDE_GLOB);
   const roots = [...new Set(configs.map((u) => path.dirname(u.fsPath)))].sort();
   if (roots.length === 0) {
-    void vscode.window.showErrorMessage(
+    void showError(
       "nautilus: no SvelteKit project (svelte.config.*) in the workspace to copy into — open a file of the HMI project first."
     );
     return undefined;
@@ -101,7 +102,7 @@ export function registerCopyKitComponentCommand(index: ComponentIndex): vscode.D
     const kitDir = path.join(root, "node_modules", ...KIT_PACKAGE.split("/"));
     const items = await listKitComponents(kitDir);
     if (items.length === 0) {
-      void vscode.window.showErrorMessage(
+      void showError(
         `nautilus: ${KIT_PACKAGE} isn't installed in ${path.basename(root)} (no node_modules/${KIT_PACKAGE}/dist/components) — run npm install there first.`
       );
       return;
@@ -141,7 +142,7 @@ export function registerCopyKitComponentCommand(index: ComponentIndex): vscode.D
       const pkg = JSON.parse(await fs.promises.readFile(path.join(kitDir, "package.json"), "utf8")) as { version?: string };
       kitVersion = pkg.version ?? kitVersion;
     } catch (err) {
-      void vscode.window.showErrorMessage(`nautilus: couldn't read ${pick.name}.svelte from the installed kit — ${String(err)}`);
+      void showError(`nautilus: couldn't read ${pick.name}.svelte from the installed kit — ${String(err)}`);
       return;
     }
     const rewritten = rewriteKitImports(source, parseIndexExports(indexJs));
@@ -151,7 +152,7 @@ export function registerCopyKitComponentCommand(index: ComponentIndex): vscode.D
     const edit = new vscode.WorkspaceEdit();
     edit.createFile(target, { ignoreIfExists: false, contents: Buffer.from(text, "utf8") });
     if (!(await vscode.workspace.applyEdit(edit))) {
-      void vscode.window.showErrorMessage(`nautilus: couldn't create ${vscode.workspace.asRelativePath(target)}`);
+      void showError(`nautilus: couldn't create ${vscode.workspace.asRelativePath(target)}`);
       return;
     }
 

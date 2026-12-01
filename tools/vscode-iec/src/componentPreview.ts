@@ -30,6 +30,7 @@
 // is — this compiles and RUNS the project's own code.
 
 import * as vscode from "vscode";
+import { errorAwareChannel, showError } from "./errorPopup";
 import * as path from "path";
 import { webviewOptions } from "./fbdPreview";
 import type { ComponentDiagnostic } from "./userComponentBuild";
@@ -61,7 +62,7 @@ let previewLog: vscode.OutputChannel | undefined;
  * took, what the pane reported back — the first place to look when a
  * component shows nothing. */
 function logPreview(msg: string): void {
-  previewLog ??= vscode.window.createOutputChannel("nautilus preview");
+  previewLog ??= errorAwareChannel("nautilus preview");
   previewLog.appendLine(`[${new Date().toISOString()}] ${msg}`);
 }
 const DOC_DEBOUNCE_MS = 150;
@@ -172,7 +173,7 @@ export class ComponentPreview implements vscode.Disposable {
         this.panel.reveal(undefined, true);
         return;
       }
-      void vscode.window.showErrorMessage(
+      void showError(
         "nautilus: open a component's .svelte or .component.json first (a SvelteKit +page.svelte or route file isn't a component)"
       );
       return;
