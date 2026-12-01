@@ -1,8 +1,10 @@
 // Command siemens-rate measures how fast a Siemens S7 CPU's PLC Web API
 // answers bulk reads (#1500), so the siemens driver can refuse a scan
-// period the Web API cannot meet. It only reads: PlcProgram.Read in bulk,
-// the operating mode and the diagnostic buffer's status. It never writes
-// a value, changes the mode or downloads anything.
+// period the Web API cannot meet. It only reads: PlcProgram.Browse (to
+// find the symbols) and PlcProgram.Read in bulk, the operating mode, the
+// diagnostic buffer, the quantity structures, and the session calls
+// (Api.Login, Api.Ping, Api.Logout). It never writes a value, changes the
+// mode or downloads anything.
 //
 // It ramps: for each tag count (ascending) it polls at each period
 // (descending) for -dwell, and reports round times. A period the reads
@@ -13,7 +15,11 @@
 //   - the CPU leaves RUN;
 //   - the diagnostic buffer changes (a time error, a cycle overrun, or
 //     anything else the CPU logs);
-//   - round times that keep growing within a step instead of settling.
+//   - one round slower than 1 s, or round times that keep growing within
+//     a step instead of settling.
+//
+// The CPU is watched during the gap between steps too (every 10 s, which
+// also keeps the session's token alive). A run that stopped exits 2.
 //
 // Between steps it waits -gap. Before every step it waits until a mode read answers within
 // -ready (the CPU's normal answer is a few milliseconds), so a step never
@@ -47,6 +53,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/joyautomation/nautilus/siemens/webapi"
@@ -55,6 +62,9 @@ import (
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "siemens-rate:", err)
+		if errors.Is(err, errStopped) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -107,7 +117,9 @@ func run() error {
 		m.log = f
 		fmt.Fprintln(f, "time,step,kind,ms,in_flight,token_age_s,logins,err")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGTERM and SIGHUP too (timeout(1), a closed terminal): every way the
+	// run ends goes through the deferred Logout, freeing the CPU's session.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	defer func() {
 		lctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -128,7 +140,12 @@ func run() error {
 		return errors.New("no scalar symbols to read")
 	}
 	fmt.Printf("symbols: %d distinct (a larger tag count repeats them)\n", len(syms))
-	if r, err := c.Do(ctx, webapi.Call{Method: "Api.GetQuantityStructures"}); err == nil && r[0].Err == nil {
+	switch r, err := c.Do(ctx, webapi.Call{Method: "Api.GetQuantityStructures"}); {
+	case err != nil:
+		fmt.Printf("quantity structures: %v\n", err)
+	case r[0].Err != nil:
+		fmt.Printf("quantity structures: %v\n", r[0].Err)
+	default:
 		fmt.Printf("quantity structures: %s\n", r[0].Result)
 	}
 
@@ -137,42 +154,71 @@ func run() error {
 		return fmt.Errorf("before the ramp: %w", err)
 	}
 	fmt.Printf("start: mode %s, diagnostic buffer last modified %s\n\n", w.mode, w.diagMark)
-	fmt.Println("tags  period   rounds  p50      p95      max      overrun  verdict")
+	cfg := rampConfig{floor: *floor, gap: *gap, ready: *ready, dwell: *dwell, watch: *watch,
+		readyEvery: 10 * time.Second, readyMax: 5 * time.Minute, gapWatch: 10 * time.Second}
+	stopped, err := ramp(ctx, m, w, syms, counts, periods, cfg, os.Stdout)
+	if err != nil {
+		return err
+	}
+	if stopped != "" {
+		fmt.Printf("\nSTOPPED: %s\n", stopped)
+		return errStopped
+	}
+	fmt.Println("\ndone: no sign of stress")
+	return nil
+}
+
+// errStopped is a run that stopped at a sign of stress (exit 2).
+var errStopped = errors.New("stopped at a sign of stress")
+
+type rampConfig struct {
+	floor, gap, ready, dwell, watch time.Duration
+	// readyEvery and readyMax pace the wait for a normal mode read before
+	// a step; gapWatch is how often the CPU is watched during a gap.
+	readyEvery, readyMax, gapWatch time.Duration
+}
+
+// ramp runs the steps: tag counts ascending, periods descending. Before
+// each step it waits for a normal mode read (and the CPU unchanged);
+// between steps it idles cfg.gap, watching the CPU. It returns the sign of
+// stress that stopped it, or "".
+func ramp(ctx context.Context, m *meter, w *watcher, syms []string, counts []int, periods []time.Duration, cfg rampConfig, out io.Writer) (string, error) {
+	fmt.Fprintln(out, "tags  period   rounds  p50      p95      max      overrun  verdict")
 	first := true
 	for _, n := range counts {
 		set := repeat(syms, n)
 		for _, p := range periods {
-			if p < *floor {
-				fmt.Printf("%-5d %-8s (below the %s cap, not polled)\n", n, p, *floor)
+			if p < cfg.floor {
+				fmt.Fprintf(out, "%-5d %-8s (below the %s cap, not polled)\n", n, p, cfg.floor)
 				continue
 			}
 			if !first {
-				if err := pause(ctx, *gap); err != nil {
-					return err
+				if s := w.idle(ctx, cfg.gap, cfg.gapWatch); s != "" {
+					return "between steps: " + s, nil
 				}
 			}
-			if err := w.ready(ctx, *ready, 10*time.Second, 5*time.Minute); err != nil {
-				fmt.Printf("\nSTOPPED: %v\n", err)
-				return nil
-			}
 			first = false
+			if err := w.ready(ctx, cfg.ready, cfg.readyEvery, cfg.readyMax); err != nil {
+				return err.Error(), nil
+			}
+			if s := w.check(ctx); s != "" {
+				return "before the step: " + s, nil
+			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			m.step = fmt.Sprintf("%d@%s", n, p)
-			st, stress := step(ctx, m, w, set, p, *dwell, *watch)
-			fmt.Println(st.line(n, p))
+			st, stress := step(ctx, m, w, set, p, cfg.dwell, cfg.watch)
+			fmt.Fprintln(out, st.line(n, p))
 			if stress != "" {
-				fmt.Printf("\nSTOPPED: %s\n", stress)
-				return nil
+				return stress, nil
 			}
 			if st.verdict == verdictOverrun {
 				break // this tag count cannot go faster; the next count starts slow again
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
 		}
 	}
-	fmt.Println("\ndone: no sign of stress")
-	return nil
+	return "", nil
 }
 
 // step polls set every period for dwell, watching the CPU, and returns the
@@ -195,8 +241,14 @@ func step(ctx context.Context, m *meter, w *watcher, set []string, period, dwell
 			}
 		}
 		rounds = append(rounds, d)
+		if s := tooSlow(d); s != "" {
+			return summarize(rounds, period), s
+		}
 		if s := growing(rounds, period); s != "" {
 			return summarize(rounds, period), s
+		}
+		if hopeless(rounds, period) {
+			break // cannot keep up: no point polling back to back for the rest of the dwell
 		}
 		if time.Now().After(nextWatch) {
 			if s := w.check(ctx); s != "" {
@@ -254,6 +306,24 @@ func (w *watcher) ready(ctx context.Context, limit, interval, max time.Duration)
 	}
 }
 
+// idle waits d, checking the CPU every `every` (which also keeps the
+// session's token from expiring), and returns a sign of stress, or "".
+func (w *watcher) idle(ctx context.Context, d, every time.Duration) string {
+	end := time.Now().Add(d)
+	for {
+		left := time.Until(end)
+		if left <= 0 {
+			return ""
+		}
+		if err := pause(ctx, min(left, every)); err != nil {
+			return "interrupted"
+		}
+		if s := w.check(ctx); s != "" {
+			return s
+		}
+	}
+}
+
 func pause(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -279,6 +349,7 @@ func (m *meter) call(kind string, f func() error) (time.Duration, error) {
 	m.inFlight++
 	n := m.inFlight
 	m.mu.Unlock()
+	issued, logins := m.c.Session() // before the call: the token it was sent on
 	t0 := time.Now()
 	err := f()
 	d := time.Since(t0)
@@ -286,14 +357,13 @@ func (m *meter) call(kind string, f func() error) (time.Duration, error) {
 	m.inFlight--
 	m.mu.Unlock()
 	if m.log != nil {
-		issued, logins := m.c.Session()
 		age := -1.0
 		if !issued.IsZero() {
 			age = t0.Sub(issued).Seconds()
 		}
 		msg := ""
 		if err != nil {
-			msg = strings.ReplaceAll(err.Error(), ",", ";")
+			msg = strings.NewReplacer(",", ";", "\n", " ", "\r", " ").Replace(err.Error())
 		}
 		fmt.Fprintf(m.log, "%s,%s,%s,%.2f,%d,%.1f,%d,%s\n", t0.UTC().Format(time.RFC3339Nano), m.step, kind,
 			float64(d.Microseconds())/1000, n, age, logins, msg)

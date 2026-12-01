@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,154 @@ func TestReadyWaitsForTheWebAPI(t *testing.T) {
 	s.SetMode("run")
 	if err := w.ready(ctx, 0, 10*time.Millisecond, 50*time.Millisecond); err == nil {
 		t.Fatal("a mode read slower than the limit must not count as ready")
+	}
+}
+
+func rampFixture(t *testing.T) (*webapitest.Server, *meter, *watcher, *bytes.Buffer) {
+	t.Helper()
+	s, c := fakeCPU(t)
+	var log bytes.Buffer
+	m := &meter{c: c, log: &log}
+	w := &watcher{m: m}
+	if err := w.baseline(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s, m, w, &log
+}
+
+// readSteps lists the steps that sent a bulk read, from the call log.
+func readSteps(log string) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range strings.Split(strings.TrimSpace(log), "\n") {
+		if f := strings.Split(r, ","); len(f) == 8 && f[2] == "read" {
+			out[f[1]] = true
+		}
+	}
+	return out
+}
+
+var fastRamp = rampConfig{dwell: 60 * time.Millisecond, watch: 20 * time.Millisecond, ready: time.Second,
+	readyEvery: 10 * time.Millisecond, readyMax: 100 * time.Millisecond, gapWatch: 20 * time.Millisecond}
+
+// TestRampWaitsForANormalModeReadBeforeAStep: a CPU not in RUN at a step's
+// start stops the run before the step sends a single read.
+func TestRampWaitsForANormalModeReadBeforeAStep(t *testing.T) {
+	s, m, w, log := rampFixture(t)
+	s.SetMode("stop")
+	stopped, err := ramp(context.Background(), m, w, []string{`"Tags".Level`}, []int{1}, []time.Duration{20 * time.Millisecond}, fastRamp, io.Discard)
+	if err != nil || !strings.Contains(stopped, "not back to normal") {
+		t.Fatalf("stopped %q, err %v", stopped, err)
+	}
+	if steps := readSteps(log.String()); len(steps) != 0 {
+		t.Fatalf("reads sent with the CPU in STOP: %v", steps)
+	}
+}
+
+// TestRampWatchesTheGap: the CPU leaving RUN between steps stops the run
+// in the gap, and the next step never starts.
+func TestRampWatchesTheGap(t *testing.T) {
+	s, m, w, log := rampFixture(t)
+	cfg := fastRamp
+	cfg.gap = 400 * time.Millisecond
+	go func() {
+		time.Sleep(200 * time.Millisecond) // the first step (60 ms) is over; the gap runs
+		s.SetMode("stop")
+	}()
+	stopped, err := ramp(context.Background(), m, w, []string{`"Tags".Level`}, []int{1}, []time.Duration{20 * time.Millisecond, 10 * time.Millisecond}, cfg, io.Discard)
+	if err != nil || !strings.HasPrefix(stopped, "between steps:") || !strings.Contains(stopped, "left RUN") {
+		t.Fatalf("stopped %q, err %v", stopped, err)
+	}
+	if steps := readSteps(log.String()); !steps["1@20ms"] || steps["1@10ms"] {
+		t.Fatalf("steps that read: %v, want only the first", steps)
+	}
+}
+
+// TestRampOverrunEndsTheTagCount: a period the reads cannot keep up with
+// ends that tag count's ramp (no faster period is tried); the next count
+// starts again at the slowest period.
+func TestRampOverrunEndsTheTagCount(t *testing.T) {
+	s, m, w, log := rampFixture(t)
+	s.SetDelay(3 * time.Millisecond)
+	cfg := fastRamp
+	cfg.dwell = 2 * time.Second // hopeless() ends each step early
+	t0 := time.Now()
+	stopped, err := ramp(context.Background(), m, w, []string{`"Tags".Level`}, []int{1, 2}, []time.Duration{2 * time.Millisecond, time.Millisecond}, cfg, io.Discard)
+	if err != nil || stopped != "" {
+		t.Fatalf("stopped %q, err %v", stopped, err)
+	}
+	if el := time.Since(t0); el > 2*time.Second {
+		t.Fatalf("the ramp took %s: a step that cannot keep up must end early, not poll back to back for its 2 s dwell", el)
+	}
+	steps := readSteps(log.String())
+	if !steps["1@2ms"] || !steps["2@2ms"] || steps["1@1ms"] || steps["2@1ms"] {
+		t.Fatalf("steps that read: %v, want 1@2ms and 2@2ms only", steps)
+	}
+}
+
+// TestStepChecksTheCPUAtItsEnd: a change inside the last watch interval is
+// still caught, by the check at the step's end.
+func TestStepChecksTheCPUAtItsEnd(t *testing.T) {
+	s, m, w, _ := rampFixture(t)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		s.AddDiag(webapitest.DiagEntry{Time: time.Now().UTC(), Incoming: true, TextList: 2, Text: 1, Short: "time error"})
+	}()
+	_, stress := step(context.Background(), m, w, []string{`"Tags".Level`}, 5*time.Millisecond, 100*time.Millisecond, 10*time.Second)
+	if !strings.Contains(stress, "diagnostic buffer changed") {
+		t.Fatalf("stress = %q", stress)
+	}
+}
+
+// TestStepStopsOnOneSlowRound: one round over maxRound is stress.
+func TestStepStopsOnOneSlowRound(t *testing.T) {
+	s, m, w, _ := rampFixture(t)
+	s.SetDelay(maxRound + 100*time.Millisecond)
+	_, stress := step(context.Background(), m, w, []string{`"Tags".Level`}, 5*time.Millisecond, 3*time.Second, 10*time.Second)
+	if !strings.Contains(stress, "one round took") {
+		t.Fatalf("stress = %q", stress)
+	}
+}
+
+// TestStepStopsOnGrowingRounds: rounds that settle at several times their
+// start, past the period, stop the step.
+func TestStepStopsOnGrowingRounds(t *testing.T) {
+	s, m, w, _ := rampFixture(t)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		s.SetDelay(15 * time.Millisecond)
+	}()
+	_, stress := step(context.Background(), m, w, []string{`"Tags".Level`}, 5*time.Millisecond, 5*time.Second, 10*time.Second)
+	if !strings.Contains(stress, "keep growing") {
+		t.Fatalf("stress = %q", stress)
+	}
+}
+
+func TestTooSlowAndHopeless(t *testing.T) {
+	if tooSlow(maxRound) != "" || tooSlow(maxRound+time.Millisecond) == "" {
+		t.Fatal("tooSlow's bound")
+	}
+	p := 10 * time.Millisecond
+	if hopeless(ms(flat(20, 19)...), p) {
+		t.Fatal("judged before growWindow rounds")
+	}
+	if hopeless(ms(append(flat(5, 10), flat(20, 10)...)...), p) {
+		t.Fatal("half over is not more than half")
+	}
+	if !hopeless(ms(append(flat(5, 9), flat(20, 11)...)...), p) {
+		t.Fatal("11 of 20 over")
+	}
+}
+
+// TestRampStopsAtTheFirstStress: a sign of stress in a step ends the run;
+// no later step sends a read (a failed read does not persist, so the next
+// step's pre-check would not catch it).
+func TestRampStopsAtTheFirstStress(t *testing.T) {
+	_, m, w, log := rampFixture(t)
+	stopped, err := ramp(context.Background(), m, w, []string{`"Tags".Level`, `"Tags".Gone`}, []int{2}, []time.Duration{20 * time.Millisecond, 10 * time.Millisecond}, fastRamp, io.Discard)
+	if err != nil || !strings.Contains(stopped, `"Tags".Gone`) {
+		t.Fatalf("stopped %q, err %v", stopped, err)
+	}
+	if steps := readSteps(log.String()); !steps["2@20ms"] || steps["2@10ms"] {
+		t.Fatalf("steps that read: %v, want only the first", steps)
 	}
 }

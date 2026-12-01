@@ -43,6 +43,35 @@ func growing(rounds []time.Duration, period time.Duration) string {
 	return ""
 }
 
+// maxRound is the slowest single round that is not a sign of stress. On a
+// 1510SP (FW 3.1) a bulk read of 10 symbols took about 5.5 ms, with
+// outliers near 190 ms.
+const maxRound = time.Second
+
+// tooSlow says one round took longer than maxRound.
+func tooSlow(d time.Duration) string {
+	if d > maxRound {
+		return fmt.Sprintf("one round took %s (more than %s)", d.Round(time.Millisecond), maxRound)
+	}
+	return ""
+}
+
+// hopeless says a step cannot keep up with its period: after growWindow
+// rounds, more than half were longer than the period. The step ends
+// early, as an overrun, instead of polling back to back for its dwell.
+func hopeless(rounds []time.Duration, period time.Duration) bool {
+	if len(rounds) < growWindow {
+		return false
+	}
+	over := 0
+	for _, r := range rounds {
+		if r > period {
+			over++
+		}
+	}
+	return over*2 > len(rounds)
+}
+
 const (
 	verdictOK      = "ok"
 	verdictOverrun = "overrun"
