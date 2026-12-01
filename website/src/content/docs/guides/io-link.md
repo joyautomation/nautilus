@@ -70,7 +70,7 @@ its port is sent the master's last process data out until you stop it, and
 ## With `device-commands: members`
 
 A project on `device-commands: members` (the way forward; `naut check` suggests
-it, and `naut devices migrate` moves a project over in one change) spells these
+it, and `naut devices migrate` (v0.24) moves a project over in one change) spells these
 names as members of the port: `LEVEL1.Identity`, `LEVEL1.IdentityFault`, a
 command `LEVEL1.Cmd.Mode` per item, and `LEVEL1.Cmd.Rearm`. The port's struct
 and its fields (`LEVEL1.Level`) keep their names.
