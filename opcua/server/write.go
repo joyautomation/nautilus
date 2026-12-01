@@ -101,6 +101,9 @@ type writeAccess struct {
 
 	writes  atomic.Uint64
 	refused atomic.Uint64
+	// certJudged counts client certificates checked against trusted/
+	// (channel): each is a file read, so tests pin how often.
+	certJudged atomic.Uint64
 
 	mu     sync.Mutex
 	warned map[string]struct{}
@@ -270,6 +273,7 @@ func (w *writeAccess) channel(sc *uasc.SecureChannel) client {
 		}
 	}
 	if c.writer && !c.anonymous {
+		w.certJudged.Add(1)
 		if why := certStanding(leaf, w.pki.trusted, time.Now()); why != "" {
 			c.writer, c.revoked, c.why = false, true, why
 		}

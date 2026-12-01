@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -336,5 +338,66 @@ func TestExpiredCertificateStopsReadingUnderAuth(t *testing.T) {
 	time.Sleep(time.Until(notAfter) + 1100*time.Millisecond)
 	if got := readStatus(t, c, f.s.NodeID("Speed"), ua.AttributeIDValue); got != ua.StatusBadUserAccessDenied {
 		t.Errorf("expired: %v, want BadUserAccessDenied", got)
+	}
+}
+
+// The sweep judges a secure channel's certificate (a read of trusted/)
+// once per tick, however many subscriptions the channel carries, and
+// still every tick: a certificate taken out of trusted/ stops the
+// subscriptions at the next sweep.
+func TestSweepJudgesAChannelOncePerTick(t *testing.T) {
+	id := newFakeIdentity()
+	f := startUsers(t, id, Options{}) // a 20 ms sweep
+	ctx := context.Background()
+	op := mustConnect(t, f, "op", "op-pass")
+	const subs = 6
+	notify := make(chan *opcua.PublishNotificationData, 1024)
+	for i := range subs {
+		sub, err := op.Subscribe(ctx, &opcua.SubscriptionParameters{Interval: 20 * time.Millisecond}, notify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sub.Cancel(ctx)
+		if r, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth, opcua.NewMonitoredItemCreateRequestWithDefaults(f.s.NodeID("Speed"), ua.AttributeIDValue, uint32(i+1))); err != nil || r.Results[0].StatusCode != ua.StatusGood {
+			t.Fatalf("monitor %d: %v %+v", i, err, r)
+		}
+	}
+	time.Sleep(200 * time.Millisecond) // every subscription is swept
+	const window = time.Second
+	before := f.s.w.certJudged.Load()
+	time.Sleep(window)
+	judged := f.s.w.certJudged.Load() - before
+	// At most one judgement per tick (a busy machine runs fewer ticks,
+	// never more), with room for a few requests' own checks; judging per
+	// subscription would be about subs times as many.
+	if ticks := uint64(window / (20 * time.Millisecond)); judged > ticks+10 {
+		t.Errorf("%d certificate judgements in %v of 20 ms sweeps over %d subscriptions on one channel, want at most about one per tick (%d)", judged, window, subs, ticks)
+	}
+	if judged == 0 {
+		t.Error("no certificate judged: the sweep no longer checks the channel")
+	}
+
+	// Still judged every tick: untrusted, every subscription is told.
+	for len(notify) > 0 {
+		<-notify
+	}
+	if err := os.Remove(filepath.Join(f.dir, "trusted", "certs", "client.der")); err != nil {
+		t.Fatal(err)
+	}
+	denied := map[uint32]bool{}
+	deadline := time.After(2 * time.Second)
+	for len(denied) < subs {
+		select {
+		case n := <-notify:
+			if dcn, ok := n.Value.(*ua.DataChangeNotification); ok {
+				for _, it := range dcn.MonitoredItems {
+					if it.Value.Status == ua.StatusBadUserAccessDenied {
+						denied[it.ClientHandle] = true
+					}
+				}
+			}
+		case <-deadline:
+			t.Fatalf("after the certificate left trusted/, %d of %d subscriptions were told", len(denied), subs)
+		}
 	}
 }
