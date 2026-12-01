@@ -729,3 +729,135 @@ func TestOIDCElevateCallbackRechecksTheSession(t *testing.T) {
 		t.Errorf("callback for a session that no longer stands: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A request that fails the second step's checks before the binding
+// cookie (cross-site, plain HTTP from another box, no or a wrong binding
+// cookie) neither spends the ticket nor clears the flow's cookie, and is
+// journalled under who presented it, naming whose ticket it was; the
+// browser that started the confirmation then completes it, once (#1573).
+func TestOIDCElevateRefusalBeforeBindingKeepsTheTicket(t *testing.T) {
+	for _, tc := range []struct {
+		what    string
+		binding bool // send the flow's own binding cookie
+		mod     func(*http.Request)
+		code    int
+		reason  string
+	}{
+		{"cross-site", true, header("Sec-Fetch-Site", "cross-site"), http.StatusForbidden, "cross-site"},
+		{"plain HTTP from another box", true, func(r *http.Request) { r.RemoteAddr = "192.0.2.9:40000" }, http.StatusForbidden, "not over TLS"},
+		{"no binding cookie", false, func(*http.Request) {}, http.StatusBadRequest, "binding cookie missing or wrong"},
+		{"another browser's binding cookie", false, nil, http.StatusBadRequest, "binding cookie missing or wrong"},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			srv, fake, _ := oidcServer(t, Options{})
+			c := staleOIDC(t, srv, fake)
+			_, b := elevateStart(t, srv, c, "/")
+			_, tk := elevateCallback(t, srv, fake, b)
+			if tk == "" {
+				t.Fatal("no ticket")
+			}
+			var bind *http.Cookie
+			mod := tc.mod
+			if tc.binding {
+				bind = b
+			} else if mod == nil {
+				bind = &http.Cookie{Name: b.Name, Value: "someone-elses"}
+				mod = func(*http.Request) {}
+			}
+			// Presented without the session cookie: an attacker's page or
+			// a link opened in another browser.
+			rec := elevateFinish(t, srv, tk, nil, bind, mod)
+			if rec.Code != tc.code {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body, tc.code)
+			}
+			for _, ck := range rec.Result().Cookies() {
+				if ck.Name == b.Name {
+					t.Errorf("the refusal clears the flow's binding cookie: %+v", ck)
+				}
+			}
+			var found bool
+			for _, e := range srv.audit.ring.Recent() {
+				if e.Action == "auth.elevate" && e.Detail["reason"] == tc.reason {
+					found = e.User == "anonymous" && e.Session == "" && e.Detail["for"] == "oidc:eng@corp.example" && e.Detail["forSession"] == sessionHash(c.Value)
+					break
+				}
+			}
+			if !found {
+				t.Errorf("the refusal is not journalled under its presenter (anonymous) naming whose ticket it was: %+v", srv.audit.ring.Recent())
+			}
+			if rec := elevateFinish(t, srv, tk, c, b); rec.Code != http.StatusSeeOther {
+				t.Fatalf("the starting browser after the refusal: %d %s", rec.Code, rec.Body)
+			}
+			if code := forceCode(t, srv, c); code != http.StatusOK {
+				t.Errorf("the session does not force after its confirmation: %d", code)
+			}
+			if rec := elevateFinish(t, srv, tk, c, b); rec.Code != http.StatusBadRequest {
+				t.Errorf("the ticket again: %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// Two requests from the browser that started the confirmation, at the
+// same moment: one completes it, the other finds the ticket spent.
+func TestOIDCElevateTicketSpentOnce(t *testing.T) {
+	srv, fake, _ := oidcServer(t, Options{})
+	c := staleOIDC(t, srv, fake)
+	_, b := elevateStart(t, srv, c, "/")
+	_, tk := elevateCallback(t, srv, fake, b)
+	if tk == "" {
+		t.Fatal("no ticket")
+	}
+	const n = 8
+	codes := make(chan int, n)
+	start := make(chan struct{})
+	for range n {
+		go func() {
+			<-start
+			codes <- elevateFinish(t, srv, tk, c, b).Code
+		}()
+	}
+	close(start)
+	ok := 0
+	for range n {
+		switch code := <-codes; code {
+		case http.StatusSeeOther:
+			ok++
+		case http.StatusBadRequest:
+		default:
+			t.Errorf("answer %d", code)
+		}
+	}
+	if ok != 1 {
+		t.Errorf("%d requests completed the confirmation, want 1", ok)
+	}
+}
+
+// The confirmation's callback (step 1) without the binding cookie does
+// not spend the state nor clear its cookie: the provider's answer in the
+// browser that started it still goes on to the second step (#1573).
+func TestOIDCElevateCallbackWithoutBindingKeepsTheState(t *testing.T) {
+	srv, fake, _ := oidcServer(t, Options{})
+	c := staleOIDC(t, srv, fake)
+	_, b := elevateStart(t, srv, c, "/")
+	rec, tk := elevateCallback(t, srv, fake, nil)
+	if rec.Code != http.StatusBadRequest || tk != "" {
+		t.Fatalf("callback without the binding cookie: %d %s", rec.Code, rec.Body)
+	}
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == b.Name {
+			t.Errorf("the refusal clears the flow's binding cookie: %+v", ck)
+		}
+	}
+	user, sess, _, reason := lastElevate(t, srv)
+	if user != "anonymous" || sess != "" || reason != "binding cookie missing or wrong" {
+		t.Errorf("journalled %s %s %q, want the presenter (anonymous)", user, sess, reason)
+	}
+	_, tk = elevateCallback(t, srv, fake, b)
+	if tk == "" {
+		t.Fatal("the starting browser's callback after the refusal gives no ticket")
+	}
+	if rec := elevateFinish(t, srv, tk, c, b); rec.Code != http.StatusSeeOther {
+		t.Errorf("second step: %d %s", rec.Code, rec.Body)
+	}
+}

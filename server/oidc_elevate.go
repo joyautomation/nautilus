@@ -102,6 +102,27 @@ func (f *oidcTickets) put(t oidcTicket) string {
 	return id
 }
 
+// peek is the ticket, left in place: the second step checks the request
+// (same-site, over TLS, the binding cookie) before it spends the ticket,
+// so a request that fails those checks cannot use it up (#1573). An
+// expired one is removed, and is none.
+func (f *oidcTickets) peek(id string) (oidcTicket, bool) {
+	if id == "" {
+		return oidcTicket{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.m[id]
+	if !ok {
+		return oidcTicket{}, false
+	}
+	if f.now().Sub(t.at) >= oidcTicketLife {
+		delete(f.m, id)
+		return oidcTicket{}, false
+	}
+	return t, true
+}
+
 // take hands over the ticket, once; an expired one is none.
 func (f *oidcTickets) take(id string) (oidcTicket, bool) {
 	if id == "" {
@@ -289,22 +310,40 @@ func (s *Server) oidcElevateStart(w http.ResponseWriter, r *http.Request, next s
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// oidcElevateCallback is the callback of a confirmation (step 1): fl was
-// taken by its state.
+// oidcElevateCallback is the callback of a confirmation (step 1): fl is
+// its state's flow, looked at and not yet spent.
 func (s *Server) oidcElevateCallback(w http.ResponseWriter, r *http.Request, state string, fl oidcFlow) {
 	e := audit.Entry{User: fl.principal, Session: fl.session, Source: clientSource(r), Action: "auth.elevate", From: s.clientAddr(r), Result: audit.ResultRefused}
 	detail := map[string]any{"method": "oidc"}
+	spent := false
 	refuse := func(status int, msg, reason string) {
 		detail["status"], detail["reason"] = status, reason
 		e.Detail = detail
 		s.audit.record(e)
-		s.clearOIDCCookie(w, r, state)
+		if spent {
+			s.clearOIDCCookie(w, r, state)
+		}
 		s.elevatePage(w, status, msg, fl.next)
 	}
 	if !s.oidcBound(r, state, fl.binding) {
+		// Not shown to be the browser that started it: journalled under
+		// who presents it (anonymous, on the provider's cross-site
+		// redirect), naming whose flow it was; the state and its cookie
+		// stay (#1573).
+		a := s.resolveActor(r)
+		e.User, e.Session = a.pr.String(), ""
+		if a.session != nil {
+			e.Session = a.session.hash
+		}
+		detail["for"], detail["forSession"] = fl.principal, fl.session
 		refuse(http.StatusBadRequest, "this confirmation was started in another browser, or its cookie was blocked: do the action again", "binding cookie missing or wrong")
 		return
 	}
+	if _, ok := s.oidcFlows.take(state); !ok {
+		refuse(http.StatusBadRequest, "this confirmation has expired or was already used: do the action again", "unknown or expired state")
+		return
+	}
+	spent = true
 	if _, ok := s.liveSession(fl.session); !ok {
 		refuse(http.StatusUnauthorized, "the sign-in this confirmation was for has ended (signed out, expired or revoked): sign in again (/signin)", "session ended")
 		return
@@ -385,16 +424,18 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 		s.elevatePage(w, http.StatusNotFound, "OIDC sign-in is not set up on this controller (auth.oidc).", "/")
 		return
 	}
-	t, ok := s.oidcTickets.take(r.URL.Query().Get("t"))
-	e := audit.Entry{User: t.principal, Session: t.session, Source: clientSource(r), Action: "auth.elevate", From: s.clientAddr(r), Result: audit.ResultRefused}
-	next := t.next
-	if !ok {
-		a := s.resolveActor(r)
-		e.User, next = a.pr.String(), "/"
-		if a.session != nil {
-			e.Session = a.session.hash
-		}
+	id := r.URL.Query().Get("t")
+	t, ok := s.oidcTickets.peek(id)
+	// Until the binding cookie shows this is the browser that started the
+	// confirmation, the request is the presenter's: journalled under who
+	// presents it (naming whose ticket it was), and the ticket and the
+	// flow's cookie stay for that browser (#1573).
+	a := s.resolveActor(r)
+	e := audit.Entry{User: a.pr.String(), Source: clientSource(r), Action: "auth.elevate", From: s.clientAddr(r), Result: audit.ResultRefused}
+	if a.session != nil {
+		e.Session = a.session.hash
 	}
+	next, spent := "/", false
 	refuse := func(status int, msg, reason string) {
 		d := map[string]any{"status": status, "reason": reason, "method": "oidc"}
 		for k, v := range e.Detail {
@@ -402,7 +443,7 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 		}
 		e.Detail = d
 		s.audit.record(e)
-		if ok {
+		if spent {
 			s.clearOIDCCookie(w, r, t.state)
 		}
 		s.elevatePage(w, status, msg, next)
@@ -411,6 +452,8 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "this confirmation has expired or was already used: do the action again", "unknown or expired ticket")
 		return
 	}
+	next = t.next
+	e.Detail = map[string]any{"for": t.principal, "forSession": t.session}
 	if !notCrossSite(r) {
 		refuse(http.StatusForbidden, "a confirmation completes only on this controller's own page", "cross-site")
 		return
@@ -423,11 +466,19 @@ func (s *Server) handleOIDCElevated(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "this confirmation was started in another browser, or its cookie was blocked: do the action again", "binding cookie missing or wrong")
 		return
 	}
+	// The browser that started it: the ticket is spent now, once (of two
+	// such requests at the same moment, the second finds it gone), and
+	// whatever follows is journalled under whose confirmation it was.
+	if _, ok := s.oidcTickets.take(id); !ok {
+		refuse(http.StatusBadRequest, "this confirmation has expired or was already used: do the action again", "unknown or expired ticket")
+		return
+	}
+	spent = true
+	e.User, e.Session, e.Detail = t.principal, t.session, nil
 	if _, live := s.liveSession(t.session); !live {
 		refuse(http.StatusUnauthorized, "the sign-in this confirmation was for has ended (signed out, expired or revoked): sign in again (/signin)", "session ended")
 		return
 	}
-	a := s.resolveActor(r)
 	if a.session == nil || a.session.hash != t.session {
 		// Who presented it, beside whose it was.
 		presented := map[string]any{"by": a.pr.String(), "bySession": "none"}
