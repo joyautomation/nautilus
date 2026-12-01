@@ -1024,6 +1024,7 @@ func (m *pairMember) startLog(rt *runtime.Runtime, wait time.Duration, eng *alar
 					return node.SenderOK(r, m.o.Cluster, name, "propose_sender_unbound")
 				}
 			}
+			slog.Warn("redundancy: a forwarded operator write names an origin that is neither controller's peers: address here (do both boxes have the same peers:?)", "origin", origin)
 			return false
 		},
 		// A copy superseded by another history (#1029 3c-3c-2a): the

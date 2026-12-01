@@ -962,7 +962,7 @@ var table = []mutation{
 	{"stream_sender_unbound", []string{"TestStreamRequestsComeFromThePeer"}},
 	{"witness_log_cluster_unbound", []string{"TestPairWitnessLogAdmitsOnlyItsGrantedLeader"}},
 	{"log_sender_unbound", []string{"TestReplicationIsBoundToItsSender"}},
-	{"propose_sender_unbound", []string{"TestProposalIsBoundToItsSender"}},
+	{"propose_sender_unbound", []string{"TestProposalIsBoundToItsSender", "TestPairProposalIsBoundToItsSender"}},
 	{"handback_no_standdown_wait", []string{"TestPairHandBackEndsTheResignersHold"}},
 	// The #1230 review.
 	{"peer_bind_gives_up", []string{"TestPairPeerPortWaitsForItsAddress"}},
@@ -1321,7 +1321,7 @@ var rowPkgs = map[string][]string{
 	"stream_sender_unbound":             {"./cmd/naut"},
 	"witness_log_cluster_unbound":       {"./cmd/naut"},
 	"log_sender_unbound":                {"./oplog"},
-	"propose_sender_unbound":            {"./oplog"},
+	"propose_sender_unbound":            {"./oplog", "./cmd/naut"},
 	"handback_no_standdown_wait":        {"./cmd/naut"},
 	"peer_tls_client_any_server":        {"./internal/peertls", "./quorum/..."},
 	"peer_tls_default_off":              {"./cmd/naut"},
