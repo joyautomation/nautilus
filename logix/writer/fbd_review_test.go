@@ -36,6 +36,9 @@ func TestFBDRefusesWhatItCannotWrite(t *testing.T) {
 		{"wire named like a tag", "", "  q = AND(A, B)\n  Q2 := q", "has the name of the VAR_EXTERNAL Q"},
 		{"coil written twice", "", "  Q := A\n  Q := B", "Q is written by 2 statements"},
 		{"TOF", "VAR t : TOF; END_VAR\n", "  t(IN := A, PT := T#1S)\n  Q := t.Q", "Logix FBD has no TOF block"},
+		{"timer ACC into math", "VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#10S)\n  N := DIV(TIME_TO_DINT(t.ET), 1000)", "is a timer's ACC"},
+		{"NOT of an integer", "", "  N := NOT M", "NOT of M, an integer value"},
+		{"EN on an Add-On Instruction", "VAR sc : Scaler; END_VAR\n", "  sc(EN := A, Raw := L)\n  R := sc.Value", "has no enable input"},
 		{"TIME into a compare", "VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#5S)\n  Q := EQ(t.ET, T#5S)", "is a TIME"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -166,5 +169,14 @@ func TestFBDWarnsOfAnAOIInitializer(t *testing.T) {
 	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value"))
 	if err != nil || len(diags) > 0 || len(warnings) != 1 || warnings[0].Line != 3 {
 		t.Errorf("CheckProgramWarnings: %v %v %v, want one warning on line 3", diags, warnings, err)
+	}
+}
+
+// A compare of a timer's ACC (the import's TIME_TO_DINT(t.ET)) gives the
+// same answer in REAL, so it writes.
+func TestFBDComparesATimersACC(t *testing.T) {
+	_, diags := writeFBD(t, reviewSrc("VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#10S)\n  Q := GT(TIME_TO_DINT(t.ET), 3000.0)"))
+	if len(diags) > 0 {
+		t.Errorf("diags %v, want the compare written", diags)
 	}
 }

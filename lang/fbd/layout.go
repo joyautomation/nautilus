@@ -243,6 +243,39 @@ func (b *modelBuilder) opClearLayout(op EditOp) ([]TextEdit, error) {
 	return b.writeLayout(entries)
 }
 
+// argKeyRewrite remaps the layout ids keyed by a block's argument position
+// (b:w.X.1, an inline block; k:w.X.1, a literal) when argument removed goes:
+// its own ids are dropped, and with shift the later arguments' ids move
+// down one, as their positions in the text do. consumer is the block's id.
+func argKeyRewrite(consumer string, removed int, shift bool) func(string) (string, bool) {
+	rest := strings.TrimPrefix(consumer, "b:")
+	prefixes := []string{"b:" + rest + ".", "k:" + rest + "."}
+	return func(id string) (string, bool) {
+		for _, p := range prefixes {
+			if !strings.HasPrefix(id, p) {
+				continue
+			}
+			tail := id[len(p):]
+			j := 0
+			for j < len(tail) && tail[j] >= '0' && tail[j] <= '9' {
+				j++
+			}
+			if j == 0 {
+				return id, true
+			}
+			n, _ := strconv.Atoi(tail[:j])
+			switch {
+			case n == removed:
+				return "", false
+			case shift && n > removed:
+				return p + strconv.Itoa(n-1) + tail[j:], true
+			}
+			return id, true
+		}
+		return id, true
+	}
+}
+
 // remapLayout rewrites pinned ids after a rename (prefix moves) or removes
 // them after a delete, returning edits only when entries changed.
 func (b *modelBuilder) remapLayout(rewrite func(id string) (string, bool)) []TextEdit {

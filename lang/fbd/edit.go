@@ -279,7 +279,15 @@ func (b *modelBuilder) opRewire(op EditOp) ([]TextEdit, error) {
 		return nil, nil
 	}
 	// A ghost source just became real text: its pin moves to the real chip id.
-	return append([]TextEdit{spanEdit(e.Arg, ref)}, b.ghostConsumed(op.Source)...), nil
+	if lay := b.ghostConsumed(op.Source); lay != nil {
+		return append([]TextEdit{spanEdit(e.Arg, ref)}, lay...), nil
+	}
+	// A literal rewired away from its pin takes its layout entry along, or
+	// a literal put there later would inherit its place.
+	if strings.HasPrefix(e.From, "k:") {
+		return append([]TextEdit{spanEdit(e.Arg, ref)}, b.remapLayout(idPrefixDrop(e.From))...), nil
+	}
+	return []TextEdit{spanEdit(e.Arg, ref)}, nil
 }
 
 // wireNewFBPin appends "PIN := ref" to an FB call for a pin that has no
@@ -462,7 +470,7 @@ func idPrefixRewrite(oldPrefix, newPrefix string) func(string) (string, bool) {
 func idPrefixDrop(prefixes ...string) func(string) (string, bool) {
 	return func(id string) (string, bool) {
 		for _, p := range prefixes {
-			if id == p || strings.HasPrefix(id, p+".") || strings.HasPrefix(id, p+"#") {
+			if id == p || strings.HasPrefix(id, p+".") || strings.HasPrefix(id, p+"#") || strings.HasPrefix(id, p+"~") {
 				return "", false
 			}
 		}
@@ -840,16 +848,19 @@ func (b *modelBuilder) opDisconnect(op EditOp) ([]TextEdit, error) {
 				if a.pin != op.ToPin {
 					continue
 				}
+				// The pin's literal (k:f.t1.PT) and inline blocks go with it,
+				// or a literal put there later would inherit their place.
+				lay := b.remapLayout(idPrefixDrop("k:f."+inst+"."+a.pin, "b:f."+inst+"."+a.pin))
 				if len(n.args) == 1 {
 					// The call needs an argument list to stay parseable — a
 					// placeholder leaves the open pin as a diagnostic.
 					l, c := n.args[i].val.pos()
 					el, ec := n.args[i].val.end()
-					return []TextEdit{posEdit(exprPos{l, c, el, ec}, "_")}, nil
+					return append([]TextEdit{posEdit(exprPos{l, c, el, ec}, "_")}, lay...), nil
 				}
-				return []TextEdit{argRemoval(i, len(n.args),
+				return append([]TextEdit{argRemoval(i, len(n.args),
 					func(j int) exprPos { return n.args[j].pinPos },
-					func(j int) expr { return n.args[j].val })}, nil
+					func(j int) expr { return n.args[j].val })}, lay...), nil
 			}
 		}
 		return nil, fmt.Errorf("fbd edit: %s has no argument for pin %q", inst, op.ToPin)
@@ -893,7 +904,12 @@ func (b *modelBuilder) opDisconnect(op EditOp) ([]TextEdit, error) {
 		}
 		if strings.EqualFold(op.ToPin, "EN") {
 			// Unbinding EN: the block runs every scan again (EN = TRUE).
-			return removeItem(func(it argItem) bool { return it.pin == "EN" })
+			edits, err := removeItem(func(it argItem) bool { return it.pin == "EN" })
+			if err != nil {
+				return nil, err
+			}
+			rest := strings.TrimPrefix(op.To, "b:")
+			return append(edits, b.remapLayout(idPrefixDrop("k:"+rest+".en", "b:"+rest+".en"))...), nil
 		}
 		idx := -1
 		for i, p := range b.pinsOf(call) {
@@ -910,14 +926,21 @@ func (b *modelBuilder) opDisconnect(op EditOp) ([]TextEdit, error) {
 			// placeholder — removing the arg would silently shift the others.
 			l, c := call.args[idx].pos()
 			el, ec := call.args[idx].end()
-			return []TextEdit{posEdit(exprPos{l, c, el, ec}, "_")}, nil
+			return append([]TextEdit{posEdit(exprPos{l, c, el, ec}, "_")},
+				b.remapLayout(argKeyRewrite(op.To, idx, false))...), nil
 		}
 		target := call.args[idx]
-		return removeItem(func(it argItem) bool {
+		edits, err := removeItem(func(it argItem) bool {
 			l, c := it.val.pos()
 			tl, tc := target.pos()
 			return l == tl && c == tc && it.pin != "EN" && it.pin != "ENO"
 		})
+		if err != nil {
+			return nil, err
+		}
+		// The later arguments move down one place in the text; their
+		// literals' and inline blocks' ids (keyed by place) move with them.
+		return append(edits, b.remapLayout(argKeyRewrite(op.To, idx, true))...), nil
 	}
 }
 
