@@ -113,9 +113,11 @@ type InputsPending interface {
 // QualityReporter (see SetQuality), so the per-tag quality path can be
 // exercised end to end without a field bus.
 type Memory struct {
-	mu sync.Mutex
-	v  Values
-	q  map[string]Quality
+	mu      sync.Mutex
+	v       Values
+	q       map[string]Quality
+	refused []string // SetRefused
+	rev     uint64
 }
 
 func NewMemory() *Memory { return &Memory{v: Values{}} }

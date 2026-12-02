@@ -180,6 +180,7 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 				d.unreadable[memberPath(binding, rel)] = true
 			}
 		}
+		d.refusedRev++ // before this poll publishes the zeros (io.RefusalReporter)
 		d.mu.Unlock()
 	}
 	// Per tag at Debug; one Info line for the lot. The members themselves

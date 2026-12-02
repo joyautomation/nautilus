@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -122,6 +123,9 @@ func TestRefusedMemberIsBadNotAReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if d.RefusedRevision() != 0 || d.RefusedMembers() != nil {
+		t.Fatalf("before any poll: refused %d %v", d.RefusedRevision(), d.RefusedMembers())
+	}
 	d.Start(context.Background())
 	t.Cleanup(d.Stop)
 	waitFor(t, "TRS delivered member by member", func() bool {
@@ -130,6 +134,10 @@ func TestRefusedMemberIsBadNotAReading(t *testing.T) {
 		return ok && len(trs.Fld) == 2 && trs.Fld[0].Fld[0].F == 3.5
 	})
 	waitFor(t, "TRS.Count Bad", func() bool { return d.Quality()["TRS.Count"] == nio.Bad })
+	// The refusal itself, for the alarm gate and OPC UA (io.RefusalReporter).
+	if d.RefusedRevision() == 0 || !slices.Equal(d.RefusedMembers(), []string{"TRS.Count"}) {
+		t.Errorf("refused: rev %d members %v, want TRS.Count", d.RefusedRevision(), d.RefusedMembers())
+	}
 	v, _ := d.ReadInputs()
 	if trs := v["TRS"].(ir.Value); trs.Fld[1].I != 0 {
 		t.Errorf("the refused member assembles as %v, want 0 (the struct stays whole)", trs.Fld[1])

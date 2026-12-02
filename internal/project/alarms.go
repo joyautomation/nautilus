@@ -892,7 +892,7 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		Substituted: substitutedCache(tags),
 		// An alarm on a member the controller refuses to serve is
 		// suppressed, unreadable: its zero is no reading (#1629).
-		Refused: refusedCache(rt.UnreadableMembers, tags.NowMs),
+		Refused: refusedCache(rt.RefusedRevision, rt.RefusedMembers),
 		Chatter: p.Alarms.Chatter,
 		Flood:   p.Alarms.Flood,
 		Tuned:   tuned,
@@ -1042,43 +1042,30 @@ func carryGrace(standalone bool) time.Duration {
 // answer for each condition path, kept until the substitute table changes
 // (Tags.SubstituteRevision), so a scan allocates nothing while it does
 // not. Called only from Evaluate, under the scan: no lock of its own.
-// refusedCache answers Options.Refused from the runtime's unreadable
-// member paths, re-read at most once a second of runtime clock: a member
-// becomes refused when a poll first meets it, rarely after, and the alarm
-// engine asks for every definition on every scan. A path is covered by an
-// entry equal to it or that it extends at a member boundary, names
-// compared without regard to case. While nothing is refused it is one
-// clock read and a nil check: no allocation.
-func refusedCache(unreadable func() []string, nowMs func() int64) func(string) (string, bool) {
+// refusedCache answers Options.Refused from the driver's refused members
+// (io.RefusalReporter), re-read only when its revision moves. The driver
+// moves it before it publishes a refused member's zero, so the scan that
+// first reads the zero is evaluated knowing the member is refused: there
+// is no window in which the zero could activate or clear an alarm. While
+// nothing is refused it is one revision read: no allocation.
+func refusedCache(revision func() uint64, members func() []string) func(string) (string, bool) {
 	var (
-		at      int64
-		primed  bool
-		members []string
-		cache   = map[string]string{}
+		rev   uint64
+		list  []string
+		cache = map[string]string{}
 	)
 	return func(path string) (string, bool) {
-		if t := nowMs(); !primed || t-at >= 1000 || t < at {
-			at, primed = t, true
-			next := unreadable()
-			if !slices.Equal(next, members) {
-				members = next
-				clear(cache)
-			}
+		if r := revision(); r != rev {
+			rev, list = r, members()
+			clear(cache)
 		}
-		if len(members) == 0 {
+		if len(list) == 0 {
 			return "", false
 		}
 		if addr, ok := cache[path]; ok {
 			return addr, addr != ""
 		}
-		addr := ""
-		for _, m := range members {
-			if len(m) <= len(path) && strings.EqualFold(m, path[:len(m)]) &&
-				(len(m) == len(path) || path[len(m)] == '.' || path[len(m)] == '[') {
-				addr = m
-				break
-			}
-		}
+		addr, _ := runtime.CoveringRefusal(list, path)
 		cache[path] = addr
 		return addr, addr != ""
 	}

@@ -531,6 +531,35 @@ func (m *Multi) Quality() map[string]Quality {
 	return out
 }
 
+// RefusedRevision is the sum of the children's: it moves when any of
+// theirs does.
+func (m *Multi) RefusedRevision() uint64 {
+	m.set.RLock()
+	defer m.set.RUnlock()
+	var rev uint64
+	for _, c := range m.children {
+		if rr, ok := c.Driver.(RefusalReporter); ok {
+			rev += rr.RefusedRevision()
+		}
+	}
+	return rev
+}
+
+// RefusedMembers is the children's lists, merged and sorted. Ownership is
+// disjoint, so no member appears twice.
+func (m *Multi) RefusedMembers() []string {
+	m.set.RLock()
+	defer m.set.RUnlock()
+	var out []string
+	for _, c := range m.children {
+		if rr, ok := c.Driver.(RefusalReporter); ok {
+			out = append(out, rr.RefusedMembers()...)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // OutputsWanted asks every child that can ask and reports whether any
 // did. Every child is asked, not just up to the first yes: each answer is
 // a read-and-clear, and the one push the runtime makes hands every child
@@ -704,6 +733,7 @@ var (
 	_ Driver           = (*Multi)(nil)
 	_ BatchReader      = (*Multi)(nil)
 	_ QualityReporter  = (*Multi)(nil)
+	_ RefusalReporter  = (*Multi)(nil)
 	_ OutputsRequester = (*Multi)(nil)
 	_ InputsReadier    = (*Multi)(nil)
 	_ InputsPending    = (*Multi)(nil)

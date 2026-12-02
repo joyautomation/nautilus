@@ -78,7 +78,10 @@ type Options struct {
 	// refused address that covers it. The driver assembles such a member
 	// as zero; an alarm whose condition or enable reads it would act on a
 	// value nobody read, so it is suppressed, kind SuppressUnreadable,
-	// reason "<addr> is not readable on the controller". Called once or
+	// reason "<addr> is not readable: the controller refuses to serve it".
+	// Only a refusal: a member that is Bad for any other reason (a comms
+	// fault, a held value) is a reading gone wrong, and its alarm keeps
+	// annunciating. Called once or
 	// twice per definition per Evaluate, under the scan, like Read: cheap,
 	// and no allocation while nothing is refused.
 	Refused func(path string) (addr string, ok bool)
@@ -437,7 +440,7 @@ func (e *Engine) refusedSuppress(in *instance, now time.Time, path, what string)
 		return false
 	}
 	e.holdCarry(in, now)
-	e.suppress(in, now, what+addr+" is not readable on the controller (External Access None)")
+	e.suppress(in, now, what+addr+" is not readable: the controller refuses to serve it")
 	return true
 }
 

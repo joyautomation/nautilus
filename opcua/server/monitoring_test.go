@@ -785,12 +785,13 @@ func TestQualityChangeIsNotified(t *testing.T) {
 	}
 }
 
-// A member the controller refuses (#1629) is reported Bad under its own
-// path, not its tag's: a read of that member says Bad, a read of its
-// sibling stays Good, and a subscriber to the member hears it go Bad (and
-// Good again) while the sibling's subscriber hears nothing. Before, the
-// member's status was its tag's — Good — over a zero nobody read.
-func TestAMemberOwnQualityIsItsStatus(t *testing.T) {
+// A member the source refuses to serve (#1629, io.RefusalReporter) is
+// Bad on its own node: a read says so, a subscriber hears it go Bad and
+// back, and its sibling hears nothing. Only a refusal: the same member
+// merely REPORTED Bad keeps its tag's status (a member is as good as its
+// tag), exactly as before — instance and comms quality are not this
+// path's (Fable review of #1637).
+func TestARefusedMemberIsBadOnItsOwnNode(t *testing.T) {
 	rt, mem := newRuntime(t)
 	s, c := startServer(t, rt)
 	ctx := context.Background()
@@ -826,10 +827,20 @@ func TestAMemberOwnQualityIsItsStatus(t *testing.T) {
 		t.Fatalf("initial notifications %v, want one Good each", got)
 	}
 
+	// Reported Bad, not refused: the member keeps its tag's (Good) status.
 	mem.SetQuality("P101.Drive.Speed", nio.Bad)
+	if got := statuses(300 * time.Millisecond); len(got) != 0 {
+		t.Errorf("a member reported Bad (not refused) notified %v: its status is its tag's", got)
+	}
+	if st := read(t, c, s.NodeID("P101.Drive.Speed"), ua.AttributeIDValue).Status; st != ua.StatusGood {
+		t.Errorf("read of a member reported Bad (not refused): %s, want its tag's Good", st)
+	}
+	mem.SetQuality("P101.Drive.Speed", nio.Good)
+
+	mem.SetRefused("P101.Drive.Speed")
 	got := statuses(400 * time.Millisecond)
 	if len(got[1]) != 1 || got[1][0] != ua.StatusBadDeviceFailure {
-		t.Errorf("the member went Bad: notified %v, want one BadDeviceFailure", got[1])
+		t.Errorf("the member was refused: notified %v, want one BadDeviceFailure", got[1])
 	}
 	if len(got[2]) != 0 {
 		t.Errorf("its sibling was notified %v: its quality did not change", got[2])
@@ -843,9 +854,17 @@ func TestAMemberOwnQualityIsItsStatus(t *testing.T) {
 			t.Errorf("read %s: %s, want %s", addr, st, want)
 		}
 	}
+	// Under an index, too: a refusal of an element's member covers it.
+	mem.SetRefused("P101.Drive.Speed", "Pumps[1].Running")
+	if st := read(t, c, s.NodeID("Pumps[1].Running"), ua.AttributeIDValue).Status; st != ua.StatusBadDeviceFailure {
+		t.Errorf("read Pumps[1].Running refused: %s, want BadDeviceFailure", st)
+	}
+	if st := read(t, c, s.NodeID("Pumps[2].Running"), ua.AttributeIDValue).Status; st != ua.StatusGood {
+		t.Errorf("read Pumps[2].Running: %s, want Good", st)
+	}
 
-	mem.SetQuality("P101.Drive.Speed", nio.Good)
+	mem.SetRefused()
 	if got := statuses(400 * time.Millisecond); len(got[1]) != 1 || got[1][0] != ua.StatusGood {
-		t.Errorf("the member came back: notified %v, want one Good", got[1])
+		t.Errorf("the refusal ended: notified %v, want one Good", got[1])
 	}
 }

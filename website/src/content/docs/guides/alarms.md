@@ -240,10 +240,12 @@ runtime's flag for that input).
 or UDT member with External Access None, read through an `eip` driver or
 `naut logix serve`): the driver can only put a zero in its place, so an
 alarm whose condition or enable is that member, or under it, is
-Suppressed `unreadable`, reason `<address> is not readable on the
-controller (External Access None)`. It neither activates nor returns to
+Suppressed `unreadable`, reason `<address> is not readable: the
+controller refuses to serve it`. It neither activates nor returns to
 normal on that zero, and a refused enable is not taken for "enable
-false". Like a substitute, the link sees the condition and enable paths
+false". Only a refusal does this: a member that is bad for any other
+reason (a lost connection, a failed read) is a reading gone wrong, and
+its alarm keeps annunciating as before. Like a substitute, the link sees the condition and enable paths
 only: an alarm on a BOOL the program computes from such a member is not
 caught; make the member readable on the controller, or alarm in the PLC.
 

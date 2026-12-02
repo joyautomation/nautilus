@@ -839,9 +839,13 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 		// one seen last tick. Quality reports only what is not Good, so a
 		// healthy plant costs one empty map here.
 		clear(qual)
+		var refused []string
 		if len(mons) > 0 {
 			for name, q := range s.rt.Quality() {
 				qual[ir.NameKey(name)] = q
+			}
+			if s.rt.RefusedRevision() != 0 {
+				refused = s.rt.RefusedMembers()
 			}
 		}
 		// Keyed by the monitored ADDRESS, not its root: a member the
@@ -851,7 +855,7 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 			addr := s.ns.addrOf(mon.nid)
 			ak := ir.NameKey(addr)
 			liveRoots[ak] = struct{}{}
-			q := qualityAt(qual, addr)
+			q := qualityAt(qual, refused, addr)
 			if prev, seen := lastQual[ak]; seen && prev != q {
 				requal[ak] = struct{}{}
 			}
@@ -1173,41 +1177,15 @@ func (s *Server) subscriberMayRead(sub *opcserver.Subscription, chans map[*uasc.
 	return s.w.mayRead(s.w.standing(c, sess.ID, ident, cred))
 }
 
-// qualityAt is the quality of a monitored address in qual (keys NameKey'd):
-// its root's, made worse by any member entry that covers the address
-// ("Pump.Span" covers "Pump.Span" and "Pump.Span.Hi"). Good when nothing
-// is said.
-func qualityAt(qual map[string]nio.Quality, addr string) nio.Quality {
+// qualityAt is the quality of a monitored address: its root's in qual
+// (NameKey'd, as the runtime reports it), or Bad when a refused member
+// covers it (#1629) — the same rule a read applies (memberQuality).
+func qualityAt(qual map[string]nio.Quality, refused []string, addr string) nio.Quality {
 	root, _ := ir.SplitAddress(addr)
-	q := qual[ir.NameKey(root)]
-	key := ir.NameKey(addr)
-	for i := len(root); i <= len(key); i++ {
-		if i < len(key) && key[i] != '.' && key[i] != '[' {
-			continue
-		}
-		if mq, ok := qual[key[:i]]; ok && i > len(root) && worse(mq, q) {
-			q = mq
+	if addr != root {
+		if _, ok := runtime.CoveringRefusal(refused, addr); ok {
+			return nio.Bad
 		}
 	}
-	return q
-}
-
-// worse reports whether a is a worse quality than b: Good, Substituted,
-// Stale, NotConnected, Bad, in that order (runtime's ranking); a value
-// this build does not know counts as Bad.
-func worse(a, b nio.Quality) bool {
-	rank := func(q nio.Quality) int {
-		switch q {
-		case nio.Good:
-			return 0
-		case nio.Substituted:
-			return 1
-		case nio.Stale:
-			return 2
-		case nio.NotConnected:
-			return 3
-		}
-		return 4
-	}
-	return rank(a) > rank(b)
+	return qual[ir.NameKey(root)]
 }
