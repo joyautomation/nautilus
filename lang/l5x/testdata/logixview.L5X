@@ -251,30 +251,30 @@
 <FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
 <Sheet Number="1">
 <IRef ID="0" X="80" Y="120" Operand="FlowRaw" HideDesc="false"/>
-<AddOnInstruction Name="Scaler" ID="1" X="260" Y="100" Operand="FlowScale" VisiblePins="Raw RawMax EUMax Value Fault" HideDesc="false"/>
 <IRef ID="2" X="380" Y="260" Operand="FlowHiSP" HideDesc="false"/>
-<Block Type="GT" ID="3" X="520" Y="140" Operand="GT_01" VisiblePins="SourceA SourceB" HideDesc="false"/>
 <ORef ID="4" X="720" Y="160" Operand="FlowHigh" HideDesc="false"/>
 <OCon ID="5" X="720" Y="220" Name="HighFlow"/>
-<TextBox ID="6" X="80" Y="320" Width="0">
-<Text>
-<![CDATA[Sheet 1: scale the transmitter and compare against the setpoint.]]>
-</Text>
-</TextBox>
+<Block Type="GT" ID="3" X="520" Y="140" Operand="GT_01" VisiblePins="SourceA SourceB" HideDesc="false"/>
+<AddOnInstruction Name="Scaler" ID="1" X="260" Y="100" Operand="FlowScale" VisiblePins="Raw RawMax EUMax Value Fault" HideDesc="false"/>
 <Wire FromID="0" ToID="1" ToParam="Raw"/>
 <Wire FromID="1" FromParam="Value" ToID="3" ToParam="SourceA"/>
 <Wire FromID="2" ToID="3" ToParam="SourceB"/>
 <Wire FromID="3" FromParam="Dest" ToID="4"/>
 <Wire FromID="3" FromParam="Dest" ToID="5"/>
+<TextBox ID="6" X="80" Y="320" Width="0">
+<Text>
+<![CDATA[Sheet 1: scale the transmitter and compare against the setpoint.]]>
+</Text>
+</TextBox>
 </Sheet>
 <Sheet Number="2">
+<IRef ID="9" X="60" Y="200" Operand="PumpRun" HideDesc="false"/>
+<ORef ID="13" X="860" Y="120" Operand="Started" HideDesc="false"/>
 <ICon ID="7" X="60" Y="100" Name="HighFlow"/>
 <Block Type="BNOT" ID="8" X="200" Y="100" Operand="BNOT_01" VisiblePins="In Out" HideDesc="false"/>
-<IRef ID="9" X="60" Y="200" Operand="PumpRun" HideDesc="false"/>
 <Block Type="BAND" ID="10" X="360" Y="120" Operand="BAND_01" VisiblePins="In1 In2 In3 Out" HideDesc="false"/>
 <Block Type="TONR" ID="11" X="520" Y="120" Operand="StartDelay" VisiblePins="TimerEnable PRE DN ACC" HideDesc="false"/>
 <Block Type="OSRI" ID="12" X="700" Y="120" Operand="OSRI_01" VisiblePins="InputBit OutputBit" HideDesc="false"/>
-<ORef ID="13" X="860" Y="120" Operand="Started" HideDesc="false"/>
 <JSR ID="14" X="700" Y="260" Routine="Totals"/>
 <Wire FromID="7" ToID="8" ToParam="In"/>
 <Wire FromID="8" FromParam="Out" ToID="10" ToParam="In1"/>

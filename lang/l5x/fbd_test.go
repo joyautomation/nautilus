@@ -3,6 +3,7 @@ package l5x
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -518,6 +519,36 @@ func TestFBDDrawsTheOriginalNotTheTestEdits(t *testing.T) {
 		}
 		if r := f.Controller.Programs[0].Routines[0]; !strings.Contains(string(r.TestEditsRaw), "Edited") {
 			t.Errorf("%s: the test edits are not kept", name)
+		}
+	}
+}
+
+// The fixture stays importable into Logix Designer, which refuses a sheet
+// whose elements are out of ITS order — grouped by kind, not by place on
+// the sheet (XMLSrv_E_ELEMENT_OUT_OF_ORDER; found on the Echo VM): IRef,
+// ORef, ICon, OCon, the blocks, the wires, then text boxes.
+func TestFixtureSheetsAreInStudioOrder(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rank := map[string]int{"Description": 0, "IRef": 1, "ORef": 2, "ICon": 3, "OCon": 4, "Block": 5, "AddOnInstruction": 6, "JSR": 7, "Wire": 8, "FeedbackWire": 9, "TextBox": 10}
+	sheets := regexp.MustCompile(`(?s)<Sheet Number="\d+">(.*?)</Sheet>`).FindAllStringSubmatch(string(raw), -1)
+	if len(sheets) == 0 {
+		t.Fatal("no sheets")
+	}
+	el := regexp.MustCompile(`(?m)^<(\w+)\b`)
+	for i, sh := range sheets {
+		last := -1
+		for _, m := range el.FindAllStringSubmatch(sh[1], -1) {
+			r, known := rank[m[1]]
+			if !known {
+				continue // a TextBox's own <Text> child
+			}
+			if r < last {
+				t.Errorf("sheet %d: <%s> after a later kind: Logix Designer refuses it", i+1, m[1])
+			}
+			last = r
 		}
 	}
 }
