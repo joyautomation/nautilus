@@ -55,6 +55,11 @@ type Model struct {
 	// and locals, not controller tags, so the diagram offers no live tag
 	// actions (Toggle Bit, Set Live Value, Force) on them.
 	Block bool `json:"block,omitempty"`
+	// Scope is where the diagram's names resolve, for a diagram that is
+	// not nautilus source: "Program:MainProgram" or "AOI:Valve" on a Logix
+	// FBD routine (lang/l5x), in Logix's own notation, as ld.Rung.Scope.
+	// Empty for a .fbd file.
+	Scope string `json:"scope,omitempty"`
 }
 
 // Network is one numbered network of the body. Implicit marks the

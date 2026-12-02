@@ -46,6 +46,9 @@ Usage:
                                        "naut ld graph" emits for a .ld
                                        file, so the ladder preview and the
                                        revision diff work on Logix rungs.
+                                       A routine written in FBD emits the
+                                       shape "naut fbd graph" emits, one
+                                       network per sheet.
                                        "-" reads the export from stdin,
                                        which is how the diff graphs a git
                                        revision. -aois includes the
@@ -466,7 +469,9 @@ func runLogixGraph(args []string) int {
 	if fs.NArg() == 2 {
 		routine = fs.Arg(1)
 	}
-	m, err := l5x.Ladder(f, l5x.LadderOptions{Routine: routine, AOIs: *aois})
+	// An FBD routine draws as the FBD model, which the extension renders
+	// in the FBD preview; everything else as the ladder model.
+	m, err := l5x.Draw(f, l5x.LadderOptions{Routine: routine, AOIs: *aois})
 	if err != nil {
 		_ = enc.Encode(map[string]string{"error": err.Error()})
 		return 1

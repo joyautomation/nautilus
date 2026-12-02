@@ -262,6 +262,9 @@ type Routine struct {
 	Rungs       []Rung
 	Text        string
 	Raw         []byte
+	// TestEditsRaw is the body's pending test edits (OnlineEditType
+	// "TestEdits"), nil when there are none. Raw stays the original.
+	TestEditsRaw []byte
 	// Owner is the program or AOI the routine belongs to.
 	Owner string
 	Line  int // 1-based line of <Routine> in the source
@@ -736,8 +739,20 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 				// FBD and SFC bodies are kept verbatim rather than
 				// dropped: modelling them is future work, losing them
 				// silently would not be.
+				//
+				// A routine with pending test edits carries its body twice,
+				// OnlineEditType "Original" and "TestEdits". The controller
+				// runs the original unless edits are being tested, so Raw is
+				// the original and the test edits wait in TestEditsRaw.
 				raw, err := rawElement(dec, se)
-				r.Raw = raw
+				if attr(se, "OnlineEditType") == "TestEdits" {
+					r.TestEditsRaw = raw
+					if r.Raw == nil {
+						r.Raw = raw // until (unless) an original follows
+					}
+				} else {
+					r.Raw = raw
+				}
 				return err
 			}
 		})
