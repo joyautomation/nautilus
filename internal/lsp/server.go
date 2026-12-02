@@ -13,6 +13,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // Version is stamped into serverInfo so `naut lsp` and the extension
@@ -458,7 +459,7 @@ func symbolHover(an *analysis, sym *Symbol) string {
 }
 
 // inCommentOrString reports whether the byte offset off of text sits inside
-// a (* block *) comment (nested per IEC 61131-3 3rd edition), a // line
+// a (* block *) or /* block */ comment (nested per IEC 61131-3 3rd edition), a // line
 // comment, or a 'string' / "string" literal. It scans with the same rules as
 // identOccurrences. A comment or string closed before off does not count; an
 // unclosed one runs to the cursor.
@@ -467,24 +468,12 @@ func inCommentOrString(text string, off int) bool {
 	for i := 0; i < off; {
 		c := text[i]
 		switch {
-		case c == '(' && i+1 < len(text) && text[i+1] == '*':
-			depth := 1
-			i += 2
-			for depth > 0 {
-				if i >= off {
-					return true
-				}
-				switch {
-				case text[i] == '(' && i+1 < len(text) && text[i+1] == '*':
-					depth++
-					i += 2
-				case text[i] == '*' && i+1 < len(text) && text[i+1] == ')':
-					depth--
-					i += 2
-				default:
-					i++
-				}
+		case st.BlockCommentOpens(text, i):
+			end, ok := st.BlockCommentEnd(text, i)
+			if !ok || end > off {
+				return true
 			}
+			i = end
 		case c == '/' && i+1 < len(text) && text[i+1] == '/':
 			end := strings.IndexByte(text[i:], '\n')
 			if end < 0 || i+end >= off {

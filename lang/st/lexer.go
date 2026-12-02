@@ -140,7 +140,7 @@ func (l *Lexer) skipWhitespaceAndComments() {
 			l.pos++
 			l.line++
 			l.col = 1
-		} else if ch == '(' && l.peek(1) == '*' {
+		} else if BlockCommentOpens(l.input, l.pos) {
 			l.skipBlockComment()
 		} else if ch == '/' && l.peek(1) == '/' {
 			// Line comment // ...
@@ -153,48 +153,76 @@ func (l *Lexer) skipWhitespaceAndComments() {
 	}
 }
 
-// skipBlockComment consumes a (possibly nested) "(* ... *)" block comment,
-// with l.pos positioned at its opening "(". IEC 61131-3 3rd edition allows
-// block comments to nest, so every "(*" seen while already inside a
-// comment bumps a depth counter and only its matching "*)" pops it — a
-// stray "*)" that closes an inner comment no longer spills the rest of the
-// outer comment's text out as code (the bug this fixes). Scanning here is
-// raw byte matching: it never special-cases string quotes, matching how
-// real ST tooling treats comment bodies (a "(*" or "*)" inside a string
-// literal is never reached from here in the first place — string tokens
-// are only ever scanned from the top-level dispatch in lex(), not from
-// inside a comment).
+// skipBlockComment consumes a block comment — "(* ... *)" or "/* ... */",
+// possibly nested (BlockCommentEnd) — with l.pos at its opening "(" or
+// "/". Scanning is raw byte matching: it never special-cases string
+// quotes, matching how real ST tooling treats comment bodies (a "(*" or
+// "*/" inside a string literal is never reached from here in the first
+// place — string tokens are only ever scanned from the top-level dispatch
+// in lex(), not from inside a comment).
 //
-// If EOF is reached before depth returns to zero, a LexError is recorded
-// pointing at the outermost "(*" — the position that IEC nesting still
-// considers open — not whatever nested "(*" was scanned last.
+// If EOF is reached before the comment closes, a LexError is recorded
+// pointing at the outermost opener — the position that IEC nesting still
+// considers open — not whatever nested opener was scanned last.
 func (l *Lexer) skipBlockComment() {
 	openLine, openCol := l.line, l.col
-	depth := 1
-	l.advance(2) // consume the outermost "(*"
-	for l.pos < len(l.input) {
-		switch {
-		case l.input[l.pos] == '(' && l.peek(1) == '*':
-			depth++
-			l.advance(2)
-		case l.input[l.pos] == '*' && l.peek(1) == ')':
-			depth--
-			l.advance(2)
-			if depth == 0 {
-				return
-			}
-		case l.input[l.pos] == '\n':
+	end, ok := BlockCommentEnd(l.input, l.pos)
+	for l.pos < end {
+		if l.input[l.pos] == '\n' {
 			l.line++
 			l.col = 1
 			l.pos++
+			continue
+		}
+		l.advance(1)
+	}
+	if !ok {
+		l.errs = append(l.errs, LexError{
+			Pos: Pos{Line: openLine, Col: openCol},
+			Msg: "unterminated block comment opened",
+		})
+	}
+}
+
+// BlockCommentOpens reports whether a block comment opens at s[i]: "(*",
+// or "/*" — IEC 61131-3 3rd edition has both (Logix ST writes the
+// second).
+func BlockCommentOpens(s string, i int) bool {
+	return i+1 < len(s) && (s[i] == '(' || s[i] == '/') && s[i+1] == '*'
+}
+
+// BlockCommentEnd reports where the block comment opening at s[i] ends:
+// end is the index just past its closer. Comments nest the way IEC
+// 61131-3 3rd edition nests them, each with its own pair: inside
+// "(* ... *)" another "(*" opens a deeper level and only its "*)" closes
+// it, and the same for "/* ... */"; the other pair's delimiters are plain
+// text there. ok is false when s ends with the comment still open; end is
+// then len(s). For the lexer and every scanner that skips comments
+// without lexing (the comment strippers, the LSP's), so all of them agree
+// where a comment stops.
+func BlockCommentEnd(s string, i int) (end int, ok bool) {
+	opener := s[i]
+	closer := byte(')')
+	if opener == '/' {
+		closer = '/'
+	}
+	depth := 1
+	for j := i + 2; j+1 < len(s); {
+		switch {
+		case s[j] == opener && s[j+1] == '*':
+			depth++
+			j += 2
+		case s[j] == '*' && s[j+1] == closer:
+			depth--
+			j += 2
+			if depth == 0 {
+				return j, true
+			}
 		default:
-			l.advance(1)
+			j++
 		}
 	}
-	l.errs = append(l.errs, LexError{
-		Pos: Pos{Line: openLine, Col: openCol},
-		Msg: "unterminated block comment opened",
-	})
+	return len(s), false
 }
 
 // lexString scans a character string literal, l.pos at its opening quote:

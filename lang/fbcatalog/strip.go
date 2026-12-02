@@ -3,7 +3,8 @@ package fbcatalog
 import "github.com/joyautomation/nautilus/lang/st"
 
 // StripComments returns src with every comment's body blanked to spaces —
-// `(* ... *)` block comments (which nest) and `//` line comments — leaving
+// `(* ... *)` and `/* ... */` block comments (which nest) and `//` line
+// comments — leaving
 // line and column positions untouched: the result has exactly the same
 // length and line count as src. String literals ('...' and "...") are
 // skipped whole, ending where lang/st's lexer ends them (st.StringEnd), so
@@ -25,25 +26,13 @@ func StripComments(src string) string {
 				out[i] = ' '
 				i++
 			}
-		case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-			depth := 1
-			out[i], out[i+1] = ' ', ' '
-			i += 2
-			for i < len(out) && depth > 0 {
-				switch {
-				case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-					depth++
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '*' && i+1 < len(out) && out[i+1] == ')':
-					depth--
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '\n':
-					i++ // keep newlines so line numbers stay aligned
-				default:
+		case st.BlockCommentOpens(src, i):
+			// A block comment, (* … *) or /* … */, nested per IEC
+			// (st.BlockCommentEnd); newlines stay so lines stay aligned.
+			end, _ := st.BlockCommentEnd(src, i)
+			for ; i < end; i++ {
+				if out[i] != '\n' {
 					out[i] = ' '
-					i++
 				}
 			}
 		default:

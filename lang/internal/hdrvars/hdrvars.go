@@ -11,6 +11,7 @@
 package hdrvars
 
 import (
+	"github.com/joyautomation/nautilus/lang/st"
 	"regexp"
 	"strings"
 )
@@ -167,7 +168,7 @@ func DeleteSpan(line, name string) (col, endCol int, whole, ok bool) {
 }
 
 // StripComments blanks every comment body to spaces — nested `(* … *)`
-// and `//` — preserving line and column positions; string literals are
+// and `/* … */`, and `//` — preserving line and column positions; string literals are
 // skipped whole. (Same algorithm as lang/fbd's and lang/ld's local copies.)
 func StripComments(src string) string {
 	out := []byte(src)
@@ -187,25 +188,13 @@ func StripComments(src string) string {
 				out[i] = ' '
 				i++
 			}
-		case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-			depth := 1
-			out[i], out[i+1] = ' ', ' '
-			i += 2
-			for i < len(out) && depth > 0 {
-				switch {
-				case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-					depth++
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '*' && i+1 < len(out) && out[i+1] == ')':
-					depth--
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '\n':
-					i++
-				default:
+		case st.BlockCommentOpens(src, i):
+			// A block comment, (* … *) or /* … */, nested per IEC
+			// (st.BlockCommentEnd); newlines stay so lines stay aligned.
+			end, _ := st.BlockCommentEnd(src, i)
+			for ; i < end; i++ {
+				if out[i] != '\n' {
 					out[i] = ' '
-					i++
 				}
 			}
 		default:

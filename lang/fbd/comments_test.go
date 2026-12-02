@@ -166,3 +166,32 @@ END_PROGRAM`
 	}
 	run(t, src, map[string]ir.Value{"Run": ir.BoolVal(false)})
 }
+
+// A /* … */ comment is a comment to the structural scans too: its FBD /
+// END_FBD lines are not block boundaries and its VAR text declares nothing.
+func TestSlashStarCommentDoesNotTripStructuralScans(t *testing.T) {
+	src := `PROGRAM Main
+/* example:
+VAR_EXTERNAL Ghost : BOOL; END_VAR
+FBD
+END_FBD */
+VAR_EXTERNAL Raw : REAL; Eng : REAL; END_VAR
+FBD
+  Eng := MUL(Raw, 2.0) /* scale */
+END_FBD
+END_PROGRAM`
+	blocks, err := splitBlocks(src)
+	if err != nil || len(blocks) != 1 {
+		t.Fatalf("splitBlocks = %v, %v; want one real block", blocks, err)
+	}
+	if declaredNames(src)["ghost"] {
+		t.Errorf("a declaration inside /* */ was read as real")
+	}
+	out, err := Transpile(src)
+	if err != nil {
+		t.Fatalf("transpile: %v", err)
+	}
+	if _, err := st.Parse(out); err != nil {
+		t.Fatalf("transpiled output does not parse: %v\n%s", err, out)
+	}
+}
