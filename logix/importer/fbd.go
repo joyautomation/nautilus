@@ -1135,8 +1135,8 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 	if !fl.rt.im.declareFound(fl.rt.sc, fl.rt.p, f, "") {
 		fl.refuse("instance %s has no nautilus declaration", el.Operand)
 	}
-	if f.alias != nil {
-		panic(fbdRefusal{reason: f.alias.Error(), kind: "operand: " + f.alias.reason})
+	if f.refused != nil {
+		panic(fbdRefusal{reason: f.refused.Error(), kind: "operand: " + f.refused.reason})
 	}
 	if fl.mentioned(el.Operand, el.Operand) {
 		fl.refuse("%s %s: other logic names the instance, whose state this call keeps", a.Name, el.Operand)

@@ -177,8 +177,8 @@ func (rt *routine) copyOperand(m, a string) (copyOp, *refusal) {
 	if f == nil {
 		return copyOp{}, refuse("undefined", "tag %s is not in scope", base)
 	}
-	if f.alias != nil {
-		return copyOp{}, f.alias
+	if f.refused != nil {
+		return copyOp{}, f.refused
 	}
 	dtype, dims := f.dtype, f.dims
 	path, rest := base, a[len(base):]

@@ -198,13 +198,16 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 			return nil, err
 		}
 	}
+	// The FBs' structured initializers go before the FUNCTION signatures:
+	// a FUNCTION local of an FB type starts as a copy of the instance its
+	// declaration builds, which needs the FB's own initializers applied.
+	if err := l.runDeferredInits(); err != nil {
+		return nil, err
+	}
 	for _, fd := range prog.FuncDecls {
 		if err := populateFuncSignature(fd, inFileFuncs[fd.Name], l); err != nil {
 			return nil, err
 		}
-	}
-	if err := l.runDeferredInits(); err != nil {
-		return nil, err
 	}
 
 	// Keep the resolved TYPE table on the program. The VM never reads it —
@@ -941,6 +944,14 @@ func (l *lowerer) collectType(td TypeDecl, done map[string]bool, chain []string)
 			if err != nil {
 				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q: %w", td.Name, f.Name, err))
 			}
+			if _, ok := f.Initial.(*StructInit); ok {
+				// A (Name := ...) list folds over the member type's own
+				// members, so that TYPE is resolved first, wherever it is
+				// declared.
+				if err := l.collectMemberType(f, ft, done, chain); err != nil {
+					return err
+				}
+			}
 			init, err := l.fieldInit(f, ft)
 			if err != nil {
 				return errAt(f.Pos, fmt.Errorf("TYPE %s field %q initial: %w", td.Name, f.Name, err))
@@ -956,6 +967,49 @@ func (l *lowerer) collectType(td TypeDecl, done map[string]bool, chain []string)
 		*t = *resolved
 	}
 	done[td.Name] = true
+	return nil
+}
+
+// collectMemberType resolves every STRUCT TYPE a member's structured
+// initializer folds over: the member's type and each structure it holds
+// by value, through arrays, at any depth, wherever this file declares
+// them. A structure that holds itself is a cycle.
+func (l *lowerer) collectMemberType(f VarDecl, ft *ir.Type, done map[string]bool, chain []string) error {
+	return l.collectHeld(f, ft, done, chain, map[*ir.Type]bool{})
+}
+
+func (l *lowerer) collectHeld(f VarDecl, ft *ir.Type, done map[string]bool, chain []string, seen map[*ir.Type]bool) error {
+	switch {
+	case ft == nil:
+		return nil
+	case ft.Kind == ir.TypeArray:
+		return l.collectHeld(f, ft.Elem, done, chain, seen)
+	case ft.Kind != ir.TypeStruct || seen[ft]:
+		return nil
+	}
+	seen[ft] = true
+	for _, td := range l.prog.TypeDecls {
+		if l.types[td.Name] != ft || done[td.Name] {
+			continue
+		}
+		for _, c := range chain {
+			if c == td.Name {
+				return errAt(f.Pos, fmt.Errorf("TYPE %s: a STRUCT cannot hold itself: %s", chain[0], strings.Join(append(chain, td.Name), " -> ")))
+			}
+		}
+		if err := l.collectType(td, done, chain); err != nil {
+			return err
+		}
+		break
+	}
+	if ft.Struct == nil {
+		return nil
+	}
+	for _, m := range ft.Struct.Fields {
+		if err := l.collectHeld(f, m.Type, done, chain, seen); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1099,6 +1153,12 @@ func (l *lowerer) fieldInit(f VarDecl, ft *ir.Type) (ir.Value, error) {
 	}
 	if ft.Kind == ir.TypeFB {
 		return ir.Value{}, fmt.Errorf("a function-block member takes no initial value")
+	}
+	if containsFB(ft) {
+		// The TYPEs resolve before the blocks' signatures, so an instance
+		// built here would be an empty shell. A variable of the structure
+		// takes the initializer instead.
+		return ir.Value{}, fmt.Errorf("a member holding a function-block instance takes no initial value; give it where a variable of %s is declared", ft)
 	}
 	v, err := l.constValue(f.Initial, ft)
 	if err != nil {
