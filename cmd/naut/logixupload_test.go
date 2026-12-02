@@ -197,3 +197,23 @@ func TestLogixServeUploadsFromTheProjectsController(t *testing.T) {
 		t.Errorf("uploaded from %v, want the project's comm path", got)
 	}
 }
+
+// `naut logix serve`'s page is the facade's gateway page: it never shows
+// the runtime dashboard's logic-execute or scan figures, which here would
+// describe this machine and not the controller.
+func TestLogixServePageMakesNoScanClaims(t *testing.T) {
+	host, port, _ := emulateSpec(t, moduleIOController())
+	t.Setenv("NAUTILUS_TOKEN", "")
+	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms")
+	defer stopServers(t)
+	res, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	page := strings.ToLower(string(b))
+	if !strings.Contains(page, "logix gateway") || strings.Contains(page, "logic execute") || strings.Contains(page, "scan diagnostics") {
+		t.Errorf("GET /: %d, gateway=%v, logic execute=%v", res.StatusCode, strings.Contains(page, "logix gateway"), strings.Contains(page, "logic execute"))
+	}
+}

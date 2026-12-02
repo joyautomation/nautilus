@@ -453,6 +453,7 @@ type driverStats struct {
 	reconnects uint64
 	sinceMs    int64 // ms epoch of the last connect/disconnect transition
 	lastPollMs int64 // ms epoch of the last successful poll
+	lastPollUs int64 // how long the last successful poll's reads took (µs)
 }
 
 // Health reports connection state and poll-loop counters for diagnostics and
@@ -472,6 +473,10 @@ type Health struct {
 	Reconnects uint64 `json:"reconnects"` // transport reconnects
 	SinceMs    int64  `json:"sinceMs"`    // last connect/disconnect (epoch ms)
 	LastPollMs int64  `json:"lastPollMs"` // last successful poll (epoch ms)
+	// LastPollUs is how long the last successful poll cycle's reads took,
+	// request to answer: the controller's EtherNet/IP read latency as this
+	// driver sees it, not anything about the controller's own scan.
+	LastPollUs int64 `json:"lastPollUs"`
 	// Primed: every scan class has completed a poll since this connection
 	// came up — the snapshot holds a whole read, not the first part of one.
 	// A tag that failed its read does not hold this back.
@@ -494,6 +499,7 @@ func (d *Driver) Health() Health {
 		Reconnects: d.stats.reconnects,
 		SinceMs:    d.stats.sinceMs,
 		LastPollMs: d.stats.lastPollMs,
+		LastPollUs: d.stats.lastPollUs,
 	}
 	if d.lastErr != nil {
 		h.LastError = d.lastErr.Error()
@@ -1266,11 +1272,13 @@ func (d *Driver) serve(ctx context.Context, sess *session) {
 // pollClass reads one scan class's bindings and refreshes the snapshot.
 // Returns false when the connection is broken.
 func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBinding) (ok bool) {
+	started := time.Now()
 	defer func() {
 		d.mu.Lock()
 		if ok {
 			d.stats.polls++
 			d.stats.lastPollMs = time.Now().UnixMilli()
+			d.stats.lastPollUs = time.Since(started).Microseconds()
 		} else {
 			d.stats.pollErrors++
 		}
