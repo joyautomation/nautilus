@@ -30,7 +30,9 @@ export type FbdNode = {
 /** One numbered network of the body (lang/fbd Model.Networks). */
 export type FbdNetwork = { number: number; title?: string; line?: number; implicit?: boolean };
 /** A network's band on the canvas: header + the region its logic occupies. */
-export type NetFrame = FbdNetwork & { id: string; x: number; y: number; w: number; h: number };
+/** A network's band: its frame, and `top`, where its content starts (the
+ * origin a relative layout's positions count from). */
+export type NetFrame = FbdNetwork & { id: string; x: number; y: number; w: number; h: number; top: number };
 export type FbdEdge = {
   from: string;
   fromPin?: string;
@@ -73,6 +75,11 @@ export type FbdModel = {
   /** Where the names resolve on a Logix FBD routine ("Program:Main",
    * "AOI:Valve"): live values go through resolveScoped. Absent on .fbd. */
   scope?: string;
+  /** Pinned positions count from each node's network: x from the
+   * diagram's left edge, y from the top of the network's content (the
+   * `(* @layout relative` block; an FBD routine imported from Logix,
+   * whose sheets each have their own coordinates). */
+  layoutRelative?: boolean;
 };
 
 /** Arrays always arrays: an older CLI (or saved webview state) can carry
@@ -240,6 +247,11 @@ export function layout(model: FbdModel): {
   }
 
   let bandTop = PAD;
+  // A relative layout counts each pinned position from its network's
+  // content top (netTop); without networks the diagram is one network
+  // whose content starts at PAD.
+  const relative = !!model.layoutRelative;
+  const netTop = new Map<number, number>();
   const placeBand = (bi: number) => {
     for (const c of notesFor.get(bi) ?? []) {
       c.x = PAD;
@@ -266,11 +278,26 @@ export function layout(model: FbdModel): {
       const top = bandTop;
       bandTop += NET_HEAD_H + 10;
       const start = bandTop;
-      bands.forEach((_, bi) => bandNet[bi] === nw.number && placeBand(bi));
+      netTop.set(nw.number, start);
+      if (relative) {
+        // The network's pinned elements sit at their own coordinates:
+        // the band's auto-placed rest goes below them, and a band with
+        // nothing left to place takes no room of its own.
+        const own = placed.filter((n) => (n.net ?? 1) === nw.number && pinned.has(n.id));
+        const bottom = Math.max(0, ...own.map((n) => pinned.get(n.id)!.y + n.h));
+        if (own.length) bandTop = start + bottom + BAND_GAP;
+        bands.forEach((band, bi) => {
+          if (bandNet[bi] !== nw.number) return;
+          if (band.some((n) => !pinned.has(n.id))) placeBand(bi);
+          else (notesFor.get(bi) ?? []).forEach(placeNote);
+        });
+      } else {
+        bands.forEach((_, bi) => bandNet[bi] === nw.number && placeBand(bi));
+      }
       if (bandTop !== start) bandTop -= BAND_GAP - 12;
       trailing.filter((c) => (c.net ?? 1) === nw.number).forEach(placeNote);
       if (bandTop === start) bandTop += NET_EMPTY_H; // an empty network still shows
-      frames.push({ ...nw, id: 'n:' + nw.number, x: PAD - 14, y: top, w: 0, h: bandTop - top });
+      frames.push({ ...nw, id: 'n:' + nw.number, x: PAD - 14, y: top, w: 0, h: bandTop - top, top: start });
       bandTop += NET_GAP;
     }
     // Anything of a network the list does not name (a stale model) still lands.
@@ -283,7 +310,7 @@ export function layout(model: FbdModel): {
     const p = pinned.get(n.id);
     if (p) {
       n.x = p.x;
-      n.y = p.y;
+      n.y = p.y + (relative ? netTop.get(n.net ?? 1) ?? PAD : 0);
     }
   }
 
@@ -307,9 +334,11 @@ export function layout(model: FbdModel): {
   if (frames.length) {
     // One width for every band: the widest network's logic (auto-placed
     // nodes only — a pinned node can sit anywhere).
+    // A relative layout's pinned nodes are the sheet's own drawing: the
+    // frame holds them too.
     const right = Math.max(
       340,
-      ...placed.filter((n) => !pinned.has(n.id) && !n.ghost).map((n) => n.x + n.w + 14)
+      ...placed.filter((n) => (relative || !pinned.has(n.id)) && !n.ghost).map((n) => n.x + n.w + 14)
     );
     for (const f of frames) f.w = right - f.x;
   }
@@ -365,4 +394,25 @@ function layoutBand(
     x += colW[ci] + COL_GAP;
   });
   return bandH;
+}
+
+/** The positions to store for a setLayout: the diagram coordinates a drag
+ * or a placement produced, made relative to each node's network when the
+ * model's layout is (FbdModel.layoutRelative), counted the way layout()
+ * draws them back. A node the model does not have yet (a ghost chip being
+ * created) counts from network 1, as a ghost is drawn. */
+export function storedLayout(
+  model: FbdModel,
+  frames: NetFrame[],
+  entries: { node: string; x: number; y: number }[]
+): { node: string; x: number; y: number }[] {
+  if (!model.layoutRelative) return entries;
+  const net = new Map(model.nodes.map((n) => [n.id, n.net ?? 1]));
+  return entries.map((e) => {
+    // As layout() draws it: a node's own network, a ghost chip (which
+    // has none) network 1, and PAD when that network has no frame.
+    const n = net.get(e.node) ?? 1;
+    const top = frames.find((fr) => fr.number === n)?.top ?? PAD;
+    return { ...e, y: e.y - top };
+  });
 }
