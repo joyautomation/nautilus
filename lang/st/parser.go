@@ -457,7 +457,7 @@ func (p *Parser) parseVarDecl() (*VarDecl, error) {
 	var init Expression
 	if p.peek().Type == TokenAssign {
 		p.advance()
-		init, err = p.parseExpression()
+		init, err = p.parseInitial()
 		if err != nil {
 			return nil, fmt.Errorf("var decl initial: %w", err)
 		}
@@ -502,6 +502,42 @@ func (p *Parser) drainPending() (*VarDecl, bool) {
 }
 
 // ─── Type expressions ───────────────────────────────────────────────────────
+
+// parseInitial reads a declaration's initial value: an expression, or a
+// structured initialization `(Name := value, ...)` — told apart from a
+// parenthesized expression by its `Name :=` head.
+func (p *Parser) parseInitial() (Expression, error) {
+	if p.peek().Type == TokenLParen && p.peekAt(1).Type == TokenIdent && p.peekAt(2).Type == TokenAssign {
+		return p.parseStructInit()
+	}
+	return p.parseExpression()
+}
+
+func (p *Parser) parseStructInit() (*StructInit, error) {
+	open := p.advance() // (
+	si := &StructInit{Pos: tokPos(open)}
+	for {
+		name, err := p.expect(TokenIdent)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokenAssign); err != nil {
+			return nil, err
+		}
+		v, err := p.parseInitial()
+		if err != nil {
+			return nil, err
+		}
+		si.Fields = append(si.Fields, FieldInit{Name: name.Literal, Value: v, Pos: tokPos(name)})
+		if !p.match(TokenComma) {
+			break
+		}
+	}
+	if _, err := p.expect(TokenRParen); err != nil {
+		return nil, err
+	}
+	return si, nil
+}
 
 func (p *Parser) parseTypeExpr() (TypeExpr, error) {
 	switch p.peek().Type {

@@ -897,6 +897,75 @@ func (l *lowerer) memberOrigin(td TypeDecl, member string) string {
 	return td.Name
 }
 
+// structInit folds a structured initialization (IEC 61131-3: `t : TON
+// := (PT := T#5S);`) to the instance or structure it starts as. A
+// function block takes its inputs and outputs (an output too: a latch
+// can start set); its internals are its own business. Members the list
+// leaves out start at their declared initial value, or zero.
+func (l *lowerer) structInit(si *StructInit, t *ir.Type) (ir.Value, error) {
+	seen := map[string]bool{}
+	member := func(f FieldInit) error {
+		k := strings.ToLower(f.Name)
+		if seen[k] {
+			return errNode(si, fmt.Errorf("%s is given twice", f.Name))
+		}
+		seen[k] = true
+		return nil
+	}
+	switch {
+	case t != nil && t.Kind == ir.TypeFB && t.FB != nil:
+		inst := ir.NewFBInstance(t.FB)
+		all := t.FB.AllSlots()
+		pins := len(t.FB.Inputs) + len(t.FB.Outputs)
+		for _, f := range si.Fields {
+			if err := member(f); err != nil {
+				return ir.Value{}, err
+			}
+			i := -1
+			for j, s := range all {
+				if strings.EqualFold(s.Name, f.Name) {
+					i = j
+				}
+			}
+			if i < 0 {
+				return ir.Value{}, errNode(si, fmt.Errorf("%s has no input or output %s", t.FB.Name, f.Name))
+			}
+			if i >= pins {
+				return ir.Value{}, errNode(si, fmt.Errorf("%s.%s is not an input or an output: only those take an initial value", t.FB.Name, f.Name))
+			}
+			v, err := l.constValue(f.Value, all[i].Type)
+			if err != nil {
+				return ir.Value{}, fmt.Errorf("%s: %w", f.Name, err)
+			}
+			inst.Slots[i] = v
+		}
+		return ir.Value{Kind: ir.TypeFB, FB: inst}, nil
+	case t != nil && t.Kind == ir.TypeStruct && t.Struct != nil:
+		v := ir.Zero(t)
+		for _, f := range si.Fields {
+			if err := member(f); err != nil {
+				return ir.Value{}, err
+			}
+			i := -1
+			for j, fld := range t.Struct.Fields {
+				if strings.EqualFold(fld.Name, f.Name) {
+					i = j
+				}
+			}
+			if i < 0 {
+				return ir.Value{}, errNode(si, fmt.Errorf("%s has no member %s", t, f.Name))
+			}
+			fv, err := l.constValue(f.Value, t.Struct.Fields[i].Type)
+			if err != nil {
+				return ir.Value{}, fmt.Errorf("%s: %w", f.Name, err)
+			}
+			v.Fld[i] = fv
+		}
+		return v, nil
+	}
+	return ir.Value{}, errNode(si, fmt.Errorf("a (Name := …) initial value is for a function block instance or a STRUCT, not a %s", t))
+}
+
 // fieldInit folds a STRUCT member's declared initial value (`Temp : REAL :=
 // 72.5;`) to a Value of the member's type, or returns the zero Value (no
 // initial: the member takes the default of its type) when it has none.
@@ -1106,6 +1175,9 @@ func evalConstValue(e Expression, t *ir.Type) (ir.Value, error) {
 // else — a named constant, an enumeration member, arithmetic on constants
 // (`N_TANKS * 2`) — is lowered and must fold to a constant.
 func (l *lowerer) constValue(e Expression, t *ir.Type) (ir.Value, error) {
+	if si, ok := e.(*StructInit); ok {
+		return l.structInit(si, t)
+	}
 	l.warnIntLiteralAsTime(e, t, "initial value")
 	if t == nil || t.Enum == nil {
 		if v, err := evalConstValue(e, t); err == nil {

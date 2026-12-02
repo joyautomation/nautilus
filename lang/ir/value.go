@@ -80,6 +80,19 @@ func CopyValue(v Value) Value {
 			out.Fld[i] = CopyValue(f)
 		}
 		return out
+	case TypeFB:
+		// An instance is state that runs: a declared initial instance
+		// (`t : TON := (PT := T#5S)`) must start every frame as a copy of
+		// its own, never one instance shared by all.
+		if v.FB == nil {
+			return v
+		}
+		out := v
+		out.FB = &FBInstance{Def: v.FB.Def, Slots: make([]Value, len(v.FB.Slots))}
+		for i, s := range v.FB.Slots {
+			out.FB.Slots[i] = CopyValue(s)
+		}
+		return out
 	}
 	return v
 }
