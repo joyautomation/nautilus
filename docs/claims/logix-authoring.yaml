@@ -1030,6 +1030,7 @@ claims:
       - go ./logix/writer TestFBDNoLayoutOpChangesALiteralsForm
       - go ./logix/writer TestFBDLiteralRefOpChangesTheForm
       - go ./lang/fbd TestLiteralRefsFollowSemanticOps
+      - go ./logix/writer TestFBDLegacyImportGetsItsListOnTheFirstEdit
       - go ./logix/fbdmap TestTableIsWholeBothWays
       - go ./lang/fbd TestModelListsWiresAndEveryPlacement
       - go ./internal/lsp TestLogixRulesCheckAnFBDProgram

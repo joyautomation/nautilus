@@ -306,6 +306,17 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 	for id := range b.refs {
 		b.m.LiteralRefs[id] = true
 	}
+	if !b.refsFound && b.layoutRelative {
+		// Imported before the list existed: the import placed exactly the
+		// literals Studio drew as IRefs, so those are its list. The next
+		// edit writes it (ApplyEdit), after which positions are only that.
+		b.refsLegacy = true
+		for _, n := range b.m.Nodes {
+			if n.Kind == "input" && n.Src != nil && n.X != nil && strings.HasPrefix(n.ID, "k:") {
+				b.m.LiteralRefs[n.ID] = true
+			}
+		}
+	}
 	b.m.Placed = map[string][2]int{}
 	for id, e := range b.layout {
 		b.m.Placed[id] = [2]int{e.x, e.y}
@@ -367,6 +378,8 @@ type modelBuilder struct {
 	refs               map[string]bool
 	refsStart, refsEnd int
 	refsFound          bool
+	refsLegacy         bool           // no list, a relative layout: imported before the list (its placed literals were its IRefs)
+	refsWritten        bool           // an edit wrote the list
 	openSeq            int            // `_` open pins seen so far (openChip)
 	comments           []commentRun   // full-line // comment runs in the body
 	curNet             int            // network of the statement being built (explicit networks only)

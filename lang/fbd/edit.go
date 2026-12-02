@@ -96,6 +96,14 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 		return nil, err
 	}
 	edits, err := b.applyOp(op)
+	if err == nil && len(edits) > 0 && b.refsLegacy && !b.refsWritten {
+		// Imported before the literal-refs list: this edit writes it, from
+		// the placed literals as they were, before a drag or an auto
+		// layout could change which literals are placed (literalrefs.go).
+		if lay, lerr := b.writeLiteralRefs(b.m.LiteralRefs); lerr == nil {
+			edits = append(edits, lay...)
+		}
+	}
 	if err != nil || len(edits) == 0 || !b.literalKeysMigrated {
 		return edits, err
 	}

@@ -94,6 +94,7 @@ func (b *modelBuilder) endFBDLine() int {
 // END_FBD line (so it lands ahead of a @layout block an edit may rewrite
 // in the same batch, never at the same position).
 func (b *modelBuilder) writeLiteralRefs(refs map[string]bool) ([]TextEdit, error) {
+	b.refsWritten = true
 	text := renderLiteralRefs(refs)
 	if b.refsFound {
 		return []TextEdit{{Line: b.refsStart, Col: 1, EndLine: b.refsEnd + 1, EndCol: 1, NewText: text}}, nil
@@ -109,12 +110,12 @@ func (b *modelBuilder) writeLiteralRefs(refs map[string]bool) ([]TextEdit, error
 // remapLiteralRefs rewrites the listed ids as remapLayout rewrites the
 // layout's: a renamed consumer's literal stays listed, a removed one goes.
 func (b *modelBuilder) remapLiteralRefs(rewrite func(id string) (string, bool)) []TextEdit {
-	if !b.refsFound {
+	if !b.refsFound && !b.refsLegacy {
 		return nil
 	}
 	changed := false
 	refs := map[string]bool{}
-	for id := range b.refs {
+	for id := range b.m.LiteralRefs { // the list, or a legacy file's placed literals
 		nid, keep := rewrite(id)
 		if !keep || nid != id {
 			changed = true
