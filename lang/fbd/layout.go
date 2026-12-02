@@ -142,6 +142,17 @@ func (b *modelBuilder) layoutLine() (int, error) {
 // first layout write — moves there on this write. An empty entry set
 // removes the block.
 func (b *modelBuilder) writeLayout(entries map[string]layoutEntry) ([]TextEdit, error) {
+	if b.layoutRelative && len(entries) == 0 {
+		// A relative diagram stays relative with nothing pinned (auto
+		// layout): the next drag is stored per network, as the block said.
+		return b.writeLayoutBlock(entries, true)
+	}
+	return b.writeLayoutBlock(entries, false)
+}
+
+// writeLayoutBlock is writeLayout; keep writes the block even when it
+// has no entries.
+func (b *modelBuilder) writeLayoutBlock(entries map[string]layoutEntry, keep bool) ([]TextEdit, error) {
 	at, err := b.layoutLine()
 	if err != nil {
 		return nil, err
@@ -157,8 +168,8 @@ func (b *modelBuilder) writeLayout(entries map[string]layoutEntry) ([]TextEdit, 
 	}
 	if b.layoutStart > 0 {
 		old := TextEdit{Line: b.layoutStart, Col: 1, EndLine: b.layoutEnd + 1, EndCol: 1}
-		if b.layoutStart == at || len(entries) == 0 {
-			if len(entries) > 0 {
+		if b.layoutStart == at || (len(entries) == 0 && !keep) {
+			if len(entries) > 0 || keep {
 				old.NewText = renderLayoutBlock(entries, b.layoutRelative)
 			}
 			return []TextEdit{old}, nil
@@ -166,7 +177,7 @@ func (b *modelBuilder) writeLayout(entries map[string]layoutEntry) ([]TextEdit, 
 		// Migrate: the old block goes, the new one lands after END_FBD.
 		return []TextEdit{old, insert(at)}, nil
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && !keep {
 		return nil, nil
 	}
 	return []TextEdit{insert(at)}, nil

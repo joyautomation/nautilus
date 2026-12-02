@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { layout, storedLayout, type FbdModel } from './layout.ts';
+import { mergeDiff } from './diff.ts';
 
 // A relative layout (`(* @layout relative`): each network keeps its own
 // coordinates, as the sheets of an FBD routine imported from Logix do.
@@ -37,15 +38,20 @@ test('a relative layout places pinned nodes inside their network, frames around 
 	assert.ok(f1.x + f1.w >= at.get('c:A')!.x + at.get('c:A')!.w);
 });
 
-test('a drag stores positions relative to the network, a ghost to the one it lands in', () => {
+test('a drag stores positions relative to the network, a ghost chip to network 1 where it is drawn', () => {
 	const m = model(true);
 	const { placed, frames } = layout(m);
 	const back = storedLayout(m, frames, placed.filter((n) => n.x !== undefined).map((n) => ({ node: n.id, x: n.x, y: n.y })));
 	const by = new Map(back.map((e) => [e.node, e]));
 	assert.deepEqual([by.get('c:A')!.x, by.get('c:A')!.y], [700, 180]);
 	assert.deepEqual([by.get('c:B')!.x, by.get('c:B')!.y], [300, 5]);
+	// A ghost chip has no network: layout() draws it in network 1, so a
+	// drop stores it against network 1 and it renders where it was put.
 	const ghost = storedLayout(m, frames, [{ node: 'g:in.Z', x: 40, y: frames[1].top + 30 }]);
-	assert.deepEqual(ghost[0], { node: 'g:in.Z', x: 40, y: 30 });
+	assert.deepEqual(ghost[0], { node: 'g:in.Z', x: 40, y: frames[1].top + 30 - frames[0].top });
+	const withGhost: FbdModel = { ...m, nodes: [...m.nodes, { id: 'g:in.Z', kind: 'input', label: 'Z', layer: 0, ghost: true, x: ghost[0].x, y: ghost[0].y }] };
+	const drawn = layout(withGhost).placed.find((n) => n.id === 'g:in.Z')!;
+	assert.equal(drawn.y, frames[1].top + 30);
 });
 
 test('a plain layout is the whole diagram\'s: positions pass through', () => {
@@ -54,4 +60,9 @@ test('a plain layout is the whole diagram\'s: positions pass through', () => {
 	assert.equal(placed.find((n) => n.id === 'c:A')!.y, 180);
 	const e = [{ node: 'c:A', x: 1, y: 2 }];
 	assert.deepEqual(storedLayout(m, frames, e), e);
+});
+
+test('diff mode keeps the relative layout', () => {
+	const m = model(true);
+	assert.equal(mergeDiff(m, m).layoutRelative, true);
 });

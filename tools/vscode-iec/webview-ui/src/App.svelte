@@ -134,7 +134,9 @@
 	// where it should land — planPlacement turns the model that comes back
 	// into ONE setLayout (placement.ts). Stale after a few seconds (an
 	// insert the CLI refused never brings a model back).
-	let pendingPlace: { before: Snapshot; spot?: { x: number; y: number }; at: number } | undefined;
+	// frames: the render the snapshot and spot were taken in, so their
+	// positions are stored against it in a relative layout.
+	let pendingPlace: { before: Snapshot; frames: NetFrame[]; spot?: { x: number; y: number }; at: number } | undefined;
 	let lastSnapshot: Snapshot | undefined;
 	// Node positions as last rendered — arrow-key moves persist only the
 	// nodes that actually moved.
@@ -294,7 +296,12 @@
 			p.spot
 		);
 		if (!entries.length) return model;
-		const stored = storedLayout(model, auto.frames, entries);
+		// A held node, and a new one placed at the asked-for spot, are where
+		// they were in the render before the insert; one auto-layout placed
+		// is where the new render puts it. Each is stored against its own.
+		const stored = entries.map(
+			(e) => storedLayout(model, p.before.nodes.has(e.node) || p.spot ? p.frames : auto.frames, [e])[0]
+		);
 		postOp({ type: 'setLayout', entries: stored });
 		const at = new Map(stored.map((e) => [e.node, e]));
 		return {
@@ -709,7 +716,7 @@
 	// same spot when there is one.
 	function postPalette(op: FbdEditOp) {
 		if (op.type === 'insertStatement' && lastSnapshot) {
-			pendingPlace = { before: lastSnapshot, spot: placeAt, at: Date.now() };
+			pendingPlace = { before: lastSnapshot, frames: lastFrames, spot: placeAt, at: Date.now() };
 		} else if (op.type === 'setLayout' && placeAt && op.entries?.length === 1 && op.entries[0].node.startsWith('g:')) {
 			op = { ...op, entries: [{ node: op.entries[0].node, ...placeAt }] };
 		}

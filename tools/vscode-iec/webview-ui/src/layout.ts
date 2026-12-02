@@ -398,8 +398,9 @@ function layoutBand(
 
 /** The positions to store for a setLayout: the diagram coordinates a drag
  * or a placement produced, made relative to each node's network when the
- * model's layout is (FbdModel.layoutRelative). A node the model does not
- * have (a ghost chip being created) counts from the network it lands in. */
+ * model's layout is (FbdModel.layoutRelative), counted the way layout()
+ * draws them back. A node the model does not have yet (a ghost chip being
+ * created) counts from network 1, as a ghost is drawn. */
 export function storedLayout(
   model: FbdModel,
   frames: NetFrame[],
@@ -408,9 +409,10 @@ export function storedLayout(
   if (!model.layoutRelative) return entries;
   const net = new Map(model.nodes.map((n) => [n.id, n.net ?? 1]));
   return entries.map((e) => {
-    let f = frames.find((fr) => fr.number === net.get(e.node));
-    if (!f && !net.has(e.node)) f = frames.find((fr) => e.y >= fr.y && e.y < fr.y + fr.h);
-    const top = f?.top ?? frames[0]?.top ?? PAD;
+    // As layout() draws it: a node's own network, a ghost chip (which
+    // has none) network 1, and PAD when that network has no frame.
+    const n = net.get(e.node) ?? 1;
+    const top = frames.find((fr) => fr.number === n)?.top ?? PAD;
     return { ...e, y: e.y - top };
   });
 }

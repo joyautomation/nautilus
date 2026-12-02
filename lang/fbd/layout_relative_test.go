@@ -30,6 +30,15 @@ func TestRelativeLayoutBlock(t *testing.T) {
 	if !mustGraph(t, out).LayoutRelative {
 		t.Errorf("the rewritten block is not relative")
 	}
+	// Auto layout (clear everything) keeps the mode: the block stays,
+	// empty, so the next drag is still stored per network.
+	cleared := apply(t, out, mustOp(t, out, EditOp{Type: "clearLayout"}))
+	if !strings.Contains(cleared, "(* @layout relative\n  *)") || strings.Contains(cleared, "c:Run 320") {
+		t.Errorf("clearing all should leave an empty relative block:\n%s", cleared)
+	}
+	if !mustGraph(t, cleared).LayoutRelative {
+		t.Errorf("the cleared block is not relative")
+	}
 	// A plain block stays plain.
 	plain := apply(t, editSrc, mustOp(t, editSrc, EditOp{Type: "setLayout", Node: "f:t1", X: &x, Y: &y}))
 	if strings.Contains(plain, "relative") || mustGraph(t, plain).LayoutRelative {
