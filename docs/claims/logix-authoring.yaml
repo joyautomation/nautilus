@@ -949,8 +949,9 @@ claims:
       or the dialect's TONR when Reset is wired), functions as wires named
       for their backing tags, stateful blocks and AOIs as instances,
       connectors as wires read in a later network, an unwired function pin
-      as the backing tag's stored value. An unwired instance pin holding a
-      stored setting is refused. Free elements run left to right. A main
+      as the backing tag's stored value; an unwired instance pin's stored
+      setting (and a latch's stored state) as the instance's structured
+      initializer. Free elements run left to right. A main
       routine of JSRs alone, each routine once, becomes the task order. A sheet with no nautilus form is a comment and makes the
       routine incomplete; reads of a tag written earlier in the routine are
       counted.
@@ -965,6 +966,7 @@ claims:
       - go ./logix/importer TestFBDReviewRefusals
       - go ./logix/importer TestFBDImportRunsLikeLogix
       - go ./logix/importer TestFBDDispatchOrderIsLeftToRight
+      - go ./logix/importer TestFBDStoredSettingsAreInitializers
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-
       testdata/fbd.L5X is synthetic and has every element kind and every
@@ -973,11 +975,11 @@ claims:
       TimerEnable drops and a new enable times from zero. The latch
       difference was measured there too: an IRef of a tag the routine's
       ORef writes reads last scan's value. Over a local corpus of 198 FBD
-      routines, 2 import complete: stored settings on unwired instance pins
-      (and AOI instances other routines also use, which a nautilus
-      instance cannot share across programs yet)
-      (mostly AOI configuration) need instance initial values, the next
-      slice. Also measured on Echo: unwired elements run by X, whatever
+      routines, 148 import complete; every refusal but two is an alias of a
+      module I/O point the export has no module definition for, or an AOI
+      instance other routines also use, which a nautilus instance cannot
+      share across programs yet. Also measured on Echo: unwired elements
+      run by X, whatever
       their export order; OSRI does not fire on the first scan; a REAL
       stored in a DINT wraps. TestFBDImportRunsLikeLogix runs a translated
       routine over scans against Logix's expected values.
