@@ -317,3 +317,222 @@ END_PROGRAM`)
 		t.Errorf("Out = %d, want 7 (B's c starts at x := 4)", got)
 	}
 }
+
+// An online edit (MigrateFrame) keeps a running instance's values over a
+// changed or new initializer; a NEW variable starts at its initializer.
+func TestMigrateWithInitializers(t *testing.T) {
+	compile := func(decls string) *ir.Program {
+		return lowerOK(t, `PROGRAM P
+VAR_EXTERNAL Q : BOOL; END_VAR
+VAR `+decls+` n : INT; END_VAR
+n := n + 1;
+c(CU := (n MOD 2) = 1);
+Q := c.Q;
+END_PROGRAM`)
+	}
+	old := compile("c : CTU := (PV := 5);")
+	frame := ir.NewFrame(old)
+	h := newFakeHost()
+	for i := 0; i < 3; i++ {
+		if err := ir.Run(old, frame, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := compile("c : CTU := (PV := 9); d : CTU := (PV := 7);")
+	nf, resets := ir.MigrateFrame(next, old, frame)
+	if len(resets) != 1 || resets[0] != "d" {
+		t.Fatalf("resets %v, want only the new d", resets)
+	}
+	ci, di := next.SlotIndex["c"], next.SlotIndex["d"]
+	c, d := nf.Slots[ci].FB, nf.Slots[di].FB
+	// CTU slots: CU, R, PV | Q, CV | _prevCU.
+	if c.Slots[2].I != 5 || c.Slots[4].I != 2 {
+		t.Errorf("migrated c: PV %d CV %d, want the running PV 5 and CV 2", c.Slots[2].I, c.Slots[4].I)
+	}
+	if d.Slots[2].I != 7 {
+		t.Errorf("new d: PV %d, want its initializer's 7", d.Slots[2].I)
+	}
+	if c == frame.Slots[old.SlotIndex["c"]].FB {
+		t.Errorf("the migrated frame shares the old frame's instance")
+	}
+	// Running the migrated frame leaves the new program's initial value
+	// alone: a cold start of it takes the changed initializer, at zero.
+	for i := 0; i < 3; i++ {
+		if err := ir.Run(next, nf, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cold := ir.NewFrame(next).Slots[ci].FB; cold.Slots[2].I != 9 || cold.Slots[4].I != 0 {
+		t.Errorf("a cold frame's c: PV %d CV %d, want the new initializer's 9 and 0", cold.Slots[2].I, cold.Slots[4].I)
+	}
+	if cold := ir.NewFrame(old).Slots[old.SlotIndex["c"]].FB; cold.Slots[2].I != 5 || cold.Slots[4].I != 0 {
+		t.Errorf("the old program's initial c changed: PV %d CV %d, want 5 and 0", cold.Slots[2].I, cold.Slots[4].I)
+	}
+}
+
+// Re-check of #1655 (M1): the TYPEs resolve before the blocks'
+// signatures, so a member initializer over a structure holding an
+// in-file FB baked in an empty instance and every scan failed. It is
+// refused by name; a variable of the structure takes the initializer and
+// gets a whole instance, its own initializers applied.
+func TestMemberInitializerOverAnFBIsRefused(t *testing.T) {
+	const fb = `FUNCTION_BLOCK MyFB
+VAR_INPUT x : INT := 4; END_VAR
+VAR c : CTU := (PV := 2); END_VAR
+END_FUNCTION_BLOCK
+`
+	prog, err := Parse(`TYPE
+Inner : STRUCT n : INT; f : MyFB; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+END_TYPE
+` + fb + `PROGRAM P
+VAR o : Outer; END_VAR
+END_PROGRAM`)
+	if err == nil {
+		_, err = Lower(prog)
+	}
+	if err == nil || !strings.Contains(err.Error(), "a member holding a function-block instance takes no initial value") {
+		t.Fatalf("err = %v, want the member initializer refused", err)
+	}
+	p := lowerOK(t, `TYPE
+Inner : STRUCT n : INT; f : MyFB; END_STRUCT;
+Outer : STRUCT i : Inner; END_STRUCT;
+END_TYPE
+`+fb+`PROGRAM P
+VAR_EXTERNAL Out : INT; N : INT; END_VAR
+VAR o : Outer := (i := (n := 1)); END_VAR
+N := o.i.n;
+Out := o.i.f.c.PV + o.i.f.x;
+END_PROGRAM`)
+	h := newFakeHost()
+	if err := ir.Run(p, ir.NewFrame(p), h); err != nil {
+		t.Fatal(err)
+	}
+	if h.vals["N"].I != 1 || h.vals["Out"].I != 6 {
+		t.Errorf("N = %d, Out = %d; want 1 and 6 (PV 2 + x 4)", h.vals["N"].I, h.vals["Out"].I)
+	}
+}
+
+// Re-check of #1655 (S1): a FUNCTION local of an FB type starts as the
+// instance its declaration builds, the FB's own initializers applied, as
+// the same declaration does in a PROGRAM.
+func TestFunctionLocalInitializerSeesTheFBsOwn(t *testing.T) {
+	p := lowerOK(t, `TYPE S : STRUCT n : INT; m : MyFB; END_STRUCT; END_TYPE
+FUNCTION_BLOCK MyFB
+VAR_INPUT x : INT; END_VAR
+VAR_OUTPUT y : INT; END_VAR
+VAR c : CTU := (PV := 2); END_VAR
+y := x + c.PV;
+END_FUNCTION_BLOCK
+FUNCTION F : INT
+VAR m : MyFB := (x := 5); END_VAR
+m();
+F := m.y;
+END_FUNCTION
+FUNCTION G : INT
+VAR s : S := (n := 5); END_VAR
+G := s.n + s.m.c.PV;
+END_FUNCTION
+PROGRAM P
+VAR_EXTERNAL A : INT; B : INT; END_VAR
+A := F();
+B := G();
+END_PROGRAM`)
+	h := newFakeHost()
+	if err := ir.Run(p, ir.NewFrame(p), h); err != nil {
+		t.Fatal(err)
+	}
+	if h.vals["A"].I != 7 || h.vals["B"].I != 7 {
+		t.Errorf("A = %d, B = %d; want 7 and 7 (5 + the FB's own PV 2)", h.vals["A"].I, h.vals["B"].I)
+	}
+}
+
+// Re-check of #1655 (S3): a member initializer folds over its type's
+// members wherever that TYPE is declared; one declared further down is
+// resolved first.
+func TestMemberInitializerOverATypeDeclaredLater(t *testing.T) {
+	p := lowerOK(t, `TYPE
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Inner : STRUCT n : INT; m : INT := 7; END_STRUCT;
+END_TYPE
+PROGRAM P
+VAR_EXTERNAL N : INT; M : INT; END_VAR
+VAR o : Outer; END_VAR
+N := o.i.n;
+M := o.i.m;
+END_PROGRAM`)
+	h := newFakeHost()
+	if err := ir.Run(p, ir.NewFrame(p), h); err != nil {
+		t.Fatal(err)
+	}
+	if h.vals["N"].I != 1 || h.vals["M"].I != 7 {
+		t.Errorf("N = %d, M = %d; want 1 and 7", h.vals["N"].I, h.vals["M"].I)
+	}
+	prog, err := Parse(`TYPE
+A : STRUCT b : B := (n := 1); END_STRUCT;
+B : STRUCT n : INT; a : A := (b := (n := 2)); END_STRUCT;
+END_TYPE
+PROGRAM P
+END_PROGRAM`)
+	if err == nil {
+		_, err = Lower(prog)
+	}
+	if err == nil {
+		t.Errorf("two structures holding each other through initializers lowered")
+	}
+}
+
+// A member initializer folds over every structure its member holds, at
+// any depth and through arrays, in any declaration order: each is
+// resolved first. One that holds a function block at depth is refused
+// as at the top.
+func TestMemberInitializerOverNestedTypes(t *testing.T) {
+	const fb = `FUNCTION_BLOCK MyFB
+VAR_INPUT x : INT := 4; END_VAR
+END_FUNCTION_BLOCK
+`
+	for name, c := range map[string]struct{ types, read, refused string }{
+		"outer first": {types: `Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d.k"},
+		"inner first": {types: `Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d.k"},
+		"through an array": {types: `Inner : STRUCT n : INT; d : ARRAY[0..1] OF Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d[1].k"},
+		"an FB at depth": {types: `Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; f : MyFB; END_STRUCT;`, read: "o.i.d.k", refused: "holding a function-block instance"},
+	} {
+		src := "TYPE\n" + c.types + "\nEND_TYPE\n" + fb + `PROGRAM P
+VAR_EXTERNAL K : INT; N : INT; END_VAR
+VAR o : Outer; END_VAR
+K := ` + c.read + `;
+N := o.i.n;
+END_PROGRAM`
+		prog, err := Parse(src)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p, err := Lower(prog)
+		if c.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), c.refused) {
+				t.Errorf("%s: err = %v, want %q", name, err, c.refused)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		h := newFakeHost()
+		if err := ir.Run(p, ir.NewFrame(p), h); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if h.vals["K"].I != 7 || h.vals["N"].I != 1 {
+			t.Errorf("%s: K = %d, N = %d; want 7 and 1", name, h.vals["K"].I, h.vals["N"].I)
+		}
+	}
+}
