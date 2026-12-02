@@ -295,7 +295,7 @@
 <![CDATA[TankScale.Raw := FlowRaw;]]>
 </Line>
 <Line Number="2">
-<![CDATA[Scaler(TankScale);]]>
+<![CDATA[Scaler(TankScale, FlowRaw);]]>
 </Line>
 <Line Number="3">
 <![CDATA[IF TankScale.Value > FlowHiSP THEN]]>

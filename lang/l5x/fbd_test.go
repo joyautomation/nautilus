@@ -552,3 +552,31 @@ func TestFixtureSheetsAreInStudioOrder(t *testing.T) {
 		}
 	}
 }
+
+// The fixture also BUILDS in Logix Designer, not just imports: an AOI call
+// in ST passes the instance and every Required parameter, or Studio
+// refuses it (RxSTX_E_MORE_OPERANDS).
+func TestFixtureAOICallsInSTPassRequiredParameters(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	defs := regexp.MustCompile(`(?s)<AddOnInstructionDefinition Name="(\w+)".*?</AddOnInstructionDefinition>`).FindAllStringSubmatch(s, -1)
+	if len(defs) == 0 {
+		t.Fatal("no AOI definitions")
+	}
+	calls := 0
+	for _, d := range defs {
+		required := strings.Count(regexp.MustCompile(`(?s)<Parameters>.*?</Parameters>`).FindString(d[0]), `Required="true"`)
+		for _, c := range regexp.MustCompile(`\b`+d[1]+`\(([^)]*)\)`).FindAllStringSubmatch(s, -1) {
+			calls++
+			if args := len(strings.Split(c[1], ",")); args < 1+required {
+				t.Errorf("%s(%s): %d arguments, want the instance and %d required", d[1], c[1], args, required)
+			}
+		}
+	}
+	if calls == 0 {
+		t.Fatal("no AOI call in the fixture's ST: the test checks nothing")
+	}
+}
