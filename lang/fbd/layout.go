@@ -128,12 +128,16 @@ func (b *modelBuilder) layoutLine() (int, error) {
 	if end == 0 {
 		return 0, fmt.Errorf("fbd edit: no END_FBD to anchor the layout block")
 	}
-	if b.refsFound && b.refsStart == end+1 {
-		// The literal-refs block sits right after END_FBD; the layout
-		// follows it.
-		return b.refsEnd + 1, nil
+	at := end + 1
+	if b.refsFound && b.refsStart == at {
+		// The literal-refs block sits right after END_FBD, then the
+		// own-boxes block; the layout follows them.
+		at = b.refsEnd + 1
 	}
-	return end + 1, nil
+	if b.ownFound && b.ownStart == at {
+		at = b.ownEnd + 1
+	}
+	return at, nil
 }
 
 // writeLayout produces the text edit that replaces (or creates) the @layout
@@ -281,7 +285,7 @@ func argKeyRewrite(consumer string, removed int, shift bool) func(string) (strin
 func (b *modelBuilder) remapLayout(rewrite func(id string) (string, bool)) []TextEdit {
 	// The literal-refs list names literals by the same ids: what moves or
 	// goes in the layout moves or goes there too (literalrefs.go).
-	refEdits := b.remapLiteralRefs(rewrite)
+	refEdits := append(b.remapLiteralRefs(rewrite), b.remapOwnBoxes(rewrite)...)
 	if len(b.layout) == 0 {
 		return refEdits
 	}

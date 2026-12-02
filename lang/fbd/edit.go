@@ -288,16 +288,31 @@ func (b *modelBuilder) opRewire(op EditOp) ([]TextEdit, error) {
 	if ref == e.Arg.Text {
 		return nil, nil
 	}
+	// The read at this place is now another source: an own box Studio drew
+	// for the old one goes (ownboxes.go).
+	own := "k:" + e.At
+	dropOwn := func(already func(string) (string, bool)) []TextEdit {
+		if _, ok := b.own["r:"+e.At]; !ok || e.At == "" {
+			return nil
+		}
+		if already != nil {
+			if _, keep := already(own); !keep {
+				return nil // the layout remap drops it
+			}
+		}
+		return b.remapOwnBoxes(func(id string) (string, bool) { return id, id != own })
+	}
 	// A ghost source just became real text: its pin moves to the real chip id.
 	if lay := b.ghostConsumed(op.Source); lay != nil {
-		return append([]TextEdit{spanEdit(e.Arg, ref)}, lay...), nil
+		return append(append([]TextEdit{spanEdit(e.Arg, ref)}, lay...), dropOwn(nil)...), nil
 	}
 	// A literal rewired away from its pin takes its layout entry along, or
 	// a literal put there later would inherit its place.
 	if strings.HasPrefix(e.From, "k:") {
-		return append([]TextEdit{spanEdit(e.Arg, ref)}, b.remapLayout(idPrefixDrop(e.From))...), nil
+		drop := idPrefixDrop(e.From)
+		return append(append([]TextEdit{spanEdit(e.Arg, ref)}, b.remapLayout(drop)...), dropOwn(drop)...), nil
 	}
-	return []TextEdit{spanEdit(e.Arg, ref)}, nil
+	return append([]TextEdit{spanEdit(e.Arg, ref)}, dropOwn(nil)...), nil
 }
 
 // wireNewFBPin appends "PIN := ref" to an FB call for a pin that has no
