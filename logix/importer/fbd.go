@@ -243,6 +243,9 @@ type fbdLowering struct {
 	stagedConn  map[string]fbdValue
 	stagedWires map[string]bool
 	sheetNo     int
+	// names holds, lower-cased, the nautilus name of every tag and
+	// instance the routine names (namesOf): no wire may take one.
+	names map[string]bool
 	// chips lists each sheet's IRef/ICon reads, in netlist order, for
 	// the layout block.
 	chips map[int][]*chipUse
@@ -312,6 +315,7 @@ func (im *importer) lowerFBD(sc *scope, r *l5x.Routine, p *pou) *fbdLowering {
 		return fl
 	}
 	fl.body, fl.routine = body, r
+	fl.names = fl.namesOf(body)
 	for si, sh := range body.Sheets {
 		fl.stagedConn, fl.stagedWires, fl.sheetNo, fl.cur = map[string]fbdValue{}, map[string]bool{}, sh.Number, si
 		net, why := fl.sheet(si, sh)
@@ -460,6 +464,35 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 	return net, ""
 }
 
+// namesOf is the nautilus name of every tag an IRef or ORef names and of
+// every instance a stateful block or an AOI call runs, lower-cased, read
+// from the whole routine before any of it is lowered.
+func (fl *fbdLowering) namesOf(body *l5x.FBDBody) map[string]bool {
+	out := map[string]bool{}
+	for _, sh := range body.Sheets {
+		for _, el := range sh.Elements {
+			switch el.Kind {
+			case "IRef", "ORef":
+				if numLit.MatchString(el.Operand) {
+					continue
+				}
+				if f := fl.rt.sc.lookup(baseOf(el.Operand)); f != nil {
+					out[strings.ToLower(f.name)] = true
+				}
+			case "AddOnInstruction":
+				if f := fl.rt.sc.lookup(el.Operand); f != nil {
+					out[strings.ToLower(f.name)] = true
+				}
+			case "Block":
+				if d, ok := fbdInstrs[strings.ToUpper(el.Type)]; ok && d.stateful {
+					out[strings.ToLower(l5x.Ident(el.Operand))] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (fl *fbdLowering) runKey(el *l5x.FBDElement) string {
 	return fmt.Sprintf("%d/%s", fl.sheetNo, el.ID)
 }
@@ -552,6 +585,12 @@ func (fl *fbdLowering) defineWire(name string) {
 	k := strings.ToLower(name)
 	if fl.wires[k] || fl.stagedWires[k] {
 		fl.refuse("two elements give the name %s", name)
+	}
+	// A wire (a connector, a function's backing tag) must not share a name
+	// with anything the routine reads or writes, wherever in the routine:
+	// lang/fbd would read the name as the wire.
+	if fl.names[k] {
+		fl.refuse("%s names both a block or connector and a tag", name)
 	}
 	if _, clash := fl.rt.p.declIdx[strings.ToLower("VAR_EXTERNAL:"+name)]; clash {
 		fl.refuse("%s names both a block and a tag", name)
@@ -773,16 +812,29 @@ func (fl *fbdLowering) mentioned(backing, ref string) bool {
 	if f != nil && f.tag != nil {
 		program = f.tag.Scope
 	}
-	re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.])` + regexp.QuoteMeta(ref) + `($|[^A-Za-z0-9_])`)
+	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(ref)) + `($|[^a-z0-9_])`)
 	for _, r := range fl.rt.im.allRoutines() {
 		if r == fl.routine || (program != "" && !strings.EqualFold(r.Owner, program)) {
 			continue
 		}
-		if re.MatchString(routineText(r)) {
+		if re.MatchString(fl.rt.im.textOf(r)) {
 			return true
 		}
 	}
 	return false
+}
+
+// textOf is routineText, lower-cased, read once per routine per import.
+func (im *importer) textOf(r *l5x.Routine) string {
+	if im.texts == nil {
+		im.texts = map[*l5x.Routine]string{}
+	}
+	t, ok := im.texts[r]
+	if !ok {
+		t = strings.ToLower(routineText(r))
+		im.texts[r] = t
+	}
+	return t
 }
 
 // routineText is everything a routine's logic says: rung texts, ST text,
@@ -1085,6 +1137,9 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 	}
 	if f.alias != nil {
 		panic(fbdRefusal{reason: f.alias.Error(), kind: "operand: " + f.alias.reason})
+	}
+	if fl.mentioned(el.Operand, el.Operand) {
+		fl.refuse("%s %s: other logic names the instance, whose state this call keeps", a.Name, el.Operand)
 	}
 	inst := f.name
 	inits := map[string]string{}

@@ -125,6 +125,15 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		lw.opts.Libs = append([]string{src}, lw.opts.Libs...)
 	}
 	lw.loadTypes()
+	for _, vb := range prog.VarBlocks {
+		for _, v := range vb.Variables {
+			if _, ok := v.Initial.(*st.StructInit); ok {
+				// Dropped silently, the tag would start at zero on the
+				// controller where nautilus starts it at the initializer.
+				lw.diag(ruleInit, v.Pos.Line, "", "%s: a structured initial value (Name := ...) has no Logix form yet; set the members in code", v.Name)
+			}
+		}
+	}
 	for _, v := range m.Vars {
 		lw.vars[strings.ToLower(v.Name)] = v
 	}
