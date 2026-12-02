@@ -967,6 +967,7 @@ claims:
       - go ./logix/importer TestFBDImportRunsLikeLogix
       - go ./logix/importer TestFBDDispatchOrderIsLeftToRight
       - go ./logix/importer TestFBDStoredSettingsAreInitializers
+      - go ./logix/importer TestFBDImportKeepsStudioLayout
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-
       testdata/fbd.L5X is synthetic and has every element kind and every

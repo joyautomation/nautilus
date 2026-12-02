@@ -45,7 +45,7 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 	for _, want := range []string{
 		"NETWORK 'Scale and compare'",
 		// An AOI call; its output read as a pin.
-		"LevelScale(Raw := Level, RawMax := 27648.0, EUMax := 100.0)",
+		"LevelScale : Scaler(Raw := Level, RawMax := 27648.0, EUMax := 100.0)",
 		"GT_01 = GT(LevelScale.Value, LevelHi)",
 		"Alarm := GT_01",
 		// FBD_MATH and FBD_COMPARE compute in REAL: integers converted
@@ -59,22 +59,22 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 		// The feedback wire: the one-shot's output read ahead of its call.
 		"BAND_01 = AND(BNOT_01, Permit, OSRI_01.Q)",
 		// TONR, Reset not wired: IEC's TON, PRE in ms as the PT literal.
-		"StartDelay(IN := BAND_01, PT := T#5S)",
-		"OSRI_01(CLK := StartDelay.Q)",
+		"StartDelay : TON(IN := BAND_01, PT := T#5S)",
+		"OSRI_01 : R_TRIG(CLK := StartDelay.Q)",
 		"Run := OSRI_01.Q",
 		// SETD set-dominant SR; OutNot is the negated Q1.
-		"SETD_01(S1 := Cmd, R := BOR_01)",
+		"SETD_01 : SR(S1 := Cmd, R := BOR_01)",
 		"Line_Latched := SETD_01.Q1",
 		"Line_NotLatched := NOT SETD_01.Q1",
 		// RESD reset-dominant RS; the unwired Set is left out (the
 		// instance keeps it, as the backing tag does).
-		"RESD_01(R1 := Stop)",
+		"RESD_01 : RS(R1 := Stop)",
 		// An unwired In1 stored FALSE is kept (it disables the AND); the
 		// other unwired inputs hold TRUE and change nothing.
 		"BAND_02 = AND(FALSE, Permit)",
 		"BXOR_01 = XOR(Cmd, Permit)",
 		// TONR with Reset wired: the dialect's TONR; a DINT preset tag.
-		"HoldTmr(IN := Permit, PT := TO_TIME(Count), Reset := Stop)",
+		"HoldTmr : TONR(IN := Permit, PT := TO_TIME(Count), Reset := Stop)",
 		// Logix SEL(In1, In2, SelectorIn) is IEC SEL(G, IN0, IN1).
 		"SEL_01 = SEL(Permit, Level, LevelHi)",
 	} {
@@ -91,9 +91,9 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 	// the Blocks (Studio's kind order), but GT reads its output, so the
 	// call runs first; likewise the timer before the one-shot it feeds.
 	for _, pair := range [][2]string{
-		{"LevelScale(Raw := Level, ", "GT_01 = GT("},
-		{"StartDelay(IN := ", "OSRI_01(CLK := "},
-		{"OSRI_01(CLK := ", "Run := OSRI_01.Q"},
+		{"LevelScale : Scaler(Raw := Level, ", "GT_01 = GT("},
+		{"StartDelay : TON(IN := ", "OSRI_01 : R_TRIG(CLK := "},
+		{"OSRI_01 : R_TRIG(CLK := ", "Run := OSRI_01.Q"},
 		// Free of each other, they run left to right, then top down —
 		// not in the export's kind order (ORefs ahead of OCons).
 		{"MUL_01 = MUL(", "Alarm := GT_01"},
@@ -727,5 +727,69 @@ func TestFBDConnectorNeverShadowsATag(t *testing.T) {
 	p := mustImport(t, doc)
 	if r := p.RoutineResults[0]; r.Complete {
 		t.Errorf("complete; the connector Stop shadows the tag Stop:\n%s", p.Files["Main.fbd"])
+	}
+}
+
+// The import keeps Studio's drawing: a relative @layout block puts every
+// element at its sheet's coordinates (lang/fbd), the editor shows the
+// sheets as Studio draws them, and the writer reads them back. A block
+// the netlist draws as no box (BNOT, an inline NOT) and a connector keep
+// their positions too, under their wire's id.
+func TestFBDImportKeepsStudioLayout(t *testing.T) {
+	p := mustImport(t, fbdFixture(t))
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "(* @layout relative\n") {
+		t.Fatalf("no relative layout block:\n%s", src)
+	}
+	for _, want := range []string{
+		"f:LevelScale 220,80", "b:w.GT_01 420,100", "c:Alarm 700,100", "f:StartDelay 520,100",
+		"b:w.BNOT_01 200,100", "b:w.HighLevel 700,160", "c:Line_Latched 900,400",
+	} {
+		if !strings.Contains(src, "    "+want+"\n") {
+			t.Errorf("missing layout entry %q", want)
+		}
+	}
+	m, err := fbd.Graph(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.LayoutRelative {
+		t.Errorf("the model is not relative")
+	}
+	// Chips: each read sits where its IRef/ICon is on its own sheet.
+	at := map[string][2]int{}
+	for _, n := range m.Nodes {
+		if n.Kind == "input" && n.X != nil {
+			at[fmt.Sprintf("%d %s", n.Net, n.Label)] = [2]int{*n.X, *n.Y}
+		}
+	}
+	for chip, xy := range map[string][2]int{
+		"1 LevelHi": {60, 200}, "1 2.5": {60, 360}, "2 HighLevel": {60, 100},
+		"2 Permit": {60, 200}, "2 Level": {60, 800}, "1 Level": {60, 100},
+	} {
+		if at[chip] != xy {
+			t.Errorf("chip %q at %v, want %v", chip, at[chip], xy)
+		}
+	}
+	// Two IRefs of one tag on a sheet are two chips, each at its own
+	// position.
+	p = mustImport(t, edit(t, string(fbdFixture(t)), `<IRef ID="5" X="60" Y="500" Operand="3"`, `<IRef ID="5" X="60" Y="500" Operand="LevelHi"`))
+	m, err = fbd.Graph(string(p.Files["Line_Logic.fbd"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[[2]int]bool{}
+	for _, n := range m.Nodes {
+		if n.Kind == "input" && n.Net == 1 && n.Label == "LevelHi" && n.X != nil {
+			seen[[2]int{*n.X, *n.Y}] = true
+		}
+	}
+	if !seen[[2]int{60, 200}] || !seen[[2]int{60, 500}] {
+		t.Errorf("two LevelHi IRefs should keep two positions, got %v", seen)
+	}
+	// A refused sheet draws nothing.
+	p = mustImport(t, edit(t, string(fbdFixture(t)), `<Block Type="BXOR" ID="78"`, `<Block Type="PIDE" ID="78"`))
+	if src := string(p.Files["Line_Logic.fbd"]); strings.Contains(src, "f:StartDelay ") || !strings.Contains(src, "f:LevelScale 220,80") {
+		t.Errorf("a refused sheet's elements should have no layout entries, the carried sheet's should:\n%s", src)
 	}
 }
