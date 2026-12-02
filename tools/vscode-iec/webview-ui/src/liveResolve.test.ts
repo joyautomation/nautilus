@@ -46,6 +46,30 @@ test('an AOI routine resolves nothing: its operands are per-instance', () => {
 	assert.equal(resolveScoped(values, 'AOI:Valve', 'LevelPct'), undefined);
 });
 
+// In an instance's context an AOI routine's names are that instance's
+// members: parameters, locals, their members and elements, and the names
+// an index uses — never a controller tag that shares a name.
+test('an AOI routine in an instance context reads that instance', () => {
+	const v = {
+		...values,
+		levelpct: 99,
+		mainprogram_tankscale: { Raw: 8.5, Span: null, LevelPct: 1, Hist: [3, 4, 5], i: 2, Cfg: { Hi: 7 } },
+		flowscale: { Raw: 2 },
+		bank: [{ Raw: 10 }, { Raw: 11 }]
+	};
+	const tank = 'AOI:Scaler@mainprogram_tankscale';
+	assert.equal(resolveScoped(v, tank, 'Raw'), 8.5);
+	assert.equal(resolveScoped(v, tank, 'raw'), 8.5);
+	assert.equal(resolveScoped(v, tank, 'LevelPct'), 1, 'the member, not the controller tag');
+	assert.equal(resolveScoped(v, tank, 'Hist[i]'), 5, 'an index names a member too');
+	assert.equal(resolveScoped(v, tank, 'Cfg.Hi'), 7);
+	assert.equal(resolveScoped(v, tank, 'Span'), null, 'a refused member stays blank');
+	assert.equal(resolveScoped(v, tank, 'Nope'), undefined);
+	assert.equal(resolveScoped(v, 'AOI:Scaler@FLOWSCALE', 'Raw'), 2);
+	assert.equal(resolveScoped(v, 'AOI:Scaler@ghost', 'Raw'), undefined, 'an instance not served');
+	assert.equal(resolveScoped(v, 'AOI:Scaler@bank[1]', 'Raw'), 11, 'an element of an instance array');
+});
+
 test('nautilus source keeps unknown bounds unresolved', () => {
 	assert.equal(resolveLabel(values, {}, 'MainProgram_Recipe[0]'), undefined);
 	assert.equal(resolveLabel(values, { mainprogram_recipe: [1] }, 'MainProgram_Recipe[1]'), 10);

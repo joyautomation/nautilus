@@ -23,6 +23,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   read-only panel with live values; FBD, ST and SFC routines are listed and
   say they are not drawn yet. **nautilus: Open Logix Routine…** picks one
   from the Command Palette. The L5X ladder editor now draws AOI routines too.
+- An Add-On Instruction's routine in the Logix view reads one instance's
+  values, as a Logix IDE's instance context does: the only instance there
+  is, or the one **nautilus: Pick AOI Instance…** (the panel's title bar)
+  picks, for all of that AOI's open routines. With several and none picked
+  it shows no values and says to pick one.
 
 ## [0.21.3] - 2026-11-27
 

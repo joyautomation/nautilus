@@ -166,3 +166,70 @@ export function routinePicks(o: Outline): { label: string; description: string; 
     routine: r,
   }));
 }
+
+// ── AOI instance context ─────────────────────────────────────────────────
+// An Add-On Instruction's logic names its own parameters and locals; what
+// they hold depends on which instance is running it. Like a Logix IDE's
+// "instance context", the view reads one instance: the model's AOI scope
+// becomes "AOI:<name>@<instance as served>", which the webview resolves
+// against that instance's members (liveResolve.ts resolveScoped).
+
+/** The name the tag store serves a Logix tag under (eip.Ident, which
+ * `naut logix serve` and `naut eip import` use): "Program:Main" + "Pump"
+ * → "Main_Pump". Two tags whose names collide this way are told apart by
+ * serve with a numeric suffix, which this cannot know. */
+export function servedName(tag: string, scope?: string): string {
+  let s = (scope ? scope + "." + tag : tag).replace(/^Program:/, "");
+  s = s.replace(/[^A-Za-z0-9]/g, "_").replace(/^_+|_+$/g, "");
+  s = s.replace(/_{2,}/g, "_");
+  if (s === "" || /^[0-9]/.test(s)) s = "Tag_" + s;
+  return s;
+}
+
+export interface InstanceChoice {
+  /** How a person names it: "FlowScale", "MainProgram.TankScale", "Bank[2]". */
+  label: string;
+  /** How the tag store serves it: "FlowScale", "MainProgram_TankScale", "Bank[2]". */
+  served: string;
+}
+
+/** The instances of an AOI the outline knows, an array's elements each
+ * one (up to 64 of them: a picker of thousands helps nobody). */
+export function instanceChoices(o: Outline | undefined, aoi: string): InstanceChoice[] {
+  const a = o?.aois.find((x) => x.name.toLowerCase() === aoi.toLowerCase());
+  if (!a) return [];
+  const out: InstanceChoice[] = [];
+  for (const inst of a.instances) {
+    const label = inst.scope ? inst.scope.replace(/^Program:/, "") + "." + inst.tag : inst.tag;
+    const served = servedName(inst.tag, inst.scope);
+    const n = Number(inst.dims ?? "");
+    if (Number.isInteger(n) && n > 0) {
+      for (let i = 0; i < Math.min(n, 64); i++) out.push({ label: `${label}[${i}]`, served: `${served}[${i}]` });
+    } else {
+      out.push({ label, served });
+    }
+  }
+  return out;
+}
+
+/** The AOI a routine belongs to ("AOI:Scaler/Logic" → "Scaler"), or
+ * undefined for a program's routine. */
+export function aoiOf(r: OutlineRoutine): string | undefined {
+  const m = /^AOI:([^/]+)\//i.exec(r.ref);
+  return m ? m[1] : undefined;
+}
+
+/** The model of an AOI routine read in an instance's context: every
+ * "AOI:<aoi>" scope (a ladder's rungs, an FBD model's) becomes
+ * "AOI:<aoi>@<served>". Unchanged without an instance, so the routine
+ * shows no values rather than another instance's or a namesake tag's. */
+export function inInstance(model: unknown, aoi: string, served: string | undefined): unknown {
+  if (!served || model === null || typeof model !== "object") return model;
+  const want = ("AOI:" + aoi).toLowerCase();
+  const scoped = (s: unknown) => (typeof s === "string" && s.toLowerCase() === want ? `AOI:${aoi}@${served}` : s);
+  const m = model as { scope?: unknown; rungs?: { scope?: unknown }[] };
+  const out: Record<string, unknown> = { ...(model as Record<string, unknown>) };
+  if (m.scope !== undefined) out.scope = scoped(m.scope);
+  if (Array.isArray(m.rungs)) out.rungs = m.rungs.map((r) => ({ ...r, scope: scoped(r.scope) }));
+  return out;
+}

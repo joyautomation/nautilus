@@ -9,7 +9,11 @@ import {
   TreeNode,
   buildTree,
   drawable,
+  aoiOf,
   graphFailure,
+  inInstance,
+  instanceChoices,
+  servedName,
   notDrawnMessage,
   outlineArgs,
   routineArgs,
@@ -180,4 +184,52 @@ test("a program scanned by two tasks appears under both", () => {
       ["B", "Event", ["P"]],
     ]
   );
+});
+
+// The tag store serves a program's tag as Program_Tag (eip.Ident, which
+// `naut logix serve` uses): the instance context has to name it that way.
+test("servedName follows eip.Ident", () => {
+  assert.equal(servedName("FlowScale"), "FlowScale");
+  assert.equal(servedName("TankScale", "Program:MainProgram"), "MainProgram_TankScale");
+  assert.equal(servedName("A__B", "Program:P-1"), "P_1_A_B");
+  assert.equal(servedName("_x_"), "x");
+  assert.equal(servedName("9Lives"), "Tag_9Lives");
+});
+
+test("an AOI's instances, an array's elements each one", () => {
+  const o: Outline = {
+    ...outline,
+    aois: [{ name: "Scaler", routines: [], instances: [{ tag: "FlowScale" }, { tag: "TankScale", scope: "Program:MainProgram" }, { tag: "Bank", dims: "2" }] }],
+  };
+  assert.deepEqual(instanceChoices(o, "scaler"), [
+    { label: "FlowScale", served: "FlowScale" },
+    { label: "MainProgram.TankScale", served: "MainProgram_TankScale" },
+    { label: "Bank[0]", served: "Bank[0]" },
+    { label: "Bank[1]", served: "Bank[1]" },
+  ]);
+  assert.deepEqual(instanceChoices(o, "Nope"), []);
+  assert.deepEqual(instanceChoices(undefined, "Scaler"), []);
+  const big: Outline = { ...outline, aois: [{ name: "S", routines: [], instances: [{ tag: "B", dims: "1000" }] }] };
+  assert.equal(instanceChoices(big, "S").length, 64, "a picker of thousands helps nobody");
+});
+
+test("aoiOf names an AOI routine's AOI, and nothing for a program's", () => {
+  assert.equal(aoiOf(outline.aois[0].routines[0]), "Scaler");
+  assert.equal(aoiOf(outline.programs[0].routines[0]), undefined);
+});
+
+// Read in an instance's context, the model's AOI scope names the instance;
+// without one it is left alone, so it shows no values at all.
+test("inInstance scopes a ladder's rungs and an FBD model to the instance", () => {
+  const ld = { rungs: [{ scope: "AOI:Scaler", n: 1 }, { scope: "aoi:scaler" }, { scope: "Program:Main" }] };
+  assert.deepEqual(inInstance(ld, "Scaler", "MainProgram_TankScale"), {
+    rungs: [
+      { scope: "AOI:Scaler@MainProgram_TankScale", n: 1 },
+      { scope: "AOI:Scaler@MainProgram_TankScale" },
+      { scope: "Program:Main" },
+    ],
+  });
+  assert.deepEqual(inInstance({ scope: "AOI:Scaler", nodes: [] }, "Scaler", "FlowScale"), { scope: "AOI:Scaler@FlowScale", nodes: [] });
+  assert.equal(inInstance(ld, "Scaler", undefined), ld, "no instance: unchanged");
+  assert.deepEqual(inInstance({ scope: "AOI:Other" }, "Scaler", "X"), { scope: "AOI:Other" }, "another AOI's scope stays");
 });

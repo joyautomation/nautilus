@@ -163,6 +163,15 @@ async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
     );
     assert.ok(tab.input instanceof vscode.TabInputWebview, `${title} is a webview panel`);
   }
+  // An AOI's routine reads one instance: two exist here, so none until
+  // one is picked; then its panel is redrawn in that instance's context.
+  type Picked = { rungs?: number; instance?: string; error?: string } | undefined;
+  await step("show logixview.L5X for the AOI", 30_000, () => vscode.window.showTextDocument(doc));
+  await step("reopen the AOI routine", 30_000, () => vscode.commands.executeCommand("nautilus.logix.openRoutine", "AOI:Scaler/Logic"));
+  const picked = await step("pick an AOI instance", 30_000, () =>
+    vscode.commands.executeCommand<Picked>("nautilus.logix.pickInstance", "MainProgram.TankScale")
+  );
+  assert.deepEqual(picked, { rungs: 2, instance: "MainProgram.TankScale" }, "the AOI routine is redrawn in the instance's context");
   await step("show logixview.L5X once more", 30_000, () => vscode.window.showTextDocument(doc));
   const fbd = await step("open the FBD routine", 30_000, () =>
     vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "Program:MainProgram/FlowLogic")
