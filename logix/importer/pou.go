@@ -337,6 +337,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 		p := &pou{kind: "PROGRAM", name: name}
 		var file, lang string
 		var reasons, kinds []string
+		var merged int
 		switch r.Type {
 		case "ST":
 			im.lowerST(sc, r, p)
@@ -346,7 +347,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 			fl := im.lowerFBD(sc, r, p)
 			file, lang = im.fileName(name, ".fbd"), "fbd"
 			im.proj.Files[file] = im.fbdSource(p, fl)
-			reasons, kinds = fl.refused, fl.kinds
+			reasons, kinds, merged = fl.refused, fl.kinds, len(fl.merged)
 		default:
 			im.lowerRoutine(sc, r, p)
 			file, lang = im.fileName(name, ".ld"), "ld"
@@ -362,7 +363,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 		}
 		files = append(files, pf)
 		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
-			Program: prog.Name, Routine: r.Name, File: file, Language: lang, Complete: p.complete, Reasons: reasons, LatchReads: p.latchReads, kinds: kinds,
+			Program: prog.Name, Routine: r.Name, File: file, Language: lang, Complete: p.complete, Reasons: reasons, LatchReads: p.latchReads, LayoutMerged: merged, kinds: kinds,
 		})
 	}
 	if multi {
@@ -479,7 +480,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		// like a program routine's (a routine calling the AOI runs it).
 		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
 			Program: "AOI:" + a.Name, Routine: logic.Name, File: file, Language: "fbd",
-			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, kinds: fl.kinds,
+			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, LayoutMerged: len(fl.merged), kinds: fl.kinds,
 		})
 		return
 	}
