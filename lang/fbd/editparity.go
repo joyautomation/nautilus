@@ -517,7 +517,10 @@ func (b *modelBuilder) ghostRevert(e *Edge, target string, live []LayoutOpEntry)
 	if err != nil {
 		return nil
 	}
-	return edits
+	// The statement's literals leave the literal-refs list with it.
+	return append(b.remapLiteralRefs(func(id string) (string, bool) {
+		return id, !(id == lit || strings.HasPrefix(id, lit+".") || strings.HasPrefix(id, lit+"~"))
+	}), edits...)
 }
 
 // wireGhostCoil realizes a ghost output reference: dropping a wire on it

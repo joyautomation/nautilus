@@ -134,6 +134,8 @@ func (b *modelBuilder) applyOp(op EditOp) ([]TextEdit, error) {
 		return nil, nil // already a POU — nothing to seed
 	case "insertStatement":
 		return b.opInsert(op)
+	case "literalRef":
+		return b.opLiteralRef(op)
 	case "setLayout":
 		return b.opSetLayout(op)
 	case "clearLayout":
