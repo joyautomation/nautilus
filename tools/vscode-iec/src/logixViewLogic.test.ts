@@ -13,6 +13,7 @@ import {
   graphFailure,
   inInstance,
   instanceChoices,
+  resolveInstance,
   servedName,
   notDrawnMessage,
   outlineArgs,
@@ -232,4 +233,20 @@ test("inInstance scopes a ladder's rungs and an FBD model to the instance", () =
   assert.deepEqual(inInstance({ scope: "AOI:Scaler", nodes: [] }, "Scaler", "FlowScale"), { scope: "AOI:Scaler@FlowScale", nodes: [] });
   assert.equal(inInstance(ld, "Scaler", undefined), ld, "no instance: unchanged");
   assert.deepEqual(inInstance({ scope: "AOI:Other" }, "Scaler", "X"), { scope: "AOI:Other" }, "another AOI's scope stays");
+});
+
+// A pick outlives nothing it should not: once the L5X no longer has that
+// instance it is dropped (another tag may carry its name now); with one
+// instance left that one is read; unknown outline keeps the pick.
+test("resolveInstance keeps a pick the project still has, and only that", () => {
+  const two: Outline = { ...outline, aois: [{ name: "Scaler", routines: [], instances: [{ tag: "FlowScale" }, { tag: "TankScale", scope: "Program:MainProgram" }] }] };
+  const one: Outline = { ...outline, aois: [{ name: "Scaler", routines: [], instances: [{ tag: "FlowScale" }] }] };
+  const tank = { label: "MainProgram.TankScale", served: "MainProgram_TankScale" };
+  assert.deepEqual(resolveInstance(tank, two, "Scaler"), tank);
+  assert.equal(resolveInstance(undefined, two, "Scaler"), undefined, "two and none picked: none");
+  assert.deepEqual(resolveInstance(undefined, one, "Scaler"), { label: "FlowScale", served: "FlowScale" }, "the only one");
+  assert.deepEqual(resolveInstance(tank, one, "Scaler"), { label: "FlowScale", served: "FlowScale" }, "a pick gone: the only one left");
+  const none: Outline = { ...outline, aois: [{ name: "Scaler", routines: [], instances: [] }] };
+  assert.equal(resolveInstance(tank, none, "Scaler"), undefined, "a pick gone and nothing left: none");
+  assert.deepEqual(resolveInstance(tank, undefined, "Scaler"), tank, "outline unknown: keep it");
 });

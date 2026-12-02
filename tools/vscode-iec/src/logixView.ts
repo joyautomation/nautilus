@@ -24,6 +24,7 @@ import {
   aoiOf,
   inInstance,
   instanceChoices,
+  resolveInstance,
   TreeNode,
   buildTree,
   drawable,
@@ -194,7 +195,7 @@ class RoutinePanels implements vscode.Disposable {
    * instance context is. */
   private readonly chosen = new Map<string, InstanceChoice>();
   /** The AOI routine panel in front of you, for "Pick AOI Instance…". */
-  private activeAoi?: { aoi: string; sourceKey: string; source: () => LogixSource };
+  private activeAoi?: { aoi: string; panel: vscode.WebviewPanel; source: () => LogixSource };
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -210,7 +211,8 @@ class RoutinePanels implements vscode.Disposable {
       void showError("nautilus: open an Add-On Instruction's routine first");
       return { error: "no AOI routine in front" };
     }
-    const choices = instanceChoices(this.outlineOf(a.source()), a.aoi);
+    const source = a.source(); // the panel's source now: it may have been re-pointed
+    const choices = instanceChoices(this.outlineOf(source), a.aoi);
     if (choices.length === 0) {
       void showError(`nautilus: nothing in this project is an instance of ${a.aoi}`);
       return { error: "no instances" };
@@ -223,10 +225,10 @@ class RoutinePanels implements vscode.Disposable {
             { title: `Read ${a.aoi} in the context of…` }
           ))?.choice;
     if (!choice) return label !== undefined ? { error: `no instance ${label}` } : undefined;
-    this.chosen.set(a.sourceKey + "#" + a.aoi.toLowerCase(), choice);
+    this.chosen.set(source.key + "#" + a.aoi.toLowerCase(), choice);
     let last: OpenResult | undefined;
     for (const p of this.panels.values()) {
-      if (p.aoi?.toLowerCase() === a.aoi.toLowerCase() && p.sourceKey() === a.sourceKey) last = await p.post();
+      if (p.aoi?.toLowerCase() === a.aoi.toLowerCase() && p.sourceKey() === source.key) last = await p.post();
     }
     return last;
   }
@@ -264,12 +266,10 @@ class RoutinePanels implements vscode.Disposable {
     const instance = (): InstanceChoice | undefined => {
       if (!aoi) return undefined;
       const k = current.key + "#" + aoi.toLowerCase();
-      const picked = this.chosen.get(k);
-      if (picked) return picked;
-      const choices = instanceChoices(this.outlineOf(current), aoi);
-      if (choices.length !== 1) return undefined;
-      this.chosen.set(k, choices[0]);
-      return choices[0];
+      const inst = resolveInstance(this.chosen.get(k), this.outlineOf(current), aoi);
+      if (inst) this.chosen.set(k, inst);
+      else this.chosen.delete(k);
+      return inst;
     };
     const post = async (): Promise<OpenResult> => {
       const mine = ++gen;
@@ -303,10 +303,10 @@ class RoutinePanels implements vscode.Disposable {
     this.panels.set(key, { panel, point, aoi, sourceKey: () => current.key, post });
     const viewState = panel.onDidChangeViewState(() => {
       if (!panel.active) return;
-      this.activeAoi = aoi ? { aoi, sourceKey: current.key, source: () => current } : undefined;
+      this.activeAoi = aoi ? { aoi, panel, source: () => current } : undefined;
       void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
     });
-    if (aoi) this.activeAoi = { aoi, sourceKey: current.key, source: () => current };
+    if (aoi) this.activeAoi = { aoi, panel, source: () => current };
     void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
     const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
       if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;
@@ -325,7 +325,7 @@ class RoutinePanels implements vscode.Disposable {
       msgSub.dispose();
       viewState.dispose();
       this.panels.delete(key);
-      if (this.activeAoi && aoi && this.activeAoi.aoi === aoi) {
+      if (this.activeAoi?.panel === panel) {
         this.activeAoi = undefined;
         void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", false);
       }

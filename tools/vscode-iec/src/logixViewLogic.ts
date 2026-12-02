@@ -233,3 +233,18 @@ export function inInstance(model: unknown, aoi: string, served: string | undefin
   if (Array.isArray(m.rungs)) out.rungs = m.rungs.map((r) => ({ ...r, scope: scoped(r.scope) }));
   return out;
 }
+
+/** The instance an AOI's routine reads: the one picked, while the project
+ * still has it (a pick renamed or removed in the L5X is dropped — reading
+ * whatever now has its name would be another tag's values; it is kept
+ * while the outline is unknown), else the only instance there is, else
+ * none. */
+export function resolveInstance(
+  picked: InstanceChoice | undefined,
+  o: Outline | undefined,
+  aoi: string
+): InstanceChoice | undefined {
+  const choices = instanceChoices(o, aoi);
+  if (picked && (!o || choices.some((c) => c.served === picked.served))) return picked;
+  return choices.length === 1 ? choices[0] : undefined;
+}
