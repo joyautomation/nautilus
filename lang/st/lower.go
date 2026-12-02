@@ -970,14 +970,24 @@ func (l *lowerer) collectType(td TypeDecl, done map[string]bool, chain []string)
 	return nil
 }
 
-// collectMemberType resolves the STRUCT TYPE a member's structured
-// initializer folds over, when this file declares it and it is not yet
-// resolved. A struct that holds itself through its members' initializers
-// is a cycle.
+// collectMemberType resolves every STRUCT TYPE a member's structured
+// initializer folds over: the member's type and each structure it holds
+// by value, through arrays, at any depth, wherever this file declares
+// them. A structure that holds itself is a cycle.
 func (l *lowerer) collectMemberType(f VarDecl, ft *ir.Type, done map[string]bool, chain []string) error {
-	if ft == nil || ft.Kind != ir.TypeStruct {
+	return l.collectHeld(f, ft, done, chain, map[*ir.Type]bool{})
+}
+
+func (l *lowerer) collectHeld(f VarDecl, ft *ir.Type, done map[string]bool, chain []string, seen map[*ir.Type]bool) error {
+	switch {
+	case ft == nil:
+		return nil
+	case ft.Kind == ir.TypeArray:
+		return l.collectHeld(f, ft.Elem, done, chain, seen)
+	case ft.Kind != ir.TypeStruct || seen[ft]:
 		return nil
 	}
+	seen[ft] = true
 	for _, td := range l.prog.TypeDecls {
 		if l.types[td.Name] != ft || done[td.Name] {
 			continue
@@ -987,7 +997,18 @@ func (l *lowerer) collectMemberType(f VarDecl, ft *ir.Type, done map[string]bool
 				return errAt(f.Pos, fmt.Errorf("TYPE %s: a STRUCT cannot hold itself: %s", chain[0], strings.Join(append(chain, td.Name), " -> ")))
 			}
 		}
-		return l.collectType(td, done, chain)
+		if err := l.collectType(td, done, chain); err != nil {
+			return err
+		}
+		break
+	}
+	if ft.Struct == nil {
+		return nil
+	}
+	for _, m := range ft.Struct.Fields {
+		if err := l.collectHeld(f, m.Type, done, chain, seen); err != nil {
+			return err
+		}
 	}
 	return nil
 }

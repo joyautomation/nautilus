@@ -481,3 +481,58 @@ END_PROGRAM`)
 		t.Errorf("two structures holding each other through initializers lowered")
 	}
 }
+
+// A member initializer folds over every structure its member holds, at
+// any depth and through arrays, in any declaration order: each is
+// resolved first. One that holds a function block at depth is refused
+// as at the top.
+func TestMemberInitializerOverNestedTypes(t *testing.T) {
+	const fb = `FUNCTION_BLOCK MyFB
+VAR_INPUT x : INT := 4; END_VAR
+END_FUNCTION_BLOCK
+`
+	for name, c := range map[string]struct{ types, read, refused string }{
+		"outer first": {types: `Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d.k"},
+		"inner first": {types: `Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d.k"},
+		"through an array": {types: `Inner : STRUCT n : INT; d : ARRAY[0..1] OF Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; END_STRUCT;`, read: "o.i.d[1].k"},
+		"an FB at depth": {types: `Inner : STRUCT n : INT; d : Deep; END_STRUCT;
+Outer : STRUCT i : Inner := (n := 1); END_STRUCT;
+Deep : STRUCT k : INT := 7; f : MyFB; END_STRUCT;`, read: "o.i.d.k", refused: "holding a function-block instance"},
+	} {
+		src := "TYPE\n" + c.types + "\nEND_TYPE\n" + fb + `PROGRAM P
+VAR_EXTERNAL K : INT; N : INT; END_VAR
+VAR o : Outer; END_VAR
+K := ` + c.read + `;
+N := o.i.n;
+END_PROGRAM`
+		prog, err := Parse(src)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p, err := Lower(prog)
+		if c.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), c.refused) {
+				t.Errorf("%s: err = %v, want %q", name, err, c.refused)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		h := newFakeHost()
+		if err := ir.Run(p, ir.NewFrame(p), h); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if h.vals["K"].I != 7 || h.vals["N"].I != 1 {
+			t.Errorf("%s: K = %d, N = %d; want 7 and 1", name, h.vals["K"].I, h.vals["N"].I)
+		}
+	}
+}
