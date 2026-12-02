@@ -838,12 +838,14 @@ func TestWriteHeldAfterAFailedRound(t *testing.T) {
 	if h := d.Health(); h.PollErrors != 1 {
 		t.Fatalf("%d failed rounds: this is the one-failed-round case", h.PollErrors)
 	}
-	if !strings.Contains(logs.String(), `msg="siemens: writes held" driver=cpu1 why="the CPU is not answering"`) {
+	const held = `msg="siemens: writes held" driver=cpu1 why="the CPU is not answering"`
+	if !strings.Contains(logs.String(), held) {
 		t.Fatalf("one failed round holds the writes, and the log says so:\n%s", logs.String())
 	}
 	s.Answer()
 	waitWrites(t, s, `"W".Speed=9`)
-	if !strings.Contains(logs.String(), `msg="siemens: writes resume`) {
+	// After the hold's line: the start-up resume comes before it.
+	if _, after, _ := strings.Cut(logs.String(), held); !strings.Contains(after, `msg="siemens: writes resume`) {
 		t.Fatalf("the hold's end is logged:\n%s", logs.String())
 	}
 }
