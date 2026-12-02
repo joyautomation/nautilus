@@ -4,10 +4,12 @@
 // CPU's browse (import.go), or it is written by hand; validated offline in
 // New, so `naut check` and `naut build` pass with no CPU in sight.
 //
-// The YAML shapes carry NO yaml struct tags, so the on-disk keys are the
+// The YAML shapes carry no yaml struct tags, so the on-disk keys are the
 // lowercased Go field names ("symbol", "scanclass"), the opcua and modbus
 // manifests' convention, decoded with KnownFields(true) so a typo is an
-// error rather than a silently dropped binding.
+// error rather than a silently dropped binding. The one exception is
+// Tag.Event, yaml:"-": it has no key (an `event:` key is refused as
+// unknown), because struct wiring sets it, as for OPC UA.
 package live
 
 import (
@@ -47,6 +49,18 @@ type Tag struct {
 	ScanClass string
 	// Desc is the variable's comment, for the tag file.
 	Desc string
+	// Event marks a command that is a trigger, not a level (write.go,
+	// rule 8). Struct wiring sets it for an `event: true` member (#1458);
+	// it has no manifest key, because the runtime's event rules (a
+	// baseline after a start, a gate reopen or an ask for every output)
+	// are what keep a trigger from going out twice on the driver's other
+	// paths. The driver's part: a press (TRUE) is never sent late or
+	// twice. One raised while writes are held, or whose request failed or
+	// did not go out, is dropped, logged and counted
+	// (DriverHealth.DroppedEvents). A BOOL, and writable: FALSE is the
+	// release and always goes out, so the CPU's variable is never left
+	// set.
+	Event bool `yaml:"-"`
 	// Area is where the variable lives: "DB" for a data block member, the
 	// CPU's area ("I", "Q", "M") for a PLC tag-table tag. It prices the
 	// read in the scan-rate floor, as the bench measured them apart: a
@@ -83,7 +97,8 @@ func ParseManifest(raw []byte) (Manifest, error) { return LoadManifest(bytes.New
 
 // Validate checks the manifest offline: every tag named once (case
 // folded, as ST names are), a symbol the Web API could resolve, a type the
-// driver reads, and writable only on a type the driver writes.
+// driver reads, writable only on a type the driver writes, and event only
+// on a writable BOOL.
 func (m Manifest) Validate() error {
 	var errs []string
 	seen := map[string]string{}
@@ -107,6 +122,12 @@ func (m Manifest) Validate() error {
 		}
 		if !knownType(t.Type) {
 			errs = append(errs, fmt.Sprintf("%s: type %q is not one the driver reads (%s)", where, t.Type, strings.Join(Types, ", ")))
+		}
+		if t.Event && t.Type != "BOOL" {
+			errs = append(errs, fmt.Sprintf("%s: event on a %s: an event command is a BOOL, whose release FALSE is safe to send late", where, t.Type))
+		}
+		if t.Event && !t.Writable {
+			errs = append(errs, where+": event without writable: event marks a command that is a trigger")
 		}
 		if t.Writable && t.Type == "TIME" {
 			errs = append(errs, where+": writable: true on a TIME: the Web API's encoding of a TIME write is not measured on a CPU yet (#789), so it is read only")

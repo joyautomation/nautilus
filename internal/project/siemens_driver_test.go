@@ -13,6 +13,7 @@ import (
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/server"
 	"github.com/joyautomation/nautilus/siemens/live"
 	"github.com/joyautomation/nautilus/siemens/webapi/webapitest"
 )
@@ -301,6 +302,24 @@ func TestSiemensStatus(t *testing.T) {
 	h.NoPassword = "no password: set X"
 	if s := siemensStatus(h); s.State != "error" || s.Message != h.NoPassword {
 		t.Fatalf("no password: %+v", s)
+	}
+	// Event commands dropped rather than sent late: a metric once there
+	// are any, none before.
+	h = live.DriverHealth{Name: "cpu1", Host: "192.0.2.10", Online: true, Run: true, Mode: "run", Tags: 1, Classes: 1, Outputs: 1}
+	dropped := func(s server.DriverStatus) (float64, bool) {
+		for _, m := range s.Metrics {
+			if m.Label == "late commands dropped" {
+				return m.Value, true
+			}
+		}
+		return 0, false
+	}
+	if _, ok := dropped(siemensStatus(h)); ok {
+		t.Fatal("a late-commands metric with none dropped")
+	}
+	h.DroppedEvents = 2
+	if n, ok := dropped(siemensStatus(h)); !ok || n != 2 {
+		t.Fatalf("late commands dropped = %v, %v; want 2", n, ok)
 	}
 }
 
