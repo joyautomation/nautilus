@@ -1005,8 +1005,9 @@ claims:
       element order with every wired pin visible. A conversion goes away
       only where Logix converts at the pin. An instance initializer and a
       function's stored value are the backing tag's data, never a literal
-      on the pin; a literal stays IRef or stored setting whatever is edited
-      elsewhere in the file. A named argument lands on its own pin. What
+      on the pin; a literal is an IRef only when the (* @literal-refs *)
+      list names it (the import writes it), so no drag, auto layout or
+      edit elsewhere in the file changes which a literal is. A named argument lands on its own pin. What
       Logix FBD computes another way or has no form for is refused by name:
       a block it lacks, an operand nautilus computes as an integer, TIME or
       BOOL into a REAL block, two conversions in a row or one through a
@@ -1026,6 +1027,9 @@ claims:
       - go ./logix/writer TestFBDScalarInitializersAndArrays
       - go ./logix/writer TestFBDAddedLiteralLeavesStoredSettingsStored
       - go ./logix/writer TestFBDEditElsewhereKeepsEveryLiteralsForm
+      - go ./logix/writer TestFBDNoLayoutOpChangesALiteralsForm
+      - go ./logix/writer TestFBDLiteralRefOpChangesTheForm
+      - go ./lang/fbd TestLiteralRefsFollowSemanticOps
       - go ./logix/fbdmap TestTableIsWholeBothWays
       - go ./lang/fbd TestModelListsWiresAndEveryPlacement
       - go ./internal/lsp TestLogixRulesCheckAnFBDProgram

@@ -124,14 +124,14 @@ func renderLayoutBlock(entries map[string]layoutEntry, relative bool) string {
 // and a statement appended just above END_FBD can never land after it
 // (#208). Found on comment-stripped text, like every structural scan.
 func (b *modelBuilder) layoutLine() (int, error) {
-	end := -1
-	for i, line := range b.srcStripped {
-		if strings.EqualFold(strings.TrimSpace(line), "END_FBD") {
-			end = i + 1
-		}
-	}
-	if end == -1 {
+	end := b.endFBDLine()
+	if end == 0 {
 		return 0, fmt.Errorf("fbd edit: no END_FBD to anchor the layout block")
+	}
+	if b.refsFound && b.refsStart == end+1 {
+		// The literal-refs block sits right after END_FBD; the layout
+		// follows it.
+		return b.refsEnd + 1, nil
 	}
 	return end + 1, nil
 }
@@ -279,8 +279,11 @@ func argKeyRewrite(consumer string, removed int, shift bool) func(string) (strin
 // remapLayout rewrites pinned ids after a rename (prefix moves) or removes
 // them after a delete, returning edits only when entries changed.
 func (b *modelBuilder) remapLayout(rewrite func(id string) (string, bool)) []TextEdit {
+	// The literal-refs list names literals by the same ids: what moves or
+	// goes in the layout moves or goes there too (literalrefs.go).
+	refEdits := b.remapLiteralRefs(rewrite)
 	if len(b.layout) == 0 {
-		return nil
+		return refEdits
 	}
 	changed := false
 	entries := map[string]layoutEntry{}
@@ -296,11 +299,11 @@ func (b *modelBuilder) remapLayout(rewrite func(id string) (string, bool)) []Tex
 		entries[nid] = e
 	}
 	if !changed {
-		return nil
+		return refEdits
 	}
 	edits, err := b.writeLayout(entries)
 	if err != nil {
-		return nil
+		return refEdits
 	}
-	return edits
+	return append(refEdits, edits...)
 }

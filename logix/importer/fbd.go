@@ -1282,6 +1282,10 @@ const logixMergedMarker = "(* @logix-merged"
 func (fl *fbdLowering) layoutBlock(src string) string {
 	entries := map[string][2]int{}
 	owner := map[string]*l5x.FBDElement{}
+	// The literal chips that are Studio IRefs: the writer draws a listed
+	// literal as an IRef and keeps every other as the block's stored
+	// setting (lang/fbd literalrefs.go), whatever the drawing does later.
+	refs := map[string]bool{}
 	for _, n := range fl.nets {
 		for _, s := range n.stmts {
 			if s.id == "" || s.el == nil {
@@ -1300,7 +1304,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 	}
 	m, err := fbd.Graph(src)
 	if err != nil {
-		return layoutText(entries)
+		return layoutText(entries, refs)
 	}
 	// The lines each node's wires out are written on — the argument's, and
 	// the named wire's definition when the read rides one (an alias, a
@@ -1349,6 +1353,9 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			if first == nil {
 				first = u
 				entries[n.ID] = [2]int{u.el.X, u.el.Y}
+				if n.Src != nil {
+					refs[n.ID] = true
+				}
 			} else if u.el != first.el {
 				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
 					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y))
@@ -1377,7 +1384,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			place(n.ID, 0)
 		}
 	}
-	return layoutText(entries)
+	return layoutText(entries, refs)
 }
 
 // labelled says whether the netlist may draw the read as a chip labelled
@@ -1420,16 +1427,29 @@ func elementName(el *l5x.FBDElement) string {
 	return el.Name
 }
 
-func layoutText(entries map[string][2]int) string {
+func layoutText(entries map[string][2]int, refs map[string]bool) string {
 	if len(entries) == 0 {
 		return ""
 	}
+	// Written even empty: a routine with a relative layout and no list is
+	// one imported before the list existed (its placed literals were its
+	// IRefs), which the editor's first edit gives a list.
+	var b strings.Builder
+	b.WriteString("  (* @literal-refs\n")
+	rids := make([]string, 0, len(refs))
+	for id := range refs {
+		rids = append(rids, id)
+	}
+	sort.Strings(rids)
+	for _, id := range rids {
+		fmt.Fprintf(&b, "    %s\n", id)
+	}
+	b.WriteString("  *)\n")
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var b strings.Builder
 	b.WriteString("  (* @layout relative\n")
 	for _, id := range ids {
 		fmt.Fprintf(&b, "    %s %d,%d\n", id, entries[id][0], entries[id][1])

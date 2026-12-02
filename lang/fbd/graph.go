@@ -70,6 +70,11 @@ type Model struct {
 	// later network reads), for a writer that turns the diagram into
 	// another FBD form (logix/writer). Not sent to the editor.
 	Placed map[string][2]int `json:"-"`
+	// LiteralRefs is the literals (by k: id) a Logix FBD routine draws as
+	// a literal input reference, from the (* @literal-refs *) block
+	// (literalrefs.go); every other literal into a block is its stored
+	// setting. Logix writer metadata: not sent to the editor.
+	LiteralRefs map[string]bool `json:"-"`
 	// Binds lists the output bindings the diagram draws no line for: an
 	// instance call's `pin => target` and a function's `ENO => target`.
 	// Calls counts each instance's call statements. Neither is sent to the
@@ -296,6 +301,11 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 			n.X, n.Y = &x, &y
 		}
 	}
+	b.refs, b.refsStart, b.refsEnd, b.refsFound = parseLiteralRefs(b.src)
+	b.m.LiteralRefs = map[string]bool{}
+	for id := range b.refs {
+		b.m.LiteralRefs[id] = true
+	}
 	b.m.Placed = map[string][2]int{}
 	for id, e := range b.layout {
 		b.m.Placed[id] = [2]int{e.x, e.y}
@@ -353,10 +363,14 @@ type modelBuilder struct {
 	litSeq                 int
 	litOld                 map[string]string // a literal's old ordinal id (k:3) -> its id
 	literalKeysMigrated    bool              // the @layout block had ordinal literal keys
-	openSeq                int               // `_` open pins seen so far (openChip)
-	comments               []commentRun      // full-line // comment runs in the body
-	curNet                 int               // network of the statement being built (explicit networks only)
-	stmtNet                map[string]int    // statement node id -> network index
+	// the (* @literal-refs *) block: its ids and 1-based line span
+	refs               map[string]bool
+	refsStart, refsEnd int
+	refsFound          bool
+	openSeq            int            // `_` open pins seen so far (openChip)
+	comments           []commentRun   // full-line // comment runs in the body
+	curNet             int            // network of the statement being built (explicit networks only)
+	stmtNet            map[string]int // statement node id -> network index
 
 }
 

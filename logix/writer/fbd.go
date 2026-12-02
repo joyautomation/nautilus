@@ -27,9 +27,10 @@ import (
 // A block's stored setting (an unwired pin's value: a TONR's PRE, a
 // BAND's stored In1) lives in its backing tag's Data, where Studio keeps
 // it: an instance initializer (`t : TON := (PT := T#5S)`) and a pure
-// block's literal input that the drawing gives no place of its own (the
-// import's stored value) go there, never onto the pin as a literal, which
-// would override an operator's tuning every scan.
+// block's literal input go there, never onto the pin as a literal, which
+// would override an operator's tuning every scan. A literal the
+// (* @literal-refs *) block lists is the exception: an IRef Studio drew
+// (the import writes the list).
 
 const (
 	ruleFBD = "logix/fbd" // an FBD element with no Logix FBD form
@@ -648,11 +649,14 @@ func (w *fbdWriter) feedback(e *fbd.Edge) bool {
 	return from == nil || from.Kind != "coil"
 }
 
-// storedLiteral is the literal chip an edge comes from when the layout
-// gives it no position (the import's stored setting), else nil.
+// storedLiteral is the literal chip an edge comes from when it is the
+// block's stored setting, else nil: every literal into a block is, but one
+// the (* @literal-refs *) block lists, which Logix draws as a literal IRef
+// (lang/fbd literalrefs.go). Its position plays no part: a drag or an auto
+// layout never changes what the routine does.
 func (w *fbdWriter) storedLiteral(e *fbd.Edge) *fbd.Node {
 	n := w.nodes[e.From]
-	if n == nil || n.Kind != "input" || n.Src == nil || n.X != nil || e.Negated {
+	if n == nil || n.Kind != "input" || n.Src == nil || w.m.LiteralRefs[n.ID] || e.Negated {
 		return nil
 	}
 	return n
