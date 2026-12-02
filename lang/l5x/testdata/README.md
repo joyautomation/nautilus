@@ -85,13 +85,21 @@ shapes the VS Code Logix view has to show:
 - an Add-On Instruction (`Scaler`) with a ladder body and an ST body, a
   local with External Access None, and two instances: one controller
   tag, one program tag
-- a second program, scanned by a periodic task, with an SFC stub and a
-  `Count` tag sharing its name with the first program's, so scope
-  resolution has something to get wrong
+- a second program, scanned by a periodic task, with a `Count` tag sharing
+  its name with the first program's, so scope resolution has something to
+  get wrong
 - a disabled program no task scans
 
-The FBD element and attribute shapes follow the export schema; the file
-has not been through Logix Designer yet.
+It is shaped to import into Logix Designer v38 (a bisect on an Echo VM
+found what it refuses): the project-file header, `<Modules>` Local entry
+and trailing controller elements are `ioline.L5X`'s; every FBD block's
+backing tag carries its `<Data>` (Logix's own member layout for
+`FBD_COMPARE`, `FBD_TIMER` and the rest, as real exports have it);
+compares use the v38 mnemonics (`LE`, not `LEQ`); coils are typed as
+what drives them; and there is no SFC routine, because a step needs its
+`SFC_STEP` tag (SFC listing is tested inline instead). The wiring syntax
+is the export's own (`<Wire FromID ToID ToParam/>`, `FromParam` on a
+block's output).
 
 ## The corpus that is not here
 

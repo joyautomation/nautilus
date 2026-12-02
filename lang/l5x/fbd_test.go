@@ -3,6 +3,8 @@ package l5x
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+
 	"slices"
 	"sort"
 	"strings"
@@ -97,7 +99,7 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 	}
 	want := map[string]string{
 		"FlowRaw": "input", "FlowHiSP": "input", "PumpRun": "input", // IRef
-		"FlowHigh": "coil", "Count": "coil", // ORef
+		"FlowHigh": "coil", "Started": "coil", // ORef
 		"FlowScale": "fb",                                                                        // AddOnInstruction
 		"GT_01":     "fb", "BNOT_01": "fb", "BAND_01": "fb", "StartDelay": "fb", "OSRI_01": "fb", // Block
 		"JSR Totals": "block", // JSR
@@ -143,7 +145,7 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 			feedback = append(feedback, e.From+"."+e.FromPin+"→"+e.To+"."+e.ToPin)
 		}
 	}
-	if strings.Join(feedback, ",") != "s2.12.OutputBit→s2.10.In1" {
+	if strings.Join(feedback, ",") != "s2.12.OutputBit→s2.10.In3" {
 		t.Errorf("feedback wires = %v", feedback)
 	}
 	if len(m.Edges) != 12 {
@@ -157,8 +159,8 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 		t.Errorf("FlowHiSP at column %d, the GT it feeds at %d", sp.Layer, gt.Layer)
 	}
 	// Outputs in each sheet's last column.
-	if c, osri := nodeByLabel(t, m, "Count"), nodeByLabel(t, m, "OSRI_01"); c.Layer != osri.Layer+1 {
-		t.Errorf("Count at column %d, its source OSRI at %d", c.Layer, osri.Layer)
+	if c, osri := nodeByLabel(t, m, "Started"), nodeByLabel(t, m, "OSRI_01"); c.Layer != osri.Layer+1 {
+		t.Errorf("Started at column %d, its source OSRI at %d", c.Layer, osri.Layer)
 	}
 }
 
@@ -337,6 +339,8 @@ func TestCorpusFBD(t *testing.T) {
 			wires += len(m.Edges)
 			if bad := checkDrawable(m); len(bad) > 0 {
 				failed++
+				// bad[0] is one of checkDrawable's constant problem kinds;
+				// keep it so — nothing from the export may reach this line.
 				t.Errorf("file #%d routine #%d: %d problems, first: %s", idx, ri, len(bad), bad[0])
 			}
 		}
@@ -518,6 +522,110 @@ func TestFBDDrawsTheOriginalNotTheTestEdits(t *testing.T) {
 		if r := f.Controller.Programs[0].Routines[0]; !strings.Contains(string(r.TestEditsRaw), "Edited") {
 			t.Errorf("%s: the test edits are not kept", name)
 		}
+	}
+}
+
+// The fixture stays importable into Logix Designer, which refuses a sheet
+// whose elements are out of ITS order — grouped by kind, not by place on
+// the sheet (XMLSrv_E_ELEMENT_OUT_OF_ORDER; found on the Echo VM): IRef,
+// ORef, ICon, OCon, the blocks, the wires, then text boxes.
+func TestFixtureSheetsAreInStudioOrder(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rank := map[string]int{"Description": 0, "IRef": 1, "ORef": 2, "ICon": 3, "OCon": 4, "Block": 5, "AddOnInstruction": 6, "JSR": 7, "Wire": 8, "FeedbackWire": 9, "TextBox": 10}
+	sheets := regexp.MustCompile(`(?s)<Sheet Number="\d+">(.*?)</Sheet>`).FindAllStringSubmatch(string(raw), -1)
+	if len(sheets) == 0 {
+		t.Fatal("no sheets")
+	}
+	el := regexp.MustCompile(`(?m)^<(\w+)\b`)
+	for i, sh := range sheets {
+		last := -1
+		for _, m := range el.FindAllStringSubmatch(sh[1], -1) {
+			r, known := rank[m[1]]
+			if !known {
+				continue // a TextBox's own <Text> child
+			}
+			if r < last {
+				t.Errorf("sheet %d: <%s> after a later kind: Logix Designer refuses it", i+1, m[1])
+			}
+			last = r
+		}
+	}
+}
+
+// The fixture also BUILDS in Logix Designer, not just imports: an AOI call
+// in ST passes the instance and every Required parameter, or Studio
+// refuses it (RxSTX_E_MORE_OPERANDS).
+func TestFixtureAOICallsInSTPassRequiredParameters(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	defs := regexp.MustCompile(`(?s)<AddOnInstructionDefinition Name="(\w+)".*?</AddOnInstructionDefinition>`).FindAllStringSubmatch(s, -1)
+	if len(defs) == 0 {
+		t.Fatal("no AOI definitions")
+	}
+	calls := 0
+	for _, d := range defs {
+		required := strings.Count(regexp.MustCompile(`(?s)<Parameters>.*?</Parameters>`).FindString(d[0]), `Required="true"`)
+		for _, c := range regexp.MustCompile(`\b`+d[1]+`\(([^)]*)\)`).FindAllStringSubmatch(s, -1) {
+			calls++
+			if args := len(strings.Split(c[1], ",")); args < 1+required {
+				t.Errorf("%s(%s): %d arguments, want the instance and %d required", d[1], c[1], args, required)
+			}
+		}
+	}
+	if calls == 0 {
+		t.Fatal("no AOI call in the fixture's ST: the test checks nothing")
+	}
+}
+
+// Every pin a wire starts or ends on is among its element's VisiblePins:
+// Logix Designer silently drops a wire on a hidden pin (found when GT's
+// Dest wires vanished and the build failed, RxFBD_E_INVALID_CONNECTION_TYPE).
+func TestFixtureWiredPinsAreVisible(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets := regexp.MustCompile(`(?s)<Sheet Number="\d+">(.*?)</Sheet>`).FindAllStringSubmatch(string(raw), -1)
+	elem := regexp.MustCompile(`<(?:Block|AddOnInstruction)\b[^>]*\bID="(\d+)"[^>]*\bVisiblePins="([^"]*)"`)
+	wire := regexp.MustCompile(`<(?:Feedback)?Wire\b[^>]*/>`)
+	attr := func(s, name string) string {
+		m := regexp.MustCompile(`\b` + name + `="([^"]*)"`).FindStringSubmatch(s)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	checked := 0
+	for i, sh := range sheets {
+		visible := map[string]map[string]bool{}
+		for _, m := range elem.FindAllStringSubmatch(sh[1], -1) {
+			visible[m[1]] = map[string]bool{}
+			for _, p := range strings.Fields(m[2]) {
+				visible[m[1]][p] = true
+			}
+		}
+		for _, w := range wire.FindAllString(sh[1], -1) {
+			for _, end := range [][2]string{{"FromID", "FromParam"}, {"ToID", "ToParam"}} {
+				id, pin := attr(w, end[0]), attr(w, end[1])
+				pins, isBlock := visible[id]
+				if pin == "" || !isBlock {
+					continue
+				}
+				checked++
+				if !pins[pin] {
+					t.Errorf("sheet %d: %s wires pin %s of element %s, not in its VisiblePins: Logix Designer drops the wire", i+1, w, pin, id)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no wired block pins: the test checks nothing")
 	}
 }
 

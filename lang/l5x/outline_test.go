@@ -33,7 +33,6 @@ func TestOutlineListsEveryRoutineInEveryLanguage(t *testing.T) {
 		"Program:MainProgram/MainRoutine": "RLL",
 		"Program:MainProgram/FlowLogic":   "FBD",
 		"Program:MainProgram/Totals":      "ST",
-		"Program:Aux/Sequence":            "SFC",
 		"Program:Aux/Tally":               "RLL",
 		"Program:Spare/Main":              "RLL",
 		"AOI:Scaler/Logic":                "RLL",
@@ -47,7 +46,7 @@ func TestOutlineListsEveryRoutineInEveryLanguage(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("outline lists %d routines, want %d: %v", len(got), len(want), got)
 	}
-	if len(o.Programs) != 3 || o.Programs[0].Main != "MainRoutine" || o.Programs[1].Main != "Sequence" {
+	if len(o.Programs) != 3 || o.Programs[0].Main != "MainRoutine" || o.Programs[1].Main != "Tally" {
 		t.Errorf("programs/main routines wrong: %+v", o.Programs)
 	}
 	if o.Programs[0].Disabled || !o.Programs[2].Disabled {
@@ -224,5 +223,33 @@ func TestOutlineOfNothingIsEmptyNotNil(t *testing.T) {
 	o := ProjectOutline(nil)
 	if o.Tasks == nil || o.Programs == nil || o.AOIs == nil {
 		t.Errorf("empty outline has nil lists (JSON null): %+v", o)
+	}
+}
+
+// An SFC routine is listed in its language too: the view says it is not
+// drawn rather than hiding it. (The fixture has none: Logix Designer will
+// not import an SFC stub without its step tags, and the fixture is kept
+// importable.)
+func TestOutlineListsAnSFCRoutine(t *testing.T) {
+	const src = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" TargetName="Seq" TargetType="Controller" ContainsContext="true">
+<Controller Use="Target" Name="Seq">
+<Programs>
+<Program Name="P" MainRoutineName="Chart">
+<Routines>
+<Routine Name="Chart" Type="SFC"><SFCContent><Step ID="0" X="100" Y="100" Operand="Step_000" InitialStep="true"/></SFCContent></Routine>
+</Routines>
+</Program>
+</Programs>
+</Controller>
+</RSLogix5000Content>
+`
+	f, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ProjectOutline(f)
+	if len(o.Programs) != 1 || len(o.Programs[0].Routines) != 1 || o.Programs[0].Routines[0].Type != "SFC" || o.Programs[0].Routines[0].Ref != "Program:P/Chart" {
+		t.Errorf("outline = %+v", o.Programs)
 	}
 }
