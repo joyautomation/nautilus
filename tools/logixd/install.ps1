@@ -13,8 +13,8 @@
         .\install.ps1 -Uninstall
 
     -CommAllow names the controllers (comm paths, comma-separated) the agent
-    may reach. An agent listening off loopback with none refuses controller
-    writes (downloads, mode changes, online edits, online tag writes).
+    may reach. With none it refuses controller writes (downloads, mode
+    changes, online edits, online tag writes), on loopback too.
 
 .NOTES
     Two constraints are not negotiable, both learned expensively:
@@ -275,6 +275,10 @@ Ok "task '$TaskName' registered (interactive, at logon, as $user)"
 
 # ------------------------------------------------------------- 5. firewall
 Write-Host "`n5. Firewall"
+if (-not $CommAllow) {
+    Warn "no -CommAllow: the agent refuses controller writes (download, mode, online edits)"
+    Warn "until LOGIXD_COMM_ALLOW names the controllers. Re-run with -CommAllow."
+}
 if ($Listen -eq '127.0.0.1') {
     Say "listening on loopback only -- no firewall rule needed"
 } else {
@@ -285,10 +289,7 @@ if ($Listen -eq '127.0.0.1') {
         -Action Allow -Protocol TCP -LocalPort $Port -Profile Private,Domain | Out-Null
     Warn "opened TCP $Port on Private and Domain profiles -- this agent can DOWNLOAD CODE"
     Warn "to a controller. Keep it off untrusted networks."
-    if (-not $CommAllow) {
-        Warn "no -CommAllow: off loopback, the agent refuses controller writes (download, mode,"
-        Warn "online edits) until LOGIXD_COMM_ALLOW names the controllers. Re-run with -CommAllow."
-    }
+
 }
 
 # ---------------------------------------------------------------- 6. verify

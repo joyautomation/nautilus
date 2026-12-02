@@ -60,10 +60,14 @@ machine. From a clone:
 
 ```powershell
 cd tools\logixd
-.\install.ps1                                   # loopback, port 8188
-.\install.ps1 -Listen 0.0.0.0 -Port 8188        # reachable from your workstation
+.\install.ps1 -CommAllow 'AB_ETHIP-1\10.0.0.5'          # loopback, port 8188
+.\install.ps1 -Listen 0.0.0.0 -Port 8188 -CommAllow 'AB_ETHIP-1\10.0.0.5'  # reachable from your workstation
 .\install.ps1 -Uninstall
 ```
+
+`-CommAllow` names the controllers (comm paths, comma-separated) the agent may
+reach. Without it the agent reads from any controller but refuses every
+controller write: downloads, mode changes, online edits, online tag writes.
 
 It runs preflight, builds, mints a token, registers the scheduled task, adds
 a firewall rule if it is not on loopback, then starts the agent and prints
@@ -147,7 +151,7 @@ $env:LOGIXD_COMM_ALLOW = "backplane\0,AB_ETHIP-1\10.0.0.5\Backplane\0"
 | `LOGIXD_ADDR` | `http://127.0.0.1:8188` | Bind address. |
 | `LOGIXD_TOKEN` | — | Bearer token. **Binding a non-loopback address without one is refused at startup.** |
 | `LOGIXD_WORKDIR` | `C:\logixd-work` | Every path in the API is relative to this, and escaping it is rejected. |
-| `LOGIXD_COMM_ALLOW` | empty | Comma-separated comm paths this agent may reach. Agent-side config, never a request parameter. Checked against the path a caller sets **and** the path stored in the opened project, before every controller call. Empty: any controller on a loopback bind; on a routable bind, reads only (controller writes are refused until it is set). |
+| `LOGIXD_COMM_ALLOW` | empty | Comma-separated comm paths this agent may reach. Agent-side config, never a request parameter. Checked against the path a caller sets **and** the path stored in the opened project, before every controller call. Empty: reads reach any controller, and controller **writes are refused** (on any bind) until it is set. |
 | `LOGIXD_IDLE_MINUTES` | `30` | Idle sessions are closed; a leaked one pins a project server-side. |
 
 ### Gotcha: it must survive the shell that started it
@@ -261,13 +265,13 @@ that never landed.
   path stored in the project too (#1639): an ACD uploaded from another
   controller keeps that controller's path, and `/online`, `/mode`,
   `/download`, the online imports and online tag access refuse it (403
-  `forbidden`) before the SDK is called. A routable bind with an empty list
-  refuses controller writes, naming the variable to set (`install.ps1
-  -CommAllow`). "Routable" means any URL in `LOGIXD_ADDR` that is not
-  `localhost` or a loopback IP; a set-but-empty list (`","`) and Kestrel
-  endpoint configuration are refused at startup. A loopback agent reached
-  through a tunnel counts as loopback, so it accepts writes to any
-  controller with an empty list: set the list there too.
+  `forbidden`) before the SDK is called. With an empty list the agent
+  refuses controller writes on any bind, loopback included (a loopback
+  agent is often reached through an ssh tunnel), naming the variable to set
+  (`install.ps1 -CommAllow`). A set-but-empty list (`","`) and Kestrel
+  endpoint configuration are refused at startup. Whether a token is
+  required still depends on the bind: any URL in `LOGIXD_ADDR` that is not
+  `localhost` or a loopback IP is routable.
   Not covered: opening an **ACD** (any endpoint that opens one, `/convert`
   included) makes the SDK send one CIP ListIdentity datagram (UDP 44818) to
   the controller in its stored comm path, before logixd can read that path.

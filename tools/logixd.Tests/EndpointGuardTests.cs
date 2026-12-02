@@ -204,7 +204,7 @@ public class EndpointGuardTests
             @"\s*!CommGuard\.IsOffline\(\(await s\.Project\.ReadConnectedStateAsync\(ct\)\)\.ToString\(\)\);"), src);
         Assert.Matches(new Regex(@"static bool Loopback\(string url\) => CommGuard\.IsLoopbackBind\(url\);"), src);
         Assert.Matches(new Regex(
-            @"var commGuard = new CommGuard\(CommGuard\.Parse\(commAllowEnv\), Loopback\(addr\)\);"), src);
+            @"var commGuard = new CommGuard\(CommGuard\.Parse\(commAllowEnv\)\);"), src);
         Assert.Contains("if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)", src);
     }
 

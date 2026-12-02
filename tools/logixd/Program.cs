@@ -154,7 +154,7 @@ if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)
     Console.Error.WriteLine("logixd: " + badAllow);
     return 2;
 }
-var commGuard = new CommGuard(CommGuard.Parse(commAllowEnv), Loopback(addr));
+var commGuard = new CommGuard(CommGuard.Parse(commAllowEnv));
 var idleMinutes = int.TryParse(Environment.GetEnvironmentVariable("LOGIXD_IDLE_MINUTES"), out var im) ? im : 30;
 // Every path this agent reads or writes on behalf of a caller lives under
 // one root. A remote caller has to get an L5X TO the machine before it can
@@ -207,7 +207,8 @@ app.Use(async (ctx, next) =>
 });
 
 // Every URL in LOGIXD_ADDR is loopback (CommGuard.IsLoopbackBind: a name
-// containing "localhost", or a list with one loopback URL, is not).
+// containing "localhost", or a list with one loopback URL, is not). It
+// decides whether a token is required, nothing else.
 static bool Loopback(string url) => CommGuard.IsLoopbackBind(url);
 
 // Ok wraps a result with the SDK events that produced it.

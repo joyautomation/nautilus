@@ -7,7 +7,8 @@ public class CommGuardTests
     const string Echo = @"EmulateEthernet\10.0.0.5";
     const string Other = @"AB_ETHIP-1\192.0.2.1";
 
-    static CommGuard Listed(bool loopback = false) => new(new[] { Echo }, loopback);
+    static CommGuard Listed() => new(new[] { Echo });
+    static CommGuard Empty() => new(Array.Empty<string>());
 
     [Theory]
     [InlineData(ControllerAccess.Read)]
@@ -44,20 +45,15 @@ public class CommGuardTests
     public void AProjectWithNoPathIsRefusedWhenAListExists(string? path) =>
         Assert.NotNull(Listed().Refusal(path, ControllerAccess.Read));
 
-    [Theory]
-    [InlineData(ControllerAccess.Read)]
-    [InlineData(ControllerAccess.Write)]
-    public void AnEmptyListOnLoopbackKeepsTheOldBehaviour(ControllerAccess access) =>
-        Assert.Null(new CommGuard(Array.Empty<string>(), loopbackBind: true).Refusal(Other, access));
+    [Fact]
+    public void AnEmptyListStillAllowsReads() =>
+        Assert.Null(Empty().Refusal(Other, ControllerAccess.Read));
 
     [Fact]
-    public void AnEmptyListOnARoutableBindStillAllowsReads() =>
-        Assert.Null(new CommGuard(Array.Empty<string>(), loopbackBind: false).Refusal(Other, ControllerAccess.Read));
-
-    [Fact]
-    public void AnEmptyListOnARoutableBindRefusesWritesAndNamesTheFix()
+    public void AnEmptyListRefusesWritesAndNamesTheFix()
     {
-        var why = new CommGuard(Array.Empty<string>(), loopbackBind: false).Refusal(Other, ControllerAccess.Write);
+        // Whatever the bind: a loopback agent is reached through tunnels too.
+        var why = Empty().Refusal(Other, ControllerAccess.Write);
         Assert.NotNull(why);
         Assert.Contains("LOGIXD_COMM_ALLOW", why);
         // The caller chose the path; the fix must not invite pasting it in.
@@ -117,6 +113,6 @@ public class CommGuardTests
     {
         Assert.Equal(new[] { "A", "B" }, CommGuard.Parse(" A , ,B "));
         Assert.Empty(CommGuard.Parse(null));
-        Assert.Empty(new CommGuard(CommGuard.Parse(" , "), false).Allowlist);
+        Assert.Empty(new CommGuard(CommGuard.Parse(" , ")).Allowlist);
     }
 }

@@ -12,10 +12,11 @@
 //     access actually use. Before #1639 only the first was checked, so an
 //     ACD uploaded from controller A and opened on an agent allowed only B
 //     went online to A.
-//  2. An agent with no allowlist that listens on a routable address refuses
-//     controller WRITES: nobody named the controllers it may change, and
-//     anyone holding the token could name any. Reads, and an agent bound to
-//     loopback, keep the old behaviour (an empty list allows everything).
+//  2. An agent with no allowlist refuses controller WRITES, whatever it is
+//     bound to: nobody named the controllers it may change. A loopback bind
+//     is no proof of a local caller (agents are reached through ssh
+//     tunnels), so it earns no exception. Reads keep the old behaviour (an
+//     empty list allows any controller).
 
 using System.Net;
 
@@ -32,12 +33,10 @@ public enum ControllerAccess
 public sealed class CommGuard
 {
     private readonly string[] _allow;
-    private readonly bool _loopbackBind;
 
-    public CommGuard(IEnumerable<string> allow, bool loopbackBind)
+    public CommGuard(IEnumerable<string> allow)
     {
         _allow = allow.Select(Normalize).Where(p => p.Length > 0).ToArray();
-        _loopbackBind = loopbackBind;
     }
 
     /// <summary>LOGIXD_COMM_ALLOW's comma-separated list.</summary>
@@ -49,7 +48,7 @@ public sealed class CommGuard
     /// <summary>
     /// Why LOGIXD_COMM_ALLOW as set cannot be used, or null. A variable that
     /// is set but names nothing (",", "\\") would silently mean "no list",
-    /// which on loopback is allow-all: the operator meant a list, so the
+    /// which lets reads reach any controller: the operator meant a list, so the
     /// agent refuses to start instead.
     /// </summary>
     public static string? ConfigError(string? env) =>
@@ -60,7 +59,8 @@ public sealed class CommGuard
 
     /// <summary>
     /// Is every address in LOGIXD_ADDR (Kestrel's ';'-separated URL list)
-    /// loopback? Only the host "localhost" and loopback IP literals count;
+    /// loopback? Decides only whether a token is required; the allowlist
+    /// does not depend on the bind. Only the host "localhost" and loopback IP literals count;
     /// any other name, a wildcard (*, +, 0.0.0.0) or anything unparsable is
     /// routable, because Kestrel binds every interface for those.
     /// </summary>
@@ -113,11 +113,11 @@ public sealed class CommGuard
     {
         if (_allow.Length == 0)
         {
-            if (_loopbackBind || access == ControllerAccess.Read) return null;
+            if (access == ControllerAccess.Read) return null;
             // No example taken from the request: the stored path is the
             // caller's choice, and pasting it in would bless whatever they named.
-            return "this agent has no LOGIXD_COMM_ALLOW and listens on a routable address, so it refuses " +
-                   "to change a controller: nobody has named the controllers it may write to. Set " +
+            return "this agent has no LOGIXD_COMM_ALLOW, so it refuses to change a controller: nobody " +
+                   "has named the controllers it may write to. Set " +
                    "LOGIXD_COMM_ALLOW to the comm path of each controller this agent should write to " +
                    "(comma-separated) and restart logixd (install.ps1 -CommAllow).";
         }
