@@ -215,10 +215,20 @@ class RoutinePanels implements vscode.Disposable {
    * the same key as panels. */
   private readonly stDocs = new Map<
     string,
-    { uri: vscode.Uri; aoi?: string; sourceKey: () => string; source: () => LogixSource; post: () => Promise<OpenResult> }
+    {
+      uri: vscode.Uri;
+      aoi?: string;
+      sourceKey: () => string;
+      source: () => LogixSource;
+      post: () => Promise<OpenResult>;
+      dispose: () => void; // its source subscription and pending refresh
+    }
   >();
   private readonly stText = new Map<string, string>(); // uri → text
   private readonly stChanged = new vscode.EventEmitter<vscode.Uri>();
+  /** ST documents whose language is being set: VS Code closes and
+   * reopens them, and that close is not the user's. */
+  private readonly reopening = new Set<string>();
   private readonly subs: vscode.Disposable[] = [];
 
   constructor(
@@ -246,16 +256,15 @@ class RoutinePanels implements vscode.Disposable {
       vscode.workspace.onDidCloseTextDocument((doc) => {
         const k = this.stKeyOf(doc.uri);
         if (!k) return;
-        // Setting the document's language closes and reopens it: only a
-        // document still closed a moment later was really closed.
-        setTimeout(() => this.forgetST(k, doc.uri), 50);
+        if (this.reopening.has(doc.uri.toString())) return; // setting its language
+        this.forgetST(k, doc.uri);
       })
     );
   }
 
   /** An ST routine's document closed for good: forget it and its scope. */
   private forgetST(k: string, uri: vscode.Uri): void {
-    if (vscode.workspace.textDocuments.some((d) => d.uri.toString() === uri.toString())) return;
+    this.stDocs.get(k)?.dispose();
     this.stDocs.delete(k);
     this.stText.delete(uri.toString());
     setLogixDocScope(uri.toString(), undefined);
@@ -299,28 +308,38 @@ class RoutinePanels implements vscode.Disposable {
         const { l5x } = await current.read();
         const res = await runGraph(routineArgs(r.ref), l5x);
         if (res.error) return { error: res.error };
-        const view = res.value as { text?: string; scope?: string };
+        const view = res.value as { text?: string; scope?: string; locals?: string[] };
         const inst = aoi ? this.instanceFor(current, aoi) : undefined;
         const scope = aoi ? (inst ? `AOI:${aoi}@${inst.served}` : `AOI:${aoi}`) : view.scope;
         this.stText.set(uri.toString(), view.text ?? "");
         this.stChanged.fire(uri);
-        setLogixDocScope(uri.toString(), scope);
+        setLogixDocScope(uri.toString(), scope, aoi ? [] : (view.locals ?? []));
         return { lines: (view.text ?? "").split("\n").length - 1, ...(inst ? { instance: inst.label } : {}) };
       };
-      entry = { uri, aoi, sourceKey: () => current.key, source: () => current, post };
-      this.stDocs.set(key, entry);
       let debounce: NodeJS.Timeout | undefined;
-      this.subs.push(
-        source.onDidChange(() => {
-          if (!this.stDocs.has(key)) return;
-          if (debounce) clearTimeout(debounce);
-          debounce = setTimeout(() => void post(), 250);
-        })
-      );
+      const sub = source.onDidChange(() => {
+        if (debounce) clearTimeout(debounce);
+        debounce = setTimeout(() => void post(), 250);
+      });
+      const dispose = () => {
+        if (debounce) clearTimeout(debounce);
+        sub.dispose();
+      };
+      entry = { uri, aoi, sourceKey: () => current.key, source: () => current, post, dispose };
+      this.stDocs.set(key, entry);
     }
     const res = await entry.post();
     if (res.error) return res;
-    const doc = await vscode.languages.setTextDocumentLanguage(await vscode.workspace.openTextDocument(entry.uri), "logix-st");
+    const opened = await vscode.workspace.openTextDocument(entry.uri);
+    let doc = opened;
+    if (opened.languageId !== "logix-st") {
+      this.reopening.add(entry.uri.toString());
+      try {
+        doc = await vscode.languages.setTextDocumentLanguage(opened, "logix-st");
+      } finally {
+        this.reopening.delete(entry.uri.toString());
+      }
+    }
     await vscode.window.showTextDocument(doc, { preview: false });
     this.focus(key, entry.aoi, entry.source);
     return existing ? { ...res, revealed: true } : res;
@@ -463,6 +482,7 @@ class RoutinePanels implements vscode.Disposable {
 
   dispose(): void {
     for (const p of [...this.panels.values()]) p.panel.dispose();
+    for (const d of this.stDocs.values()) d.dispose();
     for (const sub of this.subs) sub.dispose();
   }
 }

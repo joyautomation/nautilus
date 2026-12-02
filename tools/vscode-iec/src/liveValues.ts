@@ -37,6 +37,7 @@ import {
   scanFbRegions,
   scanIdentifiers,
   scanInstanceDecls,
+  cursorWritable,
   pillWritable,
 } from "./scan";
 import {
@@ -56,7 +57,7 @@ import { activeDiagramTag, diagramHasFocus } from "./diagramSelection";
 import { noTagMessage, tagOf, toggleBitDecision, type TagArg } from "./liveActions";
 import { apiFetch, apiStreamHeaders, apiToken } from "./apiFetch";
 import { blankUnreadable } from "./liveQuality";
-import { logixDocScope, onLogixScopes } from "./logixDocs";
+import { logixDocLocals, logixDocScope, onLogixScopes } from "./logixDocs";
 import { scopedValues } from "./logixScope";
 
 type Frame = {
@@ -569,7 +570,7 @@ export class LiveValues implements vscode.Disposable {
     // A diagram with focus answers with its selected element's tag.
     if (diagramHasFocus()) return activeDiagramTag() ?? "";
     const editor = vscode.window.activeTextEditor;
-    if (!editor || !isIecDoc(editor.document)) return "";
+    if (!editor || !isIecDoc(editor.document) || !cursorWritable(editor.document.languageId)) return "";
     // A force may address a struct member ("P101.Speed"); a value write may not.
     const word = dotted ? /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/ : /[A-Za-z_][A-Za-z0-9_]*/;
     const range = editor.document.getWordRangeAtPosition(editor.selection.active, word);
@@ -816,7 +817,7 @@ export class LiveValues implements vscode.Disposable {
       let cursor = 0;
       if (editor.document.languageId === "logix-st") {
         const scope = logixDocScope(editor.document.uri.toString());
-        const map = scope ? scopedValues(this.values, scope) : undefined;
+        const map = scope ? scopedValues(this.values, scope, logixDocLocals(editor.document.uri.toString())) : undefined;
         if (map) segs.push({ text, offset: 0, map, prefix: "", readonly: true });
         cursor = text.length;
       }

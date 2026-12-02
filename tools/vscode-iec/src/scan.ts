@@ -358,6 +358,14 @@ function build(
  * monitored instance) and never in a Logix routine (`readonly`), whose
  * names resolve in its scope — a write by the bare name would reach a
  * namesake tag, not the one the pill shows. */
+/** Whether a write command run without a tag (Set value, Force, Toggle
+ * bit from the palette or a key) may take the word under the cursor in a
+ * document of this language: never in a Logix routine, whose words name
+ * scoped tags — the bare word would reach a namesake. */
+export function cursorWritable(languageId: string): boolean {
+  return languageId !== "logix-st";
+}
+
 export function pillWritable(prefix: string, readonly: boolean | undefined, path: string): boolean {
   return prefix === "" && !readonly && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(path);
 }

@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { scopedValues } from "./logixScope";
-import { pillWritable } from "./scan";
+import { cursorWritable, pillWritable } from "./scan";
 
 const values = new Map<string, unknown>([
   ["count", 99],
@@ -14,15 +14,24 @@ const values = new Map<string, unknown>([
   ["aux_count", 7],
 ]);
 
-test("a program routine reads its program tag over a controller namesake, and controller tags", () => {
-  const v = scopedValues(values, "Program:MainProgram")!;
+test("a program routine reads its own tags over a controller namesake, and controller tags", () => {
+  const v = scopedValues(values, "Program:MainProgram", ["Count", "TankScale"])!;
   assert.equal(v.get("count"), 4);
   assert.equal(v.get("flowraw"), 5.5);
   assert.deepEqual(v.get("tankscale"), { Raw: 8.5, Span: null, Count: 1 });
-  assert.equal(scopedValues(values, "Program:Aux")!.get("count"), 7);
-  assert.equal(scopedValues(values, "Program:Other")!.get("count"), 99, "no program tag: the controller's");
+  assert.equal(scopedValues(values, "Program:Aux", ["Count"])!.get("count"), 7);
+  assert.equal(scopedValues(values, "Program:Other", [])!.get("count"), 99, "the program declares no Count: the controller's");
 });
 
+// The review's should-fix: a name the program declares is its own tag even
+// when serve does not serve it — it shows nothing, never the controller
+// namesake. And a program called Main does not see Main_Sub's tags.
+test("a declared but unserved program tag shows nothing, not the namesake", () => {
+  const v = scopedValues(values, "Program:Other", ["Count"])!;
+  assert.equal(v.has("count"), false);
+  const w = new Map<string, unknown>([["main_sub_x", 1], ["x", 2]]);
+  assert.equal(scopedValues(w, "Program:Main", [])!.get("x"), 2, "Main_Sub's X is not Main's");
+});
 test("an AOI routine reads the picked instance's members, and nothing without one", () => {
   const v = scopedValues(values, "AOI:Scaler@MainProgram_TankScale")!;
   assert.equal(v.get("raw"), 8.5);
@@ -43,4 +52,12 @@ test("no live-write links in a Logix routine; as before elsewhere", () => {
   assert.equal(pillWritable("", false, "P101.Speed"), true, "a member path in program text");
   assert.equal(pillWritable("tank.", undefined, "prev"), false, "an FB body's member");
   assert.equal(pillWritable("", undefined, "Hist[2]"), false, "an indexed path");
+});
+
+// The review's must-fix: Set value / Force / Toggle bit run without a tag
+// take the word under the cursor — never in a Logix routine.
+test("no cursor-word writes in a Logix routine", () => {
+  assert.equal(cursorWritable("logix-st"), false);
+  assert.equal(cursorWritable("iec-st"), true);
+  assert.equal(cursorWritable("iec-ld"), true);
 });

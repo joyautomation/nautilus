@@ -12,14 +12,19 @@ import { servedName } from "./logixViewLogic";
  * LiveValues keeps them), or undefined when its names have no values. */
 export function scopedValues(
   values: ReadonlyMap<string, unknown>,
-  scope: string
+  scope: string,
+  locals: readonly string[] = []
 ): ReadonlyMap<string, unknown> | undefined {
   const prog = /^Program:(.+)$/i.exec(scope);
   if (prog) {
-    const prefix = servedName("x", "Program:" + prog[1]).slice(0, -1).toLowerCase(); // "mainprogram_"
     const out = new Map(values);
-    for (const [k, v] of values) {
-      if (k.startsWith(prefix) && k.length > prefix.length) out.set(k.slice(prefix.length), v);
+    // A name the program declares is its own tag, whether or not it is
+    // served: unserved, it shows nothing — never the controller namesake.
+    for (const name of locals) {
+      const key = name.toLowerCase();
+      const served = values.get(servedName(name, "Program:" + prog[1]).toLowerCase());
+      if (served === undefined) out.delete(key);
+      else out.set(key, served);
     }
     return out;
   }

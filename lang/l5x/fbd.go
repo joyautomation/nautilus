@@ -398,6 +398,10 @@ type STView struct {
 	Language string `json:"language"` // "st"
 	Text     string `json:"text"`
 	Line     int    `json:"line"` // the <Routine> line in the export
+	// Locals are a program routine's own tag names: a name the program
+	// declares is never a controller tag's, served or not (an unserved
+	// one shows no value rather than its controller namesake's).
+	Locals []string `json:"locals,omitempty"`
 }
 
 // Draw renders a routine in its own language: an FBD routine as the FBD
@@ -418,7 +422,15 @@ func Draw(f *File, opts LadderOptions) (any, error) {
 				return nil, ambiguous(opts.Routine, hits)
 			}
 			if o.r.Type == "ST" {
-				return &STView{Name: o.r.Name, Scope: o.scope, Language: "st", Text: o.r.Text, Line: o.r.Line}, nil
+				v := &STView{Name: o.r.Name, Scope: o.scope, Language: "st", Text: o.r.Text, Line: o.r.Line}
+				for _, p := range f.Controller.Programs {
+					if "Program:"+p.Name == o.scope {
+						for _, t := range p.Tags {
+							v.Locals = append(v.Locals, t.Name)
+						}
+					}
+				}
+				return v, nil
 			}
 			return drawFBD(f, o)
 		}

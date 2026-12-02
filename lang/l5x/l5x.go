@@ -1022,8 +1022,6 @@ func skip(dec *xml.Decoder) error {
 	return nil
 }
 
-// text consumes the element currently open and returns its character data,
-// trimmed. L5X wraps documentation in CDATA, usually on its own line.
 // lineText is text for one <Line> of ST: the export puts the CDATA on a
 // line of its own, so the newlines around it are formatting, but the
 // spaces at its start are the author's indentation and are kept.
@@ -1052,6 +1050,8 @@ func lineText(dec *xml.Decoder, se xml.StartElement) (string, error) {
 	return strings.TrimRight(strings.TrimLeft(b.String(), "\r\n"), " \t\r\n"), nil
 }
 
+// text consumes the element currently open and returns its character data,
+// trimmed. L5X wraps documentation in CDATA, usually on its own line.
 func text(dec *xml.Decoder, se xml.StartElement) (string, error) {
 	var b strings.Builder
 	depth := 1
