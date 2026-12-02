@@ -1,8 +1,11 @@
 package live
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -801,12 +804,23 @@ func TestWriteOneReassertForStopOutageRun(t *testing.T) {
 	}
 }
 
+// logBuf is a log sink tests can read while the driver writes to it.
+type logBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logBuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
 // One round failed (the CPU stopped answering): __Online is still TRUE,
 // but the mode it holds is older than the failure, so nothing is written
-// until a round answers again.
+// until a round answers again. The hold is logged from that first failed
+// round, and its end when a round answers.
 func TestWriteHeldAfterAFailedRound(t *testing.T) {
 	s, url, cert := writeCPU(t)
-	d := newWriter(t, url, cert, WithScanRate(time.Second))
+	var logs logBuf
+	d := newWriter(t, url, cert, WithScanRate(time.Second), WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 	start(t, d)
 	waitWritable(t, d)
 	push(t, d, cpuValues)
@@ -821,8 +835,17 @@ func TestWriteHeldAfterAFailedRound(t *testing.T) {
 	if n := s.WriteRequests() - before; n != 0 {
 		t.Fatalf("%d write requests after a failed round", n)
 	}
+	if h := d.Health(); h.PollErrors != 1 {
+		t.Fatalf("%d failed rounds: this is the one-failed-round case", h.PollErrors)
+	}
+	if !strings.Contains(logs.String(), `msg="siemens: writes held" driver=cpu1 why="the CPU is not answering"`) {
+		t.Fatalf("one failed round holds the writes, and the log says so:\n%s", logs.String())
+	}
 	s.Answer()
 	waitWrites(t, s, `"W".Speed=9`)
+	if !strings.Contains(logs.String(), `msg="siemens: writes resume`) {
+		t.Fatalf("the hold's end is logged:\n%s", logs.String())
+	}
 }
 
 // Right after a restart, before its first round, the mode is unknown: a

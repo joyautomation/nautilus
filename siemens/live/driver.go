@@ -728,6 +728,9 @@ func (d *Driver) loginRefused(c *class, err error, now time.Time) {
 // failed records a round with no answer, or an error for an answer: a
 // class's (c), or a write request's (c nil).
 func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duration, now time.Time) {
+	// Writes are held from the first failed round (writableLocked), so
+	// the hold is noted, and logged, from it too.
+	defer d.noteHoldLocked()
 	d.h.pollErrors++
 	what := "writes"
 	if c != nil {
@@ -748,7 +751,6 @@ func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duratio
 	if d.fails < offlineAfter {
 		return
 	}
-	defer d.noteHoldLocked()
 	if d.online {
 		d.log.Warn("siemens: CPU not answering", "driver", d.name, "err", d.lastErr)
 		d.online, d.since = false, now
