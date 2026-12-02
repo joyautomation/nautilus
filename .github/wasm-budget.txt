@@ -35,7 +35,10 @@
 # oplog leaves the playground (wasm diet, server's oplog-bound files and
 # notes/entry.go are !js; the playground keeps notes local): naut-wasm
 # 4,791,638 in CI, from 4,938,416 on main 1802c093 (-146,778); set to CI + 1%.
+# global block instances (#1668): the language rules, the scan view's working
+# instance and the commit merge, all core the playground runs; deps = main:
+# naut-wasm 4,845,586 in CI, +6,032 over the old limit; set to CI + 1%.
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 4839554
+naut-wasm 4894041
 naut-wasm-hmi 3863413

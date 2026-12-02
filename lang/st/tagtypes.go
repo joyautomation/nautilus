@@ -47,7 +47,7 @@ func Types(prog *Program) (map[string]*ir.Type, error) {
 // function-block type wraps, standard (TON) or project-declared, whether
 // the type is the block itself or holds one (an ARRAY OF TON, a STRUCT
 // with a TON member).
-var ErrFunctionBlockType = errors.New("a function block — an instance is program state, not a tag")
+var ErrFunctionBlockType = errors.New("a function block — a tag holds a block instance only as role: state (a global instance, called by one program)")
 
 // fbInsideError is the refusal of a type that holds a function block
 // rather than naming one: the message names the block, and errors.Is
@@ -102,11 +102,32 @@ func FunctionBlockIn(t *ir.Type) error {
 	switch {
 	case fb == "":
 		return nil
+	case member == "" && t.Kind == ir.TypeFB:
+		return &fbInsideError{fb + " is a function block; a tag holds a block instance only as role: state (a global instance, called by one program)"}
 	case member == "":
-		return &fbInsideError{fb + " is a function block; an instance is program state, not a tag"}
+		return &fbInsideError{fb + " is a function block; a tag holds one block instance, not an array of them (declare one tag per instance, or the array in the program's VAR)"}
 	}
 	return &fbInsideError{fmt.Sprintf(
-		"member %s is a %s, a function block; an instance is program state, not a tag", member, fb)}
+		"member %s is a %s, a function block; a tag holds one block instance, not a STRUCT with one (declare the instance as its own tag, or the STRUCT in the program's VAR)", member, fb)}
+}
+
+// InstanceTypeName resolves name as a block type a tag may hold: a
+// standard block (TON) or one the project declares (in types as a TypeFB
+// shell, see Types). The project's block comes back as a shell (FB nil,
+// Name set); the lowerer and the runtime fill in its FBDef from the
+// compiled programs. ok is false when name is not a block.
+func InstanceTypeName(name string, types map[string]*ir.Type) (*ir.Type, bool) {
+	name = strings.TrimSpace(name)
+	if t := ir.LookupFBType(name); t != nil {
+		return t, true
+	}
+	if t, spelled, ok := ir.Lookup(types, name); ok && t != nil && t.Kind == ir.TypeFB {
+		if t.FB != nil {
+			return &ir.Type{Kind: ir.TypeFB, FB: t.FB}, true
+		}
+		return &ir.Type{Kind: ir.TypeFB, Name: spelled}, true
+	}
+	return nil, false
 }
 
 // TypeSpelling writes a resolved type the way a declaration spells it —

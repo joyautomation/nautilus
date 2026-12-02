@@ -484,7 +484,9 @@ func writeGlobalChain(ctx *EvalCtx, n *GlobalRef, chain []accessor, v Value, bit
 				return mw.WriteGlobalMember(n.Name, v, MemberPath{bits: bits})
 			}
 		}
-		return ctx.Host.WriteGlobal(n.Name, CopyValue(v))
+		// CloneValue: a block in the value (a tag's array of them) must
+		// not stay shared with the program's copy (globalinst.go).
+		return ctx.Host.WriteGlobal(n.Name, CloneValue(v))
 	}
 	// Reaching into a field/element of a global: the tag store holds the
 	// whole aggregate, so read-modify-write it. This is the same thing a
@@ -494,7 +496,10 @@ func writeGlobalChain(ctx *EvalCtx, n *GlobalRef, chain []accessor, v Value, bit
 	if err != nil {
 		return err
 	}
-	cur = CopyValue(coerceValue(cur, n.T))
+	// CloneValue, not CopyValue: the store's value is shared with every
+	// reader, and a block in it (a global instance, or a GVL's array of
+	// them) must be copied too, so the write never lands in the stored one.
+	cur = CloneValue(coerceValue(cur, n.T))
 	if err := storeAtRoot(&cur, chain, v); err != nil {
 		return fmt.Errorf("assign to %s: %w", n.Name, err)
 	}

@@ -329,6 +329,10 @@ func runProject(fsys fs.FS, manifest, label, dir string) int {
 		fmt.Fprintln(os.Stderr, "naut run: compile:", err)
 		return 1
 	}
+	if err := globalInstanceGaps(proj, rt); err != nil {
+		fmt.Fprintln(os.Stderr, "naut run:", err)
+		return 1
+	}
 	if pair != nil {
 		// The takeover hold (#710 (b2)): set before the first scan.
 		if err := pair.setupHold(rt, proj.Redundancy); err != nil {

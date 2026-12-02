@@ -64,10 +64,16 @@ type scanView struct {
 	// The ir.RedundancyInfo answers for the scan in progress (redstate.go).
 	takeoverScan, hotTakeover, peerReady, hold bool
 	takeovers                                  int64
+	// calls are the global block instances the program calls, and owned
+	// their working instances keyed by the store's spelling
+	// (globalinst.go).
+	calls []ownedCall
+	owned map[string]*ownedInst
 }
 
 func newScanView(store *Tags) *scanView {
-	return &scanView{store: store, vals: map[string]ir.Value{}, dirty: map[string]*writeMask{}, masks: map[string]*writeMask{}, alias: map[string]string{}}
+	return &scanView{store: store, vals: map[string]ir.Value{}, dirty: map[string]*writeMask{}, masks: map[string]*writeMask{}, alias: map[string]string{},
+		owned: map[string]*ownedInst{}}
 }
 
 // snapshot copies the named externals in. A name the store does not hold
@@ -96,7 +102,26 @@ func (v *scanView) snapshot(names []string) {
 			v.vals[key] = v.store.vals[key].v
 		}
 	}
+	if len(v.calls) > 0 {
+		v.snapshotOwned()
+	}
 	v.store.mu.RUnlock()
+}
+
+// storeKeyLocked is the store's spelling of name (#197), as snapshot
+// resolves it. The caller holds store.mu.
+func (v *scanView) storeKeyLocked(name string) string {
+	if _, ok := v.store.vals[name]; ok {
+		return name
+	}
+	if key, ok := v.alias[name]; ok {
+		return key
+	}
+	if key, ok := v.store.fold[ir.NameKey(name)]; ok {
+		v.alias[name] = key
+		return key
+	}
+	return name
 }
 
 // commit writes every assigned external back as one unit. Equal values are
@@ -107,10 +132,13 @@ func (v *scanView) snapshot(names []string) {
 // substituted members do not leak into what the tag returns to when the
 // force or substitute ends); see membermerge.go and substitute.go.
 func (v *scanView) commit() {
-	if len(v.dirty) == 0 {
+	if len(v.dirty) == 0 && len(v.owned) == 0 {
 		return
 	}
 	v.store.mu.Lock()
+	if len(v.owned) > 0 {
+		v.commitOwned()
+	}
 	for name, m := range v.dirty {
 		val := v.vals[name]
 		if in := v.store.instanceOf(name); in != nil {
@@ -169,6 +197,9 @@ func (v *scanView) WriteGlobal(name string, val ir.Value) error {
 			name = key
 		}
 	}
+	if len(v.owned) > 0 && v.writeOwned(name, val) {
+		return nil
+	}
 	v.vals[name] = val
 	if m := v.dirty[name]; m != nil {
 		m.all = true // keep the mask: commit resets what it marked
@@ -187,6 +218,9 @@ func (v *scanView) WriteGlobalMember(name string, val ir.Value, path ir.MemberPa
 		if key, ok := v.alias[name]; ok {
 			name = key
 		}
+	}
+	if len(v.owned) > 0 && v.writeOwned(name, val) {
+		return nil
 	}
 	v.vals[name] = val
 	m, ok := v.dirty[name]

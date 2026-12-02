@@ -7,6 +7,7 @@ import (
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // Declarative tag definitions: one place per tag for its ROLE in the scan
@@ -278,9 +279,20 @@ func expandTags(o Options, types, globals map[string]*ir.Type) (Options, []strin
 			// manifest value — a nested map is not one of the kinds
 			// Tags.Set understands, and `type: INT` with `init: 2.5` is a
 			// mistake to report, not a REAL to store.
-			t, err := ResolveTagType(d.Type, types)
+			t, err := tagDefType(d, types)
 			if err != nil {
 				return o, nil, nil, fmt.Errorf("tag %s: %w", d.Name, err)
+			}
+			if t.Kind == ir.TypeFB {
+				// A global block instance starts as the block the
+				// programs bind it as (the caller's), else the compiled
+				// block of that name.
+				if g := folded[ir.NameKey(d.Name)]; g != nil && g.Kind == ir.TypeFB && g.FB != nil && ir.SameShape(g, t) {
+					t = g
+				}
+				if t.FB == nil {
+					return o, nil, nil, fmt.Errorf("tag %s: no program compiles block %s", d.Name, d.Type)
+				}
 			}
 			if d.Init == nil {
 				switch {
@@ -298,6 +310,16 @@ func expandTags(o Options, types, globals map[string]*ir.Type) (Options, []strin
 			}
 			seed[d.Name] = v
 		case d.Init != nil:
+			if t := folded[ir.NameKey(d.Name)]; t != nil && t.Kind == ir.TypeFB && t.FB != nil {
+				// A global block instance with no type: — its init: is
+				// the structured form, inputs and outputs by name.
+				v, err := ir.SeedFromInit(t, d.Init)
+				if err != nil {
+					return o, nil, nil, fmt.Errorf("tag %s (declared %s by a program): %w", d.Name, st.TypeSpelling(t), err)
+				}
+				seed[d.Name] = v
+				break
+			}
 			if t := scalarGlobal(folded, d.Name); t != nil {
 				v, err := ir.SeedFromInit(t, d.Init)
 				if err != nil {

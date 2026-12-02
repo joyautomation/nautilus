@@ -12,29 +12,30 @@ package writer
 // up at SDK import or build instead of here, the fix is a new row in this
 // table, not a workaround (§7a, "errors surface late").
 const (
-	ruleFunctionBlock = "logix/function-block" // user FUNCTION_BLOCK defined in the file
-	ruleVarSection    = "logix/var-section"    // VAR_INPUT & co. in a program
-	ruleType          = "logix/type"           // a type with no v1 mapping
-	ruleTime          = "logix/time"           // TIME outside a timer preset
-	ruleArrayShape    = "logix/array-shape"    // lower bound, dimensions, BOOL×32
-	ruleArrayInit     = "logix/array-init"     // array initializer
-	ruleInit          = "logix/init"           // unreadable initial value
-	ruleName          = "logix/name"           // Logix tag naming limits
-	ruleFB            = "logix/fb"             // a block the v1 subset lacks
-	ruleFBPin         = "logix/fb-pin"         // a pin binding with no mapping
-	ruleMessage       = "logix/message"        // a READ/WRITE the MSG it is written as cannot say
-	rulePreset        = "logix/preset"         // PT / PV that is not a literal or a variable
-	ruleReset         = "logix/reset"          // CTU R that is not a plain reference
-	ruleTOFPosition   = "logix/block-position" // TOF or CTU inside a branch
-	ruleFn            = "logix/fn"             // a function contact that is not a compare
-	ruleOperand       = "logix/operand"        // a compare operand that is an expression
-	ruleCoilEdge      = "logix/coil-edge"      // ( P X ) / ( N X )
-	ruleMember        = "logix/member"         // an accessor into a type with no Logix shape
-	ruleST            = "logix/st"             // an ST statement or function with no Logix form
-	ruleDataOp        = "logix/data-op"        // an assignment with no Logix data instruction or expression
-	ruleConversion    = "logix/conversion"     // an X_TO_Y Logix would compute differently, or not at all
-	ruleIOModule      = "logix/io-module"      // an alias of a rack point whose module the hardware lacks
-	ruleHardware      = "logix/hardware"       // a hardware configuration for another controller
+	ruleFunctionBlock  = "logix/function-block"  // user FUNCTION_BLOCK defined in the file
+	ruleVarSection     = "logix/var-section"     // VAR_INPUT & co. in a program
+	ruleType           = "logix/type"            // a type with no v1 mapping
+	ruleTime           = "logix/time"            // TIME outside a timer preset
+	ruleArrayShape     = "logix/array-shape"     // lower bound, dimensions, BOOL×32
+	ruleArrayInit      = "logix/array-init"      // array initializer
+	ruleInit           = "logix/init"            // unreadable initial value
+	ruleName           = "logix/name"            // Logix tag naming limits
+	ruleFB             = "logix/fb"              // a block the v1 subset lacks
+	ruleFBPin          = "logix/fb-pin"          // a pin binding with no mapping
+	ruleMessage        = "logix/message"         // a READ/WRITE the MSG it is written as cannot say
+	ruleGlobalInstance = "logix/global-instance" // a tag holding a block instance (#1661)
+	rulePreset         = "logix/preset"          // PT / PV that is not a literal or a variable
+	ruleReset          = "logix/reset"           // CTU R that is not a plain reference
+	ruleTOFPosition    = "logix/block-position"  // TOF or CTU inside a branch
+	ruleFn             = "logix/fn"              // a function contact that is not a compare
+	ruleOperand        = "logix/operand"         // a compare operand that is an expression
+	ruleCoilEdge       = "logix/coil-edge"       // ( P X ) / ( N X )
+	ruleMember         = "logix/member"          // an accessor into a type with no Logix shape
+	ruleST             = "logix/st"              // an ST statement or function with no Logix form
+	ruleDataOp         = "logix/data-op"         // an assignment with no Logix data instruction or expression
+	ruleConversion     = "logix/conversion"      // an X_TO_Y Logix would compute differently, or not at all
+	ruleIOModule       = "logix/io-module"       // an alias of a rack point whose module the hardware lacks
+	ruleHardware       = "logix/hardware"        // a hardware configuration for another controller
 )
 
 // Rules lists every rule with a one-line description, for documentation
@@ -50,6 +51,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
+	{ruleGlobalInstance, "a global block instance (a VAR_EXTERNAL of a block type) is not translated yet (#1661)"},
 	{ruleFBPin, "timers bind PT (TONR also Reset), counters PV and R, user blocks their declared parameters, each input of an ST call a tag, a member or element of one, or a literal (an expression fails the Logix build); the rung's power drives IN, or a user block's first unbound BOOL input"},
 	{rulePreset, "a preset is a literal or a declared variable"},
 	{ruleReset, "a counter reset is a plain BOOL reference"},
