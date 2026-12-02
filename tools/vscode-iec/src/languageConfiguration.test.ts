@@ -44,3 +44,16 @@ test("Structured Text indents after IF and outdents at END_IF, in any case", () 
   }
   assert.ok(!decrease.test("x := 1;"));
 });
+
+// The ST grammar's comments end where the compiler's do (lang/st
+// BlockCommentEnd): "(* *)" nests, "/* */" closes at the first "*/", so a
+// "/*" inside one is text, as in Logix ST and C.
+test("ST grammar: /* */ comments do not nest, (* *) comments do", () => {
+  const g = JSON.parse(fs.readFileSync(path.join(root, "syntaxes", "iec-st.tmLanguage.json"), "utf8"));
+  const rules: { begin?: string; patterns?: { include: string }[] }[] = g.repository.comments.patterns;
+  const slash = rules.find((r) => r.begin === "/\\*");
+  const paren = rules.find((r) => r.begin === "\\(\\*");
+  assert.ok(slash && paren, "both block comment rules");
+  assert.equal(slash.patterns, undefined, "a /* */ comment holds no nested comment");
+  assert.deepEqual(paren.patterns, [{ include: "#block-comment" }]);
+});
