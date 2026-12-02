@@ -211,26 +211,45 @@ func TestFBDWritesBackTheExport(t *testing.T) {
 		}
 		// Stored settings: each backing tag's Data where the export's
 		// differs from a new tag's.
-		wtags := map[string]*l5x.Tag{}
+		wtags, wscope := map[string]*l5x.Tag{}, map[string]string{}
 		for _, p := range wf.Controller.Programs {
 			for _, tg := range p.Tags {
 				wtags[strings.ToLower(tg.Name)] = tg
+				wscope[strings.ToLower(tg.Name)] = "program"
 			}
 		}
 		for _, tg := range wf.Controller.Tags {
 			wtags[strings.ToLower(tg.Name)] = tg
+			wscope[strings.ToLower(tg.Name)] = "controller"
+		}
+		escope := map[string]string{}
+		for _, tg := range op.Tags {
+			escope[strings.ToLower(tg.Name)] = "program"
+		}
+		for _, tg := range f.Controller.Tags {
+			escope[strings.ToLower(tg.Name)] = "controller"
 		}
 		// A wired pin's Data is the controller's last value, not a
 		// setting: only an unwired pin's is compared.
-		wired := map[string]bool{}
+		wired, used := map[string]bool{}, map[string]bool{}
 		body, _ := l5x.ParseFBD(or)
 		for _, sh := range body.Sheets {
 			op := map[string]string{}
 			for _, el := range sh.Elements {
 				op[el.ID] = strings.ToLower(el.Operand)
+				if el.Kind == "Block" || el.Kind == "AddOnInstruction" {
+					used[strings.ToLower(el.Operand)] = true
+				}
 			}
 			for _, w := range sh.Wires {
 				wired[op[w.ToID]+"."+strings.ToLower(w.ToParam)] = true
+			}
+		}
+		// Each block's and instance's tag at the export's scope: an
+		// instance found at controller scope goes back there.
+		for name := range used {
+			if ws, es := wscope[name], escope[name]; ws != "" && ws != es {
+				t.Errorf("%s: tag %s written at %s scope, the export's is %s", key, name, ws, es)
 			}
 		}
 		for _, tg := range append(append([]*l5x.Tag(nil), op.Tags...), f.Controller.Tags...) {
@@ -239,7 +258,10 @@ func TestFBDWritesBackTheExport(t *testing.T) {
 			}
 			w := wtags[strings.ToLower(tg.Name)]
 			if w == nil {
-				continue // a backing tag of a block on no written sheet
+				if used[strings.ToLower(tg.Name)] {
+					t.Errorf("%s: backing tag %s of a block on the routine is not written", key, tg.Name)
+				}
+				continue // a backing tag of another routine's block
 			}
 			if w.DataType != tg.DataType {
 				t.Errorf("%s: backing tag %s is %s, the export's %s", key, tg.Name, w.DataType, tg.DataType)

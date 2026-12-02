@@ -1005,10 +1005,14 @@ claims:
       element order with every wired pin visible. A conversion goes away
       only where Logix converts at the pin. An instance initializer and a
       function's stored value are the backing tag's data, never a literal
-      on the pin. A block Logix FBD lacks, an integer into a compare or
-      math block, and two conversions in a row are refused by name. An
-      imported routine writes back as the export's routine, element for
-      element and pin for pin.
+      on the pin; a literal stays IRef or stored setting whatever is edited
+      elsewhere in the file. A named argument lands on its own pin. What
+      Logix FBD computes another way or has no form for is refused by name:
+      a block it lacks, an operand nautilus computes as an integer, TIME or
+      BOOL into a REAL block, two conversions in a row or one through a
+      connector, an output binding, EN, an instance called twice, a tag
+      written twice. An imported routine writes back as the export's
+      routine, element for element and pin for pin, at the export's scope.
     source: "#bringing-an-existing-program-in"
     tests:
       - go ./logix/writer TestFBDWritesBackTheExport
@@ -1016,6 +1020,12 @@ claims:
       - go ./logix/writer TestFBDInitializerIsBackingTagData
       - go ./logix/writer TestFBDRefusesWhatLogixComputesOtherwise
       - go ./logix/writer TestFBDCheckAndProgramWrite
+      - go ./logix/writer TestFBDRefusesWhatItCannotWrite
+      - go ./logix/writer TestFBDNamedArgumentsByFormalName
+      - go ./logix/writer TestFBDAliasWireHasItsConnector
+      - go ./logix/writer TestFBDScalarInitializersAndArrays
+      - go ./logix/writer TestFBDAddedLiteralLeavesStoredSettingsStored
+      - go ./logix/writer TestFBDEditElsewhereKeepsEveryLiteralsForm
       - go ./logix/fbdmap TestTableIsWholeBothWays
       - go ./lang/fbd TestModelListsWiresAndEveryPlacement
       - go ./internal/lsp TestLogixRulesCheckAnFBDProgram
@@ -1023,8 +1033,13 @@ claims:
       TestFBDWritesBackTheExport compares the written routine with the
       ORIGINAL export (testdata/fbd.L5X, synthetic): every element's kind,
       instruction, operand and position, every wire by element and pin,
-      and each backing tag's unwired settings. The table (logix/fbdmap) is
+      each backing tag's unwired settings, and each block's and instance's
+      tag scope. The table (logix/fbdmap) is
       shared by import and write, so a wrong entry would round-trip; its
       meaning is pinned by the importer's TestFBDImportRunsLikeLogix against
       Logix's values. Not yet run through Studio or a controller (that is
-      the next step, on Logix Echo); not yet over the local corpus.
+      the next step, on Logix Echo). Over the local corpus (198 FBD
+      routines, counts only) nothing complete is refused; the writes that
+      differ differ only where one network reads a tag twice. An Add-On
+      Instruction instance's initializer is not yet written as Data (the
+      writer warns).

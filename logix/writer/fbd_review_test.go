@@ -1,0 +1,162 @@
+package writer_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/writer"
+)
+
+// What a Logix FBD routine would compute otherwise, or has no form for, is
+// refused by name; nothing is written another way.
+
+const reviewVars = `VAR_EXTERNAL A : BOOL; B : BOOL; Q : BOOL; Q2 : BOOL; L : REAL; H : REAL; R : REAL; N : DINT; M : DINT; END_VAR
+`
+
+func reviewSrc(vars, body string) string {
+	return "PROGRAM P\n" + reviewVars + vars + "FBD\n" + body + "\nEND_FBD\nEND_PROGRAM"
+}
+
+func TestFBDRefusesWhatItCannotWrite(t *testing.T) {
+	for _, c := range []struct{ name, vars, body, want string }{
+		{"output binding", "VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#1S, Q => Q)", "Logix FBD has no output binding"},
+		{"ENO binding", "", "  R := ADD(L, H, ENO => Q)", "has no ENO to bind"},
+		{"EN on a function", "", "  Q := AND(EN := A, B, Q2)", "has no enable input"},
+		{"integer literals only", "", "  Q := GT(DIV(7, 2), 3)", "of whole numbers only"},
+		{"array element into DIV", "VAR ARR : ARRAY[0..3] OF DINT; END_VAR\n", "  R := DIV(ARR[0], ARR[1])", "ARR[0] is DINT"},
+		{"alias across networks", "", "  NETWORK\n  n1 = N\n  m1 = M\n  NETWORK\n  R := DIV(n1, m1)", "n1 is DINT"},
+		{"integer block output", "", "  Q := GT(DIV(N, M), 3.0)", "is DINT, and Logix's GT"},
+		{"DINT into BAND", "", "  Q := NE(DINT_TO_REAL(AND(N, M)), 0.0)", "takes BOOL only"},
+		{"conversion through a connector", "VAR w2 : DINT; END_VAR\n", "  NETWORK\n  w = REAL_TO_DINT(L)\n  NETWORK\n  R := ADD(DINT_TO_REAL(w), 1.0)", "a Logix connector carries the value unconverted"},
+		{"conversion into an undeclared member", "", "  S.X := REAL_TO_DINT(L)", "whose type this file does not declare"},
+		{"instance called twice", "VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#1S)\n  t(IN := B, PT := T#9S)", "t is called 2 times"},
+		{"inline instance not declared", "", "  t : TON(IN := A, PT := T#5S)\n  Q := t.Q", "declare the instance in the header"},
+		{"wire named like a tag", "", "  q = AND(A, B)\n  Q2 := q", "has the name of the VAR_EXTERNAL Q"},
+		{"coil written twice", "", "  Q := A\n  Q := B", "Q is written by 2 statements"},
+		{"TOF", "VAR t : TOF; END_VAR\n", "  t(IN := A, PT := T#1S)\n  Q := t.Q", "Logix FBD has no TOF block"},
+		{"TIME into a compare", "VAR t : TON; END_VAR\n", "  t(IN := A, PT := T#5S)\n  Q := EQ(t.ET, T#5S)", "is a TIME"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, diags := writeFBD(t, reviewSrc(c.vars, c.body))
+			for _, d := range diags {
+				if strings.Contains(d.Message, c.want) {
+					return
+				}
+			}
+			t.Errorf("diags %v, want %q", diags, c.want)
+		})
+	}
+}
+
+// A controller-scoped entry naming a VAR_EXTERNAL is stale: refused, as the
+// ladder and ST writers do.
+func TestFBDRefusesAStaleControllerScopedEntry(t *testing.T) {
+	_, diags, err := writer.WriteRoutine("P.fbd", reviewSrc("", "  Q := A"), writer.Options{
+		Controller: "C", Program: "P", Routine: "Main", ControllerScoped: []string{"A"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "which is VAR_EXTERNAL, not a VAR") {
+		t.Errorf("diags %v, want the stale entry refused", diags)
+	}
+}
+
+// wiresOf is a written sheet's lines as "Kind Operand.Param -> Kind Operand.Param".
+func wiresOf(sh l5x.FBDSheet) []string {
+	el := map[string]l5x.FBDElement{}
+	for _, e := range sh.Elements {
+		el[e.ID] = e
+	}
+	name := func(e l5x.FBDElement) string {
+		if e.Name != "" {
+			return e.Kind + " " + e.Name
+		}
+		return e.Kind + " " + e.Operand
+	}
+	var out []string
+	for _, w := range sh.Wires {
+		out = append(out, fmt.Sprintf("%s.%s -> %s.%s", name(el[w.FromID]), w.FromParam, name(el[w.ToID]), w.ToParam))
+	}
+	return out
+}
+
+// A named argument lands on its own pin, not on its place in the call:
+// SUB(IN2 := H, IN1 := L) is L - H; SEL's G is its selector.
+func TestFBDNamedArgumentsByFormalName(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want []string
+	}{
+		{"  R := SUB(IN2 := H, IN1 := L)", []string{"IRef L. -> Block SUB_01.SourceA", "IRef H. -> Block SUB_01.SourceB"}},
+		{"  R := SEL(IN1 := H, G := A, IN0 := L)", []string{"IRef A. -> Block SEL_01.SelectorIn", "IRef L. -> Block SEL_01.In1", "IRef H. -> Block SEL_01.In2"}},
+	} {
+		f, diags := writeFBD(t, reviewSrc("", c.body))
+		if len(diags) > 0 {
+			t.Fatalf("%s: %v", c.body, diags)
+		}
+		got := strings.Join(wiresOf(onlySheet(t, f)), "\n")
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: no line %q in\n%s", c.body, w, got)
+			}
+		}
+	}
+}
+
+// An alias wire read in a later network: its sheet carries the OCon, fed
+// by the variable it renames.
+func TestFBDAliasWireHasItsConnector(t *testing.T) {
+	f, diags := writeFBD(t, reviewSrc("", "  NETWORK\n  n1 = N\n  NETWORK\n  R := ADD(DINT_TO_REAL(n1), 1.0)"))
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	_, r := routineOf(f, "P", "Main")
+	body, err := l5x.ParseFBD(r)
+	if err != nil || len(body.Sheets) != 2 {
+		t.Fatalf("sheets %v %v", body, err)
+	}
+	if got := strings.Join(wiresOf(body.Sheets[0]), "\n"); got != "IRef N. -> OCon n1." {
+		t.Errorf("sheet 1 lines %q, want the alias's OCon fed by N", got)
+	}
+}
+
+// A program variable's initial value is its tag's Data; an array is a
+// Logix array of its element type.
+func TestFBDScalarInitializersAndArrays(t *testing.T) {
+	f, diags := writeFBD(t, reviewSrc("VAR k : DINT := 7; g : REAL := 2.5; d : TIME := T#2S; on : BOOL := TRUE; arr : ARRAY[0..3] OF DINT; END_VAR\n",
+		"  R := MUL(L, g)\n  Q := on"))
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	for name, want := range map[string]string{"k": "7", "g": "2.5", "d": "2000", "on": "true"} {
+		tg := progTag(f, name)
+		if tg == nil {
+			t.Errorf("no tag %s", name)
+			continue
+		}
+		if got := fmt.Sprint(tg.Value); got != want {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+	if tg := progTag(f, "arr"); tg == nil || tg.DataType != "DINT" || tg.Dimensions != "4" {
+		t.Errorf("arr: %+v, want DINT[4]", tg)
+	}
+}
+
+// An Add-On Instruction instance's initializer (the import's stored
+// configuration) is written without Data for now, and the writer says so.
+func TestFBDWarnsOfAnAOIInitializer(t *testing.T) {
+	var warned []string
+	_, diags, err := writer.WriteRoutine("P.fbd", reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value"), writer.Options{
+		Controller: "C", Program: "P", Routine: "Main", Warn: func(s string) { warned = append(warned, s) },
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "is not written to Logix yet") {
+		t.Errorf("warnings %q, want the initializer named", warned)
+	}
+}

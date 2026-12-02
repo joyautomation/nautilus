@@ -70,6 +70,12 @@ type Model struct {
 	// later network reads), for a writer that turns the diagram into
 	// another FBD form (logix/writer). Not sent to the editor.
 	Placed map[string][2]int `json:"-"`
+	// Binds lists the output bindings the diagram draws no line for: an
+	// instance call's `pin => target` and a function's `ENO => target`.
+	// Calls counts each instance's call statements. Neither is sent to the
+	// editor; a writer that has no form for them refuses by name.
+	Binds []Bind         `json:"-"`
+	Calls map[string]int `json:"-"`
 	// Wires lists the body's named wires in source order: the network
 	// each is defined in and the output pin it carries. Not sent to the
 	// editor.
@@ -106,6 +112,13 @@ type VarDecl struct {
 	Init    string `json:"init,omitempty"` // initializer text after :=, if any
 	Section string `json:"section"`
 	Line    int    `json:"line"` // 1-based source line of the declaration
+}
+
+// Bind is one output binding: From's Pin written to Target (From an
+// instance's name, or a function block's node id for ENO).
+type Bind struct {
+	From, Pin, Target string
+	Line              int
 }
 
 // Node is one diagram element. Kind decides the shape:
@@ -389,8 +402,15 @@ func (b *modelBuilder) build() error {
 		b.curNet = n.net
 		if n.isCall {
 			fb := b.fbs[n.inst]
+			if b.m.Calls == nil {
+				b.m.Calls = map[string]int{}
+			}
+			b.m.Calls[n.inst]++
 			for _, a := range n.args {
 				if a.out {
+					l1, c1 := a.val.pos()
+					l2, c2 := a.val.end()
+					b.m.Binds = append(b.m.Binds, Bind{From: n.inst, Pin: a.pin, Target: b.slice(l1, c1, l2, c2), Line: n.line})
 					// `pin => target` writes outward: show the pin on the
 					// output side; the binding itself reads as call text.
 					ensurePin(&fb.Outputs, a.pin)
@@ -647,6 +667,11 @@ func (b *modelBuilder) source(e expr, baseID string, visited []string) (outRef, 
 			Inputs:  inputs,
 			Outputs: outputs,
 		})
+		if x.eno != nil {
+			l1, c1 := x.eno.pos()
+			l2, c2 := x.eno.end()
+			b.m.Binds = append(b.m.Binds, Bind{From: n.ID, Pin: "ENO", Target: b.slice(l1, c1, l2, c2), Line: x.line})
+		}
 		if x.en != nil {
 			r, err := b.source(x.en, baseID+".en", visited)
 			if err != nil {

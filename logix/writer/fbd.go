@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
 )
 
@@ -71,6 +73,8 @@ type fbdTag struct {
 	name, dataType string
 	scope          string // "" controller
 	data           []fbdMember
+	value          string // a scalar's initial value, Logix-spelled ("" none)
+	dim            int    // an array's element count (0 a scalar)
 }
 
 type fbdMember struct{ name, typ, value string }
@@ -127,11 +131,16 @@ type fbdWriter struct {
 	tagOrder []string
 	names    map[string]bool // lower-case names taken, for generated tags
 	diags    []Diag
-	icons    map[string]bool // wires read in another network
+	icons    map[string]bool           // wires read in another network
+	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
-	d := Diag{Rule: ruleFBD, Line: line, Message: fmt.Sprintf(format, a...)}
+	w.diagRule(ruleFBD, line, format, a...)
+}
+
+func (w *fbdWriter) diagRule(rule string, line int, format string, a ...any) {
+	d := Diag{Rule: rule, Line: line, Message: fmt.Sprintf(format, a...)}
 	for _, p := range w.diags {
 		if p == d {
 			return
@@ -165,14 +174,50 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	}
 	for _, wi := range m.Wires {
 		w.wires[wi.Name] = wi
+		if v, clash := w.vars[strings.ToLower(wi.Name)]; clash {
+			w.diag(v.Line, "wire %s has the name of the %s %s: in Logix a block's wire is its backing tag, so rename the wire", wi.Name, v.Section, v.Name)
+		}
 		w.names[strings.ToLower(wi.Name)] = true
 	}
+	w.fbTypes = map[string]fbcatalog.Type{}
+	for _, t := range m.FBTypes {
+		w.fbTypes[strings.ToUpper(t.Name)] = t
+	}
+	w.refuseUnwritable()
 	w.pagesFromNetworks()
 	w.declare()
 	w.place()
 	w.connect()
 	w.connectors()
 	return w, nil
+}
+
+// refuseUnwritable names what the program does that a Logix FBD routine
+// has no form for: an output binding, an instance called twice, a tag
+// written by two statements.
+func (w *fbdWriter) refuseUnwritable() {
+	for _, b := range w.m.Binds {
+		if b.Pin == "ENO" {
+			w.diag(b.Line, "ENO => %s: a Logix FBD block has no ENO to bind; write the result into logic that needs it", b.Target)
+			continue
+		}
+		w.diag(b.Line, "%s(%s => %s): Logix FBD has no output binding; read the pin after the call instead (%s := %s.%s)", b.From, b.Pin, b.Target, b.Target, b.From, b.Pin)
+	}
+	insts := make([]string, 0, len(w.m.Calls))
+	for inst := range w.m.Calls {
+		insts = append(insts, inst)
+	}
+	sort.Strings(insts)
+	for _, inst := range insts {
+		if n := w.m.Calls[inst]; n > 1 {
+			w.diag(w.vars[strings.ToLower(inst)].Line, "%s is called %d times: a Logix FBD instance is one block, run once a scan; call it once, or declare an instance per call", inst, n)
+		}
+	}
+	for _, n := range w.m.Nodes {
+		if n.Kind == "coil" && len(w.in[n.ID]) > 1 {
+			w.diag(n.Line, "%s is written by %d statements: Logix FBD runs its ORefs in an order nautilus does not pin; write it once (combine the conditions)", n.Label, len(w.in[n.ID]))
+		}
+	}
 }
 
 func (w *fbdWriter) pagesFromNetworks() {
@@ -201,6 +246,12 @@ func (w *fbdWriter) declare() {
 	controller := map[string]bool{}
 	for _, n := range w.opts.ControllerScoped {
 		controller[strings.ToLower(n)] = true
+		// The list is the project's (an import's one target: entries of
+		// every program), so a name this program does not declare is
+		// another program's; one it declares other than VAR is stale.
+		if v, ok := w.vars[strings.ToLower(n)]; ok && !strings.EqualFold(v.Section, "VAR") {
+			w.diagRule(ruleVarSection, v.Line, "target.logix.controller-scoped names %s, which is %s, not a VAR: only a program variable moves to controller scope; remove the entry", n, v.Section)
+		}
 	}
 	for _, v := range w.m.Vars {
 		typ := strings.ToUpper(strings.TrimSpace(v.Type))
@@ -221,14 +272,52 @@ func (w *fbdWriter) declare() {
 			t.data = w.instanceData(v, logix, d)
 			continue
 		}
+		if t, known := w.fbTypes[typ]; known && !t.User {
+			w.diagRule(ruleType, v.Line, "%s: Logix FBD has no %s block; the instances it runs are %s", v.Name, typ, strings.Join(writableFBs(), ", "))
+			continue
+		}
+		init := strings.TrimSpace(v.Init)
+		if m := arrayRe.FindStringSubmatch(strings.TrimSpace(v.Type)); m != nil {
+			w.declareArray(v, m, scope, init)
+			continue
+		}
+		if init == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL") {
+			// A controller tag's initial value comes from the manifest.
+			if iv, _, ok := ir.Lookup(w.opts.Inits, v.Name); ok && iv != nil {
+				init = fmt.Sprint(iv)
+			}
+		}
 		switch {
 		case scalarTypes[typ] != "":
-			w.addTag(v.Name, scalarTypes[typ], scope)
+			t := w.addTag(v.Name, scalarTypes[typ], scope)
+			if init != "" {
+				val, ok := literal(typ, init)
+				if !ok {
+					w.diagRule(ruleInit, v.Line, "%s: initial value %q is not a literal the Logix tag can carry", v.Name, init)
+					continue
+				}
+				t.value = val
+			}
 		case typ == "TIME":
-			w.addTag(v.Name, "DINT", scope)
+			t := w.addTag(v.Name, "DINT", scope)
+			if init != "" {
+				ms, ok := parseTime(init)
+				if !ok {
+					w.diagRule(ruleInit, v.Line, "%s: initial value %q is not a TIME literal (T#10S, T#1h30m, T#500ms)", v.Name, init)
+					continue
+				}
+				t.value = strconv.FormatInt(ms, 10)
+			}
 		default:
 			// A structure, an AOI instance: the controller has its type;
 			// a context tag names it without Data (Studio takes that).
+			if init != "" && w.opts.Warn != nil {
+				// The import keeps an Add-On Instruction's configuration
+				// here. On a running controller an existing tag keeps its
+				// own values; the Data form that would carry it to a new
+				// one is not written yet, so say so rather than drop it.
+				w.opts.Warn(fmt.Sprintf("%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type)))
+			}
 			w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
 		}
 	}
@@ -241,6 +330,28 @@ func fbType(typ string) string {
 		return "TON"
 	}
 	return typ
+}
+
+// declareArray makes an array's context tag, a one-dimensional array of an
+// elementary type from 0, as Logix has them.
+func (w *fbdWriter) declareArray(v fbd.VarDecl, m []string, scope, init string) {
+	lo, _ := strconv.Atoi(m[1])
+	hi, _ := strconv.Atoi(m[2])
+	elem := strings.ToUpper(m[4])
+	switch {
+	case m[3] != "":
+		w.diagRule(ruleArrayShape, v.Line, "%s: multi-dimensional arrays are not in the v1 subset; declare one array per dimension", v.Name)
+	case lo != 0:
+		w.diagRule(ruleArrayShape, v.Line, "%s: Logix arrays start at 0, this one starts at %d; declare ARRAY [0..%d]", v.Name, lo, hi-lo)
+	case init != "":
+		w.diagRule(ruleArrayInit, v.Line, "%s: array initializers are not in the v1 subset; the array downloads as zeros, set values from logic or the HMI", v.Name)
+	case scalarTypes[elem] == "":
+		w.diagRule(ruleType, v.Line, "%s: an array of %s is not in the FBD writer's subset; arrays of BOOL, SINT, INT, DINT, REAL and LREAL are", v.Name, m[4])
+	case elem == "BOOL" && (hi+1)%32 != 0:
+		w.diagRule(ruleArrayShape, v.Line, "%s: a Logix BOOL array's size must be a multiple of 32; declare ARRAY [0..%d] OF BOOL", v.Name, ((hi+1)/32+1)*32-1)
+	default:
+		w.addTag(v.Name, scalarTypes[elem], scope).dim = hi + 1
+	}
 }
 
 func (w *fbdWriter) addTag(name, dataType, scope string) *fbdTag {
@@ -405,28 +516,31 @@ func (w *fbdWriter) place() {
 				t.data = members(t.dataType)
 			}
 		case "fb":
-			typ := n.Type
-			if typ == "" {
-				typ = w.vars[strings.ToLower(n.Label)].Type
+			v, declared := w.vars[strings.ToLower(n.Label)]
+			if !declared {
+				w.diag(n.Line, "%s: declare the instance in the header (VAR %s : %s;) so it has a backing tag", n.Label, n.Label, n.Type)
+				continue
 			}
-			typ = strings.ToUpper(strings.TrimSpace(typ))
+			typ := strings.ToUpper(strings.TrimSpace(v.Type))
 			el := &fbdEl{operand: n.Label, visible: map[string]bool{}}
 			if logix, d, ok := fbdmap.ForIEC(fbType(typ)); ok && d.Stateful {
 				el.kind, el.typ, el.pinOrder = "Block", logix, memberNames(fbdmap.Backing[logix])
+			} else if t, known := w.fbTypes[typ]; known && !t.User {
+				w.diag(n.Line, "%s: Logix FBD has no %s block; the instances it runs are %s", n.Label, typ, strings.Join(writableFBs(), ", "))
+				continue
 			} else {
-				el.kind, el.name = "AddOnInstruction", strings.TrimSpace(w.vars[strings.ToLower(n.Label)].Type)
-				if el.name == "" {
-					el.name = n.Type
-				}
-			}
-			if _, declared := w.vars[strings.ToLower(n.Label)]; !declared {
-				w.diag(n.Line, "%s: declare the instance in the header (VAR %s : %s;) so it has a backing tag", n.Label, n.Label, n.Type)
+				el.kind, el.name = "AddOnInstruction", strings.TrimSpace(v.Type)
 			}
 			w.pos(n, el)
 			w.add(w.page(n.Net), el)
 			w.els[n.ID] = el
 		}
 	}
+}
+
+// writableFBs are the standard function blocks Logix FBD has a block for.
+func writableFBs() []string {
+	return []string{"TON", "TONR", "R_TRIG", "F_TRIG", "SR", "RS"}
 }
 
 func writableFns() []string {
@@ -476,7 +590,7 @@ func (w *fbdWriter) connect() {
 				if to == nil {
 					continue
 				}
-				s, ok := w.source(e, w.page(n.Net), w.typeOf(n.Label))
+				s, ok := w.source(e, w.page(n.Net), w.declType(n.Label))
 				if ok {
 					w.line(w.page(n.Net), s, to, "", w.feedback(e))
 				}
@@ -485,6 +599,9 @@ func (w *fbdWriter) connect() {
 			to := w.els[n.ID]
 			if to == nil {
 				continue
+			}
+			if n.Kind == "block" {
+				w.checkOperands(n, to.typ, fbdmap.Instrs[to.typ])
 			}
 			p := w.page(n.Net)
 			for _, e := range w.in[n.ID] {
@@ -552,16 +669,19 @@ func (w *fbdWriter) storedLiteral(e *fbd.Edge) *fbd.Node {
 // toPin is the Logix pin an edge into node n lands on.
 func (w *fbdWriter) toPin(n *fbd.Node, el *fbdEl, iec string) (pin, typ string, ok bool) {
 	if el.kind == "AddOnInstruction" {
-		return iec, "", true
+		return iec, w.pinType(el.name, iec), true
 	}
 	d := fbdmap.Instrs[el.typ]
+	if strings.EqualFold(iec, "EN") {
+		w.diag(n.Line, "%s: EN := on %s: a Logix FBD block has no enable input; put the condition into the logic", n.Label, n.Label)
+		return "", "", false
+	}
 	if n.Kind == "block" {
-		for i, p := range n.Inputs {
-			if strings.EqualFold(p, iec) && i < len(d.Ins) {
-				return d.Ins[i], d.TypeOf(d.Ins[i]), true
-			}
+		// By formal name (SUB(IN2 := H, IN1 := L) is L - H).
+		if pin, ok := fnPin(n, el.typ, d, iec); ok {
+			return pin, d.TypeOf(pin), true
 		}
-		w.diag(n.Line, "%s: %s takes at most %d inputs in Logix", n.ID, el.typ, len(d.Ins))
+		w.diag(n.Line, "%s: %s takes %d inputs in Logix (%s); %s is not one of them", n.ID, el.typ, len(d.Ins), strings.Join(ir.FormalNames(strings.ToUpper(n.Label), len(d.Ins)), ", "), iec)
 		return "", "", false
 	}
 	if pin := d.LogixPin(iec); pin != "" {
@@ -628,7 +748,7 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 			// truncating REAL_TO_DINT, then back to REAL) Logix would
 			// make once, at the pin, losing the truncation.
 			if strings.ToUpper(from.Label) != "TO_TIME" || !strings.HasSuffix(strings.ToUpper(inner.Label), "_TO_DINT") {
-				w.diag(from.Line, "%s of %s: Logix FBD converts only at a pin, once; write this conversion another way", from.Label, inner.Label)
+				w.diag(from.Line, "%s of %s: Logix FBD converts only at a pin, once, so the inner conversion's rounding would be lost; keep its result in a variable of its type and convert that", from.Label, inner.Label)
 				return src{}, false
 			}
 			innerType = "DINT"
@@ -640,9 +760,6 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	var s src
 	switch from.Kind {
 	case "input":
-		if to := w.nodes[e.To]; pinType == "REAL" && from.Src == nil && to != nil && to.Kind == "block" {
-			w.realPin(from, e)
-		}
 		s = src{el: w.chip(from, p)}
 	case "coil":
 		// A coil read back (a seal-in): the tag, read at the routine's start.
@@ -698,7 +815,7 @@ var elementary = map[string]bool{"BOOL": true, "SINT": true, "INT": true, "DINT"
 func (w *fbdWriter) convertsAtPin(n *fbd.Node, in *fbd.Edge, pinType string) bool {
 	fn := strings.ToUpper(n.Label)
 	from := w.nodes[in.From]
-	if x, y, ok := strings.Cut(fn, "_TO_"); ok && elementary[x] && elementary[y] && (pinType == "" || pinType == y) {
+	if x, y, ok := strings.Cut(fn, "_TO_"); ok && elementary[x] && elementary[y] && pinType == y {
 		return true
 	}
 	switch {
@@ -709,31 +826,264 @@ func (w *fbdWriter) convertsAtPin(n *fbd.Node, in *fbd.Edge, pinType string) boo
 	case fn == "TIME_TO_DINT" && from != nil && from.Kind == "input" && strings.HasSuffix(strings.ToUpper(from.Label), ".ET"):
 		return true
 	}
-	what := "a pin of that type"
-	if pinType != "" {
-		what = "a " + pinType + " pin"
+	if pinType == "" {
+		w.diag(n.Line, "%s into a pin or tag whose type this file does not declare: Logix FBD converts only at a pin, to the pin's own type; write the result to a variable of that type and read it there", n.Label)
+		return false
 	}
-	w.diag(n.Line, "%s into %s: Logix FBD converts only at a pin, to the pin's own type (a number into a REAL input, a REAL into an integer tag, a timer preset); write this conversion another way", n.Label, what)
+	w.diag(n.Line, "%s into a %s pin: Logix FBD converts only at a pin, to the pin's own type (a number into a REAL input, a REAL into an integer tag, a timer preset); convert to %s here, or keep the result in a variable of its type and read that", n.Label, pinType, pinType)
 	return false
 }
 
-// realPin refuses an integer variable into a REAL pin with no
-// conversion: Logix's compare and math blocks compute in REAL, nautilus's
-// in the operands' type, so DIV(7, 2) would be 3 here and 3.5 there.
-// Written with DINT_TO_REAL, both compute the same.
-func (w *fbdWriter) realPin(n *fbd.Node, e *fbd.Edge) {
-	base := n.Label
-	if i := strings.IndexAny(base, ".["); i > 0 {
-		base = base[:i]
+// The types of what flows on a line, as nautilus computes it: Logix's
+// compare, math and SEL blocks compute in REAL and its boolean blocks take
+// BOOL, so an operand nautilus computes another way (DIV(7, 2) is 3 here,
+// 3.5 there; AND of two DINTs is bitwise here) is refused, by name. A type
+// this file cannot see (a structure's member, an Add-On Instruction's
+// output the catalog lacks) is taken as written.
+const (
+	clsReal = "REAL"
+	clsInt  = "INT"
+	clsBool = "BOOL"
+	clsTime = "TIME"
+)
+
+// class is a declared elementary type's class, "" for any other.
+func class(typ string) string {
+	switch strings.ToUpper(strings.TrimSpace(typ)) {
+	case "REAL", "LREAL":
+		return clsReal
+	case "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT", "BYTE", "WORD", "DWORD", "LWORD":
+		return clsInt
+	case "BOOL":
+		return clsBool
+	case "TIME":
+		return clsTime
+	}
+	return ""
+}
+
+// litClass is a literal's class: a plain whole number is an ANY_INT
+// literal, which takes its operands' type in nautilus.
+func litClass(lit string) string {
+	u := strings.ToUpper(strings.TrimSpace(lit))
+	if pre, _, ok := strings.Cut(u, "#"); ok && !strings.ContainsAny(pre, "0123456789") {
+		if pre == "T" || pre == "TIME" {
+			return clsTime
+		}
+		return class(pre)
+	}
+	switch {
+	case u == "TRUE" || u == "FALSE":
+		return clsBool
+	case strings.ContainsAny(u, ".E") && !strings.Contains(u, "#"):
+		return clsReal
+	}
+	return clsInt
+}
+
+var arrayOfRe = regexp.MustCompile(`(?i)^ARRAY\s*\[.*\]\s*OF\s+(\w+)$`)
+
+// declType is the exact elementary type of a name read or written (a
+// variable, an array element, an instance's pin), "" when it is not one
+// this file declares.
+func (w *fbdWriter) declType(label string) string {
+	base, rest := label, ""
+	if i := strings.IndexAny(label, ".["); i > 0 {
+		base, rest = label[:i], label[i:]
 	}
 	v, ok := w.vars[strings.ToLower(base)]
-	if !ok || base != n.Label {
-		return
+	if !ok {
+		return ""
 	}
-	switch t := strings.ToUpper(strings.TrimSpace(v.Type)); t {
-	case "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT":
-		w.diag(n.Line, "%s is %s, and Logix's %s computes in REAL: write %s_TO_REAL(%s) so nautilus computes what the controller does", n.Label, t, w.nodes[e.To].Label, t, n.Label)
+	typ := strings.TrimSpace(v.Type)
+	switch {
+	case rest == "":
+		return strings.ToUpper(typ)
+	case strings.HasPrefix(rest, "[") && strings.HasSuffix(rest, "]") && !strings.Contains(rest, "."):
+		if m := arrayOfRe.FindStringSubmatch(typ); m != nil {
+			return strings.ToUpper(m[1])
+		}
+	case strings.HasPrefix(rest, ".") && !strings.ContainsAny(rest[1:], ".["):
+		return w.pinType(typ, rest[1:])
 	}
+	return ""
+}
+
+// pinType is the declared type of a block's pin (TON's ET is TIME, an Add-On
+// Instruction's parameter its catalog type), "" when not known here.
+func (w *fbdWriter) pinType(fbType, pin string) string {
+	t, ok := w.fbTypes[strings.ToUpper(strings.TrimSpace(fbType))]
+	if !ok && strings.EqualFold(strings.TrimSpace(fbType), "TONR") {
+		t, ok = w.fbTypes["TON"]
+	}
+	if !ok {
+		return ""
+	}
+	for _, p := range t.Pins {
+		if strings.EqualFold(p.Name, pin) {
+			return strings.ToUpper(p.Type)
+		}
+	}
+	return ""
+}
+
+// valClass is the class of what edge e carries, and whether it is a
+// literal (or a block of literals only).
+func (w *fbdWriter) valClass(e *fbd.Edge, depth int) (string, bool) {
+	from := w.nodes[e.From]
+	if from == nil || depth > 32 {
+		return "", false
+	}
+	switch from.Kind {
+	case "input":
+		if from.Src != nil {
+			return litClass(from.Label), true
+		}
+		if wi, isWire := w.wires[from.Label]; isWire {
+			// Another network's wire, read through its connector.
+			if alias := w.aliasOf(wi); alias != "" {
+				return class(w.declType(alias)), false
+			}
+			return w.valClass(&fbd.Edge{From: wi.From, FromPin: wi.FromPin}, depth+1)
+		}
+		return class(w.declType(from.Label)), false
+	case "coil":
+		return class(w.declType(from.Label)), false
+	case "fb":
+		v := w.vars[strings.ToLower(from.Label)]
+		return class(w.pinType(v.Type, e.FromPin)), false
+	case "block":
+		fn := strings.ToUpper(from.Label)
+		if _, y, ok := strings.Cut(fn, "_TO_"); ok {
+			return class(y), false
+		}
+		if fn == "TO_TIME" {
+			return clsTime, false
+		}
+		logix, d, ok := fbdmap.ForIEC(fn)
+		if !ok {
+			return "", false
+		}
+		if d.TypeOf(valueOut(d)) == clsBool {
+			return clsBool, false
+		}
+		// Math and SEL: REAL when an operand is; otherwise what they are.
+		out, allLit := clsInt, true
+		for _, in := range w.in[from.ID] {
+			if pin, ok := fnPin(from, logix, d, in.ToPin); !ok || d.TypeOf(pin) != clsReal {
+				continue
+			}
+			c, lit := w.valClass(in, depth+1)
+			switch {
+			case c == clsReal:
+				return clsReal, false
+			case c != clsInt:
+				out = ""
+			}
+			allLit = allLit && lit
+		}
+		return out, allLit && out == clsInt
+	}
+	return "", false
+}
+
+// fnPin is the Logix input a function's formal input lands on: IN1..INn,
+// or SEL's G, IN0, IN1, in the order of the instruction's inputs.
+func fnPin(n *fbd.Node, logix string, d fbdmap.Instr, iec string) (string, bool) {
+	for i, p := range ir.FormalNames(strings.ToUpper(n.Label), len(d.Ins)) {
+		if strings.EqualFold(p, iec) {
+			return d.Ins[i], true
+		}
+	}
+	return "", false
+}
+
+// checkOperands refuses a block whose operands nautilus computes in another
+// type than Logix does: an integer, TIME or BOOL into a REAL pin, a block of
+// integer literals only, a non-BOOL into a boolean block.
+func (w *fbdWriter) checkOperands(n *fbd.Node, logix string, d fbdmap.Instr) {
+	real, anyReal, allIntLit := false, false, true
+	for _, e := range w.in[n.ID] {
+		pin, ok := fnPin(n, logix, d, e.ToPin)
+		if !ok {
+			continue
+		}
+		c, lit := w.valClass(e, 0)
+		arg := w.argText(e)
+		switch d.TypeOf(pin) {
+		case clsBool:
+			if c != "" && c != clsBool {
+				w.diag(n.Line, "%s into %s: Logix's %s takes BOOL only (nautilus's %s of %s values is bitwise); compare it, or use a BOOL", arg, n.Label, logix, n.Label, c)
+			}
+		case clsReal:
+			real = true
+			switch {
+			case c == clsReal:
+				anyReal, allIntLit = true, false
+			case c == clsInt && lit:
+			case c == clsInt && w.isACC(e):
+				allIntLit = false
+			case c == clsInt:
+				allIntLit = false
+				typ := w.exactType(e)
+				w.diag(n.Line, "%s is %s, and Logix's %s computes in REAL: write %s_TO_REAL(%s) so nautilus computes what the controller does", arg, typ, n.Label, typ, arg)
+			case c == clsTime:
+				allIntLit = false
+				w.diag(n.Line, "%s is a TIME, which Logix's %s (a REAL block) cannot take: compare milliseconds, TIME_TO_DINT(...) against a number", arg, n.Label)
+			case c == clsBool:
+				allIntLit = false
+				w.diag(n.Line, "%s is a BOOL, which Logix's %s (a REAL block) cannot take", arg, n.Label)
+			default:
+				allIntLit = false
+			}
+		}
+	}
+	if real && !anyReal && allIntLit && len(w.in[n.ID]) > 0 {
+		w.diag(n.Line, "%s of whole numbers only: nautilus computes it in DINT, Logix's %s in REAL; write the numbers as REAL (7.0)", n.Label, logix)
+	}
+}
+
+// exactType is the integer type an edge carries, for a diagnostic's
+// conversion (DINT when it is not one this file declares).
+func (w *fbdWriter) exactType(e *fbd.Edge) string {
+	typ := ""
+	if from := w.nodes[e.From]; from != nil {
+		switch from.Kind {
+		case "input", "coil":
+			typ = w.declType(from.Label)
+		case "fb":
+			typ = w.pinType(w.vars[strings.ToLower(from.Label)].Type, e.FromPin)
+		case "block":
+			_, typ, _ = strings.Cut(strings.ToUpper(from.Label), "_TO_")
+		}
+	}
+	if class(typ) != clsInt {
+		return "DINT"
+	}
+	return typ
+}
+
+// isACC reports the import's read of a timer's ACC: TIME_TO_DINT(t.ET),
+// a DINT Logix reads as the timer's ACC.
+func (w *fbdWriter) isACC(e *fbd.Edge) bool {
+	from := w.nodes[e.From]
+	if !isConversion(from) || strings.ToUpper(from.Label) != "TIME_TO_DINT" || len(w.in[from.ID]) != 1 {
+		return false
+	}
+	in := w.in[from.ID][0]
+	src := w.nodes[in.From]
+	return src != nil && ((src.Kind == "fb" && strings.EqualFold(in.FromPin, "ET")) || (src.Kind == "input" && strings.HasSuffix(strings.ToUpper(src.Label), ".ET")))
+}
+
+// argText is what an edge reads, for a diagnostic.
+func (w *fbdWriter) argText(e *fbd.Edge) string {
+	if e.Arg != nil && e.Arg.Text != "" {
+		return e.Arg.Text
+	}
+	if n := w.nodes[e.From]; n != nil {
+		return n.Label
+	}
+	return e.From
 }
 
 // bnot is the BNOT that inverts s for edge e: the one its wire names
@@ -839,11 +1189,18 @@ func (w *fbdWriter) connectors() {
 			continue
 		}
 		p := w.page(wi.Net)
+		if isConversion(w.nodes[wi.From]) {
+			w.diag(w.nodes[wi.From].Line, "wire %s is a %s read in another network: a Logix connector carries the value unconverted, so convert where it is read, or keep the result in a variable", wi.Name, w.nodes[wi.From].Label)
+			continue
+		}
 		el := &fbdEl{kind: "OCon", name: wi.Name}
 		if xy, ok := w.m.Placed["b:w."+wi.Name]; ok {
 			el.x, el.y, el.placed = xy[0], xy[1], true
 		}
 		e := &fbd.Edge{From: wi.From, FromPin: wi.FromPin, Wire: wi.Name, Negated: wi.Negated}
+		if label := w.aliasOf(wi); label != "" {
+			wi.FromLabel = label
+		}
 		if wi.FromLabel != "" {
 			e.From = ""
 			for _, n := range w.m.Nodes {
@@ -872,6 +1229,26 @@ func (w *fbdWriter) connectors() {
 		w.add(p, el)
 		w.line(p, s, el, "", false)
 	}
+}
+
+// aliasOf is the variable a wire only renames (n1 = N), "" for a wire a
+// block or instance drives. The model may draw no chip for the variable
+// when nothing in the wire's own network reads it: its id still names it.
+func (w *fbdWriter) aliasOf(wi fbd.Wire) string {
+	if wi.FromLabel != "" {
+		return wi.FromLabel
+	}
+	if n := w.nodes[wi.From]; n != nil {
+		if n.Kind == "input" && n.Src == nil {
+			return n.Label
+		}
+		return ""
+	}
+	if name, ok := strings.CutPrefix(wi.From, "v:"); ok {
+		name, _, _ = strings.Cut(name, "#")
+		return name
+	}
+	return ""
 }
 
 // layout places an element the drawing gives no position: by column, top
@@ -1012,6 +1389,19 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string) {
 	}
 	wr(`<Tags Use="Context">`)
 	for _, t := range list {
+		if t.value != "" {
+			radix := radixOrDecimal(t.dataType)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType), radix)
+			wr(`<Data Format="Decorated">`)
+			wr(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, attr(t.dataType), radix, attr(t.value))
+			wr(`</Data>`)
+			wr(`</Tag>`)
+			continue
+		}
+		if t.dim > 0 {
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d" Radix="%s" Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), t.dim, radixOrDecimal(t.dataType))
+			continue
+		}
 		if t.data == nil {
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType))
 			continue
