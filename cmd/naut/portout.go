@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // portOutText is what naut check (and the migrate report) say of a free
@@ -178,22 +179,21 @@ func assignedAt(src, at, word string) bool {
 	}
 }
 
-// blankSTComments turns ST comments ((* *) and //) into spaces, keeping
+// blankSTComments turns ST comments ((* *), /* */ and //) into spaces, keeping
 // each line's length and the line breaks.
 func blankSTComments(src string) string {
 	b := []byte(src)
 	for i := 0; i < len(b); i++ {
 		switch {
-		case b[i] == '(' && i+1 < len(b) && b[i+1] == '*':
-			for ; i < len(b) && !(b[i] == '*' && i+1 < len(b) && b[i+1] == ')'); i++ {
+		case st.BlockCommentOpens(src, i):
+			// (* … *) (nested) or /* … */, as lang/st reads them.
+			end, _ := st.BlockCommentEnd(src, i)
+			for ; i < end; i++ {
 				if b[i] != '\n' {
 					b[i] = ' '
 				}
 			}
-			if i+1 < len(b) {
-				b[i], b[i+1] = ' ', ' '
-				i++
-			}
+			i--
 		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
 			for ; i < len(b) && b[i] != '\n'; i++ {
 				b[i] = ' '

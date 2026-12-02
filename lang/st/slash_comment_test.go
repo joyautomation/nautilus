@@ -22,11 +22,14 @@ END_PROGRAM`
 	}
 }
 
-func TestSlashStarCommentNestsWithItsOwnPair(t *testing.T) {
-	// Each form nests with its own delimiters; the other form's are text
-	// inside it — so neither "*)" nor "(*" here ends or deepens anything.
+func TestSlashStarCommentClosesAtTheFirstCloser(t *testing.T) {
+	// /* … */ closes at its first */, as Logix ST and C close it: a /*
+	// inside is text, not a deeper level. (* … *) still nests. Each form's
+	// delimiters are text inside the other.
 	for _, src := range []string{
-		"/* a /* b */ still a */ CODE",
+		"/* a /* b */ CODE",
+		"/* path/*.txt */ CODE",
+		"(* a (* b *) still a *) CODE",
 		"/* a *) b */ CODE",
 		"/* a (* b */ CODE",
 		"(* a */ b *) CODE",
@@ -42,8 +45,8 @@ func TestSlashStarCommentNestsWithItsOwnPair(t *testing.T) {
 	}
 }
 
-func TestSlashStarUnterminatedPointsAtTheOuterOpener(t *testing.T) {
-	_, errs := LexErrors("PROGRAM p\n  /* outer /* inner */ still open")
+func TestSlashStarUnterminatedPointsAtTheOpener(t *testing.T) {
+	_, errs := LexErrors("PROGRAM p\n  /* open (* not a closer *) still open")
 	if len(errs) != 1 {
 		t.Fatalf("errs = %v, want exactly 1", errs)
 	}

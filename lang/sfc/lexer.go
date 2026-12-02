@@ -126,14 +126,10 @@ func (l *lexer) skipTrivia() {
 			for l.pos < len(l.src) && l.peekByte() != '\n' {
 				l.advanceByte()
 			}
-		case l.peekByte() == '(' && l.peekByteAt(1) == '*':
-			l.advanceByte()
-			l.advanceByte()
-			for l.pos < len(l.src) && !(l.peekByte() == '*' && l.peekByteAt(1) == ')') {
-				l.advanceByte()
-			}
-			if l.pos < len(l.src) {
-				l.advanceByte()
+		case st.BlockCommentOpens(l.src, l.pos):
+			// (* … *) (nested) or /* … */, as lang/st reads them.
+			end, _ := st.BlockCommentEnd(l.src, l.pos)
+			for l.pos < end {
 				l.advanceByte()
 			}
 		default:

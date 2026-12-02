@@ -192,24 +192,24 @@ func BlockCommentOpens(s string, i int) bool {
 }
 
 // BlockCommentEnd reports where the block comment opening at s[i] ends:
-// end is the index just past its closer. Comments nest the way IEC
-// 61131-3 3rd edition nests them, each with its own pair: inside
-// "(* ... *)" another "(*" opens a deeper level and only its "*)" closes
-// it, and the same for "/* ... */"; the other pair's delimiters are plain
-// text there. ok is false when s ends with the comment still open; end is
-// then len(s). For the lexer and every scanner that skips comments
-// without lexing (the comment strippers, the LSP's), so all of them agree
-// where a comment stops.
+// end is the index just past its closer. "(* ... *)" nests, as IEC
+// 61131-3 3rd edition allows: another "(*" inside opens a deeper level
+// and only its "*)" closes it. "/* ... */" closes at the first "*/", as
+// Logix ST (where these comments come from) and C close it, so every
+// comment Logix accepts is one here too. Each form's delimiters are plain
+// text inside the other. ok is false when s ends with the comment still
+// open; end is then len(s). For the lexer and every scanner that skips
+// comments without lexing, so all of them agree where a comment stops.
 func BlockCommentEnd(s string, i int) (end int, ok bool) {
 	opener := s[i]
 	closer := byte(')')
-	if opener == '/' {
+	if opener == '/' { // "/*" ... "*/"
 		closer = '/'
 	}
 	depth := 1
 	for j := i + 2; j+1 < len(s); {
 		switch {
-		case s[j] == opener && s[j+1] == '*':
+		case opener == '(' && s[j] == '(' && s[j+1] == '*':
 			depth++
 			j += 2
 		case s[j] == '*' && s[j+1] == closer:

@@ -195,3 +195,17 @@ END_PROGRAM`
 		t.Fatalf("transpiled output does not parse: %v\n%s", err, out)
 	}
 }
+
+// A & inside a trailing /* … */ comment is comment text, not ST's AND
+// spelled as an operator (#1648).
+func TestAmpersandInSlashStarCommentIsNotAnOperator(t *testing.T) {
+	src := `PROGRAM Main
+VAR_EXTERNAL A : BOOL; B : BOOL; Q : BOOL; END_VAR
+FBD
+  Q := AND(A, B) /* A & B */
+END_FBD
+END_PROGRAM`
+	if _, err := Compile(src); err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+}
