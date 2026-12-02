@@ -93,6 +93,10 @@ func doL5X(t *testing.T, method, url string, hdr map[string]string) l5xAnswer {
 	t.Helper()
 	req, _ := http.NewRequest(method, url, nil)
 	for k, v := range hdr {
+		if k == "Host" {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	res, err := http.DefaultClient.Do(req)
@@ -333,6 +337,47 @@ func TestL5XNeedsRead(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode == 200 {
 		t.Error("an upload-only serve accepted a deploy")
+	}
+}
+
+// The copy is the whole controller program, and its handler asks for
+// nothing itself: the server's read gate (GuardHost) must stand in front
+// of it as it does every GET. A principal without read is refused; so is
+// an anonymous caller by a Host the server does not trust, the same way
+// GET /api/state is.
+func TestL5XIsBehindTheReadGate(t *testing.T) {
+	p, err := auth.Compile(auth.Settings{
+		Roles:         map[string]auth.RoleDef{"blind": {Inherits: auth.Operator, Deny: []string{auth.Read}}},
+		ServiceTokens: map[string][]auth.Grant{"blind": {{Role: "blind"}}, "view": {{Role: auth.Viewer}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &fakeUpload{}
+	url, _ := startL5X(t, u, nil, server.Options{Auth: p, ServiceTokens: map[string]string{"blind": "blind-secret", "view": "view-secret"}})
+	if a := doL5X(t, "GET", url+"/api/logix/l5x", map[string]string{"Authorization": "Bearer blind-secret"}); a.code != http.StatusForbidden {
+		t.Errorf("GET without read: %d %s, want 403", a.code, a.body)
+	}
+	if a := doL5X(t, "POST", url+"/api/logix/l5x/refresh", map[string]string{"Authorization": "Bearer blind-secret"}); a.code != http.StatusForbidden {
+		t.Errorf("refresh without read: %d %s, want 403", a.code, a.body)
+	}
+	if n := u.count(); n != 0 {
+		t.Errorf("a refused caller started %d uploads", n)
+	}
+
+	// No auth: block, a token: off loopback, an anonymous caller.
+	u2 := &fakeUpload{}
+	url2, _ := startL5X(t, u2, nil, server.Options{AuthToken: "the-token"})
+	offsite := map[string]string{"Host": "plant.example"}
+	state := doL5X(t, "GET", url2+"/api/state", offsite)
+	if state.code < 400 {
+		t.Fatalf("GET /api/state off loopback with no token: %d (the premise)", state.code)
+	}
+	if a := doL5X(t, "GET", url2+"/api/logix/l5x", offsite); a.code != state.code {
+		t.Errorf("GET /api/logix/l5x off loopback with no token: %d %s, want %d as /api/state", a.code, a.body, state.code)
+	}
+	if n := u2.count(); n != 0 {
+		t.Errorf("an off-site anonymous GET started %d uploads", n)
 	}
 }
 
