@@ -1375,8 +1375,9 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 	if err != nil {
 		return layoutText(entries)
 	}
-	// The lines each node's wires out are written on — the argument's, a
-	// NOT's riding a wire, the named wire's definition — and the node each
+	// The lines each node's wires out are written on — the argument's, and
+	// the named wire's definition when the read rides one (an alias, a
+	// NOT wire drawn as a bubble) — and the node each
 	// one feeds (an inline call's parent).
 	wireLine := map[string]int{}
 	for _, n := range fl.nets {
@@ -1392,10 +1393,8 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 		if lines[e.From] == nil {
 			lines[e.From] = map[int]bool{}
 		}
-		for _, sp := range []*fbd.Span{e.Arg, e.Not, e.Inner} {
-			if sp != nil {
-				lines[e.From][sp.Line] = true
-			}
+		if e.Arg != nil {
+			lines[e.From][e.Arg.Line] = true
 		}
 		if l, ok := wireLine[e.Wire]; ok {
 			lines[e.From][l] = true
