@@ -101,7 +101,10 @@ whose preset is 5 s when a call does not bind `PT`, `latch : SR := (Q1 :=
 TRUE);` a latch that starts set, `p : Point := (X := 1.5);` a structure
 whose `Y` stays at its own initial value. An instance takes its inputs and
 outputs this way, not its internals; a member of a structure may be
-initialized the same way in turn (`(A := (X := 1.5))`).
+initialized the same way in turn (`(A := (X := 1.5))`), changing only
+what it names. Like any initial value it is where an instance starts: an
+online edit that adds or changes one keeps the running instance's values,
+and the new initializer takes effect at the next cold start or download.
 
 `VAR_TEMP` is scratch for one execution: it starts every scan of a program,
 and every call of a function block or function, at its initial value (or

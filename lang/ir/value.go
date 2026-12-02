@@ -80,17 +80,48 @@ func CopyValue(v Value) Value {
 			out.Fld[i] = CopyValue(f)
 		}
 		return out
+	}
+	return v
+}
+
+// CloneValue is CopyValue that also copies a function block instance,
+// slot by slot. It is for the places a declared initial value STARTS
+// something — a frame (NewFrame), an instance's slot (FBSlot.initial), a
+// structure's member (StructField.initial), a VAR_TEMP's reset — never
+// for a store: a structured initializer (`t : TON := (PT := T#5S)`) is an
+// instance, and each frame, and each instance holding one, must start on
+// its own copy, not run on the program's initial value. Stores keep
+// CopyValue, which leaves an instance as the identity it is.
+func CloneValue(v Value) Value {
+	switch v.Kind {
 	case TypeFB:
-		// An instance is state that runs: a declared initial instance
-		// (`t : TON := (PT := T#5S)`) must start every frame as a copy of
-		// its own, never one instance shared by all.
 		if v.FB == nil {
 			return v
 		}
 		out := v
 		out.FB = &FBInstance{Def: v.FB.Def, Slots: make([]Value, len(v.FB.Slots))}
 		for i, s := range v.FB.Slots {
-			out.FB.Slots[i] = CopyValue(s)
+			out.FB.Slots[i] = CloneValue(s)
+		}
+		return out
+	case TypeArray:
+		if v.Arr == nil {
+			return v
+		}
+		out := v
+		out.Arr = make([]Value, len(v.Arr))
+		for i, e := range v.Arr {
+			out.Arr[i] = CloneValue(e)
+		}
+		return out
+	case TypeStruct:
+		if v.Fld == nil {
+			return v
+		}
+		out := v
+		out.Fld = make([]Value, len(v.Fld))
+		for i, f := range v.Fld {
+			out.Fld[i] = CloneValue(f)
 		}
 		return out
 	}
