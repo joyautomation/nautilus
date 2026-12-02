@@ -1,0 +1,46 @@
+// A Logix ST routine's names read in its scope, never a namesake's.
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { scopedValues } from "./logixScope";
+import { pillWritable } from "./scan";
+
+const values = new Map<string, unknown>([
+  ["count", 99],
+  ["mainprogram_count", 4],
+  ["flowraw", 5.5],
+  ["mainprogram_tankscale", { Raw: 8.5, Span: null, Count: 1 }],
+  ["bank", [{ Raw: 10 }, { Raw: 11 }]],
+  ["aux_count", 7],
+]);
+
+test("a program routine reads its program tag over a controller namesake, and controller tags", () => {
+  const v = scopedValues(values, "Program:MainProgram")!;
+  assert.equal(v.get("count"), 4);
+  assert.equal(v.get("flowraw"), 5.5);
+  assert.deepEqual(v.get("tankscale"), { Raw: 8.5, Span: null, Count: 1 });
+  assert.equal(scopedValues(values, "Program:Aux")!.get("count"), 7);
+  assert.equal(scopedValues(values, "Program:Other")!.get("count"), 99, "no program tag: the controller's");
+});
+
+test("an AOI routine reads the picked instance's members, and nothing without one", () => {
+  const v = scopedValues(values, "AOI:Scaler@MainProgram_TankScale")!;
+  assert.equal(v.get("raw"), 8.5);
+  assert.equal(v.get("count"), 1, "the member, not the controller's Count");
+  assert.equal(v.get("span"), null, "a refused member stays blank");
+  assert.equal(v.has("flowraw"), false, "no controller tags inside an AOI");
+  assert.equal(scopedValues(values, "AOI:Scaler@Bank[1]")!.get("raw"), 11);
+  assert.equal(scopedValues(values, "AOI:Scaler"), undefined, "no instance: no values");
+  assert.equal(scopedValues(values, "AOI:Scaler@Ghost"), undefined, "an instance not served");
+  assert.equal(scopedValues(values, "AOI:Scaler@Bank[9]"), undefined);
+});
+
+// A pill in a Logix routine offers no live write: Set value / Force by the
+// bare name would reach a namesake tag, not the one the pill shows.
+test("no live-write links in a Logix routine; as before elsewhere", () => {
+  assert.equal(pillWritable("", true, "Count"), false, "a Logix routine");
+  assert.equal(pillWritable("", undefined, "Count"), true, "program text");
+  assert.equal(pillWritable("", false, "P101.Speed"), true, "a member path in program text");
+  assert.equal(pillWritable("tank.", undefined, "prev"), false, "an FB body's member");
+  assert.equal(pillWritable("", undefined, "Hist[2]"), false, "an indexed path");
+});

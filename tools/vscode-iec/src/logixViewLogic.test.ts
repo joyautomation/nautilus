@@ -113,7 +113,7 @@ test("a program lists its main routine first and marks it", () => {
     [
       ["MainRoutine", "RLL · main", true],
       ["FlowLogic", "FBD", false],
-      ["Totals", "ST · not drawn yet", false],
+      ["Totals", "ST", false],
     ]
   );
 });
@@ -128,29 +128,30 @@ test("the picker offers every routine, owner-qualified, saying what cannot be dr
   assert.deepEqual(picks, [
     ["MainProgram/FlowLogic", "FBD"],
     ["MainProgram/MainRoutine", "RLL"],
-    ["MainProgram/Totals", "ST · not drawn yet"],
+    ["MainProgram/Totals", "ST"],
     ["Aux/Sequence", "SFC · not drawn yet"],
     ["Aux/Tally", "RLL"],
     ["Spare/Main", "RLL"],
     ["AOI:Scaler/Logic", "RLL"],
-    ["AOI:Scaler/Prescan", "ST · not drawn yet"],
+    ["AOI:Scaler/Prescan", "ST"],
   ]);
 });
 
-test("ladder and FBD are drawn, each by its own view; ST and SFC not yet", () => {
+test("ladder, FBD and ST are shown, each by its own view; SFC not yet", () => {
   assert.equal(viewOf("RLL"), "ld");
   assert.equal(viewOf("rll"), "ld");
   assert.equal(viewOf("FBD"), "fbd");
   assert.equal(viewOf("fbd"), "fbd");
-  for (const t of ["ST", "SFC", ""]) {
+  assert.equal(viewOf("ST"), "st");
+  assert.equal(viewOf("st"), "st");
+  for (const t of ["SFC", ""]) {
     assert.equal(viewOf(t), undefined, t);
     assert.equal(drawable(t), false, t);
   }
-  assert.equal(drawable("FBD"), true);
-  const st = outline.programs[0].routines[2];
-  assert.match(notDrawnMessage(st), /MainProgram\/Totals is Structured Text \(ST\)/);
+  assert.equal(drawable("ST"), true);
+  const sfc = outline.programs[1].routines[0];
+  assert.match(notDrawnMessage(sfc), /Aux\/Sequence is Sequential Function Chart \(SFC\)/);
 });
-
 // The FBD preview takes a "model" message and the ladder view an
 // "ldModel"; both read-only, and what was drawn is counted for the caller.
 test("a routine's model goes to its own view, read-only", () => {

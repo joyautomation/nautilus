@@ -148,7 +148,7 @@ async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
   const l5x = vscode.Uri.joinPath(folder, "logixview.L5X");
   const doc = await step("open logixview.L5X", 30_000, () => vscode.workspace.openTextDocument(l5x));
   await step("show logixview.L5X as text", 30_000, () => vscode.window.showTextDocument(doc));
-  type Opened = { rungs?: number; elements?: number; revealed?: boolean; error?: string } | undefined;
+  type Opened = { rungs?: number; elements?: number; lines?: number; revealed?: boolean; error?: string; instance?: string } | undefined;
   for (const [ref, drew, title] of [
     ["Program:MainProgram/MainRoutine", { rungs: 1 }, "MainProgram/MainRoutine"],
     ["AOI:Scaler/Logic", { rungs: 2 }, "AOI:Scaler/Logic"],
@@ -175,10 +175,32 @@ async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
   );
   assert.deepEqual(picked, { rungs: 2, instance: "MainProgram.TankScale" }, "the AOI routine is redrawn in the instance's context");
   await step("show logixview.L5X once more", 30_000, () => vscode.window.showTextDocument(doc));
+  // An ST routine opens as read-only text in the logix-st language, its
+  // names read in the program's scope; an AOI's ST reads the instance
+  // picked for that AOI (logixDocs is the extension's own module: this
+  // suite runs in its host).
+  const docs = require("../logixDocs") as typeof import("../logixDocs");
+  await step("show logixview.L5X for ST", 30_000, () => vscode.window.showTextDocument(doc));
   const st = await step("open the ST routine", 30_000, () =>
     vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "Program:MainProgram/Totals")
   );
-  assert.match(st?.error ?? "", /not draw yet/, "an ST routine says it is not drawn yet");
+  assert.equal(st?.lines, 6, `the ST routine's text: ${JSON.stringify(st)}`);
+  const stDoc = vscode.window.activeTextEditor?.document;
+  assert.equal(stDoc?.languageId, "logix-st");
+  assert.equal(stDoc?.uri.scheme, "nautilus-logix");
+  assert.match(stDoc?.getText() ?? "", /\n    Count := Count \+ 1;\n/, "indentation kept");
+  assert.equal(docs.logixDocScope(stDoc!.uri.toString()), "Program:MainProgram");
+  await step("show logixview.L5X for the AOI ST", 30_000, () => vscode.window.showTextDocument(doc));
+  const pre = await step("open the AOI ST routine", 30_000, () =>
+    vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "AOI:Scaler/Prescan")
+  );
+  assert.equal(pre?.instance, "MainProgram.TankScale", "the instance picked for Scaler already");
+  const preDoc = vscode.window.activeTextEditor!.document;
+  assert.equal(docs.logixDocScope(preDoc.uri.toString()), "AOI:Scaler@MainProgram_TankScale");
+  await step("pick another instance from the ST editor", 30_000, () =>
+    vscode.commands.executeCommand("nautilus.logix.pickInstance", "FlowScale")
+  );
+  assert.equal(docs.logixDocScope(preDoc.uri.toString()), "AOI:Scaler@FlowScale", "re-scoped by the pick");
 }
 
 function nautilusDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {

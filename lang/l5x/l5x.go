@@ -728,7 +728,7 @@ func parseRoutines(dec *xml.Decoder, owner string, lines *lineIndex) ([]*Routine
 					if se.Name.Local != "Line" {
 						return skip(dec)
 					}
-					txt, err := text(dec, se)
+					txt, err := lineText(dec, se)
 					b.WriteString(txt)
 					b.WriteString("\n")
 					return err
@@ -1024,6 +1024,34 @@ func skip(dec *xml.Decoder) error {
 
 // text consumes the element currently open and returns its character data,
 // trimmed. L5X wraps documentation in CDATA, usually on its own line.
+// lineText is text for one <Line> of ST: the export puts the CDATA on a
+// line of its own, so the newlines around it are formatting, but the
+// spaces at its start are the author's indentation and are kept.
+func lineText(dec *xml.Decoder, se xml.StartElement) (string, error) {
+	var b strings.Builder
+	depth := 1
+	for depth > 0 {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return "", io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return "", err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 1 {
+				b.Write(t)
+			}
+		}
+	}
+	return strings.TrimRight(strings.TrimLeft(b.String(), "\r\n"), " \t\r\n"), nil
+}
+
 func text(dec *xml.Decoder, se xml.StartElement) (string, error) {
 	var b strings.Builder
 	depth := 1

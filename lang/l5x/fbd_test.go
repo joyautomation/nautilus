@@ -519,3 +519,33 @@ func TestFBDDrawsTheOriginalNotTheTestEdits(t *testing.T) {
 		}
 	}
 }
+
+// An ST routine comes out as its text in its scope, for a read-only view:
+// a program's and an AOI's alike.
+func TestDrawGivesAnSTRoutinesText(t *testing.T) {
+	f, err := ParseFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Draw(f, LadderOptions{Routine: "Program:MainProgram/Totals", AOIs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := v.(*STView)
+	if !ok {
+		t.Fatalf("Draw gave %T, want *STView", v)
+	}
+	if st.Name != "Totals" || st.Scope != "Program:MainProgram" || st.Language != "st" || st.Line == 0 {
+		t.Errorf("view = %+v", st)
+	}
+	if !strings.Contains(st.Text, "\nTankScale.Raw := FlowRaw;\n") || !strings.Contains(st.Text, "\n    Count := Count + 1;\nEND_IF;") {
+		t.Errorf("text = %q", st.Text)
+	}
+	v, err = Draw(f, LadderOptions{Routine: "AOI:Scaler/Prescan", AOIs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := v.(*STView); st.Scope != "AOI:Scaler" || !strings.Contains(st.Text, "Span := EUMax;") {
+		t.Errorf("AOI ST = %+v", st)
+	}
+}

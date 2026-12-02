@@ -28,7 +28,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   with every routine listed in its language (needs a naut newer than
   0.23). A ladder or FBD routine, a program's or an AOI's, opens in its own
   read-only panel with live values (FBD one network per sheet); ST and SFC
-  routines are listed and say they are not drawn yet. **nautilus: Open Logix Routine…** picks one
+  routines are listed and say they are not drawn yet. An ST routine opens
+  as read-only text (Logix Structured Text) with live values read in its
+  own scope — a program tag over a namesake controller tag, an AOI's names
+  in the instance picked — and no Set value or Force on them. **nautilus: Open Logix Routine…** picks one
   from the Command Palette. The L5X ladder editor now draws AOI routines too.
 - An Add-On Instruction's routine in the Logix view reads one instance's
   values, as a Logix IDE's instance context does: the only instance there

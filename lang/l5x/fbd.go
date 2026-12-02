@@ -390,9 +390,20 @@ func layer(nodes []*fbd.Node, edges []*fbd.Edge) {
 	}
 }
 
+// STView is an ST routine as `naut logix graph` gives it: its text, read
+// in its scope (as ld.Rung.Scope), for a read-only view with live values.
+type STView struct {
+	Name     string `json:"name"`
+	Scope    string `json:"scope"`
+	Language string `json:"language"` // "st"
+	Text     string `json:"text"`
+	Line     int    `json:"line"` // the <Routine> line in the export
+}
+
 // Draw renders a routine in its own language: an FBD routine as the FBD
-// model, anything else as Ladder draws it. Without a routine selected it
-// is Ladder, every RLL routine. It is what `naut logix graph` prints.
+// model, an ST routine as its text (STView), anything else as Ladder draws
+// it. Without a routine selected it is Ladder, every RLL routine. It is
+// what `naut logix graph` prints.
 //
 // A name that selects an FBD routine among others is an error naming
 // them all: drawing only the ladder ones would hide the FBD one.
@@ -400,11 +411,14 @@ func Draw(f *File, opts LadderOptions) (any, error) {
 	if opts.Routine != "" && f != nil && f.Controller != nil {
 		hits := matchRoutines(allRoutines(f, opts.AOIs), opts.Routine)
 		for _, o := range hits {
-			if o.r.Type != "FBD" {
+			if o.r.Type != "FBD" && o.r.Type != "ST" {
 				continue
 			}
 			if len(hits) > 1 {
 				return nil, ambiguous(opts.Routine, hits)
+			}
+			if o.r.Type == "ST" {
+				return &STView{Name: o.r.Name, Scope: o.scope, Language: "st", Text: o.r.Text, Line: o.r.Line}, nil
 			}
 			return drawFBD(f, o)
 		}

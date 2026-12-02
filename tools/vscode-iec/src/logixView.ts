@@ -17,6 +17,7 @@ import { showError } from "./errorPopup";
 import { attachLiveValues, buildWebviewHtml, webviewOptions } from "./fbdPreview";
 import { isL5X } from "./l5xRouting";
 import { LiveValues } from "./liveValues";
+import { setLogixDocScope } from "./logixDocs";
 import {
   InstanceChoice,
   Outline,
@@ -107,7 +108,10 @@ type Item = TreeNode & { source: LogixSource };
 
 /** What opening a routine did: drew this many rungs, revealed a panel
  * already open, or why it drew nothing. */
-export type OpenResult = { rungs?: number; elements?: number; revealed?: boolean; error?: string; instance?: string };
+export type OpenResult = { rungs?: number; elements?: number; lines?: number; revealed?: boolean; error?: string; instance?: string };
+
+/** The scheme of a Logix ST routine's read-only document. */
+const ST_SCHEME = "nautilus-logix";
 
 /** The tree, for whichever L5X is in front of you. */
 class OutlineTree implements vscode.TreeDataProvider<Item> {
@@ -204,19 +208,122 @@ class RoutinePanels implements vscode.Disposable {
    * (lowercased): shared by all of that AOI's open routines, as an IDE's
    * instance context is. */
   private readonly chosen = new Map<string, InstanceChoice>();
-  /** The AOI routine panel in front of you, for "Pick AOI Instance…". */
-  private activeAoi?: { aoi: string; panel: vscode.WebviewPanel; source: () => LogixSource };
+  /** The AOI routine (panel or ST editor) in front of you, for "Pick AOI
+   * Instance…": by its key. */
+  private activeAoi?: { aoi: string; key: string; source: () => LogixSource };
+  /** ST routines open as read-only documents (scheme nautilus-logix), by
+   * the same key as panels. */
+  private readonly stDocs = new Map<
+    string,
+    { uri: vscode.Uri; aoi?: string; sourceKey: () => string; source: () => LogixSource; post: () => Promise<OpenResult> }
+  >();
+  private readonly stText = new Map<string, string>(); // uri → text
+  private readonly stChanged = new vscode.EventEmitter<vscode.Uri>();
+  private readonly subs: vscode.Disposable[] = [];
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly outlineOf: (s: LogixSource) => Outline | undefined,
     private readonly live?: LiveValues
-  ) {}
+  ) {
+    const changed = this.stChanged;
+    const text = this.stText;
+    this.subs.push(
+      changed,
+      // Read-only by construction: a content provider's documents take no
+      // edits, so a Logix ST routine is viewed, never changed, here.
+      vscode.workspace.registerTextDocumentContentProvider(ST_SCHEME, {
+        onDidChange: changed.event,
+        provideTextDocumentContent: (uri) => text.get(uri.toString()) ?? "",
+      }),
+      vscode.window.onDidChangeActiveTextEditor((ed) => {
+        const k = ed && this.stKeyOf(ed.document.uri);
+        if (k) {
+          const d = this.stDocs.get(k)!;
+          this.focus(k, d.aoi, d.source);
+        }
+      }),
+      vscode.workspace.onDidCloseTextDocument((doc) => {
+        const k = this.stKeyOf(doc.uri);
+        if (!k) return;
+        // Setting the document's language closes and reopens it: only a
+        // document still closed a moment later was really closed.
+        setTimeout(() => this.forgetST(k, doc.uri), 50);
+      })
+    );
+  }
 
-  /** A routine panel came to the front: "Pick AOI Instance…" acts on it. */
-  private focus(panel: vscode.WebviewPanel, aoi: string | undefined, source: () => LogixSource): void {
-    this.activeAoi = aoi ? { aoi, panel, source } : undefined;
+  /** An ST routine's document closed for good: forget it and its scope. */
+  private forgetST(k: string, uri: vscode.Uri): void {
+    if (vscode.workspace.textDocuments.some((d) => d.uri.toString() === uri.toString())) return;
+    this.stDocs.delete(k);
+    this.stText.delete(uri.toString());
+    setLogixDocScope(uri.toString(), undefined);
+    if (this.activeAoi?.key === k) {
+      this.activeAoi = undefined;
+      void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", false);
+    }
+  }
+
+  private stKeyOf(uri: vscode.Uri): string | undefined {
+    if (uri.scheme !== ST_SCHEME) return undefined;
+    for (const [k, d] of this.stDocs) if (d.uri.toString() === uri.toString()) return k;
+    return undefined;
+  }
+
+  /** A routine came to the front: "Pick AOI Instance…" acts on it. */
+  private focus(key: string, aoi: string | undefined, source: () => LogixSource): void {
+    this.activeAoi = aoi ? { aoi, key, source } : undefined;
     void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
+  }
+
+  /** The instance an AOI's routine reads, kept in `chosen`. */
+  private instanceFor(source: LogixSource, aoi: string): InstanceChoice | undefined {
+    const k = source.key + "#" + aoi.toLowerCase();
+    const inst = resolveInstance(this.chosen.get(k), this.outlineOf(source), aoi);
+    if (inst) this.chosen.set(k, inst);
+    else this.chosen.delete(k);
+    return inst;
+  }
+
+  /** An ST routine: its text in a read-only document, its scope for the
+   * live pills (an AOI's: the instance picked; none: no values). */
+  private async openST(source: LogixSource, r: OutlineRoutine, key: string): Promise<OpenResult> {
+    const existing = this.stDocs.get(key);
+    let entry = existing;
+    if (!entry) {
+      let current = source;
+      const aoi = aoiOf(r);
+      const uri = vscode.Uri.from({ scheme: ST_SCHEME, path: "/" + routineTitle(r).replace(/:/g, "-") + ".st", query: current.key });
+      const post = async (): Promise<OpenResult> => {
+        const { l5x } = await current.read();
+        const res = await runGraph(routineArgs(r.ref), l5x);
+        if (res.error) return { error: res.error };
+        const view = res.value as { text?: string; scope?: string };
+        const inst = aoi ? this.instanceFor(current, aoi) : undefined;
+        const scope = aoi ? (inst ? `AOI:${aoi}@${inst.served}` : `AOI:${aoi}`) : view.scope;
+        this.stText.set(uri.toString(), view.text ?? "");
+        this.stChanged.fire(uri);
+        setLogixDocScope(uri.toString(), scope);
+        return { lines: (view.text ?? "").split("\n").length - 1, ...(inst ? { instance: inst.label } : {}) };
+      };
+      entry = { uri, aoi, sourceKey: () => current.key, source: () => current, post };
+      this.stDocs.set(key, entry);
+      let debounce: NodeJS.Timeout | undefined;
+      this.subs.push(
+        source.onDidChange(() => {
+          if (!this.stDocs.has(key)) return;
+          if (debounce) clearTimeout(debounce);
+          debounce = setTimeout(() => void post(), 250);
+        })
+      );
+    }
+    const res = await entry.post();
+    if (res.error) return res;
+    const doc = await vscode.languages.setTextDocumentLanguage(await vscode.workspace.openTextDocument(entry.uri), "logix-st");
+    await vscode.window.showTextDocument(doc, { preview: false });
+    this.focus(key, entry.aoi, entry.source);
+    return existing ? { ...res, revealed: true } : res;
   }
 
   /** Read an AOI's routines in an instance's context (by its label, or a
@@ -243,7 +350,7 @@ class RoutinePanels implements vscode.Disposable {
     if (!choice) return label !== undefined ? { error: `no instance ${label}` } : undefined;
     this.chosen.set(source.key + "#" + a.aoi.toLowerCase(), choice);
     let last: OpenResult | undefined;
-    for (const p of this.panels.values()) {
+    for (const p of [...this.panels.values(), ...this.stDocs.values()]) {
       if (p.aoi?.toLowerCase() === a.aoi.toLowerCase() && p.sourceKey() === source.key) last = await p.post();
     }
     return last;
@@ -260,12 +367,13 @@ class RoutinePanels implements vscode.Disposable {
       return { error: notDrawnMessage(r) };
     }
     const key = source.key + "#" + r.ref.toLowerCase();
+    if (viewOf(r.type) === "st") return this.openST(source, r, key);
     const existing = this.panels.get(key);
     if (existing) {
       existing.panel.reveal();
       // In front now: don't wait for the view-state event to say so, or a
       // pick made right after the reveal acts on the panel before it.
-      this.focus(existing.panel, existing.aoi, existing.source);
+      this.focus(key, existing.aoi, existing.source);
       const res = await existing.point(source);
       return res.error ? res : { revealed: true };
     }
@@ -322,9 +430,9 @@ class RoutinePanels implements vscode.Disposable {
     const sourceOf = () => current;
     this.panels.set(key, { panel, point, aoi, sourceKey: () => current.key, source: sourceOf, post });
     const viewState = panel.onDidChangeViewState(() => {
-      if (panel.active) this.focus(panel, aoi, sourceOf);
+      if (panel.active) this.focus(key, aoi, sourceOf);
     });
-    this.focus(panel, aoi, sourceOf);
+    this.focus(key, aoi, sourceOf);
     const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
       // Read-only and scoped: no live write from here, whatever arrives.
       if (readOnlyDiagramMessage(panel, msg)) return;
@@ -343,7 +451,7 @@ class RoutinePanels implements vscode.Disposable {
       msgSub.dispose();
       viewState.dispose();
       this.panels.delete(key);
-      if (this.activeAoi?.panel === panel) {
+      if (this.activeAoi?.key === key) {
         this.activeAoi = undefined;
         void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", false);
       }
@@ -355,6 +463,7 @@ class RoutinePanels implements vscode.Disposable {
 
   dispose(): void {
     for (const p of [...this.panels.values()]) p.panel.dispose();
+    for (const sub of this.subs) sub.dispose();
   }
 }
 
