@@ -48,8 +48,8 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
                                   -o writes the built project back.
   naut logix push <project> <rungs.L5X>
                                   Import rungs into a routine. With
-                                  --comm-path and --accept or --finalize this
-                                  is an ONLINE EDIT of a running controller.
+                                  --comm-path and --finalize this is an
+                                  ONLINE EDIT of a running controller.
   naut logix download <project.ACD>
                                   Download a whole project to a controller.
                                   STOPS IT and resets its tags — requires
@@ -385,7 +385,7 @@ func runLogixPush(args []string) int {
 	at := fs.Uint("at", 0, "rung number to insert at")
 	replace := fs.Uint("replace", 0, "how many existing rungs to replace, starting at --at")
 	commPath := fs.String("comm-path", "", "controller to go online to; omit to stay offline")
-	accept := fs.Bool("accept", false, "online: accept the edits and send them to the controller")
+	accept := fs.Bool("accept", false, "REFUSED (#1645): use --finalize")
 	finalize := fs.Bool("finalize", false, "online: accept, send, and assemble if the controller is in Run")
 	outPath := fs.String("o", "", "write the modified project back to this path")
 	if err := fs.Parse(args); err != nil {
@@ -413,20 +413,29 @@ func runLogixPush(args []string) int {
 	} else {
 		projArg, rungArg = fs.Arg(0), fs.Arg(1)
 	}
-	if *accept && *finalize {
-		fmt.Fprintln(os.Stderr, "naut logix push: --accept and --finalize are alternatives")
+	// --accept (the SDK's AcceptEdits) is refused before the agent is
+	// asked anything (#1645). It sends the edits to the controller WITHOUT
+	// assembling them, and accepted edits lock the program: every later
+	// online import fails, and the SDK has no call to assemble or cancel
+	// them, so only Studio 5000 or a download gets the program back.
+	// Measured on Echo in Run. The flag stays so a script that passes it
+	// gets this explanation instead of "flag provided but not defined".
+	if *accept {
+		fmt.Fprintln(os.Stderr,
+			"naut logix push: --accept is refused. It sends the edits to the controller without\n"+
+				"assembling them, and accepted-but-unassembled edits LOCK the program: every later\n"+
+				"online import fails until they are assembled or cancelled, and the Logix Designer SDK\n"+
+				"can do neither (only Studio 5000 or a download, which stops the controller, can).\n"+
+				"Use --finalize: it accepts, sends and, in Run, assembles in one step.")
 		return 2
 	}
 	opt := logixd.LeaveEdits
-	switch {
-	case *finalize:
+	if *finalize {
 		opt = logixd.FinalizeEdits
-	case *accept:
-		opt = logixd.AcceptEdits
 	}
 	if opt != logixd.LeaveEdits && *commPath == "" {
 		fmt.Fprintln(os.Stderr,
-			"naut logix push: --accept and --finalize change a RUNNING controller, so\n"+
+			"naut logix push: --finalize changes a RUNNING controller, so\n"+
 				"--comm-path is required. Without it the import is offline and the option\n"+
 				"would be silently ignored.")
 		return 2
