@@ -940,3 +940,34 @@ claims:
       covered: nautilus itself
       dying mid-download (the agent passes the dropped connection to the
       SDK as a cancel, #1409), and no run on a controller yet.
+
+  - id: LGA-055
+    claim: >-
+      `naut logix import --project` imports an FBD routine as an FBD
+      program: sheets as networks, blocks in IEC spelling (BAND/BOR/BXOR/BNOT
+      as AND/OR/XOR/NOT, SETD as SR, RESD as RS, OSRI as R_TRIG, TONR as TON
+      or the dialect's TONR when Reset is wired), functions as wires named
+      for their backing tags, stateful blocks and AOIs as instances,
+      connectors as wires read in a later network, an unwired pin as the
+      backing tag's stored value. A main routine of JSRs alone becomes the
+      task order. A sheet with no nautilus form is a comment and makes the
+      routine incomplete; reads of a tag written earlier in the routine are
+      counted.
+    source: "#bringing-an-existing-program-in"
+    tests:
+      - go ./logix/importer TestFBDRoutineImportsAsANetlist
+      - go ./logix/importer TestFBDDispatcherIsTheTaskOrder
+      - go ./logix/importer TestFBDCountsTheReadsLogixLatches
+      - go ./logix/importer TestFBDRefusalsMakeTheRoutineIncomplete
+      - go ./logix/importer TestFBDFunctionKeepsTwoArguments
+      - go ./logix/importer TestFBDUnwiredPinWithNoStoredValueIsRefused
+      - go ./lang/l5x TestParseFBDKeepsTheBody
+    note: >-
+      testdata/fbd.L5X is synthetic and has every element kind and every
+      mapped instruction. TONR as TON follows a measurement on Logix Echo
+      (5380, v38, 2026-12-02): with Reset unwired, ACC clears the scan
+      TimerEnable drops and a new enable times from zero. The latch
+      difference was measured there too: an IRef of a tag the routine's
+      ORef writes reads last scan's value. Over a local corpus of 198 FBD
+      routines, 148 import complete; every refusal but one is an alias of a
+      module I/O point the export has no module definition for.

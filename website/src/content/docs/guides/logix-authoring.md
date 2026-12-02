@@ -303,6 +303,24 @@ name. A rung with no nautilus form is kept
 as a comment and reported, never guessed at. `--comm-path` and `--host`
 fill in how to reach the controller.
 
+An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
+`NETWORK` titled with the sheet's description. Each block is spelled the
+IEC way: BAND, BOR, BXOR and BNOT as AND, OR, XOR and NOT, SETD as SR, RESD
+as RS, OSRI as R_TRIG, and TONR as TON, or as the dialect's TONR when its
+Reset is wired. A block with no state of its own is a wire named for its
+backing tag (`GT_01 = GT(Level, LevelHi)`); one with state, like an Add-On
+Instruction call, is an instance named for its backing tag. An OCon/ICon
+pair is a wire read in a later network. A pin no wire feeds keeps the
+backing tag's stored value: an instance keeps it as its input, a function
+takes it as a literal. A main routine of JSRs alone is not a file: its
+calls become the order of the program's tasks. A sheet with something that
+has no nautilus form is kept as a comment and reported. Logix reads an FBD
+routine's input references once, when the routine starts. So where a
+routine reads a tag it wrote on an earlier sheet, a nautilus run sees this
+scan's value and Logix sees last scan's; the import counts those reads per
+routine. Writing FBD back to Logix comes next; until then
+`naut check --target logix` refuses an `.fbd` program.
+
 To check what came in, write it back and compare the logic with the
 export:
 
