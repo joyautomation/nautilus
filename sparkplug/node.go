@@ -90,6 +90,10 @@ type Node struct {
 	// instances and tickQ, rebuilt with the shape (refreshShapeLocked) so a
 	// tick does not fold names. Under n.mu.
 	instName map[string]string
+	// qName: each PLAIN tag that carries, or has carried, member qualities
+	// (a refused member, #1629) → its key in tickQ: kept, so a change back
+	// is published and a replay restates it (quality.go).
+	qName map[string]string
 	// tickLive: the tick in progress can deliver live (see scanAndPublish).
 	// Under n.mu.
 	tickLive bool

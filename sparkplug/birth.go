@@ -3,7 +3,6 @@ package sparkplug
 import (
 	"time"
 
-	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/sparkplug/spb"
@@ -190,10 +189,14 @@ func (n *Node) birthMetric(name string, v ir.Value, ts uint64) (Metric, bool) {
 	}
 	// A birth states each instance member's quality too: an instance born
 	// while a connection is down is stale from its first message.
-	var qs map[string]nio.Quality
-	if n.instances[ir.NameKey(name)] {
-		qs = n.tickQ[ir.NameKey(name)]
-		attachQuality(&m, name, qs)
+	// So does a plain tag's refused member (memberQualities).
+	qs := n.tickQ[ir.NameKey(name)]
+	attachQuality(&m, name, qs)
+	if qs != nil && !n.instances[ir.NameKey(name)] {
+		if n.qName == nil {
+			n.qName = map[string]string{}
+		}
+		n.qName[name] = ir.NameKey(name)
 	}
 	n.known[name] = true
 	st := &rbeState{q: qs}

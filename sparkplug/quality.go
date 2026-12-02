@@ -146,18 +146,41 @@ func qualityFromCode(code uint32) nio.Quality {
 // It asks the runtime (computed on demand, never from the scan), so a
 // caller calls it outside n.mu, once per tick or birth.
 func (n *Node) memberQualities() map[string]map[string]nio.Quality {
-	if len(n.instances) == 0 {
-		return nil
-	}
 	var out map[string]map[string]nio.Quality
+	// A member the source refuses to serve (io.RefusalReporter: a Logix AOI
+	// or UDT member with External Access None) is published Bad on any
+	// tag, plain or instance: the zero the driver assembles in its place is
+	// no reading (#1629). Only a refusal — a plain tag's other qualities
+	// stay its device's business (TestPlainTagsCarryNoQuality).
+	if n.rt.RefusedRevision() != 0 {
+		for _, path := range n.rt.RefusedMembers() {
+			root, _ := ir.SplitAddress(path)
+			rk := ir.NameKey(root)
+			if out == nil {
+				out = map[string]map[string]nio.Quality{}
+			}
+			if out[rk] == nil {
+				out[rk] = map[string]nio.Quality{}
+			}
+			out[rk][ir.NameKey(path)] = nio.Bad
+		}
+	}
+	if len(n.instances) == 0 {
+		return out
+	}
 	for inst, members := range n.rt.InstanceMemberQualities() {
 		root := ir.NameKey(inst)
 		if !n.instances[root] {
 			continue
 		}
-		m := make(map[string]nio.Quality, len(members))
+		m := out[root] // a refusal under the instance, already Bad
+		if m == nil {
+			m = make(map[string]nio.Quality, len(members))
+		}
 		for path, q := range members {
-			m[ir.NameKey(path)] = q
+			if _, refused := m[ir.NameKey(path)]; !refused {
+				m[ir.NameKey(path)] = q
+			}
 		}
 		if out == nil {
 			out = map[string]map[string]nio.Quality{}
@@ -226,7 +249,8 @@ func (n *Node) unsureLocked(recs []sfRecord) {
 			if n.flatten {
 				name, _, _ = strings.Cut(name, "/")
 			}
-			if _, inst := n.instName[name]; !inst {
+			_, inst := n.instName[name]
+			if _, carried := n.qName[name]; !inst && !carried {
 				continue
 			}
 			if st := n.rbeState[name]; st != nil {
@@ -242,6 +266,11 @@ func (n *Node) unsureLocked(recs []sfRecord) {
 // Caller holds n.mu.
 func (n *Node) restateLocked() {
 	for name := range n.instName {
+		if st := n.rbeState[name]; st != nil {
+			st.qUnsure = true
+		}
+	}
+	for name := range n.qName {
 		if st := n.rbeState[name]; st != nil {
 			st.qUnsure = true
 		}
