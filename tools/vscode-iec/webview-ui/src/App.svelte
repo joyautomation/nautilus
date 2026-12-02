@@ -26,7 +26,7 @@
 	import { diffLd, normalizeLd, type LdElement, type LdModel, type RungStatus } from './ladder';
 	import SfcView from './SfcView.svelte';
 	import { diffSfc, normalizeSfc, type SfcModel } from './sfc';
-	import { layout, normalizeFbd, type FbdModel, type FbdNode as ModelNode, type VarDecl } from './layout';
+	import { layout, normalizeFbd, storedLayout, type NetFrame, type FbdModel, type FbdNode as ModelNode, type VarDecl } from './layout';
 	import { besideSpot, planPlacement, snapshot, type Snapshot } from './placement';
 	import type { FbCatalogType, FbInst } from './suggest';
 	import { mergeDiff } from './diff';
@@ -101,6 +101,9 @@
 	let problemCount = $state(0);
 	let problemTip = $state('');
 	let lastModel: FbdModel | null = null;
+	// The frames of the last render: a drag's diagram coordinates are made
+	// relative to them when the layout is relative (storedLayout).
+	let lastFrames: NetFrame[] = [];
 	// Everything show()/render() touches MUST be declared above the
 	// saved-state restore below (`if (saved) show(saved)`), which runs
 	// during mount: a `let` further down is still in its TDZ then, the
@@ -291,8 +294,9 @@
 			p.spot
 		);
 		if (!entries.length) return model;
-		postOp({ type: 'setLayout', entries });
-		const at = new Map(entries.map((e) => [e.node, e]));
+		const stored = storedLayout(model, auto.frames, entries);
+		postOp({ type: 'setLayout', entries: stored });
+		const at = new Map(stored.map((e) => [e.node, e]));
 		return {
 			...model,
 			nodes: model.nodes.map((n) => (at.has(n.id) ? { ...n, x: at.get(n.id)!.x, y: at.get(n.id)!.y } : n))
@@ -303,6 +307,7 @@
 		if (!isDiff) lastModel = model;
 		if (!isDiff && activeNet && !model.networks?.some((nw) => 'n:' + nw.number === activeNet)) activeNet = undefined;
 		const { placed, edges: modelEdges, laneIdx, frames } = layout(isDiff ? model : withOpenEno(model));
+		if (!isDiff) lastFrames = frames;
 		if (!isDiff) {
 			const pinnedIds = new Set(model.nodes.filter((n) => n.x !== undefined && n.y !== undefined).map((n) => n.id));
 			lastSnapshot = snapshot(
@@ -709,6 +714,7 @@
 			op = { ...op, entries: [{ node: op.entries[0].node, ...placeAt }] };
 		}
 		placeAt = undefined;
+		if (op.type === 'setLayout' && op.entries && lastModel) op = { ...op, entries: storedLayout(lastModel, lastFrames, op.entries) };
 		postOp(op);
 	}
 	$effect(() => {
@@ -811,7 +817,7 @@
 				y: Math.round(n.position.y)
 			}));
 		if (entries.length === 0) return;
-		postOp({ type: 'setLayout', entries });
+		postOp({ type: 'setLayout', entries: lastModel ? storedLayout(lastModel, lastFrames, entries) : entries });
 	}
 
 	// Arrow keys move the selection (xyflow's keyboard a11y) — persist it
@@ -826,7 +832,7 @@
 				return !at || Math.round(n.position.x) !== Math.round(at.x) || Math.round(n.position.y) !== Math.round(at.y);
 			})
 			.map((n) => ({ node: n.id, x: Math.round(n.position.x), y: Math.round(n.position.y) }));
-		if (entries.length) postOp({ type: 'setLayout', entries });
+		if (entries.length) postOp({ type: 'setLayout', entries: lastModel ? storedLayout(lastModel, lastFrames, entries) : entries });
 	}
 
 	function onselectionchange({ nodes: sel }: { nodes: Node[]; edges: Edge[] }) {

@@ -26,6 +26,15 @@ import (
 
 var layoutBlockRe = regexp.MustCompile(`\(\*\s*@layout\b`)
 
+// A block that opens `(* @layout relative` places each pinned node
+// relative to its network, not to the whole diagram: x from the
+// diagram's left edge, y from the top of the network's content. That is
+// how a diagram drawn on sheets keeps its sheets — each network a sheet
+// with coordinates of its own (an FBD routine imported from Logix, whose
+// elements sit at sheet coordinates). Entries naming no node of the
+// model are kept as they are, so a writer can read a position the
+// netlist draws no box for (an inline negation, a connector).
+
 // layoutEntry is one pinned node position.
 type layoutEntry struct{ x, y int }
 
@@ -33,6 +42,12 @@ type layoutEntry struct{ x, y int }
 // plus the 1-based line span [start, end] of the whole comment (0,0 when
 // there is no block).
 func parseLayout(lines []string) (map[string]layoutEntry, int, int) {
+	e, start, end, _ := parseLayoutMode(lines)
+	return e, start, end
+}
+
+// parseLayoutMode is parseLayout plus whether the block is relative.
+func parseLayoutMode(lines []string) (map[string]layoutEntry, int, int, bool) {
 	start := -1
 	for i, l := range lines {
 		if layoutBlockRe.MatchString(l) {
@@ -41,15 +56,20 @@ func parseLayout(lines []string) (map[string]layoutEntry, int, int) {
 		}
 	}
 	if start == -1 {
-		return nil, 0, 0
+		return nil, 0, 0, false
 	}
 	entries := map[string]layoutEntry{}
+	relative := false
 	end := start
 	for i := start; i < len(lines); i++ {
 		end = i
 		line := lines[i]
 		if i == start {
 			line = layoutBlockRe.ReplaceAllString(line, "")
+			if f := strings.Fields(line); len(f) > 0 && f[0] == "relative" {
+				relative = true
+				line = strings.Replace(line, "relative", "", 1)
+			}
 		}
 		closed := false
 		if idx := strings.Index(line, "*)"); idx >= 0 {
@@ -73,19 +93,23 @@ func parseLayout(lines []string) (map[string]layoutEntry, int, int) {
 			break
 		}
 	}
-	return entries, start + 1, end + 1
+	return entries, start + 1, end + 1, relative
 }
 
 // renderLayoutBlock emits the canonical block text (sorted ids, one entry
 // per line) — stable output keeps diffs to the lines that actually moved.
-func renderLayoutBlock(entries map[string]layoutEntry) string {
+func renderLayoutBlock(entries map[string]layoutEntry, relative bool) string {
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	var b strings.Builder
-	b.WriteString("  (* @layout\n")
+	if relative {
+		b.WriteString("  (* @layout relative\n")
+	} else {
+		b.WriteString("  (* @layout\n")
+	}
 	for _, id := range ids {
 		e := entries[id]
 		fmt.Fprintf(&b, "    %s %d,%d\n", id, e.x, e.y)
@@ -126,16 +150,16 @@ func (b *modelBuilder) writeLayout(entries map[string]layoutEntry) ([]TextEdit, 
 		if line > len(b.src) {
 			// END_FBD is the file's last line: open a line after it.
 			last := len(b.src)
-			text := strings.TrimSuffix(renderLayoutBlock(entries), "\n")
+			text := strings.TrimSuffix(renderLayoutBlock(entries, b.layoutRelative), "\n")
 			return TextEdit{Line: last, Col: len(b.src[last-1]) + 1, EndLine: last, EndCol: len(b.src[last-1]) + 1, NewText: "\n" + text}
 		}
-		return TextEdit{Line: line, Col: 1, EndLine: line, EndCol: 1, NewText: renderLayoutBlock(entries)}
+		return TextEdit{Line: line, Col: 1, EndLine: line, EndCol: 1, NewText: renderLayoutBlock(entries, b.layoutRelative)}
 	}
 	if b.layoutStart > 0 {
 		old := TextEdit{Line: b.layoutStart, Col: 1, EndLine: b.layoutEnd + 1, EndCol: 1}
 		if b.layoutStart == at || len(entries) == 0 {
 			if len(entries) > 0 {
-				old.NewText = renderLayoutBlock(entries)
+				old.NewText = renderLayoutBlock(entries, b.layoutRelative)
 			}
 			return []TextEdit{old}, nil
 		}
