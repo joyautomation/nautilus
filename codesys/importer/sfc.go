@@ -41,7 +41,7 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 	byID := map[int]*stepInfo{}
 	byName := map[string]bool{}
 	var transitions []*plcopen.Node
-	initial := 0
+	initial, comments := 0, 0
 	for i := range nodes {
 		n := &nodes[i]
 		switch n.Kind {
@@ -54,7 +54,7 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 				return "", fmt.Errorf("two steps are named %s", name)
 			}
 			byName[strings.ToUpper(name)] = true
-			si := &stepInfo{node: n, initial: strings.EqualFold(n.Attrs["initialStep"], "true")}
+			si := &stepInfo{node: n, initial: isTrue(n.Attrs["initialStep"])}
 			if si.initial {
 				initial++
 			}
@@ -62,7 +62,9 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 			byID[n.LocalID] = si
 		case "transition":
 			transitions = append(transitions, n)
-		case "selectionDivergence", "selectionConvergence", "simultaneousDivergence", "simultaneousConvergence", "jumpStep", "actionBlock", "comment":
+		case "selectionDivergence", "selectionConvergence", "simultaneousDivergence", "simultaneousConvergence", "jumpStep", "actionBlock":
+		case "comment":
+			comments++
 		case "macroStep":
 			return "", fmt.Errorf("a macro step (%s) is not supported", n.Attrs["name"])
 		default:
@@ -71,6 +73,9 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 	}
 	if len(steps) == 0 {
 		return "", fmt.Errorf("an SFC with no step")
+	}
+	if comments > 0 {
+		g.im.p.note(g.owner, "pou", "%d comment(s) on the chart are not carried", comments)
 	}
 	if initial != 1 {
 		return "", fmt.Errorf("an SFC needs exactly one initial step; this has %d", initial)
@@ -95,7 +100,7 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 		if si == nil {
 			return "", fmt.Errorf("an action block hangs off element %d, which is not a step", n.In[0].RefLocalID)
 		}
-		for k, a := range n.Actions {
+		for _, a := range n.Actions {
 			q := strings.ToUpper(strings.TrimSpace(a.Qualifier))
 			if q == "" {
 				q = "N"
@@ -109,8 +114,11 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 					return "", fmt.Errorf("an action written in %s is not supported; nautilus action bodies are ST", a.Inline.Lang)
 				}
 				name = fmt.Sprintf("%s_act%d", si.node.Attrs["name"], len(inlineActions)+1)
+				for actionBodies[strings.ToUpper(name)].Name != "" || used[strings.ToUpper(name)] {
+					name += "_x"
+				}
+				actionBodies[strings.ToUpper(name)] = plcopen.Action{Name: name}
 				inlineActions = append(inlineActions, plcopen.Action{Name: name, Body: *a.Inline})
-				_ = k
 			}
 			if !identRE.MatchString(name) {
 				return "", fmt.Errorf("an action named %q is not a name nautilus can use", name)
@@ -184,10 +192,12 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 		if x.priority != y.priority {
 			return x.priority < y.priority
 		}
-		if x.y != y.y {
-			return x.y < y.y
+		// Without a priority number the alternatives of a divergence rank
+		// left to right, as TC6 draws them.
+		if x.x != y.x {
+			return x.x < y.x
 		}
-		return x.x < y.x
+		return x.y < y.y
 	})
 
 	var b strings.Builder
@@ -217,8 +227,12 @@ func (g *graph) sfc(p plcopen.POU) (string, error) {
 			return "", fmt.Errorf("the action %s is written in %s; nautilus action bodies are ST", a.Name, a.Body.Lang)
 		}
 		fmt.Fprintf(&b, "  ACTION %s:\n", a.Name)
-		for _, line := range strings.Split(strings.TrimRight(rewriteQualified(a.Body.Text, g.im.qual, g.im.enumNames(), g.locals), " \n\t"), "\n") {
-			b.WriteString("    " + strings.TrimLeft(line, " \t") + "\n")
+		for _, line := range dedent(strings.Trim(rewriteQualified(a.Body.Text, g.im.qual, g.im.enumNames(), g.locals), "\r\n")) {
+			if strings.TrimSpace(line) == "" {
+				b.WriteString("\n")
+				continue
+			}
+			b.WriteString("    " + line + "\n")
 		}
 		b.WriteString("  END_ACTION\n")
 	}
@@ -340,10 +354,124 @@ func (g *graph) condition(t *plcopen.Node, p plcopen.POU) (string, error) {
 	default:
 		return "", fmt.Errorf("transition %d has no condition", t.LocalID)
 	}
-	text = strings.TrimSpace(rewriteQualified(text, g.im.qual, g.im.enumNames(), g.locals))
-	text = strings.TrimSpace(strings.TrimSuffix(text, ";"))
+	text = rewriteQualified(text, g.im.qual, g.im.enumNames(), g.locals)
+	text = collapseST(text)
+	// A named transition body is written Name := expr; the condition is the expr.
+	for _, name := range []string{t.ConditionRef, t.ConditionName, t.Attrs["name"]} {
+		if name == "" {
+			continue
+		}
+		if rest, ok := cutPrefixFold(text, name+" :="); ok {
+			text = rest
+			break
+		}
+	}
+	text = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
 	if text == "" {
 		return "", fmt.Errorf("transition %d has an empty condition", t.LocalID)
 	}
-	return strings.Join(strings.Fields(text), " "), nil
+	return text, nil
+}
+
+func isTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "1":
+		return true
+	}
+	return false
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return strings.TrimSpace(s[len(prefix):]), true
+	}
+	return s, false
+}
+
+// collapseST drops comments and folds runs of white space to one space,
+// leaving string literals exactly as written, so a multi-line condition is
+// one line that a trailing // cannot swallow.
+func collapseST(src string) string {
+	var b strings.Builder
+	space := false
+	flush := func() {
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+	}
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == '\'' || c == '"':
+			flush()
+			j := i + 1
+			for j < len(src) && src[j] != c {
+				if src[j] == '$' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(src))
+			b.WriteString(src[i:j])
+			i = j
+		case strings.HasPrefix(src[i:], "(*"):
+			depth, j := 0, i
+			for j < len(src) {
+				switch {
+				case strings.HasPrefix(src[j:], "(*"):
+					depth++
+					j += 2
+				case strings.HasPrefix(src[j:], "*)"):
+					depth--
+					j += 2
+				default:
+					j++
+				}
+				if depth == 0 {
+					break
+				}
+			}
+			space = true
+			i = j
+		case strings.HasPrefix(src[i:], "//"):
+			j := strings.IndexByte(src[i:], '\n')
+			if j < 0 {
+				j = len(src) - i
+			}
+			space = true
+			i += j
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			space = true
+			i++
+		default:
+			flush()
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// dedent splits text into lines with their common leading white space removed.
+func dedent(text string) []string {
+	lines := strings.Split(text, "\n")
+	common := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, " \t"))
+		if common < 0 || n < common {
+			common = n
+		}
+	}
+	for i, l := range lines {
+		if len(l) >= common && common > 0 {
+			lines[i] = strings.TrimRight(l[common:], " \t")
+		} else {
+			lines[i] = strings.TrimRight(l, " \t")
+		}
+	}
+	return lines
 }

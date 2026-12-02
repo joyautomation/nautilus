@@ -143,7 +143,7 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 	if len(p.Actions) > 0 && p.Body.Lang != "SFC" {
 		im.p.note(p.Name, "pou", "its %d action(s) are not imported: nautilus POUs have no actions outside an SFC", len(p.Actions))
 	}
-	if len(p.Transitions) > 0 {
+	if len(p.Transitions) > 0 && p.Body.Lang != "SFC" {
 		im.p.note(p.Name, "pou", "its %d named transition(s) are not imported", len(p.Transitions))
 	}
 	locals := map[string]bool{}

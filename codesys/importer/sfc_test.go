@@ -128,9 +128,14 @@ func TestSFCNamedTransitionBodiesAndRefusals(t *testing.T) {
 		`<transition localId="2"><position x="2" y="2"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><condition><reference name="Ready"/></condition></transition>` +
 		sstep(3, "Run", false, 2)
 	trans := `<transitions><transition name="Ready"><body><ST><xhtml:p>Go AND NOT Abort;</xhtml:p></ST></body></transition></transitions>`
-	_, got := importSFC(t, named, trans)
+	p0, got := importSFC(t, named, trans)
 	if !strings.Contains(got, "TRANSITION t2 FROM Idle TO Run := Go AND NOT Abort;") {
 		t.Errorf("named transition body:\n%s", got)
+	}
+	for _, n := range p0.Notes {
+		if strings.Contains(n.Text, "named transition(s) are not imported") {
+			t.Errorf("an SFC's named transitions are imported, not dropped: %v", n)
+		}
 	}
 
 	for name, c := range map[string]struct{ body, want string }{
@@ -155,5 +160,69 @@ func TestSFCNamedTransitionBodiesAndRefusals(t *testing.T) {
 				t.Errorf("imported %d; notes %v; want %q", p.Imported, p.Notes, c.want)
 			}
 		})
+	}
+}
+
+func TestSFCConditionsKeepStringsAndLoseComments(t *testing.T) {
+	cond := "Go // wait\n  AND (* why *) NOT Abort\n  AND Lamp = 'a  b;c' AND V1"
+	body := sstep(1, "Idle", true) + strans(2, []int{1}, cond, "") + sstep(3, "Run", false, 2)
+	_, got := importSFC(t, body, "")
+	want := "TRANSITION t2 FROM Idle TO Run := Go AND NOT Abort AND Lamp = 'a  b;c' AND V1;"
+	if !strings.Contains(got, want) {
+		t.Errorf("condition not folded to one line:\n%s", got)
+	}
+}
+
+func TestSFCPriorityWithoutANumberIsLeftToRight(t *testing.T) {
+	// Abort is drawn at x=0 (but lower, y=50), Go at x=100 (y=20): Abort ranks first.
+	body := sstep(1, "Idle", true) +
+		`<selectionDivergence localId="2"><position x="0" y="2"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn></selectionDivergence>` +
+		`<transition localId="3"><position x="100" y="20"/><connectionPointIn><connection refLocalId="2"/></connectionPointIn><condition><inline name=""><ST><xhtml:p>Go</xhtml:p></ST></inline></condition></transition>` +
+		`<transition localId="4"><position x="0" y="50"/><connectionPointIn><connection refLocalId="2"/></connectionPointIn><condition><inline name=""><ST><xhtml:p>Abort</xhtml:p></ST></inline></condition></transition>` +
+		sstep(5, "A", false, 3) + sstep(6, "B", false, 4)
+	_, got := importSFC(t, body, "")
+	if !strings.Contains(got, "TRANSITION t4 FROM Idle TO B := Abort;\n  END_TRANSITION\n  TRANSITION t3 FROM Idle TO A := Go;") {
+		t.Errorf("left-to-right priority:\n%s", got)
+	}
+}
+
+func TestSFCSmallThings(t *testing.T) {
+	// initialStep="1", default qualifier N, a duration on an untimed qualifier, an indicator,
+	// a comment node, an inline action whose name is taken, a named transition written Name := expr.
+	body := `<step localId="1" name="Idle" initialStep="1"><position x="1" y="1"/></step>` +
+		`<comment localId="9"><position x="9" y="9"/><content><xhtml:p>hi</xhtml:p></content></comment>` +
+		`<actionBlock localId="2"><position x="9" y="1"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn>
+<action><reference name="Lamp"/></action>
+<action qualifier="S" duration="T#1s" indicator="V2"><reference name="Lamp"/></action>
+<action qualifier="N"><inline name=""><ST><xhtml:p>V1 := TRUE;</xhtml:p></ST></inline></action></actionBlock>` +
+		`<transition localId="3"><position x="1" y="3"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><condition><reference name="Ready"/></condition></transition>` + sstep(4, "Run", false, 3)
+	extra := `<actions><action name="Idle_act1"><body><ST><xhtml:p>V2 := TRUE;</xhtml:p></ST></body></action></actions>
+<transitions><transition name="Ready"><body><ST><xhtml:p>Ready := Go;</xhtml:p></ST></body></transition></transitions>`
+	p, got := importSFC(t, body, extra)
+	if p.Imported != 1 {
+		t.Fatalf("notes: %v", p.Notes)
+	}
+	for _, want := range []string{
+		"INITIAL_STEP Idle:\n    N Lamp;\n    S Lamp;\n    N Idle_act1_x;\n",
+		"TRANSITION t3 FROM Idle TO Run := Go;",
+		"ACTION Idle_act1_x:\n    V1 := TRUE;\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	for _, w := range []string{"1 comment(s) on the chart are not carried", "the duration T#1s on the untimed qualifier S of Lamp is dropped", "the indicator variable V2 on action Lamp is not carried"} {
+		if !noteWith(p, "Q", "pou", w) {
+			t.Errorf("no note %q: %v", w, p.Notes)
+		}
+	}
+}
+
+func TestSFCActionBodyKeepsItsIndent(t *testing.T) {
+	body := sstep(1, "Idle", true) + `<actionBlock localId="2"><position x="9" y="1"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><action qualifier="N"><reference name="Do"/></action></actionBlock>`
+	extra := "<actions><action name=\"Do\"><body><ST><xhtml:p>\n    IF Go THEN\n      V1 := TRUE;\n    END_IF;\n</xhtml:p></ST></body></action></actions>"
+	_, got := importSFC(t, body, extra)
+	if !strings.Contains(got, "  ACTION Do:\n    IF Go THEN\n      V1 := TRUE;\n    END_IF;\n  END_ACTION") {
+		t.Errorf("indent flattened:\n%s", got)
 	}
 }

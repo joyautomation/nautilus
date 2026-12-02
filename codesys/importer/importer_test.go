@@ -424,7 +424,7 @@ func TestSFCPOUBecomesAFile(t *testing.T) {
 		t.Errorf("Seq.sfc:\n%s", got)
 	}
 	for _, n := range p.Notes {
-		if strings.Contains(n.Text, "action(s) are not imported") {
+		if strings.Contains(n.Text, "action(s) are not imported") || strings.Contains(n.Text, "named transition(s) are not imported") {
 			t.Errorf("an SFC's actions are imported, not dropped: %v", n)
 		}
 	}
