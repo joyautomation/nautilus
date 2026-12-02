@@ -896,7 +896,9 @@ func filterTags(all map[string]any, pats []string) map[string]any {
 
 // filterQuality is filterTags for the quality map. A filtered stream must
 // not carry quality for tags it isn't sending — the entries are the payload
-// budget the "non-Good only" rule exists to protect.
+// budget the "non-Good only" rule exists to protect. A MEMBER's entry
+// ("Pump.Span": a member the controller refuses, an instance member) goes
+// with its tag: a stream sending Pump sends what is wrong inside it.
 func filterQuality(q map[string]string, pats []string) map[string]string {
 	if len(q) == 0 {
 		return nil
@@ -906,7 +908,7 @@ func filterQuality(q map[string]string, pats []string) map[string]string {
 	}
 	var out map[string]string
 	for k, v := range q {
-		if matchAny(pats, k) {
+		if matchAny(pats, k) || matchAny(pats, qualityRoot(k)) {
 			if out == nil {
 				out = make(map[string]string)
 			}
@@ -914,6 +916,15 @@ func filterQuality(q map[string]string, pats []string) map[string]string {
 		}
 	}
 	return out
+}
+
+// qualityRoot is the tag a quality key belongs to: "Pump.Span" and
+// "Bank[2].X" belong to Pump and Bank.
+func qualityRoot(k string) string {
+	if i := strings.IndexAny(k, ".["); i > 0 {
+		return k[:i]
+	}
+	return k
 }
 
 // qualityJSON renders the runtime's quality map into the frame's wire form:

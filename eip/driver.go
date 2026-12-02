@@ -62,6 +62,9 @@ type Driver struct {
 	failed map[string]bool
 	// unreadable is deadLeaves as member paths ("TRS.Count", "Arr[2].X"),
 	// kept under mu for Quality: deadLeaves belongs to the run goroutine.
+	// Like deadLeaves it lasts the driver's life: a member made readable
+	// later (an External Access change downloaded) reads as Bad zero until
+	// the driver restarts.
 	unreadable map[string]bool
 	connected  bool
 	// primed is set once every scan class has completed a poll on the
