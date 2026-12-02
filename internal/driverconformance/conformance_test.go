@@ -134,7 +134,7 @@ const (
 	gateUnset gateMode = iota
 	// dropAndAsk: nothing pushed while closed is kept; when the gate
 	// reopens the driver asks for every output (io.OutputsRequester), and
-	// the next push goes out. modbus, eip, optommp, plcnext.
+	// the next push goes out. modbus, eip, optommp, plcnext, siemens.
 	dropAndAsk
 	// holdAndDeliver: the driver keeps the latest command pushed while
 	// closed and sends it when the gate reopens, with no further push. A
