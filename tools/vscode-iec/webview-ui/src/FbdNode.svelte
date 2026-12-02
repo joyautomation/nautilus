@@ -18,6 +18,8 @@
 			n: Placed;
 			problems?: { message: string; severity: string }[];
 			editable: boolean;
+			showLive?: boolean;
+			scope?: string;
 			extNames?: Set<string>;
 			requestInput: (
 				init: string,
@@ -118,10 +120,13 @@
 	// output pin's value off the streamed instance struct. Literals need no
 	// pill (the label IS the value); plain blocks have no runtime identity
 	// (their wires are inlined expressions). Hidden in diff mode.
+	// showLive: a read-only diagram (a Logix routine) still shows values;
+	// scope resolves a Logix routine's names (resolveScoped).
+	const showLive = $derived(data.showLive ?? data.editable);
 	const chipVal = $derived(
-		data.editable && chip && !n.src ? liveValue(n.label) : undefined
+		showLive && chip && !n.src ? liveValue(n.label, data.scope) : undefined
 	);
-	const fbStruct = $derived(data.editable && n.kind === 'fb' ? liveValue(n.label) : undefined);
+	const fbStruct = $derived(showLive && n.kind === 'fb' ? liveValue(n.label, data.scope) : undefined);
 	// A read of a declared VAR_EXTERNAL that the live controller has no tag
 	// for: this READ will fault the scan (writes create tags, reads don't) —
 	// warn at design time instead. Coils skip it: a write self-creates.

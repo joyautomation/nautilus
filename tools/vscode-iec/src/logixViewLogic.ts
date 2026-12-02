@@ -52,10 +52,44 @@ export function graphFailure(stderr: string, fallback: string): string {
   return line ? line : fallback;
 }
 
-/** Can this routine be drawn yet? Ladder only, for now: FBD, ST and SFC
- * are listed and say so instead of disappearing. */
+/** Which diagram draws a routine: the ladder view for RLL, the FBD
+ * preview for FBD (`naut logix graph` emits that model for an FBD
+ * routine). undefined for what is not drawn yet (ST, SFC), which is
+ * listed and says so instead of disappearing. */
+export function viewOf(type: string): "ld" | "fbd" | undefined {
+  switch (type.toUpperCase()) {
+    case "RLL":
+      return "ld";
+    case "FBD":
+      return "fbd";
+  }
+  return undefined;
+}
+
+/** Can this routine be drawn yet? */
 export function drawable(type: string): boolean {
-  return type.toUpperCase() === "RLL";
+  return viewOf(type) !== undefined;
+}
+
+/** The message that hands a routine's model to the diagram webview, and
+ * what it drew (rungs of a ladder, elements of an FBD sheet set). */
+export function modelMessage(
+  type: string,
+  model: unknown,
+  title: string
+): { message: Record<string, unknown>; drawn: { rungs?: number; elements?: number } } {
+  if (viewOf(type) === "fbd") {
+    const nodes = (model as { nodes?: unknown[] }).nodes;
+    return {
+      message: { type: "model", model, title, readOnly: true },
+      drawn: { elements: Array.isArray(nodes) ? nodes.length : 0 },
+    };
+  }
+  const rungs = (model as { rungs?: unknown[] }).rungs;
+  return {
+    message: { type: "ldModel", model, title, readOnly: true },
+    drawn: { rungs: Array.isArray(rungs) ? rungs.length : 0 },
+  };
 }
 
 const LANGUAGE_NAMES: Record<string, string> = {

@@ -29,11 +29,13 @@ import {
   buildTree,
   drawable,
   graphFailure,
+  modelMessage,
   notDrawnMessage,
   outlineArgs,
   routineArgs,
   routinePicks,
   routineTitle,
+  viewOf,
 } from "./logixViewLogic";
 
 /** Where the view's L5X comes from: a file now, an upload later. */
@@ -105,7 +107,7 @@ type Item = TreeNode & { source: LogixSource };
 
 /** What opening a routine did: drew this many rungs, revealed a panel
  * already open, or why it drew nothing. */
-export type OpenResult = { rungs?: number; revealed?: boolean; error?: string; instance?: string };
+export type OpenResult = { rungs?: number; elements?: number; revealed?: boolean; error?: string; instance?: string };
 
 /** The tree, for whichever L5X is in front of you. */
 class OutlineTree implements vscode.TreeDataProvider<Item> {
@@ -182,13 +184,21 @@ class OutlineTree implements vscode.TreeDataProvider<Item> {
   }
 }
 
-/** One read-only ladder panel per routine, re-rendered when the source
+/** One read-only diagram panel per routine (ladder or FBD, by its
+ * language), re-rendered when the source
  * changes, with the live overlay. A panel outlives its source: reopening
  * the same L5X re-points it at the new one. */
 class RoutinePanels implements vscode.Disposable {
   private readonly panels = new Map<
     string,
-    { panel: vscode.WebviewPanel; point: (s: LogixSource) => Promise<OpenResult>; aoi?: string; sourceKey: () => string; post: () => Promise<OpenResult> }
+    {
+      panel: vscode.WebviewPanel;
+      point: (s: LogixSource) => Promise<OpenResult>;
+      aoi?: string;
+      sourceKey: () => string;
+      source: () => LogixSource;
+      post: () => Promise<OpenResult>;
+    }
   >();
   /** The instance each AOI's routines read, by source key + "#" + AOI
    * (lowercased): shared by all of that AOI's open routines, as an IDE's
@@ -202,6 +212,12 @@ class RoutinePanels implements vscode.Disposable {
     private readonly outlineOf: (s: LogixSource) => Outline | undefined,
     private readonly live?: LiveValues
   ) {}
+
+  /** A routine panel came to the front: "Pick AOI Instance…" acts on it. */
+  private focus(panel: vscode.WebviewPanel, aoi: string | undefined, source: () => LogixSource): void {
+    this.activeAoi = aoi ? { aoi, panel, source } : undefined;
+    void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
+  }
 
   /** Read an AOI's routines in an instance's context (by its label, or a
    * picker over the outline's instances), and redraw them. */
@@ -247,6 +263,9 @@ class RoutinePanels implements vscode.Disposable {
     const existing = this.panels.get(key);
     if (existing) {
       existing.panel.reveal();
+      // In front now: don't wait for the view-state event to say so, or a
+      // pick made right after the reveal acts on the panel before it.
+      this.focus(existing.panel, existing.aoi, existing.source);
       const res = await existing.point(source);
       return res.error ? res : { revealed: true };
     }
@@ -280,13 +299,13 @@ class RoutinePanels implements vscode.Disposable {
       const context = !aoi ? "" : inst ? ` — in ${inst.label}` : " — pick an instance to see values";
       const title = `${current.label} — ${routineTitle(r)}${context}`;
       if (res.error) {
-        void panel.webview.postMessage({ type: "error", message: res.error, title, lang: "ld" });
+        void panel.webview.postMessage({ type: "error", message: res.error, title, lang: viewOf(r.type) ?? "ld" });
         return { error: res.error };
       }
       const model = aoi ? inInstance(res.value, aoi, inst?.served) : res.value;
-      void panel.webview.postMessage({ type: "ldModel", model, title, readOnly: true });
-      const rungs = (res.value as { rungs?: unknown[] }).rungs;
-      return { rungs: Array.isArray(rungs) ? rungs.length : 0, ...(inst ? { instance: inst.label } : {}) };
+      const { message, drawn } = modelMessage(r.type, model, title);
+      void panel.webview.postMessage(message);
+      return { ...drawn, ...(inst ? { instance: inst.label } : {}) };
     };
     let debounce: NodeJS.Timeout | undefined;
     let changeSub: vscode.Disposable | undefined;
@@ -300,18 +319,16 @@ class RoutinePanels implements vscode.Disposable {
       });
       return post();
     };
-    this.panels.set(key, { panel, point, aoi, sourceKey: () => current.key, post });
+    const sourceOf = () => current;
+    this.panels.set(key, { panel, point, aoi, sourceKey: () => current.key, source: sourceOf, post });
     const viewState = panel.onDidChangeViewState(() => {
-      if (!panel.active) return;
-      this.activeAoi = aoi ? { aoi, panel, source: () => current } : undefined;
-      void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
+      if (panel.active) this.focus(panel, aoi, sourceOf);
     });
-    if (aoi) this.activeAoi = { aoi, panel, source: () => current };
-    void vscode.commands.executeCommand("setContext", "nautilus.logixAoiPanel", !!aoi);
+    this.focus(panel, aoi, sourceOf);
     const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
       if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;
       if (msg?.type === "toggleLive") void vscode.commands.executeCommand("nautilus.liveValues.toggle");
-      else if (msg?.type === "ldEdit") {
+      else if (msg?.type === "ldEdit" || msg?.type === "edit") {
         void vscode.window.showInformationMessage("nautilus: a Logix routine is read-only here.");
       }
       // "ldFbTypes" goes unanswered on purpose: it asks for the instances of
