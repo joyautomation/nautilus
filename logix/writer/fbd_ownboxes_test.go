@@ -103,3 +103,61 @@ func TestFBDRefusesAnOwnBoxNothingReads(t *testing.T) {
 		}
 	}
 }
+
+// Studio's drawing comes back whole where the import kept own boxes: a
+// second IRef of a tag into one call (XOR(Permit, Permit), XOR(Cmd, Cmd)
+// with no chip for the second) and a read of a tag the network also
+// writes (SETD's Set reads the Latched it writes), also when that IRef
+// feeds a chip too. Every element, at its
+// position, and every line between them, as the export has them.
+func TestFBDOwnBoxesWriteBackTheExport(t *testing.T) {
+	doc, _ := fbdExport(t)
+	addIRef := func(op string) [2]string {
+		return [2]string{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="` + op + `" HideDesc="false"/>`}
+	}
+	for name, edits := range map[string][][2]string{
+		"merged chip": {addIRef("Permit"), {`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`}},
+		"merged, no chip": {addIRef("Cmd"),
+			{`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="40" ToID="76" ToParam="Set"/>`},
+			{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`}},
+		"read on the coil's wire": {addIRef("Latched"), {`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="48" ToID="76" ToParam="Set"/>`}},
+		"two literal IRefs of 1 into BOOL pins": {{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="1" HideDesc="false"/>` + "\n" + `<IRef ID="49" X="60" Y="940" Operand="1" HideDesc="false"/>`},
+			{`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`},
+			{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="49" ToID="78" ToParam="In2"/>`}},
+		"one IRef, a chip and a read on the coil's wire": {addIRef("Latched"),
+			{`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="48" ToID="76" ToParam="Set"/>`},
+			{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := string(doc)
+			for _, e := range edits {
+				if !strings.Contains(src, e[0]) {
+					t.Fatalf("fixture edit %q does not apply", e[0])
+				}
+				src = strings.Replace(src, e[0], e[1], 1)
+			}
+			f, err := l5x.Parse([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := writeImported(t, f)
+			wf := written["Line/Logic"]
+			if wf == nil {
+				t.Fatalf("Line/Logic not written: %v", written)
+			}
+			op, or := routineOf(f, "Line", "Logic")
+			_, wr := routineOf(wf, "Line", "Logic")
+			rename := map[string]string{}
+			for _, tg := range op.Tags {
+				rename[strings.ToLower("Line_"+tg.Name)] = tg.Name
+			}
+			want, got := viewOf(t, or, rename), viewOf(t, wr, rename)
+			for n, ws := range want {
+				diffSorted(t, fmt.Sprintf("sheet %d element", n), ws.els, got[n].els)
+				diffSorted(t, fmt.Sprintf("sheet %d line", n), ws.lines, got[n].lines)
+			}
+		})
+	}
+}

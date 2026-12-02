@@ -165,6 +165,10 @@ type fbdLowering struct {
 	// merged lists the wires the layout draws on another element than
 	// Studio's (layoutBlock), one line each, for the report.
 	merged []string
+	// own is the reads Studio drew from a box of their own that the
+	// diagram draws on another, by r: place, at Studio's position: the
+	// file's (* @own-boxes *) block (lang/fbd ownboxes.go).
+	own map[string][2]int
 }
 
 type fbdNet struct {
@@ -225,7 +229,7 @@ func (im *importer) lowerFBD(sc *scope, r *l5x.Routine, p *pou) *fbdLowering {
 	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{},
 		resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, synth: map[string]bool{},
 		enable: map[int][]string{}, refs: map[string]int{}}
-	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}, chips: map[int][]*chipUse{}}
+	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
 	body, err := l5x.ParseFBD(r)
 	if err != nil {
 		fl.refused = append(fl.refused, "the FBD body does not read: "+err.Error())
@@ -1304,7 +1308,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 	}
 	m, err := fbd.Graph(src)
 	if err != nil {
-		return layoutText(entries, refs)
+		return layoutText(entries, refs, nil)
 	}
 	// The lines each node's wires out are written on — the argument's, and
 	// the named wire's definition when the read rides one (an alias, a
@@ -1341,6 +1345,16 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 		id string
 	}
 	accounted := map[sheetEl]bool{}
+	// The reads Studio drew from a box of their own that the diagram draws
+	// on another (a second IRef of a tag in a network, a read on the
+	// coil's wire): each gets an (* @own-boxes *) entry at its place, or,
+	// if that place is not found, stays a loss the writer refuses.
+	type ownRead struct {
+		si  int
+		u   *chipUse
+		why string
+	}
+	var pending []ownRead
 	for _, n := range m.Nodes {
 		if n.Kind != "input" || n.Ghost {
 			continue
@@ -1365,8 +1379,8 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				}
 				accounted[sheetEl{si, u.el.ID}] = true
 			} else if u.el != first.el {
-				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
-					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y))
+				pending = append(pending, ownRead{si, u, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
+					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y)})
 				accounted[sheetEl{si, u.el.ID}] = true
 			}
 		}
@@ -1385,10 +1399,49 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				if (el.Kind != "IRef" && el.Kind != "ICon") || accounted[sheetEl{si, el.ID}] {
 					continue
 				}
-				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d has no box of its own here",
-					el.Kind, elementName(&el), el.X, el.Y))
+				why := fmt.Sprintf("%s %s at %d,%d has no box of its own here", el.Kind, elementName(&el), el.X, el.Y)
+				read := false
+				for _, u := range fl.chips[si] {
+					if u.el.ID == el.ID {
+						pending = append(pending, ownRead{si, u, why})
+						read = true
+					}
+				}
+				if !read {
+					// Read by nothing: no place to key it by.
+					fl.merged = append(fl.merged, why)
+				}
 			}
 		}
+	}
+	// A read the diagram draws on the coil's wire has no chip, whether or
+	// not its IRef also feeds a chip elsewhere (fan-out): each such read
+	// keeps the box too.
+	nodeOf := map[string]*fbd.Node{}
+	for _, nd := range m.Nodes {
+		nodeOf[nd.ID] = nd
+	}
+	isPending := map[*chipUse]bool{}
+	for _, r := range pending {
+		isPending[r.u] = true
+	}
+	for si := range fl.nets {
+		for _, u := range fl.chips[si] {
+			if isPending[u] {
+				continue
+			}
+			if e, ok := fl.placeOf(m, si, u); ok && nodeOf[e.From] != nil && nodeOf[e.From].Kind == "coil" {
+				pending = append(pending, ownRead{si, u, fmt.Sprintf("%s %s at %d,%d has no box of its own here", u.el.Kind, elementName(u.el), u.el.X, u.el.Y)})
+			}
+		}
+	}
+	for _, r := range pending {
+		e, ok := fl.placeOf(m, r.si, r.u)
+		if !ok || e.At == "" {
+			fl.merged = append(fl.merged, r.why)
+			continue
+		}
+		fl.own["r:"+e.At] = [2]int{r.u.el.X, r.u.el.Y}
 	}
 	// A conversion the import wrote inline (DINT_TO_REAL(Count)) has no
 	// Studio element: it sits just left of what it feeds, a row per
@@ -1412,7 +1465,55 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			place(n.ID, 0)
 		}
 	}
-	return layoutText(entries, refs)
+	return layoutText(entries, refs, fl.own)
+}
+
+// placeOf is the place (fbd.Edge.At) the netlist reads u at: among the
+// edges written on u's statements from a node labelled as u reads (as
+// read or as given: Studio's 1 into a BOOL pin is TRUE), the one in u's
+// turn among the uses there read the same way, in text order.
+// Not found (the counts differ) is false: the caller then keeps the loss,
+// which the writer refuses.
+func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, bool) {
+	k, n := -1, 0
+	for _, o := range fl.chips[si] {
+		if o.lo != u.lo || o.hi != u.hi || o.labels[0] != u.labels[0] || o.labels[1] != u.labels[1] {
+			continue
+		}
+		if o == u {
+			k = n
+		}
+		n++
+	}
+	on := map[int]bool{}
+	for i := u.lo; i < u.hi && i < len(fl.nets[si].stmts); i++ {
+		on[fl.nets[si].stmts[i].line] = true
+	}
+	byID := map[string]*fbd.Node{}
+	for _, nd := range m.Nodes {
+		byID[nd.ID] = nd
+	}
+	var cands []*fbd.Edge
+	for _, e := range m.Edges {
+		from := byID[e.From]
+		if e.Arg == nil || !on[e.Arg.Line] || from == nil || from.Ghost || !u.labelled(from.Label) {
+			continue
+		}
+		if from.Kind != "input" && from.Kind != "coil" {
+			continue
+		}
+		cands = append(cands, e)
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].Arg.Line != cands[j].Arg.Line {
+			return cands[i].Arg.Line < cands[j].Arg.Line
+		}
+		return cands[i].Arg.Col < cands[j].Arg.Col
+	})
+	if k < 0 || len(cands) != n {
+		return nil, false
+	}
+	return cands[k], true
 }
 
 // labelled says whether the netlist may draw the read as a chip labelled
@@ -1455,7 +1556,7 @@ func elementName(el *l5x.FBDElement) string {
 	return el.Name
 }
 
-func layoutText(entries map[string][2]int, refs map[string]bool) string {
+func layoutText(entries map[string][2]int, refs map[string]bool, own map[string][2]int) string {
 	if len(entries) == 0 {
 		return ""
 	}
@@ -1473,6 +1574,7 @@ func layoutText(entries map[string][2]int, refs map[string]bool) string {
 		fmt.Fprintf(&b, "    %s\n", id)
 	}
 	b.WriteString("  *)\n")
+	b.WriteString(fbd.RenderOwnBoxes(own))
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)

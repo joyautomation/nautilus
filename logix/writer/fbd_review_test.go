@@ -184,13 +184,13 @@ func TestFBDComparesATimersACC(t *testing.T) {
 }
 
 // A routine whose import drew some of Studio's wires on another element's
-// box (two IRefs of one tag in one network are one chip) carries the
+// box (two ORefs of one tag in one network are one coil) carries the
 // importer's @logix-merged line. Writing it would give one box where
 // Studio had two, so check and write refuse it, saying which box and
 // which routine, and that the logic is fine.
 func TestFBDRefusesAMergedImport(t *testing.T) {
 	file := mergedLineLogic(t)
-	wants := []string{"Line_Logic was imported from Logix", "IRef Permit at 60,200 is drawn on the one at 60,900",
+	wants := []string{"Line_Logic was imported from Logix", "ORef Either at 900,620 is drawn on the one at 900,600",
 		"The logic is the same, and nothing in the program or the import is wrong", "keep those positions"}
 	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, writer.Options{Controller: "C", Program: "Line", Routine: "Logic"})
 	if err != nil {
@@ -225,7 +225,7 @@ func TestFBDMergedLineOutlivesTheMigration(t *testing.T) {
 		t.Fatalf("the first edit wrote no list:\n%s", dragged)
 	}
 	for name, src := range map[string]string{"migrating drag": dragged, "then auto layout": editFBD(t, dragged, fbd.EditOp{Type: "clearLayout"})} {
-		if !strings.Contains(src, "(* @logix-merged 1: IRef Permit at 60,200 is drawn on the one at 60,900") {
+		if !strings.Contains(src, "(* @logix-merged 1: ORef Either at 900,620 is drawn on the one at 900,600") {
 			t.Errorf("%s dropped the @logix-merged line:\n%s", name, src)
 		}
 		ds, err := writer.CheckProgram("Line_Logic.fbd", src)
@@ -247,16 +247,15 @@ func mergedRefusal(ds []writer.Diag) (writer.Diag, bool) {
 	return writer.Diag{}, false
 }
 
-// mergedLineLogic is the fixture's Line_Logic imported with Permit read
-// twice into BXOR through two IRefs: one chip, one merged wire.
+// mergedLineLogic is the fixture's Line_Logic imported with Either
+// written through two ORefs: one coil, one merged wire. (Two IRefs of a
+// tag keep their boxes in @own-boxes and refuse nothing.)
 func mergedLineLogic(t *testing.T) string {
 	t.Helper()
 	doc, _ := fbdExport(t)
 	src := string(doc)
 	for _, r := range [][2]string{
-		{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
-			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`},
-		{`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`},
+		{`<ORef ID="59" X="900" Y="600" Operand="AlarmSeen"`, `<ORef ID="59" X="900" Y="600" Operand="Either"`},
 	} {
 		if !strings.Contains(src, r[0]) {
 			t.Fatalf("fixture edit %q does not apply", r[0])

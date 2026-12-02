@@ -322,17 +322,21 @@ Elements that data flow leaves free run left to right, as Logix runs them.
 The routine keeps Studio's drawing: a `(* @layout relative` block puts
 every element at its sheet's coordinates, so the FBD editor shows each
 sheet as Studio users know it, and the writer gives the positions back.
-One exception: the editor draws one box per tag in a network, so where
-Studio reads a tag through two IRefs in one network (or writes it through
-two ORefs), the first one's position is kept and the other's wire is drawn
-on it. A read of a tag that the same network also writes is drawn on the
-coil's own wire, so its IRef has no box at all. The logic is the same, but
-the drawing is not, so the import's
-report names each one (`layout-merged`), and the file carries a
-`(* @logix-merged … *)` line saying so. Until the import keeps those
-positions, `naut check --target logix` and the writer refuse such a
-routine by name and say which box was merged. The logic is not in
-question.
+The editor draws one box per tag in a network, so where Studio reads a
+tag through two IRefs in one network, the first one's position is the
+chip's and the other read is drawn from it. A read of a tag that the same
+network also writes is drawn on the coil's own wire, with no box at all.
+The file keeps each of those boxes in a `(* @own-boxes … *)` comment, by
+where it is read and at Studio's position, and the writer draws it again,
+so the routine still writes back as Studio had it (see the
+[FBD language page](/languages/function-block/)).
+What the import cannot keep that way it reports (`layout-merged`), and
+the file carries a `(* @logix-merged … *)` line saying so: two ORefs of
+one tag in a network, an IRef Studio left unwired, or a read whose place
+the import cannot find. `naut check --target logix` and the writer refuse
+such a routine by name and say which box was merged. The logic is not in
+question. The same refusal stops a write when an `@own-boxes` line names
+a place nothing reads any more.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that
