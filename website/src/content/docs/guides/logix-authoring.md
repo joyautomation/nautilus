@@ -317,6 +317,9 @@ TONR's PRE, a latch that is set) becomes the declaration's structured
 initializer, `StartDelay : TON := (PT := T#5S);`, and the call leaves the
 pin out, so the instance keeps it as Logix does.
 Elements that data flow leaves free run left to right, as Logix runs them.
+The routine keeps Studio's drawing: a `(* @layout relative` block puts
+every element at its sheet's coordinates, so the FBD editor shows each
+sheet as Studio users know it, and the writer gives the positions back.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that
