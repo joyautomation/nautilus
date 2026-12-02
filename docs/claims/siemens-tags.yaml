@@ -1,0 +1,427 @@
+page: website/src/content/docs/guides/siemens-tags.md
+title: Siemens S7-1500 tags (Web API)
+prefix: S7T
+claims:
+  - id: S7T-001
+    claim: >-
+      A `siemens` driver without `host:`, `username:`, `cert-sha256:` or
+      `manifest:` is rejected at project load (so `naut check` fails, not
+      `naut run`), naming the key; a complete one builds with no CPU.
+    source: "#"
+    tests:
+      - go ./internal/project TestSchemaRequiresWhatSiemensRequires
+  - id: S7T-002
+    claim: >-
+      A siemens project loads and compiles with no CPU, and when the CPU is
+      down at start the program does not fault: the tags read `NotConnected`
+      and both companions read FALSE.
+    source: "#set-up-the-cpu"
+    tests:
+      - go ./internal/project TestSiemensProjectCPUDownAtStart
+      - go ./siemens/live TestDriverCPUDownAtStart
+      - go ./siemens/live TestDriverOneRequestAtATime
+    partial: true
+    note: >-
+      That the tags hold their `init:` value (or the zero of their type)
+      while down is not asserted here; the tests assert quality and the
+      companions. TestDriverOneRequestAtATime is the check that New opens no
+      connection.
+  - id: S7T-003
+    claim: >-
+      The password comes from `password-env:` (a variable), `password-file:`
+      (an absolute path) or else
+      `NAUTILUS_SIEMENS_WEB_PASSWORD_<USERNAME>` or its `_FILE`; naming both
+      `password-env:` and `password-file:` is an error, and so is a relative
+      `password-file:`.
+    source: "#the-password"
+    tests:
+      - go ./internal/project TestSiemensPassword
+      - go ./internal/project TestSiemensProjectErrors/both password keys
+  - id: S7T-004
+    claim: >-
+      A password that cannot be found does not fail the load: `naut check`
+      warns and the status row is an error, both naming the variable, the
+      `_FILE` form, `password-env:` and `password-file:`.
+    source: "#the-password"
+    tests:
+      - go ./internal/project TestSiemensNoPasswordWarnsAndReports
+      - go ./internal/project TestSiemensPassword
+  - id: S7T-005
+    claim: >-
+      With no password the driver sends nothing to the CPU (no login),
+      reports `__Online` FALSE and does not hold the program's first scan
+      waiting.
+    source: "#the-password"
+    tests:
+      - go ./siemens/live TestDriverWithoutPasswordSendsNothing
+    partial: true
+    note: >-
+      The guide also says the tags read `NotConnected` in this state; the test
+      asserts no requests, `__Online` FALSE and inputs ready, not the
+      quality.
+  - id: S7T-006
+    claim: >-
+      A login the CPU refuses is not retried for 10 minutes (also after a
+      network failure on the retry), and the status row says to check the
+      password.
+    source: "#the-password"
+    tests:
+      - go ./siemens/live TestDriverRefusedLoginWaits
+  - id: S7T-007
+    claim: >-
+      The driver trusts one certificate by its SHA-256 and refuses a CPU that
+      presents another, refuses to run with no pin, speaks only https and
+      never follows a redirect; the hash `naut siemens cert` prints is
+      computed from the certificate the CPU presents.
+    source: "#set-up-the-cpu"
+    tests:
+      - go ./siemens/webapi TestPinnedCertificate
+      - go ./siemens/webapi TestRedirectIsNeverFollowed
+    partial: true
+    note: >-
+      The hash function (CertificateSHA256) is asserted; the `naut siemens
+      cert` command's flag handling and its printed text are not tested.
+  - id: S7T-008
+    claim: >-
+      The manifest is decoded strictly: a misspelled key, an empty file, a
+      missing name, a name used twice (without regard to case), a missing or
+      unparseable `symbol:` and a type the driver does not read are all
+      errors, and a long list of errors is cut after five.
+    source: "#the-manifest"
+    tests:
+      - go ./siemens/live TestLoadManifest
+      - go ./siemens/live TestManifestValidate
+  - id: S7T-009
+    claim: >-
+      `writable: true` on a `TIME` tag fails at project load, because a TIME
+      write is not supported yet.
+    source: "#the-manifest"
+    tests:
+      - go ./internal/project TestSiemensProjectErrors/writable
+      - go ./siemens/live TestManifestValidate
+  - id: S7T-010
+    claim: >-
+      A binding's `area:` prices its read: `DB` as a data block member, any
+      other area or none as a tag-table tag, and a manifest without `area:`
+      still loads, with the dearer price and a hint to add `area: DB`.
+    source: "#the-manifest"
+    tests:
+      - go ./siemens/live TestDriverFloorPricesByArea
+  - id: S7T-011
+    claim: >-
+      A tag joins a scan class by its manifest `scanclass:` or by a
+      `tag-classes:` glob, which wins over the manifest; a tag two globs
+      match, a scan class that is not defined and a tag-class naming an
+      undefined class are errors.
+    source: "#scan-classes-and-the-scan-rate-floor"
+    tests:
+      - go ./siemens/live TestDriverTagClasses
+      - go ./siemens/live TestDriverRefusesAmbiguousClassesAndCompanionNames
+      - go ./siemens/live TestDriverNewRefuses
+  - id: S7T-012
+    claim: >-
+      A scan period under 100 ms is refused, as is one shorter than twice
+      the estimated round for the class's tags, and scan classes that
+      together would keep the session busy more than half the time; the error
+      names the minimum and the fixes, one of them reading over OPC UA.
+    source: "#scan-classes-and-the-scan-rate-floor"
+    tests:
+      - go ./siemens/live TestDriverFloor
+      - go ./internal/project TestSiemensProjectErrors/too fast
+  - id: S7T-013
+    claim: >-
+      The round is estimated as 2.5 ms per bulk request of up to 200 calls,
+      0.31 ms per data block member (the mode read counts as one) and 2 ms
+      per tag-table variable: 200 data block members need a period of at
+      least 135 ms and 48 tag-table tags 198 ms.
+    source: "#scan-classes-and-the-scan-rate-floor"
+    tests:
+      - go ./siemens/live TestDriverFloor
+      - go ./siemens/live TestDriverFloorPricesByArea
+    partial: true
+    note: >-
+      The constants are the code's. That they hold on a CPU is a bench
+      measurement on one 1510SP, firmware 3.1 (#1500), not a test; the
+      fake CPU has no timing of its own.
+  - id: S7T-014
+    claim: >-
+      A round waits at most max(2 x its period, 1 s) for its answer, and a
+      round that has to log in first gets 5 s more, with its time reported
+      as a login, not a round.
+    source: "#scan-classes-and-the-scan-rate-floor"
+    tests:
+      - go ./siemens/live TestDriverRoundTimeout
+      - go ./siemens/live TestDriverTimeoutAboveTheFloor
+      - go ./siemens/live TestDriverLoginRoundGetsAnAllowance
+      - go ./siemens/live TestDriverReloginAfterRestartGetsTheAllowance
+  - id: S7T-015
+    claim: >-
+      Every scan class shares one Web API session and one connection, and
+      requests go one at a time.
+    source: "#scan-classes-and-the-scan-rate-floor"
+    tests:
+      - go ./siemens/live TestDriverReadsTagsAndCompanions
+      - go ./siemens/live TestDriverOneRequestAtATime
+  - id: S7T-016
+    claim: >-
+      One failed round marks that scan class's tags `Stale` at once and
+      leaves `__Online` TRUE; a second failed round in a row makes
+      `__Online` and `__Run` FALSE and every class `Stale`, with the last
+      values held.
+    source: "#the-companions-__online-and-__run"
+    tests:
+      - go ./siemens/live TestDriverTimeoutStaleThenOffline
+  - id: S7T-017
+    claim: >-
+      After `__Online` goes FALSE the driver probes the CPU, backing off 1 s,
+      2 s, 4 s, up to 30 s, and `__Online` returns when a probe succeeds.
+    source: "#the-companions-__online-and-__run"
+    tests:
+      - go ./siemens/live TestDriverBacksOffThenRecovers
+  - id: S7T-018
+    claim: >-
+      `<name>__Run` is TRUE while the CPU reports RUN and FALSE in STOP
+      while `__Online` stays TRUE; without `read_diagnostics` it stays
+      FALSE, the reads go on and the status says why.
+    source: "#the-companions-__online-and-__run"
+    tests:
+      - go ./siemens/live TestDriverRunFollowsMode
+      - go ./siemens/live TestDriverRunNeedsReadDiagnostics
+  - id: S7T-019
+    claim: >-
+      The companions are named `<name>__Online` and `<name>__Run` after the
+      driver (`siemens` when unnamed, characters an identifier cannot hold
+      become `_`), and the import writes both into the tag file.
+    source: "#the-companions-__online-and-__run"
+    tests:
+      - go ./siemens/live TestRunTagFor
+      - go ./internal/project TestSiemensRunTagForMatchesTheDriver
+      - go ./cmd/naut TestSiemensImportIsByteIdentical
+  - id: S7T-020
+    claim: >-
+      A tag the CPU refuses in an answered round (an unknown symbol) is `Bad`
+      alone while the rest of its class stays Good, and the status counts
+      it; a tag never read is `NotConnected`.
+    source: "#per-tag-quality"
+    tests:
+      - go ./siemens/live TestDriverBadSymbolIsBadAlone
+      - go ./siemens/live TestDriverCPUDownAtStart
+    partial: true
+    note: >-
+      A value the type cannot hold read as `Bad` is described in the driver
+      but not asserted by these tests.
+  - id: S7T-021
+    claim: >-
+      The shared driver contracts hold for the siemens driver against the
+      Web API fake: an input never read is NotConnected, a read input is
+      Good, a failed read on a live link is Bad, a lost link makes inputs
+      Stale and a link that returns makes them Good, Stop returns within a
+      bound while a request hangs, and the write gate sends nothing while
+      closed and asks for every output when reopened.
+    source: "#per-tag-quality"
+    tests:
+      - go ./internal/driverconformance TestDriverContracts/siemens
+    note: >-
+      Run against the in-process fake, over a TCP relay. No CPU.
+  - id: S7T-022
+    claim: >-
+      `naut siemens import` binds the PLC tag-table tags, plus the data
+      blocks named with `--root`, lists every data block with its member
+      count, and lists arrays and types the driver does not read as skipped
+      with a reason.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./siemens/live TestImportTakesTagTableTagsAndListsDataBlocks
+      - go ./siemens/live TestImportRootWalksTheNamedBlock
+      - go ./cmd/naut TestSiemensImportLoadsAndReads
+  - id: S7T-023
+    claim: >-
+      `--all-dbs` imports every data block, and one that refuses to browse is
+      skipped and listed; a block named with `--root` that refuses fails the
+      import; a busy CPU's answer is never taken as a refusal.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./siemens/live TestImportRefusedBlock
+      - go ./siemens/live TestImportAllDBsQuotesAndSanitizes
+      - go ./siemens/live TestImportAllDBsRefusalIsThatBlocksOnly
+  - id: S7T-024
+    claim: >-
+      Tag names are the variable's path joined with `_` and reduced to an
+      identifier; two variables that would share a name (without regard to
+      case) fail the import naming both; `--tags` keeps matching names and
+      `--prefix` prepends.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./siemens/live TestTagName
+      - go ./siemens/live TestImportNameCollision
+      - go ./siemens/live TestImportPatternsPrefixIdent
+  - id: S7T-025
+    claim: >-
+      The import's files load as a project and the driver reads the same CPU
+      with every tag Good; a re-run against an unchanged CPU is
+      byte-identical, both files carry a generated-file header, and `naut
+      siemens tags` re-derives the same tag file from the manifest alone.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./cmd/naut TestSiemensImportLoadsAndReads
+      - go ./cmd/naut TestSiemensImportIsByteIdentical
+  - id: S7T-026
+    claim: >-
+      A failed import writes neither file and leaves an existing manifest as
+      it was, and the import logs out of the CPU on every path.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./cmd/naut TestSiemensImportFailsClosed
+      - go ./cmd/naut TestSiemensImportLoadsAndReads
+  - id: S7T-027
+    claim: >-
+      The import takes the host, user, pin and password route from the
+      project's siemens driver (found by host, or the only one) with flags
+      overriding, falls back to `NAUTILUS_SIEMENS_PASSWORD`, and names every
+      route when none yields a password.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./cmd/naut TestResolveSiemensImport
+  - id: S7T-028
+    claim: >-
+      The import warns, before `naut check` refuses, when the project's scan
+      settings are faster than the imported tags allow.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./cmd/naut TestSiemensImportWarnsAboutTheFloor
+  - id: S7T-029
+    claim: >-
+      The import never marks a binding `writable`.
+    source: "#generating-the-manifest-naut-siemens-import"
+    tests:
+      - go ./siemens/live TestImportTakesTagTableTagsAndListsDataBlocks
+    partial: true
+    note: >-
+      Asserted on one imported tag-table tag. That a re-import replaces a
+      hand-added `writable: true` follows from the import building the
+      manifest from the browse alone; no test re-imports over a marked
+      manifest.
+  - id: S7T-030
+    claim: >-
+      A `writable: true` binding is an output the program drives and is also
+      read; the driver takes the runtime's plain write gate, and the
+      program's value reaches the CPU end to end.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteOutputsAreTheWritableTags
+      - go ./internal/project TestSiemensProjectWritesTheCPU
+  - id: S7T-031
+    claim: >-
+      While the write gate is closed nothing is sent and queued commands are
+      dropped; when it reopens every output goes out with the program's
+      current value, and the gate is read right before every request that
+      writes.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteGateClosedSendsNothingAndReopenResends
+      - go ./siemens/live TestWriteGateShutAtStartMeansNoBaseline
+      - go ./siemens/live TestWriteGateReadBeforeEveryRequest
+      - go ./siemens/live TestWriteReopenForgetsAHeldCommand
+  - id: S7T-032
+    claim: >-
+      While the CPU is in STOP, its mode cannot be read (no
+      `read_diagnostics`) or it does not answer, commands wait with only the
+      latest value per tag and nothing is sent, and Health says why; a write
+      reply that says the CPU left RUN holds the rest of the batch.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteHeldOutsideRunAndReassertedOnRunEntry
+      - go ./siemens/live TestWriteHeldWhileTheModeIsUnreadable
+      - go ./siemens/live TestWriteReplyOutsideRunHoldsTheRest
+      - go ./siemens/live TestWriteHeldAfterAFailedRound
+    partial: true
+    note: >-
+      The status row's degraded text for a hold is asserted in S7T-040. That
+      a write can land up to one round after the CPU left RUN is a stated
+      limit, not a tested behaviour.
+  - id: S7T-033
+    claim: >-
+      The first push after start is a baseline, not a command: once the CPU
+      is in RUN and the output's class has been read, an output equal to the
+      CPU's value sends nothing and a different one is written once; a
+      baseline pushed before the CPU was read waits and is not decided in
+      STOP.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteBaselineEqualSendsNothingThenChangeWrites
+      - go ./siemens/live TestWriteBaselineDifferentWritesOnce
+      - go ./siemens/live TestWriteBaselineWaitsForTheCPUInRun
+      - go ./siemens/live TestWriteBaselineWaitsForItsClassRead
+      - go ./siemens/live TestWriteBaselineNotDecidedOnValuesReadInStop
+  - id: S7T-034
+    claim: >-
+      After the baseline a value equal to the last one handed over is not a
+      command; only a change goes out.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteBaselineEqualSendsNothingThenChangeWrites
+  - id: S7T-035
+    claim: >-
+      The CPU entering RUN re-sends every output; `__Online` coming back
+      after an outage does too, unless `reassert-on-reconnect: false`, which
+      reaches the driver from the project and does not turn off the
+      RUN-entry re-send.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteHeldOutsideRunAndReassertedOnRunEntry
+      - go ./siemens/live TestWriteReassertWhenTheCPUAnswersAgain
+      - go ./siemens/live TestWriteOneReassertForStopOutageRun
+      - go ./internal/project TestSiemensProjectWritesTheCPU
+  - id: S7T-036
+    claim: >-
+      A write request that gets no answer is a failed round: its commands
+      stay queued and go out again on a fresh connection.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteUnansweredIsSentAgain
+  - id: S7T-037
+    claim: >-
+      A write the CPU refuses is logged, counted, named in Health and not
+      retried until the value changes, without taking the driver offline; a
+      value the tag's type cannot hold is never sent, and is counted once.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteRefusedByTheCPUIsNotRetried
+      - go ./siemens/live TestWriteValueOutOfRangeIsNotSent
+  - id: S7T-038
+    claim: >-
+      A stream of writes does not starve the reads: with a slow CPU and
+      writes pushed continuously, a 100 ms class keeps completing rounds.
+    source: "#writes"
+    tests:
+      - go ./siemens/live TestWriteDoesNotStarveTheReads
+    partial: true
+    note: >-
+      The test asserts at least 10 rounds in 2 s at a 100 ms class. The write
+      cost numbers (about 3 ms plus 0.3 ms per tag) are one bench's
+      measurement, not a test.
+  - id: S7T-039
+    claim: >-
+      A `siemens` driver with `redundancy:` is refused at project load.
+    source: "#writes"
+    tests:
+      - go ./internal/project TestSiemensRefusedUnderRedundancy
+  - id: S7T-040
+    claim: >-
+      The status row is `connected` with `RUN · reading N tags in M scan
+      classes` (plus `writing K` with outputs), `degraded` for writes held
+      with commands queued, an unreadable mode, refused tags or a refused
+      write, and `error` for no password, a refused login or a CPU not
+      answering; a CPU in STOP with nothing queued is `connected`.
+    source: "#the-status-row"
+    tests:
+      - go ./internal/project TestSiemensStatus
+  - id: S7T-041
+    claim: >-
+      A `siemens` driver in a project with `target: siemens` fails `naut
+      check` and the deploy path's writer input, naming both ways out
+      (remove the driver, or remove the target).
+    source: "#"
+    tests:
+      - go ./internal/project TestSiemensDriverOnSiemensTarget
+      - go ./cmd/naut TestCheckRefusesSiemensDriverOnSiemensTarget
