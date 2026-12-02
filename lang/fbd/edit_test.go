@@ -74,8 +74,8 @@ func mustOp(t *testing.T, src string, op EditOp) []TextEdit {
 }
 
 func TestEditSetLiteral(t *testing.T) {
-	// Wires resolve before FB calls, so the GT threshold is chip k:0.
-	out := apply(t, editSrc, mustOp(t, editSrc, EditOp{Type: "setLiteral", Node: "k:0", Value: "95.5"}))
+	// The GT threshold is the literal into the hot wire's block, input 1.
+	out := apply(t, editSrc, mustOp(t, editSrc, EditOp{Type: "setLiteral", Node: "k:w.hot.1", Value: "95.5"}))
 	if !strings.Contains(out, "GT(TempC, 95.5)") {
 		t.Errorf("literal not replaced:\n%s", out)
 	}

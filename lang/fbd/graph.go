@@ -247,6 +247,7 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 		fbs:         map[string]*Node{},
 		wireOut:     map[string]outRef{},
 		stmtNet:     map[string]int{},
+		litOld:      map[string]string{},
 		scope:       fbcatalog.NewScope(src, libs),
 	}
 	b.m.FBTypes = b.scope.Catalog()
@@ -268,6 +269,7 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 	b.placeInputs()
 	b.alignCoils(comp)
 	b.layout, b.layoutStart, b.layoutEnd, b.layoutRelative = parseLayoutMode(b.src)
+	b.migrateLiteralKeys()
 	b.m.LayoutRelative = b.layoutRelative
 	b.comments = scanComments(b.src, bodyLine)
 	for i, run := range b.comments {
@@ -336,10 +338,12 @@ type modelBuilder struct {
 	scope                  *fbcatalog.Scope    // user FB signatures: this file + libraries
 	exprOf                 map[string]callExpr // block node id -> the call that produced it
 	litSeq                 int
-	openSeq                int          // `_` open pins seen so far (openChip)
-	comments               []commentRun // full-line // comment runs in the body
-	curNet                 int          // network of the statement being built (explicit networks only)
-	stmtNet                map[string]int // statement node id -> network index
+	litOld                 map[string]string // a literal's old ordinal id (k:3) -> its id
+	literalKeysMigrated    bool              // the @layout block had ordinal literal keys
+	openSeq                int               // `_` open pins seen so far (openChip)
+	comments               []commentRun      // full-line // comment runs in the body
+	curNet                 int               // network of the statement being built (explicit networks only)
+	stmtNet                map[string]int    // statement node id -> network index
 
 }
 
@@ -552,7 +556,12 @@ func (b *modelBuilder) resolveWire(name string, visited []string) (outRef, error
 func (b *modelBuilder) source(e expr, baseID string, visited []string) (outRef, error) {
 	switch x := e.(type) {
 	case litExpr:
-		id := "k:" + strconv.Itoa(b.litSeq)
+		// A literal is keyed by where it goes in (its consumer and pin,
+		// the baseID), not by its place among the file's literals: an edit
+		// elsewhere never moves another literal's @layout entry, so a
+		// pinned position (and a writer's reading of it) stays with it.
+		id := literalID(baseID, b.nodes)
+		b.litOld["k:"+strconv.Itoa(b.litSeq)] = id
 		b.litSeq++
 		// Src.Text is the literal AS WRITTEN (sliced from the source, e.g.
 		// TIME#5s), not the canonical label — editors verify and replace the
@@ -1082,4 +1091,35 @@ func parseVarDecls(header string) []VarDecl {
 		out = append(out, VarDecl{Name: d.Name, Type: d.Type, Init: d.Init, Section: d.Section, Line: d.Line})
 	}
 	return out
+}
+
+// literalID is a literal chip's id: k: and the consumer-side baseID it is
+// read at (k:c.Q, k:w.BAND_02.1, k:f.t1.PT). The rare second literal at
+// one place (two calls of one instance setting one pin) takes ~2, ~3.
+func literalID(baseID string, taken map[string]*Node) string {
+	base := "k:" + strings.TrimPrefix(baseID, "b:")
+	id := base
+	for i := 2; taken[id] != nil; i++ {
+		id = base + "~" + strconv.Itoa(i)
+	}
+	return id
+}
+
+// migrateLiteralKeys reads a @layout block written before literals were
+// keyed by consumer (k:0, k:1, … in source order): each such entry moves to
+// its literal's id. The ordinals are exact for the text they were written
+// with, and the editor's next layout write stores the new ids, after which
+// an inserted literal no longer shifts them.
+func (b *modelBuilder) migrateLiteralKeys() {
+	for old, id := range b.litOld {
+		e, ok := b.layout[old]
+		if !ok {
+			continue
+		}
+		delete(b.layout, old)
+		b.literalKeysMigrated = true
+		if _, set := b.layout[id]; !set {
+			b.layout[id] = e
+		}
+	}
 }

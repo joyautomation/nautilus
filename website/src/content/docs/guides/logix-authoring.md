@@ -350,7 +350,10 @@ element with none is placed by its column). A conversion goes away where
 Logix converts at the pin itself: a number into a compare or math input,
 a REAL into an integer tag, a timer preset. An instance's initializer
 and a function's stored value go into the backing tag's data, never onto
-the pin as a literal, which would override a tuned value every scan. On
+the pin as a literal, which would override a tuned value every scan. (A
+literal the layout block places is the literal input reference Studio
+drew; one it does not place is the stored value. The import writes both
+ways, and an edit elsewhere in the file does not change which is which.) On
 a running controller, a routine edit leaves an existing block's data as it
 is: a changed setting takes effect at the next download, and a new block
 starts at its initializer. `naut check --target logix` runs the same rules,

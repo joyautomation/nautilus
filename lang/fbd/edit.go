@@ -95,6 +95,27 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 	if err != nil {
 		return nil, err
 	}
+	edits, err := b.applyOp(op)
+	if err != nil || len(edits) == 0 || !b.literalKeysMigrated {
+		return edits, err
+	}
+	// The file's @layout still has ordinal literal keys (k:0, …), read
+	// against this text: store them by consumer now, with this edit, before
+	// one that adds or removes a literal shifts what the ordinals name.
+	for _, e := range edits {
+		if e.EndLine >= b.layoutStart && e.Line <= b.layoutEnd+1 {
+			return edits, nil // the op wrote the block itself, from b.layout
+		}
+	}
+	lay, err := b.writeLayout(b.layout)
+	if err != nil {
+		return edits, nil
+	}
+	return append(edits, lay...), nil
+}
+
+// applyOp is ApplyEdit's op on a built model.
+func (b *modelBuilder) applyOp(op EditOp) ([]TextEdit, error) {
 	switch op.Type {
 	case "setLiteral":
 		return b.opSetLiteral(op)
