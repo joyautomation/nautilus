@@ -1374,7 +1374,8 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 	// Every IRef/ICon of a carried sheet is a box of Studio's drawing. One
 	// that took no chip is drawn by no box of its own: a read of a tag the
 	// same network writes is drawn on the coil's feedback wire (lang/fbd),
-	// not as a chip. That loses the box as surely as a merged chip does.
+	// not as a chip, and one Studio left unwired (read by nothing) takes no
+	// chip either. That loses the box as surely as a merged chip does.
 	if fl.body != nil {
 		for si, sh := range fl.body.Sheets {
 			if si >= len(fl.nets) || fl.nets[si].skipped != "" {
@@ -1384,7 +1385,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				if (el.Kind != "IRef" && el.Kind != "ICon") || accounted[sheetEl{si, el.ID}] {
 					continue
 				}
-				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d has no box of its own here: its read is drawn on another element (a tag this network also writes is read from its coil)",
+				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d has no box of its own here",
 					el.Kind, elementName(&el), el.X, el.Y))
 			}
 		}

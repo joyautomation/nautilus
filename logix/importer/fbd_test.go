@@ -1076,6 +1076,36 @@ func mustAgreeWithTheDrawing(t *testing.T, doc []byte, p *Project) {
 	}
 }
 
+// Two IRefs of one tag, each read only by one call (XOR(Cmd, Cmd)): the
+// second's only wire is drawn on the first, so it takes no chip at all.
+// It is counted once, as merged, not again as a box with no chip.
+func TestFBDLayoutCountsAMergedIRefOnce(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Cmd" HideDesc="false"/>`,
+		`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="40" ToID="76" ToParam="Set"/>`,
+		`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BXOR_01 = XOR(Cmd, Cmd)") {
+		t.Fatalf("the fixture edit did not read Cmd twice into BXOR:\n%s", src)
+	}
+	if at := chipsAt(t, src, 2, "Cmd"); len(at) != 1 {
+		t.Fatalf("Cmd chips by position %v, want one position (one chip for both reads):\n%s", at, src)
+	}
+	r := lineLogic(t, p)
+	var notes []string
+	for _, n := range p.Notes {
+		if n.Reason == "layout-merged" {
+			notes = append(notes, n.String())
+		}
+	}
+	if r.LayoutMerged != 1 || len(notes) != 1 || !strings.Contains(notes[0], "is drawn on the one at") {
+		t.Errorf("LayoutMerged = %d, layout-merged notes %q; want 1 note, the merged wire", r.LayoutMerged, notes)
+	}
+	mustAgreeWithTheDrawing(t, doc, p)
+}
+
 // A read of a tag the same network writes is drawn on the coil's
 // feedback wire (lang/fbd), not as a chip: its IRef has no box of its
 // own, which LayoutMerged counts and the file's @logix-merged line says.

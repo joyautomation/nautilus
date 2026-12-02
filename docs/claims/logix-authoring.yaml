@@ -978,6 +978,7 @@ claims:
       - go ./logix/importer TestFBDLayoutAfterARefusedSheet
       - go ./logix/importer TestFBDLayoutNestedInlineConversion
       - go ./logix/importer TestFBDLayoutReportsAReadDrawnOnItsCoil
+      - go ./logix/importer TestFBDLayoutCountsAMergedIRefOnce
       - go ./logix/importer TestFBDLayoutMergedAgreesWithTheDrawing
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-
