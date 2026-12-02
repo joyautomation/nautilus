@@ -232,6 +232,12 @@ type TagMeta struct {
 // Runtime hosts a Program on a scan loop, binding a Driver's I/O through the
 // tag store. One Runtime is one controller.
 type Runtime struct {
+	// refused caches the driver's refused members by their revision, for
+	// RefusedCovering (an OPC UA read per member node): refusedMu guards it.
+	refusedMu   sync.Mutex
+	refusedAt   uint64
+	refusedList []string
+
 	prog    *Program
 	tags    *Tags
 	driver  nio.Driver

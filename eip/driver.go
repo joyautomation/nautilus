@@ -66,6 +66,8 @@ type Driver struct {
 	// later (an External Access change downloaded) reads as Bad zero until
 	// the driver restarts.
 	unreadable map[string]bool
+	// refusedRev moves whenever unreadable gains a member (RefusedRevision).
+	refusedRev uint64
 	connected  bool
 	// primed is set once every scan class has completed a poll on the
 	// current connection, and cleared when the connection changes. The
@@ -582,6 +584,32 @@ func (d *Driver) Quality() map[string]nio.Quality {
 }
 
 var _ nio.QualityReporter = (*Driver)(nil)
+
+// RefusedRevision moves whenever a member is newly found refused
+// (io.RefusalReporter): before the poll that found it publishes its zero.
+func (d *Driver) RefusedRevision() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.refusedRev
+}
+
+// RefusedMembers lists the members the controller refuses to serve, as
+// member paths under their tag's name, sorted (io.RefusalReporter).
+func (d *Driver) RefusedMembers() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.unreadable) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(d.unreadable))
+	for p := range d.unreadable {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var _ nio.RefusalReporter = (*Driver)(nil)
 
 // WriteOutputs queues changed values for the writer goroutine. Unknown or
 // non-writable names are ignored (the runtime hands us exactly the Outputs

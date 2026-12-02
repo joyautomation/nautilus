@@ -73,6 +73,19 @@ type Options struct {
 	// be cheap and must not allocate while nothing is substituted.
 	Substituted func(path string) (addr string, ok bool)
 
+	// Refused, when set, reports whether a path reads a member the
+	// controller refuses to serve (External Access None, #1629), and the
+	// refused address that covers it. The driver assembles such a member
+	// as zero; an alarm whose condition or enable reads it would act on a
+	// value nobody read, so it is suppressed, kind SuppressUnreadable,
+	// reason "<addr> is not readable: the controller refuses to serve it".
+	// Only a refusal: a member that is Bad for any other reason (a comms
+	// fault, a held value) is a reading gone wrong, and its alarm keeps
+	// annunciating. Called once or
+	// twice per definition per Evaluate, under the scan, like Read: cheap,
+	// and no allocation while nothing is refused.
+	Refused func(path string) (addr string, ok bool)
+
 	// Chatter and Flood configure live detection (#1249): zero fields
 	// take the ISA-18.2 defaults. New refuses what Validate refuses.
 	Chatter ChatterConfig
@@ -129,6 +142,7 @@ type Engine struct {
 	// by equipment name; substituted is Options.Substituted.
 	oos         map[string]outOfService
 	substituted func(path string) (string, bool)
+	refused     func(path string) (string, bool)
 
 	// missing counts definitions whose condition path did not resolve on
 	// the last pass — the "how much of the fleet is dark" number, which
@@ -199,6 +213,7 @@ func New(o Options) (*Engine, error) {
 		carryHold:  o.CarryHold,
 
 		substituted: o.Substituted,
+		refused:     o.Refused,
 	}
 	if e.carryHold <= 0 {
 		e.carryHold = DefaultCarryHold
@@ -297,6 +312,11 @@ func (e *Engine) evalOne(i int, now time.Time) {
 	// Enable next, and only then the condition: a whole dark site costs
 	// one map hit per definition rather than two.
 	if in.def.Enable != "" {
+		// A refused enable reads a zero nobody read: that is not "enable
+		// false" (a designed suppression), it is nothing to read.
+		if e.refusedSuppress(in, now, in.def.Enable, "enable ") {
+			return
+		}
 		v, ok := e.read(in.def.Enable)
 		b, isBool := truth(v)
 		switch {
@@ -333,6 +353,9 @@ func (e *Engine) evalOne(i int, now time.Time) {
 			e.suppressBy(in, now, SuppressSubstituted, reason, "")
 			return
 		}
+	}
+	if e.refusedSuppress(in, now, in.def.Tag, "") {
+		return
 	}
 
 	v, ok := e.read(in.def.Tag)
@@ -403,6 +426,22 @@ func (e *Engine) evalOne(i int, now time.Time) {
 			e.activated(i, now)
 		}
 	}
+}
+
+// refusedSuppress suppresses in, unreadable, when path reads a member the
+// controller refuses (Options.Refused), holding a carried occurrence as an
+// unreadable condition does. what prefixes the reason ("enable ").
+func (e *Engine) refusedSuppress(in *instance, now time.Time, path, what string) bool {
+	if e.refused == nil {
+		return false
+	}
+	addr, ok := e.refused(path)
+	if !ok {
+		return false
+	}
+	e.holdCarry(in, now)
+	e.suppress(in, now, what+addr+" is not readable: the controller refuses to serve it")
+	return true
 }
 
 func (e *Engine) suppress(in *instance, now time.Time, reason string) {
