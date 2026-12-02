@@ -48,7 +48,16 @@ Usage:
                                        revision diff work on Logix rungs.
                                        "-" reads the export from stdin,
                                        which is how the diff graphs a git
-                                       revision.
+                                       revision. -aois includes the
+                                       routines inside Add-On Instructions.
+  naut logix graph --list <file.L5X|->
+                                       Emit the project outline as JSON:
+                                       tasks, programs, every routine with
+                                       its language, and each Add-On
+                                       Instruction with its routines and
+                                       the tags that are instances of it.
+                                       What the extension's Logix tree
+                                       and routine picker are built from.
   naut logix normalize <file.L5X>  Pin the attributes that move on every
                                        export (ExportDate and friends), so two
                                        exports of unchanged code compare equal.
@@ -411,6 +420,7 @@ func writeUnder(path string, data []byte) error {
 func runLogixGraph(args []string) int {
 	fs := flag.NewFlagSet("logix graph", flag.ContinueOnError)
 	aois := fs.Bool("aois", false, "include Add-On Instruction routines")
+	list := fs.Bool("list", false, "emit the project outline instead of a routine")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -418,6 +428,12 @@ func runLogixGraph(args []string) int {
 	enc := json.NewEncoder(os.Stdout)
 	if fs.NArg() < 1 || fs.NArg() > 2 {
 		fmt.Fprint(os.Stderr, logixUsage)
+		return 2
+	}
+	// The outline is the whole project: a routine to select would be
+	// ignored, and ignoring an argument reads like it was obeyed.
+	if *list && fs.NArg() == 2 {
+		fmt.Fprintln(os.Stderr, "naut logix graph: --list outlines the whole project; drop the routine name")
 		return 2
 	}
 	// "-" reads the export from stdin, exactly as `naut ld graph -`
@@ -437,6 +453,10 @@ func runLogixGraph(args []string) int {
 	if err != nil {
 		_ = enc.Encode(map[string]string{"error": err.Error()})
 		return 2
+	}
+	if *list {
+		_ = enc.Encode(l5x.ProjectOutline(f))
+		return 0
 	}
 	routine := ""
 	if fs.NArg() == 2 {
