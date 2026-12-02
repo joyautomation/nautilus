@@ -275,6 +275,7 @@ func TestCorpusFBDImport(t *testing.T) {
 		t.Fatal("cannot read the corpus directory")
 	}
 	var files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail int
+	var mergedRoutines, mergedWires, unplaced int
 	kinds := map[string]int{}
 	for _, e := range ents {
 		if !strings.EqualFold(filepath.Ext(e.Name()), ".L5X") {
@@ -311,6 +312,19 @@ func TestCorpusFBDImport(t *testing.T) {
 				latched++
 				latchReads += r.LatchReads
 			}
+			if r.LayoutMerged > 0 {
+				mergedRoutines++
+				mergedWires += r.LayoutMerged
+			}
+			// A complete routine's variable chips all keep a Studio
+			// position (a literal may be a stored pin value: no element).
+			if m, err := fbd.Graph(string(p.Files[r.File])); err == nil && r.Complete {
+				for _, n := range m.Nodes {
+					if n.Kind == "input" && !n.Ghost && n.X == nil && strings.HasPrefix(n.ID, "v:") {
+						unplaced++
+					}
+				}
+			}
 		}
 		if hasFBD {
 			fsys := fstest.MapFS{}
@@ -324,6 +338,8 @@ func TestCorpusFBDImport(t *testing.T) {
 	}
 	t.Logf("%d files; %d FBD routines, %d complete; %d dispatchers; %d routines with %d latched reads; %d projects with FBD fail to load",
 		files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail)
+	t.Logf("%d routines with %d wires drawn on another element (LayoutMerged); %d variable chips in complete routines without a position",
+		mergedRoutines, mergedWires, unplaced)
 	for k, n := range kinds {
 		t.Logf("  refused %4d: %s", n, k)
 	}
@@ -791,5 +807,148 @@ func TestFBDImportKeepsStudioLayout(t *testing.T) {
 	p = mustImport(t, edit(t, string(fbdFixture(t)), `<Block Type="BXOR" ID="78"`, `<Block Type="PIDE" ID="78"`))
 	if src := string(p.Files["Line_Logic.fbd"]); strings.Contains(src, "f:StartDelay ") || !strings.Contains(src, "f:LevelScale 220,80") {
 		t.Errorf("a refused sheet's elements should have no layout entries, the carried sheet's should:\n%s", src)
+	}
+}
+
+// routineResult is the Line program's Logic routine's result.
+func lineLogic(t *testing.T, p *Project) RoutineResult {
+	t.Helper()
+	for _, r := range p.RoutineResults {
+		if r.File == "Line_Logic.fbd" {
+			return r
+		}
+	}
+	t.Fatal("no result for Line_Logic.fbd")
+	return RoutineResult{}
+}
+
+// chipsAt is every chip of label on network net, by position.
+func chipsAt(t *testing.T, src string, net int, label string) map[[2]int]int {
+	t.Helper()
+	m, err := fbd.Graph(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[[2]int]int{}
+	for _, n := range m.Nodes {
+		if n.Kind == "input" && n.Net == net && n.Label == label {
+			xy := [2]int{-1, -1}
+			if n.X != nil {
+				xy = [2]int{*n.X, *n.Y}
+			}
+			at[xy]++
+		}
+	}
+	return at
+}
+
+// One IRef read by two networks is two chips at its one position (the
+// writer writes chips of one tag at one place as one IRef), and nothing
+// is reported lost.
+func TestFBDLayoutFanOutKeepsOnePosition(t *testing.T) {
+	p := mustImport(t, fbdFixture(t))
+	src := string(p.Files["Line_Logic.fbd"])
+	// IRef 40 (Permit) feeds BAND_01, BAND_02 and BXOR_01: three networks.
+	at := chipsAt(t, src, 2, "Permit")
+	if len(at) != 1 || at[[2]int{60, 200}] < 2 {
+		t.Errorf("Permit chips by position %v, want two or more, all at 60,200", at)
+	}
+	if r := lineLogic(t, p); r.LayoutMerged != 0 {
+		t.Errorf("LayoutMerged = %d on a routine whose every element has its chip", r.LayoutMerged)
+	}
+	for _, n := range p.Notes {
+		if n.Reason == "layout-merged" {
+			t.Errorf("unexpected note %s", n)
+		}
+	}
+}
+
+// Two IRefs of one tag read in one network are one chip (one box per tag
+// per network): the first read's position wins, and the other wire's
+// move is counted on the routine (an online edit refuses on it) and
+// named in the report.
+func TestFBDLayoutReportsAMergedIRef(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`,
+		`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BXOR_01 = XOR(Permit, Permit)") {
+		t.Fatalf("the fixture edit did not read Permit twice into BXOR:\n%s", src)
+	}
+	at := chipsAt(t, src, 2, "Permit")
+	if at[[2]int{60, 900}] != 1 || at[[2]int{60, 200}] < 2 {
+		t.Errorf("Permit chips by position %v: want BXOR's at 60,900 (In1, the first read), the others at 60,200", at)
+	}
+	r := lineLogic(t, p)
+	if r.LayoutMerged != 1 {
+		t.Errorf("LayoutMerged = %d, want 1 (IRef 40's wire into BXOR.In2 is drawn on IRef 48)", r.LayoutMerged)
+	}
+	var notes []string
+	for _, n := range p.Notes {
+		if n.Reason == "layout-merged" {
+			notes = append(notes, n.String())
+		}
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "IRef Permit at 60,200 is drawn on the one at 60,900") {
+		t.Errorf("layout-merged notes %q", notes)
+	}
+}
+
+// Two ORefs of one tag are one coil: the first keeps its position, the
+// second is reported, never written over it silently.
+func TestFBDLayoutReportsAMergedORef(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)), `<ORef ID="59" X="900" Y="600" Operand="AlarmSeen"`, `<ORef ID="59" X="900" Y="600" Operand="Either"`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if strings.Count(src, "Either := ") != 2 {
+		t.Fatalf("the fixture edit did not write Either twice:\n%s", src)
+	}
+	r := lineLogic(t, p)
+	if r.LayoutMerged != 1 {
+		t.Errorf("LayoutMerged = %d, want 1", r.LayoutMerged)
+	}
+	// The program tag is promoted (Line_Either). ORef 59 runs first
+	// (data-flow order, then X, then Y), so its position wins.
+	if !strings.Contains(src, "    c:Line_Either 900,600\n") || strings.Contains(src, "c:Line_Either 900,620") {
+		t.Errorf("c:Line_Either should keep the first ORef's position (900,600) only:\n%s", src)
+	}
+}
+
+// A refused sheet draws nothing, and the sheet after it still finds its
+// chips: network numbers count the refused sheet too.
+func TestFBDLayoutAfterARefusedSheet(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<Block Type="EQ" ID="22"`, `<Block Type="PIDE" ID="22"`,
+		// Sheet 1's connector is not carried, so sheet 2 reads a tag there.
+		`<ICon ID="60" X="60" Y="100" Name="HighLevel"/>`, `<IRef ID="60" X="60" Y="100" Operand="Stop" HideDesc="false"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if strings.Contains(src, "f:LevelScale ") {
+		t.Errorf("the refused sheet has layout entries:\n%s", src)
+	}
+	for _, c := range []struct {
+		label string
+		xy    [2]int
+	}{{"Permit", [2]int{60, 200}}, {"Level", [2]int{60, 800}}, {"Stop", [2]int{60, 100}}, {"Cmd", [2]int{60, 500}}} {
+		at := chipsAt(t, src, 2, c.label)
+		if at[c.xy] == 0 {
+			t.Errorf("sheet 2 chip %s at %v, want %v", c.label, at, c.xy)
+		}
+	}
+}
+
+// A conversion inside a conversion sits left of the one it feeds, each a
+// step further, whatever order the model lists them in.
+func TestFBDLayoutNestedInlineConversion(t *testing.T) {
+	el := &l5x.FBDElement{Kind: "Block", X: 400, Y: 100}
+	src := "PROGRAM P\nVAR_EXTERNAL\n  C : SINT;\n  Out : REAL;\nEND_VAR\nFBD\n  NETWORK\n  MUL_01 = MUL(DINT_TO_REAL(SINT_TO_DINT(C)), 2.5)\nEND_FBD\nEND_PROGRAM\n"
+	fl := &fbdLowering{nets: []fbdNet{{stmts: []fbdStmt{{text: "MUL_01 = MUL(DINT_TO_REAL(SINT_TO_DINT(C)), 2.5)", id: "b:w.MUL_01", el: el, line: 8}}}}, chips: map[int][]*chipUse{}}
+	block := fl.layoutBlock(src)
+	for _, want := range []string{"b:w.MUL_01 400,100", "b:w.MUL_01.0 270,100", "b:w.MUL_01.0.0 140,100"} {
+		if !strings.Contains(block, "    "+want+"\n") {
+			t.Errorf("missing %q in\n%s", want, block)
+		}
 	}
 }

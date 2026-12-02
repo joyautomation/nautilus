@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbd"
@@ -250,6 +251,9 @@ type fbdLowering struct {
 	// the layout block.
 	chips map[int][]*chipUse
 	cur   int
+	// merged lists the wires the layout draws on another element than
+	// Studio's (layoutBlock), one line each, for the report.
+	merged []string
 }
 
 type fbdNet struct {
@@ -273,15 +277,18 @@ type fbdStmt struct {
 	// for the layout block; nil for a comment line.
 	id string
 	el *l5x.FBDElement
+	// line is the line the statement is written on (fbdSource).
+	line int
 }
 
 // chipUse is one IRef or ICon read where a pin takes it, for the layout
 // block: the chip labels the netlist may draw it with (the operand as
-// read, and as given to the pin), and the element's position.
+// read, and as given to the pin), the element, and the statements
+// [lo, hi) of its sheet the read is written in.
 type chipUse struct {
 	labels []string
 	el     *l5x.FBDElement
-	used   bool
+	lo, hi int
 }
 
 // fbdValue is an expression with its type and the IRef operands it
@@ -419,6 +426,9 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 		}
 	}
 	for _, el := range fl.order(sh.Elements, deps) {
+		// The reads this element's lowering records are written in the
+		// statements it returns: the layout matches chips to them by line.
+		u0, s0 := len(fl.chips[si]), len(net.stmts)
 		switch el.Kind {
 		case "IRef", "ICon":
 			// Read where a pin reads them.
@@ -459,6 +469,9 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 			fl.refuse("a JSR to %s in a routine with logic (only a routine of JSRs alone is a program order)", el.Routine)
 		default:
 			fl.refuse("element %s has no nautilus form", el.Kind)
+		}
+		for _, u := range fl.chips[si][u0:] {
+			u.lo, u.hi = s0, len(net.stmts)
 		}
 	}
 	return net, ""
@@ -1284,20 +1297,29 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 	}
 	p.writeHeader(&b)
 	b.WriteString("FBD\n")
+	// line counts the lines written so far: each statement records the
+	// line it is on, and the layout matches a chip's reads (its edges'
+	// spans) to the statements by it.
+	line := strings.Count(b.String(), "\n")
 	for i, n := range fl.nets {
 		if i > 0 {
 			b.WriteString("\n")
+			line++
 		}
 		if n.title != "" {
 			fmt.Fprintf(&b, "  NETWORK '%s'\n", networkTitle(n.title))
 		} else {
 			b.WriteString("  NETWORK\n")
 		}
+		line++
 		if n.skipped != "" {
 			fmt.Fprintf(&b, "  // not imported (%s)\n", n.skipped)
+			line++
 			continue
 		}
-		for _, s := range n.stmts {
+		for j, s := range n.stmts {
+			line++
+			fl.nets[i].stmts[j].line = line
 			fmt.Fprintf(&b, "  %s\n", s.text)
 		}
 	}
@@ -1307,30 +1329,10 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 	if block := fl.layoutBlock(out); block != "" {
 		out = strings.Replace(out, "END_FBD\n", "END_FBD\n"+block, 1)
 	}
-	return []byte(out)
-}
-
-// inlineParent is the diagram id an inline call's block feeds, and which
-// argument row it is: b:w.MUL_01.0 feeds b:w.MUL_01 (row 0), b:c.Scaled
-// the coil c:Scaled, b:f.HoldTmr.PT the instance f:HoldTmr.
-func inlineParent(id string) (string, int) {
-	switch {
-	case strings.HasPrefix(id, "b:c."):
-		return "c:" + strings.TrimPrefix(id, "b:c."), 0
-	case strings.HasPrefix(id, "b:f."):
-		rest := strings.TrimPrefix(id, "b:f.")
-		if i := strings.LastIndexByte(rest, '.'); i > 0 {
-			return "f:" + rest[:i], 0
-		}
-	case strings.HasPrefix(id, "b:w."):
-		rest := strings.TrimPrefix(id, "b:w.")
-		if i := strings.LastIndexByte(rest, '.'); i > 0 {
-			row := 0
-			fmt.Sscan(rest[i+1:], &row)
-			return "b:w." + rest[:i], row
-		}
+	for _, why := range fl.merged {
+		im.proj.note(fl.rt.sc.owner, -1, "layout-merged", why)
 	}
-	return "", 0
+	return []byte(out)
 }
 
 // layoutBlock is the routine's drawing as a relative @layout block
@@ -1338,57 +1340,161 @@ func inlineParent(id string) (string, int) {
 // shows the sheets Studio users know and the writer gives the same
 // positions back. Blocks, instances, coils and connectors are keyed by
 // the ids their lines draw as — kept even where the netlist draws no box
-// (an inline NOT, a connector), for the writer. Each IRef or ICon is
-// keyed by the chip the model draws for that read, matched by network
-// and label in netlist order. (A refused sheet is a comment: it draws
-// nothing, so nothing of it is placed.)
+// (an inline NOT, a connector), for the writer. (A refused sheet is a
+// comment: it draws nothing, so nothing of it is placed.)
+//
+// A chip is one box per tag per network (lang/fbd), so it is matched to
+// the reads written on the lines its wires come from, and takes the
+// first one's IRef or ICon position. One IRef read by two networks is
+// two chips at its one position: the writer (chips of one label at one
+// position are one IRef) gives the one IRef back. Two IRefs of one tag
+// read in one network are one chip: the first read's position wins and
+// the other's wire is drawn on it, and so are the wires of a second ORef
+// to a tag (one coil per tag). Each such wire is in fl.merged: the file
+// does not give Studio's drawing back, and the import says so.
 func (fl *fbdLowering) layoutBlock(src string) string {
 	entries := map[string][2]int{}
+	owner := map[string]*l5x.FBDElement{}
 	for _, n := range fl.nets {
 		for _, s := range n.stmts {
-			if s.id != "" && s.el != nil {
-				entries[s.id] = [2]int{s.el.X, s.el.Y}
-			}
-		}
-	}
-	if m, err := fbd.Graph(src); err == nil {
-		for _, n := range m.Nodes {
-			if n.Kind != "input" || n.Ghost {
+			if s.id == "" || s.el == nil {
 				continue
 			}
-			si := n.Net - 1
-			if n.Net == 0 {
-				si = 0
-			}
-			if si < 0 || si >= len(fl.nets) {
-				continue
-			}
-			for _, u := range fl.chips[si] {
-				if !u.used && (u.labels[0] == n.Label || u.labels[1] == n.Label) {
-					u.used = true
-					entries[n.ID] = [2]int{u.el.X, u.el.Y}
-					break
+			if first := owner[s.id]; first != nil {
+				if first != s.el {
+					fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per %s)",
+						s.el.Kind, elementName(s.el), s.el.X, s.el.Y, first.X, first.Y, s.id))
 				}
+				continue
+			}
+			owner[s.id] = s.el
+			entries[s.id] = [2]int{s.el.X, s.el.Y}
+		}
+	}
+	m, err := fbd.Graph(src)
+	if err != nil {
+		return layoutText(entries)
+	}
+	// The lines each node's wires out are written on — the argument's, a
+	// NOT's riding a wire, the named wire's definition — and the node each
+	// one feeds (an inline call's parent).
+	wireLine := map[string]int{}
+	for _, n := range fl.nets {
+		for _, s := range n.stmts {
+			if s.wire != "" {
+				wireLine[s.wire] = s.line
 			}
 		}
 	}
-	if m, err := fbd.Graph(src); err == nil {
-		// A conversion the import wrote inline (DINT_TO_REAL(Count)) has
-		// no Studio element: it sits just left of what it feeds, a row per
-		// argument, rather than wherever auto layout would put it.
-		for _, n := range m.Nodes {
-			if n.Kind != "block" {
+	lines := map[string]map[int]bool{}
+	feeds := map[string]string{}
+	for _, e := range m.Edges {
+		if lines[e.From] == nil {
+			lines[e.From] = map[int]bool{}
+		}
+		for _, sp := range []*fbd.Span{e.Arg, e.Not, e.Inner} {
+			if sp != nil {
+				lines[e.From][sp.Line] = true
+			}
+		}
+		if l, ok := wireLine[e.Wire]; ok {
+			lines[e.From][l] = true
+		}
+		if _, ok := feeds[e.From]; !ok {
+			feeds[e.From] = e.To
+		}
+	}
+	for _, n := range m.Nodes {
+		if n.Kind != "input" || n.Ghost {
+			continue
+		}
+		si := n.Net - 1
+		if n.Net == 0 && len(fl.nets) == 1 {
+			si = 0
+		}
+		if si < 0 || si >= len(fl.nets) {
+			continue
+		}
+		var first *chipUse
+		for _, u := range fl.chips[si] {
+			if !u.labelled(n.Label) || !fl.readOn(si, u, lines[n.ID]) {
 				continue
 			}
-			if _, placed := entries[n.ID]; placed {
-				continue
-			}
-			parent, row := inlineParent(n.ID)
-			if xy, ok := entries[parent]; ok && parent != "" {
-				entries[n.ID] = [2]int{xy[0] - 130, xy[1] + 30*row}
+			if first == nil {
+				first = u
+				entries[n.ID] = [2]int{u.el.X, u.el.Y}
+			} else if u.el != first.el {
+				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
+					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y))
 			}
 		}
 	}
+	// A conversion the import wrote inline (DINT_TO_REAL(Count)) has no
+	// Studio element: it sits just left of what it feeds, a row per
+	// argument, rather than wherever auto layout would put it — and a
+	// conversion inside one left of that, whatever the node order.
+	var place func(id string, depth int) bool
+	place = func(id string, depth int) bool {
+		if _, ok := entries[id]; ok {
+			return true
+		}
+		parent, ok := feeds[id]
+		if !ok || depth > 16 || !place(parent, depth+1) {
+			return false
+		}
+		xy := entries[parent]
+		entries[id] = [2]int{xy[0] - 130, xy[1] + 30*argRow(id)}
+		return true
+	}
+	for _, n := range m.Nodes {
+		if n.Kind == "block" {
+			place(n.ID, 0)
+		}
+	}
+	return layoutText(entries)
+}
+
+// labelled says whether the netlist may draw the read as a chip labelled
+// label.
+func (u *chipUse) labelled(label string) bool {
+	return u.labels[0] == label || u.labels[1] == label
+}
+
+// readOn says whether the read is written on one of lines (a chip's
+// wires'), in its sheet.
+func (fl *fbdLowering) readOn(si int, u *chipUse, lines map[int]bool) bool {
+	for k := u.lo; k < u.hi && k < len(fl.nets[si].stmts); k++ {
+		if lines[fl.nets[si].stmts[k].line] {
+			return true
+		}
+	}
+	return false
+}
+
+// argRow is the argument an inline call's block is in its parent, from
+// its id's last part (b:w.MUL_01.1 is the second): 0 when it names a pin.
+func argRow(id string) int {
+	i := strings.LastIndexByte(id, '.')
+	if i < 0 {
+		return 0
+	}
+	row, err := strconv.Atoi(id[i+1:])
+	if err != nil {
+		return 0
+	}
+	return row
+}
+
+// elementName is how the report names an element: its operand, or a
+// connector's name.
+func elementName(el *l5x.FBDElement) string {
+	if el.Operand != "" {
+		return el.Operand
+	}
+	return el.Name
+}
+
+func layoutText(entries map[string][2]int) string {
 	if len(entries) == 0 {
 		return ""
 	}
