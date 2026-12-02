@@ -34,6 +34,8 @@ running Logix PLC. No Rockwell software is involved; this is the same
 EtherNet/IP driver ` + "`naut run`" + ` uses.
 
 Point the extension at it with the nautilus.runtimeUrl setting.
+Its address in a browser shows the gateway's status: the controller, the
+poll rate, the last poll's age and read latency (not the controller's scan).
 
 A write from the editor goes to the controller, and the value you then see
 is what the next poll read back. Program endpoints answer honestly: there is
