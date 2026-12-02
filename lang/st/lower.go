@@ -152,6 +152,7 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	}
 
 	l := newLowerer(prog, combined)
+	l.isProgram = prog.Name != ""
 	l.userFuncs = combinedFuncs
 	l.implicitGlobals = opts.ImplicitGlobals
 	l.tagTypes = opts.TagTypes
@@ -221,6 +222,9 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	}
 	body, err := l.lowerStmts(prog.Statements)
 	if err != nil {
+		return nil, err
+	}
+	if err := l.checkInstUses(); err != nil {
 		return nil, err
 	}
 	l.irProg.Body = body
@@ -381,6 +385,9 @@ func lowerFBBody(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer) error {
 	if err != nil {
 		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
 	}
+	if err := sub.checkInstUses(); err != nil {
+		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
+	}
 	sub.irProg.Body = stmts
 	bodyIR := sub.irProg
 
@@ -500,6 +507,9 @@ func lowerFuncBody(decl *FunctionDecl, def *ir.FuncDef, env *lowerer) error {
 	if err != nil {
 		return fmt.Errorf("FUNCTION %s: %w", decl.Name, err)
 	}
+	if err := sub.checkInstUses(); err != nil {
+		return fmt.Errorf("FUNCTION %s: %w", decl.Name, err)
+	}
 	sub.irProg.Body = stmts
 	bodyIR := sub.irProg
 	// Every local of a FUNCTION — VAR_TEMP included — is already
@@ -613,6 +623,12 @@ type lowerer struct {
 	// enums are the enumerated types in scope, for resolving an unqualified
 	// member name (Run for Mode#Run) — see lowerEnumMember.
 	enums []*ir.Type
+	// isProgram marks the lowerer of the file's PROGRAM (not a block's or
+	// a FUNCTION's body): only a PROGRAM may call a global block instance.
+	// instUses are this POU's member accesses on global block instances,
+	// checked once its body is lowered (globalinst.go).
+	isProgram bool
+	instUses  []instUse
 	// hint is the type the expression being lowered is expected to have
 	// (an assignment's target, the other side of a comparison, a CASE
 	// selector): it settles an unqualified enumeration member that two
@@ -1552,6 +1568,12 @@ func (l *lowerer) canonical(t *ir.Type) *ir.Type {
 		if own, _, ok := ir.Lookup(l.types, t.Enum.Name); ok && own.Enum != nil && ir.SameShape(own, t) {
 			return own
 		}
+	case t.Kind == ir.TypeFB && t.FB == nil && t.Name != "":
+		// A tag's type: naming a project block (st.InstanceTypeName): the
+		// block this source compiles.
+		if own, err := l.resolveType(&NamedType{Name: t.Name}); err == nil && own.Kind == ir.TypeFB && own.FB != nil {
+			return own
+		}
 	case t.Kind == ir.TypeArray:
 		if elem := l.canonical(t.Elem); elem != t.Elem {
 			c := *t
@@ -1860,7 +1882,7 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 			return nil, fmt.Errorf("call target is a %s, not a function-block instance", lv.ExprType())
 		}
 		if g, isGlobal := rootRef(lv).(*ir.GlobalRef); isGlobal {
-			return nil, fmt.Errorf("FB instance %s must be a local variable, not VAR_GLOBAL", g.Name)
+			return nil, fmt.Errorf("%s: a block inside a tag is called only as the whole tag (call %s itself from one program)", exprLabel(n.Call.Callee), g.Name)
 		}
 		def = lv.ExprType().FB
 		instance = lv
@@ -1872,11 +1894,26 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 		if sym.typ == nil || sym.typ.Kind != ir.TypeFB {
 			return nil, fmt.Errorf("%q is not a function-block instance (declare e.g. `t1 : TON;`)", n.Call.Name)
 		}
-		if sym.kind == ir.VarGlobal {
-			return nil, fmt.Errorf("FB instance %q must be a local variable, not VAR_GLOBAL", n.Call.Name)
-		}
 		def = sym.typ.FB
-		instanceSlot = sym.slot
+		if sym.kind == ir.VarGlobal {
+			// A global block instance (globalinst.go): the program calls
+			// the tag, and the runtime steps its private working copy.
+			if !l.isProgram {
+				return nil, errName(n.Call.Pos, n.Call.Name, fmt.Errorf("%s is a global block instance; a FUNCTION_BLOCK or FUNCTION body cannot call one yet — call it from the PROGRAM and pass values through the block's inputs", n.Call.Name))
+			}
+			g, err := l.lowerIdent(&IdentExpr{Name: n.Call.Name, Pos: n.Call.Pos})
+			if err != nil {
+				return nil, err
+			}
+			ref, ok := g.(*ir.GlobalRef)
+			if !ok {
+				return nil, fmt.Errorf("%s: a global block instance did not lower to its tag (%T)", n.Call.Name, g)
+			}
+			l.noteInstCall(ref.Name)
+			instance = ref
+		} else {
+			instanceSlot = sym.slot
+		}
 	}
 	if len(n.Call.Args) > 0 {
 		return nil, fmt.Errorf("FB call %q must use named args (IN := …, PT := …)", n.Call.Name)
@@ -1936,6 +1973,9 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 			if err != nil {
 				return nil, fmt.Errorf("FB %s arg %q: %w", def.Name, na.Name, err)
 			}
+			if err := l.noWholeInstance(v, na.Value); err != nil {
+				return nil, err
+			}
 			bindings = append(bindings, ir.FBInput{SlotIdx: idx, Value: v})
 			bindings = appendAnyType(bindings, def, na.Name, v.ExprType())
 			continue
@@ -1943,6 +1983,9 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 		v, err := l.lowerExprHint(na.Value, def.Inputs[idx].Type)
 		if err != nil {
 			return nil, fmt.Errorf("FB %s arg %q: %w", def.Name, na.Name, err)
+		}
+		if err := l.noWholeInstance(v, na.Value); err != nil {
+			return nil, err
 		}
 		// A standard block's numeric pins are generic (ANY_REAL, ANY_INT:
 		// a PID's PV takes a REAL or an LREAL); a user block's input is a
@@ -1991,6 +2034,9 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 		target, err := l.lowerLValue(ob.Target)
 		if err != nil {
 			return nil, fmt.Errorf("FB %s output %q target: %w", def.Name, ob.Name, err)
+		}
+		if err := l.noWholeInstance(target, ob.Target); err != nil {
+			return nil, err
 		}
 		// out => o stores the output into o: the same rules, in the same
 		// order and words, as o := fb.out (#782, #1378: a REAL output into
@@ -2063,7 +2109,14 @@ func (l *lowerer) lowerInOutArg(def *ir.FBDef, na NamedArg) (ir.LValue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("FB %s VAR_IN_OUT %q: %w", def.Name, na.Name, err)
 	}
+	if err := l.noWholeInstance(lowered, na.Value); err != nil {
+		return nil, err
+	}
 	lv, ok := lowered.(ir.LValue)
+	if ok {
+		// Bound to a member of a global instance, the pin writes it back.
+		l.noteInstWrite(lv, nodePos(na.Value))
+	}
 	if !ok {
 		return nil, fmt.Errorf("FB %s VAR_IN_OUT %q needs a variable to write back to, "+
 			"got an expression — pass a variable, struct field, array element, or VAR_EXTERNAL tag",
@@ -2085,6 +2138,12 @@ func (l *lowerer) lowerAssign(a *AssignStmt) (ir.Stmt, error) {
 	}
 	value, err := l.lowerExprHint(a.Value, target.ExprType())
 	if err != nil {
+		return nil, err
+	}
+	if err := l.noWholeInstance(target, a.TargetExpr); err != nil {
+		return nil, err
+	}
+	if err := l.noWholeInstance(value, a.Value); err != nil {
 		return nil, err
 	}
 	if err := realRule(target.ExprType(), value); err != nil {
@@ -2399,6 +2458,10 @@ func (l *lowerer) lowerCallExpr(n *CallExpr) (ir.Expr, error) {
 		if err != nil {
 			return nil, fmt.Errorf("function %s arg: %w", sig.Name, err)
 		}
+		// SEL(G, L, Mix1) would hand back the stored instance itself.
+		if err := l.noWholeInstance(la, a); err != nil {
+			return nil, err
+		}
 		args = append(args, la)
 		argTypes = append(argTypes, la.ExprType())
 	}
@@ -2472,6 +2535,9 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 			if err != nil {
 				return nil, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err)
 			}
+			if err := l.noWholeInstance(v, na.Value); err != nil {
+				return nil, err
+			}
 			if err := realRule(def.Inputs[idx].Type, v); err != nil {
 				return nil, errNode(na.Value, fmt.Errorf("FUNCTION %s arg %s: %w", def.Name, na.Name, err))
 			}
@@ -2501,6 +2567,9 @@ func (l *lowerer) lowerUserFuncCall(n *CallExpr, def *ir.FuncDef) (ir.Expr, erro
 			v, err := l.lowerExprHint(a, def.Inputs[i].Type)
 			if err != nil {
 				return nil, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err)
+			}
+			if err := l.noWholeInstance(v, a); err != nil {
+				return nil, err
 			}
 			if err := realRule(def.Inputs[i].Type, v); err != nil {
 				return nil, errNode(a, fmt.Errorf("FUNCTION %s arg %d: %w", def.Name, i+1, err))
@@ -2606,6 +2675,7 @@ func (l *lowerer) lowerMember(m *MemberExpr) (ir.Expr, error) {
 			return nil, errName(m.MemberPos, m.Member, fmt.Errorf("FB %s has no field %q", ot.FB.Name, m.Member))
 		}
 		all := ot.FB.AllSlots()
+		l.noteInstRead(obj, idx, m.MemberPos)
 		return &ir.MemberRef{Object: obj, FieldIdx: idx, T: all[idx].Type}, nil
 	}
 	return nil, errName(m.MemberPos, m.Member, fmt.Errorf("member access on non-struct type %s (%s.%s)", ot, exprLabel(m.Object), m.Member))
@@ -2656,6 +2726,7 @@ func (l *lowerer) lowerLValue(e Expression) (ir.LValue, error) {
 	if !ok {
 		return nil, fmt.Errorf("expression is not assignable: %T", e)
 	}
+	l.noteInstWrite(lv, nodePos(e))
 	return lv, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,6 +63,8 @@ type Program struct {
 	view    *scanView
 	exts    []string
 	extsFor *ir.Program
+	// callsFor is the prog the view's called global instances belong to.
+	callsFor *ir.Program
 
 	// written is, by ir.NameKey, every global prog writes
 	// (GlobalUses().Written), built whenever prog is set (Swap, SwapWarm,
@@ -79,6 +82,14 @@ type Program struct {
 	// img is the frame copy a pair's state stream asks for (image.go):
 	// taken at the end of a scan, outside of it encoded.
 	img imageCap
+
+	// swapCheck, set by New, refuses an online edit that would break a
+	// global block instance's rules across programs (instanceSwapCheck).
+	// swapMu, shared by a runtime's programs, holds the check and the
+	// install together, so two programs edited at once cannot each add a
+	// caller the other's check did not see.
+	swapCheck func(next *ir.Program) error
+	swapMu    *sync.Mutex
 
 	// opts is the compile context every (re)compile of this program uses:
 	// the project's tags, visible without a VAR_EXTERNAL (see TagScope).
@@ -205,11 +216,33 @@ func (p *Program) Check(src string) error {
 	p.mu.Lock()
 	opts := p.opts
 	p.mu.Unlock()
-	if _, err := lowerSource(src, opts); err != nil {
+	prog, err := lowerSource(src, opts)
+	if err != nil {
 		return err
 	}
-	_, err := p.compileExprs(src, opts)
+	if err := p.checkSwap(prog); err != nil {
+		return err
+	}
+	_, err = p.compileExprs(src, opts)
 	return err
+}
+
+// lockSwaps takes the runtime's swap lock, when New set one, and returns
+// its release.
+func (p *Program) lockSwaps() func() {
+	if p.swapMu == nil {
+		return func() {}
+	}
+	p.swapMu.Lock()
+	return p.swapMu.Unlock
+}
+
+// checkSwap is swapCheck when New set one.
+func (p *Program) checkSwap(next *ir.Program) error {
+	if p.swapCheck == nil {
+		return nil
+	}
+	return p.swapCheck(next)
 }
 
 // compileExprs is the expression stage for src, nil when this program has
@@ -238,7 +271,12 @@ func (p *Program) switchingLocked() error {
 // Swap replaces the running program with newly-compiled source, resetting the
 // retained frame. On a compile error the old program keeps running.
 func (p *Program) Swap(src string) error {
+	unlock := p.lockSwaps()
+	defer unlock()
 	prog, err := lowerSource(src, p.opts)
+	if err == nil {
+		err = p.checkSwap(prog)
+	}
 	var stage *exprStage
 	if err == nil {
 		stage, err = p.compileExprs(src, p.opts)
@@ -292,6 +330,7 @@ func (p *Program) Run(tags *Tags) error {
 	defer p.mu.Unlock()
 	if p.view == nil || p.view.store != tags {
 		p.view = newScanView(tags)
+		p.callsFor = nil
 	}
 	if p.extsFor != p.prog {
 		p.exts = p.exts[:0]
@@ -299,6 +338,10 @@ func (p *Program) Run(tags *Tags) error {
 			p.exts = append(p.exts, name)
 		}
 		p.extsFor = p.prog
+	}
+	if p.callsFor != p.prog {
+		p.view.setCalls(sortedCalls(p.prog), instanceDefs(p.prog))
+		p.callsFor = p.prog
 	}
 	p.view.snapshot(p.exts)
 	p.view.firstScan = !p.ran
@@ -334,7 +377,12 @@ type SwapReport struct {
 // or counter survives the edit. The outgoing program and frame are kept for
 // one Rollback. On a compile error the running program is untouched.
 func (p *Program) SwapWarm(src string) (SwapReport, error) {
+	unlock := p.lockSwaps()
+	defer unlock()
 	prog, err := lowerSource(src, p.opts)
+	if err == nil {
+		err = p.checkSwap(prog)
+	}
 	var stage *exprStage
 	if err == nil {
 		stage, err = p.compileExprs(src, p.opts)
@@ -369,6 +417,18 @@ func (p *Program) SwapWarm(src string) (SwapReport, error) {
 // last SwapWarm — a one-step, stateful undo. It errors when there is
 // nothing to roll back to.
 func (p *Program) Rollback() (SwapReport, error) {
+	unlock := p.lockSwaps()
+	defer unlock()
+	p.mu.Lock()
+	prev := p.prevProg
+	p.mu.Unlock()
+	if prev != nil {
+		// The program it goes back to must still keep the global instance
+		// rules with the others as they are now.
+		if err := p.checkSwap(prev); err != nil {
+			return SwapReport{}, err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.switchingLocked(); err != nil {
@@ -486,6 +546,42 @@ func (p *Program) Globals() map[string]*ir.Type {
 		return nil
 	}
 	return p.prog.GlobalsDeep()
+}
+
+// InstanceCalls lists the global block instances this program calls, by
+// the name it calls them, sorted. One program calls each (checkBindings);
+// the scan steps a private working copy of each (globalinst.go).
+func (p *Program) InstanceCalls() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.prog == nil {
+		return nil
+	}
+	return sortedCalls(p.prog)
+}
+
+// instanceDefs is the block each global instance the program calls is
+// compiled as, by the name it calls it.
+func instanceDefs(prog *ir.Program) map[string]*ir.FBDef {
+	out := map[string]*ir.FBDef{}
+	if len(prog.GlobalInstanceCalls) == 0 {
+		return out
+	}
+	for name, t := range prog.Globals {
+		if prog.GlobalInstanceCalls[name] && t != nil && t.Kind == ir.TypeFB {
+			out[name] = t.FB
+		}
+	}
+	return out
+}
+
+func sortedCalls(prog *ir.Program) []string {
+	out := make([]string, 0, len(prog.GlobalInstanceCalls))
+	for n := range prog.GlobalInstanceCalls {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // BindingConflicts reports each tag two of this program's POUs declare

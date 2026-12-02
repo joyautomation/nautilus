@@ -45,9 +45,22 @@ func SameShape(a, b *Type) bool {
 		return a.ArrLen == b.ArrLen && a.ArrLoBound == b.ArrLoBound && SameShape(a.Elem, b.Elem)
 	case TypeFB:
 		if a.FB == nil || b.FB == nil {
+			// A shell (a tag's type: naming a project block before any
+			// program compiled it) carries only the block's name.
+			if an, bn := fbTypeName(a), fbTypeName(b); an != "" && bn != "" {
+				return SameName(an, bn)
+			}
 			return a.FB == b.FB
 		}
 		return SameName(a.FB.Name, b.FB.Name)
 	}
 	return a.Equal(b)
+}
+
+// fbTypeName is a block type's name: its FBDef's, else a shell's own.
+func fbTypeName(t *Type) string {
+	if t.FB != nil {
+		return t.FB.Name
+	}
+	return t.Name
 }

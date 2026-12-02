@@ -114,13 +114,13 @@ func TestResolveTypeNameRefusesFunctionBlocksInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
-		"TON":                                  "TON is a function block — an instance is program state, not a tag",
-		"Sequencer":                            "Sequencer is a function block — an instance is program state, not a tag",
-		"ARRAY[1..2] OF TON":                   "ARRAY[1..2] OF TON — TON is a function block; an instance is program state, not a tag",
-		"ARRAY[0..1] OF Sequencer":             "ARRAY[0..1] OF Sequencer — Sequencer is a function block; an instance is program state, not a tag",
-		"ARRAY[1..2] OF ARRAY[1..2] OF R_TRIG": "ARRAY[1..2] OF ARRAY[1..2] OF R_TRIG — R_TRIG is a function block; an instance is program state, not a tag",
-		"Station":                              "Station — member Delay is a TOF, a function block; an instance is program state, not a tag",
-		"ARRAY[1..2] OF Station":               "ARRAY[1..2] OF Station — member Delay is a TOF, a function block; an instance is program state, not a tag",
+		"TON":                                  "TON is a function block — a tag holds a block instance only as role: state (a global instance, called by one program)",
+		"Sequencer":                            "Sequencer is a function block — a tag holds a block instance only as role: state (a global instance, called by one program)",
+		"ARRAY[1..2] OF TON":                   "ARRAY[1..2] OF TON — TON is a function block; a tag holds one block instance, not an array of them (declare one tag per instance, or the array in the program's VAR)",
+		"ARRAY[0..1] OF Sequencer":             "ARRAY[0..1] OF Sequencer — Sequencer is a function block; a tag holds one block instance, not an array of them (declare one tag per instance, or the array in the program's VAR)",
+		"ARRAY[1..2] OF ARRAY[1..2] OF R_TRIG": "ARRAY[1..2] OF ARRAY[1..2] OF R_TRIG — R_TRIG is a function block; a tag holds one block instance, not an array of them (declare one tag per instance, or the array in the program's VAR)",
+		"Station":                              "Station — member Delay is a TOF, a function block; a tag holds one block instance, not a STRUCT with one (declare the instance as its own tag, or the STRUCT in the program's VAR)",
+		"ARRAY[1..2] OF Station":               "ARRAY[1..2] OF Station — member Delay is a TOF, a function block; a tag holds one block instance, not a STRUCT with one (declare the instance as its own tag, or the STRUCT in the program's VAR)",
 	} {
 		_, err := ResolveTypeName(name, types)
 		if err == nil || err.Error() != want {

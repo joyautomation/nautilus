@@ -34,8 +34,8 @@ import "github.com/joyautomation/nautilus/lang/ir"
 //     and setting the sign sets them (#611): the program's sign then
 //     lands with its upper bits, never beside a writer's, so the commit is
 //     in range without knowing the declared type.
-//   - A function-block instance is identity, not value: an assignment
-//     reaching into one commits that whole subtree, as before.
+//   - A pin of a global block instance (globalinst.go) is a member like
+//     any other: a program writing one input lands that input only.
 //
 // Cost. Recording a member write walks the path once (no allocation once a
 // tag's mask exists: masks live across scans). At commit, a tag nobody else
@@ -74,9 +74,14 @@ func (m *writeMask) mark(v ir.Value, path ir.MemberPath) {
 			elems = cur.Fld
 		case !field && cur.Kind == ir.TypeArray:
 			elems = cur.Arr
+		case field && cur.Kind == ir.TypeFB && cur.FB != nil:
+			// A pin of a global block instance (globalinst.go): a
+			// program that is not its caller writes its inputs, and only
+			// those land.
+			elems = cur.FB.Slots
 		default:
-			// A function-block pin, or a shape this walk does not model:
-			// the whole subtree is the program's.
+			// A shape this walk does not model: the whole subtree is the
+			// program's.
 			n.all = true
 			return
 		}
@@ -151,6 +156,19 @@ func (m *writeMask) merge(base, src ir.Value) ir.Value {
 				out.Fld[i] = k.merge(base.Fld[i], src.Fld[i])
 			}
 		}
+		return out
+	case src.Kind == ir.TypeFB && base.Kind == ir.TypeFB && src.FB != nil && base.FB != nil &&
+		base.FB.Def != nil && src.FB.Def != nil && ir.SameName(base.FB.Def.Name, src.FB.Def.Name) &&
+		len(base.FB.Slots) == len(src.FB.Slots) && len(m.kids) == len(src.FB.Slots):
+		inst := &ir.FBInstance{Def: base.FB.Def, Slots: make([]ir.Value, len(base.FB.Slots))}
+		copy(inst.Slots, base.FB.Slots)
+		for i := range m.kids {
+			if k := &m.kids[i]; k.marked() {
+				inst.Slots[i] = k.merge(base.FB.Slots[i], src.FB.Slots[i])
+			}
+		}
+		out := base
+		out.FB = inst
 		return out
 	case src.Kind == ir.TypeArray && base.Kind == ir.TypeArray &&
 		len(base.Arr) == len(src.Arr) && len(m.kids) == len(src.Arr):
