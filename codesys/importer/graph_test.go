@@ -208,3 +208,100 @@ func TestFBDInstanceNotDeclaredInTheInterface(t *testing.T) {
 		t.Errorf("missing the declaring call in:\n%s", got)
 	}
 }
+
+func TestLadderEdgeCoilsAndTheirRefusals(t *testing.T) {
+	body := rail(1) + coil(2, []int{1}, "Y1", `storage="none" edge="rising"`, 0) + coil(3, []int{1}, "Y2", `edge="falling"`, 10)
+	_, got := importGraph(t, "LD", body)
+	for _, want := range []string{"( P Y1 )", "( N Y2 )"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	p, _ := importGraph(t, "LD", rail(1)+coil(2, []int{1}, "Y1", `storage="set" edge="rising"`, 0))
+	if !noteWith(p, "G", "pou", `a coil (Y1) with storage "set" and edge "rising" is not supported`) {
+		t.Errorf("set+edge coil not refused: %v", p.Notes)
+	}
+}
+
+func TestLadderContactsMustBeVariables(t *testing.T) {
+	p, _ := importGraph(t, "LD", rail(1)+contact(2, 1, "A AND B", `negated="true" edge="none"`, 0)+coil(3, []int{2}, "Y1", `storage="none"`, 0))
+	if p.Imported != 0 || !noteWith(p, "G", "pou", `a contact: "A AND B" is an expression, not a variable`) {
+		t.Errorf("imported %d; %v", p.Imported, p.Notes)
+	}
+	// Members and elements are variables.
+	_, got := importGraph(t, "LD", rail(1)+contact(2, 1, "T1.Q", `edge="none"`, 0)+contact(3, 2, "Arr[2]", `edge="none"`, 0)+coil(4, []int{3}, "Y1", `storage="none"`, 0))
+	if !strings.Contains(got, "T1.Q Arr[2] ( Y1 )") {
+		t.Errorf("accessors:\n%s", got)
+	}
+}
+
+func TestLadderParallelsOfDifferentDepth(t *testing.T) {
+	// A B in series, in parallel with A alone: [ A B | A ].
+	body := rail(1) + contact(2, 1, "A", `edge="none"`, 0) + contact(3, 2, "B", `edge="none"`, 0) +
+		coil(4, []int{3, 2}, "Y1", `storage="none"`, 0)
+	_, got := importGraph(t, "LD", body)
+	if !strings.Contains(got, "[ A B | A ] ( Y1 )") {
+		t.Errorf("different-depth parallel:\n%s", got)
+	}
+	// Nested: [ A | [ B | C ] ] flattens to its three legs' order.
+	body = rail(1) + contact(2, 1, "A", `edge="none"`, 0) + contact(3, 1, "B", `edge="none"`, 10) + contact(4, 1, "C", `edge="none"`, 20) +
+		contact(5, 3, "A", `edge="none"`, 10) + coil(6, []int{2, 5, 4}, "Y1", `storage="none"`, 0)
+	_, got = importGraph(t, "LD", body)
+	if !strings.Contains(got, "[ A | B A | C ] ( Y1 )") {
+		t.Errorf("legs:\n%s", got)
+	}
+}
+
+func TestFBDNegationOnVariablesAndPins(t *testing.T) {
+	// inVariable negated, a negated output pin of a function and of a block.
+	body := `<inVariable localId="1" negated="true"><position x="0" y="0"/><connectionPointOut><expression>A</expression></connectionPointOut><expression>A</expression></inVariable>` +
+		outVar(2, 1, "", "Y1", 1) +
+		`<block localId="3" typeName="GT"><position x="1" y="2"/><inputVariables><variable formalParameter="IN1"><connectionPointIn><expression>X</expression></connectionPointIn></variable><variable formalParameter="IN2"><connectionPointIn><expression>1.0</expression></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT" negated="true"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>` +
+		outVar(4, 3, "OUT", "Y2", 2) +
+		`<block localId="5" typeName="TON" instanceName="T1"><position x="1" y="3"/><inputVariables><variable formalParameter="IN"><connectionPointIn><expression>A</expression></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="Q" negated="true"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>` +
+		outVar(6, 5, "Q", "Y3", 3)
+	_, got := importGraph(t, "FBD", body)
+	for _, want := range []string{"Y1 := NOT(A)", "Y2 := NOT(GT(X, 1.0))", "Y3 := NOT(T1.Q)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestFBDRefusalsFoundInReview(t *testing.T) {
+	fn := func(unwired string) string {
+		return `<inVariable localId="1"><position x="0" y="0"/><connectionPointOut><expression>X</expression></connectionPointOut><expression>X</expression></inVariable>` +
+			`<block localId="2" typeName="LIMIT"><position x="1" y="1"/><inputVariables>` + unwired + `<variable formalParameter="IN"><connectionPointIn><connection refLocalId="1"/></connectionPointIn></variable><variable formalParameter="MX"><connectionPointIn><expression>9.0</expression></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>` +
+			outVar(3, 2, "OUT", "Z", 1)
+	}
+	for name, c := range map[string]struct{ body, want string }{
+		"unwired function pin":  {fn(`<variable formalParameter="MN"/>`), "the function LIMIT has an unwired input (MN)"},
+		"operator expression":   {inVar(1, "X * 2.0 + Z") + outVar(2, 1, "", "Z", 1), "the operator expression"},
+		"negated outVariable":   {inVar(1, "A") + `<outVariable localId="2" negated="true"><position x="1" y="1"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><expression>Y1</expression></outVariable>`, "a negated or latching output variable"},
+		"latching outVariable":  {inVar(1, "A") + `<outVariable localId="2" storage="set"><position x="1" y="1"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><expression>Y1</expression></outVariable>`, "a negated or latching output variable"},
+		"output not a variable": {inVar(1, "A") + outVar(2, 1, "", "Y1 + 1", 1), "an output variable: \"Y1 + 1\" is an expression"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _ := importGraph(t, "FBD", c.body)
+			if p.Imported != 0 || !noteWith(p, "G", "pou", c.want) {
+				t.Errorf("imported %d; notes %v; want %q", p.Imported, p.Notes, c.want)
+			}
+		})
+	}
+}
+
+func TestFBDUnreadFunctionIsNoted(t *testing.T) {
+	body := inVar(1, "A") + outVar(2, 1, "", "Y1", 1) +
+		`<block localId="3" typeName="NOT"><position x="1" y="9"/><inputVariables><variable formalParameter="IN"><connectionPointIn><connection refLocalId="1"/></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>`
+	p, _ := importGraph(t, "FBD", body)
+	if !noteWith(p, "G", "pou", "the function NOT at element 3 is not read by anything") {
+		t.Errorf("notes: %v", p.Notes)
+	}
+	// A function something reads is not reported, wherever it sits in the file.
+	p, _ = importGraph(t, "FBD", `<block localId="3" typeName="NOT"><position x="1" y="9"/><inputVariables><variable formalParameter="IN"><connectionPointIn><connection refLocalId="1"/></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>`+inVar(1, "A")+outVar(2, 3, "OUT", "Y1", 1))
+	for _, n := range p.Notes {
+		if strings.Contains(n.Text, "not read by anything") {
+			t.Errorf("a read function was reported: %v", n)
+		}
+	}
+}

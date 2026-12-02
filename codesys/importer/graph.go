@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/plcopen"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // graphBody converts a PLCopen LD or FBD body to nautilus's text form. ok is
@@ -33,13 +35,22 @@ func (im *importer) graphBody(p plcopen.POU, locals map[string]bool) (string, er
 // validateGraphical runs the language's own transpiler over a converted POU,
 // so a text it cannot read never reaches the project.
 func validateGraphical(lang, src string) error {
+	var out string
 	var err error
 	switch lang {
 	case "LD":
-		_, err = ld.Transpile(src)
+		// Ladder transpiles to an FBD netlist, which transpiles to ST.
+		if out, err = ld.Transpile(src); err == nil {
+			out, err = fbd.Transpile(out)
+		}
 	case "FBD":
-		_, err = fbd.Transpile(src)
+		out, err = fbd.Transpile(src)
 	}
+	if err != nil {
+		return err
+	}
+	// The transpiled ST is what the compiler reads next.
+	_, err = st.Parse(out)
 	return err
 }
 
@@ -48,6 +59,35 @@ type graph struct {
 	nodes  map[int]*plcopen.Node
 	locals map[string]bool
 	owner  string
+	// read marks the blocks some wire reads, so an unread function is noted.
+	read map[int]bool
+}
+
+var (
+	accessorRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*|\[[A-Za-z0-9_.,+\- ]+\])*$`)
+	literalRE  = regexp.MustCompile(`^(?i:(TRUE|FALSE)|[-+]?[0-9][0-9_]*(\.[0-9_]+)?([eE][-+]?[0-9]+)?|[0-9]+#[0-9A-Fa-f_]+|[A-Za-z_]+#[-+]?[0-9A-Za-z_.:]+|'([^'$]|\$.)*'|"([^"$]|\$.)*")$`)
+)
+
+// accessor is a variable, a member or an element: what a contact, a coil or
+// an output variable can name. Anything with an operator is not one.
+func (g *graph) accessor(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !accessorRE.MatchString(s) {
+		return "", fmt.Errorf("%q is an expression, not a variable: write it as blocks, or as ST", s)
+	}
+	return g.text(s), nil
+}
+
+// operand is an accessor or a literal: what an FBD wire can carry as a chip.
+func (g *graph) operand(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if literalRE.MatchString(s) {
+		return s, nil
+	}
+	if !accessorRE.MatchString(s) {
+		return "", fmt.Errorf("the operator expression %q is not supported yet: write it as function blocks, or as ST", s)
+	}
+	return g.text(s), nil
 }
 
 func (g *graph) text(s string) string {
@@ -153,7 +193,7 @@ func (g *graph) ladder(nodes []plcopen.Node) (string, error) {
 			return "", err
 		}
 		coil, err := g.coil(c)
-		target := g.text(c.Variable)
+		target := strings.TrimSpace(c.Variable)
 		if err != nil {
 			return "", err
 		}
@@ -168,28 +208,33 @@ func (g *graph) ladder(nodes []plcopen.Node) (string, error) {
 }
 
 func (g *graph) coil(c *plcopen.Node) (string, error) {
-	v := g.text(c.Variable)
-	if v == "" {
-		return "", fmt.Errorf("a coil with no variable")
+	v, err := g.accessor(c.Variable)
+	if err != nil {
+		return "", fmt.Errorf("a coil: %v", err)
 	}
 	if c.Attrs["negated"] == "true" {
 		return "", fmt.Errorf("a negated coil (%s) is not supported yet", v)
 	}
-	switch c.Attrs["storage"] {
-	case "", "none":
-		return "( " + v + " )", nil
-	case "set":
-		return "( S " + v + " )", nil
-	case "reset":
-		return "( R " + v + " )", nil
+	storage, edge := strings.ToLower(c.Attrs["storage"]), strings.ToLower(c.Attrs["edge"])
+	if storage == "none" {
+		storage = ""
 	}
-	switch c.Attrs["edge"] {
-	case "rising":
+	if edge == "none" {
+		edge = ""
+	}
+	switch {
+	case storage == "" && edge == "":
+		return "( " + v + " )", nil
+	case storage == "set" && edge == "":
+		return "( S " + v + " )", nil
+	case storage == "reset" && edge == "":
+		return "( R " + v + " )", nil
+	case storage == "" && edge == "rising":
 		return "( P " + v + " )", nil
-	case "falling":
+	case storage == "" && edge == "falling":
 		return "( N " + v + " )", nil
 	}
-	return "", fmt.Errorf("a %s coil (%s) is not supported", c.Attrs["storage"], v)
+	return "", fmt.Errorf("a coil (%s) with storage %q and edge %q is not supported", v, storage, edge)
 }
 
 // power is the condition that reaches n's input: its connections OR together.
@@ -227,11 +272,11 @@ func (g *graph) output(n *plcopen.Node, seen map[int]bool) (*term, error) {
 		if err != nil {
 			return nil, err
 		}
-		v := g.text(n.Variable)
-		if v == "" {
-			return nil, fmt.Errorf("a contact with no variable")
+		v, err := g.accessor(n.Variable)
+		if err != nil {
+			return nil, fmt.Errorf("a contact: %v", err)
 		}
-		neg, edge := n.Attrs["negated"] == "true", n.Attrs["edge"]
+		neg, edge := n.Attrs["negated"] == "true", strings.ToLower(n.Attrs["edge"])
 		switch {
 		case edge == "rising" && !neg:
 			v = "+" + v
@@ -258,7 +303,8 @@ type stmt struct {
 
 func (g *graph) fbd(nodes []plcopen.Node) (string, error) {
 	var stmts []stmt
-	used := map[int]bool{} // blocks something reads or that is an instance
+	var funcs []*plcopen.Node
+	g.read = map[int]bool{}
 	order := func(n *plcopen.Node) int {
 		if v, err := strconv.Atoi(n.Attrs["executionOrderId"]); err == nil {
 			return v
@@ -279,11 +325,18 @@ func (g *graph) fbd(nodes []plcopen.Node) (string, error) {
 			if len(n.In) == 0 {
 				return "", fmt.Errorf("an output variable (%s) is connected to nothing", n.Expression)
 			}
+			if n.Attrs["negated"] == "true" || (strings.ToLower(n.Attrs["storage"]) != "" && strings.ToLower(n.Attrs["storage"]) != "none") {
+				return "", fmt.Errorf("a negated or latching output variable (%s) is not supported yet", n.Expression)
+			}
+			target, err := g.accessor(n.Expression)
+			if err != nil {
+				return "", fmt.Errorf("an output variable: %v", err)
+			}
 			e, err := g.source(n.In[0], 0)
 			if err != nil {
 				return "", err
 			}
-			stmts = append(stmts, stmt{order(n), n.Y, n.X, n.LocalID, g.text(n.Expression) + " := " + e})
+			stmts = append(stmts, stmt{order(n), n.Y, n.X, n.LocalID, target + " := " + e})
 		case "block":
 			if n.Attrs["instanceName"] != "" {
 				text, err := g.instance(n)
@@ -291,12 +344,18 @@ func (g *graph) fbd(nodes []plcopen.Node) (string, error) {
 					return "", err
 				}
 				stmts = append(stmts, stmt{order(n), n.Y, n.X, n.LocalID, text})
-				used[n.LocalID] = true
+			} else {
+				funcs = append(funcs, n)
 			}
 		}
 	}
 	if len(stmts) == 0 {
 		return "", fmt.Errorf("a diagram that writes nothing")
+	}
+	for _, n := range funcs {
+		if !g.read[n.LocalID] {
+			g.im.p.note(g.owner, "pou", "the function %s at element %d is not read by anything and was left out", n.Attrs["typeName"], n.LocalID)
+		}
 	}
 	sort.SliceStable(stmts, func(a, b int) bool {
 		x, y := stmts[a], stmts[b]
@@ -355,7 +414,10 @@ func (g *graph) pin(p plcopen.Pin) (string, bool, error) {
 			return "", false, err
 		}
 	case strings.TrimSpace(p.InExpression) != "":
-		e = g.text(p.InExpression)
+		var err error
+		if e, err = g.operand(p.InExpression); err != nil {
+			return "", false, err
+		}
 	default:
 		return "", false, nil
 	}
@@ -376,7 +438,14 @@ func (g *graph) source(c plcopen.Connection, depth int) (string, error) {
 	}
 	switch n.Kind {
 	case "inVariable":
-		return g.text(n.Expression), nil
+		e, err := g.operand(n.Expression)
+		if err != nil {
+			return "", err
+		}
+		if n.Attrs["negated"] == "true" {
+			e = "NOT(" + e + ")"
+		}
+		return e, nil
 	case "continuation":
 		name := n.Attrs["name"]
 		for _, o := range g.nodes {
@@ -386,7 +455,17 @@ func (g *graph) source(c plcopen.Connection, depth int) (string, error) {
 		}
 		return "", fmt.Errorf("the continuation %q has no connector", name)
 	case "block":
-		return g.blockOutput(n, c.FormalParameter, depth)
+		g.read[n.LocalID] = true
+		e, err := g.blockOutput(n, c.FormalParameter, depth)
+		if err != nil {
+			return "", err
+		}
+		for _, o := range n.Outputs {
+			if (c.FormalParameter == o.FormalParameter || (c.FormalParameter == "" && len(n.Outputs) == 1)) && o.Negated == "true" {
+				e = "NOT(" + e + ")"
+			}
+		}
+		return e, nil
 	}
 	return "", fmt.Errorf("%s feeding a function block diagram is not supported", n.Kind)
 }
@@ -407,24 +486,15 @@ func (g *graph) blockOutput(n *plcopen.Node, pin string, depth int) (string, err
 		return "", fmt.Errorf("the function %s has more than one output, which is not supported", n.Attrs["typeName"])
 	}
 	var args []string
-	named := false
 	for _, p := range n.Inputs {
 		e, ok, err := g.pin(p)
 		if err != nil {
 			return "", err
 		}
 		if !ok {
-			named = true
-			continue
+			return "", fmt.Errorf("the function %s has an unwired input (%s)", n.Attrs["typeName"], p.FormalParameter)
 		}
-		args = append(args, p.FormalParameter+" := "+e)
-	}
-	if !named {
-		args = args[:0]
-		for _, p := range n.Inputs {
-			e, _, _ := g.pin(p)
-			args = append(args, e)
-		}
+		args = append(args, e)
 	}
 	return n.Attrs["typeName"] + "(" + strings.Join(args, ", ") + ")", nil
 }

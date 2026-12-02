@@ -143,3 +143,54 @@ func TestCodesysImportOfLadderAndFBDChecks(t *testing.T) {
 		t.Fatalf("naut check on the imported ladder and FBD exit %d:\n%s", code, chk)
 	}
 }
+
+// Ladder and FBD shapes beyond the fixture: what the converter writes has to
+// pass the real compiler, not only the transpilers.
+func TestCodesysImportOfRichLadderAndFBDChecks(t *testing.T) {
+	const doc = `<project xmlns="http://www.plcopen.org/xml/tc6_0201"><contentHeader name="Rich"/><types><dataTypes/><pous>
+<pou name="L" pouType="program"><interface><localVars>
+<variable name="A"><type><BOOL/></type></variable><variable name="B"><type><BOOL/></type></variable><variable name="C"><type><BOOL/></type></variable>
+<variable name="Y1"><type><BOOL/></type></variable><variable name="Y2"><type><BOOL/></type></variable><variable name="Y3"><type><BOOL/></type></variable><variable name="Y4"><type><BOOL/></type></variable>
+</localVars></interface><body><LD>
+<leftPowerRail localId="1"><position x="0" y="0"/><connectionPointOut/></leftPowerRail>
+<contact localId="2" edge="none"><position x="1" y="0"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><variable>A</variable></contact>
+<contact localId="3" negated="true" edge="none"><position x="1" y="10"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><variable>B</variable></contact>
+<contact localId="4" edge="rising"><position x="2" y="0"/><connectionPointIn><connection refLocalId="2"/></connectionPointIn><variable>C</variable></contact>
+<coil localId="5" storage="none"><position x="9" y="0"/><connectionPointIn><connection refLocalId="2"/><connection refLocalId="3"/></connectionPointIn><variable>Y1</variable></coil>
+<coil localId="6" storage="set"><position x="9" y="20"/><connectionPointIn><connection refLocalId="4"/></connectionPointIn><variable>Y2</variable></coil>
+<coil localId="7" storage="reset"><position x="9" y="30"/><connectionPointIn><connection refLocalId="3"/></connectionPointIn><variable>Y2</variable></coil>
+<coil localId="8" edge="rising"><position x="9" y="40"/><connectionPointIn><connection refLocalId="4"/></connectionPointIn><variable>Y3</variable></coil>
+</LD></body></pou>
+<pou name="F" pouType="program"><interface><localVars>
+<variable name="X"><type><REAL/></type></variable><variable name="Z"><type><REAL/></type></variable><variable name="S"><type><BOOL/></type></variable><variable name="K"><type><BOOL/></type></variable>
+<variable name="T1"><type><derived name="TON"/></type></variable>
+</localVars></interface><body><FBD>
+<inVariable localId="1"><position x="0" y="0"/><connectionPointOut><expression>X</expression></connectionPointOut><expression>X</expression></inVariable>
+<inVariable localId="2" negated="true"><position x="0" y="1"/><connectionPointOut><expression>S</expression></connectionPointOut><expression>S</expression></inVariable>
+<block localId="3" typeName="LIMIT"><position x="1" y="0"/><inputVariables>
+<variable formalParameter="MN"><connectionPointIn><expression>0.0</expression></connectionPointIn></variable>
+<variable formalParameter="IN"><connectionPointIn><connection refLocalId="1"/></connectionPointIn></variable>
+<variable formalParameter="MX"><connectionPointIn><expression>100.0</expression></connectionPointIn></variable>
+</inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>
+<outVariable localId="4"><position x="9" y="0"/><connectionPointIn><connection refLocalId="3" formalParameter="OUT"/></connectionPointIn><expression>Z</expression></outVariable>
+<block localId="5" typeName="TON" instanceName="T1"><position x="1" y="5"/><inputVariables>
+<variable formalParameter="IN"><connectionPointIn><connection refLocalId="2"/></connectionPointIn></variable>
+<variable formalParameter="PT"><connectionPointIn><expression>T#1s</expression></connectionPointIn></variable>
+</inputVariables><inOutVariables/><outputVariables><variable formalParameter="Q" negated="true"><connectionPointOut><expression/></connectionPointOut></variable></outputVariables></block>
+<outVariable localId="6"><position x="9" y="5"/><connectionPointIn><connection refLocalId="5" formalParameter="Q"/></connectionPointIn><expression>K</expression></outVariable>
+</FBD></body></pou></pous></types><instances><configurations><configuration name="C"><resource name="R">
+<task name="T" interval="T#10ms"><pouInstance name="l" typeName="L"/><pouInstance name="f" typeName="F"/></task></resource></configuration></configurations></instances></project>`
+	src := filepath.Join(t.TempDir(), "rich.xml")
+	if err := os.WriteFile(src, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	out, code := capture(t, func() int { return runCodesys([]string{"import", "--project", dir, src}) })
+	if code != 0 || !strings.Contains(out, "2 of 2 POUs") {
+		t.Fatalf("import exit %d:\n%s", code, out)
+	}
+	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
+	if code != 0 {
+		t.Fatalf("naut check exit %d:\n%s", code, chk)
+	}
+}
