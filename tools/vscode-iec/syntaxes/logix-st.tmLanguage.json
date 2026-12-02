@@ -1,0 +1,5 @@
+{
+  "name": "Logix Structured Text",
+  "scopeName": "source.logix-st",
+  "patterns": [{ "include": "source.iec-st" }]
+}

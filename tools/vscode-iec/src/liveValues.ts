@@ -37,6 +37,8 @@ import {
   scanFbRegions,
   scanIdentifiers,
   scanInstanceDecls,
+  cursorWritable,
+  pillWritable,
 } from "./scan";
 import {
   enumPickItems,
@@ -55,6 +57,9 @@ import { activeDiagramTag, diagramHasFocus } from "./diagramSelection";
 import { noTagMessage, tagOf, toggleBitDecision, type TagArg } from "./liveActions";
 import { apiFetch, apiStreamHeaders, apiToken } from "./apiFetch";
 import { blankUnreadable } from "./liveQuality";
+import { logixDocLocals, logixDocScope, onLogixScopes } from "./logixDocs";
+import { isLogixDoc } from "./logixRules";
+import { scopedValues } from "./logixScope";
 
 type Frame = {
   ts: number;
@@ -75,7 +80,8 @@ type Frame = {
  * agnostic and every source form references the same runtime tags. */
 function isIecDoc(doc: vscode.TextDocument): boolean {
   return doc.languageId === "iec-st" || doc.languageId === "iec-fbd" ||
-    doc.languageId === "iec-ld" || doc.languageId === "iec-sfc";
+    doc.languageId === "iec-ld" || doc.languageId === "iec-sfc" ||
+    isLogixDoc(doc); // a Logix ST routine, read-only, in its scope — by scheme, whatever its language
 }
 
 /** A frame is "fresh" if it arrived within this window; otherwise chips gray out. */
@@ -190,7 +196,10 @@ export class LiveValues implements vscode.Disposable {
     this.forceStatus.command = "nautilus.forces.show";
     this.forceStatus.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
     this.staleTimer = setInterval(() => this.onStaleCheck(), 1000);
+    // A Logix ST routine re-scoped (an AOI instance picked): re-render.
+    const offScopes = onLogixScopes(() => this.scheduleRender());
     this.disposables.push(
+      { dispose: offScopes },
       vscode.window.onDidChangeVisibleTextEditors(() => this.onEditorsChanged()),
       vscode.workspace.onDidChangeTextDocument((e) => {
         if (isIecDoc(e.document)) this.scheduleRender();
@@ -562,7 +571,7 @@ export class LiveValues implements vscode.Disposable {
     // A diagram with focus answers with its selected element's tag.
     if (diagramHasFocus()) return activeDiagramTag() ?? "";
     const editor = vscode.window.activeTextEditor;
-    if (!editor || !isIecDoc(editor.document)) return "";
+    if (!editor || !isIecDoc(editor.document) || !cursorWritable(editor.document)) return "";
     // A force may address a struct member ("P101.Speed"); a value write may not.
     const word = dotted ? /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/ : /[A-Za-z_][A-Za-z0-9_]*/;
     const range = editor.document.getWordRangeAtPosition(editor.selection.active, word);
@@ -802,10 +811,18 @@ export class LiveValues implements vscode.Disposable {
       // members (r1.prev behind a bare `prev`), like a PLC IDE's instance
       // view. Bodies without a monitored (or streaming) instance show no
       // pills — a bare member has no value of its own.
-      type Seg = { text: string; offset: number; map: ReadonlyMap<string, unknown>; prefix: string };
+      // readonly: a Logix routine's names resolve in its scope, so no
+      // Set value / Force link (it would reach a namesake tag) and no F.
+      type Seg = { text: string; offset: number; map: ReadonlyMap<string, unknown>; prefix: string; readonly?: boolean };
       const segs: Seg[] = [];
       let cursor = 0;
-      const regions = scanFbRegions(text);
+      if (isLogixDoc(editor.document)) {
+        const scope = logixDocScope(editor.document.uri.toString());
+        const map = scope ? scopedValues(this.values, scope, logixDocLocals(editor.document.uri.toString())) : undefined;
+        if (map) segs.push({ text, offset: 0, map, prefix: "", readonly: true });
+        cursor = text.length;
+      }
+      const regions = isLogixDoc(editor.document) ? [] : scanFbRegions(text);
       for (const r of regions) {
         if (r.start > cursor) {
           segs.push({ text: text.slice(cursor, r.start), offset: cursor, map: this.values, prefix: "" });
@@ -828,7 +845,7 @@ export class LiveValues implements vscode.Disposable {
           // site.value is resolved down the accessor path — a member reference
           // (RTU.VALUE) shows the child value, not the parent struct.
           const full = seg.prefix + site.path;
-          const ft = this.typeOf(full);
+          const ft = seg.readonly ? undefined : this.typeOf(full); // a Logix name: no namesake's type
           const shown = enumText(site.value, ft) ?? formatValue(site.value);
           const hover = new vscode.MarkdownString();
           const tl = typeLabel(ft);
@@ -840,11 +857,12 @@ export class LiveValues implements vscode.Disposable {
           // "Set value…" — only for a bare top-level tag (no FB-instance
           // prefix, no member/index path); a struct member isn't a writable
           // name on its own. The command link needs a trusted hover.
-          const forced = seg.prefix === "" ? this.forcedFor(site.path) : undefined;
+          const writable = pillWritable(seg.prefix, seg.readonly, site.path);
+          const forced = writable ? this.forcedFor(site.path) : undefined;
           if (forced) {
             hover.appendMarkdown(`\n\n**F** — forced to \`${this.display(this.forces.get(forced), forced)}\` (\`${forced}\`)`);
           }
-          if (seg.prefix === "" && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(site.path)) {
+          if (writable) {
             const arg = encodeURIComponent(JSON.stringify([site.path]));
             const links: string[] = [];
             if (!forced && !site.path.includes(".")) {

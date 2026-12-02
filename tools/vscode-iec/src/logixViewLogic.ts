@@ -52,16 +52,18 @@ export function graphFailure(stderr: string, fallback: string): string {
   return line ? line : fallback;
 }
 
-/** Which diagram draws a routine: the ladder view for RLL, the FBD
- * preview for FBD (`naut logix graph` emits that model for an FBD
- * routine). undefined for what is not drawn yet (ST, SFC), which is
- * listed and says so instead of disappearing. */
-export function viewOf(type: string): "ld" | "fbd" | undefined {
+/** Which view shows a routine: the ladder view for RLL, the FBD preview
+ * for FBD, a read-only text document for ST (`naut logix graph` emits
+ * each). undefined for what is not shown yet (SFC), which is listed and
+ * says so instead of disappearing. */
+export function viewOf(type: string): "ld" | "fbd" | "st" | undefined {
   switch (type.toUpperCase()) {
     case "RLL":
       return "ld";
     case "FBD":
       return "fbd";
+    case "ST":
+      return "st";
   }
   return undefined;
 }
