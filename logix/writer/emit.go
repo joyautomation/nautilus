@@ -580,6 +580,8 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 	var lw *lowered
 	var err error
 	switch Language(path) {
+	case "fbd":
+		return writeFBDRoutine(src, opts)
 	case "st":
 		lw, err = lowerST(src, opts)
 	case "ld":
@@ -593,7 +595,7 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 		lw = lowerSrc(m, src, opts.withDefaults(m.Name))
 		lw.opts = opts.withDefaults(m.Name)
 	default:
-		return nil, nil, fmt.Errorf("%s: only ladder (.ld) and structured text (.st) programs are in the Logix subset", path)
+		return nil, nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and function block diagram (.fbd) routines are in the Logix subset", path)
 	}
 	if err != nil {
 		return nil, nil, err

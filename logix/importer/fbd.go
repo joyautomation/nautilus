@@ -11,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/lint"
+	"github.com/joyautomation/nautilus/logix/fbdmap"
 )
 
 // A Logix FBD routine becomes a nautilus FBD netlist (lang/fbd): the
@@ -48,96 +49,6 @@ import (
 // network. The writer brings the Logix reading back, so the controller
 // runs what it ran; a nautilus simulation of the routine does not, and
 // the import says which routines that touches (latchReads).
-
-// fbdInstr is how one Logix FBD instruction maps.
-type fbdInstr struct {
-	fn       string // the IEC function, or the function block's type
-	stateful bool
-	// ins lists the Logix input pins: a function's arguments in order,
-	// a block's bindings in order.
-	ins []string
-	// pins maps a block's Logix input pin to its IEC pin.
-	pins map[string]string
-	// outs maps a Logix output pin to its IEC form: "" for a function's
-	// value, "%s.Q" for a block's pin (%s the instance).
-	outs map[string]string
-	// types gives each Logix pin's type, input or output ("" = "BOOL").
-	types map[string]string
-	// state maps a block's Logix output that holds state across scans to
-	// the IEC output its initializer sets (a latch's Out to Q1): the
-	// export's stored value is where the instance starts.
-	state map[string]string
-	// identity is what an n-ary function's unfed input holds that
-	// changes nothing; such an input is dropped.
-	identity string
-	minArgs  int
-}
-
-func pinsN(prefix string, n int) []string {
-	out := make([]string, n)
-	for i := range out {
-		out[i] = fmt.Sprintf("%s%d", prefix, i+1)
-	}
-	return out
-}
-
-func compareInstr(fn string) fbdInstr {
-	return fbdInstr{fn: fn, ins: []string{"SourceA", "SourceB"}, outs: map[string]string{"Dest": ""},
-		types: map[string]string{"SourceA": "REAL", "SourceB": "REAL", "Dest": "BOOL"}, minArgs: 2}
-}
-
-func mathInstr(fn string) fbdInstr {
-	return fbdInstr{fn: fn, ins: []string{"SourceA", "SourceB"}, outs: map[string]string{"Dest": ""},
-		types: map[string]string{"SourceA": "REAL", "SourceB": "REAL", "Dest": "REAL"}, minArgs: 2}
-}
-
-// fbdInstrs is the table. Logix FBD's compare and math blocks compute in
-// REAL (their backing types are FBD_COMPARE and FBD_MATH), so their pins
-// are REAL here too and an integer operand is converted explicitly.
-var fbdInstrs = map[string]fbdInstr{
-	"BAND": {fn: "AND", ins: pinsN("In", 8), outs: map[string]string{"Out": ""}, identity: "TRUE", minArgs: 2},
-	"BOR":  {fn: "OR", ins: pinsN("In", 8), outs: map[string]string{"Out": ""}, identity: "FALSE", minArgs: 2},
-	"BXOR": {fn: "XOR", ins: []string{"In1", "In2"}, outs: map[string]string{"Out": ""}, minArgs: 2},
-	"BNOT": {fn: "NOT", ins: []string{"In"}, outs: map[string]string{"Out": ""}, minArgs: 1},
-	"EQ":   compareInstr("EQ"), "EQU": compareInstr("EQ"),
-	"NE": compareInstr("NE"), "NEQ": compareInstr("NE"),
-	"GT": compareInstr("GT"), "GRT": compareInstr("GT"),
-	"GE": compareInstr("GE"), "GEQ": compareInstr("GE"),
-	"LT": compareInstr("LT"), "LES": compareInstr("LT"),
-	"LE": compareInstr("LE"), "LEQ": compareInstr("LE"),
-	"ADD": mathInstr("ADD"), "SUB": mathInstr("SUB"), "MUL": mathInstr("MUL"), "DIV": mathInstr("DIV"),
-	// Logix SEL: Out is In2 when SelectorIn is set, else In1 — IEC's
-	// SEL(G, IN0, IN1).
-	"SEL": {fn: "SEL", ins: []string{"SelectorIn", "In1", "In2"}, outs: map[string]string{"Out": ""},
-		types: map[string]string{"In1": "REAL", "In2": "REAL", "Out": "REAL"}, minArgs: 3},
-	"OSRI": {fn: "R_TRIG", stateful: true, ins: []string{"InputBit"}, pins: map[string]string{"InputBit": "CLK"},
-		outs: map[string]string{"OutputBit": "%s.Q"}},
-	"OSFI": {fn: "F_TRIG", stateful: true, ins: []string{"InputBit"}, pins: map[string]string{"InputBit": "CLK"},
-		outs: map[string]string{"OutputBit": "%s.Q"}},
-	// SETD is set-dominant (SR), RESD reset-dominant (RS).
-	"SETD": {fn: "SR", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S1", "Reset": "R"},
-		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: map[string]string{"Out": "Q1"}},
-	"RESD": {fn: "RS", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S", "Reset": "R1"},
-		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: map[string]string{"Out": "Q1"}},
-	// TONR is not retentive (RTOR is): measured on Logix Echo, ACC clears
-	// the scan TimerEnable drops and a new enable times from zero. That
-	// is IEC's TON; with Reset wired it is the dialect's TONR, a TON with
-	// a Reset pin (internal/dialect/logix).
-	"TONR": {fn: "TON", stateful: true, ins: []string{"TimerEnable", "PRE", "Reset"},
-		pins:  map[string]string{"TimerEnable": "IN", "PRE": "PT", "Reset": "Reset"},
-		outs:  map[string]string{"DN": "%s.Q", "ACC": "TIME_TO_DINT(%s.ET)"},
-		types: map[string]string{"PRE": "DINT", "ACC": "DINT"}},
-}
-
-// typeOf is a pin's type in the table, BOOL unless it says otherwise.
-func (d fbdInstr) typeOf(pin string) string {
-	for k, v := range d.types {
-		if strings.EqualFold(k, pin) {
-			return v
-		}
-	}
-	return "BOOL"
-}
 
 func pinIn(list []string, pin string) (string, bool) {
 	for _, p := range list {
@@ -412,7 +323,7 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 		el := &sh.Elements[i]
 		switch el.Kind {
 		case "Block":
-			if d, ok := fbdInstrs[strings.ToUpper(el.Type)]; ok && !d.stateful {
+			if d, ok := fbdmap.Instrs[strings.ToUpper(el.Type)]; ok && !d.Stateful {
 				fl.fn[el.ID] = true
 			} else if ok {
 				vals[el.ID] = instanceOuts(d, l5x.Ident(el.Operand))
@@ -497,7 +408,7 @@ func (fl *fbdLowering) namesOf(body *l5x.FBDBody) map[string]bool {
 					out[strings.ToLower(f.name)] = true
 				}
 			case "Block":
-				if d, ok := fbdInstrs[strings.ToUpper(el.Type)]; ok && d.stateful {
+				if d, ok := fbdmap.Instrs[strings.ToUpper(el.Type)]; ok && d.Stateful {
 					out[strings.ToLower(l5x.Ident(el.Operand))] = true
 				}
 			}
@@ -961,7 +872,7 @@ func initList(pins []string, vals map[string]string) string {
 
 // block lowers a Block: a function wire or an instance call.
 func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[string]*l5x.FBDElement, vals map[string]map[string]fbdValue) []fbdStmt {
-	d, ok := fbdInstrs[strings.ToUpper(el.Type)]
+	d, ok := fbdmap.Instrs[strings.ToUpper(el.Type)]
 	if !ok {
 		fl.refuse("instruction %s has no nautilus form yet", el.Type)
 	}
@@ -974,55 +885,55 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 	name := l5x.Ident(el.Operand)
 	// Every wired input must have a home in the mapped block.
 	for _, w := range wires {
-		if _, ok := pinIn(d.ins, w.ToParam); !ok {
+		if _, ok := pinIn(d.Ins, w.ToParam); !ok {
 			fl.refuse("%s %s: pin %s has no nautilus form", el.Type, el.Operand, w.ToParam)
 		}
 	}
-	if !d.stateful {
+	if !d.Stateful {
 		var args []string
 		var reads, fb []string
-		for _, pin := range d.ins {
+		for _, pin := range d.Ins {
 			v := fl.sourceOrNil(el, pin, wires, byID, vals)
 			if v == nil {
-				lit, ok := fl.stored(el.Operand, pin, d.typeOf(pin))
+				lit, ok := fl.stored(el.Operand, pin, d.TypeOf(pin))
 				if !ok {
 					fl.refuse("%s %s: pin %s is not wired and the export stores no value for it", el.Type, el.Operand, pin)
 				}
 				if fl.mentioned(el.Operand, el.Operand+"."+pin) {
 					fl.refuse("%s %s: pin %s is not wired, and other logic names %s.%s, so its value is not the export's", el.Type, el.Operand, pin, el.Operand, pin)
 				}
-				if lit != d.identity {
+				if lit != d.Identity {
 					args = append(args, lit) // the stored value, which Logix reads
 				}
 				continue
 			}
-			c := convert(*v, d.typeOf(pin))
+			c := convert(*v, d.TypeOf(pin))
 			fl.use(*v, c.expr)
 			args = append(args, c.expr)
 			reads = append(reads, c.reads...)
 			fb = append(fb, v.fb...)
 		}
-		for len(args) < d.minArgs {
-			args = append(args, d.identity)
+		for len(args) < d.MinArgs {
+			args = append(args, d.Identity)
 		}
 		fl.defineWire(name)
 		vals[el.ID] = map[string]fbdValue{}
-		for out := range d.outs {
-			vals[el.ID][strings.ToUpper(out)] = fbdValue{expr: name, typ: d.typeOf(out), reads: reads, fb: fb}
+		for out := range d.Outs {
+			vals[el.ID][strings.ToUpper(out)] = fbdValue{expr: name, typ: d.TypeOf(out), reads: reads, fb: fb}
 		}
-		return []fbdStmt{{text: name + " = " + d.fn + "(" + strings.Join(args, ", ") + ")", wire: name, reads: reads, id: "b:w." + name, el: el}}
+		return []fbdStmt{{text: name + " = " + d.Fn + "(" + strings.Join(args, ", ") + ")", wire: name, reads: reads, id: "b:w." + name, el: el}}
 	}
 
 	// An instance: declared in the program, called with its fed pins,
 	// starting at the export's stored settings.
 	inits := map[string]string{}
 	var order []string
-	for _, pin := range d.ins {
+	for _, pin := range d.Ins {
 		if fl.sourceOrNil(el, pin, wires, byID, vals) != nil {
 			continue
 		}
-		_, iec, _ := mapKey(d.pins, pin)
-		typ := d.typeOf(pin)
+		_, iec, _ := mapKey(d.Pins, pin)
+		typ := d.TypeOf(pin)
 		if iec == "PT" {
 			typ = "TIME_MS"
 		}
@@ -1031,13 +942,13 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 		}
 		order = append(order, iec)
 	}
-	for out, iec := range d.state {
-		if lit := fl.storedInit(el.Operand, out, d.typeOf(out), el.Type); lit != "" {
+	for out, iec := range d.State {
+		if lit := fl.storedInit(el.Operand, out, d.TypeOf(out), el.Type); lit != "" {
 			inits[iec] = lit
 		}
 		order = append(order, iec)
 	}
-	typ := d.fn
+	typ := d.Fn
 	if strings.EqualFold(el.Type, "TONR") {
 		// A TONR whose Reset is wired, or stored set, is the dialect's
 		// TONR (a TON with a Reset pin); IEC's TON has no Reset.
@@ -1051,17 +962,17 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 	}
 	fl.declareInstance(el.Operand, name, typ, initList(order, inits))
 	var binds, reads []string
-	for _, pin := range d.ins {
+	for _, pin := range d.Ins {
 		v := fl.sourceOrNil(el, pin, wires, byID, vals)
 		if v == nil {
 			continue // the instance keeps what it holds, from its initializer
 		}
 		fl.fedBack(*v)
-		_, iec, _ := mapKey(d.pins, pin)
+		_, iec, _ := mapKey(d.Pins, pin)
 		if iec == "Reset" && typ != "TONR" {
 			continue
 		}
-		c := convert(*v, d.typeOf(pin))
+		c := convert(*v, d.TypeOf(pin))
 		if iec == "PT" {
 			c = ptOf(c)
 		}
@@ -1094,10 +1005,10 @@ func parseMs(s string) (int64, error) {
 }
 
 // instanceOuts is a block instance's outputs, by Logix pin.
-func instanceOuts(d fbdInstr, name string) map[string]fbdValue {
+func instanceOuts(d fbdmap.Instr, name string) map[string]fbdValue {
 	out := map[string]fbdValue{}
-	for pin, form := range d.outs {
-		out[strings.ToUpper(pin)] = fbdValue{expr: fmt.Sprintf(form, name), typ: d.typeOf(pin)}
+	for pin, form := range d.Outs {
+		out[strings.ToUpper(pin)] = fbdValue{expr: fmt.Sprintf(form, name), typ: d.TypeOf(pin)}
 	}
 	return out
 }

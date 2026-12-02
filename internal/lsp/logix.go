@@ -38,7 +38,7 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 	}
 	if logix.Language(path) == "" {
 		return []Diagnostic{logixDiag(text, programLine(text), "",
-			"only ladder (.ld) and structured text (.st) programs are in the Logix subset; FBD and SFC come later")}
+			"only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later")}
 	}
 	diags, err := logix.CheckProgram(path, text, libs...)
 	if err != nil {

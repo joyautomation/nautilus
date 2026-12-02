@@ -76,15 +76,19 @@ claims:
   - id: LGA-005
     claim: >-
       The Logix target takes one task running one ladder or structured text
-      program; a multi-task project and FBD or SFC programs are refused.
+      program; a multi-task project and SFC programs are refused, and an
+      FBD program is checked by the FBD writer's rules and written routine
+      by routine, not as a whole-program download.
     source: "#what-the-target-accepts"
     tests:
       - go ./cmd/naut TestCheckTargetLogixRefusesOtherLanguages
       - go ./cmd/naut TestLogixTargetRefusesSFCAndASecondTask
     note: >-
-      FBD and SFC programs are refused by `naut check --target logix` (an SFC
-      chart that checks clean without the target); `naut logix deploy` refuses
-      an SFC task program and a project with two tasks.
+      SFC programs are refused by `naut check --target logix` (an SFC chart
+      that checks clean without the target); an FBD program in the subset
+      checks clean and one with a block Logix FBD lacks gets a located
+      diagnostic; `naut logix deploy` refuses an SFC task program and a
+      project with two tasks.
 
   - id: LGA-006
     claim: >-
@@ -695,9 +699,9 @@ claims:
       - go ./cmd/naut TestCheckTargetLogixRefusesOtherLanguages
     note: >-
       Every rule in the page's table has a refusal case (trailing-underscore
-      names and an AOI with an array parameter included), and FBD and SFC
-      programs and a multi-task project are refused, each with nothing
-      written.
+      names and an AOI with an array parameter included), and SFC programs,
+      a whole-program FBD download and a multi-task project are refused,
+      each with nothing written.
 
   - id: LGA-037
     claim: >-
@@ -989,3 +993,38 @@ claims:
       their export order; OSRI does not fire on the first scan; a REAL
       stored in a DINT wraps. TestFBDImportRunsLikeLogix runs a translated
       routine over scans against Logix's expected values.
+
+  - id: LGA-056
+    claim: >-
+      The writer turns an FBD program into a Logix FBD routine (a
+      Routine-target partial export): each network a sheet, each function a
+      block on its wire's backing tag, each instance a block or an Add-On
+      Instruction on its tag, a wire read in a later network an OCon/ICon
+      pair, a NOT on a line a BNOT, a read of an output before its block
+      runs a feedback wire, positions from the layout block, in Studio's
+      element order with every wired pin visible. A conversion goes away
+      only where Logix converts at the pin. An instance initializer and a
+      function's stored value are the backing tag's data, never a literal
+      on the pin. A block Logix FBD lacks, an integer into a compare or
+      math block, and two conversions in a row are refused by name. An
+      imported routine writes back as the export's routine, element for
+      element and pin for pin.
+    source: "#bringing-an-existing-program-in"
+    tests:
+      - go ./logix/writer TestFBDWritesBackTheExport
+      - go ./logix/writer TestFBDWritesADiagramWithNoLayout
+      - go ./logix/writer TestFBDInitializerIsBackingTagData
+      - go ./logix/writer TestFBDRefusesWhatLogixComputesOtherwise
+      - go ./logix/writer TestFBDCheckAndProgramWrite
+      - go ./logix/fbdmap TestTableIsWholeBothWays
+      - go ./lang/fbd TestModelListsWiresAndEveryPlacement
+      - go ./internal/lsp TestLogixRulesCheckAnFBDProgram
+    note: >-
+      TestFBDWritesBackTheExport compares the written routine with the
+      ORIGINAL export (testdata/fbd.L5X, synthetic): every element's kind,
+      instruction, operand and position, every wire by element and pin,
+      and each backing tag's unwired settings. The table (logix/fbdmap) is
+      shared by import and write, so a wrong entry would round-trip; its
+      meaning is pinned by the importer's TestFBDImportRunsLikeLogix against
+      Logix's values. Not yet run through Studio or a controller (that is
+      the next step, on Logix Echo); not yet over the local corpus.

@@ -515,7 +515,7 @@ func checkLogixTarget(f, source string, libs []string) bool {
 		return false
 	}
 	if writer.Language(f) == "" {
-		fmt.Printf("%s: logix target: only ladder (.ld) and structured text (.st) programs are in the Logix subset; FBD and SFC come later\n", f)
+		fmt.Printf("%s: logix target: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later\n", f)
 		return true
 	}
 	diags, err := writer.CheckProgram(f, source, libs...)
