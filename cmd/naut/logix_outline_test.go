@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
@@ -38,5 +40,29 @@ func TestLogixGraphListRefusesARoutine(t *testing.T) {
 	out, code = capture(t, func() int { return runLogixGraph([]string{"--list", "-aois", outlineFixture}) })
 	if code != 2 || out != "" {
 		t.Errorf("--list -aois: exit %d, stdout %q; want 2 and nothing on stdout", code, out)
+	}
+}
+
+// A routine written in FBD comes out as the FBD model, which the
+// extension draws in the FBD preview; a ladder routine as before.
+func TestLogixGraphDrawsAnFBDRoutineAsFBD(t *testing.T) {
+	out, code := capture(t, func() int {
+		return runLogixGraph([]string{outlineFixture, "Program:MainProgram/FlowLogic"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	var m fbd.Model
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("not an FBD model: %v", err)
+	}
+	if m.Name != "FlowLogic" || m.Scope != "Program:MainProgram" || len(m.Networks) != 2 || len(m.Nodes) == 0 {
+		t.Errorf("FBD model = name %q scope %q %d networks %d nodes", m.Name, m.Scope, len(m.Networks), len(m.Nodes))
+	}
+	out, code = capture(t, func() int {
+		return runLogixGraph([]string{outlineFixture, "Program:Aux/Tally"})
+	})
+	if code != 0 || !strings.Contains(out, `"rungs"`) {
+		t.Errorf("a ladder routine: exit %d, %s", code, out)
 	}
 }

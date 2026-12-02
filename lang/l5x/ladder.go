@@ -72,19 +72,7 @@ func Ladder(f *File, opts LadderOptions) (*ld.Model, error) {
 	if f == nil || f.Controller == nil {
 		return nil, fmt.Errorf("l5x: no controller to read routines from")
 	}
-	var all []owned
-	for _, p := range f.Controller.Programs {
-		for _, r := range p.Routines {
-			all = append(all, owned{p.Name, "Program:" + p.Name, r})
-		}
-	}
-	if opts.AOIs {
-		for _, a := range f.Controller.AOIs {
-			for _, r := range a.Routines {
-				all = append(all, owned{a.Name, "AOI:" + a.Name, r})
-			}
-		}
-	}
+	all := allRoutines(f, opts.AOIs)
 
 	var picked []owned
 	var skipped []string
@@ -148,6 +136,25 @@ type owned struct {
 	owner string
 	scope string // "Program:<owner>" or "AOI:<owner>" — see ld.Rung.Scope
 	r     *Routine
+}
+
+// allRoutines is every program's routine and, with aois, every Add-On
+// Instruction's, in export order.
+func allRoutines(f *File, aois bool) []owned {
+	var all []owned
+	for _, p := range f.Controller.Programs {
+		for _, r := range p.Routines {
+			all = append(all, owned{p.Name, "Program:" + p.Name, r})
+		}
+	}
+	if aois {
+		for _, a := range f.Controller.AOIs {
+			for _, r := range a.Routines {
+				all = append(all, owned{a.Name, "AOI:" + a.Name, r})
+			}
+		}
+	}
+	return all
 }
 
 func routineNames(all []owned) []string {
