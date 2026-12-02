@@ -126,6 +126,7 @@ func TestFBDOwnBoxesWriteBackTheExport(t *testing.T) {
 			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="1" HideDesc="false"/>` + "\n" + `<IRef ID="49" X="60" Y="940" Operand="1" HideDesc="false"/>`},
 			{`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`},
 			{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="49" ToID="78" ToParam="In2"/>`}},
+		"a read beside one through a NOT wire": {addIRef("Stop"), {`<Wire FromID="44" ToID="81" ToParam="In"/>`, `<Wire FromID="48" ToID="81" ToParam="In"/>`}},
 		"one IRef, a chip and a read on the coil's wire": {addIRef("Latched"),
 			{`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="48" ToID="76" ToParam="Set"/>`},
 			{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`}},

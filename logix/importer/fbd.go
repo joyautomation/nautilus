@@ -1495,7 +1495,9 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 // placeOf is the place (fbd.Edge.At) the netlist reads u at: among the
 // edges written on u's statements from a node labelled as u reads (as
 // read or as given: Studio's 1 into a BOOL pin is TRUE), the one in u's
-// turn among the uses there read the same way, in text order.
+// turn among the uses there read the same way, in text order. A read
+// that rides a named wire (a NOT drawn as a bubble) is written where the
+// wire is defined, not on the line that uses the wire.
 // Not found (the counts differ) is false: the caller then keeps the loss,
 // which the writer refuses.
 func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, bool) {
@@ -1517,10 +1519,24 @@ func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, boo
 	for _, nd := range m.Nodes {
 		byID[nd.ID] = nd
 	}
+	wireLine := map[string]int{}
+	for _, n := range fl.nets {
+		for _, s := range n.stmts {
+			if s.wire != "" {
+				wireLine[s.wire] = s.line
+			}
+		}
+	}
+	lineOf := func(e *fbd.Edge) int {
+		if l, ok := wireLine[e.Wire]; ok && e.Wire != "" {
+			return l
+		}
+		return e.Arg.Line
+	}
 	var cands []*fbd.Edge
 	for _, e := range m.Edges {
 		from := byID[e.From]
-		if e.Arg == nil || !on[e.Arg.Line] || from == nil || from.Ghost || !u.labelled(from.Label) {
+		if e.Arg == nil || !on[lineOf(e)] || from == nil || from.Ghost || !u.labelled(from.Label) {
 			continue
 		}
 		if from.Kind != "input" && from.Kind != "coil" {
@@ -1529,8 +1545,8 @@ func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, boo
 		cands = append(cands, e)
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
-		if cands[i].Arg.Line != cands[j].Arg.Line {
-			return cands[i].Arg.Line < cands[j].Arg.Line
+		if li, lj := lineOf(cands[i]), lineOf(cands[j]); li != lj {
+			return li < lj
 		}
 		return cands[i].Arg.Col < cands[j].Arg.Col
 	})

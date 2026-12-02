@@ -1171,6 +1171,22 @@ func TestFBDLayoutKeepsAConvertedLiteralsOwnBox(t *testing.T) {
 	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BXOR_01.1": {60, 940}})
 }
 
+// Stop read twice into one call, once through a NOT wire (BNOT_02 =
+// NOT(Stop), written on the wire's own line) and once directly: the
+// direct read keeps its box, found among the reads on its own line only.
+func TestFBDLayoutKeepsABoxBesideAReadThroughAWire(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Stop" HideDesc="false"/>`,
+		`<Wire FromID="44" ToID="81" ToParam="In"/>`, `<Wire FromID="48" ToID="81" ToParam="In"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BNOT_02 = NOT(Stop)") || !strings.Contains(src, "BOR_01 = OR(Stop, BNOT_02)") {
+		t.Fatalf("the fixture edit did not read Stop through BNOT_02 and into BOR_01:\n%s", src)
+	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BOR_01.0": {60, 400}})
+}
+
 // No fixture case loses a box LayoutMerged does not count, and the
 // unedited routine (fan-out included) loses none at all.
 func TestFBDLayoutMergedAgreesWithTheDrawing(t *testing.T) {
