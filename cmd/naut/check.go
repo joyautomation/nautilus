@@ -518,13 +518,16 @@ func checkLogixTarget(f, source string, libs []string) bool {
 		fmt.Printf("%s: logix target: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later\n", f)
 		return true
 	}
-	diags, err := writer.CheckProgram(f, source, libs...)
+	diags, warnings, err := writer.CheckProgramWarnings(f, source, libs...)
 	if err != nil {
 		fmt.Printf("%s: logix target: %s\n", f, err)
 		return true
 	}
 	for _, d := range diags {
 		fmt.Printf("%s:%d:1: logix target: %s [%s]\n", f, d.Line, d.Message, d.Rule)
+	}
+	for _, d := range warnings {
+		fmt.Printf("%s:%d:1: logix target: warning: %s [%s]\n", f, d.Line, d.Message, d.Rule)
 	}
 	return len(diags) > 0
 }

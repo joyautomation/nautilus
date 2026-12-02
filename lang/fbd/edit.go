@@ -432,7 +432,15 @@ func (b *modelBuilder) renameWire(name, newName string) ([]TextEdit, error) {
 			edits = append(edits, posEdit(r.exprPos, newName))
 		}
 	})
-	edits = append(edits, b.remapLayout(idPrefixRewrite("b:w."+name, "b:w."+newName))...)
+	// The wire's block and the literals read into it (k:w.<name>.<i>)
+	// are keyed by its name.
+	wireRewrite := idPrefixRewrite("b:w."+name, "b:w."+newName)
+	litRewrite := idPrefixRewrite("k:w."+name, "k:w."+newName)
+	edits = append(edits, b.remapLayout(func(id string) (string, bool) {
+		id, _ = wireRewrite(id)
+		id, _ = litRewrite(id)
+		return id, true
+	})...)
 	return edits, nil
 }
 
@@ -498,9 +506,11 @@ func (b *modelBuilder) renameInstance(inst, newName string) ([]TextEdit, error) 
 	})
 	instRewrite := idPrefixRewrite("f:"+inst, "f:"+newName)
 	argRewrite := idPrefixRewrite("b:f."+inst, "b:f."+newName)
+	litRewrite := idPrefixRewrite("k:f."+inst, "k:f."+newName)
 	edits = append(edits, b.remapLayout(func(id string) (string, bool) {
 		id, _ = instRewrite(id)
 		id, _ = argRewrite(id)
+		id, _ = litRewrite(id)
 		return id, true
 	})...)
 	return edits, nil
@@ -624,6 +634,13 @@ func (b *modelBuilder) opDeleteNodes(ids []string) ([]TextEdit, error) {
 		// a lone delete always has.
 		_, _, err := b.deleteTargets(rideAlong[0])
 		return nil, err
+	}
+	// A deleted statement's literals (k:w.hot.1 of b:w.hot) go with it, or
+	// a later statement of the same name would inherit their positions.
+	for _, d := range drop {
+		if rest, ok := strings.CutPrefix(d, "b:"); ok {
+			drop = append(drop, "k:"+rest)
+		}
 	}
 	dropFn := idPrefixDrop(drop...)
 	return append(mergeDeletes(edits), b.remapLayout(func(id string) (string, bool) {

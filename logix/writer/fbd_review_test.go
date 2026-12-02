@@ -126,7 +126,7 @@ func TestFBDAliasWireHasItsConnector(t *testing.T) {
 // A program variable's initial value is its tag's Data; an array is a
 // Logix array of its element type.
 func TestFBDScalarInitializersAndArrays(t *testing.T) {
-	f, diags := writeFBD(t, reviewSrc("VAR k : DINT := 7; g : REAL := 2.5; d : TIME := T#2S; on : BOOL := TRUE; arr : ARRAY[0..3] OF DINT; END_VAR\n",
+	f, diags := writeFBD(t, reviewSrc("VAR k : DINT := 7; g : REAL := 2.5; d : TIME := T#2S; on : BOOL := TRUE; arr : ARRAY[0..3] OF DINT; pts : ARRAY[0..1] OF Point; END_VAR\n",
 		"  R := MUL(L, g)\n  Q := on"))
 	if len(diags) > 0 {
 		t.Fatal(diags)
@@ -144,6 +144,9 @@ func TestFBDScalarInitializersAndArrays(t *testing.T) {
 	if tg := progTag(f, "arr"); tg == nil || tg.DataType != "DINT" || tg.Dimensions != "4" {
 		t.Errorf("arr: %+v, want DINT[4]", tg)
 	}
+	if tg := progTag(f, "pts"); tg == nil || tg.DataType != "Point" || tg.Dimensions != "2" {
+		t.Errorf("pts: %+v, want Point[2]", tg)
+	}
 }
 
 // An Add-On Instruction instance's initializer (the import's stored
@@ -158,5 +161,10 @@ func TestFBDWarnsOfAnAOIInitializer(t *testing.T) {
 	}
 	if len(warned) != 1 || !strings.Contains(warned[0], "is not written to Logix yet") {
 		t.Errorf("warnings %q, want the initializer named", warned)
+	}
+	// naut check and the editor get it too, on its line, refusing nothing.
+	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value"))
+	if err != nil || len(diags) > 0 || len(warnings) != 1 || warnings[0].Line != 3 {
+		t.Errorf("CheckProgramWarnings: %v %v %v, want one warning on line 3", diags, warnings, err)
 	}
 }

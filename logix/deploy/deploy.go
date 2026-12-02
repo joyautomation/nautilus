@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -268,6 +269,11 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages,
+		Warn: func(w string) { // once each: the partial writes below warn again
+			if !slices.Contains(rep.Warnings, w) {
+				rep.Warnings = append(rep.Warnings, w)
+			}
+		},
 	}
 	full, diags, err := t.write(src, wopts)
 	if err != nil {

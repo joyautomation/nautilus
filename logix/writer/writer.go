@@ -973,6 +973,21 @@ func WriteProgram(path, src string, opts Options) ([]byte, []Diag, error) {
 	return nil, nil, fmt.Errorf("%s: only ladder (.ld) and structured text (.st) programs are in the Logix subset", path)
 }
 
+// CheckProgramWarnings is CheckProgram plus the warnings a write would give
+// (Options.Warn), each on its line: what the writer writes on purpose but
+// not as nautilus would. A warning refuses nothing.
+func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []Diag, err error) {
+	if Language(path) == "fbd" {
+		w, err := lowerFBD(src, Options{Libs: libs})
+		if err != nil {
+			return nil, nil, err
+		}
+		return w.diags, w.warns, nil
+	}
+	diags, err = CheckProgram(path, src, libs...)
+	return diags, nil, err
+}
+
 // CheckProgram runs the rules for a program in whichever language its
 // path says.
 func CheckProgram(path, src string, libs ...string) ([]Diag, error) {
