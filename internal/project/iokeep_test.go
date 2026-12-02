@@ -763,7 +763,12 @@ func TestIOWatchClearsSilentWhenTheResampleAnswers(t *testing.T) {
 	r.io.applying.Lock() // the revert waits here
 	eventually(t, "the deadline to find DEV_A silent", func() bool { w := r.io.Watch(); return len(w.Silent) == 1 })
 	late.Unit(1).SetHolding(0, 8)
-	eventually(t, "DEV_A to answer late", func() bool { return r.value("A_In") == "8" })
+	// Every tag the watch waits on, not only the first one back: A_In and
+	// A_Cmd are separate blocks, and one read Good while the other still
+	// reads Bad made the recheck below see DEV_A silent under load.
+	eventually(t, "DEV_A to answer late, on every tag", func() bool {
+		return r.value("A_In") == "8" && r.rt.TagQuality("A_In") == nio.Good && r.rt.TagQuality("A_Cmd") == nio.Good
+	})
 	r.io.applying.Unlock()
 	w := waitWatch(t, r.ioRig)
 	if w.State != WatchAnswered || len(w.Silent) != 0 {
