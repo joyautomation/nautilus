@@ -183,7 +183,8 @@ type Driver struct {
 	cls      map[string]*class // each tag's class
 	maxBatch int               // the client's calls per request; 0 = its default
 	inputs   []string
-	outputs  []string // the writable tags, sorted
+	outputs  []string        // the writable tags, sorted
+	events   map[string]bool // the outputs that are event commands (Tag.Event)
 	kick     chan struct{}
 	reassert bool // reassert-on-reconnect: __Online coming back re-sends the outputs
 
@@ -330,6 +331,7 @@ func (d *Driver) buildClasses(m Manifest) error {
 	}
 	byClass := map[string]*class{}
 	d.byName = map[string]Point{}
+	d.events = map[string]bool{}
 	d.cls = map[string]*class{}
 	for _, t := range m.Tags {
 		cl := t.ScanClass
@@ -371,6 +373,9 @@ func (d *Driver) buildClasses(m Manifest) error {
 		d.inputs = append(d.inputs, t.Name)
 		if t.Writable {
 			d.outputs = append(d.outputs, t.Name)
+		}
+		if t.Event {
+			d.events[t.Name] = true
 		}
 	}
 	sort.Strings(d.outputs)
@@ -729,7 +734,8 @@ func (d *Driver) loginRefused(c *class, err error, now time.Time) {
 // class's (c), or a write request's (c nil).
 func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duration, now time.Time) {
 	// Writes are held from the first failed round (writableLocked), so
-	// the hold is noted, and logged, from it too.
+	// the hold is noted, and logged, from it too: a press raised in it is
+	// dropped when the hold ends (write.go, rule 8).
 	defer d.noteHoldLocked()
 	d.h.pollErrors++
 	what := "writes"
@@ -1012,7 +1018,8 @@ type DriverHealth struct {
 	// unknown, not answering), and Queued how many commands wait (the
 	// start-up baseline's included). Reasserts counts the times every
 	// output was sent again on RUN entry or the CPU answering again.
-	// LastWriteError names the tag.
+	// LastWriteError names the tag. DroppedEvents counts the event
+	// commands dropped rather than sent late or twice (write.go, rule 8).
 	Outputs        int     `json:"outputs,omitempty"`
 	WritesHeld     string  `json:"writesHeld,omitempty"`
 	Queued         int     `json:"queued,omitempty"`
@@ -1022,6 +1029,7 @@ type DriverHealth struct {
 	LastWriteMs    float64 `json:"lastWriteMs,omitempty"`
 	MaxWriteMs     float64 `json:"maxWriteMs,omitempty"`
 	LastWriteError string  `json:"lastWriteError,omitempty"`
+	DroppedEvents  uint64  `json:"droppedEvents,omitempty"`
 }
 
 // Health reports the driver's state and counters.
@@ -1040,6 +1048,7 @@ func (d *Driver) Health() DriverHealth {
 	if len(d.outputs) > 0 {
 		h.Outputs, h.WritesHeld, h.Queued = len(d.outputs), d.holdWhyLocked(), len(d.pending)+len(d.undecided)
 		h.Writes, h.WriteErrors, h.Reasserts, h.LastWriteError = d.w.writes, d.w.errors, d.w.reasserts, d.lastWriteErr
+		h.DroppedEvents = d.w.droppedEvents
 		h.LastWriteMs, h.MaxWriteMs = float64(d.lastWrite)/float64(time.Millisecond), float64(d.maxWrite)/float64(time.Millisecond)
 	}
 	return h

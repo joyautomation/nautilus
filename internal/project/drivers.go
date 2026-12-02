@@ -962,6 +962,12 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 			server.DriverMetric{Label: "longest write ms", Value: h.MaxWriteMs},
 		)
 	}
+	if h.DroppedEvents > 0 {
+		// Event commands dropped rather than sent late or twice (siemens
+		// Tag.Event). It moves only when a hold ends or a write request
+		// fails: no free-runner.
+		s.Metrics = append(s.Metrics, server.DriverMetric{Label: "late commands dropped", Value: float64(h.DroppedEvents)})
+	}
 	s.Devices = []server.DriverDevice{{ID: h.Name, Online: h.Online, Detail: mode}}
 	return s
 }

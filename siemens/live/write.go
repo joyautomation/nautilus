@@ -46,6 +46,23 @@
 //     request a due round goes first, so an output that changes as fast
 //     as a write takes does not starve the reads. The scan-rate floor
 //     prices the rounds only; Health's write times show the rest.
+//  8. EVENTS. An event command (Tag.Event, #1500 PR5b) is a trigger: its
+//     press (TRUE) goes out only if the CPU took writes when it was
+//     raised and has taken them since, and never twice. A press in the
+//     start-up baseline push, or in a push made after the driver asked
+//     for every output and before the runtime took the ask, is recorded,
+//     never sent (the runtime takes the first value after either as a
+//     baseline too). A press still queued when a hold ends (RUN entry,
+//     the CPU answering again, a failed round, the mode read again, a
+//     login taken) is dropped: never sent late. That takes in a press
+//     whose write request failed (it may have fired) or did not go out:
+//     it is put back with the hold that failure starts. Its written
+//     value stays, so the same value pushed again is no change and only
+//     its next change goes out; a reassert keeps it too. A press pushed
+//     while the output still waits for the CPU's value to be read on
+//     this session (part of the baseline) is dropped the same way. A drop is
+//     logged and counted (Health.DroppedEvents). The release (FALSE) goes
+//     out as any level: dropping it would leave the variable set.
 //
 // Known limits: a STOP and RUN again between two mode reads (faster than
 // the fastest class's period) is not seen, so nothing is re-sent; and a
@@ -81,7 +98,7 @@ func WithReassertOnReconnect(on bool) Option { return func(d *Driver) { d.reasse
 func (d *Driver) ReassertOnReconnect() bool { return d.reassert }
 
 type writeCounters struct {
-	writes, errors, reasserts uint64
+	writes, errors, reasserts, droppedEvents uint64
 }
 
 // ── io.PlainGated ────────────────────────────────────────────────────────
@@ -130,8 +147,10 @@ func (d *Driver) gateOpen() bool {
 			clear(d.pending)
 			clear(d.undecided)
 			d.mu.Unlock()
-			d.gateShut.Store(false)
+			// The ask before the gate reads open: a push that finds it open
+			// then also finds the ask (rule 8).
 			d.wanted.Store(true)
+			d.gateShut.Store(false)
 			d.log.Info("siemens: write gate open again; every output goes out with the next push", "driver", d.name)
 		}
 		d.turnMu.Unlock()
@@ -182,6 +201,11 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 	if !d.gateOpen() {
 		return nil
 	}
+	// The driver asked for every output (the gate reopened, the CPU
+	// entered RUN or answers again, a command was dropped) and the runtime
+	// has not taken the ask yet: this push was built before it. Read after
+	// the gate, whose reopen asks.
+	asked := d.wanted.Load()
 	queued := false
 	d.mu.Lock()
 	for _, name := range d.outputs {
@@ -198,10 +222,25 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 			delete(d.refusedVal, name)
 			d.clearWriteErrLocked(name)
 		}
+		if d.pressLocked(name, v) && (baseline || asked) {
+			// Rule 8: the first value after a start or an ask is a
+			// baseline, and a press there is recorded, never sent.
+			d.written[name] = v
+			delete(d.undecided, name)
+			continue
+		}
 		if _, waiting := d.undecided[name]; waiting {
 			// still waiting to be decided: the latest value decides
 			d.undecided[name] = v
-			queued = d.decidableLocked(name, aware) && d.decideLocked(name) || queued
+			if d.decidableLocked(name, aware) {
+				queued = d.decideLocked(name) || queued
+			} else if d.pressLocked(name, v) {
+				// Rule 8: a press that cannot be decided now (a class not
+				// read yet on this session) would go out late.
+				delete(d.undecided, name)
+				d.written[name] = v
+				d.droppedLocked([]string{name}, "it was raised before the CPU's value was read on this session, and a trigger is never sent late")
+			}
 			continue
 		}
 		switch {
@@ -291,6 +330,10 @@ func (d *Driver) noteHoldLocked() {
 	if why == d.heldWhy {
 		return
 	}
+	if why == "" {
+		// The hold ends: a press raised during it would fire late.
+		d.dropPressesLocked("it was raised while writes were held (" + d.heldWhy + "), or its write request failed and it may have fired; a trigger is never sent late or twice")
+	}
 	d.heldWhy = why
 	if why != "" {
 		d.log.Warn("siemens: writes held", "driver", d.name, "why", why, "queued", len(d.pending)+len(d.undecided))
@@ -300,15 +343,52 @@ func (d *Driver) noteHoldLocked() {
 }
 
 // reassertLocked forgets what was written and asks for every output, so
-// the next push commands them all.
+// the next push commands them all. An event command's written press
+// stays: a trigger is never re-commanded, so the same value handed again
+// is no change (rule 8). Its release is forgotten like a level: sent
+// again, it is harmless, and the CPU may have restarted with it set.
 func (d *Driver) reassertLocked(why string) {
 	if len(d.outputs) == 0 {
 		return
 	}
-	clear(d.written)
+	for n, v := range d.written {
+		if !d.pressLocked(n, v) {
+			delete(d.written, n)
+		}
+	}
 	d.wanted.Store(true)
 	d.w.reasserts++
 	d.log.Info("siemens: every output goes out with the next push", "driver", d.name, "why", why)
+}
+
+// pressLocked: v is a press of the event command name, a TRUE (rule 8).
+func (d *Driver) pressLocked(name string, v any) bool {
+	b, ok := v.(bool)
+	return ok && b && d.events[name]
+}
+
+// dropPressesLocked drops every press still queued and says why (rule
+// 8). None waits undecided: WriteOutputs drops a press it cannot decide.
+func (d *Driver) dropPressesLocked(why string) {
+	var dropped []string
+	for n, v := range d.pending {
+		if d.pressLocked(n, v) {
+			delete(d.pending, n)
+			d.written[n] = v // the same value pushed again is no change
+			dropped = append(dropped, n)
+		}
+	}
+	d.droppedLocked(dropped, why)
+}
+
+// droppedLocked counts and logs the presses dropped.
+func (d *Driver) droppedLocked(names []string, why string) {
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	d.w.droppedEvents += uint64(len(names))
+	d.log.Warn("siemens: event command dropped: "+why, "driver", d.name, "tags", names)
 }
 
 // ── baseline ─────────────────────────────────────────────────────────────
@@ -422,7 +502,9 @@ func (d *Driver) flush(ctx context.Context) {
 	}
 	// requeue puts commands back for the next request, unless the gate
 	// reopened since this flush took them (they are the old opening's),
-	// or a newer value was queued meanwhile.
+	// or a newer value was queued meanwhile. Every requeue comes with a
+	// hold (a failed request, a login that failed, a reply not in RUN), so
+	// a press put back is dropped when the hold ends (rule 8).
 	requeue := func(names []string) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
