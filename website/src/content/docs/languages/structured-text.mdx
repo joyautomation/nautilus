@@ -102,7 +102,9 @@ TRUE);` a latch that starts set, `p : Point := (X := 1.5);` a structure
 whose `Y` stays at its own initial value. An instance takes its inputs and
 outputs this way, not its internals; a member of a structure may be
 initialized the same way in turn (`(A := (X := 1.5))`), changing only
-what it names. Like any initial value it is where an instance starts: an
+what it names. A `TYPE` member that holds a function block instance takes
+no initial value in its declaration; initialize it where a variable of the
+structure is declared (`o : Outer := (i := (n := 1));`). Like any initial value it is where an instance starts: an
 online edit that adds or changes one keeps the running instance's values,
 and the new initializer takes effect at the next cold start or download.
 

@@ -328,4 +328,23 @@ END_PROGRAM`
 	if d["PV"] != int64(4) || d["CV"].(int64) > 1 {
 		t.Errorf("plain d = %v, want PV 4 from its initializer and CV started over", d)
 	}
+	// The restore wrote into the frame's own copy: the program's initial
+	// value is untouched, so a new frame still starts at the initializer.
+	fresh := ir.NewFrame(rt2.prog.prog)
+	if cv, pv := fbVal(t, fresh, rt2.prog, "c", "CV"), fbVal(t, fresh, rt2.prog, "c", "PV"); cv.I != 0 || pv.I != 3 {
+		t.Errorf("a new frame's c: CV %d PV %d, want 0 and 3; the restore reached the program's initial value", cv.I, pv.I)
+	}
+}
+
+// fbVal reads an instance's slot in frame f of p's program.
+func fbVal(t *testing.T, f *ir.Frame, p *Program, inst, slot string) ir.Value {
+	t.Helper()
+	fb := f.Slots[slotOf(t, p, inst)].FB
+	for j, s := range fb.Def.AllSlots() {
+		if s.Name == slot {
+			return fb.Slots[j]
+		}
+	}
+	t.Fatalf("%s has no slot %s", inst, slot)
+	return ir.Value{}
 }
