@@ -717,8 +717,7 @@ claims:
       Another task reads it whole as of the caller's last scan, an input it
       writes is taken in by the caller's next call, and the two run
       concurrently without a data race. init: sets inputs and outputs by
-      name. A project with redundancy:, a global instance under retain:,
-      and an online edit changing the held block's layout are refused.
+      name. An online edit changing the held block's layout is refused.
     source: "#a-global-block-instance"
     tests:
       - go ./lang/st TestGlobalInstanceCallerOwnsIt
@@ -733,5 +732,36 @@ claims:
       - go ./cmd/naut TestCheckGoldenGlobalInstanceRefusals
     note: >-
       The race-free claim holds under go test -race, which CI's race job
-      runs. Not yet carried by redundancy, retain, publishing or the vendor
-      writers (#1661).
+      runs. Not yet published, or translated by the vendor writers (#1661).
+  - id: TAG-060
+    claim: >-
+      A global block instance across a restart and a takeover behaves as a
+      local instance of the program that calls it. A start or a cold
+      takeover resets it to its declaration and init:. Under retain: (or
+      VAR_GLOBAL RETAIN) it is then restored variable by variable, edge
+      memory included; a variable the block no longer has is dropped, a new
+      one or one whose saved value no longer fits keeps its declaration or
+      init:, and a block that keeps time against the clock (TON, TOF, TP,
+      PID) starts over. A redundant pair carries it in the state image with
+      the frame of the program that calls it: a hot takeover goes on with
+      it, its clock slots moved to the new leader's clock and a READ or
+      WRITE ticket of the old controller forgotten (it reports lost, and a
+      WRITE is not sent again). An image is the same whichever program
+      calls it, before, between and after the swaps of an online edit that
+      adds, removes or moves the call. A standby whose block is laid out
+      differently says the carried tags differ and goes cold.
+    source: "#a-global-block-instance"
+    tests:
+      - go ./runtime TestGlobalInstanceRetainedAcrossARestart
+      - go ./runtime TestGlobalInstanceRetainedAcrossAChangedBlock
+      - go ./runtime TestHotTakeoverCarriesGlobalInstances
+      - go ./runtime TestColdTakeoverResetsGlobalInstances
+      - go ./runtime TestPairCarriesAGlobalInstanceAcrossCallEdits
+      - go ./runtime TestShadowRefusesAGlobalInstanceOfAnotherLayout
+      - go ./runtime TestCarriedLayoutWithoutInstancesUnchanged
+      - go ./runtime TestHotTakeoverCarriesARetainedInstanceThatLostItsCaller
+      - go ./runtime TestHotTakeoverResetsAnInstanceTheImageLacks
+      - go ./runtime TestImageCarriesAnInstanceWithItsCallersFrame
+      - go ./runtime TestCallerCommitKeepsAReplacedInstance
+      - go ./cmd/naut TestCheckGoldenGlobalInstancePairAndRetain
+      - go ./cmd/naut TestPairStatusSaysTheCarriedTagsDiffer

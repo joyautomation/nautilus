@@ -228,6 +228,33 @@ witness's). Before its tag:
 
 After that release, remove this paragraph.
 
+#1661: the first release with global block instances (#1668, a tag of a
+block type, IEC `VAR_GLOBAL` of a block type, called by one program).
+Before its tag:
+
+- [ ] **The zero-alloc release gate (#1661):** the caller publishes a deep
+  copy of each global instance on every scan that changes it. Either the
+  zero-alloc publish has landed, or it is measured harmless on the Verdin
+  emulation (tick lateness and GC cycles with 60 busy instances) and the
+  numbers are on #1661.
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **A block declared in a GVL is a global instance** (#1660, #1668).
+    `VAR_GLOBAL T1 : TON; END_VAR` was one instance that every program
+    stepped and wrote unsynchronised. It is now called by one program
+    only. The others read its inputs and outputs and write its inputs;
+    its outputs and internals (`T1.Q`, `T1.ET`) change only when the
+    program that calls it runs. A project where two programs call it, or
+    where a program that does not call it writes an output, no longer
+    loads: `naut check` names both programs.
+  - **A pair carries a global instance, and retain keeps one** (#1661).
+    A hot takeover goes on with it, its timer moved to the new leader's
+    clock. A cold takeover, a start included, resets it with the
+    programs' frames. A retained one is then restored, as a `VAR RETAIN`
+    local instance is (a TON, TOF, TP or PID starts over). A rolling
+    upgrade's takeover is cold, as every takeover between two builds is.
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

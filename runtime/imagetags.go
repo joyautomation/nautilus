@@ -72,7 +72,9 @@ func (tv *TagValues) reset() {
 // them from the store when it takes an image (an operator's tags). A
 // retained one is left out: the image's retain section, taken at the same
 // moment, carries it already, and a retained setpoint table would
-// otherwise go twice.
+// otherwise go twice. A global block instance is not left out: the retain
+// section holds a block that keeps time not at all, and a hot takeover
+// takes an instance from the image only (hot_install.go).
 func (r *Runtime) restIdx() []int {
 	cs := r.carried
 	if cs == nil {
@@ -81,12 +83,16 @@ func (r *Runtime) restIdx() []int {
 	written := map[string]bool{}
 	if r.retainStore != nil && !mutRuntime("image_tags_retained_twice") {
 		for _, n := range r.retainTags {
-			written[ir.NameKey(rootOf(n))] = true
+			key := ir.NameKey(rootOf(n))
+			if cs.isFB(key) && !mutRuntime("image_retained_instance_dropped") {
+				continue
+			}
+			written[key] = true
 		}
 	}
 	if !mutRuntime("image_tags_written_only") {
 		for _, np := range r.namedPrograms() {
-			for k := range np.prog.writtenKeys() {
+			for k := range np.prog.carriedKeys() {
 				written[k] = true
 			}
 		}

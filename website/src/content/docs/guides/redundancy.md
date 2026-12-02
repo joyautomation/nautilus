@@ -428,7 +428,9 @@ pair's operator-intent log instead, and are not taken from the stream.
 
 Each image also carries every program's variables and the value of every
 tag the field does not provide (state and memory tags, whoever wrote
-them, retained or not). Inputs are not carried (they come back from the
+them, retained or not, and a [global block
+instance](/guides/tag-model/#a-global-block-instance) with the
+frame of the program that calls it). Inputs are not carried (they come back from the
 field) and neither are outputs (the first scan computes them).
 
 **Hot or cold.** A takeover is **hot** when the standby holds an image of
@@ -483,7 +485,11 @@ witness, or that the voters can't vouch for the image).
 hot-max-age is judged on the image; each task's state is at most one of
 its own scan periods older than the image. The journal entry and `GET /api/cluster`
 (`stream.takeoverOldestFrameMs`) give the oldest task state a hot
-takeover installed. The default covers a crash, a kill and a cut-off leader. Set it lower if
+takeover installed. A global block instance that gained its calling
+program in an online edit while the image was being taken is not in that
+one image; a hot takeover from it resets the instance to its declaration
+(retained: to its retained value), and the journal entry and
+`stream.takeoverInstancesReset` name it. The default covers a crash, a kill and a cut-off leader. Set it lower if
 re-running up to that much of the logic after a takeover is worse for
 your process than a cold start; 0 makes every takeover cold.
 
@@ -522,7 +528,8 @@ redundancy:
 stream stands. On the standby: `in-sync`, `connecting`, `behind`,
 `layout-differs` (it runs another program for a task, so it keeps no
 frame for it; or its manifest carries another set of tags than the
-leader's; or the leader runs an older nautilus that sends no tags, as
+leader's, which a block that a global instance holds laid out differently
+also makes; or the leader runs an older nautilus that sends no tags, as
 mid way through an upgrade), `too-big`, `refused` (an image failed its term check, or
 the retain file already stands after the leader's images), `not-persisted`
 (the retain file cannot be written: a full or read-only disk) or `off`,

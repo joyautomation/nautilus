@@ -165,6 +165,10 @@ type StreamStatus struct {
 	// task's frame was at the install (a fast task's state can be older
 	// than the image by up to the slowest task's period).
 	TakeoverOldestFrameMs int64 `json:"takeoverOldestFrameMs,omitempty"`
+	// TakeoverInstancesReset is, after a hot takeover, each global block
+	// instance the image held no copy of and what it went back to (its
+	// declaration, or its retained value), in words (#1661).
+	TakeoverInstancesReset []string `json:"takeoverInstancesReset,omitempty"`
 	// RetainInMemory: this leader took over hot over a retain store it
 	// could not read, and holds its retained values only in memory until
 	// a save succeeds (a power cycle now loses them).

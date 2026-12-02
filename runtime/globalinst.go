@@ -24,7 +24,8 @@ import (
 //   - the scan steps the working instance and reads and writes its members
 //     like a local instance's.
 //   - commit: if the working instance differs from what the store held at
-//     the snapshot, a deep copy of it is published. An input the caller
+//     the snapshot, a deep copy of it is published, unless something
+//     replaced the whole instance under the scan (then that stands). An input the caller
 //     left alone this scan takes the store's value at commit, so an input
 //     written by another task mid-scan survives; one the caller assigned
 //     (at its call or directly) is the caller's.
@@ -138,6 +139,11 @@ func (v *scanView) writeOwned(name string, val ir.Value) bool {
 		return false
 	}
 	if val.Kind == ir.TypeFB && val.FB != nil && val.FB != o.work && len(val.FB.Slots) == len(o.work.Slots) {
+		// A shallow copy, and safe: val is always the VM's private
+		// CloneValue of the instance (writeGlobalChain and the in-out
+		// copy-back clone it; a whole-instance assignment is refused by
+		// the lowerer, noWholeInstance), so no slot here is shared with
+		// the store or with another program.
 		copy(o.work.Slots, val.FB.Slots)
 	}
 	v.vals[name] = ir.Value{Kind: ir.TypeFB, FB: o.work}
@@ -155,6 +161,13 @@ func (v *scanView) commitOwned() {
 		work := ir.Value{Kind: ir.TypeFB, FB: o.work}
 		if sameValueAs(&work, &o.pub, true) {
 			continue // nothing the caller did changed it
+		}
+		if cur.v.FB != o.pub.FB && !onlyInputsDiffer(o.def, o.pub, cur.v) && !mutRuntime("commit_over_replaced_instance") {
+			// Replaced whole under this scan (a takeover's reset or
+			// install, a retain restore, in another task's gate): that
+			// value stands, and this scan's step of the old one is
+			// dropped. The next snapshot re-seeds from it.
+			continue
 		}
 		out := ir.CloneValue(work)
 		if cur.v.FB != o.pub.FB && onlyInputsDiffer(o.def, o.pub, cur.v) {

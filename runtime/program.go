@@ -71,6 +71,10 @@ type Program struct {
 	// Rollback). Atomic and outside mu: Quality reads it from the server's
 	// goroutine, and mu is held through every scan's logic.
 	written atomic.Pointer[map[string]bool]
+	// carried is what this program's own image section carries
+	// (carriedOf): written, and the global instances it calls. Set with
+	// written.
+	carried atomic.Pointer[map[string]bool]
 
 	// carry is the runtime's carried tags (imagetags.go), set by New;
 	// carryIdx their places this program writes (written ∩ carry), kept
@@ -293,8 +297,7 @@ func (p *Program) Swap(src string) error {
 			// prev stays: it is the stage of prevProg, which a Swap keeps.
 			p.ex.stage = stage
 		}
-		p.written.Store(written)
-		p.carryIdx = p.carry.idxOf(*written)
+		p.setWrittenLocked(written)
 		p.source, p.compiledAt, p.scans, p.lastErr = src, time.Now(), 0, ""
 		p.ran = false
 		p.tookOver, p.tookOverHot = false, false
@@ -400,8 +403,7 @@ func (p *Program) SwapWarm(src string) (SwapReport, error) {
 		if p.ex != nil {
 			p.ex.prev, p.ex.stage = p.ex.stage, stage
 		}
-		p.written.Store(written)
-		p.carryIdx = p.carry.idxOf(*written)
+		p.setWrittenLocked(written)
 		p.source, p.compiledAt, p.scans, p.lastErr = src, time.Now(), 0, ""
 		p.tookOver, p.tookOverHot = false, false // an online edit's first scan is not a takeover's
 		p.mu.Unlock()
@@ -443,8 +445,7 @@ func (p *Program) Rollback() (SwapReport, error) {
 		p.ex.stage, p.ex.prev = p.ex.prev, nil
 	}
 	p.source, p.prog, p.frame = p.prevSource, p.prevProg, p.prevFrame
-	p.written.Store(writtenOf(p.prog))
-	p.carryIdx = p.carry.idxOf(p.writtenKeys())
+	p.setWrittenLocked(writtenOf(p.prog))
 	p.prevSource, p.prevProg, p.prevFrame = "", nil, nil
 	p.compiledAt, p.scans, p.lastErr = time.Now(), 0, ""
 	p.tookOver, p.tookOverHot = false, false
@@ -632,6 +633,50 @@ func (p *Program) writtenKeys() map[string]bool {
 		return *w
 	}
 	return nil
+}
+
+// setWrittenLocked sets the written and carried sets of the program now
+// in p.prog, and its carried places. Under mu.
+func (p *Program) setWrittenLocked(written *map[string]bool) {
+	p.written.Store(written)
+	p.carried.Store(carriedOf(p.prog, *written))
+	p.carryIdx = p.carry.idxOf(p.carriedKeys())
+}
+
+// carriedKeys is carried (see there); nil before New sets it.
+func (p *Program) carriedKeys() map[string]bool {
+	if c := p.carried.Load(); c != nil {
+		return *c
+	}
+	return nil
+}
+
+// carriedOf is what prog's own image section carries: every global it
+// writes, and every global block instance it calls (a call is no write of
+// the tag in the program, but it changes the instance), but not an
+// instance it only writes an input of. An instance goes with the frame of
+// the program that steps it, its edge memory and timer of one instant
+// with that frame: a non-caller that copied later would carry it as of a
+// scan of the caller after the caller's own copy (Fable on #1661 PR2).
+// One that no program calls goes with the store's tags (restIdx).
+func carriedOf(prog *ir.Program, written map[string]bool) *map[string]bool {
+	c := make(map[string]bool, len(written)+len(prog.GlobalInstanceCalls))
+	for k := range written {
+		c[k] = true
+	}
+	if !mutRuntime("image_instance_any_writer") {
+		for name, t := range prog.Globals {
+			if t != nil && t.Kind == ir.TypeFB {
+				delete(c, ir.NameKey(name))
+			}
+		}
+	}
+	if !mutRuntime("image_instance_call_not_carried") {
+		for name := range prog.GlobalInstanceCalls {
+			c[ir.NameKey(name)] = true
+		}
+	}
+	return &c
 }
 
 // writtenOf builds the written set for prog: an IR walk, paid once per

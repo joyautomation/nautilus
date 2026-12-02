@@ -1003,6 +1003,21 @@ var table = []mutation{
 	{"write_dedup_off", []string{"TestWriterWritesASeqOnce"}},
 	{"handback_undo_unwritten", []string{"TestUndoneHandBackIsWrittenAgain"}},
 	{"write_dedup_failed_counts", []string{"TestWriterRetriesASeqItFailedToWrite", "TestWitnessReaskBehindAFailedWriteEndsOnDisk"}},
+
+	// #1661: global block instances on a pair and in retain.
+	{"image_tags_fb_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
+	{"image_instance_call_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
+	{"hot_global_instance_not_rebased", []string{"TestHotTakeoverCarriesGlobalInstances"}},
+	{"hot_global_instance_ticket_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
+	{"cold_global_instance_kept", []string{"TestColdTakeoverResetsGlobalInstances"}},
+	{"retain_global_instance_not_saved", []string{"TestGlobalInstanceRetainedAcrossARestart", "TestColdTakeoverResetsGlobalInstances"}},
+	{"stream_tags_differ_as_tasks", []string{"TestPairStatusSaysTheCarriedTagsDiffer"}},
+	{"image_retained_instance_dropped", []string{"TestHotTakeoverCarriesARetainedInstanceThatLostItsCaller"}},
+	{"hot_missing_instance_kept", []string{"TestHotTakeoverResetsAnInstanceTheImageLacks"}},
+	{"hot_instance_reset_unreported", []string{"TestHotTakeoverResetsAnInstanceTheImageLacks"}},
+	{"image_instance_any_writer", []string{"TestImageCarriesAnInstanceWithItsCallersFrame"}},
+	{"commit_over_replaced_instance", []string{"TestCallerCommitKeepsAReplacedInstance"}},
+	{"preload_instance_seed_shown", []string{"TestGlobalInstanceRetainedAcrossARestart"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1551,6 +1566,21 @@ var rowPkgs = map[string][]string{
 	"reask_window_3q":           {"./quorum/..."},
 	"write_dedup_off":           {"./quorum/node"},
 	"write_dedup_failed_counts": {"./quorum/node"},
+
+	// #1661: global block instances on a pair and in retain.
+	"image_tags_fb_not_carried":          {"./runtime"},
+	"image_instance_call_not_carried":    {"./runtime"},
+	"hot_global_instance_not_rebased":    {"./runtime"},
+	"hot_global_instance_ticket_carried": {"./runtime"},
+	"cold_global_instance_kept":          {"./runtime"},
+	"retain_global_instance_not_saved":   {"./runtime"},
+	"stream_tags_differ_as_tasks":        {"./cmd/naut"},
+	"image_retained_instance_dropped":    {"./runtime"},
+	"hot_missing_instance_kept":          {"./runtime"},
+	"hot_instance_reset_unreported":      {"./runtime"},
+	"image_instance_any_writer":          {"./runtime"},
+	"commit_over_replaced_instance":      {"./runtime"},
+	"preload_instance_seed_shown":        {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

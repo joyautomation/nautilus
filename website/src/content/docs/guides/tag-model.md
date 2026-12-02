@@ -391,12 +391,22 @@ A global instance is used by its members and by its caller's call, never
 as a whole value: `L := Mix1;`, `Mix1 := L;` or passing `Mix1` (or a block
 inside it) to a block's input or a function is refused.
 
+Across a restart and a takeover a global instance behaves as a local
+instance in the program that calls it. A start, or a cold takeover, resets
+it to its declaration (and `init:`). Under `retain:` (or `VAR_GLOBAL
+RETAIN`) it is then restored as a `VAR RETAIN` local instance is: every
+variable by name, its edge memory too, so a counter's input held TRUE
+through the restart does not count again. A variable the block no longer
+has is dropped, and a new one, or one whose saved value no longer fits its
+type, takes its declaration or `init:`. A block that keeps time against the
+clock (TON, TOF, TP, PID) is not kept and starts over. A
+[redundant pair](/guides/redundancy/) carries it in the state
+image, so a hot takeover goes on with its timer and its count.
+
 Not yet ([#1661](https://github.com/joyautomation/nautilus/issues/1661)),
-each refused by `naut check` and `naut run` rather than silently dropped: a
-project with `redundancy:` (the pair does not carry the instance to the
-standby), a global instance under `retain:`, and an online edit that
-changes the layout of the block a global instance holds (deploy that
-change instead). Two tasks that compile the held block differently are
+refused by `naut check` and online edits rather than silently dropped: an
+online edit that changes the layout of the block a global instance holds
+(deploy that change instead). Two tasks that compile the held block differently are
 refused at load. The Logix and Siemens writers do not translate a global
 instance yet and say so (`naut check --target`). The tag API shows the instance's members; writing one
 through the API, and publishing it over Sparkplug or OPC UA, come later in

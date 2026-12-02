@@ -51,7 +51,11 @@ func buildCarrySet(t *Tags, inputs, outputs, dtTags []string) *carrySet {
 	}
 	cs := &carrySet{index: map[string]int{}}
 	for key, ty := range types {
-		if notCarried[key] || ty == nil || holdsFB(ty, 0) {
+		// A global block instance (a tag of a block type) is carried, its
+		// clock slots rebased at a hot takeover as a frame's are
+		// (hot_install.go). An array or struct holding blocks is not:
+		// no tag holds one (tagdef refuses it), and nothing rebases it.
+		if notCarried[key] || ty == nil || holdsFB(ty, 0) && (ty.Kind != ir.TypeFB || mutRuntime("image_tags_fb_not_carried")) {
 			continue
 		}
 		cs.keys = append(cs.keys, key)
@@ -65,9 +69,8 @@ func buildCarrySet(t *Tags, inputs, outputs, dtTags []string) *carrySet {
 }
 
 // holdsFB reports whether a value of t holds a function-block instance at
-// any depth. Such a tag is not carried: an instance's clock slots are
-// rebased only in frames (ir.RebaseFrame), and an FB bound as a global is
-// shared state New already warns about.
+// any depth. Only a tag that is one instance (a global block instance) is
+// carried; one holding instances inside an array or struct is not.
 func holdsFB(t *ir.Type, depth int) bool {
 	if t == nil || depth > 64 {
 		return false
@@ -87,6 +90,12 @@ func holdsFB(t *ir.Type, depth int) bool {
 		}
 	}
 	return false
+}
+
+// isFB reports whether the carried tag key is a global block instance.
+func (cs *carrySet) isFB(key string) bool {
+	i, ok := cs.index[key]
+	return ok && cs.types[i] != nil && cs.types[i].Kind == ir.TypeFB
 }
 
 // rootOf is the tag a name or member path ("P101.Speed", "Buf[2]") is in.
