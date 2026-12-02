@@ -162,6 +162,14 @@ func applyValue(v *Value, leaves []Leaf, n int) (int, error) {
 		return n, fmt.Errorf("%w: ran out at leaf %d", ErrLeaves, n)
 	}
 	l := &leaves[n]
+	if v.Kind == TypeVoid && l.Kind != TypeVoid {
+		// An ANY pin of a READ or WRITE (RD_1, SD_1): a fresh instance
+		// holds it VOID until its first call binds a value, and the image
+		// holds the value the old leader's last call bound. A scalar takes
+		// the leaf's kind. A STRUCT or ARRAY there flattened to several
+		// leaves, which leaves the rest over: refused below, as before.
+		v.Kind = l.Kind
+	}
 	if l.Kind != v.Kind {
 		return n, fmt.Errorf("%w: leaf %d is %s, the frame holds %s", ErrLeaves, n, l.Kind, v.Kind)
 	}
@@ -282,3 +290,4 @@ func (w *layoutWriter) typ(t *Type, depth int) {
 		}
 	}
 }
+
