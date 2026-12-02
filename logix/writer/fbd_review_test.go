@@ -191,7 +191,7 @@ func TestFBDComparesATimersACC(t *testing.T) {
 func TestFBDRefusesAMergedImport(t *testing.T) {
 	file := mergedLineLogic(t)
 	wants := []string{"Line_Logic was imported from Logix", "ORef Either at 900,620 is drawn on the one at 900,600",
-		"The logic is the same, and nothing in the program or the import is wrong", "keep those positions"}
+		"The logic is the same, and nothing in the program or the import is wrong", "delete the (* @logix-merged *) line"}
 	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, writer.Options{Controller: "C", Program: "Line", Routine: "Logic"})
 	if err != nil {
 		t.Fatal(err)

@@ -222,7 +222,7 @@ func (w *fbdWriter) refuseMerged(src string) {
 		if j := strings.Index(what, ". The logic is the same"); j >= 0 {
 			what = what[:j]
 		}
-		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged (%s). The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would replace Studio's separate boxes with one. Writing it back waits for the import to keep those positions, which is coming", w.m.Name, what, w.m.Name)
+		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged (%s). The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would replace Studio's separate boxes with one. To write it with nautilus's drawing there instead, delete the (* @logix-merged *) line", w.m.Name, what, w.m.Name)
 		return
 	}
 }

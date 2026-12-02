@@ -721,10 +721,7 @@ func (fl *fbdLowering) stored(backing, pin, typ string) (string, bool) {
 			if math.IsNaN(x) || math.IsInf(x, 0) {
 				return "", false
 			}
-			s := fmt.Sprintf("%g", x)
-			if !strings.ContainsAny(s, ".eE") {
-				s += ".0"
-			}
+			s := iecReal(x)
 			return s, true
 		}
 	}
@@ -827,6 +824,28 @@ func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
 
 // initLiteral spells a decoded stored value as a literal of typ, and says
 // whether it is that type's default.
+// iecReal spells a REAL the way IEC 61131-3 writes one: a decimal point
+// always, and an exponent as E with no plus sign or leading zeros
+// (1.0E6, 2.5E-5), where %g gives 1e+06.
+func iecReal(x float64) string {
+	mant, exp, hasExp := strings.Cut(strconv.FormatFloat(x, 'g', -1, 64), "e")
+	if !strings.Contains(mant, ".") {
+		mant += ".0"
+	}
+	if !hasExp {
+		return mant
+	}
+	sign := ""
+	if strings.HasPrefix(exp, "-") {
+		sign = "-"
+	}
+	exp = strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
+	if exp == "" {
+		exp = "0"
+	}
+	return mant + "E" + sign + exp
+}
+
 func initLiteral(v any, typ string) (lit string, zero, ok bool) {
 	up := strings.ToUpper(typ)
 	switch x := v.(type) {
@@ -850,10 +869,7 @@ func initLiteral(v any, typ string) (lit string, zero, ok bool) {
 			return "", false, false
 		}
 		if up == "REAL" || up == "LREAL" {
-			s := fmt.Sprintf("%g", x)
-			if !strings.ContainsAny(s, ".eE") {
-				s += ".0"
-			}
+			s := iecReal(x)
 			return s, x == 0, true
 		}
 	}
@@ -946,7 +962,13 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 		}
 		order = append(order, iec)
 	}
-	for out, iec := range d.State {
+	outs := make([]string, 0, len(d.State))
+	for out := range d.State {
+		outs = append(outs, out)
+	}
+	sort.Strings(outs) // the map's order is random; the file's must not be
+	for _, out := range outs {
+		iec := d.State[out]
 		if lit := fl.storedInit(el.Operand, out, d.TypeOf(out), el.Type); lit != "" {
 			inits[iec] = lit
 		}
@@ -1215,27 +1237,29 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 	// line counts the lines written so far: each statement records the
 	// line it is on, and the layout matches a chip's reads (its edges'
 	// spans) to the statements by it.
+	// Every write counts the line breaks it writes, so a text with one
+	// inside cannot shift the statements after it off their lines.
 	line := strings.Count(b.String(), "\n")
+	write := func(text string) {
+		b.WriteString(text)
+		line += strings.Count(text, "\n")
+	}
 	for i, n := range fl.nets {
 		if i > 0 {
-			b.WriteString("\n")
-			line++
+			write("\n")
 		}
 		if n.title != "" {
-			fmt.Fprintf(&b, "  NETWORK '%s'\n", networkTitle(n.title))
+			write(fmt.Sprintf("  NETWORK '%s'\n", networkTitle(n.title)))
 		} else {
-			b.WriteString("  NETWORK\n")
+			write("  NETWORK\n")
 		}
-		line++
 		if n.skipped != "" {
-			fmt.Fprintf(&b, "  // not imported (%s)\n", n.skipped)
-			line++
+			write(fmt.Sprintf("  // not imported (%s)\n", n.skipped))
 			continue
 		}
 		for j, s := range n.stmts {
-			line++
-			fl.nets[i].stmts[j].line = line
-			fmt.Fprintf(&b, "  %s\n", s.text)
+			fl.nets[i].stmts[j].line = line + 1
+			write(fmt.Sprintf("  %s\n", s.text))
 		}
 	}
 	b.WriteString("END_FBD\n")

@@ -816,10 +816,7 @@ func initText(v any, dtype string) string {
 		}
 	case float64:
 		if x != 0 {
-			s := fmt.Sprintf("%g", x)
-			if !strings.ContainsAny(s, ".eE") {
-				s += ".0"
-			}
+			s := iecReal(x)
 			return s
 		}
 	}

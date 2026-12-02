@@ -1195,3 +1195,45 @@ func TestFBDLayoutMergedAgreesWithTheDrawing(t *testing.T) {
 		t.Run(name, func(t *testing.T) { mustAgreeWithTheDrawing(t, doc, mustImport(t, doc)) })
 	}
 }
+
+// Each statement's recorded line is the line it is written on, also
+// after a text with a line break in it (the layout finds a chip's reads
+// by those lines).
+func TestFBDSourceLinesSurviveALineBreak(t *testing.T) {
+	im := &importer{opts: Options{Source: "a test"}}
+	p := &pou{kind: "PROGRAM", name: "P"}
+	fl := &fbdLowering{nets: []fbdNet{
+		{title: "one", stmts: []fbdStmt{{text: "// first\n  // second"}, {text: "A := B"}}},
+		{skipped: "a reason\nover two lines"},
+		{stmts: []fbdStmt{{text: "C := D"}}},
+	}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
+	out := strings.Split(string(im.fbdSource(p, fl)), "\n")
+	for _, s := range []fbdStmt{fl.nets[0].stmts[1], fl.nets[2].stmts[0]} {
+		if s.line < 1 || s.line > len(out) || strings.TrimSpace(out[s.line-1]) != s.text {
+			t.Errorf("%q recorded on line %d:\n%s", s.text, s.line, strings.Join(out, "\n"))
+		}
+	}
+}
+
+// A stored REAL is written as IEC spells a REAL literal (a decimal point,
+// E with no plus sign), not as %g's 1e+06, and reads back as the value.
+func TestIECRealSpelling(t *testing.T) {
+	for x, want := range map[float64]string{
+		1e6: "1.0E6", 1e-5: "1.0E-5", 2.5: "2.5", 3: "3.0", -1.5e21: "-1.5E21", 123456.5: "123456.5", 1e100: "1.0E100",
+	} {
+		got := iecReal(x)
+		if got != want {
+			t.Errorf("iecReal(%v) = %q, want %q", x, got, want)
+		}
+		if back, err := strconv.ParseFloat(strings.Replace(got, "E", "e", 1), 64); err != nil || back != x {
+			t.Errorf("%q reads back as %v (%v), want %v", got, back, err, x)
+		}
+	}
+	if lit, _, ok := initLiteral(1e6, "REAL"); !ok || lit != "1.0E6" {
+		t.Errorf("initLiteral(1e6, REAL) = %q, %v", lit, ok)
+	}
+	m, err := fbd.Graph("PROGRAM P\nVAR\n  X : REAL := 1.0E6;\nEND_VAR\nFBD\nEND_FBD\nEND_PROGRAM\n")
+	if err != nil || len(m.Vars) != 1 || m.Vars[0].Init != "1.0E6" {
+		t.Errorf("the initializer does not parse back: %v %+v", err, m)
+	}
+}
