@@ -147,7 +147,7 @@ $env:LOGIXD_COMM_ALLOW = "backplane\0,AB_ETHIP-1\10.0.0.5\Backplane\0"
 | `LOGIXD_ADDR` | `http://127.0.0.1:8188` | Bind address. |
 | `LOGIXD_TOKEN` | — | Bearer token. **Binding a non-loopback address without one is refused at startup.** |
 | `LOGIXD_WORKDIR` | `C:\logixd-work` | Every path in the API is relative to this, and escaping it is rejected. |
-| `LOGIXD_COMM_ALLOW` | empty (any) | Comma-separated comm paths a caller may target. Agent-side config, never a request parameter. |
+| `LOGIXD_COMM_ALLOW` | empty | Comma-separated comm paths this agent may reach. Agent-side config, never a request parameter. Checked against the path a caller sets **and** the path stored in the opened project, before every controller call. Empty: any controller on a loopback bind; on a routable bind, reads only (controller writes are refused until it is set). |
 | `LOGIXD_IDLE_MINUTES` | `30` | Idle sessions are closed; a leaked one pins a project server-side. |
 
 ### Gotcha: it must survive the shell that started it
@@ -257,7 +257,12 @@ that never landed.
 
 - Loopback by default; a routable bind **requires** a token.
 - `LOGIXD_COMM_ALLOW` is held here, not passed in — a pipeline cannot name
-  a controller the operator has not blessed.
+  a controller the operator has not blessed. It is checked against the comm
+  path stored in the project too (#1639): an ACD uploaded from another
+  controller keeps that controller's path, and `/online`, `/mode`,
+  `/download`, the online imports and online tag access refuse it (403
+  `forbidden`) before the SDK is called. A routable bind with an empty list
+  refuses controller writes, naming the variable to set.
 - The file sandbox compares the *fully resolved* path against the root, so
   traversal and absolute paths are rejected rather than string-matched.
 - `download` never changes the controller mode unless explicitly asked
@@ -282,6 +287,10 @@ for a trusted host on a trusted link.
 ## Tests
 
 - `logix/logixd/client_test.go` — the Go client, against a fake agent.
+- `tools/logixd.Tests` — the allowlist (`CommGuard.cs`) and a scan of
+  `Program.cs` that fails when an endpoint reaches a controller without
+  asking it, or an SDK call is unclassified. Needs no Rockwell software:
+  `dotnet test tools/logixd.Tests` (CI job `logixd-guard`).
 - `logix/logixd/integration_test.go` — against a real one:
   - `TestAgent*` needs **no licence** and must pass wherever `logixd` runs.
   - `TestSDK*` asks the probe first and **skips** with the failing gate

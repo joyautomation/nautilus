@@ -434,6 +434,21 @@ jobs:
         env:
           NAUTILUS_REQUIRE_TIAD: '1'
         run: TIAD_FAKE_BIN="$PWD/tools/tiad/out/tiad-fake.exe" go test -count=1 -v -run 'CSharpAgent' ./cmd/naut/
+  # logixd's comm-path allowlist (#1639): CommGuard.cs, and a scan of
+  # Program.cs that fails when an endpoint reaches a controller without
+  # asking it. Needs no Rockwell software; the agent itself builds only
+  # beside the Logix Designer SDK (logix.yml, self-hosted, opt-in).
+  logixd-guard:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    name: logixd — comm-path allowlist (no SDK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: {dotnet-version: '10.0.x'}
+      - name: dotnet test tools/logixd.Tests
+        run: dotnet test tools/logixd.Tests
   # The race detector over the module (#752): a data race in runtime (#870)
   # went unnoticed because no job ran -race on it. Every package runs here
   # except the three slowest under -race (about 680 s of the module's 1300 s
@@ -1637,7 +1652,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, go, go-race, siemens-tiad, examples, go-crossbuild, go-naut-rig, go-windows, profinet-veth, profinet-fuzz, sparkplug-tck, hmi-kit, hmi-3d, hmi-packs, vscode-iec, playground, vscode-iec-gestures, vscode-iec-e2e, version-sync, release-config, image, postgres, modbus-sim, opcua-foreign, opcua-client-matrix, snmp-sim, redfish-sim, prom-sim, blackbox-gate, sourcing, l5x-reader]
+    needs: [changes, go, go-race, siemens-tiad, logixd-guard, examples, go-crossbuild, go-naut-rig, go-windows, profinet-veth, profinet-fuzz, sparkplug-tck, hmi-kit, hmi-3d, hmi-packs, vscode-iec, playground, vscode-iec-gestures, vscode-iec-e2e, version-sync, release-config, image, postgres, modbus-sim, opcua-foreign, opcua-client-matrix, snmp-sim, redfish-sim, prom-sim, blackbox-gate, sourcing, l5x-reader]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

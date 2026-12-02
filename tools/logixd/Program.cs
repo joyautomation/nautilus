@@ -147,9 +147,8 @@ builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
 
 var addr = Environment.GetEnvironmentVariable("LOGIXD_ADDR") ?? "http://127.0.0.1:8188";
 var token = Environment.GetEnvironmentVariable("LOGIXD_TOKEN");
-var commAllow = (Environment.GetEnvironmentVariable("LOGIXD_COMM_ALLOW") ?? "")
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    .ToArray();
+// The controllers this agent may reach (CommGuard.cs, #1639).
+var commGuard = new CommGuard(CommGuard.Parse(Environment.GetEnvironmentVariable("LOGIXD_COMM_ALLOW")), Loopback(addr));
 var idleMinutes = int.TryParse(Environment.GetEnvironmentVariable("LOGIXD_IDLE_MINUTES"), out var im) ? im : 30;
 // Every path this agent reads or writes on behalf of a caller lives under
 // one root. A remote caller has to get an L5X TO the machine before it can
@@ -209,6 +208,7 @@ static IResult Fail(Exception ex, CollectingLogger? log)
 {
     var (status, kind, fatal) = ex switch
     {
+        CommPathRefusedException => (StatusCodes.Status403Forbidden, "forbidden", false),
         OperationFailedException => (StatusCodes.Status409Conflict, "operation_failed", false),
         OperationNotPerformedException => (StatusCodes.Status502BadGateway, "operation_not_performed", true),
         LogixSdkException => (StatusCodes.Status500InternalServerError, "sdk", true),
@@ -234,6 +234,25 @@ async Task<IResult> WithSession(string? id, Func<Session, Task<object?>> op, Can
     try { return Ok(await s.RunAsync(_ => op(s), ct), s.Log); }
     catch (Exception ex) { return Fail(ex, s.Log); }
 }
+
+// GuardController asks the allowlist about the comm path STORED IN THE
+// SESSION'S PROJECT, which is the path every controller call below uses
+// (#1639). Each endpoint that reaches a controller calls it before the SDK
+// does; tools/logixd.Tests fails if one does not.
+async Task GuardController(Session s, ControllerAccess access, CancellationToken ct)
+{
+    var stored = await s.Project.GetCommunicationsPathAsync(ct);
+    if (commGuard.Refusal(stored, access) is { } why) throw new CommPathRefusedException(why);
+}
+
+// An online-capable call touches the controller only on a session that is
+// not plainly offline (Unknown counts as online: fail closed).
+async Task<bool> NotOffline(Session s, CancellationToken ct) =>
+    (await s.Project.ReadConnectedStateAsync(ct)).ToString() != "Offline";
+
+static IResult Forbidden(string why) =>
+    Results.Json(new { ok = false, error = new { kind = "forbidden", message = why, fatal = false } },
+        statusCode: StatusCodes.Status403Forbidden);
 
 // ControllerWrite runs the SDK calls that change a controller: the mode
 // change, the download and the two online imports (#1409). Once one has
@@ -373,7 +392,7 @@ app.MapGet("/v1/health", () => Results.Json(new
         version = typeof(Program).Assembly.GetName().Version?.ToString(),
         sdkClient = typeof(LogixProject).Assembly.GetName().Version?.ToString(),
         sessions = sessions.All.Count,
-        commAllowlist = commAllow,
+        commAllowlist = commGuard.Allowlist,
     },
 }));
 
@@ -521,11 +540,12 @@ app.MapPost("/v1/sessions/{id}/partial-import", async (string id, PartialImportR
 // running controller — the finding that corrected logix-sdk-api.md §9.
 // onlineOption is ignored offline.
 app.MapPost("/v1/sessions/{id}/partial-import-with-target", async (string id, PartialImportTargetReq req, CancellationToken ct) =>
-    await WithSession(id, s =>
+    await WithSession(id, async s =>
     {
         var opt = ParseEnum(req.OnlineOption, LogixProject.PartialImportOption.LeaveEdits);
         var file = Resolve(req.File);
-        return ControllerWrite("partial-import-with-target", s, ct, async w =>
+        if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
+        return await ControllerWrite("partial-import-with-target", s, ct, async w =>
         {
             await s.Project.PartialImportWithTargetFromXmlFileAsync(req.XPath, req.TargetName, file, opt, w);
             return new { xpath = req.XPath, targetName = req.TargetName, file = req.File, onlineOption = opt.ToString() };
@@ -537,11 +557,12 @@ app.MapPost("/v1/sessions/{id}/partial-import-with-target", async (string id, Pa
 // workflow — LeaveEdits leaves pending edits, AcceptEdits sends them down,
 // FinalizeEdits additionally assembles if the controller is in Run.
 app.MapPost("/v1/sessions/{id}/import-rungs", async (string id, ImportRungsReq req, CancellationToken ct) =>
-    await WithSession(id, s =>
+    await WithSession(id, async s =>
     {
         var opt = ParseEnum(req.OnlineOption, LogixProject.PartialImportOption.LeaveEdits);
         var file = Resolve(req.File);
-        return ControllerWrite("import-rungs", s, ct, async w =>
+        if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
+        return await ControllerWrite("import-rungs", s, ct, async w =>
         {
             var sw = Stopwatch.StartNew();
             await s.Project.PartialImportRungsFromXmlFileAsync(
@@ -561,21 +582,12 @@ app.MapPost("/v1/sessions/{id}/import-rungs", async (string id, ImportRungsReq r
 
 // The comm path is checked against an operator-configured allowlist held
 // HERE, never supplied by the caller: a pipeline must not be able to name a
-// controller nobody blessed. logix-target.md §15.2, gate 2.
+// controller nobody blessed. logix-target.md §15.2, gate 2. Setting a path
+// reaches no controller, so it is checked as a read; the calls that use it
+// check again (GuardController).
 app.MapPost("/v1/sessions/{id}/comm-path", async (string id, CommPathReq req, CancellationToken ct) =>
 {
-    if (commAllow.Length > 0 && !commAllow.Contains(req.Path, StringComparer.OrdinalIgnoreCase))
-        return Results.Json(new
-        {
-            ok = false,
-            error = new
-            {
-                kind = "forbidden",
-                message = $"comm path '{req.Path}' is not in this agent's allowlist ({string.Join(", ", commAllow)}). " +
-                          "The allowlist is agent-side config, not a request parameter.",
-                fatal = false,
-            },
-        }, statusCode: StatusCodes.Status403Forbidden);
+    if (commGuard.Refusal(req.Path, ControllerAccess.Read) is { } why) return Forbidden(why);
     return await WithSession(id, async s =>
     {
         await s.Project.SetCommunicationsPathAsync(req.Path, ct);
@@ -593,6 +605,7 @@ app.MapGet("/v1/sessions/{id}/state", async (string id, CancellationToken ct) =>
 app.MapPost("/v1/sessions/{id}/online", async (string id, CancellationToken ct) =>
     await WithSession(id, async s =>
     {
+        await GuardController(s, ControllerAccess.Read, ct);
         await s.Project.GoOnlineAsync(ct);
         return new { connected = (await s.Project.ReadConnectedStateAsync(ct)).ToString() };
     }, ct));
@@ -605,12 +618,17 @@ app.MapPost("/v1/sessions/{id}/offline", async (string id, CancellationToken ct)
     }, ct));
 
 app.MapGet("/v1/sessions/{id}/mode", async (string id, CancellationToken ct) =>
-    await WithSession(id, async s => new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString() }, ct));
+    await WithSession(id, async s =>
+    {
+        await GuardController(s, ControllerAccess.Read, ct);
+        return new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString() };
+    }, ct));
 
 app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, CancellationToken ct) =>
     await WithSession(id, async s =>
     {
         var mode = ParseEnum(req.Mode, LogixProject.RequestedControllerMode.Program);
+        await GuardController(s, ControllerAccess.Write, ct);
         await ControllerWrite("mode " + mode, s, ct, async w =>
         {
             await s.Project.ChangeControllerModeAsync(mode, w);
@@ -625,11 +643,13 @@ app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, Cancellatio
 // it is right (§3.4). The mode transition is therefore explicit here, and
 // only when the caller asks for it, so nobody stops a line by omission.
 app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, CancellationToken ct) =>
-    await WithSession(id, s =>
+    await WithSession(id, async s =>
+    {
+        await GuardController(s, ControllerAccess.Write, ct);
         // The whole sequence is one write: a cancel between the mode change
         // and the download would leave the controller stopped with the old
         // program, which is what Echo showed the old agent doing.
-        ControllerWrite("download", s, ct, async w =>
+        return await ControllerWrite("download", s, ct, async w =>
         {
             var sw = Stopwatch.StartNew();
             if (req?.EnsureProgramMode == true)
@@ -639,16 +659,15 @@ app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, Ca
             }
             await s.Project.DownloadAsync(w);
             return new { downloaded = s.ProjectPath, elapsedMs = sw.ElapsedMilliseconds };
-        }), ct));
+        });
+    }, ct));
 
 app.MapPost("/v1/upload-to-new", async (UploadToNewReq req, CancellationToken ct) =>
 {
     var log = new CollectingLogger();
     try
     {
-        if (commAllow.Length > 0 && !commAllow.Contains(req.CommPath, StringComparer.OrdinalIgnoreCase))
-            return Results.Json(new { ok = false, error = new { kind = "forbidden", message = $"comm path '{req.CommPath}' is not in this agent's allowlist" } },
-                statusCode: StatusCodes.Status403Forbidden);
+        if (commGuard.Refusal(req.CommPath, ControllerAccess.Read) is { } why) return Forbidden(why);
         var dest = Resolve(req.Output);
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         // projectFilePath FIRST, then commPath. Reversed, the SDK reports
@@ -670,6 +689,8 @@ app.MapPost("/v1/sessions/{id}/tag/get", async (string id, TagGetReq req, Cancel
     await WithSession(id, async s =>
     {
         var mode = ParseEnum(req.Mode, LogixProject.OperationMode.Offline);
+        // Online, the SDK goes to the controller (and goes online for you).
+        if (mode != LogixProject.OperationMode.Offline) await GuardController(s, ControllerAccess.Read, ct);
         object? value = req.Type?.ToUpperInvariant() switch
         {
             "BOOL" => await s.Project.GetTagValueBOOLAsync(req.TagPath, mode),
@@ -693,6 +714,7 @@ app.MapPost("/v1/sessions/{id}/tag/set", async (string id, TagSetReq req, Cancel
     await WithSession(id, async s =>
     {
         var mode = ParseEnum(req.Mode, LogixProject.OperationMode.Offline);
+        if (mode != LogixProject.OperationMode.Offline) await GuardController(s, ControllerAccess.Write, ct);
         var v = req.Value;
         switch (req.Type?.ToUpperInvariant())
         {
