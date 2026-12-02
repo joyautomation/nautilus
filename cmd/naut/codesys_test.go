@@ -62,7 +62,7 @@ func TestCodesysImportReportOnly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, want := range []string{"2 of 3 POUs", "SFC bodies are not imported yet (#713)", "nothing written"} {
+	for _, want := range []string{"3 of 3 POUs", "no tasks found in the export; all programs scheduled at 100 ms: check before running", "nothing written"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
