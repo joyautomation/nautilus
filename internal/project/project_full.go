@@ -816,8 +816,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		}
 		return d.devices.WrapOPCUA(d.opcuaDevice, od, d.Security, d.SecurityMode)
 	case "siemens":
-		// An S7 CPU over its PLC Web API, read-only for now (#1500; writes
-		// come with the write gate). live.New NEVER dials: it validates the
+		// An S7 CPU over its PLC Web API (#1500): reads, and writes of its
+		// writable tags through the write gate, held while the CPU is not
+		// in RUN (siemens/live/write.go). live.New NEVER dials: it validates the
 		// manifest and the scan classes against the measured floor offline,
 		// so check and build pass with no CPU in sight. An unset password
 		// is a check warning and a status row, not a load error (check runs
@@ -857,6 +858,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		}
 		for _, class := range slices.Sorted(maps.Keys(d.TagClasses)) { // a fixed order: the driver refuses a tag two classes match
 			opts = append(opts, live.WithTagClass(class, d.TagClasses[class]...))
+		}
+		if d.ReassertOnReconnect != nil {
+			opts = append(opts, live.WithReassertOnReconnect(*d.ReassertOnReconnect))
 		}
 		return live.New(d.Host, m, opts...)
 	case "profinet-device":

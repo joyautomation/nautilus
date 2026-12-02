@@ -464,7 +464,7 @@ func TestDriverNewRefuses(t *testing.T) {
 		{"", threeTags, nil, "host is required"},
 		{"192.0.2.10", threeTags, []Option{WithAuth("", "p")}, "username is required"},
 		{"192.0.2.10", threeTags, []Option{WithAuth("u", "p"), WithCertSHA256("")}, "naut siemens cert --host 192.0.2.10"},
-		{"192.0.2.10", Manifest{Tags: []Tag{{Name: "X", Symbol: `"T".X`, Type: "INT", Writable: true}}}, nil, "#1500 PR5"},
+		{"192.0.2.10", Manifest{Tags: []Tag{{Name: "X", Symbol: `"T".X`, Type: "TIME", Writable: true}}}, nil, "writable: true on a TIME"},
 		{"192.0.2.10", Manifest{Tags: []Tag{{Name: "X", Symbol: `"T".X`, Type: "INT", ScanClass: "fast"}}}, nil, `scan class "fast" is not defined`},
 		{"192.0.2.10", threeTags, []Option{WithTagClass("nope", "L*")}, `"nope", which scan-classes does not define`},
 	} {

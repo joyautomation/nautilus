@@ -1230,7 +1230,8 @@ type DriverConfig struct {
 	ReadMode string `yaml:"read-mode"`
 	// ReassertOnReconnect: after the session is re-established every
 	// output is commanded once more, changed or not, since a server that
-	// restarted holds its reset values (default true).
+	// restarted holds its reset values (default true). siemens: when the
+	// CPU answers again after an outage (entering RUN always re-sends).
 	ReassertOnReconnect *bool `yaml:"reassert-on-reconnect"`
 
 	// siemens: an S7 CPU read over its PLC Web API (#1500; host, manifest,

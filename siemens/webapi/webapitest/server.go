@@ -144,6 +144,9 @@ type Server struct {
 	browseErrorOf map[string]int // a PlcProgram.Browse of these symbols answers the code
 	onBrowse      func(sym string) int
 	holdWrite     *writeHold
+	writeLog      []string       // Writes
+	writeRequests int            // WriteRequests
+	modeError     int            // FailMode
 	delay         time.Duration  // SetDelay
 	conns         int            // Conns
 	inFlight      int            // requests being served now
@@ -295,6 +298,15 @@ func (s *Server) SetDelay(d time.Duration) {
 	s.delay = d
 }
 
+// FailMode makes every later Plc.ReadOperatingMode answer the CPU error
+// code (webapi.CodeSystemIsBusy, say) while reads and writes still work;
+// 0 clears it.
+func (s *Server) FailMode(code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.modeError = code
+}
+
 // FailBrowse makes every later PlcProgram.Browse answer the CPU error
 // code (webapi.CodeSystemIsBusy, say) while reads and writes still work;
 // 0 clears it.
@@ -354,6 +366,23 @@ func (s *Server) AddDiag(e DiagEntry) {
 		s.Diag = s.Diag[:s.DiagMax]
 	}
 	s.DiagModified = e.Time
+}
+
+// Writes is every write the fake took, in order, as `symbol=value` (the
+// value as stored), and forgets them.
+func (s *Server) Writes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.writeLog
+	s.writeLog = nil
+	return out
+}
+
+// WriteRequests is how many HTTP requests carried a PlcProgram.Write.
+func (s *Server) WriteRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeRequests
 }
 
 // Value returns a variable's current value.
@@ -468,6 +497,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.defaults()
 	s.Requests++
+	if bytes.Contains(body, []byte(`"PlcProgram.Write"`)) {
+		s.writeRequests++
+	}
 	if s.KeepAliveMax > 0 {
 		if s.perConn == nil {
 			s.perConn = map[string]int{}
@@ -599,6 +631,9 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 		if !can("read_diagnostics") {
 			return fail(2, "Permission denied")
 		}
+		if s.modeError != 0 {
+			return fail(s.modeError, "mode read failed")
+		}
 		return ok(s.Mode)
 	case "Plc.RequestChangeOperatingMode":
 		if !can("change_operating_mode") {
@@ -656,6 +691,7 @@ func (s *Server) dispatch(q rpcReq, token string) rpcResp {
 			return fail(-32602, "Invalid params: "+msg)
 		}
 		v.Value = val
+		s.writeLog = append(s.writeLog, fmt.Sprintf("%s=%v", p.Var, val))
 		return ok(true)
 	case "PlcProgram.Browse":
 		if !can("read_value") {

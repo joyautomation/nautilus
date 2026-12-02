@@ -1,6 +1,7 @@
 package webapi_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,67 @@ func TestPasswordEnvAndSecret(t *testing.T) {
 	}
 	if _, err := webapi.Secret(get, "C"); err == nil || !strings.Contains(err.Error(), "C_FILE") {
 		t.Errorf("unreadable file: %v", err)
+	}
+}
+
+// Chunks splits as Bulk would, the lead calls at the head of every
+// request, so a caller can look at something between requests.
+func TestChunks(t *testing.T) {
+	c, err := webapi.New("192.0.2.10", webapi.Options{User: "u", CertSHA256: strings.Repeat("ab", 32), MaxBatch: 3, MaxBody: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := webapi.Call{Method: "Plc.ReadOperatingMode"}
+	w := func(v string) webapi.Call {
+		return webapi.Call{Method: "PlcProgram.Write", Params: map[string]any{"var": v, "value": 1}}
+	}
+	chunks, err := c.Chunks([]webapi.Call{mode}, []webapi.Call{w("a"), w("b"), w("c"), w("d"), w("e")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ch := range chunks {
+		var s []string
+		for _, cl := range ch {
+			if cl.Method == mode.Method {
+				s = append(s, "mode")
+			} else {
+				s = append(s, cl.Params.(map[string]any)["var"].(string))
+			}
+		}
+		got = append(got, strings.Join(s, ","))
+	}
+	if strings.Join(got, " | ") != "mode,a,b | mode,c,d | mode,e" {
+		t.Fatalf("chunks %v, want the lead in each, at most 3 calls", got)
+	}
+	if chunks, err := c.Chunks([]webapi.Call{mode}, nil); err != nil || chunks != nil {
+		t.Fatalf("no calls: %v %v", chunks, err)
+	}
+	// The body limit splits too, the lead counted in every request.
+	big := w(strings.Repeat("x", 450))
+	chunks, err = c.Chunks([]webapi.Call{mode}, []webapi.Call{big, big, big})
+	if err != nil || len(chunks) != 3 {
+		t.Fatalf("%d chunks (%v), want one ~550-byte write per 1000-byte request", len(chunks), err)
+	}
+	// A big lead counts in every request, the later ones too.
+	lead := webapi.Call{Method: "Plc.ReadOperatingMode", Params: map[string]string{"pad": strings.Repeat("p", 300)}}
+	mid := w(strings.Repeat("y", 150))
+	wide, err := webapi.New("192.0.2.10", webapi.Options{User: "u", CertSHA256: strings.Repeat("ab", 32), MaxBatch: 100, MaxBody: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err = wide.Chunks([]webapi.Call{lead}, []webapi.Call{mid, mid, mid, mid, mid})
+	var sizes []int
+	for _, ch := range chunks {
+		sizes = append(sizes, len(ch)-1)
+	}
+	if err != nil || fmt.Sprint(sizes) != "[2 2 1]" {
+		t.Fatalf("writes per request %v (%v), want [2 2 1]", sizes, err)
+	}
+	if _, err := c.Chunks([]webapi.Call{mode}, []webapi.Call{w(strings.Repeat("x", 1000))}); err == nil {
+		t.Fatal("a call over the body limit must be refused")
+	}
+	if _, err := c.Chunks([]webapi.Call{mode, mode, mode}, []webapi.Call{w("a")}); err == nil {
+		t.Fatal("lead calls that fill a request must be refused")
 	}
 }

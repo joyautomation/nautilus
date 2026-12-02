@@ -913,6 +913,11 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 		s.State, s.Message = "error", h.NoPassword
 	case h.LoginRefused != "":
 		s.State, s.Message = "error", h.LoginRefused
+	case h.Online && h.WritesHeld != "" && h.Queued > 0:
+		// Commands wait for RUN (or for the mode to be read): what the
+		// program asked for is not reaching the CPU.
+		s.State = "degraded"
+		s.Message = fmt.Sprintf("%s · writes held: %s (%d queued)", mode, h.WritesHeld, h.Queued)
 	case h.Online && h.RunError != "":
 		s.State, s.Message = "degraded", h.RunError
 	case h.Online && h.Failing > 0:
@@ -925,6 +930,13 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 			classes = "scan classes"
 		}
 		s.Message = fmt.Sprintf("%s · reading %d %s in %d %s", mode, h.Tags, plural(h.Tags, "tag"), h.Classes, classes)
+		if h.Outputs > 0 {
+			s.Message += fmt.Sprintf(", writing %d", h.Outputs)
+		}
+		if h.WriteErrors > 0 && h.LastWriteError != "" {
+			s.State = "degraded"
+			s.Message += " · " + h.LastWriteError
+		}
 	case h.LastError != "":
 		s.State, s.Message = "error", "Not answering — retrying"
 	default:
@@ -940,6 +952,15 @@ func siemensStatus(h live.DriverHealth) server.DriverStatus {
 		{Label: "timeouts", Value: float64(h.Timeouts)},
 		{Label: "overruns", Value: float64(h.Overruns)},
 		{Label: "reconnects", Value: float64(h.Reconnects)},
+	}
+	if h.Outputs > 0 {
+		s.Metrics = append(s.Metrics,
+			server.DriverMetric{Label: "writes", Value: float64(h.Writes), Volatile: true},
+			server.DriverMetric{Label: "write errors", Value: float64(h.WriteErrors)},
+			server.DriverMetric{Label: "queued", Value: float64(h.Queued)},
+			server.DriverMetric{Label: "reasserts", Value: float64(h.Reasserts)},
+			server.DriverMetric{Label: "longest write ms", Value: h.MaxWriteMs},
+		)
 	}
 	s.Devices = []server.DriverDevice{{ID: h.Name, Online: h.Online, Detail: mode}}
 	return s

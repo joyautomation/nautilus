@@ -1,6 +1,6 @@
 // driver.go is the siemens field driver (#1500): a nautilus program's
 // `type: siemens` driver, reading an S7 CPU's variables over its PLC Web
-// API. It reads only; writes come with the write gate (#1500 PR5).
+// API, and writing its writable tags through the write gate (write.go).
 //
 // One Web API session carries every scan class, and its requests go one
 // at a time: one goroutine runs every class's rounds, earliest due first.
@@ -27,7 +27,7 @@
 // <name>__Run is TRUE while the CPU reports RUN. It needs a web user with
 // read_diagnostics; without it __Run stays FALSE and Health says why. A
 // change from STOP (or anything but RUN) to RUN is recorded as a
-// reconnect; reasserting outputs on it comes with writes.
+// reconnect, and re-sends every output (write.go).
 package live
 
 import (
@@ -138,6 +138,10 @@ func WithCertSHA256(sum string) Option { return func(d *Driver) { d.cert = sum }
 // withClock sets the clock (tests).
 func withClock(now func() time.Time) Option { return func(d *Driver) { d.now = now } }
 
+// withMaxBatch sets the client's calls per request (tests: a batch split
+// over several requests).
+func withMaxBatch(n int) Option { return func(d *Driver) { d.maxBatch = n } }
+
 type assignment struct {
 	class    string
 	patterns []string
@@ -155,11 +159,15 @@ type class struct {
 	lastGood time.Time
 	failed   bool
 	rounds   int // rounds run, answered or not (InputsReady)
+	// live: answered since the CPU last came online (the baseline waits
+	// for every class to be).
+	live bool
 }
 
 // Driver reads one CPU's variables for a nautilus program. It implements
 // io.Driver, io.BatchReader, io.QualityReporter, io.InputsReadier and
-// io.OnlineTagger.
+// io.OnlineTagger, and for writes io.PlainGated, io.OutputsRequester,
+// io.ScanBeginner and the baseline refinements (write.go).
 type Driver struct {
 	name, host, user, password, cert, noPassword string
 	onlineTag, runTag                            string
@@ -169,10 +177,23 @@ type Driver struct {
 	log                                          *slog.Logger
 	now                                          func() time.Time
 
-	c       *webapi.Client // nil without a password: nothing is ever sent
-	classes []*class
-	byName  map[string]Point
-	inputs  []string
+	c        *webapi.Client // nil without a password: nothing is ever sent
+	classes  []*class
+	byName   map[string]Point
+	cls      map[string]*class // each tag's class
+	maxBatch int               // the client's calls per request; 0 = its default
+	inputs   []string
+	outputs  []string // the writable tags, sorted
+	kick     chan struct{}
+	reassert bool // reassert-on-reconnect: __Online coming back re-sends the outputs
+
+	gateMu            sync.Mutex
+	writeGate         func() bool
+	turnMu            sync.Mutex // a gate transition
+	gateShut, sawShut atomic.Bool
+	wanted            atomic.Bool // OutputsWanted
+	scanAware         atomic.Bool // BeginScan has run: a runtime drives the driver
+	reopens           atomic.Uint64
 
 	life    sync.Mutex // Start and Stop
 	cancel  context.CancelFunc
@@ -188,8 +209,8 @@ type Driver struct {
 	run       bool
 	runErr    string
 	mode      string
-	modeSeen  bool // mode read since the session came up: a RUN after it is an entry
-	fails     int  // failed rounds in a row
+	lastMode  string // the last mode read, kept across an outage: RUN entry
+	fails     int    // failed rounds in a row
 	backoff   time.Duration
 	probeAt   time.Time
 	refused   string // the CPU refused the login: why, and what to do
@@ -200,6 +221,19 @@ type Driver struct {
 	maxRound  time.Duration // longest round since New that did not log in
 	lastLogin time.Duration // the last round that logged in first
 	h         counters
+
+	// writes (write.go), under mu
+	baseline, holdBaseline bool
+	written                map[string]any // the last value handed over per output
+	pending                map[string]any // queued commands
+	undecided              map[string]any // the baseline's, waiting for the CPU's value
+	scanLive               map[string]bool
+	refusedVal             map[string]string // the value ConvertWrite last refused, said once
+	heldWhy                string
+	lastWrite, maxWrite    time.Duration
+	lastWriteErr           string
+	errTag                 string // the tag lastWriteErr names, "" for none or many
+	w                      writeCounters
 }
 
 type counters struct {
@@ -235,7 +269,9 @@ func RunTagFor(onlineTag string) string {
 // Start does.
 func New(host string, m Manifest, opts ...Option) (*Driver, error) {
 	d := &Driver{host: host, scanRate: DefaultScanRate, classRates: map[string]time.Duration{},
-		log: slog.Default(), now: time.Now, values: nio.Values{}, failing: map[string]bool{}}
+		log: slog.Default(), now: time.Now, values: nio.Values{}, failing: map[string]bool{},
+		reassert: true, kick: make(chan struct{}, 1), written: map[string]any{}, pending: map[string]any{},
+		undecided: map[string]any{}, scanLive: map[string]bool{}, refusedVal: map[string]string{}}
 	for _, o := range opts {
 		o(d)
 	}
@@ -268,7 +304,7 @@ func New(host string, m Manifest, opts ...Option) (*Driver, error) {
 	}
 	// The client's own per-request bound is past every round's, so a
 	// round's context is what ends a wait.
-	c, err := webapi.New(host, webapi.Options{User: d.user, Password: d.password, CertSHA256: d.cert, Timeout: longest + time.Second})
+	c, err := webapi.New(host, webapi.Options{User: d.user, Password: d.password, CertSHA256: d.cert, Timeout: longest + time.Second, MaxBatch: d.maxBatch})
 	if err != nil {
 		return nil, fmt.Errorf("siemens driver %s: %w", d.name, err)
 	}
@@ -294,6 +330,7 @@ func (d *Driver) buildClasses(m Manifest) error {
 	}
 	byClass := map[string]*class{}
 	d.byName = map[string]Point{}
+	d.cls = map[string]*class{}
 	for _, t := range m.Tags {
 		cl := t.ScanClass
 		if cl == "" {
@@ -330,8 +367,13 @@ func (d *Driver) buildClasses(m Manifest) error {
 		pt := Point{Name: t.Name, Symbol: t.Symbol, Type: t.Type, Area: t.Area}
 		c.pts = append(c.pts, pt)
 		d.byName[t.Name] = pt
+		d.cls[t.Name] = c
 		d.inputs = append(d.inputs, t.Name)
+		if t.Writable {
+			d.outputs = append(d.outputs, t.Name)
+		}
 	}
+	sort.Strings(d.outputs)
 	for _, c := range byClass {
 		d.classes = append(d.classes, c)
 	}
@@ -431,8 +473,9 @@ func (d *Driver) OnlineTags() []string { return []string{d.onlineTag} }
 // companions, which are delivered from Start.
 func (d *Driver) InputNames() []string { return append([]string(nil), d.inputs...) }
 
-// OutputNames is empty: the driver reads only (#1500 PR5 brings writes).
-func (d *Driver) OutputNames() []string { return nil }
+// OutputNames is the writable tags (write.go). They are inputs too: read
+// for the start-up baseline and the read-back.
+func (d *Driver) OutputNames() []string { return append([]string(nil), d.outputs...) }
 
 // InputType is the IEC type an input delivers: the manifest's type, BOOL
 // for the companions, "" for a name the driver does not deliver.
@@ -474,6 +517,21 @@ func (d *Driver) Start(ctx context.Context) {
 	if !d.started.CompareAndSwap(false, true) {
 		return // one run loop only: requests go one at a time
 	}
+	d.mu.Lock()
+	// A restart knows nothing of the CPU until its first round: not
+	// online, mode unknown, no class read, and nothing left to send of
+	// what the last run queued or wrote.
+	d.online, d.everUp, d.run, d.mode, d.lastMode, d.fails = false, false, false, "", "", 0
+	for _, k := range d.classes {
+		k.live = false
+	}
+	clear(d.written)
+	clear(d.pending)
+	clear(d.undecided)
+	d.baseline = !d.sawShut.Load() // a replica that saw the gate shut has none (#606)
+	d.holdBaseline = false
+	d.heldWhy = d.holdWhyLocked()
+	d.mu.Unlock()
 	if d.c == nil || len(d.classes) == 0 {
 		d.settled.Store(true)
 		return
@@ -504,7 +562,10 @@ func (d *Driver) Stop() {
 	_ = d.c.Logout(ctx)
 }
 
-// loop runs every class's rounds, one at a time, earliest due first.
+// loop runs every class's rounds and the queued writes, one request at a
+// time: the writes first (a command does not wait behind a round), then
+// the earliest due class. It looks at the write gate at least once a
+// second.
 func (d *Driver) loop(ctx context.Context) {
 	start := d.now()
 	for _, c := range d.classes {
@@ -512,18 +573,32 @@ func (d *Driver) loop(ctx context.Context) {
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	wrote := false // the last request was a write
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		d.gateOpen() // a look, even with nothing queued
 		c, at := d.due()
-		if wait := at.Sub(d.now()); wait > 0 {
-			timer.Reset(wait)
+		wait := at.Sub(d.now())
+		// A write request, unless the last request was one and a round is
+		// due: an output that changes as fast as a write takes must not
+		// starve the reads.
+		if d.flushDue() && (!wrote || wait > 0) {
+			d.flush(ctx)
+			wrote = true
+			continue
+		}
+		wrote = false
+		if wait > 0 {
+			timer.Reset(min(wait, gateLook))
 			select {
 			case <-ctx.Done():
 				return
+			case <-d.kick:
 			case <-timer.C:
 			}
-		}
-		if ctx.Err() != nil {
-			return
+			continue
 		}
 		d.round(ctx, c)
 	}
@@ -641,24 +716,33 @@ func (d *Driver) loginRefused(c *class, err error, now time.Time) {
 		d.log.Warn("siemens: login refused", "driver", d.name, "err", err)
 		d.since = now
 	}
-	d.online, d.run, d.mode, d.modeSeen = false, false, "", false
+	d.online, d.run, d.mode = false, false, ""
 	for _, k := range d.classes {
-		k.failed = true
+		k.failed, k.live = true, false
 	}
 	d.fails = max(d.fails+1, offlineAfter)
 	d.probeAt = now.Add(loginRetry)
+	d.noteHoldLocked()
 }
 
-// failed records a round with no answer, or an error for an answer.
+// failed records a round with no answer, or an error for an answer: a
+// class's (c), or a write request's (c nil).
 func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duration, now time.Time) {
+	// Writes are held from the first failed round (writableLocked), so
+	// the hold is noted, and logged, from it too.
+	defer d.noteHoldLocked()
 	d.h.pollErrors++
+	what := "writes"
+	if c != nil {
+		what = "scan class " + c.name
+		c.failed = true
+	}
 	if timedOut {
 		d.h.timeouts++
-		d.lastErr = fmt.Sprintf("scan class %s: no answer within %v", c.name, timeout)
+		d.lastErr = fmt.Sprintf("%s: no answer within %v", what, timeout)
 	} else {
-		d.lastErr = fmt.Sprintf("scan class %s: %v", c.name, err)
+		d.lastErr = fmt.Sprintf("%s: %v", what, err)
 	}
-	c.failed = true
 	d.fails++
 	// The next request goes out on a fresh connection: the CPU may have
 	// stopped serving this one (it closes keep-alive after 100 requests).
@@ -671,9 +755,9 @@ func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duratio
 		d.log.Warn("siemens: CPU not answering", "driver", d.name, "err", d.lastErr)
 		d.online, d.since = false, now
 	}
-	d.run, d.mode, d.modeSeen = false, "", false
+	d.run, d.mode = false, ""
 	for _, k := range d.classes {
-		k.failed = true
+		k.failed, k.live = true, false
 	}
 	if d.backoff == 0 {
 		d.backoff = backoffMin
@@ -690,10 +774,14 @@ func (d *Driver) failed(c *class, err error, timedOut bool, timeout time.Duratio
 
 // answered merges a round's replies: the mode first, then each read.
 func (d *Driver) answered(c *class, replies []webapi.Reply, now time.Time) {
+	cameBack := !d.online && d.everUp
 	if !d.online {
 		if d.everUp {
 			d.h.reconnects++
 			d.log.Info("siemens: CPU answering again", "driver", d.name)
+			if d.reassert {
+				d.reassertLocked("the CPU answers again after an outage, and may have restarted")
+			}
 		}
 		d.online, d.everUp, d.since = true, true, now
 		// The other classes waited out the outage: they are due now, and
@@ -708,25 +796,10 @@ func (d *Driver) answered(c *class, replies []webapi.Reply, now time.Time) {
 	c.failed, c.lastGood = false, now
 	d.lastErr = ""
 
-	var mode string
-	if err := decodeMode(replies[0], &mode); webapi.Code(err) == webapi.CodePermissionDenied {
-		d.run, d.mode, d.modeSeen = false, "", false
-		d.runErr = fmt.Sprintf("the operating mode is unreadable (%v); %s stays FALSE: the web user needs read_diagnostics", err, d.runTag)
-	} else if err != nil {
-		// Busy, or no reply this round: the mode last read holds (FALSE
-		// if none was read yet).
-		d.runErr = fmt.Sprintf("the operating mode was unreadable in the last round (%v); %s holds its last value", err, d.runTag)
-	} else {
-		wasRun, seen := d.run, d.modeSeen
-		d.mode, d.runErr, d.modeSeen = mode, "", true
-		d.run = mode == webapi.ModeRun
-		if d.run && !wasRun && seen {
-			// STOP → RUN is a reconnect: the program restarted from its
-			// start values (outputs are reasserted on it with writes).
-			d.h.reconnects++
-			d.log.Info("siemens: CPU entered RUN", "driver", d.name)
-		}
-	}
+	d.noteModeLocked(replies[0], cameBack)
+	// After the mode: a mode change makes every class unread, and this
+	// round's reads came after its mode read, in the same bulk.
+	c.live = true
 	for i, p := range c.pts {
 		r := webapi.Result{Var: p.Symbol, Value: replies[i+1].Result, Err: replies[i+1].Err}
 		v, _, err := readResult(p, r)
@@ -737,6 +810,46 @@ func (d *Driver) answered(c *class, replies []webapi.Reply, now time.Time) {
 		}
 		delete(d.failing, p.Name)
 		d.values[p.Name] = v
+	}
+	d.decideReadLocked()
+	d.noteHoldLocked()
+}
+
+// noteModeLocked takes the operating mode a request read: a round's, or
+// a write request's. A change into RUN from another mode read before (an
+// outage between them included) is a reconnect: the program restarted
+// from its start values, so every output is sent again (write.go).
+// cameBack: this reply ends an outage, already counted as a reconnect.
+func (d *Driver) noteModeLocked(r webapi.Reply, cameBack bool) {
+	var mode string
+	if err := decodeMode(r, &mode); webapi.Code(err) == webapi.CodePermissionDenied {
+		d.run, d.mode = false, ""
+		d.runErr = fmt.Sprintf("the operating mode is unreadable (%v); %s stays FALSE: the web user needs read_diagnostics", err, d.runTag)
+	} else if err != nil {
+		// Busy, or no reply this round: the mode last read holds (FALSE
+		// if none was read yet), and writes wait until it is read again.
+		d.runErr = fmt.Sprintf("the operating mode was unreadable in the last round (%v); %s holds its last value", err, d.runTag)
+	} else {
+		entry := mode == webapi.ModeRun && d.lastMode != "" && d.lastMode != webapi.ModeRun
+		if mode != d.lastMode {
+			// Values read in another mode say nothing of this one (a
+			// restart puts the start values back): the baseline waits for
+			// every class to be read again.
+			for _, k := range d.classes {
+				k.live = false
+			}
+		}
+		d.mode, d.runErr, d.lastMode = mode, "", mode
+		d.run = mode == webapi.ModeRun
+		if entry {
+			if !cameBack {
+				d.h.reconnects++
+			}
+			d.log.Info("siemens: CPU entered RUN", "driver", d.name)
+			if !cameBack || !d.reassert { // coming back already re-sent them
+				d.reassertLocked("the CPU entered RUN: its program restarted from its start values")
+			}
+		}
 	}
 }
 
@@ -800,9 +913,6 @@ func (d *Driver) fill(out nio.Values) {
 	out[d.onlineTag] = d.online
 	out[d.runTag] = d.online && d.run
 }
-
-// WriteOutputs has nothing to write: the driver reads only.
-func (d *Driver) WriteOutputs(nio.Values) error { return nil }
 
 // Quality reports the non-Good tags (io.QualityReporter):
 //
@@ -896,6 +1006,22 @@ type DriverHealth struct {
 	LastLoginMs float64 `json:"lastLoginMs"`
 	LastError   string  `json:"lastError,omitempty"`
 	SinceMs     int64   `json:"sinceMs"`
+
+	// Writes (write.go). Outputs is the writable tags; WritesHeld, when
+	// set, is why nothing is sent now (the CPU not in RUN, its mode
+	// unknown, not answering), and Queued how many commands wait (the
+	// start-up baseline's included). Reasserts counts the times every
+	// output was sent again on RUN entry or the CPU answering again.
+	// LastWriteError names the tag.
+	Outputs        int     `json:"outputs,omitempty"`
+	WritesHeld     string  `json:"writesHeld,omitempty"`
+	Queued         int     `json:"queued,omitempty"`
+	Writes         uint64  `json:"writes,omitempty"`
+	WriteErrors    uint64  `json:"writeErrors,omitempty"`
+	Reasserts      uint64  `json:"reasserts,omitempty"`
+	LastWriteMs    float64 `json:"lastWriteMs,omitempty"`
+	MaxWriteMs     float64 `json:"maxWriteMs,omitempty"`
+	LastWriteError string  `json:"lastWriteError,omitempty"`
 }
 
 // Health reports the driver's state and counters.
@@ -910,6 +1036,11 @@ func (d *Driver) Health() DriverHealth {
 		LastError:   d.lastErr, SinceMs: d.since.UnixMilli(), LoginRefused: d.refused}
 	if d.c == nil {
 		h.NoPassword = d.noPassword
+	}
+	if len(d.outputs) > 0 {
+		h.Outputs, h.WritesHeld, h.Queued = len(d.outputs), d.holdWhyLocked(), len(d.pending)+len(d.undecided)
+		h.Writes, h.WriteErrors, h.Reasserts, h.LastWriteError = d.w.writes, d.w.errors, d.w.reasserts, d.lastWriteErr
+		h.LastWriteMs, h.MaxWriteMs = float64(d.lastWrite)/float64(time.Millisecond), float64(d.maxWrite)/float64(time.Millisecond)
 	}
 	return h
 }

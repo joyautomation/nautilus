@@ -133,32 +133,12 @@ func (c *Client) WriteMany(ctx context.Context, ws []Write) ([]Result, error) {
 // get ErrUnknown, later calls ErrNotSent, and the error is returned too.
 func (c *Client) chunked(ctx context.Context, calls []Call) ([]Reply, error) {
 	out := make([]Reply, len(calls))
-	// Envelope overhead per call: {"jsonrpc":"2.0","method":"","params":,"id":NNNNNNN},
-	const perCall = 64
-	var bounds []int // end index of each chunk
-	size := 2
-	start := 0
-	for i, cl := range calls {
-		p, err := json.Marshal(cl.Params)
-		if err != nil {
-			return notSent(out), fmt.Errorf("webapi: encoding %s: %w; nothing was sent", cl.Method, err)
-		}
-		n := len(cl.Method) + len(p) + perCall
-		if n+2 > c.opt.MaxBody {
-			return notSent(out), fmt.Errorf("webapi: one %s call is %d bytes, over the %d-byte limit; nothing was sent", cl.Method, n, c.opt.MaxBody)
-		}
-		if size+n > c.opt.MaxBody || i-start >= c.opt.MaxBatch {
-			bounds = append(bounds, i)
-			start, size = i, 2
-		}
-		size += n
+	bounds, err := c.bounds(nil, calls)
+	if err != nil {
+		return notSent(out), err
 	}
-	bounds = append(bounds, len(calls))
-	start = 0
+	start := 0
 	for _, end := range bounds {
-		if end == start {
-			continue
-		}
 		rs, err := c.Do(ctx, calls[start:end]...)
 		if err != nil {
 			for i := start; i < end; i++ {
@@ -173,6 +153,72 @@ func (c *Client) chunked(ctx context.Context, calls []Call) ([]Reply, error) {
 		start = end
 	}
 	return out, nil
+}
+
+// Chunks splits calls into the bulk requests Bulk would send, each led by
+// the lead calls (repeated at the head of every request), for a caller
+// that sends them one at a time with Do and must look at something before
+// each request (the write gate before a write). Every chunk holds lead and
+// at least one of calls; nil when calls is empty.
+func (c *Client) Chunks(lead, calls []Call) ([][]Call, error) {
+	bounds, err := c.bounds(lead, calls)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]Call
+	start := 0
+	for _, end := range bounds {
+		chunk := make([]Call, 0, len(lead)+end-start)
+		chunk = append(append(chunk, lead...), calls[start:end]...)
+		out = append(out, chunk)
+		start = end
+	}
+	return out, nil
+}
+
+// bounds is the end index in calls of each bulk request, every request
+// also carrying lead first, under MaxBody and MaxBatch. No empty request.
+func (c *Client) bounds(lead, calls []Call) ([]int, error) {
+	// Envelope overhead per call: {"jsonrpc":"2.0","method":"","params":,"id":NNNNNNN},
+	const perCall = 64
+	size := func(cl Call) (int, error) {
+		p, err := json.Marshal(cl.Params)
+		if err != nil {
+			return 0, fmt.Errorf("webapi: encoding %s: %w; nothing was sent", cl.Method, err)
+		}
+		return len(cl.Method) + len(p) + perCall, nil
+	}
+	base := 2
+	for _, cl := range lead {
+		n, err := size(cl)
+		if err != nil {
+			return nil, err
+		}
+		base += n
+	}
+	if len(lead) >= c.opt.MaxBatch {
+		return nil, fmt.Errorf("webapi: %d lead calls leave no room in a %d-call request; nothing was sent", len(lead), c.opt.MaxBatch)
+	}
+	var bounds []int
+	used, start := base, 0
+	for i, cl := range calls {
+		n, err := size(cl)
+		if err != nil {
+			return nil, err
+		}
+		if base+n > c.opt.MaxBody {
+			return nil, fmt.Errorf("webapi: one %s call is %d bytes, over the %d-byte limit; nothing was sent", cl.Method, base-2+n, c.opt.MaxBody)
+		}
+		if i > start && (used+n > c.opt.MaxBody || len(lead)+i-start >= c.opt.MaxBatch) {
+			bounds = append(bounds, i)
+			start, used = i, base
+		}
+		used += n
+	}
+	if len(calls) > start {
+		bounds = append(bounds, len(calls))
+	}
+	return bounds, nil
 }
 
 // notSent marks every reply ErrNotSent.
