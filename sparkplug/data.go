@@ -83,9 +83,12 @@ func (n *Node) scanAndPublish() {
 	// history. An instance in it may carry a quality change the host never
 	// saw, and with no value moving nothing would send it again, so the
 	// next tick that can deliver states it once more (quality.go).
-	if len(msgs) > 0 && len(n.instances) > 0 {
+	// So may a plain tag carrying a refused member's quality (qName).
+	if len(msgs) > 0 {
 		n.mu.Lock()
-		n.unsureLocked(msgs)
+		if len(n.instances) > 0 || len(n.qName) > 0 {
+			n.unsureLocked(msgs)
+		}
 		n.mu.Unlock()
 	}
 	// Not when the gate closed during the tick: what it sampled is not
@@ -271,12 +274,15 @@ func (n *Node) drainStoreForward() bool {
 	}
 	if left := n.sf.len(); left > 0 {
 		n.log.Info("sparkplug: store-forward draining", "remaining", left)
-	} else if sent > 0 && len(n.instances) > 0 {
+	} else if sent > 0 {
 		// The backlog is out. Its history may carry an older member
 		// quality than the instance has now, and a host may apply it, so
-		// every instance is stated live once more (quality.go).
+		// every instance (and plain tag carrying a refused member's
+		// quality) is stated live once more (quality.go).
 		n.mu.Lock()
-		n.restateLocked()
+		if len(n.instances) > 0 || len(n.qName) > 0 {
+			n.restateLocked()
+		}
 		n.mu.Unlock()
 	}
 	return true
@@ -346,6 +352,14 @@ func (n *Node) collectChanged(snap map[string]runtime.Sample, now time.Time, own
 		var qs map[string]nio.Quality
 		if inst {
 			qs = n.tickQ[rk]
+		} else if k := ir.NameKey(name); n.tickQ[k] != nil || n.qName[name] != "" {
+			// A plain tag with a refused member: its member qualities
+			// publish like an instance's, and so does their change.
+			qs, inst = n.tickQ[k], true
+			if n.qName == nil {
+				n.qName = map[string]string{}
+			}
+			n.qName[name] = k
 		}
 		if !n.tagRBE[name].shouldPublishSample(st, s, now) && !(inst && qualityMoved(st, qs, n.tickLive)) {
 			continue

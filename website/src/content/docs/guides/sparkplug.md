@@ -189,6 +189,12 @@ instance's last values, with no change when a connection drops; only its
 is one until it reads `Quality` (slice 14 of struct wiring). Plain tags
 keep the device birth and death above.
 
+**A member the source refuses to serve** — a Logix AOI or UDT member with
+External Access None, read through an `eip` driver — is the one exception
+for plain tags: its Template member carries `Quality` Bad (from the
+birth, or from the tick the refusal is found, even with no value moving),
+because the zero the driver puts in its place is no reading.
+
 **A link that blips.** By default a device dies on the first publish tick
 its connection is unhealthy, and is born again on the first healthy one,
 so one failed poll costs every host a DDEATH and a DBIRTH.
