@@ -38,9 +38,11 @@ type found struct {
 	name  string
 	dtype string
 	dims  string
-	// alias is why an alias tag cannot be carried (alias.go): an operand
-	// naming it is refused with this, by name, never as an untyped tag.
-	alias *refusal
+	// refused is why the operand cannot be carried: an alias tag nautilus
+	// cannot type (alias.go), or a promoted name that is already a
+	// controller tag's. An operand naming it is refused with this, by
+	// name, never carried as something else.
+	refused *refusal
 }
 
 func (s *scope) lookup(base string) *found {
@@ -53,9 +55,16 @@ func (s *scope) lookup(base string) *found {
 		if s.promoted != "" {
 			f.name = l5x.Ident(s.promoted) + "_" + f.name
 			f.ext = true
+			// The promoted name must be the program tag's alone: a
+			// controller tag already named so would silently become the
+			// same tag, and a write-back would put both on one.
+			if c, clash := s.ctrl[strings.ToLower(f.name)]; clash {
+				f.refused = refuse("collision", "program tag %s becomes controller tag %s, which the export already has (%s); rename one of them in Logix and export again", t.Name, f.name, c.Name)
+				return f
+			}
 		}
 		if t.AliasFor != "" {
-			f.alias = refuse("alias", "%s is a program-scoped alias tag (of %s); nautilus binds an alias on a controller tag", t.Name, t.AliasFor)
+			f.refused = refuse("alias", "%s is a program-scoped alias tag (of %s); nautilus binds an alias on a controller tag", t.Name, t.AliasFor)
 		}
 		return f
 	}
@@ -63,7 +72,7 @@ func (s *scope) lookup(base string) *found {
 		f := &found{tag: t, ext: true, name: l5x.Ident(t.Name), dtype: t.DataType, dims: t.Dimensions}
 		if t.AliasFor != "" && s.im != nil {
 			// An alias tag has no DataType in an export: its target's.
-			f.dtype, f.dims, f.alias = s.im.aliasType(t)
+			f.dtype, f.dims, f.refused = s.im.aliasType(t)
 		}
 		return f
 	}
@@ -514,6 +523,7 @@ var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
 	renames := map[string]string{}
+	refused := false
 	for _, m := range identRe.FindAllStringSubmatch(r.Text, -1) {
 		name := m[1]
 		k := strings.ToLower(name)
@@ -523,6 +533,13 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		seen[k] = true
 		f := sc.lookup(name)
 		if f == nil {
+			continue
+		}
+		if f.refused != nil {
+			// Verbatim text cannot leave the name out: the routine is
+			// incomplete, and says why.
+			refused = true
+			im.proj.note(sc.owner, -1, f.refused.reason, f.refused.text)
 			continue
 		}
 		im.declareFound(sc, p, f, "")
@@ -548,7 +565,7 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	p.stText = text
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total
-	p.complete = true
+	p.complete = !refused
 	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written; `naut check` reports what nautilus ST lacks")
 }
 
@@ -559,6 +576,9 @@ func (p *pou) stSource(text string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
 	b.WriteString("(* Imported verbatim from the Logix ST routine by `naut logix import`.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
+	if !p.complete {
+		b.WriteString("(* It names a tag the import could not carry (the import's report says\n   which and why): this program is NOT deployable until that is resolved. *)\n")
+	}
 	for _, sec := range sectionOrder {
 		var ds []*decl
 		for _, d := range p.decls {
