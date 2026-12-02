@@ -487,3 +487,35 @@ func TestFBDRefusesABodyThatIsNotFBD(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A routine with pending test edits carries its sheet twice; the view
+// draws the original, which is what the controller runs unless the
+// edits are being tested — in either order in the export.
+func TestFBDDrawsTheOriginalNotTheTestEdits(t *testing.T) {
+	orig := `<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape" OnlineEditType="Original">
+<Sheet Number="1"><IRef ID="0" X="40" Y="40" Operand="Running" HideDesc="false"/><ORef ID="1" X="140" Y="40" Operand="Lamp" HideDesc="false"/><Wire FromID="0" ToID="1"/></Sheet>
+</FBDContent>`
+	edit := `<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape" OnlineEditType="TestEdits">
+<Sheet Number="1"><IRef ID="0" X="40" Y="40" Operand="Edited" HideDesc="false"/><ORef ID="1" X="140" Y="40" Operand="Lamp" HideDesc="false"/><Wire FromID="0" ToID="1"/></Sheet>
+</FBDContent>`
+	for name, body := range map[string]string{"original first": orig + edit, "test edits first": edit + orig} {
+		src := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" TargetName="E" TargetType="Controller" ContainsContext="true">
+<Controller Use="Target" Name="E"><Programs><Program Name="P" MainRoutineName="F" TestEdits="false">
+<Routines><Routine Name="F" Type="FBD">` + body + `</Routine></Routines></Program></Programs></Controller></RSLogix5000Content>`
+		f, err := Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := FBD(f, "F")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if m.Nodes[0].Label != "Running" {
+			t.Errorf("%s: drew %q, want the original's Running", name, m.Nodes[0].Label)
+		}
+		if r := f.Controller.Programs[0].Routines[0]; !strings.Contains(string(r.TestEditsRaw), "Edited") {
+			t.Errorf("%s: the test edits are not kept", name)
+		}
+	}
+}
