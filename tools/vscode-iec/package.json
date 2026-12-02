@@ -199,6 +199,11 @@
         "icon": "$(go-to-file)"
       },
       {
+        "command": "nautilus.logix.pickInstance",
+        "title": "nautilus: Pick AOI Instance…",
+        "icon": "$(symbol-class)"
+      },
+      {
         "command": "nautilus.setValue",
         "title": "nautilus: Set Live Value…",
         "icon": "$(edit)"
@@ -576,6 +581,11 @@
       ],
       "editor/title": [
         {
+          "command": "nautilus.logix.pickInstance",
+          "when": "activeWebviewPanelId == 'nautilus.logixRoutine' && nautilus.logixAoiPanel",
+          "group": "navigation@1"
+        },
+        {
           "command": "nautilus.diagram.openAsDiagram",
           "when": "!activeCustomEditorId && resourceLangId =~ /^(iec-fbd|iec-ld|iec-sfc|logix-l5x)$/",
           "group": "navigation@1"
@@ -685,6 +695,10 @@
         {
           "command": "nautilus.logix.openRoutine",
           "when": "!isWeb"
+        },
+        {
+          "command": "nautilus.logix.pickInstance",
+          "when": "!isWeb && nautilus.logixAoiPanel"
         },
         {
           "command": "nautilus.fb.monitor",

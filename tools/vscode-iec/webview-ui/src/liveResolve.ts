@@ -103,13 +103,26 @@ export function resolveLabel(
  * path resolves: a bad member path on the program tag must not fall
  * through to an unrelated controller tag. An AOI routine resolves nothing,
  * because its operands are the parameters of whichever instance is
- * running, and a controller tag that happens to share a name is not one.
+ * running, and a controller tag that happens to share a name is not one —
+ * unless the scope names that instance ("AOI:Valve@v101").
  */
 export function resolveScoped(
 	values: Record<string, unknown>,
 	scope: string,
 	label: string
 ): unknown {
+	// An AOI routine viewed in an instance's context ("AOI:Scaler@
+	// mainprogram_tankscale", the instance as the tag store serves it):
+	// every name is a member of that instance — its parameters and locals —
+	// and so is every name an index uses.
+	const inst = /^AOI:[^@]*@(.+)$/i.exec(scope);
+	if (inst) {
+		const v = resolveLabel(values, {}, inst[1], 0); // "bank[2]": an element of an instance array
+		if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined;
+		const members: Record<string, unknown> = {};
+		for (const [k, mv] of Object.entries(v as Record<string, unknown>)) members[k.toLowerCase()] = mv;
+		return resolveLabel(members, {}, label, 0);
+	}
 	if (/^AOI:/i.test(scope)) return undefined;
 	const prog = /^Program:(.+)$/i.exec(scope);
 	const head = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(label);
