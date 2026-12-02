@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/importer"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -179,4 +181,99 @@ func TestFBDComparesATimersACC(t *testing.T) {
 	if len(diags) > 0 {
 		t.Errorf("diags %v, want the compare written", diags)
 	}
+}
+
+// A routine whose import drew some of Studio's wires on another element's
+// box (two IRefs of one tag in one network are one chip) carries the
+// importer's @logix-merged line. Writing it would give one box where
+// Studio had two, so check and write refuse it, saying which box and
+// which routine, and that the logic is fine.
+func TestFBDRefusesAMergedImport(t *testing.T) {
+	file := mergedLineLogic(t)
+	wants := []string{"Line_Logic was imported from Logix", "IRef Permit at 60,200 is drawn on the one at 60,900",
+		"The logic is the same, and nothing in the program or the import is wrong", "keep those positions"}
+	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, writer.Options{Controller: "C", Program: "Line", Routine: "Logic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := writer.CheckProgram("Line_Logic.fbd", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ds := range map[string][]writer.Diag{"write": diags, "check": checked} {
+		d, ok := mergedRefusal(ds)
+		if !ok {
+			t.Errorf("%s: no refusal of the merged routine, got %v", name, ds)
+			continue
+		}
+		for _, w := range wants {
+			if !strings.Contains(d.Message, w) {
+				t.Errorf("%s: refusal %q does not say %q", name, d.Message, w)
+			}
+		}
+	}
+}
+
+// The literal-refs migration (a routine imported before the list gets it
+// on its first edit) keeps the @logix-merged line, so the routine still
+// refuses after it.
+func TestFBDMergedLineOutlivesTheMigration(t *testing.T) {
+	old := legacy(t, mergedLineLogic(t))
+	x, y := 400, 400
+	dragged := editFBD(t, old, fbd.EditOp{Type: "setLayout", Node: "c:Line_Differ", X: &x, Y: &y})
+	if !strings.Contains(dragged, "@literal-refs") {
+		t.Fatalf("the first edit wrote no list:\n%s", dragged)
+	}
+	for name, src := range map[string]string{"migrating drag": dragged, "then auto layout": editFBD(t, dragged, fbd.EditOp{Type: "clearLayout"})} {
+		if !strings.Contains(src, "(* @logix-merged 1: IRef Permit at 60,200 is drawn on the one at 60,900") {
+			t.Errorf("%s dropped the @logix-merged line:\n%s", name, src)
+		}
+		ds, err := writer.CheckProgram("Line_Logic.fbd", src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := mergedRefusal(ds); !ok {
+			t.Errorf("%s: no longer refused: %v", name, ds)
+		}
+	}
+}
+
+func mergedRefusal(ds []writer.Diag) (writer.Diag, bool) {
+	for _, d := range ds {
+		if strings.Contains(d.Message, "imported from Logix with part of Studio's drawing merged") {
+			return d, true
+		}
+	}
+	return writer.Diag{}, false
+}
+
+// mergedLineLogic is the fixture's Line_Logic imported with Permit read
+// twice into BXOR through two IRefs: one chip, one merged wire.
+func mergedLineLogic(t *testing.T) string {
+	t.Helper()
+	doc, _ := fbdExport(t)
+	src := string(doc)
+	for _, r := range [][2]string{
+		{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`},
+		{`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`},
+	} {
+		if !strings.Contains(src, r[0]) {
+			t.Fatalf("fixture edit %q does not apply", r[0])
+		}
+		src = strings.Replace(src, r[0], r[1], 1)
+	}
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(file, "(* @logix-merged 1: ") {
+		t.Fatalf("the import did not mark the merge:\n%s", file)
+	}
+	return file
 }

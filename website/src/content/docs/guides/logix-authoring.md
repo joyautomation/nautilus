@@ -327,8 +327,10 @@ Studio reads a tag through two IRefs in one network (or writes it through
 two ORefs), the first one's position is kept and the other's wire is drawn
 on it. The logic is the same, but the drawing is not, so the import's
 report names each one (`layout-merged`), and the file carries a
-`(* @logix-merged … *)` line saying so, for whatever writes the routine
-back later.
+`(* @logix-merged … *)` line saying so. Until the import keeps those
+positions, `naut check --target logix` and the writer refuse such a
+routine by name and say which box was merged. The logic is not in
+question.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that
