@@ -126,6 +126,10 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --logic compares logic only, never
                                        the tag values a running controller
                                        keeps changing.
+  naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X]
+                                       What is really in the controller,
+                                       as L5X (stdout by default; --detailed
+                                       for a detailed export). Reads only.
   naut logix deploy [dir]          Write the project's ladder program as a
                                        Logix project, build it, and put it
                                        on the controller named by
@@ -210,6 +214,8 @@ func runLogix(args []string) int {
 		return runLogixDownload(args[1:])
 	case "drift":
 		return runLogixDrift(args[1:])
+	case "upload":
+		return runLogixUpload(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "naut logix: unknown subcommand %q\n\n%s\n%s",
 			args[0], logixUsage, logixAgentUsage)

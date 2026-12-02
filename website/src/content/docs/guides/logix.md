@@ -400,12 +400,24 @@ naut logix build Plant.ACD
 # Does the controller still match the repo?
 naut logix drift repo.L5X --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0'
 
+# What is really in the controller, as L5X. Reads only; ~40 s.
+naut logix upload --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' -o Plant.L5X
+
 # A warm rung edit on a RUNNING controller.
 naut logix push Plant.ACD rungs.L5X \
   --program MainProgram --routine F07_Alarms \
   --at 12 --replace 1 \
   --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --finalize
 ```
+
+`naut logix serve --comm-path <path>` (or `--project`, which names it)
+serves the same upload to the editor on `GET /api/logix/l5x`: the first
+request starts it and answers `503` with `Retry-After` until it is done,
+then the copy comes back with an `ETag`. `POST /api/logix/l5x/refresh`
+uploads again, and so does every online edit or download from the editor.
+A refresh that fails keeps the last copy and says why in `X-Upload-Error`.
+It needs no nautilus project, so a controller you only want to look at
+works too.
 
 Don't transcribe the comm path out of a GUI. Ask:
 
