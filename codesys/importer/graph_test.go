@@ -191,7 +191,7 @@ func TestGraphicalFunctionIsRefused(t *testing.T) {
 func TestProgramsInNoTaskGetADefaultScan(t *testing.T) {
 	p, _ := importGraph(t, "LD", rail(1)+coil(2, []int{1}, "Y1", `storage="none"`, 0))
 	m := string(p.Files["nautilus.yaml"])
-	if !strings.Contains(m, "tasks:\n  - program: G.ld\n    scan: 100ms\n") || !noteWith(p, "", "task", "default 100ms scan") {
+	if !strings.Contains(m, "tasks:\n  - program: G.ld\n    scan: 100ms\n") || !noteWith(p, "", "task", "no tasks found in the export; all programs scheduled at 100 ms: check before running") {
 		t.Errorf("manifest:\n%s\nnotes: %v", m, p.Notes)
 	}
 }
@@ -303,5 +303,26 @@ func TestFBDUnreadFunctionIsNoted(t *testing.T) {
 		if strings.Contains(n.Text, "not read by anything") {
 			t.Errorf("a read function was reported: %v", n)
 		}
+	}
+}
+
+// An export with tasks that leaves a program out of them keeps it
+// unscheduled, as CODESYS ran it: running logic the original never ran is a
+// behaviour change on a plant.
+func TestProgramNotInAnyTaskStaysUnscheduledWhenTheExportHasTasks(t *testing.T) {
+	const doc = `<project xmlns="` + plcopen.Namespace + `" xmlns:xhtml="http://www.w3.org/1999/xhtml"><types><dataTypes/><pous>
+<pou name="A" pouType="program"><interface/><body><ST><xhtml:p>;</xhtml:p></ST></body></pou></pous></types>
+<instances><configurations><configuration name="C"><resource name="R"><task name="Ev" single="Go"><pouInstance name="a" typeName="Elsewhere"/></task></resource></configuration></configurations></instances></project>`
+	f, err := plcopen.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := Import(f, Options{})
+	m := string(p.Files["nautilus.yaml"])
+	if strings.Contains(m, "100ms") || strings.Contains(m, "A.st") || !strings.Contains(m, "tasks: []") {
+		t.Errorf("a program no task runs was scheduled:\n%s", m)
+	}
+	if noteWith(p, "", "task", "all programs scheduled at 100 ms") || !noteWith(p, "A", "task", "no task runs this program") {
+		t.Errorf("notes: %v", p.Notes)
 	}
 }

@@ -430,10 +430,17 @@ func (im *importer) manifest(f *plcopen.File, opts Options) {
 			}
 		}
 	}
-	if n == 0 && len(im.programFile) > 0 {
-		// A project with no task does not load. The export schedules nothing
-		// this import can use, so the programs run on a default scan, and
-		// the report says that is a guess.
+	exportTasks := 0
+	for _, c := range f.Configurations {
+		for _, r := range c.Resources {
+			exportTasks += len(r.Tasks)
+		}
+	}
+	if n == 0 && exportTasks == 0 && len(im.programFile) > 0 {
+		// The export carries no task information at all, and a project with
+		// no task does not load: the programs run on a default scan, and the
+		// report says that is a guess. (An export WITH tasks that leaves a
+		// program out of them keeps it unscheduled, as CODESYS did.)
 		names := make([]string, 0, len(im.programFile))
 		for _, file := range im.programFile {
 			names = append(names, file)
@@ -443,7 +450,7 @@ func (im *importer) manifest(f *plcopen.File, opts Options) {
 		for _, file := range names {
 			fmt.Fprintf(&b, "  - program: %s\n    scan: 100ms\n", file)
 		}
-		im.p.note("", "task", "the export schedules none of the imported programs, so each runs on a default 100ms scan (nautilus.yaml needs a task); set the scan each one needs")
+		im.p.note("", "task", "no tasks found in the export; all programs scheduled at 100 ms: check before running")
 		for up := range im.programFile {
 			scheduled[up] = true
 		}
