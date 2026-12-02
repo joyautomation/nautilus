@@ -158,3 +158,26 @@ test("an older naut is told to update", () => {
   assert.equal(graphFailure("naut logix graph: something else\n", "exit 1"), "naut logix graph: something else");
   assert.equal(graphFailure("", "exit 1"), "exit 1");
 });
+
+// Studio lists a program under every task that scans it.
+test("a program scanned by two tasks appears under both", () => {
+  const two: Outline = {
+    controller: "X",
+    tasks: [
+      { name: "A", type: "PERIODIC", rateMs: 50, programs: ["P"] },
+      { name: "B", type: "EVENT", programs: ["P"] },
+    ],
+    programs: [{ name: "P", routines: [{ name: "R", type: "RLL", ref: "Program:P/R", line: 1 }] }],
+    aois: [],
+  };
+  const tree = buildTree(two);
+  assert.deepEqual(tree.map((n) => n.label), ["Tasks"]);
+  const tasks = tree[0].kind === "folder" ? tree[0].children : [];
+  assert.deepEqual(
+    tasks.map((t) => [t.label, t.kind === "task" ? t.description : "", t.kind === "task" ? t.children.map((p) => p.label) : []]),
+    [
+      ["A", "Periodic, 50 ms", ["P"]],
+      ["B", "Event", ["P"]],
+    ]
+  );
+});

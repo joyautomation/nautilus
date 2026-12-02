@@ -110,19 +110,40 @@ class OutlineTree implements vscode.TreeDataProvider<Item> {
   outline?: Outline;
   error?: string;
 
+  private gen = 0;
+  private debounce?: NodeJS.Timeout;
+
+  /** Outline `source` (none: empty the tree). The previous outline stays
+   * up until the new one arrives, so a reload never flashes an empty
+   * tree; a newer load wins over a slower older one. */
   async load(source: LogixSource | undefined): Promise<void> {
+    if (this.debounce) clearTimeout(this.debounce);
+    const gen = ++this.gen;
+    if (source !== this.source) {
+      this.outline = undefined;
+      this.error = undefined;
+    }
     this.source = source;
-    this.outline = undefined;
-    this.error = undefined;
+    let outline: Outline | undefined;
+    let error: string | undefined;
     if (source) {
       const { l5x } = await source.read();
       const res = await runGraph(outlineArgs(), l5x);
-      if (this.source !== source) return; // a newer load won
-      if (res.error) this.error = res.error;
-      else this.outline = res.value as Outline;
+      if (gen !== this.gen) return;
+      if (res.error) error = res.error;
+      else outline = res.value as Outline;
     }
+    this.outline = outline;
+    this.error = error;
     void vscode.commands.executeCommand("setContext", "nautilus.logixOutline.active", !!source);
     this.changed.fire(undefined);
+  }
+
+  /** A reload after an edit: once typing pauses, not per keystroke. */
+  reloadSoon(): void {
+    if (this.debounce) clearTimeout(this.debounce);
+    const source = this.source;
+    this.debounce = setTimeout(() => void this.load(source), 250);
   }
 
   getChildren(el?: Item): Item[] {
@@ -157,9 +178,10 @@ class OutlineTree implements vscode.TreeDataProvider<Item> {
 }
 
 /** One read-only ladder panel per routine, re-rendered when the source
- * changes, with the live overlay. */
+ * changes, with the live overlay. A panel outlives its source: reopening
+ * the same L5X re-points it at the new one. */
 class RoutinePanels implements vscode.Disposable {
-  private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private readonly panels = new Map<string, { panel: vscode.WebviewPanel; point: (s: LogixSource) => Promise<OpenResult> }>();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -179,8 +201,9 @@ class RoutinePanels implements vscode.Disposable {
     const key = source.key + "#" + r.ref.toLowerCase();
     const existing = this.panels.get(key);
     if (existing) {
-      existing.reveal();
-      return { revealed: true };
+      existing.panel.reveal();
+      const res = await existing.point(source);
+      return res.error ? res : { revealed: true };
     }
     const panel = vscode.window.createWebviewPanel(
       "nautilus.logixRoutine",
@@ -189,11 +212,14 @@ class RoutinePanels implements vscode.Disposable {
       { ...webviewOptions(this.context.extensionUri), retainContextWhenHidden: true }
     );
     panel.webview.html = buildWebviewHtml(panel.webview, this.context.extensionUri);
-    this.panels.set(key, panel);
+    let current = source;
+    let gen = 0;
     const post = async (): Promise<OpenResult> => {
-      const { l5x } = await source.read();
+      const mine = ++gen;
+      const { l5x } = await current.read();
       const res = await runGraph(routineArgs(r.ref), l5x);
-      const title = `${source.label} — ${routineTitle(r)}`;
+      if (mine !== gen) return { revealed: true }; // a newer render is on its way
+      const title = `${current.label} — ${routineTitle(r)}`;
       if (res.error) {
         void panel.webview.postMessage({ type: "error", message: res.error, title, lang: "ld" });
         return { error: res.error };
@@ -203,29 +229,41 @@ class RoutinePanels implements vscode.Disposable {
       return { rungs: Array.isArray(rungs) ? rungs.length : 0 };
     };
     let debounce: NodeJS.Timeout | undefined;
-    const changeSub = source.onDidChange(() => {
-      if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => void post(), 250);
-    });
+    let changeSub: vscode.Disposable | undefined;
+    const point = (s: LogixSource): Promise<OpenResult> => {
+      if (s === current && changeSub) return Promise.resolve({ revealed: true });
+      current = s;
+      changeSub?.dispose();
+      changeSub = s.onDidChange(() => {
+        if (debounce) clearTimeout(debounce);
+        debounce = setTimeout(() => void post(), 250);
+      });
+      return post();
+    };
+    this.panels.set(key, { panel, point });
     const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
       if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;
       if (msg?.type === "toggleLive") void vscode.commands.executeCommand("nautilus.liveValues.toggle");
       else if (msg?.type === "ldEdit") {
         void vscode.window.showInformationMessage("nautilus: a Logix routine is read-only here.");
       }
+      // "ldFbTypes" goes unanswered on purpose: it asks for the instances of
+      // nautilus FUNCTION_BLOCK bodies drawn in the ladder, and a Logix rung
+      // has none (an AOI's body opens as its own routine; V7 gives it an
+      // instance context).
     });
     panel.onDidDispose(() => {
       if (debounce) clearTimeout(debounce);
-      changeSub.dispose();
+      changeSub?.dispose();
       msgSub.dispose();
       this.panels.delete(key);
     });
     attachLiveValues(this.live, panel);
-    return post();
+    return point(source);
   }
 
   dispose(): void {
-    for (const p of [...this.panels.values()]) p.dispose();
+    for (const p of [...this.panels.values()]) p.panel.dispose();
   }
 }
 
@@ -250,7 +288,7 @@ export function registerLogixView(context: vscode.ExtensionContext, live?: LiveV
       s = new DocumentSource(doc);
       sources.set(doc.uri.toString(), s);
       s.onDidChange(() => {
-        if (tree.source === s) void tree.load(s);
+        if (tree.source === s) tree.reloadSoon();
       });
     }
     return s;
@@ -274,7 +312,10 @@ export function registerLogixView(context: vscode.ExtensionContext, live?: LiveV
       if (!s) return;
       sources.delete(doc.uri.toString());
       s.dispose();
-      if (tree.source === s) void tree.load(undefined);
+      if (tree.source !== s) return;
+      // Fall back to another L5X still open, if there is one.
+      const other = vscode.workspace.textDocuments.find((d) => !d.isClosed && d !== doc && isL5X(d.uri.path));
+      void tree.load(other ? sourceFor(other) : undefined);
     }),
     // From the tree: (routine, source). From the Command Palette: a
     // picker over the L5X in front of you. With a ref string ("Program:
