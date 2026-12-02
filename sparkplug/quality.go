@@ -221,12 +221,24 @@ func attachQuality(m *Metric, path string, qs map[string]nio.Quality) {
 	}
 }
 
-// qualityOf is a member's quality in qs: its own entry, Good without one.
+// qualityOf is a member's quality in qs: its own entry, else that of the
+// nearest member it lies under ("Tank.St" covers "Tank.St.Code": a
+// refused struct member takes its leaves with it), Good without one.
 func qualityOf(qs map[string]nio.Quality, path string) nio.Quality {
-	if q, ok := qs[ir.NameKey(path)]; ok {
-		return q
+	if len(qs) == 0 {
+		return nio.Good
 	}
-	return nio.Good
+	key := ir.NameKey(path)
+	for {
+		if q, ok := qs[key]; ok {
+			return q
+		}
+		i := strings.LastIndexAny(key, ".[")
+		if i <= 0 {
+			return nio.Good
+		}
+		key = key[:i]
+	}
 }
 
 // qualityMoved reports whether an instance's member qualities differ from

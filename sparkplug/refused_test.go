@@ -99,3 +99,80 @@ func TestALostRefusalPublishIsSentAgain(t *testing.T) {
 	}
 	wantQ(t, "sent again", wireMetrics(t, got[base+1].payload), "Tank.Speed", qualityBad, false)
 }
+
+// A refused STRUCT member takes its leaves with it: Tank.St refused marks
+// Tank.St.Code Bad (the review of #1644: leaf lookups must honour the
+// covering rule refusals follow).
+func TestARefusedStructMemberMarksItsLeaves(t *testing.T) {
+	n, fc, _, mem := refusedRig(t)
+	mem.SetRefused("Tank.St")
+	if err := n.birth(); err != nil {
+		t.Fatal(err)
+	}
+	ms := wireMetrics(t, fc.published("NBIRTH")[0].payload)
+	wantQ(t, "under a refused struct", ms, "Tank.St.Code", qualityBad, false)
+	wantQ(t, "beside it", ms, "Tank.Speed", 0, false)
+}
+
+// While a refusal stands nothing is published again for it (no value or
+// quality moved); once it ends, the tag is published once more with the
+// member no longer Bad.
+func TestARefusalPublishesOnceAndItsEndOnce(t *testing.T) {
+	n, fc, rt, mem := refusedRig(t)
+	mem.SetRefused("Tank.Speed")
+	if err := n.birth(); err != nil {
+		t.Fatal(err)
+	}
+	tickWithin(t, n, 2*time.Second)
+	base := len(fc.published("NDATA"))
+	for range 3 {
+		rt.Scan()
+		tickWithin(t, n, 2*time.Second)
+	}
+	if got := len(fc.published("NDATA")) - base; got != 0 {
+		t.Errorf("%d NDATA while the refusal stood and nothing moved, want none", got)
+	}
+	mem.SetRefused()
+	rt.Scan()
+	tickWithin(t, n, 2*time.Second)
+	ms := lastNDATA(t, fc, base+1)
+	wantQ(t, "refusal ended", ms, "Tank.Speed", 0, false)
+}
+
+// A refusal found while the primary host is offline reaches it live once
+// it is back — with store-and-forward too, after the history (the restate
+// after a drain counts plain tags carrying a refusal, not only instances).
+func TestARefusalWhileTheHostIsOfflineReachesItLive(t *testing.T) {
+	for _, sf := range []bool{false, true} {
+		var opts []Option
+		if sf {
+			opts = append(opts, WithStoreForward(100))
+		}
+		n, fc, rt, mem := refusedRig(t, opts...)
+		if err := n.birth(); err != nil {
+			t.Fatal(err)
+		}
+		tickWithin(t, n, 2*time.Second)
+		n.mu.Lock()
+		n.cfg.PrimaryHostID = "host"
+		n.hostOnline = false
+		n.mu.Unlock()
+		base := len(fc.published("NDATA"))
+		mem.SetRefused("Tank.Speed")
+		rt.Scan()
+		for range 3 {
+			tickWithin(t, n, 2*time.Second)
+		}
+		n.mu.Lock()
+		n.hostOnline = true
+		n.mu.Unlock()
+		for range 3 {
+			tickWithin(t, n, 2*time.Second)
+		}
+		live := liveNDATA(t, fc, base)
+		if len(live) == 0 {
+			t.Fatalf("sf=%v: the host was never told live that Tank.Speed is refused", sf)
+		}
+		wantQ(t, "live after the host returned", wireMetrics(t, live[len(live)-1].payload), "Tank.Speed", qualityBad, false)
+	}
+}
