@@ -317,3 +317,42 @@ END_PROGRAM`)
 		t.Errorf("Out = %d, want 7 (B's c starts at x := 4)", got)
 	}
 }
+
+// An online edit (MigrateFrame) keeps a running instance's values over a
+// changed or new initializer; a NEW variable starts at its initializer.
+func TestMigrateWithInitializers(t *testing.T) {
+	compile := func(decls string) *ir.Program {
+		return lowerOK(t, `PROGRAM P
+VAR_EXTERNAL Q : BOOL; END_VAR
+VAR `+decls+` n : INT; END_VAR
+n := n + 1;
+c(CU := (n MOD 2) = 1);
+Q := c.Q;
+END_PROGRAM`)
+	}
+	old := compile("c : CTU := (PV := 5);")
+	frame := ir.NewFrame(old)
+	h := newFakeHost()
+	for i := 0; i < 3; i++ {
+		if err := ir.Run(old, frame, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := compile("c : CTU := (PV := 9); d : CTU := (PV := 7);")
+	nf, resets := ir.MigrateFrame(next, old, frame)
+	if len(resets) != 1 || resets[0] != "d" {
+		t.Fatalf("resets %v, want only the new d", resets)
+	}
+	ci, di := next.SlotIndex["c"], next.SlotIndex["d"]
+	c, d := nf.Slots[ci].FB, nf.Slots[di].FB
+	// CTU slots: CU, R, PV | Q, CV | _prevCU.
+	if c.Slots[2].I != 5 || c.Slots[4].I != 2 {
+		t.Errorf("migrated c: PV %d CV %d, want the running PV 5 and CV 2", c.Slots[2].I, c.Slots[4].I)
+	}
+	if d.Slots[2].I != 7 {
+		t.Errorf("new d: PV %d, want its initializer's 7", d.Slots[2].I)
+	}
+	if c == frame.Slots[old.SlotIndex["c"]].FB {
+		t.Errorf("the migrated frame shares the old frame's instance")
+	}
+}

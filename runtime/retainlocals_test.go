@@ -292,3 +292,40 @@ END_PROGRAM`
 		t.Errorf("VAR RETAIN mask = %v after a restart, want -1", got)
 	}
 }
+
+// A function block instance that starts at a structured initializer
+// (#1655): a VAR RETAIN one keeps what it ran to across a restart, PV
+// included; a plain one starts over at its initializer, not at zero.
+func TestInitializedInstanceAcrossARestart(t *testing.T) {
+	const prog = `PROGRAM Main
+VAR RETAIN c : CTU := (PV := 3); END_VAR
+VAR d : CTU := (PV := 4); n : DINT; END_VAR
+n := n + 1;
+c(CU := (n MOD 2) = 1);
+d(CU := (n MOD 2) = 1);
+END_PROGRAM`
+	file := filepath.Join(t.TempDir(), "retain.json")
+	start := func() *Runtime {
+		rt, err := New(Options{Program: prog, Retain: retain.New("", file)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt
+	}
+	rt := start()
+	for range 3 {
+		rt.Scan()
+	}
+	rt.saveRetained(nil)
+	rt2 := start()
+	rt2.Scan()
+	locals := rt2.prog.Locals()
+	c, _ := locals["c"].(map[string]any)
+	d, _ := locals["d"].(map[string]any)
+	if c["PV"] != int64(3) || c["CV"].(int64) < 2 {
+		t.Errorf("VAR RETAIN c = %v, want PV 3 and CV kept (2 or more)", c)
+	}
+	if d["PV"] != int64(4) || d["CV"].(int64) > 1 {
+		t.Errorf("plain d = %v, want PV 4 from its initializer and CV started over", d)
+	}
+}
