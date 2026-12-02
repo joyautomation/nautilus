@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -172,7 +173,7 @@ func writeTemp(t *testing.T, name, body string) string {
 	return p
 }
 
-// --accept and --finalize change a RUNNING controller. Without a comm path
+// --finalize changes a RUNNING controller. Without a comm path
 // the import is offline and the SDK IGNORES the option — the edit would
 // land as pending edits nobody accepted, and the command would report
 // success. Refusing is the only safe behaviour.
@@ -182,7 +183,7 @@ func TestLogixPushRefusesOnlineOptionsWithoutACommPath(t *testing.T) {
 	proj := writeTemp(t, "p.ACD", "x")
 	rungs := writeTemp(t, "r.L5X", "<x/>")
 
-	for _, flag := range []string{"--accept", "--finalize"} {
+	for _, flag := range []string{"--finalize"} {
 		code := runLogixPush([]string{
 			"--agent", url, "--program", "MainProgram", "--routine", "MainRoutine",
 			flag, proj, rungs,
@@ -206,6 +207,39 @@ func TestLogixPushRefusesBothOnlineOptions(t *testing.T) {
 	}
 }
 
+// --accept (AcceptEdits) leaves accepted-but-unassembled edits on the
+// controller, which lock the program against every later online import,
+// and the SDK cannot assemble or cancel them (#1645, measured on Echo). It
+// is refused before the agent is asked anything, and the refusal says why
+// and what to use instead.
+func TestLogixPushRefusesAcceptBeforeAskingTheAgent(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"data":{}}`))
+	}))
+	defer srv.Close()
+	rungs := writeTemp(t, "r.L5X", "<x/>")
+	msg, code := captureStderr(t, func() int {
+		return runLogixPush([]string{
+			"--agent", srv.URL, "--program", "MainProgram", "--routine", "MainRoutine",
+			"--accept", "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, rungs,
+		})
+	})
+	if code != 2 {
+		t.Errorf("--accept: exit %d, want 2", code)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("--accept reached the agent (%d request(s)); it must be refused before any call", n)
+	}
+	for _, want := range []string{"--accept is refused", "LOCK", "--finalize"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the refusal does not say %q: %s", want, msg)
+		}
+	}
+}
+
 func TestLogixPushRequiresProgramAndRoutine(t *testing.T) {
 	_, url, stop := newFakeLogixd(t)
 	defer stop()
@@ -222,7 +256,6 @@ func TestLogixPushRequiresProgramAndRoutine(t *testing.T) {
 func TestLogixPushSendsTheChosenOnlineOption(t *testing.T) {
 	cases := []struct{ flag, want string }{
 		{"--finalize", "FinalizeEdits"},
-		{"--accept", "AcceptEdits"},
 		{"", "LeaveEdits"},
 	}
 	for _, tc := range cases {

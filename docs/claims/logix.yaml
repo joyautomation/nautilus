@@ -279,19 +279,22 @@ claims:
 
   - id: LGX-023
     claim: >-
-      `naut logix push --accept` or `--finalize` without `--comm-path` is
-      refused rather than landing as unaccepted pending edits.
+      `naut logix push --finalize` without `--comm-path` is refused rather
+      than landing as unaccepted pending edits.
     source: "#online-edits"
     tests:
       - go ./cmd/naut TestLogixPushRefusesOnlineOptionsWithoutACommPath
 
   - id: LGX-024
     claim: >-
-      `--accept` sends the change to the controller; `--finalize` also
-      assembles it if the controller is in Run.
+      `--finalize` sends the change to the controller and assembles it if
+      the controller is in Run. `--accept` (send without assembling) is
+      refused before the agent is asked anything: accepted edits lock the
+      program and the SDK cannot assemble or cancel them (#1645).
     source: "#online-edits"
     tests:
       - go ./cmd/naut TestLogixPushSendsTheChosenOnlineOption
+      - go ./cmd/naut TestLogixPushRefusesAcceptBeforeAskingTheAgent
       - go ./logix/logixd TestImportRungsSendsTheOnlineOptionVerbatim
       - go ./logix/logixd TestSDKOnlineRungImport
     partial: true
