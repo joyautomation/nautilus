@@ -23,6 +23,10 @@ nautilus project ──▶ naut check --target siemens
 `naut` runs on Linux or wherever you work. Only tiad needs the Windows
 machine.
 
+This page is about nautilus *being* the program on the CPU. To run the
+program in nautilus and only read and write an S7-1500's tags over its PLC
+Web API, see [Siemens S7-1500 tags](/guides/siemens-tags/).
+
 ## Set up
 
 ### The manifest
