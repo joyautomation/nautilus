@@ -1,7 +1,11 @@
 package eip
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,4 +174,67 @@ func TestMemberPath(t *testing.T) {
 			t.Errorf("memberPath(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
 	}
+}
+
+// A controller full of AOI instances refuses dozens of whole-struct reads
+// and hides dozens of members at once; at Info that is one line each, not
+// one per tag (the per-tag detail is at Debug, the members on the API).
+func TestRefusalsLogOneLineEach(t *testing.T) {
+	host, port, _, srv, _ := startEmulatorFull(t, true) // both struct roots refused
+	srv.RefuseReads("TRS.Count", true)
+	srv.RefuseReads("TRSCmd.Count", true)
+	var buf syncBuffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	d, err := New(host, testManifest(), WithPort(port), WithScanRate(20*time.Millisecond), WithLogger(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	waitFor(t, "both members Bad", func() bool {
+		q := d.Quality()
+		return q["TRS.Count"] == nio.Bad && q["TRSCmd.Count"] == nio.Bad
+	})
+	time.Sleep(100 * time.Millisecond) // a few more polls: nothing more may be logged
+	out := buf.String()
+	if n := strings.Count(out, "whole-struct reads refused"); n != 1 || !strings.Contains(out, "count=2") || !strings.Contains(out, `tags="TRS, TRSCmd"`) {
+		t.Errorf("root refusals logged %d times, want once naming both:\n%s", n, out)
+	}
+	if n := strings.Count(out, "will not serve"); n != 1 || !strings.Contains(out, `members="TRS.Count, TRSCmd.Count"`) {
+		t.Errorf("hidden members logged %d times, want once naming both:\n%s", n, out)
+	}
+	if strings.Contains(out, "switching to member reads") || strings.Contains(out, "assembling as zero") {
+		t.Errorf("a per-tag line reached Info:\n%s", out)
+	}
+}
+
+func TestSample(t *testing.T) {
+	if got := sample([]string{"c", "a", "b"}); got != "a, b, c" {
+		t.Errorf("sample = %q", got)
+	}
+	if got := sample([]string{"g", "f", "e", "d", "c", "b", "a"}); got != "a, b, c, d, e, … (+2)" {
+		t.Errorf("sample = %q", got)
+	}
+	if got := sample([]string{"f", "e", "d", "c", "b", "a"}); got != "a, b, c, d, e, … (+1)" {
+		t.Errorf("sample = %q", got)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the driver's goroutine to write
+// while the test reads.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
