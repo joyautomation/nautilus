@@ -162,6 +162,18 @@ func applyValue(v *Value, leaves []Leaf, n int) (int, error) {
 		return n, fmt.Errorf("%w: ran out at leaf %d", ErrLeaves, n)
 	}
 	l := &leaves[n]
+	if v.Kind == TypeVoid && l.Kind != TypeVoid {
+		// An ANY pin of a READ or WRITE (RD_1, SD_1): a fresh instance
+		// holds it VOID until its first call binds a value, and the image
+		// holds the value the old leader's last call bound. The pin takes
+		// the leaf's kind. A STRUCT or ARRAY there flattened with no
+		// header: one of two or more leaves leaves the rest over, refused
+		// by the count check; one of a single leaf (a one-member STRUCT,
+		// an ARRAY[0..0]) lands as a scalar of that leaf's kind. That is
+		// harmless: the pin is the block's copy of what its last call
+		// bound, and the next call binds it again.
+		v.Kind = l.Kind
+	}
 	if l.Kind != v.Kind {
 		return n, fmt.Errorf("%w: leaf %d is %s, the frame holds %s", ErrLeaves, n, l.Kind, v.Kind)
 	}
