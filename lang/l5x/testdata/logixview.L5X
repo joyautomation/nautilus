@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="ViewDemo" TargetType="Controller" ContainsContext="true" Owner="Rockwell Automation" ExportDate="Tue Dec 01 21:00:00 2026" ExportOptions="References NoRawData L5KData DecoratedData Context">
-<Controller Use="Target" Name="ViewDemo" ProcessorType="1769-L33ER" MajorRev="38" MinorRev="11" ProjectCreationDate="Tue Dec 01 20:00:00 2026" LastModifiedDate="Tue Dec 01 20:55:00 2026" ProjectSN="16#0000_0002" DataExchangeId="{22222222-3333-4444-5555-666666666666}">
+<Controller Use="Target" Name="ViewDemo" ProcessorType="5069-L320ER" MajorRev="38" MinorRev="11" ProjectCreationDate="Tue Dec 01 20:00:00 2026" LastModifiedDate="Tue Dec 01 20:55:00 2026" ProjectSN="16#0000_0002" DataExchangeId="{22222222-3333-4444-5555-666666666666}">
 <Description>
 <![CDATA[Hand-built fixture for the read-only Logix view: every routine language, an FBD sheet with every element kind, an AOI with RLL and ST bodies, and program-scope tags that share a name across programs.]]>
 </Description>
@@ -253,11 +253,28 @@
 </Routine>
 </Routines>
 </Program>
+<Program Name="Spare" TestEdits="false" MainRoutineName="Main" Disabled="true" UseAsFolder="false">
+<Routines>
+<Routine Name="Main" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[NOP();]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</Program>
 </Programs>
 <Tasks>
 <Task Name="MainTask" Type="CONTINUOUS" Priority="10" Watchdog="500" DisableUpdateOutputs="false" InhibitTask="false">
 <ScheduledPrograms>
 <ScheduledProgram Name="MainProgram"/>
+</ScheduledPrograms>
+</Task>
+<Task Name="Fast" Type="PERIODIC" Rate="10" Priority="5" Watchdog="500" DisableUpdateOutputs="false" InhibitTask="false">
+<ScheduledPrograms>
 <ScheduledProgram Name="Aux"/>
 </ScheduledPrograms>
 </Task>

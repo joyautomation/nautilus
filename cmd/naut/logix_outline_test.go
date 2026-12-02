@@ -20,7 +20,7 @@ func TestLogixGraphListPrintsTheOutline(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &o); err != nil {
 		t.Fatalf("not an outline: %v\n%s", err, out)
 	}
-	if o.Controller != "ViewDemo" || len(o.Programs) != 2 || len(o.AOIs) != 1 || len(o.AOIs[0].Instances) != 2 {
+	if o.Controller != "ViewDemo" || len(o.Programs) != 3 || len(o.AOIs) != 1 || len(o.AOIs[0].Instances) != 2 {
 		t.Errorf("outline = %+v", o)
 	}
 }
@@ -33,5 +33,10 @@ func TestLogixGraphListRefusesARoutine(t *testing.T) {
 	})
 	if code != 2 || out != "" {
 		t.Errorf("exit %d, stdout %q; want 2 and nothing on stdout", code, out)
+	}
+	// -aois means nothing to an outline, which always lists AOIs.
+	out, code = capture(t, func() int { return runLogixGraph([]string{"--list", "-aois", outlineFixture}) })
+	if code != 2 || out != "" {
+		t.Errorf("--list -aois: exit %d, stdout %q; want 2 and nothing on stdout", code, out)
 	}
 }

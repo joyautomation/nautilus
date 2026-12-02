@@ -85,9 +85,10 @@ shapes the VS Code Logix view has to show:
 - an Add-On Instruction (`Scaler`) with a ladder body and an ST body, a
   local with External Access None, and two instances: one controller
   tag, one program tag
-- a second program with an SFC stub and a `Count` tag sharing its name
-  with the first program's, so scope resolution has something to get
-  wrong
+- a second program, scanned by a periodic task, with an SFC stub and a
+  `Count` tag sharing its name with the first program's, so scope
+  resolution has something to get wrong
+- a disabled program no task scans
 
 The FBD element and attribute shapes follow the export schema; the file
 has not been through Logix Designer yet.

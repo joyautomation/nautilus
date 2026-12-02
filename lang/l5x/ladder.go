@@ -50,8 +50,11 @@ var blockInstr = map[string]bool{
 // LadderOptions selects what a Ladder call draws.
 type LadderOptions struct {
 	// Routine selects one routine as "Program/Routine", or just
-	// "Routine" when the name is unambiguous. Empty draws every RLL
-	// routine in the export, each as its own group.
+	// "Routine" when the name is unambiguous, or by its scope as
+	// "Program:<name>/Routine" or "AOI:<name>/Routine" — the form
+	// ProjectOutline's refs use, which a program and an AOI sharing a
+	// name cannot confuse. Empty draws every RLL routine in the export,
+	// each as its own group.
 	Routine string
 	// AOIs includes the routines inside Add-On Instruction definitions.
 	AOIs bool
@@ -90,7 +93,7 @@ func Ladder(f *File, opts LadderOptions) (*ld.Model, error) {
 			skipped = append(skipped, o.owner+"/"+o.r.Name+" ("+o.r.Type+")")
 			continue
 		}
-		if opts.Routine != "" && !routineMatches(o.owner, o.r.Name, opts.Routine) {
+		if opts.Routine != "" && !routineMatches(o, opts.Routine) {
 			continue
 		}
 		picked = append(picked, o)
@@ -132,12 +135,12 @@ func Ladder(f *File, opts LadderOptions) (*ld.Model, error) {
 	return m, nil
 }
 
-// routineMatches accepts "Program/Routine" or a bare routine name.
-func routineMatches(owner, name, sel string) bool {
-	if strings.EqualFold(sel, name) {
-		return true
-	}
-	return strings.EqualFold(sel, owner+"/"+name)
+// routineMatches accepts "Owner/Routine", "<scope>/Routine" or a bare
+// routine name.
+func routineMatches(o owned, sel string) bool {
+	return strings.EqualFold(sel, o.r.Name) ||
+		strings.EqualFold(sel, o.owner+"/"+o.r.Name) ||
+		strings.EqualFold(sel, o.scope+"/"+o.r.Name)
 }
 
 // owned pairs a routine with the program or AOI that declares it.

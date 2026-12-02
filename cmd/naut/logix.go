@@ -436,6 +436,10 @@ func runLogixGraph(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix graph: --list outlines the whole project; drop the routine name")
 		return 2
 	}
+	if *list && *aois {
+		fmt.Fprintln(os.Stderr, "naut logix graph: --list always lists Add-On Instructions; drop -aois")
+		return 2
+	}
 	// "-" reads the export from stdin, exactly as `naut ld graph -`
 	// does. That is not a convenience: the revision diff graphs a git blob,
 	// which has no path, so without stdin the diff cannot work on L5X.

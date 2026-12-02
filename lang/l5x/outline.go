@@ -24,7 +24,8 @@ type OutlineTask struct {
 	Programs []string `json:"programs"`
 }
 
-// OutlineProgram is one program and its routines.
+// OutlineProgram is one program and its routines. Main and Disabled are
+// omitted when empty / false.
 type OutlineProgram struct {
 	Name     string           `json:"name"`
 	Main     string           `json:"main,omitempty"` // the main routine
@@ -33,7 +34,9 @@ type OutlineProgram struct {
 }
 
 // OutlineRoutine is one routine. Ref selects it for Ladder (with AOIs on,
-// for a routine inside an Add-On Instruction): "Owner/Routine".
+// for a routine inside an Add-On Instruction) by its scope:
+// "Program:<name>/Routine" or "AOI:<name>/Routine", so a program and an
+// AOI that share a name never select each other's routines.
 type OutlineRoutine struct {
 	Name string `json:"name"`
 	Type string `json:"type"` // RLL | ST | FBD | SFC
@@ -79,13 +82,13 @@ func ProjectOutline(f *File) Outline {
 	for _, p := range c.Programs {
 		o.Programs = append(o.Programs, OutlineProgram{
 			Name: p.Name, Main: p.MainRoutineName, Disabled: p.Disabled,
-			Routines: outlineRoutines(p.Name, p.Routines),
+			Routines: outlineRoutines("Program:"+p.Name, p.Routines),
 		})
 	}
 	for _, a := range c.AOIs {
 		oa := OutlineAOI{
 			Name: a.Name, Revision: a.Revision,
-			Routines:  outlineRoutines(a.Name, a.Routines),
+			Routines:  outlineRoutines("AOI:"+a.Name, a.Routines),
 			Instances: []AOIInstance{},
 		}
 		for _, t := range c.Tags {
@@ -105,10 +108,10 @@ func ProjectOutline(f *File) Outline {
 	return o
 }
 
-func outlineRoutines(owner string, rs []*Routine) []OutlineRoutine {
+func outlineRoutines(scope string, rs []*Routine) []OutlineRoutine {
 	out := []OutlineRoutine{}
 	for _, r := range rs {
-		out = append(out, OutlineRoutine{Name: r.Name, Type: r.Type, Ref: owner + "/" + r.Name, Line: r.Line})
+		out = append(out, OutlineRoutine{Name: r.Name, Type: r.Type, Ref: scope + "/" + r.Name, Line: r.Line})
 	}
 	return out
 }

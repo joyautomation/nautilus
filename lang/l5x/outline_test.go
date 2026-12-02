@@ -30,13 +30,14 @@ func TestOutlineListsEveryRoutineInEveryLanguage(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"MainProgram/MainRoutine": "RLL",
-		"MainProgram/FlowLogic":   "FBD",
-		"MainProgram/Totals":      "ST",
-		"Aux/Sequence":            "SFC",
-		"Aux/Tally":               "RLL",
-		"Scaler/Logic":            "RLL",
-		"Scaler/Prescan":          "ST",
+		"Program:MainProgram/MainRoutine": "RLL",
+		"Program:MainProgram/FlowLogic":   "FBD",
+		"Program:MainProgram/Totals":      "ST",
+		"Program:Aux/Sequence":            "SFC",
+		"Program:Aux/Tally":               "RLL",
+		"Program:Spare/Main":              "RLL",
+		"AOI:Scaler/Logic":                "RLL",
+		"AOI:Scaler/Prescan":              "ST",
 	}
 	for ref, typ := range want {
 		if got[ref] != typ {
@@ -46,22 +47,47 @@ func TestOutlineListsEveryRoutineInEveryLanguage(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("outline lists %d routines, want %d: %v", len(got), len(want), got)
 	}
-	if len(o.Programs) != 2 || o.Programs[0].Main != "MainRoutine" || o.Programs[1].Main != "Sequence" {
+	if len(o.Programs) != 3 || o.Programs[0].Main != "MainRoutine" || o.Programs[1].Main != "Sequence" {
 		t.Errorf("programs/main routines wrong: %+v", o.Programs)
 	}
-	if len(o.Tasks) != 1 || strings.Join(o.Tasks[0].Programs, ",") != "MainProgram,Aux" || o.Tasks[0].Type != "CONTINUOUS" {
-		t.Errorf("tasks = %+v", o.Tasks)
+	if o.Programs[0].Disabled || !o.Programs[2].Disabled {
+		t.Errorf("disabled flags wrong: %+v", o.Programs)
+	}
+	if len(o.Tasks) != 2 {
+		t.Fatalf("tasks = %+v", o.Tasks)
+	}
+	if tk := o.Tasks[0]; tk.Name != "MainTask" || tk.Type != "CONTINUOUS" || tk.RateMs != 0 || strings.Join(tk.Programs, ",") != "MainProgram" {
+		t.Errorf("task 0 = %+v", tk)
+	}
+	if tk := o.Tasks[1]; tk.Name != "Fast" || tk.Type != "PERIODIC" || tk.RateMs != 10 || strings.Join(tk.Programs, ",") != "Aux" {
+		t.Errorf("task 1 = %+v", tk)
 	}
 }
 
 // A ref is what the viewer hands back to select the routine: every RLL ref
-// has to select exactly that routine, AOI routines included.
+// has to select exactly that routine and nothing else, AOI routines
+// included, so every rung drawn is one of its rungs and carries its scope.
 func TestOutlineRefsSelectTheirRoutine(t *testing.T) {
 	f, err := ParseFile("testdata/logixview.L5X")
 	if err != nil {
 		t.Fatal(err)
 	}
 	o := ProjectOutline(f)
+	type want struct {
+		scope string
+		r     *Routine
+	}
+	byRef := map[string]want{}
+	for _, p := range f.Controller.Programs {
+		for _, r := range p.Routines {
+			byRef["Program:"+p.Name+"/"+r.Name] = want{"Program:" + p.Name, r}
+		}
+	}
+	for _, a := range f.Controller.AOIs {
+		for _, r := range a.Routines {
+			byRef["AOI:"+a.Name+"/"+r.Name] = want{"AOI:" + a.Name, r}
+		}
+	}
 	var refs []OutlineRoutine
 	for _, p := range o.Programs {
 		refs = append(refs, p.Routines...)
@@ -75,17 +101,66 @@ func TestOutlineRefsSelectTheirRoutine(t *testing.T) {
 			continue
 		}
 		n++
+		w, ok := byRef[r.Ref]
+		if !ok {
+			t.Errorf("ref %q names no routine", r.Ref)
+			continue
+		}
 		m, err := Ladder(f, LadderOptions{Routine: r.Ref, AOIs: true})
 		if err != nil {
 			t.Errorf("%s: %v", r.Ref, err)
 			continue
 		}
-		if len(m.Rungs) == 0 || m.Rungs[0].Line <= r.Line {
-			t.Errorf("%s: rungs %+v do not follow the routine's line %d", r.Ref, m.Rungs, r.Line)
+		if len(m.Rungs) != len(w.r.Rungs) {
+			t.Errorf("%s: drew %d rungs, the routine has %d", r.Ref, len(m.Rungs), len(w.r.Rungs))
+		}
+		for i, g := range m.Rungs {
+			if g.Scope != w.scope || i < len(w.r.Rungs) && g.Line != w.r.Rungs[i].Line {
+				t.Errorf("%s: rung %d is scope %q line %d, want %q line %d", r.Ref, i, g.Scope, g.Line, w.scope, w.r.Rungs[i].Line)
+			}
 		}
 	}
-	if n != 3 {
-		t.Errorf("checked %d RLL refs, want 3", n)
+	if n != 4 {
+		t.Errorf("checked %d RLL refs, want 4", n)
+	}
+}
+
+// A program and an Add-On Instruction may share a name; the scope form of
+// a ref still selects only the one it names.
+func TestScopedRefTellsAProgramFromAnAOI(t *testing.T) {
+	const src = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" TargetName="Twin" TargetType="Controller" ContainsContext="true">
+<Controller Use="Target" Name="Twin">
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Pump" Revision="1.0">
+<Routines><Routine Name="Logic" Type="RLL"><RLLContent>
+<Rung Number="0" Type="N"><Text><![CDATA[NOP();]]></Text></Rung>
+</RLLContent></Routine></Routines>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+<Programs>
+<Program Name="Pump" MainRoutineName="Logic">
+<Routines><Routine Name="Logic" Type="RLL"><RLLContent>
+<Rung Number="0" Type="N"><Text><![CDATA[NOP();]]></Text></Rung>
+<Rung Number="1" Type="N"><Text><![CDATA[NOP();]]></Text></Rung>
+</RLLContent></Routine></Routines>
+</Program>
+</Programs>
+</Controller>
+</RSLogix5000Content>
+`
+	f, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, rungs := range map[string]int{"Program:Pump/Logic": 2, "AOI:Pump/Logic": 1} {
+		m, err := Ladder(f, LadderOptions{Routine: ref, AOIs: true})
+		if err != nil {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		if len(m.Rungs) != rungs {
+			t.Errorf("%s drew %d rungs, want %d", ref, len(m.Rungs), rungs)
+		}
 	}
 }
 
