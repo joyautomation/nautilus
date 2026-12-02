@@ -22,7 +22,8 @@ import {
   routineTitle,
 } from "./logixViewLogic";
 
-// What `naut logix graph --list lang/l5x/testdata/logixview.L5X` prints.
+// Modelled on `naut logix graph --list lang/l5x/testdata/logixview.L5X`,
+// with an SFC routine added (the fixture has none) so "not drawn" is tested.
 const outline: Outline = {
   controller: "ViewDemo",
   tasks: [

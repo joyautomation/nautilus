@@ -96,7 +96,7 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 	}
 	want := map[string]string{
 		"FlowRaw": "input", "FlowHiSP": "input", "PumpRun": "input", // IRef
-		"FlowHigh": "coil", "Count": "coil", // ORef
+		"FlowHigh": "coil", "Started": "coil", // ORef
 		"FlowScale": "fb",                                                                        // AddOnInstruction
 		"GT_01":     "fb", "BNOT_01": "fb", "BAND_01": "fb", "StartDelay": "fb", "OSRI_01": "fb", // Block
 		"JSR Totals": "block", // JSR
@@ -156,8 +156,8 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 		t.Errorf("FlowHiSP at column %d, the GT it feeds at %d", sp.Layer, gt.Layer)
 	}
 	// Outputs in each sheet's last column.
-	if c, osri := nodeByLabel(t, m, "Count"), nodeByLabel(t, m, "OSRI_01"); c.Layer != osri.Layer+1 {
-		t.Errorf("Count at column %d, its source OSRI at %d", c.Layer, osri.Layer)
+	if c, osri := nodeByLabel(t, m, "Started"), nodeByLabel(t, m, "OSRI_01"); c.Layer != osri.Layer+1 {
+		t.Errorf("Started at column %d, its source OSRI at %d", c.Layer, osri.Layer)
 	}
 }
 
@@ -336,6 +336,8 @@ func TestCorpusFBD(t *testing.T) {
 			wires += len(m.Edges)
 			if bad := checkDrawable(m); len(bad) > 0 {
 				failed++
+				// bad[0] is one of checkDrawable's constant problem kinds;
+				// keep it so — nothing from the export may reach this line.
 				t.Errorf("file #%d routine #%d: %d problems, first: %s", idx, ri, len(bad), bad[0])
 			}
 		}
