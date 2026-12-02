@@ -488,13 +488,16 @@ func (b *modelBuilder) ghostRevert(e *Edge, target string, live []LayoutOpEntry)
 		}
 	}
 	entries := map[string]layoutEntry{}
-	inline := "b:c." + target
+	inline, lit := "b:c."+target, "k:c."+target
 	for id, pos := range b.layout {
 		if _, isEndpoint := ghosts[id]; isEndpoint {
 			continue // re-added under its ghost id below
 		}
 		if id == inline || strings.HasPrefix(id, inline+".") {
 			continue // inline blocks die with the statement
+		}
+		if id == lit || strings.HasPrefix(id, lit+".") || strings.HasPrefix(id, lit+"~") {
+			continue // and its literals, or a later one there inherits their place
 		}
 		entries[id] = pos
 	}

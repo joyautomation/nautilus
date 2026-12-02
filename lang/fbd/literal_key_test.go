@@ -126,3 +126,78 @@ END_PROGRAM`
 		t.Errorf("renaming the instance left its literal's entry behind:\n%s", out)
 	}
 }
+
+const litOpsSrc = `PROGRAM Main
+VAR_EXTERNAL TempC : REAL; A : BOOL; Q : BOOL; Hot : BOOL; R : BOOL; END_VAR
+FBD
+  X = OR(A, FALSE, TRUE)
+  Q := X
+  Y = GT(TempC, 80.0)
+  R := Y
+  Hot := GT(TempC, 90.0)
+  t1 : TON(IN := A, PT := T#5S)
+END_FBD
+%LAYOUT%END_PROGRAM`
+
+// Every op that removes or replaces an argument carries its literals'
+// entries: a removed argument's go, a later one's move down with it, and
+// none is left for a literal put there later to inherit (a placed literal
+// is a Logix IRef, an unplaced one a stored setting).
+func TestLiteralKeysFollowArgumentOps(t *testing.T) {
+	src := withLayout(litOpsSrc, "    k:w.X.1 10,10\n    k:w.Y.1 20,20\n    k:c.Hot.1 30,30\n    k:f.t1.PT 40,40\n")
+	for _, c := range []struct {
+		name     string
+		op       EditOp
+		want     []string // entries the edit leaves
+		gone     []string // ids it must drop
+		pinnedAt map[string][2]int
+	}{
+		{"n-ary argument removed: the later ones move down", EditOp{Type: "disconnect", To: "b:w.X", ToPin: "IN1"},
+			[]string{"k:w.X.0 10,10"}, []string{"k:w.X.1"}, map[string][2]int{"k:w.X.0": {10, 10}}},
+		{"fixed-arity argument replaced by _", EditOp{Type: "disconnect", To: "b:w.Y", ToPin: "IN2"},
+			nil, []string{"k:w.Y.1"}, nil},
+		{"instance pin disconnected", EditOp{Type: "disconnect", To: "f:t1", ToPin: "PT"},
+			nil, []string{"k:f.t1.PT"}, nil},
+		{"coil disconnected", EditOp{Type: "disconnect", To: "c:Hot"},
+			nil, []string{"k:c.Hot.1"}, nil},
+		{"literal rewired to a variable", EditOp{Type: "rewire", To: "b:w.Y", ToPin: "IN2", Source: "v:TempC"},
+			nil, []string{"k:w.Y.1"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := apply(t, src, mustOp(t, src, c.op))
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("no entry %q:\n%s", w, out)
+				}
+			}
+			for _, g := range c.gone {
+				if strings.Contains(out, g+" ") {
+					t.Errorf("entry %q left behind:\n%s", g, out)
+				}
+			}
+			m := mustGraph(t, out)
+			for id, at := range c.pinnedAt {
+				if got := pinnedAt(t, m, id); got != at {
+					t.Errorf("%s at %v, want %v", id, got, at)
+				}
+			}
+		})
+	}
+}
+
+// A layout with an ordinal key and the new key for the same literal: the
+// new key wins (the ordinal is older). An op that writes the layout block
+// itself (a delete) stores only new keys.
+func TestOrdinalLiteralKeysMigrateThroughLayoutOps(t *testing.T) {
+	src := withLayout(literalKeySrc, "    k:0 10,10\n    k:w.hot.1 50,50\n    k:1 20,20\n")
+	if got := pinnedAt(t, mustGraph(t, src), "k:w.hot.1"); got != [2]int{50, 50} {
+		t.Errorf("k:w.hot.1 at %v, want its own 50,50 over the ordinal's", got)
+	}
+	out := apply(t, src, mustOp(t, src, EditOp{Type: "deleteNode", Node: "b:w.hot"}))
+	if strings.Contains(out, "k:0 ") || strings.Contains(out, "k:1 ") || strings.Contains(out, "k:w.hot.") {
+		t.Errorf("the delete left ordinal or deleted keys:\n%s", out)
+	}
+	if !strings.Contains(out, "k:w.warm.1 20,20") {
+		t.Errorf("the delete did not store the surviving literal by consumer:\n%s", out)
+	}
+}

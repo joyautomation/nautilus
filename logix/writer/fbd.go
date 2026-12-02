@@ -660,14 +660,14 @@ func (w *fbdWriter) storedLiteral(e *fbd.Edge) *fbd.Node {
 
 // toPin is the Logix pin an edge into node n lands on.
 func (w *fbdWriter) toPin(n *fbd.Node, el *fbdEl, iec string) (pin, typ string, ok bool) {
-	if el.kind == "AddOnInstruction" {
-		return iec, w.pinType(el.name, iec), true
-	}
-	d := fbdmap.Instrs[el.typ]
 	if strings.EqualFold(iec, "EN") {
 		w.diag(n.Line, "%s: EN := on %s: a Logix FBD block has no enable input; put the condition into the logic", n.Label, n.Label)
 		return "", "", false
 	}
+	if el.kind == "AddOnInstruction" {
+		return iec, w.pinType(el.name, iec), true
+	}
+	d := fbdmap.Instrs[el.typ]
 	if n.Kind == "block" {
 		// By formal name (SUB(IN2 := H, IN1 := L) is L - H).
 		if pin, ok := fnPin(n, el.typ, d, iec); ok {
@@ -792,6 +792,10 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	if !e.Negated {
 		return s, true
 	}
+	if c, _ := w.valClass(&fbd.Edge{From: e.From, FromPin: e.FromPin}, 0); c != "" && c != clsBool {
+		w.diag(from.Line, "NOT of %s, an %s value: Logix's BNOT takes BOOL only (nautilus's NOT of an %s is bitwise); compare it, or use a BOOL", from.Label, classWord(c), classWord(c))
+		return src{}, false
+	}
 	return w.bnot(e, s, p), true
 }
 
@@ -852,6 +856,14 @@ func class(typ string) string {
 		return clsTime
 	}
 	return ""
+}
+
+// classWord is a class as a diagnostic says it.
+func classWord(c string) string {
+	if c == clsInt {
+		return "integer"
+	}
+	return c
 }
 
 // litClass is a literal's class: a plain whole number is an ANY_INT
@@ -1005,7 +1017,7 @@ func (w *fbdWriter) checkOperands(n *fbd.Node, logix string, d fbdmap.Instr) {
 		switch d.TypeOf(pin) {
 		case clsBool:
 			if c != "" && c != clsBool {
-				w.diag(n.Line, "%s into %s: Logix's %s takes BOOL only (nautilus's %s of %s values is bitwise); compare it, or use a BOOL", arg, n.Label, logix, n.Label, c)
+				w.diag(n.Line, "%s into %s: Logix's %s takes BOOL only (nautilus's %s of %s values is bitwise); compare it, or use a BOOL", arg, n.Label, logix, n.Label, classWord(c))
 			}
 		case clsReal:
 			real = true
@@ -1013,8 +1025,12 @@ func (w *fbdWriter) checkOperands(n *fbd.Node, logix string, d fbdmap.Instr) {
 			case c == clsReal:
 				anyReal, allIntLit = true, false
 			case c == clsInt && lit:
+			case c == clsInt && w.isACC(e) && d.TypeOf(valueOut(d)) == clsBool:
+				// A compare of the ACC gives the same answer in REAL.
+				allIntLit = false
 			case c == clsInt && w.isACC(e):
 				allIntLit = false
+				w.diag(n.Line, "%s is a timer's ACC, a DINT, and Logix's %s computes in REAL where nautilus computes in DINT; compare the ACC instead, or keep the time in a REAL variable and compute with that", arg, n.Label)
 			case c == clsInt:
 				allIntLit = false
 				typ := w.exactType(e)
