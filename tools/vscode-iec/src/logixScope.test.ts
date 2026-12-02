@@ -57,7 +57,7 @@ test("no live-write links in a Logix routine; as before elsewhere", () => {
 // The review's must-fix: Set value / Force / Toggle bit run without a tag
 // take the word under the cursor — never in a Logix routine.
 test("no cursor-word writes in a Logix routine", () => {
-  assert.equal(cursorWritable("logix-st"), false);
-  assert.equal(cursorWritable("iec-st"), true);
-  assert.equal(cursorWritable("iec-ld"), true);
+  assert.equal(cursorWritable({ uri: { scheme: "nautilus-logix" }, languageId: "logix-st" }), false);
+  assert.equal(cursorWritable({ uri: { scheme: "file" }, languageId: "iec-st" }), true);
+  assert.equal(cursorWritable({ uri: { scheme: "file" }, languageId: "iec-ld" }), true);
 });

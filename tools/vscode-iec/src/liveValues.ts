@@ -58,6 +58,7 @@ import { noTagMessage, tagOf, toggleBitDecision, type TagArg } from "./liveActio
 import { apiFetch, apiStreamHeaders, apiToken } from "./apiFetch";
 import { blankUnreadable } from "./liveQuality";
 import { logixDocLocals, logixDocScope, onLogixScopes } from "./logixDocs";
+import { isLogixDoc } from "./logixRules";
 import { scopedValues } from "./logixScope";
 
 type Frame = {
@@ -80,7 +81,7 @@ type Frame = {
 function isIecDoc(doc: vscode.TextDocument): boolean {
   return doc.languageId === "iec-st" || doc.languageId === "iec-fbd" ||
     doc.languageId === "iec-ld" || doc.languageId === "iec-sfc" ||
-    doc.languageId === "logix-st"; // a Logix ST routine, read-only, in its scope
+    isLogixDoc(doc); // a Logix ST routine, read-only, in its scope — by scheme, whatever its language
 }
 
 /** A frame is "fresh" if it arrived within this window; otherwise chips gray out. */
@@ -570,7 +571,7 @@ export class LiveValues implements vscode.Disposable {
     // A diagram with focus answers with its selected element's tag.
     if (diagramHasFocus()) return activeDiagramTag() ?? "";
     const editor = vscode.window.activeTextEditor;
-    if (!editor || !isIecDoc(editor.document) || !cursorWritable(editor.document.languageId)) return "";
+    if (!editor || !isIecDoc(editor.document) || !cursorWritable(editor.document)) return "";
     // A force may address a struct member ("P101.Speed"); a value write may not.
     const word = dotted ? /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/ : /[A-Za-z_][A-Za-z0-9_]*/;
     const range = editor.document.getWordRangeAtPosition(editor.selection.active, word);
@@ -815,13 +816,13 @@ export class LiveValues implements vscode.Disposable {
       type Seg = { text: string; offset: number; map: ReadonlyMap<string, unknown>; prefix: string; readonly?: boolean };
       const segs: Seg[] = [];
       let cursor = 0;
-      if (editor.document.languageId === "logix-st") {
+      if (isLogixDoc(editor.document)) {
         const scope = logixDocScope(editor.document.uri.toString());
         const map = scope ? scopedValues(this.values, scope, logixDocLocals(editor.document.uri.toString())) : undefined;
         if (map) segs.push({ text, offset: 0, map, prefix: "", readonly: true });
         cursor = text.length;
       }
-      const regions = editor.document.languageId === "logix-st" ? [] : scanFbRegions(text);
+      const regions = isLogixDoc(editor.document) ? [] : scanFbRegions(text);
       for (const r of regions) {
         if (r.start > cursor) {
           segs.push({ text: text.slice(cursor, r.start), offset: cursor, map: this.values, prefix: "" });

@@ -18,6 +18,7 @@ import { attachLiveValues, buildWebviewHtml, webviewOptions } from "./fbdPreview
 import { isL5X } from "./l5xRouting";
 import { LiveValues } from "./liveValues";
 import { setLogixDocScope } from "./logixDocs";
+import { LOGIX_SCHEME } from "./logixRules";
 import {
   InstanceChoice,
   Outline,
@@ -110,8 +111,7 @@ type Item = TreeNode & { source: LogixSource };
  * already open, or why it drew nothing. */
 export type OpenResult = { rungs?: number; elements?: number; lines?: number; revealed?: boolean; error?: string; instance?: string };
 
-/** The scheme of a Logix ST routine's read-only document. */
-const ST_SCHEME = "nautilus-logix";
+const ST_SCHEME = LOGIX_SCHEME;
 
 /** The tree, for whichever L5X is in front of you. */
 class OutlineTree implements vscode.TreeDataProvider<Item> {
@@ -303,7 +303,7 @@ class RoutinePanels implements vscode.Disposable {
     if (!entry) {
       let current = source;
       const aoi = aoiOf(r);
-      const uri = vscode.Uri.from({ scheme: ST_SCHEME, path: "/" + routineTitle(r).replace(/:/g, "-") + ".st", query: current.key });
+      const uri = vscode.Uri.from({ scheme: ST_SCHEME, path: "/" + routineTitle(r).replace(/:/g, "-"), query: current.key });
       const post = async (): Promise<OpenResult> => {
         const { l5x } = await current.read();
         const res = await runGraph(routineArgs(r.ref), l5x);
