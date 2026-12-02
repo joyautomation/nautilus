@@ -349,7 +349,9 @@ literals Studio drew as literal input references are listed in a
 compiler and the runtime skip, as the editor's `@layout` is: a listed
 literal is written as that IRef, any other is the stored value. Moving a
 chip or laying the diagram out again never changes which is which;
-renaming or deleting the block it feeds carries the list along. On
+renaming or deleting the block it feeds carries the list along. A routine
+imported before the list existed keeps the IRefs it was drawn with: its
+first edit writes the list from them. On
 a running controller, a routine edit leaves an existing block's data as it
 is: a changed setting takes effect at the next download, and a new block
 starts at its initializer. `naut check --target logix` runs the same rules,
