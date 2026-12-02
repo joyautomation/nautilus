@@ -41,6 +41,17 @@ export function routineArgs(ref: string): string[] {
   return ["logix", "graph", "-aois", "-", ref];
 }
 
+/** A failed `naut logix graph` call, worded for a person. A naut from
+ * before --list (0.23 and older) rejects the flag: say to update rather
+ * than show Go's flag error. */
+export function graphFailure(stderr: string, fallback: string): string {
+  if (/flag provided but not defined: -(-)?(list|aois)/.test(stderr)) {
+    return "the Logix view needs a newer naut (after 0.23) — run nautilus: Install or Update the naut CLI";
+  }
+  const line = stderr.trim().split("\n").pop();
+  return line ? line : fallback;
+}
+
 /** Can this routine be drawn yet? Ladder only, for now: FBD, ST and SFC
  * are listed and say so instead of disappearing. */
 export function drawable(type: string): boolean {

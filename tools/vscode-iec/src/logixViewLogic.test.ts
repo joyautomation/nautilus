@@ -9,6 +9,7 @@ import {
   TreeNode,
   buildTree,
   drawable,
+  graphFailure,
   notDrawnMessage,
   outlineArgs,
   routineArgs,
@@ -147,4 +148,13 @@ test("titles drop Program: but keep AOI:", () => {
 test("CLI arguments put flags before the positionals", () => {
   assert.deepEqual(outlineArgs(), ["logix", "graph", "--list", "-"]);
   assert.deepEqual(routineArgs("AOI:Scaler/Logic"), ["logix", "graph", "-aois", "-", "AOI:Scaler/Logic"]);
+});
+
+// An older naut has no --list: say to update, not Go's flag error.
+test("an older naut is told to update", () => {
+  const old = "flag provided but not defined: -list\nUsage of logix graph:\n  -aois\n";
+  assert.match(graphFailure(old, "exit 2"), /needs a newer naut/);
+  assert.match(graphFailure("flag provided but not defined: -aois\n", "exit 2"), /needs a newer naut/);
+  assert.equal(graphFailure("naut logix graph: something else\n", "exit 1"), "naut logix graph: something else");
+  assert.equal(graphFailure("", "exit 1"), "exit 1");
 });

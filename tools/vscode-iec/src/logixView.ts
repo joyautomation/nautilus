@@ -23,6 +23,7 @@ import {
   TreeNode,
   buildTree,
   drawable,
+  graphFailure,
   notDrawnMessage,
   outlineArgs,
   routineArgs,
@@ -80,7 +81,7 @@ class DocumentSource implements LogixSource {
 function runGraph(args: string[], l5x: string): Promise<{ value?: unknown; error?: string }> {
   const cli = cliCommand();
   return new Promise((resolve) => {
-    const child = execFile(cli, args, cliExecOptions({ maxBuffer: 64 * 1024 * 1024 }), (err, stdout) => {
+    const child = execFile(cli, args, cliExecOptions({ maxBuffer: 64 * 1024 * 1024 }), (err, stdout, stderr) => {
       try {
         const parsed = JSON.parse(stdout) as { error?: string };
         if (parsed && typeof parsed === "object" && typeof parsed.error === "string") return resolve({ error: parsed.error });
@@ -89,7 +90,7 @@ function runGraph(args: string[], l5x: string): Promise<{ value?: unknown; error
         // fall through
       }
       if (isMissing(err)) return resolve({ error: cliMissingMessage(cli) });
-      resolve({ error: err ? String(err) : `naut ${args.join(" ")}: empty output` });
+      resolve({ error: graphFailure(String(stderr ?? ""), err ? String(err) : `naut ${args.join(" ")}: empty output`) });
     });
     child.stdin?.end(l5x);
   });
