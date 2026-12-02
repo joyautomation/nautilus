@@ -119,6 +119,71 @@ func TestImageLeavesAreACopy(t *testing.T) {
 	}
 }
 
+// A READ's RD_1 and a WRITE's SD_1 are ANY pins: VOID in a fresh frame
+// until a call binds them. A frame whose blocks were called applies to a
+// fresh frame all the same (each scalar pin takes the image's kind), so a
+// program that talks on a channel still goes on hot at a takeover. One
+// bound to a STRUCT of two or more leaves is refused whole, never read out
+// of place; one bound to a single-leaf aggregate lands as that leaf's
+// scalar (the next call binds the pin again).
+func TestApplyLeavesTakesAnAnyPinsKind(t *testing.T) {
+	const src = `TYPE Pt : STRUCT x : REAL; y : INT; END_STRUCT; END_TYPE
+PROGRAM Main
+VAR w : WRITE; rd : READ; sd : INT := 5; got : REAL := 1.5; END_VAR
+w(REQ := TRUE, ID := 'peer', VAR_1 := 'x', SD_1 := sd);
+rd(REQ := TRUE, ID := 'peer', VAR_1 := 'y', RD_1 := got);
+END_PROGRAM`
+	p := lowerOne(t, src)
+	f := runImage(t, p, 2)
+	leaves := ir.FlattenInto(nil, f)
+	g := ir.NewFrame(p)
+	if err := ir.ApplyLeaves(g, leaves); err != nil {
+		t.Fatalf("a frame with called READ and WRITE: %v", err)
+	}
+	if a, b := plainFrame(f), plainFrame(g); !reflect.DeepEqual(a, b) {
+		t.Fatalf("applied frame differs:\n got %v\nwant %v", b, a)
+	}
+
+	const structSrc = `TYPE Pt : STRUCT x : REAL; y : INT; END_STRUCT; END_TYPE
+PROGRAM Main
+VAR w : WRITE; p : Pt; END_VAR
+w(REQ := TRUE, ID := 'peer', VAR_1 := 'x', SD_1 := p);
+END_PROGRAM`
+	ps := lowerOne(t, structSrc)
+	if err := ir.ApplyLeaves(ir.NewFrame(ps), ir.FlattenInto(nil, runImage(t, ps, 1))); !errors.Is(err, ir.ErrLeaves) {
+		t.Errorf("a WRITE whose SD_1 holds a STRUCT: got %v, want ErrLeaves", err)
+	}
+
+	const oneSrc = `TYPE One : STRUCT x : REAL; END_STRUCT; END_TYPE
+PROGRAM Main
+VAR w : WRITE; o : One := (x := 2.5); a : ARRAY[0..0] OF INT := (7); v : WRITE; END_VAR
+w(REQ := TRUE, ID := 'peer', VAR_1 := 'x', SD_1 := o);
+v(REQ := TRUE, ID := 'peer', VAR_1 := 'y', SD_1 := a);
+END_PROGRAM`
+	po := lowerOne(t, oneSrc)
+	g = ir.NewFrame(po)
+	if err := ir.ApplyLeaves(g, ir.FlattenInto(nil, runImage(t, po, 1))); err != nil {
+		t.Fatalf("WRITEs whose SD_1 holds a one-member STRUCT and an ARRAY[0..0]: %v", err)
+	}
+	for inst, want := range map[string]ir.Value{"w": ir.RealVal(2.5), "v": ir.IntVal(7)} {
+		sd := g.Slots[slotIndex(t, po, inst)].FB.Slots[3]
+		if sd.Kind != want.Kind || sd.F != want.F || sd.I != want.I || sd.Fld != nil || sd.Arr != nil {
+			t.Errorf("%s.SD_1 = %+v after the apply, want the scalar %+v", inst, sd, want)
+		}
+	}
+}
+
+func slotIndex(t *testing.T, p *ir.Program, name string) int {
+	t.Helper()
+	for i, s := range p.Slots {
+		if s.Name == name {
+			return i
+		}
+	}
+	t.Fatalf("no slot %s", name)
+	return -1
+}
+
 // Leaves of another count or another kind are refused.
 func TestImageLeavesMismatchRefused(t *testing.T) {
 	p := lowerOne(t, imageSrc)
