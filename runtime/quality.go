@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"slices"
+	"strings"
+
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 )
@@ -139,7 +142,10 @@ func (r *Runtime) Quality() map[string]nio.Quality {
 //
 // A DOTTED path resolves to its root tag: quality is a property of the
 // delivery, and a UDT arrives from its source whole, so P101.Drive.Speed is
-// exactly as trustworthy as P101 is.
+// exactly as trustworthy as P101 is — unless the driver says otherwise
+// about the member itself: a member the controller refuses to serve
+// (External Access None, #1629) arrives as a zero the driver reports Bad
+// under the member's own path, and the path reads the worse of the two.
 func (r *Runtime) TagQuality(name string) nio.Quality {
 	root := name
 	for i := 0; i < len(root); i++ {
@@ -154,7 +160,7 @@ func (r *Runtime) TagQuality(name string) nio.Quality {
 		_, segs := ir.SplitAddress(name)
 		return r.instanceTagQuality(in, segs, standby)
 	}
-	q := r.liveQuality(root, standby)
+	q := worstQ(r.liveQuality(root, standby), r.memberSaid(name))
 	if standby {
 		return q
 	}
@@ -167,6 +173,48 @@ func (r *Runtime) TagQuality(name string) nio.Quality {
 		}
 	}
 	return q
+}
+
+// UnreadableMembers lists the MEMBER paths the driver reports as no
+// reading at all (Bad or NotConnected on a key with a member in it): today
+// a member the controller refuses to serve (External Access None, #1629),
+// which arrives as a zero. Sorted; nil when there are none. Whole-tag
+// qualities are not listed. Calls the driver's Quality, so a caller on a
+// hot path caches it.
+func (r *Runtime) UnreadableMembers() []string {
+	qr, ok := r.driver.(nio.QualityReporter)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for k, q := range qr.Quality() {
+		if (q == nio.Bad || q == nio.NotConnected) && strings.ContainsAny(k, ".[") {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// memberSaid is what the driver reports about a MEMBER path that covers
+// name ("Pump.Span" covers "Pump.Span" and "Pump.Span.Hi"), names matched
+// without regard to case: Good when it says nothing. Whole-tag entries
+// are liveQuality's; this reads only keys with a member path in them.
+func (r *Runtime) memberSaid(name string) nio.Quality {
+	qr, ok := r.driver.(nio.QualityReporter)
+	if !ok || !strings.ContainsAny(name, ".[") {
+		return nio.Good
+	}
+	worst := nio.Good
+	for k, q := range qr.Quality() {
+		if q == nio.Good || !strings.ContainsAny(k, ".[") || len(k) > len(name) {
+			continue
+		}
+		if ir.SameName(k, name) || (ir.SameName(k, name[:len(k)]) && (name[len(k)] == '.' || name[len(k)] == '[')) {
+			worst = worstQ(worst, q)
+		}
+	}
+	return worst
 }
 
 // liveQuality is TagQuality for a root tag without this runtime's own

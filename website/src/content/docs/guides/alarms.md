@@ -134,7 +134,7 @@ end of an alarm's life.
 | Unack-RTN | condition true again | Unack-Active |
 | any | shelve *until* | **Shelved** — prior state restored on expiry |
 | any | `enable` false, or the tag is missing | **Suppressed** |
-| any | `suppress-when` true, its equipment out of service, or its signal substituted | **Suppressed** |
+| any | `suppress-when` true, its equipment out of service, its signal substituted, or its signal a member the controller will not serve | **Suppressed** |
 
 `ack-required: false` collapses Unack-Active → Ack-Active and Unack-RTN →
 Normal on arrival: the annunciate-only contacts that have no operator
@@ -235,6 +235,17 @@ state would be about a value a person chose. The link sees the condition
 path only: an alarm on a BOOL the program computes from a substituted
 input is not caught. Give it `suppress-when: <input>__Substituted` (the
 runtime's flag for that input).
+
+**A member the controller will not serve** (an Add-On Instruction local
+or UDT member with External Access None, read through an `eip` driver or
+`naut logix serve`): the driver can only put a zero in its place, so an
+alarm whose condition or enable is that member, or under it, is
+Suppressed `unreadable`, reason `<address> is not readable on the
+controller (External Access None)`. It neither activates nor returns to
+normal on that zero, and a refused enable is not taken for "enable
+false". Like a substitute, the link sees the condition and enable paths
+only: an alarm on a BOOL the program computes from such a member is not
+caught; make the member readable on the controller, or alarm in the PLC.
 
 A suppressed row says which kind (`suppression`: `out-of-service`,
 `designed`, `substituted`, `unreadable`), and for out of service who did

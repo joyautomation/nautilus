@@ -890,9 +890,12 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		CarryGrace: carryGrace(p.WriteGate == nil),
 		// An alarm on a substituted signal is suppressed (#715 PR 5, #707).
 		Substituted: substitutedCache(tags),
-		Chatter:     p.Alarms.Chatter,
-		Flood:       p.Alarms.Flood,
-		Tuned:       tuned,
+		// An alarm on a member the controller refuses to serve is
+		// suppressed, unreadable: its zero is no reading (#1629).
+		Refused: refusedCache(rt.UnreadableMembers, tags.NowMs),
+		Chatter: p.Alarms.Chatter,
+		Flood:   p.Alarms.Flood,
+		Tuned:   tuned,
 	})
 	if err != nil {
 		out.Close()
@@ -1039,6 +1042,48 @@ func carryGrace(standalone bool) time.Duration {
 // answer for each condition path, kept until the substitute table changes
 // (Tags.SubstituteRevision), so a scan allocates nothing while it does
 // not. Called only from Evaluate, under the scan: no lock of its own.
+// refusedCache answers Options.Refused from the runtime's unreadable
+// member paths, re-read at most once a second of runtime clock: a member
+// becomes refused when a poll first meets it, rarely after, and the alarm
+// engine asks for every definition on every scan. A path is covered by an
+// entry equal to it or that it extends at a member boundary, names
+// compared without regard to case. While nothing is refused it is one
+// clock read and a nil check: no allocation.
+func refusedCache(unreadable func() []string, nowMs func() int64) func(string) (string, bool) {
+	var (
+		at      int64
+		primed  bool
+		members []string
+		cache   = map[string]string{}
+	)
+	return func(path string) (string, bool) {
+		if t := nowMs(); !primed || t-at >= 1000 || t < at {
+			at, primed = t, true
+			next := unreadable()
+			if !slices.Equal(next, members) {
+				members = next
+				clear(cache)
+			}
+		}
+		if len(members) == 0 {
+			return "", false
+		}
+		if addr, ok := cache[path]; ok {
+			return addr, addr != ""
+		}
+		addr := ""
+		for _, m := range members {
+			if len(m) <= len(path) && strings.EqualFold(m, path[:len(m)]) &&
+				(len(m) == len(path) || path[len(m)] == '.' || path[len(m)] == '[') {
+				addr = m
+				break
+			}
+		}
+		cache[path] = addr
+		return addr, addr != ""
+	}
+}
+
 func substitutedCache(tags *runtime.Tags) func(string) (string, bool) {
 	type answer struct {
 		addr string

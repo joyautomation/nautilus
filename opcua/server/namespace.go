@@ -565,7 +565,7 @@ func (ns *namespace) readValue(m member) *ua.DataValue {
 	dv := &ua.DataValue{
 		EncodingMask:    ua.DataValueValue | ua.DataValueStatusCode | ua.DataValueSourceTimestamp | ua.DataValueServerTimestamp,
 		Value:           v,
-		Status:          statusOf(ns.rt.TagQuality(root)),
+		Status:          statusOf(ns.rt.TagQuality(m.addr)), // a member's own, when the driver says one (#1629)
 		ServerTimestamp: now,
 		SourceTimestamp: now,
 	}
@@ -583,8 +583,7 @@ func (ns *namespace) readValue(m member) *ua.DataValue {
 // the driver's own Bad report for the tag when it has one; a Good or
 // Uncertain quality would claim a value there is none of.
 func (ns *namespace) absentValue(m member) *ua.DataValue {
-	root, _ := ir.SplitAddress(m.addr)
-	code := statusOf(ns.rt.TagQuality(root))
+	code := statusOf(ns.rt.TagQuality(m.addr))
 	if code&0x80000000 == 0 {
 		code = ua.StatusBadNotConnected
 	}
