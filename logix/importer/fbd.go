@@ -1338,7 +1338,10 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 		// writer metadata, which the compiler, the runtime and the drawing
 		// never read, and which an editor edit leaves where it is (it
 		// rewrites the @layout block alone).
-		out += fmt.Sprintf("%s %d wire(s) Studio drew on an element of their own are drawn here on another of the same tag (naut logix import report: layout-merged); writing this routine back would not give Studio's drawing *)\n", logixMergedMarker, n)
+		// Each merged wire is named, so a refusal can say which box is
+		// lost without the import's report.
+		out += fmt.Sprintf("%s %d: %s. The logic is the same; writing this routine back would not give Studio's drawing *)\n",
+			logixMergedMarker, n, strings.ReplaceAll(strings.Join(fl.merged, "; "), "*)", "* )"))
 	}
 	return []byte(out)
 }
