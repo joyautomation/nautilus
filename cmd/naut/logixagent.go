@@ -58,6 +58,11 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
                                   Upload what is really in the controller,
                                   normalize both sides, and report whether
                                   the controller matches the repo.
+  naut logix upload --comm-path <path> [-o file.L5X]
+                                  Upload what is really in the controller
+                                  and write it as L5X (stdout by default).
+                                  Reads only. A project directory in place
+                                  of --comm-path uses its target: logix.
 
 Common flags:
   --agent      logixd base URL (default $NAUTILUS_LOGIXD_URL, else
@@ -691,6 +696,66 @@ func runLogixDrift(args []string) int {
 		fmt.Println("  re-run with --keep <path> to get the controller's export and diff it")
 	}
 	return 1
+}
+
+// --- upload ---------------------------------------------------------------
+
+// runLogixUpload writes what is actually in a controller as L5X: the
+// project a reader or a viewer starts from when there is no repo file, or
+// none it trusts. It only reads the controller.
+func runLogixUpload(args []string) int {
+	fs := flag.NewFlagSet("logix upload", flag.ContinueOnError)
+	agent, token := agentFlags(fs)
+	commPath := fs.String("comm-path", "", "controller to upload from")
+	out := fs.String("o", "-", "where to write the L5X (- is stdout)")
+	detailed := fs.Bool("detailed", false, "a detailed export (References, Context, ProductDefinedTypes, IOTags); the default lean export diffs better")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	// Either --comm-path, or a project directory whose target: logix names
+	// the controller (and, failing --agent and the variable, the agent).
+	if fs.NArg() == 1 {
+		p, err := loadLogixProject(fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
+			return 2
+		}
+		if *commPath == "" {
+			*commPath = p.target.CommPath
+		} else if p.target.CommPath != "" && *commPath != p.target.CommPath {
+			fmt.Fprintf(os.Stderr, "naut logix upload: --comm-path %s is not the project's target.logix.comm-path %s; pass one or the other\n", *commPath, p.target.CommPath)
+			return 2
+		}
+		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			*agent = p.agent
+		}
+	}
+	if fs.NArg() > 1 || *commPath == "" {
+		fmt.Fprintln(os.Stderr, "usage: naut logix upload [-o file.L5X] [--detailed] (--comm-path <path> | <project-dir>)")
+		return 2
+	}
+
+	c := logixd.New(*agent, *token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	raw, evs, err := c.UploadL5X(ctx, *commPath, newRunID(), *detailed)
+	printEvents(evs)
+	if err != nil {
+		return reportErr("upload", err)
+	}
+	if *out == "-" {
+		if _, err := os.Stdout.Write(raw); err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
+			return 1
+		}
+		return 0
+	}
+	if err := os.WriteFile(*out, raw, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "naut logix upload:", err)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "uploaded %s → %s (%d bytes)\n", *commPath, *out, len(raw))
+	return 0
 }
 
 // wrapIndent breaks text to width and prefixes every line, so a remedy sits

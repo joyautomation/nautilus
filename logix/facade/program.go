@@ -88,12 +88,15 @@ type programPlane struct {
 	cfg ProgramPlane
 	// auth is the server's authorization for perm (server.Authorize):
 	// an online edit needs edit, a download deploy (#708).
-	auth   func(r *http.Request, perm string) (int, string)
-	mu     sync.Mutex
-	source string
-	busy   bool
-	last   *deploy.Report
-	lastAt time.Time
+	auth func(r *http.Request, perm string) (int, string)
+	// deployed, when set, is told of each deploy that may have changed
+	// the controller: one that worked, or one whose outcome is in doubt.
+	deployed func()
+	mu       sync.Mutex
+	source   string
+	busy     bool
+	last     *deploy.Report
+	lastAt   time.Time
 }
 
 func sourceHash(src string) string {
@@ -197,6 +200,7 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
 	rep, err := p.cfg.Deploy(ctx, req.Source, func(string) {})
+	p.changed(err)
 	if err != nil {
 		if outcomeUnknown(err) {
 			server.MarkOutcomeUnknown(w)
@@ -209,6 +213,14 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 		server.JournalWarning(w, rep.ModeWarning)
 	}
 	writeAny(w, http.StatusOK, p.applied(req.Source, rep, started))
+}
+
+// changed tells deployed of a deploy that ended in err, unless err says
+// the controller was not touched.
+func (p *programPlane) changed(err error) {
+	if p.deployed != nil && (err == nil || outcomeUnknown(err)) {
+		p.deployed()
+	}
 }
 
 // begin claims the plane for one deploy, or answers why not: another
@@ -428,6 +440,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		progress("starting an online edit on " + p.where())
 		rep, err = p.cfg.Deploy(ctx, req.Source, progress)
 	}
+	p.changed(err)
 	if err != nil {
 		if outcomeUnknown(err) {
 			server.MarkOutcomeUnknown(w)
