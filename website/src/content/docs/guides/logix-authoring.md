@@ -312,9 +312,10 @@ backing tag (`GT_01 = GT(Level, LevelHi)`); one with state, like an Add-On
 Instruction call, is an instance named for its backing tag. An OCon/ICon
 pair is a wire read in a later network. A pin no wire feeds keeps the
 backing tag's stored value. A function takes it as a literal. An instance
-keeps it as its input only when it is the type's default: a stored
-setting (an Add-On Instruction's configuration, a TONR's PRE) is refused
-for now, because nautilus has no instance initial value to carry it yet.
+starts at it: a stored setting (an Add-On Instruction's configuration, a
+TONR's PRE, a latch that is set) becomes the declaration's structured
+initializer, `StartDelay : TON := (PT := T#5S);`, and the call leaves the
+pin out, so the instance keeps it as Logix does.
 Elements that data flow leaves free run left to right, as Logix runs them.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
