@@ -275,7 +275,7 @@ func TestCorpusFBDImport(t *testing.T) {
 		t.Fatal("cannot read the corpus directory")
 	}
 	var files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail int
-	var mergedRoutines, mergedWires, unplaced int
+	var mergedRoutines, mergedWires, unplaced, lostRoutines, lostTotal, uncounted int
 	kinds := map[string]int{}
 	for _, e := range ents {
 		if !strings.EqualFold(filepath.Ext(e.Name()), ".L5X") {
@@ -292,6 +292,7 @@ func TestCorpusFBDImport(t *testing.T) {
 		}
 		files++
 		hasFBD := false
+		lost := lostBoxes(t, f, p)
 		for _, r := range p.RoutineResults {
 			if r.Language != "fbd" {
 				continue
@@ -315,6 +316,14 @@ func TestCorpusFBDImport(t *testing.T) {
 			if r.LayoutMerged > 0 {
 				mergedRoutines++
 				mergedWires += r.LayoutMerged
+			}
+			// The ground truth: a Studio box drawn nowhere is counted.
+			if n := lost[r.File]; n > 0 {
+				lostRoutines++
+				lostTotal += n
+				if r.LayoutMerged == 0 {
+					uncounted++
+				}
 			}
 			// A complete routine's variable chips all keep a Studio
 			// position (a literal may be a stored pin value: no element).
@@ -340,6 +349,11 @@ func TestCorpusFBDImport(t *testing.T) {
 		files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail)
 	t.Logf("%d routines with %d wires drawn on another element (LayoutMerged); %d variable chips in complete routines without a position",
 		mergedRoutines, mergedWires, unplaced)
+	t.Logf("ground truth: %d routines with %d Studio boxes drawn nowhere; %d of those routines not counted by LayoutMerged",
+		lostRoutines, lostTotal, uncounted)
+	if uncounted > 0 {
+		t.Errorf("%d routine(s) lose a Studio box that LayoutMerged does not count", uncounted)
+	}
 	for k, n := range kinds {
 		t.Logf("  refused %4d: %s", n, k)
 	}
@@ -981,5 +995,131 @@ func TestFBDLayoutNestedInlineConversion(t *testing.T) {
 		if !strings.Contains(block, "    "+want+"\n") {
 			t.Errorf("missing %q in\n%s", want, block)
 		}
+	}
+}
+
+// lostBoxes is the ground truth for LayoutMerged, by routine file: the
+// Studio IRef/ICon elements of the export's carried sheets that no chip
+// of the imported file is drawn at (same network, same position). It
+// reads the export and the drawing only, none of layoutBlock's matching,
+// so it cannot drift with it.
+func lostBoxes(t *testing.T, f *l5x.File, p *Project) map[string]int {
+	t.Helper()
+	routines := map[string]*l5x.Routine{}
+	for _, pr := range f.Controller.Programs {
+		for _, r := range pr.Routines {
+			routines[pr.Name+"/"+r.Name] = r
+		}
+	}
+	out := map[string]int{}
+	for _, r := range p.RoutineResults {
+		rt := routines[r.Program+"/"+r.Routine]
+		if r.Language != "fbd" || r.File == "" || rt == nil {
+			continue
+		}
+		body, err := l5x.ParseFBD(rt)
+		if err != nil {
+			continue
+		}
+		src := string(p.Files[r.File])
+		m, err := fbd.Graph(src)
+		if err != nil {
+			t.Errorf("%s does not draw: %v", r.File, err)
+			continue
+		}
+		at := map[string]bool{}
+		for _, n := range m.Nodes {
+			if n.Kind == "input" && n.X != nil {
+				at[fmt.Sprintf("%d/%d,%d", n.Net, *n.X, *n.Y)] = true
+			}
+		}
+		// A refused sheet is a comment: its boxes are the refusal's to report.
+		refused := map[int]bool{}
+		for _, why := range r.Reasons {
+			var n int
+			if _, err := fmt.Sscanf(why, "sheet %d:", &n); err == nil {
+				refused[n] = true
+			}
+		}
+		for si, sh := range body.Sheets {
+			if refused[sh.Number] {
+				continue
+			}
+			for _, el := range sh.Elements {
+				if (el.Kind == "IRef" || el.Kind == "ICon") && !at[fmt.Sprintf("%d/%d,%d", si+1, el.X, el.Y)] {
+					out[r.File]++
+				}
+			}
+		}
+	}
+	return out
+}
+
+// mustAgreeWithTheDrawing fails when a routine loses a Studio box that
+// LayoutMerged does not count. (LayoutMerged is stricter than the boxes:
+// it also counts a wire moved onto another box of the same tag while its
+// own box still stands elsewhere, which the boxes cannot see.)
+func mustAgreeWithTheDrawing(t *testing.T, doc []byte, p *Project) {
+	t.Helper()
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := lostBoxes(t, f, p)
+	for _, r := range p.RoutineResults {
+		if r.Language != "fbd" || r.File == "" {
+			continue
+		}
+		if lost[r.File] > 0 && r.LayoutMerged == 0 {
+			t.Errorf("%s: %d Studio box(es) drawn nowhere, LayoutMerged %d", r.File, lost[r.File], r.LayoutMerged)
+		}
+	}
+}
+
+// A read of a tag the same network writes is drawn on the coil's
+// feedback wire (lang/fbd), not as a chip: its IRef has no box of its
+// own, which LayoutMerged counts and the file's @logix-merged line says.
+func TestFBDLayoutReportsAReadDrawnOnItsCoil(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Latched" HideDesc="false"/>`,
+		`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="48" ToID="76" ToParam="Set"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "SETD_01 : SR(S1 := Line_Latched") {
+		t.Fatalf("the fixture edit did not read Latched into SETD's Set:\n%s", src)
+	}
+	r := lineLogic(t, p)
+	if r.LayoutMerged != 1 {
+		t.Errorf("LayoutMerged = %d, want 1 (IRef Latched at 60,900 is drawn on the coil's wire)", r.LayoutMerged)
+	}
+	if !strings.Contains(src, "(* @logix-merged 1: IRef Latched at 60,900 has no box of its own here") {
+		t.Errorf("no @logix-merged line naming the IRef:\n%s", src)
+	}
+	mustAgreeWithTheDrawing(t, doc, p)
+}
+
+// No fixture case loses a box LayoutMerged does not count, and the
+// unedited routine (fan-out included) loses none at all.
+func TestFBDLayoutMergedAgreesWithTheDrawing(t *testing.T) {
+	doc := fbdFixture(t)
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustImport(t, doc)
+	if lost := lostBoxes(t, f, p); lost["Line_Logic.fbd"] != 0 || lineLogic(t, p).LayoutMerged != 0 {
+		t.Errorf("the unedited fixture: %d boxes drawn nowhere, LayoutMerged %d; want 0, 0", lost["Line_Logic.fbd"], lineLogic(t, p).LayoutMerged)
+	}
+	for name, doc := range map[string][]byte{
+		"unedited": fbdFixture(t),
+		"merged chip": edit(t, string(fbdFixture(t)),
+			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`,
+			`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`),
+		"refused sheet": edit(t, string(fbdFixture(t)), `<Block Type="EQ" ID="22"`, `<Block Type="PIDE" ID="22"`,
+			`<ICon ID="60" X="60" Y="100" Name="HighLevel"/>`, `<IRef ID="60" X="60" Y="100" Operand="Stop" HideDesc="false"/>`),
+	} {
+		t.Run(name, func(t *testing.T) { mustAgreeWithTheDrawing(t, doc, mustImport(t, doc)) })
 	}
 }

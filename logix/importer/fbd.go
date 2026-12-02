@@ -1334,6 +1334,13 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			feeds[e.From] = e.To
 		}
 	}
+	// The IRef/ICon elements, by sheet and ID, that have a chip of their
+	// own or whose loss is already counted.
+	type sheetEl struct {
+		si int
+		id string
+	}
+	accounted := map[sheetEl]bool{}
 	for _, n := range m.Nodes {
 		if n.Kind != "input" || n.Ghost {
 			continue
@@ -1356,9 +1363,29 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				if n.Src != nil {
 					refs[n.ID] = true
 				}
+				accounted[sheetEl{si, u.el.ID}] = true
 			} else if u.el != first.el {
 				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
 					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y))
+				accounted[sheetEl{si, u.el.ID}] = true
+			}
+		}
+	}
+	// Every IRef/ICon of a carried sheet is a box of Studio's drawing. One
+	// that took no chip is drawn by no box of its own: a read of a tag the
+	// same network writes is drawn on the coil's feedback wire (lang/fbd),
+	// not as a chip. That loses the box as surely as a merged chip does.
+	if fl.body != nil {
+		for si, sh := range fl.body.Sheets {
+			if si >= len(fl.nets) || fl.nets[si].skipped != "" {
+				continue
+			}
+			for _, el := range sh.Elements {
+				if (el.Kind != "IRef" && el.Kind != "ICon") || accounted[sheetEl{si, el.ID}] {
+					continue
+				}
+				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d has no box of its own here: its read is drawn on another element (a tag this network also writes is read from its coil)",
+					el.Kind, elementName(&el), el.X, el.Y))
 			}
 		}
 	}

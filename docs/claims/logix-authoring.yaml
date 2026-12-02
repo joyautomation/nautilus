@@ -977,6 +977,8 @@ claims:
       - go ./logix/importer TestFBDLayoutReportsAMergedORef
       - go ./logix/importer TestFBDLayoutAfterARefusedSheet
       - go ./logix/importer TestFBDLayoutNestedInlineConversion
+      - go ./logix/importer TestFBDLayoutReportsAReadDrawnOnItsCoil
+      - go ./logix/importer TestFBDLayoutMergedAgreesWithTheDrawing
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-
       testdata/fbd.L5X is synthetic and has every element kind and every

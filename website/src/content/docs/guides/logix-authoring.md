@@ -325,7 +325,9 @@ sheet as Studio users know it, and the writer gives the positions back.
 One exception: the editor draws one box per tag in a network, so where
 Studio reads a tag through two IRefs in one network (or writes it through
 two ORefs), the first one's position is kept and the other's wire is drawn
-on it. The logic is the same, but the drawing is not, so the import's
+on it. A read of a tag that the same network also writes is drawn on the
+coil's own wire, so its IRef has no box at all. The logic is the same, but
+the drawing is not, so the import's
 report names each one (`layout-merged`), and the file carries a
 `(* @logix-merged … *)` line saying so. Until the import keeps those
 positions, `naut check --target logix` and the writer refuse such a
