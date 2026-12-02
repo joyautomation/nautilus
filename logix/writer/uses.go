@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -245,4 +246,45 @@ func (lw *lowered) controllerScoped(name string) bool {
 		}
 	}
 	return false
+}
+
+// ProgramVars is each variable a program file declares for its PROGRAM, by
+// lower-case name, with its section (VAR, VAR_EXTERNAL, ...): what the
+// project-level check of target.logix.controller-scoped reads, since each
+// routine's writer leaves alone the entries it does not declare (#1665).
+func ProgramVars(path, src string, libs ...string) (map[string]string, error) {
+	out := map[string]string{}
+	switch Language(path) {
+	case "ld":
+		m, err := ld.Graph(src, libs...)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range m.Vars {
+			if v.POU == "" {
+				out[strings.ToLower(v.Name)] = strings.ToUpper(v.Section)
+			}
+		}
+	case "st":
+		prog, err := st.Parse(src)
+		if err != nil {
+			return nil, err
+		}
+		for _, vb := range prog.VarBlocks {
+			for _, v := range vb.Variables {
+				out[strings.ToLower(v.Name)] = strings.ToUpper(vb.Kind)
+			}
+		}
+	case "fbd":
+		m, err := fbd.GraphWithLibs(src, libs)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range m.Vars {
+			out[strings.ToLower(v.Name)] = strings.ToUpper(v.Section)
+		}
+	default:
+		return nil, fmt.Errorf("%s: not a ladder, ST or FBD program", path)
+	}
+	return out, nil
 }
