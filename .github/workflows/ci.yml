@@ -1038,9 +1038,13 @@ jobs:
       # The resolver and installer against this OS's real filesystem (the ubuntu `npm test`
       # above only exercises Linux paths).
       - run: npm run compile && node --test out/cliResolve.test.js out/cliInstall.test.js
+      # The step times out before the job does: a cancelled job keeps no
+      # log, a timed-out step keeps its own.
       - if: runner.os == 'Linux'
+        timeout-minutes: 12
         run: xvfb-run -a npm run test:e2e
       - if: runner.os != 'Linux'
+        timeout-minutes: 12
         run: npm run test:e2e
   version-sync:
     name: Versions — repo not behind registries
