@@ -4100,7 +4100,6 @@ guc
 guessed
 guesses
 guest
-gui
 guid
 guidance
 guide
@@ -11095,7 +11094,6 @@ transactiondiagnosticstype
 transactionerrortype
 transactionid
 transbaikal
-transcribes
 transcript
 transducer
 transfer

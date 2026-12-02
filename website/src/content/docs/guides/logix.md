@@ -426,14 +426,43 @@ Don't transcribe the comm path out of a GUI. Ask:
 
 ```bash
 naut logix browse
-# AB_ETH-1\10.0.0.5\Backplane\0   PlantCtl   (1756-L85E)
+# AB_ETH-1\10.0.0.5              live        -  [allowlist; agent: reads + writes]
+#     5069-L320ER/A, serial 2000002 answers at 10.0.0.5
+# AB_ETH-1\10.0.0.5\Backplane\0  STALE       PlantCtl (1756-L85E)  [FT Linx; agent refuses this path]
+#     FT Linx saved 1756-EN2T/D, serial 1000001 at 10.0.0.5; 5069-L320ER/A, serial 2000002 answers there now
 ```
 
-`browse` reads what FactoryTalk Linx has **already discovered** — it does
-not scan the network — and prints the controller sitting on the end of each
-path, so you pick the one you meant rather than assembling a string and
-hoping. If it finds nothing, browse to the controller once in the FT Linx
-Network Browser and try again.
+`browse` lists two things: the paths in the agent's `LOGIXD_COMM_ALLOW`,
+and the controllers FactoryTalk Linx has **saved** in its configuration,
+with the controller name it saved. It does not scan the network. Each row
+says what the agent allows through it: an agent with a list reads and
+writes only through the paths on it and refuses every other path, reads
+included; an agent with no list reads through any path and writes through
+none.
+
+FT Linx's configuration is a saved snapshot: swap a controller, or run a
+different emulator at the same address, and the old row stays, old chassis
+and old controller name included. So `browse` asks the address in each path
+who is there, with one ListIdentity (the request FT Linx itself polls with,
+sent by the agent, unicast), and marks the row:
+
+| Status | Meaning |
+|---|---|
+| `live` | the device FT Linx saved at that address answers (same vendor, product and serial; vendor and product only where FT Linx saved no serial, and the row says so), or, for a path FT Linx never saved, something answers |
+| `STALE` | a **different** device answers at that address now: the saved row (its chassis, slot and controller name) is out of date. Browse there again in the FT Linx Network Browser, or use the path the agent's allowlist names |
+| `no-answer` | nothing answered at that address within 2 s |
+| `not-probed` | the address isn't one the agent may ask (with an allowlist, only the addresses its paths name; without one, only the addresses FT Linx saved), the path has no IP address, or the agent predates the check (update `logixd`) |
+
+A redundant ControlLogix pair shows `STALE` after a switchover, by design:
+the address now answers from the other chassis's module, a different serial.
+
+The check reaches the **first hop** only: for `AB_ETH-1\10.0.0.5\Backplane\0`
+it proves what sits at 10.0.0.5, not the controller in slot 0, and it never
+sees a project name. The controller names `browse` prints are always the
+ones FT Linx saved. `--json` prints the same rows for tools.
+
+If it finds nothing, browse to the controller once in the FT Linx Network
+Browser, or name it in the agent's `LOGIXD_COMM_ALLOW`, and try again.
 
 ### Online edits
 

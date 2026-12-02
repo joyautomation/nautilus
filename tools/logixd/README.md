@@ -227,6 +227,7 @@ and the session is dead.
 | GET | `/v1/health` | version, SDK client version, open sessions |
 | GET | `/v1/probe` | the licensing gates |
 | GET | `/v1/linx-config` | the raw FactoryTalk Linx configuration — parsed into comm paths in Go (`logix/logixd/linx.go`), because the agent runs on the machine hardest to test on |
+| POST | `/v1/list-identity` | `{"address":"10.0.0.5"}`: one unicast ListIdentity (TCP 44818, 2 s, reply capped at 512 bytes, 4 in flight) and the raw reply, parsed in Go (`logix/logixd/identity.go`). Only an address that is the first hop of a `LOGIXD_COMM_ALLOW` path or, with no list, one FT Linx saved; anything else is 403 (`Identity.cs`) |
 | GET/PUT/DELETE | `/v1/files/{path}` | the work-directory sandbox |
 | GET | `/v1/files`, `/v1/workdir` | listing, root |
 | POST/GET/DELETE | `/v1/sessions[/{id}]` | open, list, close a project |

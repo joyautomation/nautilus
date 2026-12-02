@@ -2,7 +2,7 @@
 
   <!-- logixd's tests that need no Rockwell software: the agent itself links
        the Logix Designer SDK, which only a licensed Windows machine has, so
-       this project compiles the SDK-free CommGuard.cs alone and reads
+       this project compiles the SDK-free CommGuard.cs and Identity.cs alone and reads
        Program.cs as text (EndpointGuardTests). CI: ci.yml `logixd-guard`. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <Compile Include="../logixd/CommGuard.cs" Link="CommGuard.cs" />
+    <Compile Include="../logixd/Identity.cs" Link="Identity.cs" />
   </ItemGroup>
 
   <ItemGroup>
