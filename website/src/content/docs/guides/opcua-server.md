@@ -69,8 +69,8 @@ one node per tag:
 - A scalar tag (`BOOL`, `INT`, `REAL`, `STRING`, `TIME`, an enumeration) is
   a **Variable**.
 - A UDT tag is an **Object** whose members are child nodes — nested UDTs
-  nest. (A function-block instance is program state, not a tag, so it has
-  no node.)
+  nest. (A tag holding a global block instance has no node yet,
+  [#1661](https://github.com/joyautomation/nautilus/issues/1661).)
 - An array of scalars is a **Variable** holding an OPC UA array
   (`ValueRank` 1, `ArrayDimensions` the declared length).
 - An array of UDTs is an **Object** with one child per element, indexed from

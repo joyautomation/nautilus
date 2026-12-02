@@ -34,6 +34,8 @@ running Logix PLC. No Rockwell software is involved; this is the same
 EtherNet/IP driver ` + "`naut run`" + ` uses.
 
 Point the extension at it with the nautilus.runtimeUrl setting.
+Its address in a browser shows the gateway's status: the controller, the
+poll rate, the last poll's age and read latency (not the controller's scan).
 
 A write from the editor goes to the controller, and the value you then see
 is what the next poll read back. Program endpoints answer honestly: there is
@@ -67,6 +69,17 @@ Flags:
               --host defaults to target.logix.host. The project's auth:
               block decides every write and deploy, as under naut run;
               each service token's secret is NAUTILUS_TOKEN_<NAME>.
+  --comm-path The FactoryTalk Linx path to the controller (with --project,
+              target.logix.comm-path). Turns on GET /api/logix/l5x: the
+              project the controller holds, uploaded through logixd and
+              kept (about 40 s an upload; the first GET answers 503 with
+              Retry-After while it runs). POST /api/logix/l5x/refresh
+              uploads again, as does every online edit or download from
+              the editor. Reads only; needs no --project.
+  --agent     logixd base URL (default $NAUTILUS_LOGIXD_URL, then
+              target.logix.agent, then http://127.0.0.1:8188)
+  --token-file A file holding the logixd bearer token (default
+              $NAUTILUS_LOGIXD_TOKEN)
 
 Writes are open to non-browser clients and same-origin pages on
 localhost, an IP address or a name in NAUTILUS_ALLOWED_HOSTS, like
@@ -85,6 +98,8 @@ func runLogixServe(args []string) int {
 	listen := fs.String("listen", "localhost:8080", "API address")
 	l5xPath := fs.String("l5x", "", "L5X export for tag descriptions")
 	projectDir := fs.String("project", "", "nautilus project with a target: logix section")
+	commPath := fs.String("comm-path", "", "FactoryTalk Linx path to the controller: serves its project on GET /api/logix/l5x")
+	agent, token := agentFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -114,14 +129,20 @@ func runLogixServe(args []string) int {
 		if *port == 0 {
 			*port = p.port
 		}
-		agentURL := os.Getenv("NAUTILUS_LOGIXD_URL")
-		if agentURL == "" {
-			agentURL = p.agent
+		// --agent, then $NAUTILUS_LOGIXD_URL, then the project's.
+		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			*agent = p.agent
 		}
 		if p.target.CommPath == "" {
 			fmt.Fprintln(os.Stderr, "naut logix serve: --project needs target.logix.comm-path, the FactoryTalk Linx path logixd deploys to")
 			return 2
 		}
+		// One controller: the one deploys go to is the one uploaded from.
+		if *commPath != "" && *commPath != p.target.CommPath {
+			fmt.Fprintf(os.Stderr, "naut logix serve: --comm-path %s is not the project's target.logix.comm-path %s; pass one or the other\n", *commPath, p.target.CommPath)
+			return 2
+		}
+		*commPath = p.target.CommPath
 		// The project's auth: block decides its writes, deploys included,
 		// as under naut run (#708): a viewer token may not download.
 		tlsCfg = p.tls
@@ -133,8 +154,11 @@ func runLogixServe(args []string) int {
 		if p.auth != nil {
 			fmt.Fprint(os.Stderr, authFacadeNotice)
 		}
-		client := logixd.New(agentURL, os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
-		plane, release = logixProgramPlane(*projectDir, p, client)
+		plane, release = logixProgramPlane(*projectDir, p, logixd.New(*agent, *token))
+	}
+	var l5xSrc *facade.L5XSource
+	if *commPath != "" {
+		l5xSrc = logixL5XSource(logixd.New(*agent, *token), *commPath)
 	}
 	// Stopping the serve lets go of the online session the editor's edits
 	// keep warm; left open, logixd holds the project online until its idle
@@ -176,6 +200,7 @@ func runLogixServe(args []string) int {
 		Meta:    meta,
 		Server:  sopts,
 		Program: plane,
+		L5X:     l5xSrc,
 	})
 	cancel()
 	if err != nil {
@@ -238,6 +263,25 @@ func displayAddr(a net.Addr) string {
 		return a.String()
 	}
 	return tcp.String()
+}
+
+// logixL5XSource uploads the controller's project for GET /api/logix/l5x,
+// saying so on stderr: an upload is about 40 s of the agent's time.
+func logixL5XSource(client *logixd.Client, commPath string) *facade.L5XSource {
+	return &facade.L5XSource{
+		CommPath: commPath,
+		Upload: func(ctx context.Context) ([]byte, error) {
+			t0 := time.Now()
+			fmt.Fprintf(os.Stderr, "l5x: uploading the project from %s\n", commPath)
+			raw, _, err := client.UploadL5X(ctx, commPath, newRunID(), false)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "l5x: upload from %s failed: %v\n", commPath, err)
+				return nil, err
+			}
+			fmt.Fprintf(os.Stderr, "l5x: uploaded %d bytes from %s in %s\n", len(raw), commPath, time.Since(t0).Round(100*time.Millisecond))
+			return raw, nil
+		},
+	}
 }
 
 // logixProgramPlane is the program plane `--project` turns on: online

@@ -53,6 +53,13 @@ type Driver struct {
 	// None). They read as zero, and Quality reports each one Bad under its
 	// own path (unreadable) so nobody takes that zero for a reading (#1629).
 	deadLeaves map[string]map[string]bool
+	// rechecking holds the bindings whose refusals were forgotten
+	// (forgetRefusals) and not yet asked again: their members stay in
+	// unreadable, Bad, until a read proves them (run goroutine only).
+	rechecking map[string]bool
+	// recheck asks the run goroutine to forget its refusals before its
+	// next poll (RetryRefused).
+	recheck atomic.Bool
 
 	mu       sync.Mutex
 	snapshot nio.Values // latest polled values (nautilus tag name -> value)
@@ -62,11 +69,10 @@ type Driver struct {
 	failed map[string]bool
 	// unreadable is deadLeaves as member paths ("TRS.Count", "Arr[2].X"),
 	// kept under mu for Quality: deadLeaves belongs to the run goroutine.
-	// Like deadLeaves it lasts the driver's life: a member made readable
-	// later (an External Access change downloaded) reads as Bad zero until
-	// the driver restarts.
+	// It outlives a forgotten deadLeaves (forgetRefusals) until a read
+	// settles each member: a refused zero never reads Good in between.
 	unreadable map[string]bool
-	// refusedRev moves whenever unreadable gains a member (RefusedRevision).
+	// refusedRev moves whenever unreadable changes (RefusedRevision).
 	refusedRev uint64
 	connected  bool
 	// primed is set once every scan class has completed a poll on the
@@ -245,6 +251,7 @@ func New(host string, m Manifest, opts ...Option) (*Driver, error) {
 		leafMode:   map[string]bool{},
 		leafCache:  map[string][]leafDesc{},
 		deadLeaves: map[string]map[string]bool{},
+		rechecking: map[string]bool{},
 	}
 	for _, o := range opts {
 		o(d)
@@ -437,6 +444,54 @@ func (d *Driver) Start(ctx context.Context) {
 	go d.run(ctx)
 }
 
+// RetryRefused asks the driver to read again, from its next poll, what
+// the controller refused: struct roots it reads member by member and the
+// members it took as never readable. Call it when the controller's
+// program may have changed (a download, an online edit): a refusal is
+// remembered as for good, and a controller in the middle of a download
+// refuses what it will serve again once it is done (#1629). Members stay
+// Bad until a read settles them. Safe from any goroutine; a new session
+// forgets the refusals too.
+func (d *Driver) RetryRefused() { d.recheck.Store(true) }
+
+// forgetRefusals drops the refusal memo, keeping unreadable: each binding
+// that had refused members is rechecking until a poll settles it. Run
+// goroutine only.
+func (d *Driver) forgetRefusals() {
+	for b, dead := range d.deadLeaves {
+		if len(dead) > 0 {
+			d.rechecking[b] = true
+		}
+	}
+	d.deadLeaves = map[string]map[string]bool{}
+	d.leafMode = map[string]bool{}
+	d.mu.Lock()
+	d.leafModeN = 0
+	d.mu.Unlock()
+}
+
+// settleRefused clears the refused marks a read has disproved: the one
+// member of binding (its path by nautilus names), or (member "") every
+// member under it. Run goroutine only, for a binding that is rechecking.
+func (d *Driver) settleRefused(binding, member string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if member != "" {
+		p := memberPath(binding, member)
+		if d.unreadable[p] {
+			delete(d.unreadable, p)
+			d.refusedRev++
+		}
+		return
+	}
+	for p := range d.unreadable {
+		if strings.HasPrefix(p, binding+".") || strings.HasPrefix(p, binding+"[") {
+			delete(d.unreadable, p)
+			d.refusedRev++
+		}
+	}
+}
+
 // Stop tears the driver down.
 func (d *Driver) Stop() {
 	if d.cancel != nil {
@@ -453,6 +508,7 @@ type driverStats struct {
 	reconnects uint64
 	sinceMs    int64 // ms epoch of the last connect/disconnect transition
 	lastPollMs int64 // ms epoch of the last successful poll
+	lastPollUs int64 // how long the last successful poll's reads took (µs)
 }
 
 // Health reports connection state and poll-loop counters for diagnostics and
@@ -472,6 +528,10 @@ type Health struct {
 	Reconnects uint64 `json:"reconnects"` // transport reconnects
 	SinceMs    int64  `json:"sinceMs"`    // last connect/disconnect (epoch ms)
 	LastPollMs int64  `json:"lastPollMs"` // last successful poll (epoch ms)
+	// LastPollUs is how long the last successful poll cycle's reads took,
+	// request to answer: the controller's EtherNet/IP read latency as this
+	// driver sees it, not anything about the controller's own scan.
+	LastPollUs int64 `json:"lastPollUs"`
 	// Primed: every scan class has completed a poll since this connection
 	// came up — the snapshot holds a whole read, not the first part of one.
 	// A tag that failed its read does not hold this back.
@@ -494,6 +554,7 @@ func (d *Driver) Health() Health {
 		Reconnects: d.stats.reconnects,
 		SinceMs:    d.stats.sinceMs,
 		LastPollMs: d.stats.lastPollMs,
+		LastPollUs: d.stats.lastPollUs,
 	}
 	if d.lastErr != nil {
 		h.LastError = d.lastErr.Error()
@@ -1060,6 +1121,10 @@ func (d *Driver) run(ctx context.Context) {
 		everConnected = true
 		d.mu.Unlock()
 		d.log.Info("eip: connected", "host", d.host, "slot", d.slot, "tags", len(d.inputs))
+		// A new session may be a new program (the connection dropped for a
+		// download): what the last one refused is asked again.
+		d.recheck.Store(false)
+		d.forgetRefusals()
 
 		d.serve(ctx, sess)
 		d.settled.Store(true) // a connection that broke before it primed counts too (InputsReady)
@@ -1249,6 +1314,9 @@ func (d *Driver) serve(ctx context.Context, sess *session) {
 			if !d.flushWrites(ctx, sess) {
 				return
 			}
+			if d.recheck.Swap(false) {
+				d.forgetRefusals()
+			}
 			now := time.Now()
 			for _, c := range d.classes {
 				if c.next.After(now) {
@@ -1266,11 +1334,13 @@ func (d *Driver) serve(ctx context.Context, sess *session) {
 // pollClass reads one scan class's bindings and refreshes the snapshot.
 // Returns false when the connection is broken.
 func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBinding) (ok bool) {
+	started := time.Now()
 	defer func() {
 		d.mu.Lock()
 		if ok {
 			d.stats.polls++
 			d.stats.lastPollMs = time.Now().UnixMilli()
+			d.stats.lastPollUs = time.Since(started).Microseconds()
 		} else {
 			d.stats.pollErrors++
 		}
@@ -1344,6 +1414,11 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 			continue
 		}
 		d.storeRaw(sess, b, raw)
+		if d.rechecking[b.Name] {
+			// The whole struct read: none of its members is refused now.
+			delete(d.rechecking, b.Name)
+			d.settleRefused(b.Name, "")
+		}
 	}
 	// One line for the lot, not one per tag: a controller full of AOI
 	// instances refuses dozens of these at once, and it is routine (#1629).

@@ -55,6 +55,11 @@ type Model struct {
 	// and locals, not controller tags, so the diagram offers no live tag
 	// actions (Toggle Bit, Set Live Value, Force) on them.
 	Block bool `json:"block,omitempty"`
+	// LayoutRelative says the pinned positions (Node.X/Y) are relative to
+	// each node's network — x from the diagram's left edge, y from the top
+	// of the network's content — not to the whole diagram: the
+	// `(* @layout relative` block (layout.go).
+	LayoutRelative bool `json:"layoutRelative,omitempty"`
 	// Scope is where the diagram's names resolve, for a diagram that is
 	// not nautilus source: "Program:MainProgram" or "AOI:Valve" on a Logix
 	// FBD routine (lang/l5x), in Logix's own notation, as ld.Rung.Scope.
@@ -240,7 +245,8 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 	b.layer()
 	b.placeInputs()
 	b.alignCoils(comp)
-	b.layout, b.layoutStart, b.layoutEnd = parseLayout(b.src)
+	b.layout, b.layoutStart, b.layoutEnd, b.layoutRelative = parseLayoutMode(b.src)
+	b.m.LayoutRelative = b.layoutRelative
 	b.comments = scanComments(b.src, bodyLine)
 	for i, run := range b.comments {
 		b.add(&Node{ID: "cm:" + strconv.Itoa(i), Kind: "comment", Label: run.text, Line: run.start})
@@ -282,6 +288,7 @@ type modelBuilder struct {
 	// block's 1-based line span, for layout ops.
 	layout                 map[string]layoutEntry
 	layoutStart, layoutEnd int
+	layoutRelative         bool
 	m                      *Model
 	nodes                  map[string]*Node  // id -> node
 	inputs                 map[string]*Node  // input chip per variable name / member path

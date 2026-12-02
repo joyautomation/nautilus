@@ -172,3 +172,19 @@ func carryValue(t *Type, v Value) Value {
 		return v // scalars are self-contained
 	}
 }
+
+// AdoptInstance is v, a block instance, as an instance of def: a deep copy
+// whose nested blocks are rebound to def's compile, as MigrateFrame carries
+// a local instance over an online edit. ok is false when v is not an
+// instance of a block laid out as def is (another block, or the block
+// edited since), and then the caller starts def afresh.
+func AdoptInstance(def *FBDef, v Value) (Value, bool) {
+	if v.Kind != TypeFB || v.FB == nil || def == nil || !fbDefsCompatible(def, v.FB.Def) {
+		return Value{}, false
+	}
+	return carryValue(&Type{Kind: TypeFB, FB: def}, v), true
+}
+
+// SameBlockLayout reports whether an instance of a carries over to b as is:
+// the same block, its slots the same names and types in the same order.
+func SameBlockLayout(a, b *FBDef) bool { return fbDefsCompatible(a, b) }

@@ -85,6 +85,39 @@ type Project struct {
 	// with every rung carried; Rungs and Imported count rungs.
 	Routines, Complete int
 	Rungs, Imported    int
+	// RoutineResults is one entry per program routine, in import order:
+	// what an online edit of it may do (logix/deploy).
+	RoutineResults []RoutineResult
+}
+
+// RoutineResult is one Logix program routine's import. Complete means
+// every rung or element was carried, so writing the file back gives the
+// routine's logic: a ladder routine goes back rung by rung, any other
+// complete one as a whole routine, an incomplete one not at all.
+type RoutineResult struct {
+	Program, Routine string
+	// File is the nautilus file it became, "" for a dispatcher (a main
+	// routine of JSRs alone, which became the task order instead).
+	File string
+	// Language is "ld", "st" or "fbd".
+	Language string
+	Complete bool
+	// Reasons says why a routine is incomplete, one line per gap.
+	Reasons []string
+	// LatchReads counts an FBD routine's reads of a tag it writes earlier
+	// in the routine: Logix reads those at the routine's start, a nautilus
+	// simulation at the point of use.
+	LatchReads int
+	// LayoutMerged counts an FBD routine's wires the file draws on another
+	// element than Studio did: two IRefs of one tag read in one network
+	// are one chip (one box per tag per network), two ORefs of one tag one
+	// coil. The logic is the same, the drawing is not: writing the file
+	// back gives one element where Studio had two, so an online edit of
+	// an unedited routine must refuse when this is not 0. The report
+	// names each (reason "layout-merged").
+	LayoutMerged int
+	// kinds is Reasons by kind, naming nothing (the corpus check's).
+	kinds []string
 }
 
 // Import converts the export.
@@ -147,7 +180,9 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			p.note(prog.Name, -1, "unscheduled", "the program is in no task; imported with the default scan")
 		}
 		for _, pf := range im.importProgram(prog) {
-			tasks = append(tasks, manifestTask{progFile: pf, Task: task})
+			if !pf.Unscheduled {
+				tasks = append(tasks, manifestTask{progFile: pf, Task: task})
+			}
 		}
 	}
 
@@ -467,6 +502,8 @@ func (p *Project) Reasons() []string {
 }
 
 type importer struct {
+	// texts caches each routine's lower-cased logic text (textOf).
+	texts map[*l5x.Routine]string
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
 	// timerRun names every timer a TON, TOF or RTO runs anywhere in the

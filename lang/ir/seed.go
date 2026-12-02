@@ -42,6 +42,9 @@ func seedFromInit(t *Type, init any, path string) (Value, error) {
 	if t.Kind == TypeArray {
 		return arrayFromInit(t, init, path)
 	}
+	if t.Kind == TypeFB {
+		return instanceFromInit(t, init, path)
+	}
 	if t.Kind != TypeStruct {
 		return scalarFromInit(t, init, path)
 	}
@@ -428,4 +431,40 @@ func enumNames(d *EnumDef) string {
 		out += m.Name
 	}
 	return out
+}
+
+// instanceFromInit seeds a block instance (a global instance's tag) from a
+// mapping of its inputs and outputs, as an IEC structured initializer
+// does: the rest start at their declared initial values, and an internal
+// is not the init's to set.
+func instanceFromInit(t *Type, init any, path string) (Value, error) {
+	if t.FB == nil {
+		return Value{}, fmt.Errorf("%s: block %s is not compiled yet", path, t.Name)
+	}
+	m, ok := asStringMap(init)
+	if !ok {
+		return Value{}, fmt.Errorf("%s: %s is a function block — init must be a mapping of input or output: value, not %s",
+			path, t.FB.Name, describeKind(init))
+	}
+	v := Zero(t)
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		idx, ok := t.FB.SlotOf(k)
+		if !ok {
+			return Value{}, fmt.Errorf("%s: %s has no input or output %s", path, t.FB.Name, k)
+		}
+		if !t.FB.IsInput(idx) && !t.FB.IsOutput(idx) {
+			return Value{}, fmt.Errorf("%s: %s is internal to %s; an init: sets its inputs and outputs", path, k, t.FB.Name)
+		}
+		fv, err := seedFromInit(t.FB.Slot(idx).Type, m[k], path+"."+k)
+		if err != nil {
+			return Value{}, err
+		}
+		v.FB.Slots[idx] = fv
+	}
+	return v, nil
 }

@@ -37,7 +37,7 @@ type VarSlot struct {
 // costs no allocation per scan.
 func (s VarSlot) resetInto(dst *Value) {
 	if s.Init.Kind != TypeVoid {
-		*dst = CopyValue(s.Init)
+		*dst = CloneValue(s.Init)
 		return
 	}
 	resetZero(dst, s.Type)
@@ -91,6 +91,14 @@ type Program struct {
 	// the VM resolves globals by name at runtime.
 	Globals map[string]*Type
 
+	// GlobalInstanceCalls are the global function-block instances (tags
+	// holding a block) this program's own body calls, by the name it
+	// calls them. The runtime gives the program a private working copy of
+	// each and publishes it at commit (one caller per instance); a block's
+	// or a FUNCTION's body never calls one, so the program's own body is
+	// the whole answer.
+	GlobalInstanceCalls map[string]bool
+
 	// Types maps every TYPE declared in this source file (including the
 	// project libraries joined ahead of it) to its resolved type. Like
 	// SlotIndex and Globals this is introspection only — the VM resolves
@@ -121,7 +129,10 @@ func NewFrame(prog *Program) *Frame {
 	slots := make([]Value, len(prog.Slots))
 	for i, sl := range prog.Slots {
 		if sl.Init.Kind != TypeVoid {
-			slots[i] = sl.Init
+			// A copy: an aggregate or an instance is mutated in place as
+			// the program runs, and a frame must not run on the program's
+			// own initial value (nor on another frame's).
+			slots[i] = CloneValue(sl.Init)
 		} else {
 			slots[i] = Zero(sl.Type)
 		}

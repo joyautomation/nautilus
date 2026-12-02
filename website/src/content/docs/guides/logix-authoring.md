@@ -303,6 +303,43 @@ name. A rung with no nautilus form is kept
 as a comment and reported, never guessed at. `--comm-path` and `--host`
 fill in how to reach the controller.
 
+An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
+`NETWORK` titled with the sheet's description. Each block is spelled the
+IEC way: BAND, BOR, BXOR and BNOT as AND, OR, XOR and NOT, SETD as SR, RESD
+as RS, OSRI as R_TRIG, and TONR as TON, or as the dialect's TONR when its
+Reset is wired. A block with no state of its own is a wire named for its
+backing tag (`GT_01 = GT(Level, LevelHi)`); one with state, like an Add-On
+Instruction call, is an instance named for its backing tag. An OCon/ICon
+pair is a wire read in a later network. A pin no wire feeds keeps the
+backing tag's stored value. A function takes it as a literal. An instance
+starts at it: a stored setting (an Add-On Instruction's configuration, a
+TONR's PRE, a latch that is set) becomes the declaration's structured
+initializer, `StartDelay : TON := (PT := T#5S);`, and the call leaves the
+pin out, so the instance keeps it as Logix does.
+Elements that data flow leaves free run left to right, as Logix runs them.
+The routine keeps Studio's drawing: a `(* @layout relative` block puts
+every element at its sheet's coordinates, so the FBD editor shows each
+sheet as Studio users know it, and the writer gives the positions back.
+One exception: the editor draws one box per tag in a network, so where
+Studio reads a tag through two IRefs in one network (or writes it through
+two ORefs), the first one's position is kept and the other's wire is drawn
+on it. The logic is the same, but the drawing is not, so the import's
+report names each one (`layout-merged`), and the file carries a
+`(* @logix-merged … *)` line saying so, for whatever writes the routine
+back later.
+A main routine that only calls each of the program's other routines once
+(JSRs and nothing else) is not a file: its calls, left to right, become
+the order of the program's tasks. A sheet with something that
+has no nautilus form is kept as a comment and reported. Logix reads an FBD
+routine's input references once, when the routine starts. So where a
+routine reads a tag it wrote on an earlier sheet, a nautilus run sees this
+scan's value and Logix sees last scan's; the import counts those reads per
+routine. Two more differences only a nautilus run of an imported routine
+sees: OSRI does not fire on the first scan in Logix (R_TRIG does when its
+input is already set), and a REAL result stored in a DINT wraps in Logix
+where nautilus faults. Writing FBD back to Logix comes next; until then
+`naut check --target logix` refuses an `.fbd` program.
+
 To check what came in, write it back and compare the logic with the
 export:
 

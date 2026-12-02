@@ -167,11 +167,12 @@ claims:
       - go ./internal/project TestUnknownTypeIsAnError
   - id: TAG-015
     claim: >-
-      A function-block type is refused as a tag type, since an instance is
-      program state, not a tag; so is a type that holds one: an array of a
-      standard or project block at any nesting, and a TYPE whose STRUCT has a
-      block member. A manifest tag with no type: that a program declares as
-      one of these is refused at load the same way.
+      A function-block type is refused as the type of a tag in any role but
+      state (a state tag holds one block instance, TAG-059); a type that
+      holds blocks is refused on every role: an array of a standard or
+      project block at any nesting, and a TYPE whose STRUCT has a block
+      member. A manifest tag with no type: that a program declares as one of
+      these is refused at load the same way.
     source: "#a-tags-type"
     tests:
       - go ./internal/project TestTagTypeAndInitMustAgree
@@ -705,3 +706,32 @@ claims:
       - go ./runtime TestFirstScanWaitFollowsTheClock
       - go ./optommp TestInputsReadyAfterAFailedFirstAttempt
       - go ./server TestStateShowsTheInputsWait
+  - id: TAG-059
+    claim: >-
+      A state tag may hold one function-block instance (a global block
+      instance), declared by type: or a GVL's VAR_GLOBAL. One program calls
+      it; a second calling program is refused at load and by an online edit,
+      and a FUNCTION_BLOCK or FUNCTION body cannot call one. Other programs
+      read its inputs and outputs and write its inputs; an output or
+      internal written, or an internal read, by a non-caller is refused.
+      Another task reads it whole as of the caller's last scan, an input it
+      writes is taken in by the caller's next call, and the two run
+      concurrently without a data race. init: sets inputs and outputs by
+      name. A project with redundancy:, a global instance under retain:,
+      and an online edit changing the held block's layout are refused.
+    source: "#a-global-block-instance"
+    tests:
+      - go ./lang/st TestGlobalInstanceCallerOwnsIt
+      - go ./lang/st TestGlobalInstanceNonCallerRules
+      - go ./runtime TestGlobalInstanceCalledByOneProgramReadByAnother
+      - go ./runtime TestGlobalInstanceInputWrittenByANonCaller
+      - go ./runtime TestGlobalInstanceTwoCallersRefused
+      - go ./runtime TestGlobalInstanceAcrossTasksRaceFree
+      - go ./runtime TestGlobalInstanceOnlineEdit
+      - go ./runtime TestGlobalInstanceInit
+      - go ./cmd/naut TestCheckGoldenGlobalInstance
+      - go ./cmd/naut TestCheckGoldenGlobalInstanceRefusals
+    note: >-
+      The race-free claim holds under go test -race, which CI's race job
+      runs. Not yet carried by redundancy, retain, publishing or the vendor
+      writers (#1661).

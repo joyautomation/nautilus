@@ -143,6 +143,13 @@ END_PROGRAM
 		v, _ := rt.Tags().ReadGlobal("CONV")
 		return v.Fld[v.Struct.FieldIndex["ControlWord"]].I == 0x047F
 	})
+	// The board's struct is read back by its own poll, apart from the
+	// drive's: the snapshot below must wait for it, or it can still show
+	// Relay1 as it was before the write (flaked under load, #1569).
+	eventually(t, mode+": the board's read-back shows the relay", func() bool {
+		v, err := rt.Tags().ReadGlobal("RELAY")
+		return err == nil && v.Kind == ir.TypeStruct && v.Fld[v.Struct.FieldIndex["Relay1"]].B
+	})
 
 	snap := func(name string) map[string]string {
 		v, err := rt.Tags().ReadGlobal(name)

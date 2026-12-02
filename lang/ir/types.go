@@ -423,7 +423,7 @@ type StructField struct {
 // own member initial values).
 func (f StructField) initial() Value {
 	if f.Init.Kind != TypeVoid {
-		return CopyValue(f.Init)
+		return CloneValue(f.Init)
 	}
 	return Zero(f.Type)
 }
@@ -512,7 +512,7 @@ func SlotInitial(s FBSlot) Value { return s.initial() }
 // type's zero.
 func (s FBSlot) initial() Value {
 	if s.Init.Kind != TypeVoid {
-		return CopyValue(s.Init)
+		return CloneValue(s.Init)
 	}
 	return Zero(s.Type)
 }

@@ -149,16 +149,20 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 					d.deadLeaves[s.binding] = map[string]bool{}
 				}
 				d.deadLeaves[s.binding][s.rel] = true
-				newlyDead[s.binding] = append(newlyDead[s.binding], s.path)
 				// Reported refused at once, revision moved, before any
 				// return below (a session breaking mid-poll) could leave a
 				// dead member that later polls serve as zero unreported.
+				// A member refused again on a recheck is already reported.
+				p := memberPath(s.binding, s.path)
 				d.mu.Lock()
 				if d.unreadable == nil {
 					d.unreadable = map[string]bool{}
 				}
-				d.unreadable[memberPath(s.binding, s.path)] = true
-				d.refusedRev++ // before any poll publishes its zero (io.RefusalReporter)
+				if !d.unreadable[p] {
+					d.unreadable[p] = true
+					d.refusedRev++ // before any poll publishes its zero (io.RefusalReporter)
+					newlyDead[s.binding] = append(newlyDead[s.binding], s.path)
+				}
 				d.mu.Unlock()
 				continue
 			}
@@ -178,6 +182,9 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 			values[s.binding] = map[string]ir.Value{}
 		}
 		values[s.binding][s.rel] = leafValue(lv)
+		if d.rechecking[s.binding] {
+			d.settleRefused(s.binding, s.path)
+		}
 	}
 
 	// One line per tag, not one per member: unreadable internals (AOI
@@ -206,6 +213,11 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 	for _, b := range bindings {
 		if _, ok := perBinding[b.Name]; !ok {
 			continue
+		}
+		if _, bad := failed[b.Name]; !bad {
+			// Every member answered, a value or a refusal: the recheck
+			// is settled (a member that failed otherwise is asked again).
+			delete(d.rechecking, b.Name)
 		}
 		if err, bad := failed[b.Name]; bad {
 			// Hold the last-known value rather than publishing a partial struct.

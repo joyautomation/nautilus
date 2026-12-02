@@ -1307,8 +1307,8 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	if f == nil {
 		return "", refuse("undefined", "tag %s is not in scope", base)
 	}
-	if f.alias != nil {
-		return "", f.alias
+	if f.refused != nil {
+		return "", f.refused
 	}
 	up := strings.ToUpper(f.dtype)
 	if up == "MESSAGE" {
@@ -1336,8 +1336,8 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 				if g == nil {
 					return "", refuse("undefined", "index tag %s is not in scope", inner)
 				}
-				if g.alias != nil {
-					return "", g.alias
+				if g.refused != nil {
+					return "", g.refused
 				}
 				if !rt.im.declareFound(rt.sc, rt.p, g, "") {
 					return "", refuse("type", "%s has no nautilus declaration", inner)
@@ -1379,6 +1379,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	}
 	if blockType != "" {
 		return "", refuse("block-type", "%s is a %s, not a timer or counter", f.name, f.dtype)
+	}
+	if rt.im.sharedInstance(rt.sc, f) {
+		return "", sharedRefusal(f)
 	}
 	if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 		return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
@@ -1437,8 +1440,8 @@ func (rt *routine) accessors(rest string) (string, *refusal) {
 				if f == nil {
 					return "", refuse("undefined", "index tag %s is not in scope", idx)
 				}
-				if f.alias != nil {
-					return "", f.alias
+				if f.refused != nil {
+					return "", f.refused
 				}
 				if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 					return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
@@ -1590,6 +1593,12 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	f := rt.sc.lookup(inst)
 	if f == nil {
 		return "", "", refuse("undefined", "tag %s is not in scope", inst)
+	}
+	if f.refused != nil {
+		return "", "", f.refused
+	}
+	if rt.im.sharedInstance(rt.sc, f) {
+		return "", "", sharedRefusal(f)
 	}
 	if !strings.EqualFold(f.dtype, a.Name) {
 		return "", "", refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)

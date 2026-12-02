@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -575,6 +576,37 @@ func (s *Session) Download(ctx context.Context, ensureProgramMode bool) ([]Event
 func (c *Client) UploadToNew(ctx context.Context, commPath, output string) ([]Event, error) {
 	return c.do(ctx, http.MethodPost, "/v1/upload-to-new",
 		map[string]any{"commPath": commPath, "output": output}, nil)
+}
+
+// UploadL5X uploads what is actually in a controller and returns it as
+// L5X: UploadToNew, Convert and GetFile, under runID in the agent's work
+// directory. detailedL5X is Convert's choice (the lean export is the one
+// that diffs).
+//
+// The agent's copies (the ACD and the L5X, about 4 MB a time) are deleted
+// afterwards, whether the upload worked or not: a reader that refreshes
+// after every edit would otherwise fill the agent's disk. Deleting is best
+// effort, on its own bounded time, so a cancelled request still cleans up;
+// a delete that fails leaves a file, never a failed upload.
+func (c *Client) UploadL5X(ctx context.Context, commPath, runID string, detailedL5X bool) ([]byte, []Event, error) {
+	acd, lx := path.Join(runID, "controller.ACD"), path.Join(runID, "controller.L5X")
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = c.DeleteFile(dctx, lx)
+		_ = c.DeleteFile(dctx, acd)
+	}()
+	evs, err := c.UploadToNew(ctx, commPath, acd)
+	if err != nil {
+		return nil, evs, err
+	}
+	_, cevs, err := c.Convert(ctx, acd, lx, detailedL5X)
+	evs = append(evs, cevs...)
+	if err != nil {
+		return nil, evs, err
+	}
+	raw, err := c.GetFile(ctx, lx)
+	return raw, evs, err
 }
 
 // --- tag values -----------------------------------------------------------

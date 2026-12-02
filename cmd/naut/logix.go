@@ -33,12 +33,15 @@ Usage:
   naut logix import --project <dir> <file.L5X>
                                        Brownfield: the whole export as a
                                        nautilus project — manifest, tags,
-                                       types, every ladder routine as a
-                                       PROGRAM, every Add-On Instruction as
+                                       types, every ladder, ST and FBD
+                                       routine as a PROGRAM (an FBD main
+                                       routine of JSRs alone as the task
+                                       order), every Add-On Instruction as
                                        a FUNCTION_BLOCK in lib/, and the I/O
-                                       modules as hardware.L5X. Rungs with
-                                       no nautilus form are kept as comments
-                                       and reported, never guessed at.
+                                       modules as hardware.L5X. Rungs and
+                                       FBD sheets with no nautilus form are
+                                       kept as comments and reported, never
+                                       guessed at.
                                        Experimental, with the Logix target.
   naut logix graph <file.L5X|-> [routine]
                                        Emit an RLL routine's ladder render
@@ -126,6 +129,10 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --logic compares logic only, never
                                        the tag values a running controller
                                        keeps changing.
+  naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X]
+                                       What is really in the controller,
+                                       as L5X (stdout by default; --detailed
+                                       for a detailed export). Reads only.
   naut logix deploy [dir]          Write the project's ladder program as a
                                        Logix project, build it, and put it
                                        on the controller named by
@@ -210,6 +217,8 @@ func runLogix(args []string) int {
 		return runLogixDownload(args[1:])
 	case "drift":
 		return runLogixDrift(args[1:])
+	case "upload":
+		return runLogixUpload(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "naut logix: unknown subcommand %q\n\n%s\n%s",
 			args[0], logixUsage, logixAgentUsage)
@@ -319,12 +328,24 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 	if rs := p.Reasons(); len(rs) > 0 {
 		fmt.Println("rungs not carried, by reason:", strings.Join(rs, ", "))
 	}
+	fbdTotal, fbdComplete := 0, 0
+	for _, r := range p.RoutineResults {
+		if r.Language == "fbd" && r.File != "" {
+			fbdTotal++
+			if r.Complete {
+				fbdComplete++
+			}
+		}
+	}
+	if fbdTotal > 0 {
+		fmt.Printf("%s, %d complete\n", plural(fbdTotal, "FBD routine"), fbdComplete)
+	}
 	for _, n := range p.Notes {
 		if n.Rung < 0 {
 			fmt.Println("  note:", n)
 		}
 	}
-	switch n := p.Routines - p.Complete; {
+	switch n := p.Routines - p.Complete + fbdTotal - fbdComplete; {
 	case n == 1:
 		fmt.Println("1 routine is incomplete: its file says so in the header, and `naut logix deploy` of it would leave logic out.")
 	case n > 1:

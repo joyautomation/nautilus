@@ -18,6 +18,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- An FBD diagram can keep a layout per network: a `(* @layout relative`
+  block places each pinned element from the top of its own network, so a
+  routine drawn on sheets (an FBD routine imported from Logix) keeps each
+  sheet's drawing, and its frame grows to hold it. Dragging stores the
+  position the same way.
+
 - A test marked `skip:` (and the file's `skip:` / `skip-until:` keys) shows as
   skipped in the Test Explorer, and the test schema knows both keys.
 - **nautilus: Report a Problem…** runs `naut report` (a naut newer than 0.23;

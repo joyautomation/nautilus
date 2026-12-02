@@ -617,11 +617,32 @@ func (pw *progWriter) lower(src string) bool {
 	for _, g := range w.globals {
 		if t, err := st.ResolveTypeName(g.Type, types); err == nil {
 			globals[g.Name] = t
+		} else if t, ok := st.InstanceTypeName(g.Type, types); ok {
+			globals[g.Name] = t // a global block instance, refused below
 		} else if t := st.DatatypeToIRType(g.Type); t != nil {
 			globals[g.Name] = t
 		}
 	}
-	if _, err := st.LowerWithOpts(prog, st.LowerOpts{ImplicitGlobals: globals}); err != nil {
+	lowered, err := st.LowerWithOpts(prog, st.LowerOpts{ImplicitGlobals: globals})
+	if err == nil {
+		// A global block instance (a tag holding a block, called by one
+		// program) maps to a single-instance DB, which the writer does
+		// not emit yet.
+		names := make([]string, 0, len(lowered.Globals))
+		for name, t := range lowered.GlobalsDeep() {
+			if t != nil && t.Kind == ir.TypeFB {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			pw.diag("siemens/var", 0, fmt.Sprintf("%s is a global block instance; the Siemens writer doesn't translate one yet (#1661)", name))
+		}
+		if len(names) > 0 {
+			return false
+		}
+	}
+	if err != nil {
 		line := 0
 		if le, ok := st.AsLowerError(err); ok {
 			line = le.Pos.Line

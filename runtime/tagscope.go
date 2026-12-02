@@ -61,7 +61,7 @@ func ResolveTagScope(tags []TagDef, types map[string]*ir.Type) (TagScope, []erro
 			continue
 		}
 		if d.Type != "" {
-			t, err := ResolveTagType(d.Type, types)
+			t, err := tagDefType(d, types)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("tag %s: %w", d.Name, err))
 				s.Implicit[d.Name] = nil
@@ -93,6 +93,22 @@ func ResolveTagType(name string, types map[string]*ir.Type) (*ir.Type, error) {
 	}
 	return nil, fmt.Errorf("type %s is neither an IEC elementary type (BOOL, INT, DINT, REAL, "+
 		"TIME, STRING, …) nor a TYPE this project's ST declares (known: %s) — %v", name, knownTypes(types), err)
+}
+
+// tagDefType resolves d's type: as ResolveTagType does, except that a
+// state tag may hold one function-block instance — a global instance,
+// which one program calls (globalinst.go). A project block resolves to a
+// shell (st.InstanceTypeName) until a compiled program supplies its
+// FBDef.
+func tagDefType(d TagDef, types map[string]*ir.Type) (*ir.Type, error) {
+	t, err := ResolveTagType(d.Type, types)
+	if err == nil || d.Role != RoleState || !errors.Is(err, st.ErrFunctionBlockType) {
+		return t, err
+	}
+	if it, ok := st.InstanceTypeName(d.Type, types); ok {
+		return it, nil
+	}
+	return nil, err
 }
 
 // typeOfInit is the type a seed implies: the same inference the tag store
@@ -137,6 +153,7 @@ func sourceTypes(src string) (map[string]*ir.Type, error) {
 type binding struct {
 	task string
 	t    *ir.Type
+	pou  string
 }
 
 // checkBindings reports a tag that two programs bind with different types
@@ -149,12 +166,17 @@ type binding struct {
 func checkBindings(main *Program, tasks []*taskRun, tags []TagDef) error {
 	tagged := make(map[string]string, len(tags))
 	gvl := map[string]bool{}
+	state := map[string]bool{}
 	for _, d := range tags {
 		tagged[ir.NameKey(d.Name)] = d.Name
 		if d.GVL {
 			gvl[ir.NameKey(d.Name)] = true
 		}
+		if d.Role == RoleState {
+			state[ir.NameKey(d.Name)] = true
+		}
 	}
+	callers := map[string]binding{}
 	seen := map[string]binding{}
 	check := func(task string, prog *Program) error {
 		// Within one program first: the PROGRAM, a block it instantiates
@@ -163,6 +185,19 @@ func checkBindings(main *Program, tasks []*taskRun, tags []TagDef) error {
 		if c := prog.BindingConflicts(); len(c) > 0 {
 			return fmt.Errorf("tag %s is %s in %s but %s in %s, both run by task %s — a tag has one type; "+
 				"declare it the same way in each", c[0].Name, c[0].First, c[0].FirstPOU, c[0].Second, c[0].SecondPOU, task)
+		}
+		// One program calls a global block instance: it owns the
+		// instance's state, and the others read its inputs and outputs
+		// and write its inputs (globalinst.go).
+		for _, n := range prog.InstanceCalls() {
+			k := ir.NameKey(n)
+			here := binding{task: task, pou: prog.POU()}
+			if prev, ok := callers[k]; ok && prev.pou != here.pou {
+				return fmt.Errorf("global block instance %s is called by program %s (task %s) and program %s (task %s) — "+
+					"a global instance has one caller; call it from one program and read its outputs in the other",
+					n, prev.pou, prev.task, here.pou, here.task)
+			}
+			callers[k] = here
 		}
 		globals := prog.Globals()
 		names := make([]string, 0, len(globals))
@@ -180,15 +215,24 @@ func checkBindings(main *Program, tasks []*taskRun, tags []TagDef) error {
 			// The tag model refuses `type: TON` and `type: ARRAY OF TON`;
 			// an untyped manifest tag a program declares as one is the
 			// same tag, and is refused the same way.
-			if !gvl[k] {
+			// A state tag may hold one block instance itself (a global
+			// instance); never an array of them or a STRUCT with one.
+			if !gvl[k] && !(state[k] && t.Kind == ir.TypeFB) {
 				if err := st.FunctionBlockIn(t); err != nil {
 					return fmt.Errorf("tag %s: program %s declares it %s — %w", tag, prog.POU(), st.TypeSpelling(t), err)
 				}
 			}
 			prev, ok := seen[k]
 			if !ok {
-				seen[k] = binding{task, t}
+				seen[k] = binding{task: task, t: t}
 				continue
+			}
+			if prev.t.Kind == ir.TypeFB && t.Kind == ir.TypeFB && prev.t.FB != nil && t.FB != nil && ir.SameShape(prev.t, t) &&
+				!ir.SameBlockLayout(prev.t.FB, t.FB) {
+				// Every program reads a global instance's members by the
+				// layout it compiled: one block, one layout.
+				return fmt.Errorf("tag %s holds block %s, which task %s and task %s compile differently — "+
+					"give both tasks the same library", tag, st.TypeSpelling(t), prev.task, task)
 			}
 			if !ir.SameShape(prev.t, t) {
 				return fmt.Errorf("tag %s is %s in task %s but %s in task %s — a tag has one type; "+
@@ -254,7 +298,10 @@ func tagTypes(tags []TagDef, types, globals map[string]*ir.Type) map[string]*ir.
 		if d.Type == "" {
 			continue
 		}
-		if t, err := ResolveTagType(d.Type, types); err == nil && t != nil {
+		if t, err := tagDefType(d, types); err == nil && t != nil {
+			if t.Kind == ir.TypeFB && out[ir.NameKey(d.Name)] != nil {
+				continue // the programs' block, with its FBDef
+			}
 			out[ir.NameKey(d.Name)] = t
 		}
 	}

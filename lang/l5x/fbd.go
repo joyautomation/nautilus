@@ -60,6 +60,11 @@ type fbdItem struct {
 	ToID        string `xml:"ToID,attr"`
 	ToParam     string `xml:"ToParam,attr"`
 	Text        string `xml:"Text"`
+	X           string `xml:"X,attr"`
+	Y           string `xml:"Y,attr"`
+	HideDesc    string `xml:"HideDesc,attr"`
+	// Body is the element's own text: a sheet <Description>'s.
+	Body string `xml:",chardata"`
 }
 
 // outputPins are the pin names Logix's built-in FBD instructions use for

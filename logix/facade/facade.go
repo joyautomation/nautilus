@@ -64,6 +64,10 @@ type Options struct {
 	// source, PUT deploys an online edit. Without it the endpoints say
 	// the program lives in Logix Designer.
 	Program *ProgramPlane
+	// L5X, when set, answers GET /api/logix/l5x with the controller's
+	// project uploaded through logixd (l5x.go). It needs no Program: a
+	// controller with no nautilus project behind it can still be viewed.
+	L5X *L5XSource
 }
 
 // Facade is a running Logix-backed nautilus API.
@@ -76,6 +80,20 @@ type Facade struct {
 	w       *writer
 	skipped []string
 	prog    *programPlane
+	l5x     *l5xCache
+	// bg bounds the facade's own background work (an upload, a browse
+	// after a deploy); stop ends it when Run returns.
+	bg   context.Context
+	stop context.CancelFunc
+
+	// manifest is what the start-up browse bound; browse browses the
+	// controller again after a deploy (rebrowse.go), one at a time
+	// (rebrowseMu), and drift is the last verdict (driftMu).
+	manifest   eip.Manifest
+	browse     func(context.Context) (*logix.BrowseResult, error)
+	rebrowseMu sync.Mutex
+	driftMu    sync.Mutex
+	drift      string
 }
 
 // emptyProgram is the runtime's program: the controller runs the logic.
@@ -91,14 +109,9 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	ctrl, err := dial(ctx, o)
+	br, err := browseController(ctx, o)
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", o.Host, err)
-	}
-	br, err := ctrl.Browse(ctx)
-	_ = ctrl.Close()
-	if err != nil {
-		return nil, fmt.Errorf("browse %s: %w", o.Host, err)
+		return nil, err
 	}
 	gen, err := codegen.Generate(br, codegen.Options{Patterns: o.Tags, Host: o.Host, Slot: o.Slot})
 	if err != nil {
@@ -127,16 +140,37 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		return nil, err
 	}
 
-	f := &Facade{opts: o, log: o.Log, drv: drv, rt: rt, skipped: gen.Skipped}
+	f := &Facade{opts: o, log: o.Log, drv: drv, rt: rt, skipped: gen.Skipped, manifest: m,
+		browse: func(ctx context.Context) (*logix.BrowseResult, error) { return browseController(ctx, o) }}
+	// Not New's ctx: the serve cancels that once the browse is done.
+	f.bg, f.stop = context.WithCancel(context.Background())
 	f.w = newWriter(o, m)
 	sopts := o.Server
 	sopts.TagWriter = f.w.write
 	sopts.Drivers = f.driverStatus
 	f.srv = server.New(rt, sopts)
+	if o.L5X != nil {
+		f.l5x = newL5XCache(f.bg, *o.L5X)
+	}
 	if o.Program != nil {
 		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }}
+		f.prog.deployed = f.deployed
 	}
 	return f, nil
+}
+
+// deployed is told of a deploy through serve that may have changed the
+// controller's program (programPlane.changed).
+func (f *Facade) deployed() {
+	// What the controller refused while it was being changed (a download
+	// refuses every tag until it is done) is asked for again (#1629).
+	f.drv.RetryRefused()
+	if f.l5x != nil {
+		// The copy no longer shows what runs.
+		f.l5x.refresh()
+	}
+	// Its tags may not be the ones bound any more (rebrowse.go).
+	go f.rebrowse(f.bg)
 }
 
 func dial(ctx context.Context, o Options) (*logix.Controller, error) {
@@ -157,6 +191,7 @@ func (f *Facade) Skipped() []string { return f.skipped }
 
 // Run polls the controller and serves frames until ctx is cancelled.
 func (f *Facade) Run(ctx context.Context) {
+	defer f.stop()
 	f.drv.Start(ctx)
 	defer f.drv.Stop()
 	defer f.w.close()
@@ -179,6 +214,20 @@ func (f *Facade) Handler() http.Handler {
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", nil, programLocked))
 		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", nil, noProject))
 	}
+	if f.l5x != nil {
+		// The GET is a read: the server's read gate (GuardHost) decides it.
+		mux.HandleFunc("GET /api/logix/l5x", f.l5x.get)
+		mux.HandleFunc("POST /api/logix/l5x/refresh", f.l5x.refreshRoute(func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }))
+	} else {
+		mux.HandleFunc("GET /api/logix/l5x", noL5X)
+		mux.HandleFunc("POST /api/logix/l5x/refresh", noL5X)
+	}
+	// The landing page is a gateway's, not the runtime's (gateway.go):
+	// the runtime here runs no logic, so its scan figures would be about
+	// this machine and read as the controller's.
+	mux.HandleFunc("GET /{$}", gatewayPage)
+	mux.HandleFunc("GET /_nautilus/{$}", gatewayPage)
+	mux.HandleFunc("GET /api/logix/gateway", f.gatewayJSON)
 	mux.HandleFunc("GET /api/program/history", programGone)
 	mux.Handle("POST /api/program/rollback", f.srv.Audited("program.rollback", nil, programLocked))
 	mux.Handle("POST /api/program/activate", f.srv.Audited("program.activate", nil, programLocked))
@@ -244,6 +293,14 @@ func (f *Facade) driverStatus() []server.DriverStatus {
 		s.State = "degraded"
 		s.Message = "Polling, but the last write failed"
 		s.LastError = werr
+	}
+	// A controller whose tags changed under a deploy outranks both: what
+	// is polled is no longer what it has (rebrowse.go).
+	if drift := f.tagsChanged(); drift != "" {
+		if s.State == "connected" {
+			s.State = "degraded"
+		}
+		s.Message = drift
 	}
 	return []server.DriverStatus{s}
 }

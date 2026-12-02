@@ -296,7 +296,7 @@ func (t *Tags) storeLocked(name string, cur *tagVal, v ir.Value) bool {
 		// it already holds included — is what the driver has been waiting
 		// for: it was absent from every push until now, so it is a change.
 		cur.held = false
-	} else if sameValue(&cur.v, &v) {
+	} else if sameStoredValue(&cur.v, &v) {
 		return false
 	}
 	t.gen++
@@ -552,9 +552,25 @@ func irValue(v any) (ir.Value, bool) {
 // write), never to hide one. Two struct values must share the same
 // StructDef pointer — equal field values under a different definition are a
 // different tag shape, and keeping the old definition would silently rename
-// members. A function-block instance is never equal to anything: an FB is
-// identity, not a value.
-func sameValue(a, b *ir.Value) bool {
+// members, and two function-block instances by their slots (one instance
+// is never equal to itself: it may have changed in place).
+func sameValue(a, b *ir.Value) bool { return sameValueAs(a, b, false) }
+
+// sameStoredValue is the store's no-change test for a write: sameValue,
+// except that between two different instances (a global instance's
+// published copies, which may share the nested blocks a merge did not
+// touch) a shared nested block is unchanged.
+func sameStoredValue(cur, v *ir.Value) bool {
+	if cur.Kind == ir.TypeFB && v.Kind == ir.TypeFB && cur.FB != v.FB {
+		return sameValueAs(cur, v, true)
+	}
+	return sameValue(cur, v)
+}
+
+// sameValueAs is sameValue; with stored set, one function-block instance
+// IS equal to itself: between values the store published, which nothing
+// changes in place (a global block instance's copies, globalinst.go).
+func sameValueAs(a, b *ir.Value, stored bool) bool {
 	if a.Kind != b.Kind {
 		return false
 	}
@@ -577,7 +593,7 @@ func sameValue(a, b *ir.Value) bool {
 			return true
 		}
 		for i := range a.Arr {
-			if !sameValue(&a.Arr[i], &b.Arr[i]) {
+			if !sameValueAs(&a.Arr[i], &b.Arr[i], stored) {
 				return false
 			}
 		}
@@ -590,13 +606,31 @@ func sameValue(a, b *ir.Value) bool {
 			return true
 		}
 		for i := range a.Fld {
-			if !sameValue(&a.Fld[i], &b.Fld[i]) {
+			if !sameValueAs(&a.Fld[i], &b.Fld[i], stored) {
+				return false
+			}
+		}
+		return true
+	case ir.TypeFB:
+		// One instance stored again may have been changed in place by a
+		// Go caller that holds it, so it counts as a change. Two
+		// instances (a global block instance's published copies,
+		// globalinst.go) are equal when their slots are.
+		if a.FB == b.FB {
+			return stored
+		}
+		if a.FB == nil || b.FB == nil || len(a.FB.Slots) != len(b.FB.Slots) ||
+			a.FB.Def == nil || b.FB.Def == nil || !ir.SameName(a.FB.Def.Name, b.FB.Def.Name) {
+			return false
+		}
+		for i := range a.FB.Slots {
+			if !sameValueAs(&a.FB.Slots[i], &b.FB.Slots[i], stored) {
 				return false
 			}
 		}
 		return true
 	}
-	return false // TypeFB and anything unmodelled: identity, never equal
+	return false // anything unmodelled is never equal
 }
 
 // sameBacking reports whether two same-length slices are the same storage,
