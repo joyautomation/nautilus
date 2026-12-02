@@ -1591,6 +1591,9 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	if f == nil {
 		return "", "", refuse("undefined", "tag %s is not in scope", inst)
 	}
+	if f.refused != nil {
+		return "", "", f.refused
+	}
 	if !strings.EqualFold(f.dtype, a.Name) {
 		return "", "", refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
 	}

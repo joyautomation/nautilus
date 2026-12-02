@@ -14,7 +14,28 @@ const collisionExport = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="Tank" TargetType="Controller" ContainsContext="false" ExportDate="(pinned)">
 <Controller Name="Tank" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">
 <DataTypes/>
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Pulse" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false">
+<Parameters>
+<Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="EnableOut" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="Q" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="true" ExternalAccess="Read Only"/>
+</Parameters>
+<Routines>
+<Routine Name="Logic" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[OTE(Q);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
 <Tags>
+<Tag Name="Fill_Beat" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Fill_Count" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Go" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 </Tags>
@@ -23,6 +44,7 @@ const collisionExport = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Tags>
 <Tag Name="Count" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Steps" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="Beat" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write"/>
 </Tags>
 <Routines>
 <Routine Name="MainRoutine" Type="RLL">
@@ -35,6 +57,11 @@ const collisionExport = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Rung Number="1" Type="N">
 <Text>
 <![CDATA[XIC(Go)ADD(Steps,1,Steps);]]>
+</Text>
+</Rung>
+<Rung Number="2" Type="N">
+<Text>
+<![CDATA[Pulse(Beat);]]>
 </Text>
 </Rung>
 </RLLContent>
@@ -70,6 +97,10 @@ func TestPromotedNameCollidingWithAControllerTagIsRefused(t *testing.T) {
 	if !strings.Contains(ld, "Fill_Steps") {
 		t.Errorf("Steps should come in as Fill_Steps:\n%s", ld)
 	}
+	// An AOI instance in the program collides the same way.
+	if strings.Contains(ld, "Fill_Beat :") || !strings.Contains(ld, "// not imported (collision") || strings.Count(ld, "// not imported (collision") != 2 {
+		t.Errorf("the AOI call on the colliding instance should be refused too:\n%s", ld)
+	}
 	if strings.Contains(ld, "Fill_Count :") {
 		t.Errorf("the colliding name was declared:\n%s", ld)
 	}
@@ -89,11 +120,33 @@ func TestPromotedNameCollidingWithAControllerTagIsRefused(t *testing.T) {
 	if noted < 2 {
 		t.Errorf("want a collision note for the ladder rung and the ST routine, got %d: %v", noted, p.Notes)
 	}
-	if p.Complete != 0 {
-		t.Errorf("complete = %d, want 0 (the ladder routine left a rung out)", p.Complete)
+	// The AOI's own Logic routine is complete; Fill's ladder routine is not.
+	if p.Routines-p.Complete != 1 {
+		t.Errorf("%d of %d ladder routines complete, want exactly one incomplete", p.Complete, p.Routines)
 	}
 	// The controller tag stays as it was: one tag, its own.
 	if tags := string(p.Files["tags/logix.yaml"]); strings.Count(tags, "name: Fill_Count") != 1 {
 		t.Errorf("tag file:\n%s", tags)
+	}
+}
+
+// A MESSAGE tag in a multi-routine program collides the same way: the
+// MSG rung is refused (through the operand lookup every MSG takes), never
+// run on the controller tag of that name.
+func TestPromotedMessageTagCollisionIsRefused(t *testing.T) {
+	doc := string(msgL5X([]string{"Go:BOOL", "Main_Poll:DINT", "Line2:LineStatus"},
+		[]string{"Poll|CIP Data Table Read|LineStatusRemote|Line2|2, 192.0.2.12|"},
+		"XIC(Go)MSG(Poll);"))
+	i := strings.Index(doc, `<Tag Name="Poll"`)
+	j := strings.Index(doc[i:], "</Tag>\n") + i + len("</Tag>\n")
+	poll := doc[i:j]
+	doc = doc[:i] + doc[j:]
+	doc = strings.Replace(doc, "<Tags/>", "<Tags>\n"+poll+"</Tags>", 1)
+	doc = strings.Replace(doc, "</Routine>\n</Routines>", "</Routine>\n<Routine Name=\"Other\" Type=\"RLL\">\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[XIC(Go)OTE(Go);]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>\n</Routines>", 1)
+	p := mustImport(t, []byte(doc))
+	ld := string(p.Files["Main_MainRoutine.ld"])
+	if !strings.Contains(ld, "// not imported (collision") {
+		t.Errorf("the MSG on the colliding tag should be refused:\n%s", ld)
+
 	}
 }
