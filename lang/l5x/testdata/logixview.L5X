@@ -254,7 +254,7 @@
 <IRef ID="2" X="380" Y="260" Operand="FlowHiSP" HideDesc="false"/>
 <ORef ID="4" X="720" Y="160" Operand="FlowHigh" HideDesc="false"/>
 <OCon ID="5" X="720" Y="220" Name="HighFlow"/>
-<Block Type="GT" ID="3" X="520" Y="140" Operand="GT_01" VisiblePins="SourceA SourceB" HideDesc="false"/>
+<Block Type="GT" ID="3" X="520" Y="140" Operand="GT_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
 <AddOnInstruction Name="Scaler" ID="1" X="260" Y="100" Operand="FlowScale" VisiblePins="Raw RawMax EUMax Value Fault" HideDesc="false"/>
 <Wire FromID="0" ToID="1" ToParam="Raw"/>
 <Wire FromID="1" FromParam="Value" ToID="3" ToParam="SourceA"/>

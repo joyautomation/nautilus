@@ -580,3 +580,49 @@ func TestFixtureAOICallsInSTPassRequiredParameters(t *testing.T) {
 		t.Fatal("no AOI call in the fixture's ST: the test checks nothing")
 	}
 }
+
+// Every pin a wire starts or ends on is among its element's VisiblePins:
+// Logix Designer silently drops a wire on a hidden pin (found when GT's
+// Dest wires vanished and the build failed, RxFBD_E_INVALID_CONNECTION_TYPE).
+func TestFixtureWiredPinsAreVisible(t *testing.T) {
+	raw, err := os.ReadFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets := regexp.MustCompile(`(?s)<Sheet Number="\d+">(.*?)</Sheet>`).FindAllStringSubmatch(string(raw), -1)
+	elem := regexp.MustCompile(`<(?:Block|AddOnInstruction)\b[^>]*\bID="(\d+)"[^>]*\bVisiblePins="([^"]*)"`)
+	wire := regexp.MustCompile(`<(?:Feedback)?Wire\b[^>]*/>`)
+	attr := func(s, name string) string {
+		m := regexp.MustCompile(`\b` + name + `="([^"]*)"`).FindStringSubmatch(s)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	checked := 0
+	for i, sh := range sheets {
+		visible := map[string]map[string]bool{}
+		for _, m := range elem.FindAllStringSubmatch(sh[1], -1) {
+			visible[m[1]] = map[string]bool{}
+			for _, p := range strings.Fields(m[2]) {
+				visible[m[1]][p] = true
+			}
+		}
+		for _, w := range wire.FindAllString(sh[1], -1) {
+			for _, end := range [][2]string{{"FromID", "FromParam"}, {"ToID", "ToParam"}} {
+				id, pin := attr(w, end[0]), attr(w, end[1])
+				pins, isBlock := visible[id]
+				if pin == "" || !isBlock {
+					continue
+				}
+				checked++
+				if !pins[pin] {
+					t.Errorf("sheet %d: %s wires pin %s of element %s, not in its VisiblePins: Logix Designer drops the wire", i+1, w, pin, id)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no wired block pins: the test checks nothing")
+	}
+}
