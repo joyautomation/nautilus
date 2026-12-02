@@ -723,7 +723,9 @@ on assignment). The dialect gaps as rules: BOOL literals are 1 / 0; TIME
 is a DINT of milliseconds everywhere in ST; a timer instance is an
 `FBD_TIMER` and `t(IN := x, PT := T#2S, Q => y)` becomes `t.PRE := 2000;
 t.TimerEnable := x; t.Reset := NOT (x); TONR(t); y := t.DN;` (the Reset
-mirrors IEC's TON, which clears when IN drops; TONR alone holds ACC); a
+was written on the belief that TONR alone holds ACC; measured on Echo
+2026-12-02, it does not: FBD TONR is non-retentive, ACC clears the scan
+TimerEnable drops, so the Reset is redundant though harmless); a
 TOF is `TOFR(t)` without Reset; a counter is an `FBD_COUNTER` driven by
 `CUEnable`, `PRE`, `Reset` and `CTUD(c)`. FBD structures are emitted
 without initial data and the preset is assigned in code, because their

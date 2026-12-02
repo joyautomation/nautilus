@@ -311,14 +311,22 @@ Reset is wired. A block with no state of its own is a wire named for its
 backing tag (`GT_01 = GT(Level, LevelHi)`); one with state, like an Add-On
 Instruction call, is an instance named for its backing tag. An OCon/ICon
 pair is a wire read in a later network. A pin no wire feeds keeps the
-backing tag's stored value: an instance keeps it as its input, a function
-takes it as a literal. A main routine of JSRs alone is not a file: its
-calls become the order of the program's tasks. A sheet with something that
+backing tag's stored value. A function takes it as a literal. An instance
+keeps it as its input only when it is the type's default: a stored
+setting (an Add-On Instruction's configuration, a TONR's PRE) is refused
+for now, because nautilus has no instance initial value to carry it yet.
+Elements that data flow leaves free run left to right, as Logix runs them.
+A main routine that only calls each of the program's other routines once
+(JSRs and nothing else) is not a file: its calls, left to right, become
+the order of the program's tasks. A sheet with something that
 has no nautilus form is kept as a comment and reported. Logix reads an FBD
 routine's input references once, when the routine starts. So where a
 routine reads a tag it wrote on an earlier sheet, a nautilus run sees this
 scan's value and Logix sees last scan's; the import counts those reads per
-routine. Writing FBD back to Logix comes next; until then
+routine. Two more differences only a nautilus run of an imported routine
+sees: OSRI does not fire on the first scan in Logix (R_TRIG does when its
+input is already set), and a REAL result stored in a DINT wraps in Logix
+where nautilus faults. Writing FBD back to Logix comes next; until then
 `naut check --target logix` refuses an `.fbd` program.
 
 To check what came in, write it back and compare the logic with the

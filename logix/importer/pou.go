@@ -274,7 +274,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 	var order []string
 	for _, r := range prog.Routines {
 		if r.Type == "FBD" && strings.EqualFold(r.Name, prog.MainRoutineName) {
-			if body, err := l5x.ParseFBD(r); err == nil && isDispatcher(body) {
+			if body, err := l5x.ParseFBD(r); err == nil && isDispatcher(body, prog.Routines) {
 				order = dispatchOrder(body)
 				im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
 					Program: prog.Name, Routine: r.Name, Language: "fbd", Complete: true,
@@ -461,7 +461,14 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	}
 	if logic.Type == "FBD" {
 		fl := im.lowerFBD(sc, logic, p)
-		im.proj.Files["lib/"+im.fileName(p.name, ".fbd")] = im.fbdSource(p, fl)
+		file := "lib/" + im.fileName(p.name, ".fbd")
+		im.proj.Files[file] = im.fbdSource(p, fl)
+		// An AOI's body is a routine too: its completeness is reported
+		// like a program routine's (a routine calling the AOI runs it).
+		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
+			Program: "AOI:" + a.Name, Routine: logic.Name, File: file, Language: "fbd",
+			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, kinds: fl.kinds,
+		})
 		return
 	}
 	im.lowerRoutine(sc, logic, p)

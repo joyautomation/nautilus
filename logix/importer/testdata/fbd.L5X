@@ -483,6 +483,8 @@
 <IRef ID="3" X="60" Y="360" Operand="2.5" HideDesc="false"/>
 <IRef ID="4" X="60" Y="440" Operand="Mode" HideDesc="false"/>
 <IRef ID="5" X="60" Y="500" Operand="3" HideDesc="false"/>
+<IRef ID="6" X="60" Y="140" Operand="27648.0" HideDesc="false"/>
+<IRef ID="7" X="60" Y="170" Operand="100.0" HideDesc="false"/>
 <ORef ID="10" X="700" Y="100" Operand="Alarm" HideDesc="false"/>
 <ORef ID="11" X="700" Y="300" Operand="Scaled" HideDesc="false"/>
 <ORef ID="12" X="700" Y="440" Operand="Cmd" HideDesc="false"/>
@@ -492,6 +494,8 @@
 <Block Type="EQ" ID="22" X="420" Y="440" Operand="EQ_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
 <AddOnInstruction Name="Scaler" ID="30" X="220" Y="80" Operand="LevelScale" VisiblePins="Raw RawMax EUMax Value Fault" HideDesc="false"/>
 <Wire FromID="0" ToID="30" ToParam="Raw"/>
+<Wire FromID="6" ToID="30" ToParam="RawMax"/>
+<Wire FromID="7" ToID="30" ToParam="EUMax"/>
 <Wire FromID="30" FromParam="Value" ToID="20" ToParam="SourceA"/>
 <Wire FromID="1" ToID="20" ToParam="SourceB"/>
 <Wire FromID="20" FromParam="Dest" ToID="10"/>

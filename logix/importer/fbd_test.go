@@ -1,13 +1,17 @@
 package importer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/lang/fbd"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
@@ -41,7 +45,7 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 	for _, want := range []string{
 		"NETWORK 'Scale and compare'",
 		// An AOI call; its output read as a pin.
-		"LevelScale(Raw := Level)",
+		"LevelScale(Raw := Level, RawMax := 27648.0, EUMax := 100.0)",
 		"GT_01 = GT(LevelScale.Value, LevelHi)",
 		"Alarm := GT_01",
 		// FBD_MATH and FBD_COMPARE compute in REAL: integers converted
@@ -87,9 +91,13 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 	// the Blocks (Studio's kind order), but GT reads its output, so the
 	// call runs first; likewise the timer before the one-shot it feeds.
 	for _, pair := range [][2]string{
-		{"LevelScale(Raw := Level)", "GT_01 = GT("},
+		{"LevelScale(Raw := Level, ", "GT_01 = GT("},
 		{"StartDelay(IN := ", "OSRI_01(CLK := "},
 		{"OSRI_01(CLK := ", "Run := OSRI_01.Q"},
+		// Free of each other, they run left to right, then top down —
+		// not in the export's kind order (ORefs ahead of OCons).
+		{"MUL_01 = MUL(", "Alarm := GT_01"},
+		{"HighLevel = GT_01", "Scaled := REAL_TO_DINT(MUL_01)"},
 	} {
 		if strings.Index(src, pair[0]) > strings.Index(src, pair[1]) {
 			t.Errorf("%q must come before %q", pair[0], pair[1])
@@ -318,5 +326,332 @@ func TestCorpusFBDImport(t *testing.T) {
 		files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail)
 	for k, n := range kinds {
 		t.Logf("  refused %4d: %s", n, k)
+	}
+}
+
+// edit applies string replacements to the fixture, failing when one does
+// not apply (a fixture change would otherwise pass a test vacuously).
+func edit(t *testing.T, doc string, pairs ...string) []byte {
+	t.Helper()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if !strings.Contains(doc, pairs[i]) {
+			t.Fatalf("fixture edit does not apply: %s", pairs[i])
+		}
+		doc = strings.Replace(doc, pairs[i], pairs[i+1], 1)
+	}
+	return []byte(doc)
+}
+
+func logicResult(p *Project) RoutineResult {
+	for _, r := range p.RoutineResults {
+		if r.Routine == "Logic" {
+			return r
+		}
+	}
+	return RoutineResult{}
+}
+
+// Fable review of #1651: shapes that were translated wrong are refused
+// now, by name, with the project still loading.
+func TestFBDReviewRefusals(t *testing.T) {
+	base := string(fbdFixture(t))
+	for _, c := range []struct {
+		name  string
+		edits []string
+		why   string
+	}{
+		// An instance pin no wire feeds runs on its stored setting in
+		// Logix; nautilus has no instance initial value for it yet.
+		{"AOI configuration not wired", []string{`<Wire FromID="6" ToID="30" ToParam="RawMax"/>`, ``},
+			"pin RawMax is not wired and holds a stored setting (27648)"},
+		{"TONR preset not wired", []string{`<Wire FromID="41" ToID="72" ToParam="PRE"/>`, ``},
+			"pin PRE is not wired and holds a stored setting (5000)"},
+		{"TONR stored Reset set", []string{"<DataValueMember Name=\"PRE\" DataType=\"DINT\" Radix=\"Decimal\" Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"0\"/>", "<DataValueMember Name=\"PRE\" DataType=\"DINT\" Radix=\"Decimal\" Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"1\"/>"},
+			"pin Reset is not wired and holds a stored setting (true)"},
+		// BAND_01 is fed back through OSRI_01; a second reader after
+		// OSRI_01 runs would see this scan's output in nautilus.
+		{"feedback value read after its block runs", []string{`<Wire FromID="81" FromParam="Out" ToID="75" ToParam="In2"/>`, `<Wire FromID="71" FromParam="Out" ToID="75" ToParam="In2"/>`},
+			"a value read through a feedback wire is used after the block it loops through runs"},
+		// An identity pin is not guessed when the stored value is gone.
+		{"function backing tag missing", []string{`Operand="BAND_02"`, `Operand="BAND_09"`},
+			"BAND BAND_09: pin In1 is not wired and the export stores no value for it"},
+		// Other logic writing an unwired pin's stored value.
+		{"unwired pin written elsewhere", []string{`<![CDATA[XIC(Run)OTE(Lamp);]]>`, `<![CDATA[XIC(Run)OTE(BAND_02.In1);]]>`},
+			"pin In1 is not wired, and other logic names BAND_02.In1"},
+		// Other logic sharing an instance's backing tag.
+		{"instance shared with other logic", []string{`<ORef ID="1" X="300" Y="100" Operand="Lamp" HideDesc="false"/>`, `<ORef ID="1" X="300" Y="100" Operand="StartDelay.PRE" HideDesc="false"/>`},
+			"TONR StartDelay: other logic names its backing tag"},
+		{"member backing tag", []string{`Operand="OSRI_01"`, `Operand="OSRI_01.Grp"`},
+			"a backing tag that is a member or an array element"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, edit(t, base, c.edits...))
+			r := logicResult(p)
+			if r.Complete || !strings.Contains(strings.Join(r.Reasons, "\n"), c.why) {
+				t.Errorf("Logic = complete %v, reasons %q; want refused for %q", r.Complete, r.Reasons, c.why)
+			}
+			if !strings.Contains(string(p.Files["Line_Logic.fbd"]), "NOT deployable") {
+				t.Errorf("an incomplete .fbd must say so in its header")
+			}
+			loads(t, p)
+		})
+	}
+}
+
+// A refused sheet defines nothing: sheet 1's connector is not read by
+// sheet 2 (refused in turn), and the project still loads.
+func TestFBDRefusedSheetLeaksNoConnector(t *testing.T) {
+	// Refused at the ORef that runs after the OCon (same X, lower): the
+	// connector was already met when the sheet was given up.
+	p := mustImport(t, edit(t, string(fbdFixture(t)), `<ORef ID="12" X="700" Y="440" Operand="Cmd"`, `<ORef ID="12" X="700" Y="440" Operand="Nope"`))
+	src := string(p.Files["Line_Logic.fbd"])
+	if strings.Contains(src, "HighLevel =") || strings.Contains(src, "NOT(HighLevel)") {
+		t.Errorf("the refused sheet's connector leaked:\n%s", src)
+	}
+	r := logicResult(p)
+	if len(r.Reasons) != 2 || !strings.Contains(r.Reasons[1], "connector HighLevel is read before (or without) the sheet that writes it") {
+		t.Errorf("reasons = %q", r.Reasons)
+	}
+	loads(t, p)
+}
+
+// A Description over lines (and with IEC string escapes in it) is one
+// NETWORK title that still parses.
+func TestFBDMultiLineDescriptionIsOneTitle(t *testing.T) {
+	p := mustImport(t, edit(t, string(fbdFixture(t)), `<![CDATA[Scale and compare]]>`, "<![CDATA[Scale and\ncompare 'tank' $5]]>"))
+	if src := string(p.Files["Line_Logic.fbd"]); !strings.Contains(src, "NETWORK 'Scale and compare $'tank$' $$5'") {
+		t.Errorf("title not escaped onto one line:\n%s", src)
+	}
+	loads(t, p)
+}
+
+// A dispatcher calls each routine once, each one the program has; a main
+// routine that calls one twice (or one that is not there) is not a task
+// order, and its JSRs are refused like any JSR among logic.
+func TestFBDDispatcherMustCallEachRoutineOnce(t *testing.T) {
+	for name, jsr := range map[string]string{
+		"twice":   `<JSR ID="2" X="100" Y="200" Routine="Ladder"/>`,
+		"missing": `<JSR ID="2" X="100" Y="200" Routine="Nowhere"/>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := mustImport(t, edit(t, string(fbdFixture(t)), `<JSR ID="2" X="100" Y="200" Routine="Logic"/>`, jsr))
+			var main RoutineResult
+			for _, r := range p.RoutineResults {
+				if r.Routine == "Main" {
+					main = r
+				}
+			}
+			if main.File == "" || main.Complete {
+				t.Errorf("Main = %+v, want an imported, incomplete routine", main)
+			}
+		})
+	}
+}
+
+// Unwired JSRs run left to right (measured on Echo), whatever their
+// export order: the task order follows X.
+func TestFBDDispatchOrderIsLeftToRight(t *testing.T) {
+	p := mustImport(t, edit(t, string(fbdFixture(t)),
+		`<JSR ID="1" X="100" Y="100" Routine="Ladder"/>`, `<JSR ID="1" X="400" Y="100" Routine="Ladder"/>`))
+	m := string(p.Files["nautilus.yaml"])
+	if strings.Index(m, "Line_Logic.fbd") > strings.Index(m, "Line_Ladder.ld") {
+		t.Errorf("Logic (X=100) should run before Ladder (X=400):\n%s", m)
+	}
+}
+
+// fbdMini is miniL5X with its one routine an FBD routine of one sheet,
+// and the program's own tags (backing tags with their data).
+func fbdMini(tags []string, progTags, sheet string) []byte {
+	doc := string(miniL5X(tags))
+	doc = strings.Replace(doc, "<Tags/>", "<Tags>\n"+progTags+"</Tags>", 1)
+	i := strings.Index(doc, `<Routine Name="MainRoutine" Type="RLL">`)
+	j := strings.Index(doc, "</Routine>") + len("</Routine>")
+	return []byte(doc[:i] + `<Routine Name="MainRoutine" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+` + sheet + `
+</Sheet>
+</FBDContent>
+</Routine>` + doc[j:])
+}
+
+func backing(name, dt string, members ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<Tag Name=%q TagType=\"Base\" DataType=%q Constant=\"false\" ExternalAccess=\"Read/Write\">\n<Data Format=\"Decorated\">\n<Structure DataType=%q>\n", name, dt, dt)
+	for _, m := range members {
+		n, v, _ := strings.Cut(m, "=")
+		typ := "BOOL"
+		if _, err := strconv.Atoi(v); err == nil && v != "0" && v != "1" {
+			typ = "DINT"
+		}
+		fmt.Fprintf(&b, "<DataValueMember Name=%q DataType=%q Value=%q/>\n", n, typ, v)
+	}
+	b.WriteString("</Structure>\n</Data>\n</Tag>\n")
+	return b.String()
+}
+
+type scanHost struct {
+	vals map[string]ir.Value
+	now  int64
+}
+
+func (h *scanHost) ReadGlobal(name string) (ir.Value, error)  { return h.vals[name], nil }
+func (h *scanHost) WriteGlobal(name string, v ir.Value) error { h.vals[name] = v; return nil }
+func (h *scanHost) NowMs() int64                              { return h.now }
+
+// The import computes what Logix computes, scan by scan: a feedback loop
+// reads last scan's value (Out alternates), TONR times its wired preset,
+// SETD latches set-dominant. Expected values are Logix's, worked by hand
+// from the instruction definitions and the Echo measurements.
+func TestFBDImportRunsLikeLogix(t *testing.T) {
+	doc := fbdMini([]string{"Go:BOOL", "Stop:BOOL", "Out:BOOL", "Done:BOOL", "Held:BOOL"},
+		backing("BXOR_01", "FBD_BOOLEAN_XOR", "EnableIn=1", "In1=0", "In2=0", "EnableOut=1", "Out=0")+
+			backing("OSRI_01", "FBD_ONESHOT", "EnableIn=1", "InputBit=0", "EnableOut=1", "OutputBit=0")+
+			backing("T1", "FBD_TIMER", "EnableIn=1", "TimerEnable=0", "PRE=50", "Reset=0", "EnableOut=1", "ACC=0", "DN=0")+
+			backing("SETD_01", "DOMINANT_SET", "EnableIn=1", "Set=0", "Reset=0", "EnableOut=1", "Out=0", "OutNot=1"),
+		`<IRef ID="0" X="20" Y="20" Operand="Go" HideDesc="false"/>
+<IRef ID="1" X="20" Y="200" Operand="50" HideDesc="false"/>
+<IRef ID="2" X="20" Y="300" Operand="Stop" HideDesc="false"/>
+<ORef ID="3" X="600" Y="20" Operand="Out" HideDesc="false"/>
+<ORef ID="4" X="600" Y="200" Operand="Done" HideDesc="false"/>
+<ORef ID="5" X="600" Y="300" Operand="Held" HideDesc="false"/>
+<Block Type="BXOR" ID="6" X="200" Y="20" Operand="BXOR_01" VisiblePins="In1 In2 Out" HideDesc="false"/>
+<Block Type="OSRI" ID="7" X="400" Y="20" Operand="OSRI_01" VisiblePins="InputBit OutputBit" HideDesc="false"/>
+<Block Type="TONR" ID="8" X="400" Y="200" Operand="T1" VisiblePins="TimerEnable PRE DN" HideDesc="false"/>
+<Block Type="SETD" ID="9" X="400" Y="300" Operand="SETD_01" VisiblePins="Set Reset Out" HideDesc="false"/>
+<Wire FromID="0" ToID="6" ToParam="In1"/>
+<Wire FromID="6" FromParam="Out" ToID="7" ToParam="InputBit"/>
+<Wire FromID="7" FromParam="OutputBit" ToID="3"/>
+<Wire FromID="0" ToID="8" ToParam="TimerEnable"/>
+<Wire FromID="1" ToID="8" ToParam="PRE"/>
+<Wire FromID="8" FromParam="DN" ToID="4"/>
+<Wire FromID="0" ToID="9" ToParam="Set"/>
+<Wire FromID="2" ToID="9" ToParam="Reset"/>
+<Wire FromID="9" FromParam="Out" ToID="5"/>
+<FeedbackWire FromID="7" FromParam="OutputBit" ToID="6" ToParam="In2"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Main.fbd"])
+	if r := p.RoutineResults[0]; !r.Complete {
+		t.Fatalf("not complete: %q\n%s", r.Reasons, src)
+	}
+	prog, err := fbd.Compile(src)
+	if err != nil {
+		t.Fatalf("compile: %v\n%s", err, src)
+	}
+	frame := ir.NewFrame(prog)
+	h := &scanHost{vals: map[string]ir.Value{"Go": ir.BoolVal(true), "Stop": ir.BoolVal(true)}, now: 1000}
+	// Go held TRUE, 20 ms a scan. Out: the XOR of Go and last scan's
+	// one-shot, one-shot: TRUE, FALSE, TRUE, ... Done: 50 ms after the
+	// first scan's enable (scan 4 at 60 ms). Held: Set and Reset both
+	// TRUE, and SETD is set-dominant.
+	wantOut := []bool{true, false, true, false, true}
+	wantDone := []bool{false, false, false, true, true}
+	for i := range wantOut {
+		if err := ir.Run(prog, frame, h); err != nil {
+			t.Fatalf("scan %d: %v", i, err)
+		}
+		if got := h.vals["Out"].B; got != wantOut[i] {
+			t.Errorf("scan %d: Out = %v, want %v\n%s", i, got, wantOut[i], src)
+		}
+		if got := h.vals["Done"].B; got != wantDone[i] {
+			t.Errorf("scan %d: Done = %v, want %v", i, got, wantDone[i])
+		}
+		if !h.vals["Held"].B {
+			t.Errorf("scan %d: Held = false; SETD is set-dominant", i)
+		}
+		h.now += 20
+	}
+}
+
+// An Add-On Instruction whose Logic is FBD imports as an FBD
+// FUNCTION_BLOCK, with a routine result of its own: incomplete when a
+// sheet is refused, and its file says so.
+func TestFBDAddOnInstructionBody(t *testing.T) {
+	doc := string(fbdFixture(t))
+	i := strings.Index(doc, `<Routine Name="Logic" Type="RLL">`)
+	j := strings.Index(doc[i:], "</Routine>") + i + len("</Routine>")
+	body := func(typ string) string {
+		return `<Routine Name="Logic" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<IRef ID="0" X="20" Y="20" Operand="Raw" HideDesc="false"/>
+<IRef ID="1" X="20" Y="60" Operand="EUMax" HideDesc="false"/>
+<ORef ID="2" X="400" Y="20" Operand="Value" HideDesc="false"/>
+<Block Type="` + typ + `" ID="3" X="200" Y="20" Operand="MUL_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Wire FromID="0" ToID="3" ToParam="SourceA"/>
+<Wire FromID="1" ToID="3" ToParam="SourceB"/>
+<Wire FromID="3" FromParam="Dest" ToID="2"/>
+</Sheet>
+</FBDContent>
+</Routine>`
+	}
+	for _, c := range []struct {
+		typ      string
+		complete bool
+	}{{"MUL", true}, {"PIDE", false}} {
+		p := mustImport(t, []byte(doc[:i]+body(c.typ)+doc[j:]))
+		var r RoutineResult
+		for _, rr := range p.RoutineResults {
+			if rr.Program == "AOI:Scaler" {
+				r = rr
+			}
+		}
+		if r.File != "lib/Scaler.fbd" || r.Complete != c.complete {
+			t.Errorf("%s: AOI result = %+v", c.typ, r)
+		}
+		src := string(p.Files["lib/Scaler.fbd"])
+		if c.complete && !strings.Contains(src, "Value := MUL_01") {
+			t.Errorf("AOI body:\n%s", src)
+		}
+		if !c.complete && !strings.Contains(src, "NOT deployable") {
+			t.Errorf("an incomplete AOI body must say so:\n%s", src)
+		}
+	}
+}
+
+// A connector read on its own sheet (Logix allows one there too).
+func TestFBDConnectorOnItsOwnSheet(t *testing.T) {
+	doc := fbdMini([]string{"Go:BOOL", "Out:BOOL"}, "", `<IRef ID="0" X="20" Y="20" Operand="Go" HideDesc="false"/>
+<ORef ID="1" X="400" Y="20" Operand="Out" HideDesc="false"/>
+<ICon ID="2" X="300" Y="20" Name="Link"/>
+<OCon ID="3" X="100" Y="20" Name="Link"/>
+<Wire FromID="0" ToID="3"/>
+<Wire FromID="2" ToID="1"/>`)
+	p := mustImport(t, doc)
+	if r := p.RoutineResults[0]; !r.Complete {
+		t.Fatalf("reasons %q", r.Reasons)
+	}
+	if src := string(p.Files["Main.fbd"]); !strings.Contains(src, "Link = Go") || !strings.Contains(src, "Out := Link") {
+		t.Errorf("connector:\n%s", src)
+	}
+}
+
+// Latch counting is conservative where it cannot tell: an element at a
+// computed index may be the one written, and a tag an AOI's InOut is
+// bound to is written by the call.
+func TestFBDLatchCountsIndexesAndInOuts(t *testing.T) {
+	doc := fbdMini([]string{"Arr:DINT[4]", "Idx:DINT", "Out:DINT"}, "", `<IRef ID="0" X="20" Y="20" Operand="7" HideDesc="false"/>
+<IRef ID="1" X="150" Y="100" Operand="Arr[Idx]" HideDesc="false"/>
+<ORef ID="2" X="100" Y="20" Operand="Arr[2]" HideDesc="false"/>
+<ORef ID="3" X="300" Y="100" Operand="Out" HideDesc="false"/>
+<Wire FromID="0" ToID="2"/>
+<Wire FromID="1" ToID="3"/>`)
+	p := mustImport(t, doc)
+	if r := p.RoutineResults[0]; !r.Complete || r.LatchReads != 1 {
+		t.Errorf("Arr[Idx] after Arr[2]: %+v", r)
+	}
+
+	// The fixture's Scaler gains an InOut bound to Level, which sheet 2
+	// reads after the call: one more latched read than the fixture's 5.
+	inout := edit(t, string(fbdFixture(t)),
+		`<Parameter Name="Value" TagType="Base" DataType="REAL" Usage="Output"`,
+		`<Parameter Name="Acc" TagType="Base" DataType="REAL" Usage="InOut" Radix="Float" Required="true" Visible="true" ExternalAccess="Read/Write"/>
+<Parameter Name="Value" TagType="Base" DataType="REAL" Usage="Output"`,
+		`<Wire FromID="0" ToID="30" ToParam="Raw"/>`,
+		`<Wire FromID="0" ToID="30" ToParam="Raw"/>
+<Wire FromID="0" ToID="30" ToParam="Acc"/>`)
+	p = mustImport(t, inout)
+	if r := logicResult(p); !r.Complete || r.LatchReads != 6 {
+		t.Errorf("with the InOut: %+v", r)
 	}
 }
