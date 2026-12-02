@@ -245,11 +245,15 @@ and the session is dead.
 `import-rungs` and `partial-import-with-target` take an `onlineOption`:
 
 - `LeaveEdits` — leave the change as pending offline edits (test)
-- `AcceptEdits` — accept and send it down to the controller
+- `AcceptEdits` — accept and send it down to the controller, **without
+  assembling**. Accepted edits then lock the program: every later online
+  import fails with `XMLSrv_E_PIE_CONTROLLER_EDITS_EXIST_FOR_PROGRAM`, and
+  the SDK cannot assemble or cancel them (Studio or a download can).
+  nautilus never sends it (`naut logix push --accept` is refused, #1645).
 - `FinalizeEdits` — accept, send down, and assemble if the controller is in Run
 
 It is **ignored for an offline import**, which is why `naut logix push`
-refuses `--accept`/`--finalize` without a `--comm-path`: otherwise the
+refuses `--finalize` without a `--comm-path`: otherwise the
 option is silently dropped and the command reports success over a change
 that never landed.
 

@@ -381,18 +381,24 @@ Network Browser and try again.
 
 ### Online edits
 
-`--accept` sends the change to the controller; `--finalize` also assembles
-it if the controller is in Run. Both require `--comm-path`: offline the SDK
+`--finalize` sends the change to the controller and, if it is in Run,
+assembles it, in one step. It requires `--comm-path`: offline the SDK
 **ignores** the option, so without it the edit would land as pending edits
 nobody accepted while the command reported success. nautilus refuses
 instead.
+
+`--accept` (send without assembling) is refused. Edits accepted but not
+assembled lock the program: every later online edit fails until they are
+assembled or cancelled, and the Logix Designer SDK can do neither, so only
+Studio 5000 or a download (which stops the controller) gets the program
+back.
 
 An online edit takes **no project file**:
 
 ```sh
 naut logix push --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' \
   --program MainProgram --routine MainRoutine --at 1 --replace 1 \
-  --accept rungs.L5X
+  --finalize rungs.L5X
 ```
 
 It uploads the program the controller is running, imports into that, and

@@ -100,7 +100,7 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        program the controller is RUNNING.
                                        Takes no project file — it uploads
                                        what is running, edits that, and with
-                                       --accept/--finalize sends it back.
+                                       --finalize sends it back and assembles.
   naut logix download <proj.ACD>   Download a project to a controller.
                                        STOPS it and resets tags; needs --yes.
   naut logix mode [--yes run|program] (<project-dir> | --comm-path <p>)
