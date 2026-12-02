@@ -335,7 +335,7 @@ func scalarRange(n *yaml.Node) Range {
 }
 
 // identOccurrences finds every identifier in text equal (case-insensitively)
-// to name, skipping (* block *) and // line comments and 'string' / "string"
+// to name, skipping (* block *), /* block */ and // line comments and 'string' / "string"
 // literals. Block comments nest per IEC 61131-3 3rd edition. Ranges are
 // 0-based LSP ranges.
 func identOccurrences(text, name string) []Range {
@@ -356,26 +356,10 @@ func identOccurrences(text, name string) []Range {
 	for i < len(text) {
 		c := text[i]
 		switch {
-		case c == '(' && i+1 < len(text) && text[i+1] == '*':
-			// Skip nested block comment: (* ... (*  ... *) ... *)
-			depth := 1
-			advance(2) // consume the opening (*
-			for i < len(text) && depth > 0 {
-				switch {
-				case text[i] == '(' && i+1 < len(text) && text[i+1] == '*':
-					depth++
-					advance(2)
-				case text[i] == '*' && i+1 < len(text) && text[i+1] == ')':
-					depth--
-					advance(2)
-				case text[i] == '\n':
-					line++
-					col = 0
-					i++
-				default:
-					advance(1)
-				}
-			}
+		case st.BlockCommentOpens(text, i):
+			// Skip a block comment, (* … *) or /* … */, nested per IEC.
+			end, _ := st.BlockCommentEnd(text, i)
+			advance(end - i)
 		case c == '/' && i+1 < len(text) && text[i+1] == '/':
 			end := strings.IndexByte(text[i:], '\n')
 			if end < 0 {

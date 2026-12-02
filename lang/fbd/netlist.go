@@ -591,7 +591,7 @@ func (p *netParser) ampAhead() (col int, ok bool) {
 		end = t.Col - 1
 	}
 	for c := p.lastEndCol - 1; c >= 0 && c < end; c++ {
-		if strings.HasPrefix(line[c:], "//") || strings.HasPrefix(line[c:], "(*") {
+		if strings.HasPrefix(line[c:], "//") || st.BlockCommentOpens(line, c) {
 			return 0, false // a comment: whatever it says is not code
 		}
 		if line[c] == '&' {

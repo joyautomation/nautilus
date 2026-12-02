@@ -3,7 +3,8 @@ package fbd
 import "github.com/joyautomation/nautilus/lang/st"
 
 // stripComments returns src with every comment's body blanked to spaces —
-// `(* ... *)` block comments (which nest, IEC 61131-3 3rd edition) and
+// `(* ... *)` and `/* ... */` block comments (which nest, IEC 61131-3 3rd
+// edition) and
 // `//` line comments — while leaving line and column positions untouched:
 // comment characters (delimiters included) become ' ', newlines stay
 // newlines. The result has exactly the same length and line count as src.
@@ -33,25 +34,13 @@ func stripComments(src string) string {
 				out[i] = ' '
 				i++
 			}
-		case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-			depth := 1
-			out[i], out[i+1] = ' ', ' '
-			i += 2
-			for i < len(out) && depth > 0 {
-				switch {
-				case out[i] == '(' && i+1 < len(out) && out[i+1] == '*':
-					depth++
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '*' && i+1 < len(out) && out[i+1] == ')':
-					depth--
-					out[i], out[i+1] = ' ', ' '
-					i += 2
-				case out[i] == '\n':
-					i++ // keep newlines so line numbers stay aligned
-				default:
+		case st.BlockCommentOpens(src, i):
+			// A block comment, (* … *) or /* … */, nested per IEC
+			// (st.BlockCommentEnd); newlines stay so lines stay aligned.
+			end, _ := st.BlockCommentEnd(src, i)
+			for ; i < end; i++ {
+				if out[i] != '\n' {
 					out[i] = ' '
-					i++
 				}
 			}
 		default:

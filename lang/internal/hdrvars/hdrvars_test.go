@@ -23,6 +23,7 @@ func TestScanCompactForms(t *testing.T) {
 		{"VAR\n  (* A : BOOL; *) B : BOOL; // C : BOOL;\nEND_VAR", "VAR:B:BOOL"},
 		{"VAR\n  S : STRING := 'a;b'; T : BOOL;\nEND_VAR", "VAR:S:STRING,VAR:T:BOOL"},
 		{"(* VAR X : BOOL; END_VAR *)\nVAR\nY : BOOL;\nEND_VAR", "VAR:Y:BOOL"},
+		{"/* VAR X : BOOL; END_VAR */\nVAR\n  /* A : BOOL; */ Y : BOOL;\nEND_VAR", "VAR:Y:BOOL"},
 		{"VAR\n  Arr : ARRAY[1..3] OF INT := [1,2,3];\nEND_VAR", "VAR:Arr:ARRAY[1..3] OF INT"},
 	}
 	for _, c := range cases {

@@ -497,16 +497,17 @@ func splitComment(s string) (string, string) {
 			end, _ := st.StringEnd(s, i)
 			code.WriteString(s[i:end])
 			i = end - 1
-		case strings.HasPrefix(s[i:], "(*"):
-			j := strings.Index(s[i+2:], "*)")
-			if j < 0 {
+		case st.BlockCommentOpens(s, i):
+			// (* … *) (nested) or /* … */, as lang/st reads them.
+			end, ok := st.BlockCommentEnd(s, i)
+			if !ok {
 				// Unclosed: leave it for the expression parser to name.
 				code.WriteString(s[i:])
 				return code.String(), comment
 			}
-			comment = joinComment(comment, strings.TrimSpace(s[i+2:i+2+j]))
+			comment = joinComment(comment, strings.TrimSpace(s[i+2:end-2]))
 			code.WriteByte(' ')
-			i += 2 + j + 1
+			i = end - 1
 		default:
 			code.WriteByte(s[i])
 		}

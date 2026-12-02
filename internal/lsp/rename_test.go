@@ -462,3 +462,14 @@ func TestPrepareRenameRefusesWhatIsNotTheSymbol(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentOccurrencesSkipsSlashStarComments(t *testing.T) {
+	src := "x := 1; /* x (* *) /* x */ x := 2;"
+	got := identOccurrences(src, "x")
+	if len(got) != 2 || got[0].Start.Character != 0 || got[1].Start.Character != 27 {
+		t.Fatalf("occurrences = %+v", got)
+	}
+	if !inCommentOrString(src, 11) || !inCommentOrString(src, 23) || inCommentOrString(src, 28) {
+		t.Fatalf("inCommentOrString disagrees with the comment's extent")
+	}
+}

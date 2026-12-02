@@ -7,6 +7,10 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Structured Text highlights `/* ... */` block comments (IEC 61131-3 3rd
+  edition's second block-comment form, which Logix ST writes) as comments,
+  and `naut check`, rename and the FBD/LD/SFC headers read them as comments
+  too.
 - A struct member the controller refuses to serve (an Add-On Instruction
   local with External Access None, read through `naut logix serve` or an
   `eip` driver) showed as `0` in live values. It shows `—` now, everywhere
