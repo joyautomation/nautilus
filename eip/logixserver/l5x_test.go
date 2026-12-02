@@ -57,3 +57,64 @@ func TestSurfaceFromL5XAOILocals(t *testing.T) {
 		t.Errorf("skipped = %v, want the multi-dimensional local reported", s.Skipped)
 	}
 }
+
+// A controller refuses to read an AOI local whose External Access is None,
+// and refuses the whole-struct read of an instance holding one; the
+// surface lists both so the emulator refuses them too (#1629). Instances
+// of an AOI with nothing hidden, arrays and aliases are left alone.
+func TestSurfaceFromL5XRefusesHiddenAOILocals(t *testing.T) {
+	src := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="X" TargetType="Controller">
+<Controller Name="X">
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Scaler" Revision="1.0">
+<Parameters>
+<Parameter Name="Raw" TagType="Base" DataType="REAL" Usage="Input" ExternalAccess="Read/Write"/>
+</Parameters>
+<LocalTags>
+<LocalTag Name="Span" DataType="REAL" Radix="Float" ExternalAccess="None"/>
+<LocalTag Name="Ratio" DataType="REAL" Radix="Float" ExternalAccess="Read/Write"/>
+<LocalTag Name="Hold" DataType="BOOL" Radix="Decimal" ExternalAccess="none"/>
+</LocalTags>
+<Routines/>
+</AddOnInstructionDefinition>
+<AddOnInstructionDefinition Name="Open" Revision="1.0">
+<Parameters>
+<Parameter Name="In" TagType="Base" DataType="REAL" Usage="Input" ExternalAccess="Read/Write"/>
+</Parameters>
+<LocalTags>
+<LocalTag Name="Last" DataType="REAL" Radix="Float" ExternalAccess="Read Only"/>
+</LocalTags>
+<Routines/>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+<Tags>
+<Tag Name="FlowScale" TagType="Base" DataType="Scaler"/>
+<Tag Name="Bank" TagType="Base" DataType="Scaler" Dimensions="2"/>
+<Tag Name="Plain" TagType="Base" DataType="Open"/>
+</Tags>
+<Programs>
+<Program Name="Main" MainRoutineName="R">
+<Tags><Tag Name="TankScale" TagType="Base" DataType="SCALER"/></Tags>
+<Routines/>
+</Program>
+</Programs>
+</Controller>
+</RSLogix5000Content>
+`
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := SurfaceFromL5X(f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"FlowScale", "FlowScale.Span", "FlowScale.Hold",
+		"Program:Main.TankScale", "Program:Main.TankScale.Span", "Program:Main.TankScale.Hold",
+	}
+	if !reflect.DeepEqual(s.Refused, want) {
+		t.Errorf("refused = %v, want %v", s.Refused, want)
+	}
+}

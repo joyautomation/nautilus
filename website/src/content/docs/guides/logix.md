@@ -100,7 +100,9 @@ controller](#live-values-from-a-running-controller) has the details.
 
 No controller to hand? `naut logix emulate --l5x DemoLine.L5X` serves the
 export's tags as a ControlLogix on `127.0.0.1:44818`; point `serve` at it
-with `--host 127.0.0.1`.
+with `--host 127.0.0.1`. Like a controller, it refuses to read an Add-On
+Instruction's local tags whose External Access is None, so what you see
+through it is what you would see on the real one.
 
 ---
 
