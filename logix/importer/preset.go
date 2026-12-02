@@ -91,7 +91,7 @@ func (rt *routine) scanPresetWrites() {
 				return
 			}
 			f := rt.sc.lookup(baseOf(inst))
-			if f == nil || f.alias != nil {
+			if f == nil || f.refused != nil {
 				return
 			}
 			up := strings.ToUpper(f.dtype)

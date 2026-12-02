@@ -1307,8 +1307,8 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	if f == nil {
 		return "", refuse("undefined", "tag %s is not in scope", base)
 	}
-	if f.alias != nil {
-		return "", f.alias
+	if f.refused != nil {
+		return "", f.refused
 	}
 	up := strings.ToUpper(f.dtype)
 	if up == "MESSAGE" {
@@ -1336,8 +1336,8 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 				if g == nil {
 					return "", refuse("undefined", "index tag %s is not in scope", inner)
 				}
-				if g.alias != nil {
-					return "", g.alias
+				if g.refused != nil {
+					return "", g.refused
 				}
 				if !rt.im.declareFound(rt.sc, rt.p, g, "") {
 					return "", refuse("type", "%s has no nautilus declaration", inner)
@@ -1437,8 +1437,8 @@ func (rt *routine) accessors(rest string) (string, *refusal) {
 				if f == nil {
 					return "", refuse("undefined", "index tag %s is not in scope", idx)
 				}
-				if f.alias != nil {
-					return "", f.alias
+				if f.refused != nil {
+					return "", f.refused
 				}
 				if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 					return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
