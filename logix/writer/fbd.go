@@ -135,6 +135,7 @@ type fbdWriter struct {
 	warns    []Diag                    // written on purpose, not as nautilus would (Options.Warn)
 	icons    map[string]bool           // wires read in another network
 	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
+	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -173,7 +174,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	opts = opts.withDefaults(m.Name)
 	w := &fbdWriter{m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
 		vars: map[string]fbd.VarDecl{}, wires: map[string]fbd.Wire{}, pageOf: map[int]*fbdPage{},
-		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}}
+		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}}
 	for _, n := range m.Nodes {
 		w.nodes[n.ID] = n
 	}
@@ -201,6 +202,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	w.declare()
 	w.place()
 	w.connect()
+	w.refuseUnplacedOwnBoxes(src)
 	w.connectors()
 	return w, nil
 }
@@ -777,9 +779,17 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	var s src
 	switch from.Kind {
 	case "input":
+		if xy, ok := w.ownBox(e); ok {
+			s = src{el: w.chipAt(from.Label, from, xy, p)}
+			break
+		}
 		s = src{el: w.chip(from, p)}
 	case "coil":
 		// A coil read back (a seal-in): the tag, read at the routine's start.
+		if xy, ok := w.ownBox(e); ok {
+			s = src{el: w.chipAt(from.Label, nil, xy, p)}
+			break
+		}
 		s = src{el: w.chipNamed(from.Label, nil, p)}
 	case "block":
 		el := w.els[from.ID]
@@ -1176,6 +1186,68 @@ func (w *fbdWriter) chipNamed(label string, n *fbd.Node, p *fbdPage) *fbdEl {
 	w.add(p, el)
 	p.chips[key] = el
 	return el
+}
+
+// ownBox is the position of the box Studio drew for this read alone, from
+// the (* @own-boxes *) block (lang/fbd ownboxes.go), keyed by the place
+// it is read at; the entry counts as drawn.
+func (w *fbdWriter) ownBox(e *fbd.Edge) ([2]int, bool) {
+	if e.At == "" {
+		return [2]int{}, false
+	}
+	xy, ok := w.m.OwnBoxes["r:"+e.At]
+	if ok {
+		w.ownUsed["r:"+e.At] = true
+	}
+	return xy, ok
+}
+
+// chipAt is the IRef (or ICon) for a read with its own box at xy: chips
+// of one label at one position are still one IRef.
+func (w *fbdWriter) chipAt(label string, n *fbd.Node, xy [2]int, p *fbdPage) *fbdEl {
+	key := fmt.Sprintf("%s@%d,%d", label, xy[0], xy[1])
+	if el, ok := p.chips[key]; ok {
+		return el
+	}
+	el := &fbdEl{kind: "IRef", operand: w.operand(label, n)}
+	if _, isWire := w.wires[label]; isWire {
+		el.kind, el.name, el.operand = "ICon", label, ""
+		w.icons[label] = true
+	}
+	if n != nil {
+		el.layer = n.Layer
+	}
+	el.x, el.y, el.placed = xy[0], xy[1], true
+	w.add(p, el)
+	p.chips[key] = el
+	return el
+}
+
+// refuseUnplacedOwnBoxes refuses a routine with an (* @own-boxes *)
+// entry no read was drawn from: nothing at that place reads a tag any
+// more (the text was changed outside the editor), so writing it would
+// drop a box Studio drew without a word. An error, like @logix-merged.
+func (w *fbdWriter) refuseUnplacedOwnBoxes(src string) {
+	lines := strings.Split(src, "\n")
+	ids := make([]string, 0, len(w.m.OwnBoxes))
+	for id := range w.m.OwnBoxes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		xy := w.m.OwnBoxes[id]
+		if w.ownUsed[id] {
+			continue
+		}
+		line := 0
+		for i, l := range lines {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == id {
+				line = i + 1
+				break
+			}
+		}
+		w.diag(line, "(* @own-boxes *) %s: nothing at that place reads a tag any more, so the box Studio drew at %d,%d has nowhere to go. Remove the line if that box should go, or put the read back", id, xy[0], xy[1])
+	}
 }
 
 // operand is a chip's label as a Logix operand: a literal in Logix's
