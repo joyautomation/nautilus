@@ -12,7 +12,7 @@
 import { execFile } from "child_process";
 import * as vscode from "vscode";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
-import { handleDiagramLiveMessage } from "./diagramSelection";
+import { readOnlyDiagramMessage } from "./diagramSelection";
 import { showError } from "./errorPopup";
 import { attachLiveValues, buildWebviewHtml, webviewOptions } from "./fbdPreview";
 import { isL5X } from "./l5xRouting";
@@ -326,7 +326,8 @@ class RoutinePanels implements vscode.Disposable {
     });
     this.focus(panel, aoi, sourceOf);
     const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
-      if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;
+      // Read-only and scoped: no live write from here, whatever arrives.
+      if (readOnlyDiagramMessage(panel, msg)) return;
       if (msg?.type === "toggleLive") void vscode.commands.executeCommand("nautilus.liveValues.toggle");
       else if (msg?.type === "ldEdit" || msg?.type === "edit") {
         void vscode.window.showInformationMessage("nautilus: a Logix routine is read-only here.");
@@ -348,6 +349,7 @@ class RoutinePanels implements vscode.Disposable {
       }
     });
     attachLiveValues(this.live, panel);
+    readOnlyDiagramMessage(panel, { type: "diagramSelection" }); // focused means "a diagram, no tag"
     return point(source);
   }
 

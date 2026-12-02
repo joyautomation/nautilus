@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { activeDiagramTag, diagramHasFocus, handleDiagramLiveMessage, trackDiagramSelection } from "./diagramSelection";
+import { activeDiagramTag, diagramHasFocus, handleDiagramLiveMessage, readOnlyDiagramMessage, trackDiagramSelection } from "./diagramSelection";
 
 type Fake = { active: boolean; onDidDispose: (f: () => void) => { dispose(): void }; dispose(): void };
 
@@ -98,5 +98,21 @@ test("handleDiagramLiveMessage: every diagram surface's selection and Toggle Bit
   assert.deepEqual(ran[1], ["nautilus.fb.monitor", "TankCycle"]);
   assert.equal(handleDiagramLiveMessage(p, { type: "pickFbMonitor" }, run), true);
   assert.equal(ran.length, 2);
+  p.dispose();
+});
+
+// A read-only Logix panel (Fable review of #1636): whatever the webview
+// says — even a tag, after some regression — the panel has focus and no
+// tag, and T / Toggle Bit / the FB-monitor picker run nothing, so no
+// palette or key write can reach the namesake of a scoped name.
+test("a read-only Logix panel: focus, never a tag, and no live action", () => {
+  const p = panel(true);
+  assert.equal(readOnlyDiagramMessage(p, { type: "diagramSelection", tag: "Count" }), true);
+  assert.equal(diagramHasFocus(), true);
+  assert.equal(activeDiagramTag(), undefined, "the tag the webview sent is not kept");
+  for (const type of ["toggleBit", "pickFbMonitor"]) {
+    assert.equal(readOnlyDiagramMessage(p, { type, tag: "Count", fbType: "X" }), true, `${type} is swallowed`);
+  }
+  assert.equal(readOnlyDiagramMessage(p, { type: "toggleLive" }), false, "other messages pass on");
   p.dispose();
 });
