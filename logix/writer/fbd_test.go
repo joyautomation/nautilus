@@ -196,6 +196,28 @@ func TestFBDWritesBackTheExport(t *testing.T) {
 			rename[strings.ToLower(program+"_"+tg.Name)] = tg.Name
 		}
 		want, got := viewOf(t, or, rename), viewOf(t, wr, rename)
+		// Each sheet's description, and Studio's element-kind order (it
+		// refuses another).
+		ob, _ := l5x.ParseFBD(or)
+		wb, _ := l5x.ParseFBD(wr)
+		desc := map[int]string{}
+		for _, sh := range ob.Sheets {
+			desc[sh.Number] = strings.TrimSpace(sh.Description)
+		}
+		rank := map[string]int{"IRef": 0, "ORef": 1, "ICon": 2, "OCon": 3, "Block": 4, "AddOnInstruction": 5}
+		for _, sh := range wb.Sheets {
+			if got := strings.TrimSpace(sh.Description); got != desc[sh.Number] {
+				t.Errorf("%s sheet %d: description %q, the export's %q", key, sh.Number, got, desc[sh.Number])
+			}
+			last := -1
+			for _, el := range sh.Elements {
+				if r := rank[el.Kind]; r < last {
+					t.Errorf("%s sheet %d: %s %s after a later kind; Studio wants IRef, ORef, ICon, OCon, Block, AddOnInstruction", key, sh.Number, el.Kind, el.Operand)
+				} else {
+					last = r
+				}
+			}
+		}
 		if len(want) != len(got) {
 			t.Errorf("%s: %d sheets written, the export has %d", key, len(got), len(want))
 		}

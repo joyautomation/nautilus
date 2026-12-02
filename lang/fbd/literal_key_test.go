@@ -89,3 +89,40 @@ END_PROGRAM`)
 		t.Errorf("literal ids: %q=%s, %q=%s", a.ID, a.Label, b.ID, b.Label)
 	}
 }
+
+// The editor's ops carry a literal's entry with its consumer: a renamed
+// wire or instance keeps its literals' positions, a deleted statement's
+// go with it (a later statement of the same name must not inherit them).
+func TestLiteralKeysFollowEditorOps(t *testing.T) {
+	src := withLayout(literalKeySrc, "    k:w.hot.1 10,10\n    k:w.warm.1 20,20\n")
+	out := apply(t, src, mustOp(t, src, EditOp{Type: "rename", Node: "b:w.hot", NewName: "heat"}))
+	if !strings.Contains(out, "k:w.heat.1 10,10") || strings.Contains(out, "k:w.hot.1") {
+		t.Errorf("renaming the wire left its literal's entry behind:\n%s", out)
+	}
+	if got := pinnedAt(t, mustGraph(t, out), "k:w.heat.1"); got != [2]int{10, 10} {
+		t.Errorf("after the rename the literal is at %v, want 10,10", got)
+	}
+
+	out = apply(t, src, mustOp(t, src, EditOp{Type: "deleteNode", Node: "b:w.hot"}))
+	if strings.Contains(out, "k:w.hot.") {
+		t.Errorf("deleting the wire kept its literal's entry:\n%s", out)
+	}
+	if !strings.Contains(out, "k:w.warm.1 20,20") {
+		t.Errorf("deleting one wire dropped another's literal:\n%s", out)
+	}
+
+	inst := `PROGRAM Main
+VAR A : BOOL; Q : BOOL; END_VAR
+FBD
+  t1 : TON(IN := A, PT := T#5S)
+  Q := t1.Q
+END_FBD
+  (* @layout
+    k:f.t1.PT 30,30
+  *)
+END_PROGRAM`
+	out = apply(t, inst, mustOp(t, inst, EditOp{Type: "rename", Node: "f:t1", NewName: "t2"}))
+	if !strings.Contains(out, "k:f.t2.PT 30,30") {
+		t.Errorf("renaming the instance left its literal's entry behind:\n%s", out)
+	}
+}

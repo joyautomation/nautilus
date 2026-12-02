@@ -179,6 +179,7 @@ func TestFBDEditElsewhereKeepsEveryLiteralsForm(t *testing.T) {
 			sameForms(t, "insert before "+tl, "", base, got)
 		}
 	}
+	t.Logf("%d edited routines written", wrote)
 	if wrote < 20 {
 		t.Errorf("only %d edited routines wrote; the property is barely exercised", wrote)
 	}

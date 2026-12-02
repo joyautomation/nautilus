@@ -147,3 +147,17 @@ func TestLogixTargetCacheInvalidates(t *testing.T) {
 		t.Fatal("after adding target: logix, logixTarget is false — cache did not invalidate")
 	}
 }
+
+// What the FBD writer writes on purpose but not as nautilus would (an Add-On
+// Instruction instance's initializer, not yet written as Data) is a warning
+// in the editor, never an error.
+func TestLogixFBDWarningIsAWarning(t *testing.T) {
+	lib := "FUNCTION_BLOCK Scaler\nVAR_INPUT\n    Raw : REAL;\n    RawMax : REAL;\nEND_VAR\nVAR_OUTPUT\n    Value : REAL;\nEND_VAR\n    Value := Raw / RawMax;\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM Main\nVAR_EXTERNAL\n    L : REAL;\n    R : REAL;\nEND_VAR\nVAR\n    x : Scaler := (RawMax := 5.0);\nEND_VAR\nFBD\n  x(Raw := L)\n  R := x.Value\nEND_FBD\nEND_PROGRAM\n"
+	root := writeLogixProject(t, logixManifest+logixTargetSection, map[string]string{"Main.fbd": src, "lib/scaler.st": lib})
+	_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd")
+	got := logixOnly(diags)
+	if len(got) != 1 || got[0].Severity != SeverityWarning || !strings.Contains(got[0].Message, "is not written to Logix yet") {
+		t.Fatalf("got %+v, want one warning naming the initializer", diags)
+	}
+}

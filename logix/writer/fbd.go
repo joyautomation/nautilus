@@ -131,12 +131,23 @@ type fbdWriter struct {
 	tagOrder []string
 	names    map[string]bool // lower-case names taken, for generated tags
 	diags    []Diag
+	warns    []Diag                    // written on purpose, not as nautilus would (Options.Warn)
 	icons    map[string]bool           // wires read in another network
 	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
 	w.diagRule(ruleFBD, line, format, a...)
+}
+
+// warn records what the writer writes on purpose but not as nautilus would,
+// for check and the editor (CheckProgramWarnings) and a write's Options.Warn.
+func (w *fbdWriter) warn(rule string, line int, format string, a ...any) {
+	d := Diag{Rule: rule, Line: line, Message: fmt.Sprintf(format, a...)}
+	w.warns = append(w.warns, d)
+	if w.opts.Warn != nil {
+		w.opts.Warn(d.Message)
+	}
 }
 
 func (w *fbdWriter) diagRule(rule string, line int, format string, a ...any) {
@@ -281,12 +292,6 @@ func (w *fbdWriter) declare() {
 			w.declareArray(v, m, scope, init)
 			continue
 		}
-		if init == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL") {
-			// A controller tag's initial value comes from the manifest.
-			if iv, _, ok := ir.Lookup(w.opts.Inits, v.Name); ok && iv != nil {
-				init = fmt.Sprint(iv)
-			}
-		}
 		switch {
 		case scalarTypes[typ] != "":
 			t := w.addTag(v.Name, scalarTypes[typ], scope)
@@ -311,12 +316,12 @@ func (w *fbdWriter) declare() {
 		default:
 			// A structure, an AOI instance: the controller has its type;
 			// a context tag names it without Data (Studio takes that).
-			if init != "" && w.opts.Warn != nil {
+			if init != "" {
 				// The import keeps an Add-On Instruction's configuration
 				// here. On a running controller an existing tag keeps its
 				// own values; the Data form that would carry it to a new
 				// one is not written yet, so say so rather than drop it.
-				w.opts.Warn(fmt.Sprintf("%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type)))
+				w.warn(ruleInit, v.Line, "%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type))
 			}
 			w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
 		}
@@ -345,12 +350,13 @@ func (w *fbdWriter) declareArray(v fbd.VarDecl, m []string, scope, init string) 
 		w.diagRule(ruleArrayShape, v.Line, "%s: Logix arrays start at 0, this one starts at %d; declare ARRAY [0..%d]", v.Name, lo, hi-lo)
 	case init != "":
 		w.diagRule(ruleArrayInit, v.Line, "%s: array initializers are not in the v1 subset; the array downloads as zeros, set values from logic or the HMI", v.Name)
-	case scalarTypes[elem] == "":
-		w.diagRule(ruleType, v.Line, "%s: an array of %s is not in the FBD writer's subset; arrays of BOOL, SINT, INT, DINT, REAL and LREAL are", v.Name, m[4])
 	case elem == "BOOL" && (hi+1)%32 != 0:
 		w.diagRule(ruleArrayShape, v.Line, "%s: a Logix BOOL array's size must be a multiple of 32; declare ARRAY [0..%d] OF BOOL", v.Name, ((hi+1)/32+1)*32-1)
-	default:
+	case scalarTypes[elem] != "":
 		w.addTag(v.Name, scalarTypes[elem], scope).dim = hi + 1
+	default:
+		// An array of a structure: the controller has the type.
+		w.addTag(v.Name, m[4], scope).dim = hi + 1
 	}
 }
 
@@ -640,20 +646,6 @@ func (w *fbdWriter) feedback(e *fbd.Edge) bool {
 	}
 	from := w.nodes[e.From]
 	return from == nil || from.Kind != "coil"
-}
-
-// typeOf is a declared variable's elementary type, "" when it has none
-// here (a member, an undeclared tag).
-func (w *fbdWriter) typeOf(name string) string {
-	v, ok := w.vars[strings.ToLower(name)]
-	if !ok {
-		return ""
-	}
-	t := strings.ToUpper(strings.TrimSpace(v.Type))
-	if elementary[t] {
-		return t
-	}
-	return ""
 }
 
 // storedLiteral is the literal chip an edge comes from when the layout
@@ -1399,7 +1391,11 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string) {
 			continue
 		}
 		if t.dim > 0 {
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d" Radix="%s" Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), t.dim, radixOrDecimal(t.dataType))
+			radix := ""
+			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
+				radix = fmt.Sprintf(` Radix="%s"`, radixOrDecimal(t.dataType))
+			}
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), t.dim, radix)
 			continue
 		}
 		if t.data == nil {
