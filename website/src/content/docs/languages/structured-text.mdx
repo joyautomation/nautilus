@@ -95,6 +95,17 @@ resolve identically: both name a tag in the store. A declared initial value
 start in the source: `:=` on a `VAR_GLOBAL` or `VAR_EXTERNAL` is a compile
 error, and the tag's `init:` in the manifest sets it instead.
 
+A function block instance or a `STRUCT` can start member by member, IEC
+61131-3's structured initialization: `t : TON := (PT := T#5S);` is a timer
+whose preset is 5 s when a call does not bind `PT`, `latch : SR := (Q1 :=
+TRUE);` a latch that starts set, `p : Point := (X := 1.5);` a structure
+whose `Y` stays at its own initial value. An instance takes its inputs and
+outputs this way, not its internals; a member of a structure may be
+initialized the same way in turn (`(A := (X := 1.5))`), changing only
+what it names. Like any initial value it is where an instance starts: an
+online edit that adds or changes one keeps the running instance's values,
+and the new initializer takes effect at the next cold start or download.
+
 `VAR_TEMP` is scratch for one execution: it starts every scan of a program,
 and every call of a function block or function, at its initial value (or
 zero), never at what the last one left. `VAR CONSTANT` is a named value,

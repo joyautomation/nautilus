@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const uploadedL5X = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Line"/></RSLogix5000Content>`
+
+// deletes lists the agent files a run deleted.
+func (f *fakeLogixd) deletes() []string {
+	var out []string
+	for _, s := range f.seen {
+		if p, ok := strings.CutPrefix(s, "DELETE /v1/files/"); ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// upload -o writes what the controller holds, uploaded from the comm path
+// it was given, and leaves nothing on the agent.
+func TestLogixUploadWritesTheControllersL5X(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	out := filepath.Join(t.TempDir(), "line.L5X")
+	_, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "-o", out})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil || string(raw) != uploadedL5X {
+		t.Fatalf("wrote %q (%v)", raw, err)
+	}
+	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
+		t.Errorf("uploaded from %v", got)
+	}
+	if got, _ := f.convert["detailedL5x"].(bool); got {
+		t.Error("asked for a detailed export without --detailed")
+	}
+	if d := f.deletes(); len(d) != 2 || !strings.HasSuffix(d[0], "/controller.ACD") || !strings.HasSuffix(d[1], "/controller.L5X") {
+		t.Errorf("deleted %v on the agent, want the run's ACD and L5X", d)
+	}
+}
+
+// Without -o the L5X goes to stdout, and nothing else does: a pipe gets
+// the file and only the file.
+func TestLogixUploadWritesStdoutByDefault(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	var code int
+	got := captureStdout(t, func() int {
+		_, code = captureStderr(t, func() int {
+			return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "--detailed"})
+		})
+		return code
+	})
+	if code != 0 || got != uploadedL5X {
+		t.Fatalf("exit %d, stdout %q", code, got)
+	}
+	if got, _ := f.convert["detailedL5x"].(bool); !got {
+		t.Error("--detailed did not ask for a detailed export")
+	}
+}
+
+// With no controller named, upload refuses before asking the agent
+// anything; given a project, it uses the project's comm path and refuses
+// a --comm-path that names another controller.
+func TestLogixUploadNamesItsController(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+
+	if _, code := captureStderr(t, func() int { return runLogixUpload([]string{"--agent", url}) }); code != 2 {
+		t.Errorf("no --comm-path: exit %d, want 2", code)
+	}
+	if len(f.seen) != 0 {
+		t.Errorf("asked the agent %v with no controller named", f.seen)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\192.0.2.10\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--comm-path", `AB_ETH-1\192.0.2.99`, dir})
+	})
+	if code != 2 || !strings.Contains(msg, "not the project's") {
+		t.Errorf("a --comm-path the project does not name: exit %d, %q", code, msg)
+	}
+	if len(f.seen) != 0 {
+		t.Errorf("asked the agent %v for a refused upload", f.seen)
+	}
+
+	out := filepath.Join(t.TempDir(), "line.L5X")
+	// No --agent: the project's target.logix.agent is the fake.
+	if _, code := captureStderr(t, func() int { return runLogixUpload([]string{"-o", out, dir}) }); code != 0 {
+		t.Fatalf("upload of the project's controller: exit %d", code)
+	}
+	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
+		t.Errorf("uploaded from %v, want the project's comm path", got)
+	}
+}
+
+// getL5X polls GET /api/logix/l5x until the upload behind it is done.
+func getL5X(t *testing.T, base string) (int, string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		res, err := http.Get(base + "/api/logix/l5x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusServiceUnavailable || time.Now().After(deadline) {
+			return res.StatusCode, string(b)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// `naut logix serve --comm-path` with no project serves the controller's
+// project, uploaded through the agent, and still deploys nothing.
+func TestLogixServeUploadsWithoutAProject(t *testing.T) {
+	host, port, _ := emulateSpec(t, moduleIOController())
+	f, agent, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	t.Setenv("NAUTILUS_TOKEN", "")
+	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms",
+		"--comm-path", `AB_ETH-1\192.0.2.10`, "--agent", agent)
+	defer stopServers(t)
+
+	if code, body := getL5X(t, base); code != 200 || body != uploadedL5X {
+		t.Fatalf("GET /api/logix/l5x: %d %q", code, body)
+	}
+	raw, _ := json.Marshal(map[string]any{"mode": "online", "source": fillLadder})
+	res, err := http.Post(base+"/api/logix/deploy", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode == 200 || !strings.Contains(string(b), "--project") {
+		t.Errorf("a deploy on an upload-only serve: %d %s", res.StatusCode, b)
+	}
+}
+
+// With --project, the upload is from the project's controller; a
+// --comm-path naming another is refused before anything is reached.
+func TestLogixServeUploadsFromTheProjectsController(t *testing.T) {
+	host, port, _ := emulateSpec(t, moduleIOController())
+	f, agent, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	t.Setenv("NAUTILUS_TOKEN", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, "    comm-path: AB_ETH-1\\192.0.2.10\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg, code := captureStderr(t, func() int {
+		return runLogixServe([]string{"--host", host, "--port", port, "--project", dir, "--comm-path", `AB_ETH-1\192.0.2.99`})
+	})
+	if code != 2 || !strings.Contains(msg, "not the project's") {
+		t.Errorf("a --comm-path the project does not name: exit %d, %q", code, msg)
+	}
+
+	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms", "--project", dir)
+	defer stopServers(t)
+	if code, body := getL5X(t, base); code != 200 || body != uploadedL5X {
+		t.Fatalf("GET /api/logix/l5x: %d %q", code, body)
+	}
+	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
+		t.Errorf("uploaded from %v, want the project's comm path", got)
+	}
+}

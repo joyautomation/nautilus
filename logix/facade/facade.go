@@ -64,6 +64,10 @@ type Options struct {
 	// source, PUT deploys an online edit. Without it the endpoints say
 	// the program lives in Logix Designer.
 	Program *ProgramPlane
+	// L5X, when set, answers GET /api/logix/l5x with the controller's
+	// project uploaded through logixd (l5x.go). It needs no Program: a
+	// controller with no nautilus project behind it can still be viewed.
+	L5X *L5XSource
 }
 
 // Facade is a running Logix-backed nautilus API.
@@ -76,6 +80,10 @@ type Facade struct {
 	w       *writer
 	skipped []string
 	prog    *programPlane
+	l5x     *l5xCache
+	// stop ends the facade's own background work (an upload under way)
+	// when Run returns.
+	stop context.CancelFunc
 }
 
 // emptyProgram is the runtime's program: the controller runs the logic.
@@ -127,14 +135,24 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		return nil, err
 	}
 
-	f := &Facade{opts: o, log: o.Log, drv: drv, rt: rt, skipped: gen.Skipped}
+	f := &Facade{opts: o, log: o.Log, drv: drv, rt: rt, skipped: gen.Skipped, stop: func() {}}
 	f.w = newWriter(o, m)
 	sopts := o.Server
 	sopts.TagWriter = f.w.write
 	sopts.Drivers = f.driverStatus
 	f.srv = server.New(rt, sopts)
+	if o.L5X != nil {
+		// Not New's ctx: the serve cancels that once the browse is done.
+		var bg context.Context
+		bg, f.stop = context.WithCancel(context.Background())
+		f.l5x = newL5XCache(bg, *o.L5X)
+	}
 	if o.Program != nil {
 		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }}
+		if f.l5x != nil {
+			// The copy no longer shows what runs.
+			f.prog.deployed = func() { f.l5x.refresh() }
+		}
 	}
 	return f, nil
 }
@@ -157,6 +175,7 @@ func (f *Facade) Skipped() []string { return f.skipped }
 
 // Run polls the controller and serves frames until ctx is cancelled.
 func (f *Facade) Run(ctx context.Context) {
+	defer f.stop()
 	f.drv.Start(ctx)
 	defer f.drv.Stop()
 	defer f.w.close()
@@ -178,6 +197,14 @@ func (f *Facade) Handler() http.Handler {
 		mux.HandleFunc("GET /api/program", programGone)
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", nil, programLocked))
 		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", nil, noProject))
+	}
+	if f.l5x != nil {
+		// The GET is a read: the server's read gate (GuardHost) decides it.
+		mux.HandleFunc("GET /api/logix/l5x", f.l5x.get)
+		mux.HandleFunc("POST /api/logix/l5x/refresh", f.l5x.refreshRoute(func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }))
+	} else {
+		mux.HandleFunc("GET /api/logix/l5x", noL5X)
+		mux.HandleFunc("POST /api/logix/l5x/refresh", noL5X)
 	}
 	mux.HandleFunc("GET /api/program/history", programGone)
 	mux.Handle("POST /api/program/rollback", f.srv.Audited("program.rollback", nil, programLocked))
