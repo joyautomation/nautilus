@@ -485,3 +485,67 @@ END_PROGRAM`
 		t.Errorf("WriteProgram: %v, want the whole-program refusal", err)
 	}
 }
+
+// A coil read back (a seal-in: Run := OR(Start, Run)) is a read of the
+// tag, an IRef on a plain wire; a FeedbackWire is only for an output read
+// before its block runs.
+func TestFBDSealInReadsTheTag(t *testing.T) {
+	f, diags := writeFBD(t, `PROGRAM P
+VAR_EXTERNAL Start : BOOL; Stop : BOOL; Run : BOOL; END_VAR
+FBD
+  Run := AND(OR(Start, Run), NOT Stop)
+END_FBD
+END_PROGRAM`)
+	if diags != nil {
+		t.Fatal(diags)
+	}
+	sh := onlySheet(t, f)
+	byID := map[string]l5x.FBDElement{}
+	for _, el := range sh.Elements {
+		byID[el.ID] = el
+	}
+	found := false
+	for _, w := range sh.Wires {
+		if from := byID[w.FromID]; from.Kind == "IRef" && from.Operand == "Run" {
+			found = true
+			if w.Feedback {
+				t.Errorf("the read of Run is a FeedbackWire; Logix reads the tag on a plain wire")
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no IRef of Run feeds the OR")
+	}
+}
+
+// The conversions the import writes for what Logix does at a pin are
+// dropped: X_TO_Y into a coil or pin of type Y, a preset's
+// TO_TIME(X_TO_DINT(x)). One to another type than the pin's is refused.
+func TestFBDConversionsAtThePin(t *testing.T) {
+	for _, body := range []string{
+		"I := DINT_TO_INT(N)",
+		"Q := DINT_TO_REAL(N)",
+		"N := REAL_TO_DINT(L)",
+		"t(IN := B, PT := TO_TIME(REAL_TO_DINT(L)))\n  B2 := t.Q",
+		"Hi := GT(DINT_TO_REAL(N), L)",
+	} {
+		if _, diags := writeFBD(t, `PROGRAM P
+VAR_EXTERNAL L : REAL; N : DINT; I : INT; Q : REAL; B : BOOL; B2 : BOOL; Hi : BOOL; END_VAR
+VAR t : TON; END_VAR
+FBD
+  `+body+`
+END_FBD
+END_PROGRAM`); diags != nil {
+			t.Errorf("%s: refused %v", body, diags)
+		}
+	}
+	_, diags := writeFBD(t, `PROGRAM P
+VAR_EXTERNAL N : DINT; I : INT; Q : REAL; END_VAR
+FBD
+  Q := INT_TO_DINT(I)
+END_FBD
+END_PROGRAM`)
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "INT_TO_DINT into a REAL pin") {
+		t.Errorf("INT_TO_DINT into a REAL coil: %v, want it refused", diags)
+	}
+}

@@ -476,9 +476,9 @@ func (w *fbdWriter) connect() {
 				if to == nil {
 					continue
 				}
-				s, ok := w.source(e, w.page(n.Net), "")
+				s, ok := w.source(e, w.page(n.Net), w.typeOf(n.Label))
 				if ok {
-					w.line(w.page(n.Net), s, to, "", e.Feedback)
+					w.line(w.page(n.Net), s, to, "", w.feedback(e))
 				}
 			}
 		case "block", "fb":
@@ -508,10 +508,35 @@ func (w *fbdWriter) connect() {
 					continue
 				}
 				to.visible[pin] = true
-				w.line(p, s, to, pin, e.Feedback)
+				w.line(p, s, to, pin, w.feedback(e))
 			}
 		}
 	}
+}
+
+// feedback reports a line Logix draws as a FeedbackWire: an output read
+// before its block runs. A coil read back (a tag the routine writes,
+// read on another line) is a plain read of the tag's IRef.
+func (w *fbdWriter) feedback(e *fbd.Edge) bool {
+	if !e.Feedback {
+		return false
+	}
+	from := w.nodes[e.From]
+	return from == nil || from.Kind != "coil"
+}
+
+// typeOf is a declared variable's elementary type, "" when it has none
+// here (a member, an undeclared tag).
+func (w *fbdWriter) typeOf(name string) string {
+	v, ok := w.vars[strings.ToLower(name)]
+	if !ok {
+		return ""
+	}
+	t := strings.ToUpper(strings.TrimSpace(v.Type))
+	if elementary[t] {
+		return t
+	}
+	return ""
 }
 
 // storedLiteral is the literal chip an edge comes from when the layout
@@ -593,24 +618,29 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 		if len(ins) != 1 {
 			return src{}, false
 		}
-		if isConversion(w.nodes[ins[0].From]) {
-			// Two conversions (a truncating REAL_TO_DINT, then back to
-			// REAL): Logix converts once, at the pin, and would lose the
-			// truncation.
-			w.diag(from.Line, "%s of %s: Logix FBD converts only at a pin, once; write this conversion another way", from.Label, w.nodes[ins[0].From].Label)
-			return src{}, false
-		}
 		if !w.convertsAtPin(from, ins[0], pinType) {
 			return src{}, false
 		}
+		innerType := ""
+		if inner := w.nodes[ins[0].From]; isConversion(inner) {
+			// Two conversions: only a preset's TO_TIME(X_TO_DINT(x)),
+			// the import's form of a value into PRE. Another chain (a
+			// truncating REAL_TO_DINT, then back to REAL) Logix would
+			// make once, at the pin, losing the truncation.
+			if strings.ToUpper(from.Label) != "TO_TIME" || !strings.HasSuffix(strings.ToUpper(inner.Label), "_TO_DINT") {
+				w.diag(from.Line, "%s of %s: Logix FBD converts only at a pin, once; write this conversion another way", from.Label, inner.Label)
+				return src{}, false
+			}
+			innerType = "DINT"
+		}
 		inner := *ins[0]
 		inner.Negated = inner.Negated != e.Negated
-		return w.source(&inner, p, "") // converted: the pin takes it
+		return w.source(&inner, p, innerType)
 	}
 	var s src
 	switch from.Kind {
 	case "input":
-		if pinType == "REAL" && from.Src == nil {
+		if to := w.nodes[e.To]; pinType == "REAL" && from.Src == nil && to != nil && to.Kind == "block" {
 			w.realPin(from, e)
 		}
 		s = src{el: w.chip(from, p)}
@@ -656,27 +686,34 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	return w.bnot(e, s, p), true
 }
 
+// elementary are the types the import converts between at a pin.
+var elementary = map[string]bool{"BOOL": true, "SINT": true, "INT": true, "DINT": true, "REAL": true, "LREAL": true}
+
 // convertsAtPin reports whether Logix makes the conversion n itself at
-// the pin it feeds: a number into a REAL pin, a REAL into a DINT or INT
-// tag (an ORef), a preset into a TONR's PRE, a timer's ET read as ACC.
-// Any other is refused: written without it, Logix would compute
-// something else.
+// the pin it feeds, the shapes the import writes for that: X_TO_Y into a
+// pin, coil or parameter of type Y (pinType "" when the type is not
+// known here, an Add-On Instruction's parameter), TO_TIME into a timer's
+// preset, a timer's ET read as ACC. Any other is refused: written
+// without it, Logix would compute something else.
 func (w *fbdWriter) convertsAtPin(n *fbd.Node, in *fbd.Edge, pinType string) bool {
 	fn := strings.ToUpper(n.Label)
 	from := w.nodes[in.From]
+	if x, y, ok := strings.Cut(fn, "_TO_"); ok && elementary[x] && elementary[y] && (pinType == "" || pinType == y) {
+		return true
+	}
 	switch {
-	case strings.HasSuffix(fn, "_TO_REAL") && (pinType == "REAL" || pinType == ""):
-		return true
-	case strings.HasPrefix(fn, "REAL_TO_") && pinType == "":
-		return true
-	case (fn == "TO_TIME" || strings.HasSuffix(fn, "_TO_TIME")) && pinType == "DINT":
+	case fn == "TO_TIME" && pinType == "DINT":
 		return true
 	case fn == "TIME_TO_DINT" && from != nil && from.Kind == "fb" && strings.EqualFold(in.FromPin, "ET"):
 		return true
 	case fn == "TIME_TO_DINT" && from != nil && from.Kind == "input" && strings.HasSuffix(strings.ToUpper(from.Label), ".ET"):
 		return true
 	}
-	w.diag(n.Line, "%s: Logix FBD converts only at a pin (a number into a REAL input, a REAL into an integer tag, a timer preset); write this conversion another way", n.Label)
+	what := "a pin of that type"
+	if pinType != "" {
+		what = "a " + pinType + " pin"
+	}
+	w.diag(n.Line, "%s into %s: Logix FBD converts only at a pin, to the pin's own type (a number into a REAL input, a REAL into an integer tag, a timer preset); write this conversion another way", n.Label, what)
 	return false
 }
 
