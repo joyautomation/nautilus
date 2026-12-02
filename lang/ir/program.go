@@ -121,7 +121,10 @@ func NewFrame(prog *Program) *Frame {
 	slots := make([]Value, len(prog.Slots))
 	for i, sl := range prog.Slots {
 		if sl.Init.Kind != TypeVoid {
-			slots[i] = sl.Init
+			// A copy: an aggregate or an instance is mutated in place as
+			// the program runs, and a frame must not run on the program's
+			// own initial value (nor on another frame's).
+			slots[i] = CopyValue(sl.Init)
 		} else {
 			slots[i] = Zero(sl.Type)
 		}
