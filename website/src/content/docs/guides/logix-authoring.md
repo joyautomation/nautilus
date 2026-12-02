@@ -324,7 +324,9 @@ One exception: the editor draws one box per tag in a network, so where
 Studio reads a tag through two IRefs in one network (or writes it through
 two ORefs), the first one's position is kept and the other's wire is drawn
 on it. The logic is the same, but the drawing is not, so the import's
-report names each one (`layout-merged`).
+report names each one (`layout-merged`), and the file carries a
+`(* @logix-merged … *)` line saying so, for whatever writes the routine
+back later.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that

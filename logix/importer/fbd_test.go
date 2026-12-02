@@ -856,6 +856,9 @@ func TestFBDLayoutFanOutKeepsOnePosition(t *testing.T) {
 	if r := lineLogic(t, p); r.LayoutMerged != 0 {
 		t.Errorf("LayoutMerged = %d on a routine whose every element has its chip", r.LayoutMerged)
 	}
+	if strings.Contains(src, "@logix-merged") {
+		t.Errorf("a @logix-merged line on a routine with nothing merged:\n%s", src)
+	}
 	for _, n := range p.Notes {
 		if n.Reason == "layout-merged" {
 			t.Errorf("unexpected note %s", n)
@@ -893,6 +896,34 @@ func TestFBDLayoutReportsAMergedIRef(t *testing.T) {
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], "IRef Permit at 60,200 is drawn on the one at 60,900") {
 		t.Errorf("layout-merged notes %q", notes)
+	}
+	// The loss is on disk too, for a write-back that runs against the
+	// files later: a writer-owned line the file still parses with, which
+	// no layout edit touches.
+	markerLine := 0
+	for i, l := range strings.Split(src, "\n") {
+		if strings.HasPrefix(l, "(* @logix-merged 1 wire(s) ") && strings.HasSuffix(l, "*)") {
+			markerLine = i + 1
+		}
+	}
+	if markerLine == 0 {
+		t.Fatalf("no @logix-merged line for the merged wire:\n%s", src)
+	}
+	x, y := 10, 10
+	for _, op := range []fbd.EditOp{
+		{Type: "setLayout", Node: "c:Line_Differ", X: &x, Y: &y},
+		{Type: "clearLayout", Node: "f:StartDelay"},
+		{Type: "clearLayout"},
+	} {
+		edits, err := fbd.ApplyEdit(src, op)
+		if err != nil {
+			t.Fatalf("%s: %v", op.Type, err)
+		}
+		for _, e := range edits {
+			if e.Line <= markerLine && markerLine <= e.EndLine {
+				t.Errorf("%s %s edits lines %d-%d, over the @logix-merged line %d", op.Type, op.Node, e.Line, e.EndLine, markerLine)
+			}
+		}
 	}
 }
 
