@@ -17,6 +17,8 @@
 //     anyone holding the token could name any. Reads, and an agent bound to
 //     loopback, keep the old behaviour (an empty list allows everything).
 
+using System.Net;
+
 namespace Logixd;
 
 public enum ControllerAccess
@@ -45,8 +47,55 @@ public sealed class CommGuard
     public IReadOnlyList<string> Allowlist => _allow;
 
     /// <summary>
-    /// The one spelling both checks compare. Comm paths are case-insensitive
-    /// to the SDK; surrounding blanks and a trailing separator are noise.
+    /// Why LOGIXD_COMM_ALLOW as set cannot be used, or null. A variable that
+    /// is set but names nothing (",", "\\") would silently mean "no list",
+    /// which on loopback is allow-all: the operator meant a list, so the
+    /// agent refuses to start instead.
+    /// </summary>
+    public static string? ConfigError(string? env) =>
+        !string.IsNullOrWhiteSpace(env) && Parse(env).Select(Normalize).All(p => p.Length == 0)
+            ? $"LOGIXD_COMM_ALLOW is set ('{env}') but names no comm path. Name the controllers this agent may " +
+              "reach (comma-separated), or unset it."
+            : null;
+
+    /// <summary>
+    /// Is every address in LOGIXD_ADDR (Kestrel's ';'-separated URL list)
+    /// loopback? Only the host "localhost" and loopback IP literals count;
+    /// any other name, a wildcard (*, +, 0.0.0.0) or anything unparsable is
+    /// routable, because Kestrel binds every interface for those.
+    /// </summary>
+    public static bool IsLoopbackBind(string? urls)
+    {
+        var parts = (urls ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0) return false;
+        foreach (var u in parts)
+        {
+            if (!Uri.TryCreate(u, UriKind.Absolute, out var uri)) return false;
+            var host = uri.Host.Trim('[', ']');
+            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) continue;
+            if (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The SDK's connected state (Unknown|Offline|Connected|Online) by name.
+    /// Only exactly Offline is offline: Unknown counts as online (fail closed).
+    /// </summary>
+    public static bool IsOffline(string? connectedState) => connectedState == "Offline";
+
+    /// <summary>
+    /// Does a tag get/set in this SDK OperationMode (by name) go to the
+    /// controller? Anything but exactly Offline does (the SDK goes online for
+    /// an Online call on an offline project).
+    /// </summary>
+    public static bool ReachesController(string? operationMode) => operationMode != "Offline";
+
+    /// <summary>
+    /// The one spelling both checks compare: case-insensitive, as the
+    /// set-path check always was; surrounding blanks and a trailing
+    /// separator are noise.
     /// </summary>
     public static string Normalize(string? path) => (path ?? "").Trim().TrimEnd('\\', '/');
 
@@ -65,14 +114,16 @@ public sealed class CommGuard
         if (_allow.Length == 0)
         {
             if (_loopbackBind || access == ControllerAccess.Read) return null;
-            var example = Normalize(path) is { Length: > 0 } p ? p : "<comm path>";
+            // No example taken from the request: the stored path is the
+            // caller's choice, and pasting it in would bless whatever they named.
             return "this agent has no LOGIXD_COMM_ALLOW and listens on a routable address, so it refuses " +
                    "to change a controller: nobody has named the controllers it may write to. Set " +
-                   $"LOGIXD_COMM_ALLOW={example} (comma-separated for more than one) and restart logixd.";
+                   "LOGIXD_COMM_ALLOW to the comm path of each controller this agent should write to " +
+                   "(comma-separated) and restart logixd (install.ps1 -CommAllow).";
         }
         if (Normalize(path).Length == 0)
-            return "the project names no controller (its comm path is empty). Set one that is in this " +
-                   "agent's allowlist with POST /v1/sessions/{id}/comm-path.";
+            return "the comm path is empty (the project names no controller, or the request gave none). " +
+                   $"This agent may reach: {string.Join(", ", _allow)}.";
         if (!InList(path))
             return $"comm path '{Normalize(path)}' is not in this agent's allowlist ({string.Join(", ", _allow)}). " +
                    "The allowlist is agent-side config (LOGIXD_COMM_ALLOW), not a request parameter; a project " +

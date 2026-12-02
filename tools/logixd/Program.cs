@@ -148,7 +148,13 @@ builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
 var addr = Environment.GetEnvironmentVariable("LOGIXD_ADDR") ?? "http://127.0.0.1:8188";
 var token = Environment.GetEnvironmentVariable("LOGIXD_TOKEN");
 // The controllers this agent may reach (CommGuard.cs, #1639).
-var commGuard = new CommGuard(CommGuard.Parse(Environment.GetEnvironmentVariable("LOGIXD_COMM_ALLOW")), Loopback(addr));
+var commAllowEnv = Environment.GetEnvironmentVariable("LOGIXD_COMM_ALLOW");
+if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)
+{
+    Console.Error.WriteLine("logixd: " + badAllow);
+    return 2;
+}
+var commGuard = new CommGuard(CommGuard.Parse(commAllowEnv), Loopback(addr));
 var idleMinutes = int.TryParse(Environment.GetEnvironmentVariable("LOGIXD_IDLE_MINUTES"), out var im) ? im : 30;
 // Every path this agent reads or writes on behalf of a caller lives under
 // one root. A remote caller has to get an L5X TO the machine before it can
@@ -158,6 +164,14 @@ var idleMinutes = int.TryParse(Environment.GetEnvironmentVariable("LOGIXD_IDLE_M
 var workDir = Path.GetFullPath(Environment.GetEnvironmentVariable("LOGIXD_WORKDIR") ?? @"C:\logixd-work");
 Directory.CreateDirectory(workDir);
 
+// Kestrel endpoint configuration (Kestrel__Endpoints__* in the environment,
+// or appsettings) would override UseUrls, and the loopback decisions below
+// would be made about an address the agent is not listening on.
+if (builder.Configuration.GetSection("Kestrel:Endpoints").Exists())
+{
+    Console.Error.WriteLine("logixd: Kestrel endpoint configuration is set; logixd listens only on LOGIXD_ADDR. Remove it.");
+    return 2;
+}
 builder.WebHost.UseUrls(addr);
 var app = builder.Build();
 
@@ -192,8 +206,9 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-static bool Loopback(string url) =>
-    url.Contains("127.0.0.1") || url.Contains("localhost") || url.Contains("[::1]");
+// Every URL in LOGIXD_ADDR is loopback (CommGuard.IsLoopbackBind: a name
+// containing "localhost", or a list with one loopback URL, is not).
+static bool Loopback(string url) => CommGuard.IsLoopbackBind(url);
 
 // Ok wraps a result with the SDK events that produced it.
 static IResult Ok(object? data, CollectingLogger? log) =>
@@ -248,7 +263,7 @@ async Task GuardController(Session s, ControllerAccess access, CancellationToken
 // An online-capable call touches the controller only on a session that is
 // not plainly offline (Unknown counts as online: fail closed).
 async Task<bool> NotOffline(Session s, CancellationToken ct) =>
-    (await s.Project.ReadConnectedStateAsync(ct)).ToString() != "Offline";
+    !CommGuard.IsOffline((await s.Project.ReadConnectedStateAsync(ct)).ToString());
 
 static IResult Forbidden(string why) =>
     Results.Json(new { ok = false, error = new { kind = "forbidden", message = why, fatal = false } },
@@ -532,6 +547,10 @@ app.MapPost("/v1/sessions/{id}/partial-import", async (string id, PartialImportR
     await WithSession(id, async s =>
     {
         var collision = ParseEnum(req.Collision, LogixProject.ImportCollisionOptions.OverwriteOnColl);
+        // Documented offline-only, but that documentation was wrong once
+        // about online imports (logix-sdk-api.md §9): on a session that is
+        // online, treat it as a controller write like the other two.
+        if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
         await s.Project.PartialImportFromXmlFileAsync(req.XPath, Resolve(req.File), collision, req.ContinueOnErrors, ct);
         return new { xpath = req.XPath, file = req.File, collision = collision.ToString() };
     }, ct));
@@ -690,7 +709,7 @@ app.MapPost("/v1/sessions/{id}/tag/get", async (string id, TagGetReq req, Cancel
     {
         var mode = ParseEnum(req.Mode, LogixProject.OperationMode.Offline);
         // Online, the SDK goes to the controller (and goes online for you).
-        if (mode != LogixProject.OperationMode.Offline) await GuardController(s, ControllerAccess.Read, ct);
+        if (CommGuard.ReachesController(mode.ToString())) await GuardController(s, ControllerAccess.Read, ct);
         object? value = req.Type?.ToUpperInvariant() switch
         {
             "BOOL" => await s.Project.GetTagValueBOOLAsync(req.TagPath, mode),
@@ -714,7 +733,7 @@ app.MapPost("/v1/sessions/{id}/tag/set", async (string id, TagSetReq req, Cancel
     await WithSession(id, async s =>
     {
         var mode = ParseEnum(req.Mode, LogixProject.OperationMode.Offline);
-        if (mode != LogixProject.OperationMode.Offline) await GuardController(s, ControllerAccess.Write, ct);
+        if (CommGuard.ReachesController(mode.ToString())) await GuardController(s, ControllerAccess.Write, ct);
         var v = req.Value;
         switch (req.Type?.ToUpperInvariant())
         {

@@ -224,7 +224,7 @@ func runLogixAgent(args []string) int {
 	if len(h.CommAllowlist) > 0 {
 		fmt.Printf("comm-path allowlist: %s\n", strings.Join(h.CommAllowlist, ", "))
 	} else {
-		fmt.Println("comm-path allowlist: (empty — any path is accepted; set LOGIXD_COMM_ALLOW)")
+		fmt.Println("comm-path allowlist: (empty — a loopback agent accepts any path; one on a routable address refuses controller writes; set LOGIXD_COMM_ALLOW)")
 	}
 	if wd, err := c.WorkDir(ctx); err == nil {
 		fmt.Printf("work directory: %s\n", wd)

@@ -262,7 +262,17 @@ that never landed.
   controller keeps that controller's path, and `/online`, `/mode`,
   `/download`, the online imports and online tag access refuse it (403
   `forbidden`) before the SDK is called. A routable bind with an empty list
-  refuses controller writes, naming the variable to set.
+  refuses controller writes, naming the variable to set (`install.ps1
+  -CommAllow`). "Routable" means any URL in `LOGIXD_ADDR` that is not
+  `localhost` or a loopback IP; a set-but-empty list (`","`) and Kestrel
+  endpoint configuration are refused at startup. A loopback agent reached
+  through a tunnel counts as loopback, so it accepts writes to any
+  controller with an empty list: set the list there too.
+  Not covered: opening an **ACD** (any endpoint that opens one, `/convert`
+  included) makes the SDK send one CIP ListIdentity datagram (UDP 44818) to
+  the controller in its stored comm path, before logixd can read that path.
+  It reads nothing and writes nothing; opening an L5X sends nothing
+  (measured on Echo, #1639).
 - The file sandbox compares the *fully resolved* path against the root, so
   traversal and absolute paths are rejected rather than string-matched.
 - `download` never changes the controller mode unless explicitly asked

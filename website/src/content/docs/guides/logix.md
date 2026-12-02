@@ -426,7 +426,11 @@ To check the controller still matches your repo, use `naut logix drift`
   the agent refuses to start without one.
 - `LOGIXD_COMM_ALLOW` is agent-side configuration, never a request
   parameter: a pipeline cannot name a controller the operator has not
-  blessed.
+  blessed. It covers the controller a project was uploaded from too: a
+  project opened on the agent cannot go online to, change the mode of,
+  download to or online-edit a controller outside the list. An agent on a
+  routable address with no list refuses controller writes until it is set
+  (`install.ps1 -CommAllow`).
 - Every path the agent touches is confined to `LOGIXD_WORKDIR`, compared
   after full resolution so traversal is rejected rather than string-matched.
 - `download` never changes the controller mode unless explicitly asked.
