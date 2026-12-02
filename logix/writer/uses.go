@@ -223,16 +223,14 @@ func (lw *lowered) declareUnnamed() {
 	}
 }
 
-// checkControllerScoped refuses an Options.ControllerScoped name that is
-// not a program VAR: a controller tag already, or nothing at all, is a
-// stale target.logix.controller-scoped entry, never silently ignored.
+// checkControllerScoped refuses an Options.ControllerScoped name this
+// program declares other than VAR (a controller tag already): a stale
+// target.logix.controller-scoped entry. A name it does not declare is
+// left alone: the list is the project's (an import writes one for every
+// routine, each its own file), so it is another routine's (#1665).
 func (lw *lowered) checkControllerScoped() {
 	for _, name := range lw.opts.ControllerScoped {
-		v, ok := lw.vars[strings.ToLower(name)]
-		switch {
-		case !ok:
-			lw.diag(ruleVarSection, 0, "", "target.logix.controller-scoped names %s, which program %s does not declare; declare it VAR or remove the entry", name, lw.opts.Program)
-		case !strings.EqualFold(v.Section, "VAR"):
+		if v, ok := lw.vars[strings.ToLower(name)]; ok && !strings.EqualFold(v.Section, "VAR") {
 			lw.diag(ruleVarSection, v.Line, "", "target.logix.controller-scoped names %s, which is %s, not a VAR: only a program variable moves to controller scope; remove the entry", name, v.Section)
 		}
 	}

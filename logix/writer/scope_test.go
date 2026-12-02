@@ -140,8 +140,9 @@ END_PROGRAM
 	}
 }
 
-// A controller-scoped entry that names no program VAR is a stale manifest
-// entry: refused by name, never ignored.
+// A controller-scoped entry this program declares other than VAR is a
+// stale manifest entry: refused by name. One it does not declare (Gone) is
+// another routine's: the list is the project's (#1665).
 func TestControllerScopedRefusesWhatIsNotAProgramVar(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nVAR\n  T1 : TON;\nEND_VAR\nLD\n  RUNG r Run T1:TON(PT := T#1S)\nEND_LD\nEND_PROGRAM\n"
 	_, diags, err := Write(src, Options{ControllerScoped: []string{"T1", "Run", "Gone"}})
@@ -153,7 +154,7 @@ func TestControllerScopedRefusesWhatIsNotAProgramVar(t *testing.T) {
 		got = append(got, d.Message)
 	}
 	all := strings.Join(got, "\n")
-	if len(diags) != 2 || !strings.Contains(all, "names Run, which is VAR_EXTERNAL") || !strings.Contains(all, "names Gone, which program P does not declare") {
+	if len(diags) != 1 || !strings.Contains(all, "names Run, which is VAR_EXTERNAL") {
 		t.Errorf("diags:\n%s", all)
 	}
 }
@@ -192,5 +193,20 @@ func TestControllerScopedAOIInstance(t *testing.T) {
 	}
 	if ctrl == nil || ctrl.DataType != "MotorStarter" || ctrl.Description != "P-101 starter" || prog != nil {
 		t.Errorf("m101: controller %+v, program %+v", ctrl, prog)
+	}
+}
+
+// An imported project's controller-scoped list names tags of every routine;
+// a routine that does not declare one writes as if the list did not name it
+// (#1665: every other routine was refused).
+func TestControllerScopedEntryOfAnotherRoutine(t *testing.T) {
+	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\n  Lamp : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Lamp )\nEND_LD\nEND_PROGRAM\n"
+	_, diags, err := Write(src, Options{ControllerScoped: []string{"LevelScale"}})
+	if err != nil || len(diags) != 0 {
+		t.Fatalf("diags %v, err %v: an entry the routine does not declare refused it", diags, err)
+	}
+	_, diags, err = WriteST("PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\n  Lamp : BOOL;\nEND_VAR\nLamp := Run;\nEND_PROGRAM\n", Options{ControllerScoped: []string{"LevelScale"}})
+	if err != nil || len(diags) != 0 {
+		t.Fatalf("ST: diags %v, err %v: an entry the routine does not declare refused it", diags, err)
 	}
 }
