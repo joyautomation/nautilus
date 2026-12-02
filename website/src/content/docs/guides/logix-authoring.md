@@ -110,8 +110,10 @@ touches your routine; `naut test --target logix` waits on it.
 ## What the target accepts
 
 The Logix target takes **one task running one ladder (`.ld`) or
-structured text (`.st`) program**, plus the libraries it uses. FBD and SFC
-programs are not in the subset.
+structured text (`.st`) program**, plus the libraries it uses. An FBD
+program (`.fbd`) is written routine by routine, as an online edit of the
+routine (see below); downloading one as a whole program, and SFC, are not
+in the subset yet.
 
 | nautilus | on the controller |
 |---|---|
@@ -325,8 +327,10 @@ Studio reads a tag through two IRefs in one network (or writes it through
 two ORefs), the first one's position is kept and the other's wire is drawn
 on it. The logic is the same, but the drawing is not, so the import's
 report names each one (`layout-merged`), and the file carries a
-`(* @logix-merged … *)` line saying so, for whatever writes the routine
-back later.
+`(* @logix-merged … *)` line saying so. Until the import keeps those
+positions, `naut check --target logix` and the writer refuse such a
+routine by name and say which box was merged. The logic is not in
+question.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that
@@ -337,8 +341,38 @@ scan's value and Logix sees last scan's; the import counts those reads per
 routine. Two more differences only a nautilus run of an imported routine
 sees: OSRI does not fire on the first scan in Logix (R_TRIG does when its
 input is already set), and a REAL result stored in a DINT wraps in Logix
-where nautilus faults. Writing FBD back to Logix comes next; until then
-`naut check --target logix` refuses an `.fbd` program.
+where nautilus faults.
+
+The writer turns an FBD program back into a Logix FBD routine, block for
+block: each network a sheet, each function a block on its wire's backing
+tag (a new one gets a name like `BAND_01`), each instance a block or an
+Add-On Instruction on its tag, a wire read in a later network an OCon/ICon
+pair, a NOT on a line a BNOT, and positions from the layout block (an
+element with none is placed by its column). A conversion goes away where
+Logix converts at the pin itself: a number into a compare or math input,
+a REAL into an integer tag, a timer preset. An instance's initializer
+and a function's stored value go into the backing tag's data, never onto
+the pin as a literal, which would override a tuned value every scan. The
+literals Studio drew as literal input references are listed in a
+`(* @literal-refs *)` comment after `END_FBD`, writer metadata the
+compiler and the runtime skip, as the editor's `@layout` is: a listed
+literal is written as that IRef, any other is the stored value. Moving a
+chip or laying the diagram out again never changes which is which;
+renaming or deleting the block it feeds carries the list along. A routine
+imported before the list existed keeps the IRefs it was drawn with: its
+first edit writes the list from them. On
+a running controller, a routine edit leaves an existing block's data as it
+is: a changed setting takes effect at the next download, and a new block
+starts at its initializer. `naut check --target logix` runs the same rules,
+and refuses by name what Logix FBD computes another way or has no form
+for: a block it has none of (LIMIT, ABS, TOF), an integer into a compare
+or math block (Logix computes those in REAL: write `DINT_TO_REAL(x)`, and
+`7.0` rather than `7` where every operand is a number), a TIME or BOOL
+into one, two conversions in a row or a conversion read through a
+connector, an output binding (`Q => x`), EN or ENO, an instance called
+twice, a tag two statements write. An Add-On Instruction instance's
+initializer is not written yet: the writer says so, and a running
+controller's existing tag keeps its values.
 
 To check what came in, write it back and compare the logic with the
 export:
@@ -551,8 +585,9 @@ the write to the controller began, and is journalled `unknown`). A download is r
   and `naut logix deploy` say so, and Logix Designer will likely refuse
   the project, unless the project has a hardware configuration
   (`target.logix.hardware`), whose own `Local` module is used instead.
-- **One task, one program.** Multi-task projects, FBD and SFC are not in
-  the subset.
+- **One task, one program.** Multi-task projects and SFC are not in the
+  subset; an FBD program goes routine by routine (an online edit), not as a
+  whole-program download yet.
 - **Not everything IEC 61131-3 has.** No `STRING`, unsigned, bit-string,
   `LINT` or `LTIME` types; no `TP`, `CTD`, `CTUD` or edge-trigger
   instances; no `MIN`, `MAX`, `LIMIT`, `SEL`, `MUX` or `ATAN2` in ST; no

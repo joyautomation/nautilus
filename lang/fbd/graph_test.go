@@ -196,11 +196,11 @@ END_PROGRAM`
 		t.Errorf("Run edge wrong: %s", mustJSON(e))
 	}
 	// The PT literal renders as a constant input chip.
-	lit := m.node(t, "k:0")
+	lit := m.node(t, "k:f.t1.PT")
 	if lit.Kind != "input" || lit.Label != "T#5S" {
 		t.Errorf("literal chip wrong: %s", mustJSON(lit))
 	}
-	if e := m.edge(t, "k:0", "f:t1"); e.ToPin != "PT" {
+	if e := m.edge(t, "k:f.t1.PT", "f:t1"); e.ToPin != "PT" {
 		t.Errorf("PT edge wrong: %s", mustJSON(e))
 	}
 	// Q pin read feeds the coil; TON at layer 1, coil right-aligned.
@@ -341,7 +341,7 @@ END_FBD
 END_PROGRAM`
 	m := mustGraph(t, src)
 
-	lit := m.node(t, "k:0")
+	lit := m.node(t, "k:f.t1.PT")
 	if lit.Src == nil || lit.Src.Line != 5 || lit.Src.Text != "T#5S" {
 		t.Errorf("literal span wrong: %s", mustJSON(lit.Src))
 	}

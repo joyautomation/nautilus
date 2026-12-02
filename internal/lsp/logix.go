@@ -38,15 +38,20 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 	}
 	if logix.Language(path) == "" {
 		return []Diagnostic{logixDiag(text, programLine(text), "",
-			"only ladder (.ld) and structured text (.st) programs are in the Logix subset; FBD and SFC come later")}
+			"only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later")}
 	}
-	diags, err := logix.CheckProgram(path, text, libs...)
+	diags, warnings, err := logix.CheckProgramWarnings(path, text, libs...)
 	if err != nil {
 		return []Diagnostic{logixDiag(text, programLine(text), "", err.Error())}
 	}
-	out := make([]Diagnostic, 0, len(diags))
+	out := make([]Diagnostic, 0, len(diags)+len(warnings))
 	for _, d := range diags {
 		out = append(out, logixDiag(text, d.Line, d.Rule, d.Message))
+	}
+	for _, d := range warnings {
+		w := logixDiag(text, d.Line, d.Rule, d.Message)
+		w.Severity = SeverityWarning
+		out = append(out, w)
 	}
 	return out
 }

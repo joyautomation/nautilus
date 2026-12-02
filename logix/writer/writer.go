@@ -951,6 +951,8 @@ func Language(path string) string {
 		return "ld"
 	case ".st":
 		return "st"
+	case ".fbd":
+		return "fbd"
 	}
 	return ""
 }
@@ -962,8 +964,28 @@ func WriteProgram(path, src string, opts Options) ([]byte, []Diag, error) {
 		return Write(src, opts)
 	case "st":
 		return WriteST(src, opts)
+	case "fbd":
+		// An FBD routine goes to the controller as an online routine
+		// edit (WriteRoutine); a whole-program download of one is not
+		// written yet.
+		return nil, nil, fmt.Errorf("%s: an FBD program is written to the controller routine by routine (an online edit); downloading it as a whole program is not in the Logix subset yet", path)
 	}
 	return nil, nil, fmt.Errorf("%s: only ladder (.ld) and structured text (.st) programs are in the Logix subset", path)
+}
+
+// CheckProgramWarnings is CheckProgram plus the warnings a write would give
+// (Options.Warn), each on its line: what the writer writes on purpose but
+// not as nautilus would. A warning refuses nothing.
+func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []Diag, err error) {
+	if Language(path) == "fbd" {
+		w, err := lowerFBD(src, Options{Libs: libs})
+		if err != nil {
+			return nil, nil, err
+		}
+		return w.diags, w.warns, nil
+	}
+	diags, err = CheckProgram(path, src, libs...)
+	return diags, nil, err
 }
 
 // CheckProgram runs the rules for a program in whichever language its
@@ -974,6 +996,12 @@ func CheckProgram(path, src string, libs ...string) ([]Diag, error) {
 		return Check(src, libs...)
 	case "st":
 		return CheckST(src, libs...)
+	case "fbd":
+		w, err := lowerFBD(src, Options{Libs: libs})
+		if err != nil {
+			return nil, err
+		}
+		return w.diags, nil
 	}
 	return nil, fmt.Errorf("%s: only ladder (.ld) and structured text (.st) programs are in the Logix subset", path)
 }

@@ -343,7 +343,7 @@ FBD
 END_FBD
 END_PROGRAM`
 	out := apply(t, src, mustOp(t, src, EditOp{Type: "duplicate",
-		Nodes: []string{"c:Out", "b:c.Out", "b:c.Out.1", "v:Ki", "k:0"}}))
+		Nodes: []string{"c:Out", "b:c.Out", "b:c.Out.1", "v:Ki", "k:c.Out.0"}}))
 	if !strings.Contains(out, "Out_copy := LIMIT(0.0, MUL(_, _, _), 100.0)\n") {
 		t.Errorf("coil + inline block copy garbled:\n%s", out)
 	}
@@ -357,7 +357,7 @@ END_PROGRAM`
 // refusing the whole batch; a batch of only those still reports.
 func TestEditDeleteBatchRideAlong(t *testing.T) {
 	out := apply(t, paritySrc, mustOp(t, paritySrc, EditOp{Type: "deleteNode",
-		Nodes: []string{"v:Start", "b:w.seal", "c:Run", "k:0", "b:w.hot", "c:Hot"}}))
+		Nodes: []string{"v:Start", "b:w.seal", "c:Run", "k:w.hot.1", "b:w.hot", "c:Hot"}}))
 	if strings.Contains(out, ":=") || strings.Contains(out, "OR(") {
 		t.Errorf("statements survived the batched delete:\n%s", out)
 	}

@@ -85,12 +85,12 @@ func TestNetworkTitleEscapes(t *testing.T) {
 // edit would write a file that does not parse. A good string is taken.
 func TestEditSetLiteralRefusesABadString(t *testing.T) {
 	for _, bad := range []string{`'abc`, `'a$Qb'`, `"open`} {
-		if _, err := ApplyEdit(editSrc, EditOp{Type: "setLiteral", Node: "k:0", Value: bad}); err == nil {
+		if _, err := ApplyEdit(editSrc, EditOp{Type: "setLiteral", Node: "k:w.hot.1", Value: bad}); err == nil {
 			t.Errorf("setLiteral %s was accepted", bad)
 		}
 	}
 	for _, good := range []string{`'it$'s'`, `"a&b"`} {
-		if _, err := ApplyEdit(editSrc, EditOp{Type: "setLiteral", Node: "k:0", Value: good}); err != nil {
+		if _, err := ApplyEdit(editSrc, EditOp{Type: "setLiteral", Node: "k:w.hot.1", Value: good}); err != nil {
 			t.Errorf("setLiteral %s: %v", good, err)
 		}
 	}

@@ -96,14 +96,20 @@ func TestLogixRulesSkipLibraries(t *testing.T) {
 	}
 }
 
-// An FBD program is one diagnostic on its PROGRAM line.
-func TestLogixRulesRefuseAnFBDProgram(t *testing.T) {
+// An FBD program is checked by the FBD writer's rules: one in the subset
+// is clean, a block Logix FBD lacks is a diagnostic naming it.
+func TestLogixRulesCheckAnFBDProgram(t *testing.T) {
 	root := writeLogixProject(t, logixManifest+logixTargetSection, map[string]string{
 		"Main.fbd": "PROGRAM Main\nVAR_EXTERNAL\n    Go  : BOOL;\n    Out : BOOL;\nEND_VAR\nFBD\n  Out := Go\nEND_FBD\nEND_PROGRAM\n",
+		"Lim.fbd":  "PROGRAM Lim\nVAR_EXTERNAL\n    L : REAL;\n    Q : REAL;\nEND_VAR\nFBD\n  Q := LIMIT(0.0, L, 10.0)\nEND_FBD\nEND_PROGRAM\n",
 	})
-	_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd")
-	if len(diags) != 1 || diags[0].Range.Start.Line != 0 || !strings.Contains(diags[0].Message, "only ladder") {
-		t.Fatalf("got %+v", diags)
+	s := startSession(t)
+	if _, diags := s.openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd"); len(diags) != 0 {
+		t.Errorf("Main.fbd: got %+v, want none", diags)
+	}
+	_, diags := s.openAndDiagnose(filepath.Join(root, "Lim.fbd"), "nautilus-fbd")
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "no LIMIT block") {
+		t.Fatalf("Lim.fbd: got %+v, want the LIMIT refusal", diags)
 	}
 }
 
@@ -139,5 +145,19 @@ func TestLogixTargetCacheInvalidates(t *testing.T) {
 	}
 	if !logixTarget(prog) {
 		t.Fatal("after adding target: logix, logixTarget is false — cache did not invalidate")
+	}
+}
+
+// What the FBD writer writes on purpose but not as nautilus would (an Add-On
+// Instruction instance's initializer, not yet written as Data) is a warning
+// in the editor, never an error.
+func TestLogixFBDWarningIsAWarning(t *testing.T) {
+	lib := "FUNCTION_BLOCK Scaler\nVAR_INPUT\n    Raw : REAL;\n    RawMax : REAL;\nEND_VAR\nVAR_OUTPUT\n    Value : REAL;\nEND_VAR\n    Value := Raw / RawMax;\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM Main\nVAR_EXTERNAL\n    L : REAL;\n    R : REAL;\nEND_VAR\nVAR\n    x : Scaler := (RawMax := 5.0);\nEND_VAR\nFBD\n  x(Raw := L)\n  R := x.Value\nEND_FBD\nEND_PROGRAM\n"
+	root := writeLogixProject(t, logixManifest+logixTargetSection, map[string]string{"Main.fbd": src, "lib/scaler.st": lib})
+	_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd")
+	got := logixOnly(diags)
+	if len(got) != 1 || got[0].Severity != SeverityWarning || !strings.Contains(got[0].Message, "is not written to Logix yet") {
+		t.Fatalf("got %+v, want one warning naming the initializer", diags)
 	}
 }

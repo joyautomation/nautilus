@@ -264,7 +264,7 @@ func TestLogixTargetRefusesSFCAndASecondTask(t *testing.T) {
 			t.Fatalf("the chart does not check clean without the target (%d):\n%s", code, out)
 		}
 		out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) })
-		if code != 1 || !strings.Contains(out, "seq.sfc: logix target: only ladder (.ld) and structured text (.st)") {
+		if code != 1 || !strings.Contains(out, "seq.sfc: logix target: only ladder (.ld), structured text (.st) and FBD (.fbd)") {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})

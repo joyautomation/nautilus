@@ -254,7 +254,11 @@ position is stored in a `(* @layout *)` comment that the compiler skips,
 right after `END_FBD` so it never sits between statements; **auto layout**
 clears every pin. Once you have dragged anything in a network, an insert
 leaves that network's blocks where they are; a network you never arranged
-re-flows around a new block.
+re-flows around a new block. A constant's position is stored under the
+block input it feeds (`k:w.hot.1`, the hot wire's second input), so adding
+or removing a statement elsewhere never moves it; a file whose layout still
+names constants by their order (`k:0`, `k:1`) reads the same, and the next
+edit stores them the new way.
 
 A block that opens `(* @layout relative` counts each position from the top
 of its own network instead of the whole diagram, so a diagram drawn on
@@ -262,6 +266,14 @@ sheets keeps each sheet's drawing: an FBD routine imported from Logix
 (`naut logix import --project`) comes in that way, at its sheets'
 coordinates. Each network's frame grows to hold its drawing, anything not
 pinned is laid out below it, and a drag is stored the same way.
+
+Such a routine also has a `(* @literal-refs … *)` comment after `END_FBD`:
+the constants (by their `k:` id) that Logix draws as a literal input
+reference box. Every other constant into a block is the block's stored
+setting in Logix. It is for the [Logix writer](/guides/logix-authoring/)
+only. The compiler, the runtime and the drawing never read it, and moving
+or auto-laying-out a constant never changes it. Renaming or deleting what
+a constant feeds carries it along like a position.
 
 The editor opens fitted to the window when the whole diagram is readable
 that way. A bigger one opens at a readable zoom on its first network;
