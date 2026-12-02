@@ -50,6 +50,9 @@ jobs:
       # anything derived from RUNNER_TEMP is set inside a step instead.
       LOGIXD_ADDR: http://127.0.0.1:8188
       NAUTILUS_LOGIXD_URL: http://127.0.0.1:8188
+      # The controller the online tests write to (an online edit); without
+      # it the agent refuses controller writes (#1639).
+      LOGIXD_COMM_ALLOW: ${{ vars.LOGIX_COMM_PATH }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

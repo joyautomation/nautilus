@@ -9,8 +9,12 @@
     Run it in an elevated PowerShell ON the licensed Windows machine.
 
         .\install.ps1
-        .\install.ps1 -Port 8188 -Listen 0.0.0.0
+        .\install.ps1 -Port 8188 -Listen 0.0.0.0 -CommAllow 'AB_ETHIP-1\10.0.0.5\Backplane\0'
         .\install.ps1 -Uninstall
+
+    -CommAllow names the controllers (comm paths, comma-separated) the agent
+    may reach. With none it refuses controller writes (downloads, mode
+    changes, online edits, online tag writes), on loopback too.
 
 .NOTES
     Two constraints are not negotiable, both learned expensively:
@@ -37,6 +41,8 @@ param(
     [string] $DotnetRoot = '',
     [string] $Token      = '',
     [int]    $IdleMinutes = 30,
+    # LOGIXD_COMM_ALLOW: the comm paths this agent may reach, comma-separated.
+    [string] $CommAllow  = '',
     # Overridable so a second install (a test, or a second SDK revision on
     # one box) does not unregister the one already running.
     [string] $TaskName    = 'logixd',
@@ -242,6 +248,7 @@ set LOGIXD_ADDR=http://${Listen}:${Port}
 set LOGIXD_TOKEN=$Token
 set LOGIXD_WORKDIR=$WorkDir
 set LOGIXD_IDLE_MINUTES=$IdleMinutes
+set LOGIXD_COMM_ALLOW=$CommAllow
 cd /d "$InstallDir"
 "$dotnet" "$InstallDir\logixd.dll" >> "$InstallDir\out.log" 2>> "$InstallDir\err.log"
 "@ | Set-Content -Path $bat -Encoding ascii
@@ -268,6 +275,10 @@ Ok "task '$TaskName' registered (interactive, at logon, as $user)"
 
 # ------------------------------------------------------------- 5. firewall
 Write-Host "`n5. Firewall"
+if (-not $CommAllow) {
+    Warn "no -CommAllow: the agent refuses controller writes (download, mode, online edits)"
+    Warn "until LOGIXD_COMM_ALLOW names the controllers. Re-run with -CommAllow."
+}
 if ($Listen -eq '127.0.0.1') {
     Say "listening on loopback only -- no firewall rule needed"
 } else {
@@ -278,6 +289,7 @@ if ($Listen -eq '127.0.0.1') {
         -Action Allow -Protocol TCP -LocalPort $Port -Profile Private,Domain | Out-Null
     Warn "opened TCP $Port on Private and Domain profiles -- this agent can DOWNLOAD CODE"
     Warn "to a controller. Keep it off untrusted networks."
+
 }
 
 # ---------------------------------------------------------------- 6. verify

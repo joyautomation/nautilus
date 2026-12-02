@@ -352,6 +352,12 @@ claims:
       to be refused 403 forbidden, naming the allowlist. Only the upload
       endpoint is exercised (the session comm-path endpoint applies the same
       check). Skipped in CI; not yet run (the SDK machine is unavailable).
+      Since #1639 the same check also covers the comm path stored in an
+      opened project (online, mode, download, online imports, online tag
+      access). The allowlist decision is unit-tested without the SDK in
+      tools/logixd.Tests (CI job logixd-guard); the endpoints' use of it is
+      checked by a source scan there, not by running them. The evidence
+      tooling does not link those tests yet.
 
   - id: LGX-030
     claim: >-

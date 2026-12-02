@@ -1,0 +1,214 @@
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using Xunit;
+
+// Program.cs cannot be compiled here (it links the Logix Designer SDK), so
+// these tests read the agent's sources as text. They make the allowlist
+// structural (#1639):
+//
+//  - every `.XxxAsync(` call in tools/logixd/*.cs, whatever its receiver, is
+//    classified: SDK call that reaches a controller, SDK call that does not,
+//    or not the SDK; a new one fails until it is classified;
+//  - controller calls appear only inside endpoint handlers (app.MapGet/
+//    Post/Put/Delete; any other Map verb fails), never in a helper or in
+//    another file, so every one is attributable to an endpoint;
+//  - in each such endpoint, an awaited guard statement of an exact,
+//    reviewed form comes BEFORE the first controller call, with Write
+//    access when the endpoint changes the controller;
+//  - the guard helpers themselves have their reviewed bodies.
+//
+// Comments are stripped and line endings normalised before matching.
+public class EndpointGuardTests
+{
+    // SDK calls that reach a controller (SetCommunicationsPath aims the
+    // session at one; plain partial import is documented offline-only but
+    // is guarded when the session is online, see Program.cs).
+    static readonly string[] ControllerCalls =
+    {
+        "GoOnlineAsync", "ReadControllerModeAsync", "ChangeControllerModeAsync", "DownloadAsync",
+        "PartialImportRungsFromXmlFileAsync", "PartialImportWithTargetFromXmlFileAsync", "PartialImportFromXmlFileAsync",
+        "UploadToNewProjectAsync", "SetCommunicationsPathAsync",
+        "GetTagValue*", "SetTagValue*",
+    };
+
+    // The ones that change it, and so need ControllerAccess.Write.
+    static readonly string[] WriteCalls =
+    {
+        "ChangeControllerModeAsync", "DownloadAsync",
+        "PartialImportRungsFromXmlFileAsync", "PartialImportWithTargetFromXmlFileAsync", "PartialImportFromXmlFileAsync",
+        "SetTagValue*",
+    };
+
+    // SDK calls that work on the project file or the SDK alone. GoOffline
+    // only disconnects; ReadConnectedState and GetCommunicationsPath read the
+    // session's own state.
+    static readonly string[] OfflineCalls =
+    {
+        "BuildAsync", "CreateNewProjectAsync", "GetAllExecutablesAsync", "GetCommunicationsPathAsync",
+        "GetProcessorTypesAsync", "GoOfflineAsync", "OpenLogixProjectAsync", "PartialExportToXmlFileAsync",
+        "ReadConnectedStateAsync", "SaveAsAsync", "SaveAsync",
+    };
+
+    // Not the SDK: the session store, streams, HTTP, semaphores.
+    static readonly string[] NotSdk =
+    {
+        "CloseAsync", "CopyToAsync", "DisposeAsync", "OpenAsync", "RunAsync", "WaitAsync", "WriteAsJsonAsync",
+    };
+
+    // The endpoints that reach a controller today. Kept explicit so a change
+    // to the set shows up in review, not only as a passing scan.
+    static readonly string[] GuardedRoutes =
+    {
+        "POST /v1/sessions/{id}/comm-path",
+        "POST /v1/sessions/{id}/online",
+        "GET /v1/sessions/{id}/mode",
+        "POST /v1/sessions/{id}/mode",
+        "POST /v1/sessions/{id}/download",
+        "POST /v1/upload-to-new",
+        "POST /v1/sessions/{id}/partial-import",
+        "POST /v1/sessions/{id}/partial-import-with-target",
+        "POST /v1/sessions/{id}/import-rungs",
+        "POST /v1/sessions/{id}/tag/get",
+        "POST /v1/sessions/{id}/tag/set",
+    };
+
+    // The reviewed guard statements, each a whole line. Group "access" is
+    // the access the guard asks for.
+    static readonly Regex[] GuardForms =
+    {
+        new(@"^\s*await GuardController\(s, ControllerAccess\.(?<access>Read|Write), ct\);\s*$", RegexOptions.Multiline),
+        new(@"^\s*if \(await NotOffline\(s, ct\)\) await GuardController\(s, ControllerAccess\.(?<access>Write), ct\);\s*$", RegexOptions.Multiline),
+        new(@"^\s*if \(CommGuard\.ReachesController\(mode\.ToString\(\)\)\) await GuardController\(s, ControllerAccess\.(?<access>Read|Write), ct\);\s*$", RegexOptions.Multiline),
+        new(@"^\s*if \(commGuard\.Refusal\(req\.(?:Path|CommPath), ControllerAccess\.(?<access>Read)\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
+    };
+
+    static string Dir([CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "logixd"));
+
+    // Source with comments removed (whole-line // comments, and trailing
+    // ones introduced by " // "), CRLF normalised.
+    static string Clean(string src)
+    {
+        src = src.Replace("\r\n", "\n");
+        src = Regex.Replace(src, @"/\*.*?\*/", "", RegexOptions.Singleline);
+        src = Regex.Replace(src, @"^\s*//.*$", "", RegexOptions.Multiline);
+        return Regex.Replace(src, @"\s+//\s.*$", "", RegexOptions.Multiline);
+    }
+
+    static string Src(string file) => Clean(File.ReadAllText(Path.Combine(Dir(), file)));
+
+    static IEnumerable<string> SourceFiles() =>
+        Directory.GetFiles(Dir(), "*.cs").Select(Path.GetFileName).OfType<string>().OrderBy(f => f);
+
+    static readonly Regex AsyncCall = new(@"\.\s*([A-Z]\w*Async)\s*\(");
+
+    static bool Matches(string method, string pattern) =>
+        pattern.EndsWith('*') ? method.StartsWith(pattern[..^1], StringComparison.Ordinal) : method == pattern;
+
+    static bool In(string method, string[] table) => table.Any(p => Matches(method, p));
+
+    static IEnumerable<(int At, string Method)> Calls(string text) =>
+        AsyncCall.Matches(text).Select(m => (m.Index, m.Groups[1].Value));
+
+    static readonly Regex MapCall = new(@"\bapp\.(Map\w*)\(");
+    static readonly Regex Route = new(@"\Gapp\.Map(Get|Post|Put|Delete)\(""([^""]+)""");
+
+    // Program.cs split into: what precedes the first endpoint, each endpoint
+    // handler, and what follows app.Run().
+    static (string Before, List<(string Route, string Body)> Endpoints, string After) Split()
+    {
+        var src = Src("Program.cs");
+        var maps = MapCall.Matches(src);
+        var run = src.IndexOf("app.Run();", StringComparison.Ordinal);
+        Assert.True(maps.Count > 0 && run > 0, "Program.cs has no endpoints or no app.Run()");
+        var eps = new List<(string, string)>();
+        for (var i = 0; i < maps.Count; i++)
+        {
+            var start = maps[i].Index;
+            var r = Route.Match(src, start);
+            Assert.True(r.Success,
+                $"app.{maps[i].Groups[1].Value} at offset {start}: only app.MapGet/MapPost/MapPut/MapDelete with a " +
+                "literal route are allowed, so every handler is attributable and scanned");
+            var end = i + 1 < maps.Count ? maps[i + 1].Index : run;
+            eps.Add(($"{r.Groups[1].Value.ToUpperInvariant()} {r.Groups[2].Value}", src[start..end]));
+        }
+        return (src[..maps[0].Index], eps, src[run..]);
+    }
+
+    [Fact]
+    public void EveryAsyncCallIsClassified()
+    {
+        var unclassified = SourceFiles()
+            .SelectMany(f => Calls(Src(f)).Select(c => $"{c.Method} ({f})"))
+            .Where(c => { var m = c[..c.IndexOf(' ')]; return !In(m, ControllerCalls) && !In(m, OfflineCalls) && !In(m, NotSdk); })
+            .Distinct().ToList();
+        Assert.True(unclassified.Count == 0,
+            "logixd calls methods this test does not know: " + string.Join(", ", unclassified) +
+            ". Classify each: ControllerCalls (it reaches a controller: guard its endpoint), OfflineCalls, or NotSdk.");
+    }
+
+    [Fact]
+    public void ControllerCallsAppearOnlyInEndpointHandlers()
+    {
+        var (before, _, after) = Split();
+        var stray = Calls(before + after).Select(c => $"{c.Method} (Program.cs, outside an endpoint)")
+            .Concat(SourceFiles().Where(f => f != "Program.cs")
+                .SelectMany(f => Calls(Src(f)).Select(c => $"{c.Method} ({f})")))
+            .Where(c => In(c[..c.IndexOf(' ')], ControllerCalls))
+            .ToList();
+        Assert.True(stray.Count == 0,
+            "controller calls outside an endpoint handler cannot be checked for a guard: " + string.Join(", ", stray));
+    }
+
+    [Fact]
+    public void TheEndpointsThatReachAControllerAreTheExpectedOnes()
+    {
+        var reaching = Split().Endpoints.Where(e => Calls(e.Body).Any(c => In(c.Method, ControllerCalls)))
+            .Select(e => e.Route).OrderBy(r => r).ToList();
+        Assert.Equal(GuardedRoutes.OrderBy(r => r).ToList(), reaching);
+    }
+
+    public static TheoryData<string> Routes()
+    {
+        var d = new TheoryData<string>();
+        foreach (var r in GuardedRoutes) d.Add(r);
+        return d;
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public void EachControllerEndpointIsGuardedBeforeItsFirstControllerCall(string route)
+    {
+        var (_, body) = Split().Endpoints.Single(e => e.Route == route);
+        var first = Calls(body).Where(c => In(c.Method, ControllerCalls)).Min(c => c.At);
+        var guards = GuardForms.SelectMany(f => f.Matches(body)).Where(m => m.Index < first).ToList();
+        Assert.True(guards.Count > 0,
+            $"{route}: no reviewed guard statement before its first controller call " +
+            "(await GuardController(s, ControllerAccess.X, ct); or one of the reviewed conditional forms)");
+
+        if (Calls(body).Any(c => In(c.Method, WriteCalls)))
+            Assert.True(guards.All(g => g.Groups["access"].Value == "Write"),
+                $"{route} changes a controller, so its guard must ask for ControllerAccess.Write");
+    }
+
+    [Fact]
+    public void TheGuardHelpersHaveTheirReviewedBodies()
+    {
+        var src = Src("Program.cs");
+        Assert.Matches(new Regex(
+            @"async Task GuardController\(Session s, ControllerAccess access, CancellationToken ct\)\n\{\n" +
+            @"\s*var stored = await s\.Project\.GetCommunicationsPathAsync\(ct\);\n" +
+            @"\s*if \(commGuard\.Refusal\(stored, access\) is \{ \} why\) throw new CommPathRefusedException\(why\);\n\}"), src);
+        Assert.Matches(new Regex(
+            @"async Task<bool> NotOffline\(Session s, CancellationToken ct\) =>\n" +
+            @"\s*!CommGuard\.IsOffline\(\(await s\.Project\.ReadConnectedStateAsync\(ct\)\)\.ToString\(\)\);"), src);
+        Assert.Matches(new Regex(@"static bool Loopback\(string url\) => CommGuard\.IsLoopbackBind\(url\);"), src);
+        Assert.Matches(new Regex(
+            @"var commGuard = new CommGuard\(CommGuard\.Parse\(commAllowEnv\)\);"), src);
+        Assert.Contains("if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)", src);
+    }
+
+    [Fact]
+    public void ARefusalIsAForbiddenAnswer() =>
+        Assert.Contains("CommPathRefusedException => (StatusCodes.Status403Forbidden", Src("Program.cs"));
+}
