@@ -148,6 +148,9 @@ func loadLogixProject(dir string) (*logixProject, error) {
 	for name, v := range sets {
 		inits[name] = v
 	}
+	if bad := undeclaredControllerScoped(dir, m); len(bad) > 0 {
+		return nil, &projectError{fmt.Errorf("%s: %s", filepath.Join(dir, project.ManifestName), undeclaredScopedMessage(bad[0]))}
+	}
 	var scoped []string
 	for _, cs := range tgt.ControllerScoped {
 		scoped = append(scoped, cs.Name)

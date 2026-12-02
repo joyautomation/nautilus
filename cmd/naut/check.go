@@ -679,6 +679,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				errs++
 				fmt.Printf("%s: error: %s\n", loc.file, err)
 			}
+			for _, name := range undeclaredControllerScoped(dir, m) {
+				errs++
+				fmt.Printf("%s: error: %s\n", loc.file, undeclaredScopedMessage(name))
+			}
 		}
 		// A memory-only instance is written as a controller tag (Q15), and
 		// a Logix tag keeps its value across a power cycle: the members
