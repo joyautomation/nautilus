@@ -350,10 +350,15 @@ ways, and an edit elsewhere in the file does not change which is which.) On
 a running controller, a routine edit leaves an existing block's data as it
 is: a changed setting takes effect at the next download, and a new block
 starts at its initializer. `naut check --target logix` runs the same rules,
-and refuses by name what Logix FBD computes another way: a block it has
-none of (LIMIT, ABS), an integer into a compare or math block (Logix
-computes those in REAL: write `DINT_TO_REAL(x)`), or two conversions in a
-row.
+and refuses by name what Logix FBD computes another way or has no form
+for: a block it has none of (LIMIT, ABS, TOF), an integer into a compare
+or math block (Logix computes those in REAL: write `DINT_TO_REAL(x)`, and
+`7.0` rather than `7` where every operand is a number), a TIME or BOOL
+into one, two conversions in a row or a conversion read through a
+connector, an output binding (`Q => x`), EN or ENO, an instance called
+twice, a tag two statements write. An Add-On Instruction instance's
+initializer is not written yet: the writer says so, and a running
+controller's existing tag keeps its values.
 
 To check what came in, write it back and compare the logic with the
 export:
