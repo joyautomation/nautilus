@@ -26,9 +26,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 - A **Logix** view in the nautilus side bar for the open `.L5X`: tasks and
   the programs they scan, unscheduled programs, and Add-On Instructions,
   with every routine listed in its language (needs a naut newer than
-  0.23). A ladder routine, a program's or an AOI's, opens in its own
-  read-only panel with live values; FBD, ST and SFC routines are listed and
-  say they are not drawn yet. **nautilus: Open Logix Routine…** picks one
+  0.23). A ladder or FBD routine, a program's or an AOI's, opens in its own
+  read-only panel with live values (FBD one network per sheet); ST and SFC
+  routines are listed and say they are not drawn yet. **nautilus: Open Logix Routine…** picks one
   from the Command Palette. The L5X ladder editor now draws AOI routines too.
 - An Add-On Instruction's routine in the Logix view reads one instance's
   values, as a Logix IDE's instance context does: the only instance there

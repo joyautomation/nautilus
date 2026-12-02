@@ -18,6 +18,8 @@
 			n: Placed;
 			problems?: { message: string; severity: string }[];
 			editable: boolean;
+			showLive?: boolean;
+			scope?: string;
 			extNames?: Set<string>;
 			requestInput: (
 				init: string,
@@ -118,10 +120,16 @@
 	// output pin's value off the streamed instance struct. Literals need no
 	// pill (the label IS the value); plain blocks have no runtime identity
 	// (their wires are inlined expressions). Hidden in diff mode.
+	// showLive: a read-only diagram (a Logix routine) still shows values;
+	// scope resolves a Logix routine's names (resolveScoped).
+	const showLive = $derived(data.showLive ?? data.editable);
+	// Forces, enumerations and declared types are looked up by the bare
+	// label, which in a scoped (Logix) model may name another tag: none.
+	const plain = $derived(!data.scope);
 	const chipVal = $derived(
-		data.editable && chip && !n.src ? liveValue(n.label) : undefined
+		showLive && chip && !n.src ? liveValue(n.label, data.scope) : undefined
 	);
-	const fbStruct = $derived(data.editable && n.kind === 'fb' ? liveValue(n.label) : undefined);
+	const fbStruct = $derived(showLive && n.kind === 'fb' ? liveValue(n.label, data.scope) : undefined);
 	// A read of a declared VAR_EXTERNAL that the live controller has no tag
 	// for: this READ will fault the scan (writes create tags, reads don't) —
 	// warn at design time instead. Coils skip it: a write self-creates.
@@ -188,7 +196,7 @@
 		{#if problems.length}<span class="badge">!</span>{/if}
 		{#if n.exec}<span class="exec" title="runs {ordinal(n.exec)} in its network">{n.exec}</span>{/if}
 		{#if chipVal !== undefined}
-			<span class="nx-pill val below" class:off={!live.fresh} class:forced={liveForced(n.label)} class:enum={liveEnum(n.label)} title="{n.label} = {formatLive(chipVal, n.label)}{liveTypeNote(n.label)} (live{liveForced(n.label) ? ', FORCED' : ''})">{formatLive(chipVal, n.label)}</span>
+			<span class="nx-pill val below" class:off={!live.fresh} class:forced={plain && liveForced(n.label)} class:enum={plain && liveEnum(n.label)} title="{n.label} = {formatLive(chipVal, plain ? n.label : undefined)}{plain ? liveTypeNote(n.label) : ''} (live{plain && liveForced(n.label) ? ', FORCED' : ''})">{formatLive(chipVal, plain ? n.label : undefined)}</span>
 		{/if}
 	</div>
 {:else}
@@ -219,8 +227,8 @@
 					class="nx-pill val beside"
 					class:off={!live.fresh}
 					style="top: {pinOffset(n, pin, 'out') - 8}px"
-					title="{n.label}.{pin} = {formatLive(member(fbStruct, pin), `${n.label}.${pin}`)}{liveTypeNote(`${n.label}.${pin}`)} (live)"
-				>{formatLive(member(fbStruct, pin), `${n.label}.${pin}`)}</span>
+					title="{n.label}.{pin} = {formatLive(member(fbStruct, pin), plain ? `${n.label}.${pin}` : undefined)}{plain ? liveTypeNote(`${n.label}.${pin}`) : ''} (live)"
+				>{formatLive(member(fbStruct, pin), plain ? `${n.label}.${pin}` : undefined)}</span>
 			{/if}
 		{/each}
 		{#if plusPin}

@@ -310,7 +310,10 @@
 				modelEdges
 			);
 		}
-		const editable = !isDiff;
+		// Read-only (a Logix routine): no gestures, but live values still
+		// show; a diff shows neither.
+		const editable = !isDiff && !readOnly;
+		const showLive = !isDiff;
 		// Join the compiler's squiggles onto nodes by source line — the same
 		// message the text editor shows, as a badge + tooltip on the block.
 		const diagsByLine = new Map<number, Diag[]>();
@@ -396,17 +399,23 @@
 				n,
 				// The tag the live actions act on (liveTag.ts), if this
 				// element names one: right-click context, selection, T.
-				liveTag: fbdNodeTag(n, model.block),
+				liveTag: fbdNodeTag(n, model.block, model.scope),
 				problems: n.line ? (diagsByLine.get(n.line) ?? []) : [],
 				editable,
+				showLive,
+				scope: model.scope,
 				extNames,
 				requestInput,
 				enoShown: enoOpen.has(n.id),
 				onToggleEno: toggleEno,
-				onInspect: (inst: { name: string; type: string; ins: string[]; outs: string[] }) => {
-					inspect = inst;
-					paletteOpen = varsOpen = false;
-				},
+				// The instance inspector reads names unscoped: not for a Logix
+				// routine's model, whose names resolve in its scope.
+				onInspect: model.scope
+					? undefined
+					: (inst: { name: string; type: string; ins: string[]; outs: string[] }) => {
+							inspect = inst;
+							paletteOpen = varsOpen = false;
+						},
 				onEdit: (a: {
 					type: 'setLiteral' | 'rename' | 'setComment' | 'retarget';
 					node: string;
@@ -466,7 +475,7 @@
 	}
 
 	type Msg =
-		| { type: 'model'; model: FbdModel; title?: string; source?: string }
+		| { type: 'model'; model: FbdModel; title?: string; source?: string; readOnly?: boolean }
 		| { type: 'diff'; base: FbdModel; head: FbdModel; title?: string }
 		| { type: 'ldModel'; model: LdModel; title?: string; readOnly?: boolean }
 		| { type: 'ldDiff'; base: LdModel; head: LdModel; title?: string }
@@ -485,7 +494,8 @@
 		if (msg.title !== undefined) file = msg.title;
 		if (msg.type === 'model') {
 			mode = 'fbd';
-			readOnly = false;
+			// A Logix FBD routine draws read-only, live values and all.
+			readOnly = !!msg.readOnly;
 			fbdSource = msg.source;
 			noteBlank(msg.model.blank, msg.title);
 			title = (msg.model.name ? msg.model.name + ' — ' : '') + (msg.title ?? '');
@@ -681,7 +691,7 @@
 		varsOpen = false;
 	}
 	function ondblclickcanvas(ev: MouseEvent) {
-		if (diffing || mode !== 'fbd' || !toFlow) return;
+		if (diffing || readOnly || mode !== 'fbd' || !toFlow) return;
 		// Empty canvas only: a node's or a band header's double-click is
 		// its own (edit, rename).
 		const t = ev.target as Element | null;
@@ -882,6 +892,16 @@
 			ev.preventDefault();
 			return;
 		}
+		// Read-only (a Logix routine): copy and select-all only — nothing that
+		// moves, cuts or pastes.
+		if (readOnly) {
+			if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'c' && copySelection()) ev.preventDefault();
+			else if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
+				selectAll();
+				ev.preventDefault();
+			}
+			return;
+		}
 		if (ev.key.startsWith('Arrow') && !ev.ctrlKey && !ev.metaKey && selectedIds.length) {
 			clearTimeout(arrowTimer);
 			arrowTimer = setTimeout(persistKeyboardMove, 350);
@@ -960,12 +980,12 @@
 					onclick={() => vscode.postMessage({ type: 'toggleLive' })}
 				>{live.enabled ? (live.fresh ? '● live' : live.starting ? '◌ starting…' : '◌ offline') : '○ live off'}</button>
 			{/if}
-			{#if hasPins && mode === 'fbd'}
+			{#if hasPins && mode === 'fbd' && !readOnly}
 				<button title="Clear all pinned positions (back to full auto-layout)" onclick={() => postOp({ type: 'clearLayout' })}>auto layout</button>
 			{/if}
 			<ShortcutHelp groups={shortcutGroups} />
 			<button title="All header declarations, including ones the logic doesn't reference yet, and the project tags the logic uses without declaring them" onclick={(e) => { e.stopPropagation(); varsOpen = !varsOpen; paletteOpen = false; }}>vars</button>
-			{#if mode === 'fbd'}
+			{#if mode === 'fbd' && !readOnly}
 				<button title="Insert an instruction — it lands beside the selected element; double-click empty canvas to insert right there" onclick={(e) => { e.stopPropagation(); if (paletteOpen) paletteOpen = false; else openPalette(); }}>+ add</button>
 			{/if}
 		{/if}
