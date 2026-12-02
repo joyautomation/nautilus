@@ -41,6 +41,7 @@ public class IdentityTests
     [InlineData(@"USB\16", null)]
     [InlineData(@"AB_ETH-1\plc.example", null)]
     [InlineData(@"AB_ETH-1\10", null)]
+    [InlineData(@"AB_ETH-1\192.0.2.010\Backplane\0", null)] // TryParse reads octal .8; nautilus would read .10
     [InlineData("", null)]
     public void TheFirstHopIsTheAddressAfterTheDriver(string path, string? want) =>
         Assert.Equal(want, IdentityProbe.FirstHop(path)?.ToString());
@@ -75,6 +76,10 @@ public class IdentityTests
     [InlineData(@"EmulateEthernet\192.0.2.21", "192.0.2.10", false)] // FT Linx has it, the list does not
     [InlineData(@"EmulateEthernet\192.0.2.21", "192.0.2.22", false)]
     [InlineData(@"AB_ETH-1\192.0.2.30\Backplane\1", "192.0.2.30", true)]
+    // A hop spelled with leading zeros names no address: not .8 (octal),
+    // not .10 (decimal).
+    [InlineData(@"AB_ETH-1\192.0.2.010", "192.0.2.8", false)]
+    [InlineData(@"AB_ETH-1\192.0.2.010", "192.0.2.10", false)]
     // With no allowlist: only what FT Linx saved.
     [InlineData("", "192.0.2.10", true)]
     [InlineData("", "192.0.2.11", false)]
@@ -92,6 +97,11 @@ public class IdentityTests
     [InlineData("::1")]
     [InlineData("")]
     [InlineData(null)]
+    [InlineData("0x0A.0.0.1")]
+    [InlineData("0300.0.0.1")]
+    [InlineData("192.0.2.010")]
+    [InlineData("::ffff:192.0.2.10")]
+    [InlineData("192.0.2.10.")]
     public void ANameOrAnythingButALiteralAddressIsRefused(string? address)
     {
         // Even a name FT Linx might resolve to an allowed address: resolving
@@ -99,6 +109,21 @@ public class IdentityTests
         var why = IdentityProbe.Refusal(address, CommGuard.Parse(@"AB_ETH-1\192.0.2.10"), Files);
         Assert.NotNull(why);
     }
+
+    // Only the canonical dotted quad is an address: the spelling both the
+    // agent and nautilus read the same way.
+    [Theory]
+    [InlineData("192.0.2.10", true)]
+    [InlineData(" 192.0.2.10 ", true)]
+    [InlineData("10", false)]
+    [InlineData("0x0A.0.0.1", false)]
+    [InlineData("0300.0.0.1", false)]
+    [InlineData("192.0.2.010", false)]
+    [InlineData("192.0.2.10.", false)]
+    [InlineData("::ffff:192.0.2.10", false)] // prints as itself, so only the family check refuses it
+    [InlineData("::1", false)]
+    public void AnAddressIsACanonicalDottedQuad(string s, bool ok) =>
+        Assert.Equal(ok, IdentityProbe.Address(s) is not null);
 
     [Fact]
     public void WithAnAllowlistTheFTLinxFilesAreNotRead()
@@ -194,5 +219,45 @@ public class IdentityTests
         var (got, why) = await IdentityProbe.ProbeAsync(IPAddress.Loopback, port, CancellationToken.None);
         Assert.Null(got);
         Assert.Contains("refused", why);
+    }
+
+    // MaxConcurrent probes at most, and a probe waiting for a slot spends
+    // its own budget doing so: the one queued behind MaxConcurrent silent
+    // devices gives up at Timeout, not at twice Timeout.
+    [Fact]
+    public async Task ProbesAreCappedAndAQueuedOneKeepsItsBudget()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        int open = 0, most = 0;
+        using var stop = new CancellationTokenSource();
+        var held = new List<TcpClient>();
+        var accept = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var c = await l.AcceptTcpClientAsync(stop.Token);
+                    lock (held) { held.Add(c); most = Math.Max(most, ++open); }
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+
+        var t = System.Diagnostics.Stopwatch.StartNew();
+        var probes = Enumerable.Range(0, IdentityProbe.MaxConcurrent + 1)
+            .Select(_ => IdentityProbe.ProbeAsync(IPAddress.Loopback, port, CancellationToken.None)).ToArray();
+        var results = await Task.WhenAll(probes);
+        var took = t.Elapsed;
+        stop.Cancel();
+        l.Stop();
+        lock (held) foreach (var c in held) c.Dispose();
+
+        Assert.All(results, r => Assert.Null(r.Reply));
+        Assert.Equal(IdentityProbe.MaxConcurrent, most);
+        Assert.InRange(took, TimeSpan.Zero, IdentityProbe.Timeout + TimeSpan.FromSeconds(1));
+        Assert.Contains(results, r => r.Why!.Contains("in flight") || r.Why!.Contains("no answer"));
     }
 }

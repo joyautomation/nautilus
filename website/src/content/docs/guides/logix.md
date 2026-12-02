@@ -448,10 +448,13 @@ sent by the agent, unicast), and marks the row:
 
 | Status | Meaning |
 |---|---|
-| `live` | the device FT Linx saved at that address answers (same vendor, product and serial), or, for a path FT Linx never saved, something answers |
+| `live` | the device FT Linx saved at that address answers (same vendor, product and serial; vendor and product only where FT Linx saved no serial, and the row says so), or, for a path FT Linx never saved, something answers |
 | `STALE` | a **different** device answers at that address now: the saved row (its chassis, slot and controller name) is out of date. Browse there again in the FT Linx Network Browser, or use the path the agent's allowlist names |
 | `no-answer` | nothing answered at that address within 2 s |
 | `not-probed` | the address isn't one the agent may ask (with an allowlist, only the addresses its paths name; without one, only the addresses FT Linx saved), the path has no IP address, or the agent predates the check (update `logixd`) |
+
+A redundant ControlLogix pair shows `STALE` after a switchover, by design:
+the address now answers from the other chassis's module, a different serial.
 
 The check reaches the **first hop** only: for `AB_ETH-1\10.0.0.5\Backplane\0`
 it proves what sits at 10.0.0.5, not the controller in slot 0, and it never

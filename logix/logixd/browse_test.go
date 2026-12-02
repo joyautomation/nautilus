@@ -259,17 +259,48 @@ func TestBrowseMarksStaleOnASerialChangeAlone(t *testing.T) {
 	}
 }
 
-// FT Linx writes serialNumber="0" where it saved none; that is no
-// identity to compare, not a device every answer differs from.
-func TestBrowseDoesNotCallAnUnsavedSerialStale(t *testing.T) {
+// FT Linx writes serialNumber="0" where it saved none. That is no serial
+// to compare, not a device every answer differs from; vendor and product
+// are still compared.
+func TestBrowseComparesTheModelWhenNoSerialWasSaved(t *testing.T) {
 	xml := strings.Replace(linxXML("192.0.2.21", ""), fmt.Sprintf(`serialNumber="%d"`, savedSerial), `serialNumber="0"`, 1)
-	b := browse(t, &browseAgent{
-		linx:    []string{xml},
-		replies: map[string][]byte{"192.0.2.21": identityReply(1, 14, 288, liveSerial, "Emulate 5580 Controller")},
-	})
-	r := row(t, b, `EmulateEthernet\192.0.2.21\Backplane\0`)
-	if r.Status != StatusLive || r.Saved != nil {
-		t.Errorf("row = %+v, want live with nothing saved to compare", r)
+	for _, c := range []struct {
+		name    string
+		product uint16
+		want    string
+	}{
+		{"same model", 288, StatusLive},
+		{"another model", 260, StatusStale},
+	} {
+		b := browse(t, &browseAgent{
+			linx:    []string{xml},
+			replies: map[string][]byte{"192.0.2.21": identityReply(1, 14, c.product, liveSerial, "Emulate Controller")},
+		})
+		r := row(t, b, `EmulateEthernet\192.0.2.21\Backplane\0`)
+		if r.Status != c.want || r.Saved == nil || r.Saved.Serial != 0 {
+			t.Errorf("%s: row = %+v, want %s", c.name, r, c.want)
+		}
+		if c.want == StatusLive && !strings.Contains(r.Detail, "saved no serial") {
+			t.Errorf("%s: detail %q does not say the unit was not compared", c.name, r.Detail)
+		}
+	}
+}
+
+// Only a canonical dotted quad is an address: "010" is octal 8 to the
+// agent's parser and 10 to a person, so neither side takes it.
+func TestFirstHopIsACanonicalDottedQuad(t *testing.T) {
+	for path, want := range map[string]string{
+		`AB_ETH-1\192.0.2.10\Backplane\0`: "192.0.2.10",
+		`AB_ETH-1\192.0.2.010`:            "",
+		`AB_ETH-1\0300.0.0.1`:             "",
+		`AB_ETH-1\0x0A.0.0.1`:             "",
+		`AB_ETH-1\192.0.2.10.`:            "",
+		`AB_ETH-1\::ffff:192.0.2.10`:      "",
+		`AB_ETH-1\0.0.0.0`:                "0.0.0.0",
+	} {
+		if got := firstHop(path); got != want {
+			t.Errorf("firstHop(%q) = %q, want %q", path, got, want)
+		}
 	}
 }
 

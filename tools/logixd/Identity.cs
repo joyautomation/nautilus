@@ -110,11 +110,21 @@ public static class IdentityProbe
     /// </summary>
     public static async Task<(byte[]? Reply, string? Why)> ProbeAsync(IPAddress ip, int port, CancellationToken ct)
     {
-        await InFlight.WaitAsync(ct);
+        // One budget for the whole probe, waiting for a slot included: a
+        // queue of requests behind MaxConcurrent slow devices cannot grow
+        // without bound, each gives up after Timeout however it was spent.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(Timeout);
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(Timeout);
+            await InFlight.WaitAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return (null, $"not asked: the agent had {MaxConcurrent} probes in flight for {Timeout.TotalSeconds:0} s");
+        }
+        try
+        {
             using var tcp = new TcpClient(AddressFamily.InterNetwork);
             try
             {
@@ -152,11 +162,20 @@ public static class IdentityProbe
         finally { InFlight.Release(); }
     }
 
-    /// <summary>A literal dotted IPv4 address, or null.</summary>
-    public static IPAddress? Address(string? s) =>
-        IPAddress.TryParse((s ?? "").Trim(), out var ip) && ip.AddressFamily == AddressFamily.InterNetwork
-            // TryParse accepts "10" as 0.0.0.10: insist on the dotted form.
-            && (s ?? "").Trim().Count(c => c == '.') == 3
+    /// <summary>
+    /// A literal IPv4 address in canonical dotted-quad form, or null.
+    /// IPAddress.TryParse also takes "10" (0.0.0.10), hex and octal octets
+    /// ("0x0A.0.0.1", "0300.0.0.1": 192.0.0.1) and an IPv4-mapped IPv6
+    /// address; nautilus reads "192.168.001.010" as .1.10 where TryParse
+    /// reads octal .1.8. Only the spelling both sides read the same is
+    /// accepted: the one the address prints as.
+    /// </summary>
+    public static IPAddress? Address(string? s)
+    {
+        var t = (s ?? "").Trim();
+        return IPAddress.TryParse(t, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork
+            && ip.ToString() == t
             ? ip
             : null;
+    }
 }

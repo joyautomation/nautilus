@@ -277,7 +277,7 @@ func runLogixBrowse(args []string) int {
 		return 0
 	}
 	for _, w := range b.Warnings {
-		fmt.Fprintln(os.Stderr, "warning: "+w)
+		fmt.Fprintln(os.Stderr, "warning: "+printable(w))
 	}
 	if len(b.Rows) == 0 {
 		fmt.Fprintln(os.Stderr,
@@ -289,6 +289,11 @@ func runLogixBrowse(args []string) int {
 	printBrowse(os.Stdout, b)
 	return 0
 }
+
+// A product name comes straight off the wire, and a newline or an ANSI
+// escape in it could forge a row or repaint the screen: every field goes
+// through printable (opcuacerts.go). --json needs nothing, the encoder
+// escapes them.
 
 // printBrowse writes one line per path (path, status, the controller FT
 // Linx saved there, where the path came from) and the reason under it.
@@ -325,9 +330,9 @@ func printBrowse(w io.Writer, b logixd.Browsed) {
 		case logixd.AccessRefused:
 			access = "agent refuses this path"
 		}
-		fmt.Fprintf(w, "%-*s  %-10s  %s  [%s; %s]\n", width, r.Path, status, saved, strings.Join(from, ", "), access)
+		fmt.Fprintf(w, "%-*s  %-10s  %s  [%s; %s]\n", width, printable(r.Path), status, printable(saved), strings.Join(from, ", "), access)
 		if r.Detail != "" {
-			fmt.Fprintf(w, "    %s\n", r.Detail)
+			fmt.Fprintf(w, "    %s\n", printable(r.Detail))
 		}
 	}
 	fmt.Fprintf(w, "\n"+

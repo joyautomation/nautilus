@@ -220,13 +220,29 @@ public class EndpointGuardTests
         Assert.Contains("if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)", src);
     }
 
+    // Anything that opens a socket or resolves a name, sync or async, TCP or
+    // UDP. Outside Identity.cs it would be a second way onto the network.
+    static readonly Regex NetworkUse = new(
+        @"\bnew\s+(?:TcpClient|UdpClient|Socket|TcpListener|UdpListener)\s*\(|\bDns\.|" +
+        @"\.\s*(?:Connect|ConnectAsync|Send|SendAsync|SendTo|SendToAsync|Receive|ReceiveAsync|ReceiveFrom|BeginConnect|EnableBroadcast)\b");
+
     [Fact]
     public void SocketCallsAppearOnlyInTheProbe()
     {
         var stray = SourceFiles().Where(f => f != "Identity.cs")
-            .SelectMany(f => Calls(Src(f)).Where(c => In(c.Method, ProbeCalls)).Select(c => $"{c.Method} ({f})"))
+            .SelectMany(f => Calls(Src(f)).Where(c => In(c.Method, ProbeCalls)).Select(c => $"{c.Method} ({f})")
+                .Concat(NetworkUse.Matches(Src(f)).Select(m => $"{m.Value.Trim()} ({f})")))
             .ToList();
-        Assert.True(stray.Count == 0, "socket calls outside Identity.cs reach the network unguarded: " + string.Join(", ", stray));
+        Assert.True(stray.Count == 0, "socket use outside Identity.cs reaches the network unguarded: " + string.Join(", ", stray));
+    }
+
+    // The probe itself: unicast TCP only, never UDP or a broadcast.
+    [Fact]
+    public void TheProbeIsUnicastTcpOnly()
+    {
+        var src = Src("Identity.cs");
+        Assert.DoesNotMatch(new Regex(@"UdpClient|EnableBroadcast|Broadcast|SocketType\.Dgram|ProtocolType\.Udp"), src);
+        Assert.Single(new Regex(@"new TcpClient\(").Matches(src));
     }
 
     // The probe's port, timeout, reply cap and concurrency are constants:

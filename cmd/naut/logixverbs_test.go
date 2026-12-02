@@ -167,6 +167,26 @@ func TestLogixBrowseListsWhatFTLinxDiscovered(t *testing.T) {
 	}
 }
 
+// A device chooses its own product name. One carrying a newline and a
+// terminal escape must not forge a row or reach the terminal raw.
+func TestLogixBrowseShowsADevicesNameSafely(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.linxXML = linxFixture(t)
+	f.identity = map[string][]byte{"10.0.0.5": listIdentityReply(260, 7, "X\nAB_ETH-1\\9.9.9.9  live\x1b[2J")}
+	var code int
+	out := captureStdout(t, func() int { code = runLogixBrowse([]string{"--agent", url}); return code })
+	if code != 0 {
+		t.Fatalf("browse exit %d:\n%s", code, out)
+	}
+	if strings.ContainsRune(out, 0x1b) {
+		t.Errorf("an escape from the device reached the output: %q", out)
+	}
+	if lineStarting(out, `AB_ETH-1\9.9.9.9`) != "" {
+		t.Errorf("the device's name forged a row:\n%s", out)
+	}
+}
+
 func lineStarting(out, prefix string) string {
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, prefix) {

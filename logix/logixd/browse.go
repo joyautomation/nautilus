@@ -152,7 +152,9 @@ func isIPv4(s string) bool {
 		return false
 	}
 	for _, x := range f {
-		if x == "" || len(x) > 3 {
+		// Canonical only: no leading zero ("010" is octal 8 to the agent's
+		// parser and 10 here; both refuse it instead).
+		if x == "" || len(x) > 3 || (len(x) > 1 && x[0] == '0') {
 			return false
 		}
 		n := 0
@@ -309,7 +311,12 @@ func judge(r *BrowseRow, answers map[string]Answer, rows []BrowseRow, allow []st
 	case r.Saved == nil:
 		r.Status = StatusLive
 		r.Detail = fmt.Sprintf("%s answers at %s", ans.Identity, r.Address)
-	case r.Saved.Same(*ans.Identity):
+	case r.Saved.Serial == 0 && r.Saved.SameModel(*ans.Identity):
+		// FT Linx saved no serial: the model matches, the unit can't be told.
+		r.Status = StatusLive
+		r.Detail = fmt.Sprintf("%s answers at %s, the vendor and product FT Linx saved (it saved no serial, so not "+
+			"necessarily the same unit)", ans.Identity, r.Address)
+	case r.Saved.Serial != 0 && r.Saved.Same(*ans.Identity):
 		r.Status = StatusLive
 		r.Detail = fmt.Sprintf("the device FT Linx saved at %s answers (%s)", r.Address, ans.Identity)
 	default:

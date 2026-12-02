@@ -47,6 +47,12 @@ func (a Identity) Same(b Identity) bool {
 	return a.Vendor == b.Vendor && a.ProductCode == b.ProductCode && a.Serial == b.Serial
 }
 
+// SameModel is whether two identities name the same vendor and product,
+// whatever the unit.
+func (a Identity) SameModel(b Identity) bool {
+	return a.Vendor == b.Vendor && a.ProductCode == b.ProductCode
+}
+
 func (a Identity) String() string {
 	name := a.ProductName
 	if name == "" {
@@ -130,11 +136,11 @@ func parseSavedType(typ, serial string) (Identity, bool) {
 		}
 		v[i] = uint16(n)
 	}
+	// FT Linx writes 0 (or nothing) where it saved no serial: Serial 0
+	// then means "unknown", and Browse compares vendor and product only.
 	sn, err := strconv.ParseUint(serial, 10, 32)
-	if err != nil || sn == 0 {
-		// FT Linx writes 0 where it saved no serial (its own PC row does):
-		// comparing a live serial with it would call every device stale.
-		return Identity{}, false
+	if err != nil {
+		sn = 0
 	}
 	id := Identity{Vendor: v[0], DeviceType: v[1], ProductCode: v[2], Serial: uint32(sn)}
 	if len(f) > 3 {
