@@ -294,4 +294,3 @@ func (w *layoutWriter) typ(t *Type, depth int) {
 		}
 	}
 }
-
