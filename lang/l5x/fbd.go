@@ -36,7 +36,8 @@ import (
 
 // fbdContent is <FBDContent>: its sheets, each a flat list of elements.
 type fbdContent struct {
-	Sheets []fbdSheet `xml:"Sheet"`
+	XMLName xml.Name
+	Sheets  []fbdSheet `xml:"Sheet"`
 }
 
 type fbdSheet struct {
@@ -80,6 +81,10 @@ func FBD(f *File, sel string) (*fbd.Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	return drawFBD(f, o)
+}
+
+func drawFBD(f *File, o owned) (*fbd.Model, error) {
 	if o.r.Type != "FBD" {
 		return nil, fmt.Errorf("l5x: %s/%s is %s, not FBD", o.owner, o.r.Name, o.r.Type)
 	}
@@ -88,17 +93,27 @@ func FBD(f *File, sel string) (*fbd.Model, error) {
 		if err := xml.Unmarshal(o.r.Raw, &content); err != nil {
 			return nil, fmt.Errorf("l5x: %s/%s: %w", o.owner, o.r.Name, err)
 		}
+		if content.XMLName.Local != "FBDContent" {
+			return nil, fmt.Errorf("l5x: %s/%s: the body is <%s>, not <FBDContent>", o.owner, o.r.Name, content.XMLName.Local)
+		}
 	}
 	var aoi *AddOnInstruction
 	if strings.HasPrefix(o.scope, "AOI:") {
 		aoi = findAOI(f, o.owner)
 	}
 	m := &fbd.Model{Name: o.r.Name, Scope: o.scope, Block: aoi != nil, Nodes: []*fbd.Node{}, Edges: []*fbd.Edge{}}
+	used := map[int]bool{}
 	for i, sh := range content.Sheets {
+		// The sheet's own number, unless it has none or repeats one: node
+		// ids carry it, and two sheets must never share them.
 		n := sh.Number
-		if n == 0 {
+		if n <= 0 || used[n] {
 			n = i + 1
+			for used[n] {
+				n++
+			}
 		}
+		used[n] = true
 		m.Networks = append(m.Networks, fbd.Network{Number: n, Title: fmt.Sprintf("Sheet %d", n)})
 		if err := drawSheet(m, f, sh, n); err != nil {
 			return nil, fmt.Errorf("l5x: %s/%s sheet %d: %w", o.owner, o.r.Name, n, err)
@@ -135,7 +150,12 @@ func drawSheet(m *fbd.Model, f *File, sh fbdSheet, net int) error {
 		case "OCon":
 			add(it, &fbd.Node{Kind: "coil", Label: "▷ " + it.Name})
 		case "Block":
+			// A block with a backing tag is an instance; one without
+			// (a function: no state of its own) is a box named for it.
 			n := &fbd.Node{Kind: "fb", Label: it.Operand, Type: it.Type}
+			if strings.TrimSpace(it.Operand) == "" {
+				n = &fbd.Node{Kind: "block", Label: it.Type}
+			}
 			add(it, n)
 			visible[n.ID] = strings.Fields(it.VisiblePins)
 		case "AddOnInstruction":
@@ -221,7 +241,13 @@ func drawSheet(m *fbd.Model, f *File, sh fbdSheet, net int) error {
 			}
 		}
 		for _, p := range pins {
-			if isOut(n.ID, p) {
+			up := strings.ToUpper(p)
+			// Wired both ways (an AOI InOut parameter): a pin on each side,
+			// so both wires have an end.
+			if outs[n.ID][up] && ins[n.ID][up] {
+				n.Inputs = append(n.Inputs, p)
+				n.Outputs = append(n.Outputs, p)
+			} else if isOut(n.ID, p) {
 				n.Outputs = append(n.Outputs, p)
 			} else {
 				n.Inputs = append(n.Inputs, p)
@@ -233,6 +259,10 @@ func drawSheet(m *fbd.Model, f *File, sh fbdSheet, net int) error {
 	for _, w := range wires {
 		from, to := nodes[id(w.it.FromID)], nodes[id(w.it.ToID)]
 		e := &fbd.Edge{From: from.ID, FromPin: w.it.FromParam, To: to.ID, ToPin: w.it.ToParam, Feedback: w.feedback}
+		// A pin is spelled as the box spells it (Logix names are not case
+		// sensitive; the renderer's pin lookup is).
+		e.FromPin = spelled(from.Outputs, e.FromPin)
+		e.ToPin = spelled(to.Inputs, e.ToPin)
 		// A box's unnamed end is its first pin on that side.
 		if e.FromPin == "" && len(from.Outputs) > 0 {
 			e.FromPin = from.Outputs[0]
@@ -246,6 +276,17 @@ func drawSheet(m *fbd.Model, f *File, sh fbdSheet, net int) error {
 	m.Nodes = append(m.Nodes, order...)
 	m.Edges = append(m.Edges, edges...)
 	return nil
+}
+
+// spelled is pin as list spells it, matched without regard to case; pin
+// itself when the list has no such pin.
+func spelled(list []string, pin string) string {
+	for _, p := range list {
+		if strings.EqualFold(p, pin) {
+			return p
+		}
+	}
+	return pin
 }
 
 // layer assigns left-to-right columns the way the FBD preview expects:
@@ -334,7 +375,7 @@ func layer(nodes []*fbd.Node, edges []*fbd.Edge) {
 				}
 			}
 			if min < 0 {
-				min = deepest + 1 // an input straight into an output chip
+				min = 1 // feeds nothing (or only feedback): far left
 			}
 			n.Layer = max(min-1, 0)
 		}
@@ -352,10 +393,20 @@ func layer(nodes []*fbd.Node, edges []*fbd.Edge) {
 // Draw renders a routine in its own language: an FBD routine as the FBD
 // model, anything else as Ladder draws it. Without a routine selected it
 // is Ladder, every RLL routine. It is what `naut logix graph` prints.
+//
+// A name that selects an FBD routine among others is an error naming
+// them all: drawing only the ladder ones would hide the FBD one.
 func Draw(f *File, opts LadderOptions) (any, error) {
-	if opts.Routine != "" {
-		if o, err := findRoutine(f, opts.Routine, opts.AOIs); err == nil && o.r.Type == "FBD" {
-			return FBD(f, opts.Routine)
+	if opts.Routine != "" && f != nil && f.Controller != nil {
+		hits := matchRoutines(allRoutines(f, opts.AOIs), opts.Routine)
+		for _, o := range hits {
+			if o.r.Type != "FBD" {
+				continue
+			}
+			if len(hits) > 1 {
+				return nil, ambiguous(opts.Routine, hits)
+			}
+			return drawFBD(f, o)
 		}
 	}
 	return Ladder(f, opts)
@@ -369,23 +420,32 @@ func findRoutine(f *File, sel string, aois bool) (owned, error) {
 		return owned{}, fmt.Errorf("l5x: no controller to read routines from")
 	}
 	all := allRoutines(f, aois)
-	var hits []owned
-	for _, o := range all {
-		if routineMatches(o, sel) {
-			hits = append(hits, o)
-		}
-	}
+	hits := matchRoutines(all, sel)
 	switch len(hits) {
 	case 1:
 		return hits[0], nil
 	case 0:
 		return owned{}, fmt.Errorf("l5x: no routine matches %q (have: %s)", sel, strings.Join(routineNames(all), ", "))
 	}
+	return owned{}, ambiguous(sel, hits)
+}
+
+func matchRoutines(all []owned, sel string) []owned {
+	var hits []owned
+	for _, o := range all {
+		if routineMatches(o, sel) {
+			hits = append(hits, o)
+		}
+	}
+	return hits
+}
+
+func ambiguous(sel string, hits []owned) error {
 	var refs []string
 	for _, o := range hits {
-		refs = append(refs, o.scope+"/"+o.r.Name)
+		refs = append(refs, o.scope+"/"+o.r.Name+" ("+o.r.Type+")")
 	}
-	return owned{}, fmt.Errorf("l5x: %q names more than one routine: %s", sel, strings.Join(refs, ", "))
+	return fmt.Errorf("l5x: %q names more than one routine: %s", sel, strings.Join(refs, ", "))
 }
 
 func findAOI(f *File, name string) *AddOnInstruction {

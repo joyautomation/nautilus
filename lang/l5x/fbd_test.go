@@ -379,3 +379,111 @@ func TestFBDHonoursTheExportedFeedbackWire(t *testing.T) {
 		t.Errorf("feedback = %v, want only the exported FeedbackWire n2→n1", fb)
 	}
 }
+
+const edgeFBD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" TargetName="E" TargetType="Controller" ContainsContext="true">
+<Controller Use="Target" Name="E">
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Shared" Revision="1.0">
+<Parameters>
+<Parameter Name="Buf" TagType="Base" DataType="DINT" Usage="InOut"/>
+<Parameter Name="Done" TagType="Base" DataType="BOOL" Usage="Output"/>
+</Parameters>
+<Routines/>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+<Programs>
+<Program Name="P" MainRoutineName="Main">
+<Routines>
+<Routine Name="Main" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<IRef ID="0" X="40" Y="40" Operand="Data" HideDesc="false"/>
+<AddOnInstruction Name="Shared" ID="1" X="140" Y="40" Operand="sh1" VisiblePins="Buf Done" HideDesc="false"/>
+<Block Type="ADD" ID="2" X="240" Y="40" Operand="" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<ORef ID="3" X="340" Y="40" Operand="Total" HideDesc="false"/>
+<IRef ID="4" X="40" Y="140" Operand="Spare" HideDesc="false"/>
+<Wire FromID="0" ToID="1" ToParam="buf"/>
+<Wire FromID="1" FromParam="BUF" ToID="2" ToParam="sourcea"/>
+<Wire FromID="2" FromParam="Dest" ToID="3"/>
+</Sheet>
+<Sheet Number="1">
+<IRef ID="5" X="40" Y="40" Operand="Again" HideDesc="false"/>
+<ORef ID="6" X="140" Y="40" Operand="Out" HideDesc="false"/>
+<Wire FromID="5" ToID="6"/>
+</Sheet>
+</FBDContent>
+</Routine>
+</Routines>
+</Program>
+<Program Name="Q" MainRoutineName="Main">
+<Routines><Routine Name="Main" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[NOP();]]></Text></Rung></RLLContent></Routine></Routines>
+</Program>
+</Programs>
+</Controller>
+</RSLogix5000Content>
+`
+
+// The review's edge cases: an InOut pin wired both ways has a pin on each
+// side; pins are spelled as the box spells them whatever the wire says; a
+// block with no backing tag is a box; an input that feeds nothing sits far
+// left; a repeated sheet number never makes two sheets share node ids.
+func TestFBDEdgeCases(t *testing.T) {
+	f, err := Parse([]byte(edgeFBD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := FBD(f, "Program:P/Main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := checkDrawable(m); len(bad) > 0 {
+		t.Errorf("not drawable: %v", bad)
+	}
+	sh := nodeByLabel(t, m, "sh1")
+	if strings.Join(sh.Inputs, ",") != "Buf" || strings.Join(sh.Outputs, ",") != "Buf,Done" {
+		t.Errorf("InOut box = in %v out %v, want Buf in, Buf and Done out", sh.Inputs, sh.Outputs)
+	}
+	add := nodeByLabel(t, m, "ADD")
+	if add.Kind != "block" || add.Type != "" {
+		t.Errorf("a block with no backing tag = %+v, want a box labelled ADD", add)
+	}
+	for _, e := range m.Edges {
+		if e.To == sh.ID && e.ToPin != "Buf" || e.From == sh.ID && e.FromPin != "Buf" || e.To == add.ID && e.ToPin != "SourceA" {
+			t.Errorf("edge %+v: pins not spelled as the box spells them", e)
+		}
+	}
+	if sp := nodeByLabel(t, m, "Spare"); sp.Layer != 0 {
+		t.Errorf("an input feeding nothing at column %d, want 0", sp.Layer)
+	}
+	if len(m.Networks) != 2 || m.Networks[0].Number == m.Networks[1].Number {
+		t.Errorf("networks = %+v: two sheets numbered 1 must stay two networks", m.Networks)
+	}
+	if again := nodeByLabel(t, m, "Again"); again.Net != m.Networks[1].Number {
+		t.Errorf("the second sheet's node is in network %d", again.Net)
+	}
+
+	// "Main" is P's FBD routine and Q's ladder one: drawing only the
+	// ladder would hide the FBD; the error names both.
+	if _, err := Draw(f, LadderOptions{Routine: "Main"}); err == nil || !strings.Contains(err.Error(), "Program:P/Main (FBD)") || !strings.Contains(err.Error(), "Program:Q/Main (RLL)") {
+		t.Errorf("bare Main: %v", err)
+	}
+	if v, err := Draw(f, LadderOptions{Routine: "Q/Main"}); err != nil || v == nil {
+		t.Errorf("Q/Main: %v", err)
+	}
+}
+
+// A routine typed FBD whose kept body is not <FBDContent> says so rather
+// than drawing an empty diagram.
+func TestFBDRefusesABodyThatIsNotFBD(t *testing.T) {
+	src := strings.Replace(edgeFBD, `<Routine Name="Main" Type="FBD">`, `<Routine Name="Main" Type="FBD"><SFCContent/>`, 1)
+	src = strings.Replace(src, "<FBDContent SheetSize=\"Letter - 8.5 x 11 in\" SheetOrientation=\"Landscape\">", "<Ignored>", 1)
+	src = strings.Replace(src, "</FBDContent>", "</Ignored>", 1)
+	f, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FBD(f, "Program:P/Main"); err == nil || !strings.Contains(err.Error(), "not <FBDContent>") {
+		t.Errorf("err = %v", err)
+	}
+}
