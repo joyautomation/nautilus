@@ -38,9 +38,16 @@ export function ldElementTag(
 }
 
 /** An FBD variable chip (an input read or a coil write), not a literal, in a
- * PROGRAM's body (`block`: the model is a FUNCTION_BLOCK's). */
-export function fbdNodeTag(n: { kind: string; label: string; src?: unknown }, block: boolean | undefined): string | undefined {
-	if (block) return undefined;
+ * PROGRAM's body (`block`: the model is a FUNCTION_BLOCK's). A Logix
+ * routine's model (`scope` set) has none: its chip `Count` is the program
+ * tag MainProgram_Count or an AOI instance's member, not the controller
+ * tag a write by that name would reach — as ldElementTag for a rung. */
+export function fbdNodeTag(
+	n: { kind: string; label: string; src?: unknown },
+	block: boolean | undefined,
+	scope?: string
+): string | undefined {
+	if (block || scope) return undefined;
 	if (n.kind !== 'input' && n.kind !== 'coil') return undefined;
 	if (n.src !== undefined && n.src !== null) return undefined;
 	return plainTag(n.label);

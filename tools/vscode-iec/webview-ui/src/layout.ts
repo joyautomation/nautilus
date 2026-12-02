@@ -70,6 +70,9 @@ export type FbdModel = {
   tags?: { name: string; type?: string; role?: string; unit?: string; desc?: string }[];
   /** A FUNCTION_BLOCK's body: its chips are pins and locals, not tags. */
   block?: boolean;
+  /** Where the names resolve on a Logix FBD routine ("Program:Main",
+   * "AOI:Valve"): live values go through resolveScoped. Absent on .fbd. */
+  scope?: string;
 };
 
 /** Arrays always arrays: an older CLI (or saved webview state) can carry

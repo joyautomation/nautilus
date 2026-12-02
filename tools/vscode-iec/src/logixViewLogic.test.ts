@@ -15,11 +15,13 @@ import {
   instanceChoices,
   resolveInstance,
   servedName,
+  modelMessage,
   notDrawnMessage,
   outlineArgs,
   routineArgs,
   routinePicks,
   routineTitle,
+  viewOf,
 } from "./logixViewLogic";
 
 // Modelled on `naut logix graph --list lang/l5x/testdata/logixview.L5X`,
@@ -111,8 +113,8 @@ test("a program lists its main routine first and marks it", () => {
     rs.map((r) => (r.kind === "routine" ? [r.label, r.description, r.main] : [])),
     [
       ["MainRoutine", "RLL · main", true],
-      ["FlowLogic", "FBD · not drawn yet", false],
-      ["Totals", "ST · not drawn yet", false],
+      ["FlowLogic", "FBD", false],
+      ["Totals", "ST", false],
     ]
   );
 });
@@ -125,23 +127,40 @@ test("no tasks and no AOIs: no empty folders", () => {
 test("the picker offers every routine, owner-qualified, saying what cannot be drawn", () => {
   const picks = routinePicks(outline).map((p) => [p.label, p.description]);
   assert.deepEqual(picks, [
-    ["MainProgram/FlowLogic", "FBD · not drawn yet"],
+    ["MainProgram/FlowLogic", "FBD"],
     ["MainProgram/MainRoutine", "RLL"],
-    ["MainProgram/Totals", "ST · not drawn yet"],
+    ["MainProgram/Totals", "ST"],
     ["Aux/Sequence", "SFC · not drawn yet"],
     ["Aux/Tally", "RLL"],
     ["Spare/Main", "RLL"],
     ["AOI:Scaler/Logic", "RLL"],
-    ["AOI:Scaler/Prescan", "ST · not drawn yet"],
+    ["AOI:Scaler/Prescan", "ST"],
   ]);
 });
 
-test("only ladder is drawn for now, whatever the case of the type", () => {
-  assert.equal(drawable("RLL"), true);
-  assert.equal(drawable("rll"), true);
-  for (const t of ["FBD", "ST", "SFC", ""]) assert.equal(drawable(t), false, t);
-  const r = outline.programs[0].routines[0];
-  assert.match(notDrawnMessage(r), /MainProgram\/FlowLogic is Function Block \(FBD\)/);
+test("ladder, FBD and ST are shown, each by its own view; SFC not yet", () => {
+  assert.equal(viewOf("RLL"), "ld");
+  assert.equal(viewOf("rll"), "ld");
+  assert.equal(viewOf("FBD"), "fbd");
+  assert.equal(viewOf("fbd"), "fbd");
+  assert.equal(viewOf("ST"), "st");
+  assert.equal(viewOf("st"), "st");
+  for (const t of ["SFC", ""]) {
+    assert.equal(viewOf(t), undefined, t);
+    assert.equal(drawable(t), false, t);
+  }
+  assert.equal(drawable("ST"), true);
+  const sfc = outline.programs[1].routines[0];
+  assert.match(notDrawnMessage(sfc), /Aux\/Sequence is Sequential Function Chart \(SFC\)/);
+});
+// The FBD preview takes a "model" message and the ladder view an
+// "ldModel"; both read-only, and what was drawn is counted for the caller.
+test("a routine's model goes to its own view, read-only", () => {
+  const fbd = modelMessage("FBD", { nodes: [{}, {}, {}] }, "t");
+  assert.deepEqual(fbd, { message: { type: "model", model: { nodes: [{}, {}, {}] }, title: "t", readOnly: true }, drawn: { elements: 3 } });
+  const ld = modelMessage("RLL", { rungs: [{}] }, "t");
+  assert.deepEqual(ld, { message: { type: "ldModel", model: { rungs: [{}] }, title: "t", readOnly: true }, drawn: { rungs: 1 } });
+  assert.deepEqual(modelMessage("FBD", {}, "t").drawn, { elements: 0 });
 });
 
 test("titles drop Program: but keep AOI:", () => {

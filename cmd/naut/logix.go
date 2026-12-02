@@ -48,7 +48,8 @@ Usage:
                                        revision diff work on Logix rungs.
                                        A routine written in FBD emits the
                                        shape "naut fbd graph" emits, one
-                                       network per sheet.
+                                       network per sheet; one in ST emits
+                                       its text and scope.
                                        "-" reads the export from stdin,
                                        which is how the diff graphs a git
                                        revision. -aois includes the
@@ -112,7 +113,7 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        program the controller is RUNNING.
                                        Takes no project file — it uploads
                                        what is running, edits that, and with
-                                       --accept/--finalize sends it back.
+                                       --finalize sends it back and assembles.
   naut logix download <proj.ACD>   Download a project to a controller.
                                        STOPS it and resets tags; needs --yes.
   naut logix mode [--yes run|program] (<project-dir> | --comm-path <p>)
@@ -470,7 +471,8 @@ func runLogixGraph(args []string) int {
 		routine = fs.Arg(1)
 	}
 	// An FBD routine draws as the FBD model, which the extension renders
-	// in the FBD preview; everything else as the ladder model.
+	// in the FBD preview; an ST routine as its text; everything else as
+	// the ladder model.
 	m, err := l5x.Draw(f, l5x.LadderOptions{Routine: routine, AOIs: *aois})
 	if err != nil {
 		_ = enc.Encode(map[string]string{"error": err.Error()})

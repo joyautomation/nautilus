@@ -890,9 +890,12 @@ func (p *Project) alarms(rt *runtime.Runtime, durable bool, log *slog.Logger, sy
 		CarryGrace: carryGrace(p.WriteGate == nil),
 		// An alarm on a substituted signal is suppressed (#715 PR 5, #707).
 		Substituted: substitutedCache(tags),
-		Chatter:     p.Alarms.Chatter,
-		Flood:       p.Alarms.Flood,
-		Tuned:       tuned,
+		// An alarm on a member the controller refuses to serve is
+		// suppressed, unreadable: its zero is no reading (#1629).
+		Refused: refusedCache(rt.RefusedRevision, rt.RefusedMembers),
+		Chatter: p.Alarms.Chatter,
+		Flood:   p.Alarms.Flood,
+		Tuned:   tuned,
 	})
 	if err != nil {
 		out.Close()
@@ -1033,6 +1036,35 @@ func carryGrace(standalone bool) time.Duration {
 		return StandaloneCarryGrace
 	}
 	return 0
+}
+
+// refusedCache answers Options.Refused from the driver's refused members
+// (io.RefusalReporter), re-read only when its revision moves. The driver
+// moves it before it publishes a refused member's zero, so the scan that
+// first reads the zero is evaluated knowing the member is refused: there
+// is no window in which the zero could activate or clear an alarm. While
+// nothing is refused it is one revision read: no allocation.
+func refusedCache(revision func() uint64, members func() []string) func(string) (string, bool) {
+	var (
+		rev   uint64
+		list  []string
+		cache = map[string]string{}
+	)
+	return func(path string) (string, bool) {
+		if r := revision(); r != rev {
+			rev, list = r, members()
+			clear(cache)
+		}
+		if len(list) == 0 {
+			return "", false
+		}
+		if addr, ok := cache[path]; ok {
+			return addr, addr != ""
+		}
+		addr, _ := runtime.CoveringRefusal(list, path)
+		cache[path] = addr
+		return addr, addr != ""
+	}
 }
 
 // substitutedCache is alarm.Options.Substituted over the tag store: the

@@ -784,3 +784,87 @@ func TestQualityChangeIsNotified(t *testing.T) {
 		t.Errorf("notified %v with no quality or value changing", got)
 	}
 }
+
+// A member the source refuses to serve (#1629, io.RefusalReporter) is
+// Bad on its own node: a read says so, a subscriber hears it go Bad and
+// back, and its sibling hears nothing. Only a refusal: the same member
+// merely REPORTED Bad keeps its tag's status (a member is as good as its
+// tag), exactly as before — instance and comms quality are not this
+// path's (Fable review of #1637).
+func TestARefusedMemberIsBadOnItsOwnNode(t *testing.T) {
+	rt, mem := newRuntime(t)
+	s, c := startServer(t, rt)
+	ctx := context.Background()
+	notify := make(chan *opcua.PublishNotificationData, 64)
+	sub, err := c.Subscribe(ctx, &opcua.SubscriptionParameters{Interval: 20 * time.Millisecond}, notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Cancel(ctx)
+	if _, err := sub.Monitor(ctx, ua.TimestampsToReturnBoth,
+		opcua.NewMonitoredItemCreateRequestWithDefaults(s.NodeID("P101.Drive.Speed"), ua.AttributeIDValue, 1),
+		opcua.NewMonitoredItemCreateRequestWithDefaults(s.NodeID("P101.Running"), ua.AttributeIDValue, 2),
+	); err != nil {
+		t.Fatal(err)
+	}
+	statuses := func(within time.Duration) map[uint32][]ua.StatusCode {
+		out := map[uint32][]ua.StatusCode{}
+		deadline := time.After(within)
+		for {
+			select {
+			case n := <-notify:
+				if dc, ok := n.Value.(*ua.DataChangeNotification); ok {
+					for _, m := range dc.MonitoredItems {
+						out[m.ClientHandle] = append(out[m.ClientHandle], m.Value.Status)
+					}
+				}
+			case <-deadline:
+				return out
+			}
+		}
+	}
+	if got := statuses(300 * time.Millisecond); len(got[1]) != 1 || got[1][0] != ua.StatusGood || len(got[2]) != 1 {
+		t.Fatalf("initial notifications %v, want one Good each", got)
+	}
+
+	// Reported Bad, not refused: the member keeps its tag's (Good) status.
+	mem.SetQuality("P101.Drive.Speed", nio.Bad)
+	if got := statuses(300 * time.Millisecond); len(got) != 0 {
+		t.Errorf("a member reported Bad (not refused) notified %v: its status is its tag's", got)
+	}
+	if st := read(t, c, s.NodeID("P101.Drive.Speed"), ua.AttributeIDValue).Status; st != ua.StatusGood {
+		t.Errorf("read of a member reported Bad (not refused): %s, want its tag's Good", st)
+	}
+	mem.SetQuality("P101.Drive.Speed", nio.Good)
+
+	mem.SetRefused("P101.Drive.Speed")
+	got := statuses(400 * time.Millisecond)
+	if len(got[1]) != 1 || got[1][0] != ua.StatusBadDeviceFailure {
+		t.Errorf("the member was refused: notified %v, want one BadDeviceFailure", got[1])
+	}
+	if len(got[2]) != 0 {
+		t.Errorf("its sibling was notified %v: its quality did not change", got[2])
+	}
+	for addr, want := range map[string]ua.StatusCode{
+		"P101.Drive.Speed": ua.StatusBadDeviceFailure,
+		"p101.drive.speed": ua.StatusBadDeviceFailure,
+		"P101.Running":     ua.StatusGood,
+	} {
+		if st := read(t, c, s.NodeID(addr), ua.AttributeIDValue).Status; st != want {
+			t.Errorf("read %s: %s, want %s", addr, st, want)
+		}
+	}
+	// Under an index, too: a refusal of an element's member covers it.
+	mem.SetRefused("P101.Drive.Speed", "Pumps[1].Running")
+	if st := read(t, c, s.NodeID("Pumps[1].Running"), ua.AttributeIDValue).Status; st != ua.StatusBadDeviceFailure {
+		t.Errorf("read Pumps[1].Running refused: %s, want BadDeviceFailure", st)
+	}
+	if st := read(t, c, s.NodeID("Pumps[2].Running"), ua.AttributeIDValue).Status; st != ua.StatusGood {
+		t.Errorf("read Pumps[2].Running: %s, want Good", st)
+	}
+
+	mem.SetRefused()
+	if got := statuses(400 * time.Millisecond); len(got[1]) != 1 || got[1][0] != ua.StatusGood {
+		t.Errorf("the refusal ended: notified %v, want one Good", got[1])
+	}
+}

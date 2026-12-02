@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -624,5 +626,58 @@ func TestFixtureWiredPinsAreVisible(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no wired block pins: the test checks nothing")
+	}
+}
+
+// An ST routine comes out as its text in its scope, for a read-only view:
+// a program's and an AOI's alike.
+func TestDrawGivesAnSTRoutinesText(t *testing.T) {
+	f, err := ParseFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Draw(f, LadderOptions{Routine: "Program:MainProgram/Totals", AOIs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := v.(*STView)
+	if !ok {
+		t.Fatalf("Draw gave %T, want *STView", v)
+	}
+	if st.Name != "Totals" || st.Scope != "Program:MainProgram" || st.Language != "st" || st.Line == 0 {
+		t.Errorf("view = %+v", st)
+	}
+	if !slices.Contains(st.Locals, "Count") || !slices.Contains(st.Locals, "TankScale") {
+		t.Errorf("locals = %v: a program routine names its program's tags", st.Locals)
+	}
+	if !strings.Contains(st.Text, "\nTankScale.Raw := FlowRaw;\n") || !strings.Contains(st.Text, "\n    Count := Count + 1;\nEND_IF;") {
+		t.Errorf("text = %q", st.Text)
+	}
+	v, err = Draw(f, LadderOptions{Routine: "AOI:Scaler/Prescan", AOIs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := v.(*STView); st.Scope != "AOI:Scaler" || !strings.Contains(st.Text, "Span := EUMax;") {
+		t.Errorf("AOI ST = %+v", st)
+	}
+}
+
+// An ST line keeps the author's indentation; the export's formatting
+// newlines around its CDATA go, CRLF included.
+func TestSTLinesKeepTheirIndentation(t *testing.T) {
+	src := "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n" +
+		"<RSLogix5000Content SchemaRevision=\"1.0\" TargetName=\"I\" TargetType=\"Controller\">\r\n" +
+		"<Controller Use=\"Target\" Name=\"I\"><Programs><Program Name=\"P\" MainRoutineName=\"R\"><Routines>\r\n" +
+		"<Routine Name=\"R\" Type=\"ST\"><STContent>\r\n" +
+		"<Line Number=\"0\">\r\n<![CDATA[IF a THEN]]>\r\n</Line>\r\n" +
+		"<Line Number=\"1\">\r\n<![CDATA[    b := 1;   ]]>\r\n</Line>\r\n" +
+		"<Line Number=\"2\">\r\n<![CDATA[END_IF;]]>\r\n</Line>\r\n" +
+		"</STContent></Routine></Routines></Program></Programs></Controller></RSLogix5000Content>\r\n"
+	f, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.Controller.Programs[0].Routines[0].Text, "IF a THEN\n    b := 1;\nEND_IF;\n"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
 	}
 }

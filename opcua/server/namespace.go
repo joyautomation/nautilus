@@ -29,6 +29,7 @@ import (
 
 	"github.com/gopcua/opcua/id"
 	"github.com/gopcua/opcua/ua"
+	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
 	opcserver "github.com/joyautomation/nautilus/opcua/internal/uaserver"
 	"github.com/joyautomation/nautilus/runtime"
@@ -565,7 +566,7 @@ func (ns *namespace) readValue(m member) *ua.DataValue {
 	dv := &ua.DataValue{
 		EncodingMask:    ua.DataValueValue | ua.DataValueStatusCode | ua.DataValueSourceTimestamp | ua.DataValueServerTimestamp,
 		Value:           v,
-		Status:          statusOf(ns.rt.TagQuality(root)),
+		Status:          statusOf(ns.memberQuality(root, m.addr)),
 		ServerTimestamp: now,
 		SourceTimestamp: now,
 	}
@@ -584,7 +585,7 @@ func (ns *namespace) readValue(m member) *ua.DataValue {
 // Uncertain quality would claim a value there is none of.
 func (ns *namespace) absentValue(m member) *ua.DataValue {
 	root, _ := ir.SplitAddress(m.addr)
-	code := statusOf(ns.rt.TagQuality(root))
+	code := statusOf(ns.memberQuality(root, m.addr))
 	if code&0x80000000 == 0 {
 		code = ua.StatusBadNotConnected
 	}
@@ -671,4 +672,18 @@ func status(code ua.StatusCode) *ua.DataValue {
 		Status:          code,
 		ServerTimestamp: time.Now(),
 	}
+}
+
+// memberQuality is a node's quality: its tag's (a member is as good as its
+// tag), except that a member the source refuses to serve (#1629: an AOI
+// local with External Access None, which the driver assembles as zero) is
+// Bad whatever its tag says. Only a refusal does that — an instance
+// member's own quality is the runtime's business, unchanged here.
+func (ns *namespace) memberQuality(root, addr string) nio.Quality {
+	if addr != root {
+		if _, refused := ns.rt.RefusedCovering(addr); refused {
+			return nio.Bad
+		}
+	}
+	return ns.rt.TagQuality(root)
 }

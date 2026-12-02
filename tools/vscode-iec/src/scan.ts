@@ -351,3 +351,14 @@ function build(
   }
   out.push(prefix + (leaf?.(v, path) ?? formatValue(v)));
 }
+
+/** Whether a pill's hover may offer live writes (Set value, Toggle bit,
+ * Force) for the name it shows: a bare top-level path in the program's
+ * own text. Not inside a FUNCTION_BLOCK body (`prefix`: the member of a
+ * monitored instance) and never in a Logix routine (`readonly`), whose
+ * names resolve in its scope — a write by the bare name would reach a
+ * namesake tag, not the one the pill shows. */
+
+// The Logix live-write rule lives in logixRules.ts; re-exported here for
+// the callers that import scan.
+export { cursorWritable, pillWritable } from "./logixRules";

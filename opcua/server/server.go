@@ -839,19 +839,27 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 		// one seen last tick. Quality reports only what is not Good, so a
 		// healthy plant costs one empty map here.
 		clear(qual)
+		var refused []string
 		if len(mons) > 0 {
 			for name, q := range s.rt.Quality() {
 				qual[ir.NameKey(name)] = q
 			}
-		}
-		for _, mon := range mons {
-			root, _ := ir.SplitAddress(s.ns.addrOf(mon.nid))
-			rk := ir.NameKey(root)
-			liveRoots[rk] = struct{}{}
-			if prev, seen := lastQual[rk]; seen && prev != qual[rk] {
-				requal[rk] = struct{}{}
+			if s.rt.RefusedRevision() != 0 {
+				refused = s.rt.RefusedMembers()
 			}
-			lastQual[rk] = qual[rk]
+		}
+		// Keyed by the monitored ADDRESS, not its root: a member the
+		// controller refuses has its own quality (#1629), and a change
+		// of it is the member item's to report.
+		for _, mon := range mons {
+			addr := s.ns.addrOf(mon.nid)
+			ak := ir.NameKey(addr)
+			liveRoots[ak] = struct{}{}
+			q := qualityAt(qual, refused, addr)
+			if prev, seen := lastQual[ak]; seen && prev != q {
+				requal[ak] = struct{}{}
+			}
+			lastQual[ak] = q
 		}
 		for k := range lastQual {
 			if _, ok := liveRoots[k]; !ok {
@@ -870,7 +878,7 @@ func (s *Server) sweep(ctx context.Context, done chan struct{}) {
 			root, _ := ir.SplitAddress(s.ns.addrOf(mon.nid))
 			rk := ir.NameKey(root)
 			_, moved := changed[rk]
-			_, requalified := requal[rk]
+			_, requalified := requal[ir.NameKey(s.ns.addrOf(mon.nid))]
 			_, retry := pending[mon.key]
 			if !moved && !requalified && !retry && !owed {
 				continue
@@ -1167,4 +1175,17 @@ func (s *Server) subscriberMayRead(sub *opcserver.Subscription, chans map[*uasc.
 	}
 	ident, cred := sess.Identity()
 	return s.w.mayRead(s.w.standing(c, sess.ID, ident, cred))
+}
+
+// qualityAt is the quality of a monitored address: its root's in qual
+// (NameKey'd, as the runtime reports it), or Bad when a refused member
+// covers it (#1629) — the same rule a read applies (memberQuality).
+func qualityAt(qual map[string]nio.Quality, refused []string, addr string) nio.Quality {
+	root, _ := ir.SplitAddress(addr)
+	if addr != root {
+		if _, ok := runtime.CoveringRefusal(refused, addr); ok {
+			return nio.Bad
+		}
+	}
+	return qual[ir.NameKey(root)]
 }

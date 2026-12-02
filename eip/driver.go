@@ -66,6 +66,8 @@ type Driver struct {
 	// later (an External Access change downloaded) reads as Bad zero until
 	// the driver restarts.
 	unreadable map[string]bool
+	// refusedRev moves whenever unreadable gains a member (RefusedRevision).
+	refusedRev uint64
 	connected  bool
 	// primed is set once every scan class has completed a poll on the
 	// current connection, and cleared when the connection changes. The
@@ -582,6 +584,32 @@ func (d *Driver) Quality() map[string]nio.Quality {
 }
 
 var _ nio.QualityReporter = (*Driver)(nil)
+
+// RefusedRevision moves whenever a member is newly found refused
+// (io.RefusalReporter): before the poll that found it publishes its zero.
+func (d *Driver) RefusedRevision() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.refusedRev
+}
+
+// RefusedMembers lists the members the controller refuses to serve, as
+// member paths under their tag's name, sorted (io.RefusalReporter).
+func (d *Driver) RefusedMembers() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.unreadable) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(d.unreadable))
+	for p := range d.unreadable {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var _ nio.RefusalReporter = (*Driver)(nil)
 
 // WriteOutputs queues changed values for the writer goroutine. Unknown or
 // non-writable names are ignored (the runtime hands us exactly the Outputs
@@ -1281,6 +1309,7 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 	// Struct roots the controller refuses (AOI access restrictions) drop to
 	// leaf mode permanently for this session.
 	var leafBindings []TagBinding
+	var refusedRoots []string
 	for _, b := range bindings {
 		_, isElem := elementaryCode(b.Type)
 		if isElem && b.ArrayLen == 0 {
@@ -1306,7 +1335,8 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 				d.leafModeN = len(d.leafMode)
 				d.mu.Unlock()
 				leafBindings = append(leafBindings, b)
-				d.log.Info("eip: struct root read refused; switching to member reads",
+				refusedRoots = append(refusedRoots, b.Name)
+				d.log.Debug("eip: struct root read refused; switching to member reads",
 					"tag", b.Name, "device", b.Device, "error", err)
 				continue
 			}
@@ -1315,7 +1345,24 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 		}
 		d.storeRaw(sess, b, raw)
 	}
+	// One line for the lot, not one per tag: a controller full of AOI
+	// instances refuses dozens of these at once, and it is routine (#1629).
+	if len(refusedRoots) > 0 {
+		d.log.Info("eip: whole-struct reads refused by the controller (AOI or UDT access); reading these member by member",
+			"count", len(refusedRoots), "tags", sample(refusedRoots))
+	}
 	return d.pollLeaves(ctx, sess, leafBindings)
+}
+
+// sample names at most five of names, sorted, and how many more there
+// are: enough to recognise in a log line, never a wall of text.
+func sample(names []string) string {
+	s := append([]string(nil), names...)
+	sort.Strings(s)
+	if len(s) <= 5 {
+		return strings.Join(s, ", ")
+	}
+	return strings.Join(s[:5], ", ") + fmt.Sprintf(", … (+%d)", len(s)-5)
 }
 
 // storeRaw decodes one read and publishes it into the snapshot.

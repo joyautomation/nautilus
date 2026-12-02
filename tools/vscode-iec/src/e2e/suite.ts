@@ -141,22 +141,24 @@ async function exportLadderDiagram(folder: vscode.Uri): Promise<void> {
 }
 
 /** The Logix view on a real L5X: a ladder routine of a program and one
- * inside an Add-On Instruction open in their own panels, drawn by the CLI,
- * and an FBD routine says it is not drawn yet rather than opening empty. */
+ * inside an Add-On Instruction, and an FBD routine, open in their own
+ * panels, drawn by the CLI; an ST routine says it is not drawn yet rather
+ * than opening empty. */
 async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
   const l5x = vscode.Uri.joinPath(folder, "logixview.L5X");
   const doc = await step("open logixview.L5X", 30_000, () => vscode.workspace.openTextDocument(l5x));
   await step("show logixview.L5X as text", 30_000, () => vscode.window.showTextDocument(doc));
-  type Opened = { rungs?: number; revealed?: boolean; error?: string } | undefined;
-  for (const [ref, rungs, title] of [
-    ["Program:MainProgram/MainRoutine", 1, "MainProgram/MainRoutine"],
-    ["AOI:Scaler/Logic", 2, "AOI:Scaler/Logic"],
+  type Opened = { rungs?: number; elements?: number; lines?: number; revealed?: boolean; error?: string; instance?: string } | undefined;
+  for (const [ref, drew, title] of [
+    ["Program:MainProgram/MainRoutine", { rungs: 1 }, "MainProgram/MainRoutine"],
+    ["AOI:Scaler/Logic", { rungs: 2 }, "AOI:Scaler/Logic"],
+    ["Program:MainProgram/FlowLogic", { elements: 15 }, "MainProgram/FlowLogic"],
   ] as const) {
     await step("show logixview.L5X again", 30_000, () => vscode.window.showTextDocument(doc));
     const got = await step(`open ${ref}`, 30_000, () =>
       vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", ref)
     );
-    assert.deepEqual(got, { rungs }, `${ref} drew its rungs`);
+    assert.deepEqual(got, drew, `${ref} drew what it holds`);
     // The tab model catches up with a new panel asynchronously.
     const tab = await waitFor(`a panel titled ${title}`, 10_000, () =>
       vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((t) => t.label === title)
@@ -173,10 +175,32 @@ async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
   );
   assert.deepEqual(picked, { rungs: 2, instance: "MainProgram.TankScale" }, "the AOI routine is redrawn in the instance's context");
   await step("show logixview.L5X once more", 30_000, () => vscode.window.showTextDocument(doc));
-  const fbd = await step("open the FBD routine", 30_000, () =>
-    vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "Program:MainProgram/FlowLogic")
+  // An ST routine opens as read-only text in the logix-st language, its
+  // names read in the program's scope; an AOI's ST reads the instance
+  // picked for that AOI (logixDocs is the extension's own module: this
+  // suite runs in its host).
+  const docs = require("../logixDocs") as typeof import("../logixDocs");
+  await step("show logixview.L5X for ST", 30_000, () => vscode.window.showTextDocument(doc));
+  const st = await step("open the ST routine", 30_000, () =>
+    vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "Program:MainProgram/Totals")
   );
-  assert.match(fbd?.error ?? "", /not draw yet/, "an FBD routine says it is not drawn yet");
+  assert.equal(st?.lines, 6, `the ST routine's text: ${JSON.stringify(st)}`);
+  const stDoc = vscode.window.activeTextEditor?.document;
+  assert.equal(stDoc?.languageId, "logix-st");
+  assert.equal(stDoc?.uri.scheme, "nautilus-logix");
+  assert.match(stDoc?.getText() ?? "", /\n    Count := Count \+ 1;\n/, "indentation kept");
+  assert.equal(docs.logixDocScope(stDoc!.uri.toString()), "Program:MainProgram");
+  await step("show logixview.L5X for the AOI ST", 30_000, () => vscode.window.showTextDocument(doc));
+  const pre = await step("open the AOI ST routine", 30_000, () =>
+    vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "AOI:Scaler/Prescan")
+  );
+  assert.equal(pre?.instance, "MainProgram.TankScale", "the instance picked for Scaler already");
+  const preDoc = vscode.window.activeTextEditor!.document;
+  assert.equal(docs.logixDocScope(preDoc.uri.toString()), "AOI:Scaler@MainProgram_TankScale");
+  await step("pick another instance from the ST editor", 30_000, () =>
+    vscode.commands.executeCommand("nautilus.logix.pickInstance", "FlowScale")
+  );
+  assert.equal(docs.logixDocScope(preDoc.uri.toString()), "AOI:Scaler@FlowScale", "re-scoped by the pick");
 }
 
 function nautilusDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {

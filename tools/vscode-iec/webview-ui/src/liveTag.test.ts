@@ -39,6 +39,10 @@ test('fbdNodeTag: variable chips of a PROGRAM; not literals, blocks, FB instance
 	assert.equal(fbdNodeTag({ kind: 'block', label: 'AND' }, false), undefined);
 	assert.equal(fbdNodeTag({ kind: 'fb', label: 'T1' }, false), undefined);
 	assert.equal(fbdNodeTag({ kind: 'comment', label: 'note' }, false), undefined);
+	// A Logix routine's chip names a scoped tag: no live action may reach a
+	// controller tag that merely shares its name.
+	assert.equal(fbdNodeTag({ kind: 'input', label: 'Count' }, false, 'Program:MainProgram'), undefined, 'a program routine');
+	assert.equal(fbdNodeTag({ kind: 'coil', label: 'Out' }, false, 'AOI:Valve@v101'), undefined, 'an AOI routine');
 	assert.equal(fbdNodeTag({ kind: 'input', label: 'In' }, true), undefined, "a FUNCTION_BLOCK's pin");
 });
 

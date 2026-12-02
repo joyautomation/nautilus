@@ -153,16 +153,46 @@ Analog_Input : STRUCT
 END_STRUCT;
 ```
 
-### Ladder, in your editor
+### The Logix view, in your editor
 
-`.L5X` files open in the ladder view exactly like nautilus `.ld` source —
-contacts, branches, in-rung blocks, coils — and diff **as diagrams** between
-git revisions. Rendering only: nautilus draws the rung Logix exported and
-claims nothing about how it executes, which is why an instruction it has
-never seen still draws, as a box with its operands.
+Open an `.L5X` and the **Logix** view in the nautilus side bar shows the
+project the way Logix Designer's Controller Organizer does: tasks and the
+programs they scan (main routine first), unscheduled programs, and Add-On
+Instructions. Click a routine, or run **nautilus: Open Logix Routine…**,
+and it opens in its own panel, in its own language:
 
-L5X is **read-only** in that view. It is a vendor export; edit it in Logix
-Designer.
+| Routine | Shown as |
+|---|---|
+| Ladder (RLL) | rungs in the ladder view: contacts, branches, in-rung blocks, coils |
+| Function block (FBD) | the FBD view, one network per sheet; connectors between sheets are drawn as `▷ Name` |
+| Structured text (ST) | read-only text, highlighted as Logix Structured Text |
+| SFC | listed, but not drawn yet; it offers to show the routine in the L5X |
+
+Rendering only: nautilus draws what Logix exported and claims nothing
+about how it executes, which is why an instruction it has never seen still
+draws, as a box with its operands. The whole `.L5X` also opens in the
+ladder view (every ladder routine, Add-On Instructions included) and diffs
+**as diagrams** between git revisions. `naut logix graph --list` prints the
+outline the tree is built from, and `naut logix graph <file.L5X> <routine>`
+the routine itself.
+
+**Live values follow Logix's scoping.** With `naut logix serve` running (next
+section), every routine shows live values for its names as Logix resolves
+them: a program's tag `Count` over a controller tag of the same name.
+
+**An Add-On Instruction's logic reads one instance.** Its parameters and
+locals hold whatever the instance running it holds, so the view reads one,
+the way Logix Designer's instance context does. That is the only instance
+there is, or the one **nautilus: Pick AOI Instance…** (the routine's title
+bar) picks, for all of that AOI's open routines. With several instances and
+none picked, the routine shows no values rather than another instance's.
+
+**Read-only, and no live writes from it.** You don't edit a vendor export
+here; edit it in Logix Designer, or through a project (below). The routine
+views also offer no *Toggle Bit*, *Set Live Value* or *Force*: a name in a
+Logix routine means its scoped tag, and a write by the bare name could reach
+a different tag with the same name. Write from the Live Values panel, which
+names tags as `naut logix serve` serves them.
 
 ### Drift detection
 
@@ -193,6 +223,11 @@ PLC, and so does the built-in dashboard at that address.
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
+- **A member the controller refuses to serve** (an Add-On Instruction
+  local or UDT member with External Access None) can't be read, so its value
+  shows as `—` with Bad quality, never as the zero the driver has to put in
+  its place. An alarm on it is suppressed as *unreadable*, with the reason
+  (see [alarms](/guides/alarms/)).
 - **`--l5x` supplies descriptions.** A CIP browse can't read tag
   documentation, so hover and the tag table show the descriptions from an
   export of the running project.
@@ -387,18 +422,24 @@ Network Browser and try again.
 
 ### Online edits
 
-`--accept` sends the change to the controller; `--finalize` also assembles
-it if the controller is in Run. Both require `--comm-path`: offline the SDK
+`--finalize` sends the change to the controller and, if it is in Run,
+assembles it, in one step. It requires `--comm-path`: offline the SDK
 **ignores** the option, so without it the edit would land as pending edits
 nobody accepted while the command reported success. nautilus refuses
 instead.
+
+`--accept` (send without assembling) is refused. Edits accepted but not
+assembled lock the program: every later online edit fails until they are
+assembled or cancelled, and the Logix Designer SDK can do neither, so only
+Studio 5000 or a download (which stops the controller) gets the program
+back.
 
 An online edit takes **no project file**:
 
 ```sh
 naut logix push --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' \
   --program MainProgram --routine MainRoutine --at 1 --replace 1 \
-  --accept rungs.L5X
+  --finalize rungs.L5X
 ```
 
 It uploads the program the controller is running, imports into that, and
@@ -426,7 +467,11 @@ To check the controller still matches your repo, use `naut logix drift`
   the agent refuses to start without one.
 - `LOGIXD_COMM_ALLOW` is agent-side configuration, never a request
   parameter: a pipeline cannot name a controller the operator has not
-  blessed.
+  blessed. It covers the controller a project was uploaded from too: a
+  project opened on the agent cannot go online to, change the mode of,
+  download to or online-edit a controller outside the list. An agent with
+  no list refuses controller writes, on loopback too, until it is set
+  (`install.ps1 -CommAllow`).
 - Every path the agent touches is confined to `LOGIXD_WORKDIR`, compared
   after full resolution so traversal is rejected rather than string-matched.
 - `download` never changes the controller mode unless explicitly asked.

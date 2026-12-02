@@ -279,19 +279,22 @@ claims:
 
   - id: LGX-023
     claim: >-
-      `naut logix push --accept` or `--finalize` without `--comm-path` is
-      refused rather than landing as unaccepted pending edits.
+      `naut logix push --finalize` without `--comm-path` is refused rather
+      than landing as unaccepted pending edits.
     source: "#online-edits"
     tests:
       - go ./cmd/naut TestLogixPushRefusesOnlineOptionsWithoutACommPath
 
   - id: LGX-024
     claim: >-
-      `--accept` sends the change to the controller; `--finalize` also
-      assembles it if the controller is in Run.
+      `--finalize` sends the change to the controller and assembles it if
+      the controller is in Run. `--accept` (send without assembling) is
+      refused before the agent is asked anything: accepted edits lock the
+      program and the SDK cannot assemble or cancel them (#1645).
     source: "#online-edits"
     tests:
       - go ./cmd/naut TestLogixPushSendsTheChosenOnlineOption
+      - go ./cmd/naut TestLogixPushRefusesAcceptBeforeAskingTheAgent
       - go ./logix/logixd TestImportRungsSendsTheOnlineOptionVerbatim
       - go ./logix/logixd TestSDKOnlineRungImport
     partial: true
@@ -352,6 +355,12 @@ claims:
       to be refused 403 forbidden, naming the allowlist. Only the upload
       endpoint is exercised (the session comm-path endpoint applies the same
       check). Skipped in CI; not yet run (the SDK machine is unavailable).
+      Since #1639 the same check also covers the comm path stored in an
+      opened project (online, mode, download, online imports, online tag
+      access). The allowlist decision is unit-tested without the SDK in
+      tools/logixd.Tests (CI job logixd-guard); the endpoints' use of it is
+      checked by a source scan there, not by running them. The evidence
+      tooling does not link those tests yet.
 
   - id: LGX-030
     claim: >-

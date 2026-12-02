@@ -1,7 +1,12 @@
 package eip
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,6 +123,9 @@ func TestRefusedMemberIsBadNotAReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if d.RefusedRevision() != 0 || d.RefusedMembers() != nil {
+		t.Fatalf("before any poll: refused %d %v", d.RefusedRevision(), d.RefusedMembers())
+	}
 	d.Start(context.Background())
 	t.Cleanup(d.Stop)
 	waitFor(t, "TRS delivered member by member", func() bool {
@@ -126,6 +134,10 @@ func TestRefusedMemberIsBadNotAReading(t *testing.T) {
 		return ok && len(trs.Fld) == 2 && trs.Fld[0].Fld[0].F == 3.5
 	})
 	waitFor(t, "TRS.Count Bad", func() bool { return d.Quality()["TRS.Count"] == nio.Bad })
+	// The refusal itself, for the alarm gate and OPC UA (io.RefusalReporter).
+	if d.RefusedRevision() == 0 || !slices.Equal(d.RefusedMembers(), []string{"TRS.Count"}) {
+		t.Errorf("refused: rev %d members %v, want TRS.Count", d.RefusedRevision(), d.RefusedMembers())
+	}
 	v, _ := d.ReadInputs()
 	if trs := v["TRS"].(ir.Value); trs.Fld[1].I != 0 {
 		t.Errorf("the refused member assembles as %v, want 0 (the struct stays whole)", trs.Fld[1])
@@ -169,5 +181,106 @@ func TestMemberPath(t *testing.T) {
 		if got := memberPath(c[0], c[1]); got != c[2] {
 			t.Errorf("memberPath(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+// A controller full of AOI instances refuses dozens of whole-struct reads
+// and hides dozens of members at once; at Info that is one line each, not
+// one per tag (the per-tag detail is at Debug, the members on the API).
+func TestRefusalsLogOneLineEach(t *testing.T) {
+	host, port, _, srv, _ := startEmulatorFull(t, true) // both struct roots refused
+	srv.RefuseReads("TRS.Count", true)
+	srv.RefuseReads("TRSCmd.Count", true)
+	var buf syncBuffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	d, err := New(host, testManifest(), WithPort(port), WithScanRate(20*time.Millisecond), WithLogger(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	waitFor(t, "both members Bad", func() bool {
+		q := d.Quality()
+		return q["TRS.Count"] == nio.Bad && q["TRSCmd.Count"] == nio.Bad
+	})
+	time.Sleep(100 * time.Millisecond) // a few more polls: nothing more may be logged
+	out := buf.String()
+	if n := strings.Count(out, "whole-struct reads refused"); n != 1 || !strings.Contains(out, "count=2") || !strings.Contains(out, `tags="TRS, TRSCmd"`) {
+		t.Errorf("root refusals logged %d times, want once naming both:\n%s", n, out)
+	}
+	if n := strings.Count(out, "will not serve"); n != 1 || !strings.Contains(out, `members="TRS.Count, TRSCmd.Count"`) {
+		t.Errorf("hidden members logged %d times, want once naming both:\n%s", n, out)
+	}
+	if strings.Contains(out, "switching to member reads") || strings.Contains(out, "assembling as zero") {
+		t.Errorf("a per-tag line reached Info:\n%s", out)
+	}
+}
+
+func TestSample(t *testing.T) {
+	if got := sample([]string{"c", "a", "b"}); got != "a, b, c" {
+		t.Errorf("sample = %q", got)
+	}
+	if got := sample([]string{"g", "f", "e", "d", "c", "b", "a"}); got != "a, b, c, d, e, … (+2)" {
+		t.Errorf("sample = %q", got)
+	}
+	if got := sample([]string{"f", "e", "d", "c", "b", "a"}); got != "a, b, c, d, e, … (+1)" {
+		t.Errorf("sample = %q", got)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the driver's goroutine to write
+// while the test reads.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// A refusal is reported under the member's NAUTILUS path — a manifest
+// field renamed from its device name (`device:`) included — because that
+// is the path alarms and OPC UA ask about. And the revision moves before
+// the zero is published: whoever sees the zero sees the refusal (Fable
+// re-check of #1637, N3 and N5).
+func TestARefusalIsReportedUnderTheNautilusNameBeforeItsZero(t *testing.T) {
+	host, port, store, srv, _ := startEmulatorFull(t, true)
+	store.UpdateValue("TRS.Count", 12.0)
+	srv.RefuseReads("TRS.Count", true)
+	m := testManifest()
+	m.Types[1].Fields[1] = FieldDef{Name: "Cnt", Device: "Count", Type: "DINT"}
+	d, err := New(host, m, WithPort(port), WithScanRate(10*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		v, _ := d.ReadInputs()
+		_, delivered := v["TRS"]
+		rev := d.RefusedRevision() // read AFTER the inputs
+		if delivered {
+			if rev == 0 {
+				t.Fatal("TRS (with its refused member's zero) was published before the refusal's revision moved")
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := d.RefusedMembers(); !slices.Equal(got, []string{"TRS.Cnt"}) {
+		t.Errorf("refused = %v, want the nautilus path TRS.Cnt (device name Count)", got)
+	}
+	if q := d.Quality()["TRS.Cnt"]; q != nio.Bad {
+		t.Errorf("quality of TRS.Cnt = %v, want Bad", q)
 	}
 }

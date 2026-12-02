@@ -1,5 +1,7 @@
 package io
 
+import "sort"
+
 // Quality is how much a tag's value is worth believing — the thing every
 // real SCADA system carries beside the number and nautilus, until now, did
 // not. An HMI without it has to GUESS: the Riverbend WTP screens infer "comms
@@ -122,6 +124,62 @@ type QualityReporter interface {
 	Quality() map[string]Quality
 }
 
+// RefusalReporter is an optional refinement for a driver whose source can
+// refuse to serve PART of a tag for good — a Logix controller refusing an
+// AOI or UDT member whose External Access is None. The driver assembles
+// such a member as its type's zero so the tag keeps its shape; this says
+// which members those are, so nothing takes that zero for a reading.
+//
+// It is narrower than a Bad quality on a member path, on purpose: a comms
+// fault, a held value or an instance member reported Bad is a reading gone
+// wrong, and an alarm must keep annunciating on it; a refused member never
+// was a reading. Only a driver that KNOWS a member is refused says so.
+//
+// RefusedMembers lists the refused members as member paths under the
+// tag's name ("Pump.Span", "Arr[2].X"), sorted; nil when there are none.
+// RefusedRevision moves whenever that list changes, and is cheap (no
+// allocation), so a caller asking per scan re-reads the list only then.
+// It is 0 until the first refusal, and only then: a caller may take 0 to
+// mean "nothing refused" without reading the list. It never moves back.
+// A driver moves the revision BEFORE it publishes the zero, so a reader
+// that sees the zero sees the refusal too. Both are called from goroutines
+// other than the one reading inputs and must be safe for that.
+type RefusalReporter interface {
+	Driver
+	RefusedRevision() uint64
+	RefusedMembers() []string
+}
+
+// SetRefused sets the members the Memory driver's "source" refuses to
+// serve (io.RefusalReporter), so a test or a simulation can exercise the
+// refused-member path without a Logix controller. The values themselves
+// are whatever the test sets; a real driver would serve zeros.
+func (m *Memory) SetRefused(members ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.refused = append([]string(nil), members...)
+	sort.Strings(m.refused)
+	m.rev++
+}
+
+// RefusedRevision is Memory's io.RefusalReporter revision: it moves on
+// every SetRefused.
+func (m *Memory) RefusedRevision() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rev
+}
+
+// RefusedMembers is what SetRefused last set, sorted.
+func (m *Memory) RefusedMembers() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.refused) == 0 {
+		return nil
+	}
+	return append([]string(nil), m.refused...)
+}
+
 // SetQuality marks one tag's quality on the Memory driver, so a test — or a
 // simulation standing in for a plant that can lose an RTU — can exercise
 // the whole quality path end to end without a field bus. Setting Good
@@ -161,4 +219,5 @@ func (m *Memory) Quality() map[string]Quality {
 var (
 	_ BatchReader     = (*Memory)(nil)
 	_ QualityReporter = (*Memory)(nil)
+	_ RefusalReporter = (*Memory)(nil)
 )
