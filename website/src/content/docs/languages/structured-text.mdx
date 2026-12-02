@@ -119,7 +119,10 @@ reference](/reference/functions/#constants) has the details.
 A `VAR_GLOBAL` block may also stand on its own at the top of a library file —
 a Codesys-style `gvl.st`. It declares those globals for every program; one the
 manifest does not declare becomes a `state` tag starting at the zero of its
-type, and a program may still name it in its own `VAR_EXTERNAL`.
+type, and a program may still name it in its own `VAR_EXTERNAL`. A global of a
+function-block type is a [global block
+instance](/guides/tag-model/#a-global-block-instance): one program calls it,
+the others read its outputs and write its inputs.
 
 ```iecst
 TYPE

@@ -902,7 +902,7 @@ func TestFBDLayoutReportsAMergedIRef(t *testing.T) {
 	// no layout edit touches.
 	markerLine := 0
 	for i, l := range strings.Split(src, "\n") {
-		if strings.HasPrefix(l, "(* @logix-merged 1 wire(s) ") && strings.HasSuffix(l, "*)") {
+		if strings.HasPrefix(l, "(* @logix-merged 1: IRef Permit at 60,200 is drawn on the one at 60,900 ") && strings.HasSuffix(l, "*)") {
 			markerLine = i + 1
 		}
 	}

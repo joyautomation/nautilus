@@ -1380,6 +1380,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	if blockType != "" {
 		return "", refuse("block-type", "%s is a %s, not a timer or counter", f.name, f.dtype)
 	}
+	if rt.im.sharedInstance(rt.sc, f) {
+		return "", sharedRefusal(f)
+	}
 	if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 		return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
 	}
@@ -1593,6 +1596,9 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	}
 	if f.refused != nil {
 		return "", "", f.refused
+	}
+	if rt.im.sharedInstance(rt.sc, f) {
+		return "", "", sharedRefusal(f)
 	}
 	if !strings.EqualFold(f.dtype, a.Name) {
 		return "", "", refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)

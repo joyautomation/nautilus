@@ -319,18 +319,95 @@ error naming the tag and its type (`tag N (type INT): init: want INT, got a
 number`). A typed `setpoint` or `state` tag with no `init:` starts at the
 zero of its type. A type that is none of the above names what the project
 does declare (`type Widget is neither an IEC elementary type … nor a TYPE
-this project's ST declares (known: DoseRecipe, Motor)`); a function-block
-type is refused, since an instance is program state, not a tag. So is a
-type that holds one: an array of a block, standard or the project's own,
-at any nesting (`tag Timers: ARRAY[1..2] OF TON — TON is a function block;
-an instance is program state, not a tag`), and a TYPE whose STRUCT has a
-block member (`tag Line1: Station — member Delay is a TON, a function
-block; …`). A tag with no `type:` is held to the same rule through the
-type a program declares for it: `VAR_EXTERNAL Timers : ARRAY[1..2] OF
-TON;` naming a manifest tag is refused at load (`tag Timers: program Main
-declares it ARRAY[1..2] OF TON — TON is a function block; …`). An array of
-timers belongs in the program's `VAR`; publish the values it produces as
-tags.
+this project's ST declares (known: DoseRecipe, Motor)`). A function-block
+type is a tag's type only on a `state` tag, which then holds one block
+instance (a [global block instance](#a-global-block-instance)); on any
+other role it is refused (`TON is a function block — a tag holds a block
+instance only as role: state …`). A type that holds blocks is refused on
+every role: an array of a block, standard or the project's own, at any
+nesting (`tag Timers: ARRAY[1..2] OF TON — TON is a function block; a tag
+holds one block instance, not an array of them …`), and a TYPE whose
+STRUCT has a block member (`tag Line1: Station — member Delay is a TON, a
+function block; …`). A tag with no `type:` is held to the same rule
+through the type a program declares for it: `VAR_EXTERNAL Timers :
+ARRAY[1..2] OF TON;` naming a manifest tag is refused at load (`tag
+Timers: program Main declares it ARRAY[1..2] OF TON — TON is a function
+block; …`). An array of timers belongs in the program's `VAR`; publish the
+values it produces as tags.
+
+## A global block instance
+
+A `state` tag can hold one function-block instance, the IEC
+`VAR_GLOBAL` of a block type. Declare it in the manifest or in a GVL file:
+
+```yaml
+tags:
+  - { name: Mix1, role: state, type: MixCtl, init: { Batch: 500 } }
+```
+
+```iecst
+VAR_GLOBAL
+  Mix1 : MixCtl;
+END_VAR
+```
+
+One program calls it, and that program owns its state: it uses the
+instance the way it uses a local one. Every other program, and any block
+that names it in its own `VAR_EXTERNAL`, reads its inputs and outputs and
+writes its inputs. The caller's next call takes those inputs in.
+
+```iecst
+PROGRAM Mixing          (* the caller *)
+Mix1(Start := StartPB);
+END_PROGRAM
+
+PROGRAM Panel           (* in another task *)
+Running := Mix1.Running;   (* an output *)
+Mix1.Hold := HoldPB;       (* an input *)
+END_PROGRAM
+```
+
+The rules, each a `naut check` error that names the instance:
+
+- **One caller.** Two programs calling one instance is refused at load
+  (`global block instance Mix1 is called by program Mixing (task main) and
+  program Panel (task panel) …`), and so is an online edit that would add
+  a second caller. A `FUNCTION_BLOCK` or `FUNCTION` body cannot call one
+  yet.
+- **Others write inputs.** Writing an output or an internal variable from
+  a program that does not call the instance is refused (`Mix1.Running is
+  an output of the global block instance Mix1; only the program that calls
+  Mix1 writes it …`). Reading an internal is refused the same way.
+- **`init:`** names inputs and outputs (the IEC structured
+  initialization); the rest start at their declared initial values.
+
+Every program sees the instance whole, as of the caller's last scan, like
+any other tag: a program in the caller's task that runs later sees this
+scan's outputs, and a program in another task sees the last committed
+ones. An input another task writes while the caller's scan runs is kept,
+unless the caller changes that input in the same scan.
+
+A global instance is used by its members and by its caller's call, never
+as a whole value: `L := Mix1;`, `Mix1 := L;` or passing `Mix1` (or a block
+inside it) to a block's input or a function is refused.
+
+Not yet ([#1661](https://github.com/joyautomation/nautilus/issues/1661)),
+each refused by `naut check` and `naut run` rather than silently dropped: a
+project with `redundancy:` (the pair does not carry the instance to the
+standby), a global instance under `retain:`, and an online edit that
+changes the layout of the block a global instance holds (deploy that
+change instead). Two tasks that compile the held block differently are
+refused at load. The Logix and Siemens writers do not translate a global
+instance yet and say so (`naut check --target`). The tag API shows the instance's members; writing one
+through the API, and publishing it over Sparkplug or OPC UA, come later in
+#1661. An array of instances, or a STRUCT holding one, is not a manifest
+tag; a GVL may still declare one as data, its members read and written,
+never called.
+
+Upgrading: a GVL block global (`VAR_GLOBAL T1 : TON;`) that no program
+calls was read and written member by member. Its outputs and internals are
+now written only by the program that calls it, so a program writing
+`T1.Q` must call `T1` itself, or keep that value in a tag of its own.
 
 `GET /api/meta` reports each tag's declared type beside its `desc` and
 `unit`, and an enumeration's members, so a client can tell an enumerated
