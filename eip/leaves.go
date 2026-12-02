@@ -170,6 +170,18 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 	// One line per tag, not one per member: unreadable internals (AOI
 	// external-access restrictions) are a property of the tag's type, and
 	// this discovery happens once — later polls skip dead members entirely.
+	if len(newlyDead) > 0 {
+		d.mu.Lock()
+		if d.unreadable == nil {
+			d.unreadable = map[string]bool{}
+		}
+		for binding, members := range newlyDead {
+			for _, rel := range members {
+				d.unreadable[memberPath(binding, rel)] = true
+			}
+		}
+		d.mu.Unlock()
+	}
 	for binding, members := range newlyDead {
 		sort.Strings(members)
 		list := strings.Join(members, ", ")
@@ -255,4 +267,14 @@ func (d *Driver) buildFromLeaves(td TypeDef, prefix string, vals map[string]ir.V
 		out.Fld[i] = el
 	}
 	return out, nil
+}
+
+// memberPath joins a binding and a leaf's relative path the way an address
+// is written: "TRS" + "Count" is "TRS.Count", "Arr" + "[2].X" is
+// "Arr[2].X".
+func memberPath(binding, rel string) string {
+	if strings.HasPrefix(rel, "[") {
+		return binding + rel
+	}
+	return binding + "." + rel
 }

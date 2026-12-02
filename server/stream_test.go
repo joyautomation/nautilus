@@ -562,6 +562,19 @@ func TestQualityIsFiltered(t *testing.T) {
 	if len(f.Quality) != 1 || f.Quality["Ghost"] != "notConnected" {
 		t.Errorf("tags=Ghost quality = %v, want just Ghost:notConnected", f.Quality)
 	}
+	// A member's entry goes with its tag (#1629): a stream sending Level
+	// carries what is wrong inside it, and one that doesn't, doesn't.
+	drv.SetQuality("Level.Span", nio.Bad)
+	rt.Scan()
+	f = get("?tags=Level")
+	if len(f.Quality) != 2 || f.Quality["Level.Span"] != "bad" {
+		t.Errorf("tags=Level quality = %v, want Level:stale and Level.Span:bad", f.Quality)
+	}
+	if f = get("?tags=Ghost"); f.Quality["Level.Span"] != "" {
+		t.Errorf("tags=Ghost carries Level.Span: %v", f.Quality)
+	}
+	drv.SetQuality("Level.Span", nio.Good)
+	rt.Scan()
 
 	// The same holds on the live stream, which is built by a different path.
 	st := openStream(t, rt, "?tags=Level")

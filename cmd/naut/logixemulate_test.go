@@ -12,6 +12,8 @@ import (
 
 	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/internal/project"
+	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 )
 
@@ -357,5 +359,102 @@ func TestLogixEmulateRamp(t *testing.T) {
 	}
 	if _, v, _ := em.Store.Resolve("Line_Running"); v != true {
 		t.Errorf("ramp touched a BOOL: %v", v)
+	}
+}
+
+// An AOI local with External Access None, end to end: the emulator refuses
+// it as a controller does, the driver falls back to member reads, and the
+// member's zero is reported Bad, never served as a reading (#1629).
+func TestLogixEmulateHiddenAOILocalIsBad(t *testing.T) {
+	const src = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="Hide" TargetType="Controller" ContainsContext="true">
+<Controller Use="Target" Name="Hide">
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Scaler" Revision="1.0">
+<Parameters>
+<Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="EnableOut" TagType="Base" DataType="BOOL" Usage="Output" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="Raw" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="true" Visible="true" ExternalAccess="Read/Write"/>
+</Parameters>
+<LocalTags>
+<LocalTag Name="Span" DataType="REAL" Radix="Float" ExternalAccess="None"/>
+<LocalTag Name="Ratio" DataType="REAL" Radix="Float" ExternalAccess="Read/Write"/>
+</LocalTags>
+<Routines/>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+<Tags>
+<Tag Name="FlowScale" TagType="Base" DataType="Scaler" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="Scaler">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Raw" DataType="REAL" Radix="Float" Value="8.5"/>
+<DataValueMember Name="Span" DataType="REAL" Radix="Float" Value="40.0"/>
+<DataValueMember Name="Ratio" DataType="REAL" Radix="Float" Value="0.25"/>
+</Structure>
+</Data>
+</Tag>
+</Tags>
+</Controller>
+</RSLogix5000Content>
+`
+	dir := t.TempDir()
+	l5xPath := filepath.Join(dir, "hide.L5X")
+	if err := os.WriteFile(l5xPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	em := emulateL5X(t, l5xPath, nil, false)
+	host, port := hostPort(t, em)
+	if _, code := captureRun(t, func() int {
+		return runEIP([]string{"import", "--host", host, "--port", port, "--format", "yaml", "--out", dir})
+	}); code != 0 {
+		t.Fatalf("import failed (%d)", code)
+	}
+	files := map[string]string{
+		"nautilus.yaml": "tasks:\n  - program: program.st\ndriver:\n  type: eip\n  host: " + em.Addr +
+			"\n  manifest: eip_manifest.yaml\n  scan-rate: 50ms\ntag-files: [tags/eip.yaml]\n",
+		"program.st": "PROGRAM Main\nEND_PROGRAM\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proj, err := project.Load(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatalf("load project: %v", err)
+	}
+	drv := proj.Runtime.Driver
+	starter := drv.(interface {
+		Start(context.Context)
+		Stop()
+	})
+	starter.Start(context.Background())
+	t.Cleanup(starter.Stop)
+	qr := drv.(nio.QualityReporter)
+	waitUntil(t, "FlowScale.Span reported Bad", func() bool { return qr.Quality()["FlowScale.Span"] == nio.Bad })
+	if q := qr.Quality(); len(q) != 1 {
+		t.Errorf("quality = %v, want only the hidden local Bad (Raw and Ratio were read)", q)
+	}
+	if got, said := qr.Quality()["FlowScale"]; said {
+		t.Errorf("FlowScale = %v: the whole instance must stay Good", got)
+	}
+	v, _ := drv.ReadInputs()
+	fs, _ := v["FlowScale"].(ir.Value)
+	if fs.Struct == nil {
+		t.Fatalf("FlowScale = %#v", v["FlowScale"])
+	}
+	for i, f := range fs.Struct.Fields {
+		switch f.Name {
+		case "Ratio":
+			if fs.Fld[i].F != 0.25 {
+				t.Errorf("Ratio = %v, want the export's 0.25 (readable)", fs.Fld[i].F)
+			}
+		case "Span":
+			if fs.Fld[i].F != 0 {
+				t.Errorf("Span = %v: the emulator served a local the controller hides", fs.Fld[i].F)
+			}
+		}
 	}
 }

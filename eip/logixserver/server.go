@@ -42,6 +42,9 @@ type Server struct {
 	// transient error (FailReads), for driver read-quality tests.
 	failMu  sync.Mutex
 	failing map[string]bool
+	// refusing: canonical paths whose reads answer with a privilege
+	// violation, a permanent refusal (RefuseReads).
+	refusing map[string]bool
 
 	// writeLog records the canonical path of every Write Tag request the
 	// server received, for tests that count what reached the controller.
@@ -212,6 +215,25 @@ func (s *Server) readFails(path string) bool {
 	return s.failing[strings.ToUpper(path)]
 }
 
+// RefuseReads makes reads of path (canonical, e.g. "TRS.Count") answer
+// with a privilege violation (0x0F) while on is true: what a controller
+// answers for an AOI or UDT member with External Access None. A client
+// takes it as permanent. For driver read-quality tests.
+func (s *Server) RefuseReads(path string, on bool) {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	if s.refusing == nil {
+		s.refusing = map[string]bool{}
+	}
+	s.refusing[strings.ToUpper(path)] = on
+}
+
+func (s *Server) readRefused(path string) bool {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	return s.refusing[strings.ToUpper(path)]
+}
+
 // readTag serves Read Tag (0x4C) / Read Tag Fragmented (0x52). The path
 // determines the form: leading ANSI symbol (0x91) is a symbolic read; leading
 // Template class (0x6C) is a Read Template; leading Symbol class (0x6B) is
@@ -270,6 +292,9 @@ func (s *Server) readByInstance(mr cip.MessageRouterRequest, instance uint32, re
 func (s *Server) resolveAndReply(mr cip.MessageRouterRequest, path string) cip.MessageRouterResponse {
 	if s.readFails(path) {
 		return cip.MRError(mr.Service, cip.StatusObjectStateConflict)
+	}
+	if s.readRefused(path) {
+		return cip.MRError(mr.Service, cip.StatusPrivilegeViolation)
 	}
 	// Atomic leaf.
 	if leafType, value, ok := s.store.Resolve(path); ok {

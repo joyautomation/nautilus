@@ -22,6 +22,13 @@ type L5XSurface struct {
 	// Skipped says, one line each, which tags, types and members were left
 	// out and why — the export can name shapes no emulator can guess.
 	Skipped []string
+	// Refused are the paths a controller would refuse to read: each local
+	// tag of an Add-On Instruction instance whose External Access is None,
+	// and that instance's root, whose whole-struct read a controller
+	// refuses for the same reason (a client then reads it member by
+	// member). Serve them with Server.RefuseReads. Arrays of instances are
+	// not covered.
+	Refused []string
 }
 
 // builtinTypes are the predefined Logix structures an export references but
@@ -99,15 +106,36 @@ func SurfaceFromL5X(f *l5x.File, name string) (*L5XSurface, error) {
 
 	for _, t := range c.Tags {
 		b.addTag(t, "")
+		b.refuse(t, t.Name)
 	}
 	for _, p := range c.Programs {
 		scope := "Program:" + p.Name
 		b.out.Spec.Symbols = append(b.out.Spec.Symbols, SymbolSpec{Name: scope, Program: true})
 		for _, t := range p.Tags {
 			b.addTag(t, scope)
+			b.refuse(t, scope+"."+t.Name)
 		}
 	}
 	return b.out, nil
+}
+
+// refuse records what a controller would not serve of tag t at path: the
+// External Access None locals of an AOI instance, and its root.
+func (b *l5xBuilder) refuse(t *l5x.Tag, path string) {
+	a := b.aois[strings.ToUpper(t.DataType)]
+	if a == nil || t.TagType == "Alias" || strings.TrimSpace(t.Dimensions) != "" && strings.TrimSpace(t.Dimensions) != "0" {
+		return
+	}
+	var locals []string
+	for _, lt := range a.LocalTags {
+		if strings.EqualFold(lt.ExternalAccess, "None") {
+			locals = append(locals, path+"."+lt.Name)
+		}
+	}
+	if len(locals) > 0 {
+		b.out.Refused = append(b.out.Refused, path)
+		b.out.Refused = append(b.out.Refused, locals...)
+	}
 }
 
 type l5xBuilder struct {

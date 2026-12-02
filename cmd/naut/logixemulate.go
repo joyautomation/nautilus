@@ -39,6 +39,9 @@ naut eip browse|import and a driver: {type: eip} project run with no PLC.
               Program:<prog>.<tag>. Initial values come from the export's
               decorated <Data>. Aliases, multi-dimensional arrays and types
               with no public shape (MESSAGE, AXIS_*) are left out, and said so.
+              An AOI local with External Access None is refused, as a
+              controller refuses it (and so is the whole-struct read of an
+              instance that has one).
   --surface   The tag-surface JSON logixserver.LoadTagSurface reads:
                 {"controllerName": "Line1",
                  "templates": [{"name": "Motor", "members": [
@@ -130,6 +133,7 @@ type logixSurface struct {
 	spec    *logixserver.TagSurfaceSpec
 	values  map[string]any // initial values (L5X only), seeded leniently
 	skipped []string
+	refused []string // paths the controller would refuse to read (L5X only)
 	source  string
 }
 
@@ -145,7 +149,7 @@ func loadLogixSurface(l5xPath, surfacePath, name string) (*logixSurface, error) 
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", l5xPath, err)
 		}
-		return &logixSurface{spec: s.Spec, values: s.Values, skipped: s.Skipped, source: l5xPath}, nil
+		return &logixSurface{spec: s.Spec, values: s.Values, skipped: s.Skipped, refused: s.Refused, source: l5xPath}, nil
 	}
 	raw, err := os.ReadFile(surfacePath)
 	if err != nil {
@@ -209,6 +213,11 @@ func startLogixEmulate(surf *logixSurface, listen string, values map[string]any,
 		return nil, fmt.Errorf("listen %s: %w", listen, err)
 	}
 	listen = srv.Addr()
+	// External Access None is enforced, as a controller enforces it: a
+	// client sees the same refusals it would see on the real one.
+	for _, p := range surf.refused {
+		srv.RefuseReads(p, true)
+	}
 	go func() { done <- srv.Run(ctx) }()
 
 	stopRamp := func() {}

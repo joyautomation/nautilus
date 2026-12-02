@@ -54,6 +54,7 @@ import {
 import { activeDiagramTag, diagramHasFocus } from "./diagramSelection";
 import { noTagMessage, tagOf, toggleBitDecision, type TagArg } from "./liveActions";
 import { apiFetch, apiStreamHeaders, apiToken } from "./apiFetch";
+import { blankUnreadable } from "./liveQuality";
 
 type Frame = {
   ts: number;
@@ -65,6 +66,9 @@ type Frame = {
   // The force table (address → forced value), present while any force is
   // active — see server/force.go.
   forces?: Record<string, unknown>;
+  // Non-Good qualities by tag or member path (server/stream.go): absent
+  // when everything is Good.
+  quality?: Record<string, string>;
 };
 
 /** All four IEC languages get live values — the identifier scanner is syntax-
@@ -702,6 +706,8 @@ export class LiveValues implements vscode.Disposable {
     for (const [name, value] of Object.entries(frame.tags ?? {})) {
       this.values.set(name.toLowerCase(), value);
     }
+    // A member the controller refuses arrives as 0: never show it as one.
+    blankUnreadable(this.values, frame.quality);
     this.lastTags = Object.entries(frame.tags ?? {});
     this.lastLocals = Object.entries(frame.locals ?? {});
     // A name appeared or went (an online edit, a restart on a new program):

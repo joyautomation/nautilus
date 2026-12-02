@@ -49,7 +49,9 @@ type Driver struct {
 	leafMode  map[string]bool
 	leafCache map[string][]leafDesc
 	// deadLeaves records members the controller permanently refuses to serve
-	// (internal words like TIMER.Control). They read as zero.
+	// (internal words like TIMER.Control, AOI members with External Access
+	// None). They read as zero, and Quality reports each one Bad under its
+	// own path (unreadable) so nobody takes that zero for a reading (#1629).
 	deadLeaves map[string]map[string]bool
 
 	mu       sync.Mutex
@@ -57,8 +59,14 @@ type Driver struct {
 	// failed holds the tags whose last read failed on a live session: their
 	// snapshot value is the last good one, and Quality says Bad until a
 	// read succeeds again (publish clears it).
-	failed    map[string]bool
-	connected bool
+	failed map[string]bool
+	// unreadable is deadLeaves as member paths ("TRS.Count", "Arr[2].X"),
+	// kept under mu for Quality: deadLeaves belongs to the run goroutine.
+	// Like deadLeaves it lasts the driver's life: a member made readable
+	// later (an External Access change downloaded) reads as Bad zero until
+	// the driver restarts.
+	unreadable map[string]bool
+	connected  bool
 	// primed is set once every scan class has completed a poll on the
 	// current connection, and cleared when the connection changes. The
 	// snapshot fills tag by tag during a poll, so before this a reader can
@@ -560,6 +568,15 @@ func (d *Driver) Quality() map[string]nio.Quality {
 			}
 			out[b.Name] = q
 		}
+	}
+	// A member the controller refuses is no reading at all: the zero the
+	// struct carries in its place is Bad, member by member, while the rest
+	// of the struct stays as good as its delivery.
+	for path := range d.unreadable {
+		if out == nil {
+			out = map[string]nio.Quality{}
+		}
+		out[path] = nio.Bad
 	}
 	return out
 }

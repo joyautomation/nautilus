@@ -5,6 +5,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- A struct member the controller refuses to serve (an Add-On Instruction
+  local with External Access None, read through `naut logix serve` or an
+  `eip` driver) showed as `0` in live values. It shows `—` now, everywhere
+  live values appear, with a naut that reports it (newer than 0.23).
+
 ### Added
 
 - A test marked `skip:` (and the file's `skip:` / `skip-until:` keys) shows as
