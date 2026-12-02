@@ -269,14 +269,16 @@ func copyBack(ctx *EvalCtx, target LValue, v Value, rec *inOutSlot) error {
 			return writeGlobalChain(ctx, r, chain, v, 0)
 		}
 		var whole Value
+		// CloneValue: a block in the stored value is shared with every
+		// reader, so the copy-back never writes into it (writeGlobalChain).
 		if len(chain) == 0 {
-			whole = CopyValue(v)
+			whole = CloneValue(v)
 		} else {
 			cur, err := ctx.Host.ReadGlobal(r.Name)
 			if err != nil {
 				return err
 			}
-			cur = CopyValue(coerceValue(cur, r.T))
+			cur = CloneValue(coerceValue(cur, r.T))
 			if err := storeAtRoot(&cur, chain, v); err != nil {
 				return fmt.Errorf("assign to %s: %w", r.Name, err)
 			}

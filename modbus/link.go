@@ -458,7 +458,12 @@ func (l *hostLink) turn(ctx context.Context, h *linkConn, kind turnKind) (c *tcp
 		if kind == turnWrite {
 			return errNotSent
 		}
-		return ctx.Err()
+		// ctx.Err can lag a deadline that has passed (ctxDeadlinePassed):
+		// never hand back a nil error with no connection (#1662).
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return context.DeadlineExceeded
 	}
 	l.mu.Lock()
 	if h.epoch != l.epoch || l.conn == nil {

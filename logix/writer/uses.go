@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -223,16 +224,14 @@ func (lw *lowered) declareUnnamed() {
 	}
 }
 
-// checkControllerScoped refuses an Options.ControllerScoped name that is
-// not a program VAR: a controller tag already, or nothing at all, is a
-// stale target.logix.controller-scoped entry, never silently ignored.
+// checkControllerScoped refuses an Options.ControllerScoped name this
+// program declares other than VAR (a controller tag already): a stale
+// target.logix.controller-scoped entry. A name it does not declare is
+// left alone: the list is the project's (an import writes one for every
+// routine, each its own file), so it is another routine's (#1665).
 func (lw *lowered) checkControllerScoped() {
 	for _, name := range lw.opts.ControllerScoped {
-		v, ok := lw.vars[strings.ToLower(name)]
-		switch {
-		case !ok:
-			lw.diag(ruleVarSection, 0, "", "target.logix.controller-scoped names %s, which program %s does not declare; declare it VAR or remove the entry", name, lw.opts.Program)
-		case !strings.EqualFold(v.Section, "VAR"):
+		if v, ok := lw.vars[strings.ToLower(name)]; ok && !strings.EqualFold(v.Section, "VAR") {
 			lw.diag(ruleVarSection, v.Line, "", "target.logix.controller-scoped names %s, which is %s, not a VAR: only a program variable moves to controller scope; remove the entry", name, v.Section)
 		}
 	}
@@ -247,4 +246,45 @@ func (lw *lowered) controllerScoped(name string) bool {
 		}
 	}
 	return false
+}
+
+// ProgramVars is each variable a program file declares for its PROGRAM, by
+// lower-case name, with its section (VAR, VAR_EXTERNAL, ...): what the
+// project-level check of target.logix.controller-scoped reads, since each
+// routine's writer leaves alone the entries it does not declare (#1665).
+func ProgramVars(path, src string, libs ...string) (map[string]string, error) {
+	out := map[string]string{}
+	switch Language(path) {
+	case "ld":
+		m, err := ld.Graph(src, libs...)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range m.Vars {
+			if v.POU == "" {
+				out[strings.ToLower(v.Name)] = strings.ToUpper(v.Section)
+			}
+		}
+	case "st":
+		prog, err := st.Parse(src)
+		if err != nil {
+			return nil, err
+		}
+		for _, vb := range prog.VarBlocks {
+			for _, v := range vb.Variables {
+				out[strings.ToLower(v.Name)] = strings.ToUpper(vb.Kind)
+			}
+		}
+	case "fbd":
+		m, err := fbd.GraphWithLibs(src, libs)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range m.Vars {
+			out[strings.ToLower(v.Name)] = strings.ToUpper(v.Section)
+		}
+	default:
+		return nil, fmt.Errorf("%s: not a ladder, ST or FBD program", path)
+	}
+	return out, nil
 }

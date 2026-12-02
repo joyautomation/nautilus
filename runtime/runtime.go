@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -662,7 +663,7 @@ func New(o Options) (*Runtime, error) {
 		return nil, err
 	}
 	var held, untyped []string
-	if o, held, untyped, err = expandTags(o, types, unionGlobals(prog, tasks)); err != nil {
+	if o, held, untyped, err = expandTags(o, withBlocks(types, prog, tasks), unionGlobals(prog, tasks)); err != nil {
 		return nil, err
 	}
 
@@ -792,12 +793,24 @@ func New(o Options) (*Runtime, error) {
 			}
 		}
 	}
+	if o.Retain != nil {
+		for _, n := range retainTags {
+			if v, err := tags.ReadGlobal(n); err == nil && v.Kind == ir.TypeFB {
+				return nil, fmt.Errorf("tag %s holds a block instance (a global instance): retain does not keep one yet (#1661) — take it out of retain:, or keep the values that must survive in tags of their own", n)
+			}
+		}
+	}
 	r := &Runtime{
 		prog: prog, tags: tags, driver: o.Driver, scan: o.Scan,
 		inputs: o.Inputs, outputs: o.Outputs, instances: instances, dtTag: o.DtTag, meta: o.Meta,
 		clock: o.Clock, loopSleep: o.LoopSleep, types: types, tasks: tasks,
 		retainStore: o.Retain, retainTags: retainTags, coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
+	}
+	swapMu := &sync.Mutex{}
+	for _, np := range r.namedPrograms() {
+		np.prog.swapCheck = r.instanceSwapCheck(np.prog)
+		np.prog.swapMu = swapMu
 	}
 	if err := r.ownSubstituteCompanions(o.Substitutable, comps); err != nil {
 		return nil, err
@@ -1081,13 +1094,9 @@ func unionGlobals(main *Program, tasks []*taskRun) map[string]*ir.Type {
 	}
 	for _, tr := range tasks {
 		for name, t := range tr.prog.Globals() {
-			if prev, dup := out[name]; dup && t != nil && t.Kind == ir.TypeFB && prev != nil && prev.Kind == ir.TypeFB {
-				// Tasks run concurrently and an FB instance is shared
-				// identity, not a copied value (scanview.go): two tasks
-				// stepping the same instance race on its state.
-				slog.Warn("runtime: function-block instance bound by more than one task; tasks run concurrently and will race on its state",
-					"tag", name, "task", tr.name)
-			}
+			// A global block instance bound by several tasks is safe:
+			// one program calls it and the store holds immutable copies
+			// (globalinst.go, checkBindings).
 			out[name] = t
 		}
 	}
@@ -1121,6 +1130,50 @@ func unionTypes(main *Program, tasks []*taskRun) (map[string]*ir.Type, error) {
 		}
 	}
 	return out, nil
+}
+
+// GlobalInstances lists the tags that hold a function-block instance (a
+// global instance, globalinst.go), sorted.
+func (r *Runtime) GlobalInstances() []string {
+	r.tags.mu.RLock()
+	defer r.tags.mu.RUnlock()
+	var out []string
+	for name, tv := range r.tags.vals {
+		if tv.v.Kind == ir.TypeFB {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// withBlocks is types plus every FUNCTION_BLOCK the programs compiled, as
+// a TypeFB carrying its FBDef, for a state tag whose type: names a project
+// block (a global instance) that no program binds, so no program's
+// declaration supplies the block. A TYPE of the same name wins, as it does
+// in lowering. The result is a copy; types is not changed.
+func withBlocks(types map[string]*ir.Type, main *Program, tasks []*taskRun) map[string]*ir.Type {
+	out := make(map[string]*ir.Type, len(types))
+	for k, t := range types {
+		out[k] = t
+	}
+	add := func(p *Program) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.prog == nil {
+			return
+		}
+		for _, def := range p.prog.UserFBs {
+			if _, _, ok := ir.Lookup(out, def.Name); !ok {
+				out[def.Name] = &ir.Type{Kind: ir.TypeFB, FB: def}
+			}
+		}
+	}
+	add(main)
+	for _, tr := range tasks {
+		add(tr.prog)
+	}
+	return out
 }
 
 // sameType compares two resolved types structurally — the programs are

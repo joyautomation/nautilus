@@ -28,6 +28,9 @@ type scope struct {
 	// im types a controller alias tag through its target (alias.go); nil
 	// in an Add-On Instruction, which has no alias tags.
 	im *importer
+	// routine is the routine being imported (nil in an Add-On
+	// Instruction's scope): sharedInstance looks at the others.
+	routine *l5x.Routine
 }
 
 // found is one resolved operand base.
@@ -38,9 +41,11 @@ type found struct {
 	name  string
 	dtype string
 	dims  string
-	// alias is why an alias tag cannot be carried (alias.go): an operand
-	// naming it is refused with this, by name, never as an untyped tag.
-	alias *refusal
+	// refused is why the operand cannot be carried: an alias tag nautilus
+	// cannot type (alias.go), or a promoted name that is already a
+	// controller tag's. An operand naming it is refused with this, by
+	// name, never carried as something else.
+	refused *refusal
 }
 
 func (s *scope) lookup(base string) *found {
@@ -53,9 +58,16 @@ func (s *scope) lookup(base string) *found {
 		if s.promoted != "" {
 			f.name = l5x.Ident(s.promoted) + "_" + f.name
 			f.ext = true
+			// The promoted name must be the program tag's alone: a
+			// controller tag already named so would silently become the
+			// same tag, and a write-back would put both on one.
+			if c, clash := s.ctrl[strings.ToLower(f.name)]; clash {
+				f.refused = refuse("collision", "program tag %s becomes controller tag %s, which the export already has (%s); rename one of them in Logix and export again", t.Name, f.name, c.Name)
+				return f
+			}
 		}
 		if t.AliasFor != "" {
-			f.alias = refuse("alias", "%s is a program-scoped alias tag (of %s); nautilus binds an alias on a controller tag", t.Name, t.AliasFor)
+			f.refused = refuse("alias", "%s is a program-scoped alias tag (of %s); nautilus binds an alias on a controller tag", t.Name, t.AliasFor)
 		}
 		return f
 	}
@@ -63,7 +75,7 @@ func (s *scope) lookup(base string) *found {
 		f := &found{tag: t, ext: true, name: l5x.Ident(t.Name), dtype: t.DataType, dims: t.Dimensions}
 		if t.AliasFor != "" && s.im != nil {
 			// An alias tag has no DataType in an export: its target's.
-			f.dtype, f.dims, f.alias = s.im.aliasType(t)
+			f.dtype, f.dims, f.refused = s.im.aliasType(t)
 		}
 		return f
 	}
@@ -316,7 +328,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 	}
 	var files []progFile
 	for _, r := range logic {
-		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im}
+		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im, routine: r}
 		name := l5x.Ident(prog.Name)
 		if multi {
 			sc.promoted = prog.Name
@@ -325,6 +337,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 		p := &pou{kind: "PROGRAM", name: name}
 		var file, lang string
 		var reasons, kinds []string
+		var merged int
 		switch r.Type {
 		case "ST":
 			im.lowerST(sc, r, p)
@@ -334,7 +347,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 			fl := im.lowerFBD(sc, r, p)
 			file, lang = im.fileName(name, ".fbd"), "fbd"
 			im.proj.Files[file] = im.fbdSource(p, fl)
-			reasons, kinds = fl.refused, fl.kinds
+			reasons, kinds, merged = fl.refused, fl.kinds, len(fl.merged)
 		default:
 			im.lowerRoutine(sc, r, p)
 			file, lang = im.fileName(name, ".ld"), "ld"
@@ -350,7 +363,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 		}
 		files = append(files, pf)
 		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
-			Program: prog.Name, Routine: r.Name, File: file, Language: lang, Complete: p.complete, Reasons: reasons, LatchReads: p.latchReads, kinds: kinds,
+			Program: prog.Name, Routine: r.Name, File: file, Language: lang, Complete: p.complete, Reasons: reasons, LatchReads: p.latchReads, LayoutMerged: merged, kinds: kinds,
 		})
 	}
 	if multi {
@@ -467,12 +480,43 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		// like a program routine's (a routine calling the AOI runs it).
 		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
 			Program: "AOI:" + a.Name, Routine: logic.Name, File: file, Language: "fbd",
-			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, kinds: fl.kinds,
+			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, LayoutMerged: len(fl.merged), kinds: fl.kinds,
 		})
 		return
 	}
 	im.lowerRoutine(sc, logic, p)
 	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
+}
+
+// sharedInstance reports an Add-On Instruction instance that routines
+// other than this one also name. Logix shares it: one routine calls it,
+// others read and write its members. A nautilus instance belongs to the
+// one program that declares it, and the import makes a program per
+// routine, so each would get its own copy — the reading routines a copy
+// that never runs. Until programs can share an instance, such an operand
+// is refused (a program tag: the program's other routines; a controller
+// tag: every routine).
+func (im *importer) sharedInstance(sc *scope, f *found) bool {
+	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || im.aois[strings.ToLower(f.dtype)] == nil {
+		return false
+	}
+	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(f.tag.Name)) + `($|[^a-z0-9_])`)
+	for _, p := range im.file.Controller.Programs {
+		if f.tag.Scope != "" && !strings.EqualFold(p.Name, f.tag.Scope) {
+			continue
+		}
+		for _, r := range p.Routines {
+			if r != sc.routine && re.MatchString(im.textOf(r)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sharedRefusal is the refusal for an operand naming a shared instance.
+func sharedRefusal(f *found) *refusal {
+	return refuse("shared-instance", "%s is an Add-On Instruction instance other routines also use; a nautilus instance belongs to one program, so this routine would run its own copy", f.tag.Name)
 }
 
 // typeMissing says why a type has no nautilus declaration: a
@@ -514,6 +558,7 @@ var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
 	renames := map[string]string{}
+	refused := false
 	for _, m := range identRe.FindAllStringSubmatch(r.Text, -1) {
 		name := m[1]
 		k := strings.ToLower(name)
@@ -523,6 +568,16 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		seen[k] = true
 		f := sc.lookup(name)
 		if f == nil {
+			continue
+		}
+		if f.refused == nil && im.sharedInstance(sc, f) {
+			f.refused = sharedRefusal(f)
+		}
+		if f.refused != nil {
+			// Verbatim text cannot leave the name out: the routine is
+			// incomplete, and says why.
+			refused = true
+			im.proj.note(sc.owner, -1, f.refused.reason, f.refused.text)
 			continue
 		}
 		im.declareFound(sc, p, f, "")
@@ -548,7 +603,7 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	p.stText = text
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total
-	p.complete = true
+	p.complete = !refused
 	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written; `naut check` reports what nautilus ST lacks")
 }
 
@@ -559,6 +614,9 @@ func (p *pou) stSource(text string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
 	b.WriteString("(* Imported verbatim from the Logix ST routine by `naut logix import`.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
+	if !p.complete {
+		b.WriteString("(* It names a tag the import could not carry (the import's report says\n   which and why): this program is NOT deployable until that is resolved. *)\n")
+	}
 	for _, sec := range sectionOrder {
 		var ds []*decl
 		for _, d := range p.decls {

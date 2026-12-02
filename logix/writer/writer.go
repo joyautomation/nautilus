@@ -607,6 +607,13 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		return
 	}
 	typ := strings.TrimSpace(v.Type)
+	if external && (lw.blockType(strings.ToUpper(typ)) != "" || lw.blockSourceExists(typ)) {
+		// A global block instance (a tag holding a block, called by one
+		// program): Logix's controller-scoped instruction tag, which
+		// the writer does not emit yet.
+		lw.diag(ruleGlobalInstance, v.Line, "", "%s : %s is a global block instance; the Logix writer doesn't translate one yet (#1661)", v.Name, typ)
+		return
+	}
 	dim := 0
 	if m := arrayRe.FindStringSubmatch(typ); m != nil {
 		lo, _ := strconv.Atoi(m[1])

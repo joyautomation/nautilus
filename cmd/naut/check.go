@@ -682,6 +682,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				errs++
 				fmt.Printf("%s: error: %s\n", loc.file, err)
 			}
+			for _, name := range undeclaredControllerScoped(dir, m) {
+				errs++
+				fmt.Printf("%s: error: %s\n", loc.file, undeclaredScopedMessage(name))
+			}
 		}
 		// A memory-only instance is written as a controller tag (Q15), and
 		// a Logix tag keeps its value across a power cycle: the members
@@ -792,6 +796,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// The per-file pass already reported real compile errors; reaching
 		// here means the composed resource failed for some other reason.
 		fmt.Printf("%s: %s\n", loc.tag(tagNamedInError(err)), err)
+		return 1, 0
+	}
+	if err := globalInstanceGaps(proj, rt); err != nil {
+		fmt.Printf("%s: %s\n", loc.file, err)
 		return 1, 0
 	}
 

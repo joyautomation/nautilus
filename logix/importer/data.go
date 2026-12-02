@@ -332,7 +332,7 @@ func (rt *routine) operandType(a string) string {
 		return ""
 	}
 	f := rt.sc.lookup(baseOf(a))
-	if f == nil || f.alias != nil {
+	if f == nil || f.refused != nil {
 		return ""
 	}
 	dtype, dims, rest := f.dtype, f.dims, a[len(baseOf(a)):]

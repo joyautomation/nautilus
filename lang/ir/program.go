@@ -91,6 +91,14 @@ type Program struct {
 	// the VM resolves globals by name at runtime.
 	Globals map[string]*Type
 
+	// GlobalInstanceCalls are the global function-block instances (tags
+	// holding a block) this program's own body calls, by the name it
+	// calls them. The runtime gives the program a private working copy of
+	// each and publishes it at commit (one caller per instance); a block's
+	// or a FUNCTION's body never calls one, so the program's own body is
+	// the whole answer.
+	GlobalInstanceCalls map[string]bool
+
 	// Types maps every TYPE declared in this source file (including the
 	// project libraries joined ahead of it) to its resolved type. Like
 	// SlotIndex and Globals this is introspection only — the VM resolves

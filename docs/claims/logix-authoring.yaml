@@ -972,6 +972,11 @@ claims:
       - go ./logix/importer TestFBDDispatchOrderIsLeftToRight
       - go ./logix/importer TestFBDStoredSettingsAreInitializers
       - go ./logix/importer TestFBDImportKeepsStudioLayout
+      - go ./logix/importer TestFBDLayoutFanOutKeepsOnePosition
+      - go ./logix/importer TestFBDLayoutReportsAMergedIRef
+      - go ./logix/importer TestFBDLayoutReportsAMergedORef
+      - go ./logix/importer TestFBDLayoutAfterARefusedSheet
+      - go ./logix/importer TestFBDLayoutNestedInlineConversion
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-
       testdata/fbd.L5X is synthetic and has every element kind and every
@@ -1017,6 +1022,8 @@ claims:
       - go ./logix/writer TestFBDRefusesWhatLogixComputesOtherwise
       - go ./logix/writer TestFBDCheckAndProgramWrite
       - go ./logix/writer TestFBDRefusesWhatItCannotWrite
+      - go ./logix/writer TestFBDRefusesAMergedImport
+      - go ./logix/writer TestFBDMergedLineOutlivesTheMigration
       - go ./logix/writer TestFBDNamedArgumentsByFormalName
       - go ./logix/writer TestFBDAliasWireHasItsConnector
       - go ./logix/writer TestFBDScalarInitializersAndArrays
