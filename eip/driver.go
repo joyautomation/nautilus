@@ -1281,6 +1281,7 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 	// Struct roots the controller refuses (AOI access restrictions) drop to
 	// leaf mode permanently for this session.
 	var leafBindings []TagBinding
+	var refusedRoots []string
 	for _, b := range bindings {
 		_, isElem := elementaryCode(b.Type)
 		if isElem && b.ArrayLen == 0 {
@@ -1306,7 +1307,8 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 				d.leafModeN = len(d.leafMode)
 				d.mu.Unlock()
 				leafBindings = append(leafBindings, b)
-				d.log.Info("eip: struct root read refused; switching to member reads",
+				refusedRoots = append(refusedRoots, b.Name)
+				d.log.Debug("eip: struct root read refused; switching to member reads",
 					"tag", b.Name, "device", b.Device, "error", err)
 				continue
 			}
@@ -1315,7 +1317,24 @@ func (d *Driver) pollClass(ctx context.Context, sess *session, bindings []TagBin
 		}
 		d.storeRaw(sess, b, raw)
 	}
+	// One line for the lot, not one per tag: a controller full of AOI
+	// instances refuses dozens of these at once, and it is routine (#1629).
+	if len(refusedRoots) > 0 {
+		d.log.Info("eip: whole-struct reads refused by the controller (AOI or UDT access); reading these member by member",
+			"count", len(refusedRoots), "tags", sample(refusedRoots))
+	}
 	return d.pollLeaves(ctx, sess, leafBindings)
+}
+
+// sample names at most five of names, sorted, and how many more there
+// are: enough to recognise in a log line, never a wall of text.
+func sample(names []string) string {
+	s := append([]string(nil), names...)
+	sort.Strings(s)
+	if len(s) <= 5 {
+		return strings.Join(s, ", ")
+	}
+	return strings.Join(s[:5], ", ") + fmt.Sprintf(", … (+%d)", len(s)-5)
 }
 
 // storeRaw decodes one read and publishes it into the snapshot.

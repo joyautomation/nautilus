@@ -175,7 +175,8 @@ a slow class. How a binding is read depends on its shape:
 
 Inside leaf mode, a member the controller will *never* serve — an internal
 word like `TIMER.Control`, anything the UDT marks external-access none — is
-recognized by its CIP status, logged once for the whole tag, dropped from the
+recognized by its CIP status, logged once (one line for all the tags it
+happens to at once; per tag at debug level), dropped from the
 poll set, and assembled as the IEC zero for its type. That zero is no reading,
 so the member's quality is `bad` under its own path (`Pump.Span`), while the
 rest of the struct keeps the quality of its delivery; the editor's live values

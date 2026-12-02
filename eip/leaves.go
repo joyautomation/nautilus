@@ -182,14 +182,24 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 		}
 		d.mu.Unlock()
 	}
+	// Per tag at Debug; one Info line for the lot. The members themselves
+	// are on the API as Bad quality, so the log only has to say it happened.
+	var paths []string
 	for binding, members := range newlyDead {
 		sort.Strings(members)
 		list := strings.Join(members, ", ")
 		if len(list) > 120 {
 			list = list[:120] + "…"
 		}
-		d.log.Info("eip: internal members not externally readable — assembling as zero (external access: none on the AOI/UDT definition)",
+		d.log.Debug("eip: internal members not externally readable — assembling as zero (external access: none on the AOI/UDT definition)",
 			"tag", binding, "count", len(members), "members", list)
+		for _, m := range members {
+			paths = append(paths, memberPath(binding, m))
+		}
+	}
+	if len(paths) > 0 {
+		d.log.Info("eip: members the controller will not serve (External Access None); they read as bad quality, never as values",
+			"count", len(paths), "tags", len(newlyDead), "members", sample(paths))
 	}
 
 	for _, b := range bindings {
