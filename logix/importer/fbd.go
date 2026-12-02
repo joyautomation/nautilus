@@ -61,6 +61,10 @@ type fbdInstr struct {
 	outs map[string]string
 	// types gives each Logix pin's type, input or output ("" = "BOOL").
 	types map[string]string
+	// state maps a block's Logix output that holds state across scans to
+	// the IEC output its initializer sets (a latch's Out to Q1): the
+	// export's stored value is where the instance starts.
+	state map[string]string
 	// identity is what an n-ary function's unfed input holds that
 	// changes nothing; such an input is dropped.
 	identity string
@@ -110,9 +114,9 @@ var fbdInstrs = map[string]fbdInstr{
 		outs: map[string]string{"OutputBit": "%s.Q"}},
 	// SETD is set-dominant (SR), RESD reset-dominant (RS).
 	"SETD": {fn: "SR", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S1", "Reset": "R"},
-		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}},
+		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: map[string]string{"Out": "Q1"}},
 	"RESD": {fn: "RS", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S", "Reset": "R1"},
-		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}},
+		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: map[string]string{"Out": "Q1"}},
 	// TONR is not retentive (RTOR is): measured on Logix Echo, ACC clears
 	// the scan TimerEnable drops and a new enable times from zero. That
 	// is IEC's TON; with Reset wired it is the dialect's TONR, a TON with
@@ -770,12 +774,15 @@ func (im *importer) allRoutines() []*l5x.Routine {
 	return out
 }
 
-// storedDefault refuses an instance pin no wire feeds whose stored value
-// is not its type's default (zero, FALSE): Logix runs the block on the
-// stored setting (a TONR's PRE, an AOI's configuration), and nautilus has
-// no instance initial value to carry it yet. A backing tag the export
-// gives no values for cannot be checked, and is refused too.
-func (fl *fbdLowering) storedDefault(backing, pin, what string) {
+// storedInit is the stored value of an instance pin no wire feeds, as
+// the literal its declaration's initializer gives it, or "" when it is the
+// type's default (zero, FALSE) and needs none. Logix runs the block on the
+// stored setting (a TONR's PRE, an AOI's configuration); nautilus starts
+// the instance there with IEC structured initialization
+// (`t : TON := (PT := T#5S)`). typ is the pin's type; "TIME_MS" is a DINT of
+// milliseconds given to a TIME pin. A backing tag the export gives no
+// values for, or a value with no literal of that type, is refused.
+func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
 	f := fl.rt.sc.lookup(backing)
 	if f == nil || f.tag == nil {
 		fl.refuse("%s %s: the export has no backing tag to read its stored values from", what, backing)
@@ -788,24 +795,67 @@ func (fl *fbdLowering) storedDefault(backing, pin, what string) {
 		if !strings.EqualFold(k, pin) {
 			continue
 		}
-		zero := false
-		switch x := v.(type) {
-		case bool:
-			zero = !x
-		case int64:
-			zero = x == 0
-		case float64:
-			zero = x == 0
-		case string:
-			zero = x == ""
+		lit, zero, ok := initLiteral(v, typ)
+		if !ok {
+			fl.refuse("%s %s: pin %s holds a stored value (%v) with no %s literal", what, backing, pin, v, typ)
 		}
-		if !zero {
-			fl.refuse("%s %s: pin %s is not wired and holds a stored setting (%v), which needs an instance initial value nautilus has no form for yet", what, backing, pin, v)
+		if zero {
+			return ""
 		}
-		return
+		return lit
 	}
 	// A member the export does not list (a structure or array parameter)
-	// is not checked here; an elementary one always is listed.
+	// starts at the type's default, as the export's own would.
+	return ""
+}
+
+// initLiteral spells a decoded stored value as a literal of typ, and says
+// whether it is that type's default.
+func initLiteral(v any, typ string) (lit string, zero, ok bool) {
+	up := strings.ToUpper(typ)
+	switch x := v.(type) {
+	case bool:
+		if up == "BOOL" {
+			return map[bool]string{true: "TRUE", false: "FALSE"}[x], !x, true
+		}
+	case int64:
+		switch {
+		case up == "BOOL":
+			return map[bool]string{true: "TRUE", false: "FALSE"}[x != 0], x == 0, true
+		case up == "TIME_MS":
+			return timeLit(x), x == 0, true
+		case up == "REAL" || up == "LREAL":
+			return fmt.Sprintf("%d.0", x), x == 0, true
+		case elementary[up]:
+			return fmt.Sprint(x), x == 0, true
+		}
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return "", false, false
+		}
+		if up == "REAL" || up == "LREAL" {
+			s := fmt.Sprintf("%g", x)
+			if !strings.ContainsAny(s, ".eE") {
+				s += ".0"
+			}
+			return s, x == 0, true
+		}
+	}
+	return "", false, false
+}
+
+// initText renders an instance's initializer from its pins in order.
+func initList(pins []string, vals map[string]string) string {
+	var parts []string
+	for _, p := range pins {
+		if v, ok := vals[p]; ok {
+			parts = append(parts, p+" := "+v)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
 }
 
 // block lowers a Block: a function wire or an instance call.
@@ -861,10 +911,35 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 		return []fbdStmt{{text: name + " = " + d.fn + "(" + strings.Join(args, ", ") + ")", wire: name, reads: reads}}
 	}
 
-	// An instance: declared in the program, called with its fed pins.
+	// An instance: declared in the program, called with its fed pins,
+	// starting at the export's stored settings.
+	inits := map[string]string{}
+	var order []string
+	for _, pin := range d.ins {
+		if fl.sourceOrNil(el, pin, wires, byID, vals) != nil {
+			continue
+		}
+		_, iec, _ := mapKey(d.pins, pin)
+		typ := d.typeOf(pin)
+		if iec == "PT" {
+			typ = "TIME_MS"
+		}
+		if lit := fl.storedInit(el.Operand, pin, typ, el.Type); lit != "" {
+			inits[iec] = lit
+		}
+		order = append(order, iec)
+	}
+	for out, iec := range d.state {
+		if lit := fl.storedInit(el.Operand, out, d.typeOf(out), el.Type); lit != "" {
+			inits[iec] = lit
+		}
+		order = append(order, iec)
+	}
 	typ := d.fn
 	if strings.EqualFold(el.Type, "TONR") {
-		if v := fl.sourceOrNil(el, "Reset", wires, byID, vals); v != nil {
+		// A TONR whose Reset is wired, or stored set, is the dialect's
+		// TONR (a TON with a Reset pin); IEC's TON has no Reset.
+		if v := fl.sourceOrNil(el, "Reset", wires, byID, vals); v != nil || inits["Reset"] != "" {
 			typ = "TONR"
 			fl.usesTONR = true
 		}
@@ -872,17 +947,12 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 	if fl.mentioned(el.Operand, el.Operand) {
 		fl.refuse("%s %s: other logic names its backing tag, whose state the block's instance keeps", el.Type, el.Operand)
 	}
-	fl.declareInstance(el.Operand, name, typ)
+	fl.declareInstance(el.Operand, name, typ, initList(order, inits))
 	var binds, reads []string
 	for _, pin := range d.ins {
 		v := fl.sourceOrNil(el, pin, wires, byID, vals)
 		if v == nil {
-			// The instance keeps what it holds, as the backing tag does —
-			// which is the export's stored value only if that is the
-			// type's default: a stored setting needs an instance initial
-			// value, which nautilus has no form for yet.
-			fl.storedDefault(el.Operand, pin, el.Type)
-			continue
+			continue // the instance keeps what it holds, from its initializer
 		}
 		fl.fedBack(*v)
 		_, iec, _ := mapKey(d.pins, pin)
@@ -940,9 +1010,9 @@ func aoiOuts(a *l5x.AddOnInstruction, inst string) map[string]fbdValue {
 
 // declareInstance declares a block's backing tag as the program's
 // instance of typ.
-func (fl *fbdLowering) declareInstance(backing, name, typ string) {
+func (fl *fbdLowering) declareInstance(backing, name, typ, init string) {
 	f := fl.rt.sc.lookup(backing)
-	d := decl{Name: name, Type: typ, Section: "VAR"}
+	d := decl{Name: name, Type: typ, Section: "VAR", Init: init}
 	if f != nil && f.tag != nil {
 		d.Comment = firstLine(f.tag.Description)
 		if f.ext && fl.rt.sc.ctrl != nil && fl.rt.sc.ctrl[strings.ToLower(f.tag.Name)] == f.tag {
@@ -977,6 +1047,8 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 		panic(fbdRefusal{reason: f.alias.Error(), kind: "operand: " + f.alias.reason})
 	}
 	inst := f.name
+	inits := map[string]string{}
+	var order []string
 	var binds, reads, writes []string
 	writes = append(writes, strings.ToLower(el.Operand))
 	param := func(pin string) *l5x.Parameter {
@@ -1005,7 +1077,10 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 				if pr.Usage == "InOut" {
 					fl.refuse("%s %s: InOut %s is not wired", a.Name, el.Operand, pr.Name)
 				}
-				fl.storedDefault(el.Operand, pr.Name, a.Name)
+				if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" {
+					inits[l5x.Ident(pr.Name)] = lit
+				}
+				order = append(order, l5x.Ident(pr.Name))
 				continue
 			}
 			fl.fedBack(*v)
@@ -1017,6 +1092,30 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 			binds = append(binds, l5x.Ident(pr.Name)+" := "+c.expr)
 			reads = append(reads, c.reads...)
 		}
+	}
+	// An output holds the instance's last result: it starts at the
+	// export's stored value, as the controller's instance does.
+	for _, pr := range a.Parameters {
+		if pr.Usage != "Output" || strings.EqualFold(pr.Name, "EnableOut") {
+			continue
+		}
+		if _, ok := fl.rt.im.typeText(pr.DataType, dimText(pr.Dimension)); !ok || pr.Dimension > 0 {
+			continue
+		}
+		if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" {
+			inits[l5x.Ident(pr.Name)] = lit
+		}
+		order = append(order, l5x.Ident(pr.Name))
+	}
+	if init := initList(order, inits); init != "" {
+		d := fl.rt.p.declIdx[strings.ToLower("VAR:"+inst)]
+		if d == nil {
+			fl.refuse("%s %s: the instance is not a program's own, so its stored settings have no initializer", a.Name, el.Operand)
+		}
+		if d.Init != "" && d.Init != init {
+			fl.refuse("%s %s: called twice with different stored settings", a.Name, el.Operand)
+		}
+		d.Init = init
 	}
 	fl.ran[fl.runKey(el)] = true
 	return fbdStmt{text: inst + "(" + strings.Join(binds, ", ") + ")", reads: reads, writes: writes}

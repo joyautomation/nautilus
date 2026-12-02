@@ -360,14 +360,6 @@ func TestFBDReviewRefusals(t *testing.T) {
 		edits []string
 		why   string
 	}{
-		// An instance pin no wire feeds runs on its stored setting in
-		// Logix; nautilus has no instance initial value for it yet.
-		{"AOI configuration not wired", []string{`<Wire FromID="6" ToID="30" ToParam="RawMax"/>`, ``},
-			"pin RawMax is not wired and holds a stored setting (27648)"},
-		{"TONR preset not wired", []string{`<Wire FromID="41" ToID="72" ToParam="PRE"/>`, ``},
-			"pin PRE is not wired and holds a stored setting (5000)"},
-		{"TONR stored Reset set", []string{"<DataValueMember Name=\"PRE\" DataType=\"DINT\" Radix=\"Decimal\" Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"0\"/>", "<DataValueMember Name=\"PRE\" DataType=\"DINT\" Radix=\"Decimal\" Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"1\"/>"},
-			"pin Reset is not wired and holds a stored setting (true)"},
 		// BAND_01 is fed back through OSRI_01; a second reader after
 		// OSRI_01 runs would see this scan's output in nautilus.
 		{"feedback value read after its block runs", []string{`<Wire FromID="81" FromParam="Out" ToID="75" ToParam="In2"/>`, `<Wire FromID="71" FromParam="Out" ToID="75" ToParam="In2"/>`},
@@ -395,6 +387,61 @@ func TestFBDReviewRefusals(t *testing.T) {
 			}
 			loads(t, p)
 		})
+	}
+}
+
+// An instance pin no wire feeds runs on its stored setting in Logix:
+// the instance starts there, through IEC structured initialization.
+func TestFBDStoredSettingsAreInitializers(t *testing.T) {
+	base := string(fbdFixture(t))
+	for _, c := range []struct {
+		name  string
+		edits []string
+		decl  string
+	}{
+		{"AOI configuration", []string{`<Wire FromID="6" ToID="30" ToParam="RawMax"/>`, ``},
+			"LevelScale : Scaler := (RawMax := 27648.0);"},
+		{"TONR preset", []string{`<Wire FromID="41" ToID="72" ToParam="PRE"/>`, ``},
+			"StartDelay : TON := (PT := T#5S);"},
+		{"TONR stored Reset", []string{"Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"0\"/>", "Value=\"5000\"/>\n<DataValueMember Name=\"Reset\" DataType=\"BOOL\" Value=\"1\"/>"},
+			"StartDelay : TONR := (Reset := TRUE);"},
+		{"latch stored set", []string{"<DataValueMember Name=\"Out\" DataType=\"BOOL\" Value=\"0\"/>\n<DataValueMember Name=\"OutNot\" DataType=\"BOOL\" Value=\"1\"/>", "<DataValueMember Name=\"Out\" DataType=\"BOOL\" Value=\"1\"/>\n<DataValueMember Name=\"OutNot\" DataType=\"BOOL\" Value=\"0\"/>"},
+			"SETD_01 : SR := (Q1 := TRUE);"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, edit(t, base, c.edits...))
+			src := string(p.Files["Line_Logic.fbd"])
+			flat := strings.Join(strings.Fields(src), " ")
+			if r := logicResult(p); !r.Complete {
+				t.Fatalf("reasons %q", r.Reasons)
+			}
+			if !strings.Contains(flat, c.decl) {
+				t.Errorf("missing %q in\n%s", c.decl, src)
+			}
+			loads(t, p)
+		})
+	}
+}
+
+func TestInitLiteral(t *testing.T) {
+	for _, c := range []struct {
+		v        any
+		typ, lit string
+		zero, ok bool
+	}{
+		{true, "BOOL", "TRUE", false, true},
+		{int64(0), "BOOL", "FALSE", true, true},
+		{int64(5000), "TIME_MS", "T#5S", false, true},
+		{int64(3), "REAL", "3.0", false, true},
+		{2.5, "REAL", "2.5", false, true},
+		{int64(7), "DINT", "7", false, true},
+		{2.5, "DINT", "", false, false},
+		{"abc", "STRING", "", false, false},
+	} {
+		lit, zero, ok := initLiteral(c.v, c.typ)
+		if lit != c.lit || zero != c.zero || ok != c.ok {
+			t.Errorf("initLiteral(%v, %s) = %q %v %v", c.v, c.typ, lit, zero, ok)
+		}
 	}
 }
 
@@ -500,8 +547,8 @@ func (h *scanHost) WriteGlobal(name string, v ir.Value) error { h.vals[name] = v
 func (h *scanHost) NowMs() int64                              { return h.now }
 
 // The import computes what Logix computes, scan by scan: a feedback loop
-// reads last scan's value (Out alternates), TONR times its wired preset,
-// SETD latches set-dominant. Expected values are Logix's, worked by hand
+// reads last scan's value (Out alternates), TONR times its stored preset
+// (PRE not wired: the instance starts at it), SETD latches set-dominant. Expected values are Logix's, worked by hand
 // from the instruction definitions and the Echo measurements.
 func TestFBDImportRunsLikeLogix(t *testing.T) {
 	doc := fbdMini([]string{"Go:BOOL", "Stop:BOOL", "Out:BOOL", "Done:BOOL", "Held:BOOL"},
@@ -510,7 +557,6 @@ func TestFBDImportRunsLikeLogix(t *testing.T) {
 			backing("T1", "FBD_TIMER", "EnableIn=1", "TimerEnable=0", "PRE=50", "Reset=0", "EnableOut=1", "ACC=0", "DN=0")+
 			backing("SETD_01", "DOMINANT_SET", "EnableIn=1", "Set=0", "Reset=0", "EnableOut=1", "Out=0", "OutNot=1"),
 		`<IRef ID="0" X="20" Y="20" Operand="Go" HideDesc="false"/>
-<IRef ID="1" X="20" Y="200" Operand="50" HideDesc="false"/>
 <IRef ID="2" X="20" Y="300" Operand="Stop" HideDesc="false"/>
 <ORef ID="3" X="600" Y="20" Operand="Out" HideDesc="false"/>
 <ORef ID="4" X="600" Y="200" Operand="Done" HideDesc="false"/>
@@ -523,7 +569,6 @@ func TestFBDImportRunsLikeLogix(t *testing.T) {
 <Wire FromID="6" FromParam="Out" ToID="7" ToParam="InputBit"/>
 <Wire FromID="7" FromParam="OutputBit" ToID="3"/>
 <Wire FromID="0" ToID="8" ToParam="TimerEnable"/>
-<Wire FromID="1" ToID="8" ToParam="PRE"/>
 <Wire FromID="8" FromParam="DN" ToID="4"/>
 <Wire FromID="0" ToID="9" ToParam="Set"/>
 <Wire FromID="2" ToID="9" ToParam="Reset"/>
