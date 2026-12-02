@@ -28,6 +28,9 @@ type scope struct {
 	// im types a controller alias tag through its target (alias.go); nil
 	// in an Add-On Instruction, which has no alias tags.
 	im *importer
+	// routine is the routine being imported (nil in an Add-On
+	// Instruction's scope): sharedInstance looks at the others.
+	routine *l5x.Routine
 }
 
 // found is one resolved operand base.
@@ -325,7 +328,7 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 	}
 	var files []progFile
 	for _, r := range logic {
-		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im}
+		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im, routine: r}
 		name := l5x.Ident(prog.Name)
 		if multi {
 			sc.promoted = prog.Name
@@ -484,6 +487,37 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
 }
 
+// sharedInstance reports an Add-On Instruction instance that routines
+// other than this one also name. Logix shares it: one routine calls it,
+// others read and write its members. A nautilus instance belongs to the
+// one program that declares it, and the import makes a program per
+// routine, so each would get its own copy — the reading routines a copy
+// that never runs. Until programs can share an instance, such an operand
+// is refused (a program tag: the program's other routines; a controller
+// tag: every routine).
+func (im *importer) sharedInstance(sc *scope, f *found) bool {
+	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || im.aois[strings.ToLower(f.dtype)] == nil {
+		return false
+	}
+	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(f.tag.Name)) + `($|[^a-z0-9_])`)
+	for _, p := range im.file.Controller.Programs {
+		if f.tag.Scope != "" && !strings.EqualFold(p.Name, f.tag.Scope) {
+			continue
+		}
+		for _, r := range p.Routines {
+			if r != sc.routine && re.MatchString(im.textOf(r)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sharedRefusal is the refusal for an operand naming a shared instance.
+func sharedRefusal(f *found) *refusal {
+	return refuse("shared-instance", "%s is an Add-On Instruction instance other routines also use; a nautilus instance belongs to one program, so this routine would run its own copy", f.tag.Name)
+}
+
 // typeMissing says why a type has no nautilus declaration: a
 // module-defined type (_0001:Device_1234ABCD:I:0, a device's I/O
 // structure, which the export keeps with the module, not in DataTypes) is
@@ -534,6 +568,9 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 		f := sc.lookup(name)
 		if f == nil {
 			continue
+		}
+		if f.refused == nil && im.sharedInstance(sc, f) {
+			f.refused = sharedRefusal(f)
 		}
 		if f.refused != nil {
 			// Verbatim text cannot leave the name out: the routine is

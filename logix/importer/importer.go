@@ -494,7 +494,7 @@ func (p *Project) Reasons() []string {
 }
 
 type importer struct {
-	// texts caches each routine's lower-cased text (fbd.go textOf).
+	// texts caches each routine's lower-cased logic text (textOf).
 	texts map[*l5x.Routine]string
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
