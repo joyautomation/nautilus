@@ -20,11 +20,11 @@ const codesysUsage = `naut codesys — read a CODESYS project exported as PLCope
 
   naut codesys import [--project dir] [--name n] <export.xml>
                                    convert the export: data types, global
-                                   variables, tasks and ST programs, function
-                                   blocks and functions become a nautilus
+                                   variables, tasks and ST, LD and FBD programs,
+                                   function blocks and functions become a nautilus
                                    project in dir (without --project, only the
-                                   report is printed). LD, FBD and SFC bodies
-                                   and object-oriented ST are not imported yet
+                                   report is printed). SFC bodies and
+                                   object-oriented ST are not imported yet
                                    (#713); the report names each one.
 
 In CODESYS: Project > Export PLCopenXML.

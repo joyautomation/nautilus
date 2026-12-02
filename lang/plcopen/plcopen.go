@@ -203,6 +203,9 @@ type Node struct {
 	// simultaneousConvergence, jumpStep, actionBlock, macroStep, comment, error.
 	Kind    string
 	LocalID int
+	// X and Y are the element's <position>, the order a graphical editor
+	// lays it out in: ladder rungs run top to bottom by Y.
+	X, Y int
 	// Attrs are the element's attributes other than localId, as written
 	// (name, initialStep, negated, edge, storage, typeName, instanceName,
 	// targetName, executionOrderId, ...).
@@ -636,6 +639,10 @@ func readNode(e *element) (Node, error) {
 	}
 	if x := e.child("expression"); x != nil {
 		n.Expression = strings.TrimSpace(x.text())
+	}
+	if pos := e.child("position"); pos != nil {
+		n.X, _ = strconv.Atoi(pos.attr("x"))
+		n.Y, _ = strconv.Atoi(pos.attr("y"))
 	}
 	for _, c := range e.children("connectionPointIn") {
 		cs := readConnections(c)

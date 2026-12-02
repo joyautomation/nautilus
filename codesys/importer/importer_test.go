@@ -411,19 +411,13 @@ func TestSTPOUsBecomeFiles(t *testing.T) {
 	}
 }
 
-func TestGraphicalPOUsAreRefusedByName(t *testing.T) {
+func TestSFCPOUsAreRefusedByName(t *testing.T) {
 	p := imp(t, "plain_graphical.xml")
-	if p.Imported != 0 {
-		t.Errorf("imported %d graphical POUs", p.Imported)
+	if !noteWith(p, "Seq", "pou", "SFC bodies are not imported yet (#713)") {
+		t.Errorf("no SFC note: %v", p.Notes)
 	}
-	for _, w := range []struct{ owner, text string }{
-		{"Latch", "LD bodies are not imported yet (#713)"},
-		{"Delay", "FBD bodies are not imported yet (#713)"},
-		{"Seq", "SFC bodies are not imported yet (#713)"},
-	} {
-		if !noteWith(p, w.owner, "pou", w.text) {
-			t.Errorf("no note %q for %s: %v", w.text, w.owner, p.Notes)
-		}
+	if p.Imported != 2 || p.POUs != 3 {
+		t.Errorf("imported %d of %d", p.Imported, p.POUs)
 	}
 }
 

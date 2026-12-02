@@ -413,3 +413,15 @@ func TestCountAddDataWalksEveryLevel(t *testing.T) {
 		t.Errorf("counted %d, want 5 (member, var list, variable, node, task)", n)
 	}
 }
+
+func TestNodePositionsAreRead(t *testing.T) {
+	f := load(t, "plain_graphical.xml")
+	ld := f.POUs[0].Body.Nodes
+	if ld[0].X != 0 || ld[1].X != 40 || ld[3].X != 120 || ld[4].X != 160 {
+		t.Errorf("x positions: %d %d %d %d", ld[0].X, ld[1].X, ld[3].X, ld[4].X)
+	}
+	sfc := f.POUs[2].Body.Nodes
+	if sfc[1].Y != 20 || sfc[2].Y != 40 || sfc[5].Y != 80 {
+		t.Errorf("y positions: %d %d %d", sfc[1].Y, sfc[2].Y, sfc[5].Y)
+	}
+}
