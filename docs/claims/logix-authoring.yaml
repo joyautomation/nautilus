@@ -974,6 +974,8 @@ claims:
       difference was measured there too: an IRef of a tag the routine's
       ORef writes reads last scan's value. Over a local corpus of 198 FBD
       routines, 2 import complete: stored settings on unwired instance pins
+      (and AOI instances other routines also use, which a nautilus
+      instance cannot share across programs yet)
       (mostly AOI configuration) need instance initial values, the next
       slice. Also measured on Echo: unwired elements run by X, whatever
       their export order; OSRI does not fire on the first scan; a REAL
