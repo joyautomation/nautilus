@@ -246,3 +246,41 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// A refusal is reported under the member's NAUTILUS path — a manifest
+// field renamed from its device name (`device:`) included — because that
+// is the path alarms and OPC UA ask about. And the revision moves before
+// the zero is published: whoever sees the zero sees the refusal (Fable
+// re-check of #1637, N3 and N5).
+func TestARefusalIsReportedUnderTheNautilusNameBeforeItsZero(t *testing.T) {
+	host, port, store, srv, _ := startEmulatorFull(t, true)
+	store.UpdateValue("TRS.Count", 12.0)
+	srv.RefuseReads("TRS.Count", true)
+	m := testManifest()
+	m.Types[1].Fields[1] = FieldDef{Name: "Cnt", Device: "Count", Type: "DINT"}
+	d, err := New(host, m, WithPort(port), WithScanRate(10*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Start(context.Background())
+	t.Cleanup(d.Stop)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		v, _ := d.ReadInputs()
+		_, delivered := v["TRS"]
+		rev := d.RefusedRevision() // read AFTER the inputs
+		if delivered {
+			if rev == 0 {
+				t.Fatal("TRS (with its refused member's zero) was published before the refusal's revision moved")
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := d.RefusedMembers(); !slices.Equal(got, []string{"TRS.Cnt"}) {
+		t.Errorf("refused = %v, want the nautilus path TRS.Cnt (device name Count)", got)
+	}
+	if q := d.Quality()["TRS.Cnt"]; q != nio.Bad {
+		t.Errorf("quality of TRS.Cnt = %v, want Bad", q)
+	}
+}

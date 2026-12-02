@@ -139,6 +139,8 @@ type QualityReporter interface {
 // tag's name ("Pump.Span", "Arr[2].X"), sorted; nil when there are none.
 // RefusedRevision moves whenever that list changes, and is cheap (no
 // allocation), so a caller asking per scan re-reads the list only then.
+// It is 0 until the first refusal, and only then: a caller may take 0 to
+// mean "nothing refused" without reading the list. It never moves back.
 // A driver moves the revision BEFORE it publishes the zero, so a reader
 // that sees the zero sees the refusal too. Both are called from goroutines
 // other than the one reading inputs and must be safe for that.

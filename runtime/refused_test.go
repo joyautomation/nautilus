@@ -37,12 +37,13 @@ func TestRuntimeRefusal(t *testing.T) {
 	if addr, ok := rt.RefusedCovering("pump.span.hi"); !ok || addr != "Pump.Span" {
 		t.Errorf("RefusedCovering = %q %v", addr, ok)
 	}
-	if allocs := testing.AllocsPerRun(50, func() {
-		mem.SetRefused()
-		rt.RefusedCovering("Pump.Span")
-	}); allocs > 0 {
-		// SetRefused allocates nothing on an empty list either; the point
-		// is RefusedCovering's fast path.
-		t.Logf("allocs %v", allocs)
+	// Read per OPC UA member node: no copy of the list per call while it
+	// stays as it was; a change is seen at once.
+	if allocs := testing.AllocsPerRun(100, func() { rt.RefusedCovering("Pump.Span") }); allocs != 0 {
+		t.Errorf("%v allocations per call with an unchanged list", allocs)
+	}
+	mem.SetRefused("Tank.Lvl")
+	if _, ok := rt.RefusedCovering("Pump.Span"); ok {
+		t.Error("a changed list was not seen")
 	}
 }

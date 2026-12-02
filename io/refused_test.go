@@ -65,3 +65,38 @@ type ownedMemory struct {
 
 func (o ownedMemory) InputNames() []string  { return o.in }
 func (o ownedMemory) OutputNames() []string { return nil }
+
+// A Replace swaps a child, and with it the child's refusal list: the
+// revision moves even when the new child's own revision equals the old
+// one's (a sum of the children's would not have moved: Fable re-check of
+// #1637, N2, reproduced with exactly this).
+func TestMultiRevisionMovesOnReplace(t *testing.T) {
+	a, b := NewMemory(), NewMemory()
+	a.SetRefused("Pump.Span")
+	m, err := NewMulti(NamedDriver{"a", ownedMemory{a, []string{"Pump"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := m.RefusedRevision()
+	b.SetRefused("Pump.Other") // b's revision equals a's: 1
+	if a.RefusedRevision() != b.RefusedRevision() {
+		t.Fatal("the test needs equal child revisions")
+	}
+	if _, err := m.Replace("a", startedMemory{ownedMemory{b, []string{"Pump"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r2 := m.RefusedRevision(); r2 == r1 {
+		t.Errorf("revision stayed %d across a Replace that changed the list", r2)
+	}
+	if got := m.RefusedMembers(); !slices.Equal(got, []string{"Pump.Other"}) {
+		t.Errorf("members after Replace = %v", got)
+	}
+	if again := m.RefusedRevision(); again != m.RefusedRevision() {
+		t.Error("the revision moved with nothing changing")
+	}
+}
+
+// startedMemory reports itself started, as Replace requires.
+type startedMemory struct{ ownedMemory }
+
+func (startedMemory) Started() bool { return true }

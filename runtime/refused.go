@@ -33,12 +33,21 @@ func (r *Runtime) RefusedMembers() []string {
 // RefusedCovering reports the refused member that covers path, if any:
 // the path itself or one it lies under ("Pump.Span" covers "Pump.Span",
 // "Pump.Span.Hi" and "Pump.Span[0]"). Allocation-free while nothing is
-// refused.
+// refused, and while the list stays as it was.
 func (r *Runtime) RefusedCovering(path string) (string, bool) {
-	if r.RefusedRevision() == 0 {
+	rev := r.RefusedRevision()
+	if rev == 0 {
 		return "", false
 	}
-	return CoveringRefusal(r.RefusedMembers(), path)
+	// The list is re-read only when the revision moves: an OPC UA client
+	// reading a hundred member nodes costs one copy, not a hundred.
+	r.refusedMu.Lock()
+	if rev != r.refusedAt {
+		r.refusedAt, r.refusedList = rev, r.RefusedMembers()
+	}
+	list := r.refusedList
+	r.refusedMu.Unlock()
+	return CoveringRefusal(list, path)
 }
 
 // CoveringRefusal is RefusedCovering over a list already in hand: the

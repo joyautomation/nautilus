@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -79,6 +80,16 @@ type Multi struct {
 	// stays.
 	mu      sync.Mutex
 	scratch []Values
+
+	// refMu guards the refusal revision: refSig is what it was computed
+	// from (the children's revisions, in order, after a Replace count), and
+	// refRev moves whenever that differs — a sum of the children's could
+	// stay equal while the lists change across a Replace (Fable re-check
+	// of #1637).
+	refMu    sync.Mutex
+	refSig   []uint64
+	refRev   uint64
+	replaced uint64 // Replace count, under set
 	// safeOrphans are the takeover hold's safe outputs the last WriteSafe
 	// could hand no child (multi_hold.go). Under mu.
 	safeOrphans []string
@@ -256,6 +267,7 @@ func (m *Multi) Replace(name string, d Driver) (Driver, error) {
 		g.SetSendGate(ClosedSendGate) // the gate such a driver reads (design §3.4)
 	}
 	m.children[at].Driver = d
+	m.replaced++ // a refusal list may have changed with the child (RefusedRevision)
 	m.inOwner, m.outOwner = in, out
 	m.askers = m.askers[:0]
 	for _, c := range m.children {
@@ -531,18 +543,34 @@ func (m *Multi) Quality() map[string]Quality {
 	return out
 }
 
-// RefusedRevision is the sum of the children's: it moves when any of
-// theirs does.
+// RefusedRevision moves whenever any child's does, or a Replace swaps a
+// child: Multi's own counter, not a sum of the children's (which could
+// come out equal across a swap while the lists differ). 0 while no child
+// has ever refused anything and nothing was replaced.
 func (m *Multi) RefusedRevision() uint64 {
 	m.set.RLock()
-	defer m.set.RUnlock()
-	var rev uint64
+	sig := make([]uint64, 0, len(m.children)+1)
+	sig = append(sig, m.replaced)
+	any := m.replaced != 0
 	for _, c := range m.children {
+		var r uint64
 		if rr, ok := c.Driver.(RefusalReporter); ok {
-			rev += rr.RefusedRevision()
+			r = rr.RefusedRevision()
 		}
+		any = any || r != 0
+		sig = append(sig, r)
 	}
-	return rev
+	m.set.RUnlock()
+	m.refMu.Lock()
+	defer m.refMu.Unlock()
+	if !any && m.refRev == 0 {
+		return 0
+	}
+	if !slices.Equal(sig, m.refSig) {
+		m.refSig = sig
+		m.refRev++
+	}
+	return m.refRev
 }
 
 // RefusedMembers is the children's lists, merged and sorted. Ownership is

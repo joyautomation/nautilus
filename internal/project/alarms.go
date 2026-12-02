@@ -1038,10 +1038,6 @@ func carryGrace(standalone bool) time.Duration {
 	return 0
 }
 
-// substitutedCache is alarm.Options.Substituted over the tag store: the
-// answer for each condition path, kept until the substitute table changes
-// (Tags.SubstituteRevision), so a scan allocates nothing while it does
-// not. Called only from Evaluate, under the scan: no lock of its own.
 // refusedCache answers Options.Refused from the driver's refused members
 // (io.RefusalReporter), re-read only when its revision moves. The driver
 // moves it before it publishes a refused member's zero, so the scan that
@@ -1071,6 +1067,10 @@ func refusedCache(revision func() uint64, members func() []string) func(string) 
 	}
 }
 
+// substitutedCache is alarm.Options.Substituted over the tag store: the
+// answer for each condition path, kept until the substitute table changes
+// (Tags.SubstituteRevision), so a scan allocates nothing while it does
+// not. Called only from Evaluate, under the scan: no lock of its own.
 func substitutedCache(tags *runtime.Tags) func(string) (string, bool) {
 	type answer struct {
 		addr string

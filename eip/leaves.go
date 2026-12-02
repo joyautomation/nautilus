@@ -23,6 +23,7 @@ import (
 // leafDesc is one readable member beneath a struct binding.
 type leafDesc struct {
 	rel      string // dotted path relative to the device tag ("Header.Displacement")
+	path     string // the same member by its nautilus names (a field's Name, not its Device)
 	typ      string // manifest type: elementary name or "STRING"
 	arrayLen int
 	size     int // expected wire size in bytes, for batch packing
@@ -31,7 +32,7 @@ type leafDesc struct {
 const maxLeafDepth = 8
 
 // expandLeaves flattens a manifest type into its leaf reads.
-func (d *Driver) expandLeaves(typeName, prefix string, depth int) ([]leafDesc, error) {
+func (d *Driver) expandLeaves(typeName, prefix, pathPrefix string, depth int) ([]leafDesc, error) {
 	if depth >= maxLeafDepth {
 		return nil, fmt.Errorf("eip: type %q nests deeper than %d", typeName, maxLeafDepth)
 	}
@@ -41,9 +42,10 @@ func (d *Driver) expandLeaves(typeName, prefix string, depth int) ([]leafDesc, e
 	}
 	var out []leafDesc
 	for _, f := range td.Fields {
-		rel := f.deviceName()
+		rel, path := f.deviceName(), f.Name
 		if prefix != "" {
 			rel = prefix + "." + f.deviceName()
+			path = pathPrefix + "." + f.Name
 		}
 		if code, isElem := elementaryCode(f.Type); isElem {
 			ti, _ := logix.TypeByCode(code)
@@ -51,16 +53,16 @@ func (d *Driver) expandLeaves(typeName, prefix string, depth int) ([]leafDesc, e
 			if f.ArrayLen > 0 {
 				size *= f.ArrayLen
 			}
-			out = append(out, leafDesc{rel: rel, typ: f.Type, arrayLen: f.ArrayLen, size: size})
+			out = append(out, leafDesc{rel: rel, path: path, typ: f.Type, arrayLen: f.ArrayLen, size: size})
 			continue
 		}
 		if f.Type == "STRING" {
-			out = append(out, leafDesc{rel: rel, typ: "STRING", size: 92})
+			out = append(out, leafDesc{rel: rel, path: path, typ: "STRING", size: 92})
 			continue
 		}
 		if f.ArrayLen > 0 {
 			for i := 0; i < f.ArrayLen; i++ {
-				sub, err := d.expandLeaves(f.Type, fmt.Sprintf("%s[%d]", rel, i), depth+1)
+				sub, err := d.expandLeaves(f.Type, fmt.Sprintf("%s[%d]", rel, i), fmt.Sprintf("%s[%d]", path, i), depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -68,7 +70,7 @@ func (d *Driver) expandLeaves(typeName, prefix string, depth int) ([]leafDesc, e
 			}
 			continue
 		}
-		sub, err := d.expandLeaves(f.Type, rel, depth+1)
+		sub, err := d.expandLeaves(f.Type, rel, path, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -82,7 +84,7 @@ func (d *Driver) leavesFor(b TagBinding) ([]leafDesc, error) {
 	if l, ok := d.leafCache[b.Name]; ok {
 		return l, nil
 	}
-	l, err := d.expandLeaves(b.Type, "", 0)
+	l, err := d.expandLeaves(b.Type, "", "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +102,7 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 	type slot struct {
 		binding string
 		rel     string
+		path    string // nautilus names: what a refusal is reported under
 	}
 	var tags []string
 	sizes := map[string]int{}
@@ -119,7 +122,7 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 			dev := b.Device + "." + l.rel
 			tags = append(tags, dev)
 			sizes[dev] = l.size
-			bySlot[dev] = slot{binding: b.Name, rel: l.rel}
+			bySlot[dev] = slot{binding: b.Name, rel: l.rel, path: l.path}
 		}
 	}
 	if len(tags) == 0 {
@@ -146,7 +149,17 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 					d.deadLeaves[s.binding] = map[string]bool{}
 				}
 				d.deadLeaves[s.binding][s.rel] = true
-				newlyDead[s.binding] = append(newlyDead[s.binding], s.rel)
+				newlyDead[s.binding] = append(newlyDead[s.binding], s.path)
+				// Reported refused at once, revision moved, before any
+				// return below (a session breaking mid-poll) could leave a
+				// dead member that later polls serve as zero unreported.
+				d.mu.Lock()
+				if d.unreadable == nil {
+					d.unreadable = map[string]bool{}
+				}
+				d.unreadable[memberPath(s.binding, s.path)] = true
+				d.refusedRev++ // before any poll publishes its zero (io.RefusalReporter)
+				d.mu.Unlock()
 				continue
 			}
 			if _, seen := failed[s.binding]; !seen {
@@ -170,19 +183,6 @@ func (d *Driver) pollLeaves(ctx context.Context, sess *session, bindings []TagBi
 	// One line per tag, not one per member: unreadable internals (AOI
 	// external-access restrictions) are a property of the tag's type, and
 	// this discovery happens once — later polls skip dead members entirely.
-	if len(newlyDead) > 0 {
-		d.mu.Lock()
-		if d.unreadable == nil {
-			d.unreadable = map[string]bool{}
-		}
-		for binding, members := range newlyDead {
-			for _, rel := range members {
-				d.unreadable[memberPath(binding, rel)] = true
-			}
-		}
-		d.refusedRev++ // before this poll publishes the zeros (io.RefusalReporter)
-		d.mu.Unlock()
-	}
 	// Per tag at Debug; one Info line for the lot. The members themselves
 	// are on the API as Bad quality, so the log only has to say it happened.
 	var paths []string
