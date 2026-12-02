@@ -33,12 +33,15 @@ Usage:
   naut logix import --project <dir> <file.L5X>
                                        Brownfield: the whole export as a
                                        nautilus project — manifest, tags,
-                                       types, every ladder routine as a
-                                       PROGRAM, every Add-On Instruction as
+                                       types, every ladder, ST and FBD
+                                       routine as a PROGRAM (an FBD main
+                                       routine of JSRs alone as the task
+                                       order), every Add-On Instruction as
                                        a FUNCTION_BLOCK in lib/, and the I/O
-                                       modules as hardware.L5X. Rungs with
-                                       no nautilus form are kept as comments
-                                       and reported, never guessed at.
+                                       modules as hardware.L5X. Rungs and
+                                       FBD sheets with no nautilus form are
+                                       kept as comments and reported, never
+                                       guessed at.
                                        Experimental, with the Logix target.
   naut logix graph <file.L5X|-> [routine]
                                        Emit an RLL routine's ladder render
@@ -325,12 +328,24 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 	if rs := p.Reasons(); len(rs) > 0 {
 		fmt.Println("rungs not carried, by reason:", strings.Join(rs, ", "))
 	}
+	fbdTotal, fbdComplete := 0, 0
+	for _, r := range p.RoutineResults {
+		if r.Language == "fbd" && r.File != "" {
+			fbdTotal++
+			if r.Complete {
+				fbdComplete++
+			}
+		}
+	}
+	if fbdTotal > 0 {
+		fmt.Printf("%s, %d complete\n", plural(fbdTotal, "FBD routine"), fbdComplete)
+	}
 	for _, n := range p.Notes {
 		if n.Rung < 0 {
 			fmt.Println("  note:", n)
 		}
 	}
-	switch n := p.Routines - p.Complete; {
+	switch n := p.Routines - p.Complete + fbdTotal - fbdComplete; {
 	case n == 1:
 		fmt.Println("1 routine is incomplete: its file says so in the header, and `naut logix deploy` of it would leave logic out.")
 	case n > 1:
