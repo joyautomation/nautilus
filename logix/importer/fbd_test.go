@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // testdata/fbd.L5X is synthetic: program Line, whose main routine is an
@@ -1243,6 +1244,16 @@ func TestIECRealSpelling(t *testing.T) {
 		}
 		if back, err := strconv.ParseFloat(strings.Replace(got, "E", "e", 1), 64); err != nil || back != x {
 			t.Errorf("%q reads back as %v (%v), want %v", got, back, err, x)
+		}
+		// The ST parser reads it as the same number.
+		e, err := st.ParseExpr(got)
+		if x < 0 {
+			continue // a negation of the literal, not one literal
+		}
+		if n, ok := e.(*st.NumberLit); err != nil || !ok {
+			t.Errorf("%q does not parse as one number: %v %T", got, err, e)
+		} else if back, err := strconv.ParseFloat(n.Value, 64); err != nil || back != x {
+			t.Errorf("%q parses as %q, want %v", got, n.Value, x)
 		}
 	}
 	if lit, _, ok := initLiteral(1e6, "REAL"); !ok || lit != "1.0E6" {

@@ -2,6 +2,8 @@ package writer_test
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -151,6 +153,26 @@ func TestFBDScalarInitializersAndArrays(t *testing.T) {
 	}
 	if tg := progTag(f, "pts"); tg == nil || tg.DataType != "Point" || tg.Dimensions != "2" {
 		t.Errorf("pts: %+v, want Point[2]", tg)
+	}
+}
+
+// A REAL initializer in IEC's spelling (the import writes 1.0E6, not
+// 1e+06) becomes the tag's value.
+func TestFBDIECRealInitializers(t *testing.T) {
+	f, diags := writeFBD(t, reviewSrc("VAR big : REAL := 1.0E6; tiny : REAL := 2.5E-5; END_VAR\n", "  R := MUL(big, tiny)"))
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	for name, want := range map[string]float64{"big": 1e6, "tiny": 2.5e-5} {
+		tg := progTag(f, name)
+		if tg == nil {
+			t.Errorf("no tag %s", name)
+			continue
+		}
+		got, err := strconv.ParseFloat(fmt.Sprint(tg.Value), 64)
+		if err != nil || math.Abs(got-want) > want*1e-6 {
+			t.Errorf("%s = %v, want %v", name, tg.Value, want)
+		}
 	}
 }
 

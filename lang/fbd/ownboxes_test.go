@@ -87,6 +87,8 @@ func TestOwnBoxesFollowSemanticOps(t *testing.T) {
 		{"remove its own argument", EditOp{Type: "disconnect", To: "b:w.X", ToPin: "IN3"}, "r:c.S2 60,700 r:f.t1.IN 60,500 r:w.Y.0 60,400"},
 		{"disconnect the instance pin", EditOp{Type: "disconnect", To: "f:t1", ToPin: "IN"}, "r:c.S2 60,700 r:w.X.2 60,300 r:w.Y.0 60,400"},
 		{"disconnect the coil", EditOp{Type: "disconnect", To: "c:S2"}, "r:f.t1.IN 60,500 r:w.X.2 60,300 r:w.Y.0 60,400"},
+		{"delete the instance", EditOp{Type: "deleteNode", Node: "f:t1"}, "r:c.S2 60,700 r:w.X.2 60,300 r:w.Y.0 60,400"},
+		{"delete the coil", EditOp{Type: "deleteNode", Node: "c:S2"}, "r:f.t1.IN 60,500 r:w.X.2 60,300 r:w.Y.0 60,400"},
 		{"rewire the read to another tag", EditOp{Type: "rewire", To: "b:w.X", ToPin: "IN3", Source: "v:B"}, "r:c.S2 60,700 r:f.t1.IN 60,500 r:w.Y.0 60,400"},
 		{"rewire the coil to another tag", EditOp{Type: "rewire", To: "c:S2", Source: "v:A"}, "r:f.t1.IN 60,500 r:w.X.2 60,300 r:w.Y.0 60,400"},
 		{"rewire another read", EditOp{Type: "rewire", To: "b:w.X", ToPin: "IN1", Source: "v:B"}, all},
