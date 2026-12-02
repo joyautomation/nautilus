@@ -267,6 +267,14 @@ sheets keeps each sheet's drawing: an FBD routine imported from Logix
 coordinates. Each network's frame grows to hold its drawing, anything not
 pinned is laid out below it, and a drag is stored the same way.
 
+Such a routine also has a `(* @literal-refs … *)` comment after `END_FBD`:
+the constants (by their `k:` id) that Logix draws as a literal input
+reference box. Every other constant into a block is the block's stored
+setting in Logix. It is for the [Logix writer](/guides/logix-authoring/)
+only. The compiler, the runtime and the drawing never read it, and moving
+or auto-laying-out a constant never changes it. Renaming or deleting what
+a constant feeds carries it along like a position.
+
 The editor opens fitted to the window when the whole diagram is readable
 that way. A bigger one opens at a readable zoom on its first network;
 Ctrl+0 or the fit button shows everything.
