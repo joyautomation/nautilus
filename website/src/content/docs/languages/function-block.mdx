@@ -256,6 +256,13 @@ clears every pin. Once you have dragged anything in a network, an insert
 leaves that network's blocks where they are; a network you never arranged
 re-flows around a new block.
 
+A block that opens `(* @layout relative` counts each position from the top
+of its own network instead of the whole diagram, so a diagram drawn on
+sheets keeps each sheet's drawing: an FBD routine imported from Logix
+(`naut logix import --project`) comes in that way, at its sheets'
+coordinates. Each network's frame grows to hold its drawing, anything not
+pinned is laid out below it, and a drag is stored the same way.
+
 The editor opens fitted to the window when the whole diagram is readable
 that way. A bigger one opens at a readable zoom on its first network;
 Ctrl+0 or the fit button shows everything.
