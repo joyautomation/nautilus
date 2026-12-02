@@ -2,9 +2,6 @@
 <RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="ViewDemo" TargetType="Controller" ContainsContext="false" ExportDate="Tue Dec 01 21:00:00 2026" ExportOptions="NoRawData L5KData DecoratedData Dependencies ForceProtectedEncoding AllProjDocTrans">
 <Controller Use="Target" Name="ViewDemo" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11" ProjectCreationDate="Tue Dec 01 20:00:00 2026" LastModifiedDate="Tue Dec 01 20:55:00 2026" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000"
  MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="0" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false" AutoDiagsEnabled="true" WebServerEnabled="false" DataExchangeId="{22222222-3333-4444-5555-666666666666}">
-<Description>
-<![CDATA[Hand-built fixture for the read-only Logix view: every routine language, an FBD sheet with every element kind, an AOI with RLL and ST bodies, and program-scope tags that share a name across programs.]]>
-</Description>
 <RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"/>
 <Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>
 <SafetyInfo/>
@@ -274,7 +271,7 @@
 <ICon ID="7" X="60" Y="100" Name="HighFlow"/>
 <Block Type="BNOT" ID="8" X="200" Y="100" Operand="BNOT_01" VisiblePins="In Out" HideDesc="false"/>
 <IRef ID="9" X="60" Y="200" Operand="PumpRun" HideDesc="false"/>
-<Block Type="BAND" ID="10" X="360" Y="120" Operand="BAND_01" VisiblePins="In1 In2 Out" HideDesc="false"/>
+<Block Type="BAND" ID="10" X="360" Y="120" Operand="BAND_01" VisiblePins="In1 In2 In3 Out" HideDesc="false"/>
 <Block Type="TONR" ID="11" X="520" Y="120" Operand="StartDelay" VisiblePins="TimerEnable PRE DN ACC" HideDesc="false"/>
 <Block Type="OSRI" ID="12" X="700" Y="120" Operand="OSRI_01" VisiblePins="InputBit OutputBit" HideDesc="false"/>
 <ORef ID="13" X="860" Y="120" Operand="Started" HideDesc="false"/>
@@ -285,7 +282,7 @@
 <Wire FromID="10" FromParam="Out" ToID="11" ToParam="TimerEnable"/>
 <Wire FromID="11" FromParam="DN" ToID="12" ToParam="InputBit"/>
 <Wire FromID="12" FromParam="OutputBit" ToID="13"/>
-<FeedbackWire FromID="12" FromParam="OutputBit" ToID="10" ToParam="In1"/>
+<FeedbackWire FromID="12" FromParam="OutputBit" ToID="10" ToParam="In3"/>
 </Sheet>
 </FBDContent>
 </Routine>

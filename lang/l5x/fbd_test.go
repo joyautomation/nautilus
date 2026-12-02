@@ -142,7 +142,7 @@ func TestFBDDrawsEveryElement(t *testing.T) {
 			feedback = append(feedback, e.From+"."+e.FromPin+"→"+e.To+"."+e.ToPin)
 		}
 	}
-	if strings.Join(feedback, ",") != "s2.12.OutputBit→s2.10.In1" {
+	if strings.Join(feedback, ",") != "s2.12.OutputBit→s2.10.In3" {
 		t.Errorf("feedback wires = %v", feedback)
 	}
 	if len(m.Edges) != 12 {
