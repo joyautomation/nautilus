@@ -106,6 +106,9 @@ type pou struct {
 	complete bool
 	total    int
 	imported int
+	// latchReads counts an FBD routine's reads a nautilus run sees
+	// differently from Logix (fbd.go).
+	latchReads int
 }
 
 type outRung struct {
@@ -154,12 +157,10 @@ func (im *importer) ldPragma() string {
 		strings.Join(ids, " "), safeComment(src))
 }
 
-func (p *pou) source(pragma string) []byte {
-	var b strings.Builder
-	if pragma != "" {
-		b.WriteString(pragma + "\n")
-	}
-	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
+// writeHeader writes the POU line, its header comment and its VAR
+// sections: everything ahead of the body.
+func (p *pou) writeHeader(b *strings.Builder) {
+	fmt.Fprintf(b, "%s %s\n", p.kind, p.name)
 	if len(p.header) > 0 {
 		b.WriteString("(* ")
 		for i, line := range p.header {
@@ -186,7 +187,7 @@ func (p *pou) source(pragma string) []byte {
 		if sec == "VAR_EXTERNAL" {
 			sort.Slice(ds, func(i, j int) bool { return strings.ToLower(ds[i].Name) < strings.ToLower(ds[j].Name) })
 		}
-		fmt.Fprintf(&b, "%s\n", sec)
+		fmt.Fprintf(b, "%s\n", sec)
 		width := 0
 		for _, d := range ds {
 			if len(d.Name) > width {
@@ -194,18 +195,26 @@ func (p *pou) source(pragma string) []byte {
 			}
 		}
 		for _, d := range ds {
-			fmt.Fprintf(&b, "    %-*s : %s", width, d.Name, d.Type)
+			fmt.Fprintf(b, "    %-*s : %s", width, d.Name, d.Type)
 			if d.Init != "" {
-				fmt.Fprintf(&b, " := %s", d.Init)
+				fmt.Fprintf(b, " := %s", d.Init)
 			}
 			b.WriteString(";")
 			if d.Comment != "" {
-				fmt.Fprintf(&b, " (* %s *)", safeComment(d.Comment))
+				fmt.Fprintf(b, " (* %s *)", safeComment(d.Comment))
 			}
 			b.WriteString("\n")
 		}
 		b.WriteString("END_VAR\n")
 	}
+}
+
+func (p *pou) source(pragma string) []byte {
+	var b strings.Builder
+	if pragma != "" {
+		b.WriteString(pragma + "\n")
+	}
+	p.writeHeader(&b)
 	b.WriteString("LD\n")
 	for i, r := range p.rungs {
 		if i > 0 {
@@ -254,7 +263,12 @@ func rungComment(text string) (header string, lines []string) {
 var blockInstr = map[string]bool{"TON": true, "TOF": true, "RTO": true, "CTU": true, "CTD": true, "MSG": true}
 
 // progFile is one imported routine: the file it became and where it was.
-type progFile struct{ File, Program, Routine string }
+// Unscheduled is a routine the program's dispatcher never calls: imported,
+// but in no task.
+type progFile struct {
+	File, Program, Routine string
+	Unscheduled            bool
+}
 
 // importProgram emits one POU per routine and returns their files.
 func (im *importer) importProgram(prog *l5x.Program) []progFile {
@@ -263,12 +277,30 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 		local[strings.ToLower(t.Name)] = t
 	}
 	var logic []*l5x.Routine
+	// A main routine that only calls the others (an FBD sheet of JSRs) is
+	// not logic of its own: its calls are the program's order (the
+	// manifest's task list), and a routine it never calls is in no task.
+	var order []string
 	for _, r := range prog.Routines {
-		if r.Type == "RLL" || r.Type == "ST" {
+		if r.Type == "FBD" && strings.EqualFold(r.Name, prog.MainRoutineName) {
+			if body, err := l5x.ParseFBD(r); err == nil && isDispatcher(body, prog.Routines) {
+				order = dispatchOrder(body)
+				im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
+					Program: prog.Name, Routine: r.Name, Language: "fbd", Complete: true,
+					Reasons: []string{"dispatcher: its JSRs are the task's program order; no file of its own"},
+				})
+				im.proj.note(prog.Name+"/"+r.Name, -1, "dispatcher", fmt.Sprintf("the main routine only calls the others (%d JSRs): their order is the program's task order", len(order)))
+				continue
+			}
+		}
+		if r.Type == "RLL" || r.Type == "ST" || r.Type == "FBD" {
 			logic = append(logic, r)
 		} else {
 			im.proj.note(prog.Name+"/"+r.Name, -1, r.Type, "routine type has no nautilus import yet")
 		}
+	}
+	if order != nil {
+		logic = byDispatch(logic, order)
 	}
 	multi := len(logic) > 1
 	owners := map[string]string{}
@@ -300,22 +332,70 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 			name = l5x.Ident(prog.Name) + "_" + l5x.Ident(r.Name)
 		}
 		p := &pou{kind: "PROGRAM", name: name}
-		var file string
-		if r.Type == "ST" {
+		var file, lang string
+		var reasons, kinds []string
+		switch r.Type {
+		case "ST":
 			im.lowerST(sc, r, p)
-			file = im.fileName(name, ".st")
+			file, lang = im.fileName(name, ".st"), "st"
 			im.proj.Files[file] = p.stSource(r.Text)
-		} else {
+		case "FBD":
+			fl := im.lowerFBD(sc, r, p)
+			file, lang = im.fileName(name, ".fbd"), "fbd"
+			im.proj.Files[file] = im.fbdSource(p, fl)
+			reasons, kinds = fl.refused, fl.kinds
+		default:
 			im.lowerRoutine(sc, r, p)
-			file = im.fileName(name, ".ld")
+			file, lang = im.fileName(name, ".ld"), "ld"
 			im.proj.Files[file] = p.source(im.ldPragma())
+			if !p.complete {
+				reasons = []string{fmt.Sprintf("%d of %d rungs carried", p.imported, p.total)}
+			}
 		}
-		files = append(files, progFile{File: file, Program: prog.Name, Routine: r.Name})
+		pf := progFile{File: file, Program: prog.Name, Routine: r.Name}
+		if order != nil && !calls(order, r.Name) {
+			pf.Unscheduled = true
+			im.proj.note(prog.Name+"/"+r.Name, -1, "unscheduled", "the main routine never calls it: imported, in no task")
+		}
+		files = append(files, pf)
+		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
+			Program: prog.Name, Routine: r.Name, File: file, Language: lang, Complete: p.complete, Reasons: reasons, LatchReads: p.latchReads, kinds: kinds,
+		})
 	}
 	if multi {
 		im.proj.note(prog.Name, -1, "promoted", fmt.Sprintf("%d routines: the program's tags become controller tags named %s_<Tag>, one PROGRAM per routine", len(logic), l5x.Ident(prog.Name)))
 	}
 	return files
+}
+
+// byDispatch orders a program's routines as its dispatcher calls them;
+// the ones it never calls follow, in export order.
+func byDispatch(rs []*l5x.Routine, order []string) []*l5x.Routine {
+	var out []*l5x.Routine
+	used := map[*l5x.Routine]bool{}
+	for _, name := range order {
+		for _, r := range rs {
+			if strings.EqualFold(r.Name, name) && !used[r] {
+				out = append(out, r)
+				used[r] = true
+			}
+		}
+	}
+	for _, r := range rs {
+		if !used[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func calls(order []string, name string) bool {
+	for _, n := range order {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func walkTerms(terms []l5x.Term, fn func(*l5x.Instr)) {
@@ -386,6 +466,18 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
 		im.proj.Files["lib/"+im.fileName(p.name, ".st")] = p.stSource(logic.Text)
+		return
+	}
+	if logic.Type == "FBD" {
+		fl := im.lowerFBD(sc, logic, p)
+		file := "lib/" + im.fileName(p.name, ".fbd")
+		im.proj.Files[file] = im.fbdSource(p, fl)
+		// An AOI's body is a routine too: its completeness is reported
+		// like a program routine's (a routine calling the AOI runs it).
+		im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
+			Program: "AOI:" + a.Name, Routine: logic.Name, File: file, Language: "fbd",
+			Complete: p.complete, Reasons: fl.refused, LatchReads: p.latchReads, kinds: fl.kinds,
+		})
 		return
 	}
 	im.lowerRoutine(sc, logic, p)

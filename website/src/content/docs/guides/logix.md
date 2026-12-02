@@ -216,7 +216,10 @@ naut logix serve --host 10.0.0.20 --l5x repo.L5X
 
 Then set `nautilus.runtimeUrl` to `http://localhost:8080`. Live values,
 hover, the Live Values panel and *Set Live Value…* now work against the
-PLC, and so does the built-in dashboard at that address.
+PLC. Open that address in a browser for the gateway's status page: the
+controller it reads, the poll rate, the age of the last poll and how long
+its reads take. Those are the gateway's figures; the controller's own scan
+time is in Logix Designer.
 
 - **Tags are discovered, not configured.** The controller is browsed at
   startup and every user tag it can decode is served, except module I/O
