@@ -206,6 +206,12 @@ func (f *Facade) Handler() http.Handler {
 		mux.HandleFunc("GET /api/logix/l5x", noL5X)
 		mux.HandleFunc("POST /api/logix/l5x/refresh", noL5X)
 	}
+	// The landing page is a gateway's, not the runtime's (gateway.go):
+	// the runtime here runs no logic, so its scan figures would be about
+	// this machine and read as the controller's.
+	mux.HandleFunc("GET /{$}", gatewayPage)
+	mux.HandleFunc("GET /_nautilus/{$}", gatewayPage)
+	mux.HandleFunc("GET /api/logix/gateway", f.gatewayJSON)
 	mux.HandleFunc("GET /api/program/history", programGone)
 	mux.Handle("POST /api/program/rollback", f.srv.Audited("program.rollback", nil, programLocked))
 	mux.Handle("POST /api/program/activate", f.srv.Audited("program.activate", nil, programLocked))

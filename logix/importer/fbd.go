@@ -1,0 +1,1173 @@
+package importer
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/lint"
+)
+
+// A Logix FBD routine becomes a nautilus FBD netlist (lang/fbd): the
+// same blocks, wired the same way, in IEC spelling. The writer turns it
+// back (logix/writer), so the mapping is chosen to run both ways:
+//
+//	Logix                         nautilus
+//	Sheet n (Description d)       NETWORK 'd'
+//	IRef Tag / IRef 5             Tag / 5, where a pin reads it
+//	ORef Tag                      Tag := <source>
+//	OCon C … ICon C               C = <source> … C, read in a later network
+//	Block BAND, backing BAND_01   BAND_01 = AND(a, b)
+//	Block TONR, backing T1        T1(IN := en, PT := TO_TIME(pre))  (T1 : TON)
+//	AddOnInstruction A, inst V    V(In1 := a)  (V : A), outputs V.Out1
+//
+// A block with no state of its own (BAND, EQ, MUL …) is a FUNCTION: a
+// named wire, its name the backing tag's, so the writer gives the same
+// tag back. A block with state (TONR, OSRI, SETD, RESD) is the IEC
+// function block that does the same (TON, R_TRIG, SR, RS) and an AOI is
+// its FUNCTION_BLOCK: an instance named for the backing tag. A pin no
+// wire feeds keeps the value stored in the backing tag in Logix: on an
+// instance the argument is left out, which IEC reads the same way (the
+// instance keeps its input); on a function the stored value becomes a
+// literal argument, or is dropped where it changes nothing (an AND's
+// TRUE, an OR's FALSE).
+//
+// What has no such form is refused by name, and the routine is then
+// incomplete (Project.RoutineResults): an instruction outside the table,
+// a wired pin the mapped block has no home for, a feedback wire from a
+// function, a JSR in a routine with logic.
+//
+// One difference the netlist cannot show: Logix reads every IRef once,
+// at the start of the routine. A read of a tag the same routine writes
+// earlier sees last scan's value in Logix and this scan's in a nautilus
+// network. The writer brings the Logix reading back, so the controller
+// runs what it ran; a nautilus simulation of the routine does not, and
+// the import says which routines that touches (latchReads).
+
+// fbdInstr is how one Logix FBD instruction maps.
+type fbdInstr struct {
+	fn       string // the IEC function, or the function block's type
+	stateful bool
+	// ins lists the Logix input pins: a function's arguments in order,
+	// a block's bindings in order.
+	ins []string
+	// pins maps a block's Logix input pin to its IEC pin.
+	pins map[string]string
+	// outs maps a Logix output pin to its IEC form: "" for a function's
+	// value, "%s.Q" for a block's pin (%s the instance).
+	outs map[string]string
+	// types gives each Logix pin's type, input or output ("" = "BOOL").
+	types map[string]string
+	// state lists the outputs that hold the block's state across scans
+	// (a latch's Out): the instance must start at the stored value.
+	state []string
+	// identity is what an n-ary function's unfed input holds that
+	// changes nothing; such an input is dropped.
+	identity string
+	minArgs  int
+}
+
+func pinsN(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%d", prefix, i+1)
+	}
+	return out
+}
+
+func compareInstr(fn string) fbdInstr {
+	return fbdInstr{fn: fn, ins: []string{"SourceA", "SourceB"}, outs: map[string]string{"Dest": ""},
+		types: map[string]string{"SourceA": "REAL", "SourceB": "REAL", "Dest": "BOOL"}, minArgs: 2}
+}
+
+func mathInstr(fn string) fbdInstr {
+	return fbdInstr{fn: fn, ins: []string{"SourceA", "SourceB"}, outs: map[string]string{"Dest": ""},
+		types: map[string]string{"SourceA": "REAL", "SourceB": "REAL", "Dest": "REAL"}, minArgs: 2}
+}
+
+// fbdInstrs is the table. Logix FBD's compare and math blocks compute in
+// REAL (their backing types are FBD_COMPARE and FBD_MATH), so their pins
+// are REAL here too and an integer operand is converted explicitly.
+var fbdInstrs = map[string]fbdInstr{
+	"BAND": {fn: "AND", ins: pinsN("In", 8), outs: map[string]string{"Out": ""}, identity: "TRUE", minArgs: 2},
+	"BOR":  {fn: "OR", ins: pinsN("In", 8), outs: map[string]string{"Out": ""}, identity: "FALSE", minArgs: 2},
+	"BXOR": {fn: "XOR", ins: []string{"In1", "In2"}, outs: map[string]string{"Out": ""}, minArgs: 2},
+	"BNOT": {fn: "NOT", ins: []string{"In"}, outs: map[string]string{"Out": ""}, minArgs: 1},
+	"EQ":   compareInstr("EQ"), "EQU": compareInstr("EQ"),
+	"NE": compareInstr("NE"), "NEQ": compareInstr("NE"),
+	"GT": compareInstr("GT"), "GRT": compareInstr("GT"),
+	"GE": compareInstr("GE"), "GEQ": compareInstr("GE"),
+	"LT": compareInstr("LT"), "LES": compareInstr("LT"),
+	"LE": compareInstr("LE"), "LEQ": compareInstr("LE"),
+	"ADD": mathInstr("ADD"), "SUB": mathInstr("SUB"), "MUL": mathInstr("MUL"), "DIV": mathInstr("DIV"),
+	// Logix SEL: Out is In2 when SelectorIn is set, else In1 — IEC's
+	// SEL(G, IN0, IN1).
+	"SEL": {fn: "SEL", ins: []string{"SelectorIn", "In1", "In2"}, outs: map[string]string{"Out": ""},
+		types: map[string]string{"In1": "REAL", "In2": "REAL", "Out": "REAL"}, minArgs: 3},
+	"OSRI": {fn: "R_TRIG", stateful: true, ins: []string{"InputBit"}, pins: map[string]string{"InputBit": "CLK"},
+		outs: map[string]string{"OutputBit": "%s.Q"}},
+	"OSFI": {fn: "F_TRIG", stateful: true, ins: []string{"InputBit"}, pins: map[string]string{"InputBit": "CLK"},
+		outs: map[string]string{"OutputBit": "%s.Q"}},
+	// SETD is set-dominant (SR), RESD reset-dominant (RS).
+	"SETD": {fn: "SR", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S1", "Reset": "R"},
+		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: []string{"Out"}},
+	"RESD": {fn: "RS", stateful: true, ins: []string{"Set", "Reset"}, pins: map[string]string{"Set": "S", "Reset": "R1"},
+		outs: map[string]string{"Out": "%s.Q1", "OutNot": "NOT %s.Q1"}, state: []string{"Out"}},
+	// TONR is not retentive (RTOR is): measured on Logix Echo, ACC clears
+	// the scan TimerEnable drops and a new enable times from zero. That
+	// is IEC's TON; with Reset wired it is the dialect's TONR, a TON with
+	// a Reset pin (internal/dialect/logix).
+	"TONR": {fn: "TON", stateful: true, ins: []string{"TimerEnable", "PRE", "Reset"},
+		pins:  map[string]string{"TimerEnable": "IN", "PRE": "PT", "Reset": "Reset"},
+		outs:  map[string]string{"DN": "%s.Q", "ACC": "TIME_TO_DINT(%s.ET)"},
+		types: map[string]string{"PRE": "DINT", "ACC": "DINT"}},
+}
+
+// typeOf is a pin's type in the table, BOOL unless it says otherwise.
+func (d fbdInstr) typeOf(pin string) string {
+	for k, v := range d.types {
+		if strings.EqualFold(k, pin) {
+			return v
+		}
+	}
+	return "BOOL"
+}
+
+func pinIn(list []string, pin string) (string, bool) {
+	for _, p := range list {
+		if strings.EqualFold(p, pin) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func mapKey(m map[string]string, pin string) (string, string, bool) {
+	for k, v := range m {
+		if strings.EqualFold(k, pin) {
+			return k, v, true
+		}
+	}
+	return "", "", false
+}
+
+// isDispatcher reports a routine that only calls others: JSRs and
+// comments, no logic. Every FBD MainRoutine in the corpus the importer
+// was built on is one.
+func isDispatcher(body *l5x.FBDBody, routines []*l5x.Routine) bool {
+	// Each JSR must call a routine of the program, each once: a task
+	// order runs a program once per scan, so a routine called twice (or
+	// one the program does not have) is not an order.
+	seen := map[string]bool{}
+	for _, name := range dispatchOrder(body) {
+		k := strings.ToLower(name)
+		found := false
+		for _, r := range routines {
+			found = found || strings.EqualFold(r.Name, name)
+		}
+		if seen[k] || !found {
+			return false
+		}
+		seen[k] = true
+	}
+	jsr := 0
+	for _, sh := range body.Sheets {
+		if len(sh.Wires) > 0 {
+			return false
+		}
+		for _, el := range sh.Elements {
+			switch el.Kind {
+			case "JSR":
+				jsr++
+			case "TextBox":
+			default:
+				return false
+			}
+		}
+	}
+	return jsr > 0
+}
+
+// dispatchOrder is the routines a dispatcher calls, in the order it
+// calls them: sheet by sheet, each sheet left to right (measured on
+// Echo: unwired JSRs run by X, not by export order or ID).
+func dispatchOrder(body *l5x.FBDBody) []string {
+	var out []string
+	for _, sh := range body.Sheets {
+		var jsrs []l5x.FBDElement
+		for _, el := range sh.Elements {
+			if el.Kind == "JSR" {
+				jsrs = append(jsrs, el)
+			}
+		}
+		sort.SliceStable(jsrs, func(a, b int) bool { return leftOf(jsrs[a], jsrs[b], a, b) })
+		for _, el := range jsrs {
+			out = append(out, el.Routine)
+		}
+	}
+	return out
+}
+
+// fbdLowering is one FBD routine's translation state.
+type fbdLowering struct {
+	rt      *routine
+	routine *l5x.Routine
+	body    *l5x.FBDBody
+	// conn maps a connector name (lower-cased) to its wire name and type.
+	conn map[string]fbdValue
+	// wires holds every wire name the netlist defines, lower-cased.
+	wires map[string]bool
+	// stmts is the netlist, network by network.
+	nets []fbdNet
+	// refused collects the reasons the routine is incomplete, kinds the
+	// same by kind.
+	refused []string
+	kinds   []string
+	// emptyText counts the empty TextBoxes left out.
+	emptyText int
+	usesTONR  bool
+	// fn holds the IDs of this sheet's function blocks: a feedback wire
+	// from one is refused (a function has no last value to read).
+	fn map[string]bool
+	// ran holds the instances whose call has been written so far (sheet
+	// number and element ID): a value read from one through a feedback
+	// wire must not be used after it (fedBack).
+	ran map[string]bool
+	// staged holds this sheet's connectors and wires until the sheet is
+	// carried whole: a refused sheet defines nothing later sheets read.
+	stagedConn  map[string]fbdValue
+	stagedWires map[string]bool
+	sheetNo     int
+	// names holds, lower-cased, the nautilus name of every tag and
+	// instance the routine names (namesOf): no wire may take one.
+	names map[string]bool
+}
+
+type fbdNet struct {
+	title string
+	stmts []fbdStmt
+	// skipped is why the sheet is not imported, "" when it is.
+	skipped string
+}
+
+// fbdStmt is one netlist line, with what it reads and writes in Logix
+// terms for the latch count: reads are the IRef operands it evaluates
+// (through every function wire it inlines), writes the ORef operand or
+// the instance it runs.
+type fbdStmt struct {
+	text   string
+	wire   string // the wire this line defines, "" for a coil or a call
+	reads  []string
+	writes []string
+}
+
+// fbdValue is an expression with its type and the IRef operands it
+// reads (lower-cased) — inlined function wires carry their reads along.
+type fbdValue struct {
+	expr  string
+	typ   string
+	reads []string
+	// fb names the instances (ran keys) whose output reaches this value
+	// through a feedback wire: last scan's value only until they run.
+	fb []string
+}
+
+// fbdRefusal is why a sheet is not imported; kind is the constant
+// format it was written from, which names nothing (the corpus check
+// counts by it).
+type fbdRefusal struct{ reason, kind string }
+
+func (im *importer) lowerFBD(sc *scope, r *l5x.Routine, p *pou) *fbdLowering {
+	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{},
+		resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, synth: map[string]bool{},
+		enable: map[int][]string{}, refs: map[string]int{}}
+	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}}
+	body, err := l5x.ParseFBD(r)
+	if err != nil {
+		fl.refused = append(fl.refused, "the FBD body does not read: "+err.Error())
+		fl.kinds = append(fl.kinds, "the FBD body does not read")
+		return fl
+	}
+	fl.body, fl.routine = body, r
+	fl.names = fl.namesOf(body)
+	for si, sh := range body.Sheets {
+		fl.stagedConn, fl.stagedWires, fl.sheetNo = map[string]fbdValue{}, map[string]bool{}, sh.Number
+		net, why := fl.sheet(si, sh)
+		if why != "" {
+			fl.refused = append(fl.refused, fmt.Sprintf("sheet %d: %s", sh.Number, why))
+			net = fbdNet{title: sh.Description, skipped: why}
+		} else {
+			for k, v := range fl.stagedConn {
+				fl.conn[k] = v
+			}
+			for k := range fl.stagedWires {
+				fl.wires[k] = true
+			}
+		}
+		fl.nets = append(fl.nets, net)
+	}
+	if fl.emptyText > 0 {
+		im.proj.note(sc.owner, -1, "textbox", fmt.Sprintf("%d empty text box(es) left out", fl.emptyText))
+	}
+	if fl.usesTONR {
+		im.usesDialect = true
+	}
+	p.complete = len(fl.refused) == 0
+	if !p.complete {
+		p.header = append(p.header,
+			fmt.Sprintf("Imported from %s by `naut logix import`: %d sheet(s) not carried (kept as comments, the import's report says why).", sc.owner, len(fl.refused)),
+			"This program is NOT deployable until they are rewritten in nautilus.")
+	} else {
+		p.header = append(p.header, fmt.Sprintf("Imported from %s by `naut logix import`.", sc.owner))
+	}
+	p.total, p.imported = len(body.Sheets), 0
+	for _, n := range fl.nets {
+		if n.skipped == "" {
+			p.imported++
+		}
+	}
+	for _, why := range fl.refused {
+		im.proj.note(sc.owner, -1, "fbd", why)
+	}
+	if n := fl.latchReads(); n > 0 {
+		im.proj.note(sc.owner, -1, "latch", fmt.Sprintf("%d read(s) of a tag this routine writes earlier: Logix reads them at the routine's start (last scan's value), a nautilus run reads this scan's; the controller runs what it ran, a nautilus simulation of this routine does not", n))
+		p.latchReads = n
+	}
+	return fl
+}
+
+// sheet lowers one sheet: the elements in data-flow order, each a line.
+func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
+	defer func() {
+		if r := recover(); r != nil {
+			ref, ok := r.(fbdRefusal)
+			if !ok {
+				panic(r)
+			}
+			net, why = fbdNet{}, ref.reason
+			fl.kinds = append(fl.kinds, ref.kind)
+		}
+	}()
+	net.title = sh.Description
+	byID := map[string]*l5x.FBDElement{}
+	for i := range sh.Elements {
+		el := &sh.Elements[i]
+		if byID[el.ID] != nil {
+			fl.refuse("element ID %s is used twice", el.ID)
+		}
+		byID[el.ID] = el
+	}
+	into := map[string][]l5x.FBDWire{} // element ID → the wires that end on it
+	deps := map[string]map[string]bool{}
+	for _, w := range sh.Wires {
+		if byID[w.FromID] == nil || byID[w.ToID] == nil {
+			fl.refuse("a wire names an element the sheet does not have")
+		}
+		into[w.ToID] = append(into[w.ToID], w)
+		if !w.Feedback {
+			if deps[w.ToID] == nil {
+				deps[w.ToID] = map[string]bool{}
+			}
+			deps[w.ToID][w.FromID] = true
+		}
+	}
+	vals := map[string]map[string]fbdValue{} // element ID → output pin (upper) → value
+	fl.fn = map[string]bool{}
+	// An instance's outputs are known before it runs: a feedback wire
+	// reads them ahead of the call (last scan's value).
+	for i := range sh.Elements {
+		el := &sh.Elements[i]
+		switch el.Kind {
+		case "Block":
+			if d, ok := fbdInstrs[strings.ToUpper(el.Type)]; ok && !d.stateful {
+				fl.fn[el.ID] = true
+			} else if ok {
+				vals[el.ID] = instanceOuts(d, l5x.Ident(el.Operand))
+			}
+		case "AddOnInstruction":
+			if a := fl.rt.im.aois[strings.ToLower(el.Name)]; a != nil {
+				if f := fl.rt.sc.lookup(el.Operand); f != nil {
+					vals[el.ID] = aoiOuts(a, f.name)
+				}
+			}
+		}
+	}
+	for _, el := range fl.order(sh.Elements, deps) {
+		switch el.Kind {
+		case "IRef", "ICon":
+			// Read where a pin reads them.
+		case "TextBox":
+			if el.Text == "" {
+				fl.emptyText++
+				continue
+			}
+			for _, line := range strings.Split(strings.ReplaceAll(el.Text, "\r\n", "\n"), "\n") {
+				net.stmts = append(net.stmts, fbdStmt{text: strings.TrimRight("// "+line, " ")})
+			}
+		case "Block":
+			net.stmts = append(net.stmts, fl.block(el, into[el.ID], byID, vals)...)
+		case "AddOnInstruction":
+			net.stmts = append(net.stmts, fl.aoi(el, into[el.ID], byID, vals))
+		case "ORef":
+			v := fl.source(el, "", into[el.ID], byID, vals)
+			fl.fedBack(v)
+			target, typ, _ := fl.operand(el.Operand)
+			net.stmts = append(net.stmts, fbdStmt{text: target + " := " + convert(v, typ).expr, reads: v.reads,
+				writes: []string{strings.ToLower(el.Operand)}})
+			fl.rt.markWritten(el.Operand)
+		case "OCon":
+			v := fl.source(el, "", into[el.ID], byID, vals)
+			fl.fedBack(v)
+			name := l5x.Ident(el.Name)
+			_, dup := fl.conn[strings.ToLower(el.Name)]
+			if _, again := fl.stagedConn[strings.ToLower(el.Name)]; dup || again {
+				fl.refuse("connector %s is written twice", el.Name)
+			}
+			fl.defineWire(name)
+			fl.stagedConn[strings.ToLower(el.Name)] = fbdValue{expr: name, typ: v.typ, reads: v.reads, fb: v.fb}
+			net.stmts = append(net.stmts, fbdStmt{text: name + " = " + v.expr, wire: name, reads: v.reads})
+		case "JSR":
+			fl.refuse("a JSR to %s in a routine with logic (only a routine of JSRs alone is a program order)", el.Routine)
+		default:
+			fl.refuse("element %s has no nautilus form", el.Kind)
+		}
+	}
+	return net, ""
+}
+
+// namesOf is the nautilus name of every tag an IRef or ORef names and of
+// every instance a stateful block or an AOI call runs, lower-cased, read
+// from the whole routine before any of it is lowered.
+func (fl *fbdLowering) namesOf(body *l5x.FBDBody) map[string]bool {
+	out := map[string]bool{}
+	for _, sh := range body.Sheets {
+		for _, el := range sh.Elements {
+			switch el.Kind {
+			case "IRef", "ORef":
+				if numLit.MatchString(el.Operand) {
+					continue
+				}
+				if f := fl.rt.sc.lookup(baseOf(el.Operand)); f != nil {
+					out[strings.ToLower(f.name)] = true
+				}
+			case "AddOnInstruction":
+				if f := fl.rt.sc.lookup(el.Operand); f != nil {
+					out[strings.ToLower(f.name)] = true
+				}
+			case "Block":
+				if d, ok := fbdInstrs[strings.ToUpper(el.Type)]; ok && d.stateful {
+					out[strings.ToLower(l5x.Ident(el.Operand))] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (fl *fbdLowering) runKey(el *l5x.FBDElement) string {
+	return fmt.Sprintf("%d/%s", fl.sheetNo, el.ID)
+}
+
+// fedBack refuses a value read through a feedback wire when the instance
+// it loops through has already run: lang/fbd evaluates a wire at each
+// use, so this use would see this scan's output where Logix, which
+// computes the block once, sees last scan's.
+func (fl *fbdLowering) fedBack(vs ...fbdValue) {
+	for _, v := range vs {
+		for _, k := range v.fb {
+			if fl.ran[k] {
+				fl.refuse("a value read through a feedback wire is used after the block it loops through runs")
+			}
+		}
+	}
+}
+
+func (fl *fbdLowering) refuse(format string, a ...any) {
+	panic(fbdRefusal{reason: fmt.Sprintf(format, a...), kind: format})
+}
+
+// order sorts a sheet's elements so each comes after every element its
+// non-feedback wires read: Logix's data-flow order. Elements data flow
+// leaves free run left to right, as Logix runs them (measured on Echo:
+// unwired elements by X, whatever their export order or IDs — Studio
+// re-sorts and renumbers a sheet's elements on import). A loop with no
+// feedback wire in it is refused.
+func (fl *fbdLowering) order(els []l5x.FBDElement, deps map[string]map[string]bool) []*l5x.FBDElement {
+	idx := map[string]int{}
+	for i, el := range els {
+		idx[el.ID] = i
+	}
+	done := map[string]int{} // 1 visiting, 2 done
+	var out []*l5x.FBDElement
+	var visit func(i int)
+	visit = func(i int) {
+		id := els[i].ID
+		switch done[id] {
+		case 1:
+			fl.refuse("a loop of wires with no feedback wire in it")
+		case 2:
+			return
+		}
+		done[id] = 1
+		var from []int
+		for d := range deps[id] {
+			from = append(from, idx[d])
+		}
+		sort.Slice(from, func(a, b int) bool { return leftOf(els[from[a]], els[from[b]], from[a], from[b]) })
+		for _, j := range from {
+			visit(j)
+		}
+		done[id] = 2
+		out = append(out, &els[i])
+	}
+	seeds := make([]int, len(els))
+	for i := range seeds {
+		seeds[i] = i
+	}
+	sort.Slice(seeds, func(a, b int) bool { return leftOf(els[seeds[a]], els[seeds[b]], seeds[a], seeds[b]) })
+	for _, i := range seeds {
+		visit(i)
+	}
+	return out
+}
+
+// leftOf orders two elements as Logix runs ones data flow leaves free:
+// by X, then Y, then export order.
+func leftOf(a, b l5x.FBDElement, ia, ib int) bool {
+	if a.X != b.X {
+		return a.X < b.X
+	}
+	if a.Y != b.Y {
+		return a.Y < b.Y
+	}
+	return ia < ib
+}
+
+func (fl *fbdLowering) defineWire(name string) {
+	k := strings.ToLower(name)
+	if fl.wires[k] || fl.stagedWires[k] {
+		fl.refuse("two elements give the name %s", name)
+	}
+	// A wire (a connector, a function's backing tag) must not share a name
+	// with anything the routine reads or writes, wherever in the routine:
+	// lang/fbd would read the name as the wire.
+	if fl.names[k] {
+		fl.refuse("%s names both a block or connector and a tag", name)
+	}
+	if _, clash := fl.rt.p.declIdx[strings.ToLower("VAR_EXTERNAL:"+name)]; clash {
+		fl.refuse("%s names both a block and a tag", name)
+	}
+	if _, clash := fl.rt.p.declIdx[strings.ToLower("VAR:"+name)]; clash {
+		fl.refuse("%s names both a block and a tag", name)
+	}
+	fl.stagedWires[k] = true
+}
+
+// source is the value wired into element el's pin ("" for an element
+// with one connection point), or nil when no wire feeds it.
+func (fl *fbdLowering) sourceOrNil(el *l5x.FBDElement, pin string, wires []l5x.FBDWire, byID map[string]*l5x.FBDElement, vals map[string]map[string]fbdValue) *fbdValue {
+	var found *l5x.FBDWire
+	for i := range wires {
+		if strings.EqualFold(wires[i].ToParam, pin) {
+			if found != nil {
+				fl.refuse("two wires feed %s.%s", el.ID, pin)
+			}
+			found = &wires[i]
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	from := byID[found.FromID]
+	switch from.Kind {
+	case "IRef":
+		if found.Feedback {
+			fl.refuse("a feedback wire from an IRef")
+		}
+		v := fl.iref(from.Operand)
+		return &v
+	case "ICon":
+		if found.Feedback {
+			fl.refuse("a feedback wire from connector %s", from.Name)
+		}
+		v, ok := fl.conn[strings.ToLower(from.Name)]
+		if !ok {
+			v, ok = fl.stagedConn[strings.ToLower(from.Name)]
+		}
+		if !ok {
+			fl.refuse("connector %s is read before (or without) the sheet that writes it", from.Name)
+		}
+		return &v
+	case "Block", "AddOnInstruction":
+		if found.Feedback && fl.fn[from.ID] {
+			fl.refuse("a feedback wire from a function (%s)", from.Operand)
+		}
+		// A feedback wire reads an instance's pin ahead of its call: last
+		// scan's value, with no loop in the netlist — so long as nothing
+		// reads the value after the call (fedBack).
+		out, ok := vals[from.ID][strings.ToUpper(found.FromParam)]
+		if !ok {
+			fl.refuse("pin %s of %s %s has no nautilus form", found.FromParam, from.Kind, from.Operand)
+		}
+		if found.Feedback {
+			out.fb = append(append([]string{}, out.fb...), fl.runKey(from))
+		}
+		return &out
+	}
+	fl.refuse("a wire from %s", from.Kind)
+	return nil
+}
+
+func (fl *fbdLowering) source(el *l5x.FBDElement, pin string, wires []l5x.FBDWire, byID map[string]*l5x.FBDElement, vals map[string]map[string]fbdValue) fbdValue {
+	v := fl.sourceOrNil(el, pin, wires, byID, vals)
+	if v == nil {
+		fl.refuse("%s %s has nothing wired to it", el.Kind, el.Operand+el.Name)
+	}
+	return *v
+}
+
+// iref is an IRef's operand as a value: a literal, or a tag reference
+// through the import's scope (promoted names, members, aliases).
+func (fl *fbdLowering) iref(op string) fbdValue {
+	if numLit.MatchString(op) {
+		typ := "DINT"
+		if strings.ContainsAny(op, ".eE") && !strings.Contains(op, "#") {
+			typ = "REAL"
+		}
+		return fbdValue{expr: op, typ: "LIT_" + typ}
+	}
+	expr, typ, reads := fl.operand(op)
+	return fbdValue{expr: expr, typ: typ, reads: reads}
+}
+
+// operand translates a tag reference and gives its type ("" unknown).
+func (fl *fbdLowering) operand(op string) (string, string, []string) {
+	expr, err := fl.rt.ref(op, "")
+	if err != nil {
+		panic(fbdRefusal{reason: err.Error(), kind: "operand: " + err.reason})
+	}
+	return expr, fl.typeOfOperand(op), []string{strings.ToLower(op)}
+}
+
+// typeOfOperand follows a reference's member chain to its type; "" when
+// a step is unknown (the value is then used as it is).
+func (fl *fbdLowering) typeOfOperand(op string) string {
+	base := baseOf(op)
+	f := fl.rt.sc.lookup(base)
+	if f == nil {
+		return ""
+	}
+	dtype, dims := f.dtype, f.dims
+	rest := op[len(base):]
+	for rest != "" {
+		switch rest[0] {
+		case '[':
+			j := strings.IndexByte(rest, ']')
+			if j < 0 || dims == "" {
+				return ""
+			}
+			dims, rest = "", rest[j+1:]
+		case '.':
+			j := 1
+			for j < len(rest) && rest[j] != '.' && rest[j] != '[' {
+				j++
+			}
+			name := rest[1:j]
+			if name != "" && name[0] >= '0' && name[0] <= '9' {
+				dtype, dims = "BOOL", ""
+			} else {
+				t, d, ok := fl.rt.im.memberType(dtype, name)
+				if !ok {
+					return ""
+				}
+				dtype, dims = t, d
+			}
+			rest = rest[j:]
+		default:
+			return ""
+		}
+	}
+	if dims != "" {
+		return ""
+	}
+	return strings.ToUpper(dtype)
+}
+
+// convert makes v the type a pin or a tag takes, as Logix converts on a
+// wire: a literal is respelled, an elementary value is converted with
+// IEC's X_TO_Y, anything else is left to `naut check`.
+func convert(v fbdValue, to string) fbdValue {
+	to = strings.ToUpper(to)
+	switch v.typ {
+	case "LIT_DINT", "LIT_REAL":
+		switch to {
+		case "BOOL":
+			if v.expr == "0" {
+				return fbdValue{expr: "FALSE", typ: to}
+			}
+			if v.expr == "1" {
+				return fbdValue{expr: "TRUE", typ: to}
+			}
+		case "REAL", "LREAL":
+			if v.typ == "LIT_DINT" && numLit.MatchString(v.expr) && !strings.Contains(v.expr, "#") {
+				return fbdValue{expr: v.expr + ".0", typ: to}
+			}
+		}
+		return fbdValue{expr: v.expr, typ: to, reads: v.reads}
+	}
+	if v.typ == to || !elementary[v.typ] || !elementary[to] {
+		return v
+	}
+	return fbdValue{expr: v.typ + "_TO_" + to + "(" + v.expr + ")", typ: to, reads: v.reads}
+}
+
+// stored is the value a backing tag holds for an unfed pin, as a literal
+// of type typ; ok is false when the export carries none.
+func (fl *fbdLowering) stored(backing, pin, typ string) (string, bool) {
+	f := fl.rt.sc.lookup(backing)
+	if f == nil || f.tag == nil {
+		return "", false
+	}
+	m, ok := f.tag.Value.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	for k, v := range m {
+		if !strings.EqualFold(k, pin) {
+			continue
+		}
+		switch x := v.(type) {
+		case bool:
+			if typ == "BOOL" {
+				return map[bool]string{true: "TRUE", false: "FALSE"}[x], true
+			}
+		case int64:
+			if typ == "BOOL" {
+				return map[bool]string{true: "TRUE", false: "FALSE"}[x != 0], true
+			}
+			if typ == "REAL" {
+				return fmt.Sprintf("%d.0", x), true
+			}
+			return fmt.Sprint(x), true
+		case float64:
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return "", false
+			}
+			s := fmt.Sprintf("%g", x)
+			if !strings.ContainsAny(s, ".eE") {
+				s += ".0"
+			}
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// mentioned reports whether logic outside this routine names ref (a
+// backing tag, or a member of one): any other routine of the program
+// for a program tag, any routine of the export for a controller tag.
+func (fl *fbdLowering) mentioned(backing, ref string) bool {
+	f := fl.rt.sc.lookup(backing)
+	program := ""
+	if f != nil && f.tag != nil {
+		program = f.tag.Scope
+	}
+	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(ref)) + `($|[^a-z0-9_])`)
+	for _, r := range fl.rt.im.allRoutines() {
+		if r == fl.routine || (program != "" && !strings.EqualFold(r.Owner, program)) {
+			continue
+		}
+		if re.MatchString(fl.rt.im.textOf(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+// textOf is routineText, lower-cased, read once per routine per import.
+func (im *importer) textOf(r *l5x.Routine) string {
+	if im.texts == nil {
+		im.texts = map[*l5x.Routine]string{}
+	}
+	t, ok := im.texts[r]
+	if !ok {
+		t = strings.ToLower(routineText(r))
+		im.texts[r] = t
+	}
+	return t
+}
+
+// routineText is everything a routine's logic says: rung texts, ST text,
+// an FBD or SFC body's XML.
+func routineText(r *l5x.Routine) string {
+	var b strings.Builder
+	for _, rg := range r.Rungs {
+		b.WriteString(rg.Text)
+		b.WriteByte('\n')
+	}
+	b.WriteString(r.Text)
+	b.Write(r.Raw)
+	return b.String()
+}
+
+// allRoutines is every program's and Add-On Instruction's routine.
+func (im *importer) allRoutines() []*l5x.Routine {
+	var out []*l5x.Routine
+	for _, p := range im.file.Controller.Programs {
+		out = append(out, p.Routines...)
+	}
+	for _, a := range im.file.Controller.AOIs {
+		out = append(out, a.Routines...)
+	}
+	return out
+}
+
+// storedDefault refuses an instance pin no wire feeds whose stored value
+// is not its type's default (zero, FALSE): Logix runs the block on the
+// stored setting (a TONR's PRE, an AOI's configuration), and nautilus has
+// no instance initial value to carry it yet. A backing tag the export
+// gives no values for cannot be checked, and is refused too.
+func (fl *fbdLowering) storedDefault(backing, pin, what string) {
+	f := fl.rt.sc.lookup(backing)
+	if f == nil || f.tag == nil {
+		fl.refuse("%s %s: the export has no backing tag to read its stored values from", what, backing)
+	}
+	m, ok := f.tag.Value.(map[string]any)
+	if !ok {
+		fl.refuse("%s %s: the export stores no values for it", what, backing)
+	}
+	for k, v := range m {
+		if !strings.EqualFold(k, pin) {
+			continue
+		}
+		zero := false
+		switch x := v.(type) {
+		case bool:
+			zero = !x
+		case int64:
+			zero = x == 0
+		case float64:
+			zero = x == 0
+		case string:
+			zero = x == ""
+		}
+		if !zero {
+			fl.refuse("%s %s: pin %s is not wired and holds a stored setting (%v), which needs an instance initial value nautilus has no form for yet", what, backing, pin, v)
+		}
+		return
+	}
+	// A member the export does not list (a structure or array parameter)
+	// is not checked here; an elementary one always is listed.
+}
+
+// block lowers a Block: a function wire or an instance call.
+func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[string]*l5x.FBDElement, vals map[string]map[string]fbdValue) []fbdStmt {
+	d, ok := fbdInstrs[strings.ToUpper(el.Type)]
+	if !ok {
+		fl.refuse("instruction %s has no nautilus form yet", el.Type)
+	}
+	if strings.TrimSpace(el.Operand) == "" {
+		fl.refuse("%s block %s has no backing tag", el.Type, el.ID)
+	}
+	if strings.ContainsAny(el.Operand, ".[") {
+		fl.refuse("%s %s: a backing tag that is a member or an array element", el.Type, el.Operand)
+	}
+	name := l5x.Ident(el.Operand)
+	// Every wired input must have a home in the mapped block.
+	for _, w := range wires {
+		if _, ok := pinIn(d.ins, w.ToParam); !ok {
+			fl.refuse("%s %s: pin %s has no nautilus form", el.Type, el.Operand, w.ToParam)
+		}
+	}
+	if !d.stateful {
+		var args []string
+		var reads, fb []string
+		for _, pin := range d.ins {
+			v := fl.sourceOrNil(el, pin, wires, byID, vals)
+			if v == nil {
+				lit, ok := fl.stored(el.Operand, pin, d.typeOf(pin))
+				if !ok {
+					fl.refuse("%s %s: pin %s is not wired and the export stores no value for it", el.Type, el.Operand, pin)
+				}
+				if fl.mentioned(el.Operand, el.Operand+"."+pin) {
+					fl.refuse("%s %s: pin %s is not wired, and other logic names %s.%s, so its value is not the export's", el.Type, el.Operand, pin, el.Operand, pin)
+				}
+				if lit != d.identity {
+					args = append(args, lit) // the stored value, which Logix reads
+				}
+				continue
+			}
+			c := convert(*v, d.typeOf(pin))
+			args = append(args, c.expr)
+			reads = append(reads, c.reads...)
+			fb = append(fb, v.fb...)
+		}
+		for len(args) < d.minArgs {
+			args = append(args, d.identity)
+		}
+		fl.defineWire(name)
+		vals[el.ID] = map[string]fbdValue{}
+		for out := range d.outs {
+			vals[el.ID][strings.ToUpper(out)] = fbdValue{expr: name, typ: d.typeOf(out), reads: reads, fb: fb}
+		}
+		return []fbdStmt{{text: name + " = " + d.fn + "(" + strings.Join(args, ", ") + ")", wire: name, reads: reads}}
+	}
+
+	// An instance: declared in the program, called with its fed pins.
+	typ := d.fn
+	if strings.EqualFold(el.Type, "TONR") {
+		if v := fl.sourceOrNil(el, "Reset", wires, byID, vals); v != nil {
+			typ = "TONR"
+			fl.usesTONR = true
+		}
+	}
+	if fl.mentioned(el.Operand, el.Operand) {
+		fl.refuse("%s %s: other logic names its backing tag, whose state the block's instance keeps", el.Type, el.Operand)
+	}
+	for _, out := range d.state {
+		fl.storedDefault(el.Operand, out, el.Type)
+	}
+	fl.declareInstance(el.Operand, name, typ)
+	var binds, reads []string
+	for _, pin := range d.ins {
+		v := fl.sourceOrNil(el, pin, wires, byID, vals)
+		if v == nil {
+			// The instance keeps what it holds, as the backing tag does —
+			// which is the export's stored value only if that is the
+			// type's default: a stored setting needs an instance initial
+			// value, which nautilus has no form for yet.
+			fl.storedDefault(el.Operand, pin, el.Type)
+			continue
+		}
+		fl.fedBack(*v)
+		_, iec, _ := mapKey(d.pins, pin)
+		if iec == "Reset" && typ != "TONR" {
+			continue
+		}
+		c := convert(*v, d.typeOf(pin))
+		if iec == "PT" {
+			c = ptOf(c)
+		}
+		binds = append(binds, iec+" := "+c.expr)
+		reads = append(reads, c.reads...)
+	}
+	fl.ran[fl.runKey(el)] = true
+	return []fbdStmt{{text: name + "(" + strings.Join(binds, ", ") + ")", reads: reads, writes: []string{strings.ToLower(el.Operand)}}}
+}
+
+// ptOf turns a DINT of milliseconds (a TONR's PRE) into the TIME a PT
+// pin takes.
+func ptOf(v fbdValue) fbdValue {
+	if n, err := parseMs(v.expr); err == nil {
+		return fbdValue{expr: timeLit(n), typ: "TIME"}
+	}
+	return fbdValue{expr: "TO_TIME(" + v.expr + ")", typ: "TIME", reads: v.reads}
+}
+
+func parseMs(s string) (int64, error) {
+	var n int64
+	_, err := fmt.Sscan(s, &n)
+	if err != nil || fmt.Sprint(n) != strings.TrimSpace(s) {
+		return 0, fmt.Errorf("not an integer")
+	}
+	return n, nil
+}
+
+// instanceOuts is a block instance's outputs, by Logix pin.
+func instanceOuts(d fbdInstr, name string) map[string]fbdValue {
+	out := map[string]fbdValue{}
+	for pin, form := range d.outs {
+		out[strings.ToUpper(pin)] = fbdValue{expr: fmt.Sprintf(form, name), typ: d.typeOf(pin)}
+	}
+	return out
+}
+
+// aoiOuts is an Add-On Instruction instance's outputs, by parameter.
+func aoiOuts(a *l5x.AddOnInstruction, inst string) map[string]fbdValue {
+	out := map[string]fbdValue{}
+	for _, pr := range a.Parameters {
+		if pr.Usage == "Output" && !strings.EqualFold(pr.Name, "EnableOut") {
+			out[strings.ToUpper(pr.Name)] = fbdValue{expr: inst + "." + l5x.Ident(pr.Name), typ: strings.ToUpper(pr.DataType)}
+		}
+	}
+	return out
+}
+
+// declareInstance declares a block's backing tag as the program's
+// instance of typ.
+func (fl *fbdLowering) declareInstance(backing, name, typ string) {
+	f := fl.rt.sc.lookup(backing)
+	d := decl{Name: name, Type: typ, Section: "VAR"}
+	if f != nil && f.tag != nil {
+		d.Comment = firstLine(f.tag.Description)
+		if f.ext && fl.rt.sc.ctrl != nil && fl.rt.sc.ctrl[strings.ToLower(f.tag.Name)] == f.tag {
+			d.Comment = strings.TrimSpace(movedComment + d.Comment)
+			fl.rt.im.movedInstance(f)
+		}
+	}
+	if _, dup := fl.rt.p.declIdx[strings.ToLower("VAR:"+name)]; dup {
+		fl.refuse("backing tag %s runs two blocks", backing)
+	}
+	fl.rt.p.declare(d)
+}
+
+// aoi lowers an Add-On Instruction call: inst(In := …), its outputs
+// read as inst.Out.
+func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[string]*l5x.FBDElement, vals map[string]map[string]fbdValue) fbdStmt {
+	a := fl.rt.im.aois[strings.ToLower(el.Name)]
+	if a == nil {
+		fl.refuse("Add-On Instruction %s is not in the export", el.Name)
+	}
+	f := fl.rt.sc.lookup(el.Operand)
+	if f == nil {
+		fl.refuse("instance %s is not in scope", el.Operand)
+	}
+	if !strings.EqualFold(f.dtype, a.Name) || f.dims != "" {
+		fl.refuse("instance %s is not a %s", el.Operand, a.Name)
+	}
+	if !fl.rt.im.declareFound(fl.rt.sc, fl.rt.p, f, "") {
+		fl.refuse("instance %s has no nautilus declaration", el.Operand)
+	}
+	if f.refused != nil {
+		panic(fbdRefusal{reason: f.refused.Error(), kind: "operand: " + f.refused.reason})
+	}
+	if fl.mentioned(el.Operand, el.Operand) {
+		fl.refuse("%s %s: other logic names the instance, whose state this call keeps", a.Name, el.Operand)
+	}
+	inst := f.name
+	var binds, reads, writes []string
+	writes = append(writes, strings.ToLower(el.Operand))
+	param := func(pin string) *l5x.Parameter {
+		for i := range a.Parameters {
+			if strings.EqualFold(a.Parameters[i].Name, pin) {
+				return &a.Parameters[i]
+			}
+		}
+		return nil
+	}
+	for _, w := range wires {
+		pr := param(w.ToParam)
+		if pr == nil || pr.Usage == "Output" || strings.EqualFold(pr.Name, "EnableIn") {
+			fl.refuse("%s %s: pin %s has no nautilus form", a.Name, el.Operand, w.ToParam)
+		}
+	}
+	for i := range a.Parameters {
+		pr := &a.Parameters[i]
+		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") {
+			continue
+		}
+		switch pr.Usage {
+		case "Input", "InOut":
+			v := fl.sourceOrNil(el, pr.Name, wires, byID, vals)
+			if v == nil {
+				if pr.Usage == "InOut" {
+					fl.refuse("%s %s: InOut %s is not wired", a.Name, el.Operand, pr.Name)
+				}
+				fl.storedDefault(el.Operand, pr.Name, a.Name)
+				continue
+			}
+			fl.fedBack(*v)
+			if pr.Usage == "InOut" {
+				// The call writes what an InOut is bound to.
+				writes = append(writes, v.reads...)
+			}
+			c := convert(*v, pr.DataType)
+			binds = append(binds, l5x.Ident(pr.Name)+" := "+c.expr)
+			reads = append(reads, c.reads...)
+		}
+	}
+	fl.ran[fl.runKey(el)] = true
+	return fbdStmt{text: inst + "(" + strings.Join(binds, ", ") + ")", reads: reads, writes: writes}
+}
+
+var anyIndex = regexp.MustCompile(`\[[^\]]*\]`)
+
+// latchReads counts the reads a nautilus run sees differently from
+// Logix: an IRef of a tag (or a member of one) that a statement earlier
+// in the routine writes. Logix read it at the routine's start.
+func (fl *fbdLowering) latchReads() int {
+	var written []string
+	n := 0
+	overlaps := func(a, b string) bool {
+		// Any index may be any element: arr[i] and arr[2] overlap.
+		a, b = anyIndex.ReplaceAllString(a, "[]"), anyIndex.ReplaceAllString(b, "[]")
+		if a == b {
+			return true
+		}
+		if len(a) > len(b) {
+			a, b = b, a
+		}
+		return strings.HasPrefix(b, a) && (b[len(a)] == '.' || b[len(a)] == '[')
+	}
+	for _, net := range fl.nets {
+		if net.skipped != "" {
+			continue
+		}
+		for _, s := range net.stmts {
+			if s.wire == "" {
+				for _, r := range s.reads {
+					for _, w := range written {
+						if overlaps(r, w) {
+							n++
+							break
+						}
+					}
+				}
+			}
+			written = append(written, s.writes...)
+		}
+	}
+	return n
+}
+
+// networkTitle is a sheet Description as a NETWORK title: one line, in
+// an IEC string ($ and ' escaped).
+func networkTitle(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.ReplaceAll(s, "$", "$$")
+	return strings.ReplaceAll(s, "'", "$'")
+}
+
+// fbdSource renders the routine as a .fbd program.
+func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
+	var b strings.Builder
+	var ids []string
+	for _, r := range lint.Rules {
+		if strings.HasPrefix(r.ID, "FBD") {
+			ids = append(ids, r.ID)
+		}
+	}
+	src := im.opts.Source
+	if src == "" {
+		src = "the " + im.file.Controller.Name + " export"
+	}
+	if len(ids) > 0 {
+		fmt.Fprintf(&b, "(* @allow %s: imported from %s by `naut logix import`; delete this line to lint it *)\n",
+			strings.Join(ids, " "), safeComment(src))
+	}
+	p.writeHeader(&b)
+	b.WriteString("FBD\n")
+	for i, n := range fl.nets {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		if n.title != "" {
+			fmt.Fprintf(&b, "  NETWORK '%s'\n", networkTitle(n.title))
+		} else {
+			b.WriteString("  NETWORK\n")
+		}
+		if n.skipped != "" {
+			fmt.Fprintf(&b, "  // not imported (%s)\n", n.skipped)
+			continue
+		}
+		for _, s := range n.stmts {
+			fmt.Fprintf(&b, "  %s\n", s.text)
+		}
+	}
+	b.WriteString("END_FBD\n")
+	fmt.Fprintf(&b, "END_%s\n", p.kind)
+	return []byte(b.String())
+}

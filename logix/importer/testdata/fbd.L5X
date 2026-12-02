@@ -1,0 +1,615 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="FbdDemo" TargetType="Controller" ContainsContext="false" ExportDate="Tue Dec 01 21:00:00 2026" ExportOptions="NoRawData L5KData DecoratedData Dependencies ForceProtectedEncoding AllProjDocTrans">
+<Controller Use="Target" Name="FbdDemo" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11" ProjectCreationDate="Tue Dec 01 20:00:00 2026" LastModifiedDate="Tue Dec 01 20:55:00 2026" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000"
+ MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="0" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false" AutoDiagsEnabled="true" WebServerEnabled="false" DataExchangeId="{22222222-3333-4444-5555-666666666666}">
+<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"/>
+<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>
+<SafetyInfo/>
+<DataTypes/>
+<Modules>
+<Module Name="Local" CatalogNumber="1756-L85E" Vendor="1" ProductType="14" ProductCode="168" Major="38" Minor="11" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true"
+>
+<EKey State="Disabled"/>
+<Ports>
+<Port Id="1" Address="0" Type="ICP" Upstream="false">
+<Bus Size="17"/>
+</Port>
+<Port Id="2" Type="Ethernet" Upstream="false">
+<Bus/>
+</Port>
+</Ports>
+</Module>
+</Modules>
+<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Scaler" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-12-01T20:00:00.000Z" CreatedBy="author" EditedDate="2026-12-01T20:00:00.000Z" EditedBy="author" SoftwareRevision="v38.01">
+<Description>
+<![CDATA[Linear scaling of a raw count to engineering units, with a span check]]>
+</Description>
+<Parameters>
+<Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only">
+<Description>
+<![CDATA[Enable Input - System Defined Parameter]]>
+</Description>
+</Parameter>
+<Parameter Name="EnableOut" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only">
+<Description>
+<![CDATA[Enable Output - System Defined Parameter]]>
+</Description>
+</Parameter>
+<Parameter Name="Raw" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="true" Visible="true" ExternalAccess="Read/Write"/>
+<Parameter Name="RawMax" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="false" Visible="true" ExternalAccess="Read/Write"/>
+<Parameter Name="EUMax" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="false" Visible="true" ExternalAccess="Read/Write"/>
+<Parameter Name="Value" TagType="Base" DataType="REAL" Usage="Output" Radix="Float" Required="false" Visible="true" ExternalAccess="Read Only"/>
+<Parameter Name="Fault" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="true" ExternalAccess="Read Only"/>
+</Parameters>
+<LocalTags>
+<LocalTag Name="Span" DataType="REAL" Radix="Float" ExternalAccess="None">
+<DefaultData Format="Decorated">
+<DataValue DataType="REAL" Radix="Float" Value="0.0"/>
+</DefaultData>
+</LocalTag>
+<LocalTag Name="Ratio" DataType="REAL" Radix="Float" ExternalAccess="Read/Write">
+<DefaultData Format="Decorated">
+<DataValue DataType="REAL" Radix="Float" Value="0.0"/>
+</DefaultData>
+</LocalTag>
+</LocalTags>
+<Routines>
+<Routine Name="Logic" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Comment>
+<![CDATA[A zero span would divide by zero: flag it and hold the output.]]>
+</Comment>
+<Text>
+<![CDATA[LE(RawMax,0.0)OTE(Fault);]]>
+</Text>
+</Rung>
+<Rung Number="1" Type="N">
+<Text>
+<![CDATA[XIO(Fault)DIV(Raw,RawMax,Ratio)MUL(Ratio,EUMax,Value);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+<Routine Name="Prescan" Type="ST">
+<STContent>
+<Line Number="0">
+<![CDATA[// Clear the output before the first scan.]]>
+</Line>
+<Line Number="1">
+<![CDATA[Span := EUMax;]]>
+</Line>
+<Line Number="2">
+<![CDATA[Value := 0.0;]]>
+</Line>
+</STContent>
+</Routine>
+</Routines>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+<Tags>
+<Tag Name="Level" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0.0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="REAL" Radix="Float" Value="0.0"/>
+</Data>
+</Tag>
+<Tag Name="LevelHi" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[80.0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="REAL" Radix="Float" Value="80.0"/>
+</Data>
+</Tag>
+<Tag Name="Count" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="DINT" Radix="Decimal" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Mode" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="DINT" Radix="Decimal" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Permit" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Stop" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Run" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Alarm" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Cmd" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Scaled" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="DINT" Radix="Decimal" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Pick" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0.0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="REAL" Radix="Float" Value="0.0"/>
+</Data>
+</Tag>
+<Tag Name="Lamp" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="LevelScale" TagType="Base" DataType="Scaler" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="Scaler">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Raw" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="RawMax" DataType="REAL" Radix="Float" Value="27648.0"/>
+<DataValueMember Name="EUMax" DataType="REAL" Radix="Float" Value="100.0"/>
+<DataValueMember Name="Value" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="Fault" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+</Tags>
+<Programs>
+<Program Name="Line" TestEdits="false" MainRoutineName="Main" Disabled="false" UseAsFolder="false">
+<Tags>
+<Tag Name="Latched" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="NotLatched" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Cleared" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Disabled" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Either" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Differ" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="Timed" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="AlarmSeen" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[0]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="BOOL" Value="0"/>
+</Data>
+</Tag>
+<Tag Name="GT_01" TagType="Base" DataType="FBD_COMPARE" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_COMPARE">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="SourceA" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="SourceB" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Dest" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="EQ_01" TagType="Base" DataType="FBD_COMPARE" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_COMPARE">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="SourceA" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="SourceB" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Dest" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="MUL_01" TagType="Base" DataType="FBD_MATH" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_MATH">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="SourceA" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="SourceB" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Dest" DataType="REAL" Radix="Float" Value="0.0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="SEL_01" TagType="Base" DataType="SELECT" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="SELECT">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In1" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="In2" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="SelectorIn" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="REAL" Radix="Float" Value="0.0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BAND_01" TagType="Base" DataType="FBD_BOOLEAN_AND" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_AND">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In1" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In2" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In3" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In4" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In5" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In6" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In7" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In8" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BAND_02" TagType="Base" DataType="FBD_BOOLEAN_AND" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_AND">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In1" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In2" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In3" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In4" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In5" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In6" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In7" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In8" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BOR_01" TagType="Base" DataType="FBD_BOOLEAN_OR" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_OR">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In1" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In2" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In3" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In4" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In5" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In6" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In7" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In8" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BXOR_01" TagType="Base" DataType="FBD_BOOLEAN_XOR" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_XOR">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In1" DataType="BOOL" Value="0"/>
+<DataValueMember Name="In2" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BNOT_01" TagType="Base" DataType="FBD_BOOLEAN_NOT" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_NOT">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="1"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="BNOT_02" TagType="Base" DataType="FBD_BOOLEAN_NOT" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_BOOLEAN_NOT">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="In" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="1"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="OSRI_01" TagType="Base" DataType="FBD_ONESHOT" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_ONESHOT">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="InputBit" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="OutputBit" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="SETD_01" TagType="Base" DataType="DOMINANT_SET" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="DOMINANT_SET">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Set" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Reset" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+<DataValueMember Name="OutNot" DataType="BOOL" Value="1"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="RESD_01" TagType="Base" DataType="DOMINANT_RESET" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="DOMINANT_RESET">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Set" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Reset" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="Out" DataType="BOOL" Value="0"/>
+<DataValueMember Name="OutNot" DataType="BOOL" Value="1"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="StartDelay" TagType="Base" DataType="FBD_TIMER" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_TIMER">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="TimerEnable" DataType="BOOL" Value="0"/>
+<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"/>
+<DataValueMember Name="Reset" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>
+<DataValueMember Name="EN" DataType="BOOL" Value="0"/>
+<DataValueMember Name="TT" DataType="BOOL" Value="0"/>
+<DataValueMember Name="DN" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+<Tag Name="HoldTmr" TagType="Base" DataType="FBD_TIMER" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="FBD_TIMER">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="TimerEnable" DataType="BOOL" Value="0"/>
+<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"/>
+<DataValueMember Name="Reset" DataType="BOOL" Value="0"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>
+<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>
+<DataValueMember Name="EN" DataType="BOOL" Value="0"/>
+<DataValueMember Name="TT" DataType="BOOL" Value="0"/>
+<DataValueMember Name="DN" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+</Tags>
+<Routines>
+<Routine Name="Main" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<Description>
+<![CDATA[Calls]]>
+</Description>
+<JSR ID="1" X="100" Y="100" Routine="Ladder"/>
+<JSR ID="2" X="100" Y="200" Routine="Logic"/>
+<TextBox ID="3" X="300" Y="100" Width="0"/>
+</Sheet>
+</FBDContent>
+</Routine>
+<Routine Name="Logic" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<Description>
+<![CDATA[Scale and compare]]>
+</Description>
+<IRef ID="0" X="60" Y="100" Operand="Level" HideDesc="false"/>
+<IRef ID="1" X="60" Y="200" Operand="LevelHi" HideDesc="false"/>
+<IRef ID="2" X="60" Y="300" Operand="Count" HideDesc="false"/>
+<IRef ID="3" X="60" Y="360" Operand="2.5" HideDesc="false"/>
+<IRef ID="4" X="60" Y="440" Operand="Mode" HideDesc="false"/>
+<IRef ID="5" X="60" Y="500" Operand="3" HideDesc="false"/>
+<IRef ID="6" X="60" Y="140" Operand="27648.0" HideDesc="false"/>
+<IRef ID="7" X="60" Y="170" Operand="100.0" HideDesc="false"/>
+<ORef ID="10" X="700" Y="100" Operand="Alarm" HideDesc="false"/>
+<ORef ID="11" X="700" Y="300" Operand="Scaled" HideDesc="false"/>
+<ORef ID="12" X="700" Y="440" Operand="Cmd" HideDesc="false"/>
+<OCon ID="13" X="700" Y="160" Name="HighLevel"/>
+<Block Type="GT" ID="20" X="420" Y="100" Operand="GT_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Block Type="MUL" ID="21" X="420" Y="300" Operand="MUL_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Block Type="EQ" ID="22" X="420" Y="440" Operand="EQ_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<AddOnInstruction Name="Scaler" ID="30" X="220" Y="80" Operand="LevelScale" VisiblePins="Raw RawMax EUMax Value Fault" HideDesc="false"/>
+<Wire FromID="0" ToID="30" ToParam="Raw"/>
+<Wire FromID="6" ToID="30" ToParam="RawMax"/>
+<Wire FromID="7" ToID="30" ToParam="EUMax"/>
+<Wire FromID="30" FromParam="Value" ToID="20" ToParam="SourceA"/>
+<Wire FromID="1" ToID="20" ToParam="SourceB"/>
+<Wire FromID="20" FromParam="Dest" ToID="10"/>
+<Wire FromID="20" FromParam="Dest" ToID="13"/>
+<Wire FromID="2" ToID="21" ToParam="SourceA"/>
+<Wire FromID="3" ToID="21" ToParam="SourceB"/>
+<Wire FromID="21" FromParam="Dest" ToID="11"/>
+<Wire FromID="4" ToID="22" ToParam="SourceA"/>
+<Wire FromID="5" ToID="22" ToParam="SourceB"/>
+<Wire FromID="22" FromParam="Dest" ToID="12"/>
+</Sheet>
+<Sheet Number="2">
+<IRef ID="40" X="60" Y="200" Operand="Permit" HideDesc="false"/>
+<IRef ID="41" X="300" Y="260" Operand="5000" HideDesc="false"/>
+<IRef ID="42" X="60" Y="400" Operand="Stop" HideDesc="false"/>
+<IRef ID="43" X="60" Y="500" Operand="Cmd" HideDesc="false"/>
+<IRef ID="44" X="60" Y="600" Operand="Alarm" HideDesc="false"/>
+<IRef ID="45" X="60" Y="700" Operand="Count" HideDesc="false"/>
+<IRef ID="46" X="60" Y="800" Operand="Level" HideDesc="false"/>
+<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>
+<ORef ID="50" X="900" Y="100" Operand="Run" HideDesc="false"/>
+<ORef ID="51" X="900" Y="400" Operand="Latched" HideDesc="false"/>
+<ORef ID="52" X="900" Y="460" Operand="NotLatched" HideDesc="false"/>
+<ORef ID="53" X="900" Y="540" Operand="Cleared" HideDesc="false"/>
+<ORef ID="54" X="900" Y="300" Operand="Disabled" HideDesc="false"/>
+<ORef ID="55" X="900" Y="620" Operand="Either" HideDesc="false"/>
+<ORef ID="56" X="900" Y="680" Operand="Differ" HideDesc="false"/>
+<ORef ID="57" X="900" Y="760" Operand="Timed" HideDesc="false"/>
+<ORef ID="58" X="900" Y="820" Operand="Pick" HideDesc="false"/>
+<ORef ID="59" X="900" Y="600" Operand="AlarmSeen" HideDesc="false"/>
+<ICon ID="60" X="60" Y="100" Name="HighLevel"/>
+<Block Type="BNOT" ID="70" X="200" Y="100" Operand="BNOT_01" VisiblePins="In Out" HideDesc="false"/>
+<Block Type="BAND" ID="71" X="360" Y="100" Operand="BAND_01" VisiblePins="In1 In2 In3 Out" HideDesc="false"/>
+<Block Type="TONR" ID="72" X="520" Y="100" Operand="StartDelay" VisiblePins="TimerEnable PRE Reset DN" HideDesc="false"/>
+<Block Type="OSRI" ID="73" X="700" Y="100" Operand="OSRI_01" VisiblePins="InputBit OutputBit" HideDesc="false"/>
+<Block Type="BAND" ID="74" X="360" Y="300" Operand="BAND_02" VisiblePins="In1 In2 Out" HideDesc="false"/>
+<Block Type="BOR" ID="75" X="360" Y="400" Operand="BOR_01" VisiblePins="In1 In2 Out" HideDesc="false"/>
+<Block Type="SETD" ID="76" X="600" Y="420" Operand="SETD_01" VisiblePins="Set Reset Out OutNot" HideDesc="false"/>
+<Block Type="RESD" ID="77" X="600" Y="540" Operand="RESD_01" VisiblePins="Set Reset Out" HideDesc="false"/>
+<Block Type="BXOR" ID="78" X="600" Y="660" Operand="BXOR_01" VisiblePins="In1 In2 Out" HideDesc="false"/>
+<Block Type="TONR" ID="79" X="600" Y="740" Operand="HoldTmr" VisiblePins="TimerEnable PRE Reset DN" HideDesc="false"/>
+<Block Type="SEL" ID="80" X="600" Y="820" Operand="SEL_01" VisiblePins="In1 In2 SelectorIn Out" HideDesc="false"/>
+<Block Type="BNOT" ID="81" X="200" Y="600" Operand="BNOT_02" VisiblePins="In Out" HideDesc="false"/>
+<Wire FromID="60" ToID="70" ToParam="In"/>
+<Wire FromID="70" FromParam="Out" ToID="71" ToParam="In1"/>
+<Wire FromID="40" ToID="71" ToParam="In2"/>
+<Wire FromID="71" FromParam="Out" ToID="72" ToParam="TimerEnable"/>
+<Wire FromID="41" ToID="72" ToParam="PRE"/>
+<Wire FromID="72" FromParam="DN" ToID="73" ToParam="InputBit"/>
+<Wire FromID="73" FromParam="OutputBit" ToID="50"/>
+<Wire FromID="40" ToID="74" ToParam="In2"/>
+<Wire FromID="74" FromParam="Out" ToID="54"/>
+<Wire FromID="42" ToID="75" ToParam="In1"/>
+<Wire FromID="75" FromParam="Out" ToID="55"/>
+<Wire FromID="43" ToID="76" ToParam="Set"/>
+<Wire FromID="75" FromParam="Out" ToID="76" ToParam="Reset"/>
+<Wire FromID="76" FromParam="Out" ToID="51"/>
+<Wire FromID="76" FromParam="OutNot" ToID="52"/>
+<Wire FromID="42" ToID="77" ToParam="Reset"/>
+<Wire FromID="77" FromParam="Out" ToID="53"/>
+<Wire FromID="43" ToID="78" ToParam="In1"/>
+<Wire FromID="40" ToID="78" ToParam="In2"/>
+<Wire FromID="78" FromParam="Out" ToID="56"/>
+<Wire FromID="44" ToID="81" ToParam="In"/>
+<Wire FromID="81" FromParam="Out" ToID="75" ToParam="In2"/>
+<Wire FromID="44" ToID="59"/>
+<Wire FromID="40" ToID="79" ToParam="TimerEnable"/>
+<Wire FromID="45" ToID="79" ToParam="PRE"/>
+<Wire FromID="42" ToID="79" ToParam="Reset"/>
+<Wire FromID="79" FromParam="DN" ToID="57"/>
+<Wire FromID="46" ToID="80" ToParam="In1"/>
+<Wire FromID="47" ToID="80" ToParam="In2"/>
+<Wire FromID="40" ToID="80" ToParam="SelectorIn"/>
+<Wire FromID="80" FromParam="Out" ToID="58"/>
+<FeedbackWire FromID="73" FromParam="OutputBit" ToID="71" ToParam="In3"/>
+<TextBox ID="90" X="60" Y="900" Width="0"/>
+</Sheet>
+</FBDContent>
+</Routine>
+<Routine Name="Ladder" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[XIC(Run)OTE(Lamp);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+<Routine Name="Unused" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<IRef ID="0" X="60" Y="100" Operand="Permit" HideDesc="false"/>
+<ORef ID="1" X="300" Y="100" Operand="Lamp" HideDesc="false"/>
+<Wire FromID="0" ToID="1"/>
+</Sheet>
+</FBDContent>
+</Routine>
+</Routines>
+</Program>
+</Programs>
+<Tasks>
+<Task Name="MainTask" Type="CONTINUOUS" Priority="10" Watchdog="500" DisableUpdateOutputs="false" InhibitTask="false">
+<ScheduledPrograms>
+<ScheduledProgram Name="Line"/>
+</ScheduledPrograms>
+</Task>
+</Tasks>
+<CST MasterID="0"/>
+<WallClockTime LocalTimeAdjustment="0" TimeZone="0"/>
+<Trends/>
+<TimeSynchronize Priority1="128" Priority2="128" PTPEnable="false"/>
+<EthernetPorts>
+<EthernetPort Port="1" Label="1" PortEnabled="true"/>
+</EthernetPorts>
+<OpcUaInfo EnabledPorts=""/>
+</Controller>
+</RSLogix5000Content>

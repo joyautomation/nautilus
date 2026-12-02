@@ -1420,3 +1420,37 @@ func TestLinkRMWReadNotStartedIsNotSent(t *testing.T) {
 		t.Errorf("err %v, link alive %v: want errNotSent and the link kept", err, h.l.alive(h.epoch))
 	}
 }
+
+// lateCtx is a context whose deadline has passed while its Err has not yet
+// caught up: the lag ctxDeadlinePassed exists for.
+type lateCtx struct{ context.Context }
+
+func (lateCtx) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+func (lateCtx) Done() <-chan struct{}       { return nil }
+func (lateCtx) Err() error                  { return nil }
+
+// #1662: a read granted the turn after its deadline passed, before its
+// context's Err said so, got (nil conn, nil error) back from turn, and
+// hostLink.do dereferenced the nil. It must be an error, and the turn must
+// be given back (the next read goes through).
+func TestLinkTurnReadPastDeadlineWithLaggingErrIsAnError(t *testing.T) {
+	srv := newSlave(t)
+	srv.Unit(1).SetHolding(0, 7)
+	srv.Unit(2)
+	const to = 200 * time.Millisecond
+	r := newHandRig(t, Manifest{
+		Sources: []Source{unitSource("A", srv.Addr(), 1, to), unitSource("B", srv.Addr(), 2, to)},
+		Tags:    []TagBinding{polled("A"), polled("B")},
+	})
+	h := r.h["A"]
+	for _, kind := range []turnKind{turnRead, turnClean} {
+		c, _, err := h.l.turn(lateCtx{context.Background()}, h, kind)
+		if err == nil || c != nil {
+			t.Fatalf("kind %d: turn returned conn %v, err %v: want a nil conn and an error", kind, c, err)
+		}
+	}
+	// The turn went back: another read is granted and answered.
+	if _, err := readRegisters(context.Background(), h, 1, FCReadHoldingRegisters, 0, 1); err != nil {
+		t.Fatalf("a read after the late ones: %v", err)
+	}
+}

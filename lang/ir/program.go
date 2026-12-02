@@ -37,7 +37,7 @@ type VarSlot struct {
 // costs no allocation per scan.
 func (s VarSlot) resetInto(dst *Value) {
 	if s.Init.Kind != TypeVoid {
-		*dst = CopyValue(s.Init)
+		*dst = CloneValue(s.Init)
 		return
 	}
 	resetZero(dst, s.Type)
@@ -121,7 +121,10 @@ func NewFrame(prog *Program) *Frame {
 	slots := make([]Value, len(prog.Slots))
 	for i, sl := range prog.Slots {
 		if sl.Init.Kind != TypeVoid {
-			slots[i] = sl.Init
+			// A copy: an aggregate or an instance is mutated in place as
+			// the program runs, and a frame must not run on the program's
+			// own initial value (nor on another frame's).
+			slots[i] = CloneValue(sl.Init)
 		} else {
 			slots[i] = Zero(sl.Type)
 		}
