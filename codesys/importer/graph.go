@@ -11,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/plcopen"
+	"github.com/joyautomation/nautilus/lang/sfc"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -28,13 +29,15 @@ func (im *importer) graphBody(p plcopen.POU, locals map[string]bool) (string, er
 		return g.ladder(p.Body.Nodes)
 	case "FBD":
 		return g.fbd(p.Body.Nodes)
+	case "SFC":
+		return g.sfc(p)
 	}
 	return "", fmt.Errorf("a %s body", p.Body.Lang)
 }
 
 // validateGraphical runs the language's own transpiler over a converted POU,
 // so a text it cannot read never reaches the project.
-func validateGraphical(lang, src string) error {
+func validateGraphical(lang, src string, globals []string) error {
 	var out string
 	var err error
 	switch lang {
@@ -45,6 +48,17 @@ func validateGraphical(lang, src string) error {
 		}
 	case "FBD":
 		out, err = fbd.Transpile(src)
+	case "SFC":
+		prog, perr := sfc.Parse(src)
+		if perr != nil {
+			return perr
+		}
+		for _, d := range sfc.CheckWith(prog, globals) {
+			if d.Severity == sfc.SeverityError {
+				return fmt.Errorf("%s", d)
+			}
+		}
+		return nil
 	}
 	if err != nil {
 		return err

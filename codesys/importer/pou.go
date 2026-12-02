@@ -49,7 +49,7 @@ func (im *importer) pous(f *plcopen.File) {
 		if !ok {
 			continue
 		}
-		dir, ext := "lib/", map[string]string{"LD": ".ld", "FBD": ".fbd"}[p.Body.Lang]
+		dir, ext := "lib/", map[string]string{"LD": ".ld", "FBD": ".fbd", "SFC": ".sfc"}[p.Body.Lang]
 		if ext == "" {
 			ext = ".st"
 		}
@@ -118,12 +118,10 @@ func (im *importer) refusal(p plcopen.POU) string {
 		return "it has no body"
 	case p.Body.Lang == "ST":
 		return ""
-	case (p.Body.Lang == "LD" || p.Body.Lang == "FBD") && p.Kind != "function":
+	case (p.Body.Lang == "LD" || p.Body.Lang == "FBD" || p.Body.Lang == "SFC") && p.Kind != "function":
 		return ""
-	case p.Body.Lang == "LD" || p.Body.Lang == "FBD":
+	case p.Body.Lang == "LD" || p.Body.Lang == "FBD" || p.Body.Lang == "SFC":
 		return "a function with a " + p.Body.Lang + " body is not supported: nautilus writes " + p.Body.Lang + " as a program or a function block"
-	case p.Body.Lang == "SFC":
-		return "SFC bodies are not imported yet (#713)"
 	case p.Body.Lang == "IL":
 		return "Instruction List is not supported"
 	}
@@ -142,10 +140,10 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 	if doc := strings.TrimSpace(strings.ReplaceAll(p.Doc, "*)", "* )")); doc != "" {
 		fmt.Fprintf(&b, "(* %s *)\n", doc)
 	}
-	if len(p.Actions) > 0 {
+	if len(p.Actions) > 0 && p.Body.Lang != "SFC" {
 		im.p.note(p.Name, "pou", "its %d action(s) are not imported: nautilus POUs have no actions outside an SFC", len(p.Actions))
 	}
-	if len(p.Transitions) > 0 {
+	if len(p.Transitions) > 0 && p.Body.Lang != "SFC" {
 		im.p.note(p.Name, "pou", "its %d named transition(s) are not imported", len(p.Transitions))
 	}
 	locals := map[string]bool{}
@@ -192,7 +190,7 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 		im.p.note(p.Name, "addData", "%d vendor addData blocks on its variables are kept in the export and not read", varData)
 	}
 	var body string
-	if p.Body.Lang == "LD" || p.Body.Lang == "FBD" {
+	if p.Body.Lang == "LD" || p.Body.Lang == "FBD" || p.Body.Lang == "SFC" {
 		g, err := im.graphBody(p, locals)
 		if err != nil {
 			im.p.note(p.Name, "pou", "not imported: %v", err)
@@ -220,7 +218,7 @@ func (im *importer) pou(p plcopen.POU) (string, bool) {
 	if p.Body.Lang == "ST" {
 		_, err = st.Parse(text)
 	} else {
-		err = validateGraphical(p.Body.Lang, text)
+		err = validateGraphical(p.Body.Lang, text, im.globalNames())
 	}
 	if err != nil {
 		im.p.note(p.Name, "pou", "not imported: the converted source does not parse: %v", err)
@@ -468,7 +466,7 @@ func (im *importer) manifest(f *plcopen.File, opts Options) {
 	}
 	for up, file := range im.programFile {
 		if !scheduled[up] {
-			im.p.note(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(file, ".st"), ".ld"), ".fbd"), "task", "no task runs this program in the export; it is written but not scheduled")
+			im.p.note(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(file, ".st"), ".ld"), ".fbd"), ".sfc"), "task", "no task runs this program in the export; it is written but not scheduled")
 		}
 	}
 	if _, ok := im.p.Files["tags/codesys.yaml"]; ok {
@@ -495,4 +493,17 @@ func identName(s string) string {
 		return "codesys-import"
 	}
 	return b.String()
+}
+
+// globalNames are the tags and constants every program has in scope.
+func (im *importer) globalNames() []string {
+	out := make([]string, 0, len(im.qualTags))
+	for n := range im.qualTags {
+		out = append(out, n)
+	}
+	for n := range im.consts {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }

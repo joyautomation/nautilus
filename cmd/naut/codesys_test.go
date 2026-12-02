@@ -62,7 +62,7 @@ func TestCodesysImportReportOnly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, want := range []string{"2 of 3 POUs", "SFC bodies are not imported yet (#713)", "nothing written"} {
+	for _, want := range []string{"3 of 3 POUs", "no tasks found in the export; all programs scheduled at 100 ms: check before running", "nothing written"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -187,6 +187,44 @@ func TestCodesysImportOfRichLadderAndFBDChecks(t *testing.T) {
 	dir := t.TempDir()
 	out, code := capture(t, func() int { return runCodesys([]string{"import", "--project", dir, src}) })
 	if code != 0 || !strings.Contains(out, "2 of 2 POUs") {
+		t.Fatalf("import exit %d:\n%s", code, out)
+	}
+	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
+	if code != 0 {
+		t.Fatalf("naut check exit %d:\n%s", code, chk)
+	}
+}
+
+// An SFC with branches, timed qualifiers and actions must pass the real
+// compiler, not only the SFC parser.
+func TestCodesysImportOfSFCChecks(t *testing.T) {
+	const doc = `<project xmlns="http://www.plcopen.org/xml/tc6_0201" xmlns:xhtml="http://www.w3.org/1999/xhtml"><contentHeader name="Seq"/><types><dataTypes/><pous>
+<pou name="Q" pouType="program"><interface><localVars>
+<variable name="Go"><type><BOOL/></type></variable><variable name="Abort"><type><BOOL/></type></variable>
+<variable name="V1"><type><BOOL/></type></variable><variable name="V2"><type><BOOL/></type></variable><variable name="Lamp"><type><BOOL/></type></variable>
+</localVars></interface>
+<actions><action name="Pump"><body><ST><xhtml:p>V1 := Run.X;</xhtml:p></ST></body></action></actions>
+<body><SFC>
+<step localId="1" name="Idle" initialStep="true"><position x="0" y="1"/></step>
+<selectionDivergence localId="2"><position x="0" y="2"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn></selectionDivergence>
+<transition localId="3" priority="2"><position x="0" y="3"/><connectionPointIn><connection refLocalId="2"/></connectionPointIn><condition><inline name=""><ST><xhtml:p>Abort</xhtml:p></ST></inline></condition></transition>
+<transition localId="4" priority="1"><position x="1" y="3"/><connectionPointIn><connection refLocalId="2"/></connectionPointIn><condition><inline name=""><ST><xhtml:p>Go</xhtml:p></ST></inline></condition></transition>
+<jumpStep localId="5" targetName="Idle"><position x="0" y="5"/><connectionPointIn><connection refLocalId="3"/></connectionPointIn></jumpStep>
+<simultaneousDivergence localId="6"><position x="1" y="6"/><connectionPointIn><connection refLocalId="4"/></connectionPointIn></simultaneousDivergence>
+<step localId="7" name="Run" initialStep="false"><position x="0" y="7"/><connectionPointIn><connection refLocalId="6"/></connectionPointIn></step>
+<step localId="8" name="Mix" initialStep="false"><position x="1" y="7"/><connectionPointIn><connection refLocalId="6"/></connectionPointIn></step>
+<actionBlock localId="9"><position x="5" y="7"/><connectionPointIn><connection refLocalId="7"/></connectionPointIn><action qualifier="N"><reference name="Lamp"/></action><action qualifier="D" duration="T#2s"><reference name="Pump"/></action></actionBlock>
+<simultaneousConvergence localId="10"><position x="0" y="10"/><connectionPointIn><connection refLocalId="7"/></connectionPointIn><connectionPointIn><connection refLocalId="8"/></connectionPointIn></simultaneousConvergence>
+<transition localId="11" name="done"><position x="0" y="11"/><connectionPointIn><connection refLocalId="10"/></connectionPointIn><condition><inline name=""><ST><xhtml:p>Run.T &gt;= T#5s</xhtml:p></ST></inline></condition></transition>
+<jumpStep localId="12" targetName="Idle"><position x="0" y="12"/><connectionPointIn><connection refLocalId="11"/></connectionPointIn></jumpStep>
+</SFC></body></pou></pous></types><instances><configurations><configuration name="C"><resource name="R"><task name="T" interval="T#10ms"><pouInstance name="q" typeName="Q"/></task></resource></configuration></configurations></instances></project>`
+	src := filepath.Join(t.TempDir(), "seq.xml")
+	if err := os.WriteFile(src, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	out, code := capture(t, func() int { return runCodesys([]string{"import", "--project", dir, src}) })
+	if code != 0 || !strings.Contains(out, "1 of 1 POUs") {
 		t.Fatalf("import exit %d:\n%s", code, out)
 	}
 	chk, code := capture(t, func() int { return runCheck([]string{"--render=false", dir}) })
