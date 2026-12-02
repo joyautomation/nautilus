@@ -110,7 +110,7 @@ func Import(f *plcopen.File, opts Options) (*Project, error) {
 	if src == "" {
 		src = "the export"
 	}
-	im := &importer{p: p, src: src, dropped: map[string]bool{}, enums: map[string]bool{}, qual: map[string]string{}, consts: map[string]bool{}}
+	im := &importer{p: p, src: src, dropped: map[string]bool{}, enums: map[string]bool{}, qualTags: map[string]bool{}, qual: map[string]string{}, consts: map[string]bool{}}
 	im.types(f)
 	im.globals(f)
 	im.pous(f)
@@ -130,6 +130,8 @@ type importer struct {
 	// qual maps a qualified global ("gvl.name", lower case) to the name it
 	// has in nautilus, so a program's GVL.name can be rewritten.
 	qual map[string]string
+	// qualTags are the names of the tags written (lower case).
+	qualTags map[string]bool
 	// consts are the global constants written to lib/ (lower case): every
 	// program sees them without a declaration, so an external declaration
 	// of one would be a duplicate.
@@ -389,6 +391,7 @@ func (im *importer) globals(f *plcopen.File) {
 				used[key] = "an unnamed list"
 			}
 			tags = append(tags, t)
+			im.qualTags[strings.ToLower(t.Name)] = true
 			if l.Name != "" {
 				im.qual[strings.ToLower(l.Name+"."+v.Name)] = t.Name
 			}

@@ -411,13 +411,22 @@ func TestSTPOUsBecomeFiles(t *testing.T) {
 	}
 }
 
-func TestSFCPOUsAreRefusedByName(t *testing.T) {
+func TestSFCPOUBecomesAFile(t *testing.T) {
 	p := imp(t, "plain_graphical.xml")
-	if !noteWith(p, "Seq", "pou", "SFC bodies are not imported yet (#713)") {
-		t.Errorf("no SFC note: %v", p.Notes)
+	if p.Imported != 3 || p.POUs != 3 {
+		t.Errorf("imported %d of %d: %v", p.Imported, p.POUs, p.Notes)
 	}
-	if p.Imported != 2 || p.POUs != 3 {
-		t.Errorf("imported %d of %d", p.Imported, p.POUs)
+	want := "SFC\n  INITIAL_STEP Idle:\n  END_STEP\n  STEP Open:\n    N OpenValve;\n  END_STEP\n" +
+		"  TRANSITION t2 FROM Idle TO Open := Go;\n  END_TRANSITION\n" +
+		"  TRANSITION t5 FROM Open TO Idle := Open.T >= T#3s;\n  END_TRANSITION\n" +
+		"  ACTION OpenValve:\n    Valve := TRUE;\n  END_ACTION\nEND_SFC\n"
+	if got := string(p.Files["Seq.sfc"]); !strings.Contains(got, want) {
+		t.Errorf("Seq.sfc:\n%s", got)
+	}
+	for _, n := range p.Notes {
+		if strings.Contains(n.Text, "action(s) are not imported") {
+			t.Errorf("an SFC's actions are imported, not dropped: %v", n)
+		}
 	}
 }
 
