@@ -8,6 +8,7 @@ package main
 // it mattered.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -42,6 +43,11 @@ type fakeLogixd struct {
 	mode string
 	// linxXML is the FT Linx configuration /v1/linx-config returns.
 	linxXML string
+	// commAllow is the LOGIXD_COMM_ALLOW /v1/health reports.
+	commAllow []string
+	// identity maps an address to the ListIdentity reply
+	// /v1/list-identity returns for it; any other address is silent.
+	identity map[string][]byte
 	// uploadEntered, when set, is told of each upload-to-new as it
 	// starts, and uploadHold holds it until closed: a session opening that
 	// takes as long as a test needs.
@@ -86,7 +92,17 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				ok(map[string]any{"deleted": name})
 			}
 		case r.URL.Path == "/v1/health":
-			ok(map[string]any{"service": "logixd", "version": "test", "sdkClient": "2.2.1109.0"})
+			ok(map[string]any{"service": "logixd", "version": "test", "sdkClient": "2.2.1109.0",
+				"commAllowlist": append([]string{}, f.commAllow...)})
+		case r.URL.Path == "/v1/list-identity":
+			var body struct{ Address string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if rep, yes := f.identity[body.Address]; yes {
+				ok(map[string]any{"address": body.Address, "answered": true,
+					"reply": base64.StdEncoding.EncodeToString(rep)})
+				return
+			}
+			ok(map[string]any{"address": body.Address, "answered": false, "why": "no answer within 2 s"})
 		case r.URL.Path == "/v1/upload-to-new":
 			if f.uploadEntered != nil {
 				f.uploadEntered <- struct{}{}

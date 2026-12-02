@@ -145,6 +145,9 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 });
 builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
 
+// FactoryTalk Linx's saved topology (GET /v1/linx-config, POST /v1/list-identity).
+const string LinxDir = @"C:\ProgramData\Rockwell\RSLinx Enterprise";
+
 var addr = Environment.GetEnvironmentVariable("LOGIXD_ADDR") ?? "http://127.0.0.1:8188";
 var token = Environment.GetEnvironmentVariable("LOGIXD_TOKEN");
 // The controllers this agent may reach (CommGuard.cs, #1639).
@@ -383,18 +386,42 @@ app.MapGet("/v1/files", () =>
 
 app.MapGet("/v1/linx-config", () =>
 {
-    var dir = @"C:\ProgramData\Rockwell\RSLinx Enterprise";
     try
     {
-        if (!Directory.Exists(dir))
-            return Fail(new FileNotFoundException($"FactoryTalk Linx configuration not found at {dir}"), null);
-        var files = Directory.GetFiles(dir, "RSLinxNG*.xml")
-            .OrderBy(f => f)
+        if (!Directory.Exists(LinxDir))
+            return Fail(new FileNotFoundException($"FactoryTalk Linx configuration not found at {LinxDir}"), null);
+        var files = LinxFiles()
             .Select(f => new { name = Path.GetFileName(f), xml = File.ReadAllText(f) })
             .ToList();
-        return Ok(new { dir, files }, null);
+        return Ok(new { dir = LinxDir, files }, null);
     }
     catch (Exception ex) { return Fail(ex, null); }
+});
+
+static IEnumerable<string> LinxFiles() =>
+    Directory.Exists(LinxDir) ? Directory.GetFiles(LinxDir, "RSLinxNG*.xml").OrderBy(f => f) : [];
+
+static IEnumerable<string> LinxXml() => LinxFiles().Select(File.ReadAllText);
+
+// ----------------------------------------------------------- list-identity
+//
+// One ListIdentity to one address: is the device FT Linx saved there still
+// the one that answers? (tools/logixd/Identity.cs says why and what may be
+// probed.) The reply goes back raw; logix/logixd/identity.go parses it. No
+// answer is an answer too: 200 with answered=false and why.
+
+app.MapPost("/v1/list-identity", async (ListIdentityReq req, CancellationToken ct) =>
+{
+    if (IdentityProbe.Refusal(req.Address, commGuard.Allowlist, LinxXml) is { } why) return Forbidden(why);
+    var ip = IdentityProbe.Address(req.Address)!;
+    var (reply, none) = await IdentityProbe.ProbeAsync(ip, IdentityProbe.Port, ct);
+    return Ok(new
+    {
+        address = ip.ToString(),
+        answered = reply is not null,
+        reply = reply is null ? null : Convert.ToBase64String(reply),
+        why = none,
+    }, null);
 });
 
 // ------------------------------------------------------------------ health
@@ -771,6 +798,7 @@ static TEnum ParseEnum<TEnum>(string? s, TEnum fallback) where TEnum : struct, E
 
 // ------------------------------------------------------------- request DTOs
 
+record ListIdentityReq(string? Address);
 record OpenReq(string Project);
 record CreateReq(string Project, uint MajorRevision, string ProcessorType, string ControllerName);
 record ConvertReq(string Input, string Output, bool Force = true, bool DetailedL5x = false);

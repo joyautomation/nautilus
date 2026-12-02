@@ -29,7 +29,15 @@ public class EndpointGuardTests
         "PartialImportRungsFromXmlFileAsync", "PartialImportWithTargetFromXmlFileAsync", "PartialImportFromXmlFileAsync",
         "UploadToNewProjectAsync", "SetCommunicationsPathAsync",
         "GetTagValue*", "SetTagValue*",
+        // Not the SDK, but it sends a packet to a device: the ListIdentity
+        // probe (Identity.cs). Its endpoint must check the target first.
+        "ProbeAsync",
     };
+
+    // The socket calls the probe itself makes. They may appear in
+    // Identity.cs only: anywhere else they would be a second way onto the
+    // network that no guard covers.
+    static readonly string[] ProbeCalls = { "ConnectAsync", "ReadExactlyAsync", "WriteAsync" };
 
     // The ones that change it, and so need ControllerAccess.Write.
     static readonly string[] WriteCalls =
@@ -70,6 +78,7 @@ public class EndpointGuardTests
         "POST /v1/sessions/{id}/import-rungs",
         "POST /v1/sessions/{id}/tag/get",
         "POST /v1/sessions/{id}/tag/set",
+        "POST /v1/list-identity",
     };
 
     // The reviewed guard statements, each a whole line. Group "access" is
@@ -80,6 +89,9 @@ public class EndpointGuardTests
         new(@"^\s*if \(await NotOffline\(s, ct\)\) await GuardController\(s, ControllerAccess\.(?<access>Write), ct\);\s*$", RegexOptions.Multiline),
         new(@"^\s*if \(CommGuard\.ReachesController\(mode\.ToString\(\)\)\) await GuardController\(s, ControllerAccess\.(?<access>Read|Write), ct\);\s*$", RegexOptions.Multiline),
         new(@"^\s*if \(commGuard\.Refusal\(req\.(?:Path|CommPath), ControllerAccess\.(?<access>Read)\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
+        // The ListIdentity target rule (Identity.cs): a read of the device's
+        // identity, never of a controller's project.
+        new(@"^\s*if \(IdentityProbe\.Refusal\(req\.Address, commGuard\.Allowlist, LinxXml\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
     };
 
     static string Dir([CallerFilePath] string here = "") =>
@@ -140,7 +152,7 @@ public class EndpointGuardTests
     {
         var unclassified = SourceFiles()
             .SelectMany(f => Calls(Src(f)).Select(c => $"{c.Method} ({f})"))
-            .Where(c => { var m = c[..c.IndexOf(' ')]; return !In(m, ControllerCalls) && !In(m, OfflineCalls) && !In(m, NotSdk); })
+            .Where(c => { var m = c[..c.IndexOf(' ')]; return !In(m, ControllerCalls) && !In(m, OfflineCalls) && !In(m, NotSdk) && !In(m, ProbeCalls); })
             .Distinct().ToList();
         Assert.True(unclassified.Count == 0,
             "logixd calls methods this test does not know: " + string.Join(", ", unclassified) +
@@ -206,6 +218,26 @@ public class EndpointGuardTests
         Assert.Matches(new Regex(
             @"var commGuard = new CommGuard\(CommGuard\.Parse\(commAllowEnv\)\);"), src);
         Assert.Contains("if (CommGuard.ConfigError(commAllowEnv) is { } badAllow)", src);
+    }
+
+    [Fact]
+    public void SocketCallsAppearOnlyInTheProbe()
+    {
+        var stray = SourceFiles().Where(f => f != "Identity.cs")
+            .SelectMany(f => Calls(Src(f)).Where(c => In(c.Method, ProbeCalls)).Select(c => $"{c.Method} ({f})"))
+            .ToList();
+        Assert.True(stray.Count == 0, "socket calls outside Identity.cs reach the network unguarded: " + string.Join(", ", stray));
+    }
+
+    // The probe's port, timeout, reply cap and concurrency are constants:
+    // a request names an address and nothing else.
+    [Fact]
+    public void TheProbeTakesOnlyAnAddressFromTheRequest()
+    {
+        var (_, body) = Split().Endpoints.Single(e => e.Route == "POST /v1/list-identity");
+        Assert.Contains("IdentityProbe.ProbeAsync(ip, IdentityProbe.Port, ct)", body);
+        Assert.Contains("var ip = IdentityProbe.Address(req.Address)!;", body);
+        Assert.Matches(new Regex(@"record ListIdentityReq\(string\? Address\);"), Src("Program.cs"));
     }
 
     [Fact]

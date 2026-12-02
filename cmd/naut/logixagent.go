@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,9 +35,12 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
                                   machine, and if not, which of the three
                                   licensing gates failed?
   naut logix agent            Agent health, open sessions, work directory.
-  naut logix browse           Every controller FactoryTalk Linx can reach,
-                                  with the comm path that reaches it — so no
-                                  one transcribes one out of a GUI tree.
+  naut logix browse           Every comm path the agent knows (its
+                                  LOGIXD_COMM_ALLOW list and what FactoryTalk
+                                  Linx saved), each checked with one
+                                  ListIdentity: live, STALE (a different
+                                  device answers there now), no answer.
+                                  --json for tools.
   naut logix convert <in> <out>
                                   Convert between ACD, L5K and L5X in either
                                   direction. --detailed adds References,
@@ -249,6 +253,7 @@ func runLogixAgent(args []string) int {
 func runLogixBrowse(args []string) int {
 	fs := flag.NewFlagSet("logix browse", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
+	asJSON := fs.Bool("json", false, "print the rows as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -256,32 +261,86 @@ func runLogixBrowse(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	paths, err := c.CommPaths(ctx)
+	b, err := c.Browse(ctx)
 	if err != nil {
 		return reportErr("browse", err)
 	}
-	if len(paths) == 0 {
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(b); err != nil {
+			return reportErr("browse", err)
+		}
+		if len(b.Rows) == 0 {
+			return 1
+		}
+		return 0
+	}
+	for _, w := range b.Warnings {
+		fmt.Fprintln(os.Stderr, "warning: "+w)
+	}
+	if len(b.Rows) == 0 {
 		fmt.Fprintln(os.Stderr,
-			"No controllers found in the agent's FactoryTalk Linx configuration.\n"+
-				"Browse to the controller once in the FactoryTalk Linx Network Browser —\n"+
-				"nautilus reads what FT Linx has already discovered, it does not scan.")
+			"No controllers found: the agent has no LOGIXD_COMM_ALLOW list and its FactoryTalk Linx\n"+
+				"configuration names none. Browse to the controller once in the FactoryTalk Linx Network\n"+
+				"Browser, or name it in the agent's LOGIXD_COMM_ALLOW.")
 		return 1
 	}
-	width := 0
-	for _, p := range paths {
-		if len(p.Path) > width {
-			width = len(p.Path)
-		}
-	}
-	for _, p := range paths {
-		line := fmt.Sprintf("%-*s  %s", width, p.Path, p.Controller)
-		if p.Catalog != "" {
-			line += "  (" + p.Catalog + ")"
-		}
-		fmt.Println(line)
-	}
-	fmt.Fprintf(os.Stderr, "\nPass one as --comm-path to `naut logix push` or `drift`.\n")
+	printBrowse(os.Stdout, b)
 	return 0
+}
+
+// printBrowse writes one line per path (path, status, the controller FT
+// Linx saved there, where the path came from) and the reason under it.
+func printBrowse(w io.Writer, b logixd.Browsed) {
+	width := 0
+	for _, r := range b.Rows {
+		width = max(width, len(r.Path))
+	}
+	for _, r := range b.Rows {
+		status := r.Status
+		if status == logixd.StatusStale {
+			status = "STALE"
+		}
+		saved := "-"
+		if r.Controller != "" {
+			saved = r.Controller
+			if r.Catalog != "" {
+				saved += " (" + r.Catalog + ")"
+			}
+		}
+		var from []string
+		for _, src := range r.Sources {
+			switch src {
+			case logixd.SourceAllowlist:
+				from = append(from, "allowlist")
+			case logixd.SourceFTLinx:
+				from = append(from, "FT Linx")
+			}
+		}
+		access := "agent: reads only"
+		switch r.Access {
+		case logixd.AccessReadWrite:
+			access = "agent: reads + writes"
+		case logixd.AccessRefused:
+			access = "agent refuses this path"
+		}
+		fmt.Fprintf(w, "%-*s  %-10s  %s  [%s; %s]\n", width, r.Path, status, saved, strings.Join(from, ", "), access)
+		if r.Detail != "" {
+			fmt.Fprintf(w, "    %s\n", r.Detail)
+		}
+	}
+	fmt.Fprintf(w, "\n"+
+		"Controller names are as FactoryTalk Linx saved them. live/STALE come from one\n"+
+		"ListIdentity to the address in each path: they prove the device AT that address,\n"+
+		"not the controller in a slot behind it. STALE means a different device answers\n"+
+		"there now than the one FT Linx saved.\n")
+	if len(b.Allowlist) == 0 {
+		fmt.Fprintln(w, "This agent has no LOGIXD_COMM_ALLOW, so it changes no controller (reads only).")
+	} else {
+		fmt.Fprintln(w, "This agent reaches only the paths in its LOGIXD_COMM_ALLOW; it refuses every other one, reads included.")
+	}
+	fmt.Fprintln(w, "Pass a path as --comm-path to `naut logix push`, `drift` or `upload`.")
 }
 
 // --- convert --------------------------------------------------------------

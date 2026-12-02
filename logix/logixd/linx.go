@@ -50,6 +50,13 @@ type CommPath struct {
 	Catalog string `json:"catalog,omitempty"`
 	// Driver is the FT Linx driver the path starts with.
 	Driver string `json:"driver"`
+	// Address is the path's first hop: the IP address after the driver.
+	Address string `json:"address,omitempty"`
+	// Saved is the device FT Linx saved AT that address (the bridge or
+	// emulator the path goes through, not the controller in the slot),
+	// as ListIdentity would describe it. Nil when FT Linx saved none it
+	// could describe. It is what Browse compares the live answer with.
+	Saved *Identity `json:"saved,omitempty"`
 }
 
 // linxNode mirrors the parts of the FT Linx config we walk. The file nests
@@ -59,6 +66,8 @@ type linxNode struct {
 	Name    string     `xml:"name,attr"`
 	Address string     `xml:"address,attr"`
 	Catalog string     `xml:"CatalogNumber,attr"`
+	Type    string     `xml:"type,attr"`
+	Serial  string     `xml:"serialNumber,attr"`
 	Nodes   []linxNode `xml:",any"`
 }
 
@@ -120,7 +129,7 @@ func ParseLinxConfig(raw []byte) ([]CommPath, error) {
 		return nil, fmt.Errorf("logixd: parsing FactoryTalk Linx config: %w", err)
 	}
 	var out []CommPath
-	walkLinx(&root, nil, &out)
+	walkLinx(&root, nil, nil, &out)
 	return out, nil
 }
 
@@ -140,7 +149,10 @@ func ParseLinxConfig(raw []byte) ([]CommPath, error) {
 // A path is only emitted where a DEVICE sits in a slot: a driver with no
 // device browsed on it is configured, not reachable, and listing it would
 // send someone to a dead end.
-func walkLinx(n *linxNode, trail []string, out *[]CommPath) {
+//
+// hop is the device FT Linx saved at the first hop (driver\address), carried
+// down so every path through it can say what was there.
+func walkLinx(n *linxNode, trail []string, hop *Identity, out *[]CommPath) {
 	parent := n.XMLName.Local
 	for i := range n.Nodes {
 		child := &n.Nodes[i]
@@ -152,7 +164,7 @@ func walkLinx(n *linxNode, trail []string, out *[]CommPath) {
 			if len(trail) == 0 && child.Name != "" {
 				next = []string{child.Name}
 			}
-			walkLinx(child, next, out)
+			walkLinx(child, next, hop, out)
 		case "port":
 			next := trail
 			if len(trail) > 0 {
@@ -166,8 +178,17 @@ func walkLinx(n *linxNode, trail []string, out *[]CommPath) {
 					next = append(append([]string{}, trail...), seg)
 				}
 			}
-			walkLinx(child, next, out)
+			walkLinx(child, next, hop, out)
 		case "device":
+			h := hop
+			if len(trail) == 2 {
+				// The device sitting at driver\address: the first hop.
+				h = nil
+				if id, ok := parseSavedType(child.Type, child.Serial); ok {
+					id.ProductName = child.Name
+					h = &id
+				}
+			}
 			// trail is driver\address\portName\slot — four segments — by
 			// the time a device is a controller in a slot.
 			if len(trail) >= 4 && child.Name != "" {
@@ -176,11 +197,13 @@ func walkLinx(n *linxNode, trail []string, out *[]CommPath) {
 					Controller: child.Name,
 					Catalog:    child.Catalog,
 					Driver:     trail[0],
+					Address:    trail[1],
+					Saved:      h,
 				})
 			}
-			walkLinx(child, trail, out)
+			walkLinx(child, trail, h, out)
 		default:
-			walkLinx(child, trail, out)
+			walkLinx(child, trail, hop, out)
 		}
 	}
 }

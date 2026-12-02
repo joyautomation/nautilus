@@ -104,8 +104,8 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
   naut logix probe                 Is the SDK usable, and if not, which
                                        licensing gate failed?
   naut logix agent                 Agent health and open sessions.
-  naut logix browse                Controllers FactoryTalk Linx can reach,
-                                       and the comm path for each.
+  naut logix browse                Comm paths the agent knows, each marked
+                                       live, STALE or no answer.
   naut logix convert <in> <out>    ACD <-> L5X <-> L5K, either direction.
   naut logix build <project.ACD>   Compile the logic. No controller, no
                                        risk — this is CI for control code.

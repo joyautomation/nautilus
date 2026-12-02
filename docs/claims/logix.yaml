@@ -261,20 +261,25 @@ claims:
 
   - id: LGX-022
     claim: >-
-      `naut logix browse` lists the controllers FactoryTalk Linx has already
-      discovered, as comm paths with the controller name and catalog number,
-      without scanning the network.
+      `naut logix browse` lists the controllers FactoryTalk Linx has saved,
+      as comm paths with the controller name and catalog number, without
+      scanning the network: the only addresses it asks are the ones those
+      paths and the agent's allowlist name.
     source: "#what-you-can-then-do"
     tests:
       - go ./logix/logixd TestParseLinxConfigFindsTheController
       - go ./cmd/naut TestLogixBrowseListsWhatFTLinxDiscovered
+      - go ./logix/logixd TestBrowseDoesNotAskAnAddressOutsideTheAllowlist
       - go ./logix/logixd TestAgentCommPaths
     partial: true
     note: >-
       With a fake agent returning the committed FT Linx configuration, `naut
       logix browse` prints the comm path, the controller name and its catalog
-      number on one line and asks the agent for nothing but that
-      configuration. That the real agent hands back the FT Linx files it finds
+      number on one line, and asks the agent for its health, that
+      configuration and one ListIdentity to the saved address, nothing else.
+      The agent's own refusal of any other address is tested in
+      tools/logixd.Tests (IdentityTests, EndpointGuardTests; CI job
+      logixd-guard). That the real agent hands back the FT Linx files it finds
       is the C# agent's, verified on hardware only.
 
   - id: LGX-023
@@ -432,3 +437,23 @@ claims:
       --program-mode, the old agent left the controller in Program with the
       old program, the new one finished the download (see the PR that closed
       #1409).
+
+  - id: LGX-035
+    claim: >-
+      `naut logix browse` marks a path FactoryTalk Linx saved as STALE when a
+      different device (vendor, product or serial) answers at its address
+      now, and lists the agent's allowlisted paths, chassis-less ones
+      included, as rows of their own.
+    source: "#what-you-can-then-do"
+    tests:
+      - go ./cmd/naut TestLogixBrowseMarksAStaleSavedPath
+      - go ./logix/logixd TestBrowseMarksASavedDeviceThatNoLongerAnswersStale
+      - go ./logix/logixd TestBrowseMarksTheSavedDeviceLiveWhenItAnswers
+      - go ./logix/logixd TestBrowseOnAnOldAgentListsPathsUnchecked
+    partial: true
+    note: >-
+      Against a fake agent and synthetic ListIdentity replies. The agent's
+      probe (one unicast ListIdentity, fixed port, timeout and reply cap) is
+      tested against a loopback listener in tools/logixd.Tests. Checked once
+      on an emulated controller: FT Linx's saved emulated chassis showed
+      STALE, the allowlisted chassis-less path live.
