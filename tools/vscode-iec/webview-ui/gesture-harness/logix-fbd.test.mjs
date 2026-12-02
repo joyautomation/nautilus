@@ -4,7 +4,7 @@
 // shadows a controller tag of the same name, as on the controller.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recordClips, withPage, deliver, posted, reset, sleep } from './diagram-helpers.mjs';
+import { recordClips, withPage, deliver, posted, reset, sleep, node, center, clickAt, key, ctrlKey } from './diagram-helpers.mjs';
 
 recordClips('logix-fbd');
 
@@ -63,8 +63,36 @@ test('Logix FBD: a gesture posts no edit on a read-only routine', async () => {
 	});
 });
 
-test('Logix FBD: the same model without readOnly is the ordinary editable view', async () => {
+// The review's must-fix (#1636): a Logix chip `Count` is the program tag
+// MainProgram_Count, so no live action (Toggle Bit, Set Value, Force: the
+// selection, T, the right-click context) may name the controller tag
+// `Count`; forces and enums of that namesake must not decorate it; and no
+// key cuts, pastes or moves anything.
+test('Logix FBD: no live action, force badge or edit key reaches a namesake controller tag', async () => {
 	await withPage(async (b) => {
+		await deliver(b, { type: 'model', model: MODEL, title: 'MainProgram/FlowLogic', readOnly: true });
+		await deliver(b, { ...live({ count: 99, mainprogram_count: 4, flowraw: 5.5, flowscale: { Raw: 5.5, Value: 7.25 } }), forced: { count: 99 } });
+		await sleep(150);
+		assert.equal(await b.eval(`document.querySelector('.nx-pill.forced') ? 'forced' : null`), null, 'the namesake\'s force decorated a scoped chip');
+		assert.equal(await b.eval(`document.querySelector('${node('s1.2')} [data-vscode-context]')?.getAttribute('data-vscode-context') ?? null`), null, 'a right-click context names no tag');
+		await reset(b);
+		await clickAt(b, await center(b, node('s1.2')));
+		await sleep(100);
+		await key(b, 't', 'KeyT', 84);
+		await ctrlKey(b, 'x');
+		await ctrlKey(b, 'v');
+		await sleep(200);
+		const msgs = await posted(b);
+		assert.deepEqual(msgs.filter((m) => m.type === 'diagramSelection').map((m) => m.tag).filter((t) => t !== null && t !== undefined), [], 'the selection names no tag');
+		assert.deepEqual(msgs.filter((m) => m.type === 'toggleBit'), [], 'T toggles nothing');
+		assert.deepEqual(msgs.filter((m) => m.type === 'edit'), [], 'Ctrl+X / Ctrl+V edit nothing');
+	});
+});
+
+test('Logix FBD: the same webview turns editable again on an editable model', async () => {
+	await withPage(async (b) => {
+		await deliver(b, { type: 'model', model: MODEL, title: 'MainProgram/FlowLogic', readOnly: true });
+		assert.ok(!(await buttons(b)).includes('+ add'));
 		await deliver(b, { type: 'model', model: { ...MODEL, scope: undefined }, title: 'n.fbd' });
 		assert.ok((await buttons(b)).includes('+ add'), 'an editable FBD has its insert button');
 		// The double-click the read-only test makes does open the palette

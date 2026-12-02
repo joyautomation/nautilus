@@ -399,7 +399,7 @@
 				n,
 				// The tag the live actions act on (liveTag.ts), if this
 				// element names one: right-click context, selection, T.
-				liveTag: fbdNodeTag(n, model.block),
+				liveTag: fbdNodeTag(n, model.block, model.scope),
 				problems: n.line ? (diagsByLine.get(n.line) ?? []) : [],
 				editable,
 				showLive,
@@ -408,10 +408,14 @@
 				requestInput,
 				enoShown: enoOpen.has(n.id),
 				onToggleEno: toggleEno,
-				onInspect: (inst: { name: string; type: string; ins: string[]; outs: string[] }) => {
-					inspect = inst;
-					paletteOpen = varsOpen = false;
-				},
+				// The instance inspector reads names unscoped: not for a Logix
+				// routine's model, whose names resolve in its scope.
+				onInspect: model.scope
+					? undefined
+					: (inst: { name: string; type: string; ins: string[]; outs: string[] }) => {
+							inspect = inst;
+							paletteOpen = varsOpen = false;
+						},
 				onEdit: (a: {
 					type: 'setLiteral' | 'rename' | 'setComment' | 'retarget';
 					node: string;
@@ -886,6 +890,16 @@
 		if (isToggleKey(ev) && fbdSelTag) {
 			vscode.postMessage({ type: 'toggleBit', tag: fbdSelTag });
 			ev.preventDefault();
+			return;
+		}
+		// Read-only (a Logix routine): copy and select-all only — nothing that
+		// moves, cuts or pastes.
+		if (readOnly) {
+			if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'c' && copySelection()) ev.preventDefault();
+			else if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
+				selectAll();
+				ev.preventDefault();
+			}
 			return;
 		}
 		if (ev.key.startsWith('Arrow') && !ev.ctrlKey && !ev.metaKey && selectedIds.length) {
