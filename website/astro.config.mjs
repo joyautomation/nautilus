@@ -112,6 +112,7 @@ export default defineConfig({
             { slug: 'guides/opcua-server' },
             { slug: 'guides/opcua-client' },
             { slug: 'guides/ethernet-ip' },
+            { slug: 'guides/siemens-tags' },
             { slug: 'guides/sparkplug' },
             { slug: 'guides/sparkplug-host' },
             { slug: 'guides/profinet' },

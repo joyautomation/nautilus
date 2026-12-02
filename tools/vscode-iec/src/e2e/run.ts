@@ -88,6 +88,8 @@ async function main(): Promise<void> {
         "tags:\n  - { name: Start, role: setpoint, init: false }\n  - { name: Stop, role: setpoint, init: false }\n" +
         "  - { name: Run, role: output, init: false }\ndriver:\n  type: memory\n"
     );
+    // The Logix view's fixture: every routine language, an AOI, a task tree.
+    fs.copyFileSync(path.join(repoRoot, "lang", "l5x", "testdata", "logixview.L5X"), path.join(ws, "logixview.L5X"));
     const emptyPath = path.join(tmp, "empty-path");
     fs.mkdirSync(emptyPath);
 

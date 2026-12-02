@@ -1,0 +1,358 @@
+// The Logix view: a Controller Organizer tree for the L5X in front of you,
+// and each routine opened in its own read-only panel with the live-value
+// overlay, the way Studio 5000 opens a routine in a tab.
+//
+// Everything reads the export through a LogixSource — the bytes plus when
+// they were taken. Today that is the open L5X document; when the editor
+// can upload what the controller is running, an upload is just another
+// source, and nothing downstream changes. The decisions (CLI arguments,
+// tree shape, what can be drawn) live in logixViewLogic.ts, untested
+// code stays thin here.
+
+import { execFile } from "child_process";
+import * as vscode from "vscode";
+import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
+import { handleDiagramLiveMessage } from "./diagramSelection";
+import { showError } from "./errorPopup";
+import { attachLiveValues, buildWebviewHtml, webviewOptions } from "./fbdPreview";
+import { isL5X } from "./l5xRouting";
+import { LiveValues } from "./liveValues";
+import {
+  Outline,
+  OutlineRoutine,
+  TreeNode,
+  buildTree,
+  drawable,
+  graphFailure,
+  notDrawnMessage,
+  outlineArgs,
+  routineArgs,
+  routinePicks,
+  routineTitle,
+} from "./logixViewLogic";
+
+/** Where the view's L5X comes from: a file now, an upload later. */
+export interface LogixSource {
+  /** Stable identity: panels and the tree key on it. */
+  readonly key: string;
+  /** For titles: the file name, or the controller an upload came from. */
+  readonly label: string;
+  /** The export, and when it was taken (undefined: as of now). */
+  read(): Promise<{ l5x: string; at?: Date }>;
+  /** Fires when the export changes (an edit, a new upload). */
+  readonly onDidChange: vscode.Event<void>;
+  /** Show a routine's source at a line, for what cannot be drawn yet.
+   * Undefined when the source has no text to show (an upload). */
+  reveal?(line: number): Promise<void>;
+}
+
+/** An L5X document open in the editor. */
+class DocumentSource implements LogixSource {
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly onDidChange = this.changed.event;
+  private readonly sub: vscode.Disposable;
+
+  constructor(private readonly doc: vscode.TextDocument) {
+    this.sub = vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.toString() === doc.uri.toString()) this.changed.fire();
+    });
+  }
+  get key(): string {
+    return this.doc.uri.toString();
+  }
+  get label(): string {
+    return this.doc.uri.path.split("/").pop() ?? "L5X";
+  }
+  async read(): Promise<{ l5x: string }> {
+    return { l5x: this.doc.getText() };
+  }
+  async reveal(line: number): Promise<void> {
+    // Opened as text explicitly: the L5X's default editor is the ladder.
+    const pos = new vscode.Position(Math.max(0, line - 1), 0);
+    await vscode.window.showTextDocument(this.doc, { selection: new vscode.Range(pos, pos), preview: false });
+  }
+  dispose(): void {
+    this.sub.dispose();
+    this.changed.dispose();
+  }
+}
+
+/** Run `naut <args>` with the export on stdin; parse its JSON answer. */
+function runGraph(args: string[], l5x: string): Promise<{ value?: unknown; error?: string }> {
+  const cli = cliCommand();
+  return new Promise((resolve) => {
+    const child = execFile(cli, args, cliExecOptions({ maxBuffer: 64 * 1024 * 1024 }), (err, stdout, stderr) => {
+      try {
+        const parsed = JSON.parse(stdout) as { error?: string };
+        if (parsed && typeof parsed === "object" && typeof parsed.error === "string") return resolve({ error: parsed.error });
+        return resolve({ value: parsed });
+      } catch {
+        // fall through
+      }
+      if (isMissing(err)) return resolve({ error: cliMissingMessage(cli) });
+      resolve({ error: graphFailure(String(stderr ?? ""), err ? String(err) : `naut ${args.join(" ")}: empty output`) });
+    });
+    child.stdin?.end(l5x);
+  });
+}
+
+type Item = TreeNode & { source: LogixSource };
+
+/** What opening a routine did: drew this many rungs, revealed a panel
+ * already open, or why it drew nothing. */
+export type OpenResult = { rungs?: number; revealed?: boolean; error?: string };
+
+/** The tree, for whichever L5X is in front of you. */
+class OutlineTree implements vscode.TreeDataProvider<Item> {
+  private readonly changed = new vscode.EventEmitter<Item | undefined>();
+  readonly onDidChangeTreeData = this.changed.event;
+  source?: LogixSource;
+  outline?: Outline;
+  error?: string;
+
+  private gen = 0;
+  private debounce?: NodeJS.Timeout;
+
+  /** Outline `source` (none: empty the tree). The previous outline stays
+   * up until the new one arrives, so a reload never flashes an empty
+   * tree; a newer load wins over a slower older one. */
+  async load(source: LogixSource | undefined): Promise<void> {
+    if (this.debounce) clearTimeout(this.debounce);
+    const gen = ++this.gen;
+    if (source !== this.source) {
+      this.outline = undefined;
+      this.error = undefined;
+    }
+    this.source = source;
+    let outline: Outline | undefined;
+    let error: string | undefined;
+    if (source) {
+      const { l5x } = await source.read();
+      const res = await runGraph(outlineArgs(), l5x);
+      if (gen !== this.gen) return;
+      if (res.error) error = res.error;
+      else outline = res.value as Outline;
+    }
+    this.outline = outline;
+    this.error = error;
+    void vscode.commands.executeCommand("setContext", "nautilus.logixOutline.active", !!source);
+    this.changed.fire(undefined);
+  }
+
+  /** A reload after an edit: once typing pauses, not per keystroke. */
+  reloadSoon(): void {
+    if (this.debounce) clearTimeout(this.debounce);
+    const source = this.source;
+    this.debounce = setTimeout(() => void this.load(source), 250);
+  }
+
+  getChildren(el?: Item): Item[] {
+    const source = this.source;
+    if (!source) return [];
+    if (!el) {
+      if (this.error) {
+        return [{ kind: "folder", label: this.error, children: [], source }];
+      }
+      return this.outline ? buildTree(this.outline).map((n) => ({ ...n, source })) : [];
+    }
+    return el.kind === "routine" ? [] : el.children.map((n) => ({ ...n, source }));
+  }
+
+  getTreeItem(el: Item): vscode.TreeItem {
+    if (el.kind === "routine") {
+      const item = new vscode.TreeItem(el.label, vscode.TreeItemCollapsibleState.None);
+      item.description = el.description;
+      item.iconPath = new vscode.ThemeIcon(el.main ? "star-full" : drawable(el.routine.type) ? "symbol-event" : "circle-slash");
+      item.tooltip = `${routineTitle(el.routine)} (${el.routine.type}) — line ${el.routine.line}`;
+      item.command = { command: "nautilus.logix.openRoutine", title: "Open", arguments: [el.routine, el.source] };
+      return item;
+    }
+    const open = el.kind === "folder" || el.kind === "task" ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed;
+    const item = new vscode.TreeItem(el.label, el.children.length ? open : vscode.TreeItemCollapsibleState.None);
+    if (el.kind !== "folder") item.description = el.description;
+    item.iconPath = new vscode.ThemeIcon(
+      el.kind === "task" ? "watch" : el.kind === "program" ? "folder" : el.kind === "aoi" ? "symbol-class" : this.error ? "error" : "list-tree"
+    );
+    return item;
+  }
+}
+
+/** One read-only ladder panel per routine, re-rendered when the source
+ * changes, with the live overlay. A panel outlives its source: reopening
+ * the same L5X re-points it at the new one. */
+class RoutinePanels implements vscode.Disposable {
+  private readonly panels = new Map<string, { panel: vscode.WebviewPanel; point: (s: LogixSource) => Promise<OpenResult> }>();
+
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly live?: LiveValues
+  ) {}
+
+  /** Open (or reveal) a routine. Resolves to what was drawn: the rung
+   * count, or why nothing was (also shown in the panel). */
+  async open(source: LogixSource, r: OutlineRoutine): Promise<OpenResult> {
+    if (!drawable(r.type)) {
+      const SHOW = "Show in L5X";
+      void vscode.window.showInformationMessage(notDrawnMessage(r), ...(source.reveal ? [SHOW] : [])).then((pick) => {
+        if (pick === SHOW) void source.reveal?.(r.line);
+      });
+      return { error: notDrawnMessage(r) };
+    }
+    const key = source.key + "#" + r.ref.toLowerCase();
+    const existing = this.panels.get(key);
+    if (existing) {
+      existing.panel.reveal();
+      const res = await existing.point(source);
+      return res.error ? res : { revealed: true };
+    }
+    const panel = vscode.window.createWebviewPanel(
+      "nautilus.logixRoutine",
+      routineTitle(r),
+      vscode.ViewColumn.Active,
+      { ...webviewOptions(this.context.extensionUri), retainContextWhenHidden: true }
+    );
+    panel.webview.html = buildWebviewHtml(panel.webview, this.context.extensionUri);
+    let current = source;
+    let gen = 0;
+    const post = async (): Promise<OpenResult> => {
+      const mine = ++gen;
+      const { l5x } = await current.read();
+      const res = await runGraph(routineArgs(r.ref), l5x);
+      if (mine !== gen) return { revealed: true }; // a newer render is on its way
+      const title = `${current.label} — ${routineTitle(r)}`;
+      if (res.error) {
+        void panel.webview.postMessage({ type: "error", message: res.error, title, lang: "ld" });
+        return { error: res.error };
+      }
+      void panel.webview.postMessage({ type: "ldModel", model: res.value, title, readOnly: true });
+      const rungs = (res.value as { rungs?: unknown[] }).rungs;
+      return { rungs: Array.isArray(rungs) ? rungs.length : 0 };
+    };
+    let debounce: NodeJS.Timeout | undefined;
+    let changeSub: vscode.Disposable | undefined;
+    const point = (s: LogixSource): Promise<OpenResult> => {
+      if (s === current && changeSub) return Promise.resolve({ revealed: true });
+      current = s;
+      changeSub?.dispose();
+      changeSub = s.onDidChange(() => {
+        if (debounce) clearTimeout(debounce);
+        debounce = setTimeout(() => void post(), 250);
+      });
+      return post();
+    };
+    this.panels.set(key, { panel, point });
+    const msgSub = panel.webview.onDidReceiveMessage((msg: { type?: string }) => {
+      if (handleDiagramLiveMessage(panel, msg, (command, tag) => void vscode.commands.executeCommand(command, tag))) return;
+      if (msg?.type === "toggleLive") void vscode.commands.executeCommand("nautilus.liveValues.toggle");
+      else if (msg?.type === "ldEdit") {
+        void vscode.window.showInformationMessage("nautilus: a Logix routine is read-only here.");
+      }
+      // "ldFbTypes" goes unanswered on purpose: it asks for the instances of
+      // nautilus FUNCTION_BLOCK bodies drawn in the ladder, and a Logix rung
+      // has none (an AOI's body opens as its own routine; V7 gives it an
+      // instance context).
+    });
+    panel.onDidDispose(() => {
+      if (debounce) clearTimeout(debounce);
+      changeSub?.dispose();
+      msgSub.dispose();
+      this.panels.delete(key);
+    });
+    attachLiveValues(this.live, panel);
+    return point(source);
+  }
+
+  dispose(): void {
+    for (const p of [...this.panels.values()]) p.panel.dispose();
+  }
+}
+
+/** The L5X document in front of you: a text editor or the ladder editor. */
+function activeL5XDocument(): vscode.TextDocument | undefined {
+  const ed = vscode.window.activeTextEditor?.document;
+  if (ed && isL5X(ed.uri.path)) return ed;
+  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  if (input instanceof vscode.TabInputCustom && isL5X(input.uri.path)) {
+    return vscode.workspace.textDocuments.find((d) => d.uri.toString() === input.uri.toString());
+  }
+  return undefined;
+}
+
+export function registerLogixView(context: vscode.ExtensionContext, live?: LiveValues): void {
+  const tree = new OutlineTree();
+  const panels = new RoutinePanels(context, live);
+  const sources = new Map<string, DocumentSource>();
+  const sourceFor = (doc: vscode.TextDocument): DocumentSource => {
+    let s = sources.get(doc.uri.toString());
+    if (!s) {
+      s = new DocumentSource(doc);
+      sources.set(doc.uri.toString(), s);
+      s.onDidChange(() => {
+        if (tree.source === s) tree.reloadSoon();
+      });
+    }
+    return s;
+  };
+  // Follow the L5X in front of you; keep the last one while you work in
+  // something else (a routine panel, the Live Values view).
+  const follow = () => {
+    const doc = activeL5XDocument();
+    if (doc) {
+      const s = sourceFor(doc);
+      if (tree.source !== s) void tree.load(s);
+    }
+  };
+  context.subscriptions.push(
+    vscode.window.registerTreeDataProvider("nautilusLogix", tree),
+    panels,
+    vscode.window.onDidChangeActiveTextEditor(follow),
+    vscode.window.tabGroups.onDidChangeTabs(follow),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      const s = sources.get(doc.uri.toString());
+      if (!s) return;
+      sources.delete(doc.uri.toString());
+      s.dispose();
+      if (tree.source !== s) return;
+      // Fall back to another L5X still open, if there is one.
+      const other = vscode.workspace.textDocuments.find((d) => !d.isClosed && d !== doc && isL5X(d.uri.path));
+      void tree.load(other ? sourceFor(other) : undefined);
+    }),
+    // From the tree: (routine, source). From the Command Palette: a
+    // picker over the L5X in front of you. With a ref string ("Program:
+    // MainProgram/MainRoutine"): that routine of the L5X in front of you,
+    // for links and the end-to-end test.
+    vscode.commands.registerCommand(
+      "nautilus.logix.openRoutine",
+      async (r?: OutlineRoutine | string, source?: LogixSource): Promise<OpenResult | undefined> => {
+        if (r && typeof r === "object" && source) return panels.open(source, r);
+        const doc = activeL5XDocument();
+        const s = doc ? sourceFor(doc) : tree.source;
+        if (!s) {
+          void showError("nautilus: open an .L5X file first");
+          return { error: "no L5X" };
+        }
+        if (tree.source !== s || !tree.outline) await tree.load(s);
+        if (!tree.outline) {
+          void showError(`nautilus: ${tree.error ?? "the L5X has no outline"}`);
+          return { error: tree.error ?? "no outline" };
+        }
+        const picks = routinePicks(tree.outline);
+        if (typeof r === "string") {
+          const hit = picks.find((p) => p.routine.ref.toLowerCase() === r.toLowerCase());
+          if (!hit) {
+            void showError(`nautilus: ${s.label} has no routine ${r}`);
+            return { error: `no routine ${r}` };
+          }
+          return panels.open(s, hit.routine);
+        }
+        const pick = await vscode.window.showQuickPick(picks, {
+          title: `Open Logix Routine — ${s.label}`,
+          matchOnDescription: true,
+        });
+        return pick ? panels.open(s, pick.routine) : undefined;
+      }
+    ),
+    { dispose: () => sources.forEach((s) => s.dispose()) }
+  );
+  follow();
+}

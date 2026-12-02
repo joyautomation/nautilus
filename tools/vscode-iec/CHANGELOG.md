@@ -23,6 +23,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   extension's own storage, not your project. An unexpected error (naut
   panicking, the language server crashing, a bug in the extension) gets a
   **Report…** button that does the same.
+- A **Logix** view in the nautilus side bar for the open `.L5X`: tasks and
+  the programs they scan, unscheduled programs, and Add-On Instructions,
+  with every routine listed in its language (needs a naut newer than
+  0.23). A ladder routine, a program's or an AOI's, opens in its own
+  read-only panel with live values; FBD, ST and SFC routines are listed and
+  say they are not drawn yet. **nautilus: Open Logix Routine…** picks one
+  from the Command Palette. The L5X ladder editor now draws AOI routines too.
 
 ## [0.21.3] - 2026-11-27
 

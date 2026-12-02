@@ -27,6 +27,7 @@ import { OnlineEdit } from "./onlineEdit";
 import { LogixDeploy } from "./logixDeploy";
 import { broadcastSyncState, FbdEditorProvider, FbdPreview } from "./fbdPreview";
 import { LdEditorProvider, LdPreview } from "./ldPreview";
+import { registerLogixView } from "./logixView";
 import { SfcEditorProvider, SfcPreview } from "./sfcPreview";
 import { registerDiagramExport } from "./diagramExport";
 import { registerDiagramCommands } from "./diagramCommands";
@@ -170,6 +171,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(ldEditor.register());
   // Rockwell L5X exports render through the same ladder editor.
   context.subscriptions.push(ldEditor.register(LdEditorProvider.l5xViewType));
+  // The Logix tree and per-routine panels for an L5X (needs the CLI).
+  if (!IS_WEB) registerLogixView(context, live);
   context.subscriptions.push(new SfcEditorProvider(context, live).register());
   // Title-bar hops between the text and the diagram editor.
   context.subscriptions.push(registerDiagramCommands());

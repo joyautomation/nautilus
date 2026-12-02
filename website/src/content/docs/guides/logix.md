@@ -118,6 +118,7 @@ reads it directly, on any OS:
 naut logix info    DemoLine.L5X     # what is in this export?
 naut logix import  DemoLine.L5X     # UDTs -> IEC types, tags -> a tag file
 naut logix graph   DemoLine.L5X     # RLL routines -> the ladder model
+naut logix graph --list DemoLine.L5X  # tasks, programs, routines, AOIs and their instances
 naut logix normalize DemoLine.L5X   # pin the attributes that move on every export
 ```
 

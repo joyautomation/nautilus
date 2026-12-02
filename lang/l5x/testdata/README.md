@@ -1,6 +1,6 @@
 # L5X fixtures
 
-Four files, and what each one is for.
+The fixtures, and what each one is for.
 
 ## `DemoProgram.L5X` — a partial export, verbatim
 
@@ -69,6 +69,29 @@ parent and slot or IP), building it, and exporting the result: every
 connection, configuration tag and module type in it is what Logix
 Designer filled in, including the series it appended to two catalog
 numbers (`1734-AENT/A`, `1734-IB8/C`). No client data.
+
+## `logixview.L5X` — hand-built, for the read-only Logix view
+
+Not an export. A small project with every routine language and the
+shapes the VS Code Logix view has to show:
+
+- a program whose main routine is one ladder rung of `JSR`s, with the
+  logic in an FBD routine and an ST routine, the way FBD-heavy projects
+  are laid out
+- an FBD routine on two sheets using every element kind: `IRef`, `ORef`,
+  an Add-On Instruction call, `Block`s (`GT`, `BNOT`, `BAND`, `TONR`,
+  `OSRI`) with their backing tags, an `OCon`/`ICon` pair carrying a
+  signal between sheets, a `JSR`, a `TextBox` and a `FeedbackWire`
+- an Add-On Instruction (`Scaler`) with a ladder body and an ST body, a
+  local with External Access None, and two instances: one controller
+  tag, one program tag
+- a second program, scanned by a periodic task, with an SFC stub and a
+  `Count` tag sharing its name with the first program's, so scope
+  resolution has something to get wrong
+- a disabled program no task scans
+
+The FBD element and attribute shapes follow the export schema; the file
+has not been through Logix Designer yet.
 
 ## The corpus that is not here
 
