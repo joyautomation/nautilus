@@ -65,6 +65,28 @@ type Model struct {
 	// FBD routine (lang/l5x), in Logix's own notation, as ld.Rung.Scope.
 	// Empty for a .fbd file.
 	Scope string `json:"scope,omitempty"`
+	// Placed holds every @layout entry by id, those of elements the
+	// diagram draws as no box included (a NOT a wire names, the wire a
+	// later network reads), for a writer that turns the diagram into
+	// another FBD form (logix/writer). Not sent to the editor.
+	Placed map[string][2]int `json:"-"`
+	// Wires lists the body's named wires in source order: the network
+	// each is defined in and the output pin it carries. Not sent to the
+	// editor.
+	Wires []Wire `json:"-"`
+}
+
+// Wire is one named wire (`w = AND(a, b)`, `alias = w`): Net is the
+// network that defines it (0 when the body has none), From/FromPin the
+// output it carries, FromLabel that node's label when it is an input
+// chip (a wire that names a variable), Negated when a NOT inverts it.
+type Wire struct {
+	Name      string
+	Net       int
+	From      string
+	FromPin   string
+	FromLabel string
+	Negated   bool
 }
 
 // Network is one numbered network of the body. Implicit marks the
@@ -258,6 +280,21 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 			x, y := e.x, e.y
 			n.X, n.Y = &x, &y
 		}
+	}
+	b.m.Placed = map[string][2]int{}
+	for id, e := range b.layout {
+		b.m.Placed[id] = [2]int{e.x, e.y}
+	}
+	for _, w := range b.nl.wireSrc {
+		r := b.wireOut[w]
+		wire := Wire{Name: w, From: r.node, FromPin: r.pin, Negated: r.negated}
+		if b.nl.explicitNetworks() {
+			wire.Net = b.nl.wireNet[w] + 1
+		}
+		if n := b.nodes[r.node]; n != nil && n.Kind == "input" {
+			wire.FromLabel = n.Label
+		}
+		b.m.Wires = append(b.m.Wires, wire)
 	}
 	return b, nil
 }

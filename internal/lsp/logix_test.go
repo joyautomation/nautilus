@@ -96,14 +96,20 @@ func TestLogixRulesSkipLibraries(t *testing.T) {
 	}
 }
 
-// An FBD program is one diagnostic on its PROGRAM line.
-func TestLogixRulesRefuseAnFBDProgram(t *testing.T) {
+// An FBD program is checked by the FBD writer's rules: one in the subset
+// is clean, a block Logix FBD lacks is a diagnostic naming it.
+func TestLogixRulesCheckAnFBDProgram(t *testing.T) {
 	root := writeLogixProject(t, logixManifest+logixTargetSection, map[string]string{
 		"Main.fbd": "PROGRAM Main\nVAR_EXTERNAL\n    Go  : BOOL;\n    Out : BOOL;\nEND_VAR\nFBD\n  Out := Go\nEND_FBD\nEND_PROGRAM\n",
+		"Lim.fbd":  "PROGRAM Lim\nVAR_EXTERNAL\n    L : REAL;\n    Q : REAL;\nEND_VAR\nFBD\n  Q := LIMIT(0.0, L, 10.0)\nEND_FBD\nEND_PROGRAM\n",
 	})
-	_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd")
-	if len(diags) != 1 || diags[0].Range.Start.Line != 0 || !strings.Contains(diags[0].Message, "only ladder") {
-		t.Fatalf("got %+v", diags)
+	s := startSession(t)
+	if _, diags := s.openAndDiagnose(filepath.Join(root, "Main.fbd"), "nautilus-fbd"); len(diags) != 0 {
+		t.Errorf("Main.fbd: got %+v, want none", diags)
+	}
+	_, diags := s.openAndDiagnose(filepath.Join(root, "Lim.fbd"), "nautilus-fbd")
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "no LIMIT block") {
+		t.Fatalf("Lim.fbd: got %+v, want the LIMIT refusal", diags)
 	}
 }
 

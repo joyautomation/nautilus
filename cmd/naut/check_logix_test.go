@@ -107,10 +107,15 @@ func TestCheckTargetLogixRefusesOtherLanguages(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "calc.st:3:1: logix target: MIN()") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	// A graphical language that is not ladder is refused as a whole.
+	// An FBD program is checked by the FBD writer's rules: in the subset
+	// it is clean, a block Logix FBD lacks is a located diagnostic.
 	dir = writeFiles(t, map[string]string{"net.fbd": "PROGRAM Net\nVAR x : BOOL; y : BOOL; END_VAR\nFBD\n  y := x\nEND_FBD\nEND_PROGRAM\n"})
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) }); code != 0 {
+		t.Fatalf("FBD in the subset: exit %d\n%s", code, out)
+	}
+	dir = writeFiles(t, map[string]string{"lim.fbd": "PROGRAM Lim\nVAR x : REAL; y : REAL; END_VAR\nFBD\n  y := LIMIT(0.0, x, 10.0)\nEND_FBD\nEND_PROGRAM\n"})
 	out, code = capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) })
-	if code != 1 || !strings.Contains(out, "net.fbd: logix target: only ladder (.ld) and structured text (.st)") {
+	if code != 1 || !strings.Contains(out, "lim.fbd:4:") || !strings.Contains(out, "no LIMIT block") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	if _, code := capture(t, func() int { return runCheck([]string{"--target", "siemens", dir}) }); code != 2 {
