@@ -34,8 +34,9 @@ import (
 //   - A copy and a refresh under way: 200 with the copy, and
 //     X-Upload-Started saying a newer one is coming.
 //
-// POST /api/logix/l5x/refresh starts an upload (or joins the one under
-// way) and answers 202. It reads the controller and changes nothing, so it
+// POST /api/logix/l5x/refresh starts an upload and answers 202; asked
+// during one, it queues one more after it (one, however many ask), since
+// the one under way may have read the controller before the change. It reads the controller and changes nothing, so it
 // needs the read permission; a successful deploy from the editor starts
 // one too, since the copy no longer shows what runs.
 //
@@ -71,6 +72,7 @@ type l5xCache struct {
 	at       time.Time
 	running  bool
 	since    time.Time // when the running upload started
+	again    bool      // a refresh asked for one more upload after it
 	tried    bool      // an upload has been started at least once
 	lastErr  string    // the last upload's failure, "" after a success
 	finished chan struct{}
@@ -83,42 +85,60 @@ func newL5XCache(ctx context.Context, src L5XSource) *l5xCache {
 	return &l5xCache{src: src, ctx: ctx}
 }
 
-// refreshLocked starts an upload unless one is under way, and reports
-// when the one running started. Call with mu held.
-func (c *l5xCache) refreshLocked() time.Time {
+// joinLocked starts an upload unless one is under way, and reports when
+// the one running started: what a GET with no copy does. Call with mu
+// held.
+func (c *l5xCache) joinLocked() time.Time {
 	if c.running {
 		return c.since
 	}
 	c.running, c.tried, c.since = true, true, time.Now()
 	c.finished = make(chan struct{})
-	go c.upload(c.finished)
+	go c.uploads(c.finished)
 	return c.since
 }
 
-// refresh starts an upload, or joins the one under way.
+// refresh asks for a copy taken from now on. One under way may have read
+// the controller before the change the caller wants seen (a second edit
+// 10 s into the upload the first started), so it does not do: exactly
+// one more upload is queued behind it, however many refreshes ask.
 func (c *l5xCache) refresh() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.refreshLocked()
-}
-
-func (c *l5xCache) upload(done chan struct{}) {
-	defer close(done)
-	ctx, cancel := context.WithTimeout(c.ctx, c.src.Timeout)
-	defer cancel()
-	raw, err := c.src.Upload(ctx)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.running = false
-	if err != nil {
-		c.lastErr = err.Error()
-		return
+	if c.running {
+		c.again = true
+		return c.since
 	}
-	sum := sha256.Sum256(raw)
-	c.data, c.etag, c.at, c.lastErr = raw, `"`+hex.EncodeToString(sum[:])+`"`, time.Now(), ""
+	return c.joinLocked()
 }
 
-// wait blocks until the upload under way, if any, has finished: for tests.
+// uploads runs uploads until none is queued, then closes done.
+func (c *l5xCache) uploads(done chan struct{}) {
+	defer close(done)
+	for {
+		ctx, cancel := context.WithTimeout(c.ctx, c.src.Timeout)
+		raw, err := c.src.Upload(ctx)
+		cancel()
+		c.mu.Lock()
+		if err != nil {
+			c.lastErr = err.Error()
+		} else {
+			sum := sha256.Sum256(raw)
+			c.data, c.etag, c.at, c.lastErr = raw, `"`+hex.EncodeToString(sum[:])+`"`, time.Now(), ""
+		}
+		// A stopping serve uploads nothing more.
+		if !c.again || c.ctx.Err() != nil {
+			c.running, c.again = false, false
+			c.mu.Unlock()
+			return
+		}
+		c.again, c.since = false, time.Now()
+		c.mu.Unlock()
+	}
+}
+
+// wait blocks until the uploads under way, if any, have finished: for
+// tests.
 func (c *l5xCache) wait() {
 	c.mu.Lock()
 	ch := c.finished
@@ -133,7 +153,7 @@ func (c *l5xCache) get(w http.ResponseWriter, r *http.Request) {
 	if c.data == nil {
 		switch {
 		case !c.tried || c.running:
-			since := c.refreshLocked()
+			since := c.joinLocked()
 			c.mu.Unlock()
 			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
 			w.Header().Set("Cache-Control", "no-store")

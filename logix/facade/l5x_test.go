@@ -147,7 +147,9 @@ func TestL5XFirstGetUploadsOnceThenServes(t *testing.T) {
 
 // A refresh uploads again: meanwhile the old copy is served and says a
 // newer one is coming; after it, the new copy, and the old ETag no
-// longer matches.
+// longer matches. Refreshes asked during an upload queue exactly one more:
+// the one under way may have read the controller before what they want
+// seen.
 func TestL5XRefreshReplacesTheCopy(t *testing.T) {
 	u := &fakeUpload{}
 	url, f := startL5X(t, u, nil, server.Options{})
@@ -162,7 +164,8 @@ func TestL5XRefreshReplacesTheCopy(t *testing.T) {
 	if r.code != http.StatusAccepted {
 		t.Fatalf("refresh: %d %s", r.code, r.body)
 	}
-	// A second refresh joins the first.
+	// Two more during it: one more upload after it, not two.
+	doL5X(t, "POST", url+"/api/logix/l5x/refresh", nil)
 	doL5X(t, "POST", url+"/api/logix/l5x/refresh", nil)
 	during := doL5X(t, "GET", url+"/api/logix/l5x", nil)
 	if during.code != 200 || during.body != first.body || during.h.Get("X-Upload-Started") == "" {
@@ -170,8 +173,8 @@ func TestL5XRefreshReplacesTheCopy(t *testing.T) {
 	}
 	close(u.hold)
 	f.l5x.wait()
-	if n := u.count(); n != 2 {
-		t.Errorf("%d uploads, want 2 (the first, and one for both refreshes)", n)
+	if n := u.count(); n != 3 {
+		t.Errorf("%d uploads, want 3 (the first, the refresh's, and one queued for both later refreshes)", n)
 	}
 	after := doL5X(t, "GET", url+"/api/logix/l5x", map[string]string{"If-None-Match": first.h.Get("ETag")})
 	if after.code != 200 || after.body == first.body || after.h.Get("ETag") == first.h.Get("ETag") || after.h.Get("X-Upload-Started") != "" {
@@ -263,6 +266,29 @@ func TestL5XRefreshesAfterADeploy(t *testing.T) {
 	f.l5x.wait()
 	if u.count() == before {
 		t.Error("a streamed online edit did not refresh the copy")
+	}
+}
+
+// An edit that lands while the copy is being uploaded gets an upload of
+// its own after that one: the copy ends up showing it.
+func TestL5XEditDuringAnUploadUploadsAgain(t *testing.T) {
+	plane := &ProgramPlane{Source: ladderA, Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
+		return &deploy.Report{}, nil
+	}}
+	u := &fakeUpload{hold: make(chan struct{})}
+	url, f := startL5X(t, u, plane, server.Options{})
+	doL5X(t, "GET", url+"/api/logix/l5x", nil) // upload 1, held
+	body, _ := json.Marshal(map[string]string{"source": ladderB})
+	req, _ := http.NewRequest("PUT", url+"/api/program", bytes.NewReader(body))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	close(u.hold)
+	f.l5x.wait()
+	if n := u.count(); n != 2 {
+		t.Errorf("%d uploads, want 2: the edit landed during the first", n)
 	}
 }
 

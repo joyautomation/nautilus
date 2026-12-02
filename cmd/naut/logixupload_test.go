@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const uploadedL5X = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Skid"/></RSLogix5000Content>`
+const uploadedL5X = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Line"/></RSLogix5000Content>`
 
 // deletes lists the agent files a run deleted.
 func (f *fakeLogixd) deletes() []string {
@@ -33,7 +33,7 @@ func TestLogixUploadWritesTheControllersL5X(t *testing.T) {
 	f, url, stop := newFakeLogixd(t)
 	defer stop()
 	f.controllerL5X = uploadedL5X
-	out := filepath.Join(t.TempDir(), "skid.L5X")
+	out := filepath.Join(t.TempDir(), "line.L5X")
 	_, code := captureStderr(t, func() int {
 		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "-o", out})
 	})
@@ -109,7 +109,7 @@ func TestLogixUploadNamesItsController(t *testing.T) {
 		t.Errorf("asked the agent %v for a refused upload", f.seen)
 	}
 
-	out := filepath.Join(t.TempDir(), "skid.L5X")
+	out := filepath.Join(t.TempDir(), "line.L5X")
 	// No --agent: the project's target.logix.agent is the fake.
 	if _, code := captureStderr(t, func() int { return runLogixUpload([]string{"-o", out, dir}) }); code != 0 {
 		t.Fatalf("upload of the project's controller: exit %d", code)
