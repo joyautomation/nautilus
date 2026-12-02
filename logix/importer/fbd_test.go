@@ -375,6 +375,14 @@ func TestFBDReviewRefusals(t *testing.T) {
 			"TONR StartDelay: other logic names its backing tag"},
 		{"member backing tag", []string{`Operand="OSRI_01"`, `Operand="OSRI_01.Grp"`},
 			"a backing tag that is a member or an array element"},
+		// Re-check: a connector named for a tag the routine reads later
+		// would shadow it (lang/fbd reads the name as the wire).
+		{"connector named like a tag", []string{`<OCon ID="13" X="700" Y="160" Name="HighLevel"/>`, `<OCon ID="13" X="700" Y="160" Name="Stop"/>`,
+			`<ICon ID="60" X="60" Y="100" Name="HighLevel"/>`, `<ICon ID="60" X="60" Y="100" Name="Stop"/>`},
+			"Stop names both a block or connector and a tag"},
+		// Other logic using an AOI instance the FBD routine calls.
+		{"AOI instance named elsewhere", []string{`<![CDATA[XIC(Run)OTE(Lamp);]]>`, `<![CDATA[XIC(LevelScale.Fault)OTE(Lamp);]]>`},
+			"Scaler LevelScale: other logic names the instance"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, edit(t, base, c.edits...))
@@ -548,8 +556,10 @@ func (h *scanHost) NowMs() int64                              { return h.now }
 
 // The import computes what Logix computes, scan by scan: a feedback loop
 // reads last scan's value (Out alternates), TONR times its stored preset
-// (PRE not wired: the instance starts at it), SETD latches set-dominant. Expected values are Logix's, worked by hand
-// from the instruction definitions and the Echo measurements.
+// (PRE not wired: the instance starts at it), SETD latches set-dominant.
+// Expected values are Logix's, worked by hand from the instruction
+// definitions and the Echo measurements (OSRI's first scan; IRef latching
+// does not arise: no tag is written and read).
 func TestFBDImportRunsLikeLogix(t *testing.T) {
 	doc := fbdMini([]string{"Go:BOOL", "Stop:BOOL", "Out:BOOL", "Done:BOOL", "Held:BOOL"},
 		backing("BXOR_01", "FBD_BOOLEAN_XOR", "EnableIn=1", "In1=0", "In2=0", "EnableOut=1", "Out=0")+
@@ -584,13 +594,16 @@ func TestFBDImportRunsLikeLogix(t *testing.T) {
 		t.Fatalf("compile: %v\n%s", err, src)
 	}
 	frame := ir.NewFrame(prog)
-	h := &scanHost{vals: map[string]ir.Value{"Go": ir.BoolVal(true), "Stop": ir.BoolVal(true)}, now: 1000}
-	// Go held TRUE, 20 ms a scan. Out: the XOR of Go and last scan's
-	// one-shot, one-shot: TRUE, FALSE, TRUE, ... Done: 50 ms after the
-	// first scan's enable (scan 4 at 60 ms). Held: Set and Reset both
-	// TRUE, and SETD is set-dominant.
-	wantOut := []bool{true, false, true, false, true}
-	wantDone := []bool{false, false, false, true, true}
+	h := &scanHost{vals: map[string]ir.Value{"Go": ir.BoolVal(false), "Stop": ir.BoolVal(true)}, now: 1000}
+	// Go FALSE on the first scan (Logix's OSRI never fires on a first
+	// scan, measured on Echo; R_TRIG would on a TRUE), then held TRUE, 20
+	// ms a scan. Out: the XOR of Go and last scan's one-shot, one-shot:
+	// FALSE, TRUE, FALSE, TRUE, FALSE. Done: 50 ms after the enable on
+	// scan 1 (true on scan 4, 60 ms on). Held: Stop is held TRUE, so it
+	// follows Set (SETD is set-dominant).
+	wantOut := []bool{false, true, false, true, false}
+	wantDone := []bool{false, false, false, false, true}
+	wantHeld := []bool{false, true, true, true, true}
 	for i := range wantOut {
 		if err := ir.Run(prog, frame, h); err != nil {
 			t.Fatalf("scan %d: %v", i, err)
@@ -601,9 +614,10 @@ func TestFBDImportRunsLikeLogix(t *testing.T) {
 		if got := h.vals["Done"].B; got != wantDone[i] {
 			t.Errorf("scan %d: Done = %v, want %v", i, got, wantDone[i])
 		}
-		if !h.vals["Held"].B {
-			t.Errorf("scan %d: Held = false; SETD is set-dominant", i)
+		if got := h.vals["Held"].B; got != wantHeld[i] {
+			t.Errorf("scan %d: Held = %v, want %v (SETD is set-dominant)", i, got, wantHeld[i])
 		}
+		h.vals["Go"] = ir.BoolVal(true)
 		h.now += 20
 	}
 }
@@ -698,5 +712,20 @@ func TestFBDLatchCountsIndexesAndInOuts(t *testing.T) {
 	p = mustImport(t, inout)
 	if r := logicResult(p); !r.Complete || r.LatchReads != 6 {
 		t.Errorf("with the InOut: %+v", r)
+	}
+}
+
+// A connector named for a tag the routine reads further right is refused
+// whatever the order: run as written, the tag's read would see the wire.
+func TestFBDConnectorNeverShadowsATag(t *testing.T) {
+	doc := fbdMini([]string{"Go:BOOL", "Stop:BOOL", "Out:BOOL"}, "", `<IRef ID="0" X="20" Y="20" Operand="Go" HideDesc="false"/>
+<IRef ID="3" X="300" Y="20" Operand="Stop" HideDesc="false"/>
+<ORef ID="1" X="900" Y="20" Operand="Out" HideDesc="false"/>
+<OCon ID="6" X="100" Y="20" Name="Stop"/>
+<Wire FromID="0" ToID="6"/>
+<Wire FromID="3" ToID="1"/>`)
+	p := mustImport(t, doc)
+	if r := p.RoutineResults[0]; r.Complete {
+		t.Errorf("complete; the connector Stop shadows the tag Stop:\n%s", p.Files["Main.fbd"])
 	}
 }

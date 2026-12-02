@@ -976,8 +976,10 @@ claims:
       difference was measured there too: an IRef of a tag the routine's
       ORef writes reads last scan's value. Over a local corpus of 198 FBD
       routines, 148 import complete; every refusal but two is an alias of a
-      module I/O point the export has no module definition for. Also
-      measured on Echo: unwired elements run by X, whatever
+      module I/O point the export has no module definition for, or an AOI
+      instance other routines also use, which a nautilus instance cannot
+      share across programs yet. Also measured on Echo: unwired elements
+      run by X, whatever
       their export order; OSRI does not fire on the first scan; a REAL
       stored in a DINT wraps. TestFBDImportRunsLikeLogix runs a translated
       routine over scans against Logix's expected values.

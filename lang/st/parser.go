@@ -529,8 +529,8 @@ func (p *Parser) parseStructInit() (*StructInit, error) {
 			return nil, err
 		}
 		si.Fields = append(si.Fields, FieldInit{Name: name.Literal, Value: v, Pos: tokPos(name)})
-		if !p.match(TokenComma) {
-			break
+		if !p.match(TokenComma) || p.peek().Type == TokenRParen {
+			break // a trailing comma before ) is allowed
 		}
 	}
 	if _, err := p.expect(TokenRParen); err != nil {

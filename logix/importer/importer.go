@@ -494,6 +494,8 @@ func (p *Project) Reasons() []string {
 }
 
 type importer struct {
+	// texts caches each routine's lower-cased text (fbd.go textOf).
+	texts map[*l5x.Routine]string
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
 	// timerRun names every timer a TON, TOF or RTO runs anywhere in the

@@ -3,6 +3,7 @@ package st
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -202,6 +203,9 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 			return nil, err
 		}
 	}
+	if err := l.runDeferredInits(); err != nil {
+		return nil, err
+	}
 
 	// Keep the resolved TYPE table on the program. The VM never reads it —
 	// this is the same introspection-only category as SlotIndex and Globals
@@ -267,7 +271,37 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 				return err
 			}
 			slot := ir.FBSlot{Name: vd.Name, Type: t, Constant: vb.Constant, Temp: vb.Kind == "VAR_TEMP"}
-			if vd.Initial != nil && vb.Kind != "VAR_IN_OUT" {
+			if si, ok := vd.Initial.(*StructInit); ok && vb.Kind != "VAR_IN_OUT" {
+				// A structured initializer builds an instance or a structure
+				// of types this pass may not have finished yet (an FB declared
+				// further down): it is applied once every signature is
+				// (runDeferredInits), the slot found again by its place.
+				kind, index := vb.Kind, 0
+				switch kind {
+				case "VAR_INPUT":
+					index = len(def.Inputs)
+				case "VAR_OUTPUT":
+					index = len(def.Outputs)
+				default:
+					index = len(def.Internals)
+				}
+				vd, t := vd, t
+				env.deferInit(def, t, func() error {
+					v, err := sig.constValue(si, t)
+					if err != nil {
+						return errAt(vd.Pos, fmt.Errorf("FUNCTION_BLOCK %s VAR %s initial: %w", fbDecl.Name, vd.Name, err))
+					}
+					switch kind {
+					case "VAR_INPUT":
+						def.Inputs[index].Init = v
+					case "VAR_OUTPUT":
+						def.Outputs[index].Init = v
+					default:
+						def.Internals[index].Init = v
+					}
+					return nil
+				})
+			} else if vd.Initial != nil && vb.Kind != "VAR_IN_OUT" {
 				// The instance starts here (ir.NewFBInstance); dropping it
 				// left every initialised FB variable — a VAR CONSTANT most
 				// visibly — reading zero.
@@ -475,9 +509,79 @@ func lowerFuncBody(decl *FunctionDecl, def *ir.FuncDef, env *lowerer) error {
 	return nil
 }
 
+// deferredInit is a FUNCTION_BLOCK slot's structured initializer, applied
+// once every signature is resolved: apply builds the value; needs lists
+// the FB types it builds instances of, whose own initializers must be
+// applied first (a NewFBInstance copies its slots' initial values).
+type deferredInit struct {
+	apply func() error
+	needs []*ir.FBDef
+}
+
+func (l *lowerer) deferInit(def *ir.FBDef, t *ir.Type, apply func() error) {
+	if l.deferred == nil {
+		l.deferred = map[*ir.FBDef][]deferredInit{}
+	}
+	l.deferred[def] = append(l.deferred[def], deferredInit{apply: apply, needs: fbTypesIn(t, nil)})
+}
+
+// fbTypesIn lists the FB definitions a value of t holds instances of.
+func fbTypesIn(t *ir.Type, out []*ir.FBDef) []*ir.FBDef {
+	switch {
+	case t == nil:
+	case t.Kind == ir.TypeFB && t.FB != nil:
+		out = append(out, t.FB)
+	case t.Kind == ir.TypeArray && t.Elem != nil:
+		out = fbTypesIn(t.Elem, out)
+	case t.Kind == ir.TypeStruct && t.Struct != nil:
+		for _, f := range t.Struct.Fields {
+			out = fbTypesIn(f.Type, out)
+		}
+	}
+	return out
+}
+
+// runDeferredInits applies every FUNCTION_BLOCK's structured initializers,
+// each FB's after those of the FBs it holds instances of.
+func (l *lowerer) runDeferredInits() error {
+	done := map[*ir.FBDef]bool{}
+	var run func(def *ir.FBDef) error
+	run = func(def *ir.FBDef) error {
+		if done[def] {
+			return nil
+		}
+		done[def] = true
+		for _, d := range l.deferred[def] {
+			for _, n := range d.needs {
+				if err := run(n); err != nil {
+					return err
+				}
+			}
+			if err := d.apply(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	defs := make([]*ir.FBDef, 0, len(l.deferred))
+	for def := range l.deferred {
+		defs = append(defs, def)
+	}
+	sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name })
+	for _, def := range defs {
+		if err := run(def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type lowerer struct {
-	prog   *Program
-	irProg *ir.Program
+	// deferred holds FUNCTION_BLOCK slots' structured initializers until
+	// every signature is resolved (runDeferredInits).
+	deferred map[*ir.FBDef][]deferredInit
+	prog     *Program
+	irProg   *ir.Program
 	// scope is keyed by ir.NameKey — identifiers are case-insensitive — and
 	// each symbol carries its declared spelling; use lookup, not an index.
 	scope           map[string]symbol
@@ -903,67 +1007,84 @@ func (l *lowerer) memberOrigin(td TypeDecl, member string) string {
 // can start set); its internals are its own business. Members the list
 // leaves out start at their declared initial value, or zero.
 func (l *lowerer) structInit(si *StructInit, t *ir.Type) (ir.Value, error) {
-	seen := map[string]bool{}
-	member := func(f FieldInit) error {
-		k := strings.ToLower(f.Name)
-		if seen[k] {
-			return errNode(si, fmt.Errorf("%s is given twice", f.Name))
-		}
-		seen[k] = true
-		return nil
-	}
 	switch {
 	case t != nil && t.Kind == ir.TypeFB && t.FB != nil:
-		inst := ir.NewFBInstance(t.FB)
-		all := t.FB.AllSlots()
-		pins := len(t.FB.Inputs) + len(t.FB.Outputs)
-		for _, f := range si.Fields {
-			if err := member(f); err != nil {
-				return ir.Value{}, err
-			}
-			i := -1
-			for j, s := range all {
-				if strings.EqualFold(s.Name, f.Name) {
-					i = j
-				}
-			}
-			if i < 0 {
-				return ir.Value{}, errNode(si, fmt.Errorf("%s has no input or output %s", t.FB.Name, f.Name))
-			}
-			if i >= pins {
-				return ir.Value{}, errNode(si, fmt.Errorf("%s.%s is not an input or an output: only those take an initial value", t.FB.Name, f.Name))
-			}
-			v, err := l.constValue(f.Value, all[i].Type)
-			if err != nil {
-				return ir.Value{}, fmt.Errorf("%s: %w", f.Name, err)
-			}
-			inst.Slots[i] = v
-		}
-		return ir.Value{Kind: ir.TypeFB, FB: inst}, nil
+		return l.structInitOn(si, t, ir.Value{Kind: ir.TypeFB, FB: ir.NewFBInstance(t.FB)})
 	case t != nil && t.Kind == ir.TypeStruct && t.Struct != nil:
-		v := ir.Zero(t)
-		for _, f := range si.Fields {
-			if err := member(f); err != nil {
-				return ir.Value{}, err
-			}
-			i := -1
-			for j, fld := range t.Struct.Fields {
-				if strings.EqualFold(fld.Name, f.Name) {
-					i = j
-				}
-			}
-			if i < 0 {
-				return ir.Value{}, errNode(si, fmt.Errorf("%s has no member %s", t, f.Name))
-			}
-			fv, err := l.constValue(f.Value, t.Struct.Fields[i].Type)
-			if err != nil {
-				return ir.Value{}, fmt.Errorf("%s: %w", f.Name, err)
-			}
-			v.Fld[i] = fv
-		}
-		return v, nil
+		return l.structInitOn(si, t, ir.Zero(t))
 	}
 	return ir.Value{}, errNode(si, fmt.Errorf("a (Name := …) initial value is for a function block instance or a STRUCT, not a %s", t))
+}
+
+// structInitOn applies si's members over base: the value the variable (or
+// the member, for a nested list) starts at without them — its declared
+// initial value, so a nested list changes only what it names.
+func (l *lowerer) structInitOn(si *StructInit, t *ir.Type, base ir.Value) (ir.Value, error) {
+	type member struct {
+		name string
+		typ  *ir.Type
+	}
+	var members []member
+	var slots []ir.Value
+	what := ""
+	pins := 0
+	switch {
+	case t.Kind == ir.TypeFB && base.FB != nil:
+		base = ir.CloneValue(base)
+		for _, s := range t.FB.AllSlots() {
+			members = append(members, member{s.Name, s.Type})
+		}
+		slots, what, pins = base.FB.Slots, t.FB.Name, len(t.FB.Inputs)+len(t.FB.Outputs)
+	case t.Kind == ir.TypeStruct && base.Fld != nil:
+		base = ir.CloneValue(base)
+		for _, f := range t.Struct.Fields {
+			members = append(members, member{f.Name, f.Type})
+		}
+		slots, what, pins = base.Fld, t.String(), len(t.Struct.Fields)
+	default:
+		return ir.Value{}, errNode(si, fmt.Errorf("a (Name := …) initial value is for a function block instance or a STRUCT, not a %s", t))
+	}
+	seen := map[string]bool{}
+	for _, f := range si.Fields {
+		k := strings.ToLower(f.Name)
+		if seen[k] {
+			return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s is given twice", f.Name))
+		}
+		seen[k] = true
+		i := -1
+		for j, m := range members {
+			if strings.EqualFold(m.name, f.Name) {
+				i = j
+			}
+		}
+		if i < 0 {
+			if t.Kind == ir.TypeFB {
+				return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s has no input or output %s", what, f.Name))
+			}
+			return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s has no member %s", what, f.Name))
+		}
+		if i >= pins {
+			return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s.%s is not an input or an output: only those take an initial value", what, f.Name))
+		}
+		mt := members[i].typ
+		var v ir.Value
+		var err error
+		if nested, ok := f.Value.(*StructInit); ok {
+			v, err = l.structInitOn(nested, mt, slots[i])
+		} else {
+			v, err = l.constValue(f.Value, mt)
+		}
+		if err != nil {
+			return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s: %w", f.Name, err))
+		}
+		// The literal path folds a literal as itself: a member takes only
+		// a value of its own type (as fieldInit requires).
+		if v.Kind != mt.Kind {
+			return ir.Value{}, errAt(f.Pos, fmt.Errorf("%s: cannot initialise a %s with a %s", f.Name, mt, v.Kind))
+		}
+		slots[i] = v
+	}
+	return base, nil
 }
 
 // fieldInit folds a STRUCT member's declared initial value (`Temp : REAL :=
