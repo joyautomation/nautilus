@@ -58,7 +58,9 @@
 //     whose write request failed (it may have fired) or did not go out:
 //     it is put back with the hold that failure starts. Its written
 //     value stays, so the same value pushed again is no change and only
-//     its next change goes out; a reassert keeps it too. A drop is
+//     its next change goes out; a reassert keeps it too. A press pushed
+//     while the output still waits for the CPU's value to be read on
+//     this session (part of the baseline) is dropped the same way. A drop is
 //     logged and counted (Health.DroppedEvents). The release (FALSE) goes
 //     out as any level: dropping it would leave the variable set.
 //
@@ -145,8 +147,10 @@ func (d *Driver) gateOpen() bool {
 			clear(d.pending)
 			clear(d.undecided)
 			d.mu.Unlock()
-			d.gateShut.Store(false)
+			// The ask before the gate reads open: a push that finds it open
+			// then also finds the ask (rule 8).
 			d.wanted.Store(true)
+			d.gateShut.Store(false)
 			d.log.Info("siemens: write gate open again; every output goes out with the next push", "driver", d.name)
 		}
 		d.turnMu.Unlock()
@@ -228,7 +232,15 @@ func (d *Driver) WriteOutputs(vals nio.Values) error {
 		if _, waiting := d.undecided[name]; waiting {
 			// still waiting to be decided: the latest value decides
 			d.undecided[name] = v
-			queued = d.decidableLocked(name, aware) && d.decideLocked(name) || queued
+			if d.decidableLocked(name, aware) {
+				queued = d.decideLocked(name) || queued
+			} else if d.pressLocked(name, v) {
+				// Rule 8: a press that cannot be decided now (a class not
+				// read yet on this session) would go out late.
+				delete(d.undecided, name)
+				d.written[name] = v
+				d.droppedLocked([]string{name}, "it was raised before the CPU's value was read on this session, and a trigger is never sent late")
+			}
 			continue
 		}
 		switch {
@@ -331,15 +343,16 @@ func (d *Driver) noteHoldLocked() {
 }
 
 // reassertLocked forgets what was written and asks for every output, so
-// the next push commands them all. An event command's written value
+// the next push commands them all. An event command's written press
 // stays: a trigger is never re-commanded, so the same value handed again
-// is no change (rule 8).
+// is no change (rule 8). Its release is forgotten like a level: sent
+// again, it is harmless, and the CPU may have restarted with it set.
 func (d *Driver) reassertLocked(why string) {
 	if len(d.outputs) == 0 {
 		return
 	}
-	for n := range d.written {
-		if !d.events[n] {
+	for n, v := range d.written {
+		if !d.pressLocked(n, v) {
 			delete(d.written, n)
 		}
 	}
@@ -354,17 +367,15 @@ func (d *Driver) pressLocked(name string, v any) bool {
 	return ok && b && d.events[name]
 }
 
-// dropPressesLocked drops every press still queued, decided or not, and
-// says why (rule 8).
+// dropPressesLocked drops every press still queued and says why (rule
+// 8). None waits undecided: WriteOutputs drops a press it cannot decide.
 func (d *Driver) dropPressesLocked(why string) {
 	var dropped []string
-	for _, q := range []map[string]any{d.pending, d.undecided} {
-		for n, v := range q {
-			if d.pressLocked(n, v) {
-				delete(q, n)
-				d.written[n] = v // the same value pushed again is no change
-				dropped = append(dropped, n)
-			}
+	for n, v := range d.pending {
+		if d.pressLocked(n, v) {
+			delete(d.pending, n)
+			d.written[n] = v // the same value pushed again is no change
+			dropped = append(dropped, n)
 		}
 	}
 	d.droppedLocked(dropped, why)

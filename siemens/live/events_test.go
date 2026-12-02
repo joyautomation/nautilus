@@ -190,7 +190,7 @@ func TestEventHeldInAnOutageIsDroppedWhenTheCPUAnswers(t *testing.T) {
 // in it is dropped when the next round answers.
 func TestEventHeldAfterOneFailedRoundIsDropped(t *testing.T) {
 	s, url, cert := eventCPU(t)
-	d := newEventWriter(t, url, cert, WithScanRate(time.Second))
+	d := newEventWriter(t, url, cert, WithScanRate(2*time.Second))
 	startEvents(t, s, d)
 	s.StopAnswering()
 	waitUntil(t, "one failed round", func() bool { return d.Health().PollErrors >= 1 })
@@ -283,9 +283,9 @@ func TestEventNotReassertedAtRunEntry(t *testing.T) {
 
 // With a runtime driving the driver (BeginScan), the baseline waits in
 // the undecided set for a scan that finds the CPU live. A press raised
-// there while the CPU is in STOP is dropped when the hold ends, not
-// decided and sent on the first live scan.
-func TestEventUndecidedPressDroppedWhenTheHoldEnds(t *testing.T) {
+// there while the CPU is in STOP is dropped, not decided and sent on the
+// first live scan.
+func TestEventUndecidedPressInStopIsDropped(t *testing.T) {
 	s, url, cert := eventCPU(t)
 	s.SetMode("stop")
 	d := newEventWriter(t, url, cert)
@@ -300,5 +300,85 @@ func TestEventUndecidedPressDroppedWhenTheHoldEnds(t *testing.T) {
 	d.OutputsWanted() // the runtime takes the ask, then pushes
 	push(t, d, with(eventValues, "Reset", true))
 	noWrites(t, s, "a press raised in STOP before the baseline was decided")
+	dropped(t, d, 1)
+}
+
+// A press pushed while its output still waits in the baseline for its
+// class to be read on this session (RUN entered, the slow class not read
+// again yet): no hold ends in between, so it is dropped on the push, not
+// decided and sent when that class is read.
+func TestEventPressWhileItsClassIsUnreadIsDropped(t *testing.T) {
+	s, url, cert := eventCPU(t)
+	s.SetMode("stop")
+	m := Manifest{Tags: append([]Tag(nil), eventTags.Tags...)}
+	m.Tags[0].ScanClass = "slow" // Reset
+	d := newDriver(t, url, cert, m, WithScanRate(100*time.Millisecond), WithScanClass("slow", 10*time.Second))
+	start(t, d)
+	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld == "the CPU is in STOP, not RUN" })
+	push(t, d, eventValues) // the baseline: undecided while in STOP
+	s.SetMode("run")
+	waitUntil(t, "the hold over", func() bool { return d.Health().WritesHeld == "" })
+	waitUntil(t, "RUN entry asks for the outputs", d.OutputsWanted) // the runtime takes the ask
+	d.mu.Lock()
+	slowRead := classOf(t, d, "slow").live
+	d.mu.Unlock()
+	if slowRead {
+		t.Fatal("the slow class was read again already: this is the unread-class case")
+	}
+	push(t, d, with(eventValues, "Reset", true))
+	dropped(t, d, 1)
+	d.mu.Lock()
+	_, waiting := d.undecided["Reset"]
+	d.mu.Unlock()
+	if waiting {
+		t.Fatal("the press still waits to be decided: it would go out when the slow class is read")
+	}
+	noWrites(t, s, "a press raised before its class was read on this session")
+}
+
+// A release written, then the CPU restarts (STOP, RUN) with the variable
+// set: the reassert sends the release again, as a level.
+func TestEventReleaseReassertedAtRunEntry(t *testing.T) {
+	s, url, cert := eventCPU(t)
+	d := newEventWriter(t, url, cert)
+	startEvents(t, s, d)
+	push(t, d, with(eventValues, "Reset", true))
+	waitWrites(t, s, `"W".Reset=true`)
+	push(t, d, eventValues)
+	waitWrites(t, s, `"W".Reset=false`)
+	s.SetMode("stop")
+	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld != "" })
+	s.Set(`"W".Reset`, true) // the restart's start value
+	s.SetMode("run")
+	waitUntil(t, "RUN entry asks for the outputs", d.OutputsWanted)
+	push(t, d, eventValues)
+	waitWrites(t, s, `"W".Reset=false`, `"W".Setpt=2.5`, `"W".Speed=7`, `"W".Valve=false`)
+}
+
+// A write reply says STOP: the rest of the batch waits, and a press in
+// that rest is dropped at RUN entry, not sent late.
+func TestEventInTheRestAfterAStopReplyIsDropped(t *testing.T) {
+	s, url, cert := eventCPU(t)
+	s.Put(`"W".Trip`, &webapitest.Var{Datatype: "bool", Value: false})
+	m := Manifest{Tags: append([]Tag{
+		{Name: "Trip", Symbol: `"W".Trip`, Type: "BOOL", Writable: true, Event: true, Area: "DB"},
+	}, eventTags.Tags...)}
+	d := newDriver(t, url, cert, m, WithScanRate(5*time.Second), withMaxBatch(2))
+	start(t, d)
+	waitWritable(t, d)
+	push(t, d, with(eventValues, "Trip", false))
+	noWrites(t, s, "the baseline equals the CPU")
+	s.SetMode("stop") // no round reads it for 5 s
+	// Two calls a request, the mode read leading each: Speed; Trip.
+	push(t, d, with(eventValues, "Speed", int64(9), "Trip", true))
+	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld != "" })
+	if got := s.Writes(); strings.Join(got, " ") != `"W".Speed=9` {
+		t.Fatalf("writes %v: the first request only", got)
+	}
+	s.SetMode("run")
+	waitUntil(t, "RUN entry asks for the outputs", d.OutputsWanted)
+	push(t, d, with(eventValues, "Speed", int64(9), "Trip", true))
+	// Reset's release is reasserted as a level; Trip's press is not.
+	waitWriteSet(t, s, `"W".Reset=false`, `"W".Setpt=2.5`, `"W".Speed=9`, `"W".Valve=false`)
 	dropped(t, d, 1)
 }
