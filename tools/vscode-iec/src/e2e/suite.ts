@@ -140,6 +140,36 @@ async function exportLadderDiagram(folder: vscode.Uri): Promise<void> {
   }
 }
 
+/** The Logix view on a real L5X: a ladder routine of a program and one
+ * inside an Add-On Instruction open in their own panels, drawn by the CLI,
+ * and an FBD routine says it is not drawn yet rather than opening empty. */
+async function openLogixRoutines(folder: vscode.Uri): Promise<void> {
+  const l5x = vscode.Uri.joinPath(folder, "logixview.L5X");
+  const doc = await step("open logixview.L5X", 30_000, () => vscode.workspace.openTextDocument(l5x));
+  await step("show logixview.L5X as text", 30_000, () => vscode.window.showTextDocument(doc));
+  type Opened = { rungs?: number; revealed?: boolean; error?: string } | undefined;
+  for (const [ref, rungs, title] of [
+    ["Program:MainProgram/MainRoutine", 1, "MainProgram/MainRoutine"],
+    ["AOI:Scaler/Logic", 2, "AOI:Scaler/Logic"],
+  ] as const) {
+    await step("show logixview.L5X again", 30_000, () => vscode.window.showTextDocument(doc));
+    const got = await step(`open ${ref}`, 30_000, () =>
+      vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", ref)
+    );
+    assert.deepEqual(got, { rungs }, `${ref} drew its rungs`);
+    // The tab model catches up with a new panel asynchronously.
+    const tab = await waitFor(`a panel titled ${title}`, 10_000, () =>
+      vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((t) => t.label === title)
+    );
+    assert.ok(tab.input instanceof vscode.TabInputWebview, `${title} is a webview panel`);
+  }
+  await step("show logixview.L5X once more", 30_000, () => vscode.window.showTextDocument(doc));
+  const fbd = await step("open the FBD routine", 30_000, () =>
+    vscode.commands.executeCommand<Opened>("nautilus.logix.openRoutine", "Program:MainProgram/FlowLogic")
+  );
+  assert.match(fbd?.error ?? "", /not draw yet/, "an FBD routine says it is not drawn yet");
+}
+
 function nautilusDiagnostics(uri: vscode.Uri): vscode.Diagnostic[] {
   return vscode.languages.getDiagnostics(uri).filter((d) => d.source?.startsWith("nautilus"));
 }
@@ -186,6 +216,7 @@ export async function run(): Promise<void> {
       await exportLadderDiagram(folder.uri);
       await downloadWithLadderLibrary(cli.command, folder.uri);
       await addAgentsMd(folder.uri);
+      await openLogixRoutines(folder.uri);
     }
   } else if (expect === "missing") {
     assert.equal(cli.found, false, `nothing to find, but resolved ${cli.command}`);

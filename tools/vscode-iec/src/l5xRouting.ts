@@ -17,7 +17,9 @@ export function isL5X(pathOrUri: string | undefined): boolean {
 export function graphArgs(at?: string): string[] {
   // An L5X carries its own context — the whole controller is in the file —
   // so it needs no `at` for library resolution. Passing one would be read
-  // as a ROUTINE selector and silently select nothing.
-  if (isL5X(at)) return ["logix", "graph", "-"];
+  // as a ROUTINE selector and silently select nothing. Add-On Instruction
+  // logic is part of the project, so it is drawn too (-aois, before the
+  // positional: Go's flag parsing stops at the first one).
+  if (isL5X(at)) return ["logix", "graph", "-aois", "-"];
   return at ? ["ld", "graph", "-", at] : ["ld", "graph", "-"];
 }

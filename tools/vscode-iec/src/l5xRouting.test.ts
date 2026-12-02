@@ -18,7 +18,7 @@ test("isL5X recognises the export regardless of case", () => {
 });
 
 test("an L5X routes to `logix graph`, nautilus source to `ld graph`", () => {
-  assert.deepEqual(graphArgs("/w/DemoLine.L5X"), ["logix", "graph", "-"]);
+  assert.deepEqual(graphArgs("/w/DemoLine.L5X"), ["logix", "graph", "-aois", "-"]);
   assert.deepEqual(graphArgs("/w/main.ld"), ["ld", "graph", "-", "/w/main.ld"]);
 });
 
@@ -32,5 +32,7 @@ test("no path still graphs as nautilus ladder", () => {
 // controller from stdin, and a second argument there is a ROUTINE
 // selector, so passing the file path would silently select nothing.
 test("the L5X form never passes a path as a routine selector", () => {
-  assert.equal(graphArgs("/w/DemoLine.L5X").length, 3);
+  const args = graphArgs("/w/DemoLine.L5X");
+  assert.equal(args[args.length - 1], "-", "stdin must be the last argument: anything after it is a routine selector");
+  assert.ok(!args.some((a) => a.includes("DemoLine")), "the path must not appear");
 });
