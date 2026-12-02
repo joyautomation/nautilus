@@ -431,12 +431,21 @@ func (im *importer) manifest(f *plcopen.File, opts Options) {
 		}
 	}
 	exportTasks := 0
+	vendorData := len(f.AddData)
 	for _, c := range f.Configurations {
+		vendorData += len(c.AddData)
 		for _, r := range c.Resources {
 			exportTasks += len(r.Tasks)
+			vendorData += len(r.AddData)
 		}
 	}
-	if n == 0 && exportTasks == 0 && len(im.programFile) > 0 {
+	if n == 0 && exportTasks == 0 && vendorData > 0 && len(im.programFile) > 0 {
+		// CODESYS keeps its task configuration in vendor data this import
+		// does not read yet, so the tasks are unknown, not absent: nothing is
+		// scheduled, rather than running logic the original never ran.
+		im.p.note("", "task", "the export's task configuration is in vendor data this import does not read yet; add tasks by hand (see #713)")
+	}
+	if n == 0 && exportTasks == 0 && vendorData == 0 && len(im.programFile) > 0 {
 		// The export carries no task information at all, and a project with
 		// no task does not load: the programs run on a default scan, and the
 		// report says that is a guess. (An export WITH tasks that leaves a

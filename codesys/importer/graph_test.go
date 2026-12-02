@@ -326,3 +326,31 @@ func TestProgramNotInAnyTaskStaysUnscheduledWhenTheExportHasTasks(t *testing.T) 
 		t.Errorf("notes: %v", p.Notes)
 	}
 }
+
+// CODESYS may keep its tasks in vendor data. An export with no <task> but with
+// such data has UNKNOWN tasks: nothing gets the default scan.
+func TestTasksInVendorDataAreUnknownNotAbsent(t *testing.T) {
+	for name, where := range map[string]string{
+		"resource":      `<resource name="R"><addData><data name="u:tasks"><Tasks/></data></addData></resource>`,
+		"configuration": `<resource name="R"/><addData><data name="u:tasks"><Tasks/></data></addData>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := `<project xmlns="` + plcopen.Namespace + `" xmlns:xhtml="http://www.w3.org/1999/xhtml"><types><dataTypes/><pous>
+<pou name="A" pouType="program"><interface/><body><ST><xhtml:p>;</xhtml:p></ST></body></pou></pous></types>
+<instances><configurations><configuration name="C">` + where + `</configuration></configurations></instances></project>`
+			f, err := plcopen.Parse([]byte(doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, _ := Import(f, Options{})
+			m := string(p.Files["nautilus.yaml"])
+			if strings.Contains(m, "100ms") || !strings.Contains(m, "tasks: []") {
+				t.Errorf("a program was scheduled though the tasks are unknown:\n%s", m)
+			}
+			if !noteWith(p, "", "task", "the export's task configuration is in vendor data this import does not read yet; add tasks by hand (see #713)") ||
+				noteWith(p, "", "task", "all programs scheduled at 100 ms") {
+				t.Errorf("notes: %v", p.Notes)
+			}
+		})
+	}
+}
