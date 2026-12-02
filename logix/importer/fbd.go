@@ -1332,8 +1332,21 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 	for _, why := range fl.merged {
 		im.proj.note(fl.rt.sc.owner, -1, "layout-merged", why)
 	}
+	if n := len(fl.merged); n > 0 {
+		// The loss on disk, for whatever writes the routine back later (an
+		// online edit runs against the files, not this report): Logix
+		// writer metadata, which the compiler, the runtime and the drawing
+		// never read, and which an editor edit leaves where it is (it
+		// rewrites the @layout block alone).
+		out += fmt.Sprintf("%s %d wire(s) Studio drew on an element of their own are drawn here on another of the same tag (naut logix import report: layout-merged); writing this routine back would not give Studio's drawing *)\n", logixMergedMarker, n)
+	}
 	return []byte(out)
 }
+
+// logixMergedMarker opens the line an imported FBD routine carries when
+// RoutineResult.LayoutMerged is not 0: the Logix writer refuses a file
+// with it rather than write one box where Studio had two.
+const logixMergedMarker = "(* @logix-merged"
 
 // layoutBlock is the routine's drawing as a relative @layout block
 // (lang/fbd): each element at its sheet's own coordinates, so the editor
