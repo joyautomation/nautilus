@@ -1,0 +1,150 @@
+// The Logix tree is how a Logix programmer finds a routine, so it has to
+// hold every routine in every language — the view it replaces drew ladder
+// only, and a program written in FBD looked like one NOP rung.
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import {
+  Outline,
+  TreeNode,
+  buildTree,
+  drawable,
+  notDrawnMessage,
+  outlineArgs,
+  routineArgs,
+  routinePicks,
+  routineTitle,
+} from "./logixViewLogic";
+
+// What `naut logix graph --list lang/l5x/testdata/logixview.L5X` prints.
+const outline: Outline = {
+  controller: "ViewDemo",
+  tasks: [
+    { name: "MainTask", type: "CONTINUOUS", programs: ["MainProgram"] },
+    { name: "Fast", type: "PERIODIC", rateMs: 10, programs: ["aux"] },
+  ],
+  programs: [
+    {
+      name: "MainProgram",
+      main: "MainRoutine",
+      routines: [
+        { name: "FlowLogic", type: "FBD", ref: "Program:MainProgram/FlowLogic", line: 162 },
+        { name: "MainRoutine", type: "RLL", ref: "Program:MainProgram/MainRoutine", line: 150 },
+        { name: "Totals", type: "ST", ref: "Program:MainProgram/Totals", line: 204 },
+      ],
+    },
+    {
+      name: "Aux",
+      main: "Sequence",
+      routines: [
+        { name: "Sequence", type: "SFC", ref: "Program:Aux/Sequence", line: 240 },
+        { name: "Tally", type: "RLL", ref: "Program:Aux/Tally", line: 245 },
+      ],
+    },
+    { name: "Spare", main: "Main", disabled: true, routines: [{ name: "Main", type: "RLL", ref: "Program:Spare/Main", line: 258 }] },
+  ],
+  aois: [
+    {
+      name: "Scaler",
+      revision: "1.0",
+      routines: [
+        { name: "Logic", type: "RLL", ref: "AOI:Scaler/Logic", line: 42 },
+        { name: "Prescan", type: "ST", ref: "AOI:Scaler/Prescan", line: 59 },
+      ],
+      instances: [{ tag: "FlowScale" }, { tag: "TankScale", scope: "Program:MainProgram" }],
+    },
+  ],
+};
+
+function routinesUnder(nodes: TreeNode[]): string[] {
+  return nodes.flatMap((n) => (n.kind === "routine" ? [n.routine.ref] : routinesUnder(n.children)));
+}
+
+test("the tree lists every routine in every language, AOIs included", () => {
+  const refs = routinesUnder(buildTree(outline)).sort();
+  assert.deepEqual(refs, [
+    "AOI:Scaler/Logic",
+    "AOI:Scaler/Prescan",
+    "Program:Aux/Sequence",
+    "Program:Aux/Tally",
+    "Program:MainProgram/FlowLogic",
+    "Program:MainProgram/MainRoutine",
+    "Program:MainProgram/Totals",
+    "Program:Spare/Main",
+  ]);
+});
+
+test("tasks hold their programs in scan order; unscheduled programs and AOIs get folders", () => {
+  const tree = buildTree(outline);
+  assert.deepEqual(
+    tree.map((n) => n.label),
+    ["Tasks", "Unscheduled Programs", "Add-On Instructions"]
+  );
+  const tasks = tree[0].kind === "folder" ? tree[0].children : [];
+  assert.deepEqual(
+    tasks.map((t) => [t.label, t.kind === "task" ? t.description : "", t.kind === "task" ? t.children.map((p) => p.label) : []]),
+    [
+      ["MainTask", "Continuous", ["MainProgram"]],
+      // A task names its programs case-insensitively, as Logix does.
+      ["Fast", "Periodic, 10 ms", ["Aux"]],
+    ]
+  );
+  const spare = tree[1].kind === "folder" ? tree[1].children[0] : undefined;
+  assert.equal(spare?.label, "Spare");
+  assert.equal(spare?.kind === "program" ? spare.description : "", "disabled");
+  const aoi = tree[2].kind === "folder" ? tree[2].children[0] : undefined;
+  assert.equal(aoi?.kind === "aoi" ? aoi.description : "", "v1.0");
+});
+
+test("a program lists its main routine first and marks it", () => {
+  const tasks = buildTree(outline)[0];
+  const main = tasks.kind === "folder" && tasks.children[0].kind === "task" ? tasks.children[0].children[0] : undefined;
+  const rs = main && main.kind === "program" ? main.children : [];
+  assert.deepEqual(
+    rs.map((r) => (r.kind === "routine" ? [r.label, r.description, r.main] : [])),
+    [
+      ["MainRoutine", "RLL · main", true],
+      ["FlowLogic", "FBD · not drawn yet", false],
+      ["Totals", "ST · not drawn yet", false],
+    ]
+  );
+});
+
+test("no tasks and no AOIs: no empty folders", () => {
+  const tree = buildTree({ controller: "X", tasks: [], programs: [{ name: "P", routines: [] }], aois: [] });
+  assert.deepEqual(tree.map((n) => n.label), ["Unscheduled Programs"]);
+});
+
+test("the picker offers every routine, owner-qualified, saying what cannot be drawn", () => {
+  const picks = routinePicks(outline).map((p) => [p.label, p.description]);
+  assert.deepEqual(picks, [
+    ["MainProgram/FlowLogic", "FBD · not drawn yet"],
+    ["MainProgram/MainRoutine", "RLL"],
+    ["MainProgram/Totals", "ST · not drawn yet"],
+    ["Aux/Sequence", "SFC · not drawn yet"],
+    ["Aux/Tally", "RLL"],
+    ["Spare/Main", "RLL"],
+    ["AOI:Scaler/Logic", "RLL"],
+    ["AOI:Scaler/Prescan", "ST · not drawn yet"],
+  ]);
+});
+
+test("only ladder is drawn for now, whatever the case of the type", () => {
+  assert.equal(drawable("RLL"), true);
+  assert.equal(drawable("rll"), true);
+  for (const t of ["FBD", "ST", "SFC", ""]) assert.equal(drawable(t), false, t);
+  const r = outline.programs[0].routines[0];
+  assert.match(notDrawnMessage(r), /MainProgram\/FlowLogic is Function Block \(FBD\)/);
+});
+
+test("titles drop Program: but keep AOI:", () => {
+  assert.equal(routineTitle(outline.programs[0].routines[1]), "MainProgram/MainRoutine");
+  assert.equal(routineTitle(outline.aois[0].routines[0]), "AOI:Scaler/Logic");
+});
+
+// Go's flag package stops at the first positional: -aois after "-" would
+// be taken as the routine and the real ref as an extra argument.
+test("CLI arguments put flags before the positionals", () => {
+  assert.deepEqual(outlineArgs(), ["logix", "graph", "--list", "-"]);
+  assert.deepEqual(routineArgs("AOI:Scaler/Logic"), ["logix", "graph", "-aois", "-", "AOI:Scaler/Logic"]);
+});
