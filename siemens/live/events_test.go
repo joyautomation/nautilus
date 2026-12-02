@@ -313,9 +313,18 @@ func TestEventPressWhileItsClassIsUnreadIsDropped(t *testing.T) {
 	m := Manifest{Tags: append([]Tag(nil), eventTags.Tags...)}
 	m.Tags[0].ScanClass = "slow" // Reset
 	d := newDriver(t, url, cert, m, WithScanRate(100*time.Millisecond), WithScanClass("slow", 10*time.Second))
+	s.SetDelay(150 * time.Millisecond) // a loaded runner: each reply late
 	start(t, d)
 	waitUntil(t, "the hold", func() bool { return d.Health().WritesHeld == "the CPU is in STOP, not RUN" })
 	push(t, d, eventValues) // the baseline: undecided while in STOP
+	// The slow class's first round is due at start, not 10 s out: let it
+	// run in STOP (its next is then 10 s away) before RUN, or on a loaded
+	// machine it runs after RUN entry and is live, which is not this case.
+	waitUntil(t, "the slow class read once", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return classOf(t, d, "slow").live
+	})
 	s.SetMode("run")
 	waitUntil(t, "the hold over", func() bool { return d.Health().WritesHeld == "" })
 	waitUntil(t, "RUN entry asks for the outputs", d.OutputsWanted) // the runtime takes the ask
