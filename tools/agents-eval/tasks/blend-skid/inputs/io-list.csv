@@ -1,0 +1,26 @@
+Tag,Description,Equipment,Signal,Type,Range,Units,Module,Channel,Address,Notes
+StartPB,Batch start push button,Panel,DI,BOOL,,,Local:1 (1756-IB16),0,Local:1:I.Data.0,Momentary; TRUE while pressed
+HoldPB,Batch hold push button,Panel,DI,BOOL,,,Local:1 (1756-IB16),1,Local:1:I.Data.1,Momentary; TRUE while pressed
+AbortPB,Batch abort push button,Panel,DI,BOOL,,,Local:1 (1756-IB16),2,Local:1:I.Data.2,Momentary; TRUE while pressed
+AlarmReset,Alarm reset push button,Panel,DI,BOOL,,,Local:1 (1756-IB16),3,Local:1:I.Data.3,Momentary; TRUE while pressed
+ESTOP_OK,Emergency stop circuit healthy,Panel,DI,BOOL,,,Local:1 (1756-IB16),4,Local:1:I.Data.4,TRUE = no E-stop pressed
+LSL301,Tank low-level switch,TK301,DI,BOOL,,,Local:1 (1756-IB16),5,Local:1:I.Data.5,Contact opens on low level: TRUE = level above the low point
+LSHH301,Tank high-high level switch,TK301,DI,BOOL,,,Local:1 (1756-IB16),6,Local:1:I.Data.6,TRUE = level at high-high
+M321_Running,Agitator running feedback,M321,DI,BOOL,,,Local:1 (1756-IB16),7,Local:1:I.Data.7,Motor starter auxiliary contact
+P342_Running,Transfer pump running feedback,P342,DI,BOOL,,,Local:1 (1756-IB16),8,Local:1:I.Data.8,Motor starter auxiliary contact; display only
+XV311_Opened,Ingredient A inlet valve open limit,XV311,DI,BOOL,,,Local:1 (1756-IB16),9,Local:1:I.Data.9,Limit switch; display only
+XV312_Opened,Ingredient B inlet valve open limit,XV312,DI,BOOL,,,Local:1 (1756-IB16),10,Local:1:I.Data.10,Limit switch; display only
+XV341_Opened,Drain valve open limit,XV341,DI,BOOL,,,Local:1 (1756-IB16),11,Local:1:I.Data.11,Limit switch; display only
+XV311_Cmd,Ingredient A inlet valve command,XV311,DO,BOOL,,,Local:2 (1756-OB16E),0,Local:2:O.Data.0,TRUE = open
+XV312_Cmd,Ingredient B inlet valve command,XV312,DO,BOOL,,,Local:2 (1756-OB16E),1,Local:2:O.Data.1,TRUE = open
+M321_Cmd,Agitator run command,M321,DO,BOOL,,,Local:2 (1756-OB16E),2,Local:2:O.Data.2,
+XV341_Cmd,Drain valve command,XV341,DO,BOOL,,,Local:2 (1756-OB16E),3,Local:2:O.Data.3,TRUE = open
+P342_Cmd,Transfer pump run command,P342,DO,BOOL,,,Local:2 (1756-OB16E),4,Local:2:O.Data.4,
+XA301,Skid alarm beacon,Panel,DO,BOOL,,,Local:2 (1756-OB16E),5,Local:2:O.Data.5,
+LT301,Tank level,TK301,AI,REAL,0-100,%,Local:3 (1756-IF8),0,Local:3:I.Ch0Data,4-20 mA; card scales to percent
+TT302,Tank temperature,TK301,AI,REAL,32-250,degF,Local:3 (1756-IF8),1,Local:3:I.Ch1Data,4-20 mA; card scales to degF
+FT311,Ingredient A flow,XV311,AI,REAL,0-200,gpm,Local:3 (1756-IF8),2,Local:3:I.Ch2Data,4-20 mA; card scales to gpm
+FT312,Ingredient B flow,XV312,AI,REAL,0-200,gpm,Local:3 (1756-IF8),3,Local:3:I.Ch3Data,4-20 mA; card scales to gpm
+FT341,Transfer flow,P342,AI,REAL,0-300,gpm,Local:3 (1756-IF8),4,Local:3:I.Ch4Data,4-20 mA; card scales to gpm; display only
+PT331,Steam header pressure,TCV331,AI,REAL,0-100,psi,Local:3 (1756-IF8),5,Local:3:I.Ch5Data,4-20 mA; card scales to psi; display only
+TCV331_Out,Jacket steam valve position,TCV331,AO,REAL,0-100,%,Local:4 (1756-OF8),0,Local:4:O.Ch0Data,4-20 mA; card scales from percent

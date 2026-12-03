@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -55,13 +56,43 @@ func TestWarningID(t *testing.T) {
 	}
 }
 
+func TestRequirements(t *testing.T) {
+	for name, want := range map[string][]string{
+		"R5.2 R9 Auto pumps stay stopped": {"R5.2", "R9"},
+		"R1.1 a pump in Off":              {"R1.1"},
+		"a test with no ID":               nil,
+		"R3 then R4 later in the name":    {"R3"},
+		"Rx is not an ID":                 nil,
+	} {
+		if got := RequirementIDs(name); !reflect.DeepEqual(got, want) {
+			t.Errorf("RequirementIDs(%q) = %v, want %v", name, got, want)
+		}
+	}
+	got := Requirements(TestResult{
+		Names:    []string{"R1 a", "R1 R2 b", "R2 c", "untagged"},
+		Failures: []string{"R1 R2 b"},
+	})
+	want := map[string]ReqResult{"R1": {Passed: 1, Total: 2}, "R2": {Passed: 1, Total: 2}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Requirements = %v, want %v", got, want)
+	}
+	if Requirements(TestResult{Names: []string{"plain"}}) != nil {
+		t.Error("a suite with no IDs should give nil")
+	}
+	ids := []string{"R10", "R2.1", "R2", "R1.10", "R1.2"}
+	sort.Slice(ids, func(i, j int) bool { return reqLess(ids[i], ids[j]) })
+	if want := []string{"R1.2", "R1.10", "R2", "R2.1", "R10"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("reqLess order %v, want %v", ids, want)
+	}
+}
+
 func TestParseTestJSON(t *testing.T) {
 	out := `{"suite":"h_test.yaml","name":"a","line":3,"passed":true,"scans":5,"elapsedMs":500}
 {"suite":"h_test.yaml","name":"b","line":9,"passed":false,"scans":5,"failure":{"step":1},"elapsedMs":500}
 not json
 `
 	r := ParseTestJSON(out)
-	if r.Total != 2 || r.Passed != 1 || !reflect.DeepEqual(r.Failures, []string{"b"}) {
+	if r.Total != 2 || r.Passed != 1 || !reflect.DeepEqual(r.Failures, []string{"b"}) || !reflect.DeepEqual(r.Names, []string{"a", "b"}) {
 		t.Errorf("got %+v", r)
 	}
 }
@@ -128,6 +159,12 @@ func TestScoreReferencesAndMutants(t *testing.T) {
 		{"batch whose transitions test a step number", "batch-sfc", "batch.sfc",
 			"TRANSITION t_start FROM Idle TO Fill := StartPB;", "TRANSITION t_start FROM Idle TO Fill := StartPB OR BatchCount = 99;\n  END_TRANSITION\n  TRANSITION t_odd FROM Idle TO Fill := BatchCount = 98;",
 			Verdict{Correct: true, Clean: true}},
+		{"booster without lead alternation", "booster-station", "duty.ld",
+			"-AnyAutoRun { LeadPump := 3 - LeadPump }", "-AnyAutoRun { LeadPump := LeadPump }",
+			Verdict{Clean: true, Structured: true}},
+		{"booster pump in Hand stopped by the pressure trips", "booster-station", "lib/pump.ld",
+			"Hand /Auto EstopOk", "Hand /Auto EstopOk Auto",
+			Verdict{Clean: true, Structured: true}},
 		{"motor with a check warning", "motor-seal-in", "nautilus.yaml",
 			"  - program: motor.ld", "  - name: motor\n    program: motor.ld",
 			Verdict{Correct: true, Structured: true}},

@@ -74,6 +74,32 @@ cleanly until an `ANTHROPIC_API_KEY` repository secret exists. See
 | `batch-sfc` | SFC | intermediate | fill / mix 30 s / drain, a 60 s fill timeout, abort paths, counting completed batches only |
 | `totalizer-st` | ST | beginner | edge counting, a dose, a grand total (the control: ST has no diagram rules) |
 
+### Plant tasks (#1707)
+
+A plant task gives what a customer hands over, not an assignment: a control
+narrative with numbered requirements and an I/O list (CSV), in
+`tasks/<id>/inputs/`, which the harness copies into the project's `docs/`
+before the agent starts. `spec.md` only points at them and names the target.
+`task.yaml` marks it `plant: true` and may set:
+
+| key | what |
+| --- | --- |
+| `languages` | may be empty: the narrative does not name one, the agent picks per AGENTS.md |
+| `target` | `logix` or `siemens`: the scorer runs `naut check -target <t>` instead of `naut check` (a superset) |
+| `timeout`, `budget-usd` | replace `-timeout` and `-budget` for this task's trials (a plant takes longer than a rung); `-stop-after-usd` still caps the run |
+
+Hidden test names start with the requirement IDs they cover (`R5.2 R9 Auto
+pumps stay stopped …`; the shape is `R<n>` or `R<n>.<m>`, the one part 3's
+requirements file will use, docs/design/io-list.md §13). The report adds a
+table per plant task: hidden tests passed per requirement and condition,
+summed over the trials, so a plant that mostly works does not read as 0%.
+Good stays all-or-nothing.
+
+| task | target | what it exercises |
+| --- | --- | --- |
+| `booster-station` | nautilus | duplex VFD booster station: Hand-Off-Auto, a PI pressure loop with clamps, lead/lag with alternation, low suction and high discharge trips, fail-to-run, E-stop, a beacon; 19 I/O, 25 hidden tests over 18 requirements |
+| `blend-skid` | logix | two-ingredient blend and heat: a dosed batch sequence with hold/resume/abort, totalizers, a PI steam loop, interlocks, agitator fail-to-run; 25 I/O as alias tags on a 1756 rack, 33 hidden tests. `inputs/hardware.L5X` is synthetic (slots 1-4, no module configuration): it is there for `logix/io-module`, not for a download. The Logix subset has no SFC and no FBD `PID` today, so the reference is ST and a hand-built PI; an agent that follows AGENTS.md's SFC/PID advice fails the target check, which is part of what the task measures |
+
 The hidden tests check behaviour through tags only, so any correct design
 passes: every test states the inputs it relies on (an agent's `init:`
 choice for `StopPB` does not decide the verdict), time checks sit at least

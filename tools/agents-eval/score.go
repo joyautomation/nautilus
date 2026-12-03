@@ -43,14 +43,70 @@ type TestResult struct {
 	Passed   int      `json:"passed"`
 	Failures []string `json:"failures,omitempty"` // failing test names
 	Error    string   `json:"error,omitempty"`    // compile/load failure, no tests ran
+	// Names are every test that ran, in order. A plant task's hidden test
+	// names start with the requirement IDs they cover (Requirements).
+	Names []string `json:"names,omitempty"`
+}
+
+// ReqResult is how one requirement's hidden tests went.
+type ReqResult struct {
+	Passed int `json:"passed"`
+	Total  int `json:"total"`
+}
+
+// reqID is a requirement ID as the narratives and part 3's requirements
+// file write it: R3, R3.2 (docs/design/io-list.md §13).
+var reqID = regexp.MustCompile(`^R[0-9]+(\.[0-9]+)*$`)
+
+// RequirementIDs returns the requirement IDs a test name starts with:
+// "R5.2 R9 Auto pumps stay stopped" covers R5.2 and R9.
+func RequirementIDs(name string) []string {
+	var ids []string
+	for _, f := range strings.Fields(name) {
+		if !reqID.MatchString(f) {
+			break
+		}
+		ids = append(ids, f)
+	}
+	return ids
+}
+
+// Requirements groups a run's tests by the requirement IDs their names
+// start with. A test that names two requirements counts for both; a test
+// that names none is not counted. Nil when no test names one.
+func Requirements(t TestResult) map[string]ReqResult {
+	failed := map[string]bool{}
+	for _, f := range t.Failures {
+		failed[f] = true
+	}
+	var out map[string]ReqResult
+	for _, n := range t.Names {
+		for _, id := range RequirementIDs(n) {
+			if out == nil {
+				out = map[string]ReqResult{}
+			}
+			r := out[id]
+			r.Total++
+			if !failed[n] {
+				r.Passed++
+			}
+			out[id] = r
+		}
+	}
+	return out
 }
 
 // Score is everything the scorer measured about one finished project.
 type Score struct {
-	Task             string          `json:"task"`
-	Compiles         bool            `json:"compiles"`
-	Check            CheckResult     `json:"check"`
-	Hidden           TestResult      `json:"hidden"`
+	Task     string      `json:"task"`
+	Compiles bool        `json:"compiles"`
+	Check    CheckResult `json:"check"`
+	Hidden   TestResult  `json:"hidden"`
+	// Requirements: the hidden tests grouped by requirement ID (plant
+	// tasks; nil for a task whose test names carry no IDs).
+	Requirements map[string]ReqResult `json:"requirements,omitempty"`
+	// Target is the deploy target `naut check` was run against, if any.
+	Target           string          `json:"target,omitempty"`
 	AgentTests       TestResult      `json:"agentTests"`
 	AgentTestFiles   int             `json:"agentTestFiles"` // *_test.yaml the agent added
 	TaskLanguages    []string        `json:"taskLanguages"`  // languages of the manifest's task programs
@@ -75,7 +131,14 @@ type Scorer struct {
 func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	sc := &Score{Task: task.ID}
 
-	out, code, err := s.naut(dir, "check")
+	// With a target, `naut check -target` is the whole check: it runs every
+	// rule `naut check` does and the target writer's on top.
+	checkArgs := []string{"check"}
+	if task.Target != "" {
+		checkArgs = append(checkArgs, "-target", task.Target)
+		sc.Target = task.Target
+	}
+	out, code, err := s.naut(dir, checkArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +189,7 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 		return nil, err
 	}
 	sc.Hidden = s.runTests(scratch)
+	sc.Requirements = Requirements(sc.Hidden)
 
 	if sc.Metrics, err = MeasureProject(dir); err != nil {
 		return nil, err
@@ -322,6 +386,7 @@ func ParseTestJSON(out string) TestResult {
 			continue
 		}
 		r.Total++
+		r.Names = append(r.Names, ev.Name)
 		if ev.Passed {
 			r.Passed++
 		} else {
