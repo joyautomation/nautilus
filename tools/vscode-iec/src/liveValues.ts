@@ -36,7 +36,8 @@ import {
   typedWriteHint,
   scanFbRegions,
   scanIdentifiers,
-  scanInstanceDecls,
+  findInstances,
+  tagFileTypes,
   cursorWritable,
   pillWritable,
 } from "./scan";
@@ -984,9 +985,10 @@ export class LiveValues implements vscode.Disposable {
       } catch {
         continue;
       }
+      const tags = await projectTagTypes(root);
       for (const type of types) {
         const key = type.toLowerCase();
-        const found = scanInstanceDecls(sources, type);
+        const found = findInstances(sources, type, tags);
         const prev = this.candidates.get(key) ?? [];
         if (found.join("|") !== prev.join("|")) changed = true;
         this.candidates.set(key, found);
@@ -1173,4 +1175,35 @@ function enumPillDecoration(): vscode.TextEditorDecorationType {
         "none; border-radius: 5px; padding: 0px 5px; font-size: 0.85em; vertical-align: baseline;",
     },
   });
+}
+
+/** The project's tags that have a type: (the manifest's tags: and every
+ * tag file under tags/), for the instance picker: a tag typed as a block
+ * is a global instance of it (#1668). Unreadable files add nothing. */
+async function projectTagTypes(root: vscode.Uri): Promise<{ name: string; type: string }[]> {
+  const read = async (uri: vscode.Uri): Promise<string | undefined> => {
+    const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    if (open) return open.getText();
+    try {
+      return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+    } catch {
+      return undefined;
+    }
+  };
+  const out: { name: string; type: string }[] = [];
+  const manifest = await read(vscode.Uri.joinPath(root, "nautilus.yaml"));
+  if (manifest !== undefined) out.push(...tagFileTypes(manifest, true));
+  const dir = vscode.Uri.joinPath(root, "tags");
+  let entries: [string, vscode.FileType][] = [];
+  try {
+    entries = await vscode.workspace.fs.readDirectory(dir);
+  } catch {
+    entries = [];
+  }
+  for (const [name, kind] of entries.sort(([a], [b]) => a.localeCompare(b))) {
+    if (kind !== vscode.FileType.File || !/\.ya?ml$/i.test(name)) continue;
+    const text = await read(vscode.Uri.joinPath(dir, name));
+    if (text !== undefined) out.push(...tagFileTypes(text));
+  }
+  return out;
 }

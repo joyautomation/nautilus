@@ -23,3 +23,24 @@ export function graphArgs(at?: string): string[] {
   if (isL5X(at)) return ["logix", "graph", "-aois", "-"];
   return at ? ["ld", "graph", "-", at] : ["ld", "graph", "-"];
 }
+
+/** What `naut logix graph` answered for an export with no ladder routine
+ * to draw: "no-ladder", with how many routines in other languages it holds
+ * and the message naming them (lang/l5x NoLadderError). */
+export type GraphAnswer = { error?: string; kind?: string; routines?: number };
+
+/** The one-line note, or undefined, for an L5X opened in the ladder view
+ * that has nothing to draw as ladder. Such a file opens as text instead of
+ * as a red error: the I/O-only hardware.L5X `naut logix import --project`
+ * writes (the controller and its modules, no routines) is the common one,
+ * and an export of FBD/ST/SFC routines only is the other; its routines open
+ * from the Logix outline. */
+export function noLadderNote(answer: GraphAnswer, fileName: string): string | undefined {
+  if (answer.kind !== "no-ladder") return undefined;
+  if (!answer.routines) {
+    return `nautilus: ${fileName} is a hardware configuration (the controller and its I/O modules, no routines): ` +
+      "in a nautilus project it is target.logix's hardware, edited in Studio 5000. Opened as text.";
+  }
+  const why = (answer.error ?? "").replace(/^l5x:\s*/, "");
+  return `nautilus: ${fileName}: ${why}. Opened as text.`;
+}
