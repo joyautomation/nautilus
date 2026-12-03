@@ -288,7 +288,7 @@ func TestControllerAOIInstanceIsTypedWithItsInit(t *testing.T) {
 		t.Fatalf("no Spare tag:\n%s", y)
 	}
 	line := y[i : i+strings.Index(y[i:], "\n")]
-	for _, want := range []string{"type: Gainer", "Gain: 100", "Count: 0"} {
+	for _, want := range []string{"role: state", "type: Gainer", "Gain: 100", "Count: 0"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("Spare entry %q lacks %q", line, want)
 		}

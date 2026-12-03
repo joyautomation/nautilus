@@ -221,6 +221,8 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			if a := im.aois[strings.ToLower(src.DataType)]; a != nil && t.Type == l5x.Ident(a.Name) {
 				// The instance's configuration: what differs from the
 				// parameters' defaults, as the writer's init: reads it.
+				// A tag holds a block instance only as role: state.
+				t.Role = "state"
 				_, _, vals := aoiCarried(a, src.Value, im, false)
 				t.Init = map[string]any{}
 				for k, v := range vals {
