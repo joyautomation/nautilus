@@ -1607,6 +1607,13 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	if f.ext && f.tag != nil {
 		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
 	}
+	if f.ext && rt.sc.ctrl != nil {
+		// A controller-scoped instance a call declares is the program's
+		// in nautilus and written back at controller scope, as
+		// declareFound does (#371): one declaration, no tag-file entry.
+		d.Comment = strings.TrimSpace(movedComment + d.Comment)
+		rt.im.movedInstance(f)
+	}
 	if f.tag != nil {
 		// The call binds every Input, so only what the call leaves at its
 		// stored value (the Outputs) is carried.
