@@ -107,3 +107,19 @@ func TestAllowIsNotWrittenToLogix(t *testing.T) {
 		t.Errorf("the pragma is in the L5X")
 	}
 }
+
+// A project's check: disable: (Options.Quiet) switches the FBD warning off
+// on a write too; an error named there switches nothing off.
+func TestQuietSwitchesOffAnFBDWarning(t *testing.T) {
+	for quiet, want := range map[string]int{"logix/init-unwritten": 0, "logix/fbd": 1, "": 1} {
+		var written []string
+		_, diags, err := writer.WriteRoutine("P.fbd", aoiInitSrc(""), writer.Options{Controller: "C", Program: "P", Routine: "Main",
+			Quiet: map[string]bool{quiet: true}, Warn: func(s string) { written = append(written, s) }})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(err, diags)
+		}
+		if len(written) != want {
+			t.Errorf("Quiet %q: warnings %q, want %d", quiet, written, want)
+		}
+	}
+}

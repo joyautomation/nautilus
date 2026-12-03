@@ -385,8 +385,8 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				ccancel()
 				sess = nil
 			}
-			if w := writer.LocalModuleWarning(fresh.target.Processor); w != "" {
-				logf("warning: %s", w)
+			if w := writer.LocalModuleWarning(fresh.target.Processor); w != "" && !fresh.target.Quiet[writer.LocalModuleRule] {
+				logf("warning: %s [%s]", w, writer.LocalModuleRule)
 			}
 			o := dopts
 			o.Target, o.Mode, o.ProgramMode, o.ResetValues = fresh.target, deploy.Download, do.ProgramMode, do.ResetValues

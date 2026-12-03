@@ -91,6 +91,9 @@ type Target struct {
 	// Hardware is the project's I/O configuration (writer.Options.Hardware);
 	// nil writes the controller's Local module only.
 	Hardware *writer.Hardware
+	// Quiet is the Logix warning rules the project switches off
+	// (nautilus.yaml check: disable:); writer.Options.Quiet.
+	Quiet map[string]bool
 	// Language is the program's language, "ld" (default) or "st".
 	Language string
 }
@@ -268,7 +271,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
-		Channels: t.Channels, Messages: t.Messages,
+		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 		Warn: func(w string) { // once each: the partial writes below warn again
 			if !slices.Contains(rep.Warnings, w) {
 				rep.Warnings = append(rep.Warnings, w)

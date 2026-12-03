@@ -713,6 +713,8 @@ func runLogixWrite(args []string) int {
 				fmt.Fprintf(os.Stderr, "naut logix write: %s: %v\n", filepath.Join(dir, project.ManifestName), err)
 				return 2
 			}
+			// The Logix warnings the project switches off (check: disable:).
+			opts.Quiet = m.Check.TargetDisabled("logix")
 			// Where a READ or WRITE points, for any program of the project.
 			opts.Channels = writerChannels(m.Channels)
 			if m.Target != nil && m.Target.Logix != nil {
@@ -751,8 +753,8 @@ func runLogixWrite(args []string) int {
 		}
 	}
 	opts.MajorRev, opts.MinorRev, _ = strings.Cut(*revision, ".")
-	if w := writer.LocalModuleWarning(opts.ProcessorType); w != "" && opts.Hardware == nil {
-		fmt.Fprintln(os.Stderr, "naut logix write: warning:", w)
+	if w := writer.LocalModuleWarning(opts.ProcessorType); w != "" && opts.Hardware == nil && !opts.Quiet[writer.LocalModuleRule] {
+		fmt.Fprintf(os.Stderr, "naut logix write: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	opts.Warn = func(w string) { fmt.Fprintln(os.Stderr, "naut logix write: warning:", w) }
 	doc, diags, err := writer.WriteProgram(path, string(raw), opts)

@@ -12,14 +12,32 @@ package writer
 // up at SDK import or build instead of here, the fix is a new row in this
 // table, not a workaround (§7a, "errors surface late").
 const (
-	ruleFunctionBlock  = "logix/function-block"  // user FUNCTION_BLOCK defined in the file
-	ruleVarSection     = "logix/var-section"     // VAR_INPUT & co. in a program
-	ruleType           = "logix/type"            // a type with no v1 mapping
-	ruleTime           = "logix/time"            // TIME outside a timer preset
-	ruleArrayShape     = "logix/array-shape"     // lower bound, dimensions, BOOL×32
-	ruleArrayInit      = "logix/array-init"      // array initializer
-	ruleInit           = "logix/init"            // unreadable initial value
-	ruleInitUnwritten  = "logix/init-unwritten"  // a warning: an initial value the writer does not write yet
+	ruleFunctionBlock = "logix/function-block" // user FUNCTION_BLOCK defined in the file
+	ruleVarSection    = "logix/var-section"    // VAR_INPUT & co. in a program
+	ruleType          = "logix/type"           // a type with no v1 mapping
+	ruleTime          = "logix/time"           // TIME outside a timer preset
+	ruleArrayShape    = "logix/array-shape"    // lower bound, dimensions, BOOL×32
+	ruleArrayInit     = "logix/array-init"     // array initializer
+	ruleInit          = "logix/init"           // unreadable initial value
+	ruleInitUnwritten = "logix/init-unwritten" // a warning: an initial value the writer does not write yet
+)
+
+// The Logix target's warning rules a project or a POU can switch off
+// (warningRules): `check: disable: [logix/local-module]` in nautilus.yaml,
+// or `(* @allow logix/pair-state: reason *)` in a POU header.
+const (
+	// PairStateRule: a program reads a nautilus pair's state, a constant
+	// on this target (PairStateWarning).
+	PairStateRule = "logix/pair-state"
+	// LocalModuleRule: the processor's own Local module is not known
+	// (LocalModuleWarning).
+	LocalModuleRule = "logix/local-module"
+	// RestartRule: members nautilus starts over on a restart keep their
+	// values on Logix (naut check).
+	RestartRule = "logix/restart"
+)
+
+const (
 	ruleName           = "logix/name"            // Logix tag naming limits
 	ruleFB             = "logix/fb"              // a block the v1 subset lacks
 	ruleFBPin          = "logix/fb-pin"          // a pin binding with no mapping
@@ -42,6 +60,7 @@ const (
 // Rules lists every rule with a one-line description, for documentation
 // and for the check command's --list-rules.
 var Rules = []struct{ ID, Description string }{
+	{ruleFBD, "an FBD construct a Logix FBD routine has a form for (no output binding or ENO, an instance called once, a block Logix FBD has), and a drawing the writer can give back (@logix-merged, @own-boxes)"},
 	{ruleFunctionBlock, "user FUNCTIONs have no Logix form (inline them); a FUNCTION_BLOCK becomes an Add-On Instruction, which cannot reach a controller tag"},
 	{ruleVarSection, "a program's VAR and VAR_EXTERNAL map to Logix tags; a program takes no parameters"},
 	{ruleType, "the types are BOOL, SINT, INT, DINT, REAL, LREAL, TON, TOF, CTU, library STRUCTs (UDTs), enumerations (DINT, members as their values) and user blocks (AOIs); an AOI takes structures and arrays only as VAR_IN_OUT"},
@@ -49,6 +68,9 @@ var Rules = []struct{ ID, Description string }{
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
 	{ruleArrayInit, "array initializers are not in the v1 subset"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
+	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
+	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
+	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
 	{ruleInitUnwritten, "a warning: an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults; `(* @allow logix/init-unwritten: reason *)` switches it off"},
 	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},

@@ -66,6 +66,10 @@ type Options struct {
 	// purpose but differently from nautilus, for the CLI to print. Never a
 	// refusal (those are Diags).
 	Warn func(string)
+	// Quiet is the warning rules the project switches off (nautilus.yaml
+	// check: disable:, lower-case IDs). Warn is not called for them.
+	// Another rule named here (an error) is not switched off.
+	Quiet map[string]bool
 	// Controller is the Logix controller (project) name. Default: the
 	// nautilus PROGRAM name.
 	Controller string
@@ -362,6 +366,11 @@ type lowered struct {
 	model *ld.Model
 	opts  Options
 	diags []Diag
+	// allows: the @allow pragmas that switch a Logix warning off.
+	allows []lint.TargetAllow
+	// warns: the warnings written (pairStateUsed), for naut check and the
+	// editor (CheckProgramWarnings); Options.Warn gets them as they come.
+	warns []Diag
 	// pairWarned: the pair-state warning went out (PairStateWarning).
 	pairWarned bool
 
@@ -984,9 +993,17 @@ func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []D
 		}
 		return w.diags, w.warns, nil
 	}
+	if Language(path) == "st" {
+		lw, err := lowerST(src, Options{Libs: libs})
+		if err != nil {
+			return nil, nil, err
+		}
+		_, notes := logixAllows(src)
+		return lw.diags, append(notes, lw.warns...), nil
+	}
 	diags, err = CheckProgram(path, src, libs...)
-	// No ladder or ST rule warns yet; a pragma that names one of the
-	// target's errors, or no rule, still says so.
+	// No ladder rule warns yet; a pragma that names one of the target's
+	// errors, or no rule, still says so.
 	_, warnings = logixAllows(src)
 	return diags, warnings, err
 }

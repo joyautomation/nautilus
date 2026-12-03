@@ -804,9 +804,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "logix/init-unwritten", "logix/local-module", "logix/pair-state", "logix/restart"]
           },
-          "description": "Rule IDs not reported in this project."
+          "description": "Rule IDs not reported in this project: structure rules, and a deploy target's warnings (logix/...). A target's errors are never switched off."
         },
         "max-series": {
           "type": "integer",

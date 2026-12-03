@@ -106,6 +106,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		return nil, fmt.Errorf("logix writer: source declares no PROGRAM")
 	}
 	opts = opts.withDefaults(prog.Name)
+	allows, _ := logixAllows(src)
 	m := &ld.Model{Name: prog.Name}
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
@@ -116,7 +117,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 			m.Vars = append(m.Vars, ld.VarDecl{Name: v.Name, Type: v.Datatype, Init: init, Section: vb.Kind, Line: v.Pos.Line})
 		}
 	}
-	lw := &lowered{model: m, opts: opts, vars: map[string]ld.VarDecl{},
+	lw := &lowered{model: m, opts: opts, allows: allows, vars: map[string]ld.VarDecl{},
 		presetVars: map[string]bool{}, genNames: map[string]bool{}, st: true, aois: map[string]*aoiDef{}, src: src,
 		clocks: map[string]bool{}, clockUsed: map[string]bool{}}
 	if len(prog.FBDecls) > 0 || len(prog.TypeDecls) > 0 {
@@ -573,7 +574,7 @@ func (w *stWriter) callExpr(c *st.CallExpr) string {
 		// takeovers. (A Logix redundancy system's own status is in its
 		// redundancy module, which nautilus does not map.) Logic gated on
 		// it is dead code here: a warning says so.
-		w.lw.pairStateUsed()
+		w.lw.pairStateUsed(w.line)
 		return "0"
 	case stFuncs[name]:
 		return name + "(" + strings.Join(args, ", ") + ")"
