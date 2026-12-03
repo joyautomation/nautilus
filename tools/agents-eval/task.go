@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -16,14 +18,42 @@ import (
 //	task.yaml         title, level, required languages
 //	hidden_test.yaml  acceptance tests the agent never sees
 //	reference/        a known-good solution (scored Good by the unit tests)
+//	inputs/           plant tasks only: the customer's documents, copied
+//	                  into the project's docs/ before the agent starts
 type Task struct {
-	ID         string   `yaml:"-"`
-	Title      string   `yaml:"title"`
-	Level      string   `yaml:"level"`
-	Languages  []string `yaml:"languages"`
+	ID        string   `yaml:"-"`
+	Title     string   `yaml:"title"`
+	Level     string   `yaml:"level"`
+	Languages []string `yaml:"languages"`
+	// Plant marks a plant-sized task (#1707): a narrative and an I/O list
+	// in, any languages the agent picks (Languages may be empty), hidden
+	// tests named by requirement ID.
+	Plant bool `yaml:"plant"`
+	// Target is the deploy target the task asks for ("logix", "siemens");
+	// the scorer then also runs `naut check -target <t>`. Empty: nautilus.
+	Target string `yaml:"target"`
+	// Timeout and BudgetUSD, when set, replace the run's -timeout and
+	// -budget for this task's trials: a plant takes longer than a rung.
+	Timeout    Duration `yaml:"timeout"`
+	BudgetUSD  float64  `yaml:"budget-usd"`
 	Spec       string   `yaml:"-"`
 	HiddenTest []byte   `yaml:"-"`
 	Dir        string   `yaml:"-"`
+	// Inputs is the inputs/ directory, or "" when the task has none.
+	Inputs string `yaml:"-"`
+}
+
+// Duration is a time.Duration spelled "30m" in YAML.
+type Duration time.Duration
+
+// UnmarshalYAML reads a Go duration string.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := time.ParseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*d = Duration(v)
+	return nil
 }
 
 // LoadTasks reads every task under dir, sorted by id. only, when not
@@ -70,7 +100,9 @@ func LoadTask(dir string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := yaml.Unmarshal(raw, t); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(t); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.ID, err)
 	}
 	spec, err := os.ReadFile(filepath.Join(dir, "spec.md"))
@@ -81,8 +113,19 @@ func LoadTask(dir string) (*Task, error) {
 	if t.HiddenTest, err = os.ReadFile(filepath.Join(dir, "hidden_test.yaml")); err != nil {
 		return nil, err
 	}
-	if len(t.Languages) == 0 {
+	if len(t.Languages) == 0 && !t.Plant {
 		return nil, fmt.Errorf("%s: task.yaml names no languages", t.ID)
+	}
+	switch t.Target {
+	case "", "logix", "siemens":
+	default:
+		return nil, fmt.Errorf("%s: target %q: want logix or siemens", t.ID, t.Target)
+	}
+	in := filepath.Join(dir, "inputs")
+	if fi, err := os.Stat(in); err == nil && fi.IsDir() {
+		t.Inputs = in
+	} else if t.Plant {
+		return nil, fmt.Errorf("%s: a plant task needs an inputs/ directory", t.ID)
 	}
 	return t, nil
 }

@@ -1,0 +1,64 @@
+name: booster-station-reference
+
+tasks:
+  - program: duty.ld
+    scan: 100ms
+  - name: speed
+    program: speed.fbd
+    scan: 100ms
+
+tags:
+  # Field I/O (io-list.csv)
+  - { name: PT101,         role: input,  type: REAL, init: 50.0,  unit: psi, desc: "Suction header pressure (PT-101)" }
+  - { name: PT102,         role: input,  type: REAL, init: 80.0,  unit: psi, desc: "Discharge header pressure (PT-102)" }
+  - { name: FIT103,        role: input,  type: REAL, init: 0.0,   unit: gpm, desc: "Discharge flow (FIT-103), display only" }
+  - { name: PSL104,        role: input,  type: BOOL, init: true,  desc: "Suction low-pressure switch, TRUE = healthy (PSL-104)" }
+  - { name: ESTOP_OK,      role: input,  type: BOOL, init: true,  desc: "Emergency stop circuit healthy" }
+  - { name: P201_Auto,     role: input,  type: BOOL, init: false, desc: "P-201 selector in Auto" }
+  - { name: P201_Hand,     role: input,  type: BOOL, init: false, desc: "P-201 selector in Hand" }
+  - { name: P201_Running,  role: input,  type: BOOL, init: false, desc: "P-201 VFD running relay" }
+  - { name: P201_Fault,    role: input,  type: BOOL, init: false, desc: "P-201 VFD fault relay" }
+  - { name: P202_Auto,     role: input,  type: BOOL, init: false, desc: "P-202 selector in Auto" }
+  - { name: P202_Hand,     role: input,  type: BOOL, init: false, desc: "P-202 selector in Hand" }
+  - { name: P202_Running,  role: input,  type: BOOL, init: false, desc: "P-202 VFD running relay" }
+  - { name: P202_Fault,    role: input,  type: BOOL, init: false, desc: "P-202 VFD fault relay" }
+  - { name: AlarmReset,    role: input,  type: BOOL, init: false, desc: "Alarm reset push button" }
+  - { name: P201_RunCmd,   role: output, type: BOOL, init: false, desc: "P-201 VFD run command" }
+  - { name: P202_RunCmd,   role: output, type: BOOL, init: false, desc: "P-202 VFD run command" }
+  - { name: XA105,         role: output, type: BOOL, init: false, desc: "Station alarm beacon (XA-105)" }
+  - { name: P201_SpeedRef, role: output, type: REAL, init: 0.0, unit: Hz, desc: "P-201 VFD speed reference" }
+  - { name: P202_SpeedRef, role: output, type: REAL, init: 0.0, unit: Hz, desc: "P-202 VFD speed reference" }
+
+  # Operator interface (narrative §6)
+  - { name: StationEnable,     role: setpoint, type: BOOL, init: true,  desc: "Station enabled for automatic duty" }
+  - { name: DischargeSP,       role: setpoint, type: REAL, init: 80.0,  unit: psi, desc: "Discharge pressure setpoint" }
+  - { name: HandSpeedSP,       role: setpoint, type: REAL, init: 45.0,  unit: Hz,  desc: "Speed of a pump in Hand" }
+  - { name: LowSuctionSP,      role: setpoint, type: REAL, init: 20.0,  unit: psi, desc: "Low suction trip" }
+  - { name: LowSuctionResetSP, role: setpoint, type: REAL, init: 30.0,  unit: psi, desc: "Low suction recovery" }
+  - { name: HighDischargeSP,   role: setpoint, type: REAL, init: 130.0, unit: psi, desc: "High discharge trip" }
+  - { name: LeadPump,          role: state,    type: INT,  init: 1,     desc: "1 = P-201 lead, 2 = P-202 lead" }
+  - { name: LowSuctionAlm,     role: state,    type: BOOL, init: false, desc: "Low suction pressure alarm (latched)" }
+  - { name: HighDischargeAlm,  role: state,    type: BOOL, init: false, desc: "High discharge pressure alarm (latched)" }
+  - { name: P201_FailToRun,    role: state,    type: BOOL, init: false, desc: "P-201 failed to run (latched)" }
+  - { name: P202_FailToRun,    role: state,    type: BOOL, init: false, desc: "P-202 failed to run (latched)" }
+
+  # Internal
+  - { name: SuctionLowTimed,  role: state, type: BOOL, init: false, desc: "PT-101 below the trip for 5 s" }
+  - { name: LowSuctionCond,   role: state, type: BOOL, init: false, desc: "Low suction condition present" }
+  - { name: SuctionBlock,     role: state, type: BOOL, init: false, desc: "Auto duty held off until suction recovers" }
+  - { name: StationOK,        role: state, type: BOOL, init: false, desc: "Automatic duty allowed" }
+  - { name: P201_Avail,       role: state, type: BOOL, init: false, desc: "P-201 available for automatic duty" }
+  - { name: P202_Avail,       role: state, type: BOOL, init: false, desc: "P-202 available for automatic duty" }
+  - { name: P201_AutoCall,    role: state, type: BOOL, init: false, desc: "Duty logic calls P-201" }
+  - { name: P202_AutoCall,    role: state, type: BOOL, init: false, desc: "Duty logic calls P-202" }
+  - { name: P201_AutoRun,     role: state, type: BOOL, init: false, desc: "P-201 running in Auto" }
+  - { name: P202_AutoRun,     role: state, type: BOOL, init: false, desc: "P-202 running in Auto" }
+  - { name: P201_HandRun,     role: state, type: BOOL, init: false, desc: "P-201 running in Hand" }
+  - { name: P202_HandRun,     role: state, type: BOOL, init: false, desc: "P-202 running in Hand" }
+  - { name: AnyAutoRun,       role: state, type: BOOL, init: false, desc: "A pump runs in Auto" }
+  - { name: LagCall,          role: state, type: BOOL, init: false, desc: "Low pressure calls the lag pump" }
+  - { name: LagStartP,        role: state, type: REAL, init: 70.0, unit: psi, desc: "Lag starts below this" }
+  - { name: LagStopP,         role: state, type: REAL, init: 85.0, unit: psi, desc: "Lag stops above this" }
+
+driver:
+  type: memory

@@ -1,0 +1,92 @@
+name: blend-skid-reference
+
+
+tasks:
+  - program: sequence.st
+    scan: 100ms
+  - name: interlocks
+    program: interlocks.ld
+    scan: 100ms
+  - name: totals
+    program: totals.st
+    scan: 100ms
+  - name: heat
+    program: heat.fbd
+    scan: 100ms
+  - name: status
+    program: status.st
+    scan: 100ms
+
+tags:
+  # Field I/O (io-list.csv): each tag is an alias of its rack address
+  - { name: StartPB, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.0", desc: "Batch start push button" }
+  - { name: HoldPB, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.1", desc: "Batch hold push button" }
+  - { name: AbortPB, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.2", desc: "Batch abort push button" }
+  - { name: AlarmReset, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.3", desc: "Alarm reset push button" }
+  - { name: ESTOP_OK, role: input, type: BOOL, init: true, alias: "Local:1:I.Data.4", desc: "Emergency stop circuit healthy" }
+  - { name: LSL301, role: input, type: BOOL, init: true, alias: "Local:1:I.Data.5", desc: "Tank low-level switch" }
+  - { name: LSHH301, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.6", desc: "Tank high-high level switch" }
+  - { name: M321_Running, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.7", desc: "Agitator running feedback" }
+  - { name: P342_Running, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.8", desc: "Transfer pump running feedback" }
+  - { name: XV311_Opened, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.9", desc: "Ingredient A inlet valve open limit" }
+  - { name: XV312_Opened, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.10", desc: "Ingredient B inlet valve open limit" }
+  - { name: XV341_Opened, role: input, type: BOOL, init: false, alias: "Local:1:I.Data.11", desc: "Drain valve open limit" }
+  - { name: XV311_Cmd, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.0", desc: "Ingredient A inlet valve command" }
+  - { name: XV312_Cmd, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.1", desc: "Ingredient B inlet valve command" }
+  - { name: M321_Cmd, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.2", desc: "Agitator run command" }
+  - { name: XV341_Cmd, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.3", desc: "Drain valve command" }
+  - { name: P342_Cmd, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.4", desc: "Transfer pump run command" }
+  - { name: XA301, role: output, type: BOOL, init: false, alias: "Local:2:O.Data.5", desc: "Skid alarm beacon" }
+  - { name: LT301, role: input, type: REAL, init: 50.0, unit: "%", alias: "Local:3:I.Ch0Data", desc: "Tank level" }
+  - { name: TT302, role: input, type: REAL, init: 70.0, unit: degF, alias: "Local:3:I.Ch1Data", desc: "Tank temperature" }
+  - { name: FT311, role: input, type: REAL, init: 0.0, unit: gpm, alias: "Local:3:I.Ch2Data", desc: "Ingredient A flow" }
+  - { name: FT312, role: input, type: REAL, init: 0.0, unit: gpm, alias: "Local:3:I.Ch3Data", desc: "Ingredient B flow" }
+  - { name: FT341, role: input, type: REAL, init: 0.0, unit: gpm, alias: "Local:3:I.Ch4Data", desc: "Transfer flow" }
+  - { name: PT331, role: input, type: REAL, init: 0.0, unit: psi, alias: "Local:3:I.Ch5Data", desc: "Steam header pressure" }
+  - { name: TCV331_Out, role: output, type: REAL, init: 0.0, unit: "%", alias: "Local:4:O.Ch0Data", desc: "Jacket steam valve position" }
+
+  # Operator interface (narrative §6)
+  - { name: DoseA_SP,        role: setpoint, type: REAL, init: 50.0,  unit: gal,  desc: "Ingredient A dose" }
+  - { name: DoseB_SP,        role: setpoint, type: REAL, init: 30.0,  unit: gal,  desc: "Ingredient B dose" }
+  - { name: HeatTempSP,      role: setpoint, type: REAL, init: 150.0, unit: degF, desc: "Heat-up temperature" }
+  - { name: SoakTimeSP,      role: setpoint, type: REAL, init: 60.0,  unit: s,    desc: "Hold time at temperature" }
+  - { name: MinHeatLevelSP,  role: setpoint, type: REAL, init: 20.0,  unit: "%",  desc: "Lowest level the steam may run at" }
+  - { name: OverTempSP,      role: setpoint, type: REAL, init: 180.0, unit: degF, desc: "Over-temperature trip" }
+  - { name: BatchStep,       role: state,    type: INT,  init: 0,                 desc: "0 Idle, 1 DoseA, 2 DoseB, 3 Heat, 4 Transfer, 5 AbortDrain" }
+  - { name: DoseA_Gal,       role: state,    type: REAL, init: 0.0,   unit: gal,  desc: "Ingredient A in this batch" }
+  - { name: DoseB_Gal,       role: state,    type: REAL, init: 0.0,   unit: gal,  desc: "Ingredient B in this batch" }
+  - { name: BatchCount,      role: state,    type: DINT, init: 0,                 desc: "Completed batches" }
+  - { name: HoldActive,      role: state,    type: BOOL, init: false,             desc: "Batch held by the operator" }
+  - { name: HighHighAlm,     role: state,    type: BOOL, init: false,             desc: "High-high level alarm (latched)" }
+  - { name: AgitatorFailAlm, role: state,    type: BOOL, init: false,             desc: "Agitator failed to run (latched)" }
+  - { name: OverTempAlm,     role: state,    type: BOOL, init: false,             desc: "Over-temperature alarm (latched)" }
+
+  # Internal
+  - { name: SeqIdle, role: state, type: BOOL, init: true, desc: "Sequence is in Idle" }
+  - { name: ReqDoseA, role: state, type: BOOL, init: false, desc: "Sequence asks for ingredient A" }
+  - { name: ReqDoseB, role: state, type: BOOL, init: false, desc: "Sequence asks for ingredient B" }
+  - { name: ReqHeat, role: state, type: BOOL, init: false, desc: "Sequence asks for heat and mix" }
+  - { name: ReqTransfer, role: state, type: BOOL, init: false, desc: "Sequence asks for the transfer" }
+  - { name: ReqAbortDrain, role: state, type: BOOL, init: false, desc: "Sequence asks for the abort drain" }
+  - { name: BatchRunning, role: state, type: BOOL, init: false, desc: "A batch step is active" }
+  - { name: SeqFrozen, role: state, type: BOOL, init: false, desc: "Hold or E-stop freezes the batch" }
+  - { name: InletBlock, role: state, type: BOOL, init: false, desc: "High-high level keeps the inlets shut" }
+  - { name: AgitatorReq, role: state, type: BOOL, init: false, desc: "The sequence wants the agitator" }
+  - { name: AgitatorOk, role: state, type: BOOL, init: false, desc: "Agitator turning and not faulted" }
+  - { name: SteamPermit, role: state, type: BOOL, init: false, desc: "Steam may run" }
+  - { name: TempReached, role: state, type: BOOL, init: false, desc: "Heat-up temperature reached this batch" }
+  - { name: SoakRun, role: state, type: BOOL, init: false, desc: "Soak clock runs" }
+  - { name: SoakDone, role: state, type: BOOL, init: false, desc: "Soak time has run" }
+  - { name: DrainOn, role: state, type: BOOL, init: false, desc: "Drain valve and transfer pump on" }
+  - { name: HeatIntegral, role: state, type: REAL, init: 0.0, unit: "%", desc: "TIC-302 integral term" }
+  - { name: SoakElapsed, role: state, type: REAL, init: 0.0, unit: s, desc: "Time held at temperature" }
+
+target:
+  logix:
+    controller: BlendSkid
+    processor: 1756-L85E
+    revision: "38.11"
+    hardware: hardware.L5X
+
+driver:
+  type: memory

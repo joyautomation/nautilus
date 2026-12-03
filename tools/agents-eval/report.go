@@ -4,35 +4,38 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // Row is one trial, compacted for summary.json (the committed baseline
 // keeps these; the full record.json stays in the gitignored run directory).
 type Row struct {
-	Task         string         `json:"task"`
-	Condition    string         `json:"condition"`
-	Trial        int            `json:"trial"`
-	Good         bool           `json:"good"`
-	Correct      bool           `json:"correct"`
-	Clean        bool           `json:"clean"`
-	Structured   bool           `json:"structured"`
-	Compiles     bool           `json:"compiles"`
-	HiddenPassed int            `json:"hiddenPassed"`
-	HiddenTotal  int            `json:"hiddenTotal"`
-	Warnings     map[string]int `json:"warnings,omitempty"`
-	Violations   []string       `json:"violations,omitempty"`
-	Languages    []string       `json:"languages,omitempty"`
-	Missing      []string       `json:"missingLanguages,omitempty"`
-	AgentTests   int            `json:"agentTestFiles"`
-	Turns        int            `json:"turns"`
-	CostUSD      float64        `json:"costUsd"`
-	DurationSec  float64        `json:"durationSec"`
-	CheckRuns    int            `json:"checkRuns"`
-	TestRuns     int            `json:"testRuns"`
-	ReadAgentsMd bool           `json:"readAgentsMd"`
-	TimedOut     bool           `json:"timedOut,omitempty"`
-	Error        string         `json:"error,omitempty"`
+	Task         string `json:"task"`
+	Condition    string `json:"condition"`
+	Trial        int    `json:"trial"`
+	Good         bool   `json:"good"`
+	Correct      bool   `json:"correct"`
+	Clean        bool   `json:"clean"`
+	Structured   bool   `json:"structured"`
+	Compiles     bool   `json:"compiles"`
+	HiddenPassed int    `json:"hiddenPassed"`
+	HiddenTotal  int    `json:"hiddenTotal"`
+	// Requirements: a plant task's hidden tests by requirement ID.
+	Requirements map[string]ReqResult `json:"requirements,omitempty"`
+	Warnings     map[string]int       `json:"warnings,omitempty"`
+	Violations   []string             `json:"violations,omitempty"`
+	Languages    []string             `json:"languages,omitempty"`
+	Missing      []string             `json:"missingLanguages,omitempty"`
+	AgentTests   int                  `json:"agentTestFiles"`
+	Turns        int                  `json:"turns"`
+	CostUSD      float64              `json:"costUsd"`
+	DurationSec  float64              `json:"durationSec"`
+	CheckRuns    int                  `json:"checkRuns"`
+	TestRuns     int                  `json:"testRuns"`
+	ReadAgentsMd bool                 `json:"readAgentsMd"`
+	TimedOut     bool                 `json:"timedOut,omitempty"`
+	Error        string               `json:"error,omitempty"`
 	// SecretRedacted: a credential's value turned up in the trial's files
 	// and was replaced (see Record.SecretsRedacted).
 	SecretRedacted bool `json:"secretRedacted,omitempty"`
@@ -55,6 +58,7 @@ func toRow(r *Record) Row {
 		row.Good, row.Correct, row.Clean, row.Structured = s.Verdict.Good, s.Verdict.Correct, s.Verdict.Clean, s.Verdict.Structured
 		row.Compiles = s.Compiles
 		row.HiddenPassed, row.HiddenTotal = s.Hidden.Passed, s.Hidden.Total
+		row.Requirements = s.Requirements
 		row.Warnings = s.Check.WarningIDs
 		row.Violations = s.Violations
 		row.Languages, row.Missing = s.TaskLanguages, s.MissingLanguages
@@ -174,6 +178,8 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 		fmt.Fprintf(w, " **%s (%s)** | %s · %s · %s |", frac(x.good, x.n), pct(x.good, x.n), pct(x.correct, x.n), pct(x.clean, x.n), pct(x.structured, x.n))
 	}
 	fmt.Fprint(w, "\n\n")
+
+	writeRequirements(w, s.Rows, tasks, conds)
 
 	// Failure causes.
 	fmt.Fprintln(w, "## Why runs were not Good\n\nRuns showing each cause (a run can show several).")
@@ -309,6 +315,90 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 		fmt.Fprintf(w, "| %s | %s | %d | %s | %s | %s | %s | %d | $%.2f |\n", r.Task, r.Condition, r.Trial, v,
 			frac(r.HiddenPassed, r.HiddenTotal), strings.Join(warns, ", "), strings.Join(dedupe(viol), ", "), r.Turns, r.CostUSD)
 	}
+}
+
+// writeRequirements renders, for each task whose hidden tests are named by
+// requirement ID (the plant tasks), the hidden tests passed per requirement
+// and condition, summed over the trials. All-or-nothing Good alone reads 0%
+// on a task this size long after most of it works; this shows which parts do.
+func writeRequirements(w io.Writer, rows []Row, tasks, conds []string) {
+	for _, t := range tasks {
+		sum := map[string]map[string]*ReqResult{} // id -> cond -> totals
+		hidden := map[string]*ReqResult{}         // cond -> all hidden tests
+		for _, r := range rows {
+			if r.Task != t || r.Requirements == nil {
+				continue
+			}
+			h := hidden[r.Condition]
+			if h == nil {
+				h = &ReqResult{}
+				hidden[r.Condition] = h
+			}
+			h.Passed += r.HiddenPassed
+			h.Total += r.HiddenTotal
+			for id, x := range r.Requirements {
+				if sum[id] == nil {
+					sum[id] = map[string]*ReqResult{}
+				}
+				c := sum[id][r.Condition]
+				if c == nil {
+					c = &ReqResult{}
+					sum[id][r.Condition] = c
+				}
+				c.Passed += x.Passed
+				c.Total += x.Total
+			}
+		}
+		if len(sum) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "## Requirements: %s\n\nHidden tests passed per requirement, summed over the trials.\n\n| requirement |", t)
+		for _, c := range conds {
+			fmt.Fprintf(w, " %s |", c)
+		}
+		fmt.Fprintf(w, "\n|---|%s\n", strings.Repeat("---|", len(conds)))
+		ids := make([]string, 0, len(sum))
+		for id := range sum {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return reqLess(ids[i], ids[j]) })
+		for _, id := range ids {
+			fmt.Fprintf(w, "| %s |", id)
+			for _, c := range conds {
+				x := sum[id][c]
+				if x == nil {
+					x = &ReqResult{}
+				}
+				fmt.Fprintf(w, " %s |", frac(x.Passed, x.Total))
+			}
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintf(w, "| **all hidden tests** |")
+		for _, c := range conds {
+			x := hidden[c]
+			if x == nil {
+				x = &ReqResult{}
+			}
+			fmt.Fprintf(w, " **%s (%s)** |", frac(x.Passed, x.Total), pct(x.Passed, x.Total))
+		}
+		fmt.Fprint(w, "\n\n")
+	}
+}
+
+// reqLess orders requirement IDs by number: R2 < R2.1 < R10.
+func reqLess(a, b string) bool {
+	pa, pb := strings.Split(strings.TrimPrefix(a, "R"), "."), strings.Split(strings.TrimPrefix(b, "R"), ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		x, errx := strconv.Atoi(pa[i])
+		y, erry := strconv.Atoi(pb[i])
+		if errx != nil || erry != nil {
+			return a < b
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return len(pa) < len(pb)
 }
 
 func dedupe(xs []string) []string {

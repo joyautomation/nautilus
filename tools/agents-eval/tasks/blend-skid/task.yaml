@@ -1,0 +1,9 @@
+title: Blend and heat skid for Allen-Bradley Logix from a control narrative and an I/O list
+level: plant
+# A plant task names no required language: the narrative does not, and the
+# agent picks per AGENTS.md. Its inputs/ are copied into the project's docs/.
+languages: []
+plant: true
+target: logix
+timeout: 30m
+budget-usd: 8

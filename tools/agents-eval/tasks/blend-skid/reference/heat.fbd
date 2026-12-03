@@ -1,0 +1,32 @@
+PROGRAM Heat
+(* TIC-302: a PI loop on tank temperature drives the jacket steam valve.
+   Written out as blocks: the Logix FBD subset has no PID block. *)
+VAR CONSTANT
+    ValveMax : REAL := 100.0; (* % open, fully *)
+END_VAR
+FBD
+  NETWORK 'TIC-302: error (R4.1)'
+  // reverse acting: a cold tank gives a positive error and more steam
+  heatErr = SUB(HeatTempSP, TT302)
+
+  NETWORK 'TIC-302: integral term, held at zero while steam is not permitted (R4.1, R4.2)'
+  // KI 0.05 %/(degF s) at the 0.1 s scan; clamped to the valve range against windup
+  heatStep = MUL(heatErr, 0.005)
+  heatSum = ADD(HeatIntegral, heatStep)
+  intHigh = GT(heatSum, ValveMax)
+  intLow = LT(heatSum, 0.0)
+  heatCap = SEL(intHigh, heatSum, ValveMax)
+  heatLimited = SEL(intLow, heatCap, 0.0)
+  HeatIntegral := SEL(SteamPermit, 0.0, heatLimited)
+
+  NETWORK 'TIC-302: valve position (R4.1, R4.2)'
+  // KP 2 %/degF; shut unless steam is permitted
+  heatP = MUL(heatErr, 2.0)
+  heatRaw = ADD(heatP, HeatIntegral)
+  cvHigh = GT(heatRaw, ValveMax)
+  cvLow = LT(heatRaw, 0.0)
+  cvCap = SEL(cvHigh, heatRaw, ValveMax)
+  heatCv = SEL(cvLow, cvCap, 0.0)
+  TCV331_Out := SEL(SteamPermit, 0.0, heatCv)
+END_FBD
+END_PROGRAM

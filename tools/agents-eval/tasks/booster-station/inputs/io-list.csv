@@ -1,0 +1,20 @@
+Tag,Description,Equipment,Signal,Type,Range,Units,Module,Channel,Notes
+PT101,Suction header pressure,SuctionHeader,AI,REAL,0-100,psi,RIO1-AI,0,4-20 mA; card scales to psi
+PT102,Discharge header pressure,DischargeHeader,AI,REAL,0-150,psi,RIO1-AI,1,4-20 mA; card scales to psi
+FIT103,Discharge flow,DischargeHeader,AI,REAL,0-1000,gpm,RIO1-AI,2,4-20 mA; card scales to gpm; display only
+PSL104,Suction low-pressure switch,SuctionHeader,DI,BOOL,,,RIO1-DI,0,Contact opens on low pressure: TRUE = pressure healthy
+ESTOP_OK,Emergency stop circuit healthy,Panel,DI,BOOL,,,RIO1-DI,1,TRUE = no E-stop pressed
+P201_Auto,P-201 selector in Auto,P201,DI,BOOL,,,RIO1-DI,2,Hand-Off-Auto selector
+P201_Hand,P-201 selector in Hand,P201,DI,BOOL,,,RIO1-DI,3,Hand-Off-Auto selector; Off = neither
+P201_Running,P-201 VFD running,P201,DI,BOOL,,,RIO1-DI,4,VFD run relay
+P201_Fault,P-201 VFD faulted,P201,DI,BOOL,,,RIO1-DI,5,VFD fault relay; TRUE = faulted
+P202_Auto,P-202 selector in Auto,P202,DI,BOOL,,,RIO1-DI,6,Hand-Off-Auto selector
+P202_Hand,P-202 selector in Hand,P202,DI,BOOL,,,RIO1-DI,7,Hand-Off-Auto selector; Off = neither
+P202_Running,P-202 VFD running,P202,DI,BOOL,,,RIO1-DI,8,VFD run relay
+P202_Fault,P-202 VFD faulted,P202,DI,BOOL,,,RIO1-DI,9,VFD fault relay; TRUE = faulted
+AlarmReset,Alarm reset push button,Panel,DI,BOOL,,,RIO1-DI,10,Momentary; TRUE while pressed
+P201_RunCmd,P-201 VFD run command,P201,DO,BOOL,,,RIO1-DO,0,
+P202_RunCmd,P-202 VFD run command,P202,DO,BOOL,,,RIO1-DO,1,
+XA105,Station alarm beacon,Panel,DO,BOOL,,,RIO1-DO,2,
+P201_SpeedRef,P-201 VFD speed reference,P201,AO,REAL,0-60,Hz,RIO1-AO,0,4-20 mA; card scales from Hz
+P202_SpeedRef,P-202 VFD speed reference,P202,AO,REAL,0-60,Hz,RIO1-AO,1,4-20 mA; card scales from Hz

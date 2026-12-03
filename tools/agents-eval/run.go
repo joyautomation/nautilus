@@ -193,10 +193,22 @@ func runTrial(ctx context.Context, cfg RunConfig, task *Task, cond string, trial
 	if err != nil {
 		return fail(err)
 	}
+	if task.Inputs != "" {
+		if err := copyProject(task.Inputs, filepath.Join(project, "docs")); err != nil {
+			return fail(err)
+		}
+	}
+	timeout, budget := cfg.Timeout, cfg.BudgetUSD
+	if task.Timeout > 0 {
+		timeout = time.Duration(task.Timeout)
+	}
+	if task.BudgetUSD > 0 {
+		budget = task.BudgetUSD
+	}
 	cfg.Log("%-14s %-7s #%d  started", task.ID, cond, trial)
 	rec.Run, err = cfg.Agent.Run(ctx, AgentRequest{
 		Dir: project, Prompt: task.Spec, Model: cfg.Model,
-		Timeout: cfg.Timeout, BudgetUSD: cfg.BudgetUSD,
+		Timeout: timeout, BudgetUSD: budget,
 		NautDir: cfg.agentBin, Transcript: filepath.Join(dir, "transcript.jsonl"),
 	})
 	if err != nil {

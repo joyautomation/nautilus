@@ -1,0 +1,22 @@
+PROGRAM Speed
+(* PIC-102: one PI loop on discharge pressure sets the speed of every pump in Auto. *)
+FBD
+  NETWORK 'Lag pump thresholds (R2.4)'
+  LagStartP := SUB(DischargeSP, 10.0)
+  LagStopP := ADD(DischargeSP, 5.0)
+
+  NETWORK 'PIC-102: discharge pressure loop (R2.2, R2.3)'
+  // reverse acting: low pressure raises the speed; 30-60 Hz while in Auto
+  pic : PID(AUTO := AnyAutoRun, PV := PT102, SP := DischargeSP,
+            KP := 0.5, KI := 0.1, CV_MAN := 30.0, CV_MIN := 30.0, CV_MAX := 60.0,
+            DIRECT := FALSE)
+
+  NETWORK 'P-201 speed reference (R1, R2.3, R7)'
+  p201Manual = SEL(P201_HandRun, 0.0, HandSpeedSP)
+  P201_SpeedRef := SEL(P201_AutoRun, p201Manual, pic.CV)
+
+  NETWORK 'P-202 speed reference (R1, R2.3, R7)'
+  p202Manual = SEL(P202_HandRun, 0.0, HandSpeedSP)
+  P202_SpeedRef := SEL(P202_AutoRun, p202Manual, pic.CV)
+END_FBD
+END_PROGRAM

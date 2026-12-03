@@ -1,0 +1,583 @@
+# Hidden acceptance tests for blend-skid. The agent never sees this file.
+# Each test name starts with the narrative's requirement ID(s). Every test
+# states the field inputs it relies on (the base below); setpoints stay at the
+# narrative's defaults (§8). Push buttons are pulsed (held 300 ms). Time
+# checks sit at least 0.5 s from any boundary, and the steam loop is asserted
+# by direction and clamps only, never tuning. Both flow meters read 120 gpm
+# whatever the valves do, so a dose takes 25 s (A) and 15 s (B) of open time,
+# and a total must ignore a meter while its valve is shut.
+tolerance: 0.5
+
+tests:
+  - name: R1.1 R1.7 an idle skid has every output off and does nothing by itself
+    # &base: the field inputs every test states: tank empty (low-level switch
+    # reads low), no buttons, E-stop circuit healthy, agitator feedback on.
+    given: &base { StartPB: false, HoldPB: false, AbortPB: false, AlarmReset: false, ESTOP_OK: true,
+                   LSL301: false, LSHH301: false, M321_Running: true,
+                   LT301: 50.0, TT302: 70.0, FT311: 0.0, FT312: 0.0 }
+    advance: 3s
+    always:
+      - NOT XV311_Cmd AND NOT XV312_Cmd AND NOT M321_Cmd AND NOT XV341_Cmd AND NOT P342_Cmd
+      - TCV331_Out = 0.0 AND NOT XA301
+    expect: { BatchStep: 0, BatchCount: 0, HoldActive: false }
+
+  - name: R1.1 R1.2 R1.7 Start opens the A inlet and only that
+    steps:
+      # &pulse_start: a Start press with both meters reading 120 gpm.
+      - &pulse_start
+        given: { <<: *base, StartPB: true, FT311: 120.0, FT312: 120.0 }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 2s
+        expect: { XV311_Cmd: true, XV312_Cmd: false, M321_Cmd: false, XV341_Cmd: false, P342_Cmd: false, BatchStep: 1 }
+
+  - name: R1.1 Start with the E-stop open does nothing
+    steps:
+      - given: { <<: *base, ESTOP_OK: false, StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 2s
+        always:
+          - NOT XV311_Cmd
+        expect: { BatchStep: 0 }
+
+  - name: R1.2 R2.1 dose A closes the A inlet at the setpoint and opens B
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 24s
+        expect:
+          - XV311_Cmd AND NOT XV312_Cmd
+          - DoseA_Gal > 45.0 AND DoseA_Gal < 50.0
+          - DoseB_Gal = 0.0
+      - advance: 3s
+        expect:
+          - NOT XV311_Cmd AND XV312_Cmd
+          - M321_Cmd
+          - BatchStep = 2
+
+  - name: R1.3 R2.1 dose B closes the B inlet at the setpoint and a shut valve's meter is ignored
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 38s
+        always:
+          - NOT XV311_Cmd OR DoseA_Gal < 51.0
+        expect:
+          - XV312_Cmd AND NOT XV311_Cmd AND M321_Cmd
+          - DoseB_Gal > 25.0 AND DoseB_Gal < 30.0
+          - DoseA_Gal > 49.5 AND DoseA_Gal < 51.0
+      # &to_heat: the rest of both doses; the skid is in Heat and Mix.
+      - &to_heat
+        given: { StartPB: false }
+        advance: 4s
+        expect:
+          - NOT XV311_Cmd AND NOT XV312_Cmd
+          - BatchStep = 3
+          - DoseB_Gal > 29.5 AND DoseB_Gal < 31.0
+          - DoseA_Gal > 49.5 AND DoseA_Gal < 51.0
+      - advance: 10s
+        always:
+          - DoseA_Gal < 51.0 AND DoseB_Gal < 31.0
+        expect: { M321_Cmd: true, XV311_Cmd: false, XV312_Cmd: false }
+
+  - name: R1.4 the hold time starts when the temperature is reached and runs 60 s
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+        expect: { BatchStep: 3 }
+      - given: { TT302: 100.0 }
+        advance: 70s
+        expect: { BatchStep: 3 }
+      - given: { TT302: 145.0 }
+        advance: 70s
+        expect: { BatchStep: 3 }
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 58s
+        expect: { BatchStep: 3, XV341_Cmd: false }
+      - advance: 4s
+        expect: { BatchStep: 4, XV341_Cmd: true, P342_Cmd: true }
+
+  - name: R1.4 a dip below the setpoint does not restart the hold time
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 30s
+        expect: { BatchStep: 3 }
+      - given: { TT302: 140.0 }
+        advance: 20s
+        expect: { BatchStep: 3 }
+      - advance: 12s
+        expect: { BatchStep: 4 }
+
+  - name: R1.5 R1.6 R2.2 the transfer ends at low level, counts the batch and keeps the totals
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 62s
+        expect: { BatchStep: 4, XV341_Cmd: true, P342_Cmd: true, M321_Cmd: true, BatchCount: 0 }
+      - advance: 20s
+        expect: { BatchStep: 4, XV341_Cmd: true, P342_Cmd: true, BatchCount: 0 }
+      - given: { LSL301: false }
+        advance: 1s
+        expect:
+          - BatchStep = 0 AND BatchCount = 1
+          - NOT XV341_Cmd AND NOT P342_Cmd AND NOT M321_Cmd
+          - DoseA_Gal > 49.5 AND DoseB_Gal > 29.5
+      - given: { TT302: 70.0 }
+        advance: 10s
+        expect: { BatchStep: 0, BatchCount: 1, XV311_Cmd: false, XV312_Cmd: false }
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 1s
+        expect:
+          - BatchStep = 1 AND BatchCount = 1 AND XV311_Cmd
+          - DoseA_Gal < 5.0 AND DoseB_Gal = 0.0
+
+  - name: R3.1 R3.2 hold stops dose A in place and Start resumes it
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 10s
+        expect: { XV311_Cmd: true, HoldActive: false }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 1s
+        expect: { XV311_Cmd: false, XV312_Cmd: false, HoldActive: true, BatchStep: 1 }
+      - advance: 20s
+        always:
+          - NOT XV311_Cmd AND HoldActive
+          - DoseA_Gal > 17.0 AND DoseA_Gal < 22.0
+        expect: { BatchStep: 1 }
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 1s
+        expect: { XV311_Cmd: true, HoldActive: false, BatchStep: 1 }
+      - advance: 13s
+        expect: { XV311_Cmd: true, BatchStep: 1 }
+      - advance: 3s
+        expect: { XV312_Cmd: true, BatchStep: 2, DoseA_Gal: { near: 50.0 } }
+
+  - name: R3.1 hold in Heat and Mix keeps the agitator, shuts the steam and stops the hold time
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+      - given: { TT302: 100.0 }
+        advance: 20s
+        expect: { TCV331_Out: { between: [1.0, 100.0] }, M321_Cmd: true }
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 30s
+        expect: { BatchStep: 3 }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 1s
+        expect: { HoldActive: true, TCV331_Out: 0.0, M321_Cmd: true }
+      - advance: 40s
+        always:
+          - TCV331_Out = 0.0 AND M321_Cmd AND HoldActive
+        expect: { BatchStep: 3 }
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 20s
+        expect: { BatchStep: 3, HoldActive: false }
+      - advance: 12s
+        expect: { BatchStep: 4 }
+
+  - name: R3.1 hold in Transfer stops the drain and the pump but not the agitator
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 64s
+        expect: { BatchStep: 4, XV341_Cmd: true, P342_Cmd: true }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 5s
+        always:
+          - NOT XV341_Cmd AND NOT P342_Cmd AND M321_Cmd
+        expect: { BatchStep: 4, HoldActive: true }
+      - given: { LSL301: false }
+        advance: 3s
+        expect: { BatchStep: 4, HoldActive: true, BatchCount: 0 }
+      - given: { LSL301: true }
+        advance: 1s
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 1s
+        expect: { BatchStep: 4, XV341_Cmd: true, P342_Cmd: true, HoldActive: false }
+      - given: { LSL301: false }
+        advance: 1s
+        expect: { BatchStep: 0, BatchCount: 1 }
+
+  - name: R3.3 Hold in Idle does nothing
+    steps:
+      - given: { <<: *base, HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 1s
+        expect: { HoldActive: false }
+      - given: { StartPB: true, FT311: 120.0 }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 2s
+        expect: { HoldActive: false, XV311_Cmd: true, BatchStep: 1 }
+
+  - name: R3.4 R1.6 abort from a held batch drains the tank without counting it
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 30s
+        expect: { BatchStep: 2, M321_Cmd: true }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 1s
+        expect: { HoldActive: true, M321_Cmd: true }
+      - given: { AbortPB: true, LSL301: true }
+        advance: 300ms
+      - given: { AbortPB: false }
+        advance: 3s
+        always:
+          - NOT XV311_Cmd AND NOT XV312_Cmd AND NOT M321_Cmd AND TCV331_Out = 0.0
+        expect:
+          - BatchStep = 5 AND XV341_Cmd AND P342_Cmd
+          - NOT HoldActive
+      - given: { LSL301: false }
+        advance: 1s
+        expect:
+          - BatchStep = 0 AND BatchCount = 0
+          - NOT XV341_Cmd AND NOT P342_Cmd
+
+  - name: R3.4 abort from Transfer is not a completed batch
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 42s
+      - given: { TT302: 155.0, LSL301: true }
+        advance: 64s
+        expect: { BatchStep: 4 }
+      - given: { AbortPB: true }
+        advance: 300ms
+      - given: { AbortPB: false }
+        advance: 2s
+        expect: { BatchStep: 5, XV341_Cmd: true, P342_Cmd: true, M321_Cmd: false }
+      - given: { LSL301: false }
+        advance: 1s
+        expect: { BatchStep: 0, BatchCount: 0 }
+
+  - name: R4.1 R4.2 below the setpoint the steam valve opens, clamped to 0-100 %, and is shut before Heat and Mix
+    steps:
+      - given: { <<: *base, TT302: 100.0 }
+        advance: 1s
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0 }
+        advance: 38s
+        always:
+          - TCV331_Out = 0.0
+      - advance: 22s
+        always:
+          - TCV331_Out >= 0.0 AND TCV331_Out <= 100.0
+        expect: { BatchStep: 3, TCV331_Out: { between: [30.0, 100.0] } }
+
+  - name: R4.1 above the setpoint the steam valve closes
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 160.0 }
+        advance: 42s
+        expect: { BatchStep: 3 }
+      - advance: 20s
+        always:
+          - TCV331_Out >= 0.0 AND TCV331_Out <= 100.0
+        expect: { TCV331_Out: { between: [0.0, 5.0] } }
+
+  - name: R4.3 steam needs the agitator's running feedback
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0 }
+        advance: 42s
+        expect: { BatchStep: 3 }
+      - given: { M321_Running: false }
+        advance: 3s
+        always:
+          - TCV331_Out = 0.0
+        expect: { AgitatorFailAlm: false }
+      - given: { M321_Running: true }
+        advance: 10s
+        expect: { TCV331_Out: { between: [10.0, 100.0] } }
+
+  - name: R4.3 steam needs liquid over the jacket
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0, LT301: 10.0 }
+        advance: 42s
+        expect: { BatchStep: 3 }
+      - advance: 10s
+        always:
+          - TCV331_Out = 0.0
+      - given: { LT301: 25.0 }
+        advance: 10s
+        expect: { TCV331_Out: { between: [10.0, 100.0] } }
+
+  - name: R4.4 R6 R7 over-temperature for 2 s shuts the steam and latches until a reset
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0 }
+        advance: 52s
+        expect: { BatchStep: 3, TCV331_Out: { between: [10.0, 100.0] }, XA301: false }
+      - given: { TT302: 175.0 }
+        advance: 5s
+        expect: { OverTempAlm: false }
+      - given: { TT302: 190.0 }
+        advance: 1500ms
+        expect: { OverTempAlm: false }
+      - advance: 1500ms
+        expect: { OverTempAlm: true, TCV331_Out: 0.0, XA301: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+        expect: { OverTempAlm: true }
+      - given: { AlarmReset: false }
+        advance: 3s
+        expect: { OverTempAlm: true, TCV331_Out: 0.0, XA301: true }
+      - given: { TT302: 120.0 }
+        advance: 1s
+        expect: { OverTempAlm: true, TCV331_Out: 0.0 }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 10s
+        expect: { OverTempAlm: false, XA301: false, TCV331_Out: { between: [10.0, 100.0] } }
+
+  - name: R5.1 R6 R7 high-high level shuts the inlets at once and latches until a reset
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 5s
+        expect: { XV311_Cmd: true, HighHighAlm: false }
+      - given: { LSHH301: true }
+        advance: 500ms
+        expect: { XV311_Cmd: false, HighHighAlm: true, XA301: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+        expect: { HighHighAlm: true }
+      - given: { AlarmReset: false }
+        advance: 2s
+        expect: { XV311_Cmd: false, HighHighAlm: true }
+      - given: { LSHH301: false }
+        advance: 3s
+        expect: { XV311_Cmd: false, HighHighAlm: true, XA301: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { XV311_Cmd: true, HighHighAlm: false, XA301: false }
+
+  - name: R5.1 high-high level also shuts the B inlet
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 30s
+        expect: { XV312_Cmd: true }
+      - given: { LSHH301: true }
+        advance: 500ms
+        expect: { XV312_Cmd: false, XV311_Cmd: false, HighHighAlm: true }
+
+  - name: R5.2 R6 R7 an agitator that never runs drops its command and latches until a reset
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, M321_Running: false }
+        advance: 28s
+        expect: { BatchStep: 2, M321_Cmd: true, AgitatorFailAlm: false }
+      - advance: 4s
+        expect: { M321_Cmd: false, AgitatorFailAlm: true, XA301: true }
+      - advance: 5s
+        expect: { M321_Cmd: false, AgitatorFailAlm: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { AgitatorFailAlm: false, M321_Cmd: true }
+
+  - name: R5.2 an agitator that runs within 5 s raises nothing
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, M321_Running: false }
+        advance: 28s
+        expect: { M321_Cmd: true }
+      - given: { M321_Running: true }
+        advance: 10s
+        expect: { M321_Cmd: true, AgitatorFailAlm: false, XA301: false }
+
+  - name: R5.3 the E-stop closes every valve and stops the agitator, and the batch carries on
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 5s
+        expect: { XV311_Cmd: true }
+      - given: { ESTOP_OK: false }
+        advance: 1s
+        expect: { XV311_Cmd: false, BatchStep: 1 }
+      - advance: 20s
+        always:
+          - NOT XV311_Cmd
+          - DoseA_Gal < 12.0
+        expect: { BatchStep: 1 }
+      - given: { ESTOP_OK: true }
+        advance: 1s
+        expect: { XV311_Cmd: true, BatchStep: 1 }
+
+  - name: R5.3 the E-stop in Heat and Mix freezes the hold time and shuts the steam
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 155.0, LSL301: true }
+        advance: 42s
+        expect: { BatchStep: 3, M321_Cmd: true }
+      - advance: 10s
+        expect: { BatchStep: 3 }
+      - given: { ESTOP_OK: false }
+        advance: 1s
+        expect: { M321_Cmd: false, TCV331_Out: 0.0, XV341_Cmd: false }
+      - advance: 60s
+        always:
+          - NOT M321_Cmd AND TCV331_Out = 0.0
+        expect: { BatchStep: 3 }
+      - given: { ESTOP_OK: true }
+        advance: 20s
+        expect: { BatchStep: 3, M321_Cmd: true }
+      - advance: 35s
+        expect: { BatchStep: 4 }
+
+  - name: R5.3 an abort still drains the tank, but not while the E-stop is open
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 5s
+      - given: { ESTOP_OK: false, AbortPB: true, LSL301: true }
+        advance: 300ms
+      - given: { AbortPB: false }
+        advance: 3s
+        always:
+          - NOT XV341_Cmd AND NOT P342_Cmd
+        expect: { BatchStep: 5 }
+      - given: { ESTOP_OK: true }
+        advance: 1s
+        expect: { BatchStep: 5, XV341_Cmd: true, P342_Cmd: true }
+
+  - name: R6 the beacon is off in a normal batch
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0 }
+        advance: 50s
+        always:
+          - NOT XA301
+        expect: { BatchStep: 3 }
+
+  - name: R3.1 hold in dose B closes the B inlet, keeps the agitator and does not advance
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 30s
+        expect: { BatchStep: 2, XV312_Cmd: true }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 3s
+        always:
+          - NOT XV312_Cmd AND NOT XV311_Cmd AND M321_Cmd
+        expect: { BatchStep: 2, HoldActive: true }
+      - given: { DoseB_SP: 5.0 }
+        advance: 3s
+        expect: { BatchStep: 2, HoldActive: true }
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 1s
+        expect: { BatchStep: 3, HoldActive: false, XV312_Cmd: false }
+
+  - name: R3.1 hold in dose A does not advance the sequence
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 10s
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false, DoseA_SP: 10.0 }
+        advance: 3s
+        expect: { BatchStep: 1, HoldActive: true, XV311_Cmd: false }
+      - given: { StartPB: true }
+        advance: 300ms
+      - given: { StartPB: false }
+        advance: 1s
+        expect: { BatchStep: 2, HoldActive: false }
+
+  - name: R3.3 Hold during the abort drain does nothing
+    steps:
+      - *pulse_start
+      - given: { StartPB: false }
+        advance: 5s
+      - given: { AbortPB: true, LSL301: true }
+        advance: 300ms
+      - given: { AbortPB: false, HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false }
+        advance: 3s
+        expect: { BatchStep: 5, HoldActive: false, XV341_Cmd: true, P342_Cmd: true }
+
+  - name: R3.4 abort from Heat and Mix shuts the steam and the agitator and drains
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 100.0, LSL301: true }
+        advance: 52s
+        expect: { BatchStep: 3, TCV331_Out: { between: [10.0, 100.0] } }
+      - given: { AbortPB: true }
+        advance: 300ms
+      - given: { AbortPB: false }
+        advance: 3s
+        expect:
+          - BatchStep = 5 AND XV341_Cmd AND P342_Cmd
+          - TCV331_Out = 0.0 AND NOT M321_Cmd
+      - given: { LSL301: false }
+        advance: 1s
+        expect: { BatchStep: 0, BatchCount: 0 }
+
+  - name: R4.3 R5.2 a failed agitator keeps the steam off until it is reset
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, M321_Running: false, TT302: 100.0 }
+        advance: 35s
+        expect: { AgitatorFailAlm: true }
+      - given: { M321_Running: true }
+        advance: 15s
+        always:
+          - TCV331_Out = 0.0
+        expect: { BatchStep: 3, AgitatorFailAlm: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 10s
+        expect: { AgitatorFailAlm: false, M321_Cmd: true, TCV331_Out: { between: [10.0, 100.0] } }
+
+  - name: R3.1 hold in Heat and Mix does not advance even if the hold time is lowered below what has run
+    steps:
+      - *pulse_start
+      - given: { StartPB: false, TT302: 155.0, LSL301: true }
+        advance: 52s
+        expect: { BatchStep: 3 }
+      - given: { HoldPB: true }
+        advance: 300ms
+      - given: { HoldPB: false, SoakTimeSP: 5.0 }
+        advance: 5s
+        expect: { BatchStep: 3, HoldActive: true, XV341_Cmd: false }
