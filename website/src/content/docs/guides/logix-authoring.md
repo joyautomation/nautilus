@@ -167,7 +167,7 @@ message:
 
 | Rule | What it enforces |
 |---|---|
-| `logix/type` | the types in the table above; an AOI takes structures and arrays only as `VAR_IN_OUT` |
+| `logix/type` | the types in the table above; an AOI takes structures, arrays and another AOI's instance only as `VAR_IN_OUT` |
 | `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ) |
 | `logix/fb-pin` | timers bind `PT` (TONR also `Reset`), counters `PV` and `R`; the rung's power drives `IN`; in an ST call to a user block each input is a tag, a member or element of one, or a literal (`p(x := a / b)` does not build on Logix; compute it into a tag first) |
 | `logix/function-block` | user FUNCTIONs have no Logix form (inline them); an AOI cannot reach a controller tag |

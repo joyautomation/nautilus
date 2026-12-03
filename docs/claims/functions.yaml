@@ -2005,10 +2005,31 @@ claims:
       - go ./lang/st TestVarInOutMustBeBound
 
   - id: FN-149
-    claim: A VAR_IN_OUT pin's own type may not be a function block.
-    source: "#var_in_out-is-a-reference-pin"
+    claim: >-
+      A VAR_IN_OUT pin may be a function block: the caller's instance (a
+      local, an array element, or a global instance its PROGRAM calls) is
+      passed by reference for the call, so the block's call and member
+      reads and writes act on it, and two pins given one instance alias it.
+      The argument must be an instance of that block; the pin is never
+      assigned whole; between calls it holds an empty instance, which a
+      watch, the API's live values and retain leave out. LD and FBD blocks
+      call it the same way. The Logix writer emits an AOI InOut of the AOI's
+      type; the Siemens writer refuses it by name.
+    source: "#a-block-instance-as-a-var_in_out"
     tests:
-      - go ./lang/st TestVarInOutRejectsFBPinType
+      - go ./lang/st TestVarInOutTakesAnFBInstance
+      - go ./lang/st TestInOutBlockIsTheCallersInstance
+      - go ./lang/st TestInOutBlockPassedOnArraysAndAliases
+      - go ./lang/st TestInOutBlockRefusals
+      - go ./lang/st TestInOutBlockGlobalCountsAsACall
+      - go ./lang/ld TestLadderInOutBlockInstancePin
+      - go ./lang/fbd TestFBDInOutBlockInstancePin
+      - go ./runtime TestInOutBlockPinIsNeverReported
+      - go ./runtime TestInOutBlockPlaceholderBetweenScans
+      - go ./runtime TestInOutBlockGlobalInstanceFromItsCaller
+      - go ./logix/writer TestInOutParameterOfAnAOIType
+      - go ./logix/writer TestAOITypedInputRefused
+      - go ./siemens/writer TestFBInOutInstanceIsAWriterGap
 
   - id: FN-150
     claim: >-

@@ -1086,7 +1086,6 @@ The rules, all of them enforced at compile time:
 | The argument must be **assignable**: a variable, a struct field, an array element, or a `VAR_EXTERNAL` tag | the block writes back to it; an expression has nowhere to write |
 | The argument's type must match the pin **exactly** | a reference cannot convert, so an `INT` variable does not stand in for a `REAL` pin |
 | Every `VAR_IN_OUT` must be bound at **every** call site | there is no default for a reference |
-| The pin's own type may not be a function block | an instance is retained state, not a value; nothing in the language copies one |
 
 Mechanically the pin is copied in before the block's body runs and copied
 back to the same variable after it — the observable behaviour of "by
@@ -1094,6 +1093,38 @@ reference" for scan code, and what makes a `VAR_IN_OUT` bound to a
 `VAR_EXTERNAL` UDT round-trip through the tag store as one whole-struct
 write. Two calls in one scan bound to different variables each see and
 update their own.
+
+#### A block instance as a VAR_IN_OUT
+
+A `VAR_IN_OUT` may be a function block (IEC 61131-3 ed.3; a Logix AOI
+InOut of another AOI's type). The caller passes one of its own
+instances, a local, an array element, or a global instance its PROGRAM
+calls, and for that call the pin **is** that instance: the block's call of
+the pin steps it, and its member reads and writes land in it. Nothing is
+copied:
+
+```iecst
+FUNCTION_BLOCK Monitor
+VAR_IN_OUT AI : Analog; END_VAR
+VAR_OUTPUT Seen : REAL; END_VAR
+AI(Raw := 5.0);      (* steps the caller's Analog *)
+Seen := AI.Value;
+END_FUNCTION_BLOCK
+```
+
+```iecst
+VAR a : Analog; m : Monitor; END_VAR
+m(AI := a);          (* a is the instance m steps *)
+```
+
+The argument must be an instance of that very block, never an expression,
+and the pin is used through its members and calls, never assigned whole.
+Between calls the pin holds an empty instance of its block, never the
+caller's, so a watch, the API's live values and a retain save leave it
+out. A global instance may be passed only by the PROGRAM that calls it:
+passing it is calling it. The Logix writer emits the pin as an InOut
+parameter of the AOI's type; the Siemens writer does not translate it yet
+(`siemens/fb-inout-instance`).
 
 `FUNCTION`s have no `VAR_IN_OUT` (or `VAR_OUTPUT`): an IEC function is a
 single return value, and the compiler says so.

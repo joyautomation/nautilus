@@ -582,6 +582,18 @@ func (d *FBDef) IsInOut(i int) bool {
 	return i >= lo && i < lo+len(d.InOuts)
 }
 
+// IsInOutBlock reports whether slot i is a VAR_IN_OUT of a block type: a
+// pin the caller's instance is passed to by reference, call by call
+// (FBRef). Between calls it holds a placeholder, which is no state of this
+// instance's: a report, a retain save and a watch leave it out.
+func (d *FBDef) IsInOutBlock(i int) bool {
+	if !d.IsInOut(i) {
+		return false
+	}
+	t := d.InOuts[i-len(d.Inputs)-len(d.Outputs)].Type
+	return t != nil && t.Kind == TypeFB
+}
+
 // FuncDef describes a stateless IEC FUNCTION: a callable POU with typed
 // inputs and a single typed return value, allocated fresh per call. The
 // frame layout is Inputs ‖ Locals ‖ ReturnSlot. Run executes one call:

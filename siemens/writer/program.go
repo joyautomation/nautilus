@@ -77,12 +77,12 @@ type progWriter struct {
 	forRange   map[string]forBounds
 	hoistN     int
 	hoistDecls []string
-	forN       int  // the FOR loops' temps' numbering (forTemp)
+	forN       int // the FOR loops' temps' numbering (forTemp)
 	// loopExit is the loops being written, innermost last: a FOR's flag
 	// that its EXIT sets (forloop.go), "" for a loop whose EXIT needs none.
 	loopExit []string
-	lreal      bool // printing an LREAL's operand: a long literal is its bit pattern (lreal.go)
-	faults     bool
+	lreal    bool // printing an LREAL's operand: a long literal is its bit pattern (lreal.go)
+	faults   bool
 	// fcFault is where a FUNCTION that can fault, being printed, hands
 	// its fault (lift sets it).
 	fcFault string
@@ -386,6 +386,12 @@ func (pw *progWriter) declare(vbs []st.VarBlock) []section {
 					pw.statics[strings.ToLower(v.Name)] = w.shapeOf(v.Name, v.Datatype)
 				}
 				lines = append(lines, line)
+				continue
+			}
+			if kind == "VAR_IN_OUT" && (w.userFB(u) != nil || timers[u]) {
+				// A block passed by reference (IEC 61131-3 ed.3 VAR_IN_OUT
+				// of a block type; a Logix AOI InOut of an AOI type).
+				pw.diag("siemens/fb-inout-instance", v.Pos.Line, v.Name+": "+gapMessage(gapOther, "a function-block instance passed by reference (VAR_IN_OUT "+v.Name+" : "+v.Datatype+")", ""))
 				continue
 			}
 			if p := w.userFB(u); p != nil {

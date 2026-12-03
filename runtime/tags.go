@@ -1135,8 +1135,8 @@ func render(v ir.Value, names bool) any {
 		slots := v.FB.Def.AllSlots()
 		out := make(map[string]any, len(slots))
 		for i, s := range slots {
-			if i >= len(v.FB.Slots) || strings.HasPrefix(s.Name, "_") {
-				continue
+			if i >= len(v.FB.Slots) || strings.HasPrefix(s.Name, "_") || v.FB.Def.IsInOutBlock(i) && !mutRuntime("inout_block_reported") {
+				continue // an in-out block pin is the caller's instance, never this one's
 			}
 			out[s.Name] = render(v.FB.Slots[i], names)
 		}

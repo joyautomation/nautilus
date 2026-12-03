@@ -567,22 +567,34 @@ END_PROGRAM
 	}
 }
 
-// A VAR_IN_OUT pin may not itself be a function-block type: an instance is
-// retained state, not a value, and nothing in the language copies one.
-func TestVarInOutRejectsFBPinType(t *testing.T) {
+// A VAR_IN_OUT pin may be a function-block type, a standard one too: the
+// caller's instance is passed by reference (IEC 61131-3 ed.3), so the
+// block's call runs the caller's timer (inout_block_test.go has the rest).
+func TestVarInOutTakesAnFBInstance(t *testing.T) {
 	src := `
-FUNCTION_BLOCK FB_Bad
+FUNCTION_BLOCK FB_Run
 VAR_IN_OUT T : TON; END_VAR
   T(IN := TRUE, PT := T#1S);
 END_FUNCTION_BLOCK
 
 PROGRAM main
-VAR b : FB_Bad; t1 : TON; END_VAR
+VAR b : FB_Run; t1 : TON; END_VAR
   b(T := t1);
 END_PROGRAM
 `
-	_, err := lowerSrc(src)
-	if err == nil || !strings.Contains(err.Error(), "cannot be passed by reference") {
-		t.Fatalf("error = %v, want an FB-typed-VAR_IN_OUT diagnostic", err)
+	p, err := lowerSrc(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ir.NewFrame(p)
+	h := &inoutHost{g: map[string]ir.Value{}}
+	for _, now := range []int64{1_000, 2_500} {
+		h.now = now
+		if err := ir.Run(p, f, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q := fbMember(t, p, f, "t1", "Q"); !q.B {
+		t.Errorf("t1.Q FALSE 1.5 s after its start: the block's call ran the caller's timer")
 	}
 }

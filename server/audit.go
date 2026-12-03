@@ -1037,8 +1037,8 @@ func journalValue(v ir.Value) any {
 		slots := v.FB.Def.AllSlots()
 		out := make(map[string]any, len(slots))
 		for i, sl := range slots {
-			if i >= len(v.FB.Slots) || strings.HasPrefix(sl.Name, "_") {
-				continue
+			if i >= len(v.FB.Slots) || strings.HasPrefix(sl.Name, "_") || v.FB.Def.IsInOutBlock(i) {
+				continue // an in-out block pin: the caller's instance, never this one's
 			}
 			out[sl.Name] = journalValue(v.FB.Slots[i])
 		}

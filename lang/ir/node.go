@@ -299,6 +299,21 @@ type FBCall struct {
 	Def      *FBDef     // resolved FB type
 	Inputs   []FBInput  // bindings for this invocation, in source order
 	Outputs  []FBOutput // post-step copies from FB output slots to caller lvalues
+	// Refs bind VAR_IN_OUT pins of a block type by reference: for this
+	// call only, the pin is the caller's instance (FBRef).
+	Refs []FBRef
+}
+
+// FBRef binds a VAR_IN_OUT pin of a function-block type (IEC 61131-3
+// ed.3; a Logix AOI InOut of another AOI's type) to the caller's instance
+// Target. For the call, the callee's slot SlotIdx holds the caller's
+// *FBInstance itself, so calls and member reads and writes through the pin
+// act on it; after the call the slot holds its own placeholder instance
+// again. No reference outlives the call: a frame between calls never holds
+// one (an image, a retain save, an online edit read frames only then).
+type FBRef struct {
+	SlotIdx int
+	Target  LValue
 }
 
 func (*FBCall) stmtNode() {}
