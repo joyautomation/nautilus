@@ -4,7 +4,7 @@
 ([plant-model.md](plant-model.md)) and the struct wiring
 ([one-struct-model.md](one-struct-model.md)). Status: **headline approved by
 naut-lead (2026-12-03)**, with its answers recorded in §14. Fable review 1 is
-folded in (§18). This revision is for the re-check.
+folded in (§18), and so is its re-check.
 
 ## 0. Why
 
@@ -115,8 +115,14 @@ The signal (`P101.Running`) is the engineering identity. The tag is what a
 program reads. The default tag is:
 
 - **for a row bound elsewhere** (`at:` names a device point or a wiring
-  instance member, §3.3): that member, e.g. `P101.Speed`. A `tag:` that names
-  anything else is an error.
+  instance member, §3.3): the tag a program uses for it.
+  - DI/AI: the member, e.g. `P101.Speed`.
+  - DO/AO on a device point: the command tag, `P101_Speed`
+    (`devbind.CommandTag`, devbind/devbind.go:603), because the member is its
+    read-back. In `device-commands: members` projects it is `P101.Cmd.Speed`.
+  - A wiring `to`/`both` member: the member.
+
+  A `tag:` that names anything else is an error.
 - **for every other row**: the scalar `<equipment>_<name>`, e.g. `P101_Running`.
 
 `tag:` overrides the default for names a list or drawing already carries, such
@@ -153,14 +159,20 @@ It also adds a binding to the module's driver:
   or at the row's own columns on a networked device. DO/AO rows bind writable.
 
 The additions merge into the driver as `wirebind.MergeModbus` merges wired
-sources (wirebind/modbus.go). That merge already has the endpoint rule,
-`NameKey`, and the write-overlap check (`writeSpan.overlaps`). The manifest's
+sources (wirebind/modbus.go:124-150). That merge checks source ids and
+`NameKey` names, and applies the endpoint rule (:139-141), which refuses a
+module on an endpoint that a manifest file, a `devices:` row or a wiring
+instance already polls. Because of that rule, two contributors never share an
+endpoint, so overlapping addresses can only come from one module's own rows.
+IO004 is new code in `iobind` over each module's rows. For writes it reuses
+`writeSpan.overlaps` (wirebind/modbus.go:71, which today runs inside one
+instance's build). The manifest's
 gate on a Modbus driver that has no manifest file (`modbusManifest`,
 internal/project/project_full.go:421) is extended, so that a driver whose only
 bindings come from the list is accepted.
 
 A driver can also keep a manifest file of its own (lift-station's goes away,
-§12). A list binding and a file binding are then held to IO004.
+§12). That file covers other endpoints.
 
 ### 3.2 A member row on a plain struct
 
@@ -216,9 +228,14 @@ therefore cannot drive an `input` under test. Outputs stay `output`.
 
 Two rules keep `bind: false` from shipping to the field by mistake:
 
-- **IO009 (error):** `bind: false` in a manifest that configures a driver any
-  module names, whether by name or by type. A bench build has no `modbus`
-  driver. A field build has one, and there `bind: false` is refused.
+- **IO009 (error):** `bind: false` in a manifest that configures any field
+  driver other than `memory`. A bench runs on `memory`; a field build has a
+  real driver, and there `bind: false` is refused, whatever the modules'
+  `driver:` keys say. Matching by name would let a typo or a renamed
+  `drivers:` entry through.
+- **IO009 (error):** `bind: false` with `target.logix` and any rack row.
+  Bindings off drops the aliases, so a Logix build would write the rack tags
+  as plain tags.
 - With `bind: false`, a module's `driver:` is not resolved, so a bench with no
   such driver is not an error. With bindings on, a module whose driver does not
   resolve is IO008.
@@ -299,13 +316,13 @@ disabled project-wide in `check.disable`; IO020 may not (§5).
 | IO001 | error | the `signal`'s equipment is not a plant id, or no `plant:` is named |
 | IO002 | error | `at` names no module, channel, device point or wiring member |
 | IO003 | error | `kind` or `type` does not fit the channel, group, catalog entry, profile point or wiring member (§3.3); a networked row with no `kind` |
-| IO004 | error | two bindings on one Modbus (endpoint, table, address, bit) where either one writes, across the list, a manifest file, `devices:` and wiring. Reads may share a word: `Running` `bit:0` and `VfdFault` `bit:3` both read 2000. A channel used by two rows is the same error |
+| IO004 | error | within one module, two rows on one (table, address, bit) where either one writes. Reads may share a word: `Running` `bit:0` and `VfdFault` `bit:3` both read 2000. A channel used by two rows is the same error. Across contributors, the endpoint rule refuses a shared endpoint (§3.1) |
 | IO005 | error | a tag declared twice (by `NameKey`): by the list and by `tags:`, a tag file, a device or wiring, or by two rows |
 | IO006 | error | an AI/AO with no scaling form, or with two (§4) |
 | IO007 | error | a row bound elsewhere whose `tag:` is not that member (§2, §3.3) |
 | IO008 | error | a module key the driver does not take; a module id that is also a `devices:` row or wiring instance; a module `driver:` that does not resolve while bindings are on |
-| IO009 | error | `bind: false` with a driver configured that a module names; a rack row with no `target.logix` (§3.4, §3.5) |
-| IO010 | warning | a hardwired input (a channel row) that nothing reads; or an output row that no program writes. Readers are programs, alarms, mimics, scenes and asset types. `monitor: true` marks an input that only people read. Networked-device inputs are telemetry and are not counted, as `naut check` already skips unbound inputs (check.go:1006-1016) |
+| IO009 | error | `bind: false` with any field driver other than `memory`; `bind: false` with `target.logix` and a rack row; a rack row with no `target.logix` (§3.4, §3.5) |
+| IO010 | warning | a hardwired input (a channel row) that nothing references. Nothing means: no program binds it (the reference analysis `naut check` already runs, check.go:998-1034; it tracks references, not reads or writes), and no alarm, mimic, scene or asset type names it. `monitor: true` marks an input that only people read. Networked-device inputs are telemetry and are not counted, as `naut check` already skips unbound inputs. A list output that no program binds gets the existing unbound-output warning (check.go:1032), not IO010. A generated asset page does not count as a reference |
 | IO012 | warning | an `unverified: true` row |
 | IO020 | warning | `fail:` recorded, not enforced (§5) |
 | IO021 | error | `fail:` contradicted by the driver (§5) |
@@ -360,12 +377,17 @@ signal. Then:
 
 - **Exactly one of tag/device** (:267). A signalled equipment may have neither.
   Neither, with no signal, is still an error.
-- **A tag needs a type** (:276). Signal-only equipment needs no asset type. Its
-  page is generated from its signals (readings for inputs, commands and
-  setpoints for outputs), as a device-backed equipment's page comes from its
-  profile points. If it names a type anyway:
+- **A tag needs a type** (:276). Signal-only equipment needs no asset type, and gets
+  **no generated asset page until slice 3**. Generating one needs the signals
+  on the HMI side: `internal/assetpages` would be handed them by the manifest,
+  as it is handed device rows. When the page comes, every signal is a reading,
+  outputs included; an operator button on a tag the program writes would just
+  be overwritten. If signal-only equipment names a type anyway:
   - each `{tag}` entry in the type is an error, since there is no tag to expand;
   - the type's other parts (`component`, `ports`, `class`) are used.
+- Both callers of `plant.Check` pass the signalled ids: the manifest, and
+  `naut hmi scheme` (cmd/naut/schemecmd.go:55). Neither then fails on
+  signal-only equipment.
 - **Panel signals** (E-stop, control power healthy) get a plant row of their
   own, type `Panel` or none.
 - **Spares** need no equipment.
@@ -451,8 +473,8 @@ list.
 - `seed.json`: its `RIO_*` keys become the list's names.
 - The `naut modbus serve --manifest` stand-in (README, `field.yaml` header)
   uses `naut io render -modbus RIO` (and `P101`, `P102`).
-- `hmi/tests/config-modbus.test.ts:107` reads the derived manifest instead of
-  the deleted file.
+- `hmi/tests/config-modbus.test.ts:107` drops lift-station from its list,
+  since a vitest cannot run `naut io render`. bin-fill stays in it.
 - `playground/dev/projects/lift-station.json`, `examples/README.md`,
   `docs/design/modbus.md` and `docs/design/examples-dogfood.md` (the
   `field_map.st` finding, now closed) are updated.
@@ -460,7 +482,9 @@ list.
 **Acceptance.**
 
 - `lift-station_test.yaml` passes on the bench build. It is the slice's
-  acceptance test, and it is run before the PR; it is not assumed.
+  acceptance test, and it is run before the PR; it is not assumed. The file suspends `sim` by
+  default (`suspend: [sim]`), so most tests start from the row's 0.0, not the
+  sim's 20 %. Expect to edit tests that relied on 20.
 - A field check test asserts that the derived Modbus bindings equal today's
   `modbus_manifest.yaml` rows for the 20 kept points: same sources and
   addresses, the 8 RIO tags under their canonical names in place of `RIO_*`.
@@ -537,7 +561,8 @@ Each slice is one PR off main, landed before the next is branched.
 2. **1b.** The plant rule (§9); lift-station (§12, with every file listed
    there); IO010, IO012, IO020 and IO021; `agents/io.md`.
 3. Rows bound elsewhere (§3.3); `naut checkout init` from the list; Logix rack
-   aliases and IO009's target half.
+   aliases and IO009's target half; signal-only asset pages (§9), with the
+   context-map row for `internal/assetpages` taking signals.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;
@@ -578,3 +603,18 @@ Each slice is one PR off main, landed before the next is branched.
 
 Nits: the §1 reference is fixed, the key is spelled `scan-class`, and packed-bit
 DI is noted (§1.1).
+
+### Re-check (Fable, 2026-12-03)
+
+No blockers remained. These points are folded in:
+
+- IO009 fires on any non-`memory` field driver under `bind: false`, and on
+  `bind: false` with `target.logix` and rack rows.
+- IO004 is new code over one module's rows; the endpoint rule covers clashes
+  between contributors.
+- A DO/AO on a device point takes its command tag.
+- Signal-only asset pages are deferred to slice 3, with outputs shown as
+  readings. Both `plant.Check` callers get the signalled ids.
+- IO010 is defined by reference. Outputs keep the existing unbound-output
+  warning.
+- §12 notes the vitest and the suspended sim.
