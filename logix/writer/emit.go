@@ -220,7 +220,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 				w(`%s`, cdata(t.Desc))
 				w(`</Description>`)
 			}
-			if m := t.Message; m != nil {
+			if m := t.Message; m != nil && !t.noData {
 				w(`<Data Format="Message">`)
 				cache := ""
 				if m.Cache != "" {
@@ -250,6 +250,10 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
 				w(`</Description>`)
+			}
+			if t.noData {
+				w(`</Tag>`)
+				continue
 			}
 			// Decorated only: the L5K spelling of a structure packs its
 			// BOOLs into hidden host bytes in layout order, and the
@@ -293,8 +297,9 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			w(`</Tag>`)
 			continue
 		}
-		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI {
-			// No initial data: the structure's layout is the SDK's.
+		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData {
+			// No initial data: the structure's layout is the SDK's (or,
+			// online, the controller's value stands).
 			w(`</Tag>`)
 			continue
 		}
@@ -559,14 +564,18 @@ func emitRungs(lw *lowered, o Options) []byte {
 	return []byte(b.String())
 }
 
-// onlineTags is a tag list as an online edit's partial carries it: an
-// Add-On Instruction instance without its data. An online edit refuses
-// any tag change (deploy.Session), so each instance it names is on the
-// controller already, and the values there are the plant's (aoidata.go).
+// onlineTags is a tag list as an online edit's partial carries it: every
+// tag without its data. An online edit refuses any tag change
+// (logix/deploy), so each tag it names is on the controller already, and
+// the value there is the plant's. Studio ignores a context tag's data on
+// an online import (measured on Echo, 2026-12-02), and logix/deploy
+// refuses an online partial that carries any: an online edit never
+// writes a value.
 func onlineTags(tags []tagDef) []tagDef {
 	out := make([]tagDef, len(tags))
 	for i, t := range tags {
 		t.AOIData = nil
+		t.noData = true
 		out[i] = t
 	}
 	return out

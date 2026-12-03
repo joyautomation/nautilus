@@ -496,7 +496,9 @@ and build it, and then:
   take the change as an online edit or needs a download;
 - with `--online`, replaces the routine's rungs in the running program and
   finalizes them, leaving the controller in its mode. It is refused when
-  the tag set changed, because an online edit cannot create tags;
+  the tag set changed, because an online edit cannot create tags. It never
+  writes a value: what it sends names the tags without their initial
+  values, so every tag keeps the value the controller holds;
 - with `--download --yes`, downloads the project. **That stops the
   controller.** The controller must be in Program mode already, or pass
   `--program-mode`. Tag values are kept (below); `--reset-values` starts

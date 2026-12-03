@@ -711,9 +711,16 @@ claims:
     source: "#what-it-does-not-do-yet"
     tests:
       - go ./logix/deploy TestHardwareDownloadKeepsValuesUnlessReset
+      - go ./logix/writer TestOnlinePartialsCarryNoTagData
+      - go ./logix/deploy TestOnlineEditRefusesTagData
     partial: true
     note: >-
-      Verified on hardware only: the test downloads DemoLine with its values
+      In CI: an online edit's partial carries no tag's data, and both online
+      paths (deploy --online and the editor's session) refuse one that does
+      before anything is sent. On an Echo controller (v38, 2026-12-02) a
+      partial that did carry initial values left the live ones as they
+      were, for a rung import and a routine import alike. The first test
+      runs on hardware only: it downloads DemoLine with its values
       reset, sets HiLevelSP to 70 over EtherNet/IP, makes an online edit and
       expects 70 kept, downloads again and expects 70 kept, then downloads
       with ResetValues and expects the project's 85. It needs a controller
