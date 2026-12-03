@@ -393,7 +393,10 @@ type lowered struct {
 	// literal-indexed element still carries its preset in the tag's data
 	// too: that is its value from download until its first call.
 	computedIdx map[string]bool
-	genNames    map[string]bool
+	// movedPre names the blocks whose PRE a MOVE in the logic writes (a
+	// preset from a variable, a computed index): never a code value.
+	movedPre map[string]bool
+	genNames map[string]bool
 	// types are the UDTs resolved so far (nil: known bad); rawTypes the
 	// TYPE declarations found in the libraries (types.go).
 	types    map[string]*udt
@@ -451,6 +454,10 @@ type tagDef struct {
 	// 0; an element past the end is zero.
 	Elems  []string
 	Preset int64 // TIMER.PRE / COUNTER.PRE
+	// PresetLit marks Preset as a literal from the call (PT := T#2S), which
+	// lives only in the tag's data: a value the program decides
+	// (CodeValues). A preset a MOVE sets is in the logic instead.
+	PresetLit bool
 	// Presets holds per-element presets for an array of timers or counters
 	// (Dim > 0), keyed by index; elements not present preset to 0.
 	Presets map[int]int64

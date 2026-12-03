@@ -50,12 +50,19 @@ type Session struct {
 	// writer's side program "Nautilus" has a MainRoutine too — is never
 	// mistaken for it.
 	routines map[string]*l5x.RoutineLogic
-	rungs    []l5x.Rung // what the routine runs now (ladder)
-	lines    []string   // what the routine runs now (ST), one per line
-	prog     string
-	rout     string
-	routType string
-	opened   time.Time
+	// ctrl is the controller's upload at open, for its code values
+	// (codevalues.go). preWritten names the blocks whose preset logic on
+	// the controller may have written since: the MOVEs to a PRE in the
+	// upload and in every routine sent since. A code value of one of them
+	// is compared with a fresh upload.
+	ctrl       *l5x.File
+	preWritten map[string]bool
+	rungs      []l5x.Rung // what the routine runs now (ladder)
+	lines      []string   // what the routine runs now (ST), one per line
+	prog       string
+	rout       string
+	routType   string
+	opened     time.Time
 }
 
 // Connect uploads the running project, opens it and goes online. It
@@ -112,9 +119,10 @@ func (s *Session) open(ctx context.Context) error {
 		_ = sess.Close(context.Background())
 		return fmt.Errorf("go online: %w", err)
 	}
-	s.s, s.tags, s.opened = sess, logic.Tags, time.Now()
+	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
 	s.aoiRoutines = aoiRoutinesOf(logic)
 	s.routines = logic.Routines
+	s.preWritten = preWrites(logic.Routines)
 	s.prog, s.rout = "", ""
 	s.rungs = nil
 	// The routine the target names, if the controller has it — for the
@@ -254,6 +262,28 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		if err := s.open(ctx); err != nil {
 			return done(err)
 		}
+	}
+	// A value the program decides that lives in tag data cannot change
+	// online, and the logic diff does not see it (codevalues.go). The
+	// upload is re-read first, once per edit, when logic on the
+	// controller may have written one of the presets since, and before a
+	// refusal, so a refusal never rests on a stale value.
+	code, err := writer.CodeValues("program."+langOf(s.t), src, wopts)
+	if err != nil {
+		return done(err)
+	}
+	diffs := codeValueDiffs(code, s.ctrl)
+	if (len(diffs) > 0 || s.preStale(code)) && s.opened.Before(started) {
+		s.log("reading the controller again before comparing presets and message parameters (upload, open, go online: about a minute)")
+		s.drop()
+		if err := s.open(ctx); err != nil {
+			return done(err)
+		}
+		diffs = codeValueDiffs(code, s.ctrl)
+	}
+	if len(diffs) > 0 {
+		rep.CodeDiffs = diffs
+		return done(&NeedsDownloadError{Values: diffs})
 	}
 	if !s.pick(rep.Program, rep.Routine) {
 		rep.RoutineMissing = true
@@ -420,6 +450,17 @@ func (s *Session) exportRoutine(ctx context.Context, xpath, out string) (*l5x.Ro
 	return now, nil
 }
 
+// preStale reports whether a code value names a block whose preset logic
+// on the controller may have written since the session's upload.
+func (s *Session) preStale(code []writer.CodeValue) bool {
+	for _, v := range code {
+		if v.AOI == "" && v.Kind != "MESSAGE" && s.preWritten[strings.ToLower(v.Tag)] {
+			return true
+		}
+	}
+	return false
+}
+
 // adopt makes r what the session's routine runs. A partial export carries
 // the routine without its Type; the type stays what it was.
 func (s *Session) adopt(r *l5x.RoutineLogic) {
@@ -428,6 +469,9 @@ func (s *Session) adopt(r *l5x.RoutineLogic) {
 		c.Type = s.routType
 	}
 	s.routines[s.prog+"/"+s.rout] = &c
+	for k := range preWrites(map[string]*l5x.RoutineLogic{"r": &c}) {
+		s.preWritten[k] = true
+	}
 	s.rungs = c.Rungs
 	s.lines = strings.Split(strings.TrimRight(c.Text, "\n"), "\n")
 	s.routType = c.Type

@@ -713,6 +713,7 @@ claims:
       - go ./logix/deploy TestHardwareDownloadKeepsValuesUnlessReset
       - go ./logix/writer TestOnlinePartialsCarryNoTagData
       - go ./logix/deploy TestOnlineEditRefusesTagData
+      - go ./logix/deploy TestOnlineEditRefusesACodeValueChange
     partial: true
     note: >-
       In CI: an online edit's partial carries no tag's data, and both online
