@@ -255,6 +255,17 @@ Before its tag:
 
 After that release, remove this paragraph.
 
+#1688: the first release where a multi-name declaration shares its
+initializer. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **`a, b : T := v` now starts `b` at `v` too, per IEC 61131-3**
+    (#1688). Before, only `a` started at `v` and `b` at its type's zero.
+    The FB palette already read it the IEC way, and so do the Logix
+    writers. No example or doc in the repo declares one.
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow
