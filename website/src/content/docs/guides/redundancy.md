@@ -482,6 +482,30 @@ until the next election, a takeover goes cold unless both controllers'
 voters elect the standby (the warning says the pair re-adopted its
 witness, or that the voters can't vouch for the image).
 
+**How long a takeover took.** The new leader measures it: from the
+newest state image it received from the old leader to the moment it leads
+(everything it does before its first scan as leader included). The fault
+came after that image, so this is an upper bound on the time from the
+fault to the new leader running the logic. It is in the journal's
+`redundancy.takeover` entry (`sinceLastImageMs`), in `GET /api/cluster`
+(`stream.takeoverSinceLastImageMs`, absent when not measured) and in `naut
+redundancy status` ("leading 812ms after the old leader's last image").
+It is not measured when no image from the old leader reached this
+controller since it started (a standby that restarted, or never
+followed), rather than measured from an older retain file.
+
+**The takeover alarm.** Each takeover from the peer (a failover, a
+switchover, a failback or a hand-back, never the pair's first start)
+raises one low-priority system alarm on the new leader,
+`nautilus.pair-takeover`, in the alarm list and the alarm journal. Its
+text is that takeover's, for example "Redundancy: b took over from a by
+failover, hot, leading 812ms after the old leader's last image", with
+"; 1 global block instance(s) reset: GC" when a hot takeover reset one
+(see below). It returns to normal at once and stays in the list until
+an operator acknowledges it. A project without an `alarms:` section has
+no alarm engine, so no takeover alarm; the journal entry and status still
+say it all.
+
 hot-max-age is judged on the image; each task's state is at most one of
 its own scan periods older than the image. The journal entry and `GET /api/cluster`
 (`stream.takeoverOldestFrameMs`) give the oldest task state a hot

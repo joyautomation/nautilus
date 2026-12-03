@@ -165,6 +165,15 @@ type StreamStatus struct {
 	// task's frame was at the install (a fast task's state can be older
 	// than the image by up to the slowest task's period).
 	TakeoverOldestFrameMs int64 `json:"takeoverOldestFrameMs,omitempty"`
+	// TakeoverSinceLastImageMs is, at this controller's last takeover
+	// other than the pair's first start, the time from the newest state
+	// image it received from the old leader to the moment it led (its
+	// first scan as leader came next): an upper bound on the time from
+	// the fault to this controller leading, since the fault came after
+	// that image. nil (absent) when not measured: it received no image
+	// from the old leader in this process (a standby that restarted since,
+	// or never followed), or a build before this field.
+	TakeoverSinceLastImageMs *int64 `json:"takeoverSinceLastImageMs,omitempty"`
 	// TakeoverInstancesReset is, after a hot takeover, each global block
 	// instance the image held no copy of and what it went back to (its
 	// declaration, or its retained value), in words (#1661).

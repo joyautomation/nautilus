@@ -813,6 +813,10 @@ var Mutations = []string{
 	"param_member_failure_aborts",  // cmd/naut: a member's set: edit that does not read back aborts every parameter's write-back
 	"retain_enum_any_value",        // runtime: a retained enumeration member loads by its number whatever the enumeration now is
 
+	// Takeover visibility (redundancy demo).
+	"takeover_led_at_start", // runtime: a takeover report's LedAt is the takeover's start, not when it was done
+	"takeover_alarm_never",  // naut: a takeover from the peer raises no takeover alarm
+
 	// #1661: global block instances on a pair and in retain.
 	"image_tags_fb_not_carried",          // runtime: an image does not carry a global block instance (#1661)
 	"image_instance_call_not_carried",    // runtime: a program's image section does not carry the global instances it calls (#1661)

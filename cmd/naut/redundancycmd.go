@@ -681,6 +681,9 @@ func streamLine(s *leader.StreamStatus) string {
 	if s.TakeoverCause != "" {
 		line += ", by " + s.TakeoverCause
 	}
+	if s.TakeoverSinceLastImageMs != nil {
+		line += fmt.Sprintf(", leading %s after the old leader's last image", ms(*s.TakeoverSinceLastImageMs))
+	}
 	if s.RetainInMemory {
 		line += "; retained values only in memory: no retain save has succeeded since the takeover"
 	}

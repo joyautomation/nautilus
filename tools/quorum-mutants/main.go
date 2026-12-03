@@ -1004,6 +1004,8 @@ var table = []mutation{
 	{"handback_undo_unwritten", []string{"TestUndoneHandBackIsWrittenAgain"}},
 	{"write_dedup_failed_counts", []string{"TestWriterRetriesASeqItFailedToWrite", "TestWitnessReaskBehindAFailedWriteEndsOnDisk"}},
 
+	{"takeover_led_at_start", []string{"TestHotTakeoverGoesOnFromTheImage"}},
+	{"takeover_alarm_never", []string{"TestPairTakeoverIsMeasuredAndAlarmed"}},
 	// #1661: global block instances on a pair and in retain.
 	{"image_tags_fb_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
 	{"image_instance_call_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
@@ -1567,6 +1569,8 @@ var rowPkgs = map[string][]string{
 	"write_dedup_off":           {"./quorum/node"},
 	"write_dedup_failed_counts": {"./quorum/node"},
 
+	"takeover_led_at_start": {"./runtime"},
+	"takeover_alarm_never":  {"./cmd/naut"},
 	// #1661: global block instances on a pair and in retain.
 	"image_tags_fb_not_carried":          {"./runtime"},
 	"image_instance_call_not_carried":    {"./runtime"},

@@ -77,6 +77,7 @@ import "os"
 //   - commit_over_replaced_instance: a caller's commit publishes its step over a global instance replaced whole under its scan (a takeover's reset or install) (#1661).
 //   - preload_instance_seed_shown: LoadRetained leaves the retained global instances at their seeds until the first scan (#1661).
 //   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
+//   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - hot_rebase_per_task: a hot takeover rebases each task from its own copy time, not the image's one leader reference, so a fast task beside a slow one loses the gap (#710 S2b, Fable).
 //   - retain_memory_only_forgotten: a hot takeover over an unreadable own store does not say its retained values are only in memory, or a failed save clears it (#710 S2b).
 //   - handback_on_readable_store: a takeover asks for a hand-back with its own store readable (#710 S2c-3).

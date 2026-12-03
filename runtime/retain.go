@@ -378,6 +378,8 @@ func (r *Runtime) inputsPending() []string {
 // Process state is deliberately NOT replicated between replicas: config
 // travels through the retain store, process state re-derives from the field.
 func (r *Runtime) takeover() {
+	// The report goes out last, when this controller leads (LedAt).
+	defer r.reportTakeover()
 	// Forces are never carried across a takeover (see force.go): the standby
 	// never saw this replica's force table, and a leader that lost and
 	// regained the lease must not quietly resume holding values nobody may

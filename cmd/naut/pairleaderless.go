@@ -40,14 +40,19 @@ func (m *pairMember) leaderlessWord() bool {
 }
 
 // startPairAlarms is startAlarms on a pair member (pair nil: none): with
-// its no-leader alarm, whose engine the member's hello word then reads.
+// its no-leader alarm, whose engine the member's hello word then reads,
+// and its takeover alarm (pairtakeoveralarm.go).
 func startPairAlarms(proj *project.Project, rt *runtime.Runtime, pair *pairMember, sys ...project.SystemAlarm) (*project.Alarms, error) {
 	if pair != nil && !mutNaut("pair_alarm_none") {
 		proj.PairAlarm = leaderlessAlarm(pair)
 	}
+	sys = append(sys, takeoverAlarms(pair)...)
 	alarms, err := startAlarms(proj, rt, sys...)
 	if err == nil && pair != nil && alarms != nil && alarms.Pair != nil {
 		pair.pairAlarms.Store(alarms.Pair)
+	}
+	if err == nil && pair != nil && alarms != nil {
+		pair.takeover.eng.Store(alarms.Engine)
 	}
 	return alarms, err
 }

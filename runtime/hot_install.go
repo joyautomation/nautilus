@@ -34,7 +34,7 @@ func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 		if !rep.Hot {
 			rep.NoHandBack = nohb
 		}
-		r.noteTakeover(rep)
+		r.strm.pending = &rep // noted once takeover() is done (reportTakeover)
 	}()
 	cold := func(reason string) bool {
 		rep.Reason = reason
