@@ -327,9 +327,8 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 			case "VAR_OUTPUT":
 				def.Outputs = append(def.Outputs, slot)
 			case "VAR_IN_OUT":
-				if t.Kind == ir.TypeFB {
-					return errAt(vd.Pos, fmt.Errorf("FUNCTION_BLOCK %s VAR_IN_OUT %s: a function-block instance cannot be passed by reference", fbDecl.Name, vd.Name))
-				}
+				// A block type is passed by reference (IEC 61131-3 ed.3, a
+				// Logix AOI InOut of an AOI type): ir.FBRef, bound per call.
 				if vd.Initial != nil {
 					return errAt(vd.Pos, fmt.Errorf("FUNCTION_BLOCK %s VAR_IN_OUT %s: no initial value — the caller's variable supplies it", fbDecl.Name, vd.Name))
 				}
@@ -1934,10 +1933,24 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 	// VAR_IN_OUT bound to a VAR_EXTERNAL struct round-trip to the tag store.
 	inoutBack := make([]ir.FBOutput, 0, len(def.InOuts))
 	boundInOut := make([]bool, len(def.InOuts))
+	var refs []ir.FBRef // VAR_IN_OUT pins of a block type: by reference
 	for _, na := range n.Call.NamedArgs {
 		idx, ok := def.SlotOf(na.Name)
 		if !ok {
 			return nil, errName(na.Pos, na.Name, fmt.Errorf("FB %s has no input %q", def.Name, na.Name))
+		}
+		if def.IsInOut(idx) && def.Slot(idx).Type != nil && def.Slot(idx).Type.Kind == ir.TypeFB {
+			nth := idx - len(def.Inputs) - len(def.Outputs)
+			if boundInOut[nth] {
+				return nil, fmt.Errorf("FB %s: VAR_IN_OUT %q given twice", def.Name, na.Name)
+			}
+			boundInOut[nth] = true
+			target, err := l.lowerInOutBlockArg(def, idx, na)
+			if err != nil {
+				return nil, err
+			}
+			refs = append(refs, ir.FBRef{SlotIdx: idx, Target: target})
+			continue
 		}
 		if def.IsInOut(idx) {
 			target, err := l.lowerInOutArg(def, na)
@@ -2056,7 +2069,7 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 		}
 		outputs = append(outputs, ir.FBOutput{SlotIdx: idx, Target: target})
 	}
-	call := &ir.FBCall{InstanceSlot: instanceSlot, Instance: instance, Def: def, Inputs: bindings, Outputs: outputs}
+	call := &ir.FBCall{InstanceSlot: instanceSlot, Instance: instance, Def: def, Inputs: bindings, Outputs: outputs, Refs: refs}
 	if exec.any() {
 		return l.gate(n.Call.Name, exec, []ir.Stmt{call})
 	}
@@ -2097,6 +2110,56 @@ func rootRef(lv ir.LValue) ir.LValue {
 			return lv
 		}
 	}
+}
+
+// noWholeInOutBlock refuses assigning a whole instance to a VAR_IN_OUT pin
+// of a block type: for the call the pin is the caller's instance itself
+// (ir.FBRef), so replacing it would change nothing of the caller's.
+func (l *lowerer) noWholeInOutBlock(target ir.LValue, n Node) error {
+	r, ok := target.(*ir.SlotRef)
+	if !ok || r.Slot < 0 || r.Slot >= len(l.irProg.Slots) {
+		return nil
+	}
+	s := l.irProg.Slots[r.Slot]
+	if s.Kind != ir.VarInOut || s.Type == nil || s.Type.Kind != ir.TypeFB {
+		return nil
+	}
+	return errNode(n, fmt.Errorf("VAR_IN_OUT %s is the caller's %s instance, passed by reference; use its members and call it, never assign it whole", s.Name, s.Type.FB.Name))
+}
+
+// lowerInOutBlockArg lowers the argument bound to a VAR_IN_OUT pin of a
+// block type: an instance of that very block the caller can name (a local
+// instance, an array element or a struct member holding one, or a global
+// instance this PROGRAM calls), which the call passes by reference
+// (ir.FBRef). A global instance passed here is stepped through the pin, so
+// passing it is calling it: only the PROGRAM may, and it becomes the
+// instance's one caller.
+func (l *lowerer) lowerInOutBlockArg(def *ir.FBDef, idx int, na NamedArg) (ir.LValue, error) {
+	slotT := def.Slot(idx).Type
+	lowered, err := l.lowerExpr(na.Value)
+	if err != nil {
+		return nil, fmt.Errorf("FB %s VAR_IN_OUT %q: %w", def.Name, na.Name, err)
+	}
+	lv, ok := lowered.(ir.LValue)
+	if !ok {
+		return nil, errNode(na.Value, fmt.Errorf("FB %s VAR_IN_OUT %q needs a %s instance to pass by reference, got an expression",
+			def.Name, na.Name, slotT.FB.Name))
+	}
+	if t := lv.ExprType(); t == nil || t.Kind != ir.TypeFB || !ir.SameBlockLayout(t.FB, slotT.FB) || !ir.SameName(t.FB.Name, slotT.FB.Name) {
+		return nil, errNode(na.Value, fmt.Errorf("FB %s VAR_IN_OUT %q needs a %s instance, got %s (an instance is passed by reference, so no conversion happens)",
+			def.Name, na.Name, slotT.FB.Name, t))
+	}
+	if g, _, isGlobal := globalInstance(lv); isGlobal {
+		if !l.isProgram {
+			return nil, errNode(na.Value, fmt.Errorf("%s is a global block instance; a FUNCTION_BLOCK or FUNCTION body cannot pass one to a VAR_IN_OUT yet — pass it from the PROGRAM that calls it", g.Name))
+		}
+		l.noteInstCall(g.Name)
+		return lv, nil
+	}
+	if err := l.noWholeInstance(lowered, na.Value); err != nil {
+		return nil, err // a block inside a global instance or a tag
+	}
+	return lv, nil
 }
 
 // lowerInOutArg lowers the argument bound to a VAR_IN_OUT pin. The pin is
@@ -2141,6 +2204,9 @@ func (l *lowerer) lowerAssign(a *AssignStmt) (ir.Stmt, error) {
 		return nil, err
 	}
 	if err := l.noWholeInstance(target, a.TargetExpr); err != nil {
+		return nil, err
+	}
+	if err := l.noWholeInOutBlock(target, a.TargetExpr); err != nil {
 		return nil, err
 	}
 	if err := l.noWholeInstance(value, a.Value); err != nil {

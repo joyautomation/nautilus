@@ -816,6 +816,9 @@ var Mutations = []string{
 	// Takeover visibility (redundancy demo).
 	"takeover_led_at_start", // runtime: a takeover report's LedAt is the takeover's start, not when it was done
 	"takeover_alarm_never",  // naut: a takeover from the peer raises no takeover alarm
+	// VAR_IN_OUT of a block type.
+	"inout_block_reported", // runtime: a watch or Locals reports an in-out block pin as the callee's own state
+	"inout_block_retained", // runtime: retain saves an in-out block pin's placeholder as the callee's state
 
 	// #1661: global block instances on a pair and in retain.
 	"image_tags_fb_not_carried",          // runtime: an image does not carry a global block instance (#1661)

@@ -51,8 +51,8 @@ func retainLocal(v ir.Value) (any, bool) {
 		}
 		out := map[string]any{}
 		for i, s := range v.FB.Def.AllSlots() {
-			if i >= len(v.FB.Slots) {
-				continue
+			if i >= len(v.FB.Slots) || v.FB.Def.IsInOutBlock(i) && !mutRuntime("inout_block_retained") {
+				continue // an in-out block pin holds no state of this instance's
 			}
 			if e, ok := retainLocal(v.FB.Slots[i]); ok {
 				out[s.Name] = e
@@ -142,7 +142,7 @@ func restoreLocal(cur ir.Value, t *ir.Type, raw any, what string) (ir.Value, []e
 	}
 	var errs []error
 	for i, s := range cur.FB.Def.AllSlots() {
-		if i >= len(cur.FB.Slots) {
+		if i >= len(cur.FB.Slots) || cur.FB.Def.IsInOutBlock(i) {
 			continue
 		}
 		v, has := m[s.Name]

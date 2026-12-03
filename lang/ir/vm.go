@@ -341,6 +341,28 @@ func execStmt(ctx *EvalCtx, s Stmt) error {
 			// A VAR_IN_OUT pin is copied back out after Step instead.
 			inst.Slots[in.SlotIdx] = CopyValue(coerceValue(v, n.Def.Slot(in.SlotIdx).Type))
 		}
+		// VAR_IN_OUT pins of a block type: the caller's instances
+		// themselves, for this call only (FBRef). Every pin is restored
+		// to its placeholder below, whatever Step returns.
+		var held [4]Value
+		saved := held[:0]
+		for _, r := range n.Refs {
+			if r.SlotIdx < 0 || r.SlotIdx >= len(inst.Slots) {
+				restoreRefs(inst, n.Refs, saved)
+				return fmt.Errorf("FB in-out slot %d out of range", r.SlotIdx)
+			}
+			v, err := evalExpr(ctx, r.Target)
+			if err != nil {
+				restoreRefs(inst, n.Refs, saved)
+				return err
+			}
+			if v.Kind != TypeFB || v.FB == nil {
+				restoreRefs(inst, n.Refs, saved)
+				return fmt.Errorf("FB %s VAR_IN_OUT %s: no instance to pass", n.Def.Name, n.Def.Slot(r.SlotIdx).Name)
+			}
+			saved = append(saved, inst.Slots[r.SlotIdx])
+			inst.Slots[r.SlotIdx] = Value{Kind: TypeFB, FB: v.FB}
+		}
 		stepCtx := FBStepCtx{NowMs: ctx.Host.NowMs(), Host: ctx.Host}
 		// A user block's body records what it assigns into its in-out
 		// pins, so the copy-back can say exactly that (inout.go). A
@@ -362,6 +384,7 @@ func execStmt(ctx *EvalCtx, s Stmt) error {
 			}
 		}
 		err := n.Def.Step(inst, stepCtx)
+		restoreRefs(inst, n.Refs, saved)
 		if frame != nil {
 			frame.inout = nil
 		}
@@ -906,4 +929,13 @@ func isConstExpr(e Expr) bool {
 		return true
 	}
 	return false
+}
+
+// restoreRefs puts back the placeholder of each in-out block pin bound so
+// far (saved, in n.Refs order): after a call, a frame holds no reference
+// to the caller's instances.
+func restoreRefs(inst *FBInstance, refs []FBRef, saved []Value) {
+	for i, v := range saved {
+		inst.Slots[refs[i].SlotIdx] = v
+	}
 }

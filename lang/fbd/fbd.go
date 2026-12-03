@@ -177,7 +177,7 @@ type block struct{ start, end int }
 var headerDeclRe = regexp.MustCompile(`(?im)(?:^|[;,])\s*([A-Za-z_][A-Za-z0-9_]*)\s*:[^=]`)
 
 // headerSectionRe spans one VAR* … END_VAR section, however it is laid out.
-var headerSectionRe = regexp.MustCompile(`(?is)\bVAR(?:_[A-Z]+)?\b(.*?)\bEND_VAR\b`)
+var headerSectionRe = regexp.MustCompile(`(?is)\bVAR(?:_[A-Z]+)*\b(.*?)\bEND_VAR\b`)
 
 // declaredNames lists the variable names a POU's header declares, lowered
 // for case-insensitive comparison (IEC identifiers are case-insensitive).

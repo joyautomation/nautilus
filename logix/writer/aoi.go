@@ -55,6 +55,9 @@ type aoiParam struct {
 	Usage    string // Input | Output | InOut
 	Dim      int
 	Struct   *udt
+	// AOI, set for an InOut of another Add-On Instruction's type (an
+	// IEC VAR_IN_OUT of a block type): the caller's instance, by reference.
+	AOI *aoiDef
 }
 
 // paramNames lists the block's parameters of one usage (Input, Output,
@@ -234,8 +237,28 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 				continue
 			}
 			p.DataType, p.Struct = udt.Name, udt
+		case c.libs().blocks[strings.ToLower(u)] != (libBlock{}):
+			// Another block's instance: Logix passes an AOI only by
+			// reference, as an InOut of that AOI's type (IEC 61131-3 ed.3
+			// VAR_IN_OUT of a block type).
+			if sec != "VAR_IN_OUT" {
+				c.diag(ruleType, v.Line, "", "block %s: %s %s: an Add-On Instruction instance is passed only by reference; declare it VAR_IN_OUT", block, sec, v.Name)
+				good = false
+				continue
+			}
+			if p.Dim > 0 {
+				c.diag(ruleType, v.Line, "", "block %s: parameter %s: an array of Add-On Instruction instances is not in the Logix v1 subset", block, v.Name)
+				good = false
+				continue
+			}
+			a, ok := c.resolveAOI(typ, v.Line)
+			if !ok {
+				good = false
+				continue
+			}
+			p.DataType, p.AOI = a.Name, a
 		default:
-			c.diag(ruleType, v.Line, "", "block %s: parameter %s: type %s cannot be an Add-On Instruction parameter; use BOOL, SINT, INT, DINT, REAL, LREAL, TIME or a library STRUCT", block, v.Name, v.Type)
+			c.diag(ruleType, v.Line, "", "block %s: parameter %s: type %s cannot be an Add-On Instruction parameter; use BOOL, SINT, INT, DINT, REAL, LREAL, TIME, a library STRUCT, or (VAR_IN_OUT) another block", block, v.Name, v.Type)
 			good = false
 			continue
 		}
@@ -256,7 +279,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			}
 		case "VAR_IN_OUT":
 			p.Usage = "InOut"
-			if p.Struct == nil && p.Dim == 0 {
+			if p.Struct == nil && p.Dim == 0 && p.AOI == nil {
 				c.diag(ruleType, v.Line, "", "block %s: VAR_IN_OUT %s: Logix passes only structures and arrays by reference; make a scalar a VAR_INPUT or VAR_OUTPUT", block, v.Name)
 				good = false
 				continue
