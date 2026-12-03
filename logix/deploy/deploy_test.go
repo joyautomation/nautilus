@@ -56,6 +56,9 @@ type fakeAgent struct {
 	// gone makes the agent answer not_found (the session was reaped) to
 	// this many calls on a session route ending in the key (#1410).
 	gone map[string]int
+	// dropData makes a program or rung import's log say Studio dropped
+	// this tag's data, as it does for members out of order (aoidata.go).
+	dropData string
 }
 
 func newFakeAgent(t *testing.T, running []byte) (*fakeAgent, *logixd.Client) {
@@ -90,7 +93,11 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ok := func(data any) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": []any{}})
+		evs := []any{}
+		if f.dropData != "" && (strings.HasSuffix(r.URL.Path, "/partial-import") || strings.HasSuffix(r.URL.Path, "/import-rungs")) {
+			evs = droppedEvents(f.dropData)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": evs})
 	}
 	var body map[string]any
 	if r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/v1/files/") {
