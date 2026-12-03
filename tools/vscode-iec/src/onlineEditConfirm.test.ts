@@ -5,6 +5,8 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import {
   downloadConfirmMessage,
+  downloadPreview,
+  downloadResult,
   forceDownloadConfirmMessage,
   pullPlan,
   rollbackConfirmMessage,
@@ -69,4 +71,45 @@ test("pullPlan: a dirty buffer is named, says its edits will be lost, and is nev
   assert.equal(p.overwrite, "Overwrite");
   assert.equal(p.showDiff, "Show Diff");
   assert.equal(p.write, "buffer");
+});
+
+// ── What a download restarts, previewed by the controller's dry run (#1661) ──
+
+test("downloadPreview names the global instances first, then counts the locals", () => {
+  const p = downloadPreview(200, { dryRun: true, instanceResets: ["Mix1", "Mix2"], resets: ["a", "b", "c"] });
+  assert.equal(p.line, "These global instances restart at their declarations: Mix1, Mix2 (and 3 local variables).");
+  assert.equal(p.refused, undefined);
+  assert.equal(
+    downloadPreview(200, { dryRun: true, instanceResets: ["Mix1"] }).line,
+    "These global instances restart at their declarations: Mix1."
+  );
+});
+
+test("downloadPreview with only locals, or nothing, says so", () => {
+  assert.equal(downloadPreview(200, { dryRun: true, resets: ["a"] }).line, "1 local variable restarts at its initial value.");
+  assert.equal(downloadPreview(200, { dryRun: true, resets: ["a", "b"] }).line, "2 local variables restart at their initial values.");
+  assert.equal(downloadPreview(200, { dryRun: true }).line, "All state carries over.");
+});
+
+test("downloadPreview never shows an empty list when the dry run did not answer what it would do", () => {
+  const cannot = "What this download restarts could not be previewed.";
+  // An older controller ignores dryRun: it would have SWAPPED, answering
+  // without dryRun: true. Treated as unknown, never as "nothing restarts".
+  assert.equal(downloadPreview(200, { hash: "abc" } as never).line, cannot);
+  assert.equal(downloadPreview(undefined, undefined).line, cannot); // network error
+  assert.equal(downloadPreview(503, { error: "switching over" }).line, cannot);
+  assert.equal(downloadPreview(500, undefined).line, cannot);
+});
+
+test("downloadPreview passes on the controller's refusal of the download", () => {
+  const p = downloadPreview(422, { error: "the edit changes block Cnt, which the global instance Mix1 holds" });
+  assert.equal(p.refused, "the edit changes block Cnt, which the global instance Mix1 holds");
+});
+
+test("downloadResult names restarted global instances and reset locals", () => {
+  assert.equal(
+    downloadResult("abc", ["n"], ["Mix1"]),
+    "nautilus: online edit live (abc) · restarted global instances: Mix1 · reset: n — commit the file to keep it"
+  );
+  assert.equal(downloadResult("abc", [], undefined), "nautilus: online edit live (abc) · all state carried — commit the file to keep it");
 });

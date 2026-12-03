@@ -118,6 +118,20 @@ pulls back into the workspace file declaring its POU (a new program lands in
 `<POU>.st`/`.fbd`), so a field edit to any task is reviewable and
 committable — `--check` fails CI on drift in any of them.
 
+## Global block instances
+
+A tag holding a block instance (a [global block
+instance](/guides/tag-model/#a-global-block-instance)) is bound by every
+program that uses it. An edit that changes the layout of its block (a
+variable added, removed, renamed or retyped) must change every program
+that binds the instance in one step: an [activation](/guides/program-history/)
+does, and so does a download when no other program binds it. The instance
+then restarts at its declaration, and the download says so. Before you
+choose, the VS Code download asks the controller for a dry run and lists
+what it would restart: the global instances by name, then a count of local
+variables. An edit of one program that would leave another reading the
+instance by the old layout is refused before anything changes.
+
 ## Editing against history
 
 The controller also carries its own git provenance: every commit that

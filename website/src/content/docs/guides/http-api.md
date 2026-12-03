@@ -1163,6 +1163,7 @@ curl -s localhost:8080/api/program | jq '.source |= (.[0:40]+"…")'
   "hash": "b983f85adadc",
   "dirty": false,
   "editable": true,
+  "dryRun": true,
   "canRollback": false,
   "compiledAt": 1793686133601,
   "scans": 551,
@@ -1174,6 +1175,9 @@ curl -s localhost:8080/api/program | jq '.source |= (.[0:40]+"…")'
 
 `source` is the composed source, libraries first. `?task=` or `?pou=`
 selects a program other than the main task's. `programs` lists every task.
+`dryRun: true` says the controller takes `"dryRun": true` on a `PUT` and
+an activation; an older one ignores the field and makes the edit, so a
+client asks for a preview only when it is there.
 An unknown task or POU is a `404`: `{"error":"no task named nope"}`.
 
 ### `PUT /api/program`
@@ -1192,7 +1196,15 @@ running program has changed since, the edit is refused.
 ```
 
 The response may also carry `resets`: variables that could not carry over
-and restarted at their initial values.
+and restarted at their initial values; and `instanceResets`: the
+[global block instances](/guides/tag-model/#a-global-block-instance) the
+edit restarted at their declarations, because it changed the layout of
+their block.
+
+With `"dryRun": true` the edit is compiled and checked, and answered as
+it would be (its `resets` and `instanceResets`, or its refusal), with
+`"dryRun": true`, but nothing changes. The audit trail records it with
+`dryRun` in its detail.
 
 | Status | When | Example body |
 | --- | --- | --- |
@@ -1201,7 +1213,8 @@ and restarted at their initial values.
 | `403` | `online-edits` is off | `{"error":"online edits are disabled on this controller (set server.online-edits: true in nautilus.yaml)"}` |
 | `404` | No such task or POU | `{"error":"no task named nope"}` |
 | `409` | `baseHash` is not the running hash | `{"error":"controller program changed since your base — refresh and re-apply","hash":"b983f85adadc","task":"main"}` |
-| `422` | The source does not compile; the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
+| `422` | The source does not compile, or breaks a global instance's rules (another program calls it, or binds it as the block it runs now); the old program keeps running | `{"error":"line 2: unexpected token \";\""}` |
+| `503` | A planned switchover is under way | |
 | `401`, `403` | Authorization | |
 
 ### `POST /api/program/rollback`
@@ -1248,6 +1261,11 @@ curl -s -X POST localhost:8080/api/program/activate -d '{"sha":"e230fc4"}'
 {"programs":[{"task":"main","hash":"b983f85adadc"}],"sha":"e230fc4933c086951a3562c0e1d707fd546e38e1","short":"e230fc4"}
 ```
 
+Every program goes in as one step, or none does: each `programs` entry
+may carry `resets`, and the response `instanceResets` (as a `PUT`'s).
+`"dryRun": true` answers the same without swapping anything, and leaves
+`active` as it was.
+
 | Status | When | Example body |
 | --- | --- | --- |
 | `200` | Every program swapped | |
@@ -1255,9 +1273,8 @@ curl -s -X POST localhost:8080/api/program/activate -d '{"sha":"e230fc4"}'
 | `403` | `online-edits` is off | |
 | `404` | No such commit in the history | `{"error":"no commit 0000000 in this controller's history"}` |
 | `409` | The commit's sources cannot be rebuilt, or its tasks differ from the running ones | |
-| `422` | A program at that commit does not compile; nothing was swapped | |
-| `500` | A swap failed after every source compiled; the body's `programs` lists the tasks already swapped | |
-| `503` | The server cannot rebuild sources from history. `naut run` and built controllers always can; an embedded Go server may not | |
+| `422` | A program at that commit does not compile, or the programs together break a global instance's rules; nothing was swapped | |
+| `503` | The server cannot rebuild sources from history (`naut run` and built controllers always can; an embedded Go server may not), or a planned switchover is under way | |
 | `401`, `403` | Authorization | |
 
 ## Live I/O configuration

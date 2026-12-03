@@ -675,6 +675,10 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		}
 		r.mu.Unlock()
 	}
+	// The edits that swap in go in as one group (swapgroup.go): they were
+	// made together, and one may need another (a call moved from one
+	// program to another), so all go in or none does.
+	replay := map[string]string{}
 	for task, src := range st.Programs {
 		p := r.TaskProgram(task)
 		if p == nil {
@@ -702,9 +706,10 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		case p.Hash() == edit:
 			continue // already running it (a takeover in the same process)
 		}
-		if err := p.Swap(src); err != nil {
-			errs = append(errs, fmt.Errorf("retained program for task %q: %w", task, err))
-		}
+		replay[task] = src
+	}
+	if err := r.replayEdits(replay); err != nil {
+		errs = append(errs, err)
 	}
 	// VAR RETAIN locals are held for takeover, which writes them back after
 	// it resets the frames (restoreLocals).
@@ -954,10 +959,12 @@ func (r *Runtime) retainState() retain.State {
 		st.Programs[task] = p.Source()
 		st.ProgramBases[task] = p.BootHash()
 	}
+	r.installMu.RLock() // all of a group of edits or none of it
 	record(MainTaskName, r.prog)
 	for _, tr := range r.tasks {
 		record(tr.name, tr.prog)
 	}
+	r.installMu.RUnlock()
 	// VAR RETAIN locals, per task. The live frame: a forced value lives in
 	// the tag store, never in a program's own variables.
 	locals := func(task string, p *Program) {

@@ -68,6 +68,50 @@ export function downloadConfirmMessage(url: string, programFile: string, pou: st
   return `Download ${targetLabel(programFile, pou)} to the controller at ${url}, replacing its current program (${hash})?`;
 }
 
+/** What a download would restart, as the controller's dry run of it
+ * (PUT /api/program with dryRun) answers: the line the confirmation
+ * modal adds, or the controller's refusal of the download. `status` is
+ * the dry run's HTTP status, undefined when it never answered (a network
+ * error); `body` its JSON, if any. A dry run that did not answer with what
+ * it would do (an older controller, an error) says the resets could not
+ * be previewed: never an empty list, which would read as "nothing
+ * restarts". */
+export function downloadPreview(
+  status: number | undefined,
+  body: { resets?: unknown; instanceResets?: unknown; dryRun?: unknown; error?: unknown } | undefined
+): { line: string; refused?: string } {
+  if (status === 422 && body && typeof body.error === "string") {
+    return { line: "", refused: body.error };
+  }
+  if (status !== 200 || !body || body.dryRun !== true) {
+    return { line: "What this download restarts could not be previewed." };
+  }
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const insts = names(body.instanceResets);
+  const locals = names(body.resets).length;
+  const localText = `${locals} local variable${locals === 1 ? "" : "s"}`;
+  if (insts.length > 0) {
+    return {
+      line:
+        `These global instances restart at their declarations: ${insts.join(", ")}` +
+        (locals > 0 ? ` (and ${localText}).` : "."),
+    };
+  }
+  if (locals > 0) {
+    return { line: `${localText} restart${locals === 1 ? "s" : ""} at ${locals === 1 ? "its" : "their"} initial value${locals === 1 ? "" : "s"}.` };
+  }
+  return { line: "All state carries over." };
+}
+
+/** The toast after a download: what restarted. */
+export function downloadResult(hash: string, resets: string[] | undefined, instanceResets: string[] | undefined): string {
+  const parts: string[] = [];
+  if (instanceResets?.length) parts.push(`restarted global instances: ${instanceResets.join(", ")}`);
+  if (resets?.length) parts.push(`reset: ${resets.join(", ")}`);
+  const what = parts.length ? ` · ${parts.join(" · ")}` : " · all state carried";
+  return `nautilus: online edit live (${hash})${what} — commit the file to keep it`;
+}
+
 /** Modal text shown before the "Force download" path (already itself a
  * confirmation, offered after a 409 conflict) overwrites a controller
  * program that changed since it was last read. Kept just as explicit about

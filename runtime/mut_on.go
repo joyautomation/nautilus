@@ -78,6 +78,16 @@ import "os"
 //   - preload_instance_seed_shown: LoadRetained leaves the retained global instances at their seeds until the first scan (#1661).
 //   - instance_reader_gets_live: a store reader and a scan view get the store's live global instance, not a copy (#1661).
 //   - instance_change_by_pointer: a caller tells another writer's change of its global instance by pointer, which the live instance never changes, not by the tag's generation (#1661).
+//   - group_instance_not_migrated: a group swap that changes the layout of a global instance's block leaves the stored instance as it was (#1661 PR3).
+//   - group_instance_type_kept: a group swap that changes a global instance's block keeps the store's type of the tag as the old block (#1661 PR3).
+//   - group_instance_seed_kept: a group swap that changes a global instance's block keeps its old seed, so a cold takeover or a retain restore puts the old layout back (#1661 PR3).
+//   - group_second_caller_allowed: a group swap lets a second program call a global instance (#1661 PR3).
+//   - group_pair_layout_allowed: on a redundant pair, a group swap changes the layout of a global instance's block (#1661 PR3).
+//   - group_install_unlocked: a group swap installs each program under its own lock alone, after the instances changed, so scans run between (#1661 PR3).
+//   - replay_one_by_one: a restart or takeover replays the kept online edits one at a time, each checked against the others as they run (#1661 PR3).
+//   - hot_replay_unchecked: a hot takeover's precheck does not check the image's online edits together (#1661 PR3);
+//   - retain_records_half_group: a retain save or an image may record half of a group of online edits (#1661 PR3);
+//   - group_expr_binding_unchecked: a group ignores the expr: members that read a global instance by their program's block (#1661 PR3).
 //   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
 //   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - inout_block_reported: a watch or Locals reports an in-out block pin (the caller's instance for a call, a placeholder between calls) as the callee's own state.

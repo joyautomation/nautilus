@@ -75,8 +75,19 @@ matters:
 - **All or nothing** — every source compiles before any swap happens, so a
   controller is never left running half of two revisions. A commit that no
   longer compiles is rejected whole.
+- **One step** — the programs go in together, checked as they will run
+  together. So a commit may move a
+  [global block instance's](/guides/tag-model/#a-global-block-instance)
+  call from one program to another, or change the block it holds in every
+  program that binds it. An instance whose block's layout changed restarts
+  at its declaration and is named in `instanceResets`. `"dryRun": true`
+  answers what the activation would do (its `resets` and
+  `instanceResets`, or its refusal) and changes nothing.
 - **Undoable** — each program keeps its one-step rollback, and activating
-  `built` returns to exactly what CI shipped.
+  `built` returns to exactly what CI shipped. After an activation that
+  restarted a global instance as an edited block, roll back by activating
+  the previous commit: a program's own rollback would bring back the old
+  layout under it, and is refused.
 - **Same restart rule** — like any online edit: without a
   [retain store](/guides/redundancy/#retained-state) a restart boots the
   binary's embedded programs; with one, a restart of the same build keeps

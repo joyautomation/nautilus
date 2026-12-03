@@ -2193,3 +2193,49 @@ func TestFacadeActionsAreClassed(t *testing.T) {
 		t.Error("a download through the facade must be refused while the journal is down")
 	}
 }
+
+// A dry run changes nothing, so the journal records none (naut-lead,
+// #1661 PR3): of an online edit or an activation, answered with what it
+// would do or with its refusal. A journal that cannot be written refuses
+// an edit, never a dry run.
+func TestDryRunsAreNotJournalled(t *testing.T) {
+	cases := []struct {
+		name, method, path, body string
+		code                     int
+	}{
+		{"edit", "PUT", "/api/program", `{"source":` + jsonString(editedProgram) + `,"dryRun":true}`, http.StatusOK},
+		{"edit refused", "PUT", "/api/program", `{"source":"PROGRAM Test\nOut := ;\nEND_PROGRAM","dryRun":true}`, http.StatusUnprocessableEntity},
+		{"activation", "POST", "/api/program/activate", `{"sha":"bbbb111122223333bbbb111122223333bbbb1111","dryRun":true}`, http.StatusOK},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := auditServer(t, Options{})
+			hash := srv.rt.Program().Hash()
+			before := len(srv.audit.ring.Recent())
+			rec := call(t, srv, c.method, c.path, c.body)
+			if rec.Code != c.code {
+				t.Fatalf("%s %s = %d %s, want %d", c.method, c.path, rec.Code, rec.Body, c.code)
+			}
+			if n := len(srv.audit.ring.Recent()) - before; n != 0 {
+				t.Errorf("a dry run left %d entries: %+v", n, srv.audit.ring.Recent())
+			}
+			if srv.rt.Program().Hash() != hash {
+				t.Error("a dry run changed the program")
+			}
+		})
+	}
+
+	captureLog(t)
+	j := &flaky{down: true}
+	srv := auditServer(t, Options{Audit: j})
+	call(t, srv, "POST", "/api/tags", `{"name":"SP","value":70}`) // the write that finds it down
+	if !srv.audit.down() {
+		t.Fatal("the journal is not down")
+	}
+	if rec := call(t, srv, "PUT", "/api/program", `{"source":`+jsonString(editedProgram)+`}`); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("an edit with the journal down = %d, want 503", rec.Code)
+	}
+	if rec := call(t, srv, "PUT", "/api/program", `{"source":`+jsonString(editedProgram)+`,"dryRun":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("a dry run with the journal down = %d %s, want 200", rec.Code, rec.Body)
+	}
+}

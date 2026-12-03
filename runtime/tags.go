@@ -724,7 +724,7 @@ func (t *Tags) Set(name string, v any) {
 		_ = t.SetPath(name, v)
 		return
 	}
-	if ev, isEnum, err := t.enumWrite(name, v); isEnum {
+	if ev, isEnum, err := t.enumWrite(t.TypeOf(name), name, v); isEnum {
 		if err == nil {
 			t.setAny(name, ev)
 		}
@@ -736,9 +736,8 @@ func (t *Tags) Set(name string, v any) {
 // enumWrite converts a write to an enumerated tag into its named value: a
 // member name (optionally Type#-qualified) or the member's integer, by the
 // same rule as a member write (ir.EnumFromAny). isEnum reports whether
-// name is such a tag at all.
-func (t *Tags) enumWrite(name string, v any) (ir.Value, bool, error) {
-	et := t.types[ir.NameKey(name)]
+// name is such a tag at all; et is its type (TypeOf, or t.types under t.mu).
+func (t *Tags) enumWrite(et *ir.Type, name string, v any) (ir.Value, bool, error) {
 	if et == nil || et.Enum == nil {
 		return ir.Value{}, false, nil
 	}
@@ -756,8 +755,12 @@ func (t *Tags) enumWrite(name string, v any) (ir.Value, bool, error) {
 }
 
 // TypeOf is the declared type of a tag (any spelling), nil when neither a
-// program nor the manifest declares one.
+// program nor the manifest declares one. A group of online edits that
+// changes the block a global instance holds changes its type
+// (swapgroup.go), so types is read under t.mu like the values.
 func (t *Tags) TypeOf(name string) *ir.Type {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	return t.types[ir.NameKey(name)]
 }
 
@@ -835,7 +838,7 @@ func (t *Tags) planPathLocked(path string, v any, strict bool) (string, ir.Value
 	// tag after the field symbol it was read from, and such a tag must stay
 	// writable as a whole.
 	if cur, key, ok := t.lookupLocked(path); ok {
-		if ev, isEnum, err := t.enumWrite(key, v); isEnum {
+		if ev, isEnum, err := t.enumWrite(t.types[ir.NameKey(key)], key, v); isEnum {
 			if err == nil && strict {
 				err = ir.EnumMemberOnly(t.types[ir.NameKey(key)], v, "tag "+key)
 			}

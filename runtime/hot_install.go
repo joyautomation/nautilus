@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -243,6 +244,7 @@ func (r *Runtime) hotPrecheck(h *HotImage, lead retain.State) string {
 	if len(h.tasks) != len(progs) {
 		return fmt.Sprintf("the image has %d tasks, this controller runs %d", len(h.tasks), len(progs))
 	}
+	replay := map[string]string{}
 	for _, np := range progs {
 		t, ok := h.tasks[np.name]
 		if !ok {
@@ -256,6 +258,7 @@ func (r *Runtime) hotPrecheck(h *HotImage, lead retain.State) string {
 		swaps := edited && lead.ProgramBases[np.name] == build && sourceHash(src) != build && sourceHash(src) != run
 		if swaps {
 			run = sourceHash(src)
+			replay[np.name] = src
 		}
 		if run != t.source && !mutRuntime("hot_source_unchecked") {
 			return "task " + np.name + " runs another source than the image's (an online edit not streamed yet?)"
@@ -274,6 +277,16 @@ func (r *Runtime) hotPrecheck(h *HotImage, lead retain.State) string {
 			case layout != t.layout:
 				return "task " + np.name + ": the image's online edit compiles here to another layout than the image's"
 			}
+		}
+	}
+	// The edits go in as one group, as loadRetained will put them in: it
+	// must take them all (a call moved between two of them included).
+	if len(replay) > 0 && !mutRuntime("hot_replay_unchecked") {
+		// A switchover of an earlier leadership may still be marked here
+		// (a hand-back's check runs before the takeover ends it): the
+		// replay itself runs after, so it is no reason to refuse.
+		if _, err := r.swapGroup(replay, false, true); err != nil && !errors.Is(err, ErrSwitching) {
+			return "the image's online edits do not go in here together: " + err.Error()
 		}
 	}
 	return ""

@@ -29,6 +29,8 @@ import { projectDirFor, projectFiles } from "./projectFiles";
 import {
   controllerPrelude,
   downloadConfirmMessage,
+  downloadPreview,
+  downloadResult,
   forceDownloadConfirmMessage,
   normalize,
   PullDocState,
@@ -57,6 +59,9 @@ export type ProgramInfo = {
   hash: string;
   dirty: boolean;
   editable: boolean;
+  /** The controller takes "dryRun": true on a PUT (a preview); an older
+   * one ignores it and would make the edit, so it is asked only then. */
+  dryRun?: boolean;
   canRollback: boolean;
   programs?: ProgramSummary[];
   error?: string;
@@ -430,8 +435,18 @@ export class OnlineEdit implements vscode.Disposable {
       return;
     }
     if (this.confirmWritesEnabled()) {
+      // Ask the controller first what the download restarts (a dry run):
+      // a global instance whose block changed restarts at its
+      // declaration, which the engineer sees before choosing.
+      const preview = info.dryRun
+        ? await this.previewDownload(composed.source)
+        : downloadPreview(undefined, undefined); // an older controller: it would make the edit
+      if (preview.refused !== undefined) {
+        void notifyError("nautilus: the controller refuses this download — " + preview.refused);
+        return;
+      }
       const pick = await notifyWarning(
-        downloadConfirmMessage(this.runtimeUrl(), composed.programFile, composed.pou, info.hash),
+        downloadConfirmMessage(this.runtimeUrl(), composed.programFile, composed.pou, info.hash) + " " + preview.line,
         { modal: true },
         "Download"
       );
@@ -443,7 +458,7 @@ export class OnlineEdit implements vscode.Disposable {
         headers: this.writeHeaders(),
         body: JSON.stringify({ source: composed.source, baseHash: info.hash }),
       });
-      const body = (await res.json()) as { hash?: string; resets?: string[]; error?: string };
+      const body = (await res.json()) as { hash?: string; resets?: string[]; instanceResets?: string[]; error?: string };
       if (res.status === 409) {
         // The "Force download" choice below is itself an explicit
         // confirmation — no modal on top of it, but it names the target
@@ -464,14 +479,33 @@ export class OnlineEdit implements vscode.Disposable {
         void notifyError("nautilus: download rejected — " + (body.error ?? res.statusText));
         return;
       }
-      const resets = body.resets?.length ? ` · reset: ${body.resets.join(", ")}` : " · all state carried";
-      void notifyInfo(
-        `nautilus: online edit live (${body.hash})${resets} — commit the file to keep it`
-      );
+      void notifyInfo(downloadResult(body.hash ?? "", body.resets, body.instanceResets));
     } catch (e) {
       void notifyError("nautilus: download failed — " + String(e));
     }
     void this.refreshStatus();
+  }
+
+  /** The controller's dry run of a download of source: the line the
+   * confirmation adds, or its refusal (downloadPreview). */
+  private async previewDownload(source: string): Promise<{ line: string; refused?: string }> {
+    try {
+      const res = await apiFetch(this.runtimeUrl() + "/api/program", {
+        method: "PUT",
+        headers: this.writeHeaders(),
+        body: JSON.stringify({ source, dryRun: true }),
+        signal: AbortSignal.timeout(10000),
+      });
+      let body: Parameters<typeof downloadPreview>[1];
+      try {
+        body = (await res.json()) as Parameters<typeof downloadPreview>[1];
+      } catch {
+        body = undefined;
+      }
+      return downloadPreview(res.status, body);
+    } catch {
+      return downloadPreview(undefined, undefined);
+    }
   }
 
   private async put(source: string): Promise<void> {

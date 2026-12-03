@@ -1026,6 +1026,17 @@ var table = []mutation{
 	{"preload_instance_seed_shown", []string{"TestGlobalInstanceRetainedAcrossARestart"}},
 	{"instance_reader_gets_live", []string{"TestEveryStoreReaderGetsACopyOfAnInstance", "TestAnInstanceReadStaysAsRead"}},
 	{"instance_change_by_pointer", []string{"TestCallerTakesANonCallersInputByGeneration"}},
+	{"group_instance_not_migrated", []string{"TestGroupChangesTheLayoutOfAGlobalInstance"}},
+	{"group_instance_type_kept", []string{"TestGroupChangesTheLayoutOfAGlobalInstance"}},
+	{"group_instance_seed_kept", []string{"TestGroupChangesTheLayoutOfAGlobalInstance", "TestRestartReplaysAGroupOfEdits"}},
+	{"group_second_caller_allowed", []string{"TestGroupMovesAGlobalInstanceCall", "TestGroupRefusalInstallsNothing"}},
+	{"group_pair_layout_allowed", []string{"TestPairRefusesALayoutChangeOfAGlobalInstance"}},
+	{"group_install_unlocked", []string{"TestNoScanSeesAMixedGroup"}},
+	{"replay_one_by_one", []string{"TestRestartReplaysAGroupOfEdits", "TestPairCallMoveReplaysHot"}},
+	{"hot_replay_unchecked", []string{"TestHotPrecheckChecksTheEditsTogether"}},
+	{"preview_journalled", []string{"TestDryRunsAreNotJournalled"}},
+	{"retain_records_half_group", []string{"TestRetainRecordsAWholeGroup"}},
+	{"group_expr_binding_unchecked", []string{"TestGroupCountsTheExprMembersThatReadAnInstance"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1597,6 +1608,17 @@ var rowPkgs = map[string][]string{
 	"preload_instance_seed_shown":        {"./runtime"},
 	"instance_reader_gets_live":          {"./runtime"},
 	"instance_change_by_pointer":         {"./runtime"},
+	"group_instance_not_migrated":        {"./runtime"},
+	"group_instance_type_kept":           {"./runtime"},
+	"group_instance_seed_kept":           {"./runtime"},
+	"group_second_caller_allowed":        {"./runtime"},
+	"group_pair_layout_allowed":          {"./runtime"},
+	"group_install_unlocked":             {"./runtime"},
+	"replay_one_by_one":                  {"./runtime"},
+	"hot_replay_unchecked":               {"./runtime"},
+	"preview_journalled":                 {"./server"},
+	"retain_records_half_group":          {"./runtime"},
+	"group_expr_binding_unchecked":       {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

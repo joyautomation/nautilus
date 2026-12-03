@@ -451,12 +451,27 @@ type Runtime struct {
 	// pendingLocals are the VAR RETAIN locals loadRetained read, held for
 	// takeover to write back once it has reset the frames.
 	pendingLocals map[string]map[string]any
-	// instSeeds are the global block instances as New seeded them, by
-	// tag name: what a cold takeover resets each to, as it resets a
-	// program's frame (globalinst_retain.go). pendingInsts are the
-	// retained ones loadRetained read, held like pendingLocals.
+	// instSeeds are the global block instances as declared, by tag name:
+	// what a cold takeover resets each to, as it resets a program's frame
+	// (globalinst_retain.go). New seeds them; a group swap that changes an
+	// instance's block replaces its seed (swapgroup.go), so they are read
+	// and written under tags.mu. instInits are the tags' init:s, by
+	// ir.NameKey, which that swap seeds the instance from again.
+	// pendingInsts are the retained ones loadRetained read, held like
+	// pendingLocals.
 	instSeeds    map[string]ir.Value
+	instInits    map[string]any
 	pendingInsts map[string]any
+	// swapMu orders every change of a program (swap, rollback, group
+	// swap): Program.swapMu is this one.
+	swapMu *sync.Mutex
+	// installMu is held (write) while a group swap installs its programs,
+	// and (read) while a retain save or an image records the programs'
+	// sources: a record holds all of a group or none of it, never the
+	// half of a call moved between two programs. Taken after swapMu and
+	// before any program's lock, and not during a group's compile, so a
+	// save waits at most for the scans in flight and the install.
+	installMu sync.RWMutex
 
 	// retainPreloaded: LoadRetained restored the store before Run, so the
 	// first takeover skips its own load. Guarded by leadMu.
@@ -809,10 +824,19 @@ func New(o Options) (*Runtime, error) {
 		retainStore: o.Retain, retainTags: retainTags, coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
 	}
-	swapMu := &sync.Mutex{}
+	r.swapMu = &sync.Mutex{}
 	for _, np := range r.namedPrograms() {
 		np.prog.swapCheck = r.instanceSwapCheck(np.prog)
-		np.prog.swapMu = swapMu
+		np.prog.swapMu = r.swapMu
+		np.prog.group = r.groupOf(np.name, np.prog)
+	}
+	for _, d := range o.Tags {
+		if d.Init != nil && d.Name != "" {
+			if r.instInits == nil {
+				r.instInits = map[string]any{}
+			}
+			r.instInits[ir.NameKey(d.Name)] = d.Init // what a group swap restarts an instance at (swapgroup.go)
+		}
 	}
 	if err := r.ownSubstituteCompanions(o.Substitutable, comps); err != nil {
 		return nil, err

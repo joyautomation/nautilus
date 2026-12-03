@@ -403,11 +403,24 @@ clock (TON, TOF, TP, PID) is not kept and starts over. A
 [redundant pair](/guides/redundancy/) carries it in the state
 image, so a hot takeover goes on with its timer and its count.
 
+An online edit may change the block a global instance holds, or move its
+call from one program to another, when every program that binds the
+instance changes in the same step: an
+[activation](/guides/program-history/) of a commit swaps every program at
+once, and a single program's edit does when no other program binds the
+instance. The instance then restarts at its declaration (and `init:`), as
+a local instance of an edited block does, and the edit names it
+(`instanceResets`); a dry run (`"dryRun": true`) names it before, and the
+VS Code download shows it in its confirmation. An edit of one program
+that would leave another reading the instance by the old layout is
+refused. Two tasks that compile the held block differently are refused at
+load, and in an edit.
+
 Not yet ([#1661](https://github.com/joyautomation/nautilus/issues/1661)),
-refused by `naut check` and online edits rather than silently dropped: an
-online edit that changes the layout of the block a global instance holds
-(deploy that change instead). Two tasks that compile the held block differently are
-refused at load. The Logix and Siemens writers do not translate a global
+refused rather than silently dropped: on a [redundant
+pair](/guides/redundancy/), an online edit that changes the layout of the
+block a global instance holds (deploy that change instead; a call move and
+an edit of the block's body that keeps its layout go through). The Logix and Siemens writers do not translate a global
 instance yet and say so (`naut check --target`). The tag API shows the instance's members; writing one
 through the API, and publishing it over Sparkplug or OPC UA, come later in
 #1661. An array of instances, or a STRUCT holding one, is not a manifest

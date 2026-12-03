@@ -5,6 +5,16 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The Download confirmation says what the download restarts, from the
+  controller's dry run of it: the global block instances whose block
+  changed (they restart at their declarations), then a count of local
+  variables. A download the controller would refuse is refused before the
+  confirmation. A controller too old for a dry run (or one that does not
+  answer) shows that the resets could not be previewed. Needs a naut newer
+  than 0.23.
+
 ### Fixed
 
 - Structured Text highlights `/* ... */` block comments (IEC 61131-3 3rd
