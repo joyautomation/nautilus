@@ -33,6 +33,17 @@ import (
 //     preset written as a literal (`PT := T#30S`) lives only in the tag's
 //     PRE, so it is code, and a changed literal must take effect. The
 //     accumulator and status bits are kept.
+//   - except an Add-On Instruction instance whose definition's local
+//     TIMER or COUNTER presets changed (#1699): a literal preset in the
+//     block's body (`t1:TON(PT := T#5S)`) is the local's default, and each
+//     instance holds its own copy of it in its data, so keeping the data
+//     would keep the old preset. The controller exports the locals only in
+//     the packed L5K form (its Decorated form lists the parameters alone),
+//     so the instance keeps its Decorated data: its parameters are the
+//     controller's and its locals start at the new definition, the old
+//     accumulators included. Reported with the presets that changed. If
+//     the export has no Decorated form, or one that lists a local, the
+//     instance is reset whole instead, also reported.
 //   - reset (to the project's value, with the reason reported): the type,
 //     the dimensions or the type's definition changed, the project marks
 //     the tag constant, or the controller's export carries no data for it.
@@ -50,6 +61,12 @@ type ValuePlan struct {
 	// Reset are tags the controller has but whose value goes back to the
 	// project's, each with the reason: "Spare: DINT → REAL".
 	Reset []string
+	// Fresh are Add-On Instruction instances that keep their parameters
+	// while their locals start at the new definition, because a literal
+	// preset in the block's body changed: "MainProgram.dly: parameters
+	// kept, locals start at the new definition (Delay's local t1.PRE 5000
+	// → 2000)".
+	Fresh []string
 	// New are tags only in the project.
 	New []string
 	// Dropped are tags only on the controller: the download removes them.
@@ -66,6 +83,9 @@ func (p *ValuePlan) Summary() string {
 	s := fmt.Sprintf("tag values: %d kept from the controller", len(p.Kept))
 	if len(p.Reset) > 0 {
 		s += fmt.Sprintf(", %d reset to the project's value (%s)", len(p.Reset), strings.Join(p.Reset, "; "))
+	}
+	if len(p.Fresh) > 0 {
+		s += fmt.Sprintf(", %d with their locals at the new definition (%s)", len(p.Fresh), strings.Join(p.Fresh, "; "))
 	}
 	if len(p.New) > 0 {
 		s += fmt.Sprintf(", %d new (%s)", len(p.New), strings.Join(p.New, ", "))
@@ -135,6 +155,17 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			reason = "the controller's export carries no value for it"
 		}
 		if reason == "" {
+			if changed := localPresetChanges(have, project, t.DataType, nil); len(changed) > 0 {
+				why := strings.Join(changed, "; ")
+				if data, ok := paramsOnly(rawData[pt.key], aoiLocals(project, t.DataType)); ok && dims(t.Dimensions) == "" {
+					p.data[pt.key] = data
+					p.Fresh = append(p.Fresh, label+": parameters kept, locals start at the new definition ("+why+")")
+					continue
+				}
+				reason = "its locals start at the new definition (" + why + ") and the controller's export does not carry its parameters apart from them"
+			}
+		}
+		if reason == "" {
 			data, ok := keptData(t, rawData[pt.key])
 			if !ok {
 				reason = "its presets could not be matched"
@@ -151,7 +182,7 @@ func PlanValues(project *l5x.File, running []byte) (*ValuePlan, error) {
 			p.Dropped = append(p.Dropped, tagName(ht.tag))
 		}
 	}
-	for _, l := range [][]string{p.Kept, p.Reset, p.New, p.Dropped} {
+	for _, l := range [][]string{p.Kept, p.Reset, p.Fresh, p.New, p.Dropped} {
 		sort.Strings(l)
 	}
 	return p, nil
@@ -288,6 +319,139 @@ func typeSig(f *l5x.File, name string, seen map[string]bool) string {
 		return "aoi{" + strings.Join(parts, ",") + "}"
 	}
 	return lname
+}
+
+// aoiOf is the Add-On Instruction named name in f, or nil.
+func aoiOf(f *l5x.File, name string) *l5x.AddOnInstruction {
+	if f == nil || f.Controller == nil {
+		return nil
+	}
+	for _, a := range f.Controller.AOIs {
+		if strings.EqualFold(a.Name, name) {
+			return a
+		}
+	}
+	return nil
+}
+
+func aoiLocals(f *l5x.File, name string) []*l5x.Tag {
+	if a := aoiOf(f, name); a != nil {
+		return a.LocalTags
+	}
+	return nil
+}
+
+// localPresetChanges lists the presets of an Add-On Instruction's local
+// timers and counters that differ, as numbers, between the controller's
+// definition (have) and the project's, looking into locals that are Add-On
+// Instructions themselves: "Delay's local t1.PRE 5000 → 2000". Only the
+// presets count: a literal preset is code (as a top-level timer's is),
+// while a local's other initial values are data a download leaves alone.
+// typ is not an Add-On Instruction, or not one on both sides: nil.
+func localPresetChanges(have, project *l5x.File, typ string, seen map[string]bool) []string {
+	pa, ha := aoiOf(project, typ), aoiOf(have, typ)
+	if pa == nil || ha == nil || seen[strings.ToLower(pa.Name)] {
+		return nil
+	}
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	seen[strings.ToLower(pa.Name)] = true
+	defer delete(seen, strings.ToLower(pa.Name))
+	hl := map[string]*l5x.Tag{}
+	for _, t := range ha.LocalTags {
+		hl[strings.ToLower(t.Name)] = t
+	}
+	var out []string
+	for _, t := range pa.LocalTags {
+		h := hl[strings.ToLower(t.Name)]
+		if h == nil {
+			continue // a changed definition: typeSig resets the instance
+		}
+		switch strings.ToUpper(t.DataType) {
+		case "TIMER", "COUNTER":
+			want, ok := presets(t.Value)
+			if !ok {
+				continue // the project carries no preset: nothing to change
+			}
+			got, ok := presets(h.Value)
+			if !ok || len(got) != len(want) {
+				out = append(out, fmt.Sprintf("%s's local %s.PRE: none in the controller's definition, %d in the project", pa.Name, t.Name, want[0]))
+				continue
+			}
+			for i := range want {
+				if got[i] == want[i] {
+					continue
+				}
+				el := ""
+				if dims(t.Dimensions) != "" {
+					el = fmt.Sprintf("[%d]", i)
+				}
+				out = append(out, fmt.Sprintf("%s's local %s%s.PRE %d → %d", pa.Name, t.Name, el, got[i], want[i]))
+			}
+		default:
+			out = append(out, localPresetChanges(have, project, t.DataType, seen)...)
+		}
+	}
+	return out
+}
+
+// paramsOnly is an Add-On Instruction instance's Decorated data, which
+// carries its parameters and not its locals, so that the locals take the
+// definition's defaults. ok is false when the export has no Decorated
+// form, or one that names a local: keeping it would keep the old locals.
+func paramsOnly(data []dataElem, locals []*l5x.Tag) ([]byte, bool) {
+	local := map[string]bool{}
+	for _, t := range locals {
+		local[strings.ToLower(t.Name)] = true
+	}
+	var out []dataElem
+	for _, d := range data {
+		if d.format != "Decorated" {
+			continue
+		}
+		names, err := topMembers(d.raw)
+		if err != nil {
+			return nil, false
+		}
+		for _, n := range names {
+			if local[strings.ToLower(n)] {
+				return nil, false
+			}
+		}
+		out = append(out, d)
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return joinData(out), true
+}
+
+// topMembers is the names of the members directly inside a Decorated
+// <Data> element's <Structure>.
+func topMembers(raw []byte) ([]string, error) {
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	var names []string
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return names, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch se := tok.(type) {
+		case xml.StartElement:
+			depth++
+			// <Data> is 1, its <Structure> 2, the members 3.
+			if depth == 3 {
+				names = append(names, attrOf(se, "Name"))
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
 }
 
 var (

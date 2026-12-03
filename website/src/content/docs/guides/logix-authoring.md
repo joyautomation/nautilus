@@ -532,6 +532,7 @@ changed survive. Tag by tag:
 | on both sides, same name and scope (controller, or the same program), same type and dimensions | **the controller's value** |
 | a structure (UDT) or Add-On Instruction instance whose type is defined the same on both sides | **the controller's value**, every member |
 | a `TIMER` or `COUNTER` | the controller's accumulator and status bits; **the preset is the project's**, because a literal `PT := T#30S` is code and a changed one must take effect |
+| an Add-On Instruction instance whose block body has a timer or counter with a changed literal preset (`t1:TON(PT := T#5S)` → `T#2S`) | **the controller's parameters**; its locals (timers, counters, the rest) **start at the new definition**, reported (`MainProgram.dly: parameters kept, locals start at the new definition (Delay's local t1.PRE 5000 → 2000)`). The controller exports an instance's locals only in a packed form, so the new preset cannot be put in alone. The block's inputs are rewritten by its call every scan anyway, so what this keeps is mostly its outputs |
 | type, dimensions or the type's definition changed | the project's initial value, reported (`SpareSP: DINT → REAL`) |
 | a constant in the project | the project's value |
 | only in the project | the project's initial value, reported as new |
