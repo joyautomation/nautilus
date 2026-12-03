@@ -1008,6 +1008,8 @@ var table = []mutation{
 	{"takeover_alarm_never", []string{"TestPairTakeoverIsMeasuredAndAlarmed"}},
 	{"inout_block_reported", []string{"TestInOutBlockPinIsNeverReported"}},
 	{"inout_block_retained", []string{"TestInOutBlockPinIsNeverReported"}},
+	{"takeover_waits_unreported", []string{"TestTakeoverReportsElectionAndWaits"}},
+	{"takeover_elected_unsplit", []string{"TestPairTakeoverIsMeasuredAndAlarmed"}},
 	// #1661: global block instances on a pair and in retain.
 	{"image_tags_fb_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
 	{"image_instance_call_not_carried", []string{"TestHotTakeoverCarriesGlobalInstances"}},
@@ -1571,10 +1573,12 @@ var rowPkgs = map[string][]string{
 	"write_dedup_off":           {"./quorum/node"},
 	"write_dedup_failed_counts": {"./quorum/node"},
 
-	"takeover_led_at_start": {"./runtime"},
-	"takeover_alarm_never":  {"./cmd/naut"},
-	"inout_block_reported":  {"./runtime"},
-	"inout_block_retained":  {"./runtime"},
+	"takeover_led_at_start":     {"./runtime"},
+	"takeover_alarm_never":      {"./cmd/naut"},
+	"inout_block_reported":      {"./runtime"},
+	"inout_block_retained":      {"./runtime"},
+	"takeover_waits_unreported": {"./runtime"},
+	"takeover_elected_unsplit":  {"./cmd/naut"},
 	// #1661: global block instances on a pair and in retain.
 	"image_tags_fb_not_carried":          {"./runtime"},
 	"image_instance_call_not_carried":    {"./runtime"},

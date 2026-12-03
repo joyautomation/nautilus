@@ -91,6 +91,14 @@ type TakeoverReport struct {
 	// taken), and what it went back to: its declaration, or its retained
 	// value. An operator who sees a count go to 0 has the reason (#1661).
 	InstancesReset []string
+	// ElectedAt is when this controller's gate first saw the lease for
+	// this takeover (it was elected), zero when it did not wait at an edge
+	// (a start without a coordinator). Between it and LedAt the edge waited
+	// (Waits): the flush of the newest state and the I/O restore's read
+	// (Prepare), the drivers' live inputs (Inputs), and the operator-intent
+	// log's catch-up beyond that (Log). Time.Now clocks, as LedAt.
+	ElectedAt time.Time
+	Waits     TakeoverWaits
 	// LedAt is when the takeover was done, everything this controller
 	// does before its first scan as leader included (frames installed or
 	// reset, global instances, retained values, the hold): the moment it
@@ -140,6 +148,7 @@ func (r *Runtime) reportTakeover() {
 	if mutRuntime("takeover_led_at_start") {
 		rep.LedAt = rep.At
 	}
+	rep.ElectedAt, rep.Waits = r.edge.report(rep.LedAt)
 	r.noteTakeover(*rep)
 }
 

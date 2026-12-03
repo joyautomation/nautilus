@@ -32,7 +32,7 @@ func (r *pairRig) takeoverRecord(n string) (alarm.Record, bool) {
 }
 
 // A takeover is measured and alarmed (naut-lead, for the redundancy demo):
-// the new leader reports how long after the old leader's last image it
+// the new leader reports how long after the old leader's last state it
 // led, in status, the journal and the alarm, and raises one low-priority
 // system alarm naming the takeover, which stays until acknowledged.
 func TestPairTakeoverIsMeasuredAndAlarmed(t *testing.T) {
@@ -55,19 +55,22 @@ func TestPairTakeoverIsMeasuredAndAlarmed(t *testing.T) {
 	}
 	pairWait(t, "the new leader's takeover report", 5*time.Second, func() bool {
 		s := r.streamStatus(stand)
-		return s != nil && s.Takeover != "" && s.TakeoverSinceLastImageMs != nil
+		return s != nil && s.Takeover != "" && s.TakeoverSinceLastStateMs != nil
 	})
 	s := r.streamStatus(stand)
 	led := time.Since(killed) + 5*time.Second // the image is up to an interval before the kill
-	if s.Takeover != "hot" || *s.TakeoverSinceLastImageMs <= 0 || time.Duration(*s.TakeoverSinceLastImageMs)*time.Millisecond > led {
-		t.Fatalf("takeover %q, %d ms since the last image; want hot, measured, under %s", s.Takeover, *s.TakeoverSinceLastImageMs, led)
+	if s.Takeover != "hot" || *s.TakeoverSinceLastStateMs <= 0 || time.Duration(*s.TakeoverSinceLastStateMs)*time.Millisecond > led {
+		t.Fatalf("takeover %q, %d ms since the last image; want hot, measured, under %s", s.Takeover, *s.TakeoverSinceLastStateMs, led)
 	}
-	if line := streamLine(s); !strings.Contains(line, fmt.Sprintf("leading %s after the old leader's last image", time.Duration(*s.TakeoverSinceLastImageMs)*time.Millisecond)) {
+	if s.TakeoverElectedAfterMs == nil || *s.TakeoverElectedAfterMs > *s.TakeoverSinceLastStateMs {
+		t.Errorf("elected after %v ms, leading after %d ms: want elected measured, and no later than leading", s.TakeoverElectedAfterMs, *s.TakeoverSinceLastStateMs)
+	}
+	if line := streamLine(s); !strings.Contains(line, fmt.Sprintf("leading %s after it", time.Duration(*s.TakeoverSinceLastStateMs)*time.Millisecond)) || !strings.Contains(line, "elected ") {
 		t.Errorf("naut redundancy status line %q does not say the time", line)
 	}
 	pairWait(t, "the takeover in the journal, measured", 5*time.Second, func() bool {
 		for _, e := range jr.entries() {
-			if e.Action == "redundancy.takeover" && e.Detail["sinceLastImageMs"] != nil {
+			if e.Action == "redundancy.takeover" && e.Detail["sinceLastStateMs"] != nil && e.Detail["electedAfterMs"] != nil {
 				return true
 			}
 		}
@@ -79,8 +82,8 @@ func TestPairTakeoverIsMeasuredAndAlarmed(t *testing.T) {
 		rec, on = r.takeoverRecord(stand)
 		return on
 	})
-	want := fmt.Sprintf("Redundancy: %s took over from %s by failover, hot, leading ", stand, lead)
-	if !strings.HasPrefix(rec.Name, want) || !strings.Contains(rec.Name, "after the old leader's last image") {
+	want := fmt.Sprintf("Redundancy: %s took over from %s by failover, hot: elected ", stand, lead)
+	if !strings.HasPrefix(rec.Name, want) || !strings.Contains(rec.Name, "after the old leader's last state, leading ") || strings.Contains(rec.Name, "\n") {
 		t.Errorf("the alarm reads %q, want it to begin %q and say the time", rec.Name, want)
 	}
 	if rec.Priority != alarm.Low || !rec.State.Unacked() {
@@ -125,13 +128,13 @@ func TestPairTakeoverAfterARestartIsNotMeasured(t *testing.T) {
 		s := r.streamStatus(stand)
 		return s != nil && s.Takeover != ""
 	})
-	if s := r.streamStatus(stand); s.TakeoverSinceLastImageMs != nil {
-		t.Errorf("takeover measured %d ms since the last image: no image reached this process", *s.TakeoverSinceLastImageMs)
+	if s := r.streamStatus(stand); s.TakeoverSinceLastStateMs != nil {
+		t.Errorf("takeover measured %d ms since the last state: no state reached this process", *s.TakeoverSinceLastStateMs)
 	}
 	pairWait(t, "the takeover in the journal, not measured", 5*time.Second, func() bool {
 		for _, e := range jr.entries() {
 			if e.Action == "redundancy.takeover" {
-				return e.Detail["sinceLastImageMs"] == nil && strings.HasPrefix(fmt.Sprint(e.Detail["sinceLastImage"]), "not measured")
+				return e.Detail["sinceLastStateMs"] == nil && strings.HasPrefix(fmt.Sprint(e.Detail["sinceLastState"]), "not measured")
 			}
 		}
 		return false
@@ -142,18 +145,31 @@ func TestPairTakeoverAfterARestartIsNotMeasured(t *testing.T) {
 	})
 }
 
-// The alarm's text names who took over from whom, how, the time, and the
-// global instances a hot takeover reset.
+// The alarm's text names who took over from whom, how, its times (elected
+// and leading, after the old leader's last state, and the waits between
+// that are worth naming), and the global instances a hot takeover reset.
 func TestTakeoverAlarmText(t *testing.T) {
 	rep := runtime.TakeoverReport{Hot: true, InstancesReset: []string{"GC reset and restored from retain: the image held no copy of it", "T1 reset to its declaration: the image held no copy of it"}}
-	got := takeoverAlarmText("b", "a", "failover", rep, 1234*time.Millisecond)
-	want := "Redundancy: b took over from a by failover, hot, leading 1.234s after the old leader's last image; 2 global block instance(s) reset: GC, T1"
+	times := takeoverTimes{measured: true, since: 1600 * time.Millisecond, elected: 1100 * time.Millisecond,
+		waits: runtime.TakeoverWaits{Prepare: 3 * time.Millisecond, Inputs: 480 * time.Millisecond, Log: 20 * time.Millisecond}}
+	got := takeoverAlarmText("b", "a", "failover", rep, times)
+	want := "Redundancy: b took over from a by failover, hot: elected 1.1s after the old leader's last state, leading 1.6s after it (480ms waiting for live inputs, 20ms catching up the operator log); 2 global block instance(s) reset: GC, T1"
 	if got != want {
 		t.Errorf("text\n got %q\nwant %q", got, want)
 	}
-	got = takeoverAlarmText("a", "b", "switchover", runtime.TakeoverReport{Reason: "the image is of another nautilus build"}, -1)
-	want = "Redundancy: a took over from b by switchover, cold (the image is of another nautilus build), time not measured (no image from the old leader reached this controller since it started)"
+	got = takeoverAlarmText("a", "b", "switchover", runtime.TakeoverReport{Reason: "the image is of another nautilus build"}, takeoverTimes{})
+	want = "Redundancy: a took over from b by switchover, cold (the image is of another nautilus build): time not measured (no state from the old leader reached this controller since it started)"
 	if got != want {
 		t.Errorf("text\n got %q\nwant %q", got, want)
+	}
+	// The split comes from the report: elected and leading from the newest
+	// state's arrival, a takeover with no timed edge leading only.
+	heard := time.Unix(100, 0)
+	m := measureTakeover(heard, runtime.TakeoverReport{ElectedAt: heard.Add(time.Second), LedAt: heard.Add(1500 * time.Millisecond), Waits: runtime.TakeoverWaits{Inputs: 400 * time.Millisecond}})
+	if !m.measured || m.elected != time.Second || m.since != 1500*time.Millisecond || m.waits.Inputs != 400*time.Millisecond {
+		t.Errorf("measured %+v", m)
+	}
+	if m := measureTakeover(heard, runtime.TakeoverReport{LedAt: heard.Add(time.Second)}); m.elected != -1 || m.text() != "leading 1s after the old leader's last state" {
+		t.Errorf("no timed edge: %+v %q", m, m.text())
 	}
 }

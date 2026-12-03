@@ -80,6 +80,7 @@ import "os"
 //   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - inout_block_reported: a watch or Locals reports an in-out block pin (the caller's instance for a call, a placeholder between calls) as the callee's own state.
 //   - inout_block_retained: retain saves an in-out block pin's placeholder as the callee's state.
+//   - takeover_waits_unreported: a takeover report says nothing of what its edge waited for between the election and the takeover.
 //   - hot_rebase_per_task: a hot takeover rebases each task from its own copy time, not the image's one leader reference, so a fast task beside a slow one loses the gap (#710 S2b, Fable).
 //   - retain_memory_only_forgotten: a hot takeover over an unreadable own store does not say its retained values are only in memory, or a failed save clears it (#710 S2b).
 //   - handback_on_readable_store: a takeover asks for a hand-back with its own store readable (#710 S2c-3).
