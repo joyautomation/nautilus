@@ -704,6 +704,7 @@ claims:
     source: "#what-it-does-not-do-yet"
     tests:
       - go ./logix/deploy TestHardwareDownloadKeepsValuesUnlessReset
+      - go ./logix/deploy TestOnlineEditRefusesACodeValueChange
     partial: true
     note: >-
       Verified on hardware only: the test downloads DemoLine with its values
