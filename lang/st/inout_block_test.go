@@ -191,3 +191,42 @@ END_PROGRAM`)
 		t.Errorf("GlobalInstanceCalls %v: passing G by reference is calling it", p.GlobalInstanceCalls)
 	}
 }
+
+// A callee whose Step panics, the panic recovered by its host: the pin
+// still holds its own placeholder afterwards, never the caller's instance,
+// so no image, retain save or online edit could capture a reference.
+func TestInOutBlockPanicRestoresThePin(t *testing.T) {
+	p, err := lowerSrc(inoutBlockLib + `PROGRAM Main
+VAR a : Analog; m : Monitor; END_VAR
+m(AI := a);
+END_PROGRAM`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ir.NewFrame(p)
+	var m *ir.FBInstance
+	var a *ir.FBInstance
+	for i, s := range p.Slots {
+		switch s.Name {
+		case "m":
+			m = f.Slots[i].FB
+		case "a":
+			a = f.Slots[i].FB
+		}
+	}
+	ai, _ := m.Def.SlotOf("AI")
+	placeholder := m.Slots[ai].FB
+	m.Def.Step = func(inst *ir.FBInstance, _ ir.FBStepCtx) error {
+		if inst.Slots[ai].FB != a {
+			t.Error("inside the call the pin is not the caller's instance")
+		}
+		panic("boom")
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = ir.Run(p, f, &inoutHost{g: map[string]ir.Value{}})
+	}()
+	if got := m.Slots[ai].FB; got != placeholder {
+		t.Errorf("after a recovered panic the pin holds %p, want its placeholder %p (the caller's is %p)", got, placeholder, a)
+	}
+}

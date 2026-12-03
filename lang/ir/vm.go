@@ -363,6 +363,12 @@ func execStmt(ctx *EvalCtx, s Stmt) error {
 			saved = append(saved, inst.Slots[r.SlotIdx])
 			inst.Slots[r.SlotIdx] = Value{Kind: TypeFB, FB: v.FB}
 		}
+		if len(saved) > 0 {
+			// A Step that panics (and a host that recovers it) still
+			// leaves no reference behind; the restore below is the
+			// ordinary path, and restoring twice changes nothing.
+			defer restoreRefs(inst, n.Refs, saved)
+		}
 		stepCtx := FBStepCtx{NowMs: ctx.Host.NowMs(), Host: ctx.Host}
 		// A user block's body records what it assigns into its in-out
 		// pins, so the copy-back can say exactly that (inout.go). A
