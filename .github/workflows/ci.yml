@@ -40,6 +40,13 @@ jobs:
   changes:
     name: Changes — full suite or light
     runs-on: ubuntu-latest
+    # A push to main asks the API whether its tree was already proven by the
+    # PR's own full run (main-skip.sh): caches, the PR lookup and statuses.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
     outputs:
       full: ${{ steps.scope.outputs.full }}
       examples: ${{ steps.scope.outputs.examples }}
@@ -89,15 +96,36 @@ jobs:
         run: .github/scripts/flaky.test.sh
       - name: macos-e2e-nightly's rolling-issue script passes its own table test
         run: .github/scripts/macos-e2e-issue.test.sh
+      - name: main-skip (a main push whose tree was already green) passes its own table test
+        run: .github/scripts/main-skip.test.sh
+      # A push to main whose tree is exactly the tree its PR's full run proved
+      # green (ci-ok records it as the `ci-tree` status) runs the light scope
+      # instead of the whole suite: ~half of main runs, since a PR up to date
+      # with main merges to the tree it tested. Anything else (main moved, no
+      # full green run, the day's first push, any API error) runs everything.
+      - name: tree already proven green in its PR?
+        id: verified
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          out=$(TREE=$(git rev-parse HEAD^{tree}) TODAY=$(date -u +%F) .github/scripts/main-skip.sh) || out="skip=false"
+          printf '%s\n' "$out" | tee -a "$GITHUB_OUTPUT"
+          { echo "### Main-skip"; echo; sed -n 's/^why=//p' <<<"$out"; } >> "$GITHUB_STEP_SUMMARY"
       - name: scope
         id: scope
         env:
           EVENT: ${{ github.event_name }}
+          VERIFIED: ${{ steps.verified.outputs.skip }}
         shell: bash
         run: |
           set -euo pipefail
           out=
-          if [ "$EVENT" = pull_request ] && changed=$(git diff --name-only HEAD^1 HEAD); then
+          if [ "$EVENT" = push ] && [ "$VERIFIED" = true ]; then
+            out=$(.github/scripts/ci-scope.sh --verified) || out=
+          elif [ "$EVENT" = pull_request ] && changed=$(git diff --name-only HEAD^1 HEAD); then
             printf '%s\n' "$changed"
             # The base's ci.yml, for e2e-all's comparison (none: it counts
             # as changed).
@@ -1537,10 +1565,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -n "$id" ]; then
-            gh run download "$id" --repo "$GITHUB_REPOSITORY" -n runtime-evidence -D "$RUNNER_TEMP/base" || echo "main's run $id has no runtime-evidence artifact"
-          fi
+          # The newest green main run that HAS the artifact: a push whose
+          # tree was already proven (main-skip.sh) skips the evidence job.
+          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 20 --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" --repo "$GITHUB_REPOSITORY" -n runtime-evidence -D "$RUNNER_TEMP/base" && break
+            echo "main's run $id has no runtime-evidence artifact"
+          done
       # The `release` black-box checks run in blackbox-release.yml, never in
       # this workflow; the claims citing them take the verdicts of its most
       # recent run against main (the nightly, or a dispatch on main with no
@@ -1731,6 +1761,9 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
+    permissions:
+      contents: read
+      statuses: write # ci-tree, below
     needs: [changes, go, go-race, siemens-tiad, logixd-guard, examples, go-crossbuild, go-naut-rig, go-windows, profinet-veth, profinet-fuzz, sparkplug-tck, hmi-kit, hmi-3d, hmi-packs, vscode-iec, playground, vscode-iec-gestures, vscode-iec-e2e, version-sync, release-config, image, postgres, foreign-stacks, opcua-client-matrix, blackbox-gate, sourcing, l5x-reader]
     runs-on: ubuntu-latest
     steps:
@@ -1739,3 +1772,17 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: printf '%s' "$NEEDS" | .github/scripts/ci-ok.sh .github/workflows/ci.yml
+      # The tree this FULL run proved green, on the PR's head: what a push of
+      # the squash merge compares against (main-skip.sh). Only a full-scope
+      # run records it (a light run proved little), only for a same-repo PR
+      # (a fork's token cannot write statuses), and never fails the gate.
+      - name: record the proven tree (ci-tree)
+        if: success() && github.event_name == 'pull_request' && needs.changes.outputs.full == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context=ci-tree \
+            -f description="tree $(git rev-parse HEAD^{tree})" -f target_url="$RUN_URL"

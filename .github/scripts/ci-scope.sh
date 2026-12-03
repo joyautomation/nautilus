@@ -68,6 +68,13 @@
 #                        or docs/structure-warnings.md (lang/lint reads it)
 #
 # .github/ is never light: a workflow change runs everything.
+# --verified: no paths; the all-light verdict a main push gets when its tree
+# was already proven by the PR's own full run (main-skip.sh). One definition of
+# "light", here beside the real scoping, instead of a copy in ci.yml.
+if [ "${1:-}" = --verified ]; then
+  printf '%s\n' full=false examples= hmibuild=false lessons=false extension=false e2e-all=false image=false
+  exit 0
+fi
 set -u
 full=false
 any=false
