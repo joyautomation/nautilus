@@ -834,6 +834,8 @@ var Mutations = []string{
 	"image_instance_any_writer",          // runtime: a program that writes only an input of a global instance carries the whole instance in its image section (#1661)
 	"commit_over_replaced_instance",      // runtime: a caller's commit publishes over a global instance replaced whole under its scan (#1661)
 	"preload_instance_seed_shown",        // runtime: LoadRetained does not restore the retained global instances, so the API shows their seeds until the first scan (#1661)
+	"instance_reader_gets_live",          // runtime: store readers and scan views get the live global instance, not a copy (#1661)
+	"instance_change_by_pointer",         // runtime: a caller misses another writer's change of its global instance (pointer, not generation) (#1661)
 	"hot_instance_reset_unreported",      // runtime: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661)
 	"stream_tags_differ_as_tasks",        // naut: a standby whose carried tags differ warns of a list of no tasks (#1661)
 }
