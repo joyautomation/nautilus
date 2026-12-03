@@ -14,7 +14,25 @@ import (
 // cannot write, and no pragma switches it off.
 var warningRules = map[string]bool{
 	ruleInitUnwritten: true,
+	PairStateRule:     true,
+	LocalModuleRule:   true,
+	RestartRule:       true,
 }
+
+// IsWarningRule says whether id is one of the target's warning rules,
+// which a project's check.disable or a POU's @allow switches off; known
+// says whether it is a rule of the target at all (an error otherwise).
+func IsWarningRule(id string) (warning, known bool) {
+	id = strings.ToLower(id)
+	return warningRules[id], isRule(id)
+}
+
+// WarningRules lists the warning rules, sorted.
+func WarningRules() []string { return warningIDs() }
+
+// tagged is a warning's text as Options.Warn hands it on: the message,
+// then its rule, as naut check prints a diagnostic.
+func tagged(rule, msg string) string { return msg + " [" + rule + "]" }
 
 // logixAllows reads the @allow pragmas in src for the Logix target: the
 // ones that switch a warning off, and a warning on each ID a pragma names

@@ -760,3 +760,28 @@ func TestDownloadModeReadFailureFallsThrough(t *testing.T) {
 		t.Fatalf("download with a failing mode read: err = %v", err)
 	}
 }
+
+// A Logix warning the project switches off (Target.Quiet, from check:
+// disable:) is not in a deploy's report; on, it is, with its rule.
+func TestDeployLeavesOutAQuietWarning(t *testing.T) {
+	src := "PROGRAM Main\nVAR\n    a : BOOL;\nEND_VAR\na := PEER_READY();\nEND_PROGRAM\n"
+	tg := target()
+	tg.Language = "st"
+	same, _, _ := writer.WriteST(src, writer.Options{Controller: "DemoLine"})
+	_, c := newFakeAgent(t, same)
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: BuildOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Warnings) != 1 || !strings.HasSuffix(rep.Warnings[0], "[logix/pair-state]") {
+		t.Errorf("warnings %q, want the pair-state warning with its rule", rep.Warnings)
+	}
+	tg.Quiet = map[string]bool{writer.PairStateRule: true}
+	rep, err = Run(context.Background(), src, Options{Client: c, Target: tg, Mode: BuildOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Warnings) != 0 {
+		t.Errorf("switched off: warnings %q", rep.Warnings)
+	}
+}

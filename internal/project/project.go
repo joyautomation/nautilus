@@ -196,6 +196,8 @@ type Manifest struct {
 //
 //	check:
 //	  disable: [LD005]      # rules not reported in this project
+//	  # a deploy target's warnings too: logix/local-module, logix/pair-state,
+//	  # logix/restart (its writer refuses to switch off one of its errors)
 //	  max-series: 6         # LD003: elements in series on one rung
 //	  max-branch-depth: 1   # LD002: how deep ladder branches nest
 //	  max-nesting: 2        # FBD001: how deep FBD calls nest
@@ -206,6 +208,23 @@ type CheckConfig struct {
 	MaxNesting     *int     `yaml:"max-nesting"`
 }
 
+var targetRuleRe = regexp.MustCompile(`(?i)^logix/[a-z0-9-]+$`)
+
+// TargetDisabled is the rules of one deploy target (logix) that
+// check: disable: switches off, by lower-case ID.
+func (c *CheckConfig) TargetDisabled(target string) map[string]bool {
+	out := map[string]bool{}
+	if c == nil {
+		return out
+	}
+	for _, id := range c.Disable {
+		if l := strings.ToLower(id); strings.HasPrefix(l, target+"/") {
+			out[l] = true
+		}
+	}
+	return out
+}
+
 // Structure is the project's structure-rule settings: the defaults, with
 // what check: changes. A nil section is the defaults.
 func (c *CheckConfig) Structure() (lint.Config, error) {
@@ -214,6 +233,14 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 		return cfg, nil
 	}
 	for _, id := range c.Disable {
+		if strings.Contains(id, "/") {
+			// A deploy target's rule: its writer reads it (TargetDisabled),
+			// and naut check says when it is not one of its warnings.
+			if !targetRuleRe.MatchString(id) {
+				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, or a target's such as logix/local-module)", id)
+			}
+			continue
+		}
 		if !lint.Known(id) {
 			ids := make([]string, len(lint.Rules))
 			for i, r := range lint.Rules {
@@ -2468,6 +2495,25 @@ func StructureFor(file, manifestName string) lint.Config {
 	}
 	cfg, _ := m.Check.Structure()
 	return cfg
+}
+
+// TargetQuietFor is the warning rules of a deploy target (logix) the
+// project governing file switches off in check: disable:; empty when the
+// file is in no project or the manifest does not read.
+func TargetQuietFor(file, manifestName, target string) map[string]bool {
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return nil
+	}
+	dir, name, ok := governingManifest(abs, manifestName)
+	if !ok {
+		return nil
+	}
+	m, err := ReadManifest(os.DirFS(dir), name)
+	if err != nil {
+		return nil
+	}
+	return m.Check.TargetDisabled(target)
 }
 
 // PeersFor is the programs of the project governing file — every task's

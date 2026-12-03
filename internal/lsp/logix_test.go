@@ -161,3 +161,20 @@ func TestLogixFBDWarningIsAWarning(t *testing.T) {
 		t.Fatalf("got %+v, want one warning naming the initializer", diags)
 	}
 }
+
+// A Logix warning the project switches off (check: disable:) is not
+// squiggled; another rule switched off leaves it on.
+func TestLogixWarningSwitchedOffByTheProject(t *testing.T) {
+	src := "PROGRAM Main\nVAR\n    a : BOOL;\nEND_VAR\na := PEER_READY();\nEND_PROGRAM\n"
+	for _, c := range []struct {
+		check string
+		want  int
+	}{{"", 1}, {"check:\n  disable: [logix/pair-state]\n", 0}, {"check:\n  disable: [logix/restart]\n", 1}} {
+		root := writeLogixProject(t, logixManifest+logixTargetSection+c.check, map[string]string{"Main.st": src})
+		_, diags := startSession(t).openAndDiagnose(filepath.Join(root, "Main.st"), "nautilus-st")
+		got := logixOnly(diags)
+		if len(got) != c.want || (c.want == 1 && (got[0].Severity != SeverityWarning || got[0].Code != "logix/pair-state")) {
+			t.Errorf("%q: got %+v, want %d logix/pair-state warning", c.check, got, c.want)
+		}
+	}
+}

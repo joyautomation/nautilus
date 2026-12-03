@@ -170,6 +170,7 @@ message:
 | `logix/type` | the types in the table above; an AOI takes structures and arrays only as `VAR_IN_OUT` |
 | `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ) |
 | `logix/fb-pin` | timers bind `PT` (TONR also `Reset`), counters `PV` and `R`; the rung's power drives `IN`; in an ST call to a user block each input is a tag, a member or element of one, or a literal (`p(x := a / b)` does not build on Logix; compute it into a tag first) |
+| `logix/fbd` | an FBD construct a Logix FBD routine has a form for (no output binding or `ENO`, an instance called once, a block Logix FBD has), and a drawing the writer can give back (`@logix-merged`, `@own-boxes`) |
 | `logix/function-block` | user FUNCTIONs have no Logix form (inline them); an AOI cannot reach a controller tag |
 | `logix/var-section` | a program takes no parameters: only `VAR` and `VAR_EXTERNAL` |
 | `logix/time` | `TIME` only where it feeds a preset |
@@ -179,7 +180,6 @@ message:
 | `logix/array-shape` | arrays start at 0, are one-dimensional; BOOL arrays are a multiple of 32 |
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry |
-| `logix/init-unwritten` | a **warning**, not an error: an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults |
 | `logix/name` | at most 40 characters, no consecutive or trailing underscores |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
@@ -191,18 +191,39 @@ message:
 | `logix/io-module` | an alias of a rack point whose module the hardware configuration has (`naut logix write` and deploy only; see [I/O](#io-tag-aliases)) |
 | `logix/hardware` | a hardware configuration whose `Local` module is the target's processor at its revision (`naut logix write` and deploy only) |
 
-Every rule above is an error except `logix/init-unwritten`: the writer
-cannot write what an error reports, so nothing switches one off. A warning
-is switched off like a structure warning, with an `@allow` pragma in the
-POU's header, the reason after the colon:
+Every rule above is an error: the writer cannot write what it reports,
+so nothing switches one off. The target also warns, where it writes the
+program but not as nautilus runs it:
+
+| Warning | What it says |
+|---|---|
+| `logix/init-unwritten` | an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults |
+| `logix/pair-state` | `TAKEOVER_SCAN`, `HOT_TAKEOVER`, `PEER_READY`, `TAKEOVERS` and `TAKEOVER_HOLD` read a nautilus pair, and are constants (`FALSE`, `0`) on Logix, so logic gated on them never runs there |
+| `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve) |
+| `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
+
+Each is printed with its rule, and switched off like a structure warning.
+In one POU, with an `@allow` pragma in its header, the reason after the
+colon:
 
 ```iecst
 PROGRAM Line_Logic
-(* @allow logix/init-unwritten: the controller holds these settings *)
+(* @allow logix/pair-state: the pair runs on the nautilus side only *)
 ```
 
-A pragma that names an error rule, or no rule, switches nothing off, and
-`naut check` and the editor say so on the pragma's line.
+For the whole project, in `nautilus.yaml` (the two that are about the
+project, not one program, are switched off only here):
+
+```yaml
+check:
+  disable: [logix/local-module, logix/restart]
+```
+
+That holds wherever the warning is printed: `naut check`, the editor,
+`naut logix write`, deploy and serve. A pragma or a `check.disable` entry
+that names an error rule, or no rule, switches nothing off, and `naut
+check` says so. A deploy's own confirmation (that a download stops the
+controller) is no warning, and nothing switches it off.
 
 ## Vendor idioms: `dialect: logix`
 

@@ -29,13 +29,17 @@ func isFirstScan(fn, args string) bool {
 const PairStateWarning = "TAKEOVER_SCAN/HOT_TAKEOVER/PEER_READY/TAKEOVERS/TAKEOVER_HOLD read a nautilus pair; on this target they are constant (FALSE/0)"
 
 // pairStateUsed warns, once per write, that a system function became a
-// constant.
-func (lw *lowered) pairStateUsed() {
-	if lw.pairWarned || lw.opts.Warn == nil {
+// constant, unless the project (Options.Quiet) or an @allow pragma over
+// line switches logix/pair-state off.
+func (lw *lowered) pairStateUsed(line int) {
+	if lw.pairWarned || lw.opts.Quiet[PairStateRule] || allowed(lw.allows, PairStateRule, line) {
 		return
 	}
 	lw.pairWarned = true
-	lw.opts.Warn(PairStateWarning)
+	lw.warns = append(lw.warns, Diag{Rule: PairStateRule, Line: line, Message: PairStateWarning})
+	if lw.opts.Warn != nil {
+		lw.opts.Warn(tagged(PairStateRule, PairStateWarning))
+	}
 }
 
 // LOCAL_TIME is the calendar now, as GSV(WallClockTime,,LocalDateTime,…)

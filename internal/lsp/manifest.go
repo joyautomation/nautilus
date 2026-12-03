@@ -61,6 +61,8 @@ type manifestEntry struct {
 	// programs are checked against the Logix writer's rules as they are
 	// typed, the same rules `naut check` runs for such a project.
 	logix bool
+	// logixQuiet: the Logix warning rules check: disable: switches off.
+	logixQuiet map[string]bool
 	// structure is the manifest's check: settings for the diagram
 	// structure warnings (lang/lint), the ones naut check uses.
 	structure *lint.Config // nil: the defaults (no good read yet)
@@ -438,6 +440,14 @@ func logixTarget(path string) bool {
 	return e != nil && e.logix
 }
 
+// logixQuiet is the Logix warning rules path's project switches off.
+func logixQuiet(path string) map[string]bool {
+	if e := manifestFor(path); e != nil {
+		return e.logixQuiet
+	}
+	return nil
+}
+
 func manifestFor(path string) *manifestEntry {
 	mpath, ok := findManifest(path)
 	if !ok {
@@ -482,7 +492,7 @@ func manifestAt(mpath string) *manifestEntry {
 	delete(manifests.failed, mpath)
 	structure, _ := m.Check.Structure() // ReadManifest refused a bad one
 	e := &manifestEntry{mod: modOf(mpath, files), files: files, tags: tags, defs: defs, badTags: bad,
-		logix: m.Target != nil && m.Target.Logix != nil, structure: &structure}
+		logix: m.Target != nil && m.Target.Logix != nil, logixQuiet: m.Check.TargetDisabled("logix"), structure: &structure}
 	e.unread = unreadOf(decls, defs)
 	e.diags = manifestDiagnostics(mpath, e, decls, files)
 	manifests.entries[mpath] = e

@@ -186,7 +186,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 			CommPath: tgt.CommPath, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, Tags: tags, Side: side,
 			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
-			Language: writer.Language(progPath),
+			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
 		},
 		host: tgt.Host, slot: tgt.Slot, port: tgt.Port, agent: tgt.Agent,
 		auth: m.AuthPolicy(),
@@ -263,8 +263,8 @@ func runLogixDeploy(args []string) int {
 				"  for a rung change that keeps the controller running.\n", p.target.CommPath)
 		return 2
 	}
-	if w := writer.LocalModuleWarning(p.target.Processor); w != "" && p.target.Hardware == nil {
-		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
+	if w := writer.LocalModuleWarning(p.target.Processor); w != "" && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
+		fmt.Fprintf(os.Stderr, "naut logix deploy: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	mode := deploy.BuildOnly
 	switch {

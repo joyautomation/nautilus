@@ -246,6 +246,16 @@ func runCheck(args []string) int {
 		}
 		return cfg
 	}
+	logixQuiet := map[string]map[string]bool{}
+	logixQuietFor := func(f string) map[string]bool {
+		root := stproject.ProjectRoot(f)
+		q, ok := logixQuiet[root]
+		if !ok {
+			q = project.TargetQuietFor(f, *manifest, "logix")
+			logixQuiet[root] = q
+		}
+		return q
+	}
 	for _, f := range files {
 		if abs, err := filepath.Abs(f); err == nil {
 			display[abs] = f
@@ -447,7 +457,7 @@ func runCheck(args []string) int {
 		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
-		if *target == "logix" && checkLogixTarget(f, original, libSources) {
+		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f)) {
 			markBad(f)
 		}
 	}
@@ -508,7 +518,7 @@ func runCheck(args []string) int {
 // subset; a program in another language is one diagnostic naming the
 // phase that adds it. Returns true when anything was reported. The editor
 // runs the same check (internal/lsp/logix.go); the two must agree.
-func checkLogixTarget(f, source string, libs []string) bool {
+func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bool {
 	// A library, in any language, is checked where a program uses it: the
 	// writer checks the types and blocks a program actually reaches.
 	if !stproject.DeclaresProgram(source) {
@@ -527,6 +537,9 @@ func checkLogixTarget(f, source string, libs []string) bool {
 		fmt.Printf("%s:%d:1: logix target: %s [%s]\n", f, d.Line, d.Message, d.Rule)
 	}
 	for _, d := range warnings {
+		if quiet[d.Rule] {
+			continue // check: disable: in nautilus.yaml
+		}
 		fmt.Printf("%s:%d:1: logix target: warning: %s [%s]\n", f, d.Line, d.Message, d.Rule)
 	}
 	return len(diags) > 0
@@ -677,7 +690,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// (The Siemens writer's own input refuses it too, so the Siemens
 	// target's rules below report it as well; Logix is said here.)
 	if target == "logix" {
+		var quiet map[string]bool
 		if m, err := project.ReadManifest(os.DirFS(dir), manifestName); err == nil {
+			quiet = m.Check.TargetDisabled("logix")
+			for _, msg := range logixQuietErrors(quiet) {
+				errs++
+				fmt.Printf("%s: error: %s\n", loc.file, msg)
+			}
 			if err := project.WiredOnTarget(m, target); err != nil {
 				errs++
 				fmt.Printf("%s: error: %s\n", loc.file, err)
@@ -690,9 +709,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// A memory-only instance is written as a controller tag (Q15), and
 		// a Logix tag keeps its value across a power cycle: the members
 		// nautilus starts over on a restart do not (Q1 of slice 17).
-		for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
-			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, w)
+		if !quiet[writer.RestartRule] {
+			for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
+				warns++
+				fmt.Printf("%s: warning: %s [%s]\n", loc.file, w, writer.RestartRule)
+			}
 		}
 	}
 
@@ -1728,6 +1749,27 @@ func retainedMemoryWarning(set *wirebind.Set, hasRetain bool) string {
 	return "instances " + strings.Join(parts, "; ") + ": these members are retained memory (a member the wiring leaves out is too), " +
 		"but the project has no retain: section, so nothing keeps them and each starts from its initial value on every restart; " +
 		"add `retain: {}` to keep them (it keeps the setpoints too), or mark a member `memory: initial`"
+}
+
+// logixQuietErrors says why each Logix ID check: disable: names is not
+// switched off: an error of the target (no setting switches one off) or
+// no rule of it.
+func logixQuietErrors(quiet map[string]bool) []string {
+	ids := make([]string, 0, len(quiet))
+	for id := range quiet {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []string
+	for _, id := range ids {
+		switch warning, known := writer.IsWarningRule(id); {
+		case !known:
+			out = append(out, fmt.Sprintf("check.disable: %s is not a Logix target rule; the warnings it can switch off are %s", id, strings.Join(writer.WarningRules(), ", ")))
+		case !warning:
+			out = append(out, fmt.Sprintf("check.disable: %s is an error of the Logix target, and no setting switches an error off: the writer cannot write what it reports, so change the construct", id))
+		}
+	}
+	return out
 }
 
 // logixRestartWarnings names, per memory-only instance, the members

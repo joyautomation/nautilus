@@ -48,7 +48,11 @@ func logixDiagnostics(path, text string, libs []string) []Diagnostic {
 	for _, d := range diags {
 		out = append(out, logixDiag(text, d.Line, d.Rule, d.Message))
 	}
+	quiet := logixQuiet(path)
 	for _, d := range warnings {
+		if quiet[d.Rule] {
+			continue // check: disable: in nautilus.yaml
+		}
 		w := logixDiag(text, d.Line, d.Rule, d.Message)
 		w.Severity = SeverityWarning
 		out = append(out, w)

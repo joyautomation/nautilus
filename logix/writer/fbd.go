@@ -148,13 +148,13 @@ func (w *fbdWriter) diag(line int, format string, a ...any) {
 // warn records what the writer writes on purpose but not as nautilus would,
 // for check and the editor (CheckProgramWarnings) and a write's Options.Warn.
 func (w *fbdWriter) warn(rule string, line int, format string, a ...any) {
-	if allowed(w.allows, rule, line) {
+	if w.opts.Quiet[rule] || allowed(w.allows, rule, line) {
 		return
 	}
 	d := Diag{Rule: rule, Line: line, Message: fmt.Sprintf(format, a...)}
 	w.warns = append(w.warns, d)
 	if w.opts.Warn != nil {
-		w.opts.Warn(d.Message)
+		w.opts.Warn(tagged(rule, d.Message))
 	}
 }
 
@@ -186,7 +186,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	for _, d := range notes {
 		w.warns = append(w.warns, d)
 		if w.opts.Warn != nil {
-			w.opts.Warn(d.Message)
+			w.opts.Warn(tagged(d.Rule, d.Message))
 		}
 	}
 	for _, n := range m.Nodes {

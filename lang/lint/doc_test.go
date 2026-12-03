@@ -61,7 +61,12 @@ func TestRulesAreDocumentedAndInTheSchema(t *testing.T) {
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatal(err)
 	}
-	enum := schema.Properties.Check.Properties.Disable.Items.Enum
+	var enum []string
+	for _, id := range schema.Properties.Check.Properties.Disable.Items.Enum {
+		if !strings.Contains(id, "/") { // a deploy target's warning: its writer's test
+			enum = append(enum, id)
+		}
+	}
 	sort.Strings(enum)
 	if strings.Join(enum, ",") != strings.Join(ids, ",") {
 		t.Errorf("the schema's check.disable offers %v, the catalog has %v", enum, ids)

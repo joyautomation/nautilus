@@ -299,3 +299,35 @@ func TestLogixWriteRefusesAProjectThatDoesNotRead(t *testing.T) {
 		t.Errorf("an L5X was written")
 	}
 }
+
+// check: disable: switches a Logix warning off for the project, carries
+// its rule in the line it would print, and says so when it names one of
+// the target's errors or no rule, which nothing switches off.
+func TestCheckDisableSwitchesOffALogixWarning(t *testing.T) {
+	files := func(manifest string) map[string]string {
+		return map[string]string{"nautilus.yaml": manifest, "main.st": logixInstOne, "types.st": logixInstTypes}
+	}
+	const keeps = "Logix keeps every tag's value across a power cycle"
+	out, code := checkIn(t, files(logixInstHead+logixInstWiring))
+	if code != 0 || !strings.Contains(out, "so on this target it keeps the value it had [logix/restart]") {
+		t.Fatalf("warned, with its rule: exit %d:\n%s", code, out)
+	}
+	out, code = checkIn(t, files(logixInstHead+"check:\n  disable: [logix/restart]\n"+logixInstWiring))
+	if code != 0 || strings.Contains(out, keeps) {
+		t.Errorf("check.disable: [logix/restart]: exit %d:\n%s", code, out)
+	}
+	// Another warning switched off leaves this one on.
+	out, code = checkIn(t, files(logixInstHead+"check:\n  disable: [logix/pair-state, LD005]\n"+logixInstWiring))
+	if code != 0 || !strings.Contains(out, keeps) {
+		t.Errorf("check.disable of other rules: exit %d:\n%s", code, out)
+	}
+	for id, want := range map[string]string{
+		"logix/fbd":  "check.disable: logix/fbd is an error of the Logix target, and no setting switches an error off",
+		"logix/nope": "check.disable: logix/nope is not a Logix target rule; the warnings it can switch off are logix/init-unwritten, logix/local-module, logix/pair-state, logix/restart",
+	} {
+		out, code = checkIn(t, files(logixInstHead+"check:\n  disable: ["+id+"]\n"+logixInstWiring))
+		if code != 1 || !strings.Contains(out, want) {
+			t.Errorf("check.disable: [%s]: exit %d, want 1 and %q:\n%s", id, code, want, out)
+		}
+	}
+}

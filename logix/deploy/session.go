@@ -221,7 +221,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		PeriodMs: s.t.PeriodMs, ProcessorType: s.t.Processor, MajorRev: major, MinorRev: minor, Libs: s.t.Libs,
 		Inits: s.t.Inits, Descs: s.t.Descs, Aliases: s.t.Aliases, Tags: s.t.Tags, Side: s.t.Side,
 		AllTags: s.t.AllTags, ControllerScoped: s.t.ControllerScoped, Hardware: s.t.Hardware,
-		Channels: s.t.Channels, Messages: s.t.Messages,
+		Channels: s.t.Channels, Messages: s.t.Messages, Quiet: s.t.Quiet,
 		Warn: func(w string) { // once each: the partial writes below warn again
 			if !slices.Contains(rep.Warnings, w) {
 				rep.Warnings = append(rep.Warnings, w)
