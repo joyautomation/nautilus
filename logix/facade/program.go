@@ -271,14 +271,15 @@ func (p *programPlane) applied(src string, rep *deploy.Report, started time.Time
 }
 
 // resets are the tags whose values a download put back to the project's,
-// each with its reason; valuesKept counts the ones it kept, -1 when the
+// each with its reason, and the Add-On Instruction instances whose locals
+// it started at a new definition (their parameters kept); valuesKept counts the ones it kept, -1 when the
 // values were not kept at all (an online edit, or a download asked to
 // reset them).
 func resets(rep *deploy.Report) []string {
 	if rep.Values == nil || rep.Applied != deploy.Download {
 		return []string{}
 	}
-	return append([]string{}, rep.Values.Reset...)
+	return append(append([]string{}, rep.Values.Reset...), rep.Values.Fresh...)
 }
 
 func valuesKept(rep *deploy.Report) int {

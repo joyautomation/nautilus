@@ -105,7 +105,7 @@ func TestDeployStreamDownload(t *testing.T) {
 			progress("imported and built")
 			rep := &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}
 			if !o.ResetValues {
-				rep.Values = &deploy.ValuePlan{Kept: []string{"HiLevelSP", "SpareSP"}, Reset: []string{"Spare2: DINT → REAL"}}
+				rep.Values = &deploy.ValuePlan{Kept: []string{"HiLevelSP", "SpareSP"}, Reset: []string{"Spare2: DINT → REAL"}, Fresh: []string{"dly: parameters kept, locals start at the new definition"}}
 			}
 			return rep, nil
 		},
@@ -131,7 +131,7 @@ func TestDeployStreamDownload(t *testing.T) {
 	if len(done) != 1 || done[0]["applied"] != "download" || done[0]["mode"] != "Program" || done[0]["modeBefore"] != "Run" {
 		t.Fatalf("done = %v", lines)
 	}
-	if done[0]["valuesKept"] != float64(2) || fmt.Sprint(done[0]["resets"]) != "[Spare2: DINT → REAL]" || gotReset {
+	if done[0]["valuesKept"] != float64(2) || fmt.Sprint(done[0]["resets"]) != "[Spare2: DINT → REAL dly: parameters kept, locals start at the new definition]" || gotReset {
 		t.Errorf("values: done = %v, resetValues %v", done[0], gotReset)
 	}
 	if getProgram(t, url)["source"] != ladderB {
