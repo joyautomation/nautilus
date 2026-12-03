@@ -41,13 +41,10 @@ run status-api-down 1 "$PR" 1 status-fail; want status-api-down false "could not
 run cache-nan x "$PR" 1;                want cache-nan false
 # Missing input never skips.
 mkdir -p "$tmp/noin"; STUB_DIR="$tmp/noin" GH="$tmp/gh" "$here/main-skip.sh" >"$tmp/noin/out" 2>&1; want noin false "missing input"
-# ci-scope.sh --verified is all-light and agrees with the shape of the real output.
+# ci-scope.sh --verified: only the full-gated jobs are off; extension and
+# e2e-all stay on and nothing else is set, i.e. the fail-closed verdict a
+# main push gets today with full flipped to false.
 v=$("$here/ci-scope.sh" --verified)
-for k in full=false extension=false e2e-all=false image=false lessons=false hmibuild=false; do
-  grep -qx "$k" <<<"$v" || { echo "FAIL ci-scope --verified lacks $k"; fail=1; }
-done
-real=$(printf 'cmd/naut/x.go\n' | "$here/ci-scope.sh" | cut -d= -f1 | sort | tr '\n' ' ')
-ver=$(printf '%s\n' "$v" | cut -d= -f1 | sort | tr '\n' ' ')
-[ "$real" = "$ver" ] || { echo "FAIL --verified keys ($ver) differ from the real output's ($real)"; fail=1; }
+[ "$v" = "$(printf 'full=false\nextension=true\ne2e-all=true')" ] || { echo "FAIL --verified is not full=false/extension=true/e2e-all=true: $v"; fail=1; }
 [ $fail = 0 ] && echo "main-skip: all cases pass"
 exit $fail
