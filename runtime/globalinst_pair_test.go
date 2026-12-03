@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,15 +28,15 @@ END_FUNCTION_BLOCK
 `
 
 // giMain calls the three global instances: a running timer, a counter of
-// its own toggles, and a WRITE it posts while Talk (an input, each
-// controller's own reading) is TRUE.
+// its own toggles, and a WRITE of Sd it posts on Req's rising edge while
+// Talk (an input, each controller's own reading) is TRUE.
 const giMain = `PROGRAM Main
-VAR_EXTERNAL Run : BOOL; Talk : BOOL; GT : TON; GC : Cnt; GW : WRITE; END_VAR
-VAR tog : BOOL; sd : INT := 5; END_VAR
+VAR_EXTERNAL Run : BOOL; Talk : BOOL; Req : BOOL; Sd : INT; GT : TON; GC : Cnt; GW : WRITE; END_VAR
+VAR tog : BOOL; END_VAR
 GT(IN := Run, PT := T#1h);
 tog := NOT tog;
 GC(IN := tog);
-IF Talk THEN GW(REQ := TRUE, ID := 'peer', VAR_1 := 'x', SD_1 := sd); END_IF;
+IF Talk THEN GW(REQ := Req, ID := 'peer', VAR_1 := 'x', SD_1 := Sd); END_IF;
 END_PROGRAM`
 
 // giAux reads the counter and writes one of its inputs: a non-caller.
@@ -66,7 +67,7 @@ func giMods(mk func() ChannelIO, retainGC bool) func(*Options) {
 		o.Tags = append(o.Tags,
 			TagDef{Name: "GT", Role: RoleState, Type: "TON"}, gc,
 			TagDef{Name: "GW", Role: RoleState, Type: "WRITE"},
-			State("Seen", int64(0)))
+			State("Seen", int64(0)), State("Req", false), TagDef{Name: "Sd", Role: RoleState, Type: "INT", Init: 5})
 		if mk != nil {
 			o.Channels = []Channel{{Name: "peer", Channel: mk()}}
 		}
@@ -103,10 +104,35 @@ func instSlot(t *testing.T, rt *Runtime, tag, member string) ir.Value {
 	return v.FB.Slots[i]
 }
 
-func giChannels(t *testing.T) (mk func() ChannelIO, lead *stuckChannel, stby *recChannel) {
+// valChannel records each value written to it, in order.
+type valChannel struct {
+	mu   sync.Mutex
+	vals []ir.Value
+}
+
+func (c *valChannel) Read(context.Context, string, ir.Value, string) (ir.Value, error) {
+	return ir.Value{}, nil
+}
+
+func (c *valChannel) Write(_ context.Context, _ string, d ir.Value, _ string) error {
+	c.mu.Lock()
+	c.vals = append(c.vals, d)
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *valChannel) Close() error { return nil }
+
+func (c *valChannel) written() []ir.Value {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]ir.Value(nil), c.vals...)
+}
+
+func giChannels(t *testing.T) (mk func() ChannelIO, lead *stuckChannel, stby *valChannel) {
 	lead = &stuckChannel{gate: make(chan struct{})}
 	t.Cleanup(func() { close(lead.gate) })
-	stby = &recChannel{}
+	stby = &valChannel{}
 	n := 0
 	return func() ChannelIO {
 		n++
@@ -127,6 +153,9 @@ func TestHotTakeoverCarriesGlobalInstances(t *testing.T) {
 	mk, leadCh, stbyCh := giChannels(t)
 	r := newHotRig(t, giMain, giMain, giMods(mk, false))
 	if err := r.lead.Tags().WriteGlobal("Talk", ir.BoolVal(true)); err != nil { // the leader's reading
+		t.Fatal(err)
+	}
+	if err := r.lead.Tags().WriteGlobal("Req", ir.BoolVal(true)); err != nil {
 		t.Fatal(err)
 	}
 	r.stream(t, 28) // 30 scans after the first: the timer has run 3 s
@@ -191,9 +220,32 @@ func TestHotTakeoverCarriesGlobalInstances(t *testing.T) {
 	if e, st, b := instSlot(t, r.stby, "GW", "ERROR"), instSlot(t, r.stby, "GW", "STATUS"), instSlot(t, r.stby, "GW", "BUSY"); !e.B || st.I != ir.CommLost || b.B {
 		t.Errorf("GW after the takeover: ERROR %v STATUS %d BUSY %v; want TRUE, %d (lost), FALSE", e.B, st.I, b.B, ir.CommLost)
 	}
-	time.Sleep(20 * time.Millisecond) // a write the hub had queued would have reached the channel
-	if n := stbyCh.count(); n != 0 {
-		t.Errorf("the new leader sent %d writes: the old leader's WRITE must not be sent again", n)
+	// A positive control, so the old WRITE not being sent is seen, not
+	// waited for: a fresh WRITE of another value on the new leader. The
+	// channel takes requests in order, so an old write still queued would
+	// reach it first, or beside it.
+	for _, req := range []bool{false, true} {
+		if err := r.stby.Tags().WriteGlobal("Req", ir.BoolVal(req)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.stby.Tags().WriteGlobal("Sd", ir.IntVal(42)); err != nil {
+			t.Fatal(err)
+		}
+		r.sc.step(100 * time.Millisecond)
+		r.stby.Scan()
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(stbyCh.written()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	for range 3 { // the WRITE polls its outcome
+		r.sc.step(100 * time.Millisecond)
+		r.stby.Scan()
+	}
+	if w := stbyCh.written(); len(w) != 1 || w[0].I != 42 {
+		t.Errorf("the new leader wrote %v; want only the fresh 42: the old leader's WRITE (5) must not be sent again", w)
+	}
+	if d, e := instSlot(t, r.stby, "GW", "DONE"), instSlot(t, r.stby, "GW", "ERROR"); !d.B || e.B {
+		t.Errorf("the fresh WRITE: DONE %v ERROR %v, want done", d.B, e.B)
 	}
 }
 
