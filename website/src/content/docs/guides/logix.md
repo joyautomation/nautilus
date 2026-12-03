@@ -511,7 +511,10 @@ which is about as far from "wrong project file" as an error message gets.
 Pass `-o` if you want to keep the resulting project locally.
 
 To check the controller still matches your repo, use `naut logix drift`
-— it exits 1 on a mismatch, so it works as a CI gate.
+— it exits 1 on a mismatch, so it works as a CI gate. With `--logic` it
+compares the logic: the routines, and each tag's type and dimensions, and
+an alias tag's target (an alias moved to another I/O point is a
+difference).
 
 ### Security
 

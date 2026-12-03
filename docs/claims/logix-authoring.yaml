@@ -554,15 +554,22 @@ claims:
       `naut logix deploy --online` replaces the routine's rungs in the
       running program and finalizes them, leaving the controller's mode, and
       is refused when the tag set changed because an online edit cannot
-      create tags.
+      create tags; an alias moved to another target is such a change.
     source: "#the-loop"
     tests:
       - go ./logix/deploy TestOnlineEditReplacesTheRungsAndVerifies
       - go ./logix/deploy TestOnlineEditRefusesATagChange
       - go ./logix/deploy TestSessionEditsWithoutReopening
       - go ./logix/deploy TestSessionRefusesATagChange
+      - go ./logix/deploy TestOnlineEditRefusesAnAliasRetarget
+      - go ./lang/l5x TestLogicDiffSeesAnAliasRetarget
+      - go ./cmd/naut TestLogixServePlaneEditReadsTheManifestAgain
     partial: true
-    note: Run against a fake agent; real warm edits are verified on hardware only.
+    note: >-
+      Run against a fake agent; real warm edits are verified on hardware
+      only. The alias retarget was refused on an Echo controller (v38,
+      2026-12-03) on both online paths, where before it went online as
+      "already runs this logic".
 
   - id: LGA-029
     claim: >-
