@@ -226,6 +226,10 @@ time is in Logix Designer.
   (`--tags` narrows it with globs such as `"Program:MainProgram.*"`).
   Controller-scope tags keep their names. A program-scope tag is served as
   `<Program>_<Tag>`, because two programs may each have a `Sts`.
+- **A struct tag's type is on `/api/meta`.** A UDT or Add-On Instruction
+  instance is named by its controller type, so the editor's instance
+  picker lists the controller's instances of a block (controller- and
+  program-scoped) straight from serve, with no project file typing them.
 - **A member the controller refuses to serve** (an Add-On Instruction
   local or UDT member with External Access None) can't be read, so its value
   shows as `—` with Bad quality, never as the zero the driver has to put in

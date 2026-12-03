@@ -48,6 +48,26 @@ export function flattenMetaTypes(meta: unknown): FlatTypes {
   return out;
 }
 
+/** Each top-level tag and program local /api/meta declares, with its
+ * type's name, in the spelling the controller uses: what the instance
+ * picker offers as live instances of a block. `naut logix serve` names an
+ * Add-On Instruction instance by the AOI (its browsed struct type), so the
+ * picker lists the controller's instances with no project typing them. */
+export function metaTagTypes(meta: unknown): { name: string; type: string }[] {
+  const out: { name: string; type: string }[] = [];
+  if (!meta || typeof meta !== "object") return out;
+  const m = meta as { tags?: Record<string, MetaType>; locals?: Record<string, MetaType> };
+  for (const group of [m.tags, m.locals]) {
+    if (!group || typeof group !== "object") continue;
+    for (const [name, info] of Object.entries(group)) {
+      if (info && typeof info === "object" && typeof info.type === "string" && info.type !== "") {
+        out.push({ name, type: info.type });
+      }
+    }
+  }
+  return out;
+}
+
 function addType(out: FlatTypes, key: string, info: MetaType | undefined, depth: number): void {
   if (!info || typeof info !== "object" || depth > 32) return;
   if (typeof info.type === "string" && info.type !== "") {

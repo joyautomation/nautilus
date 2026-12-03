@@ -222,6 +222,18 @@ test("findInstances: a comment declares nothing", () => {
     "END_PROGRAM",
   ].join("\n");
   assert.deepEqual(findInstances(prog, "Scaler"), ["Spare", "Live"]);
+
+  // (* *) nests: the tail after an inner comment is still comment. /* */
+  // does not: its first */ ends it.
+  const nested = [
+    "PROGRAM Main",
+    "VAR",
+    "  (* a (* b *) c Hidden : Scaler; *)",
+    "  /* d /* e */ Shown : Scaler;",
+    "END_VAR",
+    "END_PROGRAM",
+  ].join("\n");
+  assert.deepEqual(findInstances(nested, "Scaler"), ["Shown"]);
 });
 
 test("findInstances: sections, qualifiers, lists, FBD statements", () => {

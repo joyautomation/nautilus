@@ -148,6 +148,15 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	sopts := o.Server
 	sopts.TagWriter = f.w.write
 	sopts.Drivers = f.driverStatus
+	// The runtime runs no program, so it declares no types: /api/meta takes
+	// the browsed ones, and a client sees which tags are instances of which
+	// Add-On Instruction (the editor's instance picker).
+	if sopts.Fronted == nil {
+		sopts.Fronted = &server.Fronted{}
+	}
+	if sopts.Fronted.TagTypes == nil {
+		sopts.Fronted.TagTypes = drv.TagTypes
+	}
 	f.srv = server.New(rt, sopts)
 	if o.L5X != nil {
 		f.l5x = newL5XCache(f.bg, *o.L5X)
