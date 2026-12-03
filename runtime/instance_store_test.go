@@ -366,6 +366,9 @@ func busyRuntime(tb testing.TB, n int, readerScan time.Duration, writeInput bool
 // scan included (#1661's release gate). Before the store kept instances
 // live, each commit allocated a copy of each instance.
 func TestBusyGlobalInstancesAllocateNothing(t *testing.T) {
+	if raceOn {
+		t.Skip("the race detector allocates (the VM's array element write)")
+	}
 	rt := busyRuntime(t, 60, time.Hour, false)
 	main, reader, store := rt.prog, rt.TaskProgram("reader"), rt.tags
 	scan := func() {
