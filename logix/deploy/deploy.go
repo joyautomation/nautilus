@@ -186,7 +186,24 @@ func (e *NeedsDownloadError) Error() string {
 	}
 	var parts []string
 	if len(e.Diffs) > 0 {
-		parts = append(parts, fmt.Sprintf("the tag set changed (%d difference(s)); an online edit cannot create or retype tags, so a download is needed", len(e.Diffs)))
+		// The tag differences named, so the editor (which shows only this
+		// text) says what changed: an alias retarget (#1700) is otherwise
+		// a mystery. Routine differences carry rung text; the CLI prints
+		// those in full already.
+		var named []string
+		for _, d := range e.Diffs {
+			if strings.HasPrefix(d, "tag ") {
+				named = append(named, d)
+			}
+		}
+		if len(named) > 5 {
+			named = append(named[:5:5], fmt.Sprintf("and %d more tag difference(s)", len(named)-5))
+		}
+		what := ""
+		if len(named) > 0 {
+			what = ": " + strings.Join(named, "; ")
+		}
+		parts = append(parts, fmt.Sprintf("the tag set changed (%d difference(s)%s); an online edit cannot create or retype tags, so a download is needed", len(e.Diffs), what))
 	}
 	if len(e.Values) > 0 {
 		parts = append(parts, fmt.Sprintf("%d value(s) the program decides differ from the controller's, and an online edit never changes a value, so a download is needed: %s", len(e.Values), strings.TrimSuffix(strings.Join(e.Values, " "), ".")))

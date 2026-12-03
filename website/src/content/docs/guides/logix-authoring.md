@@ -363,7 +363,9 @@ and build it, and then:
   take the change as an online edit or needs a download;
 - with `--online`, replaces the routine's rungs in the running program and
   finalizes them, leaving the controller in its mode. It is refused when
-  the tag set changed, because an online edit cannot create tags. It is
+  the tag set changed, because an online edit cannot create tags; an
+  alias moved to another target (`alias:` in `nautilus.yaml`) counts, as
+  Studio cannot change an alias online either. It is
   also refused when a value the program decides differs from the
   controller's: a ladder timer's or counter's literal preset
   (`PT := T#5S`, `PV := 3`) or a READ/WRITE's message parameters, which
@@ -449,7 +451,9 @@ palette:
   controller again (about a minute) before refusing an edit over one, and
   before comparing a preset that logic on the controller sets with a
   MOVE (a preset from a variable, which an earlier edit may have added or
-  removed); a plain edit stays at about two seconds. A preset changed
+  removed); a plain edit stays at about two seconds. Each edit reads
+  `nautilus.yaml` again: after a change there (an alias moved, a tag
+  retyped), the session opens again with it. A preset changed
   from an HMI during the session is seen when the session reads the
   controller again. **nautilus: Download Program to
   Controller** does the same thing on a Logix server.
