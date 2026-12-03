@@ -1604,6 +1604,9 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 		return "", "", refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
 	}
 	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR", Comment: firstLine(descOf(f))}
+	if f.ext && f.tag != nil {
+		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
+	}
 	if f.tag != nil {
 		// The call binds every Input, so only what the call leaves at its
 		// stored value (the Outputs) is carried.

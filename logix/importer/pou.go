@@ -796,6 +796,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
+		if f.ext && f.tag != nil {
+			im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
+		}
 		// An FBD routine initializes its instances where it lowers the
 		// call (it knows which pins a wire feeds); the others from here.
 		if f.tag != nil && sc.routine != nil && sc.routine.Type != "FBD" {

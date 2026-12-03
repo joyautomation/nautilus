@@ -294,3 +294,46 @@ func TestControllerAOIInstanceIsTypedWithItsInit(t *testing.T) {
 		}
 	}
 }
+
+// A controller-scoped instance a rung calls is the program's declaration:
+// the tag file does not also type it (one typed instance, not two), and
+// a controller instance nothing calls stays typed with an init: only when
+// something differs from the defaults (no `init: {}`).
+func TestCalledControllerAOIInstanceIsNotTypedTwice(t *testing.T) {
+	spare := func(gain, count string) string {
+		return `<Tags>
+<Tag Name="Spare" TagType="Base" DataType="Gainer" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="Gainer">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Gain" DataType="DINT" Radix="Decimal" Value="` + gain + `"/>
+<DataValueMember Name="Count" DataType="DINT" Radix="Decimal" Value="` + count + `"/>
+<DataValueMember Name="Q" DataType="BOOL" Value="0"/>
+</Structure>
+</Data>
+</Tag>
+</Tags>`
+	}
+	base := strings.NewReplacer("@GAIN@", "", "@COUNT@", "").Replace(gainAOI)
+	called := string(edit(t, base, "<Tags/>", spare("100", "0"), "Gainer(Beat,5);", "Gainer(Spare,5);"))
+	p := mustImport(t, []byte(called))
+	// Unchanged from before: the rung path leaves the tag-file entry
+	// (untyped, as a plain tag); this change must not type it.
+	if y := string(p.Files["tags/logix.yaml"]); strings.Contains(y, "type: Gainer") || strings.Contains(y, "role: state") {
+		t.Errorf("a called instance is also typed in the tag file:\n%s", y)
+	}
+	if ld := string(p.Files["Fill.ld"]); !strings.Contains(ld, "Spare : Gainer := (Count := 0);") {
+		t.Errorf("the program does not declare the instance it calls:\n%s", ld)
+	}
+	// Nothing differs from the defaults: typed, with no init:.
+	plain := string(edit(t, base, "<Tags/>", spare("27648", "27648")))
+	y := string(mustImport(t, []byte(plain)).Files["tags/logix.yaml"])
+	i := strings.Index(y, "name: Spare")
+	if i < 0 {
+		t.Fatalf("no Spare tag:\n%s", y)
+	}
+	if line := y[i : i+strings.Index(y[i:], "\n")]; strings.Contains(line, "init") || !strings.Contains(line, "type: Gainer") {
+		t.Errorf("Spare entry %q: want typed with no init:", line)
+	}
+}
