@@ -2,14 +2,12 @@ package runtime_test
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/lang/ir"
-	"github.com/joyautomation/nautilus/retain"
 	"github.com/joyautomation/nautilus/runtime"
 )
 
@@ -418,22 +416,6 @@ END_PROGRAM`
 	pulse()
 	if n := readSlot(t, rt, "Mix1", "N"); n.I != 101 {
 		t.Errorf("Mix1.N = %d after a pulse, the body edit and a pulse, want 101", n.I)
-	}
-}
-
-// retain does not keep a global instance yet (#1661): refused at load,
-// in the runtime itself, not only by the CLI.
-func TestGlobalInstanceRetainRefused(t *testing.T) {
-	_, err := runtime.New(runtime.Options{
-		Program:    "PROGRAM P\nEND_PROGRAM",
-		Libraries:  []string{cntLib},
-		Driver:     nio.NewMemory(),
-		Tags:       []runtime.TagDef{{Name: "Mix1", Role: runtime.RoleState, Type: "Cnt"}},
-		Retain:     retain.New("", filepath.Join(t.TempDir(), "retain.json")),
-		RetainTags: []string{"Mix1"},
-	})
-	if err == nil || !strings.Contains(err.Error(), "tag Mix1 holds a block instance (a global instance): retain does not keep one yet (#1661)") {
-		t.Errorf("err = %v", err)
 	}
 }
 

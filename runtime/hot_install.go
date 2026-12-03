@@ -179,11 +179,52 @@ func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 	if h.tags != nil && !mutRuntime("hot_globals_not_carried") {
 		cs := r.carried
 		for i, ok := range h.tags.have {
-			if ok {
-				r.tags.installCarried(cs.keys[i], h.tags.vals[i])
+			if !ok {
+				continue
 			}
+			v := h.tags.vals[i]
+			if v.Kind == ir.TypeFB {
+				// A global block instance goes on as a local one does:
+				// its clock slots moved to this clock by the frames' one
+				// leader reference, and no ticket of the old host's.
+				v = ir.CloneValue(v)
+				ref := h.refMs
+				if ref == 0 {
+					ref = h.tags.at[i]
+				}
+				f := &ir.Frame{Slots: []ir.Value{v}}
+				if !mutRuntime("hot_global_instance_not_rebased") {
+					ir.RebaseFrame(f, nowMs-(ref+since))
+				}
+				if !mutRuntime("hot_global_instance_ticket_carried") {
+					ir.ForgetHost(f)
+				}
+				v = f.Slots[0]
+			}
+			r.tags.installCarried(cs.keys[i], v)
 		}
 	}
+	// A global instance the image does not hold (nothing carried it this
+	// image) is never this controller's own: it goes back to its
+	// declaration and, retained, to its retained value, as on a cold
+	// takeover. The image's are as of the image, the retain file's at best
+	// as of the same.
+	if !mutRuntime("hot_missing_instance_kept") {
+		rep.InstancesReset = r.resetMissingInstances(func(name string) bool {
+			if h.tags == nil || r.carried == nil {
+				return false
+			}
+			i, ok := r.carried.index[ir.NameKey(name)]
+			return ok && h.tags.have[i]
+		})
+		if mutRuntime("hot_instance_reset_unreported") {
+			rep.InstancesReset = nil
+		}
+		for _, l := range rep.InstancesReset {
+			slog.Warn("runtime: hot takeover: a global block instance did not go on: " + l)
+		}
+	}
+	r.pendingInsts = nil
 	rep.Hot = true
 	slog.Info("runtime: hot takeover: the old leader's frames and tags go on from its newest image",
 		"term", h.Term, "seq", h.Seq, "age", h.Age.Round(time.Millisecond), "since_arrival", time.Duration(since)*time.Millisecond)

@@ -852,7 +852,7 @@ func (s *pairStream) take(img *runtime.Image, now time.Time, intervalMs int64, n
 	case len(s.layoutDiffers) > 0:
 		s.state, s.detail = "layout-differs", "this build runs another program for these tasks: a takeover would be cold for them"
 	case rep.TagsDiffer:
-		s.state, s.detail = "layout-differs", "the leader carries another set of tags (another manifest, or other tag types): a takeover would not carry its tags"
+		s.state, s.detail = "layout-differs", "the leader carries another set of tags (another manifest, other tag types, or a block a global instance holds laid out differently): a takeover would be cold"
 	case rep.TagsMissing:
 		s.state, s.detail = "layout-differs", "the leader's build sends no tags (an older nautilus, mid upgrade?): a takeover would not carry its tags"
 	}
@@ -1074,6 +1074,9 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	if rep.NoHandBack != "" {
 		detail["noHandBack"] = rep.NoHandBack
 	}
+	if len(rep.InstancesReset) > 0 {
+		detail["instancesReset"] = rep.InstancesReset
+	}
 	if from != nil {
 		detail["handBackFrom"] = string(s.m.o.Peer)
 		detail["fileTerm"], detail["fileSeq"] = from.ans.Term, from.ans.Seq
@@ -1181,6 +1184,7 @@ func (s *pairStream) status() *leader.StreamStatus {
 		st.Takeover, st.TakeoverCold = "cold", tr.Reason
 		if tr.Hot {
 			st.Takeover, st.TakeoverCold, st.TakeoverOldestFrameMs = "hot", "", tr.OldestFrameAge.Milliseconds()
+			st.TakeoverInstancesReset = tr.InstancesReset
 		}
 	}
 	st.RetainInMemory = rtLead && s.rt.RetainOnlyInMemory()
@@ -1241,6 +1245,10 @@ func (s *pairStream) condition() string {
 	case "too-big", "held":
 		return "state stream: " + st.Detail
 	case "layout-differs":
+		if len(st.LayoutDiffers) == 0 && !mutNaut("stream_tags_differ_as_tasks") {
+			// Only the carried tags differ: the detail says which way.
+			return fmt.Sprintf("state stream: %s (%s)", st.Detail, age)
+		}
 		return fmt.Sprintf("state stream: tasks %v run another program here than on the leader: their frames are not kept (%s)", st.LayoutDiffers, age)
 	}
 	msg := "state stream " + st.State

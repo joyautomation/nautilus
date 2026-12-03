@@ -65,6 +65,18 @@ import "os"
 //   - hot_failed_flush_installs: a takeover whose flush failed (not on an unreadable own store) still goes hot (#710 S2b).
 //   - hot_ticket_carried: a hot takeover keeps a READ/WRITE ticket of the old controller (#710 S2b).
 //   - hot_retain_before_checks: a takeover over an unreadable own store loads the image's retained values before its checks, and keeps them when one fails (#710 S2b).
+//   - image_tags_fb_not_carried: an image carries no global block instance, so a takeover goes on from the standby's own (#1661).
+//   - image_instance_call_not_carried: a program's image section leaves out the global instances it calls (they go with the store's tags, not with the frame that steps them) (#1661).
+//   - hot_global_instance_not_rebased: a hot takeover does not rebase a carried global instance's clock slots (#1661).
+//   - hot_global_instance_ticket_carried: a hot takeover keeps a carried global READ/WRITE instance's ticket of the old controller (#1661).
+//   - cold_global_instance_kept: a cold takeover keeps the global block instances (a timer from this controller's earlier leadership) instead of resetting them with the frames (#1661).
+//   - retain_global_instance_not_saved: a retained global block instance is not saved (#1661).
+//   - image_retained_instance_dropped: an image leaves out a retained global instance no program writes, as it does a retained tag the retain section holds (#1661).
+//   - hot_missing_instance_kept: a hot takeover whose image lacks a global instance keeps the new leader's own instead of resetting and restoring it (#1661).
+//   - image_instance_any_writer: a program that writes only an input of a global instance carries it in its image section, so a later copy can win over the caller's (#1661).
+//   - commit_over_replaced_instance: a caller's commit publishes its step over a global instance replaced whole under its scan (a takeover's reset or install) (#1661).
+//   - preload_instance_seed_shown: LoadRetained leaves the retained global instances at their seeds until the first scan (#1661).
+//   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
 //   - hot_rebase_per_task: a hot takeover rebases each task from its own copy time, not the image's one leader reference, so a fast task beside a slow one loses the gap (#710 S2b, Fable).
 //   - retain_memory_only_forgotten: a hot takeover over an unreadable own store does not say its retained values are only in memory, or a failed save clears it (#710 S2b).
 //   - handback_on_readable_store: a takeover asks for a hand-back with its own store readable (#710 S2c-3).

@@ -9,6 +9,8 @@ func buildCarrySet(*Tags, []string, []string, []string) *carrySet { return nil }
 
 func (cs *carrySet) idxOf(map[string]bool) []int { return nil }
 
+func (cs *carrySet) isFB(string) bool { return false }
+
 func (t *Tags) copyTagsLocked(*carrySet, []int, *TagValues) {}
 
 func rootOf(n string) string { return n }

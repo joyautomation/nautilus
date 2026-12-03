@@ -94,6 +94,9 @@ func (r *Runtime) LoadRetained() {
 	if err := r.loadRetained(); err != nil {
 		r.retainLoadFailed(err)
 	}
+	if !mutRuntime("preload_instance_seed_shown") {
+		_ = r.restoreInstancesFrom(r.pendingInsts) // the takeover reports an error
+	}
 	r.retainPreloaded = true
 }
 
@@ -457,8 +460,14 @@ func (r *Runtime) takeover() {
 			tr.prog.ResetFrame()
 		}
 		// Process state re-derives from the field, except what a program
-		// declared VAR RETAIN: it goes back into the fresh frames.
+		// declared VAR RETAIN: it goes back into the fresh frames. A
+		// global block instance is reset with them, a retained one then
+		// restored (globalinst_retain.go).
+		r.resetInstances()
 		if err := r.restoreLocals(); err != nil {
+			r.noteRetainError(err)
+		}
+		if err := r.restoreInstances(); err != nil {
 			r.noteRetainError(err)
 		}
 	}
@@ -555,8 +564,18 @@ func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 		r.applyMembers(st.Members)
 	}
 	var errs []error
+	r.pendingInsts = nil
 	for name, v := range st.Tags {
 		if !allowed[name] {
+			continue
+		}
+		// A global block instance: held for takeover, which restores it
+		// over the instance's seed once it has reset it (restoreInstances).
+		if inst, ok := r.isInstance(name); ok {
+			if r.pendingInsts == nil {
+				r.pendingInsts = map[string]any{}
+			}
+			r.pendingInsts[inst] = v
 			continue
 		}
 		// A retained STRUCT or ARRAY tag: JSON collapsed it to a plain
@@ -878,6 +897,15 @@ func (r *Runtime) retainState() retain.State {
 			continue
 		}
 		switch v.Kind {
+		case ir.TypeFB:
+			// A global block instance, as a VAR RETAIN local instance is
+			// kept (globalinst_retain.go); a clock block is not kept.
+			if m, ok := retainedInstance(v); ok && !mutRuntime("retain_global_instance_not_saved") {
+				if st.Tags == nil {
+					st.Tags = map[string]any{}
+				}
+				st.Tags[name] = m
+			}
 		case ir.TypeArray, ir.TypeStruct:
 			if !retainable(v) {
 				if _, logged := r.retainSkipped.LoadOrStore(name, true); !logged {

@@ -448,6 +448,12 @@ type Runtime struct {
 	// pendingLocals are the VAR RETAIN locals loadRetained read, held for
 	// takeover to write back once it has reset the frames.
 	pendingLocals map[string]map[string]any
+	// instSeeds are the global block instances as New seeded them, by
+	// tag name: what a cold takeover resets each to, as it resets a
+	// program's frame (globalinst_retain.go). pendingInsts are the
+	// retained ones loadRetained read, held like pendingLocals.
+	instSeeds    map[string]ir.Value
+	pendingInsts map[string]any
 
 	// retainPreloaded: LoadRetained restored the store before Run, so the
 	// first takeover skips its own load. Guarded by leadMu.
@@ -793,13 +799,6 @@ func New(o Options) (*Runtime, error) {
 			}
 		}
 	}
-	if o.Retain != nil {
-		for _, n := range retainTags {
-			if v, err := tags.ReadGlobal(n); err == nil && v.Kind == ir.TypeFB {
-				return nil, fmt.Errorf("tag %s holds a block instance (a global instance): retain does not keep one yet (#1661) — take it out of retain:, or keep the values that must survive in tags of their own", n)
-			}
-		}
-	}
 	r := &Runtime{
 		prog: prog, tags: tags, driver: o.Driver, scan: o.Scan,
 		inputs: o.Inputs, outputs: o.Outputs, instances: instances, dtTag: o.DtTag, meta: o.Meta,
@@ -817,6 +816,7 @@ func New(o Options) (*Runtime, error) {
 	}
 	r.initParams(o.Tags)
 	r.initMemberParams()
+	r.seedInstances()
 	if len(r.params.inits) > 0 {
 		r.tags.paramNote = r.params.noteWrite
 	}
@@ -858,7 +858,7 @@ func New(o Options) (*Runtime, error) {
 	for _, np := range r.namedPrograms() {
 		np.prog.mu.Lock()
 		np.prog.carry = r.carried
-		np.prog.carryIdx = r.carried.idxOf(np.prog.writtenKeys())
+		np.prog.setWrittenLocked(np.prog.written.Load())
 		np.prog.mu.Unlock()
 	}
 	r.stats.TargetMs = o.Scan.Seconds() * 1000

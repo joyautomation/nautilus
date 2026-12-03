@@ -86,6 +86,11 @@ type TakeoverReport struct {
 	// read, so its retained values are the image's, held only in memory
 	// until a save succeeds (RetainOnlyInMemory).
 	RetainFromImage bool
+	// InstancesReset names, on a hot takeover, each global block instance
+	// the image held no copy of (it gained a caller while the image was
+	// taken), and what it went back to: its declaration, or its retained
+	// value. An operator who sees a count go to 0 has the reason (#1661).
+	InstancesReset []string
 	// NoHandBack is, on a cold takeover whose own retain store could not
 	// be read, why the lead was not handed to the peer (#710 S2c-3), ""
 	// when the hand-back was not asked.

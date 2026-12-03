@@ -812,6 +812,21 @@ var Mutations = []string{
 	"param_program_member_pending", // runtime: a member parameter the program last changed is pending for the write-back
 	"param_member_failure_aborts",  // cmd/naut: a member's set: edit that does not read back aborts every parameter's write-back
 	"retain_enum_any_value",        // runtime: a retained enumeration member loads by its number whatever the enumeration now is
+
+	// #1661: global block instances on a pair and in retain.
+	"image_tags_fb_not_carried",          // runtime: an image does not carry a global block instance (#1661)
+	"image_instance_call_not_carried",    // runtime: a program's image section does not carry the global instances it calls (#1661)
+	"hot_global_instance_not_rebased",    // runtime: a hot takeover does not move a carried global instance's clock slots to the new leader's clock (#1661)
+	"hot_global_instance_ticket_carried", // runtime: a hot takeover keeps a carried global READ/WRITE instance's ticket of the old controller (#1661)
+	"cold_global_instance_kept",          // runtime: a cold takeover keeps the global block instances as the store holds them, not reset with the frames (#1661)
+	"retain_global_instance_not_saved",   // runtime: a retained global block instance is not saved (#1661)
+	"image_retained_instance_dropped",    // runtime: an image leaves out a retained global instance no program writes, as it does a retained tag (#1661)
+	"hot_missing_instance_kept",          // runtime: a hot takeover whose image lacks a global instance keeps the new leader's own (#1661)
+	"image_instance_any_writer",          // runtime: a program that writes only an input of a global instance carries the whole instance in its image section (#1661)
+	"commit_over_replaced_instance",      // runtime: a caller's commit publishes over a global instance replaced whole under its scan (#1661)
+	"preload_instance_seed_shown",        // runtime: LoadRetained does not restore the retained global instances, so the API shows their seeds until the first scan (#1661)
+	"hot_instance_reset_unreported",      // runtime: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661)
+	"stream_tags_differ_as_tasks",        // naut: a standby whose carried tags differ warns of a list of no tasks (#1661)
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")
