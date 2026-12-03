@@ -19,6 +19,7 @@ const (
 	ruleArrayShape     = "logix/array-shape"     // lower bound, dimensions, BOOL×32
 	ruleArrayInit      = "logix/array-init"      // array initializer
 	ruleInit           = "logix/init"            // unreadable initial value
+	ruleInitUnwritten  = "logix/init-unwritten"  // a warning: an initial value the writer does not write yet
 	ruleName           = "logix/name"            // Logix tag naming limits
 	ruleFB             = "logix/fb"              // a block the v1 subset lacks
 	ruleFBPin          = "logix/fb-pin"          // a pin binding with no mapping
@@ -48,6 +49,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
 	{ruleArrayInit, "array initializers are not in the v1 subset"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
+	{ruleInitUnwritten, "a warning: an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults; `(* @allow logix/init-unwritten: reason *)` switches it off"},
 	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},

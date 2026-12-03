@@ -985,7 +985,10 @@ func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []D
 		return w.diags, w.warns, nil
 	}
 	diags, err = CheckProgram(path, src, libs...)
-	return diags, nil, err
+	// No ladder or ST rule warns yet; a pragma that names one of the
+	// target's errors, or no rule, still says so.
+	_, warnings = logixAllows(src)
+	return diags, warnings, err
 }
 
 // CheckProgram runs the rules for a program in whichever language its

@@ -138,3 +138,40 @@ func TestKnown(t *testing.T) {
 		t.Error("Known disagrees with the catalog")
 	}
 }
+
+// A target's rule ID (logix/init-unwritten) is listed like a structure
+// rule's, with the same scope, for the target's writer (TargetAllows).
+// Filter neither switches it off nor calls it a typo, and the list goes on
+// past it.
+func TestTargetIDsInAPragma(t *testing.T) {
+	src := `PROGRAM A
+(* @allow logix/init-unwritten, LD003 Logix/Fb-Pin: kept as imported *)
+LD
+END_LD
+END_PROGRAM
+FUNCTION_BLOCK B
+(* @allow logix/name *)
+END_FUNCTION_BLOCK
+`
+	got := Filter(src, Defaults(), []Finding{{Rule: "LD003", Line: 3}, {Rule: "LD003", Line: 7}})
+	if len(got) != 1 || got[0].Line != 7 {
+		t.Errorf("Filter: %v, want only the LD003 outside A", got)
+	}
+	as := TargetAllows(src)
+	if len(as) != 2 {
+		t.Fatalf("TargetAllows: %+v", as)
+	}
+	a := as[0]
+	if a.From != 1 || a.To != 5 || len(a.IDs) != 2 || a.IDs[0] != (TargetID{"logix/init-unwritten", 2, 11}) || a.IDs[1].ID != "logix/fb-pin" {
+		t.Errorf("first pragma: %+v", a)
+	}
+	if !a.Covers("logix/init-unwritten", 3) || a.Covers("logix/init-unwritten", 7) || a.Covers("logix/name", 3) {
+		t.Errorf("Covers is wrong for %+v", a)
+	}
+	if b := as[1]; b.From != 6 || b.To != 8 || len(b.IDs) != 1 || b.IDs[0].ID != "logix/name" {
+		t.Errorf("second pragma: %+v", b)
+	}
+	if as := TargetAllows("PROGRAM A\n(* @allow LD003: no target here *)\nEND_PROGRAM\n"); len(as) != 0 {
+		t.Errorf("no target IDs: %+v", as)
+	}
+}
