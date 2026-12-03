@@ -81,6 +81,8 @@ jobs:
         run: .github/scripts/merge-cover.test.sh
       - name: wasm-budget passes its own table test
         run: .github/scripts/wasm-budget.test.sh
+      - name: the flaky-test list is sound (flaky-tests.txt)
+        run: .github/scripts/flaky.test.sh
       - name: scope
         id: scope
         env:
@@ -158,7 +160,10 @@ jobs:
           [ -n "$rig" ] || { echo "::error::naut-rig.sh gave no regex"; exit 1; }
           # quorum/node runs in the next step, alone (#1120).
           pkgs=$(go list ./... | grep -vx 'github.com/joyautomation/nautilus/quorum/node')
-          go test -json -count=1 -coverprofile=evidence/cover.out -skip "^TestReleaseTargetsBuildWithoutCgo\$|$rig" $pkgs | tee evidence/go-test.json | go run ./tools/evidence cat
+          # Quarantined flakes (.github/flaky-tests.txt, #1569) run in the
+          # Flaky tests job instead, not here.
+          flaky=$(.github/scripts/flaky.sh skip)
+          go test -json -count=1 -coverprofile=evidence/cover.out -skip "^TestReleaseTargetsBuildWithoutCgo\$|$rig|$flaky" $pkgs | tee evidence/go-test.json | go run ./tools/evidence cat
       # quorum/node on its own, after the rest, as in the race job (#1120):
       # its loopback elections on 500 ms leases lost leases to a runner
       # starved by every other package at once. Its results and coverage
@@ -486,7 +491,8 @@ jobs:
       - name: go test -race (every package but opcua, opcua/server, cmd/naut, quorum/node)
         run: |
           pkgs=$(go list ./... | grep -vxE 'github.com/joyautomation/nautilus/(opcua|opcua/server|cmd/naut|quorum/node)')
-          go test -race -count=1 $pkgs
+          # Quarantined flakes (.github/flaky-tests.txt) run in the Flaky tests job.
+          go test -race -count=1 -skip "$(.github/scripts/flaky.sh skip)" $pkgs
       # quorum/node on its own, after the rest (#1120): its loopback tests
       # run real elections on 500 ms leases, and beside quorum/sim,
       # hmibuild and project (minutes of CPU each under -race) the runner
@@ -614,7 +620,7 @@ jobs:
           done
           rig=$(.github/scripts/naut-rig.sh regex ${{ matrix.shard }} 2)
           [ -n "$rig" ] || { echo "::error::naut-rig.sh gave no regex"; exit 1; }
-          go test -json -count=1 -timeout 20m -coverprofile=evidence/cover.out -run "$rig" ./cmd/naut | tee evidence/go-test.json | go run ./tools/evidence cat
+          go test -json -count=1 -timeout 20m -coverprofile=evidence/cover.out -run "$rig" -skip "$(.github/scripts/flaky.sh skip)" ./cmd/naut | tee evidence/go-test.json | go run ./tools/evidence cat
       # #1455 PR 2b-1.9: a pair on loopback, wired as naut run wires it,
       # through a committed compaction (about 10 s), in shard 1. The
       # oplogtest tag adds the seam that sets a keep-rules version and
@@ -1643,6 +1649,43 @@ jobs:
         env:
           NAUTILUS_L5X_CORPUS: ${{ vars.NAUTILUS_L5X_CORPUS }}
         run: go test ./lang/l5x/ -run TestCorpus -v
+
+  # The quarantined flaky tests (.github/flaky-tests.txt, #1569). The jobs that
+  # feed ci-ok skip them; this one runs exactly them, plain and under -race,
+  # three times each, and puts pass/fail counts in the job summary. Not in
+  # ci-ok's needs and continue-on-error, so it never blocks a merge; a test
+  # that stays green here is ready to come off the list.
+  flaky-tests:
+    needs: changes
+    if: needs.changes.outputs.full != 'false'
+    name: Flaky tests (quarantined, report not a gate)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.25'}
+      - name: run the quarantined tests (plain, then -race), 3 times each
+        shell: bash
+        run: |
+          set +e
+          run=$(.github/scripts/flaky.sh run)
+          pkgs=$(.github/scripts/flaky.sh packages)
+          status=0
+          for mode in plain race; do
+            flags=; [ $mode = race ] && flags=-race
+            go test -json -count=3 -timeout 20m $flags -run "$run" $pkgs > "$RUNNER_TEMP/flaky-$mode.json" || status=1
+            {
+              echo "### Quarantined flaky tests, $mode (3 runs each)"
+              echo
+              echo "| test | pass | fail |"
+              echo "|---|---|---|"
+              jq -rs '[.[] | select(.Test != null and (.Action == "pass" or .Action == "fail") and (.Test | contains("/") | not))]
+                | group_by(.Test)[] | "| \(.[0].Test) | \([.[] | select(.Action == "pass")] | length) | \([.[] | select(.Action == "fail")] | length) |"' "$RUNNER_TEMP/flaky-$mode.json"
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
 
   # The one required status check on main (#752). Branch protection can't
   # require the path-scoped jobs themselves (a skipped matrix leg never
