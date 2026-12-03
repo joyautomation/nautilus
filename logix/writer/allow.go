@@ -13,10 +13,9 @@ import (
 // a structure rule). Every other rule is an error, a construct the writer
 // cannot write, and no pragma switches it off.
 var warningRules = map[string]bool{
-	ruleInitUnwritten: true,
-	PairStateRule:     true,
-	LocalModuleRule:   true,
-	RestartRule:       true,
+	PairStateRule:   true,
+	LocalModuleRule: true,
+	RestartRule:     true,
 }
 
 // IsWarningRule says whether id is one of the target's warning rules,
@@ -47,7 +46,12 @@ func logixAllows(src string) (allows []lint.TargetAllow, notes []Diag) {
 			if isRule(id.ID) {
 				msg += id.ID + " is an error, not a warning, so this pragma does not switch it off: the writer cannot write what it reports; change the construct"
 			} else {
-				msg += id.ID + " is not a Logix target rule, so this pragma switches nothing off; the warnings it can switch off are " + strings.Join(warningIDs(), ", ")
+				msg += id.ID + " is not a Logix target rule, so this pragma switches nothing off"
+				if ids := warningIDs(); len(ids) > 0 {
+					msg += "; the warnings it can switch off are " + strings.Join(ids, ", ")
+				} else {
+					msg += "; the Logix target has no warning to switch off"
+				}
 			}
 			notes = append(notes, Diag{Rule: lint.PragmaRule, Line: id.Line, Message: msg})
 		}

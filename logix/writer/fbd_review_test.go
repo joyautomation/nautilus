@@ -177,22 +177,62 @@ func TestFBDIECRealInitializers(t *testing.T) {
 }
 
 // An Add-On Instruction instance's initializer (the import's stored
-// configuration) is written without Data for now, and the writer says so.
-func TestFBDWarnsOfAnAOIInitializer(t *testing.T) {
+// configuration) is its context tag's Data: every input and output, the
+// rest at the declared values. The block's interface is all it needs: a
+// block whose body the ladder/ST writer could not lower still writes.
+func TestFBDWritesAnAOIInitializerAsData(t *testing.T) {
+	// Its sections interleave: Studio takes the data only in declaration
+	// order (measured on Echo), which the palette's pin list is not.
+	lib := "FUNCTION_BLOCK Scaler\nVAR_INPUT Raw : REAL; END_VAR\nVAR_OUTPUT Value : REAL; END_VAR\nVAR_INPUT RawMax : REAL := 100.0; END_VAR\n" +
+		"VAR_EXTERNAL Shared : REAL; END_VAR\nValue := Raw / RawMax + Shared;\nEND_FUNCTION_BLOCK\n"
+	src := reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value")
 	var warned []string
-	_, diags, err := writer.WriteRoutine("P.fbd", reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value"), writer.Options{
-		Controller: "C", Program: "P", Routine: "Main", Warn: func(s string) { warned = append(warned, s) },
+	out, diags, err := writer.WriteRoutine("P.fbd", src, writer.Options{
+		Controller: "C", Program: "P", Routine: "Main", Libs: []string{lib}, Warn: func(s string) { warned = append(warned, s) },
 	})
 	if err != nil || len(diags) > 0 {
 		t.Fatal(err, diags)
 	}
-	if len(warned) != 1 || !strings.Contains(warned[0], "is not written to Logix yet") {
-		t.Errorf("warnings %q, want the initializer named", warned)
+	want := `<Tag Name="x" TagType="Base" DataType="Scaler" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="Scaler">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="Raw" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="Value" DataType="REAL" Radix="Float" Value="0.0"/>
+<DataValueMember Name="RawMax" DataType="REAL" Radix="Float" Value="5.0"/>
+</Structure>
+</Data>
+</Tag>`
+	if !strings.Contains(string(out), want) || len(warned) > 0 {
+		t.Errorf("routine:\n%s\nwarnings %q; want x's data and no warning", out, warned)
 	}
-	// naut check and the editor get it too, on its line, refusing nothing.
-	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", reviewSrc("VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "  x(Raw := L)\n  R := x.Value"))
-	if err != nil || len(diags) > 0 || len(warnings) != 1 || warnings[0].Line != 3 {
-		t.Errorf("CheckProgramWarnings: %v %v %v, want one warning on line 3", diags, warnings, err)
+	// naut check and the editor: nothing to say.
+	diags, warnings, err := writer.CheckProgramWarnings("P.fbd", src, lib)
+	if err != nil || len(diags) > 0 || len(warnings) > 0 {
+		t.Errorf("CheckProgramWarnings: %v %v %v, want nothing", diags, warnings, err)
+	}
+	// What it cannot write is refused by name, never written in part.
+	for _, c := range []struct{ vars, lib, want string }{
+		{"VAR x : Scaler := (RawMx := 5.0); END_VAR\n", lib, "x: Scaler has no input or output RawMx (it has Raw, Value, RawMax)"},
+		{"VAR x : Scaler := (RawMax := fast); END_VAR\n", lib, `x: Scaler parameter RawMax: initial value "fast" is not a REAL literal`},
+		{"VAR x : Scaler := (RawMax := 5.0); END_VAR\n", "", "x: no FUNCTION_BLOCK Scaler is in scope"},
+	} {
+		var libs []string
+		if c.lib != "" {
+			libs = []string{c.lib}
+		}
+		diags, err := writer.CheckProgram("P.fbd", reviewSrc(c.vars, "  x(Raw := L)\n  R := x.Value"), libs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range diags {
+			found = found || strings.Contains(d.Message, c.want)
+		}
+		if !found {
+			t.Errorf("%s: diags = %v, want %q", c.vars, diags, c.want)
+		}
 	}
 }
 

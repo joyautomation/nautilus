@@ -29,6 +29,11 @@ type Pin struct {
 	Type string `json:"type"`
 	Dir  string `json:"dir"`
 	Init string `json:"init,omitempty"`
+	// Order is the pin's place among the block's declarations, sections
+	// interleaved (0 for a standard block's): Pins groups them by
+	// direction, and a Logix Add-On Instruction's data follows the
+	// declaration order (logix/writer/aoidata.go).
+	Order int `json:"-"`
 }
 
 // Sig is a FUNCTION_BLOCK's signature: its pins in declaration order.
@@ -393,14 +398,22 @@ func ScanBody(name, body string) Sig {
 	// it, and stripping comments first keeps a commented-out END_VAR (or a
 	// VAR_INPUT mentioned only in prose) out of the way.
 	body = StripComments(body)
+	n := 0
+	add := func(to *[]Pin, pins []Pin) {
+		for i := range pins {
+			pins[i].Order = n
+			n++
+		}
+		*to = append(*to, pins...)
+	}
 	for _, m := range varSectionRe.FindAllStringSubmatch(body, -1) {
 		switch strings.ToUpper(m[1]) {
 		case "VAR_INPUT":
-			sig.Inputs = append(sig.Inputs, parseDecls(m[2], "in")...)
+			add(&sig.Inputs, parseDecls(m[2], "in"))
 		case "VAR_OUTPUT":
-			sig.Outputs = append(sig.Outputs, parseDecls(m[2], "out")...)
+			add(&sig.Outputs, parseDecls(m[2], "out"))
 		default:
-			sig.InOuts = append(sig.InOuts, parseDecls(m[2], "inout")...)
+			add(&sig.InOuts, parseDecls(m[2], "inout"))
 		}
 	}
 	return sig

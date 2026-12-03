@@ -139,13 +139,13 @@ func TestKnown(t *testing.T) {
 	}
 }
 
-// A target's rule ID (logix/init-unwritten) is listed like a structure
+// A target's rule ID (logix/pair-state) is listed like a structure
 // rule's, with the same scope, for the target's writer (TargetAllows).
 // Filter neither switches it off nor calls it a typo, and the list goes on
 // past it.
 func TestTargetIDsInAPragma(t *testing.T) {
 	src := `PROGRAM A
-(* @allow logix/init-unwritten, LD003 Logix/Fb-Pin: kept as imported *)
+(* @allow logix/pair-state, LD003 Logix/Fb-Pin: kept as imported *)
 LD
 END_LD
 END_PROGRAM
@@ -162,10 +162,10 @@ END_FUNCTION_BLOCK
 		t.Fatalf("TargetAllows: %+v", as)
 	}
 	a := as[0]
-	if a.From != 1 || a.To != 5 || len(a.IDs) != 2 || a.IDs[0] != (TargetID{"logix/init-unwritten", 2, 11}) || a.IDs[1].ID != "logix/fb-pin" {
+	if a.From != 1 || a.To != 5 || len(a.IDs) != 2 || a.IDs[0] != (TargetID{"logix/pair-state", 2, 11}) || a.IDs[1].ID != "logix/fb-pin" {
 		t.Errorf("first pragma: %+v", a)
 	}
-	if !a.Covers("logix/init-unwritten", 3) || a.Covers("logix/init-unwritten", 7) || a.Covers("logix/name", 3) {
+	if !a.Covers("logix/pair-state", 3) || a.Covers("logix/pair-state", 7) || a.Covers("logix/name", 3) {
 		t.Errorf("Covers is wrong for %+v", a)
 	}
 	if b := as[1]; b.From != 6 || b.To != 8 || len(b.IDs) != 1 || b.IDs[0].ID != "logix/name" {

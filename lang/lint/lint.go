@@ -121,7 +121,7 @@ type allowance struct {
 }
 
 // TargetID is a deploy target's rule ID an @allow pragma names, such as
-// logix/init-unwritten, lower-cased, with where it is written. Structure
+// logix/fb-pin, lower-cased, with where it is written. Structure
 // lint leaves these alone: the target's writer owns its rules, switches
 // off its own warnings and says when an ID is one of its errors, which no
 // pragma switches off.
@@ -177,7 +177,7 @@ func (a TargetAllow) Covers(id string, line int) bool {
 //
 //	(* @allow LD003 LD005: the vendor's rungs, kept as imported *)
 //
-// A target's rule (logix/init-unwritten) is listed the same way; Filter
+// A target's rule (logix/fb-pin) is listed the same way; Filter
 // leaves it to the target's writer (TargetAllows).
 func Filter(src string, cfg Config, fs []Finding) []Finding {
 	allows, bad := pragmas(src)

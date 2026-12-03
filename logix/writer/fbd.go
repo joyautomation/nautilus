@@ -75,8 +75,9 @@ type fbdTag struct {
 	name, dataType string
 	scope          string // "" controller
 	data           []fbdMember
-	value          string // a scalar's initial value, Logix-spelled ("" none)
-	dim            int    // an array's element count (0 a scalar)
+	aoi            []aoiMember // an Add-On Instruction instance's (aoidata.go)
+	value          string      // a scalar's initial value, Logix-spelled ("" none)
+	dim            int         // an array's element count (0 a scalar)
 }
 
 type fbdMember struct{ name, typ, value string }
@@ -379,14 +380,26 @@ func (w *fbdWriter) declare() {
 				t.value = strconv.FormatInt(ms, 10)
 			}
 		default:
-			// A structure, an AOI instance: the controller has its type;
-			// a context tag names it without Data (Studio takes that).
+			if ft, known := w.fbTypes[typ]; known && ft.User {
+				// An Add-On Instruction instance the controller has the
+				// definition of: its data from its initializer (the import
+				// keeps the instance's configuration there), the rest at
+				// the declared values. Studio takes a context tag's Data
+				// only for a tag it creates; an existing one keeps the
+				// plant's values (aoidata.go).
+				data, err := instanceInit(catalogAOI(ft), v.Name, init, scope == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL"), w.opts.Inits)
+				if err != nil {
+					w.diagRule(ruleInit, v.Line, "%s: %v", v.Name, err)
+					continue
+				}
+				w.addTag(v.Name, strings.TrimSpace(v.Type), scope).aoi = data
+				continue
+			}
+			// A structure: the controller has its type; a context tag
+			// names it without Data (Studio takes that).
 			if init != "" {
-				// The import keeps an Add-On Instruction's configuration
-				// here. On a running controller an existing tag keeps its
-				// own values; the Data form that would carry it to a new
-				// one is not written yet, so say so rather than drop it.
-				w.warn(ruleInitUnwritten, v.Line, "%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type))
+				w.diagRule(ruleInit, v.Line, "%s: no FUNCTION_BLOCK %s is in scope to write this initializer for (an Add-On Instruction's is in a library); a structure's initial values come from the manifest (init: {member: value}), not the declaration", v.Name, strings.TrimSpace(v.Type))
+				continue
 			}
 			w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
 		}
@@ -1562,6 +1575,14 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string) {
 				radix = fmt.Sprintf(` Radix="%s"`, radixOrDecimal(t.dataType))
 			}
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), t.dim, radix)
+			continue
+		}
+		if t.aoi != nil {
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType))
+			wr(`<Data Format="Decorated">`)
+			writeAOIStructure(wr, t.dataType, t.aoi)
+			wr(`</Data>`)
+			wr(`</Tag>`)
 			continue
 		}
 		if t.data == nil {

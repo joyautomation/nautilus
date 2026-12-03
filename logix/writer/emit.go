@@ -284,6 +284,15 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			w(`%s`, cdata(t.Desc))
 			w(`</Description>`)
 		}
+		if t.AOI && t.AOIData != nil {
+			// Decorated only, as for a structure: the L5K form packs the
+			// block's locals too, in the SDK's layout.
+			w(`<Data Format="Decorated">`)
+			writeAOIStructure(w, t.DataType, t.AOIData)
+			w(`</Data>`)
+			w(`</Tag>`)
+			continue
+		}
 		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI {
 			// No initial data: the structure's layout is the SDK's.
 			w(`</Tag>`)
@@ -518,12 +527,12 @@ func emitRungs(lw *lowered, o Options) []byte {
 	}
 	w(`</DataTypes>`)
 	if len(lw.ctrlTags) > 0 {
-		emitContextTags(&b, lw.ctrlTags)
+		emitContextTags(&b, onlineTags(lw.ctrlTags))
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Context" Name="%s">`, attr(o.Program))
 	if len(lw.progTags) > 0 {
-		emitContextTags(&b, lw.progTags)
+		emitContextTags(&b, onlineTags(lw.progTags))
 	}
 	w(`<Routines Use="Context">`)
 	w(`<Routine Use="Context" Name="%s">`, attr(o.Routine))
@@ -548,6 +557,19 @@ func emitRungs(lw *lowered, o Options) []byte {
 	w(`</Controller>`)
 	w(`</RSLogix5000Content>`)
 	return []byte(b.String())
+}
+
+// onlineTags is a tag list as an online edit's partial carries it: an
+// Add-On Instruction instance without its data. An online edit refuses
+// any tag change (deploy.Session), so each instance it names is on the
+// controller already, and the values there are the plant's (aoidata.go).
+func onlineTags(tags []tagDef) []tagDef {
+	out := make([]tagDef, len(tags))
+	for i, t := range tags {
+		t.AOIData = nil
+		out[i] = t
+	}
+	return out
 }
 
 // emitContextTags writes a tag list marked Use="Context": the exporter's
@@ -626,12 +648,12 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 	}
 	w(`</DataTypes>`)
 	if len(lw.ctrlTags) > 0 {
-		emitContextTags(&b, lw.ctrlTags)
+		emitContextTags(&b, onlineTags(lw.ctrlTags))
 	}
 	w(`<Programs Use="Context">`)
 	w(`<Program Use="Context" Name="%s">`, attr(o.Program))
 	if len(lw.progTags) > 0 {
-		emitContextTags(&b, lw.progTags)
+		emitContextTags(&b, onlineTags(lw.progTags))
 	}
 	w(`<Routines Use="Context">`)
 	if lw.st {
@@ -709,20 +731,22 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 			switch p.Usage {
 			case "Input":
 				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="Input" Radix="%s" Required="true" Visible="true" ExternalAccess="Read/Write">`, attr(p.Name), p.DataType, dims, radixOf(p.DataType))
+				def := paramDefault(p)
 				w(`<DefaultData Format="L5K">`)
-				w(`%s`, cdata(l5kZero(p.DataType)))
+				w(`%s`, cdata(l5kScalar(p.DataType, def)))
 				w(`</DefaultData>`)
 				w(`<DefaultData Format="Decorated">`)
-				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), zeroOf(p.DataType))
+				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), def)
 				w(`</DefaultData>`)
 				w(`</Parameter>`)
 			case "Output":
 				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="Output" Radix="%s" Required="false" Visible="true" ExternalAccess="Read Only">`, attr(p.Name), p.DataType, dims, radixOf(p.DataType))
+				def := paramDefault(p)
 				w(`<DefaultData Format="L5K">`)
-				w(`%s`, cdata(l5kZero(p.DataType)))
+				w(`%s`, cdata(l5kScalar(p.DataType, def)))
 				w(`</DefaultData>`)
 				w(`<DefaultData Format="Decorated">`)
-				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), zeroOf(p.DataType))
+				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), def)
 				w(`</DefaultData>`)
 				w(`</Parameter>`)
 			case "InOut":
@@ -791,6 +815,13 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 		w(`<LocalTag Name="%s" DataType="%s"%s Radix="%s" ExternalAccess="None">`, attr(t.Name), t.DataType, dims, radix)
 	} else {
 		w(`<LocalTag Name="%s" DataType="%s"%s ExternalAccess="None">`, attr(t.Name), t.DataType, dims)
+	}
+	if t.AOI && t.AOIData != nil {
+		w(`<DefaultData Format="Decorated">`)
+		writeAOIStructure(w, t.DataType, t.AOIData)
+		w(`</DefaultData>`)
+		w(`</LocalTag>`)
+		return
 	}
 	if strings.HasPrefix(t.DataType, "FBD_") || t.AOI {
 		w(`</LocalTag>`)

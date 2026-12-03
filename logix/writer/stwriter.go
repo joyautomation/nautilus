@@ -128,9 +128,10 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.loadTypes()
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
-			if _, ok := v.Initial.(*st.StructInit); ok {
+			if _, ok := v.Initial.(*st.StructInit); ok && !lw.blockSourceExists(v.Datatype) {
 				// Dropped silently, the tag would start at zero on the
 				// controller where nautilus starts it at the initializer.
+				// An Add-On Instruction instance's is its data (aoidata.go).
 				lw.diag(ruleInit, v.Pos.Line, "", "%s: a structured initial value (Name := ...) has no Logix form yet; set the members in code", v.Name)
 			}
 		}
@@ -184,6 +185,14 @@ func exprText(e st.Expression) string {
 		return v.Op + exprText(v.Operand)
 	case *st.StringLit:
 		return st.QuoteString(v.Value)
+	case *st.StructInit:
+		// An instance's initializer, read back by ParseInit; a value with
+		// no text here (an expression) is "", which ParseInit refuses.
+		parts := make([]string, len(v.Fields))
+		for i, f := range v.Fields {
+			parts[i] = f.Name + " := " + exprText(f.Value)
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
 	}
 	return ""
 }

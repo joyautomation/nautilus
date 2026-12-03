@@ -7,11 +7,10 @@ import (
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
-// aoiInitSrc is a program with one Add-On Instruction instance whose
-// initializer the writer does not write yet (logix/init-unwritten), with
-// pragma as the POU header's comment ("" for none).
-func aoiInitSrc(pragma string) string {
-	return "PROGRAM P\n" + pragma + reviewVars + "VAR x : Scaler := (RawMax := 5.0); END_VAR\nFBD\n  x(Raw := L)\n  R := x.Value\nEND_FBD\nEND_PROGRAM"
+// plainSrc is an FBD program with pragma as the POU header's comment
+// ("" for none).
+func plainSrc(pragma string) string {
+	return "PROGRAM P\n" + pragma + reviewVars + "FBD\n  R := L\nEND_FBD\nEND_PROGRAM"
 }
 
 func ruled(ds []writer.Diag, rule string) []writer.Diag {
@@ -22,44 +21,6 @@ func ruled(ds []writer.Diag, rule string) []writer.Diag {
 		}
 	}
 	return out
-}
-
-// `(* @allow logix/init-unwritten: reason *)` in the POU header switches
-// the warning off everywhere it is reported: naut check and the editor
-// (CheckProgramWarnings) and a write's Warn.
-func TestAllowSwitchesOffALogixWarning(t *testing.T) {
-	check := func(src string) (warns []writer.Diag, written []string) {
-		t.Helper()
-		diags, warns, err := writer.CheckProgramWarnings("P.fbd", src)
-		if err != nil || len(diags) > 0 {
-			t.Fatal(err, diags)
-		}
-		_, diags, err = writer.WriteRoutine("P.fbd", src, writer.Options{Controller: "C", Program: "P", Routine: "Main",
-			Warn: func(s string) { written = append(written, s) }})
-		if err != nil || len(diags) > 0 {
-			t.Fatal(err, diags)
-		}
-		return warns, written
-	}
-	warns, written := check(aoiInitSrc(""))
-	if len(ruled(warns, "logix/init-unwritten")) != 1 || len(written) != 1 {
-		t.Fatalf("without a pragma: %v, %q; want the warning once each", warns, written)
-	}
-	for _, pragma := range []string{
-		"(* @allow logix/init-unwritten: the controller holds these settings *)\n",
-		"(* @allow logix/init-unwritten *)\n", // the reason is optional, as for a structure rule
-		"(* @allow FBD001, logix/init-unwritten: imported *)\n",
-	} {
-		warns, written := check(aoiInitSrc(pragma))
-		if len(warns) != 0 || len(written) != 0 {
-			t.Errorf("%q: still warned: %v, %q", pragma, warns, written)
-		}
-	}
-	// A pragma for another rule leaves it on.
-	warns, _ = check(aoiInitSrc("(* @allow FBD001: imported *)\n"))
-	if len(ruled(warns, "logix/init-unwritten")) != 1 {
-		t.Errorf("a pragma for FBD001 switched logix/init-unwritten off: %v", warns)
-	}
 }
 
 // @allow on an error rule does nothing, and the pragma says so; so does
@@ -77,7 +38,7 @@ func TestAllowOnALogixErrorDoesNothingAndSaysSo(t *testing.T) {
 	notes := ruled(warns, "@allow")
 	if len(notes) != 2 || notes[0].Line != 2 ||
 		!strings.Contains(notes[0].Message, "logix/init is an error, not a warning, so this pragma does not switch it off") ||
-		!strings.Contains(notes[1].Message, "logix/nope is not a Logix target rule") || !strings.Contains(notes[1].Message, "logix/init-unwritten") {
+		!strings.Contains(notes[1].Message, "logix/nope is not a Logix target rule") || !strings.Contains(notes[1].Message, "the warnings it can switch off are logix/local-module, logix/pair-state, logix/restart") {
 		t.Errorf("pragma notes %v", notes)
 	}
 	// The write refuses as before, and says the same about the pragma.
@@ -99,27 +60,11 @@ func TestAllowOnALogixErrorDoesNothingAndSaysSo(t *testing.T) {
 
 // A pragma is a setting for naut check: it never reaches the controller.
 func TestAllowIsNotWrittenToLogix(t *testing.T) {
-	out, diags, err := writer.WriteRoutine("P.fbd", aoiInitSrc("(* @allow logix/init-unwritten: kept *)\n"), writer.Options{Controller: "C", Program: "P", Routine: "Main"})
+	out, diags, err := writer.WriteRoutine("P.fbd", plainSrc("(* @allow logix/fb-pin: kept *)\n"), writer.Options{Controller: "C", Program: "P", Routine: "Main"})
 	if err != nil || len(diags) > 0 {
 		t.Fatal(err, diags)
 	}
 	if strings.Contains(string(out), "@allow") {
 		t.Errorf("the pragma is in the L5X")
-	}
-}
-
-// A project's check: disable: (Options.Quiet) switches the FBD warning off
-// on a write too; an error named there switches nothing off.
-func TestQuietSwitchesOffAnFBDWarning(t *testing.T) {
-	for quiet, want := range map[string]int{"logix/init-unwritten": 0, "logix/fbd": 1, "": 1} {
-		var written []string
-		_, diags, err := writer.WriteRoutine("P.fbd", aoiInitSrc(""), writer.Options{Controller: "C", Program: "P", Routine: "Main",
-			Quiet: map[string]bool{quiet: true}, Warn: func(s string) { written = append(written, s) }})
-		if err != nil || len(diags) > 0 {
-			t.Fatal(err, diags)
-		}
-		if len(written) != want {
-			t.Errorf("Quiet %q: warnings %q, want %d", quiet, written, want)
-		}
 	}
 }
