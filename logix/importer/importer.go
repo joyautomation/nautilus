@@ -181,7 +181,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		if task == nil {
 			p.note(prog.Name, -1, "unscheduled", "the program is in no task; imported with the default scan")
 		}
-		for _, pf := range im.importProgram(prog) {
+		for _, pf := range im.importProgram(prog, task) {
 			if !pf.Unscheduled {
 				tasks = append(tasks, manifestTask{progFile: pf, Task: task})
 			}
@@ -516,6 +516,7 @@ type importer struct {
 	opts     Options
 	proj     *Project
 	aois     map[string]*l5x.AddOnInstruction
+	snaps    map[*l5x.AddOnInstruction]map[string]bool // snapshotOutputs, by AOI
 	ctrl     map[string]*l5x.Tag
 	types    map[string]bool
 	// written collects controller tags the imported logic drives, for

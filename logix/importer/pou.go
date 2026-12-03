@@ -31,6 +31,10 @@ type scope struct {
 	// routine is the routine being imported (nil in an Add-On
 	// Instruction's scope): sharedInstance looks at the others.
 	routine *l5x.Routine
+	// everyScan: the routine runs on every scan of a continuous or
+	// periodic task (its program's main routine, or one the dispatcher
+	// calls), so a block in it is called every scan (aoisnap.go).
+	everyScan bool
 }
 
 // found is one resolved operand base.
@@ -274,7 +278,7 @@ type progFile struct {
 }
 
 // importProgram emits one POU per routine and returns their files.
-func (im *importer) importProgram(prog *l5x.Program) []progFile {
+func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile {
 	local := map[string]*l5x.Tag{}
 	for _, t := range prog.Tags {
 		local[strings.ToLower(t.Name)] = t
@@ -329,6 +333,8 @@ func (im *importer) importProgram(prog *l5x.Program) []progFile {
 	var files []progFile
 	for _, r := range logic {
 		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im, routine: r}
+		sc.everyScan = task != nil && (task.Type == "CONTINUOUS" || task.Type == "PERIODIC") &&
+			(strings.EqualFold(r.Name, prog.MainRoutineName) || order != nil && calls(order, r.Name))
 		name := l5x.Ident(prog.Name)
 		if multi {
 			sc.promoted = prog.Name

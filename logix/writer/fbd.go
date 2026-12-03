@@ -10,6 +10,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
 )
 
@@ -137,6 +138,7 @@ type fbdWriter struct {
 	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
 	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
 	ownNot   map[string]string         // entries whose read rides a NOT wire another block drew first
+	allows   []lint.TargetAllow        // the @allow pragmas that switch a Logix warning off
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -146,6 +148,9 @@ func (w *fbdWriter) diag(line int, format string, a ...any) {
 // warn records what the writer writes on purpose but not as nautilus would,
 // for check and the editor (CheckProgramWarnings) and a write's Options.Warn.
 func (w *fbdWriter) warn(rule string, line int, format string, a ...any) {
+	if allowed(w.allows, rule, line) {
+		return
+	}
 	d := Diag{Rule: rule, Line: line, Message: fmt.Sprintf(format, a...)}
 	w.warns = append(w.warns, d)
 	if w.opts.Warn != nil {
@@ -176,6 +181,14 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	w := &fbdWriter{m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
 		vars: map[string]fbd.VarDecl{}, wires: map[string]fbd.Wire{}, pageOf: map[int]*fbdPage{},
 		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}, ownNot: map[string]string{}}
+	var notes []Diag
+	w.allows, notes = logixAllows(src)
+	for _, d := range notes {
+		w.warns = append(w.warns, d)
+		if w.opts.Warn != nil {
+			w.opts.Warn(d.Message)
+		}
+	}
 	for _, n := range m.Nodes {
 		w.nodes[n.ID] = n
 	}
@@ -373,7 +386,7 @@ func (w *fbdWriter) declare() {
 				// here. On a running controller an existing tag keeps its
 				// own values; the Data form that would carry it to a new
 				// one is not written yet, so say so rather than drop it.
-				w.warn(ruleInit, v.Line, "%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type))
+				w.warn(ruleInitUnwritten, v.Line, "%s: the initial value of %s (%s) is not written to Logix yet: an existing tag keeps its values, a new one starts at the %s defaults", v.Name, v.Name, init, strings.TrimSpace(v.Type))
 			}
 			w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
 		}

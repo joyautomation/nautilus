@@ -179,6 +179,7 @@ message:
 | `logix/array-shape` | arrays start at 0, are one-dimensional; BOOL arrays are a multiple of 32 |
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry |
+| `logix/init-unwritten` | a **warning**, not an error: an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults |
 | `logix/name` | at most 40 characters, no consecutive or trailing underscores |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
@@ -189,6 +190,19 @@ message:
 | `logix/conversion` | a conversion the controller would compute differently: REAL to an integer inside an expression or into a tag of another type (as the whole right-hand side into a tag of its own type it is written as a store), an integer `/` whose quotient meets a REAL, in ST or on a rung (`r := a / 2`, `a / 2 > x` with `x` REAL, `{ r := a / 2 }`, `GT(a / 2, x)`: the controller divides in REAL, 3.5 where nautilus gives 3; compute it into a DINT tag first), unsigned, bit-string, `LINT`, `LTIME` and `STRING` conversions, a BOOL or `LREAL` conversion inside an expression, an integer *expression* converted to REAL |
 | `logix/io-module` | an alias of a rack point whose module the hardware configuration has (`naut logix write` and deploy only; see [I/O](#io-tag-aliases)) |
 | `logix/hardware` | a hardware configuration whose `Local` module is the target's processor at its revision (`naut logix write` and deploy only) |
+
+Every rule above is an error except `logix/init-unwritten`: the writer
+cannot write what an error reports, so nothing switches one off. A warning
+is switched off like a structure warning, with an `@allow` pragma in the
+POU's header, the reason after the colon:
+
+```iecst
+PROGRAM Line_Logic
+(* @allow logix/init-unwritten: the controller holds these settings *)
+```
+
+A pragma that names an error rule, or no rule, switches nothing off, and
+`naut check` and the editor say so on the pragma's line.
 
 ## Vendor idioms: `dialect: logix`
 
@@ -318,6 +332,12 @@ starts at it: a stored setting (an Add-On Instruction's configuration, a
 TONR's PRE, a latch that is set) becomes the declaration's structured
 initializer, `StartDelay : TON := (PT := T#5S);`, and the call leaves the
 pin out, so the instance keeps it as Logix does.
+An Add-On Instruction's output starts at its stored value only where
+that value is state: an output its logic writes on every run before
+reading it (a clock's date, an `OTE`), in a routine that runs every scan
+with no feedback wire reading it, is a snapshot of the day the project
+was saved, and is left out. A latch, a write under a condition, or an
+output the import cannot judge keeps its stored value.
 Elements that data flow leaves free run left to right, as Logix runs them.
 The routine keeps Studio's drawing: a `(* @layout relative` block puts
 every element at its sheet's coordinates, so the FBD editor shows each

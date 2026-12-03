@@ -99,6 +99,7 @@ func (c Config) On(id string) bool { return !c.Disabled[id] }
 var (
 	allowRe   = regexp.MustCompile(`\(\*\s*@allow\b`)
 	idTokRe   = regexp.MustCompile(`^[A-Za-z]+[0-9][A-Za-z0-9]*$`)
+	targetRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*/[A-Za-z0-9][A-Za-z0-9-]*$`)
 	pouOpenRe = regexp.MustCompile(`(?i)^\s*(PROGRAM|FUNCTION_BLOCK|FUNCTION)\b`)
 	pouEndRe  = regexp.MustCompile(`(?i)^\s*END_(PROGRAM|FUNCTION_BLOCK|FUNCTION)\b`)
 	rungRe    = regexp.MustCompile(`(?i)^\s*RUNG\b`)
@@ -115,7 +116,51 @@ const PragmaRule = "@allow"
 // file outside every POU).
 type allowance struct {
 	rules    map[string]bool
+	targets  []TargetID
 	from, to int
+}
+
+// TargetID is a deploy target's rule ID an @allow pragma names, such as
+// logix/init-unwritten, lower-cased, with where it is written. Structure
+// lint leaves these alone: the target's writer owns its rules, switches
+// off its own warnings and says when an ID is one of its errors, which no
+// pragma switches off.
+type TargetID struct {
+	ID        string
+	Line, Col int // 1-based
+}
+
+// TargetAllow is one @allow pragma's target IDs and the lines it covers
+// (the same scope as for a structure rule: the rung, the POU or the file).
+type TargetAllow struct {
+	IDs      []TargetID
+	From, To int
+}
+
+// TargetAllows lists the target rule IDs every @allow pragma in src names,
+// with the lines each covers, for a target writer to filter its warnings.
+func TargetAllows(src string) []TargetAllow {
+	allows, _ := pragmas(src)
+	var out []TargetAllow
+	for _, a := range allows {
+		if len(a.targets) > 0 {
+			out = append(out, TargetAllow{IDs: a.targets, From: a.from, To: a.to})
+		}
+	}
+	return out
+}
+
+// Covers says whether the pragma switches id off on line.
+func (a TargetAllow) Covers(id string, line int) bool {
+	if line < a.From || line > a.To {
+		return false
+	}
+	for _, t := range a.IDs {
+		if t.ID == strings.ToLower(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // Filter drops the findings cfg disables and those an `(* @allow ID … *)`
@@ -128,9 +173,12 @@ type allowance struct {
 // the whole file. One in a ladder rung's header, `RUNG r4 (* @allow LD006:
 // … *)`, covers that rung only. The IDs come first, separated by spaces or
 // commas; a colon, or the first word not shaped like an ID (letters, then
-// digits), ends the list and starts the reason:
+// digits, or a target's target/rule), ends the list and starts the reason:
 //
 //	(* @allow LD003 LD005: the vendor's rungs, kept as imported *)
+//
+// A target's rule (logix/init-unwritten) is listed the same way; Filter
+// leaves it to the target's writer (TargetAllows).
 func Filter(src string, cfg Config, fs []Finding) []Finding {
 	allows, bad := pragmas(src)
 	out := fs[:0:0]
@@ -223,6 +271,11 @@ func pragmas(src string) ([]allowance, []Finding) {
 				n = len(rest)
 			}
 			tok := rest[:n]
+			if targetRe.MatchString(tok) {
+				a.targets = append(a.targets, TargetID{ID: strings.ToLower(tok), Line: strings.Count(src[:off], "\n") + 1, Col: off - strings.LastIndex(src[:off], "\n")})
+				rest, off = rest[n:], off+n
+				continue
+			}
 			if !idTokRe.MatchString(tok) {
 				break
 			}

@@ -1148,7 +1148,7 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 		if _, ok := fl.rt.im.typeText(pr.DataType, dimText(pr.Dimension)); !ok || pr.Dimension > 0 {
 			continue
 		}
-		if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" {
+		if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" && !fl.snapshot(a, el, pr.Name) {
 			inits[l5x.Ident(pr.Name)] = lit
 		}
 		order = append(order, l5x.Ident(pr.Name))
