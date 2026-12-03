@@ -218,6 +218,15 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			// init: it would never be seeded (a typed input no driver
 			// delivers is not), so the first rung reading it would fault
 			// the scan "undefined tag" on every scan (#774).
+			if a := im.aois[strings.ToLower(src.DataType)]; a != nil && t.Type == l5x.Ident(a.Name) {
+				// The instance's configuration: what differs from the
+				// parameters' defaults, as the writer's init: reads it.
+				_, _, vals := aoiCarried(a, src.Value, im, false)
+				t.Init = map[string]any{}
+				for k, v := range vals {
+					t.Init.(map[string]any)[k] = v
+				}
+			}
 			if t.Init == nil && strings.HasPrefix(t.Type, "ARRAY") {
 				var lost bool
 				t.Init, lost = arrayInit(src.Value, src.DataType)
@@ -340,8 +349,14 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 			return ""
 		}
 	}
-	if im.aois[strings.ToLower(dtype)] != nil {
-		return "" // a block instance, never a tag
+	if a := im.aois[strings.ToLower(dtype)]; a != nil {
+		// A controller-scoped Add-On Instruction instance no program
+		// declares: a global instance. The tag file types it, and its
+		// init: (importTags) gives its configuration.
+		if t.Dimensions != "" || t.AliasFor != "" {
+			return ""
+		}
+		return l5x.Ident(a.Name)
 	}
 	typ, ok := im.typeText(dtype, dims)
 	if !ok {

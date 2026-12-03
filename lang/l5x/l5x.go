@@ -199,6 +199,11 @@ type Parameter struct {
 	Required    bool
 	Visible     bool
 	Description string
+	// Default is the parameter's <DefaultData Format="Decorated"> as
+	// parseDecorated gives it (nil when the export carries none). A new
+	// instance starts at it, so an instance whose stored value differs
+	// from it has configuration worth carrying.
+	Default any
 }
 
 // Tag is one <Tag>, controller- or program-scoped.
@@ -559,12 +564,20 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 					Visible:   attr(se, "Visible") == "true",
 				}
 				err := walk(dec, func(se xml.StartElement) error {
-					if se.Name.Local != "Description" {
-						return skip(dec)
+					switch se.Name.Local {
+					case "Description":
+						txt, err := text(dec, se)
+						p.Description = txt
+						return err
+					case "DefaultData":
+						if attr(se, "Format") != "Decorated" {
+							return skip(dec)
+						}
+						v, err := parseDecorated(dec)
+						p.Default = v
+						return err
 					}
-					txt, err := text(dec, se)
-					p.Description = txt
-					return err
+					return skip(dec)
 				})
 				aoi.Parameters = append(aoi.Parameters, p)
 				return err
