@@ -17,3 +17,4 @@ TestClientsOfARealPairFollowATakeover | cmd/naut | 5 s wait for the leader's sto
 TestPairStandbyProxiesToTheLeadersOwnAPIPort | cmd/naut | 5 s wait for the write to reach the leader's store; 4 sightings, rig shards (#1569)
 TestMqttMemberBaselineAdoptsLiveValue | sparkplug/host | 3 sightings, Go and race jobs (#1569)
 TestBrokerDropThenHostOfflineDisconnect | sparkplug | 2 sightings, Go and race jobs on one run (#1569)
+TestDriverOverShm | plcnext | race job; 2 sightings (#1625 run, #1678 run 47010894067 attempt 1) (#1569)
