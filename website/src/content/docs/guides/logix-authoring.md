@@ -334,9 +334,13 @@ What the import cannot keep that way it reports (`layout-merged`), and
 the file carries a `(* @logix-merged … *)` line saying so: two ORefs of
 one tag in a network, an IRef Studio left unwired, or a read whose place
 the import cannot find. `naut check --target logix` and the writer refuse
-such a routine by name and say which box was merged. The logic is not in
-question. The same refusal stops a write when an `@own-boxes` line names
-a place nothing reads any more.
+such a routine by name and say which box would be lost. The logic is not
+in question. To write it with nautilus's drawing anyway, delete the
+`@logix-merged` line, an explicit edit you can see in review. A tag
+written through two ORefs is the exception: the program writes it in two
+statements, which a Logix FBD routine cannot hold, so that routine is
+refused either way. A write is also refused when an `@own-boxes` line
+names a place nothing reads any more.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that

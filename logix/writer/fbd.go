@@ -209,9 +209,12 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 
 // refuseMerged refuses a routine whose import drew some of Studio's
 // wires on another element's box (the importer's `(* @logix-merged`
-// line, RoutineResult.LayoutMerged): writing it would give one box where
-// Studio had two. The logic is not in question, and the message says so,
-// quoting what the line lists.
+// line, RoutineResult.LayoutMerged): writing it would not give Studio's
+// drawing. The logic is not in question, and the message says so, naming
+// what the line lists. Deleting the line writes the routine with
+// nautilus's drawing, an explicit edit the message offers, except for a
+// tag written through two ORefs: the program writes it in two statements,
+// which no Logix FBD routine can hold, so that refusal stands.
 func (w *fbdWriter) refuseMerged(src string) {
 	for i, line := range strings.Split(src, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "(* @logix-merged")
@@ -222,7 +225,25 @@ func (w *fbdWriter) refuseMerged(src string) {
 		if j := strings.Index(what, ". The logic is the same"); j >= 0 {
 			what = what[:j]
 		}
-		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged (%s). The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would replace Studio's separate boxes with one. To write it with nautilus's drawing there instead, delete the (* @logix-merged *) line", w.m.Name, what, w.m.Name)
+		if _, list, ok := strings.Cut(what, ": "); ok {
+			what = list // past the count
+		}
+		var orefs, lost []string
+		for _, item := range strings.Split(what, "; ") {
+			switch {
+			case strings.HasPrefix(item, "ORef "):
+				orefs = append(orefs, item)
+			case strings.HasSuffix(item, " is read by nothing"), strings.HasSuffix(item, " has no box of its own here"):
+				lost = append(lost, item+", so it is dropped")
+			default:
+				lost = append(lost, item)
+			}
+		}
+		if len(orefs) > 0 {
+			w.diag(i+1, "%s was imported from Logix with a tag written through two ORefs in one network (%s). The logic is the same, and nothing in the import is wrong. But nautilus has one coil per tag in a network, and the program writes that tag in two statements, which a Logix FBD routine cannot hold, so %s cannot be written back, with the (* @logix-merged *) line or without it", w.m.Name, strings.Join(orefs, "; "), w.m.Name)
+			return
+		}
+		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged. The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would change Studio's drawing: %s. To write it with nautilus's drawing, delete the (* @logix-merged *) line", w.m.Name, w.m.Name, strings.Join(lost, "; "))
 		return
 	}
 }

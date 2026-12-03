@@ -213,7 +213,8 @@ func TestFBDComparesATimersACC(t *testing.T) {
 func TestFBDRefusesAMergedImport(t *testing.T) {
 	file := mergedLineLogic(t)
 	wants := []string{"Line_Logic was imported from Logix", "ORef Either at 900,620 is drawn on the one at 900,600",
-		"The logic is the same, and nothing in the program or the import is wrong", "delete the (* @logix-merged *) line"}
+		"The logic is the same, and nothing in the import is wrong", "writes that tag in two statements",
+		"cannot be written back, with the (* @logix-merged *) line or without it"}
 	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, writer.Options{Controller: "C", Program: "Line", Routine: "Logic"})
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +234,55 @@ func TestFBDRefusesAMergedImport(t *testing.T) {
 				t.Errorf("%s: refusal %q does not say %q", name, d.Message, w)
 			}
 		}
+		if strings.Contains(d.Message, "delete the") {
+			t.Errorf("%s: a second ORef cannot be written either way, but the refusal offers deleting the line: %q", name, d.Message)
+		}
+	}
+}
+
+// An IRef Studio left unwired has no box the diagram can draw: the
+// refusal names it as dropped and offers the explicit edit, deleting the
+// (* @logix-merged *) line, after which the routine writes without it.
+func TestFBDOffersToDropAnUnwiredIRef(t *testing.T) {
+	doc, _ := fbdExport(t)
+	old := `<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`
+	if !strings.Contains(string(doc), old) {
+		t.Fatal("fixture edit does not apply")
+	}
+	src := strings.Replace(string(doc), old, old+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`, 1)
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(file, "(* @logix-merged 1: IRef Permit at 60,900 is read by nothing") {
+		t.Fatalf("no @logix-merged line for the unwired IRef:\n%s", file)
+	}
+	opts := writer.Options{Controller: "C", Program: "Line", Routine: "Logic"}
+	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := mergedRefusal(diags)
+	if !ok || !strings.Contains(d.Message, "IRef Permit at 60,900 is read by nothing, so it is dropped") || !strings.Contains(d.Message, "delete the (* @logix-merged *) line") {
+		t.Fatalf("refusal %v", diags)
+	}
+	var kept []string
+	for _, l := range strings.Split(file, "\n") {
+		if !strings.HasPrefix(l, "(* @logix-merged") {
+			kept = append(kept, l)
+		}
+	}
+	out, diags, err := writer.WriteRoutine("Line_Logic.fbd", strings.Join(kept, "\n"), opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("with the line deleted: %v %v", err, diags)
+	}
+	if strings.Contains(string(out), `X="60" Y="900"`) {
+		t.Errorf("the dropped IRef is written")
 	}
 }
 
@@ -262,7 +312,7 @@ func TestFBDMergedLineOutlivesTheMigration(t *testing.T) {
 
 func mergedRefusal(ds []writer.Diag) (writer.Diag, bool) {
 	for _, d := range ds {
-		if strings.Contains(d.Message, "imported from Logix with part of Studio's drawing merged") {
+		if strings.Contains(d.Message, " was imported from Logix with ") {
 			return d, true
 		}
 	}

@@ -1433,7 +1433,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				}
 				if !read {
 					// Read by nothing: no place to key it by.
-					fl.merged = append(fl.merged, why)
+					fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is read by nothing", el.Kind, elementName(&el), el.X, el.Y))
 				}
 			}
 		}
