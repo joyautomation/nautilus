@@ -370,6 +370,9 @@ type Runtime struct {
 	// edgeWait: a loop's tick on a takeover edge is waiting for a step
 	// it started (waitStep, under leadMu); other ticks do not queue.
 	edgeWait atomic.Bool
+	// edge is when this takeover edge first saw the lease and when each of
+	// its waits first passed (takeover_times.go). Under leadMu.
+	edge edgeTimes
 	// flushWait: the edgeWait is for this edge's own flush (waitStep),
 	// whose carry may read the leadership snapshot (carry).
 	flushWait atomic.Bool

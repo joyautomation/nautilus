@@ -670,7 +670,7 @@ func streamLine(s *leader.StreamStatus) string {
 		line += " (" + s.Detail + ")"
 	}
 	if s.TakeoverImageAgeMs >= 0 {
-		line += fmt.Sprintf("; last takeover loaded an image %s old, flushed in %.1f ms", ms(s.TakeoverImageAgeMs), s.FlushMs)
+		line += fmt.Sprintf("; last takeover loaded the old leader's state %s old, flushed in %.1f ms", ms(s.TakeoverImageAgeMs), s.FlushMs)
 	}
 	switch {
 	case s.Takeover == "hot":
@@ -681,8 +681,8 @@ func streamLine(s *leader.StreamStatus) string {
 	if s.TakeoverCause != "" {
 		line += ", by " + s.TakeoverCause
 	}
-	if s.TakeoverSinceLastImageMs != nil {
-		line += fmt.Sprintf(", leading %s after the old leader's last image", ms(*s.TakeoverSinceLastImageMs))
+	if t, ok := takeoverTimesOf(s); ok {
+		line += ", " + t.text()
 	}
 	if s.RetainInMemory {
 		line += "; retained values only in memory: no retain save has succeeded since the takeover"

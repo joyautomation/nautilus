@@ -482,24 +482,30 @@ until the next election, a takeover goes cold unless both controllers'
 voters elect the standby (the warning says the pair re-adopted its
 witness, or that the voters can't vouch for the image).
 
-**How long a takeover took.** The new leader measures it: from the
-newest state image it received from the old leader to the moment it leads
-(everything it does before its first scan as leader included). The fault
-came after that image, so this is an upper bound on the time from the
-fault to the new leader running the logic. It is in the journal's
-`redundancy.takeover` entry (`sinceLastImageMs`), in `GET /api/cluster`
-(`stream.takeoverSinceLastImageMs`, absent when not measured) and in `naut
-redundancy status` ("leading 812ms after the old leader's last image").
-It is not measured when no image from the old leader reached this
-controller since it started (a standby that restarted, or never
+**How long a takeover took.** The new leader measures it from the newest
+state it received from the old leader: when it was **elected** (its gate
+first saw the lease), and when it was **leading**, running the logic
+again, after the waits between: the flush of that state and the store's
+read, the drivers' live inputs (a fresh read of every input before the
+first scan), and the operator log's catch-up. The fault came after that
+state, so both are upper bounds on the time from the fault; an outside
+probe that watches for the new leader's election sees about the first.
+They are in the journal's `redundancy.takeover` entry (`sinceLastStateMs`,
+`electedAfterMs`, `waits`), in `GET /api/cluster` (`stream.takeoverSinceLastStateMs`,
+`takeoverElectedAfterMs` and `takeoverWait{Prepare,Inputs,Log}Ms`, absent
+when not measured) and in `naut redundancy status` ("elected 1.1s after
+the old leader's last state, leading 1.6s after it (480ms waiting for live
+inputs)"). They are not measured when no state from the old leader reached
+this controller since it started (a standby that restarted, or never
 followed), rather than measured from an older retain file.
 
 **The takeover alarm.** Each takeover from the peer (a failover, a
 switchover, a failback or a hand-back, never the pair's first start)
 raises one low-priority system alarm on the new leader,
 `nautilus.pair-takeover`, in the alarm list and the alarm journal. Its
-text is that takeover's, for example "Redundancy: b took over from a by
-failover, hot, leading 812ms after the old leader's last image", with
+text is that takeover's, on one line, for example "Redundancy: b took over
+from a by failover, hot: elected 1.1s after the old leader's last state,
+leading 1.6s after it (480ms waiting for live inputs)", with
 "; 1 global block instance(s) reset: GC" when a hot takeover reset one
 (see below). It returns to normal at once and stays in the list until
 an operator acknowledges it. A project without an `alarms:` section has

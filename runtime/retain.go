@@ -143,6 +143,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 	// nothing below runs until they are, or the wait is over. A steady
 	// leader never asks.
 	if !lead {
+		r.edge = edgeTimes{} // a later edge times itself afresh
 		r.endWait()
 		r.ioReset()
 		r.resetIntentSync()
@@ -156,6 +157,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		// (substitute_intent.go) runs alongside both, asked every tick, so
 		// the edge waits for the longer, not the sum.
 		resume := !r.leading && termed != nil && r.ledTerm != 0 && termed.Term() == r.ledTerm
+		r.edge.saw(time.Now())
 		// A pair's takeover first flushes the newest state image into the
 		// retain store (#710 S1b), before anything below reads the store:
 		// ioReady keeps the store it reads for takeover's own load.
@@ -188,6 +190,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		stored := io && hb
 		ready := stored && r.inputsReady()
 		synced := resume || r.intentReady()
+		r.edge.passed(time.Now(), stored, ready, synced)
 		// The lease and its term are sampled again before taking over: this
 		// tick, or another that waited on leadMu, may have waited for a
 		// step meanwhile (#710 d1e, Fable). A lock-free read.
@@ -230,6 +233,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 			r.switchEnded()
 		}
 		r.takeover()
+		r.edge = edgeTimes{}
 		r.ioReset()
 		r.flushReset()
 		r.handBackReset()

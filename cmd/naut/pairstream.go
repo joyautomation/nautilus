@@ -118,11 +118,11 @@ type pairStream struct {
 	// last takeover (-1: it had none).
 	tookOverAge time.Duration
 	// heardAt is, from the last flush until the takeover's report, when
-	// the newest image from the old leader reached this process (zero:
-	// none did). sinceImage is the last takeover's time from then to
-	// leading (-1: not measured).
-	heardAt    time.Time
-	sinceImage time.Duration
+	// the newest state from the old leader reached this process (zero:
+	// none did). times is the last takeover's, measured from then
+	// (pairtakeoveralarm.go).
+	heardAt time.Time
+	times   takeoverTimes
 	// hold, in tests, keeps the leader from sending: its standby falls
 	// out of sync. held says a send loop saw it (no image is under way).
 	// persistHold, in tests, keeps the standby's 2 s persist from running.
@@ -335,7 +335,7 @@ func (m *pairMember) startStream(rt *runtime.Runtime, budget int64, hotMaxAge ti
 		m: m, rt: rt, shadow: rt.NewShadow(), budget: budget, build: streamBuildFor(string(m.o.Self)), hotMaxAge: hotMaxAge,
 		client: node.NewPeerClient(m.o.Dial, m.o.TLS),
 		url:    node.PeerURL(m.o.PeerAddr, m.o.TLS != nil) + streamPath(m.o.Cluster),
-		state:  "off", tookOverAge: -1, sinceImage: -1,
+		state:  "off", tookOverAge: -1,
 		wake: make(chan struct{}),
 	}
 	m.stream = s
@@ -1062,15 +1062,15 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	}
 	s.lastReport = rep.At
 	cause, from := s.settleCauseLocked(rep)
-	s.sinceImage = -1
-	if !s.heardAt.IsZero() && !rep.LedAt.IsZero() && cause != causeStart {
-		s.sinceImage = rep.LedAt.Sub(s.heardAt)
+	s.times = takeoverTimes{}
+	if cause != causeStart {
+		s.times = measureTakeover(s.heardAt, rep)
 	}
 	s.heardAt = time.Time{} // this takeover's
-	since := s.sinceImage // for the journal, read under the lock
+	times := s.times        // for the journal, read under the lock
 	alarmText := ""
 	if cause != causeStart && cause != "" {
-		alarmText = takeoverAlarmText(string(s.m.o.Self), string(s.m.o.Peer), cause, rep, s.sinceImage)
+		alarmText = takeoverAlarmText(string(s.m.o.Self), string(s.m.o.Peer), cause, rep, times)
 	}
 	s.flushTook = false // the edge is taken
 	s.coldWhy, s.handBackWhy = "", ""
@@ -1098,11 +1098,7 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	if rep.Hot && rep.OldestFrameAge >= 0 {
 		detail["oldestFrameAgeMs"] = rep.OldestFrameAge.Milliseconds()
 	}
-	if since >= 0 {
-		detail["sinceLastImageMs"] = since.Milliseconds()
-	} else {
-		detail["sinceLastImage"] = "not measured: no image from the old leader reached this controller since it started"
-	}
+	times.journal(detail)
 	if rep.NoHandBack != "" {
 		detail["noHandBack"] = rep.NoHandBack
 	}
@@ -1212,10 +1208,7 @@ func (s *pairStream) status() *leader.StreamStatus {
 		st.TakeoverImageAgeMs = s.tookOverAge.Milliseconds()
 	}
 	st.TakeoverCause = s.causeOfLocked(tr)
-	if s.sinceImage >= 0 {
-		ms := s.sinceImage.Milliseconds()
-		st.TakeoverSinceLastImageMs = &ms
-	}
+	s.times.status(st)
 	if !tr.At.IsZero() {
 		st.Takeover, st.TakeoverCold = "cold", tr.Reason
 		if tr.Hot {
