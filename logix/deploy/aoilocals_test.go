@@ -211,3 +211,75 @@ func TestLocalPresetChangesIgnoresOtherLocalInits(t *testing.T) {
 		t.Errorf("not an AOI: %q", got)
 	}
 }
+
+// The two-step build (a skeleton, then the program over it) gets the
+// same data as the whole project: the instance in the program partial is
+// Decorated only.
+func TestKeepValuesSplitsAnAOIInstanceInTheTwoStepBuild(t *testing.T) {
+	src := aoiLocalsSource("T#2S", "1000")
+	opts := writer.Options{Controller: "P1699Lab", PeriodMs: 100, Tags: map[string]string{"A": "BOOL", "B": "BOOL"}}
+	p, _ := planAOI(t, src, aoiLocalsRunning(t))
+	program, _, err := writer.WriteProgramPartial("program.ld", src, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err = p.Apply(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := tagData(t, program, "MainProgram", "dly"); strings.Contains(d, `Format="L5K"`) || !strings.Contains(d, `Name="Lim" DataType="DINT" Radix="Decimal" Value="7"`) {
+		t.Errorf("program partial dly:\n%s", d)
+	}
+	skeleton, _, err := writer.WriteSkeleton("program.ld", src, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Apply(skeleton); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// testdata/aoilocalarray.L5X is a real Echo upload of aoiLocalArrayLD
+// with T#7S, downloaded with --reset-values: the local array's default
+// and the instance's copy are [[0,5000,0],[0,7000,0],[0,0,0]], and the
+// export spells the default as an Array of TIMER structures.
+const aoiLocalArrayLD = `FUNCTION_BLOCK Delay
+VAR_INPUT Go : BOOL; Lim : DINT; END_VAR
+VAR_OUTPUT Q : BOOL; END_VAR
+VAR ts : ARRAY [0..2] OF TON; END_VAR
+LD
+  RUNG r0
+    Go ts[0]:TON(PT := T#5S) ( Q )
+  RUNG r1
+    Go ts[1]:TON(PT := @PT@)
+END_LD
+END_FUNCTION_BLOCK
+
+PROGRAM MainProgram
+VAR_EXTERNAL A : BOOL; B : BOOL; END_VAR
+VAR dly : Delay; END_VAR
+LD
+  RUNG r0
+    dly:Delay(Go := A, Lim := 7, Q => B)
+END_LD
+END_PROGRAM
+`
+
+// An array of timers as a block's local: its presets compare element by
+// element. The writer once spelled its default as one structure, which
+// read as one preset against the controller's three (and which Studio
+// refused to import).
+func TestKeepValuesComparesALocalTimerArrayByElement(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "aoilocalarray.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := planAOI(t, strings.Replace(aoiLocalArrayLD, "@PT@", "T#7S", 1), b)
+	if len(p.Fresh) > 0 || len(p.Reset) > 0 || !has(p.Kept, "MainProgram.dly") {
+		t.Errorf("unchanged: %s", p.Summary())
+	}
+	p, _ = planAOI(t, strings.Replace(aoiLocalArrayLD, "@PT@", "T#9S", 1), b)
+	if !has(p.Fresh, "MainProgram.dly: parameters kept, locals start at the new definition (Delay's local ts[1].PRE 7000 → 9000)") {
+		t.Errorf("changed: %s", p.Summary())
+	}
+}

@@ -1827,9 +1827,14 @@ The rule:
   numbers, a nested AOI's locals included; other local initial values are
   not compared. Reported as "parameters kept, locals start at the new
   definition (Delay's local t1.PRE 5000 → 2000)". No Decorated form, or
-  one naming a local: reset whole, reported. Echo accepted a
-  Decorated-only instance without a warning, its locals at the new
-  defaults (the #1699 lab).
+  one naming a local: reset whole, reported. Echo (v38 emulator, two
+  lab runs) accepted a Decorated-only instance without a warning, its
+  locals at the new defaults, a nested AOI's too; that is the evidence
+  for the form. A local array of timers or counters compares element by
+  element (`ts[1].PRE 7000 → 9000`); its default is written as an Array
+  of structures, as a tag's is (the writer once wrote one structure,
+  which Studio refused to import, so such a block could not be
+  deployed).
 - **reset, with the reason reported:** type, dimensions or definition
   changed; constant in the project; no data in the upload.
 - **new:** only in the project, at its initial value. **Dropped:** only on

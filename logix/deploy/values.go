@@ -376,7 +376,7 @@ func localPresetChanges(have, project *l5x.File, typ string, seen map[string]boo
 			}
 			got, ok := presets(h.Value)
 			if !ok || len(got) != len(want) {
-				out = append(out, fmt.Sprintf("%s's local %s.PRE: none in the controller's definition, %d in the project", pa.Name, t.Name, want[0]))
+				out = append(out, fmt.Sprintf("%s's local %s.PRE: %d preset(s) in the controller's definition, %d in the project", pa.Name, t.Name, len(got), len(want)))
 				continue
 			}
 			for i := range want {
