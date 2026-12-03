@@ -488,7 +488,7 @@ newest state image it received from the old leader to the moment it leads
 came after that image, so this is an upper bound on the time from the
 fault to the new leader running the logic. It is in the journal's
 `redundancy.takeover` entry (`sinceLastImageMs`), in `GET /api/cluster`
-(`stream.takeoverSinceLastImageMs`, -1 when not measured) and in `naut
+(`stream.takeoverSinceLastImageMs`, absent when not measured) and in `naut
 redundancy status` ("leading 812ms after the old leader's last image").
 It is not measured when no image from the old leader reached this
 controller since it started (a standby that restarted, or never

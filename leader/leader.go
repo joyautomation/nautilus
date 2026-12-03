@@ -170,10 +170,10 @@ type StreamStatus struct {
 	// image it received from the old leader to the moment it led (its
 	// first scan as leader came next): an upper bound on the time from
 	// the fault to this controller leading, since the fault came after
-	// that image. -1 when not measured: it received no image from the old
-	// leader in this process (a standby that restarted since, or never
-	// followed).
-	TakeoverSinceLastImageMs int64 `json:"takeoverSinceLastImageMs"`
+	// that image. nil (absent) when not measured: it received no image
+	// from the old leader in this process (a standby that restarted since,
+	// or never followed), or a build before this field.
+	TakeoverSinceLastImageMs *int64 `json:"takeoverSinceLastImageMs,omitempty"`
 	// TakeoverInstancesReset is, after a hot takeover, each global block
 	// instance the image held no copy of and what it went back to (its
 	// declaration, or its retained value), in words (#1661).

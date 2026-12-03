@@ -1067,6 +1067,7 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 		s.sinceImage = rep.LedAt.Sub(s.heardAt)
 	}
 	s.heardAt = time.Time{} // this takeover's
+	since := s.sinceImage // for the journal, read under the lock
 	alarmText := ""
 	if cause != causeStart && cause != "" {
 		alarmText = takeoverAlarmText(string(s.m.o.Self), string(s.m.o.Peer), cause, rep, s.sinceImage)
@@ -1097,8 +1098,8 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	if rep.Hot && rep.OldestFrameAge >= 0 {
 		detail["oldestFrameAgeMs"] = rep.OldestFrameAge.Milliseconds()
 	}
-	if s.sinceImage >= 0 {
-		detail["sinceLastImageMs"] = s.sinceImage.Milliseconds()
+	if since >= 0 {
+		detail["sinceLastImageMs"] = since.Milliseconds()
 	} else {
 		detail["sinceLastImage"] = "not measured: no image from the old leader reached this controller since it started"
 	}
@@ -1211,9 +1212,9 @@ func (s *pairStream) status() *leader.StreamStatus {
 		st.TakeoverImageAgeMs = s.tookOverAge.Milliseconds()
 	}
 	st.TakeoverCause = s.causeOfLocked(tr)
-	st.TakeoverSinceLastImageMs = -1
 	if s.sinceImage >= 0 {
-		st.TakeoverSinceLastImageMs = s.sinceImage.Milliseconds()
+		ms := s.sinceImage.Milliseconds()
+		st.TakeoverSinceLastImageMs = &ms
 	}
 	if !tr.At.IsZero() {
 		st.Takeover, st.TakeoverCold = "cold", tr.Reason

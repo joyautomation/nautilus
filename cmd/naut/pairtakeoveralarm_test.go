@@ -55,14 +55,14 @@ func TestPairTakeoverIsMeasuredAndAlarmed(t *testing.T) {
 	}
 	pairWait(t, "the new leader's takeover report", 5*time.Second, func() bool {
 		s := r.streamStatus(stand)
-		return s != nil && s.Takeover != "" && s.TakeoverSinceLastImageMs != -1
+		return s != nil && s.Takeover != "" && s.TakeoverSinceLastImageMs != nil
 	})
 	s := r.streamStatus(stand)
 	led := time.Since(killed) + 5*time.Second // the image is up to an interval before the kill
-	if s.Takeover != "hot" || s.TakeoverSinceLastImageMs <= 0 || time.Duration(s.TakeoverSinceLastImageMs)*time.Millisecond > led {
-		t.Fatalf("takeover %q, %d ms since the last image; want hot, measured, under %s", s.Takeover, s.TakeoverSinceLastImageMs, led)
+	if s.Takeover != "hot" || *s.TakeoverSinceLastImageMs <= 0 || time.Duration(*s.TakeoverSinceLastImageMs)*time.Millisecond > led {
+		t.Fatalf("takeover %q, %d ms since the last image; want hot, measured, under %s", s.Takeover, *s.TakeoverSinceLastImageMs, led)
 	}
-	if line := streamLine(s); !strings.Contains(line, fmt.Sprintf("leading %s after the old leader's last image", time.Duration(s.TakeoverSinceLastImageMs)*time.Millisecond)) {
+	if line := streamLine(s); !strings.Contains(line, fmt.Sprintf("leading %s after the old leader's last image", time.Duration(*s.TakeoverSinceLastImageMs)*time.Millisecond)) {
 		t.Errorf("naut redundancy status line %q does not say the time", line)
 	}
 	pairWait(t, "the takeover in the journal, measured", 5*time.Second, func() bool {
@@ -125,8 +125,8 @@ func TestPairTakeoverAfterARestartIsNotMeasured(t *testing.T) {
 		s := r.streamStatus(stand)
 		return s != nil && s.Takeover != ""
 	})
-	if s := r.streamStatus(stand); s.TakeoverSinceLastImageMs != -1 {
-		t.Errorf("takeover measured %d ms since the last image: no image reached this process", s.TakeoverSinceLastImageMs)
+	if s := r.streamStatus(stand); s.TakeoverSinceLastImageMs != nil {
+		t.Errorf("takeover measured %d ms since the last image: no image reached this process", *s.TakeoverSinceLastImageMs)
 	}
 	pairWait(t, "the takeover in the journal, not measured", 5*time.Second, func() bool {
 		for _, e := range jr.entries() {
