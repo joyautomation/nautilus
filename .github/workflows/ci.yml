@@ -472,8 +472,19 @@ jobs:
   go-race:
     needs: changes
     if: needs.changes.outputs.full != 'false'
-    name: Go — race detector
+    name: Go — race detector (${{ matrix.group }})
     runs-on: ubuntu-latest
+    # Four shards on four hosted runners, in parallel (was one job at ~15
+    # min p50, 12 of them one step). sim: quorum/sim alone (CPU-bound under
+    # -race: beside project + hmibuild it hit the 10 min package timeout);
+    # heavy: internal/project + internal/hmibuild; rest: every other
+    # package; node: quorum/node on its own runner, as before (#1120).
+    # .github/scripts/race-shard.sh holds the split; a new package lands in
+    # rest, so nothing is left out (race-shard.test.sh checks it).
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [sim, heavy, rest, node]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -490,27 +501,19 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-${{ steps.key.outputs.day }}
+          key: go-race-${{ matrix.group }}-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-${{ steps.key.outputs.day }}
           restore-keys: |
-            go-race-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-
+            go-race-${{ matrix.group }}-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-
+            go-race-${{ matrix.group }}-${{ runner.os }}-${{ steps.key.outputs.go }}-
             go-race-${{ runner.os }}-${{ steps.key.outputs.go }}-
-      - name: go test -race (every package but opcua, opcua/server, cmd/naut, quorum/node)
+      - name: the race shards hold every package exactly once
+        run: .github/scripts/race-shard.sh check
+      - name: go test -race (${{ matrix.group }})
         run: |
-          pkgs=$(go list ./... | grep -vxE 'github.com/joyautomation/nautilus/(opcua|opcua/server|cmd/naut|quorum/node)')
           # Quarantined flakes (.github/flaky-tests.txt) run in the Flaky tests job.
-          go test -race -count=1 -skip "$(.github/scripts/flaky.sh skip)" $pkgs
-      # quorum/node on its own, after the rest (#1120): its loopback tests
-      # run real elections on 500 ms leases, and beside quorum/sim,
-      # hmibuild and project (minutes of CPU each under -race) the runner
-      # stalled the whole test process for 130-400 ms at a time. Both the
-      # peer and the witness timed out in the same window and a leader lost
-      # its lease: 35 of 57 failed race runs in 36 hours, over about 25
-      # tests. Alone it costs about a minute more and gets the four cores
-      # to itself. It runs even when the step above failed, so one red run
-      # shows both.
-      - name: go test -race quorum/node (alone)
-        if: ${{ !cancelled() }}
-        run: go test -race -count=1 ./quorum/node/
+          pkgs=$(.github/scripts/race-shard.sh ${{ matrix.group }})
+          [ -n "$pkgs" ] || { echo "::error::race-shard.sh gave no packages"; exit 1; }
+          go test -race -count=1 -timeout 20m -skip "$(.github/scripts/flaky.sh skip)" $pkgs
       - name: Save the Go build cache (main, once a day)
         if: always() && steps.gocache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@v4
@@ -518,7 +521,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-${{ steps.key.outputs.day }}
+          key: go-race-${{ matrix.group }}-${{ runner.os }}-${{ steps.key.outputs.go }}-${{ hashFiles('go.sum') }}-${{ steps.key.outputs.day }}
   # The release build's promise (macOS, Linux and Windows, amd64 and arm64,
   # Linux ARMv7, CGO off): seven cross-compiles of the CLI, about 4 minutes.
   # Its own job so it runs beside go test, not inside it; the go job skips it.
