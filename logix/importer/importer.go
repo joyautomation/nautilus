@@ -109,12 +109,14 @@ type RoutineResult struct {
 	// simulation at the point of use.
 	LatchReads int
 	// LayoutMerged counts an FBD routine's wires the file draws on another
-	// element than Studio did: two IRefs of one tag read in one network
-	// are one chip (one box per tag per network), two ORefs of one tag one
-	// coil. The logic is the same, the drawing is not: writing the file
-	// back gives one element where Studio had two, so an online edit of
-	// an unedited routine must refuse when this is not 0. The report
-	// names each (reason "layout-merged").
+	// element than Studio did and cannot keep: two ORefs of one tag are
+	// one coil, an IRef read by nothing has no box, a read whose place the
+	// import cannot find. (A second IRef of a tag, or a read drawn on the
+	// coil's wire, keeps its box in the file's @own-boxes block and is not
+	// counted.) The logic is the same, the drawing is not: writing the
+	// file back would give one element where Studio had two, so an online
+	// edit of an unedited routine must refuse when this is not 0. The
+	// report names each (reason "layout-merged").
 	LayoutMerged int
 	// kinds is Reasons by kind, naming nothing (the corpus check's).
 	kinds []string

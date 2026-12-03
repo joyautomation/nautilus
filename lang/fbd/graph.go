@@ -75,6 +75,15 @@ type Model struct {
 	// (literalrefs.go); every other literal into a block is its stored
 	// setting. Logix writer metadata: not sent to the editor.
 	LiteralRefs map[string]bool `json:"-"`
+	// OwnBoxes is the reads (by r: id, the place they are read at) that a
+	// Logix FBD routine draws from an input reference of their own at this
+	// position, from the (* @own-boxes *) block (ownboxes.go): where the
+	// diagram draws one chip per tag, Studio drew a box per read. Logix
+	// writer metadata: not sent to the editor.
+	OwnBoxes map[string][2]int `json:"-"`
+	// OwnBoxIssues is every line of that block the writer cannot read
+	// (OwnBoxIssue), which it refuses by line.
+	OwnBoxIssues []OwnBoxIssue `json:"-"`
 	// Binds lists the output bindings the diagram draws no line for: an
 	// instance call's `pin => target` and a function's `ENO => target`.
 	// Calls counts each instance's call statements. Neither is sent to the
@@ -206,6 +215,11 @@ type Edge struct {
 	Arg   *Span `json:"arg,omitempty"`
 	Not   *Span `json:"not,omitempty"`
 	Inner *Span `json:"inner,omitempty"`
+	// At is the place the consumer reads this input: its argument's id
+	// without a kind prefix (w.BXOR_01.1, f.StartDelay.PT, c.Run#2). A
+	// literal there is the chip k:<At>, and an own box (ownboxes.go) is
+	// the entry r:<At>. Not sent to the editor.
+	At string `json:"-"`
 }
 
 // Graph parses .fbd source and builds its render model. It walks the netlist
@@ -317,6 +331,8 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 			}
 		}
 	}
+	b.own, b.ownStart, b.ownEnd, b.ownFound, b.m.OwnBoxIssues = parseOwnBoxes(b.src, b.endFBDLine())
+	b.m.OwnBoxes = b.own
 	b.m.Placed = map[string][2]int{}
 	for id, e := range b.layout {
 		b.m.Placed[id] = [2]int{e.x, e.y}
@@ -378,8 +394,11 @@ type modelBuilder struct {
 	refs               map[string]bool
 	refsStart, refsEnd int
 	refsFound          bool
-	refsLegacy         bool           // no list, a relative layout: imported before the list (its placed literals were its IRefs)
-	refsWritten        bool           // an edit wrote the list
+	refsLegacy         bool              // no list, a relative layout: imported before the list (its placed literals were its IRefs)
+	refsWritten        bool              // an edit wrote the list
+	own                map[string][2]int // the @own-boxes entries (ownboxes.go)
+	ownStart, ownEnd   int
+	ownFound           bool
 	openSeq            int            // `_` open pins seen so far (openChip)
 	comments           []commentRun   // full-line // comment runs in the body
 	curNet             int            // network of the statement being built (explicit networks only)
@@ -451,6 +470,7 @@ func (b *modelBuilder) build() error {
 				b.m.Edges = append(b.m.Edges, b.edgeWithSpans(&Edge{
 					From: r.node, FromPin: r.pin, To: fb.ID, ToPin: a.pin,
 					Wire: r.wire, Negated: r.negated, Feedback: r.feedback,
+					At: "f." + n.inst + "." + a.pin,
 				}, a.val, r))
 			}
 			enFirst(fb)
@@ -467,6 +487,7 @@ func (b *modelBuilder) build() error {
 			b.m.Edges = append(b.m.Edges, b.edgeWithSpans(&Edge{
 				From: r.node, FromPin: r.pin, To: b.coils[n.target].ID,
 				Wire: r.wire, Negated: r.negated, Feedback: r.feedback,
+				At: strings.TrimPrefix(baseID, "b:"),
 			}, n.source, r))
 		}
 	}
@@ -707,6 +728,7 @@ func (b *modelBuilder) source(e expr, baseID string, visited []string) (outRef, 
 			b.m.Edges = append(b.m.Edges, b.edgeWithSpans(&Edge{
 				From: r.node, FromPin: r.pin, To: n.ID, ToPin: "EN",
 				Wire: r.wire, Negated: r.negated, Feedback: r.feedback,
+				At: strings.TrimPrefix(baseID, "b:") + ".en",
 			}, x.en, r))
 		}
 		for i, a := range x.args {
@@ -717,6 +739,7 @@ func (b *modelBuilder) source(e expr, baseID string, visited []string) (outRef, 
 			b.m.Edges = append(b.m.Edges, b.edgeWithSpans(&Edge{
 				From: r.node, FromPin: r.pin, To: n.ID, ToPin: pins[i],
 				Wire: r.wire, Negated: r.negated, Feedback: r.feedback,
+				At: strings.TrimPrefix(baseID, "b:") + "." + strconv.Itoa(i),
 			}, a, r))
 		}
 		return outRef{node: n.ID, pin: "OUT"}, nil

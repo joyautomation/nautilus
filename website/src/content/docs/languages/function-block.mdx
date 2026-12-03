@@ -275,6 +275,15 @@ only. The compiler, the runtime and the drawing never read it, and moving
 or auto-laying-out a constant never changes it. Renaming or deleting what
 a constant feeds carries it along like a position.
 
+It may also have a `(* @own-boxes … *)` comment, for the same writer. The
+diagram draws one box per variable in a network, and Logix may have drawn
+a box for each read. Each line names one read by where it is read (`r:`
+and the id a constant there would have after `k:`, such as
+`r:w.BXOR_01.1` for the second argument of `BXOR_01`) and keeps that
+box's position, so the writer draws it again. No edit adds a line. Moving
+or auto-laying-out never changes one; renaming, deleting, disconnecting or
+rewiring the read carries it along or removes it, like a constant's.
+
 The editor opens fitted to the window when the whole diagram is readable
 that way. A bigger one opens at a readable zoom on its first network;
 Ctrl+0 or the fit button shows everything.

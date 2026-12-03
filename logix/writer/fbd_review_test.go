@@ -2,6 +2,8 @@ package writer_test
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,6 +156,26 @@ func TestFBDScalarInitializersAndArrays(t *testing.T) {
 	}
 }
 
+// A REAL initializer in IEC's spelling (the import writes 1.0E6, not
+// 1e+06) becomes the tag's value.
+func TestFBDIECRealInitializers(t *testing.T) {
+	f, diags := writeFBD(t, reviewSrc("VAR big : REAL := 1.0E6; tiny : REAL := 2.5E-5; END_VAR\n", "  R := MUL(big, tiny)"))
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	for name, want := range map[string]float64{"big": 1e6, "tiny": 2.5e-5} {
+		tg := progTag(f, name)
+		if tg == nil {
+			t.Errorf("no tag %s", name)
+			continue
+		}
+		got, err := strconv.ParseFloat(fmt.Sprint(tg.Value), 64)
+		if err != nil || math.Abs(got-want) > want*1e-6 {
+			t.Errorf("%s = %v, want %v", name, tg.Value, want)
+		}
+	}
+}
+
 // An Add-On Instruction instance's initializer (the import's stored
 // configuration) is written without Data for now, and the writer says so.
 func TestFBDWarnsOfAnAOIInitializer(t *testing.T) {
@@ -184,14 +206,15 @@ func TestFBDComparesATimersACC(t *testing.T) {
 }
 
 // A routine whose import drew some of Studio's wires on another element's
-// box (two IRefs of one tag in one network are one chip) carries the
+// box (two ORefs of one tag in one network are one coil) carries the
 // importer's @logix-merged line. Writing it would give one box where
 // Studio had two, so check and write refuse it, saying which box and
 // which routine, and that the logic is fine.
 func TestFBDRefusesAMergedImport(t *testing.T) {
 	file := mergedLineLogic(t)
-	wants := []string{"Line_Logic was imported from Logix", "IRef Permit at 60,200 is drawn on the one at 60,900",
-		"The logic is the same, and nothing in the program or the import is wrong", "keep those positions"}
+	wants := []string{"Line_Logic was imported from Logix", "ORef Either at 900,620 is drawn on the one at 900,600",
+		"The logic is the same, and nothing in the import is wrong", "writes that tag in two statements",
+		"cannot be written back, with the (* @logix-merged *) line or without it"}
 	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, writer.Options{Controller: "C", Program: "Line", Routine: "Logic"})
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +234,55 @@ func TestFBDRefusesAMergedImport(t *testing.T) {
 				t.Errorf("%s: refusal %q does not say %q", name, d.Message, w)
 			}
 		}
+		if strings.Contains(d.Message, "delete the") {
+			t.Errorf("%s: a second ORef cannot be written either way, but the refusal offers deleting the line: %q", name, d.Message)
+		}
+	}
+}
+
+// An IRef Studio left unwired has no box the diagram can draw: the
+// refusal names it as dropped and offers the explicit edit, deleting the
+// (* @logix-merged *) line, after which the routine writes without it.
+func TestFBDOffersToDropAnUnwiredIRef(t *testing.T) {
+	doc, _ := fbdExport(t)
+	old := `<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`
+	if !strings.Contains(string(doc), old) {
+		t.Fatal("fixture edit does not apply")
+	}
+	src := strings.Replace(string(doc), old, old+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`, 1)
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(file, "(* @logix-merged 1: IRef Permit at 60,900 is read by nothing") {
+		t.Fatalf("no @logix-merged line for the unwired IRef:\n%s", file)
+	}
+	opts := writer.Options{Controller: "C", Program: "Line", Routine: "Logic"}
+	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := mergedRefusal(diags)
+	if !ok || !strings.Contains(d.Message, "IRef Permit at 60,900 is read by nothing, so it is dropped") || !strings.Contains(d.Message, "delete the (* @logix-merged *) line") {
+		t.Fatalf("refusal %v", diags)
+	}
+	var kept []string
+	for _, l := range strings.Split(file, "\n") {
+		if !strings.HasPrefix(l, "(* @logix-merged") {
+			kept = append(kept, l)
+		}
+	}
+	out, diags, err := writer.WriteRoutine("Line_Logic.fbd", strings.Join(kept, "\n"), opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("with the line deleted: %v %v", err, diags)
+	}
+	if strings.Contains(string(out), `X="60" Y="900"`) {
+		t.Errorf("the dropped IRef is written")
 	}
 }
 
@@ -225,7 +297,7 @@ func TestFBDMergedLineOutlivesTheMigration(t *testing.T) {
 		t.Fatalf("the first edit wrote no list:\n%s", dragged)
 	}
 	for name, src := range map[string]string{"migrating drag": dragged, "then auto layout": editFBD(t, dragged, fbd.EditOp{Type: "clearLayout"})} {
-		if !strings.Contains(src, "(* @logix-merged 1: IRef Permit at 60,200 is drawn on the one at 60,900") {
+		if !strings.Contains(src, "(* @logix-merged 1: ORef Either at 900,620 is drawn on the one at 900,600") {
 			t.Errorf("%s dropped the @logix-merged line:\n%s", name, src)
 		}
 		ds, err := writer.CheckProgram("Line_Logic.fbd", src)
@@ -240,23 +312,22 @@ func TestFBDMergedLineOutlivesTheMigration(t *testing.T) {
 
 func mergedRefusal(ds []writer.Diag) (writer.Diag, bool) {
 	for _, d := range ds {
-		if strings.Contains(d.Message, "imported from Logix with part of Studio's drawing merged") {
+		if strings.Contains(d.Message, " was imported from Logix with ") {
 			return d, true
 		}
 	}
 	return writer.Diag{}, false
 }
 
-// mergedLineLogic is the fixture's Line_Logic imported with Permit read
-// twice into BXOR through two IRefs: one chip, one merged wire.
+// mergedLineLogic is the fixture's Line_Logic imported with Either
+// written through two ORefs: one coil, one merged wire. (Two IRefs of a
+// tag keep their boxes in @own-boxes and refuse nothing.)
 func mergedLineLogic(t *testing.T) string {
 	t.Helper()
 	doc, _ := fbdExport(t)
 	src := string(doc)
 	for _, r := range [][2]string{
-		{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
-			`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`},
-		{`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`},
+		{`<ORef ID="59" X="900" Y="600" Operand="AlarmSeen"`, `<ORef ID="59" X="900" Y="600" Operand="Either"`},
 	} {
 		if !strings.Contains(src, r[0]) {
 			t.Fatalf("fixture edit %q does not apply", r[0])
@@ -276,4 +347,57 @@ func mergedLineLogic(t *testing.T) string {
 		t.Fatalf("the import did not mark the merge:\n%s", file)
 	}
 	return file
+}
+
+// One IRef of Latched (a tag the network also writes) feeds BXOR and a
+// NOT two blocks read. The NOT's read is drawn on the coil's wire as two
+// edges, at no one place, so its box cannot be kept: the import counts it
+// (never skipped), the writer refuses and says the read is drawn at a new
+// position, and with the line deleted the routine writes.
+func TestFBDCoilReadThroughASharedNotIsMerged(t *testing.T) {
+	doc, _ := fbdExport(t)
+	src := string(doc)
+	for _, r := range [][2]string{
+		{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`, `<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="Latched" HideDesc="false"/>`},
+		{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`},
+		{`<Wire FromID="44" ToID="81" ToParam="In"/>`, `<Wire FromID="48" ToID="81" ToParam="In"/>`},
+		{`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="81" FromParam="Out" ToID="76" ToParam="Set"/>`},
+	} {
+		if strings.Count(src, r[0]) != 1 {
+			t.Fatalf("fixture edit %q does not apply", r[0])
+		}
+		src = strings.Replace(src, r[0], r[1], 1)
+	}
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(file, "BNOT_02 = NOT(Line_Latched)") || !strings.Contains(file, "SETD_01 : SR(S1 := BNOT_02") || !strings.Contains(file, "BOR_01 = OR(Stop, BNOT_02)") {
+		t.Fatalf("the fixture edit did not read Latched through BNOT_02 into two blocks:\n%s", file)
+	}
+	if !strings.Contains(file, "(* @logix-merged 1: IRef Latched at 60,900 is drawn on its coil's wire at more than one place") {
+		t.Fatalf("no @logix-merged line for the NOT's read:\n%s", file)
+	}
+	opts := writer.Options{Controller: "C", Program: "Line", Routine: "Logic"}
+	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := mergedRefusal(diags); !ok || !strings.Contains(d.Message, "at more than one place, so it is drawn at a new position") {
+		t.Fatalf("refusal %v", diags)
+	}
+	var kept []string
+	for _, l := range strings.Split(file, "\n") {
+		if !strings.HasPrefix(l, "(* @logix-merged") {
+			kept = append(kept, l)
+		}
+	}
+	if _, diags, err := writer.WriteRoutine("Line_Logic.fbd", strings.Join(kept, "\n"), opts); err != nil || len(diags) > 0 {
+		t.Fatalf("with the line deleted: %v %v", err, diags)
+	}
 }

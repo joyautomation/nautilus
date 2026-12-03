@@ -165,6 +165,10 @@ type fbdLowering struct {
 	// merged lists the wires the layout draws on another element than
 	// Studio's (layoutBlock), one line each, for the report.
 	merged []string
+	// own is the reads Studio drew from a box of their own that the
+	// diagram draws on another, by r: place, at Studio's position: the
+	// file's (* @own-boxes *) block (lang/fbd ownboxes.go).
+	own map[string][2]int
 }
 
 type fbdNet struct {
@@ -225,7 +229,7 @@ func (im *importer) lowerFBD(sc *scope, r *l5x.Routine, p *pou) *fbdLowering {
 	rt := &routine{im: im, sc: sc, p: p, edges: map[string]string{}, presetVar: map[string]string{}, resetCond: map[string]string{},
 		resetRung: map[string]int{}, presetLit: map[string]int64{}, timerReset: map[string]string{}, synth: map[string]bool{},
 		enable: map[int][]string{}, refs: map[string]int{}}
-	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}, chips: map[int][]*chipUse{}}
+	fl := &fbdLowering{rt: rt, conn: map[string]fbdValue{}, wires: map[string]bool{}, ran: map[string]bool{}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
 	body, err := l5x.ParseFBD(r)
 	if err != nil {
 		fl.refused = append(fl.refused, "the FBD body does not read: "+err.Error())
@@ -717,10 +721,7 @@ func (fl *fbdLowering) stored(backing, pin, typ string) (string, bool) {
 			if math.IsNaN(x) || math.IsInf(x, 0) {
 				return "", false
 			}
-			s := fmt.Sprintf("%g", x)
-			if !strings.ContainsAny(s, ".eE") {
-				s += ".0"
-			}
+			s := iecReal(x)
 			return s, true
 		}
 	}
@@ -823,6 +824,28 @@ func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
 
 // initLiteral spells a decoded stored value as a literal of typ, and says
 // whether it is that type's default.
+// iecReal spells a REAL the way IEC 61131-3 writes one: a decimal point
+// always, and an exponent as E with no plus sign or leading zeros
+// (1.0E6, 2.5E-5), where %g gives 1e+06.
+func iecReal(x float64) string {
+	mant, exp, hasExp := strings.Cut(strconv.FormatFloat(x, 'g', -1, 64), "e")
+	if !strings.Contains(mant, ".") {
+		mant += ".0"
+	}
+	if !hasExp {
+		return mant
+	}
+	sign := ""
+	if strings.HasPrefix(exp, "-") {
+		sign = "-"
+	}
+	exp = strings.TrimLeft(strings.TrimLeft(exp, "+-"), "0")
+	if exp == "" {
+		exp = "0"
+	}
+	return mant + "E" + sign + exp
+}
+
 func initLiteral(v any, typ string) (lit string, zero, ok bool) {
 	up := strings.ToUpper(typ)
 	switch x := v.(type) {
@@ -846,10 +869,7 @@ func initLiteral(v any, typ string) (lit string, zero, ok bool) {
 			return "", false, false
 		}
 		if up == "REAL" || up == "LREAL" {
-			s := fmt.Sprintf("%g", x)
-			if !strings.ContainsAny(s, ".eE") {
-				s += ".0"
-			}
+			s := iecReal(x)
 			return s, x == 0, true
 		}
 	}
@@ -942,7 +962,13 @@ func (fl *fbdLowering) block(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[s
 		}
 		order = append(order, iec)
 	}
-	for out, iec := range d.State {
+	outs := make([]string, 0, len(d.State))
+	for out := range d.State {
+		outs = append(outs, out)
+	}
+	sort.Strings(outs) // the map's order is random; the file's must not be
+	for _, out := range outs {
+		iec := d.State[out]
 		if lit := fl.storedInit(el.Operand, out, d.TypeOf(out), el.Type); lit != "" {
 			inits[iec] = lit
 		}
@@ -1211,27 +1237,29 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 	// line counts the lines written so far: each statement records the
 	// line it is on, and the layout matches a chip's reads (its edges'
 	// spans) to the statements by it.
+	// Every write counts the line breaks it writes, so a text with one
+	// inside cannot shift the statements after it off their lines.
 	line := strings.Count(b.String(), "\n")
+	write := func(text string) {
+		b.WriteString(text)
+		line += strings.Count(text, "\n")
+	}
 	for i, n := range fl.nets {
 		if i > 0 {
-			b.WriteString("\n")
-			line++
+			write("\n")
 		}
 		if n.title != "" {
-			fmt.Fprintf(&b, "  NETWORK '%s'\n", networkTitle(n.title))
+			write(fmt.Sprintf("  NETWORK '%s'\n", networkTitle(n.title)))
 		} else {
-			b.WriteString("  NETWORK\n")
+			write("  NETWORK\n")
 		}
-		line++
 		if n.skipped != "" {
-			fmt.Fprintf(&b, "  // not imported (%s)\n", n.skipped)
-			line++
+			write(fmt.Sprintf("  // not imported (%s)\n", n.skipped))
 			continue
 		}
 		for j, s := range n.stmts {
-			line++
-			fl.nets[i].stmts[j].line = line
-			fmt.Fprintf(&b, "  %s\n", s.text)
+			fl.nets[i].stmts[j].line = line + 1
+			write(fmt.Sprintf("  %s\n", s.text))
 		}
 	}
 	b.WriteString("END_FBD\n")
@@ -1304,7 +1332,7 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 	}
 	m, err := fbd.Graph(src)
 	if err != nil {
-		return layoutText(entries, refs)
+		return layoutText(entries, refs, nil)
 	}
 	// The lines each node's wires out are written on — the argument's, and
 	// the named wire's definition when the read rides one (an alias, a
@@ -1341,6 +1369,16 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 		id string
 	}
 	accounted := map[sheetEl]bool{}
+	// The reads Studio drew from a box of their own that the diagram draws
+	// on another (a second IRef of a tag in a network, a read on the
+	// coil's wire): each gets an (* @own-boxes *) entry at its place, or,
+	// if that place is not found, stays a loss the writer refuses.
+	type ownRead struct {
+		si  int
+		u   *chipUse
+		why string
+	}
+	var pending []ownRead
 	for _, n := range m.Nodes {
 		if n.Kind != "input" || n.Ghost {
 			continue
@@ -1365,8 +1403,8 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				}
 				accounted[sheetEl{si, u.el.ID}] = true
 			} else if u.el != first.el {
-				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
-					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y))
+				pending = append(pending, ownRead{si, u, fmt.Sprintf("%s %s at %d,%d is drawn on the one at %d,%d (one box per tag in a network)",
+					u.el.Kind, elementName(u.el), u.el.X, u.el.Y, first.el.X, first.el.Y)})
 				accounted[sheetEl{si, u.el.ID}] = true
 			}
 		}
@@ -1385,10 +1423,66 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 				if (el.Kind != "IRef" && el.Kind != "ICon") || accounted[sheetEl{si, el.ID}] {
 					continue
 				}
-				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d has no box of its own here",
-					el.Kind, elementName(&el), el.X, el.Y))
+				why := fmt.Sprintf("%s %s at %d,%d has no box of its own here", el.Kind, elementName(&el), el.X, el.Y)
+				read := false
+				for _, u := range fl.chips[si] {
+					if u.el.ID == el.ID {
+						pending = append(pending, ownRead{si, u, why})
+						read = true
+					}
+				}
+				if !read {
+					// Read by nothing: no place to key it by.
+					fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is read by nothing", el.Kind, elementName(&el), el.X, el.Y))
+				}
 			}
 		}
+	}
+	// A read the diagram draws on the coil's wire has no chip, whether or
+	// not its IRef also feeds a chip elsewhere (fan-out): each such read
+	// keeps the box too.
+	nodeOf := map[string]*fbd.Node{}
+	for _, nd := range m.Nodes {
+		nodeOf[nd.ID] = nd
+	}
+	isPending := map[*chipUse]bool{}
+	for _, r := range pending {
+		isPending[r.u] = true
+	}
+	for si := range fl.nets {
+		for _, u := range fl.chips[si] {
+			if isPending[u] {
+				continue
+			}
+			e, ok := fl.placeOf(m, si, u)
+			switch {
+			case ok && nodeOf[e.From] != nil && nodeOf[e.From].Kind == "coil":
+				pending = append(pending, ownRead{si, u, fmt.Sprintf("%s %s at %d,%d has no box of its own here", u.el.Kind, elementName(u.el), u.el.X, u.el.Y)})
+			case !ok && fl.onCoil(m, si, u):
+				// Drawn on the coil's wire, but at no one place: a NOT
+				// wire two blocks read is one read drawn as two edges.
+				// Its box cannot be kept, so it is a loss, never skipped.
+				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on its coil's wire at more than one place", u.el.Kind, elementName(u.el), u.el.X, u.el.Y))
+			}
+		}
+	}
+	keptBy := map[string]*chipUse{}
+	for _, r := range pending {
+		e, ok := fl.placeOf(m, r.si, r.u)
+		if !ok || e.At == "" {
+			fl.merged = append(fl.merged, r.why)
+			continue
+		}
+		if keptBy["r:"+e.At] == r.u {
+			continue // one read found twice (as merged and as unchipped)
+		}
+		if keptBy["r:"+e.At] != nil {
+			// Two reads at one place: one entry cannot keep both boxes.
+			fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is read at the place another kept box is (r:%s)", r.u.el.Kind, elementName(r.u.el), r.u.el.X, r.u.el.Y, e.At))
+			continue
+		}
+		keptBy["r:"+e.At] = r.u
+		fl.own["r:"+e.At] = [2]int{r.u.el.X, r.u.el.Y}
 	}
 	// A conversion the import wrote inline (DINT_TO_REAL(Count)) has no
 	// Studio element: it sits just left of what it feeds, a row per
@@ -1412,7 +1506,91 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			place(n.ID, 0)
 		}
 	}
-	return layoutText(entries, refs)
+	return layoutText(entries, refs, fl.own)
+}
+
+// placeOf is the place (fbd.Edge.At) the netlist reads u at: among the
+// edges written on u's statements from a node labelled as u reads (as
+// read or as given: Studio's 1 into a BOOL pin is TRUE), the one in u's
+// turn among the uses there read the same way, in text order. A read
+// that rides a named wire (a NOT drawn as a bubble) is written where the
+// wire is defined, not on the line that uses the wire.
+// Not found (the counts differ) is false: the caller then keeps the loss,
+// which the writer refuses.
+func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, bool) {
+	cands, k, n := fl.placesOf(m, si, u)
+	if k < 0 || len(cands) != n {
+		return nil, false
+	}
+	return cands[k], true
+}
+
+// onCoil says whether the netlist draws any of the edges u's read may be
+// as a coil's (feedback) wire.
+func (fl *fbdLowering) onCoil(m *fbd.Model, si int, u *chipUse) bool {
+	cands, _, _ := fl.placesOf(m, si, u)
+	for _, e := range cands {
+		for _, nd := range m.Nodes {
+			if nd.ID == e.From && nd.Kind == "coil" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// placesOf is placeOf's candidates in text order, u's turn k among the
+// n uses read the same way on its statements.
+func (fl *fbdLowering) placesOf(m *fbd.Model, si int, u *chipUse) (cands []*fbd.Edge, k, n int) {
+	k = -1
+	for _, o := range fl.chips[si] {
+		if o.lo != u.lo || o.hi != u.hi || o.labels[0] != u.labels[0] || o.labels[1] != u.labels[1] {
+			continue
+		}
+		if o == u {
+			k = n
+		}
+		n++
+	}
+	on := map[int]bool{}
+	for i := u.lo; i < u.hi && i < len(fl.nets[si].stmts); i++ {
+		on[fl.nets[si].stmts[i].line] = true
+	}
+	byID := map[string]*fbd.Node{}
+	for _, nd := range m.Nodes {
+		byID[nd.ID] = nd
+	}
+	wireLine := map[string]int{}
+	for _, n := range fl.nets {
+		for _, s := range n.stmts {
+			if s.wire != "" {
+				wireLine[s.wire] = s.line
+			}
+		}
+	}
+	lineOf := func(e *fbd.Edge) int {
+		if l, ok := wireLine[e.Wire]; ok && e.Wire != "" {
+			return l
+		}
+		return e.Arg.Line
+	}
+	for _, e := range m.Edges {
+		from := byID[e.From]
+		if e.Arg == nil || !on[lineOf(e)] || from == nil || from.Ghost || !u.labelled(from.Label) {
+			continue
+		}
+		if from.Kind != "input" && from.Kind != "coil" {
+			continue
+		}
+		cands = append(cands, e)
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if li, lj := lineOf(cands[i]), lineOf(cands[j]); li != lj {
+			return li < lj
+		}
+		return cands[i].Arg.Col < cands[j].Arg.Col
+	})
+	return cands, k, n
 }
 
 // labelled says whether the netlist may draw the read as a chip labelled
@@ -1455,7 +1633,7 @@ func elementName(el *l5x.FBDElement) string {
 	return el.Name
 }
 
-func layoutText(entries map[string][2]int, refs map[string]bool) string {
+func layoutText(entries map[string][2]int, refs map[string]bool, own map[string][2]int) string {
 	if len(entries) == 0 {
 		return ""
 	}
@@ -1473,6 +1651,7 @@ func layoutText(entries map[string][2]int, refs map[string]bool) string {
 		fmt.Fprintf(&b, "    %s\n", id)
 	}
 	b.WriteString("  *)\n")
+	b.WriteString(fbd.RenderOwnBoxes(own))
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)

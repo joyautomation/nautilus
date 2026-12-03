@@ -973,12 +973,19 @@ claims:
       - go ./logix/importer TestFBDStoredSettingsAreInitializers
       - go ./logix/importer TestFBDImportKeepsStudioLayout
       - go ./logix/importer TestFBDLayoutFanOutKeepsOnePosition
-      - go ./logix/importer TestFBDLayoutReportsAMergedIRef
+      - go ./logix/importer TestFBDLayoutKeepsAMergedIRefsOwnBox
       - go ./logix/importer TestFBDLayoutReportsAMergedORef
       - go ./logix/importer TestFBDLayoutAfterARefusedSheet
       - go ./logix/importer TestFBDLayoutNestedInlineConversion
-      - go ./logix/importer TestFBDLayoutReportsAReadDrawnOnItsCoil
-      - go ./logix/importer TestFBDLayoutCountsAMergedIRefOnce
+      - go ./logix/importer TestFBDLayoutKeepsAReadDrawnOnItsCoil
+      - go ./logix/importer TestFBDLayoutKeepsAMergedIRefOnce
+      - go ./logix/importer TestFBDLayoutKeepsACoilReadOfAFannedOutIRef
+      - go ./logix/importer TestFBDLayoutKeepsAConvertedLiteralsOwnBox
+      - go ./logix/writer TestFBDOwnBoxesWriteBackTheExport
+      - go ./logix/writer TestFBDOwnBoxesAreDrawnAgain
+      - go ./logix/writer TestFBDRefusesAnOwnBoxNothingReads
+      - go ./lang/fbd TestOwnBoxesFollowSemanticOps
+      - go ./lang/fbd TestOwnBoxesUntouchedByLayoutOps
       - go ./logix/importer TestFBDLayoutMergedAgreesWithTheDrawing
       - go ./lang/l5x TestParseFBDKeepsTheBody
     note: >-

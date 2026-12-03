@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/st"
 )
 
 // testdata/fbd.L5X is synthetic: program Line, whose main routine is an
@@ -275,7 +276,7 @@ func TestCorpusFBDImport(t *testing.T) {
 		t.Fatal("cannot read the corpus directory")
 	}
 	var files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail int
-	var mergedRoutines, mergedWires, unplaced, lostRoutines, lostTotal, uncounted int
+	var mergedRoutines, mergedWires, unplaced, lostRoutines, lostTotal, keptTotal, uncounted int
 	kinds := map[string]int{}
 	for _, e := range ents {
 		if !strings.EqualFold(filepath.Ext(e.Name()), ".L5X") {
@@ -292,7 +293,7 @@ func TestCorpusFBDImport(t *testing.T) {
 		}
 		files++
 		hasFBD := false
-		lost := lostBoxes(t, f, p)
+		lost, kept := lostBoxes(t, f, p)
 		for _, r := range p.RoutineResults {
 			if r.Language != "fbd" {
 				continue
@@ -317,11 +318,13 @@ func TestCorpusFBDImport(t *testing.T) {
 				mergedRoutines++
 				mergedWires += r.LayoutMerged
 			}
-			// The ground truth: a Studio box drawn nowhere is counted.
+			// The ground truth: a Studio box drawn nowhere is kept (the
+			// @own-boxes block) or counted (LayoutMerged).
 			if n := lost[r.File]; n > 0 {
 				lostRoutines++
 				lostTotal += n
-				if r.LayoutMerged == 0 {
+				keptTotal += kept[r.File]
+				if n > kept[r.File] && r.LayoutMerged == 0 {
 					uncounted++
 				}
 			}
@@ -349,10 +352,10 @@ func TestCorpusFBDImport(t *testing.T) {
 		files, fbdRoutines, complete, dispatchers, latched, latchReads, loadFail)
 	t.Logf("%d routines with %d wires drawn on another element (LayoutMerged); %d variable chips in complete routines without a position",
 		mergedRoutines, mergedWires, unplaced)
-	t.Logf("ground truth: %d routines with %d Studio boxes drawn nowhere; %d of those routines not counted by LayoutMerged",
-		lostRoutines, lostTotal, uncounted)
+	t.Logf("ground truth: %d routines with %d Studio boxes drawn as no chip; %d kept in @own-boxes; %d routines losing one neither kept nor counted by LayoutMerged",
+		lostRoutines, lostTotal, keptTotal, uncounted)
 	if uncounted > 0 {
-		t.Errorf("%d routine(s) lose a Studio box that LayoutMerged does not count", uncounted)
+		t.Errorf("%d routine(s) lose a Studio box that neither @own-boxes keeps nor LayoutMerged counts", uncounted)
 	}
 	for k, n := range kinds {
 		t.Logf("  refused %4d: %s", n, k)
@@ -881,10 +884,11 @@ func TestFBDLayoutFanOutKeepsOnePosition(t *testing.T) {
 }
 
 // Two IRefs of one tag read in one network are one chip (one box per tag
-// per network): the first read's position wins, and the other wire's
-// move is counted on the routine (an online edit refuses on it) and
-// named in the report.
-func TestFBDLayoutReportsAMergedIRef(t *testing.T) {
+// per network): the first read's position wins, and the other read keeps
+// its own box in the file's (* @own-boxes *) block, keyed by the place it
+// is read at (BXOR_01's second argument), so nothing is lost and nothing
+// refuses.
+func TestFBDLayoutKeepsAMergedIRefsOwnBox(t *testing.T) {
 	doc := edit(t, string(fbdFixture(t)),
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Permit" HideDesc="false"/>`,
@@ -898,45 +902,27 @@ func TestFBDLayoutReportsAMergedIRef(t *testing.T) {
 	if at[[2]int{60, 900}] != 1 || at[[2]int{60, 200}] < 2 {
 		t.Errorf("Permit chips by position %v: want BXOR's at 60,900 (In1, the first read), the others at 60,200", at)
 	}
-	r := lineLogic(t, p)
-	if r.LayoutMerged != 1 {
-		t.Errorf("LayoutMerged = %d, want 1 (IRef 40's wire into BXOR.In2 is drawn on IRef 48)", r.LayoutMerged)
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BXOR_01.1": {60, 200}})
+	mustAgreeWithTheDrawing(t, doc, p)
+}
+
+// mustKeepOwnBoxes: the routine keeps exactly these own boxes, and loses
+// nothing (LayoutMerged 0, no layout-merged note, no @logix-merged line).
+func mustKeepOwnBoxes(t *testing.T, p *Project, src string, want map[string][2]int) {
+	t.Helper()
+	m, err := fbd.Graph(src)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var notes []string
+	if fmt.Sprint(m.OwnBoxes) != fmt.Sprint(want) {
+		t.Errorf("own boxes %v, want %v:\n%s", m.OwnBoxes, want, src)
+	}
+	if r := lineLogic(t, p); r.LayoutMerged != 0 || strings.Contains(src, "@logix-merged") {
+		t.Errorf("LayoutMerged = %d, want 0 and no @logix-merged line:\n%s", r.LayoutMerged, src)
+	}
 	for _, n := range p.Notes {
 		if n.Reason == "layout-merged" {
-			notes = append(notes, n.String())
-		}
-	}
-	if len(notes) != 1 || !strings.Contains(notes[0], "IRef Permit at 60,200 is drawn on the one at 60,900") {
-		t.Errorf("layout-merged notes %q", notes)
-	}
-	// The loss is on disk too, for a write-back that runs against the
-	// files later: a writer-owned line the file still parses with, which
-	// no layout edit touches.
-	markerLine := 0
-	for i, l := range strings.Split(src, "\n") {
-		if strings.HasPrefix(l, "(* @logix-merged 1: IRef Permit at 60,200 is drawn on the one at 60,900 ") && strings.HasSuffix(l, "*)") {
-			markerLine = i + 1
-		}
-	}
-	if markerLine == 0 {
-		t.Fatalf("no @logix-merged line for the merged wire:\n%s", src)
-	}
-	x, y := 10, 10
-	for _, op := range []fbd.EditOp{
-		{Type: "setLayout", Node: "c:Line_Differ", X: &x, Y: &y},
-		{Type: "clearLayout", Node: "f:StartDelay"},
-		{Type: "clearLayout"},
-	} {
-		edits, err := fbd.ApplyEdit(src, op)
-		if err != nil {
-			t.Fatalf("%s: %v", op.Type, err)
-		}
-		for _, e := range edits {
-			if e.Line <= markerLine && markerLine <= e.EndLine {
-				t.Errorf("%s %s edits lines %d-%d, over the @logix-merged line %d", op.Type, op.Node, e.Line, e.EndLine, markerLine)
-			}
+			t.Errorf("layout-merged note %q", n.String())
 		}
 	}
 }
@@ -958,6 +944,34 @@ func TestFBDLayoutReportsAMergedORef(t *testing.T) {
 	// (data-flow order, then X, then Y), so its position wins.
 	if !strings.Contains(src, "    c:Line_Either 900,600\n") || strings.Contains(src, "c:Line_Either 900,620") {
 		t.Errorf("c:Line_Either should keep the first ORef's position (900,600) only:\n%s", src)
+	}
+	// The loss is on disk too, for a write-back that runs against the
+	// files later: a writer-owned line the file still parses with, which
+	// no layout edit touches.
+	markerLine := 0
+	for i, l := range strings.Split(src, "\n") {
+		if strings.HasPrefix(l, "(* @logix-merged 1: ORef ") && strings.HasSuffix(l, "*)") {
+			markerLine = i + 1
+		}
+	}
+	if markerLine == 0 {
+		t.Fatalf("no @logix-merged line for the second ORef:\n%s", src)
+	}
+	x, y := 10, 10
+	for _, op := range []fbd.EditOp{
+		{Type: "setLayout", Node: "c:Line_Differ", X: &x, Y: &y},
+		{Type: "clearLayout", Node: "f:StartDelay"},
+		{Type: "clearLayout"},
+	} {
+		edits, err := fbd.ApplyEdit(src, op)
+		if err != nil {
+			t.Fatalf("%s: %v", op.Type, err)
+		}
+		for _, e := range edits {
+			if e.Line <= markerLine && markerLine <= e.EndLine {
+				t.Errorf("%s %s edits lines %d-%d, over the @logix-merged line %d", op.Type, op.Node, e.Line, e.EndLine, markerLine)
+			}
+		}
 	}
 }
 
@@ -989,7 +1003,7 @@ func TestFBDLayoutAfterARefusedSheet(t *testing.T) {
 func TestFBDLayoutNestedInlineConversion(t *testing.T) {
 	el := &l5x.FBDElement{Kind: "Block", X: 400, Y: 100}
 	src := "PROGRAM P\nVAR_EXTERNAL\n  C : SINT;\n  Out : REAL;\nEND_VAR\nFBD\n  NETWORK\n  MUL_01 = MUL(DINT_TO_REAL(SINT_TO_DINT(C)), 2.5)\nEND_FBD\nEND_PROGRAM\n"
-	fl := &fbdLowering{nets: []fbdNet{{stmts: []fbdStmt{{text: "MUL_01 = MUL(DINT_TO_REAL(SINT_TO_DINT(C)), 2.5)", id: "b:w.MUL_01", el: el, line: 8}}}}, chips: map[int][]*chipUse{}}
+	fl := &fbdLowering{nets: []fbdNet{{stmts: []fbdStmt{{text: "MUL_01 = MUL(DINT_TO_REAL(SINT_TO_DINT(C)), 2.5)", id: "b:w.MUL_01", el: el, line: 8}}}}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
 	block := fl.layoutBlock(src)
 	for _, want := range []string{"b:w.MUL_01 400,100", "b:w.MUL_01.0 270,100", "b:w.MUL_01.0.0 140,100"} {
 		if !strings.Contains(block, "    "+want+"\n") {
@@ -1002,8 +1016,10 @@ func TestFBDLayoutNestedInlineConversion(t *testing.T) {
 // Studio IRef/ICon elements of the export's carried sheets that no chip
 // of the imported file is drawn at (same network, same position). It
 // reads the export and the drawing only, none of layoutBlock's matching,
-// so it cannot drift with it.
-func lostBoxes(t *testing.T, f *l5x.File, p *Project) map[string]int {
+// so it cannot drift with it. kept counts the lost ones the file's
+// (* @own-boxes *) block lists at their position, for the writer to draw
+// again (the writer's round trip proves it does).
+func lostBoxes(t *testing.T, f *l5x.File, p *Project) (lost, kept map[string]int) {
 	t.Helper()
 	routines := map[string]*l5x.Routine{}
 	for _, pr := range f.Controller.Programs {
@@ -1011,7 +1027,7 @@ func lostBoxes(t *testing.T, f *l5x.File, p *Project) map[string]int {
 			routines[pr.Name+"/"+r.Name] = r
 		}
 	}
-	out := map[string]int{}
+	out, kept := map[string]int{}, map[string]int{}
 	for _, r := range p.RoutineResults {
 		rt := routines[r.Program+"/"+r.Routine]
 		if r.Language != "fbd" || r.File == "" || rt == nil {
@@ -1033,6 +1049,10 @@ func lostBoxes(t *testing.T, f *l5x.File, p *Project) map[string]int {
 				at[fmt.Sprintf("%d/%d,%d", n.Net, *n.X, *n.Y)] = true
 			}
 		}
+		own := map[[2]int]bool{}
+		for _, xy := range m.OwnBoxes {
+			own[xy] = true
+		}
 		// A refused sheet is a comment: its boxes are the refusal's to report.
 		refused := map[int]bool{}
 		for _, why := range r.Reasons {
@@ -1048,15 +1068,18 @@ func lostBoxes(t *testing.T, f *l5x.File, p *Project) map[string]int {
 			for _, el := range sh.Elements {
 				if (el.Kind == "IRef" || el.Kind == "ICon") && !at[fmt.Sprintf("%d/%d,%d", si+1, el.X, el.Y)] {
 					out[r.File]++
+					if own[[2]int{el.X, el.Y}] {
+						kept[r.File]++
+					}
 				}
 			}
 		}
 	}
-	return out
+	return out, kept
 }
 
 // mustAgreeWithTheDrawing fails when a routine loses a Studio box that
-// LayoutMerged does not count. (LayoutMerged is stricter than the boxes:
+// neither its (* @own-boxes *) block keeps nor LayoutMerged counts. (LayoutMerged is stricter than the boxes:
 // it also counts a wire moved onto another box of the same tag while its
 // own box still stands elsewhere, which the boxes cannot see.)
 func mustAgreeWithTheDrawing(t *testing.T, doc []byte, p *Project) {
@@ -1065,21 +1088,22 @@ func mustAgreeWithTheDrawing(t *testing.T, doc []byte, p *Project) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost := lostBoxes(t, f, p)
+	lost, kept := lostBoxes(t, f, p)
 	for _, r := range p.RoutineResults {
 		if r.Language != "fbd" || r.File == "" {
 			continue
 		}
-		if lost[r.File] > 0 && r.LayoutMerged == 0 {
-			t.Errorf("%s: %d Studio box(es) drawn nowhere, LayoutMerged %d", r.File, lost[r.File], r.LayoutMerged)
+		if lost[r.File] > kept[r.File] && r.LayoutMerged == 0 {
+			t.Errorf("%s: %d Studio box(es) drawn nowhere, %d kept, LayoutMerged %d", r.File, lost[r.File], kept[r.File], r.LayoutMerged)
 		}
 	}
 }
 
 // Two IRefs of one tag, each read only by one call (XOR(Cmd, Cmd)): the
 // second's only wire is drawn on the first, so it takes no chip at all.
-// It is counted once, as merged, not again as a box with no chip.
-func TestFBDLayoutCountsAMergedIRefOnce(t *testing.T) {
+// It is kept once, by the place it is read at (BXOR_01's second
+// argument), not again as a box with no chip.
+func TestFBDLayoutKeepsAMergedIRefOnce(t *testing.T) {
 	doc := edit(t, string(fbdFixture(t)),
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Cmd" HideDesc="false"/>`,
@@ -1093,23 +1117,14 @@ func TestFBDLayoutCountsAMergedIRefOnce(t *testing.T) {
 	if at := chipsAt(t, src, 2, "Cmd"); len(at) != 1 {
 		t.Fatalf("Cmd chips by position %v, want one position (one chip for both reads):\n%s", at, src)
 	}
-	r := lineLogic(t, p)
-	var notes []string
-	for _, n := range p.Notes {
-		if n.Reason == "layout-merged" {
-			notes = append(notes, n.String())
-		}
-	}
-	if r.LayoutMerged != 1 || len(notes) != 1 || !strings.Contains(notes[0], "is drawn on the one at") {
-		t.Errorf("LayoutMerged = %d, layout-merged notes %q; want 1 note, the merged wire", r.LayoutMerged, notes)
-	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BXOR_01.1": {60, 900}})
 	mustAgreeWithTheDrawing(t, doc, p)
 }
 
 // A read of a tag the same network writes is drawn on the coil's
-// feedback wire (lang/fbd), not as a chip: its IRef has no box of its
-// own, which LayoutMerged counts and the file's @logix-merged line says.
-func TestFBDLayoutReportsAReadDrawnOnItsCoil(t *testing.T) {
+// feedback wire (lang/fbd), not as a chip: its IRef keeps its box in the
+// (* @own-boxes *) block, by the pin it is read at (SETD_01.S1).
+func TestFBDLayoutKeepsAReadDrawnOnItsCoil(t *testing.T) {
 	doc := edit(t, string(fbdFixture(t)),
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
 		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Latched" HideDesc="false"/>`,
@@ -1119,14 +1134,58 @@ func TestFBDLayoutReportsAReadDrawnOnItsCoil(t *testing.T) {
 	if !strings.Contains(src, "SETD_01 : SR(S1 := Line_Latched") {
 		t.Fatalf("the fixture edit did not read Latched into SETD's Set:\n%s", src)
 	}
-	r := lineLogic(t, p)
-	if r.LayoutMerged != 1 {
-		t.Errorf("LayoutMerged = %d, want 1 (IRef Latched at 60,900 is drawn on the coil's wire)", r.LayoutMerged)
-	}
-	if !strings.Contains(src, "(* @logix-merged 1: IRef Latched at 60,900 has no box of its own here") {
-		t.Errorf("no @logix-merged line naming the IRef:\n%s", src)
-	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:f.SETD_01.S1": {60, 900}})
 	mustAgreeWithTheDrawing(t, doc, p)
+}
+
+// One IRef of a tag the network writes, read by two calls: BXOR's read
+// is its chip, and SETD's is drawn on the coil's wire. The IRef has a chip,
+// but SETD's read still keeps the box (the same one, at 60,900).
+func TestFBDLayoutKeepsACoilReadOfAFannedOutIRef(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Latched" HideDesc="false"/>`,
+		`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="48" ToID="76" ToParam="Set"/>`,
+		`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BXOR_01 = XOR(Cmd, Line_Latched)") || !strings.Contains(src, "    v:Line_Latched 60,900\n") {
+		t.Fatalf("the fixture edit did not give BXOR's read of Latched a chip at 60,900:\n%s", src)
+	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:f.SETD_01.S1": {60, 900}})
+}
+
+// Two literal IRefs of 1 into one call's BOOL pins are both TRUE as
+// given (XOR(TRUE, TRUE)): the second keeps its box by its place, found
+// by the label as given, not as Studio wrote it.
+func TestFBDLayoutKeepsAConvertedLiteralsOwnBox(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="1" HideDesc="false"/>`+"\n"+`<IRef ID="49" X="60" Y="940" Operand="1" HideDesc="false"/>`,
+		`<Wire FromID="43" ToID="78" ToParam="In1"/>`, `<Wire FromID="48" ToID="78" ToParam="In1"/>`,
+		`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="49" ToID="78" ToParam="In2"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BXOR_01 = XOR(TRUE, TRUE)") {
+		t.Fatalf("the fixture edit did not read 1 twice into BXOR:\n%s", src)
+	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BXOR_01.1": {60, 940}})
+}
+
+// Stop read twice into one call, once through a NOT wire (BNOT_02 =
+// NOT(Stop), written on the wire's own line) and once directly: the
+// direct read keeps its box, found among the reads on its own line only.
+func TestFBDLayoutKeepsABoxBesideAReadThroughAWire(t *testing.T) {
+	doc := edit(t, string(fbdFixture(t)),
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`,
+		`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`+"\n"+`<IRef ID="48" X="60" Y="900" Operand="Stop" HideDesc="false"/>`,
+		`<Wire FromID="44" ToID="81" ToParam="In"/>`, `<Wire FromID="48" ToID="81" ToParam="In"/>`)
+	p := mustImport(t, doc)
+	src := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(src, "BNOT_02 = NOT(Stop)") || !strings.Contains(src, "BOR_01 = OR(Stop, BNOT_02)") {
+		t.Fatalf("the fixture edit did not read Stop through BNOT_02 and into BOR_01:\n%s", src)
+	}
+	mustKeepOwnBoxes(t, p, src, map[string][2]int{"r:w.BOR_01.0": {60, 400}})
 }
 
 // No fixture case loses a box LayoutMerged does not count, and the
@@ -1138,7 +1197,7 @@ func TestFBDLayoutMergedAgreesWithTheDrawing(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := mustImport(t, doc)
-	if lost := lostBoxes(t, f, p); lost["Line_Logic.fbd"] != 0 || lineLogic(t, p).LayoutMerged != 0 {
+	if lost, _ := lostBoxes(t, f, p); lost["Line_Logic.fbd"] != 0 || lineLogic(t, p).LayoutMerged != 0 {
 		t.Errorf("the unedited fixture: %d boxes drawn nowhere, LayoutMerged %d; want 0, 0", lost["Line_Logic.fbd"], lineLogic(t, p).LayoutMerged)
 	}
 	for name, doc := range map[string][]byte{
@@ -1151,5 +1210,57 @@ func TestFBDLayoutMergedAgreesWithTheDrawing(t *testing.T) {
 			`<ICon ID="60" X="60" Y="100" Name="HighLevel"/>`, `<IRef ID="60" X="60" Y="100" Operand="Stop" HideDesc="false"/>`),
 	} {
 		t.Run(name, func(t *testing.T) { mustAgreeWithTheDrawing(t, doc, mustImport(t, doc)) })
+	}
+}
+
+// Each statement's recorded line is the line it is written on, also
+// after a text with a line break in it (the layout finds a chip's reads
+// by those lines).
+func TestFBDSourceLinesSurviveALineBreak(t *testing.T) {
+	im := &importer{opts: Options{Source: "a test"}}
+	p := &pou{kind: "PROGRAM", name: "P"}
+	fl := &fbdLowering{nets: []fbdNet{
+		{title: "one", stmts: []fbdStmt{{text: "// first\n  // second"}, {text: "A := B"}}},
+		{skipped: "a reason\nover two lines"},
+		{stmts: []fbdStmt{{text: "C := D"}}},
+	}, chips: map[int][]*chipUse{}, own: map[string][2]int{}}
+	out := strings.Split(string(im.fbdSource(p, fl)), "\n")
+	for _, s := range []fbdStmt{fl.nets[0].stmts[1], fl.nets[2].stmts[0]} {
+		if s.line < 1 || s.line > len(out) || strings.TrimSpace(out[s.line-1]) != s.text {
+			t.Errorf("%q recorded on line %d:\n%s", s.text, s.line, strings.Join(out, "\n"))
+		}
+	}
+}
+
+// A stored REAL is written as IEC spells a REAL literal (a decimal point,
+// E with no plus sign), not as %g's 1e+06, and reads back as the value.
+func TestIECRealSpelling(t *testing.T) {
+	for x, want := range map[float64]string{
+		1e6: "1.0E6", 1e-5: "1.0E-5", 2.5: "2.5", 3: "3.0", -1.5e21: "-1.5E21", 123456.5: "123456.5", 1e100: "1.0E100",
+	} {
+		got := iecReal(x)
+		if got != want {
+			t.Errorf("iecReal(%v) = %q, want %q", x, got, want)
+		}
+		if back, err := strconv.ParseFloat(strings.Replace(got, "E", "e", 1), 64); err != nil || back != x {
+			t.Errorf("%q reads back as %v (%v), want %v", got, back, err, x)
+		}
+		// The ST parser reads it as the same number.
+		e, err := st.ParseExpr(got)
+		if x < 0 {
+			continue // a negation of the literal, not one literal
+		}
+		if n, ok := e.(*st.NumberLit); err != nil || !ok {
+			t.Errorf("%q does not parse as one number: %v %T", got, err, e)
+		} else if back, err := strconv.ParseFloat(n.Value, 64); err != nil || back != x {
+			t.Errorf("%q parses as %q, want %v", got, n.Value, x)
+		}
+	}
+	if lit, _, ok := initLiteral(1e6, "REAL"); !ok || lit != "1.0E6" {
+		t.Errorf("initLiteral(1e6, REAL) = %q, %v", lit, ok)
+	}
+	m, err := fbd.Graph("PROGRAM P\nVAR\n  X : REAL := 1.0E6;\nEND_VAR\nFBD\nEND_FBD\nEND_PROGRAM\n")
+	if err != nil || len(m.Vars) != 1 || m.Vars[0].Init != "1.0E6" {
+		t.Errorf("the initializer does not parse back: %v %+v", err, m)
 	}
 }

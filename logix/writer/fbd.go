@@ -135,6 +135,8 @@ type fbdWriter struct {
 	warns    []Diag                    // written on purpose, not as nautilus would (Options.Warn)
 	icons    map[string]bool           // wires read in another network
 	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
+	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
+	ownNot   map[string]string         // entries whose read rides a NOT wire another block drew first
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -173,7 +175,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	opts = opts.withDefaults(m.Name)
 	w := &fbdWriter{m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
 		vars: map[string]fbd.VarDecl{}, wires: map[string]fbd.Wire{}, pageOf: map[int]*fbdPage{},
-		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}}
+		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}, ownNot: map[string]string{}}
 	for _, n := range m.Nodes {
 		w.nodes[n.ID] = n
 	}
@@ -196,20 +198,27 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 		w.fbTypes[strings.ToUpper(t.Name)] = t
 	}
 	w.refuseMerged(src)
+	for _, is := range m.OwnBoxIssues {
+		w.diag(is.Line, "(* @own-boxes *): %s, so the box it keeps could not be drawn where Studio drew it. Write each entry as r:<place> x,y, once", is.Text)
+	}
 	w.refuseUnwritable()
 	w.pagesFromNetworks()
 	w.declare()
 	w.place()
 	w.connect()
+	w.refuseUnplacedOwnBoxes(src)
 	w.connectors()
 	return w, nil
 }
 
 // refuseMerged refuses a routine whose import drew some of Studio's
 // wires on another element's box (the importer's `(* @logix-merged`
-// line, RoutineResult.LayoutMerged): writing it would give one box where
-// Studio had two. The logic is not in question, and the message says so,
-// quoting what the line lists.
+// line, RoutineResult.LayoutMerged): writing it would not give Studio's
+// drawing. The logic is not in question, and the message says so, naming
+// what the line lists. Deleting the line writes the routine with
+// nautilus's drawing, an explicit edit the message offers, except for a
+// tag written through two ORefs: the program writes it in two statements,
+// which no Logix FBD routine can hold, so that refusal stands.
 func (w *fbdWriter) refuseMerged(src string) {
 	for i, line := range strings.Split(src, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "(* @logix-merged")
@@ -220,7 +229,28 @@ func (w *fbdWriter) refuseMerged(src string) {
 		if j := strings.Index(what, ". The logic is the same"); j >= 0 {
 			what = what[:j]
 		}
-		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged (%s). The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would replace Studio's separate boxes with one. Writing it back waits for the import to keep those positions, which is coming", w.m.Name, what, w.m.Name)
+		if _, list, ok := strings.Cut(what, ": "); ok {
+			what = list // past the count
+		}
+		var orefs, lost []string
+		for _, item := range strings.Split(what, "; ") {
+			switch {
+			case strings.HasPrefix(item, "ORef "):
+				orefs = append(orefs, item)
+			case strings.HasSuffix(item, " is read by nothing"):
+				lost = append(lost, item+", so it is dropped")
+			case strings.HasSuffix(item, " has no box of its own here"), strings.HasSuffix(item, " at more than one place"):
+				// The read stays, from a box of its tag's elsewhere.
+				lost = append(lost, item+", so it is drawn at a new position")
+			default:
+				lost = append(lost, item)
+			}
+		}
+		if len(orefs) > 0 {
+			w.diag(i+1, "%s was imported from Logix with a tag written through two ORefs in one network (%s). The logic is the same, and nothing in the import is wrong. But nautilus has one coil per tag in a network, and the program writes that tag in two statements, which a Logix FBD routine cannot hold, so %s cannot be written back, with the (* @logix-merged *) line or without it", w.m.Name, strings.Join(orefs, "; "), w.m.Name)
+			return
+		}
+		w.diag(i+1, "%s was imported from Logix with part of Studio's drawing merged. The logic is the same, and nothing in the program or the import is wrong. But nautilus draws one box per tag in a network, so writing %s back would change Studio's drawing: %s. To write it with nautilus's drawing, delete the (* @logix-merged *) line", w.m.Name, w.m.Name, strings.Join(lost, "; "))
 		return
 	}
 }
@@ -776,11 +806,30 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	}
 	var s src
 	switch from.Kind {
-	case "input":
-		s = src{el: w.chip(from, p)}
-	case "coil":
-		// A coil read back (a seal-in): the tag, read at the routine's start.
-		s = src{el: w.chipNamed(from.Label, nil, p)}
+	case "input", "coil":
+		// A coil is read back (a seal-in): the tag, read at the routine's
+		// start.
+		n := from
+		if from.Kind == "coil" {
+			n = nil
+		}
+		if wi, isWire := w.wires[e.Wire]; isWire && e.Negated && wi.Negated && p.bnots["w:"+wi.Name] != nil {
+			// The NOT wire is one BNOT, its In wired already from the read
+			// another block drew first: a chip made for this read would
+			// be an IRef with no wire. An own box here is not used, so it
+			// is refused (refuseUnplacedOwnBoxes).
+			if _, ok := w.ownBox(e); ok {
+				w.ownNot["r:"+e.At] = wi.Name
+				return src{}, false
+			}
+			return src{el: p.bnots["w:"+wi.Name], param: "Out"}, true
+		}
+		if xy, ok := w.ownBox(e); ok {
+			w.ownUsed["r:"+e.At] = true
+			s = src{el: w.chipAt(from.Label, n, xy, p)}
+			break
+		}
+		s = src{el: w.chipNamed(from.Label, n, p)}
 	case "block":
 		el := w.els[from.ID]
 		if el == nil {
@@ -1176,6 +1225,69 @@ func (w *fbdWriter) chipNamed(label string, n *fbd.Node, p *fbdPage) *fbdEl {
 	w.add(p, el)
 	p.chips[key] = el
 	return el
+}
+
+// ownBox is the position of the box Studio drew for this read alone, from
+// the (* @own-boxes *) block (lang/fbd ownboxes.go), keyed by the place
+// it is read at; the entry counts as drawn.
+func (w *fbdWriter) ownBox(e *fbd.Edge) ([2]int, bool) {
+	if e.At == "" {
+		return [2]int{}, false
+	}
+	xy, ok := w.m.OwnBoxes["r:"+e.At]
+	return xy, ok
+}
+
+// chipAt is the IRef (or ICon) for a read with its own box at xy: chips
+// of one label at one position are still one IRef.
+func (w *fbdWriter) chipAt(label string, n *fbd.Node, xy [2]int, p *fbdPage) *fbdEl {
+	key := fmt.Sprintf("%s@%d,%d", label, xy[0], xy[1])
+	if el, ok := p.chips[key]; ok {
+		return el
+	}
+	el := &fbdEl{kind: "IRef", operand: w.operand(label, n)}
+	if _, isWire := w.wires[label]; isWire {
+		el.kind, el.name, el.operand = "ICon", label, ""
+		w.icons[label] = true
+	}
+	if n != nil {
+		el.layer = n.Layer
+	}
+	el.x, el.y, el.placed = xy[0], xy[1], true
+	w.add(p, el)
+	p.chips[key] = el
+	return el
+}
+
+// refuseUnplacedOwnBoxes refuses a routine with an (* @own-boxes *)
+// entry no read was drawn from: nothing at that place reads a tag any
+// more (the text was changed outside the editor), so writing it would
+// drop a box Studio drew without a word. An error, like @logix-merged.
+func (w *fbdWriter) refuseUnplacedOwnBoxes(src string) {
+	lines := strings.Split(src, "\n")
+	ids := make([]string, 0, len(w.m.OwnBoxes))
+	for id := range w.m.OwnBoxes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		xy := w.m.OwnBoxes[id]
+		if w.ownUsed[id] {
+			continue
+		}
+		line := 0
+		for i, l := range lines {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == id {
+				line = i + 1
+				break
+			}
+		}
+		if wire := w.ownNot[id]; wire != "" {
+			w.diag(line, "(* @own-boxes *) %s: the read it keeps rides the NOT wire %s, which another block reads first; Logix draws that NOT as one BNOT with one input, so the box Studio drew at %d,%d would have no wire. Remove the line and the read is drawn by the BNOT's one input box", id, wire, xy[0], xy[1])
+			continue
+		}
+		w.diag(line, "(* @own-boxes *) %s: nothing at that place reads a tag any more, so the box Studio drew at %d,%d has nowhere to go. Remove the line if that box should go, or put the read back", id, xy[0], xy[1])
+	}
 }
 
 // operand is a chip's label as a Logix operand: a literal in Logix's
