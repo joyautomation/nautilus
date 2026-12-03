@@ -68,6 +68,16 @@
 #                        or docs/structure-warnings.md (lang/lint reads it)
 #
 # .github/ is never light: a workflow change runs everything.
+# --verified: no paths; the verdict a main push gets when its tree was already
+# proven by the PR's own full run (main-skip.sh). Only the full-gated jobs
+# (Go, race, rig, drivers, foreign stacks, ...) are skipped. extension and
+# e2e-all stay on and every other key stays unset: exactly what a main push
+# gets today from the fail-closed verdict, because a PR's scope judged the
+# extension, the e2e legs and the image from ITS paths, not from main's.
+if [ "${1:-}" = --verified ]; then
+  printf '%s\n' full=false extension=true e2e-all=true
+  exit 0
+fi
 set -u
 full=false
 any=false
