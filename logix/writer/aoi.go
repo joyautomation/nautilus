@@ -41,9 +41,12 @@ type aoiDef struct {
 	Name   string
 	Params []aoiParam
 	Locals []tagDef
-	Rungs  []rungOut // ladder body
-	Lines  []string  // ST body
-	ST     bool
+	// movedPre is the body's (lowered): the locals whose preset the
+	// body's logic sets, for CodeValues.
+	movedPre map[string]bool
+	Rungs    []rungOut // ladder body
+	Lines    []string  // ST body
+	ST       bool
 	// powerOut is the pin a ladder rung's power leaves on (ENO, else the
 	// first BOOL output); the power-in pin is chosen per call.
 	powerOut string
@@ -306,7 +309,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
-	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Rungs: c.rungs}
+	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Rungs: c.rungs, movedPre: c.movedPre}
 	_, a.powerOut = powerPins(params)
 	return a, true
 }
