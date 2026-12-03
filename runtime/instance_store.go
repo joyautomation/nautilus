@@ -30,6 +30,15 @@ import (
 // isInst reports whether the tag holds a block instance.
 func (tv *tagVal) isInst() bool { return tv.liveFB != nil }
 
+// instDef is the block the stored instance is an instance of, nil for a
+// tag that holds none.
+func (tv *tagVal) instDef() *ir.FBDef {
+	if tv.liveFB == nil {
+		return nil
+	}
+	return tv.liveFB.Def
+}
+
 // value is the tag's value for a reader that keeps it past the lock: tv.v,
 // or for a block instance a deep copy of the live one.
 func (tv *tagVal) value() ir.Value {
@@ -82,6 +91,25 @@ func newTagVal(v ir.Value, gen uint64, out bool) *tagVal {
 		tv.v = ir.Value{Kind: ir.TypeFB}
 	}
 	return tv
+}
+
+// adoptInstLocked makes fb the instance the tag name holds, with no copy:
+// fb is a new instance its caller made for the store alone (a group swap
+// restarting the instance as an edited block, swapgroup.go), so no
+// reader holds it. It is a change, with a new generation. Caller holds
+// t.mu (write).
+func (t *Tags) adoptInstLocked(name string, fb *ir.FBInstance) {
+	cur, _, ok := t.lookupLocked(name)
+	if !ok || cur.liveFB == nil {
+		return
+	}
+	cur.liveFB, cur.held = fb, false
+	cur.v = ir.Value{Kind: ir.TypeFB}
+	t.gen++
+	cur.gen = t.gen
+	if cur.out {
+		t.outGen = t.gen
+	}
 }
 
 // storeInstLocked is storeLocked for a tag that holds or receives a block
@@ -147,8 +175,9 @@ func (v *scanView) instanceLocked(key string, tv *tagVal) ir.Value {
 
 // reseedLocked makes the working instance a copy of the stored one:
 // adopted under the program's block when the two are laid out alike, else
-// a fresh instance of it (the block was edited and the store not yet
-// migrated). Caller holds store.mu.
+// a fresh instance of it (a group edit restarted the stored instance as
+// the edited block, swapgroup.go, and this program runs the edit now).
+// Caller holds store.mu.
 func (o *ownedInst) reseedLocked(tv *tagVal) {
 	sv := ir.CloneValue(ir.Value{Kind: ir.TypeFB, FB: tv.liveFB})
 	if v, ok := ir.AdoptInstance(o.def, sv); ok {

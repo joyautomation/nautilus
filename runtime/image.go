@@ -384,6 +384,10 @@ func (r *Runtime) RetainImage() ([]byte, error) {
 // (FinalImage, switch.go).
 func (r *Runtime) ImageNow() (*Image, error) {
 	img := &Image{}
+	// All of a group of edits or none of it (installMu). Not held over
+	// RetainImage below, which takes it itself: a read lock taken twice
+	// waits on a group swap queued between.
+	r.installMu.RLock()
 	for _, np := range r.namedPrograms() {
 		p := np.prog
 		p.mu.Lock()
@@ -398,6 +402,7 @@ func (r *Runtime) ImageNow() (*Image, error) {
 		}
 		img.Tasks = append(img.Tasks, ti)
 	}
+	r.installMu.RUnlock()
 	r.takeTags(img, nil)
 	ret, err := r.RetainImage()
 	if err != nil {

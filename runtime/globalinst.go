@@ -170,12 +170,12 @@ func (v *scanView) commitOwned() {
 	}
 }
 
-// instanceSwapCheck is the online-edit side of the global instance rules:
-// an edited program may not start calling an instance another program
-// calls, and may not bind a stored instance as a block laid out
-// differently (another block, or the block edited), because every program
-// that binds it reads its members by the layout it compiled, and the store
-// would hand them the other one (#1661 tracks migrating it instead).
+// instanceSwapCheck is the global instance rules for a Rollback, which
+// puts the program it kept back as it was: it may not bring back a call
+// another program has taken over since, nor bind a stored instance as a
+// block laid out otherwise than the one it holds now (an edit since
+// restarted it as the edited block, swapgroup.go). An edit, a group of
+// one or of many, is checked by checkGroup instead.
 func (r *Runtime) instanceSwapCheck(self *Program) func(next *ir.Program) error {
 	return func(next *ir.Program) error {
 		for name := range next.GlobalInstanceCalls {
@@ -185,8 +185,8 @@ func (r *Runtime) instanceSwapCheck(self *Program) func(next *ir.Program) error 
 				}
 				for _, c := range np.prog.InstanceCalls() {
 					if ir.SameName(c, name) {
-						return fmt.Errorf("global block instance %s is called by program %s (task %s); a global instance has one caller — "+
-							"read its outputs here instead of calling it", name, np.prog.POU(), np.name)
+						return fmt.Errorf("global block instance %s is called by program %s (task %s) now; a global instance has one caller — "+
+							"roll back task %s first, or activate the previous commit, which moves the call back in one step", name, np.prog.POU(), np.name, np.name)
 					}
 				}
 			}
@@ -200,8 +200,9 @@ func (r *Runtime) instanceSwapCheck(self *Program) func(next *ir.Program) error 
 				continue
 			}
 			if !ir.SameBlockLayout(t.FB, v.FB.Def) {
-				return fmt.Errorf("the edit changes block %s, which the global instance %s holds; an online edit does not migrate a global instance yet (#1661) — "+
-					"deploy the change instead", t.FB.Name, name)
+				return fmt.Errorf("the edit changed block %s, which the global instance %s holds, and restarted the instance as the edited block; "+
+					"a rollback does not change it back — download the previous source (or activate the previous commit) instead, which restarts it again",
+					t.FB.Name, name)
 			}
 		}
 		return nil

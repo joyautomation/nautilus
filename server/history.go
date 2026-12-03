@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -166,6 +167,9 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Sha string `json:"sha"`
+		// DryRun checks the activation and answers what it would do
+		// (each task's resets, the instanceResets) without making it.
+		DryRun bool `json:"dryRun"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Sha == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body must be {\"sha\": \"<commit>\"}"})
@@ -217,38 +221,43 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate every source before touching any program.
-	for _, name := range running {
-		// In the running program's own context: the project's tags are in
-		// scope without a declaration, as they were at boot.
-		if err := s.rt.TaskProgram(name).Check(sources[name]); err != nil {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-				"error": "task " + name + " at " + c.Short + " does not compile: " + err.Error(),
-			})
-			return
-		}
+	// One group (runtime.SwapWarmGroup): every source compiles and the
+	// programs keep the global block instance rules as they will run
+	// together, or no program changes. So one activation may move a
+	// global instance's call from one program to another.
+	swap := s.rt.SwapWarmGroup
+	if req.DryRun {
+		swap = s.rt.PreviewWarmGroup
 	}
-
+	group, err := swap(sources)
+	if refuseSwitching(w, err) {
+		return
+	}
+	if err != nil {
+		var te *runtime.TaskError
+		msg := "commit " + c.Short + " cannot be activated: " + err.Error()
+		if errors.As(err, &te) && te.Compile {
+			msg = "task " + te.Task + " at " + c.Short + " does not compile: " + te.Err.Error()
+		} else if errors.As(err, &te) {
+			msg = "task " + te.Task + " at " + c.Short + ": " + te.Err.Error()
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": msg})
+		return
+	}
 	reports := make([]activateReport, 0, len(running))
 	for _, name := range running {
-		p := s.rt.TaskProgram(name)
-		rep, err := p.SwapWarm(sources[name])
-		if refuseSwitching(w, err) {
-			return
-		}
-		if err != nil {
-			// Pre-validated, so this is unreachable short of a racing edit;
-			// report honestly rather than mask it.
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":    "task " + name + ": " + err.Error(),
-				"programs": reports,
-			})
-			return
-		}
-		reports = append(reports, activateReport{Task: name, SwapReport: rep})
+		reports = append(reports, activateReport{Task: name, SwapReport: group.Tasks[name]})
 	}
-	s.setActive(c.Sha)
-	writeJSON(w, http.StatusOK, map[string]any{"sha": c.Sha, "short": c.Short, "programs": reports})
+	out := map[string]any{"sha": c.Sha, "short": c.Short, "programs": reports}
+	if len(group.InstanceResets) > 0 {
+		out["instanceResets"] = group.InstanceResets
+	}
+	if req.DryRun {
+		out["dryRun"] = true
+	} else {
+		s.setActive(c.Sha)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) activeSha() string {

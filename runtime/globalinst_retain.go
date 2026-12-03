@@ -41,6 +41,8 @@ func (r *Runtime) seedInstances() {
 
 // isInstance reports whether name is a global instance (any case).
 func (r *Runtime) isInstance(name string) (string, bool) {
+	r.tags.mu.RLock()
+	defer r.tags.mu.RUnlock()
 	for n := range r.instSeeds {
 		if ir.SameName(n, name) {
 			return n, true
@@ -74,7 +76,7 @@ func (r *Runtime) resetInstances() {
 // takeover report, sorted.
 func (r *Runtime) resetMissingInstances(have func(name string) bool) []string {
 	var lines []string
-	for name := range r.instSeeds {
+	for _, name := range r.instanceNames() {
 		if have(name) {
 			continue
 		}
@@ -96,17 +98,32 @@ func (r *Runtime) resetMissingInstances(have func(name string) bool) []string {
 // says to keep, and the retained value pending for it with it: a hot
 // takeover's, for the instances its image carried.
 func (r *Runtime) resetInstancesExcept(keep func(name string) bool) {
-	for name, seed := range r.instSeeds {
+	for _, name := range r.instanceNames() {
 		if keep(name) {
 			delete(r.pendingInsts, name)
 			continue
 		}
+		// The seed is read and written in one hold: a group swap may
+		// replace it (swapgroup.go), and the store must never get the
+		// seed of a layout no program binds any more.
 		r.tags.mu.Lock()
 		if _, key, ok := r.tags.lookupLocked(name); ok {
-			r.tags.writeLocked(key, ir.CloneValue(seed))
+			r.tags.writeLocked(key, ir.CloneValue(r.instSeeds[name]))
 		}
 		r.tags.mu.Unlock()
 	}
+}
+
+// instanceNames is the global instances' tag names, sorted.
+func (r *Runtime) instanceNames() []string {
+	r.tags.mu.RLock()
+	defer r.tags.mu.RUnlock()
+	out := make([]string, 0, len(r.instSeeds))
+	for n := range r.instSeeds {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // restoreInstances writes the retained instances loadRetained held back
@@ -124,13 +141,16 @@ func (r *Runtime) restoreInstances() error {
 func (r *Runtime) restoreInstancesFrom(pending map[string]any) error {
 	var errs []error
 	for name, raw := range pending {
+		// Over the seed as it is now, in the hold that writes it (see
+		// resetInstancesExcept).
+		r.tags.mu.Lock()
 		seed, ok := r.instSeeds[name]
 		if !ok {
+			r.tags.mu.Unlock()
 			continue
 		}
 		nv, err := restoreLocal(ir.CloneValue(seed), nil, raw, "tag "+name)
 		errs = append(errs, err...)
-		r.tags.mu.Lock()
 		if _, key, ok := r.tags.lookupLocked(name); ok {
 			r.tags.writeLocked(key, nv)
 		}

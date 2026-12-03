@@ -1,6 +1,10 @@
 package runtime
 
-import "github.com/joyautomation/nautilus/lang/ir"
+import (
+	"maps"
+
+	"github.com/joyautomation/nautilus/lang/ir"
+)
 
 // TagTypes reports the declared type of every tag that has one, keyed by
 // the spelling the store shows (the name a frame carries): the type a
@@ -23,9 +27,14 @@ func (r *Runtime) TagTypes() map[string]*ir.Type {
 		add(name, t)
 	}
 	// The store's own table (Tags.TypeOf): every tag a program binds or
-	// the manifest types, as of New. Globals above adds what an online
-	// edit has bound since.
-	for key, t := range r.tags.types {
+	// the manifest types, as of New, with the block a group of online
+	// edits restarted a global instance as (swapgroup.go). Globals above
+	// adds what an online edit has bound since. Copied under the store's
+	// lock, which add takes itself (Canonical).
+	r.tags.mu.RLock()
+	types := maps.Clone(r.tags.types)
+	r.tags.mu.RUnlock()
+	for key, t := range types {
 		add(key, t)
 	}
 	return out

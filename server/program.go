@@ -33,13 +33,17 @@ import (
 // program source — for an FBD controller that's the .fbd netlist, so a
 // workspace file diffs 1:1 against it; Language says which ("st" | "fbd").
 type programInfo struct {
-	Task        string `json:"task"` // task name; "main" for the main task
-	POU         string `json:"pou"`  // `PROGRAM <Name>` — the edit-routing identity
-	Source      string `json:"source"`
-	Language    string `json:"language"`
-	Hash        string `json:"hash"`
-	Dirty       bool   `json:"dirty"` // running source != boot source
-	Editable    bool   `json:"editable"`
+	Task     string `json:"task"` // task name; "main" for the main task
+	POU      string `json:"pou"`  // `PROGRAM <Name>` — the edit-routing identity
+	Source   string `json:"source"`
+	Language string `json:"language"`
+	Hash     string `json:"hash"`
+	Dirty    bool   `json:"dirty"` // running source != boot source
+	Editable bool   `json:"editable"`
+	// DryRun: PUT /api/program and POST /api/program/activate take
+	// "dryRun": true. An editor asks for a preview only when this is
+	// set: an older controller ignores the field and would make the edit.
+	DryRun      bool   `json:"dryRun"`
 	CanRollback bool   `json:"canRollback"`
 	CompiledAt  int64  `json:"compiledAt"`
 	Scans       uint64 `json:"scans"`
@@ -97,6 +101,7 @@ func (s *Server) handleGetProgram(w http.ResponseWriter, r *http.Request) {
 		Hash:        p.Hash(),
 		Dirty:       p.Dirty(),
 		Editable:    s.onlineEdits,
+		DryRun:      true,
 		CanRollback: p.CanRollback(),
 		CompiledAt:  st.CompiledAt,
 		Scans:       st.Scans,
@@ -126,6 +131,10 @@ func (s *Server) handleGetProgram(w http.ResponseWriter, r *http.Request) {
 type putProgramRequest struct {
 	Source   string `json:"source"`
 	BaseHash string `json:"baseHash,omitempty"`
+	// DryRun compiles and checks the edit and answers what it would do
+	// (its resets and instanceResets, or its refusal) without making it:
+	// a client shows the resets before the download.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 func (s *Server) handlePutProgram(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +177,11 @@ func (s *Server) handlePutProgram(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	report, err := p.SwapWarm(req.Source)
+	swap := p.SwapWarm
+	if req.DryRun {
+		swap = p.PreviewWarm
+	}
+	report, err := swap(req.Source)
 	if refuseSwitching(w, err) {
 		return
 	}
@@ -177,13 +190,16 @@ func (s *Server) handlePutProgram(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	// A hand edit orphans any "running commit X" claim — the source now
-	// matches no captured commit until the next activation.
-	s.setActive("")
+	if !req.DryRun {
+		// A hand edit orphans any "running commit X" claim — the source
+		// now matches no captured commit until the next activation.
+		s.setActive("")
+	}
 	writeJSON(w, http.StatusOK, struct {
 		runtime.SwapReport
-		Task string `json:"task"`
-	}{report, task})
+		Task   string `json:"task"`
+		DryRun bool   `json:"dryRun,omitempty"`
+	}{report, task, req.DryRun})
 }
 
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {

@@ -838,6 +838,19 @@ var Mutations = []string{
 	"instance_change_by_pointer",         // runtime: a caller misses another writer's change of its global instance (pointer, not generation) (#1661)
 	"hot_instance_reset_unreported",      // runtime: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661)
 	"stream_tags_differ_as_tasks",        // naut: a standby whose carried tags differ warns of a list of no tasks (#1661)
+
+	// #1661 PR3: a group of online edits.
+	"group_instance_not_migrated",  // runtime: a group that changes a global instance's block leaves the stored instance in the old layout (#1661)
+	"group_instance_type_kept",     // runtime: a group that changes a global instance's block keeps the tag's old type (#1661)
+	"group_instance_seed_kept",     // runtime: a group that changes a global instance's block keeps its old seed, so a reset goes back to the old layout (#1661)
+	"group_second_caller_allowed",  // runtime: a group may leave a global instance with two callers (#1661)
+	"group_pair_layout_allowed",    // runtime: a pair takes a group that changes a carried global instance's block (#1661)
+	"group_install_unlocked",       // runtime: a group installs its programs one at a time, so a scan sees a mixed group (#1661)
+	"replay_one_by_one",            // runtime: a restart or takeover replays its kept online edits one at a time (#1661)
+	"hot_replay_unchecked",         // runtime: a hot precheck does not check the kept online edits together (#1661)
+	"preview_journalled",           // server: a dry run of an online edit or an activation is journalled (#1661)
+	"retain_records_half_group",    // runtime: a retain save or an image may record half of a group of online edits (#1661)
+	"group_expr_binding_unchecked", // runtime: a group ignores the expr: members that read a global instance by their program's block (#1661)
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

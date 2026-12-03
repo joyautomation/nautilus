@@ -218,6 +218,11 @@ type auditTarget struct {
 	// what its answer says (an apply that failed: where it came from and
 	// the changes validation had computed).
 	failed func(body []byte) map[string]any
+	// preview: the request is a dry run, which changes nothing (an online
+	// edit's or an activation's "dryRun"). The journal is for what
+	// happened, so it records none, and a journal that cannot be written
+	// does not refuse one.
+	preview bool
 }
 
 // targetFunc reads a request's auditTarget. body is the request body,
@@ -752,7 +757,7 @@ func (a *auditedRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a.tf != nil {
 		t = a.tf(r, body)
 	}
-	if a.s.audit.down() {
+	if a.s.audit.down() && !t.preview {
 		if journalStrict(a.action) {
 			a.answer(w, r, t, func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
@@ -891,7 +896,11 @@ func (a *auditedRoute) answerAs(w http.ResponseWriter, r *http.Request, t auditT
 	}
 	buf.header.Del(journalWarningHeader) // the seam's, never the client's
 	e.Before, e.After = audit.Cap(e.Before, valueCap), audit.Cap(e.After, valueCap)
-	a.s.audit.record(e)
+	if t.preview && !mutServer("preview_journalled") {
+		slog.Debug("server: a dry run, not journalled", "action", e.Action, "target", e.Target, "result", e.Result, "user", e.User)
+	} else {
+		a.s.audit.record(e)
+	}
 	buf.header.Del(linkReasonHeader) // the seam's, never the client's
 	if buf.header.Get(providerAnswerHeader) != "" {
 		// An SMS or voice provider (#715 inbound) acts on a TwiML reply
@@ -1346,6 +1355,7 @@ func (s *Server) programTarget(r *http.Request, body []byte) auditTarget {
 		t.after = hex.EncodeToString(sum[:6])
 		t.detail = map[string]any{"sha256": hex.EncodeToString(sum[:]), "bytes": len(req.Source)}
 	}
+	t.preview = req.DryRun
 	return t
 }
 
@@ -1361,7 +1371,8 @@ func (s *Server) rollbackTarget(r *http.Request, _ []byte) auditTarget {
 
 func (s *Server) activateTarget(_ *http.Request, body []byte) auditTarget {
 	var req struct {
-		Sha string `json:"sha"`
+		Sha    string `json:"sha"`
+		DryRun bool   `json:"dryRun"`
 	}
 	decodeBody(body, &req)
 	s.mu.Lock()
@@ -1371,6 +1382,7 @@ func (s *Server) activateTarget(_ *http.Request, body []byte) auditTarget {
 	if before != "" {
 		t.before = before
 	}
+	t.preview = req.DryRun
 	return t
 }
 
