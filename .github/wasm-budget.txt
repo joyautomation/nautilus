@@ -38,7 +38,11 @@
 # global block instances (#1668): the language rules, the scan view's working
 # instance and the commit merge, all core the playground runs; deps = main:
 # naut-wasm 4,845,586 in CI, +6,032 over the old limit; set to CI + 1%.
+# grouped online edits of global block instances (#1661 PR3, #1715): the group
+# swap, its checks and the layout migration, runtime core the playground runs;
+# deps = main: naut-wasm 4,904,417 in CI, +10,376 over the old limit; set to
+# CI + 1% (naut-lead OK, budget-only commit).
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 4894041
+naut-wasm 4953461
 naut-wasm-hmi 3863413
