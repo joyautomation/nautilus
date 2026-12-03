@@ -348,3 +348,56 @@ func mergedLineLogic(t *testing.T) string {
 	}
 	return file
 }
+
+// One IRef of Latched (a tag the network also writes) feeds BXOR and a
+// NOT two blocks read. The NOT's read is drawn on the coil's wire as two
+// edges, at no one place, so its box cannot be kept: the import counts it
+// (never skipped), the writer refuses and says the read is drawn at a new
+// position, and with the line deleted the routine writes.
+func TestFBDCoilReadThroughASharedNotIsMerged(t *testing.T) {
+	doc, _ := fbdExport(t)
+	src := string(doc)
+	for _, r := range [][2]string{
+		{`<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>`, `<IRef ID="47" X="60" Y="860" Operand="LevelHi" HideDesc="false"/>` + "\n" + `<IRef ID="48" X="60" Y="900" Operand="Latched" HideDesc="false"/>`},
+		{`<Wire FromID="40" ToID="78" ToParam="In2"/>`, `<Wire FromID="48" ToID="78" ToParam="In2"/>`},
+		{`<Wire FromID="44" ToID="81" ToParam="In"/>`, `<Wire FromID="48" ToID="81" ToParam="In"/>`},
+		{`<Wire FromID="43" ToID="76" ToParam="Set"/>`, `<Wire FromID="81" FromParam="Out" ToID="76" ToParam="Set"/>`},
+	} {
+		if strings.Count(src, r[0]) != 1 {
+			t.Fatalf("fixture edit %q does not apply", r[0])
+		}
+		src = strings.Replace(src, r[0], r[1], 1)
+	}
+	f, err := l5x.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := string(p.Files["Line_Logic.fbd"])
+	if !strings.Contains(file, "BNOT_02 = NOT(Line_Latched)") || !strings.Contains(file, "SETD_01 : SR(S1 := BNOT_02") || !strings.Contains(file, "BOR_01 = OR(Stop, BNOT_02)") {
+		t.Fatalf("the fixture edit did not read Latched through BNOT_02 into two blocks:\n%s", file)
+	}
+	if !strings.Contains(file, "(* @logix-merged 1: IRef Latched at 60,900 is drawn on its coil's wire at more than one place") {
+		t.Fatalf("no @logix-merged line for the NOT's read:\n%s", file)
+	}
+	opts := writer.Options{Controller: "C", Program: "Line", Routine: "Logic"}
+	_, diags, err := writer.WriteRoutine("Line_Logic.fbd", file, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := mergedRefusal(diags); !ok || !strings.Contains(d.Message, "at more than one place, so it is drawn at a new position") {
+		t.Fatalf("refusal %v", diags)
+	}
+	var kept []string
+	for _, l := range strings.Split(file, "\n") {
+		if !strings.HasPrefix(l, "(* @logix-merged") {
+			kept = append(kept, l)
+		}
+	}
+	if _, diags, err := writer.WriteRoutine("Line_Logic.fbd", strings.Join(kept, "\n"), opts); err != nil || len(diags) > 0 {
+		t.Fatalf("with the line deleted: %v %v", err, diags)
+	}
+}

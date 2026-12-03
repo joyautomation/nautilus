@@ -1454,17 +1454,34 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 			if isPending[u] {
 				continue
 			}
-			if e, ok := fl.placeOf(m, si, u); ok && nodeOf[e.From] != nil && nodeOf[e.From].Kind == "coil" {
+			e, ok := fl.placeOf(m, si, u)
+			switch {
+			case ok && nodeOf[e.From] != nil && nodeOf[e.From].Kind == "coil":
 				pending = append(pending, ownRead{si, u, fmt.Sprintf("%s %s at %d,%d has no box of its own here", u.el.Kind, elementName(u.el), u.el.X, u.el.Y)})
+			case !ok && fl.onCoil(m, si, u):
+				// Drawn on the coil's wire, but at no one place: a NOT
+				// wire two blocks read is one read drawn as two edges.
+				// Its box cannot be kept, so it is a loss, never skipped.
+				fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is drawn on its coil's wire at more than one place", u.el.Kind, elementName(u.el), u.el.X, u.el.Y))
 			}
 		}
 	}
+	keptBy := map[string]*chipUse{}
 	for _, r := range pending {
 		e, ok := fl.placeOf(m, r.si, r.u)
 		if !ok || e.At == "" {
 			fl.merged = append(fl.merged, r.why)
 			continue
 		}
+		if keptBy["r:"+e.At] == r.u {
+			continue // one read found twice (as merged and as unchipped)
+		}
+		if keptBy["r:"+e.At] != nil {
+			// Two reads at one place: one entry cannot keep both boxes.
+			fl.merged = append(fl.merged, fmt.Sprintf("%s %s at %d,%d is read at the place another kept box is (r:%s)", r.u.el.Kind, elementName(r.u.el), r.u.el.X, r.u.el.Y, e.At))
+			continue
+		}
+		keptBy["r:"+e.At] = r.u
 		fl.own["r:"+e.At] = [2]int{r.u.el.X, r.u.el.Y}
 	}
 	// A conversion the import wrote inline (DINT_TO_REAL(Count)) has no
@@ -1501,7 +1518,31 @@ func (fl *fbdLowering) layoutBlock(src string) string {
 // Not found (the counts differ) is false: the caller then keeps the loss,
 // which the writer refuses.
 func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, bool) {
-	k, n := -1, 0
+	cands, k, n := fl.placesOf(m, si, u)
+	if k < 0 || len(cands) != n {
+		return nil, false
+	}
+	return cands[k], true
+}
+
+// onCoil says whether the netlist draws any of the edges u's read may be
+// as a coil's (feedback) wire.
+func (fl *fbdLowering) onCoil(m *fbd.Model, si int, u *chipUse) bool {
+	cands, _, _ := fl.placesOf(m, si, u)
+	for _, e := range cands {
+		for _, nd := range m.Nodes {
+			if nd.ID == e.From && nd.Kind == "coil" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// placesOf is placeOf's candidates in text order, u's turn k among the
+// n uses read the same way on its statements.
+func (fl *fbdLowering) placesOf(m *fbd.Model, si int, u *chipUse) (cands []*fbd.Edge, k, n int) {
+	k = -1
 	for _, o := range fl.chips[si] {
 		if o.lo != u.lo || o.hi != u.hi || o.labels[0] != u.labels[0] || o.labels[1] != u.labels[1] {
 			continue
@@ -1533,7 +1574,6 @@ func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, boo
 		}
 		return e.Arg.Line
 	}
-	var cands []*fbd.Edge
 	for _, e := range m.Edges {
 		from := byID[e.From]
 		if e.Arg == nil || !on[lineOf(e)] || from == nil || from.Ghost || !u.labelled(from.Label) {
@@ -1550,10 +1590,7 @@ func (fl *fbdLowering) placeOf(m *fbd.Model, si int, u *chipUse) (*fbd.Edge, boo
 		}
 		return cands[i].Arg.Col < cands[j].Arg.Col
 	})
-	if k < 0 || len(cands) != n {
-		return nil, false
-	}
-	return cands[k], true
+	return cands, k, n
 }
 
 // labelled says whether the netlist may draw the read as a chip labelled

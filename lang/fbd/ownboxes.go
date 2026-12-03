@@ -23,29 +23,42 @@ import (
 // read by the place it is read at (r: and the id a literal there would
 // have after k:, Edge.At) and keeps the box's position, so the writer
 // draws it again (logix/writer). The import writes the block; no edit
-// creates it. A rename, delete, disconnect or rewire moves or drops an
-// entry exactly as it does the literal at that place (remapLayout).
+// creates it. A rename, delete or disconnect moves or drops an entry
+// exactly as it does the literal at that place (remapLayout). A rewire
+// (another source at that place) drops it: the read it kept is gone. A
+// retarget (the chip's tag renamed, with every read from it) keeps it:
+// the box still draws that read, now of the new tag.
 // Positions in @layout are the drawing alone: a drag or an auto layout
 // never touches this block.
 
 var ownBoxesRe = regexp.MustCompile(`\(\*\s*@own-boxes\b`)
 
-// parseOwnBoxes finds the block: its entries, and its 1-based line span
-// (0, 0 and found false when the file has none). A token that is not an
-// r: id followed by x,y is skipped.
-func parseOwnBoxes(lines []string) (own map[string][2]int, start, end int, found bool) {
+// OwnBoxIssue is a line of the own-boxes block the writer cannot read: not
+// one `r:<place> x,y` entry, or a place listed twice. The writer refuses
+// the routine on it, by line: a box skipped silently would be drawn
+// somewhere else on the write back.
+type OwnBoxIssue struct {
+	Line int    // 1-based
+	Text string // what is wrong, naming the line's text
+}
+
+// parseOwnBoxes finds the block: its entries, its 1-based line span (0, 0
+// and found false when the file has none), and every line it cannot read.
+// Only a block after END_FBD (endFBD, 1-based; 0 when none) is the
+// writer's, as the import writes it: the same text in the body (inside a
+// comment, say) is not.
+func parseOwnBoxes(lines []string, endFBD int) (own map[string][2]int, start, end int, found bool, issues []OwnBoxIssue) {
 	own = map[string][2]int{}
 	at := -1
 	for i, l := range lines {
-		if ownBoxesRe.MatchString(l) {
+		if i >= endFBD && endFBD > 0 && ownBoxesRe.MatchString(l) {
 			at = i
 			break
 		}
 	}
 	if at < 0 {
-		return own, 0, 0, false
+		return own, 0, 0, false, nil
 	}
-	var fields []string
 	end = at
 	for i := at; i < len(lines); i++ {
 		end = i
@@ -57,25 +70,34 @@ func parseOwnBoxes(lines []string) (own map[string][2]int, start, end int, found
 		if idx := strings.Index(line, "*)"); idx >= 0 {
 			line, closed = line[:idx], true
 		}
-		fields = append(fields, strings.Fields(line)...)
+		if f := strings.Fields(line); len(f) > 0 {
+			if id, xy, ok := ownEntry(f); !ok {
+				issues = append(issues, OwnBoxIssue{i + 1, fmt.Sprintf("%q is not an entry (r:<place> x,y)", strings.TrimSpace(line))})
+			} else if _, dup := own[id]; dup {
+				issues = append(issues, OwnBoxIssue{i + 1, fmt.Sprintf("%s is listed twice", id)})
+			} else {
+				own[id] = xy
+			}
+		}
 		if closed {
 			break
 		}
 	}
-	for i := 0; i+1 < len(fields); i++ {
-		if !strings.HasPrefix(fields[i], "r:") {
-			continue
-		}
-		xs, ys, ok := strings.Cut(fields[i+1], ",")
-		x, errX := strconv.Atoi(xs)
-		y, errY := strconv.Atoi(ys)
-		if !ok || errX != nil || errY != nil {
-			continue
-		}
-		own[fields[i]] = [2]int{x, y}
-		i++
+	return own, at + 1, end + 1, true, issues
+}
+
+// ownEntry reads one entry's fields: an r: id and its x,y.
+func ownEntry(f []string) (string, [2]int, bool) {
+	if len(f) != 2 || !strings.HasPrefix(f[0], "r:") || len(f[0]) == 2 {
+		return "", [2]int{}, false
 	}
-	return own, at + 1, end + 1, true
+	xs, ys, ok := strings.Cut(f[1], ",")
+	x, errX := strconv.Atoi(xs)
+	y, errY := strconv.Atoi(ys)
+	if !ok || errX != nil || errY != nil {
+		return "", [2]int{}, false
+	}
+	return f[0], [2]int{x, y}, true
 }
 
 // RenderOwnBoxes is the block's canonical text, ids sorted; "" for none.
@@ -104,7 +126,10 @@ func RenderOwnBoxes(own map[string][2]int) string {
 // literal's id does the same to an own box, through the same rewrite. An
 // entry whose place goes is dropped, and the block with its last entry.
 func (b *modelBuilder) remapOwnBoxes(rewrite func(id string) (string, bool)) []TextEdit {
-	if !b.ownFound {
+	if !b.ownFound || len(b.m.OwnBoxIssues) > 0 {
+		// A block with a line the writer cannot read is left as written:
+		// rendering it again would drop that line without a word, and
+		// the writer refuses the routine until it is fixed.
 		return nil
 	}
 	changed := false

@@ -162,3 +162,60 @@ func TestFBDOwnBoxesWriteBackTheExport(t *testing.T) {
 		})
 	}
 }
+
+// A NOT wire two blocks read is one BNOT with one input. An own box on
+// the read of the block drawn second would be an IRef with no wire: the
+// writer refuses it by name instead of writing it unwired.
+func TestFBDOwnBoxOnASharedNotWireIsRefused(t *testing.T) {
+	const notSrc = `PROGRAM P
+VAR_EXTERNAL A : BOOL; B : BOOL; Q : BOOL; R : BOOL; END_VAR
+FBD
+  nb = NOT A
+  Q := AND(nb, B)
+  R := OR(nb, B)
+END_FBD
+%OWN%END_PROGRAM`
+	src := strings.Replace(notSrc, "%OWN%", "  (* @own-boxes\n    r:c.R.0 100,300\n  *)\n", 1)
+	_, diags := writeFBD(t, src)
+	refused := false
+	for _, d := range diags {
+		if strings.Contains(d.Message, "r:c.R.0") && strings.Contains(d.Message, "NOT wire nb") {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Errorf("an own box on the second read of a shared NOT wire: want a refusal naming r:c.R.0 and nb, got %v", diags)
+	}
+	// On the read drawn first, the box is the BNOT's one input.
+	src = strings.Replace(notSrc, "%OWN%", "  (* @own-boxes\n    r:c.Q.0 100,300\n  *)\n", 1)
+	f, diags := writeFBD(t, src)
+	if len(diags) > 0 {
+		t.Fatalf("refused: %v", diags)
+	}
+	in := wiresInto(onlySheet(t, f))
+	if len(in["BNOT.In"]) != 1 || in["BNOT.In"][0] != "IRef A @100,300" {
+		t.Errorf("BNOT.In fed by %v, want IRef A @100,300", in["BNOT.In"])
+	}
+	for _, el := range onlySheet(t, f).Elements {
+		if el.Kind == "IRef" && el.Operand == "A" && (el.X != 100 || el.Y != 300) {
+			t.Errorf("a second IRef of A at %d,%d", el.X, el.Y)
+		}
+	}
+}
+
+// A line of the block the writer cannot read refuses the routine by
+// line: skipped, its box would be drawn somewhere else without a word.
+func TestFBDOwnBoxesBadLineIsRefused(t *testing.T) {
+	for _, entries := range []string{"    r:w.X.1 100, 300\n", "    r:w.X.1 100,300\n    r:w.X.1 100,310\n"} {
+		_, diags := writeFBD(t, withOwnBoxes(entries))
+		refused := false
+		for _, d := range diags {
+			if strings.Contains(d.Message, "(* @own-boxes *)") && d.Line > 0 && (strings.Contains(d.Message, `"r:w.X.1 100, 300"`) || strings.Contains(d.Message, "r:w.X.1 is listed twice")) {
+				refused = true
+			}
+		}
+		if !refused {
+			t.Errorf("%q: want a refusal naming the line, got %v", entries, diags)
+		}
+	}
+}

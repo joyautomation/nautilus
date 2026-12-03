@@ -136,6 +136,7 @@ type fbdWriter struct {
 	icons    map[string]bool           // wires read in another network
 	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
 	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
+	ownNot   map[string]string         // entries whose read rides a NOT wire another block drew first
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -174,7 +175,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	opts = opts.withDefaults(m.Name)
 	w := &fbdWriter{m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
 		vars: map[string]fbd.VarDecl{}, wires: map[string]fbd.Wire{}, pageOf: map[int]*fbdPage{},
-		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}}
+		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}, ownNot: map[string]string{}}
 	for _, n := range m.Nodes {
 		w.nodes[n.ID] = n
 	}
@@ -197,6 +198,9 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 		w.fbTypes[strings.ToUpper(t.Name)] = t
 	}
 	w.refuseMerged(src)
+	for _, is := range m.OwnBoxIssues {
+		w.diag(is.Line, "(* @own-boxes *): %s, so the box it keeps could not be drawn where Studio drew it. Write each entry as r:<place> x,y, once", is.Text)
+	}
 	w.refuseUnwritable()
 	w.pagesFromNetworks()
 	w.declare()
@@ -233,8 +237,11 @@ func (w *fbdWriter) refuseMerged(src string) {
 			switch {
 			case strings.HasPrefix(item, "ORef "):
 				orefs = append(orefs, item)
-			case strings.HasSuffix(item, " is read by nothing"), strings.HasSuffix(item, " has no box of its own here"):
+			case strings.HasSuffix(item, " is read by nothing"):
 				lost = append(lost, item+", so it is dropped")
+			case strings.HasSuffix(item, " has no box of its own here"), strings.HasSuffix(item, " at more than one place"):
+				// The read stays, from a box of its tag's elsewhere.
+				lost = append(lost, item+", so it is drawn at a new position")
 			default:
 				lost = append(lost, item)
 			}
@@ -799,19 +806,30 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 	}
 	var s src
 	switch from.Kind {
-	case "input":
+	case "input", "coil":
+		// A coil is read back (a seal-in): the tag, read at the routine's
+		// start.
+		n := from
+		if from.Kind == "coil" {
+			n = nil
+		}
+		if wi, isWire := w.wires[e.Wire]; isWire && e.Negated && wi.Negated && p.bnots["w:"+wi.Name] != nil {
+			// The NOT wire is one BNOT, its In wired already from the read
+			// another block drew first: a chip made for this read would
+			// be an IRef with no wire. An own box here is not used, so it
+			// is refused (refuseUnplacedOwnBoxes).
+			if _, ok := w.ownBox(e); ok {
+				w.ownNot["r:"+e.At] = wi.Name
+				return src{}, false
+			}
+			return src{el: p.bnots["w:"+wi.Name], param: "Out"}, true
+		}
 		if xy, ok := w.ownBox(e); ok {
-			s = src{el: w.chipAt(from.Label, from, xy, p)}
+			w.ownUsed["r:"+e.At] = true
+			s = src{el: w.chipAt(from.Label, n, xy, p)}
 			break
 		}
-		s = src{el: w.chip(from, p)}
-	case "coil":
-		// A coil read back (a seal-in): the tag, read at the routine's start.
-		if xy, ok := w.ownBox(e); ok {
-			s = src{el: w.chipAt(from.Label, nil, xy, p)}
-			break
-		}
-		s = src{el: w.chipNamed(from.Label, nil, p)}
+		s = src{el: w.chipNamed(from.Label, n, p)}
 	case "block":
 		el := w.els[from.ID]
 		if el == nil {
@@ -1217,9 +1235,6 @@ func (w *fbdWriter) ownBox(e *fbd.Edge) ([2]int, bool) {
 		return [2]int{}, false
 	}
 	xy, ok := w.m.OwnBoxes["r:"+e.At]
-	if ok {
-		w.ownUsed["r:"+e.At] = true
-	}
 	return xy, ok
 }
 
@@ -1266,6 +1281,10 @@ func (w *fbdWriter) refuseUnplacedOwnBoxes(src string) {
 				line = i + 1
 				break
 			}
+		}
+		if wire := w.ownNot[id]; wire != "" {
+			w.diag(line, "(* @own-boxes *) %s: the read it keeps rides the NOT wire %s, which another block reads first; Logix draws that NOT as one BNOT with one input, so the box Studio drew at %d,%d would have no wire. Remove the line and the read is drawn by the BNOT's one input box", id, wire, xy[0], xy[1])
+			continue
 		}
 		w.diag(line, "(* @own-boxes *) %s: nothing at that place reads a tag any more, so the box Studio drew at %d,%d has nowhere to go. Remove the line if that box should go, or put the read back", id, xy[0], xy[1])
 	}

@@ -81,6 +81,9 @@ type Model struct {
 	// diagram draws one chip per tag, Studio drew a box per read. Logix
 	// writer metadata: not sent to the editor.
 	OwnBoxes map[string][2]int `json:"-"`
+	// OwnBoxIssues is every line of that block the writer cannot read
+	// (OwnBoxIssue), which it refuses by line.
+	OwnBoxIssues []OwnBoxIssue `json:"-"`
 	// Binds lists the output bindings the diagram draws no line for: an
 	// instance call's `pin => target` and a function's `ENO => target`.
 	// Calls counts each instance's call statements. Neither is sent to the
@@ -328,7 +331,7 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 			}
 		}
 	}
-	b.own, b.ownStart, b.ownEnd, b.ownFound = parseOwnBoxes(b.src)
+	b.own, b.ownStart, b.ownEnd, b.ownFound, b.m.OwnBoxIssues = parseOwnBoxes(b.src, b.endFBDLine())
 	b.m.OwnBoxes = b.own
 	b.m.Placed = map[string][2]int{}
 	for id, e := range b.layout {

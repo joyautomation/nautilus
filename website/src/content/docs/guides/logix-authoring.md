@@ -340,7 +340,13 @@ in question. To write it with nautilus's drawing anyway, delete the
 written through two ORefs is the exception: the program writes it in two
 statements, which a Logix FBD routine cannot hold, so that routine is
 refused either way. A write is also refused when an `@own-boxes` line
-names a place nothing reads any more.
+names a place nothing reads any more, or is not one `r:<place> x,y`
+entry, or names a place twice.
+When one Studio IRef is both a chip and a kept box (it also feeds a read
+drawn on a coil's wire), dragging the chip moves the chip only: the
+written routine then has two IRefs, the chip's where you dragged it and
+the kept box at Studio's place. That is your edit, not one the writer
+makes.
 A main routine that only calls each of the program's other routines once
 (JSRs and nothing else) is not a file: its calls, left to right, become
 the order of the program's tasks. A sheet with something that

@@ -154,3 +154,43 @@ func TestOwnBoxesBlockGoesWithItsLastEntry(t *testing.T) {
 	}
 	mustGraph(t, out)
 }
+
+// A line the writer cannot read (not one r:<place> x,y, or a place listed
+// twice) is an issue by line, never skipped; and only a block after
+// END_FBD is read: the same text in the body is not the writer's.
+func TestOwnBoxesBadLinesAreIssues(t *testing.T) {
+	bad := strings.Replace(ownSrc, "    r:w.X.2 60,300\n", "    r:w.X.2 60, 300\n    r:c.S2 60,710\n    w.Q 1,2\n", 1)
+	m := mustGraph(t, bad)
+	var got []string
+	for _, is := range m.OwnBoxIssues {
+		got = append(got, fmt.Sprintf("%d %s", is.Line, is.Text))
+	}
+	want := []string{
+		`17 "r:w.X.2 60, 300" is not an entry (r:<place> x,y)`,
+		`18 r:c.S2 is listed twice`,
+		`19 "w.Q 1,2" is not an entry (r:<place> x,y)`,
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("issues\n%v\nwant\n%v", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The first entry of a place stands; the bad lines are no entries.
+	if o := ownOf(t, bad); o != "r:c.S2 60,700 r:f.t1.IN 60,500 r:w.Y.0 60,400" {
+		t.Errorf("own boxes %q", o)
+	}
+	// An edit leaves such a block as written: rendering it again would
+	// drop the bad line without a word.
+	out := apply(t, bad, mustOp(t, bad, EditOp{Type: "rename", Node: "f:t1", NewName: "t2"}))
+	if ownBlock(out) != ownBlock(bad) {
+		t.Errorf("an edit rewrote a block with a bad line:\n%s", out)
+	}
+
+	// In the body, the header is not the block.
+	inBody := strings.Replace(ownSrc, "  S2 := B\n", "  S2 := B\n  // (* @own-boxes r:w.Y.0 1,1 *)\n", 1)
+	inBody = strings.Replace(inBody, ownBlock(ownSrc), "", 1)
+	if m := mustGraph(t, inBody); len(m.OwnBoxes) != 0 || len(m.OwnBoxIssues) != 0 {
+		t.Errorf("a header in the body was read: %v %v", m.OwnBoxes, m.OwnBoxIssues)
+	}
+	if m := mustGraph(t, ownSrc); len(m.OwnBoxIssues) != 0 {
+		t.Errorf("the canonical block has issues: %v", m.OwnBoxIssues)
+	}
+}
