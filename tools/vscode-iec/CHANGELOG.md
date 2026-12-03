@@ -15,6 +15,23 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   local with External Access None, read through `naut logix serve` or an
   `eip` driver) showed as `0` in live values. It shows `—` now, everywhere
   live values appear, with a naut that reports it (newer than 0.23).
+- The instance picker of a FUNCTION_BLOCK's live values offered names that
+  are not instances: a comment ("Imported from AOI:Scaler" offered `AOI`)
+  and a member declared inside another block, as if it stood alone. It now
+  reads declarations only (VAR sections and FBD statements). A member of
+  another block is offered through each instance of that block
+  (`North.Inner`), or not at all when that block has none. A tag the
+  manifest or a tag file types as the block (a global instance) is offered
+  too.
+- The picker's chip in a ladder FUNCTION_BLOCK's heading leads the heading:
+  after the parameter list it sat off-screen on a block with a few dozen
+  parameters.
+- The I/O-only `hardware.L5X` that `naut logix import --project` writes
+  (the controller and its modules, no routines) opened in the ladder view
+  to a red "no RLL routines in this export (have: )". It opens as text,
+  with a note naming it as the hardware configuration. An export holding
+  only FBD, ST or SFC routines opens as text too, naming them: they open
+  from the Logix outline.
 
 ### Added
 

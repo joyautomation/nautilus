@@ -1229,8 +1229,8 @@
 		{#each blocks as b (b.t === 'rung' ? 'r:' + b.x.r.name : b.t === 'pou' ? 'p:' + b.name : 'n:' + b.idx)}
 			{#if b.t === 'pou'}
 				<div class="pouhead" title="a FUNCTION_BLOCK written in ladder — callable from any language">
-					<span class="poukw">FUNCTION_BLOCK</span> <span class="pouname">{b.name}</span>
-					{#if b.pins}<span class="poupins">{b.pins}</span>{/if}
+					<!-- The monitor chip leads the heading: after the pin list it sat
+					     off-screen on a block with a few dozen parameters. -->
 					{#if showLive && live.enabled}
 						{@const mon = fbMonitor(b.name)}
 						<button
@@ -1245,6 +1245,8 @@
 							}}>{fbMonitorTitle(mon.inst, mon.candidates)}</button
 						>
 					{/if}
+					<span class="poukw">FUNCTION_BLOCK</span> <span class="pouname">{b.name}</span>
+					{#if b.pins}<span class="poupins">{b.pins}</span>{/if}
 				</div>
 			{:else if b.t === 'note'}
 				<div
@@ -1638,7 +1640,7 @@
 		opacity: 0.7;
 	}
 	.poumon {
-		margin-left: auto;
+		margin-right: calc(6px * var(--z));
 		font: inherit;
 		font-size: 11px;
 		color: var(--vscode-charts-green);

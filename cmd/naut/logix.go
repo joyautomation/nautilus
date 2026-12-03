@@ -496,6 +496,13 @@ func runLogixGraph(args []string) int {
 	// the ladder model.
 	m, err := l5x.Draw(f, l5x.LadderOptions{Routine: routine, AOIs: *aois})
 	if err != nil {
+		// "no-ladder" lets a viewer tell an export with nothing to draw as
+		// ladder (hardware only, or other languages only) from a broken one.
+		var nl *l5x.NoLadderError
+		if errors.As(err, &nl) {
+			_ = enc.Encode(map[string]any{"error": err.Error(), "kind": "no-ladder", "routines": len(nl.Routines)})
+			return 1
+		}
 		_ = enc.Encode(map[string]string{"error": err.Error()})
 		return 1
 	}

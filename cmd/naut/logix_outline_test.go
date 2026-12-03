@@ -66,3 +66,37 @@ func TestLogixGraphDrawsAnFBDRoutineAsFBD(t *testing.T) {
 		t.Errorf("a ladder routine: exit %d, %s", code, out)
 	}
 }
+
+// The I/O-only hardware.L5X `naut logix import --project` writes has the
+// controller and its modules and no routines. Drawing it is not an error
+// to show in red: graph says what it holds and tags it "no-ladder", so the
+// extension opens it as the hardware configuration it is.
+func TestLogixGraphNamesAHardwareOnlyExport(t *testing.T) {
+	dir := t.TempDir()
+	if code := runLogixImport([]string{"--project", dir, "../../lang/l5x/testdata/ioline.L5X"}); code != 0 {
+		t.Fatalf("import exited %d", code)
+	}
+	out, code := capture(t, func() int { return runLogixGraph([]string{"-aois", dir + "/hardware.L5X"}) })
+	if code != 1 {
+		t.Fatalf("exit %d, want 1: %s", code, out)
+	}
+	var got struct {
+		Error    string `json:"error"`
+		Kind     string `json:"kind"`
+		Routines int    `json:"routines"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if got.Kind != "no-ladder" || got.Routines != 0 {
+		t.Errorf("kind %q routines %d, want no-ladder 0", got.Kind, got.Routines)
+	}
+	for _, want := range []string{"hardware configuration", "IOLine", "1756-L85E", "modules"} {
+		if !strings.Contains(got.Error, want) {
+			t.Errorf("message %q does not name %q", got.Error, want)
+		}
+	}
+	if strings.Contains(got.Error, "(have: )") {
+		t.Errorf("message lists nothing: %q", got.Error)
+	}
+}

@@ -1,6 +1,7 @@
 package l5x
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,7 +72,8 @@ func TestCorpus(t *testing.T) {
 					}
 				}
 			}
-			if _, err := Ladder(f, LadderOptions{AOIs: true}); err != nil && !strings.Contains(err.Error(), "no RLL routines") {
+			var nl *NoLadderError
+			if _, err := Ladder(f, LadderOptions{AOIs: true}); err != nil && !errors.As(err, &nl) {
 				t.Fatalf("ladder: %v", err)
 			}
 		})

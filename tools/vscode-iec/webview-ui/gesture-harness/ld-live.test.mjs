@@ -140,3 +140,42 @@ test('Ladder live: T with nothing selected posts nothing', async () => {
 		assert.deepEqual(await toggles(b), []);
 	});
 });
+
+// The instance chip of a FUNCTION_BLOCK body leads its heading: placed after
+// the pin list, a block with a few dozen parameters pushed it off-screen
+// (an imported AOI with ~25). Names are made up.
+test('Ladder live: the FUNCTION_BLOCK instance chip is first in the heading and on screen with a long pin list', async () => {
+	await withPage(async (b) => {
+		const pins = Array.from({ length: 30 }, (_, i) => ({ name: `Param${i}`, type: 'REAL', dir: i % 3 ? 'in' : 'out' }));
+		const model = {
+			name: 'Analog',
+			vars: [],
+			blocks: [{ name: 'Analog', line: 1, pins }],
+			rungs: [{ name: 'fb1', line: 3, endLine: 4, scope: 'Analog', elements: [{ kind: 'contact', ref: 'Param1' }], coils: [{ kind: 'coil', ref: 'Param0' }] }]
+		};
+		await deliver(b, { type: 'ldModel', model, title: 'analog.ld' });
+		await deliver(b, {
+			type: 'liveValues',
+			enabled: true,
+			fresh: true,
+			values: { north: { Inner: { Param0: true, Param1: false } } },
+			forced: {},
+			monitors: { analog: 'North.Inner' },
+			fbCandidates: { analog: ['North.Inner', 'South.Inner'] }
+		});
+		await sleep(100);
+		const got = JSON.parse(
+			await b.eval(`JSON.stringify((() => {
+				const head = document.querySelector('.pouhead');
+				const chip = head?.querySelector('[data-fb-monitor]');
+				if (!chip) return null;
+				const r = chip.getBoundingClientRect();
+				return { first: head.firstElementChild === chip, left: r.left, right: r.right, width: innerWidth, text: chip.textContent };
+			})())`)
+		);
+		assert.ok(got, 'the heading has an instance chip');
+		assert.ok(got.first, 'the chip is the first thing in the heading');
+		assert.ok(got.left >= 0 && got.right <= got.width, `the chip is on screen (${got.left}..${got.right} of ${got.width})`);
+		assert.match(got.text, /North\.Inner/);
+	});
+});

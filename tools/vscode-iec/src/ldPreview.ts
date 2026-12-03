@@ -12,7 +12,7 @@ import { handleDiagramLiveMessage } from "./diagramSelection";
 import { applyDiagramKey, isDiagramKeyMessage, registerPreviewKeys, serialQueue, sourceDocument } from "./diagramKeys";
 import { followActiveDoc } from "./previewFollow";
 import { cliCommand, cliExecOptions, cliMissingMessage, isMissing } from "./cli";
-import { graphArgs, isL5X } from "./l5xRouting";
+import { graphArgs, isL5X, noLadderNote, type GraphAnswer } from "./l5xRouting";
 import { LiveValues } from "./liveValues";
 import {
   addSyncTarget,
@@ -33,14 +33,14 @@ import { findReferencesFromDiagram, isXrefMessage, onProjectTagsChange, postDesc
  * live values) works on Allen-Bradley rungs without knowing it. The only
  * thing that differs is which CLI verb produces the model, and whether the
  * result is editable — it is not: you do not hand-edit a vendor export. */
-export function ldGraph(source: string, at?: string): Promise<{ model?: unknown; error?: string }> {
+export function ldGraph(source: string, at?: string): Promise<{ model?: unknown; error?: string; kind?: string; routines?: number }> {
   const cli = cliCommand();
   const args = graphArgs(at);
   return new Promise((resolve) => {
     const child = execFile(cli, args, cliExecOptions(), (err, stdout) => {
       try {
-        const parsed = JSON.parse(stdout) as { error?: string };
-        if (parsed.error) return resolve({ error: parsed.error });
+        const parsed = JSON.parse(stdout) as GraphAnswer;
+        if (parsed.error) return resolve({ error: parsed.error, kind: parsed.kind, routines: parsed.routines });
         return resolve({ model: parsed });
       } catch {
         // fall through
@@ -236,6 +236,19 @@ export class LdEditorProvider implements vscode.CustomTextEditorProvider {
       syncSub.dispose();
     });
     attachLiveValues(this.live, panel);
+
+    // An L5X with nothing to draw as ladder (the importer's hardware.L5X,
+    // or FBD/ST routines only) opens as text with a note, not as an error.
+    if (isL5XDoc(document)) {
+      const res = await ldGraph(document.getText(), docPath(document));
+      const note = noLadderNote(res, document.uri.path.split("/").pop() ?? "");
+      if (note) {
+        void vscode.window.showInformationMessage(note);
+        await vscode.commands.executeCommand("vscode.openWith", document.uri, "default", panel.viewColumn);
+        panel.dispose();
+        return;
+      }
+    }
 
     await postLdModel(panel.webview, document);
   }
