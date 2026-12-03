@@ -32,6 +32,7 @@
 #                       e2e writes its own fixtures (#916). A .github/ path
 #                       sets it only when the e2e's
 #                       definition changed: the vscode-iec-e2e job, the
+#                       vscode-iec-e2e-macos job, the
 #                       changes job (it builds the e2e's OS list) or the
 #                       workflow's top-level keys (on, env, concurrency…).
 #                       Those legs wait longest for a runner (and GitHub
@@ -83,7 +84,7 @@ e2e_unchanged() {
   [ -n "$base" ] && [ -f "$base" ] && [ -f "$head" ] && command -v yq >/dev/null || return 1
   # with_entries, not del(.jobs): yq's del empties .jobs for the rest of the
   # expression too, and the comparison would see only the top-level keys.
-  q='{"top": with_entries(select(.key != "jobs")), "changes": .jobs.changes, "e2e": .jobs["vscode-iec-e2e"]}'
+  q='{"top": with_entries(select(.key != "jobs")), "changes": .jobs.changes, "e2e": .jobs["vscode-iec-e2e"], "e2e-macos": .jobs["vscode-iec-e2e-macos"]}'
   a=$(yq -o=json "$q" "$base" 2>/dev/null) && b=$(yq -o=json "$q" "$head" 2>/dev/null) || return 1
   # A head without the e2e job is a change worth all three legs, never a pass.
   [ "$(yq -o=json '.jobs["vscode-iec-e2e"] | type' "$head" 2>/dev/null)" = '"!!map"' ] || return 1

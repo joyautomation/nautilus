@@ -93,6 +93,7 @@ cp "$head_ci" "$tmp/same.yml"
 variant other-job '.jobs.go.timeout-minutes = 99'
 variant e2e-timeout '.jobs["vscode-iec-e2e"].timeout-minutes = 99'
 variant e2e-step '.jobs["vscode-iec-e2e"].steps += [{"run": "true"}]'
+variant e2e-macos-step '.jobs["vscode-iec-e2e-macos"].steps += [{"run": "true"}]'
 variant changes-job '.jobs.changes.outputs.e2e-os = "[\"ubuntu-latest\"]"'
 variant top-env '.env.EXTRA = "1"'
 variant comment '. head_comment = "a comment only"'
@@ -114,6 +115,7 @@ base comment false .github/workflows/ci.yml
 # The e2e's definition changed: all three legs.
 base e2e-timeout true .github/workflows/ci.yml
 base e2e-step true .github/workflows/ci.yml
+base e2e-macos-step true .github/workflows/ci.yml
 base changes-job true .github/workflows/ci.yml
 base top-env true .github/workflows/ci.yml
 # Fail closed: a base that is missing or does not parse is a change.
