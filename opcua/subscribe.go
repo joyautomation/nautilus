@@ -180,6 +180,9 @@ func (d *Driver) serveSubscribed(ctx context.Context, sess *Session) {
 			if !d.probe(ctx, sess, ss) {
 				return
 			}
+			d.mu.Lock()
+			d.liveProbes++ // the held values are current as of now (Reads)
+			d.mu.Unlock()
 			now := time.Now()
 			for i, c := range d.classes {
 				if now.Before(ss.refresh[i]) {

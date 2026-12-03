@@ -96,6 +96,34 @@ func TestSealRefusals(t *testing.T) {
 	}
 	for _, c := range []tc{
 		{"the signer recorded results (two-person)", func(t *testing.T, s *Store, run string, in *SealInput) { in.By, in.Principal = "alice", "user:alice" }, "recorded results"},
+		// one name is one person, whatever its sign-in kind (#1258 gap 3)
+		{"the same name through OIDC (two-person)", func(t *testing.T, s *Store, run string, in *SealInput) { in.By, in.Principal = "Alice", "oidc:Alice" }, "under another name"},
+		// a result from before principals names its recorder by name alone
+		{"the signer recorded a result with no principal (two-person)", func(t *testing.T, s *Store, run string, in *SealInput) {
+			if _, err := s.Record(run, "XV101", Pass, "", nil, "", "bob", ""); err != nil {
+				t.Fatal(err)
+			}
+		}, "recorded results"},
+		// so is a run begun, or an output forced, with no principal
+		{"the signer began the run with no principal (two-person)", func(t *testing.T, s *Store, run string, in *SealInput) {
+			s.Abandon(run, "x", "alice", "user:alice")
+			r2, err := s.Begin(false, sheet().Hash(), "", "bob", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pt := range sheet().Points {
+				s.Record(r2.ID, pt.ID, Pass, "", 1.5, "good", "alice", "user:alice")
+			}
+			in.Run = r2.ID
+		}, "began it"},
+		{"the signer forced an output with no principal (two-person)", func(t *testing.T, s *Store, run string, in *SealInput) {
+			if _, err := s.StartForce(run, "XV101", true, 30, "bob", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.EndForce(run, ForceReleased, "bob"); err != nil {
+				t.Fatal(err)
+			}
+		}, "forced an output"},
 		{"a sheet that changed", func(t *testing.T, s *Store, run string, in *SealInput) {
 			sh := sheet()
 			sh.Points[0].Expect = "edited"

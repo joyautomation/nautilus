@@ -132,13 +132,19 @@ type pairStream struct {
 	// the project has a Sparkplug edge node. stepDown ends that session
 	// before a switchover's RESIGN (#798).
 	// askedBy is the label of the last switch-ask this standby accepted,
-	// for the leadership askedEpoch (switchAsk.By); cause is the last
-	// takeover's cause (takeoverCause). Under mu.
+	// for the leadership askedEpoch (switchAsk.By); cause is the cause
+	// (takeoverCause) of the takeover reported at causeAt, and causeFrom
+	// the hand-back it took (settleCauseLocked). Under mu.
 	askedBy    string
 	askedEpoch uint64
 	cause      string
-	edge       atomic.Pointer[func() uint64]
-	stepDown   atomic.Pointer[func(term uint64, within time.Duration)]
+	causeAt    time.Time
+	causeFrom  *handBackOffer
+	// beforeTookOver, in tests, runs at the start of the takeover hook,
+	// before it takes mu: the runtime's report is out by then.
+	beforeTookOver atomic.Pointer[func()]
+	edge           atomic.Pointer[func() uint64]
+	stepDown       atomic.Pointer[func(term uint64, within time.Duration)]
 	// coldWhy is why this leader's takeover was cold although an image
 	// existed: its condition, until a standby follows a hot-capable
 	// stream again (an image of the newest format sent).
@@ -1029,17 +1035,19 @@ func (s *pairStream) takeoverFlush() (*runtime.HotImage, error) {
 // journalled, and a cold one with an image a condition until a standby
 // follows again.
 func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
-	from := s.handBackTaken(rep.Term)
-	q := s.m.q
-	fromResign, takeover := q.Node().FromResign(), q.IsTakeover()
+	if f := s.beforeTookOver.Load(); f != nil {
+		(*f)()
+	}
 	s.mu.Lock()
-	if rep.At.Before(s.lastReport) {
+	if rep.At.Before(s.lastReport) || rep.At.Before(s.causeAt) {
+		// A newer takeover reported already, or a reader settled its
+		// cause: this one is not journalled (two takeovers within one
+		// hook's delay), as when its hook ran after the newer's.
 		s.mu.Unlock()
-		return // a newer takeover reported already
+		return
 	}
 	s.lastReport = rep.At
-	s.cause = takeoverCause(from != nil, fromResign, takeover, s.askedBy, s.askedEpoch, rep.Term)
-	s.askedBy, s.askedEpoch = "", 0
+	cause, from := s.settleCauseLocked(rep)
 	s.flushTook = false // the edge is taken
 	s.coldWhy, s.handBackWhy = "", ""
 	if !rep.Hot && rep.Image {
@@ -1053,7 +1061,7 @@ func (s *pairStream) tookOver(rep runtime.TakeoverReport) {
 	if j == nil {
 		return
 	}
-	detail := map[string]any{"term": rep.Term, "hot": rep.Hot, "cause": s.takeoverCauseNow()}
+	detail := map[string]any{"term": rep.Term, "hot": rep.Hot, "cause": cause}
 	if !rep.Hot {
 		detail["reason"] = rep.Reason
 	}
@@ -1114,11 +1122,46 @@ func takeoverCause(handBack, fromResign, takeover bool, askedBy string, askedEpo
 	return causeStart
 }
 
-// takeoverCauseNow is the last takeover's cause, "" before one.
-func (s *pairStream) takeoverCauseNow() string {
+// settleCauseLocked is the cause of the takeover rep reports, and the
+// hand-back it took, worked out once: by the first of the takeover hook
+// and a reader (status, the Sparkplug Redundancy/ folder) to see the
+// report. The runtime publishes its report before the hook runs, on its
+// own goroutine, so a reader that took the cause as the hook left it
+// paired the new takeover with the last one's: a planned switchover read
+// as the earlier failover, the one an operator alarms on (#1120). A report
+// older than the one settled has no cause of its own here: "". Under mu.
+func (s *pairStream) settleCauseLocked(rep runtime.TakeoverReport) (string, *handBackOffer) {
+	switch {
+	case rep.At.IsZero() || rep.At.Before(s.causeAt):
+		return "", nil
+	case rep.At.Equal(s.causeAt):
+		return s.cause, s.causeFrom
+	}
+	from := s.handBackTakenLocked(rep.Term)
+	q := s.m.q
+	s.cause = takeoverCause(from != nil, q.Node().FromResign(), q.IsTakeover(), s.askedBy, s.askedEpoch, rep.Term)
+	s.causeAt, s.causeFrom = rep.At, from
+	s.askedBy, s.askedEpoch = "", 0
+	return s.cause, from
+}
+
+// lastTakeover is the runtime's last takeover report and its cause, "" as
+// the cause before one: read together, never a report with another
+// takeover's cause.
+func (s *pairStream) lastTakeover() (runtime.TakeoverReport, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.cause
+	tr := s.rt.LastTakeover() // under mu: no newer report settled meanwhile
+	return tr, s.causeOfLocked(tr)
+}
+
+// causeOfLocked is the cause of the takeover tr reports. Under mu.
+func (s *pairStream) causeOfLocked(tr runtime.TakeoverReport) string {
+	if mutNaut("takeover_cause_from_hook") {
+		return s.cause // as the hook left it: maybe the last takeover's
+	}
+	c, _ := s.settleCauseLocked(tr)
+	return c
 }
 
 // status is the stream's block of /api/cluster.
@@ -1128,12 +1171,13 @@ func (s *pairStream) status() *leader.StreamStatus {
 	lead := rtLead || s.m.q.IsLeader()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tr := s.rt.LastTakeover() // under mu, as lastTakeover
 	st := &leader.StreamStatus{AgeMs: -1, BudgetBytes: s.budget, TotalBytes: s.total, IntervalMs: s.intervalMs, FlushMs: s.flushMs, TakeoverImageAgeMs: -1}
 	if s.tookOverAge >= 0 {
 		st.TakeoverImageAgeMs = s.tookOverAge.Milliseconds()
 	}
-	st.TakeoverCause = s.cause
-	if tr := s.rt.LastTakeover(); !tr.At.IsZero() {
+	st.TakeoverCause = s.causeOfLocked(tr)
+	if !tr.At.IsZero() {
 		st.Takeover, st.TakeoverCold = "cold", tr.Reason
 		if tr.Hot {
 			st.Takeover, st.TakeoverCold, st.TakeoverOldestFrameMs = "hot", "", tr.OldestFrameAge.Milliseconds()

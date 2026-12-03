@@ -254,12 +254,13 @@ func TestRedundancyMetrics(t *testing.T) {
 	holding := true
 	age := 2 * time.Second
 	r := &redundancyMetrics{
-		role:     func() string { return "leader" },
-		peer:     func() string { return "sending" },
-		takeover: func() runtime.TakeoverReport { return runtime.TakeoverReport{At: at, Reason: "the image is too old"} },
-		cause:    func() string { return causeFailover },
-		hold:     func() (bool, time.Duration, time.Duration) { return holding, age, 10 * time.Second },
-		now:      func() time.Time { return now },
+		role: func() string { return "leader" },
+		peer: func() string { return "sending" },
+		takeover: func() (runtime.TakeoverReport, string) {
+			return runtime.TakeoverReport{At: at, Reason: "the image is too old"}, causeFailover
+		},
+		hold: func() (bool, time.Duration, time.Duration) { return holding, age, 10 * time.Second },
+		now:  func() time.Time { return now },
 	}
 	get := func(ms []sparkplug.Metric, name string) sparkplug.Metric {
 		for _, m := range ms {

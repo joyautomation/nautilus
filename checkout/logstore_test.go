@@ -513,6 +513,32 @@ func TestApplyRefusesASealThatIsNotWhatItSaysItIs(t *testing.T) {
 	}
 }
 
+// A seal signed under the rule as first shipped (two-person by principal:
+// user:alice took part, oidc:alice signed) still applies, so a results file
+// holding one still loads after an upgrade; Seal is where the stricter
+// rule (one name is one person) is decided (#1258).
+func TestApplyTakesASealSignedUnderTheEarlierRule(t *testing.T) {
+	l, a, _ := newPairStores(t)
+	run, _ := a.Begin(false, sheet().Hash(), "T", "alice", "user:alice")
+	passAllLogged(t, a, run.ID, "alice")
+	pl := SealPayload{Format: SealFormat, Notice: SealNotice, Run: run.ID, Mode: "two-person", Signer: "alice", SignerPrincipal: "oidc:alice",
+		Recorders: []string{"user:alice"}, PrevSeq: a.seq, PrevHash: a.prev, KeyFingerprint: Fingerprint(a.key.pub), ExportSha256: "0"}
+	pb, _ := json.Marshal(pl)
+	e := entry{Kind: kindSeal, Run: run.ID, By: "alice", Principal: "oidc:alice", PrevSeq: a.seq, PubKey: b64pub(a.key),
+		Payload: pb, SealSha: PayloadSha256(pb), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(a.key.priv, pb))}
+	body, _ := json.Marshal(e)
+	l.mu.Lock()
+	l.seq++
+	seq := l.seq
+	l.mu.Unlock()
+	for _, r := range l.replicas {
+		r.ApplyLogged(seq, 9_000_000+int64(seq), body)
+	}
+	if g, _ := a.Get(run.ID); g.State != StateSealed {
+		t.Fatalf("a seal signed under the earlier rule did not apply: %s (halted: %q)", g.State, a.Halted())
+	}
+}
+
 // An entry a newer build wrote, or of a kind this build does not know, stops
 // this replica's checkout (it says so) rather than let it go on to a state its
 // peer's differs from.

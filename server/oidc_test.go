@@ -353,12 +353,32 @@ func TestOIDCCallbackRefusals(t *testing.T) {
 
 	st, _ = start()
 	noSession("no binding cookie", oidcCallback(t, srv, st, nil, from()), http.StatusBadRequest, "binding cookie missing or wrong")
-	// The state is spent by the failed attempt: the right cookie later is
-	// too late.
+	// A request that is not the browser that started the sign-in does not
+	// spend the state, nor clear its cookie: the right browser afterwards
+	// still signs in, once (#1573).
 	st, b = start()
 	other := &http.Cookie{Name: b.Name, Value: "someone-elses"}
-	noSession("another browser's binding cookie", oidcCallback(t, srv, st, other, from()), http.StatusBadRequest, "binding cookie missing or wrong")
-	noSession("the state after a failed attempt", oidcCallback(t, srv, st, b, from()), http.StatusBadRequest, "unknown or expired state")
+	rec := oidcCallback(t, srv, st, other, from())
+	noSession("another browser's binding cookie", rec, http.StatusBadRequest, "binding cookie missing or wrong")
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == b.Name {
+			t.Errorf("a refusal before the binding check clears the flow's cookie: %+v", c)
+		}
+	}
+	noSession("no binding cookie, same state", oidcCallback(t, srv, st, nil, from()), http.StatusBadRequest, "binding cookie missing or wrong")
+	// Plain HTTP from another box: refused before the state is looked at,
+	// and the flow's cookie stays too.
+	rec = oidcCallback(t, srv, st, b, func(r *http.Request) { r.RemoteAddr = "192.0.2.9:40000" })
+	noSession("plain HTTP from another box", rec, http.StatusForbidden, "not over TLS")
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == b.Name {
+			t.Errorf("the TLS refusal clears the flow's cookie: %+v", c)
+		}
+	}
+	if rec := oidcCallback(t, srv, st, b, from()); rec.Code != http.StatusOK {
+		t.Errorf("the starting browser after another's failed attempt: %d %s", rec.Code, rec.Body)
+	}
+	noSession("the state once used", oidcCallback(t, srv, st, b, from()), http.StatusBadRequest, "unknown or expired state")
 
 	st, b = start()
 	srv.oidcFlows.now = func() time.Time { return time.Now().Add(oidcFlowLife + time.Second) }
@@ -366,7 +386,7 @@ func TestOIDCCallbackRefusals(t *testing.T) {
 	srv.oidcFlows.now = time.Now
 
 	st, b = start()
-	rec := call(t, srv, "GET", "/auth/oidc/callback?error=access_denied%3Cscript%3E&state="+url.QueryEscape(st), "", fromLoopback, from(), func(r *http.Request) { r.AddCookie(b) })
+	rec = call(t, srv, "GET", "/auth/oidc/callback?error=access_denied%3Cscript%3E&state="+url.QueryEscape(st), "", fromLoopback, from(), func(r *http.Request) { r.AddCookie(b) })
 	noSession("provider error", rec, http.StatusUnauthorized, "provider error: access_deniedscript")
 
 	fake.badNonce = true

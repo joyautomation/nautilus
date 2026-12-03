@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/project"
@@ -136,27 +137,87 @@ func TestCheckoutVerifyCommand(t *testing.T) {
 	if code := checkoutMain([]string{"verify", "--chain", chain, rec}, &out, &errb); code != 0 || !strings.Contains(out.String(), "not checked: that this key is the controller's") {
 		t.Errorf("no fingerprint: %d %s", code, out.String())
 	}
-	// --audit: the journal's seal entry carries this record's hash
+	// --audit: the journal's seal entry carries this record's hash, in a
+	// journal whose own chain holds (#1258)
 	sha, _ := sealedPayloadSha(mustReadFile(t, rec))
-	aud := filepath.Join(dir, "audit-20261122.jsonl")
-	os.WriteFile(aud, []byte(`{"id":"01X","seq":1,"action":"tag.write","result":"ok","user":"anonymous"}
-{"id":"01SEAL","seq":7,"ts":"2026-11-22T10:00:00Z","user":"user:bob","action":"checkout.seal","result":"ok","after":{"sealSha256":"`+sha+`"}}
-`), 0o600)
+	adir := filepath.Join(dir, "journal")
+	jr, err := audit.OpenFile(adir, audit.FileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []audit.Entry{
+		{User: "anonymous", Source: audit.SourceHMI, Action: "tag.write", Target: "A", Result: audit.ResultOK},
+		{User: "user:bob", Source: audit.SourceHMI, Action: "checkout.seal", Target: "run", Result: audit.ResultOK, After: map[string]any{"sealSha256": sha}},
+		{User: "anonymous", Source: audit.SourceHMI, Action: "tag.write", Target: "B", Result: audit.ResultOK},
+	} {
+		if _, err := jr.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jr.Close()
+	auds, _ := audit.JournalFiles(adir)
+	if len(auds) != 1 {
+		t.Fatalf("journal files: %v", auds)
+	}
+	aud := auds[0]
 	out.Reset()
-	if code := checkoutMain([]string{"verify", rec, "--audit", aud}, &out, &errb); code != 0 || !strings.Contains(out.String(), "matches the controller's audit entry 01SEAL (seq 7, user:bob") {
+	if code := checkoutMain([]string{"verify", rec, "--audit", aud}, &out, &errb); code != 0 || !strings.Contains(out.String(), "the seal's entry is in this copy of the journal") || !strings.Contains(out.String(), "(seq 2, user:bob") || !strings.Contains(out.String(), "holds from the journal's first entry to seq 3") || !strings.Contains(out.String(), "not checked: that this copy is the controller's journal") {
 		t.Errorf("--audit: %d %s", code, out.String())
 	}
 	out.Reset()
-	if code := checkoutMain([]string{"verify", rec, "--audit", dir}, &out, &errb); code != 0 || !strings.Contains(out.String(), "01SEAL") {
+	if code := checkoutMain([]string{"verify", rec, "--audit", adir}, &out, &errb); code != 0 || !strings.Contains(out.String(), "(seq 2, user:bob") {
 		t.Errorf("--audit with a directory: %d %s", code, out.String())
 	}
-	// a refused seal, another record's hash, or an older copy: not a match
-	os.WriteFile(aud, []byte(`{"id":"01R","action":"checkout.seal","result":"refused","after":{"sealSha256":"`+sha+`"}}
-{"id":"01O","action":"checkout.seal","result":"ok","after":{"sealSha256":"deadbeef"}}
-`), 0o600)
+	lines := strings.SplitAfter(string(mustReadFile(t, aud)), "\n")
+	// a copy that holds only the later lines: checked from where it starts
+	tail := filepath.Join(dir, "copy.jsonl")
+	os.WriteFile(tail, []byte(lines[1]+lines[2]), 0o600)
+	out.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 0 || !strings.Contains(out.String(), "holds from seq 2 to seq 3") || !strings.Contains(out.String(), "not checked: what came before seq 2") {
+		t.Errorf("--audit with a copy of the later lines: %d %s", code, out.String())
+	}
+	// lines moved: the chain breaks, the seal entry in it proves nothing
+	os.WriteFile(tail, []byte(lines[0]+lines[2]+lines[1]), 0o600)
 	out.Reset()
 	errb.Reset()
-	if code := checkoutMain([]string{"verify", rec, "--audit", aud}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no accepted checkout.seal entry") {
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "chain is broken") {
+		t.Errorf("--audit with lines moved: %d %s%s", code, out.String(), errb.String())
+	}
+	// an edited seal entry (another hash, chain recomputed by nobody): broken
+	os.WriteFile(tail, []byte(lines[0]+strings.Replace(lines[1], `"user:bob"`, `"user:eve"`, 1)+lines[2]), 0o600)
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "chain is broken") {
+		t.Errorf("--audit with an edited line: %d %s%s", code, out.String(), errb.String())
+	}
+	// a seal entry tacked on as an unterminated last line (any seq, any
+	// prev): set aside as a torn line by the chain check, so never searched
+	forged := strings.Replace(strings.TrimSuffix(lines[1], "\n"), `"seq":2`, `"seq":99`, 1)
+	os.WriteFile(tail, []byte(lines[0]+forged), 0o600)
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no accepted checkout.seal entry") {
+		t.Errorf("--audit with a seal tacked on as a partial last line: %d %s%s", code, out.String(), errb.String())
+	}
+	// only a partial line: nothing checked
+	os.WriteFile(tail, []byte(forged), 0o600)
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", tail}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no complete entry") {
+		t.Errorf("--audit with only a partial line: %d %s%s", code, out.String(), errb.String())
+	}
+	// a chained journal without the entry: not a match
+	odir := filepath.Join(dir, "other")
+	oj, err := audit.OpenFile(odir, audit.FileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oj.Record(audit.Entry{User: "user:bob", Source: audit.SourceHMI, Action: "checkout.seal", Target: "run", Result: audit.ResultRefused, After: map[string]any{"sealSha256": sha}})
+	oj.Record(audit.Entry{User: "user:bob", Source: audit.SourceHMI, Action: "checkout.seal", Target: "run", Result: audit.ResultOK, After: map[string]any{"sealSha256": "deadbeef"}})
+	oj.Close()
+	out.Reset()
+	errb.Reset()
+	if code := checkoutMain([]string{"verify", rec, "--audit", odir}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no accepted checkout.seal entry") {
 		t.Errorf("--audit without the entry: %d %s%s", code, out.String(), errb.String())
 	}
 	// failures

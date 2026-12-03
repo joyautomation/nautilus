@@ -135,3 +135,39 @@ func TestVerifyAcceptsAStartOnlyWhereAPruneRecordsIt(t *testing.T) {
 		t.Fatalf("an unrecorded start: %v, want the break that says no audit.prune records it", r.Break)
 	}
 }
+
+// VerifyCopy checks a copy from its first entry, hands visit exactly the
+// entries it checked (never a torn last line), and keeps Verify's start
+// rule for a journal directory (#1258).
+func TestVerifyCopyFromItsFirstEntry(t *testing.T) {
+	dir := t.TempDir()
+	j, err := OpenFile(dir, FileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"A", "B", "C"} {
+		if _, err := j.Record(Entry{User: "user:op", Source: SourceHMI, Action: "tag.write", Target: target, Result: ResultOK}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j.Close()
+	files, _ := JournalFiles(dir)
+	data, _ := os.ReadFile(files[0])
+	lines := strings.SplitAfter(string(data), "\n")
+	cp := filepath.Join(t.TempDir(), "copy.jsonl")
+	os.WriteFile(cp, []byte(lines[1]+lines[2]+`{"id":"x","seq":9,"action":"tag.write","target":"Z"}`), 0o600)
+	var seen []string
+	r, err := VerifyCopy([]string{cp}, func(e Entry) { seen = append(seen, e.Target) })
+	if err != nil || !r.OK() || r.FirstSeq != 2 || r.HeadSeq != 3 || r.Start == "" || !r.Torn || r.Entries != 2 {
+		t.Fatalf("a copy of the later lines: %+v %v", r, err)
+	}
+	if strings.Join(seen, ",") != "B,C" {
+		t.Errorf("visited %v, want the two checked entries", seen)
+	}
+	// the same file as a journal directory: Verify refuses the mid-chain start
+	d2 := t.TempDir()
+	os.WriteFile(filepath.Join(d2, filepath.Base(files[0])), []byte(lines[1]+lines[2]), 0o600)
+	if r, err := Verify(d2); err != nil || r.OK() {
+		t.Errorf("Verify of a journal that starts mid-chain: %+v %v", r, err)
+	}
+}

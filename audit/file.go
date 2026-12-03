@@ -501,6 +501,18 @@ func listFiles(dir string) ([]string, error) {
 	return out, nil
 }
 
+// JournalFiles is the journal's files in dir, oldest first, as paths.
+func JournalFiles(dir string) ([]string, error) {
+	names, err := listFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	for i, n := range names {
+		names[i] = filepath.Join(dir, n)
+	}
+	return names, nil
+}
+
 // IsJournalFile reports whether name (a base name) is one of the
 // journal's files, audit-YYYYMMDD[-N].jsonl: what `naut build` leaves out
 // of a built binary, wherever in the project it sits.

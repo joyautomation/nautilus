@@ -208,3 +208,17 @@ func TestPushChatterAndFloodPages(t *testing.T) {
 		t.Fatalf("flood page (%d bytes) %+v %v", len(b), p, err)
 	}
 }
+
+// The page names the alarm's state in words ("unack-active"), the way the
+// worker shows it. State is a number in Go; string(State) made it the
+// control character U+0001, so a phone showed "\u0001 · wetwell · 09:12"
+// (found on a real Chrome, 2026-12-01).
+func TestPushPageNamesTheState(t *testing.T) {
+	for _, s := range []alarm.State{alarm.UnackActive, alarm.AckActive, alarm.UnackRTN} {
+		m := escalate.Message{Alarm: alarm.Record{Def: alarm.Def{ID: "Hi", Name: "Wet well high"}, State: s}, Level: 1}
+		var p pushPayload
+		if err := json.Unmarshal(pageBody(m), &p); err != nil || p.State != s.String() || p.State == "" || p.State[0] < ' ' {
+			t.Fatalf("state %v: page says %q (%v), want %q", s, p.State, err, s.String())
+		}
+	}
+}

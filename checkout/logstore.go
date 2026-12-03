@@ -457,6 +457,10 @@ func (s *Store) checkSealEntry(r *Run, e entry) error {
 			}
 		}
 	}
+	// By principal, as when this rule was first shipped: a replay at start
+	// applies every seal again, and one signed under it must still load.
+	// The stricter rule (one name is one person: user:bob and oidc:bob)
+	// is Seal's, where a sign-off is decided.
 	if pl.Mode == "two-person" && took[pl.SignerPrincipal] {
 		return refuse("%s took part in this run, and the sign-off rule is two-person", pl.Signer)
 	}

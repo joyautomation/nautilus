@@ -362,3 +362,66 @@ func TestLogixServePlaneDownloadClosesTheSessionPastACancelledRequest(t *testing
 		return 0
 	})
 }
+
+// The online edit compares with nautilus.yaml as it is now, not as the
+// server read it at start (#1700): an alias moved while the server runs is
+// refused as a tag change. An unchanged manifest keeps the warm session.
+func TestLogixServePlaneEditReadsTheManifestAgain(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = emptyLine
+	dir := t.TempDir()
+	manifest := func(target string) {
+		m := strings.Replace(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n"),
+			"  - { name: Start, role: input, init: false }", `  - { name: Start, role: input, type: BOOL, alias: "`+target+`" }`, 1)
+		if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest("Unused.0")
+	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := loadLogixProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureStderr(t, func() int {
+		plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+		defer release()
+		ctx := context.Background()
+		// Download, and let the fake controller hold what was generated.
+		_, derr := plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+		_ = derr // the empty controller fails the verify; the fake then holds what was sent
+		for name, raw := range f.files {
+			if strings.HasSuffix(name, "/Line.L5X") {
+				f.controllerL5X = string(raw)
+			}
+		}
+		if !strings.Contains(f.controllerL5X, `AliasFor="Unused.0"`) {
+			t.Fatalf("the controller does not hold Start as an alias of Unused.0")
+		}
+		plane.Warm(ctx, func(string) {})
+
+		// Unchanged manifest: the edit stays warm.
+		f.seen = nil
+		edited := strings.Replace(fillLadder, "RUNG step Start", "RUNG step /Start", 1)
+		// (The fake agent cannot answer the warm edit's verify, as in
+		// TestLogixServePlaneDownloadRewarmsTheSession: only the calls
+		// count here.)
+		_, _ = plane.Deploy(ctx, edited, func(string) {})
+		if indexOf(f.seen, "/upload-to-new") >= 0 || indexOf(f.seen, "/import-rungs") < 0 {
+			t.Errorf("an unchanged manifest did not edit warm: %v", f.seen)
+		}
+
+		// The alias moves while the server runs.
+		manifest("Unused.1")
+		_, err := plane.Deploy(ctx, fillLadder, func(string) {})
+		var nd *deploy.NeedsDownloadError
+		if !errors.As(err, &nd) || !strings.Contains(err.Error(), "tag Start: alias of Unused.0 vs alias of Unused.1") {
+			t.Errorf("an edit after the alias moved: %v, want a refusal naming it", err)
+		}
+		return 0
+	})
+}

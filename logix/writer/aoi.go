@@ -41,9 +41,12 @@ type aoiDef struct {
 	Name   string
 	Params []aoiParam
 	Locals []tagDef
-	Rungs  []rungOut // ladder body
-	Lines  []string  // ST body
-	ST     bool
+	// movedPre is the body's (lowered): the locals whose preset the
+	// body's logic sets, for CodeValues.
+	movedPre map[string]bool
+	Rungs    []rungOut // ladder body
+	Lines    []string  // ST body
+	ST       bool
 	// powerOut is the pin a ladder rung's power leaves on (ENO, else the
 	// first BOOL output); the power-in pin is chosen per call.
 	powerOut string
@@ -172,7 +175,7 @@ func (lw *lowered) libs() *libIndex {
 // parent's types and options.
 func (lw *lowered) child(name string, vars []ld.VarDecl) *lowered {
 	c := &lowered{model: &ld.Model{Name: name}, opts: lw.opts, vars: map[string]ld.VarDecl{},
-		presetVars: map[string]bool{}, genNames: map[string]bool{}, types: lw.types, rawTypes: lw.rawTypes, typeSrc: lw.typeSrc, enums: lw.enums,
+		presetVars: map[string]bool{}, genNames: map[string]bool{}, types: lw.types, rawTypes: lw.rawTypes, typeSrc: lw.typeSrc, enums: lw.enums, structTypes: lw.structTypes,
 		aois: lw.aois, inAOI: true, st: lw.st, libIx: lw.libs(), clocks: map[string]bool{}, clockUsed: map[string]bool{}}
 	c.opts.Program = name
 	// A block's locals are its own: the program's scope choices and the
@@ -306,7 +309,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
-	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Rungs: c.rungs}
+	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Rungs: c.rungs, movedPre: c.movedPre}
 	_, a.powerOut = powerPins(params)
 	return a, true
 }

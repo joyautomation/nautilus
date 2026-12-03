@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/nautilus/auth"
 	"github.com/joyautomation/nautilus/camera"
 	"github.com/joyautomation/nautilus/camera/cameratest"
 )
@@ -274,5 +275,33 @@ func TestAViewerMayStopACameraAndMayNotMoveIt(t *testing.T) {
 	// and a person who may not see the camera may not stop it either
 	if code, _ := ptzStop(t, srv, "dome", bearer(toks["jsmith"])); code != http.StatusForbidden {
 		t.Errorf("a person who may not view cameras: %d", code)
+	}
+}
+
+// Under anonymous: viewer (or a role that keeps camera), a request with no
+// credential views a camera but cannot stop it: a stop reaches the device,
+// and a page on another site could send one (auth batch, #1593 review).
+func TestAnAnonymousViewerCannotStopACamera(t *testing.T) {
+	d := cameratest.StartONVIF(t, cameratest.ONVIFOpts{Presets: [][2]string{{"1", "Home"}}})
+	co := &CameraOptions{Cameras: []camera.Camera{{ID: "dome", Label: "Dome", Asset: "A1", Kind: camera.KindONVIF, URL: d.URL(), PTZ: true}},
+		Fetcher: &camera.Fetcher{Secret: func(string) (string, bool) { return "", false }},
+		Lines:   func(c camera.Camera) []string { return []string{"asset " + c.Asset} }}
+	o := Options{}
+	co.Install(&o)
+	st := camSettings()
+	st.Anonymous = auth.Viewer
+	srv, toks, _ := patServerSettings(t, newTestRuntime(t), o, st)
+	cross := func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") }
+	if code, b := ptzStop(t, srv, "dome", cross); code != http.StatusUnauthorized || !strings.Contains(b, "needs a sign-in") {
+		t.Errorf("an anonymous cross-site stop: %d %s", code, b)
+	}
+	if code, b := ptzStop(t, srv, "dome"); code != http.StatusUnauthorized {
+		t.Errorf("an anonymous stop: %d %s", code, b)
+	}
+	if n := len(d.Moves()); n != 0 {
+		t.Errorf("the device was told %d things by anonymous requests: %v", n, d.Moves())
+	}
+	if code, b := ptzStop(t, srv, "dome", bearer(toks["vera"])); code != http.StatusOK {
+		t.Errorf("a signed-in viewer's stop: %d %s", code, b)
 	}
 }

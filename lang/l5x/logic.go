@@ -38,6 +38,11 @@ func LogicOf(f *File) *Logic {
 		if t.Dimensions != "" {
 			shape += "[" + t.Dimensions + "]"
 		}
+		if t.TagType == "Alias" || t.AliasFor != "" {
+			// An alias is its target (#1700): a retarget is a tag
+			// difference, as an alias that became a base tag is.
+			shape = aliasShape + strings.Join(strings.Fields(t.AliasFor), "")
+		}
 		l.Tags[scope+"/"+t.Name] = shape
 	}
 	for _, t := range f.Controller.Tags {
@@ -73,6 +78,18 @@ func LogicOf(f *File) *Logic {
 	return l
 }
 
+// aliasShape starts an alias tag's shape: "alias of Local:1:I.Data.3".
+const aliasShape = "alias of "
+
+// sameShape compares two tag shapes. An alias's target is compared
+// without regard to case, as Logix names are.
+func sameShape(a, b string) bool {
+	if strings.HasPrefix(a, aliasShape) && strings.HasPrefix(b, aliasShape) {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // LogicDiff lists every logic difference between two exports, in the
 // words an engineer needs: which tag, which rung, what each side has.
 // Empty means the same logic.
@@ -86,7 +103,7 @@ func LogicDiff(a, b *Logic) []string {
 			out = append(out, fmt.Sprintf("tag %s (%s): only on the first side", tagLabel(k), av))
 		case !aok:
 			out = append(out, fmt.Sprintf("tag %s (%s): only on the second side", tagLabel(k), bv))
-		case av != bv:
+		case !sameShape(av, bv):
 			out = append(out, fmt.Sprintf("tag %s: %s vs %s", tagLabel(k), av, bv))
 		}
 	}

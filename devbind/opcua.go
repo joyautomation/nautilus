@@ -95,6 +95,15 @@ func (s *Set) WrapOPCUA(name string, d *opcua.Driver, policy, mode string) (*OPC
 		w := &OPCUADriver{Driver: d, st: newStructs([]*device{dev}, d.InputNames())}
 		if len(dev.ports) > 0 {
 			w.ports = newPorts(dev.ports)
+			w.ports.twins = dev.twinStates() // kept declared, never sent (#1550)
+			// The confirmation of a port's image reads the session's own
+			// count, forget and companion (#1545).
+			w.ports.reads, w.ports.forget, w.ports.online = d.Reads, d.ForgetWritten, d.OnlineTagName()
+			// A new session or a gate that opened again (a takeover, a hold
+			// released): what the master holds is unknown, so its ports are
+			// unconfirmed (#1545).
+			epoch := func() uint64 { return d.Sessions() + d.Reopens() }
+			w.ports.session, w.ports.sessionAt = epoch, epoch()
 			w.st.inputs = append(w.st.inputs, w.ports.names()...)
 			w.warnings = append(w.warnings, portWarnings(dev.ports)...)
 		}
@@ -210,6 +219,18 @@ func (w *OPCUADriver) WriteOutputs(vals nio.Values) error {
 		return w.Driver.WriteOutputs(vals)
 	}
 	return w.ports.write(w.Driver, vals)
+}
+
+// OutputsWanted is the driver's own ask (io.OutputsRequester), and also
+// true while a port has something only a push carries (ports.wantsPush):
+// its valid flag one push behind its image, or an image its identity check
+// armed it with between pushes.
+func (w *OPCUADriver) OutputsWanted() bool {
+	own := w.Driver.OutputsWanted()
+	if w.ports == nil {
+		return own
+	}
+	return w.ports.wantsPush() || own
 }
 
 // Warnings are the driver's own, plus each namespace the device is bound

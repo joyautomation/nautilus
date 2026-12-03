@@ -124,7 +124,7 @@ const pageFieldMax = 480
 func pageBody(m escalate.Message) []byte {
 	r := m.Alarm
 	p := pushPayload{
-		Alarm: r.ID, Name: cutUTF8(r.Name, pageFieldMax), State: string(r.State), Priority: fmt.Sprint(r.Priority),
+		Alarm: r.ID, Name: cutUTF8(r.Name, pageFieldMax), State: r.State.String(), Priority: fmt.Sprint(r.Priority),
 		Area: cutUTF8(r.Area, pageFieldMax), AtMs: r.ActiveMs, Level: m.Level, Ack: m.AckURL,
 	}
 	switch {

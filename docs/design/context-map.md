@@ -122,6 +122,12 @@ break one changes this section first and says why.
   (its READ/WRITE channels' sends run on a fenced context, redundancy design §3.4; fence
   imports only `io`).
   It never knows a driver, the server, alarms or the manifest.
+- `internal/stproject` composes a file's prelude from the profiles alone
+  (`devprofile`); the full device types, IO-Link port types included, need
+  `devbind` and the IODD reader, which the runtime must not link. So
+  `stproject.DeviceTypes` is a seam: a func the manifest
+  (`internal/project`, `!js`) sets at init, and stproject falls back to the
+  profiles when it is unset (the playground) or answers no.
 - Alarms import only `lang/ir`, `retain` and each other. `alarm/escalate`
   (escalation policies, on-call rosters and the dispatcher, #715) imports
   only `alarm`: it learns who leads only through the gate function the

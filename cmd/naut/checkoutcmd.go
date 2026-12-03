@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/internal/project"
 )
@@ -42,8 +44,9 @@ own chain, that the seal is in it where the record says, and that the export
 holds exactly the results the file holds for the run. With --fingerprint (the
 key's fingerprint, written down from the controller's Checkout page or
 GET /api/checkout earlier) it checks the key is that one. With --audit (the
-controller's audit journal, or a copy kept off the box) it finds the
-checkout.seal entry that carries this record's hash: the audit journal is a
+controller's audit journal, or a copy kept off the box) it checks that
+journal's own hash chain and finds the checkout.seal entry that carries this
+record's hash in it: the audit journal is a
 second, independently kept place the seal is written, so a record that matches
 a copy of the journal made elsewhere was sealed when it says. It exits 1 on any
 failure. The record is tamper-evident and signed by the controller's key: it
@@ -268,12 +271,48 @@ func checkoutVerify(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
 			return 1
 		}
-		hit, err := findSealAudit(*auditPath, sha)
+		files, err := sealAuditFiles(*auditPath)
 		if err != nil {
 			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "audit: matches the controller's audit entry %s (seq %d, %s, %s)\n", hit.ID, hit.Seq, hit.User, hit.TS)
+		// The seal's entry is looked for only among the entries the chain
+		// check walked (never a torn last line it set aside), and trusted
+		// only when that chain holds: an entry in a journal whose lines were
+		// edited, removed or tacked on proves nothing (#1258).
+		var hit *audit.Entry
+		chain, err := audit.VerifyCopy(files, func(e audit.Entry) {
+			if hit == nil && isSealEntry(e, sha) {
+				hit = &e
+			}
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, "naut checkout verify: FAILED:", err)
+			return 1
+		}
+		if !chain.OK() {
+			fmt.Fprintf(stderr, "naut checkout verify: FAILED: the audit journal's own chain is broken at %v; this copy cannot anchor the seal (naut audit verify on the controller's journal says more)\n", chain.Break)
+			return 1
+		}
+		if chain.Entries == 0 {
+			fmt.Fprintln(stderr, "naut checkout verify: FAILED: the audit journal holds no complete entry")
+			return 1
+		}
+		if hit == nil {
+			fmt.Fprintln(stderr, "naut checkout verify: FAILED: the audit journal has no accepted checkout.seal entry for this record: it is another controller's journal, an older copy that ends before the seal, or the seal was never recorded there")
+			return 1
+		}
+		fmt.Fprintf(stdout, "audit: the seal's entry is in this copy of the journal: %s (seq %d, %s, %s)\n", hit.ID, hit.Seq, hit.User, hit.TS.UTC().Format(time.RFC3339))
+		if chain.Start == "" {
+			fmt.Fprintf(stdout, "audit: the copy's chain holds from the journal's first entry to seq %d, head %s\n", chain.HeadSeq, chain.Head)
+		} else {
+			fmt.Fprintf(stdout, "audit: the copy's chain holds from seq %d to seq %d, head %s\n", chain.FirstSeq, chain.HeadSeq, chain.Head)
+			fmt.Fprintf(stdout, "not checked: what came before seq %d: this copy starts there\n", chain.FirstSeq)
+		}
+		if chain.Torn {
+			fmt.Fprintln(stdout, "note: the copy ends in a partial line, which was not checked and not searched")
+		}
+		fmt.Fprintln(stdout, "not checked: that this copy is the controller's journal (anyone can write a chained file): compare the head above with an anchor kept elsewhere (naut audit verify --anchor postgres) or with the controller's own journal")
 	}
 	if *fp == "" {
 		fmt.Fprintln(stdout, "not checked: that this key is the controller's: compare the fingerprint with one you recorded from the controller (--fingerprint)")
@@ -292,48 +331,27 @@ func sealedPayloadSha(record []byte) (string, error) {
 	return checkout.PayloadSha256(sr.Payload), nil
 }
 
-// sealAuditHit is the audit entry that anchors a seal.
-type sealAuditHit struct {
-	ID   string `json:"id"`
-	Seq  uint64 `json:"seq"`
-	TS   string `json:"ts"`
-	User string `json:"user"`
+// sealAuditFiles is the journal files --audit names: a directory's
+// journal files (audit-YYYYMMDD[-N].jsonl), oldest first, or the one file.
+func sealAuditFiles(where string) ([]string, error) {
+	fi, err := os.Stat(where)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return []string{where}, nil
+	}
+	files, err := audit.JournalFiles(where)
+	if err == nil && len(files) == 0 {
+		err = fmt.Errorf("%s holds no audit journal files (audit-YYYYMMDD.jsonl): give the journal's directory, or one of its files", where)
+	}
+	return files, err
 }
 
-// findSealAudit reads an audit journal (a .jsonl file, or a directory of them)
-// for the accepted checkout.seal entry whose after.sealSha256 is sha.
-func findSealAudit(where, sha string) (sealAuditHit, error) {
-	var files []string
-	if fi, err := os.Stat(where); err != nil {
-		return sealAuditHit{}, err
-	} else if fi.IsDir() {
-		m, _ := filepath.Glob(filepath.Join(where, "*.jsonl"))
-		sort.Strings(m)
-		files = m
-	} else {
-		files = []string{where}
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return sealAuditHit{}, err
-		}
-		for _, line := range bytes.Split(b, []byte("\n")) {
-			var e struct {
-				sealAuditHit
-				Action string `json:"action"`
-				Result string `json:"result"`
-				After  struct {
-					SealSha string `json:"sealSha256"`
-				} `json:"after"`
-			}
-			if len(line) == 0 || json.Unmarshal(line, &e) != nil {
-				continue
-			}
-			if e.Action == "checkout.seal" && e.Result == "ok" && e.After.SealSha == sha {
-				return e.sealAuditHit, nil
-			}
-		}
-	}
-	return sealAuditHit{}, errors.New("the audit journal has no accepted checkout.seal entry for this record: it is another controller's journal, an older copy that ends before the seal, or the seal was never recorded there")
+// isSealEntry reports whether e is the accepted checkout.seal entry whose
+// after.sealSha256 is sha.
+func isSealEntry(e audit.Entry, sha string) bool {
+	after, _ := e.After.(map[string]any)
+	got, _ := after["sealSha256"].(string)
+	return e.Action == "checkout.seal" && e.Result == audit.ResultOK && got == sha
 }

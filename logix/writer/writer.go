@@ -384,7 +384,10 @@ type lowered struct {
 	// literal-indexed element still carries its preset in the tag's data
 	// too: that is its value from download until its first call.
 	computedIdx map[string]bool
-	genNames    map[string]bool
+	// movedPre names the blocks whose PRE a MOVE in the logic writes (a
+	// preset from a variable, a computed index): never a code value.
+	movedPre map[string]bool
+	genNames map[string]bool
 	// types are the UDTs resolved so far (nil: known bad); rawTypes the
 	// TYPE declarations found in the libraries (types.go).
 	types    map[string]*udt
@@ -395,6 +398,9 @@ type lowered struct {
 	// enums are the enumerations the libraries declare, by ir.NameKey
 	// (enum.go): DINT tags, their members integers.
 	enums map[string]*ir.EnumDef
+	// structTypes are the STRUCT types as the compiler resolves them, by
+	// ir.NameKey (enum.go): a UDT's start value comes from here.
+	structTypes map[string]*ir.Type
 	// st marks a Structured Text program: block instances are FBD
 	// structures, TIME is a DINT, and the routine is stLines.
 	st      bool
@@ -436,6 +442,10 @@ type tagDef struct {
 	// 0; an element past the end is zero.
 	Elems  []string
 	Preset int64 // TIMER.PRE / COUNTER.PRE
+	// PresetLit marks Preset as a literal from the call (PT := T#2S), which
+	// lives only in the tag's data: a value the program decides
+	// (CodeValues). A preset a MOVE sets is in the logic instead.
+	PresetLit bool
 	// Presets holds per-element presets for an array of timers or counters
 	// (Dim > 0), keyed by index; elements not present preset to 0.
 	Presets map[int]int64
@@ -713,6 +723,9 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		var init any
 		if external {
 			init, _, _ = ir.Lookup(lw.opts.Inits, v.Name)
+		}
+		if !lw.checkStructInit(v.Name, udt, dim, init, v.Line) {
+			return
 		}
 		lw.addTag(tagDef{Name: v.Name, DataType: udt.Name, Dim: dim, Scope: scope, Line: v.Line, Struct: udt, Init: init})
 	case lw.blockSourceExists(typ):

@@ -686,6 +686,17 @@ UDTs back as the same ST. `naut check --target logix` now passes a
 type-only `.st` library, and `naut test --target logix` reads and writes
 members by dotted path.
 
+A structure's data is where the runtime starts it (#1556): each member at
+its `TYPE`'s declared initial value (`SpeedSP : REAL := 50.0;`), taken
+from the compiler's own resolution (`ir.Zero`, what the runtime seeds),
+with the manifest's `init:` over it member by member (a list for an array
+member or an array tag). This holds for a controller tag, a program
+variable, an array of the type, a nested member and a block's local. Until
+#1556 every member the `init:` did not name was written as zero. A value
+the writer cannot spell is refused, naming the tag and the member. A test
+compares every STRUCT `TYPE` in the repository's corpus with the
+simulator's start values.
+
 Measured on ECHO1 with the `udt` conformance project (two types, one
 nested; a coil on a member, a compare on a numeric member, a contact two
 levels down): SDK import and build in 38 s, download verified, **2 of 2
@@ -1803,6 +1814,25 @@ The rule:
   changed one must take effect. The accumulator and status bits are kept.
   (An ST timer is an `FBD_TIMER` whose PRE the routine assigns every scan;
   kept whole.)
+- **an AOI instance whose local TIMER/COUNTER presets changed** (#1699):
+  a literal preset in a block's body is the local's `DefaultData`, and
+  each instance holds its own copy in its data, so keeping the data kept
+  the old preset (seen on Echo: `T#5S` → `T#2S`, the instance still 5000).
+  The upload's Decorated form of an instance lists its parameters only;
+  the locals are in the packed L5K form alone. So the instance keeps its
+  Decorated data: its parameters are the controller's, its locals start
+  at the new definition (accumulators included). Presets are compared as
+  numbers, a nested AOI's locals included; other local initial values are
+  not compared. Reported as "parameters kept, locals start at the new
+  definition (Delay's local t1.PRE 5000 → 2000)". No Decorated form, or
+  one naming a local: reset whole, reported. Echo (v38 emulator, two
+  lab runs) accepted a Decorated-only instance without a warning, its
+  locals at the new defaults, a nested AOI's too; that is the evidence
+  for the form. A local array of timers or counters compares element by
+  element (`ts[1].PRE 7000 → 9000`); its default is written as an Array
+  of structures, as a tag's is (the writer once wrote one structure,
+  which Studio refused to import, so such a block could not be
+  deployed).
 - **reset, with the reason reported:** type, dimensions or definition
   changed; constant in the project; no data in the upload.
 - **new:** only in the project, at its initial value. **Dropped:** only on

@@ -333,7 +333,7 @@ who hold the **`ptz`** permission: the operator role and up, whole-controller (n
 scoped to an area), and **elevated** like the other writes that change something
 physical. A browser sign-in is asked for its password once; every move inside the
 elevation window (`auth.elevation`, 15 minutes by default) then goes straight
-through. A person who may not view cameras may not move them either.
+through. A person who may not view cameras may not move them either. A request with no credential (`auth.anonymous: viewer`) only views: it cannot stop a camera, which needs a sign-in.
 
 A held button moves the camera and letting go stops it; a key press is a short nudge;
 the pad also lists the device's own presets. A move lasts at most ten seconds: the
