@@ -46,6 +46,7 @@ import {
   enumText,
   enumValueName,
   flattenMetaTypes,
+  metaTagTypes,
   isEnum,
   typedEnumPick,
   typeFor,
@@ -131,6 +132,9 @@ export class LiveValues implements vscode.Disposable {
   // and again when the frame's set of names changes (an online edit can
   // add an enumerated local). metaNames is the name count it was read at.
   private types: FlatTypes = {};
+  // The /api/meta tags and locals that have a type, as the controller
+  // spells them (metaTagTypes): live instance candidates for the picker.
+  private liveTagTypes: { name: string; type: string }[] = [];
   private metaNames = -1;
   private metaAt = 0;
   private readonly valuesChanged = new vscode.EventEmitter<void>();
@@ -673,7 +677,15 @@ export class LiveValues implements vscode.Disposable {
     try {
       const res = await apiFetch(this.runtimeUrl() + "/api/meta", { signal: AbortSignal.timeout(3000) });
       if (!res.ok) return;
-      this.types = flattenMetaTypes(await res.json());
+      const meta: unknown = await res.json();
+      this.types = flattenMetaTypes(meta);
+      // The controller's own typed tags are live instance candidates; when
+      // they change, the picker's list is rebuilt now, not in 5 s.
+      const live = metaTagTypes(meta);
+      if (JSON.stringify(live) !== JSON.stringify(this.liveTagTypes)) {
+        this.liveTagTypes = live;
+        void this.ensureCandidates(true);
+      }
       this.metaNames = this.lastTags.length + this.lastLocals.length;
       this.scheduleRender();
       this.valuesChanged.fire();
@@ -985,7 +997,7 @@ export class LiveValues implements vscode.Disposable {
       } catch {
         continue;
       }
-      const tags = await projectTagTypes(root);
+      const tags = [...(await projectTagTypes(root)), ...this.liveTagTypes];
       for (const type of types) {
         const key = type.toLowerCase();
         const found = findInstances(sources, type, tags);

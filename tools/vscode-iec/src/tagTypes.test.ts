@@ -151,3 +151,30 @@ test("parseTypedWrite: the Set/Force box by the target's type — a quoted STRIN
   assert.equal(isStringType({ t: "WSTRING" }), true);
   assert.equal(isStringType({ t: "Mode", e: [] }), false);
 });
+
+// `naut logix serve` names an Add-On Instruction instance by its AOI on
+// /api/meta; the picker offers the controller's instances from there, in
+// the controller's spelling (names made up).
+test("metaTagTypes: typed tags and locals, controller spelling, untyped skipped", () => {
+  const { metaTagTypes } = require("./tagTypes");
+  const { findInstances } = require("./scan");
+  const meta = {
+    tags: {
+      Lift_AI1: { type: "Analog_Input" },
+      MainProgram_Lift_AI2: { type: "Analog_Input" },
+      Speed: { desc: "no type" },
+      Flow: { type: "REAL" },
+    },
+    locals: { Debounce: { type: "TON" } },
+  };
+  const live = metaTagTypes(meta);
+  assert.deepEqual(live, [
+    { name: "Lift_AI1", type: "Analog_Input" },
+    { name: "MainProgram_Lift_AI2", type: "Analog_Input" },
+    { name: "Flow", type: "REAL" },
+    { name: "Debounce", type: "TON" },
+  ]);
+  assert.deepEqual(findInstances("", "Analog_Input", live), ["Lift_AI1", "MainProgram_Lift_AI2"]);
+  assert.deepEqual(metaTagTypes(undefined), []);
+  assert.deepEqual(metaTagTypes({ tags: "nope" }), []);
+});

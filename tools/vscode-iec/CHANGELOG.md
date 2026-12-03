@@ -23,6 +23,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   (`North.Inner`), or not at all when that block has none. A tag the
   manifest or a tag file types as the block (a global instance) is offered
   too.
+- Against `naut logix serve`, the instance picker lists the controller's
+  own Add-On Instruction instances, controller- and program-scoped
+  (`MainProgram_Pump_AI`), straight from the controller: serve now reports
+  each struct tag's type on `/api/meta`, so no project file has to type
+  them. Needs a naut with this release.
+- A nested `(* … (* … *) … *)` comment no longer ends at its first `*)`
+  when the picker reads declarations.
 - The picker's chip in a ladder FUNCTION_BLOCK's heading leads the heading:
   after the parameter list it sat off-screen on a block with a few dozen
   parameters.

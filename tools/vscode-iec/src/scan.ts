@@ -219,9 +219,25 @@ export function stripComments(text: string): string {
       const stop = end === -1 ? text.length : end + 1;
       out += text.slice(i, stop);
       i = stop;
-    } else if (two === "(*" || two === "/*") {
-      const close = two === "(*" ? "*)" : "*/";
-      const end = text.indexOf(close, i + 2);
+    } else if (two === "(*") {
+      // (* *) nests (#1649): "(* a (* b *) c *)" is one comment.
+      let depth = 1;
+      let j = i + 2;
+      while (j < text.length && depth > 0) {
+        const p = text.slice(j, j + 2);
+        if (p === "(*") {
+          depth++;
+          j += 2;
+        } else if (p === "*)") {
+          depth--;
+          j += 2;
+        } else j++;
+      }
+      out += text.slice(i, j).replace(/[^\n]/g, " ");
+      i = j;
+    } else if (two === "/*") {
+      // /* */ does not nest: the first */ closes it.
+      const end = text.indexOf("*/", i + 2);
       const stop = end === -1 ? text.length : end + 2;
       out += text.slice(i, stop).replace(/[^\n]/g, " ");
       i = stop;

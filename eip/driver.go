@@ -385,6 +385,29 @@ func (d *Driver) InputNames() []string {
 	return out
 }
 
+// TagTypes reports the structure type of every struct tag the driver
+// delivers (and every array of structures), keyed by its nautilus tag
+// name, for /api/meta: a server fronting a controller has no program to
+// declare them (server.Fronted). A UDT or Add-On Instruction instance is
+// named by its controller type, so a client can tell which tags are
+// instances of which block. Elementary tags are left out. The types are
+// the ones the driver decodes with; reading members is unchanged.
+func (d *Driver) TagTypes() map[string]*ir.Type {
+	out := map[string]*ir.Type{}
+	for _, b := range d.manifest.Tags {
+		sd, ok := d.defs[b.Type]
+		if !ok {
+			continue
+		}
+		t := &ir.Type{Kind: ir.TypeStruct, Struct: sd}
+		if b.ArrayLen > 0 {
+			t = &ir.Type{Kind: ir.TypeArray, Elem: t, ArrLen: b.ArrayLen}
+		}
+		out[b.Name] = t
+	}
+	return out
+}
+
 // InputType names the IEC type an input delivers — for a manifest tag with
 // no type: that no program declares, so it can still start at the zero of
 // the right type (runtime.TagDef.DriverType). An elementary Logix type is
