@@ -295,23 +295,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		w(`<Data Format="Decorated">`)
 		switch {
 		case (t.DataType == "TIMER" || t.DataType == "COUNTER") && t.Dim > 0:
-			w(`<Array DataType="%s" Dimensions="%d">`, t.DataType, t.Dim)
-			for i := 0; i < t.Dim; i++ {
-				w(`<Element Index="[%d]">`, i)
-				w(`<Structure DataType="%s">`, t.DataType)
-				w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Presets[i])
-				w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
-				members := []string{"EN", "TT", "DN"}
-				if t.DataType == "COUNTER" {
-					members = []string{"CU", "CD", "DN", "OV", "UN"}
-				}
-				for _, m := range members {
-					w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
-				}
-				w(`</Structure>`)
-				w(`</Element>`)
-			}
-			w(`</Array>`)
+			blockArray(t, w)
 		case t.DataType == "TIMER":
 			w(`<Structure DataType="TIMER">`)
 			w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
@@ -799,6 +783,11 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	w(`</DefaultData>`)
 	w(`<DefaultData Format="Decorated">`)
 	switch {
+	case (t.DataType == "TIMER" || t.DataType == "COUNTER") && t.Dim > 0:
+		// An array of them: one element each, as a tag's (#1699: a single
+		// structure here read as one preset against the controller's
+		// array of them).
+		blockArray(t, w)
 	case t.DataType == "TIMER":
 		w(`<Structure DataType="TIMER">`)
 		w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
@@ -830,6 +819,28 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	}
 	w(`</DefaultData>`)
 	w(`</LocalTag>`)
+}
+
+// blockArray writes an array of TIMER or COUNTER as Decorated data: each
+// element's preset, its accumulator and status bits at zero.
+func blockArray(t tagDef, w func(string, ...any)) {
+	w(`<Array DataType="%s" Dimensions="%d">`, t.DataType, t.Dim)
+	for i := 0; i < t.Dim; i++ {
+		w(`<Element Index="[%d]">`, i)
+		w(`<Structure DataType="%s">`, t.DataType)
+		w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Presets[i])
+		w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
+		members := []string{"EN", "TT", "DN"}
+		if t.DataType == "COUNTER" {
+			members = []string{"CU", "CD", "DN", "OV", "UN"}
+		}
+		for _, m := range members {
+			w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
+		}
+		w(`</Structure>`)
+		w(`</Element>`)
+	}
+	w(`</Array>`)
 }
 
 // lowerAny lowers a program in whichever language its path says.

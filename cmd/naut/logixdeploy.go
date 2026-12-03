@@ -41,10 +41,13 @@ through logixd, and then — on request — puts it on the controller:
                scope, type and dimensions are unchanged (a structure's or
                Add-On Instruction's definition too) and that is not a
                constant. A TIMER's or COUNTER's preset comes from the
-               project; its accumulator is kept. New tags and changed ones
-               start at the project's values, and each changed one is
-               reported. --reset-values starts every tag at the project's
-               value instead.
+               project; its accumulator is kept. An Add-On Instruction
+               instance whose body's literal timer or counter presets
+               changed keeps its parameters, and its locals start at the
+               new definition (accumulators included). New tags and
+               changed ones start at the project's values, and each
+               changed one is reported. --reset-values starts every tag
+               at the project's value instead.
 
 Every path ends with a verification: the controller's program is uploaded
 again and its logic compared with what was sent (naut logix drift --logic).
