@@ -195,6 +195,7 @@ type Parameter struct {
 	DataType    string
 	Dimension   int
 	Usage       string // "Input" | "Output" | "InOut"
+	TagType     string // "Base" | "Alias" (an alias of a local tag)
 	Required    bool
 	Visible     bool
 	Description string
@@ -553,6 +554,7 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 					DataType:  attr(se, "DataType"),
 					Dimension: atoi(attr(se, "Dimension")),
 					Usage:     attr(se, "Usage"),
+					TagType:   attr(se, "TagType"),
 					Required:  attr(se, "Required") == "true",
 					Visible:   attr(se, "Visible") == "true",
 				}

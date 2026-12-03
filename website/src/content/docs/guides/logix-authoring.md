@@ -332,6 +332,12 @@ starts at it: a stored setting (an Add-On Instruction's configuration, a
 TONR's PRE, a latch that is set) becomes the declaration's structured
 initializer, `StartDelay : TON := (PT := T#5S);`, and the call leaves the
 pin out, so the instance keeps it as Logix does.
+An Add-On Instruction's output starts at its stored value only where
+that value is state: an output its logic writes on every run before
+reading it (a clock's date, an `OTE`), in a routine that runs every scan
+with no feedback wire reading it, is a snapshot of the day the project
+was saved, and is left out. A latch, a write under a condition, or an
+output the import cannot judge keeps its stored value.
 Elements that data flow leaves free run left to right, as Logix runs them.
 The routine keeps Studio's drawing: a `(* @layout relative` block puts
 every element at its sheet's coordinates, so the FBD editor shows each
