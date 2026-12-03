@@ -130,7 +130,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	c := f.Controller
 	p := &Project{Files: map[string][]byte{}}
 	im := &importer{file: f, opts: opts, proj: p, aois: map[string]*l5x.AddOnInstruction{}, ctrl: map[string]*l5x.Tag{},
-		moved: map[string]bool{}, external: map[string]bool{},
+		moved: map[string]bool{}, external: map[string]bool{}, aoiDeclared: map[string]bool{},
 		msgs: map[*l5x.Tag]*msgInfo{}, chanByKey: map[string]string{}, msgExtras: map[string]msgExtra{},
 		extraOwner: map[string]*l5x.Tag{}, timerRun: timersRun(f)}
 	for _, a := range c.AOIs {
@@ -218,6 +218,20 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			// init: it would never be seeded (a typed input no driver
 			// delivers is not), so the first rung reading it would fault
 			// the scan "undefined tag" on every scan (#774).
+			if a := im.aois[strings.ToLower(src.DataType)]; a != nil && t.Type == l5x.Ident(a.Name) {
+				// The instance's configuration: what differs from the
+				// parameters' defaults, as the writer's init: reads it.
+				// A tag holds a block instance only as role: state.
+				t.Role = "state"
+				_, _, vals := aoiCarried(a, src.Value, im, false)
+				if len(vals) > 0 {
+					init := map[string]any{}
+					for k, v := range vals {
+						init[k] = v
+					}
+					t.Init = init
+				}
+			}
 			if t.Init == nil && strings.HasPrefix(t.Type, "ARRAY") {
 				var lost bool
 				t.Init, lost = arrayInit(src.Value, src.DataType)
@@ -340,8 +354,16 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 			return ""
 		}
 	}
-	if im.aois[strings.ToLower(dtype)] != nil {
-		return "" // a block instance, never a tag
+	if a := im.aois[strings.ToLower(dtype)]; a != nil {
+		// A controller-scoped Add-On Instruction instance no program
+		// declares: a global instance. The tag file types it, and its
+		// init: (importTags) gives its configuration. One a program
+		// declares (a rung calls it) stays as it was: the program's
+		// declaration is the instance.
+		if t.Dimensions != "" || t.AliasFor != "" || im.aoiDeclared[strings.ToLower(t.Name)] {
+			return ""
+		}
+		return l5x.Ident(a.Name)
 	}
 	typ, ok := im.typeText(dtype, dims)
 	if !ok {
@@ -522,6 +544,10 @@ type importer struct {
 	// written collects controller tags the imported logic drives, for
 	// the tag file's roles.
 	written map[string]bool
+	// aoiDeclared are the controller-scoped Add-On Instruction instances
+	// some program declares (a rung calls it, or reads its members): the
+	// program owns the instance, so the tag file does not type it too.
+	aoiDeclared map[string]bool
 	// moved are controller tags declared as block instances in a program
 	// (program-scoped in nautilus); external are controller tags some
 	// program declares VAR_EXTERNAL. A moved tag nothing names as a tag

@@ -796,6 +796,15 @@ func (im *importer) allRoutines() []*l5x.Routine {
 // milliseconds given to a TIME pin. A backing tag the export gives no
 // values for, or a value with no literal of that type, is refused.
 func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
+	return fl.storedInitVs(backing, pin, typ, what, "")
+}
+
+// storedInitVs is storedInit for a pin whose declaration carries the
+// default def (an Add-On Instruction parameter's := literal, "" when it
+// has none): an instance starts at def, so the stored value is carried
+// only where it differs, and a stored zero against a non-zero default is
+// an explicit zero (see carryStored).
+func (fl *fbdLowering) storedInitVs(backing, pin, typ, what, def string) string {
 	f := fl.rt.sc.lookup(backing)
 	if f == nil || f.tag == nil {
 		fl.refuse("%s %s: the export has no backing tag to read its stored values from", what, backing)
@@ -808,11 +817,11 @@ func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
 		if !strings.EqualFold(k, pin) {
 			continue
 		}
-		lit, zero, ok := initLiteral(v, typ)
+		lit, carry, ok := carryStored(v, typ, def)
 		if !ok {
 			fl.refuse("%s %s: pin %s holds a stored value (%v) with no %s literal", what, backing, pin, v, typ)
 		}
-		if zero {
+		if !carry {
 			return ""
 		}
 		return lit
@@ -820,6 +829,37 @@ func (fl *fbdLowering) storedInit(backing, pin, typ, what string) string {
 	// A member the export does not list (a structure or array parameter)
 	// starts at the type's default, as the export's own would.
 	return ""
+}
+
+// carryStored spells a stored value as a literal of typ and says whether
+// an instance must carry it: when the declaration has no default (def
+// ""), unless it is the type's zero; when it has one, unless it is that
+// default. A stored zero against a non-zero default is carried (as an
+// explicit 0), since leaving it out would start the instance at the
+// default.
+func carryStored(v any, typ, def string) (lit string, carry, ok bool) {
+	lit, zero, ok := initLiteral(v, typ)
+	if !ok {
+		return "", false, false
+	}
+	if def == "" {
+		return lit, !zero, true
+	}
+	return lit, lit != def, true
+}
+
+// paramDefault is the literal an Add-On Instruction parameter's default
+// gives its declaration (`Raw : DINT := 27648`), "" when it has none, is
+// zero, or is not a scalar with a literal.
+func paramDefault(pr *l5x.Parameter) string {
+	if pr.Default == nil || pr.Dimension > 0 {
+		return ""
+	}
+	lit, zero, ok := initLiteral(pr.Default, pr.DataType)
+	if !ok || zero {
+		return ""
+	}
+	return lit
 }
 
 // initLiteral spells a decoded stored value as a literal of typ, and says
@@ -1122,7 +1162,7 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 				if pr.Usage == "InOut" {
 					fl.refuse("%s %s: InOut %s is not wired", a.Name, el.Operand, pr.Name)
 				}
-				if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" {
+				if lit := fl.storedInitVs(el.Operand, pr.Name, pr.DataType, a.Name, paramDefault(pr)); lit != "" {
 					inits[l5x.Ident(pr.Name)] = lit
 				}
 				order = append(order, l5x.Ident(pr.Name))
@@ -1148,7 +1188,7 @@ func (fl *fbdLowering) aoi(el *l5x.FBDElement, wires []l5x.FBDWire, byID map[str
 		if _, ok := fl.rt.im.typeText(pr.DataType, dimText(pr.Dimension)); !ok || pr.Dimension > 0 {
 			continue
 		}
-		if lit := fl.storedInit(el.Operand, pr.Name, pr.DataType, a.Name); lit != "" && !fl.snapshot(a, el, pr.Name) {
+		if lit := fl.storedInitVs(el.Operand, pr.Name, pr.DataType, a.Name, paramDefault(&pr)); lit != "" && !fl.snapshot(a, el, pr.Name) {
 			inits[l5x.Ident(pr.Name)] = lit
 		}
 		order = append(order, l5x.Ident(pr.Name))

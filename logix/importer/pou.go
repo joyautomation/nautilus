@@ -140,6 +140,49 @@ func (p *pou) declare(d decl) {
 	p.decls = append(p.decls, &dd)
 }
 
+type declGroup struct {
+	sec   string
+	decls []*decl
+}
+
+// sections groups the declarations into the VAR blocks a POU writes. A
+// program's sit in sectionOrder. An Add-On Instruction's parameters keep
+// their DEFINITION order, a block re-opened wherever the usage changes
+// (VAR_INPUT, VAR_OUTPUT, VAR_INPUT again): an instance's data is
+// positional in Logix, so the order the export gave is the order a
+// download must give back.
+func (p *pou) sections() []declGroup {
+	var out []declGroup
+	isParam := func(s string) bool { return s == "VAR_INPUT" || s == "VAR_OUTPUT" || s == "VAR_IN_OUT" }
+	if p.kind == "FUNCTION_BLOCK" {
+		for _, d := range p.decls {
+			if !isParam(d.Section) {
+				continue
+			}
+			if n := len(out); n > 0 && out[n-1].sec == d.Section {
+				out[n-1].decls = append(out[n-1].decls, d)
+			} else {
+				out = append(out, declGroup{sec: d.Section, decls: []*decl{d}})
+			}
+		}
+	}
+	for _, sec := range sectionOrder {
+		if p.kind == "FUNCTION_BLOCK" && isParam(sec) {
+			continue
+		}
+		var ds []*decl
+		for _, d := range p.decls {
+			if d.Section == sec {
+				ds = append(ds, d)
+			}
+		}
+		if len(ds) > 0 {
+			out = append(out, declGroup{sec: sec, decls: ds})
+		}
+	}
+	return out
+}
+
 var sectionOrder = []string{"VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR_EXTERNAL", "VAR"}
 
 // ldPragma is the first line of every ladder file the import writes: an
@@ -181,16 +224,8 @@ func (p *pou) writeHeader(b *strings.Builder) {
 		}
 		b.WriteString(" *)\n")
 	}
-	for _, sec := range sectionOrder {
-		var ds []*decl
-		for _, d := range p.decls {
-			if d.Section == sec {
-				ds = append(ds, d)
-			}
-		}
-		if len(ds) == 0 {
-			continue
-		}
+	for _, g := range p.sections() {
+		sec, ds := g.sec, g.decls
 		if sec == "VAR_EXTERNAL" {
 			sort.Slice(ds, func(i, j int) bool { return strings.ToLower(ds[i].Name) < strings.ToLower(ds[j].Name) })
 		}
@@ -471,7 +506,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Comment: firstLine(pr.Description)})
+		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description)})
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
@@ -623,19 +658,14 @@ func (p *pou) stSource(text string) []byte {
 	if !p.complete {
 		b.WriteString("(* It names a tag the import could not carry (the import's report says\n   which and why): this program is NOT deployable until that is resolved. *)\n")
 	}
-	for _, sec := range sectionOrder {
-		var ds []*decl
-		for _, d := range p.decls {
-			if d.Section == sec {
-				ds = append(ds, d)
+	for _, g := range p.sections() {
+		fmt.Fprintf(&b, "%s\n", g.sec)
+		for _, d := range g.decls {
+			fmt.Fprintf(&b, "    %s : %s", d.Name, d.Type)
+			if d.Init != "" {
+				fmt.Fprintf(&b, " := %s", d.Init)
 			}
-		}
-		if len(ds) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "%s\n", sec)
-		for _, d := range ds {
-			fmt.Fprintf(&b, "    %s : %s;\n", d.Name, d.Type)
+			b.WriteString(";\n")
 		}
 		b.WriteString("END_VAR\n")
 	}
@@ -766,6 +796,14 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
+		if f.ext && f.tag != nil {
+			im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
+		}
+		// An FBD routine initializes its instances where it lowers the
+		// call (it knows which pins a wire feeds); the others from here.
+		if f.tag != nil && sc.routine != nil && sc.routine.Type != "FBD" {
+			d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL")
+		}
 		p.declare(d)
 		return true
 	}
@@ -783,6 +821,60 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 	}
 	p.declare(d)
 	return true
+}
+
+// aoiInstanceInit is the initializer an Add-On Instruction instance gets
+// from the export's stored values: `(Gain := 3, Raw := 0)`, every
+// parameter whose stored value differs from the parameter's default (a
+// stored 0 against a default of 27648 is carried as 0), in definition
+// order. Left out: Required inputs and InOuts (a call binds them), and
+// every input when inputsBound (a ladder call lists them all),
+// EnableIn/EnableOut, array and non-scalar parameters, and outputs the
+// body overwrites on every run (a snapshot, aoisnap.go). "" when nothing
+// differs or the export stores no values.
+func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool) string {
+	order, lits, _ := aoiCarried(a, value, im, inputsBound)
+	return initList(order, lits)
+}
+
+// aoiCarried is the parameters aoiInstanceInit carries, in order, as
+// literals and as the export's own values (a tag file's init: takes values).
+func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool) (order []string, lits map[string]string, vals map[string]any) {
+	m, ok := value.(map[string]any)
+	if !ok {
+		return nil, nil, nil
+	}
+	if im.snaps == nil {
+		im.snaps = map[*l5x.AddOnInstruction]map[string]bool{}
+	}
+	if _, ok := im.snaps[a]; !ok {
+		im.snaps[a] = snapshotOutputs(a)
+	}
+	lits, vals = map[string]string{}, map[string]any{}
+	for i := range a.Parameters {
+		pr := &a.Parameters[i]
+		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") ||
+			pr.Required || pr.Usage == "InOut" || pr.Dimension > 0 || (inputsBound && pr.Usage == "Input") {
+			continue
+		}
+		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] {
+			continue
+		}
+		if _, ok := im.typeText(pr.DataType, ""); !ok {
+			continue
+		}
+		for k, v := range m {
+			if !strings.EqualFold(k, pr.Name) {
+				continue
+			}
+			if lit, carry, ok := carryStored(v, pr.DataType, paramDefault(pr)); ok && carry {
+				name := l5x.Ident(pr.Name)
+				lits[name], vals[name] = lit, v
+				order = append(order, name)
+			}
+		}
+	}
+	return order, lits, vals
 }
 
 // movedComment heads the declaration of a controller-scoped block
