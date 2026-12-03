@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# prom-sim.sh — run the foreign Prometheus stack the prom-sim CI job runs,
+# prom-sim.sh — run the foreign Prometheus stack the foreign-stacks CI job runs,
 # on a laptop, so `go test ./prom/ -run TestForeign` has something to talk
 # to: a REAL node_exporter release binary, not a fixture.
 #

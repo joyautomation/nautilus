@@ -341,7 +341,7 @@ the driver that was already on the branch: a foreign-implementation test —
 `modbus/testdata/sim/pymodbus_sim.py` (pymodbus 3.15, four units, every
 format in both orders, an absent range that answers exception 0x02) driven
 by `modbus/foreign_test.go` (gated on `NAUTILUS_MODBUS_SIM`, plus
-`NAUTILUS_MODBUS_SIM_SLOW` for the latency case) as the `modbus-sim` CI job;
+`NAUTILUS_MODBUS_SIM_SLOW` for the latency case) as the `foreign-stacks` CI job;
 `scripts/modbus-sim.sh` runs the same on a laptop. It found one real driver
 gap: a request timeout re-dialed immediately with no backoff (only a failed
 dial backed off), and a connected-but-silent device's tags read Good — now
