@@ -248,11 +248,13 @@ claims:
     claim: >-
       `naut logix drift` compares the controller with the repo file and exits
       1 on a mismatch, so it works as a CI gate; it requests the same export
-      kind (detailed or basic) as the repo file.
+      kind (detailed or basic) as the repo file. With --logic, an alias
+      tag's target is compared too.
     source: "#online-edits"
     tests:
       - go ./cmd/naut TestLogixDriftAsksForTheRepoFilesExportKind
       - go ./cmd/naut TestLogixDriftExitsOneOnAMismatch
+      - go ./lang/l5x TestLogicDiffSeesAnAliasRetarget
     note: >-
       Against a fake agent standing in for the controller's upload: drift
       uploads from the given comm path, exits 0 with "no drift" when the
