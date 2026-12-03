@@ -145,6 +145,10 @@ type Report struct {
 	Same           bool
 	TagsChanged    bool
 	RoutineMissing bool
+	// CodeDiffs are the project's code values (a literal preset, a
+	// MESSAGE's parameters) that the controller does not hold, one
+	// sentence each (codevalues.go): an online edit cannot change them.
+	CodeDiffs []string
 	// Applied is what was done to the controller, BuildOnly for nothing.
 	Applied               Mode
 	ModeBefore, ModeAfter string
@@ -172,15 +176,26 @@ func (e *DiagError) Error() string {
 // NeedsDownloadError says an online edit was asked for but the change
 // needs a download.
 type NeedsDownloadError struct {
+	// Diffs are the tag-set differences.
 	Diffs          []string
 	RoutineMissing bool
+	// Values are the code values the controller does not hold, one
+	// sentence each (codevalues.go).
+	Values []string
 }
 
 func (e *NeedsDownloadError) Error() string {
 	if e.RoutineMissing {
 		return "the controller does not run this program's routine yet: a download is needed"
 	}
-	return fmt.Sprintf("the tag set changed (%d difference(s)); an online edit cannot create or retype tags, so a download is needed", len(e.Diffs))
+	var parts []string
+	if len(e.Diffs) > 0 {
+		parts = append(parts, fmt.Sprintf("the tag set changed (%d difference(s)); an online edit cannot create or retype tags, so a download is needed", len(e.Diffs)))
+	}
+	if len(e.Values) > 0 {
+		parts = append(parts, fmt.Sprintf("%d value(s) the program decides differ from the controller's, and an online edit never changes a value, so a download is needed: %s", len(e.Values), strings.TrimSuffix(strings.Join(e.Values, " "), ".")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // VerifyError says the controller does not run what was sent.
@@ -488,7 +503,12 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	want := l5x.LogicOf(gen)
 	have := l5x.LogicOf(before)
 	rep.Diffs = l5x.LogicDiff(have, want)
-	rep.Same = len(rep.Diffs) == 0
+	code, err := writer.CodeValues("program."+langOf(t), src, wopts)
+	if err != nil {
+		return done(err)
+	}
+	rep.CodeDiffs = codeValueDiffs(code, before)
+	rep.Same = len(rep.Diffs) == 0 && len(rep.CodeDiffs) == 0
 	for _, d := range rep.Diffs {
 		// A tag difference, or any difference in an Add-On Instruction,
 		// is structural: an online rung edit cannot carry it.
@@ -505,14 +525,24 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		logf("the controller has no %s/%s: a download is needed", rep.Program, rep.Routine)
 	case rep.TagsChanged:
 		logf("%d difference(s); the tag set changed, so this needs a download", len(rep.Diffs))
-	default:
+	case len(rep.CodeDiffs) == 0:
 		logf("%d logic difference(s); this can go as an online edit", len(rep.Diffs))
+	}
+	if len(rep.CodeDiffs) > 0 && !rep.RoutineMissing {
+		logf("%d value(s) the program decides differ from the controller's, so this needs a download:", len(rep.CodeDiffs))
+		for _, d := range rep.CodeDiffs {
+			logf("  %s", d)
+		}
 	}
 	if o.Mode == BuildOnly || (rep.Same && o.Mode == Online) {
 		return done(nil)
 	}
-	if o.Mode == Online && (rep.TagsChanged || rep.RoutineMissing) {
-		return done(&NeedsDownloadError{Diffs: rep.Diffs, RoutineMissing: rep.RoutineMissing})
+	if o.Mode == Online && (rep.TagsChanged || rep.RoutineMissing || len(rep.CodeDiffs) > 0) {
+		nd := &NeedsDownloadError{RoutineMissing: rep.RoutineMissing, Values: rep.CodeDiffs}
+		if rep.TagsChanged {
+			nd.Diffs = rep.Diffs
+		}
+		return done(nd)
 	}
 
 	// 4. Verify, after the write: on the write's context, and a failure
@@ -577,6 +607,12 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			// The SDK's word that the import did not take (a rung that
 			// does not verify, say): nothing changed.
 			return done(err)
+		}
+		if err := checkImport(step, evs); err != nil {
+			// The routine went in; its import log says something did not
+			// (a tag's data, an error): in doubt, as on the session path.
+			_, _ = s.GoOffline(context.Background())
+			return done(&OutcomeUnknownError{Step: step, Err: err})
 		}
 		after, merr := s.Mode(wctx)
 		modeUnread(rep, merr, false, logf)

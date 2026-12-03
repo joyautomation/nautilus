@@ -498,7 +498,16 @@ and build it, and then:
   finalizes them, leaving the controller in its mode. It is refused when
   the tag set changed, because an online edit cannot create tags. It never
   writes a value: what it sends names the tags without their initial
-  values, so every tag keeps the value the controller holds;
+  values, so every tag keeps the value the controller holds. So it is
+  also refused when a value the program decides differs from the
+  controller's: a ladder timer's or counter's literal preset
+  (`PT := T#5S`, `PV := 3`) or a READ/WRITE's message parameters, which
+  live in the tag, not in the rung, and a literal preset inside a ladder
+  function block (an Add-On Instruction's definition, which no online
+  edit changes). That includes a preset an operator
+  tuned from an HMI: the refusal names both values, and you either put
+  the controller's value in the source or download. (A preset in ST, or
+  one from a variable, is in the logic and goes online as usual.)
 - with `--download --yes`, downloads the project. **That stops the
   controller.** The controller must be in Program mode already, or pass
   `--program-mode`. Tag values are kept (below); `--reset-values` starts
@@ -569,7 +578,14 @@ palette:
   mode. It sends the open buffer, unsaved edits included. The first edit
   after the server starts opens an online session (upload, open, go
   online: about a minute); every edit after that is a rung import and a
-  verification, about two seconds. **nautilus: Download Program to
+  verification, about two seconds. The presets and message parameters
+  it compares are the controller's as of that upload. It reads the
+  controller again (about a minute) before refusing an edit over one, and
+  before comparing a preset that logic on the controller sets with a
+  MOVE (a preset from a variable, which an earlier edit may have added or
+  removed); a plain edit stays at about two seconds. A preset changed
+  from an HMI during the session is seen when the session reads the
+  controller again. **nautilus: Download Program to
   Controller** does the same thing on a Logix server.
 - **nautilus: Download Project to Logix Controller** (in the title bar's
   `…` menu). The same as `naut logix deploy --download --yes`. A modal
