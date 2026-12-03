@@ -1024,6 +1024,8 @@ var table = []mutation{
 	{"image_instance_any_writer", []string{"TestImageCarriesAnInstanceWithItsCallersFrame"}},
 	{"commit_over_replaced_instance", []string{"TestCallerCommitKeepsAReplacedInstance"}},
 	{"preload_instance_seed_shown", []string{"TestGlobalInstanceRetainedAcrossARestart"}},
+	{"instance_reader_gets_live", []string{"TestEveryStoreReaderGetsACopyOfAnInstance", "TestAnInstanceReadStaysAsRead"}},
+	{"instance_change_by_pointer", []string{"TestCallerTakesANonCallersInputByGeneration"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1593,6 +1595,8 @@ var rowPkgs = map[string][]string{
 	"image_instance_any_writer":          {"./runtime"},
 	"commit_over_replaced_instance":      {"./runtime"},
 	"preload_instance_seed_shown":        {"./runtime"},
+	"instance_reader_gets_live":          {"./runtime"},
+	"instance_change_by_pointer":         {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

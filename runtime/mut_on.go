@@ -76,6 +76,8 @@ import "os"
 //   - image_instance_any_writer: a program that writes only an input of a global instance carries it in its image section, so a later copy can win over the caller's (#1661).
 //   - commit_over_replaced_instance: a caller's commit publishes its step over a global instance replaced whole under its scan (a takeover's reset or install) (#1661).
 //   - preload_instance_seed_shown: LoadRetained leaves the retained global instances at their seeds until the first scan (#1661).
+//   - instance_reader_gets_live: a store reader and a scan view get the store's live global instance, not a copy (#1661).
+//   - instance_change_by_pointer: a caller tells another writer's change of its global instance by pointer, which the live instance never changes, not by the tag's generation (#1661).
 //   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
 //   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - inout_block_reported: a watch or Locals reports an in-out block pin (the caller's instance for a call, a placeholder between calls) as the callee's own state.

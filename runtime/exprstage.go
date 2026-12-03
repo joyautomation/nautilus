@@ -511,7 +511,7 @@ func (ex *exprSet) run(t *Tags, now time.Time, events []exprEvent) []exprEvent {
 		tv, ok := t.vals[k]
 		h.have[i], h.own[i] = ok, false
 		if ok {
-			h.vals[i] = tv.v
+			h.vals[i] = tv.value()
 		} else {
 			h.vals[i] = ir.Value{}
 		}

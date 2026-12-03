@@ -34,10 +34,11 @@ import (
 //
 // Stored values are immutable by convention (the VM copies before it
 // mutates an aggregate, see ir.CopyValue), so the snapshot is a shallow
-// copy with no allocation per scalar. Function-block instances are
-// identity, not value (ir.FBInstance), so an FB bound as a global and
-// stepped from two tasks is shared state those two tasks race on — New
-// warns about such a binding.
+// copy with no allocation per scalar. A global block instance is the
+// exception: the store keeps it live and copies writes into it, so the
+// snapshot takes the view's own copy of it, refreshed only when it moved
+// (instance_store.go), and the program that calls it steps a working
+// instance of its own (globalinst.go).
 type scanView struct {
 	store *Tags
 	vals  map[string]ir.Value
@@ -69,11 +70,14 @@ type scanView struct {
 	// (globalinst.go).
 	calls []ownedCall
 	owned map[string]*ownedInst
+	// insts are the view's copies of the instances it reads but does not
+	// call (instance_store.go), keyed by the store's spelling.
+	insts map[string]*viewInst
 }
 
 func newScanView(store *Tags) *scanView {
 	return &scanView{store: store, vals: map[string]ir.Value{}, dirty: map[string]*writeMask{}, masks: map[string]*writeMask{}, alias: map[string]string{},
-		owned: map[string]*ownedInst{}}
+		owned: map[string]*ownedInst{}, insts: map[string]*viewInst{}}
 }
 
 // snapshot copies the named externals in. A name the store does not hold
@@ -87,7 +91,11 @@ func (v *scanView) snapshot(names []string) {
 	v.snapGen = v.store.gen
 	for _, name := range names {
 		if tv, ok := v.store.vals[name]; ok {
-			v.vals[name] = tv.v
+			if tv.isInst() {
+				v.vals[name] = v.instanceLocked(name, tv)
+			} else {
+				v.vals[name] = tv.v
+			}
 			continue
 		}
 		key, ok := v.alias[name]
@@ -99,7 +107,11 @@ func (v *scanView) snapshot(names []string) {
 			}
 		}
 		if ok {
-			v.vals[key] = v.store.vals[key].v
+			if tv := v.store.vals[key]; tv.isInst() {
+				v.vals[key] = v.instanceLocked(key, tv)
+			} else {
+				v.vals[key] = tv.v
+			}
 		}
 	}
 	if len(v.calls) > 0 {

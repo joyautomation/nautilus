@@ -149,11 +149,16 @@ func (t *Tags) copyTagsLocked(cs *carrySet, idx []int, dst *TagValues) {
 		if !ok {
 			continue
 		}
-		v := t.liveLocked(root, tv)
-		if mutRuntime("image_tag_forced_value") {
-			v = tv.v
+		if tv.isInst() {
+			// Flattened as it stands, under the lock: no copy.
+			dst.Leaves = tv.appendLeavesLocked(dst.Leaves)
+		} else {
+			v := t.liveLocked(root, tv)
+			if mutRuntime("image_tag_forced_value") {
+				v = tv.v
+			}
+			dst.Leaves = ir.FlattenValueInto(dst.Leaves, &v)
 		}
-		dst.Leaves = ir.FlattenValueInto(dst.Leaves, &v)
 		dst.Idx = append(dst.Idx, i)
 		dst.Ends = append(dst.Ends, len(dst.Leaves))
 	}

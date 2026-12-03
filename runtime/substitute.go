@@ -264,7 +264,7 @@ func (t *Tags) liveLocked(root string, tv *tagVal) ir.Value {
 	if tv.forced {
 		return t.forces[root].actual
 	}
-	return tv.v
+	return tv.value()
 }
 
 // reportLocked is an entry as the API reports it, with its live value.

@@ -169,7 +169,10 @@ type Tags struct {
 // pointed-to value is mutated only under t.mu, and every reader copies what
 // it needs out before releasing the lock.
 type tagVal struct {
+	// v is the value, but for a block instance (Kind TypeFB, FB nil) see
+	// liveFB, which only instance_store.go touches.
 	v      ir.Value
+	liveFB *ir.FBInstance
 	gen    uint64
 	out    bool // this tag is bound to a driver output; see Tags.outGen
 	forced bool // the tag has an entry in Tags.forces; see force.go
@@ -234,7 +237,7 @@ func (t *Tags) ReadGlobal(name string) (ir.Value, error) {
 	if !ok {
 		return ir.Value{}, &UndefinedTagError{name}
 	}
-	return v.v, nil
+	return v.value(), nil
 }
 
 func (t *Tags) WriteGlobal(name string, v ir.Value) error {
@@ -280,7 +283,7 @@ func (t *Tags) writeLocked(name string, v ir.Value) bool {
 	if out {
 		t.outGen = t.gen
 	}
-	t.vals[name] = &tagVal{v: v, gen: t.gen, out: out}
+	t.vals[name] = newTagVal(v, t.gen, out)
 	if t.fold == nil {
 		t.fold = map[string]string{}
 	}
@@ -291,16 +294,24 @@ func (t *Tags) writeLocked(name string, v ir.Value) bool {
 // storeLocked stores v into an existing tag unless it equals what is there,
 // stamping a fresh generation when it changes. Caller holds t.mu.
 func (t *Tags) storeLocked(name string, cur *tagVal, v ir.Value) bool {
-	if cur.held {
-		// The first write of a held output, whatever it writes — the zero
-		// it already holds included — is what the driver has been waiting
-		// for: it was absent from every push until now, so it is a change.
-		cur.held = false
-	} else if sameStoredValue(&cur.v, &v) {
-		return false
+	if inst, changed := storeInstLocked(cur, v); inst {
+		if !changed {
+			return false
+		}
+	} else {
+		if cur.held {
+			// The first write of a held output, whatever it writes — the
+			// zero it already holds included — is what the driver has
+			// been waiting for: it was absent from every push until now,
+			// so it is a change.
+			cur.held = false
+		} else if sameStoredValue(&cur.v, &v) {
+			return false
+		}
+		cur.v = v
 	}
 	t.gen++
-	cur.v, cur.gen = v, t.gen
+	cur.gen = t.gen
 	if cur.out {
 		t.outGen = t.gen
 	}
@@ -517,7 +528,7 @@ func (t *Tags) readMany(names []string, dst map[string]any) {
 		if tv.v.Kind == ir.TypeStruct || tv.v.Kind == ir.TypeArray {
 			dst[name] = tv.v
 		} else {
-			dst[name] = plain(tv.v)
+			dst[name] = plain(tv.value())
 		}
 	}
 }
@@ -557,9 +568,9 @@ func irValue(v any) (ir.Value, bool) {
 func sameValue(a, b *ir.Value) bool { return sameValueAs(a, b, false) }
 
 // sameStoredValue is the store's no-change test for a write: sameValue,
-// except that between two different instances (a global instance's
-// published copies, which may share the nested blocks a merge did not
-// touch) a shared nested block is unchanged.
+// except that between two different instances a shared nested block is
+// unchanged. (A tag holding a block instance takes the same test in
+// storeInstLocked, instance_store.go.)
 func sameStoredValue(cur, v *ir.Value) bool {
 	if cur.Kind == ir.TypeFB && v.Kind == ir.TypeFB && cur.FB != v.FB {
 		return sameValueAs(cur, v, true)
@@ -568,8 +579,9 @@ func sameStoredValue(cur, v *ir.Value) bool {
 }
 
 // sameValueAs is sameValue; with stored set, one function-block instance
-// IS equal to itself: between values the store published, which nothing
-// changes in place (a global block instance's copies, globalinst.go).
+// IS equal to itself: between copies that may share a nested block neither
+// changed (a global block instance's working and published copies,
+// globalinst.go).
 func sameValueAs(a, b *ir.Value, stored bool) bool {
 	if a.Kind != b.Kind {
 		return false
@@ -614,8 +626,8 @@ func sameValueAs(a, b *ir.Value, stored bool) bool {
 	case ir.TypeFB:
 		// One instance stored again may have been changed in place by a
 		// Go caller that holds it, so it counts as a change. Two
-		// instances (a global block instance's published copies,
-		// globalinst.go) are equal when their slots are.
+		// instances (a global block instance's copies, globalinst.go)
+		// are equal when their slots are.
 		if a.FB == b.FB {
 			return stored
 		}
@@ -905,7 +917,7 @@ func (t *Tags) ReadPath(path string) (any, bool) {
 // readPathLocked is ReadPath for a caller that holds t.mu.
 func (t *Tags) readPathLocked(path string) (any, bool) {
 	if v, _, ok := t.lookupLocked(path); ok {
-		return plainLeaf(v.v), true
+		return plainLeaf(v.value()), true
 	}
 	root, segs := ir.SplitAddress(path)
 	if len(segs) == 0 {
@@ -915,7 +927,7 @@ func (t *Tags) readPathLocked(path string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	v, _, err := ir.FieldAt(tv.v, t.types[ir.NameKey(root)], segs, root)
+	v, err := tv.fieldAtLocked(t.types[ir.NameKey(root)], segs, root)
 	if err != nil {
 		return nil, false
 	}
@@ -955,7 +967,7 @@ func (t *Tags) Snapshot() map[string]ir.Value {
 	defer t.mu.RUnlock()
 	out := make(map[string]ir.Value, len(t.vals))
 	for k, v := range t.vals {
-		out[k] = v.v
+		out[k] = v.value()
 	}
 	return out
 }
@@ -971,7 +983,9 @@ func (t *Tags) Snapshot() map[string]ir.Value {
 // with no value comparison — see Tags' "Write generations".
 //
 // dst is left holding exactly the current tag set: names that disappeared
-// are removed.
+// are removed. A block instance's Value is a copy made for the consumer,
+// kept from the dst passed in while its Gen has not moved: pass back only
+// what this store's SnapshotInto returned, unchanged.
 func (t *Tags) SnapshotInto(dst map[string]Sample) map[string]Sample {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -979,6 +993,11 @@ func (t *Tags) SnapshotInto(dst map[string]Sample) map[string]Sample {
 		dst = make(map[string]Sample, len(t.vals))
 	}
 	for k, v := range t.vals {
+		if v.isInst() {
+			// A copy of a block instance, made again only when it moved.
+			dst[k] = v.sampleOver(dst[k])
+			continue
+		}
 		dst[k] = Sample{Value: v.v, Gen: v.gen}
 	}
 	// vals ⊆ dst now, so equal lengths already prove the key sets match;
@@ -1029,7 +1048,7 @@ func (t *Tags) ChangedSince(gen uint64, dst []Change) ([]Change, uint64) {
 	}
 	for k, v := range t.vals {
 		if v.gen > gen {
-			dst = append(dst, Change{Name: k, Value: v.v, Gen: v.gen})
+			dst = append(dst, Change{Name: k, Value: v.value(), Gen: v.gen})
 		}
 	}
 	return dst, t.gen
@@ -1071,7 +1090,7 @@ func (t *Tags) All() map[string]any {
 	defer t.mu.RUnlock()
 	out := make(map[string]any, len(t.vals))
 	for k, v := range t.vals {
-		out[k] = plain(v.v)
+		out[k] = plain(v.value())
 	}
 	return out
 }

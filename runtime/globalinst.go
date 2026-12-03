@@ -9,13 +9,14 @@ import (
 // Global block instances: a state tag holding a function-block instance
 // (lang/st/globalinst.go has the language rules).
 //
-// The store holds the instance as it holds any tag: an immutable value
-// that every scan view, the server and the publishers read without a
-// copy. One program calls the instance (checkBindings). That program
-// steps a private WORKING instance, never the stored one:
+// The store holds the instance live, one per tag, and copies every write
+// into it in place (instance_store.go): every reader outside the store
+// gets a copy, a scan view its own one refreshed only when the tag moved.
+// One program calls the instance (checkBindings). That program steps a
+// private WORKING instance, never the stored one:
 //
-//   - snapshot: the first time, and whenever the stored instance is not
-//     the one this program last published, the working instance is
+//   - snapshot: the first time, and whenever the tag's generation is not
+//     the one this program last saw or published, the working instance is
 //     brought up to date from the store. If only inputs differ (another
 //     program, an operator or a client wrote them), the stored inputs are
 //     taken in. If anything else differs, something replaced the whole
@@ -24,25 +25,27 @@ import (
 //   - the scan steps the working instance and reads and writes its members
 //     like a local instance's.
 //   - commit: if the working instance differs from what the store held at
-//     the snapshot, a deep copy of it is published, unless something
-//     replaced the whole instance under the scan (then that stands). An input the caller
-//     left alone this scan takes the store's value at commit, so an input
-//     written by another task mid-scan survives; one the caller assigned
-//     (at its call or directly) is the caller's.
+//     the snapshot, it is copied into the stored one, unless something
+//     replaced the whole instance under the scan (then that stands). An
+//     input the caller left alone this scan takes the store's value at
+//     commit, so an input written by another task mid-scan survives; one
+//     the caller assigned (at its call or directly) is the caller's.
 //
 // Readers in other tasks therefore see the instance whole, as of the
 // caller's last commit, exactly as they see any other tag. The cost is a
-// deep copy of the instance on each scan that changed it; a scan that
-// changed nothing publishes nothing.
+// copy of the instance on each scan that changed it, into storage the
+// store and each reading view keep, so no allocation; a scan that changed
+// nothing copies nothing.
 
 // ownedInst is the calling program's side of one global instance.
 type ownedInst struct {
 	def  *ir.FBDef
 	work *ir.FBInstance
-	// pub is the stored value the working instance was last brought up to
-	// date with, or published as. Its pointer tells whether anyone else
-	// has written the tag since.
-	pub ir.Value
+	// pub is a copy of what the store held when the working instance was
+	// last brought up to date with it or published, and pubGen the tag's
+	// generation then: a later generation is someone else's write.
+	pub    *ir.FBInstance
+	pubGen uint64
 	// in holds the working instance's input slots as the snapshot left
 	// them, to tell an input the caller assigned this scan from one it
 	// left alone.
@@ -77,41 +80,26 @@ func (v *scanView) snapshotOwned() {
 	for _, c := range v.calls {
 		key := v.storeKeyLocked(c.name)
 		tv, ok := v.store.vals[key]
-		if !ok || tv.v.Kind != ir.TypeFB || tv.v.FB == nil {
+		if !ok || !tv.isInst() {
 			continue
 		}
-		sv := tv.v
 		o := v.owned[key]
 		switch {
 		case o == nil:
 			o = &ownedInst{def: c.def}
 			v.owned[key] = o
-			o.reseed(sv)
-		case o.pub.FB != sv.FB:
-			if onlyInputsDiffer(c.def, o.pub, sv) {
-				for i := range c.def.Inputs {
-					o.work.Slots[i] = ir.CloneValue(sv.FB.Slots[i])
-				}
-				o.pub = sv
+			delete(v.insts, key) // read as another's before the calls were known
+			o.reseedLocked(tv)
+		case o.pubGen != tv.gen && !mutRuntime("instance_change_by_pointer"):
+			if o.onlyInputsMovedLocked(tv) {
+				o.takeInputsLocked(tv)
 			} else {
-				o.reseed(sv)
+				o.reseedLocked(tv)
 			}
 		}
 		o.in = append(o.in[:0], o.work.Slots[:len(c.def.Inputs)]...)
 		v.vals[key] = ir.Value{Kind: ir.TypeFB, FB: o.work}
 	}
-}
-
-// reseed makes the working instance a copy of the stored one: adopted
-// under the program's block when the two are laid out alike, else a fresh
-// instance of it (the block was edited and the store not yet migrated).
-func (o *ownedInst) reseed(sv ir.Value) {
-	if v, ok := ir.AdoptInstance(o.def, sv); ok {
-		o.work = v.FB
-	} else {
-		o.work = ir.NewFBInstance(o.def)
-	}
-	o.pub = sv
 }
 
 // onlyInputsDiffer reports whether b is a as far as every slot but the
@@ -150,42 +138,35 @@ func (v *scanView) writeOwned(name string, val ir.Value) bool {
 	return true
 }
 
-// commitOwned publishes each called instance that changed this scan. The
-// caller holds store.mu (write).
+// commitOwned copies each called instance that changed this scan into the
+// store. The caller holds store.mu (write).
 func (v *scanView) commitOwned() {
 	for key, o := range v.owned {
 		cur, k, ok := v.store.lookupLocked(key)
-		if !ok || cur.v.Kind != ir.TypeFB || cur.v.FB == nil {
+		if !ok || !cur.isInst() {
 			continue
 		}
-		work := ir.Value{Kind: ir.TypeFB, FB: o.work}
-		if sameValueAs(&work, &o.pub, true) {
+		work, pub := ir.Value{Kind: ir.TypeFB, FB: o.work}, ir.Value{Kind: ir.TypeFB, FB: o.pub}
+		if sameValueAs(&work, &pub, true) {
 			continue // nothing the caller did changed it
 		}
-		if cur.v.FB != o.pub.FB && !onlyInputsDiffer(o.def, o.pub, cur.v) && !mutRuntime("commit_over_replaced_instance") {
+		moved := cur.gen != o.pubGen && !mutRuntime("instance_change_by_pointer")
+		only := moved && o.onlyInputsMovedLocked(cur)
+		if moved && !only && !mutRuntime("commit_over_replaced_instance") {
 			// Replaced whole under this scan (a takeover's reset or
 			// install, a retain restore, in another task's gate): that
 			// value stands, and this scan's step of the old one is
 			// dropped. The next snapshot re-seeds from it.
 			continue
 		}
-		out := ir.CloneValue(work)
-		if cur.v.FB != o.pub.FB && onlyInputsDiffer(o.def, o.pub, cur.v) {
+		if only {
 			// Written underneath this scan: an input the caller left
-			// alone keeps the newer value.
-			for i := range o.def.Inputs {
-				if sameValueAs(&o.work.Slots[i], &o.in[i], true) {
-					out.FB.Slots[i] = cur.v.FB.Slots[i]
-					// The working instance takes it too: what is
-					// published is what the caller steps next.
-					o.work.Slots[i] = ir.CloneValue(cur.v.FB.Slots[i])
-				}
-			}
+			// alone keeps the newer value, in the working instance too:
+			// what is published is what the caller steps next.
+			o.keepTheirInputsLocked(cur)
 		}
-		v.store.writeLocked(k, out)
-		if now, _, ok := v.store.lookupLocked(k); ok {
-			o.pub = now.v
-		}
+		v.store.writeLocked(k, work)
+		o.publishedLocked(cur)
 	}
 }
 
