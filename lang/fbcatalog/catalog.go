@@ -360,6 +360,9 @@ var (
 	// header text, declarations and END_VAR possibly sharing its line.
 	varSectionRe = regexp.MustCompile(`(?is)\b(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT)\b(.*?)\bEND_VAR\b`)
 	declNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// sectionQualRe is a VAR section's qualifiers ahead of its first
+	// declaration (VAR_INPUT RETAIN, VAR CONSTANT).
+	sectionQualRe = regexp.MustCompile(`(?i)^\s*(?:(?:RETAIN|NON_RETAIN|PERSISTENT|CONSTANT)\s+)+`)
 )
 
 // ScanSigs reads every `FUNCTION_BLOCK … END_FUNCTION_BLOCK` in source and
@@ -422,6 +425,8 @@ func ScanBody(name, body string) Sig {
 // parseDecls reads `a, b : TYPE := init;` declarations out of one VAR
 // section's text — several to a line, or several lines to a declaration.
 func parseDecls(text, dir string) []Pin {
+	// A section qualifier (VAR_INPUT RETAIN) heads the text, not a name.
+	text = sectionQualRe.ReplaceAllString(text, "")
 	var out []Pin
 	for _, d := range strings.Split(text, ";") {
 		d = strings.TrimSpace(d)
@@ -443,6 +448,7 @@ func parseDecls(text, dir string) []Pin {
 		for _, n := range strings.Split(names, ",") {
 			n = strings.TrimSpace(n)
 			if declNameRe.MatchString(n) {
+				// `X, Y : REAL := 1.0` initializes both (IEC 61131-3).
 				out = append(out, Pin{Name: n, Type: typ, Dir: dir, Init: init})
 			}
 		}

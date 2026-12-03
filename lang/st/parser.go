@@ -477,13 +477,13 @@ func (p *Parser) parseVarDecl() (*VarDecl, error) {
 	// flatten inline: all N decls end up in the surrounding block through
 	// successive calls. Since our contract is one-decl-per-call, we push
 	// the extra names onto a sibling mechanism: synthesize them as a
-	// peek-ahead in the parser is overkill. Pragmatic path: only the
-	// first name gets the initializer, subsequent names share the type;
-	// we return the first and stash the rest onto p.pending for the next
-	// parseVarDecl call.
+	// peek-ahead in the parser is overkill. Every name shares the type
+	// and the initializer (IEC 61131-3: `a, b : INT := 5` starts both at
+	// 5); we return the first and stash the rest onto p.pending for the
+	// next parseVarDecl call.
 	first := &VarDecl{Name: names[0], Datatype: typeExpr.String(), Type: typeExpr, Initial: init, Pos: firstPos}
 	for _, n := range names[1:] {
-		p.pending = append(p.pending, VarDecl{Name: n, Datatype: typeExpr.String(), Type: typeExpr, Pos: firstPos})
+		p.pending = append(p.pending, VarDecl{Name: n, Datatype: typeExpr.String(), Type: typeExpr, Initial: init, Pos: firstPos})
 	}
 	return first, nil
 }

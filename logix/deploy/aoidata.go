@@ -19,7 +19,9 @@ import (
 // imported (Data doesn't match the name of the member as defined in the
 // containing data type ...)", measured on Echo, 2026-12-02). A tuned
 // value lost that way is a wrong value on a running plant, so every
-// import a deploy makes is read for it:
+// import a deploy makes has its log read: for dropped data, for any data
+// warning (XMLSrv_W_DD_*) and for any error (Severity Error, a non-zero
+// error count; the imports run with continueOnErrors):
 //
 //   - a download fails before anything goes to the controller (the
 //     imports build a scratch project first);
@@ -28,42 +30,97 @@ import (
 //     definition there is the one Studio checks against), and reads the
 //     import's log after it all the same.
 
-// DataDroppedError is an import whose log says Studio dropped some tags'
-// data.
-type DataDroppedError struct {
-	Step string   // the import: "SDK import (program)", …
-	Tags []string // the tags whose data did not go in, as the log names them
+// ImportLogError is an import the SDK reported done whose log says it
+// did not take everything: Studio dropped some tags' data, or logged an
+// error (an import runs with continueOnErrors, so an error there does not
+// fail the call).
+type ImportLogError struct {
+	Step     string   // the import: "SDK import (program)", …
+	Dropped  []string // the tags whose data did not go in, as the log names them
+	Problems []string // the log's other errors and data warnings, as it words them
 }
 
-func (e *DataDroppedError) Error() string {
-	return fmt.Sprintf("%s: Studio did not take the data of %s (its members are not in the order and names of the type's definition), so it would start at the type's defaults; nothing was written with it. "+
-		"Check the block's parameters against the controller's Add-On Instruction", e.Step, strings.Join(e.Tags, ", "))
+func (e *ImportLogError) Error() string {
+	var parts []string
+	if len(e.Dropped) > 0 {
+		parts = append(parts, "Studio did not take the data of "+strings.Join(e.Dropped, ", ")+
+			" (its members are not in the order and names of the type's definition), so it would start at the type's defaults")
+	}
+	if len(e.Problems) > 0 {
+		parts = append(parts, "the import log reports: "+strings.Join(e.Problems, "; "))
+	}
+	return e.Step + ": " + strings.Join(parts, "; and ") + ". Nothing was written with it; check the block's parameters against the controller's Add-On Instruction"
 }
 
-var droppedRe = regexp.MustCompile(`(?i)\bdata for '([^']+)' (?:will|could) not be imported`)
+var (
+	droppedRe   = regexp.MustCompile(`(?i)\bdata for '([^']+)' (?:will|could) not be imported`)
+	exceptionRe = regexp.MustCompile(`(?s)<Exception\b([^>]*)>(.*?)</Exception>`)
+	severityRe  = regexp.MustCompile(`(?i)\bSeverity=['"]Error['"]`)
+	ddRe        = regexp.MustCompile(`\bXMLSrv_W_DD_\w*|\bXMLSrv_E_INCORRECT_NAME_OF_MEM_FOUND\b`)
+	cdataRe     = regexp.MustCompile(`(?s)<!\[CDATA\[(.*?)\]\]>`)
+	summaryRe   = regexp.MustCompile(`<Summary\b[^>]*\bErrors="(\d+)"`)
+)
 
-// droppedData names the tags an import's log says Studio dropped the
-// data of, in the order the log gives them, once each.
-func droppedData(evs []logixd.Event) []string {
-	var out []string
-	seen := map[string]bool{}
+// importLog reads an import's log out of its events: the tags whose data
+// Studio dropped, and its other errors and data warnings.
+func importLog(evs []logixd.Event) (dropped, problems []string) {
+	var b strings.Builder
 	for _, e := range evs {
-		for _, m := range droppedRe.FindAllStringSubmatch(e.Message, -1) {
-			if !seen[m[1]] {
-				seen[m[1]] = true
-				out = append(out, m[1])
+		b.WriteString(strings.TrimPrefix(strings.TrimSpace(e.Message), "ImportLog"))
+		b.WriteByte('\n')
+	}
+	log := b.String()
+	seen := map[string]bool{}
+	drop := func(tag string) {
+		if !seen["t:"+tag] {
+			seen["t:"+tag] = true
+			dropped = append(dropped, tag)
+		}
+	}
+	problem := func(text string) {
+		text = strings.Join(strings.Fields(text), " ")
+		if !seen["p:"+text] {
+			seen["p:"+text] = true
+			problems = append(problems, text)
+		}
+	}
+	for _, m := range droppedRe.FindAllStringSubmatch(log, -1) {
+		drop(m[1])
+	}
+	for _, m := range exceptionRe.FindAllStringSubmatch(log, -1) {
+		attrs, body := m[1], m[2]
+		if droppedRe.MatchString(body) {
+			continue // named above
+		}
+		if severityRe.MatchString(attrs) || ddRe.MatchString(attrs) {
+			text := ddRe.FindString(attrs)
+			if c := cdataRe.FindStringSubmatch(body); c != nil {
+				text = c[1]
+			}
+			if text == "" {
+				text = strings.TrimSpace(attrs)
+			}
+			problem(text)
+		}
+	}
+	if len(problems) == 0 {
+		for _, m := range summaryRe.FindAllStringSubmatch(log, -1) {
+			if m[1] != "0" {
+				problem("the summary counts " + m[1] + " error(s)")
 			}
 		}
 	}
-	return out
+	return dropped, problems
 }
 
-// checkDropped is droppedData as the error a step returns, nil for none.
-func checkDropped(step string, evs []logixd.Event) error {
-	if tags := droppedData(evs); len(tags) > 0 {
-		return &DataDroppedError{Step: step, Tags: tags}
+// checkImport is importLog as the error a step returns, nil for a clean
+// import.
+func checkImport(step string, evs []logixd.Event) error {
+	dropped, problems := importLog(evs)
+	if len(dropped) == 0 && len(problems) == 0 {
+		return nil
 	}
-	return nil
+	return &ImportLogError{Step: step, Dropped: dropped, Problems: problems}
 }
 
 // AOIOrderError is an online edit refused before the import: the data it

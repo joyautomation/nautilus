@@ -387,7 +387,11 @@ func (w *fbdWriter) declare() {
 				// the declared values. Studio takes a context tag's Data
 				// only for a tag it creates; an existing one keeps the
 				// plant's values (aoidata.go).
-				data, err := instanceInit(catalogAOI(ft), v.Name, init, scope == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL"), w.opts.Inits)
+				a, err := catalogAOI(ft)
+				var data []aoiMember
+				if err == nil {
+					data, err = instanceInit(a, v.Name, init, scope == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL"), w.opts.Inits)
+				}
 				if err != nil {
 					w.diagRule(ruleInit, v.Line, "%s: %v", v.Name, err)
 					continue

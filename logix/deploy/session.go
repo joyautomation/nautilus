@@ -376,7 +376,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		}
 		return done(ierr)
 	}
-	if err := checkDropped(step, evs); err != nil {
+	if err := checkImport(step, evs); err != nil {
 		// The routine went in; a tag's data did not. Not repeated, and
 		// the session re-reads the controller before the next edit.
 		return inDoubt(step, err)

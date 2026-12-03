@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
@@ -116,6 +117,10 @@ func TestAOIData(t *testing.T) {
 		{map[string]string{"Cnt": "300"}, `Blk parameter Cnt: initial value "300" is not a SINT literal`},
 		{map[string]string{"Dly": "5"}, `Blk parameter Dly: initial value "5" is not a TIME literal`},
 		{map[string]string{"Go": "2"}, `Blk parameter Go: initial value "2" is not a BOOL literal`},
+		{map[string]string{"Dly": "T#30d"}, `Blk parameter Dly: initial value "T#30d" is not a TIME literal`}, // past a DINT of ms
+		{map[string]string{"SP": "1e40"}, `Blk parameter SP: initial value "1e40" is not a REAL literal`},     // past a REAL
+		{map[string]string{"SP": "NaN"}, `Blk parameter SP: initial value "NaN" is not a REAL literal`},
+		{map[string]string{"SP": "-Inf"}, `Blk parameter SP: initial value "-Inf" is not a REAL literal`},
 	} {
 		if _, err := aoiData(testAOI(), c.init); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("aoiData(%v) err = %v, want %q", c.init, err, c.want)
@@ -289,5 +294,56 @@ func TestAOIInitializerRefusals(t *testing.T) {
 		if !hasDiag(diags, ruleInit, c.want) {
 			t.Errorf("%s: diags = %v, want %q", c.path, diags, c.want)
 		}
+	}
+}
+
+// The FBD writer reads a block's interface from the palette's catalog, the
+// ST writer from the parsed block it downloads as the definition: both
+// give an instance the same data, qualifiers and multi-name declarations
+// included (`X, Y : REAL := 1.0` initializes both, IEC 61131-3).
+func TestCatalogAOIAgreesWithTheDefinition(t *testing.T) {
+	lib := `FUNCTION_BLOCK Blk
+VAR_INPUT RETAIN K : DINT := 5; END_VAR
+VAR_OUTPUT Q : BOOL; END_VAR
+VAR_INPUT X, Y : REAL := 1.0; END_VAR
+Q := K > 0 AND X > Y;
+END_FUNCTION_BLOCK
+`
+	st := "PROGRAM P\nVAR_EXTERNAL L : REAL; Out : BOOL; END_VAR\nVAR b : Blk; END_VAR\nb(X := L);\nOut := b.Q;\nEND_PROGRAM\n"
+	full, diags, err := WriteProgram("p.st", st, Options{Controller: "C", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	fbdSrc := "PROGRAM P\nVAR_EXTERNAL L : REAL; Out : BOOL; END_VAR\nVAR b : Blk; END_VAR\nFBD\n  b(X := L)\n  Out := b.Q\nEND_FBD\nEND_PROGRAM\n"
+	routine, diags, err := WriteRoutine("p.fbd", fbdSrc, Options{Controller: "C", Program: "P", Routine: "Main", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	structure := func(doc string) string {
+		tag := tagXML(doc, "b")
+		i := strings.Index(tag, "<Structure")
+		if i < 0 {
+			return ""
+		}
+		return tag[i : strings.Index(tag, "</Structure>")+len("</Structure>")]
+	}
+	want := `<Structure DataType="Blk">
+<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/>
+<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>
+<DataValueMember Name="K" DataType="DINT" Radix="Decimal" Value="5"/>
+<DataValueMember Name="Q" DataType="BOOL" Value="0"/>
+<DataValueMember Name="X" DataType="REAL" Radix="Float" Value="1.0"/>
+<DataValueMember Name="Y" DataType="REAL" Radix="Float" Value="1.0"/>
+</Structure>`
+	if got := structure(string(full)); got != want {
+		t.Errorf("ST download:\n%s\nwant\n%s", got, want)
+	}
+	if got := structure(string(routine)); got != want {
+		t.Errorf("FBD routine:\n%s\nwant\n%s", got, want)
+	}
+	// A catalog that lost the declaration order is refused, never guessed.
+	if _, err := catalogAOI(fbcatalog.Type{Name: "B", User: true, Pins: []fbcatalog.Pin{{Name: "A", Type: "BOOL", Dir: "in"}, {Name: "Z", Type: "BOOL", Dir: "out"}}}); err == nil ||
+		!strings.Contains(err.Error(), "the declaration order of B's parameters is not known") {
+		t.Errorf("order-less catalog: %v", err)
 	}
 }

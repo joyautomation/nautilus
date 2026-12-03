@@ -417,7 +417,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		}
 		if _, evs, err := c.Convert(ctx, skelRel, acdRel, false); err != nil {
 			return done(withEvents("SDK import (skeleton)", err, evs))
-		} else if err := checkDropped("SDK import (skeleton)", evs); err != nil {
+		} else if err := checkImport("SDK import (skeleton)", evs); err != nil {
 			return done(err) // before the download: nothing was sent
 		}
 		built, err = c.Open(ctx, acdRel)
@@ -427,7 +427,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		if evs, err := built.PartialImport(ctx, "Controller/Programs", progRel, logixd.Overwrite, true); err != nil {
 			_ = built.Close(context.Background())
 			return done(withEvents("SDK import (program)", err, evs))
-		} else if err := checkDropped("SDK import (program)", evs); err != nil {
+		} else if err := checkImport("SDK import (program)", evs); err != nil {
 			_ = built.Close(context.Background())
 			return done(err)
 		}
@@ -438,7 +438,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	} else {
 		if _, evs, err := c.Convert(ctx, fullRel, acdRel, false); err != nil {
 			return done(withEvents("SDK import", err, evs))
-		} else if err := checkDropped("SDK import", evs); err != nil {
+		} else if err := checkImport("SDK import", evs); err != nil {
 			return done(err)
 		}
 		built, err = c.Open(ctx, acdRel)

@@ -111,8 +111,8 @@ func paramLiteral(p aoiParam, text string) (string, bool) {
 			return "0", true
 		}
 		ms, ok := parseTime(text)
-		if !ok {
-			return "", false
+		if !ok || ms < math.MinInt32 || ms > math.MaxInt32 {
+			return "", false // a DINT of milliseconds: about ±24.8 days
 		}
 		return strconv.FormatInt(ms, 10), true
 	}
@@ -121,14 +121,24 @@ func paramLiteral(p aoiParam, text string) (string, bool) {
 	}
 	switch p.DataType {
 	case "REAL", "LREAL":
-		// literal takes a REAL; an integer literal is one too (1 → 1.0).
-		if v, ok := literal(p.DataType, text); ok {
-			return v, true
+		// A REAL literal, or an integer one (1 → 1.0); finite and in the
+		// type's range, never NaN or an infinity.
+		f, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimPrefix(text, "REAL#"), "LREAL#"), 64)
+		if err != nil {
+			n, ok := parseInt(strings.TrimPrefix(strings.TrimPrefix(text, "REAL#"), "LREAL#"))
+			if !ok {
+				return "", false
+			}
+			f = float64(n)
 		}
-		if n, ok := parseInt(strings.TrimPrefix(strings.TrimPrefix(text, "REAL#"), "LREAL#")); ok {
-			return formatReal(float64(n)), true
+		lim := math.MaxFloat64
+		if p.DataType == "REAL" {
+			lim = math.MaxFloat32
 		}
-		return "", false
+		if math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > lim {
+			return "", false
+		}
+		return formatReal(f), true
 	}
 	v, ok := literal(p.DataType, text)
 	if !ok || v == "" {
@@ -240,7 +250,16 @@ func manifestInit(v any) (map[string]string, error) {
 		return nil, fmt.Errorf("init: %v is not a map of the block's inputs and outputs", v)
 	}
 	out := map[string]string{}
+	seen := map[string]string{}
 	for k, x := range m {
+		if prev, dup := seen[strings.ToLower(k)]; dup {
+			a, b := prev, k
+			if b < a {
+				a, b = b, a
+			}
+			return nil, fmt.Errorf("init: %s and %s name one member (names are not case-sensitive)", a, b)
+		}
+		seen[strings.ToLower(k)] = k
 		switch y := x.(type) {
 		case bool:
 			out[k] = strings.ToUpper(strconv.FormatBool(y))
@@ -263,11 +282,19 @@ func manifestInit(v any) (map[string]string, error) {
 // the controller already has, from the FBD writer's block catalog: only
 // the parameters, which is all an instance's data needs. The FBD writer
 // writes no AOI definition, so the block's body is not lowered.
-func catalogAOI(t fbcatalog.Type) *aoiDef {
+func catalogAOI(t fbcatalog.Type) (*aoiDef, error) {
 	a := &aoiDef{Name: t.Name}
 	// Declaration order: Studio drops an instance's data whose members
 	// are out of the definition's order (measured on Echo, 2026-12-02).
+	// A catalog that lost it (every Order 0) is refused, never guessed.
 	pins := append([]fbcatalog.Pin(nil), t.Pins...)
+	known := len(pins) < 2
+	for _, p := range pins {
+		known = known || p.Order != 0
+	}
+	if !known {
+		return nil, fmt.Errorf("the declaration order of %s's parameters is not known, so its data cannot be written in the definition's order", t.Name)
+	}
 	sort.SliceStable(pins, func(i, j int) bool { return pins[i].Order < pins[j].Order })
 	for _, pin := range pins {
 		p := aoiParam{Name: pin.Name, Init: pin.Init, IEC: strings.ToUpper(strings.TrimSpace(pin.Type))}
@@ -292,7 +319,7 @@ func catalogAOI(t fbcatalog.Type) *aoiDef {
 		}
 		a.Params = append(a.Params, p)
 	}
-	return a
+	return a, nil
 }
 
 // paramDefault is a parameter's DefaultData value in the Decorated

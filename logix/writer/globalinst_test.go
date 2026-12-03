@@ -49,6 +49,7 @@ func TestGlobalInstanceIsAControllerTag(t *testing.T) {
 	}{
 		{"bad init: member", src, map[string]any{"Mix1": map[string]any{"prev": true}}, ruleInit, "Mix1: Cnt has no input or output prev"},
 		{"init: not a map", src, map[string]any{"Mix1": 3}, ruleInit, "Mix1: init: 3 is not a map"},
+		{"init: names a member twice", src, map[string]any{"Mix1": map[string]any{"LIM": 1, "lim": 2}}, ruleInit, "Mix1: init: LIM and lim name one member"},
 		{"timer init:", src, map[string]any{"T1": map[string]any{"PT": "T#1s"}}, ruleInit, "T1: a TON instance takes no init:"},
 		{"message", "PROGRAM Main\nVAR_EXTERNAL Rd : READ; END_VAR\nEND_PROGRAM\n", nil, ruleGlobalInstance, "Rd : READ is a global READ/WRITE instance"},
 	} {
@@ -78,5 +79,20 @@ func TestAllTagsWritesAGlobalInstance(t *testing.T) {
 	}
 	if got := tagXML(string(full), "Spare"); !strings.Contains(got, `<DataValueMember Name="LIM" DataType="DINT" Radix="Decimal" Value="7"/>`) {
 		t.Errorf("Spare =\n%s", got)
+	}
+}
+
+// An all-tags block instance whose init: it cannot carry is refused by
+// name, never left out of the controller.
+func TestAllTagsRefusesABadGlobalInstanceInit(t *testing.T) {
+	src := "PROGRAM Main\nVAR_EXTERNAL Go : BOOL; Out : BOOL; END_VAR\nOut := Go;\nEND_PROGRAM\n"
+	_, diags, err := WriteProgram("main.st", src, Options{Controller: "C", Libs: []string{cntLib}, AllTags: true,
+		Tags:  map[string]string{"Go": "BOOL", "Out": "BOOL", "Spare": "Cnt"},
+		Inits: map[string]any{"Spare": map[string]any{"Nope": 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDiag(diags, ruleInit, "Spare: Cnt has no input or output Nope") {
+		t.Errorf("diags = %v", diags)
 	}
 }

@@ -30,24 +30,59 @@ func droppedEvents(tag string) []any {
 	return out
 }
 
-func TestDroppedData(t *testing.T) {
+// logEvents is an import log, one event per line as logixd relays it.
+func logEvents(lines ...string) []any {
+	var out []any
+	for _, line := range lines {
+		out = append(out, map[string]any{"kind": "status", "source": "Import", "message": "ImportLog " + line})
+	}
+	return out
+}
+
+func events(raw []any) []logixd.Event {
 	var evs []logixd.Event
+	for _, e := range raw {
+		m := e.(map[string]any)
+		evs = append(evs, logixd.Event{Kind: m["kind"].(string), Message: m["message"].(string)})
+	}
+	return evs
+}
+
+func TestImportLog(t *testing.T) {
+	var raw []any
 	for _, tag := range []string{"s2", "Mix1", "s2"} {
-		for _, e := range droppedEvents(tag) {
-			m := e.(map[string]any)
-			evs = append(evs, logixd.Event{Kind: m["kind"].(string), Message: m["message"].(string)})
+		raw = append(raw, droppedEvents(tag)...)
+	}
+	dropped, problems := importLog(events(raw))
+	if strings.Join(dropped, ",") != "s2,Mix1" || len(problems) != 0 {
+		t.Errorf("dropped %v problems %v, want s2, Mix1 and none", dropped, problems)
+	}
+	for _, c := range []struct {
+		name  string
+		log   []any
+		wants string // "" a clean log
+	}{
+		{"collision warning", logEvents(`<Exception Severity='Warning' Mnemonic='XMLSrv_E_REF_UDX_NOT_DEFINED_IN_IMPORT_FILE' HexCode='800441dc'>`,
+			`<![CDATA[Name collision: Add-On Instruction 'Scaler' not defined in import file. Imported references may be affected.]]>`, `</Exception>`, `<Summary Warnings="1" Errors="0"/>`), ""},
+		{"an error", logEvents(`<Exception Severity='Error' Mnemonic='XMLSrv_E_SOMETHING'>`, `<Text>`, `<![CDATA[Tag 'x' could not be created.]]>`, `</Text>`, `</Exception>`, `<Summary Warnings="0" Errors="1"/>`),
+			"Tag 'x' could not be created."},
+		{"a data warning in other words", logEvents(`<Exception Severity="Warning" Mnemonic='XMLSrv_W_DD_VALUE_OUT_OF_RANGE'>`, `<![CDATA[Value of 'k' truncated.]]>`, `</Exception>`),
+			"Value of 'k' truncated."},
+		{"a data warning with no text", logEvents(`<Exception Severity='Warning' Mnemonic='XMLSrv_W_DD_OTHER'>`, `</Exception>`), "XMLSrv_W_DD_OTHER"},
+		{"an error count alone", logEvents(`<Summary Warnings="0" Errors="2"/>`), "the summary counts 2 error(s)"},
+	} {
+		err := checkImport("SDK import", events(c.log))
+		var le *ImportLogError
+		switch {
+		case c.wants == "" && err != nil:
+			t.Errorf("%s: %v, want a clean import", c.name, err)
+		case c.wants != "" && (!errors.As(err, &le) || !strings.Contains(err.Error(), "the import log reports: "+c.wants)):
+			t.Errorf("%s: %v, want %q", c.name, err, c.wants)
 		}
 	}
-	if got := droppedData(evs); strings.Join(got, ",") != "s2,Mix1" {
-		t.Errorf("droppedData = %v, want s2, Mix1", got)
-	}
-	// A clean import, and Studio's other warnings, name nothing.
-	if got := droppedData([]logixd.Event{{Message: "ImportLog <![CDATA[Name collision: Add-On Instruction 'Scaler' not defined in import file. Imported references may be affected.]]>"}}); got != nil {
-		t.Errorf("droppedData(collision) = %v", got)
-	}
-	var de *DataDroppedError
-	if err := checkDropped("SDK import (program)", evs); !errors.As(err, &de) || !strings.Contains(err.Error(), "SDK import (program): Studio did not take the data of s2, Mix1") {
-		t.Errorf("checkDropped = %v", err)
+	var le *ImportLogError
+	if err := checkImport("SDK import (program)", events(raw)); !errors.As(err, &le) || !strings.Contains(err.Error(), "SDK import (program): Studio did not take the data of s2, Mix1") {
+		t.Errorf("checkImport = %v", err)
 	}
 }
 
@@ -97,26 +132,37 @@ func TestCheckAOIOrder(t *testing.T) {
 	}
 }
 
-// A download whose program import Studio drops a tag's data from fails
-// before the download: nothing reaches the controller.
-func TestDownloadFailsWhenStudioDropsData(t *testing.T) {
+// A download whose import log says Studio dropped a tag's data, or
+// logged an error, fails before the download: nothing reaches the
+// controller. Each import is read: the two-step build's skeleton and
+// program, and a whole project's.
+func TestDownloadFailsOnAnImportLogProblem(t *testing.T) {
 	motor, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "lib", "motor.ld"))
-	src, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
-	tgt := target()
-	tgt.Libs = []string{string(motor)}
-	f, c := newFakeAgent(t, nil)
-	f.dropData = "m101"
-	rep, err := Run(context.Background(), string(src), Options{Client: c, Target: tgt, Mode: Download})
-	var de *DataDroppedError
-	if !errors.As(err, &de) || de.Step != "SDK import (program)" || strings.Join(de.Tags, ",") != "m101" {
-		t.Fatalf("err = %v, want a DataDroppedError for m101", err)
-	}
-	if rep.Applied == Download {
-		t.Error("report says downloaded")
-	}
-	for _, call := range f.calls {
-		if strings.HasSuffix(call, "/download") {
-			t.Error("the project was downloaded")
+	aoiSrc, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
+	for _, c := range []struct{ kind, src, step string }{
+		{"skeleton", string(aoiSrc), "SDK import (skeleton)"},
+		{"import", string(aoiSrc), "SDK import (program)"},
+		{"full", demoSource(t), "SDK import"},
+	} {
+		tgt := target()
+		if c.src == string(aoiSrc) {
+			tgt.Libs = []string{string(motor)}
+		}
+		f, cl := newFakeAgent(t, nil)
+		f.importLog = map[string][]any{c.kind: droppedEvents("m101")}
+		rep, err := Run(context.Background(), c.src, Options{Client: cl, Target: tgt, Mode: Download})
+		var le *ImportLogError
+		if !errors.As(err, &le) || le.Step != c.step || strings.Join(le.Dropped, ",") != "m101" {
+			t.Errorf("%s: err = %v, want an ImportLogError from %s naming m101", c.kind, err, c.step)
+			continue
+		}
+		if rep.Applied == Download {
+			t.Errorf("%s: report says downloaded", c.kind)
+		}
+		for _, call := range f.calls {
+			if strings.HasSuffix(call, "/download") {
+				t.Errorf("%s: the project was downloaded", c.kind)
+			}
 		}
 	}
 }
@@ -133,13 +179,13 @@ func TestSessionEditDataDroppedIsInDoubt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close(context.Background())
-	f.dropData = "Spare"
+	f.importLog = map[string][]any{"import": droppedEvents("Spare")}
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
 	_, err = s.Edit(context.Background(), edited)
 	var ou *OutcomeUnknownError
-	var de *DataDroppedError
-	if !errors.As(err, &ou) || !errors.As(err, &de) {
-		t.Fatalf("err = %v, want OUTCOME UNKNOWN wrapping a DataDroppedError", err)
+	var le *ImportLogError
+	if !errors.As(err, &ou) || !errors.As(err, &le) {
+		t.Fatalf("err = %v, want OUTCOME UNKNOWN wrapping an ImportLogError", err)
 	}
 	if s.s != nil {
 		t.Error("the session was kept; the next edit must re-read the controller")
