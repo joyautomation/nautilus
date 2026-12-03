@@ -72,3 +72,32 @@ func TestTakeoverReportsElectionAndWaits(t *testing.T) {
 		t.Errorf("waits %+v: only the inputs held this edge", rep.Waits)
 	}
 }
+
+// edgeTimes.report: the waits from the noted times, each at least 0, one
+// still open at the takeover ending there, and nothing without an edge.
+func TestEdgeTimesReport(t *testing.T) {
+	at := time.Unix(1000, 0)
+	ms := func(n int) time.Time { return at.Add(time.Duration(n) * time.Millisecond) }
+	led := ms(900)
+	for _, c := range []struct {
+		name string
+		e    edgeTimes
+		want TakeoverWaits
+	}{
+		{"in order", edgeTimes{at: at, stored: ms(100), inputs: ms(600), synced: ms(700)}, TakeoverWaits{Prepare: 100 * time.Millisecond, Inputs: 500 * time.Millisecond, Log: 100 * time.Millisecond}},
+		{"log caught up first", edgeTimes{at: at, stored: ms(100), inputs: ms(600), synced: ms(50)}, TakeoverWaits{Prepare: 100 * time.Millisecond, Inputs: 500 * time.Millisecond}},
+		{"inputs noted before the store", edgeTimes{at: at, stored: ms(300), inputs: ms(200), synced: ms(300)}, TakeoverWaits{Prepare: 300 * time.Millisecond}},
+		{"still open at the takeover", edgeTimes{at: at, stored: ms(100)}, TakeoverWaits{Prepare: 100 * time.Millisecond, Inputs: 800 * time.Millisecond}},
+	} {
+		got, w := c.e.report(led)
+		if !got.Equal(at) || w != c.want {
+			t.Errorf("%s: elected %v waits %+v, want %v %+v", c.name, got, w, at, c.want)
+		}
+		if w.Prepare < 0 || w.Inputs < 0 || w.Log < 0 {
+			t.Errorf("%s: a negative wait %+v", c.name, w)
+		}
+	}
+	if got, w := (edgeTimes{}).report(led); !got.IsZero() || w != (TakeoverWaits{}) {
+		t.Errorf("no edge: %v %+v", got, w)
+	}
+}

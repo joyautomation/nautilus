@@ -9,7 +9,7 @@ import "time"
 type TakeoverWaits struct {
 	Prepare time.Duration // the flush of the newest state, the I/O restore's read, the hand-back check
 	Inputs  time.Duration // the drivers' live inputs
-	Log     time.Duration // the operator-intent log's catch-up, past the inputs
+	Log     time.Duration // the operator-intent log's catch-up, past the other two
 }
 
 // edgeTimes are one takeover edge's times: when it first saw the lease,
@@ -53,10 +53,14 @@ func (e edgeTimes) report(led time.Time) (time.Time, TakeoverWaits) {
 		return t
 	}
 	stored, inputs, synced := or(e.stored), or(e.inputs), or(e.synced)
-	w := TakeoverWaits{Prepare: stored.Sub(e.at), Inputs: inputs.Sub(stored)}
-	if synced.After(inputs) {
-		w.Log = synced.Sub(inputs)
+	// Each wait is at least 0: the edge asks for the inputs only once the
+	// store is read today, but a wait never reads negative whatever the
+	// order the times were noted in.
+	done := inputs // the log's wait counts past both others
+	if stored.After(done) {
+		done = stored
 	}
+	w := TakeoverWaits{Prepare: max(stored.Sub(e.at), 0), Inputs: max(inputs.Sub(stored), 0), Log: max(synced.Sub(done), 0)}
 	if mutRuntime("takeover_waits_unreported") {
 		w = TakeoverWaits{}
 	}
