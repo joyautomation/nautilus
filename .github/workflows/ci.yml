@@ -52,7 +52,11 @@ jobs:
       # own definition changed (e2e-all); Linux only otherwise (it
       # drives a naut built from the PR, so a Go change still runs it,
       # without the macOS/Windows queues).
-      e2e-os: ${{ steps.scope.outputs.e2e-all != 'false' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]' }}
+      e2e-os: ${{ steps.scope.outputs.e2e-all != 'false' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]' }}
+      # macOS is its own, informational job (vscode-iec-e2e-macos): hosted
+      # macOS capacity cancelled that leg on 14 of 37 failed main runs
+      # (12-02), and a cancelled need fails ci-ok.
+      e2e-macos: ${{ steps.scope.outputs.e2e-all != 'false' }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 2} # a PR's merge commit: HEAD^1 is the base
@@ -83,6 +87,8 @@ jobs:
         run: .github/scripts/wasm-budget.test.sh
       - name: the flaky-test list is sound (flaky-tests.txt)
         run: .github/scripts/flaky.test.sh
+      - name: macos-e2e-nightly's rolling-issue script passes its own table test
+        run: .github/scripts/macos-e2e-issue.test.sh
       - name: scope
         id: scope
         env:
@@ -1051,6 +1057,46 @@ jobs:
         run: xvfb-run -a npm run test:e2e
       - if: runner.os != 'Linux'
         timeout-minutes: 12
+        run: npm run test:e2e
+  vscode-iec-e2e-macos:
+    needs: changes
+    if: needs.changes.outputs.full != 'false' && needs.changes.outputs.e2e-macos == 'true'
+    name: VS Code extension — CLI discovery e2e (macos-latest, informational)
+    # Informational (ci-ok leaves a continue-on-error job unjudged): hosted
+    # macOS arm64 runners are capacity-limited and the job is cancelled
+    # ("not acquired by Runner of type hosted") on a third of main runs.
+    # Ubuntu and Windows stay gating. The nightly (macos-e2e-nightly.yml)
+    # opens one issue when macOS fails for a real reason, so a macOS
+    # regression cannot hide.
+    continue-on-error: true
+    runs-on: macos-latest
+    # A hung VS Code otherwise holds the runner for the 6-hour default.
+    timeout-minutes: 15
+    defaults:
+      run: {working-directory: tools/vscode-iec, shell: bash}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.25'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      # The VS Code download only, never a profile (run.ts makes a fresh one).
+      - uses: actions/cache@v4
+        with:
+          path: tools/vscode-iec/.vscode-test/vscode-*
+          key: vscode-download-${{ runner.os }}-${{ hashFiles('tools/vscode-iec/package-lock.json') }}
+      - run: npm ci
+      # The diagram exporter (webview-ui/src/export → media/dist), which the
+      # suite drives through "Export Diagram…" on every OS. Pure TypeScript:
+      # it needs webview-ui's vite, not the hmi packages built.
+      - name: Build the diagram exporter
+        run: npm --prefix webview-ui ci && npm --prefix webview-ui run build:export
+      # The resolver and installer against this OS's real filesystem (the ubuntu `npm test`
+      # above only exercises Linux paths).
+      - run: npm run compile && node --test out/cliResolve.test.js out/cliInstall.test.js
+      # The step times out before the job does: a cancelled job keeps no
+      # log, a timed-out step keeps its own.
+      - timeout-minutes: 12
         run: npm run test:e2e
   version-sync:
     name: Versions — repo not behind registries
