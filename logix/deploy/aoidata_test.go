@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -86,49 +85,152 @@ func TestImportLog(t *testing.T) {
 	}
 }
 
-const orderAOI = `<RSLogix5000Content><Controller Name="C"><AddOnInstructionDefinitions>
-<AddOnInstructionDefinition Name="Scaler"><Parameters>
-<Parameter Name="EnableIn" DataType="BOOL" Usage="Input"/>
-<Parameter Name="EnableOut" DataType="BOOL" Usage="Output"/>
-<Parameter Name="Raw" DataType="REAL" Usage="Input"/>
-<Parameter Name="Value" DataType="REAL" Usage="Output"/>
-<Parameter Name="Buf" DataType="REAL" Dimensions="4" Usage="InOut"/>
-<Parameter Name="RawMax" DataType="REAL" Usage="Input"/>
-</Parameters></AddOnInstructionDefinition>
-</AddOnInstructionDefinitions></Controller></RSLogix5000Content>`
-
-func orderTag(name string, members ...string) string {
-	s := `<Tag Name="` + name + `" TagType="Base" DataType="Scaler" Constant="false" ExternalAccess="Read/Write">` + "\n<Data Format=\"Decorated\">\n<Structure DataType=\"Scaler\">\n"
-	for _, m := range members {
-		s += `<DataValueMember Name="` + m + `" DataType="REAL" Radix="Float" Value="0.0"/>` + "\n"
+func TestCheckOnlineData(t *testing.T) {
+	clean := `<DataTypes Use="Context">
+<DataType Name="LineStatus" Family="NoFamily" Class="User"/>
+</DataTypes>
+<Tags Use="Context">
+<Tag Name="a" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Description>
+<![CDATA[not <Data Format="L5K"> in a description]]>
+</Description>
+</Tag>
+<Tag Name="ls" TagType="Base" DataType="LineStatus" Constant="false" ExternalAccess="Read/Write"/>
+</Tags>
+<Rung Use="Target" Number="0" Type="N"><Text><![CDATA[XIC(a)OTE(b); <Data >]]></Text></Rung>`
+	if err := checkOnlineData([]byte(clean)); err != nil {
+		t.Errorf("clean partial: %v", err)
 	}
-	return s + "</Structure>\n</Data>\n</Tag>\n"
+	withData := strings.NewReplacer(
+		`<Tag Name="ls" TagType="Base" DataType="LineStatus" Constant="false" ExternalAccess="Read/Write"/>`,
+		`<Tag Name="ls" TagType="Base" DataType="LineStatus" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="LineStatus"><DataValueMember Name="Mode" DataType="DINT" Value="1"/></Structure>
+</Data>
+</Tag>
+<Tag Name="rd" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">
+<Data Format="Message"><MessageParameters MessageType="CIP Data Table Read"/></Data>
+</Tag>`,
+		"</Description>\n</Tag>", "</Description>\n<Data Format=\"L5K\">\n<![CDATA[0]]>\n</Data>\n<Data Format=\"Decorated\"/>\n</Tag>",
+	).Replace(clean)
+	err := checkOnlineData([]byte(withData))
+	var de *OnlineDataError
+	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "a,ls,rd" ||
+		!strings.HasPrefix(err.Error(), "online edit would send tag data for a, ls, rd; refused") {
+		t.Errorf("err = %v, want an OnlineDataError naming a, ls, rd", err)
+	}
+	// Fail closed: data that is in no tag is refused too.
+	err = checkOnlineData([]byte(clean + "\n<Data Format=\"L5K\"/>"))
+	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "(data outside a tag)" {
+		t.Errorf("stray data: err = %v", err)
+	}
 }
 
-func TestCheckAOIOrder(t *testing.T) {
-	f, err := l5x.Parse([]byte(orderAOI))
+// carryData is onlinePartial with one tag's data added back: what a
+// writer that forgot onlineTags would send.
+func carryData(t *testing.T) {
+	t.Helper()
+	orig := onlinePartial
+	t.Cleanup(func() { onlinePartial = orig })
+	onlinePartial = func(language, src string, o writer.Options) []byte {
+		p := orig(language, src, o)
+		return []byte(strings.Replace(string(p), `<Tag Name="StopPB" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">`,
+			`<Tag Name="StopPB" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">`+"\n"+`<Data Format="L5K">`+"\n<![CDATA[1]]>\n</Data>", 1))
+	}
+}
+
+// Both online paths refuse a partial that carries a tag's data before
+// anything is imported: the one-shot Run in Online mode and the session.
+func TestOnlineEditRefusesTagData(t *testing.T) {
+	src := demoSource(t)
+	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
+	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
+	if p := onlinePartial("ld", edited, writer.Options{Controller: "DemoLine"}); !strings.Contains(string(p), `<Tag Name="StopPB"`) {
+		t.Fatalf("the partial names no StopPB, so this test shows nothing:\n%s", p)
+	}
+	carryData(t)
+	imported := func(f *fakeAgent) bool {
+		f.callsMu.Lock()
+		defer f.callsMu.Unlock()
+		for _, c := range f.calls {
+			if strings.Contains(c, "import") || strings.HasSuffix(c, "/download") {
+				return true
+			}
+		}
+		return false
+	}
+
+	f, c := newFakeAgent(t, same)
+	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	var de *OnlineDataError
+	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "StopPB" {
+		t.Errorf("Run online: err = %v, want an OnlineDataError naming StopPB", err)
+	}
+	if imported(f) {
+		t.Errorf("Run online: imported despite the data: %v", f.calls)
+	}
+
+	f, c = newFakeAgent(t, same)
+	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	orders := aoiOrders(f)
-	if got := strings.Join(orders["scaler"], ","); got != "EnableIn,EnableOut,Raw,Value,RawMax" {
-		t.Fatalf("aoiOrders = %s", got)
+	defer s.Close(context.Background())
+	_, err = s.Edit(context.Background(), edited)
+	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "StopPB" {
+		t.Errorf("session: err = %v, want an OnlineDataError naming StopPB", err)
 	}
-	good := orderTag("a", "EnableIn", "EnableOut", "Raw", "Value", "RawMax")
-	if err := checkAOIOrder([]byte("<Tags>\n"+good+`<Tag Name="n" TagType="Base" DataType="Scaler"/>`+"\n"+
-		`<Tag Name="d" TagType="Base" DataType="Scaler">`+"\n</Tag>\n"+`<Tag Name="u" DataType="Other">`+"\n<Data Format=\"Decorated\">\n<Structure DataType=\"Other\">\n<DataValueMember Name=\"Z\"/>\n</Structure>\n</Data>\n</Tag>\n</Tags>"), orders); err != nil {
-		t.Errorf("in order, no data, another type: %v", err)
+	if imported(f) {
+		t.Errorf("session: imported despite the data: %v", f.calls)
 	}
-	for name, members := range map[string][]string{
-		"grouped": {"EnableIn", "EnableOut", "Raw", "RawMax", "Value"}, // the importer's order today
-		"short":   {"EnableIn", "EnableOut", "Raw", "Value"},
-		"renamed": {"EnableIn", "EnableOut", "Raw", "Value", "Max"},
-	} {
-		err := checkAOIOrder([]byte(good+orderTag("x", members...)), orders)
-		var oe *AOIOrderError
-		if !errors.As(err, &oe) || oe.Tag != "x" || !strings.Contains(err.Error(), "the controller's Add-On Instruction Scaler has EnableIn, EnableOut, Raw, Value, RawMax") {
-			t.Errorf("%s: err = %v", name, err)
-		}
+}
+
+// A new Add-On Instruction instance with an initializer cannot go online
+// on either path: it is a new tag, so it needs a download (where its
+// data goes). No path sends its data online.
+func TestOnlineEditRefusesANewAOIInstance(t *testing.T) {
+	motor, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "lib", "motor.ld"))
+	main, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
+	src := string(main)
+	tgt := target()
+	tgt.Libs = []string{string(motor)}
+	same, diags, err := writer.Write(src, writer.Options{Controller: "DemoLine", Libs: tgt.Libs})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	edited := strings.Replace(src, "    m102 : MotorStarter;", "    m102 : MotorStarter;\n    m103 : MotorStarter := (Mode := 2);", 1)
+	edited = strings.Replace(edited, "END_LD", `  RUNG p103
+    m103:MotorStarter(Mode := P102_Mode, AutoReq := P102_Req, Permissive := P102_Permissive,
+                      RunFb := P102_Running, Reset := ResetFaults,
+                      Run => P102_RunCmd, InHand => P102_InHand, FailToRun => P102_FailToRun,
+                      LockedOut => P102_LockedOut)
+END_LD`, 1)
+	if _, diags, err := writer.Write(edited, writer.Options{Controller: "DemoLine", Libs: tgt.Libs}); err != nil || len(diags) > 0 {
+		t.Fatalf("edited source: %v %v", err, diags)
+	}
+
+	f, c := newFakeAgent(t, same)
+	rep, err := Run(context.Background(), edited, Options{Client: c, Target: tgt, Mode: Online})
+	var nd *NeedsDownloadError
+	if !errors.As(err, &nd) || !rep.TagsChanged || !strings.Contains(strings.Join(rep.Diffs, "\n"), "m103") {
+		t.Errorf("Run online: err = %v, diffs %v, want NeedsDownloadError naming m103", err, rep.Diffs)
+	}
+	if len(f.imports) != 0 || len(f.routineImports) != 0 {
+		t.Error("Run online: the new instance was imported")
+	}
+
+	f, c = newFakeAgent(t, same)
+	s, err := Connect(context.Background(), Options{Client: c, Target: tgt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	_, err = s.Edit(context.Background(), edited)
+	if !errors.As(err, &nd) || !strings.Contains(strings.Join(nd.Diffs, "\n"), "m103") {
+		t.Errorf("session: err = %v, want NeedsDownloadError naming m103", err)
+	}
+	if len(f.imports) != 0 || len(f.routineImports) != 0 {
+		t.Error("session: the new instance was imported")
 	}
 }
 

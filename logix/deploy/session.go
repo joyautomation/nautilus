@@ -43,10 +43,6 @@ type Session struct {
 	// aoiRoutines are the controller\'s Add-On Instruction routines, which
 	// an online routine edit cannot change.
 	aoiRoutines map[string]*l5x.RoutineLogic
-	// aoiOrders are the controller's Add-On Instructions' data members in
-	// definition order (aoidata.go): what an edit's instance data must
-	// follow for Studio to take it.
-	aoiOrders map[string][]string
 	// routines is what the controller's programs run, by "Program/Routine"
 	// (and the AOIs by "AOI:…"): from the upload at open, then each
 	// verified edit. An edit picks its routine from here by the program it
@@ -118,7 +114,6 @@ func (s *Session) open(ctx context.Context) error {
 	}
 	s.s, s.tags, s.opened = sess, logic.Tags, time.Now()
 	s.aoiRoutines = aoiRoutinesOf(logic)
-	s.aoiOrders = aoiOrders(f)
 	s.routines = logic.Routines
 	s.prog, s.rout = "", ""
 	s.rungs = nil
@@ -240,14 +235,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	if len(diags) > 0 {
 		return done(&DiagError{Diags: diags})
 	}
-	// Ladder goes as a rung import; an ST routine as a whole-routine
-	// import, which the SDK also takes online.
-	var partial []byte
-	if s.t.Language == "st" {
-		partial, _, _ = writer.WriteRoutine("program.st", src, wopts)
-	} else {
-		partial, _, _ = writer.WriteRungs(src, wopts)
-	}
+	partial := onlinePartial(s.t.Language, src, wopts)
 	gen, err := l5x.Parse(full)
 	if err != nil {
 		return done(err)
@@ -291,11 +279,9 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		return done(nil)
 	}
 
-	// Instance data that does not follow the controller's Add-On
-	// Instruction would be dropped by Studio, a new tag starting at the
-	// defaults: refused before anything is sent. (The ladder and ST
-	// partials carry no instance data; this guards any that does.)
-	if err := checkAOIOrder(partial, s.aoiOrders); err != nil {
+	// An online edit never writes a value: a partial that carries any
+	// tag's data is refused before anything is sent (aoidata.go).
+	if err := checkOnlineData(partial); err != nil {
 		return done(err)
 	}
 	run := "edit-" + time.Now().UTC().Format("20060102-150405.000")

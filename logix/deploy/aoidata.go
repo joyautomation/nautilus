@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // A tag's data that Studio drops on import (#1661, logix/writer/aoidata.go).
@@ -25,10 +25,8 @@ import (
 //
 //   - a download fails before anything goes to the controller (the
 //     imports build a scratch project first);
-//   - an online edit refuses before the import when the data it carries
-//     does not follow the controller's own Add-On Instruction (the
-//     definition there is the one Studio checks against), and reads the
-//     import's log after it all the same.
+//   - an online edit carries no data at all (OnlineDataError), and reads
+//     the import's log after it all the same.
 
 // ImportLogError is an import the SDK reported done whose log says it
 // did not take everything: Studio dropped some tags' data, or logged an
@@ -123,93 +121,69 @@ func checkImport(step string, evs []logixd.Event) error {
 	return &ImportLogError{Step: step, Dropped: dropped, Problems: problems}
 }
 
-// AOIOrderError is an online edit refused before the import: the data it
-// carries for an Add-On Instruction instance does not follow the
-// controller's definition of the block, so Studio would drop it.
-type AOIOrderError struct {
-	Tag, AOI  string
-	Want, Got []string // the members, the controller's order and the edit's
+// OnlineDataError is an online edit refused before anything reaches the
+// controller: the partial it would send carries a tag's data. An online
+// edit never writes a value. The tags it names are on the controller
+// already (a tag change needs a download), and the values there are the
+// plant's. The writer's online partials carry no data (logix/writer
+// onlineTags), and Studio ignores a context tag's data on an online
+// import (measured on Echo, 2026-12-02); this guards the bytes that are
+// sent, whatever wrote them.
+type OnlineDataError struct {
+	Tags []string // the tags whose data the partial carries, sorted
 }
 
-func (e *AOIOrderError) Error() string {
-	return fmt.Sprintf("tag %s: its data lists %s's members as %s, but the controller's Add-On Instruction %s has %s; Studio would drop the data and start the tag at the defaults. "+
-		"Declare the block's parameters in the controller's order (or download the project, which writes the block too)",
-		e.Tag, e.AOI, strings.Join(e.Got, ", "), e.AOI, strings.Join(e.Want, ", "))
-}
-
-// aoiOrders is each Add-On Instruction's data members, by lower-case
-// name: its Input and Output parameters (EnableIn and EnableOut among
-// them) in definition order. An InOut parameter is a reference and has
-// none.
-func aoiOrders(f *l5x.File) map[string][]string {
-	out := map[string][]string{}
-	if f == nil || f.Controller == nil {
-		return out
-	}
-	for _, a := range f.Controller.AOIs {
-		var ms []string
-		for _, p := range a.Parameters {
-			if !strings.EqualFold(p.Usage, "InOut") {
-				ms = append(ms, p.Name)
-			}
-		}
-		out[strings.ToLower(a.Name)] = ms
-	}
-	return out
+func (e *OnlineDataError) Error() string {
+	return fmt.Sprintf("online edit would send tag data for %s; refused: an online edit never changes a value on the controller",
+		strings.Join(e.Tags, ", "))
 }
 
 var (
-	tagOpenRe = regexp.MustCompile(`<Tag Name="([^"]+)"[^>]*\bDataType="([^"]+)"[^>]*>`)
-	memberRe  = regexp.MustCompile(`<DataValueMember Name="([^"]+)"`)
+	dataRe    = regexp.MustCompile(`<Data[\s/>]`)
+	tagOpenRe = regexp.MustCompile(`<Tag\s[^>]*>`)
+	tagNameRe = regexp.MustCompile(`\bName="([^"]*)"`)
 )
 
-// checkAOIOrder refuses a document that carries an Add-On Instruction
-// instance's Decorated data whose members are not the controller's
-// definition's, in its order. A tag of a type the controller has no
-// Add-On Instruction of is not this check's (the import's own log is).
-func checkAOIOrder(doc []byte, orders map[string][]string) error {
-	s := string(doc)
-	locs := tagOpenRe.FindAllStringSubmatchIndex(s, -1)
-	var errs []*AOIOrderError
-	for _, l := range locs {
-		name, typ := s[l[2]:l[3]], s[l[4]:l[5]]
-		want, ok := orders[strings.ToLower(typ)]
-		if !ok || strings.HasSuffix(s[l[0]:l[1]], "/>") {
-			continue
-		}
-		body := s[l[1]:]
-		end := strings.Index(body, "</Tag>")
-		if end < 0 {
-			continue
-		}
-		body = body[:end]
-		i := strings.Index(body, `<Structure DataType="`)
-		if i < 0 {
-			continue // no data: the controller's values stand
-		}
-		var got []string
-		for _, m := range memberRe.FindAllStringSubmatch(body[i:], -1) {
-			got = append(got, m[1])
-		}
-		if !sameNames(want, got) {
-			errs = append(errs, &AOIOrderError{Tag: name, AOI: typ, Want: want, Got: got})
-		}
+// onlinePartial is what an online edit sends: ladder as a rung import,
+// an ST routine as a whole-routine import (which the SDK also takes
+// online). Both paths, Session.Edit and Run in Online mode, build it here
+// and put it through checkOnlineData; a test swaps it for one that
+// carries data.
+var onlinePartial = func(language, src string, o writer.Options) []byte {
+	var p []byte
+	if language == "st" {
+		p, _, _ = writer.WriteRoutine("program.st", src, o)
+	} else {
+		p, _, _ = writer.WriteRungs(src, o)
 	}
-	if len(errs) == 0 {
-		return nil
-	}
-	sort.SliceStable(errs, func(i, j int) bool { return errs[i].Tag < errs[j].Tag })
-	return errs[0]
+	return p
 }
 
-func sameNames(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !strings.EqualFold(a[i], b[i]) {
-			return false
+// checkOnlineData refuses an online partial that carries data anywhere
+// (rung text, ST lines and descriptions aside: CDATA is not looked in).
+// It fails closed: data outside any tag is refused too, named by the
+// element it is in.
+func checkOnlineData(doc []byte) error {
+	s := cdataRe.ReplaceAllString(string(doc), "")
+	seen := map[string]bool{}
+	var tags []string
+	for _, loc := range dataRe.FindAllStringIndex(s, -1) {
+		name := "(data outside a tag)"
+		if opens := tagOpenRe.FindAllStringIndex(s[:loc[0]], -1); len(opens) > 0 {
+			last := opens[len(opens)-1]
+			open := s[last[0]:last[1]]
+			if m := tagNameRe.FindStringSubmatch(open); m != nil && !strings.HasSuffix(open, "/>") && !strings.Contains(s[last[1]:loc[0]], "</Tag>") {
+				name = m[1]
+			}
+		}
+		if !seen[name] {
+			seen[name] = true
+			tags = append(tags, name)
 		}
 	}
-	return true
+	if len(tags) == 0 {
+		return nil
+	}
+	sort.Strings(tags)
+	return &OnlineDataError{Tags: tags}
 }

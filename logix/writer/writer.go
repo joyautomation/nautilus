@@ -471,6 +471,9 @@ type tagDef struct {
 	// Alias makes the tag a Logix alias tag of this operand (an I/O point,
 	// another tag); it carries no data of its own.
 	Alias string
+	// noData writes the tag without its data: an online edit's context
+	// tag (onlineTags).
+	noData bool
 }
 
 // rungOut is one emitted rung.

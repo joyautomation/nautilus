@@ -285,10 +285,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	if len(diags) > 0 {
 		return done(&DiagError{Diags: diags})
 	}
-	var rungs []byte
-	if t.Language != "st" {
-		rungs, _, _ = writer.WriteRungs(src, wopts)
-	}
+	rungs := onlinePartial(t.Language, src, wopts)
 	gen, err := l5x.Parse(full)
 	if err != nil {
 		return done(fmt.Errorf("generated L5X does not parse: %w", err))
@@ -299,12 +296,18 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	routine := gen.Controller.Programs[0].Routines[0]
 	rep.Rungs = len(routine.Rungs)
 	if t.Language == "st" {
-		rungs, _, _ = writer.WriteRoutine("program.st", src, wopts)
 		keep(rep.Controller+".routine.L5X", rungs)
 		logf("wrote %s: program %s, ST routine %s, %d line(s)", rep.Controller, rep.Program, rep.Routine, strings.Count(routine.Text, "\n"))
 	} else {
 		keep(rep.Controller+".rungs.L5X", rungs)
 		logf("wrote %s: program %s, routine %s, %d rung(s)", rep.Controller, rep.Program, rep.Routine, rep.Rungs)
+	}
+	// An online edit never writes a value: a partial that carries any
+	// tag's data is refused before anything is built or sent (aoidata.go).
+	if o.Mode == Online {
+		if err := checkOnlineData(rungs); err != nil {
+			return done(err)
+		}
 	}
 
 	c := o.Client
