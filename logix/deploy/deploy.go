@@ -285,7 +285,10 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	if len(diags) > 0 {
 		return done(&DiagError{Diags: diags})
 	}
-	rungs := onlinePartial(t.Language, src, wopts)
+	rungs, err := onlinePartial(t.Language, src, wopts)
+	if err != nil {
+		return done(err)
+	}
 	gen, err := l5x.Parse(full)
 	if err != nil {
 		return done(fmt.Errorf("generated L5X does not parse: %w", err))

@@ -478,8 +478,9 @@ instead.
 
 `push` sends the L5X as you give it: it does not check what the file
 carries, tag data included. (`naut logix deploy --online` sends no tag
-data and refuses a partial that carries any; Studio ignores a context
-tag's data on an online import in any case.)
+data and refuses a partial that carries any. On the controllers we
+measured, Studio ignored a context tag's data on an online import, but
+nothing checks that for `push`.)
 
 `--accept` (send without assembling) is refused. Edits accepted but not
 assembled lock the program: every later online edit fails until they are

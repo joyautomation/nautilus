@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -139,7 +140,7 @@ func (e *OnlineDataError) Error() string {
 }
 
 var (
-	dataRe    = regexp.MustCompile(`<Data[\s/>]`)
+	dataRe    = regexp.MustCompile(`<\w*Data[\s/>]`) // <Data, <DefaultData, <ForceData; not <DataType or <DataValue
 	tagOpenRe = regexp.MustCompile(`<Tag\s[^>]*>`)
 	tagNameRe = regexp.MustCompile(`\bName="([^"]*)"`)
 )
@@ -149,21 +150,35 @@ var (
 // online). Both paths, Session.Edit and Run in Online mode, build it here
 // and put it through checkOnlineData; a test swaps it for one that
 // carries data.
-var onlinePartial = func(language, src string, o writer.Options) []byte {
+var onlinePartial = func(language, src string, o writer.Options) ([]byte, error) {
 	var p []byte
+	var diags []writer.Diag
+	var err error
 	if language == "st" {
-		p, _, _ = writer.WriteRoutine("program.st", src, o)
+		p, diags, err = writer.WriteRoutine("program.st", src, o)
 	} else {
-		p, _, _ = writer.WriteRungs(src, o)
+		p, diags, err = writer.WriteRungs(src, o)
 	}
-	return p
+	if err != nil {
+		return nil, err
+	}
+	if len(diags) > 0 {
+		return nil, &DiagError{Diags: diags}
+	}
+	return p, nil
 }
 
-// checkOnlineData refuses an online partial that carries data anywhere
+// checkOnlineData refuses an online partial that is empty, or that
+// carries data anywhere: <Data>, and <DefaultData> or <ForceData> too
 // (rung text, ST lines and descriptions aside: CDATA is not looked in).
-// It fails closed: data outside any tag is refused too, named by the
-// element it is in.
+// It fails closed: data outside any tag is refused too.
 func checkOnlineData(doc []byte) error {
+	if len(strings.TrimSpace(string(doc))) == 0 {
+		// Never reached through the writer (the program was lowered
+		// before); an empty rung import would replace every running rung
+		// with none.
+		return errors.New("online edit would send an empty partial; refused")
+	}
 	s := cdataRe.ReplaceAllString(string(doc), "")
 	seen := map[string]bool{}
 	var tags []string

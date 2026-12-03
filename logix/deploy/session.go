@@ -235,7 +235,10 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	if len(diags) > 0 {
 		return done(&DiagError{Diags: diags})
 	}
-	partial := onlinePartial(s.t.Language, src, wopts)
+	partial, err := onlinePartial(s.t.Language, src, wopts)
+	if err != nil {
+		return done(err)
+	}
 	gen, err := l5x.Parse(full)
 	if err != nil {
 		return done(err)

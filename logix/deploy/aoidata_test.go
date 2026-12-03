@@ -124,6 +124,22 @@ func TestCheckOnlineData(t *testing.T) {
 	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "(data outside a tag)" {
 		t.Errorf("stray data: err = %v", err)
 	}
+	// Every data element counts, a bare one too, and so does an empty
+	// partial.
+	for name, doc := range map[string]string{
+		"bare <Data>":   clean + "\n<Data>0</Data>",
+		"<DefaultData>": clean + "\n<DefaultData Format=\"L5K\"/>",
+		"<ForceData>":   clean + "\n<ForceData Format=\"L5K\"/>",
+	} {
+		if err := checkOnlineData([]byte(doc)); !errors.As(err, &de) {
+			t.Errorf("%s: err = %v, want an OnlineDataError", name, err)
+		}
+	}
+	for _, doc := range []string{"", " \n"} {
+		if err := checkOnlineData([]byte(doc)); err == nil || !strings.Contains(err.Error(), "empty partial") {
+			t.Errorf("empty partial %q: err = %v", doc, err)
+		}
+	}
 }
 
 // carryData is onlinePartial with one tag's data added back: what a
@@ -132,10 +148,10 @@ func carryData(t *testing.T) {
 	t.Helper()
 	orig := onlinePartial
 	t.Cleanup(func() { onlinePartial = orig })
-	onlinePartial = func(language, src string, o writer.Options) []byte {
-		p := orig(language, src, o)
+	onlinePartial = func(language, src string, o writer.Options) ([]byte, error) {
+		p, err := orig(language, src, o)
 		return []byte(strings.Replace(string(p), `<Tag Name="StopPB" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">`,
-			`<Tag Name="StopPB" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">`+"\n"+`<Data Format="L5K">`+"\n<![CDATA[1]]>\n</Data>", 1))
+			`<Tag Name="StopPB" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">`+"\n"+`<Data Format="L5K">`+"\n<![CDATA[1]]>\n</Data>", 1)), err
 	}
 }
 
@@ -145,7 +161,7 @@ func TestOnlineEditRefusesTagData(t *testing.T) {
 	src := demoSource(t)
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
-	if p := onlinePartial("ld", edited, writer.Options{Controller: "DemoLine"}); !strings.Contains(string(p), `<Tag Name="StopPB"`) {
+	if p, _ := onlinePartial("ld", edited, writer.Options{Controller: "DemoLine"}); !strings.Contains(string(p), `<Tag Name="StopPB"`) {
 		t.Fatalf("the partial names no StopPB, so this test shows nothing:\n%s", p)
 	}
 	carryData(t)
