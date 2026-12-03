@@ -323,7 +323,7 @@ func TestCheckDisableSwitchesOffALogixWarning(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"logix/fbd":  "check.disable: logix/fbd is an error of the Logix target, and no setting switches an error off",
-		"logix/nope": "check.disable: logix/nope is not a Logix target rule; the warnings it can switch off are logix/init-unwritten, logix/local-module, logix/pair-state, logix/restart",
+		"logix/nope": "check.disable: logix/nope is not a Logix target rule; the warnings it can switch off are logix/local-module, logix/pair-state, logix/restart",
 	} {
 		out, code = checkIn(t, files(logixInstHead+"check:\n  disable: ["+id+"]\n"+logixInstWiring))
 		if code != 1 || !strings.Contains(out, want) {

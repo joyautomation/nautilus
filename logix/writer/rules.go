@@ -19,7 +19,6 @@ const (
 	ruleArrayShape    = "logix/array-shape"    // lower bound, dimensions, BOOL×32
 	ruleArrayInit     = "logix/array-init"     // array initializer
 	ruleInit          = "logix/init"           // unreadable initial value
-	ruleInitUnwritten = "logix/init-unwritten" // a warning: an initial value the writer does not write yet
 )
 
 // The Logix target's warning rules a project or a POU can switch off
@@ -42,7 +41,7 @@ const (
 	ruleFB             = "logix/fb"              // a block the v1 subset lacks
 	ruleFBPin          = "logix/fb-pin"          // a pin binding with no mapping
 	ruleMessage        = "logix/message"         // a READ/WRITE the MSG it is written as cannot say
-	ruleGlobalInstance = "logix/global-instance" // a tag holding a block instance (#1661)
+	ruleGlobalInstance = "logix/global-instance" // a global READ/WRITE instance (#1661)
 	rulePreset         = "logix/preset"          // PT / PV that is not a literal or a variable
 	ruleReset          = "logix/reset"           // CTU R that is not a plain reference
 	ruleTOFPosition    = "logix/block-position"  // TOF or CTU inside a branch
@@ -71,11 +70,10 @@ var Rules = []struct{ ID, Description string }{
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
-	{ruleInitUnwritten, "a warning: an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults; `(* @allow logix/init-unwritten: reason *)` switches it off"},
 	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
-	{ruleGlobalInstance, "a global block instance (a VAR_EXTERNAL of a block type) is not translated yet (#1661)"},
+	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},
 	{ruleFBPin, "timers bind PT (TONR also Reset), counters PV and R, user blocks their declared parameters, each input of an ST call a tag, a member or element of one, or a literal (an expression fails the Logix build); the rung's power drives IN, or a user block's first unbound BOOL input"},
 	{rulePreset, "a preset is a literal or a declared variable"},
 	{ruleReset, "a counter reset is a plain BOOL reference"},

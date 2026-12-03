@@ -464,8 +464,10 @@ type tagDef struct {
 	// Message is a MESSAGE tag's parameters, from the READ or WRITE call
 	// that sends it (msg.go); nil until a rung calls it.
 	Message *msgParams
-	// AOI marks an Add-On Instruction instance.
-	AOI bool
+	// AOI marks an Add-On Instruction instance; AOIData is its data
+	// (aoidata.go).
+	AOI     bool
+	AOIData []aoiMember
 	// Alias makes the tag a Logix alias tag of this operand (an I/O point,
 	// another tag); it carries no data of its own.
 	Alias string
@@ -616,11 +618,13 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		return
 	}
 	typ := strings.TrimSpace(v.Type)
-	if external && (lw.blockType(strings.ToUpper(typ)) != "" || lw.blockSourceExists(typ)) {
+	if external && lw.blockType(strings.ToUpper(typ)) == "MESSAGE" {
 		// A global block instance (a tag holding a block, called by one
-		// program): Logix's controller-scoped instruction tag, which
-		// the writer does not emit yet.
-		lw.diag(ruleGlobalInstance, v.Line, "", "%s : %s is a global block instance; the Logix writer doesn't translate one yet (#1661)", v.Name, typ)
+		// program, #1661) is a controller-scoped tag of the block's
+		// Logix type: a TIMER, a COUNTER or the Add-On Instruction, below.
+		// A MESSAGE's parameters are its sending rung's, so it stays in
+		// the program that sends it.
+		lw.diag(ruleGlobalInstance, v.Line, "", "%s : %s is a global READ/WRITE instance; the Logix writer writes a message as a tag of the program that sends it: declare it VAR there", v.Name, typ)
 		return
 	}
 	dim := 0
@@ -715,6 +719,12 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			lw.diag(ruleInit, v.Line, "", "%s: a %s instance takes no initializer; the preset comes from the rung (PT := / PV :=)", v.Name, u)
 			return
 		}
+		if external {
+			if iv, _, ok := ir.Lookup(lw.opts.Inits, v.Name); ok && iv != nil {
+				lw.diag(ruleInit, v.Line, "", "%s: a %s instance takes no init:; the preset comes from the rung (PT := / PV :=)", v.Name, u)
+				return
+			}
+		}
 		lw.addTag(tagDef{Name: v.Name, DataType: lw.blockType(u), Dim: dim, Scope: scope, Line: v.Line})
 	case lw.enumOf(typ) != nil:
 		val, ok := lw.enumInit(lw.enumOf(typ), init)
@@ -749,7 +759,12 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		if !ok {
 			return
 		}
-		lw.addTag(tagDef{Name: v.Name, DataType: a.Name, Scope: scope, Line: v.Line, AOI: true})
+		data, err := lw.instanceData(a, v, external)
+		if err != nil {
+			lw.diag(ruleInit, v.Line, "", "%s: %v", v.Name, err)
+			return
+		}
+		lw.addTag(tagDef{Name: v.Name, DataType: a.Name, Scope: scope, Line: v.Line, AOI: true, AOIData: data})
 	default:
 		alt := "the v1 subset is BOOL, SINT, INT, DINT, REAL, LREAL, TON, TOF, CTU, STRUCT types and enumerations (as DINT) declared in a library, and FUNCTION_BLOCKs (as Add-On Instructions)"
 		switch u {
@@ -764,6 +779,31 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		}
 		lw.diag(ruleType, v.Line, "", "%s: type %s is not in the Logix v1 subset; %s", v.Name, v.Type, alt)
 	}
+}
+
+// instanceData is an AOI instance's data from its declaration's
+// initializer, or for a controller tag the program declares VAR_EXTERNAL
+// (a global instance), the manifest's init:.
+func (lw *lowered) instanceData(a *aoiDef, v ld.VarDecl, external bool) ([]aoiMember, error) {
+	return instanceInit(a, v.Name, v.Init, external, lw.opts.Inits)
+}
+
+// instanceInit is instanceData for either writer: the declaration's
+// initializer text, else a global instance's manifest init:.
+func instanceInit(a *aoiDef, name, text string, external bool, inits map[string]any) ([]aoiMember, error) {
+	var init map[string]string
+	var err error
+	switch {
+	case strings.TrimSpace(text) != "":
+		init, err = ParseInit(text)
+	case external:
+		iv, _, _ := ir.Lookup(inits, name)
+		init, err = manifestInit(iv)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return aoiData(a, init)
 }
 
 func (lw *lowered) addTag(t tagDef) {

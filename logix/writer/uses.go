@@ -217,6 +217,12 @@ func (lw *lowered) declareUnnamed() {
 		n, tags := len(lw.diags), len(lw.ctrlTags)
 		lw.declare(v)
 		if len(lw.diags) > n {
+			// An Add-On Instruction instance whose init: it cannot carry
+			// is refused by name, never left out: the tag is the
+			// controller's, and its data would be lost (aoidata.go).
+			if lw.blockSourceExists(v.Type) && hasRule(lw.diags[n:], ruleInit) {
+				continue
+			}
 			lw.diags, lw.ctrlTags = lw.diags[:n], lw.ctrlTags[:tags]
 			continue
 		}
@@ -287,4 +293,13 @@ func ProgramVars(path, src string, libs ...string) (map[string]string, error) {
 		return nil, fmt.Errorf("%s: not a ladder, ST or FBD program", path)
 	}
 	return out, nil
+}
+
+func hasRule(ds []Diag, rule string) bool {
+	for _, d := range ds {
+		if d.Rule == rule {
+			return true
+		}
+	}
+	return false
 }

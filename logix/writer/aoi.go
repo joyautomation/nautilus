@@ -58,6 +58,10 @@ type aoiParam struct {
 	// AOI, set for an InOut of another Add-On Instruction's type (an
 	// IEC VAR_IN_OUT of a block type): the caller's instance, by reference.
 	AOI *aoiDef
+	// IEC is the declared type (TIME for a DINT of milliseconds); Init
+	// the declared initial value's text, "" for none.
+	IEC  string
+	Init string
 }
 
 // paramNames lists the block's parameters of one usage (Input, Output,
@@ -212,7 +216,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			good = false
 			continue
 		}
-		p := aoiParam{Name: v.Name}
+		p := aoiParam{Name: v.Name, Init: strings.TrimSpace(v.Init)}
 		typ := strings.TrimSpace(v.Type)
 		if m := arrayRe.FindStringSubmatch(typ); m != nil {
 			lo, hi := atoiSafe(m[1]), atoiSafe(m[2])
@@ -225,6 +229,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			typ = m[4]
 		}
 		u := strings.ToUpper(typ)
+		p.IEC = u
 		switch {
 		case scalarTypes[u] != "":
 			p.DataType = scalarTypes[u]
@@ -281,6 +286,13 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			p.Usage = "InOut"
 			if p.Struct == nil && p.Dim == 0 && p.AOI == nil {
 				c.diag(ruleType, v.Line, "", "block %s: VAR_IN_OUT %s: Logix passes only structures and arrays by reference; make a scalar a VAR_INPUT or VAR_OUTPUT", block, v.Name)
+				good = false
+				continue
+			}
+		}
+		if p.Init != "" && p.Usage != "InOut" {
+			if _, ok := paramLiteral(p, p.Init); !ok {
+				c.diag(ruleInit, v.Line, "", "block %s: parameter %s: initial value %q is not a %s literal the Add-On Instruction's default can carry", block, v.Name, p.Init, p.IEC)
 				good = false
 				continue
 			}
@@ -354,9 +366,10 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	var vars []ld.VarDecl
 	for _, vb := range decl.VarBlocks {
 		for _, v := range vb.Variables {
-			if _, ok := v.Initial.(*st.StructInit); ok {
+			if _, ok := v.Initial.(*st.StructInit); ok && !lw.blockSourceExists(v.Datatype) {
 				// As for a program's VAR (stwriter.go): dropped, the
 				// parameter or local would start at zero on the controller.
+				// A nested instance's is its data (aoidata.go).
 				lw.diag(ruleInit, v.Pos.Line, "", "block %s: %s: a structured initial value (Name := ...) has no Logix form yet; set the members in code", name, v.Name)
 			}
 			init := ""

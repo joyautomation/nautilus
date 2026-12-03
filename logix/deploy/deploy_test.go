@@ -56,6 +56,33 @@ type fakeAgent struct {
 	// gone makes the agent answer not_found (the session was reaped) to
 	// this many calls on a session route ending in the key (#1410).
 	gone map[string]int
+	// importLog makes an import's log carry these events: "skeleton" and
+	// "full" are the conversions of a two-step build's skeleton and of a
+	// whole project, "import" a program or rung import (aoidata.go).
+	importLog map[string][]any
+}
+
+// logFor is the import log the agent answers a call with.
+func (f *fakeAgent) logFor(r *http.Request, body map[string]any) []any {
+	kind := ""
+	switch {
+	case r.URL.Path == "/v1/convert":
+		in, _ := body["input"].(string)
+		out, _ := body["output"].(string)
+		switch {
+		case !strings.HasSuffix(out, ".ACD") || string(f.files[in]) == "UPLOADED":
+		case strings.HasSuffix(in, ".skeleton.L5X"):
+			kind = "skeleton"
+		default:
+			kind = "full"
+		}
+	case strings.HasSuffix(r.URL.Path, "/partial-import"), strings.HasSuffix(r.URL.Path, "/import-rungs"), strings.HasSuffix(r.URL.Path, "/partial-import-with-target"):
+		kind = "import"
+	}
+	if evs := f.importLog[kind]; kind != "" && evs != nil {
+		return evs
+	}
+	return []any{}
 }
 
 func newFakeAgent(t *testing.T, running []byte) (*fakeAgent, *logixd.Client) {
@@ -89,12 +116,12 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ok := func(data any) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": []any{}})
-	}
 	var body map[string]any
 	if r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/v1/files/") {
 		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	ok := func(data any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": f.logFor(r, body)})
 	}
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/v1/files/"):

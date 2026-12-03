@@ -29,6 +29,11 @@ type Pin struct {
 	Type string `json:"type"`
 	Dir  string `json:"dir"`
 	Init string `json:"init,omitempty"`
+	// Order is the pin's place among the block's declarations, sections
+	// interleaved (0 for a standard block's): Pins groups them by
+	// direction, and a Logix Add-On Instruction's data follows the
+	// declaration order (logix/writer/aoidata.go).
+	Order int `json:"-"`
 }
 
 // Sig is a FUNCTION_BLOCK's signature: its pins in declaration order.
@@ -355,6 +360,9 @@ var (
 	// header text, declarations and END_VAR possibly sharing its line.
 	varSectionRe = regexp.MustCompile(`(?is)\b(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT)\b(.*?)\bEND_VAR\b`)
 	declNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// sectionQualRe is a VAR section's qualifiers ahead of its first
+	// declaration (VAR_INPUT RETAIN, VAR CONSTANT).
+	sectionQualRe = regexp.MustCompile(`(?i)^\s*(?:(?:RETAIN|NON_RETAIN|PERSISTENT|CONSTANT)\s+)+`)
 )
 
 // ScanSigs reads every `FUNCTION_BLOCK … END_FUNCTION_BLOCK` in source and
@@ -393,14 +401,22 @@ func ScanBody(name, body string) Sig {
 	// it, and stripping comments first keeps a commented-out END_VAR (or a
 	// VAR_INPUT mentioned only in prose) out of the way.
 	body = StripComments(body)
+	n := 0
+	add := func(to *[]Pin, pins []Pin) {
+		for i := range pins {
+			pins[i].Order = n
+			n++
+		}
+		*to = append(*to, pins...)
+	}
 	for _, m := range varSectionRe.FindAllStringSubmatch(body, -1) {
 		switch strings.ToUpper(m[1]) {
 		case "VAR_INPUT":
-			sig.Inputs = append(sig.Inputs, parseDecls(m[2], "in")...)
+			add(&sig.Inputs, parseDecls(m[2], "in"))
 		case "VAR_OUTPUT":
-			sig.Outputs = append(sig.Outputs, parseDecls(m[2], "out")...)
+			add(&sig.Outputs, parseDecls(m[2], "out"))
 		default:
-			sig.InOuts = append(sig.InOuts, parseDecls(m[2], "inout")...)
+			add(&sig.InOuts, parseDecls(m[2], "inout"))
 		}
 	}
 	return sig
@@ -409,6 +425,8 @@ func ScanBody(name, body string) Sig {
 // parseDecls reads `a, b : TYPE := init;` declarations out of one VAR
 // section's text — several to a line, or several lines to a declaration.
 func parseDecls(text, dir string) []Pin {
+	// A section qualifier (VAR_INPUT RETAIN) heads the text, not a name.
+	text = sectionQualRe.ReplaceAllString(text, "")
 	var out []Pin
 	for _, d := range strings.Split(text, ";") {
 		d = strings.TrimSpace(d)
@@ -430,6 +448,7 @@ func parseDecls(text, dir string) []Pin {
 		for _, n := range strings.Split(names, ",") {
 			n = strings.TrimSpace(n)
 			if declNameRe.MatchString(n) {
+				// `X, Y : REAL := 1.0` initializes both (IEC 61131-3).
 				out = append(out, Pin{Name: n, Type: typ, Dir: dir, Init: init})
 			}
 		}

@@ -133,7 +133,9 @@ in the subset yet.
 | `t:TON(PT := TO_TIME(ms))`, `ms` a DINT | `MOVE(ms,t.PRE)` ahead of the timer's rung: a preset the logic computes, in milliseconds as `.PRE` is |
 | STRUCT types in a library | UDTs |
 | enumerations (`TYPE Mode : (Idle := 1, Run := 10);`) | `DINT` tags; a member (`Run`, `Mode#Run`) is its value, `10` — Logix has no enumerated type |
-| user FUNCTION_BLOCKs (ladder or ST) | Add-On Instructions |
+| user FUNCTION_BLOCKs (ladder or ST) | Add-On Instructions; a parameter's declared initial value is its default |
+| an instance's initializer, `s : Scaler := (RawMax := 27648.0)` | the Add-On Instruction tag's data: every input and output, from the initializer, else the block's declared value, else zero. A download writes it and still keeps a running tag's values ([below](#what-a-download-does-with-tag-values)); an online edit never writes it over a tag the controller has |
+| a global instance, `VAR_EXTERNAL Mix1 : Scaler` (its `init:` in the manifest) | a controller-scoped Add-On Instruction tag with that data; a global `TON`, `TOF` or `CTU` is a controller-scoped timer or counter |
 | ladder `rd:READ(ID := 'line2', VAR_1 := 'Remote', RD_1 := Local)`, `WRITE` likewise with `SD_1` | `MSG(rd)` on a `MESSAGE` tag of type CIP Data Table Read / Write, its path from the `cip` channel `line2` (`2, host[, 1, slot]`); `rd.NDR`/`DONE`→`rd.DN`, `rd.ERROR`→`rd.ER`, `rd.STATUS`→`rd.ERR`. Written back from an import and checked by round trip; not yet run on a controller |
 | ST: assignments, IF, CASE, FOR, WHILE, REPEAT, EXIT, operators, maths | Logix ST, close to as written |
 | ST conversions (`DINT_TO_INT`, `INT_TO_REAL`, `BOOL_TO_DINT`, `TRUNC_DINT`, …) | Logix that computes the same result: a narrowing wraps in integer arithmetic, an integer meets REAL as `(v * 1.0)` where it would otherwise divide as integers, a BOOL becomes a number through an `IF`, `REAL_TO_DINT(r)` as the whole right-hand side into a DINT is a plain store (the controller rounds halves to even, as nautilus does) |
@@ -179,7 +181,8 @@ message:
 | `logix/block-position` | a `TOF` or `CTU` sits on the rung itself, not inside a branch |
 | `logix/array-shape` | arrays start at 0, are one-dimensional; BOOL arrays are a multiple of 32 |
 | `logix/array-init` | no array initializers |
-| `logix/init` | an initial value is a literal the tag can carry |
+| `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
+| `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
 | `logix/name` | at most 40 characters, no consecutive or trailing underscores |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
@@ -197,7 +200,6 @@ program but not as nautilus runs it:
 
 | Warning | What it says |
 |---|---|
-| `logix/init-unwritten` | an Add-On Instruction or structure instance's initial value is not written to Logix yet, so an existing tag keeps its values and a new one starts at its defaults |
 | `logix/pair-state` | `TAKEOVER_SCAN`, `HOT_TAKEOVER`, `PEER_READY`, `TAKEOVERS` and `TAKEOVER_HOLD` read a nautilus pair, and are constants (`FALSE`, `0`) on Logix, so logic gated on them never runs there |
 | `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve) |
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
@@ -428,8 +430,8 @@ or math block (Logix computes those in REAL: write `DINT_TO_REAL(x)`, and
 into one, two conversions in a row or a conversion read through a
 connector, an output binding (`Q => x`), EN or ENO, an instance called
 twice, a tag two statements write. An Add-On Instruction instance's
-initializer is not written yet: the writer says so, and a running
-controller's existing tag keeps its values.
+initializer is its tag's data, as in ladder and ST (see the table above);
+a running controller's existing tag keeps its values.
 
 To check what came in, write it back and compare the logic with the
 export:
