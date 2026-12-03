@@ -468,16 +468,17 @@ jobs:
     if: needs.changes.outputs.full != 'false'
     name: Go — race detector (${{ matrix.group }})
     runs-on: ubuntu-latest
-    # Three shards on three hosted runners, in parallel (was one job at ~15
-    # min p50, 12 of them one step). heavy: the three packages that take
-    # minutes under -race (quorum/sim alone ~5.8 min); rest: every other
+    # Four shards on four hosted runners, in parallel (was one job at ~15
+    # min p50, 12 of them one step). sim: quorum/sim alone (CPU-bound under
+    # -race: beside project + hmibuild it hit the 10 min package timeout);
+    # heavy: internal/project + internal/hmibuild; rest: every other
     # package; node: quorum/node on its own runner, as before (#1120).
     # .github/scripts/race-shard.sh holds the split; a new package lands in
     # rest, so nothing is left out (race-shard.test.sh checks it).
     strategy:
       fail-fast: false
       matrix:
-        group: [heavy, rest, node]
+        group: [sim, heavy, rest, node]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -506,7 +507,7 @@ jobs:
           # Quarantined flakes (.github/flaky-tests.txt) run in the Flaky tests job.
           pkgs=$(.github/scripts/race-shard.sh ${{ matrix.group }})
           [ -n "$pkgs" ] || { echo "::error::race-shard.sh gave no packages"; exit 1; }
-          go test -race -count=1 -skip "$(.github/scripts/flaky.sh skip)" $pkgs
+          go test -race -count=1 -timeout 20m -skip "$(.github/scripts/flaky.sh skip)" $pkgs
       - name: Save the Go build cache (main, once a day)
         if: always() && steps.gocache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@v4
