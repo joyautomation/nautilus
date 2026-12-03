@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -306,6 +307,28 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			lock(progress)
 			defer mu.Unlock()
 			defer attach(progress)()
+			// The manifest as it is now, as Download reads it: an alias
+			// moved, a tag retyped or a channel changed in nautilus.yaml
+			// while the server runs is what this edit is compared with
+			// (#1700). A held session was opened with the old target:
+			// open it again with the new one.
+			fresh, err := loadLogixProject(dir)
+			if err != nil {
+				return &deploy.Report{}, err
+			}
+			if fresh.target.CommPath == "" {
+				fresh.target.CommPath = p.target.CommPath
+			}
+			if !reflect.DeepEqual(fresh.target, dopts.Target) {
+				if sess != nil {
+					logf("nautilus.yaml changed: opening the online session again with it")
+					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					_ = sess.Close(cctx)
+					ccancel()
+					sess = nil
+				}
+				dopts.Target = fresh.target
+			}
 			if sess == nil {
 				logf("opening the online session (upload, open, go online): the first edit takes about a minute")
 				s, err := deploy.Connect(ctx, dopts)
