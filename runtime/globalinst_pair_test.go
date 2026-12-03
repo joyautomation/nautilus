@@ -130,6 +130,10 @@ func TestHotTakeoverCarriesGlobalInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.stream(t, 28) // 30 scans after the first: the timer has run 3 s
+	// The channel's worker takes the write on its own goroutine.
+	for deadline := time.Now().Add(5 * time.Second); leadCh.count() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 	if leadCh.count() != 1 {
 		t.Fatalf("the leader sent %d writes, want the 1 still in flight", leadCh.count())
 	}
