@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -318,13 +319,36 @@ func TestCalledControllerAOIInstanceIsNotTypedTwice(t *testing.T) {
 	base := strings.NewReplacer("@GAIN@", "", "@COUNT@", "").Replace(gainAOI)
 	called := string(edit(t, base, "<Tags/>", spare("100", "0"), "Gainer(Beat,5);", "Gainer(Spare,5);"))
 	p := mustImport(t, []byte(called))
-	// Unchanged from before: the rung path leaves the tag-file entry
-	// (untyped, as a plain tag); this change must not type it.
-	if y := string(p.Files["tags/logix.yaml"]); strings.Contains(y, "type: Gainer") || strings.Contains(y, "role: state") {
-		t.Errorf("a called instance is also typed in the tag file:\n%s", y)
+	// One declaration: the program's, moved back to controller scope on
+	// write-back; no tag-file entry beside it.
+	if y := string(p.Files["tags/logix.yaml"]); strings.Contains(y, "name: Spare") {
+		t.Errorf("a called instance is also in the tag file:\n%s", y)
+	}
+	if m := string(p.Files["nautilus.yaml"]); !strings.Contains(m, "controller-scoped:") || !strings.Contains(m, "Spare") {
+		t.Errorf("manifest does not list Spare as controller-scoped:\n%s", m)
 	}
 	if ld := string(p.Files["Fill.ld"]); !strings.Contains(ld, "Spare : Gainer := (Count := 0);") {
 		t.Errorf("the program does not declare the instance it calls:\n%s", ld)
+	}
+	out, diags, err := writer.Write(string(p.Files["Fill.ld"]), writer.Options{Controller: "Tank", Libs: libsOf(p), ControllerScoped: []string{"Spare"}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("writer: %v %v", err, diags)
+	}
+	back, err := l5x.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inCtrl, inProg := false, false
+	for _, tg := range back.Controller.Tags {
+		inCtrl = inCtrl || tg.Name == "Spare"
+	}
+	for _, pg := range back.Controller.Programs {
+		for _, tg := range pg.Tags {
+			inProg = inProg || tg.Name == "Spare"
+		}
+	}
+	if !inCtrl || inProg {
+		t.Errorf("Spare written back controller-scoped %v, program-scoped %v; want controller only", inCtrl, inProg)
 	}
 	// Nothing differs from the defaults: typed, with no init:.
 	plain := string(edit(t, base, "<Tags/>", spare("27648", "27648")))
