@@ -285,6 +285,11 @@ func TestHotTakeoverGoesOnFromTheImage(t *testing.T) {
 	if !rep.Hot || rep.Reason != "" || !rep.Image {
 		t.Fatalf("takeover: %+v, want hot", rep)
 	}
+	// LedAt is when the takeover was done, after the install (a pair
+	// measures the time to leading from it), never its start.
+	if !rep.LedAt.After(rep.At) {
+		t.Errorf("LedAt %v is not after the takeover's start %v", rep.LedAt, rep.At)
+	}
 	sp := r.stby.TaskProgram(MainTaskName)
 	if et := fbSlot(t, sp, "tmr", "ET").I; et != leadET+700 {
 		t.Errorf("TON ET %d on the first hot scan, want %d: the image's %d plus its 700 ms age, on the new leader's clock", et, leadET+700, leadET)

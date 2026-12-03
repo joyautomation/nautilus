@@ -91,6 +91,12 @@ type TakeoverReport struct {
 	// taken), and what it went back to: its declaration, or its retained
 	// value. An operator who sees a count go to 0 has the reason (#1661).
 	InstancesReset []string
+	// LedAt is when the takeover was done, everything this controller
+	// does before its first scan as leader included (frames installed or
+	// reset, global instances, retained values, the hold): the moment it
+	// leads. On this process's clock (time.Now), so a pair can measure
+	// from when it last heard from the old leader.
+	LedAt time.Time
 	// NoHandBack is, on a cold takeover whose own retain store could not
 	// be read, why the lead was not handed to the peer (#710 S2c-3), ""
 	// when the hand-back was not asked.
@@ -121,6 +127,21 @@ func (r *Runtime) SetTakeoverReport(f func(TakeoverReport)) {
 // could not read, and no save has succeeded since. A power cycle now
 // loses them.
 func (r *Runtime) RetainOnlyInMemory() bool { return r.strm.memOnly.Load() }
+
+// reportTakeover notes the report hotTakeover left, stamped LedAt: the
+// last thing takeover() does. Under leadMu.
+func (r *Runtime) reportTakeover() {
+	rep := r.strm.pending
+	r.strm.pending = nil
+	if rep == nil {
+		return
+	}
+	rep.LedAt = time.Now()
+	if mutRuntime("takeover_led_at_start") {
+		rep.LedAt = rep.At
+	}
+	r.noteTakeover(*rep)
+}
 
 // noteTakeover records a pair's takeover report and hands it to the hook.
 func (r *Runtime) noteTakeover(rep TakeoverReport) {

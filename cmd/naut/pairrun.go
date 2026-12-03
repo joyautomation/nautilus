@@ -136,6 +136,8 @@ type pairMember struct {
 	// pairAlarms is the no-leader alarm's own engine (pairleaderless.go),
 	// nil until the alarms are built, and without an alarms: section.
 	pairAlarms atomic.Pointer[project.PairAlarms]
+	// takeover is the takeover alarm's (pairtakeoveralarm.go).
+	takeover takeoverAlarm
 	// failback is redundancy.failback (pairfailback.go, #710 d2), nil
 	// without one.
 	failback *pairFailback

@@ -64,8 +64,12 @@ type streamSide struct {
 	// report is the last takeover's (hot.go), memOnly that its retained
 	// values are held only in memory until a save succeeds, onTakeover
 	// the pair's hook for each report.
-	reportMu   sync.Mutex
-	report     TakeoverReport
+	reportMu sync.Mutex
+	report   TakeoverReport
+	// pending is the report hotTakeover made, held until takeover() has
+	// done the rest (frames, instances, the hold): then it is stamped
+	// LedAt and noted (hot.go reportTakeover).
+	pending    *TakeoverReport
 	memOnly    atomic.Bool
 	onTakeover atomic.Pointer[func(TakeoverReport)]
 
