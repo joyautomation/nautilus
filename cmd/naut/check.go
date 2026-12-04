@@ -1210,6 +1210,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 		fmt.Printf("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
+	// The I/O list (io-list:): its rules ran at load (IO001..IO009), so a
+	// project that got here passed them; say what it declared and bound.
+	if set := proj.IOList(); set != nil {
+		fmt.Printf("%s: %s\n", loc.file, ioListSummary(set))
+	}
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)
 		var be *hmibuild.Error

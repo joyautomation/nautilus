@@ -39,7 +39,7 @@ func schemePlantModel(t *testing.T, y string) *plant.Plant {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := p.Check(); len(m) != 0 {
+	if m := p.Check(nil); len(m) != 0 {
 		t.Fatalf("the test plant: %v", m)
 	}
 	return p

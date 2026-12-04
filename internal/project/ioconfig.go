@@ -39,7 +39,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/nautilus/devbind"
+	"github.com/joyautomation/nautilus/internal/iolist"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/iobind"
 	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/opcua"
 	"github.com/joyautomation/nautilus/retain"
@@ -68,6 +70,9 @@ type IOConfig struct {
 	// bootWiring is the boot manifest's struct wiring, resolved, as a
 	// digest (wiringDigest).
 	bootWiring string
+	// bootIOList is the boot manifest's I/O list, resolved, as a digest
+	// (ioListDigest).
+	bootIOList string
 
 	applying sync.Mutex // one apply at a time
 	mu       sync.Mutex // guards boot and running
@@ -225,7 +230,7 @@ func NewIOConfig(p *Project, rt IORuntime, fsys fs.FS, manifest string) (*IOConf
 	}
 	io := &IOConfig{
 		p: p, rt: rt, manifest: manifest, hold: p.Runtime.HoldOutputsOnSwap,
-		bootYAML: nonIOYAML(m), bootRows: m.Devices, bootST: types, bootWiring: wiringDigest(m.wired), boot: units, running: running,
+		bootYAML: nonIOYAML(m), bootRows: m.Devices, bootST: types, bootWiring: wiringDigest(m.wired), bootIOList: ioListDigest(m.ioList), boot: units, running: running,
 		replaceSource: func(mb *modbus.Driver, src modbus.Source, tags []modbus.TagBinding, opts modbus.ReplaceOptions) error {
 			return mb.ReplaceSource(src, tags, opts)
 		},
@@ -769,6 +774,14 @@ func (io *IOConfig) validate(c *IOCandidate, probes bool) *IOValidation {
 		wp = append(wp, what+"; this build applies a wiring edit by a restart, not live")
 	}
 	check("wiring", wp)
+	// The I/O list (#1706) likewise: its rows are the outputs' addresses, so
+	// an edit is applied by a restart, never by moving a running source's
+	// bindings (an output to another coil) under a live program.
+	var lp []string
+	if ioListDigest(c.m.ioList) != io.bootIOList {
+		lp = append(lp, "the I/O list (io-list: and its file) changes; this build applies an I/O list edit by a restart, not live")
+	}
+	check("io-list", lp)
 	check("fields", io.fieldProblems(c, running))
 	check("outputs", newOutputConflicts(running, c.units))
 
@@ -859,6 +872,19 @@ func sortedNames(s []string) []string {
 // vendored profile's addresses may change; its members may not.
 // wiringDigest is a resolved wiring as a comparable digest: every instance,
 // member (path, kind, source, address) and connection; "" for none.
+// ioListDigest is an I/O list as it resolved: its rows, modules, tags and
+// whether it binds. "" without one.
+func ioListDigest(set *iobind.Set) string {
+	if set == nil {
+		return ""
+	}
+	return hashOf(struct {
+		Bind bool
+		File *iolist.File
+		Tags []iobind.Tag
+	}{set.Bind, set.File, set.Tags})
+}
+
 func wiringDigest(set *wirebind.Set) string {
 	if set == nil {
 		return ""

@@ -18,6 +18,21 @@
       "minLength": 1,
       "description": "The plant model file (plant.yaml): areas, equipment (a declared tag or a devices: row each, with an asset type) and the flows between them, with asset types in asset-types/*.asset.yaml beside it. Mimics and scenes name a piece of equipment with `plant:`; `naut hmi build` writes an asset page for each. Absent, nothing changes. See docs/design/plant-model.md."
     },
+    "io-list": {
+      "description": "The I/O list (io.yaml): one row per field signal, saying what it is and where it lands, and the modules (remote-I/O racks, networked devices) the rows are wired to. Each row declares its tag (the scalar <equipment>_<name>, or its tag:) and, with bindings on, binds it to its module's driver; nothing is written to disk. `naut io render` shows what it derives. See docs/design/io-list.md.",
+      "oneOf": [
+        { "type": "string", "minLength": 1, "description": "The list's file: every row is bound." },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string", "minLength": 1, "description": "The list's file (io.yaml)." },
+            "bind": { "type": "boolean", "default": true, "description": "false: a build that binds nothing (a bench on the memory driver). Every tag is declared, inputs as state so a simulation can write them, and no driver binding is made. Refused (IO009) when the project configures any driver other than memory." }
+          }
+        }
+      ]
+    },
     "dialect": {
       "type": "string",
       "enum": ["nautilus", "logix", "siemens", "codesys"],

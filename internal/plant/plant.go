@@ -236,7 +236,12 @@ func (p *Plant) Find(id string) (Equipment, bool) {
 // an area or type that does not exist, a row with both or neither of tag and
 // device, a flow end that names no equipment or a nozzle the piece does not
 // have. Nothing here knows the project's tags or devices.
-func (p *Plant) Check() []string {
+//
+// signalled are the equipment ids (lower case) an I/O list gives at least
+// one signal (io-list.md §9): such equipment may have neither tag nor
+// device, and then needs no asset type; a type it names anyway may not
+// name {tag}, since there is no tag to expand. nil for none.
+func (p *Plant) Check(signalled map[string]bool) []string {
 	var out []string
 	areas := map[string]bool{}
 	for _, a := range p.Areas {
@@ -264,8 +269,13 @@ func (p *Plant) Check() []string {
 			out = append(out, fmt.Sprintf("plant: equipment %s and %s would share the page /assets/%s", other, e.ID, Slug(e.ID)))
 		}
 		slugs[Slug(e.ID)] = e.ID
-		if (e.Tag == "") == (e.Device == "") {
-			out = append(out, fmt.Sprintf("plant: equipment %s: name exactly one of tag (a declared tag) or device (a devices: row)", e.ID))
+		signalOnly := e.Tag == "" && e.Device == "" && signalled[strings.ToLower(e.ID)]
+		if (e.Tag == "") == (e.Device == "") && !signalOnly {
+			msg := "name exactly one of tag (a declared tag) or device (a devices: row)"
+			if e.Tag == "" {
+				msg += ", or give it a signal in the I/O list"
+			}
+			out = append(out, fmt.Sprintf("plant: equipment %s: %s", e.ID, msg))
 		}
 		if e.Area != "" && !areas[strings.ToLower(e.Area)] {
 			out = append(out, fmt.Sprintf("plant: equipment %s: area %q is not declared in areas", e.ID, e.Area))
@@ -273,8 +283,15 @@ func (p *Plant) Check() []string {
 		if e.Type != "" && p.Type(e.Type) == nil {
 			out = append(out, fmt.Sprintf("plant: equipment %s: no asset type %q (asset-types/%s.asset.yaml)", e.ID, e.Type, e.Type))
 		}
-		if e.Type == "" && e.Device == "" {
+		if e.Type == "" && e.Device == "" && !signalOnly {
 			out = append(out, fmt.Sprintf("plant: equipment %s: a tag needs a type, to say what its page shows", e.ID))
+		}
+		if t := p.Type(e.Type); t != nil && signalOnly {
+			for _, tpl := range t.Templates() {
+				if strings.Contains(tpl, "{tag}") {
+					out = append(out, fmt.Sprintf("plant: equipment %s has signals and no tag, so its type %s cannot expand %s: drop the type, or name the signals' tags in it", e.ID, t.Type, tpl))
+				}
+			}
 		}
 		seen := map[string]bool{}
 		for _, n := range e.Nozzles {

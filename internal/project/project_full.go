@@ -26,6 +26,7 @@ import (
 
 	"github.com/joyautomation/nautilus/eip"
 	"github.com/joyautomation/nautilus/hw"
+	"github.com/joyautomation/nautilus/internal/iolist"
 	nio "github.com/joyautomation/nautilus/io"
 	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/opcua"
@@ -419,7 +420,7 @@ func opcuaManifest(fsys fs.FS, d DriverConfig) (opcua.Manifest, error) {
 // with the project's devices: merged in. A live I/O apply (ioconfig.go)
 // diffs it source by source.
 func modbusManifest(fsys fs.FS, d DriverConfig) (modbus.Manifest, error) {
-	if d.Manifest == "" && d.devices == nil && d.wired == nil {
+	if d.Manifest == "" && d.devices == nil && d.wired == nil && d.ioList == nil {
 		return modbus.Manifest{}, fmt.Errorf("driver modbus: manifest (the imported modbus_manifest.yaml) is required")
 	}
 	var mm modbus.Manifest
@@ -453,6 +454,18 @@ func modbusManifest(fsys fs.FS, d DriverConfig) (modbus.Manifest, error) {
 		var err error
 		if mm, err = wirebind.MergeModbus(mm, add); err != nil {
 			return mm, fmt.Errorf("driver modbus: %w", err)
+		}
+	}
+	if d.ioList != nil {
+		// The I/O list's modules on this driver (#1706): a source per
+		// module and a binding per row, named by the row's tag.
+		add, problems := d.ioList.ModbusManifest(wiredOwns(d, d.Name))
+		if err := iolist.Err(problems); err != nil {
+			return mm, err
+		}
+		var err error
+		if mm, err = wirebind.MergeModbusAs(mm, add, "I/O list module"); err != nil {
+			return mm, fmt.Errorf("driver modbus: %s: %w", d.ioList.File.Name, err)
 		}
 	}
 	return mm, nil

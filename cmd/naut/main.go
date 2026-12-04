@@ -112,6 +112,10 @@ Usage:
   naut snmp <cmd>     SNMP tools: import | browse | serve | tags (switches, PDUs, UPSes)
   naut redfish <cmd>  Redfish tools: import | browse | serve | tags (server BMCs)
   naut prometheus <cmd>  node_exporter tools: import | browse | serve | tags (hosts)
+  naut io render      What the manifest's I/O list (io-list:) derives: each
+                          row's tag, its module's driver binding, and whether
+                          its fail: is enforced (-modbus <module> writes a
+                          modbus_manifest.yaml).
   naut tags <cmd>     Generate a tag file from a spreadsheet export
                           (import-csv). Commit the output and compose it
                           with tag-files:.
@@ -261,6 +265,8 @@ func main() {
 		os.Exit(runNotes(os.Args[2:]))
 	case "checkout":
 		os.Exit(runCheckout(os.Args[2:]))
+	case "io":
+		os.Exit(runIO(os.Args[2:]))
 	case "camera":
 		os.Exit(runCamera(os.Args[2:]))
 	case "alarms":

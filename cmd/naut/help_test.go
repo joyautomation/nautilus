@@ -25,6 +25,7 @@ func TestGroupHelpExitsZero(t *testing.T) {
 		{"ld", runLD, "naut ld"},
 		{"hmi", runHMI, "naut hmi build"},
 		{"test", runTest, "naut test"},
+		{"io", runIO, "naut io render"},
 	} {
 		helps := []string{"--help", "-h", "help"}
 		if g.name == "test" {

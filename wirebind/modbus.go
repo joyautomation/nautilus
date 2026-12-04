@@ -21,6 +21,12 @@ var (
 	modbusMemberKeys = []string{"table", "address", "format", "scale", "offset", "scan-class", "rewrite"}
 )
 
+// ModbusKeys are the keys a Modbus source and a Modbus member take: what an
+// I/O list's modules and rows may carry too (iobind pins its copy to them).
+func ModbusKeys() (source, member []string) {
+	return append([]string(nil), modbusSourceKeys...), append([]string(nil), modbusMemberKeys...)
+}
+
 // ModbusManifest is what the Modbus instances add to the Modbus driver
 // named driver (a drivers: entry's name, or "" for the project's one Modbus
 // driver): a source per connection, named by its ID (so the driver's
@@ -119,9 +125,27 @@ func (a writeSpan) overlaps(b writeSpan) bool {
 	return a.bit < 0 || b.bit < 0 || a.bit == b.bit
 }
 
+// Overlap says two bindings on one source touch a common (table, address,
+// bit): the rule a command's write is held to (here and in an I/O list's
+// IO004, iobind).
+func Overlap(a, b modbus.TagBinding) bool { return spanOf(a, "").overlaps(spanOf(b, "")) }
+
+// ModbusSource is the Modbus source a connection's keys (endpoint,
+// unit-id, word-order, byte-order, timeout, max-block) describe, named id:
+// what an instance's connection and an I/O list module become.
+func ModbusSource(id string, keys map[string]any) (modbus.Source, error) {
+	return modbusSource(Conn{ID: id, Keys: keys})
+}
+
 // MergeModbus adds the instances' sources and bindings to a Modbus
 // manifest. A source id or binding name both declare is an error naming it.
 func MergeModbus(own, add modbus.Manifest) (modbus.Manifest, error) {
+	return MergeModbusAs(own, add, "instance")
+}
+
+// MergeModbusAs is MergeModbus whose errors call a contributor noun
+// ("instance", "I/O list module").
+func MergeModbusAs(own, add modbus.Manifest, noun string) (modbus.Manifest, error) {
 	ids := map[string]bool{}
 	for _, src := range own.Sources {
 		ids[strings.ToLower(src.ID)] = true
@@ -136,15 +160,15 @@ func MergeModbus(own, add modbus.Manifest) (modbus.Manifest, error) {
 	}
 	for _, src := range add.Sources {
 		if ids[strings.ToLower(src.ID)] {
-			return own, fmt.Errorf("instance %s: the Modbus driver already has a source %s (a devices: row, or its manifest): rename one", src.ID, src.ID)
+			return own, fmt.Errorf("%s %s: the Modbus driver already has a source %s (a devices: row, or its manifest): rename one", noun, src.ID, src.ID)
 		}
 		if prev, dup := devices[Endpoint(src)]; dup {
-			return own, fmt.Errorf("instance %s is on %s, which the Modbus driver already polls as %s (a devices: row, or its manifest): one device, two connections; wire it in one place", src.ID, Endpoint(src), prev)
+			return own, fmt.Errorf("%s %s is on %s, which the Modbus driver already polls as %s (a devices: row, or its manifest): one device, two connections; wire it in one place", noun, src.ID, Endpoint(src), prev)
 		}
 	}
 	for _, t := range add.Tags {
 		if names[ir.NameKey(t.Name)] {
-			return own, fmt.Errorf("instance %s: the Modbus driver already binds %s: rename one", t.Source, t.Name)
+			return own, fmt.Errorf("%s %s: the Modbus driver already binds %s: rename one", noun, t.Source, t.Name)
 		}
 	}
 	return modbus.Manifest{

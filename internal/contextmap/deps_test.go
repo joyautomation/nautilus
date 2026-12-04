@@ -131,8 +131,8 @@ func rules(u universe) []rule {
 		},
 		{
 			from: []string{"modbus", "eip", "optommp", "plcnext", "profinet", "hw", "snmp", "redfish", "prom", "replay", "sparkplug/host"},
-			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "cmd", "devbind", "devprofile", "iolink", "wiring", "wirebind"},
-			why:  "drivers sit behind io.Driver and the tag file; the protocol side of the map never reaches back into the runtime side, nor knows the device library, the IO-Link layer or struct wiring above it",
+			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "cmd", "devbind", "devprofile", "iolink", "wiring", "wirebind", "internal/iolist", "iobind"},
+			why:  "drivers sit behind io.Driver and the tag file; the protocol side of the map never reaches back into the runtime side, nor knows the device library, the IO-Link layer, struct wiring or the I/O list above it",
 		},
 		{
 			from: []string{"lang/plcopen"},
@@ -156,7 +156,7 @@ func rules(u universe) []rule {
 		},
 		{
 			from: []string{"server"},
-			to:   []string{"modbus", "eip", "optommp", "plcnext", "profinet", "hw", "snmp", "redfish", "prom", "replay", "sparkplug", "logix", "siemens", "internal/project", "wiring", "wirebind"},
+			to:   []string{"modbus", "eip", "optommp", "plcnext", "profinet", "hw", "snmp", "redfish", "prom", "replay", "sparkplug", "logix", "siemens", "internal/project", "wiring", "wirebind", "internal/iolist", "iobind"},
 			why:  "the operator surface serves a runtime and alarms; it knows no protocol and is composed by the manifest, not the reverse",
 		},
 		{
@@ -178,6 +178,16 @@ func rules(u universe) []rule {
 			from: []string{"wirebind"},
 			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "virtdev", "cmd"},
 			why:  "wirebind derives each driver's manifest and the adapter that delivers an instance as one struct, as devbind does; the manifest composes it, so it never reaches into the runtime side",
+		},
+		{
+			from: []string{"internal/iolist"},
+			to:   u.allBut(),
+			why:  "the I/O list format is a published language like the plant model: the manifest, iobind and the CLI read it, and it reads none of them (a row's equipment, tag and driver are resolved by the manifest)",
+		},
+		{
+			from: []string{"iobind"},
+			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "virtdev", "cmd"},
+			why:  "iobind derives an I/O list's tags and each driver's manifest additions from resolved inputs, as devbind does; the manifest composes it, so it never reaches into the runtime side",
 		},
 		{
 			from: []string{"iolink/iodd"},
