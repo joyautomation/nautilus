@@ -365,3 +365,21 @@ func TestReportSaysEstimate(t *testing.T) {
 		}
 	}
 }
+
+// Every section file naut ships is in the eval's AGENTS.md: one left out
+// (devices.md was) makes the text unknown to naut, and every trial then
+// carries an agents-md warning that is the harness's, not the agent's.
+func TestAgentsSectionsCoverTemplates(t *testing.T) {
+	files, err := filepath.Glob("../../cmd/naut/templates/agents/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no section templates found: %v", err)
+	}
+	for _, f := range files {
+		if !slices.Contains(agentsSections, filepath.Base(f)) {
+			t.Errorf("%s is not in agentsSections", filepath.Base(f))
+		}
+	}
+	if agentsSections[len(agentsSections)-1] != "tail.md" {
+		t.Error("tail.md must come last, as naut writes it")
+	}
+}

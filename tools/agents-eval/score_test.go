@@ -215,3 +215,24 @@ func TestScoreReferencesAndMutants(t *testing.T) {
 		}
 	}
 }
+
+// AGENTS.md is the harness's file, so its agents-md warning is not the
+// agent's: it leaves the count, the IDs and the diagnostics, and any other
+// warning stays.
+func TestHarnessWarningsDropped(t *testing.T) {
+	out := "nautilus.yaml: warning: AGENTS.md: it is an older naut's guidance with edits inside it, so naut cannot tell its text from yours — move your own notes above or below the nautilus text, then run naut agents -force\n" +
+		"main.st:4:3: warning: variable \"x\" is never used\n" +
+		"naut check: 4 file(s), 0 with errors, 2 warning(s)\n"
+	raw := ParseCheck(out, 0)
+	if raw.WarningIDs["agents-md"] != 1 {
+		t.Fatalf("the fixture no longer parses as agents-md: %v", raw.WarningIDs)
+	}
+	got := withoutHarnessWarnings(raw)
+	if got.Warnings != 1 || got.WarningIDs["agents-md"] != 0 || len(got.WarningIDs) != 1 || len(got.Diagnostics) != 1 {
+		t.Errorf("got %d warnings, ids %v, %d diagnostics; want only the unused variable", got.Warnings, got.WarningIDs, len(got.Diagnostics))
+	}
+	only := withoutHarnessWarnings(ParseCheck(strings.SplitAfter(out, "\n")[0], 0))
+	if only.Warnings != 0 || only.WarningIDs != nil || len(only.Diagnostics) != 0 {
+		t.Errorf("agents-md alone: %+v; want a clean check", only)
+	}
+}

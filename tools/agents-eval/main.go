@@ -413,6 +413,11 @@ func gitCommit(root string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// agentsSections are the section files in the order cmd/naut's agentsText
+// writes them. A file missing here gives the agent a text naut does not
+// know, and `naut check` warns about it (agents-md) in every trial.
+var agentsSections = []string{"st.md", "ld.md", "fbd.md", "sfc.md", "screens.md", "devices.md", "tail.md"}
+
 // withSections appends, to the core AGENTS.md template, every section of the
 // project-aware text (cmd/naut/templates/agents/), in the order naut writes
 // them, so the eval measures the full guidance a project that uses all of it
@@ -420,7 +425,7 @@ func gitCommit(root string) string {
 func withSections(core []byte, dir string) []byte {
 	out := strings.TrimRight(string(core), "\n")
 	found := false
-	for _, f := range []string{"st.md", "ld.md", "fbd.md", "sfc.md", "screens.md", "tail.md"} {
+	for _, f := range agentsSections {
 		raw, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil {
 			continue
