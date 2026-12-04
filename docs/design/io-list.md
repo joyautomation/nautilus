@@ -558,8 +558,31 @@ Each slice is one PR off main, landed before the next is branched.
    (groups and networked devices) and scalar rows; `io-list:` in the manifest
    and schema; `bind: false` with IO009; IO001–IO009; `naut io render`
    (including `-modbus`).
-2. **1b.** The plant rule (§9); lift-station (§12, with every file listed
-   there); IO010, IO012, IO020 and IO021; `agents/io.md`.
+   As built (naut-lead rulings, 2026-12-03):
+   - The plant rule (§9) moved into 1a, so that an agent can use 1a on its
+     own: signal-only equipment passes `plant.Check`, gets no asset page,
+     and a plant of only such equipment is no HMI to build.
+   - Rows bound elsewhere (`at: X.POINT` on a `devices:` row or a wiring
+     instance) and vendor rack cards are refused with a plain "arrives in
+     slice 3" error naming the row and the column, not with an IO ID. So
+     IO007, IO003's profile/wiring half, IO002's device-point half and
+     IO009's target half cannot fire before slice 3.
+   - The list declares no companion tags. A module is a Modbus source, so
+     the driver delivers `<id>__Online` and `<id>__Outages`, as it does for
+     a manifest file's sources; a program that reads one declares it in
+     `tags:`. With bindings off, there are no companions.
+   - A channel lands at `base + (ch - first)` times its format's width in
+     registers, so a `float32` group takes two registers a channel.
+   - An AI/AO on a networked device may give no scaling form: its format
+     says what it delivers (a `float32` register in engineering units).
+     A Modbus channel AI/AO with no form is IO006.
+   - DO/AO rows bind writable with read-back (polled), as lift-station's
+     manifest does today, not write-only as a wiring `to:` member does.
+   - The driver columns a row may carry are the list's own table (iobind,
+     no build tag), pinned by a test to wirebind's, so an invented column
+     is refused on the bench and in the playground too.
+2. **1b.** Lift-station (§12, with every file listed there); IO010, IO012,
+   IO020 and IO021; `agents/io.md`; a JSON schema for `io.yaml`.
 3. Rows bound elsewhere (§3.3); `naut checkout init` from the list; Logix rack
    aliases and IO009's target half; signal-only asset pages (§9), with the
    context-map row for `internal/assetpages` taking signals.

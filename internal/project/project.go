@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/stproject"
 	"github.com/joyautomation/nautilus/internal/writable"
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/iobind"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
@@ -117,8 +119,12 @@ type Manifest struct {
 	// Plant names the plant model file (plant.yaml, docs/design/plant-model.md):
 	// what is in the plant, what feeds what. Mimics and scenes reference its
 	// ids with `plant:`. Absent, nothing changes.
-	PlantFile string           `yaml:"plant"`
-	Devices   []devbind.Device `yaml:"devices"`
+	PlantFile string `yaml:"plant"`
+	// IOList names the I/O list (io.yaml, docs/design/io-list.md): one row
+	// per field signal and the modules they land on. Its rows declare their
+	// tags and, unless bind: false, bind them to their modules' drivers.
+	IOList  *IOListConfig    `yaml:"io-list"`
+	Devices []devbind.Device `yaml:"devices"`
 	// DeviceCommands is how the rows make a writable point's command:
 	// "tags" (the default for now) a command tag beside the device's struct
 	// tag (PUMP_ControlWord), "members" a member of the struct (PUMP.Cmd.
@@ -130,6 +136,8 @@ type Manifest struct {
 	// wired is the struct wiring resolved (composeWiring); nil when the
 	// manifest has none.
 	wired *wirebind.Set `yaml:"-"`
+	// ioList is the I/O list resolved (composeIOList); nil without io-list:.
+	ioList *iobind.Set `yaml:"-"`
 	// exprShadows are the expr: members that read a sibling where a
 	// project tag of the same name exists (composeWiring): warnings.
 	exprShadows []string `yaml:"-"`
@@ -1280,8 +1288,12 @@ type DriverConfig struct {
 	// wired are the project's instances; the Modbus driver their sources
 	// name carries their bindings (withWired). Not a manifest key.
 	wired *wirebind.Set `yaml:"-"`
+	// ioList is the project's I/O list; the Modbus driver its modules name
+	// carries their bindings (withIOList). Not a manifest key.
+	ioList *iobind.Set `yaml:"-"`
 	// wiredByType: this is the driver a source's driver: modbus or
-	// opcua-client (the type, not an entry's name) resolves to.
+	// opcua-client (the type, not an entry's name) resolves to; an I/O
+	// list module's driver: modbus resolves the same way.
 	wiredByType bool `yaml:"-"`
 	// commandInterval is a sparkplug-host driver's coalesce window for
 	// NCMD/DCMD (the host's own default when zero), which also sets a
@@ -1383,6 +1395,7 @@ type Project struct {
 	drivers   []nio.NamedDriver // the configured drivers, named; nil for the implicit memory loopback
 	devices   *devbind.Set      // devices: resolved; nil when none
 	wired     *wirebind.Set     // struct wiring resolved; nil when none
+	ioList    *iobind.Set       // the I/O list resolved; nil when none
 	// exprShadows: an expr: member's sibling hides a project tag (warnings).
 	exprShadows []string
 	// wiringWarnings: how the instances' connections connect (warnings).
@@ -1701,6 +1714,9 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		return nil, err
 	}
 	if err := composeWiring(fsys, &m, name, raw); err != nil {
+		return nil, err
+	}
+	if err := composeIOList(fsys, &m, name); err != nil {
 		return nil, err
 	}
 	if err := composeAlarms(fsys, &m); err != nil {
@@ -2192,8 +2208,9 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 	}
 	noApp := m.Server.HMI == "" && hmiFS == nil
 	mimics := noApp && hasMimics(fsys)
-	// a plant model with equipment is enough for the asset and area pages
-	plantPages := noApp && !mimics && m.plant != nil && len(m.plant.Equipment) > 0
+	// a plant model with equipment is enough for the asset and area pages;
+	// equipment with only I/O list signals has no page yet (io-list.md §9)
+	plantPages := noApp && !mimics && m.plant != nil && slices.ContainsFunc(m.plant.Equipment, func(e plant.Equipment) bool { return e.Tag != "" || e.Device != "" })
 	screens := mimics
 	return &Project{
 		Notices: platformNotices(m),
@@ -2214,6 +2231,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		drivers:         drivers,
 		devices:         m.devices,
 		wired:           m.wired,
+		ioList:          m.ioList,
 		exprShadows:     m.exprShadows,
 		wiringWarnings:  m.wiringWarnings,
 		wiredAlarms:     m.wiredAlarms,
@@ -2783,6 +2801,9 @@ func composeDriverConfigs(m *Manifest) ([]DriverConfig, error) {
 	}
 	out, err := withWired(configs, raw, m.wired)
 	if err != nil {
+		return nil, err
+	}
+	if out, err = withIOList(out, m.ioList); err != nil {
 		return nil, err
 	}
 	if m.devices.Members() {

@@ -52,7 +52,7 @@ func runHMIScheme(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut hmi scheme: the manifest has no plant: (plant.yaml): nothing to draw")
 		return 1
 	}
-	if m := proj.Plant.Check(); len(m) > 0 {
+	if m := proj.Plant.Check(proj.IOList().Signalled()); len(m) > 0 {
 		for _, x := range m {
 			fmt.Fprintln(os.Stderr, "naut hmi scheme:", x)
 		}

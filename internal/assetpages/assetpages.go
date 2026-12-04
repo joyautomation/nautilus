@@ -184,6 +184,10 @@ func PlantAssets(pl *plant.Plant, devs []devbind.DevicePoints) []json.RawMessage
 			}
 			a = DeviceAsset(d)
 			key = e.Device
+		} else if e.Tag == "" {
+			// Equipment with only I/O list signals gets no generated page
+			// until the signals reach the HMI side (#1706 slice 3).
+			continue
 		} else if t := pl.Type(e.Type); t != nil {
 			a = map[string]any{"panel": TypePanel(t, e.Tag)}
 		} else {

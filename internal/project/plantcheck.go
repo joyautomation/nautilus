@@ -34,7 +34,7 @@ func (p *Project) CheckPlant(fsys fs.FS, rt *runtime.Runtime, alarmEquipment []s
 		return rep, p.checkDrawingPlants(fsys, nil), nil
 	}
 	rep = PlantReport{Areas: len(pl.Areas), Equipment: len(pl.Equipment), Flows: len(pl.Flows), Types: len(pl.Types)}
-	errs = append(errs, pl.Check()...)
+	errs = append(errs, pl.Check(p.ioList.Signalled())...)
 
 	declared := map[string]bool{}
 	for _, d := range p.Runtime.Tags {

@@ -50,7 +50,7 @@ func good(t *testing.T) *Plant {
 
 func TestAGoodPlantChecksClean(t *testing.T) {
 	p := good(t)
-	if m := p.Check(); len(m) != 0 {
+	if m := p.Check(nil); len(m) != 0 {
 		t.Fatalf("a good plant: %v", m)
 	}
 	if e, ok := p.Find("p101"); !ok || e.Class != "CentrifugalPump" {
@@ -83,7 +83,7 @@ func TestThePlantsOwnRules(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		got := strings.Join(p.Check(), "\n")
+		got := strings.Join(p.Check(nil), "\n")
 		if !strings.Contains(got, tc.want) {
 			t.Errorf("%s: %q does not say %q", name, got, tc.want)
 		}
@@ -98,7 +98,7 @@ func TestAssetTypeRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(p.Check(), "\n")
+	got := strings.Join(p.Check(nil), "\n")
 	for _, want := range []string{`"Flow" does not use {tag}`, `kind "shout"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("asset type check %q lacks %q", got, want)
@@ -153,7 +153,7 @@ func TestSchemeFieldsOfAnAssetType(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p.Check()
+		return p.Check(nil)
 	}
 	if m := read("type: Pump\ncomponent: Pump\nports: { N1: in, N2: out }\nbind: { running: \"{tag}.Running\" }\nreadings: [{ tag: \"{tag}.Flow\" }]\n"); len(m) != 0 {
 		t.Errorf("a good scheme block: %v", m)
@@ -167,5 +167,42 @@ func TestSchemeFieldsOfAnAssetType(t *testing.T) {
 	p, _ := Read(plantFS(map[string]string{"plant.yaml": "areas: []", "asset-types/Pump.asset.yaml": "type: Pump\ncomponent: Pump\nbind: { running: \"{tag}.Run\", fault: \"{tag}.Fault\" }\n"}), "plant.yaml")
 	if got := strings.Join(p.Type("Pump").Templates(), ","); got != "{tag}.Fault,{tag}.Run" {
 		t.Errorf("a bind's tags are in the templates the manifest checks, in a fixed order: %s", got)
+	}
+}
+
+// Equipment an I/O list gives signals may have neither tag nor device, and
+// then needs no type; a type it names may not use {tag} (io-list.md §9).
+func TestSignalOnlyEquipment(t *testing.T) {
+	p, err := Read(plantFS(map[string]string{
+		"plant.yaml": `areas: [{ id: Station }]
+equipment:
+  - { id: WetWell, area: Station, class: Tank }
+  - { id: P101, area: Station, type: Pump }
+  - { id: Panel1, type: Shape }
+  - { id: Loose }
+`,
+		"asset-types/Pump.asset.yaml":  "type: Pump\nreadings: [{ tag: \"{tag}.Flow\" }]\n",
+		"asset-types/Shape.asset.yaml": "type: Shape\ncomponent: Panel\n",
+	}), "plant.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(p.Check(map[string]bool{"wetwell": true, "p101": true, "panel1": true}), "\n")
+	for _, want := range []string{
+		"plant: equipment P101 has signals and no tag, so its type Pump cannot expand {tag}.Flow",
+		"plant: equipment Loose: name exactly one of tag (a declared tag) or device (a devices: row), or give it a signal in the I/O list",
+		"plant: equipment Loose: a tag needs a type",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("checks\n%s\nlack %q", got, want)
+		}
+	}
+	for _, not := range []string{"WetWell", "Panel1"} {
+		if strings.Contains(got, "equipment "+not) {
+			t.Errorf("signal-only %s is refused:\n%s", not, got)
+		}
+	}
+	if without := strings.Join(p.Check(nil), "\n"); !strings.Contains(without, "equipment WetWell: name exactly one") {
+		t.Errorf("without its signals WetWell is refused as before:\n%s", without)
 	}
 }
