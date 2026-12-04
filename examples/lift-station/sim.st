@@ -5,8 +5,8 @@ PROGRAM WetWell
    level never sits dead flat; InflowGpm set to 950 is the "storm" the
    design calls out. A real deployment deletes this task entirely —
    field.yaml has no sim task and points the same control programs at
-   the real devices instead (see docs/design/examples-dogfood.md for the
-   one place the field tag names needed a small glue program). *)
+   the real devices instead. Both builds declare the process values from
+   io.yaml; here they are written by this task. *)
 VAR_EXTERNAL
     LIT101_Level : REAL;
     LSHH101      : BOOL;
@@ -47,12 +47,21 @@ VAR
     vfd102 : VfdModel;
     tSec   : REAL;
     flapS  : REAL;
+    started : BOOL;
 END_VAR
 VAR CONSTANT
     InflowVaryFrac : REAL := 0.20;
     InflowPeriodS  : REAL := 240.0;
     TwoPi          : REAL := 6.2831853;
 END_VAR
+
+(* The bench starts the wet well at 20 %. io.yaml's row starts the level at
+   0.0, which is the field's start too, so the sim sets its own on its first
+   scan. *)
+IF NOT started THEN
+    LIT101_Level := 20.0;
+    started := TRUE;
+END_IF;
 
 tSec := tSec + SimDtS;
 

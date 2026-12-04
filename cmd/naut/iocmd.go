@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -20,19 +21,19 @@ import (
 const ioUsage = `naut io — the I/O list (#1706, docs/design/io-list.md)
 
 Usage:
-  naut io render [--project dir]
-  naut io render [--project dir] -modbus <module> [-o modbus_manifest.yaml]
+  naut io render [--project dir] [-m field.yaml]
+  naut io render [--project dir] [-m field.yaml] -modbus <modules> [-o modbus_manifest.yaml]
 
 render prints what the manifest's io-list: derives: the tag each row
 declares and its role, each module's driver source and the binding each row
 adds to it, and for each row with a fail: whether anything enforces it.
 Nothing is written: the tags and bindings are derived at load, every time.
 
--modbus <module> writes that module's derived bindings as a
-modbus_manifest.yaml (stdout, or -o), for naut modbus serve --manifest and
-anything else that reads one.
+-modbus writes the derived bindings of the modules it names (RIO, or
+RIO,P101, or all) as one modbus_manifest.yaml (stdout, or -o), for naut
+modbus serve --manifest and anything else that reads one.
 
-naut check holds the list to its rules (IO001..IO009).
+naut check holds the list to its rules (IO001..IO021).
 `
 
 func runIO(args []string) int { return ioMain(args, os.Stdout, os.Stderr) }
@@ -49,19 +50,20 @@ func ioMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("naut io render", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("project", ".", "the project directory")
-	mod := fs.String("modbus", "", "write this module's bindings as a modbus manifest")
+	manifest := fs.String("m", "", manifestFlagUsage)
+	mod := fs.String("modbus", "", "write these modules' bindings (RIO, RIO,P101, or all) as a modbus manifest")
 	out := fs.String("o", "", "with -modbus: the file to write (default stdout)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	m, err := project.ReadManifest(os.DirFS(*dir), "")
+	m, err := project.ReadManifest(os.DirFS(*dir), *manifest)
 	if err != nil {
 		fmt.Fprintf(stderr, "naut io render: %v\n", err)
 		return 1
 	}
 	set := m.IOListSet()
 	if set == nil {
-		fmt.Fprintf(stderr, "naut io render: %s has no io-list:\n", project.ManifestName)
+		fmt.Fprintf(stderr, "naut io render: %s has no io-list:\n", manifestLabel(*manifest))
 		return 1
 	}
 	all := func(string) bool { return true }
@@ -77,32 +79,60 @@ func ioMain(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// renderModbus writes one module's derived bindings as a modbus manifest.
-func renderModbus(set *iobind.Set, mm modbus.Manifest, module, out string, stdout, stderr io.Writer) int {
+// renderModbus writes the named modules' derived bindings as one modbus
+// manifest: a comma-separated list of module ids, or all.
+func renderModbus(set *iobind.Set, mm modbus.Manifest, modules, out string, stdout, stderr io.Writer) int {
 	if !set.Bind {
 		fmt.Fprintf(stderr, "naut io render: io-list: has bind: false, so no module is bound and there is nothing to write\n")
 		return 1
 	}
-	var one modbus.Manifest
+	var ids []string
 	for _, src := range mm.Sources {
-		if strings.EqualFold(src.ID, module) {
-			one.Sources = append(one.Sources, src)
+		ids = append(ids, src.ID)
+	}
+	want := map[string]bool{}
+	if strings.EqualFold(strings.TrimSpace(modules), "all") {
+		for _, id := range ids {
+			want[strings.ToLower(id)] = true
+		}
+	} else {
+		for _, name := range strings.Split(modules, ",") {
+			name = strings.TrimSpace(name)
+			found := false
+			for _, id := range ids {
+				found = found || strings.EqualFold(id, name)
+			}
+			if !found {
+				fmt.Fprintf(stderr, "naut io render: -modbus %s: no Modbus module of that id (the list's are %s, or all)\n", name, strings.Join(ids, ", "))
+				return 1
+			}
+			want[strings.ToLower(name)] = true
 		}
 	}
-	if len(one.Sources) == 0 {
-		var ids []string
-		for _, src := range mm.Sources {
-			ids = append(ids, src.ID)
+	var one modbus.Manifest
+	var names []string
+	for _, src := range mm.Sources {
+		if want[strings.ToLower(src.ID)] {
+			one.Sources = append(one.Sources, src)
+			names = append(names, src.ID)
 		}
-		fmt.Fprintf(stderr, "naut io render: -modbus %s: no Modbus module of that id (the list's are %s)\n", module, strings.Join(ids, ", "))
-		return 1
 	}
 	for _, b := range mm.Tags {
-		if strings.EqualFold(b.Source, one.Sources[0].ID) {
+		if want[strings.ToLower(b.Source)] {
+			if b.Format == "" {
+				b.Format = "bool" // a coil or discrete: spelled out, not left empty
+			}
 			one.Tags = append(one.Tags, b)
 		}
 	}
-	text := codegen.ManifestYAML(one, "naut io render -modbus "+one.Sources[0].ID)
+	label := strings.Join(names, ",")
+	text := codegen.ManifestYAML(one, "")
+	// The generator's header speaks of a device map; this one is the list's.
+	if i := bytes.Index(text, []byte("sources:\n")); i >= 0 {
+		text = append([]byte("# Written by `naut io render -modbus "+label+"` from the I/O list's\n"+
+			"# derived bindings. Do not edit: the list is the source, and nautilus\n"+
+			"# derives these bindings from it at load.\n"), text[i:]...)
+	}
 	if out == "" {
 		stdout.Write(text)
 		return 0
@@ -111,7 +141,7 @@ func renderModbus(set *iobind.Set, mm modbus.Manifest, module, out string, stdou
 		fmt.Fprintf(stderr, "naut io render: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "wrote %s (%d bindings on %s)\n", out, len(one.Tags), one.Sources[0].ID)
+	fmt.Fprintf(stdout, "wrote %s (%d bindings on %s)\n", out, len(one.Tags), label)
 	return 0
 }
 
@@ -159,12 +189,22 @@ func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest) {
 		if s.Fail == nil {
 			continue
 		}
+		c := set.FailCase(i)
 		by := "bindings off"
-		if set.Bind && s.Module >= 0 {
+		if c.Driver != "" {
 			by = driverOf(set, f.Modules[s.Module].ID)
 		}
-		// No driver an I/O list binds today enforces a fail: state (§5).
-		fails = append(fails, fmt.Sprintf("  %s\t%s\tfail: %v\trecorded, not enforced (%s)", s.Signal, set.TagOf(i), s.Fail, by))
+		verdict := "recorded, not enforced (" + by + ")"
+		switch v, why := iobind.FailVerdict(c); v {
+		case iobind.Enforced:
+			verdict = "enforced by " + c.Driver
+		case iobind.Contradicted:
+			verdict = "contradicted: " + why
+		}
+		if where := s.Allow["IO020"]; where != "" {
+			verdict += "; where: " + where
+		}
+		fails = append(fails, fmt.Sprintf("  %s\t%s\tfail: %v\t%s", s.Signal, set.TagOf(i), s.Fail, verdict))
 	}
 	if len(fails) > 0 {
 		fmt.Fprintf(w, "\nfail-state:\n")
@@ -222,4 +262,19 @@ func ioListSummary(set *iobind.Set) string {
 		}
 	}
 	return fmt.Sprintf("io list: %s declared and bound on %s", plural(n, "signal"), plural(mods, "module"))
+}
+
+// ioDiag is one I/O list problem as naut check prints it: at its io.yaml
+// row (file:line:1) when it has one, else at the manifest, with its rule ID
+// last, so --json gets the file, the line and the id.
+func ioDiag(loc manifestLoc, severity string, p iolist.Problem) string {
+	where := loc.file
+	if p.Line > 0 && p.File != "" {
+		where = fmt.Sprintf("%s:%d:1", filepath.Join(loc.dir, filepath.FromSlash(p.File)), p.Line)
+	}
+	msg := fmt.Sprintf("%s: %s: %s", where, severity, p.Msg)
+	if p.ID != "" {
+		msg += " [" + p.ID + "]"
+	}
+	return msg
 }

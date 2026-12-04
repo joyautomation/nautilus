@@ -63,7 +63,9 @@ func TestRulesAreDocumentedAndInTheSchema(t *testing.T) {
 	}
 	var enum []string
 	for _, id := range schema.Properties.Check.Properties.Disable.Items.Enum {
-		if !strings.Contains(id, "/") { // a deploy target's warning: its writer's test
+		// A deploy target's warning is its writer's test; the I/O list's
+		// (IO0xx) is internal/project's (TestIOListSchemaKeys).
+		if !strings.Contains(id, "/") && !strings.HasPrefix(id, "IO") {
 			enum = append(enum, id)
 		}
 	}

@@ -9,7 +9,12 @@ and where, if known. Entries are appended, oldest first, per project.
 ## examples/lift-station
 
 **2026-09-25 · devicemap tag naming can't produce a bare/short tag name ·
-docs gap / design constraint**
+docs gap / design constraint · CLOSED 2026-12-04 by the I/O list (#1706)**
+
+Closed: `io.yaml` binds each rack channel under the name the programs use
+(`tag: LIT101_Level`), so `field_map.st`, `devices.yaml`,
+`modbus_manifest.yaml` and `tags/modbus.yaml` are gone from lift-station
+(docs/design/io-list.md §12). The finding as it was:
 
 Built `devices.yaml` per the design's plan for a `rio` remote-I/O device
 type carrying `LIT101_Level`, `FIT101_Flow`, `LSHH101`, `LSLL101`,
@@ -47,7 +52,8 @@ flushed with an explicit read-modify-write of that one register
 other 15 bits belong to the device or to sibling bindings`, driver.go
 ~line 930). So `RunCmd` at `address: 2100, format: "bit:0", writable:
 true` is safe and exact — no separate `Control` word tag or ladder-side
-bit-packing needed. Documented in devices.yaml's header.
+bit-packing needed. Documented in devices.yaml's header (now in io.yaml's
+P-101 rows).
 
 **2026-09-25 · a manifest's first task's `name:` key is silently ignored
 · papercut**

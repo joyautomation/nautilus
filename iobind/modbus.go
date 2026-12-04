@@ -95,26 +95,3 @@ func (s *Set) binding(j int, mod *iolist.Module) (modbus.TagBinding, error) {
 	b.Writable = p.writes
 	return b, nil
 }
-
-// scaling is a row's scale and offset (§4): from range and raw (the row's
-// raw, else its group's), or as given.
-func scaling(sig *iolist.Signal, g *iolist.Group) (scale, offset float64) {
-	if sig.Range != nil {
-		raw := sig.Raw
-		if raw == nil && g != nil {
-			raw = g.Raw
-		}
-		if raw == nil || raw.Hi == raw.Lo {
-			return 0, 0 // iolist refused it
-		}
-		scale = (sig.Range.Hi - sig.Range.Lo) / (raw.Hi - raw.Lo)
-		return scale, sig.Range.Lo - raw.Lo*scale
-	}
-	if sig.Scale != nil {
-		scale = *sig.Scale
-	}
-	if sig.Offset != nil {
-		offset = *sig.Offset
-	}
-	return scale, offset
-}

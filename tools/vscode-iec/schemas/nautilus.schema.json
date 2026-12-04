@@ -819,9 +819,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "logix/local-module", "logix/pair-state", "logix/restart"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "logix/local-module", "logix/pair-state", "logix/restart"]
           },
-          "description": "Rule IDs not reported in this project: structure rules, and a deploy target's warnings (logix/...). A target's errors are never switched off."
+          "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 is silenced on its row (allow:)."
         },
         "max-series": {
           "type": "integer",

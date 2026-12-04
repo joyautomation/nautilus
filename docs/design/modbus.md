@@ -2,8 +2,8 @@
 
 Status: **built** on the `modbus` branch — `modbus/` (wire, encode, plan,
 driver, status, `slave/`, `codegen/`), `naut modbus import|browse|serve|tags`,
-project wiring and schema, `examples/lift-station` (`devices.yaml`/
-`modbus_manifest.yaml`). Verified against its own
+project wiring and schema, `examples/lift-station` (its device map until
+2026-12-04; its field build now binds an I/O list, docs/design/io-list.md). Verified against its own
 in-process slave and, as a foreign implementation, against a pymodbus server
 run as a CI job (§7.5). A run against real hardware is still pending; §9's
 device quirks are argued, not yet measured.
@@ -320,8 +320,9 @@ health") becomes **all drivers healthy**. ≈1 day; unblocks any second bus.
 | `tags` | regenerate the tag file only (mirrors `eip tags`) |
 
 The device map is ordinary content when written for generic devices (a
-submersible-pump VFD, a remote-I/O rack — public register-map shapes) and
-lives in `examples/lift-station/devices.yaml`.
+submersible-pump VFD, a remote-I/O rack — public register-map shapes). The
+golden test's `cmd/naut/testdata/modbus/devices.yaml` is one; lift-station's moved
+to an I/O list (io-list.md §12).
 
 ## 7. Testing
 
@@ -341,8 +342,9 @@ lives in `examples/lift-station/devices.yaml`.
    `testdata/devices.yaml` → the three files byte-for-byte; `st.Parse` +
    `st.Lower` the generated `modbus_types.st`.
 4. **`examples/lift-station`'s field build** (`field.yaml`) — a two-VFD,
-   one-remote-I/O-rack project, `naut check -m field.yaml` in CI on every
-   push (see `.github/workflows/ci.yml`).
+   one-remote-I/O-rack project whose Modbus bindings come from its I/O list,
+   `naut check -m field.yaml` in CI on every push (see
+   `.github/workflows/ci.yml`).
 5. **A foreign implementation, in CI.** Everything above tests our encoder
    against our decoder. A pymodbus server seeded with known raw words for every
    format in both word orders, plus an unimplemented range answering exception

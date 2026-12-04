@@ -187,7 +187,7 @@ is four projects, not one — `naut run sites/well-1`, `sites/well-2`,
 | SFC: simultaneous divergence/convergence, Hold/Resume, Abort, every qualifier (`N`/`S`/`R`/`P1`/`P`/`P0`) | batch-skid | `phases.sfc` |
 | Rockwell `.L5X`: a read-only ladder import, diffed between git revisions | batch-skid | `line/Line.L5X` |
 | Multiple tasks/scan rates, a project `lib/` | lift-station, batch-skid | `nautilus.yaml` `tasks:`, `lib/` |
-| Modbus TCP: device map, `naut modbus import`, a writable bit | lift-station | `devices.yaml`, `modbus_manifest.yaml` |
+| An I/O list bound to Modbus TCP (field) and declared with bindings off (bench), a writable bit | lift-station | `io.yaml`, `plant.yaml` |
 | Modbus TCP: a live device riding a Sparkplug edge node | remote-fleet | `sites/booster-1/devices.yaml` |
 | EtherNet/IP: `naut eip import` against a "real" Logix controller | batch-skid | `line.yaml`, `eip_manifest.yaml` |
 | Sparkplug B edge node: standalone sites, store-and-forward | remote-fleet | `sites/well-1`, `sites/well-2`, `sites/booster-1` |

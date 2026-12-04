@@ -7,6 +7,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- `io.yaml`, the I/O list, has a schema: completion, hover text and a
+  squiggle on an unknown key for its modules, channel groups and signal
+  rows. `check.disable` offers IO010 and IO012.
 - The Download confirmation says what the download restarts, from the
   controller's dry run of it: the global block instances whose block
   changed (they restart at their declarations), then a count of local

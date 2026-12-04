@@ -1,11 +1,10 @@
-# Hand-authored tag file (not generated — contrast tags/modbus.yaml,
-# which `naut modbus import` writes). Holds the tags that are byte-
+# Hand-authored tag file. Holds the tags that are byte-
 # identical between the bench manifest (nautilus.yaml) and the field
 # manifest (field.yaml): operator setpoints, and every computed-state tag
 # the control programs derive themselves, regardless of which build
 # supplies the process values underneath them. See each manifest's own
-# `tags:` comment for what stays inline instead (process values,
-# bench-only inject tags, InflowGpm) and why.
+# `tags:` comment for what stays inline instead (bench-only inject tags,
+# InflowGpm) and why. The process values are io.yaml's, in both builds.
 #
 # Compose it into a project with:  tag-files: [tags/station.yaml]
 

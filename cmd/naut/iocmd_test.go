@@ -105,7 +105,7 @@ func TestIORenderRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no such module", []string{"render", "--project", bound, "-modbus", "XYZ"}, "-modbus XYZ: no Modbus module of that id (the list's are RIO, P101)"},
+		{"no such module", []string{"render", "--project", bound, "-modbus", "XYZ"}, "-modbus XYZ: no Modbus module of that id (the list's are RIO, P101, or all)"},
 		{"bindings off", []string{"render", "--project", off, "-modbus", "RIO"}, "io-list: has bind: false"},
 		{"no list", []string{"render", "--project", none}, "has no io-list:"},
 		{"subcommand", []string{"draw"}, `unknown subcommand "draw"`},
@@ -143,5 +143,87 @@ func TestSchemeAcceptsSignalOnlyEquipment(t *testing.T) {
 	}
 	if code := runHMIScheme([]string{dir}); code != 0 {
 		t.Fatalf("naut hmi scheme exited %d on a plant of signal-only equipment", code)
+	}
+}
+
+// -m renders another manifest's list (a field build beside the bench), and
+// -modbus takes several modules, or all, into one manifest, since naut
+// modbus serve takes one (#1706 slice 1b). A name that is no module is
+// refused with the names that are.
+func TestIORenderManifestAndModules(t *testing.T) {
+	dir := ioTestProject(t, "io-list: { file: io.yaml, bind: false }\n")
+	field := "name: s\ntasks: [{ program: main.st, scan: 100ms }]\nplant: plant.yaml\nio-list: io.yaml\n"
+	if err := os.WriteFile(filepath.Join(dir, "field.yaml"), []byte(field), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	render := func(args ...string) (string, string, int) {
+		var out, errb bytes.Buffer
+		code := ioMain(append([]string{"render", "--project", dir}, args...), &out, &errb)
+		return out.String(), errb.String(), code
+	}
+	if out, _, code := render(); code != 0 || !strings.Contains(out, "bindings off") {
+		t.Errorf("the default manifest is the bench: exit %d\n%s", code, out)
+	}
+	if out, errs, code := render("-m", "field.yaml"); code != 0 || !strings.Contains(out, "4 signals on 2 modules, bound") {
+		t.Errorf("-m field.yaml: exit %d\n%s%s", code, out, errs)
+	}
+	for _, mods := range []string{"all", "RIO,p101", " rio , P101 "} {
+		out, errs, code := render("-m", "field.yaml", "-modbus", mods)
+		if code != 0 {
+			t.Fatalf("-modbus %q: exit %d: %s", mods, code, errs)
+		}
+		mm, err := modbus.ParseManifest([]byte(out))
+		if err != nil {
+			t.Fatalf("-modbus %q: %v\n%s", mods, err, out)
+		}
+		if len(mm.Sources) != 2 || len(mm.Tags) != 4 {
+			t.Errorf("-modbus %q: %d sources, %d bindings, want 2 and 4", mods, len(mm.Sources), len(mm.Tags))
+		}
+		for _, b := range mm.Tags {
+			if (b.Table == "coil" || b.Table == "discrete") && b.Format != "bool" {
+				t.Errorf("%s: format %q, want bool spelled out", b.Name, b.Format)
+			}
+		}
+		if !strings.Contains(out, "naut io render -modbus RIO,P101") || strings.Contains(out, "device map") {
+			t.Errorf("-modbus %q: the header names the list's command, not the device map's:\n%s", mods, out)
+		}
+	}
+	if _, errs, code := render("-m", "field.yaml", "-modbus", "RIO,XYZ"); code == 0 || !strings.Contains(errs, "-modbus XYZ: no Modbus module of that id (the list's are RIO, P101, or all)") {
+		t.Errorf("an unknown module in the list: exit %d, %q", code, errs)
+	}
+}
+
+// naut check runs the rules that need the programs and screens: IO010 on
+// a wired input nothing reads, IO020 on a fail: nothing enforces. A bench
+// input the list declares as state is not also "state no program binds":
+// IO010 is its rule, and monitor: true quiets it.
+func TestIOCheckWarnings(t *testing.T) {
+	for _, list := range []string{"io-list: io.yaml\ndrivers: [{ type: modbus }]\n", "io-list: { file: io.yaml, bind: false }\n"} {
+		dir := ioTestProject(t, list)
+		out, code := capture(t, func() int { return runCheck([]string{dir}) })
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		for _, want := range []string{
+			filepath.Join(dir, "io.yaml") + ":12:1: warning: signal WetWell.Level (LIT101_Level, at RIO.AI0) is wired and nothing reads it",
+			filepath.Join(dir, "io.yaml") + ":14:1: warning: signal WetWell.Horn: fail: off is recorded, not enforced",
+			"or make the channel a spare [IO010]",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q:\n%s", list, want, out)
+			}
+		}
+		if strings.Contains(out, `state "LIT101_Level"`) {
+			t.Errorf("%s: a list input warned as unbound state too:\n%s", list, out)
+		}
+		list2 := strings.Replace(ioTestList, "range: [0, 100] }", "range: [0, 100], monitor: true }", 1)
+		list2 = strings.Replace(list2, "fail: off }", `fail: off, allow: { IO020: "rack comm-loss config" } }`, 1)
+		if err := os.WriteFile(filepath.Join(dir, "io.yaml"), []byte(list2), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, _ = capture(t, func() int { return runCheck([]string{dir}) })
+		if strings.Contains(out, "IO010") || strings.Contains(out, "IO020") || strings.Contains(out, `state "LIT101_Level"`) {
+			t.Errorf("%s: monitor: and allow: leave it quiet:\n%s", list, out)
+		}
 	}
 }
