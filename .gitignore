@@ -34,6 +34,7 @@ audit-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*.jsonl
 # Locally built binaries
 /nautilus
 /naut
+/naut-wasm
 *.exe
 .env
 tools/agents-eval/agents-eval
