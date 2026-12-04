@@ -930,6 +930,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			declared[ir.NameKey(t.DtTag)] = true
 		}
 	}
+	// The substitute table's tags are declared by the runtime when it
+	// starts (runtime.Options.Substitutable), not under tags:.
+	if len(proj.Runtime.Substitutable) > 0 {
+		for _, n := range project.SubstituteCompanionNames(proj.Runtime.Substitutable) {
+			declared[ir.NameKey(n)] = true
+		}
+	}
 	uses := rt.GlobalUses()
 
 	for _, name := range sortedNames(rt.Globals()) {
@@ -1096,6 +1103,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	for _, m := range proj.CheckSubstitutes(rt) {
 		errs++
 		fmt.Printf("%s: error: %s\n", loc.file, m)
+	}
+	for _, w := range substituteAckWarnings(dir, proj.Substitutes()) {
+		warns++
+		fmt.Printf("%s: warning: %s\n", loc.file, w)
 	}
 	if n := len(proj.Substitutes()); n > 0 {
 		fmt.Printf("%s: %d substitutable inputs\n", loc.file, n)

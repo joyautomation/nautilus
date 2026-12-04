@@ -2448,7 +2448,7 @@ func TagDefsForErr(file, manifestName string) (defs []runtime.TagDef, manifestDi
 	if err != nil {
 		return nil, dir, name, err
 	}
-	return defs, dir, name, nil
+	return WithSubstituteCompanions(m, defs), dir, name, nil
 }
 
 // governingManifest finds the manifest that governs the file at abs: the
