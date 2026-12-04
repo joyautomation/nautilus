@@ -147,15 +147,64 @@ func (a claudeAgent) Run(ctx context.Context, req AgentRequest) (*AgentRun, erro
 	if err != nil {
 		return nil, err
 	}
-	parseClaudeTranscript(req.Transcript, run)
+	init := parseClaudeTranscript(req.Transcript, run)
+	if err := checkGranted(init, len(run.ToolCalls) > 0); err != nil {
+		return nil, err
+	}
 	return run, nil
 }
 
-// parseClaudeTranscript fills run from Claude Code's stream-json events.
-func parseClaudeTranscript(path string, run *AgentRun) {
+// claudeInit is the session's init event: what the agent was given.
+type claudeInit struct {
+	seen       bool
+	Tools      []string `json:"tools"`
+	MCPServers []struct {
+		Name string `json:"name"`
+	} `json:"mcp_servers"`
+}
+
+// checkGranted fails a trial whose agent had more than claudeTools: a
+// subscription login hands the CLI the account's claude.ai connectors
+// (mail, drive, calendar) unless --strict-mcp-config keeps them out, and
+// a flag lost in a later change must stop the run, not go unnoticed. An
+// init event with no tool list fails too, and so does a session that used
+// tools with no init event at all: then nothing was checked. A CLI that
+// died before its init event (no tool calls either) had nothing to use.
+func checkGranted(init claudeInit, usedTools bool) error {
+	if !init.seen && !usedTools {
+		return nil
+	}
+	if !init.seen || init.Tools == nil {
+		return errors.New("the agent's init event lists no tools, so the harness cannot check what it was given")
+	}
+	granted := map[string]bool{}
+	for _, t := range strings.Split(claudeTools, ",") {
+		granted[t] = true
+	}
+	var extra []string
+	for _, t := range init.Tools {
+		if !granted[t] {
+			extra = append(extra, t)
+		}
+	}
+	for _, m := range init.MCPServers {
+		extra = append(extra, "MCP server "+strconv.Quote(m.Name))
+	}
+	if len(extra) > 0 {
+		if len(extra) > 8 {
+			extra = append(extra[:8], fmt.Sprintf("and %d more", len(extra)-8))
+		}
+		return fmt.Errorf("the agent was given tools the harness does not grant: %s", strings.Join(extra, ", "))
+	}
+	return nil
+}
+
+// parseClaudeTranscript fills run from Claude Code's stream-json events
+// and returns the init event.
+func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return init
 	}
 	defer f.Close()
 	run.ToolCalls = map[string]int{}
@@ -182,6 +231,10 @@ func parseClaudeTranscript(path string, run *AgentRun) {
 			continue
 		}
 		switch ev.Type {
+		case "system":
+			if ev.Subtype == "init" && !init.seen && json.Unmarshal(sc.Bytes(), &init) == nil {
+				init.seen = true
+			}
 		case "assistant":
 			for _, c := range ev.Message.Content {
 				if c.Type != "tool_use" {
@@ -221,6 +274,7 @@ func parseClaudeTranscript(path string, run *AgentRun) {
 	if len(run.ToolCalls) == 0 {
 		run.ToolCalls = nil
 	}
+	return init
 }
 
 // ─── Codex (stub) ───────────────────────────────────────────────────

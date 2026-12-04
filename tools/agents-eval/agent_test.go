@@ -16,7 +16,7 @@ import (
 // cannedTranscript is what a short Claude Code session prints with
 // --output-format stream-json: a few tool calls, then the result event.
 var cannedTranscript = strings.Join([]string{
-	`{"type":"system","subtype":"init","model":"fake"}`,
+	`{"type":"system","subtype":"init","model":"fake","tools":["Bash","Edit","Glob","Grep","Read","Write"],"mcp_servers":[]}`,
 	`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/p/AGENTS.md"}}]}}`,
 	`{"type":"assistant","message":{"content":[{"type":"text","text":"writing"},{"type":"tool_use","name":"Write","input":{"file_path":"/p/motor.ld"}}]}}`,
 	`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"naut check; true"}}]}}`,
@@ -381,5 +381,31 @@ func TestAgentsSectionsCoverTemplates(t *testing.T) {
 	}
 	if agentsSections[len(agentsSections)-1] != "tail.md" {
 		t.Error("tail.md must come last, as naut writes it")
+	}
+}
+
+// A trial whose agent had more than the harness grants is refused, with
+// the extras named, and so is one whose transcript shows no tool list.
+// This is what keeps a subscription's claude.ai connectors from coming
+// back unnoticed if --strict-mcp-config is ever lost.
+func TestUngrantedToolsFailTheTrial(t *testing.T) {
+	gmail := `{"type":"system","subtype":"init","tools":["Bash","Read","mcp__claude_ai_Gmail__send_message"],"mcp_servers":[{"name":"claude.ai Gmail","status":"connected"}]}`
+	server := `{"type":"system","subtype":"init","tools":["Bash","Read"],"mcp_servers":[{"name":"claude.ai Drive"}]}`
+	notools := `{"type":"system","subtype":"init","model":"fake"}`
+	noinit := `{"type":"system","subtype":"status"}`
+	for name, c := range map[string]struct{ first, want string }{
+		"connector tool": {gmail, "mcp__claude_ai_Gmail__send_message"},
+		"mcp server":     {server, `MCP server "claude.ai Drive"`},
+		"no tool list":   {notools, "lists no tools"},
+		"no init event":  {noinit, "lists no tools"},
+	} {
+		transcript := c.first + "\n" + strings.SplitN(cannedTranscript, "\n", 2)[1]
+		bin, _, _ := fakeClaude(t, "printf '%s' '"+strings.ReplaceAll(transcript, "'", `'"'"'`)+"'")
+		req := AgentRequest{Dir: t.TempDir(), Prompt: "p", Model: "haiku", Timeout: 30 * time.Second,
+			NautDir: t.TempDir(), Transcript: filepath.Join(t.TempDir(), "transcript.jsonl")}
+		_, err := claudeAgent{Bin: bin}.Run(context.Background(), req)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want one naming %q", name, err, c.want)
+		}
 	}
 }
