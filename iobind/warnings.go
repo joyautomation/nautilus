@@ -24,7 +24,8 @@ const (
 
 // FailCase is one row's fail: as its driver sees it.
 type FailCase struct {
-	// Driver is the module's driver type; "" with bindings off.
+	// Driver is the module's driver type, or the type of the driver behind
+	// a row bound elsewhere; "" with bindings off.
 	Driver string
 	Kind   string
 	Fail   any
@@ -57,14 +58,20 @@ var failRules = map[string]func(FailCase) (Verdict, string){
 	},
 }
 
-// FailCase is row i's fail: as its driver sees it. The driver is "" with
-// bindings off; every module a list binds is a Modbus module (module()).
-// RawZero is the engineering value of a raw 0, from either scaling form.
+// FailCase is row i's fail: as its driver sees it. On a module the driver
+// is "" with bindings off, and every module a list binds is a Modbus
+// module (module()). A row bound elsewhere is against the driver behind
+// its member, with bindings on or off: the list does not bind it, so its
+// bind: does not change what does (§3.3, §5). RawZero is the engineering
+// value of a raw 0, from either scaling form.
 func (s *Set) FailCase(i int) FailCase {
 	f := s.File
 	sig := &f.Signals[i]
-	c := FailCase{Kind: f.EffectiveKind(sig), Fail: sig.Fail}
-	if s.Bind && sig.Module >= 0 && s.Drivers[sig.Module] != "" {
+	c := FailCase{Kind: s.kind[i], Fail: sig.Fail}
+	switch b := s.bound[i]; {
+	case b != nil:
+		c.Driver = b.Driver
+	case s.Bind && sig.Module >= 0 && s.Drivers[sig.Module] != "":
 		c.Driver = "modbus"
 	}
 	_, c.RawZero = scaling(sig, f.ChannelGroup(sig))
@@ -152,7 +159,7 @@ func (s *Set) Checks(referenced func(tag string) bool, disabled map[string]bool)
 			}
 			warns = append(warns, iolist.Problem{File: f.Name, Line: sig.Line, ID: id, Msg: fmt.Sprintf(format, a...)})
 		}
-		kind := f.EffectiveKind(sig)
+		kind := s.kind[i]
 
 		// IO010: only a hardwired input. A networked device's inputs are
 		// telemetry; an output no program writes has its own warning.
@@ -169,7 +176,10 @@ func (s *Set) Checks(referenced func(tag string) bool, disabled map[string]bool)
 				errs = append(errs, iolist.Problem{File: f.Name, Line: sig.Line, ID: "IO021", Msg: fmt.Sprintf("signal %s: fail: %v is contradicted: %s. Give the fail: the driver delivers, or configure the output's loss behaviour so it matches", sig.Signal, sig.Fail, why)})
 			case Recorded:
 				by := "by " + c.Driver
-				if c.Driver == "" {
+				switch {
+				case s.bound[i] != nil && c.Driver == "":
+					by = "by the " + s.bound[i].What
+				case c.Driver == "":
 					by = "here (bindings off: this build binds nothing)"
 				}
 				warn("IO020", "signal %s: fail: %v is recorded, not enforced %s: the device's or module's own configuration decides what happens when the I/O is lost. Once you have set it there, say where with allow: { IO020: \"<where it is enforced>\" }", sig.Signal, sig.Fail, by)

@@ -253,3 +253,66 @@ func TestIOCheckWarningsJSON(t *testing.T) {
 		t.Errorf("exit %d, errors %d", code, r.Errors)
 	}
 }
+
+// Render lists the rows bound elsewhere with what binds them, and prints
+// an output's takeover-hold value beside its fail: (design §5): neither
+// implies the other, so a row with only one gets its line too.
+func TestIORenderElsewhereAndTakeoverHold(t *testing.T) {
+	dir := ioTestProject(t, `io-list: io.yaml
+drivers: [{ type: modbus }]
+tags: [{ name: Go, role: state, type: BOOL }]
+redundancy:
+  peers: { a: "ctl-a:9450", b: "ctl-b:9450" }
+  witness: "wit:9460"
+  takeover-hold: { release: Go, safe: { wetwell_horn: true, P1.Cmd.Start: false, LSHH101: true } }
+wirings:
+  - type: Pump
+    params: { endpoint: null }
+    sources:
+      drive: { driver: modbus, endpoint: "{endpoint}" }
+    members:
+      Running:  { from: drive, table: coil, address: 0 }
+      Cmd.Start: { to: drive, table: coil, address: 10 }
+instances:
+  - { name: P1, type: Pump, params: { endpoint: 192.0.2.30 } }
+`)
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("types.st", "TYPE PumpCmd : STRUCT\n  Start : BOOL;\nEND_STRUCT; END_TYPE\nTYPE Pump : STRUCT\n  Running : BOOL;\n  Cmd : PumpCmd;\nEND_STRUCT; END_TYPE\n")
+	write("io.yaml", ioTestList+"  - { signal: P101.Running, at: P1.Running, fail: false }\n  - { signal: P101.Start, at: P1.Cmd.Start }\n")
+	var out, errb bytes.Buffer
+	if code := ioMain([]string{"render", "--project", dir}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	got := out.String()
+	for _, want := range []string{
+		"bound elsewhere (listed and checked, no binding added):",
+		"P101.Running  P1.Running    DI  bound by the wiring instance P1",
+		"P101.Start    P1.Cmd.Start  DO  bound by the wiring instance P1",
+		"WetWell.Horn  WetWell_Horn  fail: off    recorded, not enforced (modbus)                      takeover hold: true",
+		"P101.Running  P1.Running    fail: false  recorded, not enforced (modbus, wiring instance P1)  \n",
+		"P101.Start    P1.Cmd.Start  fail: none                                                        takeover hold: false",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("render lacks %q:\n%s", want, got)
+		}
+	}
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := ioListSummary(m.IOListSet()); s != "io list: 4 signals declared and bound on 2 modules; 2 signals bound elsewhere, checked" {
+		t.Errorf("summary: %q", s)
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, "WetWell.HiHi") && strings.Contains(l, "takeover hold") {
+			t.Errorf("a takeover hold is an output's: an input in safe: gets no line: %q", l)
+		}
+	}
+	if strings.Contains(got, "P1.Running  takeover") || strings.Contains(got, "P1.Cmd.Start  input") {
+		t.Errorf("an input has no takeover hold, and a row bound elsewhere declares no tag:\n%s", got)
+	}
+}

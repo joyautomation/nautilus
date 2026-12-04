@@ -298,3 +298,84 @@ func TestIOListLiveEditIsRefused(t *testing.T) {
 		t.Errorf("an unchanged I/O list fails the io-list check: %v", failed(v))
 	}
 }
+
+// elsewhereProject has a devices: row (CONV, the built-in ACS355 profile)
+// and a wiring instance (P1, a Pump), and a list whose rows are bound by
+// them (design §3.3).
+func elsewhereProject(t *testing.T, list string) fstest.MapFS {
+	fsys := devicesProject(t, `name: e
+tasks: [{ program: main.st, scan: 20ms }]
+plant: plant.yaml
+drivers: [{ type: modbus, scan-rate: 20ms }]
+devices:
+  - { name: CONV, profile: abb-acs355-fmbt21, endpoint: "192.0.2.1" }
+io-list: io.yaml
+`+wiringPump+"instances:\n  - { name: P1, type: Pump, params: { endpoint: 192.0.2.2 } }\n",
+		"PROGRAM Main\nCONV_Reference1 := 0;\nP1.Cmd.Start := P1.Running;\nEND_PROGRAM\n")
+	fsys["types.st"] = &fstest.MapFile{Data: []byte(wiringTypes)}
+	fsys["plant.yaml"] = &fstest.MapFile{Data: []byte("areas: [{ id: Line }]\nequipment:\n  - { id: Conveyor, area: Line }\n  - { id: Pump1, area: Line }\n")}
+	fsys["io.yaml"] = &fstest.MapFile{Data: []byte(list)}
+	return fsys
+}
+
+const elsewhereList = `signals:
+  - { signal: Conveyor.Speed, at: CONV.Reference1, desc: "Speed reference" }
+  - { signal: Conveyor.Amps, at: CONV.Current, range: [0, 50], unit: A }
+  - { signal: Pump1.Running, at: P1.Running, fail: false }
+  - { signal: Pump1.Start, at: P1.Cmd.Start }
+`
+
+// Rows bound elsewhere resolve against the project's real devices: rows
+// and wiring: each takes the name a program uses, nothing is declared or
+// bound twice, and the program that uses those names loads.
+func TestIOListRowsBoundElsewhere(t *testing.T) {
+	fsys := elsewhereProject(t, elsewhereList)
+	proj, err := Load(fsys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := proj.IOList()
+	type row struct{ tag, kind, by string }
+	want := []row{{"CONV_Reference1", "AO", "devices: row CONV"}, {"CONV.Current", "AI", "devices: row CONV"}, {"P1.Running", "DI", "wiring instance P1"}, {"P1.Cmd.Start", "DO", "wiring instance P1"}}
+	for i, w := range want {
+		b := set.BoundBy(i)
+		if b == nil {
+			t.Fatalf("row %d not bound elsewhere", i)
+		}
+		if got := (row{set.TagOf(i), set.Kind(i), b.What}); got != w {
+			t.Errorf("row %d: %+v, want %+v", i, got, w)
+		}
+	}
+	if len(set.Tags) != 0 {
+		t.Errorf("rows bound elsewhere declare no tag: %+v", set.Tags)
+	}
+	if c := set.FailCase(2); c.Driver != "modbus" || c.Kind != "DI" {
+		t.Errorf("fail: is against the wiring's driver: %+v", c)
+	}
+	_, warns := proj.CheckIOList(fsys, nil, nil)
+	if len(warns) != 1 || warns[0].ID != "IO020" || !strings.Contains(warns[0].Msg, "recorded, not enforced by modbus") {
+		t.Errorf("warnings: %+v", warns)
+	}
+}
+
+func TestIOListRowsBoundElsewhereRefusals(t *testing.T) {
+	for _, c := range []struct{ name, from, to, want string }{
+		{"derived point", "at: CONV.Current,", "at: CONV.Tripped,", "IO003: signal Conveyor.Amps: at: CONV.Tripped is a derived member"},
+		{"no point", "at: CONV.Current,", "at: CONV.Curent,", "IO002: signal Conveyor.Amps: at: CONV.Curent: the devices: row CONV has no member Curent (did you mean Current?)"},
+		{"read on a command", "{ signal: Pump1.Start, at: P1.Cmd.Start }", "{ signal: Pump1.Start, kind: DI, at: P1.Cmd.Start }", "IO003: signal Pump1.Start: kind DI, and P1.Cmd.Start is written only"},
+		{"tag not the command", `at: CONV.Reference1, desc`, `at: CONV.Reference1, tag: SpeedRef, desc`, "IO007: signal Conveyor.Speed: tag: SpeedRef, and a program writes CONV.Reference1 as CONV_Reference1"},
+		{"two rows on one point", "{ signal: Pump1.Start, at: P1.Cmd.Start }", "{ signal: Pump1.Start, at: P1.Cmd.Start }\n  - { signal: Pump1.Start2, at: p1.cmd.start }", "IO004: signal Pump1.Start2 and signal Pump1.Start (line 5) are both on P1.Cmd.Start"},
+		{"not a member", "at: P1.Running,", "at: P1.Cmd,", "IO002: signal Pump1.Running: at: P1.Cmd: the wiring instance P1 has no member Cmd"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			list := strings.Replace(elsewhereList, c.from, c.to, 1)
+			if list == elsewhereList {
+				t.Fatalf("%q not in the list", c.from)
+			}
+			_, err := ReadManifest(elsewhereProject(t, list), "")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v\nwant %q", err, c.want)
+			}
+		})
+	}
+}

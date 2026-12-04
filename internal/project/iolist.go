@@ -11,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/iobind"
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // IOListConfig is the manifest's io-list: key (docs/design/io-list.md §1):
@@ -91,6 +92,7 @@ func composeIOList(fsys fs.FS, m *Manifest, manifestName string) error {
 		Bind:      m.IOList.Bind,
 		Declared:  declaredBy(m),
 		Elsewhere: elsewhere(m),
+		Member:    boundMember(m),
 		Driver:    m.wiringDriver,
 	}
 	if m.plant != nil {
@@ -151,6 +153,97 @@ func elsewhere(m *Manifest) func(string) (string, bool) {
 		}
 		return "", false
 	}
+}
+
+// boundMember resolves a row bound elsewhere, at: X.PATH (design §3.3),
+// against the devices: rows and then the wiring instances. A device point
+// is read by its member and, when writable, written through its command
+// (the command tag, or Cmd.<point> in members mode); a point the master
+// owns comes back not writable (DevicePoints). A derived point is computed
+// here, not field I/O. A wiring member is read when from: or both:,
+// written when to: or both:; memory and expr members are not field I/O.
+func boundMember(m *Manifest) func(x, path string) (iobind.Bound, bool) {
+	return func(x, path string) (iobind.Bound, bool) {
+		for _, d := range m.devices.DevicePoints() {
+			if !ir.SameName(d.Device, x) {
+				continue
+			}
+			b := iobind.Bound{What: "devices: row " + d.Device, Driver: d.Protocol}
+			for _, pt := range d.Points {
+				b.Members = append(b.Members, pt.Name)
+				if !ir.SameName(pt.Name, path) {
+					continue
+				}
+				b.Member = d.Device + "." + pt.Name
+				b.Read = b.Member
+				b.Type = strings.ToUpper(pt.Type)
+				if pt.Writable {
+					b.Command = d.Command(pt.Name)
+				}
+			}
+			for _, dp := range d.Derived {
+				b.Members = append(b.Members, dp.Name)
+				if b.Member == "" && ir.SameName(dp.Name, path) {
+					b.Member = d.Device + "." + dp.Name
+					b.NotIO = "a derived member, computed from the device's points"
+				}
+			}
+			return b, true
+		}
+		if m.wired == nil {
+			return iobind.Bound{}, false
+		}
+		for _, in := range m.wired.Instances {
+			if !ir.SameName(in.Name, x) {
+				continue
+			}
+			b := iobind.Bound{What: "wiring instance " + in.Name}
+			for _, mem := range in.Members {
+				b.Members = append(b.Members, mem.Path)
+				if b.Member != "" || !ir.SameName(mem.Path, path) {
+					continue
+				}
+				b.Member = in.Name + "." + mem.Path
+				b.Type = elementaryName(mem.Type)
+				for _, c := range in.Conns {
+					if c.Source == mem.Source {
+						b.Driver = strings.ToLower(c.DriverType)
+					}
+				}
+				switch mem.Kind {
+				case wiring.From:
+					b.Read = b.Member
+				case wiring.To:
+					b.Command = b.Member
+				case wiring.Both:
+					b.Read, b.Command = b.Member, b.Member
+				default:
+					b.NotIO = fmt.Sprintf("a %s: member, which the program keeps (no driver reads or writes it)", mem.Kind)
+				}
+			}
+			for _, p := range in.Implicit {
+				b.Members = append(b.Members, p)
+				if b.Member == "" && ir.SameName(p, path) {
+					b.Member = in.Name + "." + p
+					b.NotIO = "retained memory, which the program keeps (no driver reads or writes it)"
+				}
+			}
+			return b, true
+		}
+		return iobind.Bound{}, false
+	}
+}
+
+// elementaryName is t's IEC name when it is an elementary type, else "".
+func elementaryName(t *ir.Type) string {
+	if t == nil || t.Enum != nil {
+		return ""
+	}
+	switch t.Kind {
+	case ir.TypeStruct, ir.TypeArray, ir.TypeFB:
+		return ""
+	}
+	return strings.ToUpper(t.String())
 }
 
 // fieldDrivers are the types of the drivers the project builds other than

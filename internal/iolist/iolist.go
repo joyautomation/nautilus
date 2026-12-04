@@ -637,6 +637,10 @@ func nearest(k string, known []string) string {
 	return " (did you mean " + best + "?)"
 }
 
+// Nearest is nearest for the manifest's names (a member of a devices: row
+// or a wiring instance).
+func Nearest(k string, known []string) string { return nearest(k, known) }
+
 func editDistance(a, b string) int {
 	prev := make([]int, len(b)+1)
 	cur := make([]int, len(b)+1)

@@ -194,12 +194,12 @@
         },
         "at": {
           "type": "string",
-          "description": "MODULE.CH (a channel: RIO.AI0), or MODULE (a networked device, with the register on the row)."
+          "description": "MODULE.CH (a channel: RIO.AI0); MODULE (a networked device, with the register on the row); or X.POINT, a point of a devices: row or a member of a wiring instance (P101.Reference1), which binds it: the row adds no tag and no binding."
         },
         "tag": {
           "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "The name programs use, when it is not <equipment>_<name> (a name the drawing carries, LIT101_Level)."
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "description": "The name programs use, when it is not <equipment>_<name> (a name the drawing carries, LIT101_Level). On a row bound elsewhere it may only repeat the name a program uses for the member (P101.Current, P101_Reference1); a dotted name is for that row only."
         },
         "kind": {
           "enum": [
