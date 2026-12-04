@@ -99,6 +99,10 @@ func TestChecksDisabled(t *testing.T) {
 	}
 }
 
+// tenth is 0.1 at run time, so tenth+0.2 is 0.30000000000000004, not
+// the constant 0.3 the compiler would fold it to.
+var tenth = 0.1
+
 // The fail table (§5): a driver not in it records; the PLCnext watchdog
 // enforces off on a DO and the raw zero on an AO, and contradicts the rest.
 func TestFailVerdict(t *testing.T) {
@@ -114,6 +118,8 @@ func TestFailVerdict(t *testing.T) {
 		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: 0}, Enforced},
 		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: 4.0, RawZero: 4}, Enforced},
 		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: 0, RawZero: 4}, Contradicted},
+		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: tenth + 0.2, RawZero: 0.3}, Enforced},
+		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: 4.001, RawZero: 4}, Contradicted},
 		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: 12.5}, Contradicted},
 		{FailCase{Driver: "plcnext", Kind: iolist.AO, Fail: "hold"}, Contradicted},
 		{FailCase{Driver: "plcnext", Kind: iolist.DI, Fail: false}, Recorded},

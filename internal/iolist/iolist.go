@@ -474,7 +474,13 @@ func (d *decoder) allow(n *yaml.Node, where string) map[string]string {
 	}
 	out := map[string]string{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		out[strings.ToUpper(n.Content[i].Value)] = strings.TrimSpace(n.Content[i+1].Value)
+		// A reason is text: a null (IO020:, ~, null) or a list is no reason,
+		// and Check refuses it as one, as it refuses "".
+		reason := ""
+		if v := n.Content[i+1]; v.Kind == yaml.ScalarNode && v.Tag != "!!null" {
+			reason = strings.TrimSpace(v.Value)
+		}
+		out[strings.ToUpper(n.Content[i].Value)] = reason
 	}
 	return out
 }

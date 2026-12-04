@@ -2,6 +2,7 @@ package iobind
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/iolist"
@@ -47,7 +48,7 @@ var failRules = map[string]func(FailCase) (Verdict, string){
 			}
 			return Contradicted, "the PLCnext output watchdog turns the output off when the I/O is lost"
 		case iolist.AO:
-			if v, ok := number(c.Fail); ok && v == c.RawZero {
+			if v, ok := number(c.Fail); ok && near(v, c.RawZero) {
 				return Enforced, ""
 			}
 			return Contradicted, fmt.Sprintf("the PLCnext output watchdog drives the output to its raw zero (%g here) when the I/O is lost", c.RawZero)
@@ -100,6 +101,12 @@ func FailVerdict(c FailCase) (Verdict, string) {
 		return rule(c)
 	}
 	return Recorded, ""
+}
+
+// near compares two engineering values to the precision a range form's
+// division leaves ((hi-lo)/(rhi-rlo) need not divide evenly).
+func near(a, b float64) bool {
+	return math.Abs(a-b) <= 1e-9*math.Max(1, math.Max(math.Abs(a), math.Abs(b)))
 }
 
 func number(v any) (float64, bool) {

@@ -170,6 +170,11 @@ func TestCheckRules(t *testing.T) {
 		{"allow error", "  - { signal: A.B, at: RIO.DI3, allow: { IO004: x } }", "allow: IO004: only a warning is silenced"},
 		{"allow unknown", "  - { signal: A.B, at: RIO.DI3, allow: { W123: x } }", "allow: W123 is not an I/O list warning"},
 		{"allow no reason", "  - { signal: A.B, at: RIO.DI3, allow: { IO020: \"\" } }", "allow: IO020 needs a reason"},
+		{"allow blank reason", "  - { signal: A.B, at: RIO.DI3, allow: { IO020: \"  \" } }", "allow: IO020 needs a reason"},
+		{"allow null reason", "  - { signal: A.B, at: RIO.DI3, allow: { IO020: ~ } }", "allow: IO020 needs a reason"},
+		{"allow null word", "  - { signal: A.B, at: RIO.DI3, allow: { IO010: null } }", "allow: IO010 needs a reason"},
+		{"allow no value", "  - { signal: A.B, at: RIO.DI3, allow: { IO012: } }", "allow: IO012 needs a reason"},
+		{"allow list reason", "  - { signal: A.B, at: RIO.DI3, allow: { IO020: [a, b] } }", "allow: IO020 needs a reason"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, got := decodeCheck(t, mods+"signals:\n"+c.rows+"\n")
