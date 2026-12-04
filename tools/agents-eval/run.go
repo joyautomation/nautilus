@@ -65,8 +65,8 @@ type Meta struct {
 	NautCommit  string    `json:"nautCommit,omitempty"`
 	TimeoutSec  float64   `json:"timeoutSec"`
 	BudgetUSD   float64   `json:"budgetUsd"`
-	// Auth is what the agent billed to (authMode); on anything but
-	// "api-key" the costs are list-price estimates.
+	// Auth is what the agent billed to (authMode); on a subscription the
+	// costs are list-price estimates.
 	Auth string `json:"auth,omitempty"`
 }
 

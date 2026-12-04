@@ -48,13 +48,18 @@ are skipped), `-naut` (default: build `./cmd/naut` into the run directory,
 so the agent and the scorer use the same naut).
 
 **What a run bills to** is whatever `claude` itself would use, in its
-order: `ANTHROPIC_API_KEY` (per token), `ANTHROPIC_AUTH_TOKEN`,
-`CLAUDE_CODE_OAUTH_TOKEN` (a subscription's `claude setup-token`, passed
+order: `ANTHROPIC_AUTH_TOKEN` (a gateway), `ANTHROPIC_API_KEY` (per
+token), `CLAUDE_CODE_OAUTH_TOKEN` (a subscription's `claude setup-token`, passed
 through to the CLI), and with none of them the subscription `claude` is
 logged in to. `meta.json` records which (`auth`), and on a subscription the
 summary says its dollar figures are Claude Code's list-price estimate:
 `-budget` and `-stop-after-usd` still cap that estimate, so they keep
 guarding the run's size.
+A subscription login also carries the account's claude.ai connectors,
+skills and auto-memory; the agent gets none of them
+(`--strict-mcp-config`, `--disable-slash-commands`,
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), and `--setting-sources project,local`
+keeps the developer's own CLAUDE.md and settings out.
 
 The **AGENTS.md eval** workflow (`.github/workflows/agents-eval.yml`) runs
 the same thing by hand from the Actions tab (`workflow_dispatch`), with an

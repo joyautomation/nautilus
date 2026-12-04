@@ -123,6 +123,10 @@ func (a claudeAgent) Run(ctx context.Context, req AgentRequest) (*AgentRun, erro
 		// Project settings only: the developer's own hooks, plugins and
 		// permission rules stay out of the run.
 		"--setting-sources", "project,local",
+		// Nothing the account brings: a subscription login attaches its
+		// claude.ai connectors (mail, drive, calendar) as MCP servers, and
+		// skills ride in as commands. An API-key run in CI had neither.
+		"--strict-mcp-config", "--disable-slash-commands",
 		"--tools", claudeTools,
 		"--allowedTools",
 	}
@@ -322,24 +326,32 @@ func agentEnv(nautDir string) []string {
 		}
 		env = append(env, kv)
 	}
-	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
+	// No auto-memory either: a trial would write notes under the
+	// developer's ~/.claude and the next trial could read them.
+	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 }
 
 // authMode names what the agent CLI bills to, in Claude Code's order:
-// an API key, then an auth token, then a subscription's OAuth token, then
-// the subscription the CLI is logged in to. Only "api-key" is billed per
-// token; on the others a trial's cost is Claude Code's list-price
-// estimate, which the per-trial budget and -stop-after-usd still cap.
+// an auth token (a gateway's bearer), an API key, a subscription's OAuth
+// token, then the subscription the CLI is logged in to. On the last two
+// a trial's cost is Claude Code's list-price estimate (subscriptionAuth),
+// which the per-trial budget and -stop-after-usd still cap.
 func authMode() string {
 	switch {
-	case os.Getenv("ANTHROPIC_API_KEY") != "":
-		return "api-key"
 	case os.Getenv("ANTHROPIC_AUTH_TOKEN") != "":
 		return "auth-token"
+	case os.Getenv("ANTHROPIC_API_KEY") != "":
+		return "api-key"
 	case os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "":
 		return "oauth-token"
 	}
 	return "subscription"
+}
+
+// subscriptionAuth reports whether mode bills to a subscription rather
+// than per token.
+func subscriptionAuth(mode string) bool {
+	return mode == "oauth-token" || mode == "subscription"
 }
 
 func truncate(s string, n int) string {

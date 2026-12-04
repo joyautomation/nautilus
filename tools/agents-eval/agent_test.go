@@ -92,7 +92,8 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 	args := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
 	for _, want := range []string{"-p", "do the task", "--model", "haiku", "--permission-prompts", "none",
 		"Read(./**)", "Write(./**)", "Bash(naut:*)", "Bash(" + filepath.Join(nautDir, "naut") + ":*)",
-		"--max-budget-usd", "1.50", "--setting-sources", "project,local"} {
+		"--max-budget-usd", "1.50", "--setting-sources", "project,local",
+		"--strict-mcp-config", "--disable-slash-commands"} {
 		if !slices.Contains(args, want) {
 			t.Errorf("argument %q missing from %v", want, args)
 		}
@@ -123,6 +124,9 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 		if _, ok := env[gone]; ok {
 			t.Errorf("%s reached the agent CLI", gone)
 		}
+	}
+	if env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
+		t.Error("auto-memory is on: one trial's notes would reach the next")
 	}
 	if env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] != "1" {
 		t.Error("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 not set: the agent's shell would inherit the API key")
@@ -302,14 +306,13 @@ func TestSubscriptionSecrets(t *testing.T) {
 	}
 }
 
-// authMode follows Claude Code's own order, and only an API key is billed
-// per token.
+// authMode follows Claude Code's own order.
 func TestAuthMode(t *testing.T) {
 	for _, c := range []struct{ key, auth, oauth, want string }{
 		{"", "", "", "subscription"},
 		{"", "", "sk-ant-oat", "oauth-token"},
-		{"", "tok", "sk-ant-oat", "auth-token"},
-		{"sk-ant-api", "tok", "sk-ant-oat", "api-key"},
+		{"sk-ant-api", "", "sk-ant-oat", "api-key"},
+		{"sk-ant-api", "tok", "sk-ant-oat", "auth-token"},
 	} {
 		t.Setenv("ANTHROPIC_API_KEY", c.key)
 		t.Setenv("ANTHROPIC_AUTH_TOKEN", c.auth)
@@ -354,7 +357,7 @@ func TestSealTrial(t *testing.T) {
 // A report from a subscription run says its dollars are estimates; an API
 // key run's report does not.
 func TestReportSaysEstimate(t *testing.T) {
-	for auth, want := range map[string]bool{"subscription": true, "oauth-token": true, "api-key": false, "": false} {
+	for auth, want := range map[string]bool{"subscription": true, "oauth-token": true, "api-key": false, "auth-token": false, "": false} {
 		var b strings.Builder
 		WriteMarkdown(&b, Summary{Meta: Meta{Agent: "claude", Model: "haiku", Auth: auth}}, nil)
 		if got := strings.Contains(b.String(), "list-price estimate"); got != want {
