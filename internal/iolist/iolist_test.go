@@ -127,6 +127,8 @@ func TestCheckRules(t *testing.T) {
 	for _, c := range []struct{ name, rows, want string }{
 		{"no module", "  - { signal: A.B, at: RIX }", "IO002: signal A.B: at: RIX names no module (did you mean RIO?)"},
 		{"no group", "  - { signal: A.B, at: RIO.AO9 }", "IO002: signal A.B: at: RIO.AO9: RIO's AO channels are AO0..AO1"},
+		{"one past the last", "  - { signal: A.B, at: RIO.AO2 }", "IO002: signal A.B: at: RIO.AO2: RIO's AO channels are AO0..AO1"},
+		{"one past the last from first", "  - { signal: A.B, at: RIO.DO5 }", "IO002: signal A.B: at: RIO.DO5: RIO's DO channels are DO1..DO4"},
 		{"below first", "  - { signal: A.B, at: RIO.DO0 }", "RIO's DO channels are DO1..DO4"},
 		{"not a channel", "  - { signal: A.B, at: RIO.X }", `IO002: signal A.B: at: RIO.X: "X" is not a channel (DI0..DI7, DO1..DO4, AI0..AI1, AO0..AO1)`},
 		{"grouped needs channel", "  - { signal: A.B, at: RIO }", "IO002: signal A.B: at: RIO needs a channel"},
