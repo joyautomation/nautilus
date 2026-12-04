@@ -118,6 +118,10 @@ type allowance struct {
 	rules    map[string]bool
 	targets  []TargetID
 	from, to int
+	// reason is false when nothing follows the ID list; line and col place
+	// the pragma (1-based).
+	reason    bool
+	line, col int
 }
 
 // TargetID is a deploy target's rule ID an @allow pragma names, such as
@@ -161,6 +165,26 @@ func (a TargetAllow) Covers(id string, line int) bool {
 		}
 	}
 	return false
+}
+
+// NoReasonRule is the rule of the warning an @allow pragma gets when
+// nothing follows its ID list: every pragma says why (`naut check` reports
+// it, for ladder, FBD, SFC and ST files alike; the pragma still takes
+// effect).
+const NoReasonRule = "lint/allow-no-reason"
+
+// ReasonFindings warns of each @allow pragma in src with no reason: the
+// text after the ID list, a colon first or not.
+func ReasonFindings(src string) []Finding {
+	allows, _ := pragmas(src)
+	var out []Finding
+	for _, a := range allows {
+		if !a.reason {
+			out = append(out, Finding{Rule: NoReasonRule, Line: a.line, Col: a.col,
+				Message: "this @allow pragma gives no reason: write why after the IDs, as (* @allow LD003: the vendor's rungs, kept as imported *)"})
+		}
+	}
+	return out
 }
 
 // Filter drops the findings cfg disables and those an `(* @allow ID … *)`
@@ -252,7 +276,7 @@ func pragmas(src string) ([]allowance, []Finding) {
 	var bad []Finding
 	for _, loc := range allowRe.FindAllStringIndex(src, -1) {
 		line := strings.Count(src[:loc[0]], "\n") + 1
-		a := allowance{rules: map[string]bool{}, from: 1, to: len(lines)}
+		a := allowance{rules: map[string]bool{}, from: 1, to: len(lines), line: line, col: loc[0] - strings.LastIndex(src[:loc[0]], "\n")}
 		// The ID list runs from after @allow to a colon, the first word not
 		// shaped like an ID, or the comment's end.
 		rest := src[loc[1]:]
@@ -290,6 +314,7 @@ func pragmas(src string) ([]allowance, []Finding) {
 			}
 			rest, off = rest[n:], off+n
 		}
+		a.reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), ":")) != ""
 		for _, p := range pous {
 			if line >= p.from && line <= p.to {
 				a.from, a.to = p.from, p.to

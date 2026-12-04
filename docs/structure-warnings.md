@@ -142,6 +142,10 @@ reason. An ID that is not a rule, such as a typo (`LD0O5`), switches
 nothing off, and `naut check` reports it as a warning that names it,
 tagged `[@allow]`. That warning cannot be disabled: fix the typo.
 
+A pragma with no reason after its IDs still works, and `naut check` warns
+about it (`lint/allow-no-reason`, at the pragma's line), in ladder, FBD, SFC
+and ST files alike. Write why: `(* @allow LD003: the vendor's rungs *)`.
+
 Prefer fixing the structure. A pragma is for code you do not own, or for a
 rule that truly does not fit, and the reason belongs in it.
 

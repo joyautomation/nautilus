@@ -455,6 +455,12 @@ func runCheck(args []string) int {
 			blankWarns++
 			fmt.Printf("%s:%d:%d: warning: %s [%s]\n", f, sf.Line, sf.Col, sf.Message, sf.Rule)
 		}
+		// An @allow pragma says why (lint.NoReasonRule); one that does not
+		// still takes effect.
+		for _, rf := range lint.ReasonFindings(original) {
+			blankWarns++
+			fmt.Printf("%s:%d:%d: warning: %s [%s]\n", f, rf.Line, rf.Col, rf.Message, rf.Rule)
+		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
 		if *target == "logix" && checkLogixTarget(f, original, libSources, logixQuietFor(f)) {

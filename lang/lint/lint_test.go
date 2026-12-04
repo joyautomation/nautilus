@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,36 @@ END_FUNCTION_BLOCK
 	}
 	if as := TargetAllows("PROGRAM A\n(* @allow LD003: no target here *)\nEND_PROGRAM\n"); len(as) != 0 {
 		t.Errorf("no target IDs: %+v", as)
+	}
+}
+
+// Every @allow says why: a pragma with nothing after the ID list is
+// reported (the reason may follow a colon or not), and still takes effect.
+func TestReasonFindings(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		want      []int // lines warned
+	}{
+		{"none", "PROGRAM P\nEND_PROGRAM\n", nil},
+		{"no reason", "(* @allow LD003 *)\nPROGRAM P\nEND_PROGRAM\n", []int{1}},
+		{"colon, no text", "(* @allow LD003: *)\n", []int{1}},
+		{"reason after a colon", "(* @allow LD003: the vendor's rungs *)\n", nil},
+		{"reason without a colon", "(* @allow LD003 LD005 kept as imported *)\n", nil},
+		{"target rule, no reason", "(* @allow logix/pair-state *)\n", []int{1}},
+		{"target rule, reason", "(* @allow logix/pair-state: runs on a pair *)\n", nil},
+		{"one of two", "(* @allow LD003: why *)\nPROGRAM P\n  (* @allow LD006 *)\nEND_PROGRAM\n", []int{3}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got []int
+			for _, f := range ReasonFindings(c.src) {
+				if f.Rule != NoReasonRule {
+					t.Errorf("rule %s", f.Rule)
+				}
+				got = append(got, f.Line)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("warned lines %v, want %v", got, c.want)
+			}
+		})
 	}
 }
