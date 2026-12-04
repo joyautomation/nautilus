@@ -114,7 +114,7 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 					c.lw.diag(ruleTOFPosition, c.r.Line, c.r.Name, "%s:%s inside a branch: Logix skips an Add-On Instruction whose rung-in is false; put the block on its own rung", e.Inst, e.Type)
 					continue
 				}
-				t, cont, ok := c.aoiCall(e, parts, top)
+				t, cont, ok := c.aoiCall(e, parts, top, last && len(c.r.Coils) == 0)
 				if !ok {
 					continue
 				}

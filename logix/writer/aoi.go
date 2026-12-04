@@ -69,6 +69,15 @@ type aoiParam struct {
 
 // paramNames lists the block's parameters of one usage (Input, Output,
 // InOut), or all of them for "", for a diagnostic.
+func (a *aoiDef) hasOutput() bool {
+	for _, p := range a.Params {
+		if p.Usage == "Output" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *aoiDef) paramNames(usage string) string {
 	var names []string
 	for _, p := range a.Params {
@@ -423,7 +432,7 @@ func powerPins(params []aoiParam) (in, out string) {
 // condition when the block takes power, the instruction with its
 // operands, copy rungs for output bindings. It returns the instruction
 // text and the continuation contact.
-func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top bool) (text, cont string, ok bool) {
+func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, ok bool) {
 	a, ok := c.lw.resolveAOI(e.Type, c.r.Line)
 	if !ok {
 		if c.lw.aois[strings.ToLower(e.Type)] == nil && c.lw.blockSourceMissing(e.Type) {
@@ -433,6 +442,13 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top bool) (text, c
 	}
 	if v, declared := c.lw.vars[strings.ToLower(e.Inst)]; !declared || !strings.EqualFold(strings.TrimSpace(v.Type), e.Type) {
 		return "", "", false // the compiler's diagnostic
+	}
+	if railEnd && !a.hasOutput() {
+		// The Studio 5000 build refuses a rung that ends on an Add-On
+		// Instruction with no output parameter (RxCMP_E_AUDIT_OUTPUTS: an
+		// instruction touching the right rail is not an output instruction).
+		c.lw.diag(ruleFBNoOutput, c.r.Line, c.r.Name, "%s:%s ends the rung but %s has no VAR_OUTPUT, and Logix needs an output instruction at the right rail; give %s a VAR_OUTPUT (it can stay unwired) or put a coil after the call", e.Inst, e.Type, e.Type, e.Type)
+		return "", "", false
 	}
 	bound := map[string]string{}
 	var captures []rungOut
