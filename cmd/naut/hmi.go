@@ -239,7 +239,7 @@ var renderScreens = true
 func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, warns int) {
 	path := hmicheck.FindBrowser()
 	if path == "" {
-		fmt.Printf("%s: hmi: not rendered: no Chrome, Chromium or Edge on this machine (NAUT_BROWSER names one)\n", file)
+		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: no Chrome, Chromium or Edge on this machine (NAUT_BROWSER names one)"})
 		return 0, 0
 	}
 	rt, err := runtime.New(proj.Runtime)
@@ -252,7 +252,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 	go srv.Run(ctx)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		fmt.Printf("%s: hmi: not rendered: %v\n", file, err)
+		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %v", err)})
 		return 0, 0
 	}
 	hs := &http.Server{Handler: srv.Handler()}
@@ -263,17 +263,17 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 	for _, f := range found {
 		if f.Error {
 			errs++
-			fmt.Printf("%s: error: hmi: %s\n", file, f)
+			emit(hmiDiag(file, "hmi/render-error", sevError, f.String()))
 		} else {
 			warns++
-			fmt.Printf("%s: warning: hmi: %s\n", file, f)
+			emit(hmiDiag(file, "hmi/render-warning", sevWarning, f.String()))
 		}
 	}
 	if err != nil {
-		fmt.Printf("%s: hmi: not rendered: %s: %v\n", file, filepath.Base(path), err)
+		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %s: %v", filepath.Base(path), err)})
 		return errs, warns
 	}
-	fmt.Printf("%s: hmi: rendered %s at desktop and phone size in %s: %s\n", file, plural(len(res.Pages), "page"),
+	say("%s: hmi: rendered %s at desktop and phone size in %s: %s\n", file, plural(len(res.Pages), "page"),
 		time.Since(t0).Round(100*time.Millisecond), plural(errs, "error")+", "+plural(warns, "warning"))
 	return errs, warns
 }
