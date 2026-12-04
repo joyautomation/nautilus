@@ -4,20 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/lang/lint"
 )
 
 // substituteAckRule is the ID of the warning that an ack-on-start rule has
 // no program to wait on it (#1693). It is silenced by an `(* @allow
 // substitutes/ack-unread: reason *)` pragma in any program of the project.
 const substituteAckRule = "substitutes/ack-unread"
-
-// substituteAckAllowRe is an @allow that names the rule and gives a reason
-// (text after the colon): a pragma without one does not silence it.
-var substituteAckAllowRe = regexp.MustCompile(`(?i)\(\*\s*@allow\b[^:*]*\bsubstitutes/ack-unread\b[^:*]*:\s*[^\s*]`)
 
 // substituteAckWarnings: `ack-on-start: true` only holds a start when a
 // program gates it on __SubstitutesUnacked. When any rule resolves to it
@@ -52,7 +48,7 @@ func substituteAckWarnings(dir string, specs []project.SubstituteSpec) []string 
 		if strings.Contains(strings.ToLower(src), "__substitutesunacked") {
 			return nil
 		}
-		if substituteAckAllowRe.MatchString(src) {
+		if lint.AllowsWithReason(src, substituteAckRule) {
 			return nil
 		}
 	}

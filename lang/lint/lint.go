@@ -139,6 +139,7 @@ type TargetID struct {
 type TargetAllow struct {
 	IDs      []TargetID
 	From, To int
+	Reason   bool // the pragma says why (see ReasonFindings)
 }
 
 // TargetAllows lists the target rule IDs every @allow pragma in src names,
@@ -148,10 +149,28 @@ func TargetAllows(src string) []TargetAllow {
 	var out []TargetAllow
 	for _, a := range allows {
 		if len(a.targets) > 0 {
-			out = append(out, TargetAllow{IDs: a.targets, From: a.from, To: a.to})
+			out = append(out, TargetAllow{IDs: a.targets, From: a.from, To: a.to, Reason: a.reason})
 		}
 	}
 	return out
+}
+
+// AllowsWithReason says whether src has an @allow pragma that names the
+// target rule id and gives a reason: the one definition of "has a reason"
+// (ReasonFindings warns of the ones that do not). A project-level rule,
+// which has no line to be covered on, is silenced by it anywhere.
+func AllowsWithReason(src, id string) bool {
+	for _, a := range TargetAllows(src) {
+		if !a.Reason {
+			continue
+		}
+		for _, t := range a.IDs {
+			if t.ID == strings.ToLower(id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Covers says whether the pragma switches id off on line.
