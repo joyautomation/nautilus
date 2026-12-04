@@ -1,6 +1,7 @@
 package project
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -269,5 +270,31 @@ func TestIOListSignalOnlyPlant(t *testing.T) {
 	}
 	if proj.HMIPlant {
 		t.Error("a plant of signal-only equipment gives no pages, so it is no HMI to build (naut check would say: nothing to build)")
+	}
+}
+
+// A running project's I/O list is not edited live (Fable on #1720): a
+// staged io.yaml that moves an output to another coil is refused by the
+// io-list check alone, so it is applied by a restart and never by
+// replacing a running source's bindings under a live program.
+func TestIOListLiveEditIsRefused(t *testing.T) {
+	srv := slave.NewServer("127.0.0.1:0", nil)
+	srv.Unit(3)
+	srv.Unit(1)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Stop)
+	list := ioList(srv.Addr())
+	files := ioProject(ioManifest, list)
+	r := startIORig(t, files, false)
+
+	moved := withFile(files, "io.yaml", strings.Replace(list, "DO: { channels: 4, table: coil }", "DO: { channels: 4, base: 8, table: coil }", 1))
+	v := r.io.Validate(r.io.Stage(moved, "upload", "test"))
+	if v.Valid || !slices.Equal(failed(v), []string{"io-list"}) {
+		t.Fatalf("an I/O list edit must be refused by the io-list check alone: valid %v, failed %v", v.Valid, failed(v))
+	}
+	if v := r.io.Validate(r.io.Stage(files, "upload", "test")); slices.Contains(failed(v), "io-list") {
+		t.Errorf("an unchanged I/O list fails the io-list check: %v", failed(v))
 	}
 }

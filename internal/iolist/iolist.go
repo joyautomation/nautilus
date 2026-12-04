@@ -306,6 +306,9 @@ func (d *decoder) mapping(n *yaml.Node, where string, own, cols []string, on fun
 		case contains(own, k):
 			on(k, vn)
 		case contains(cols, k):
+			if !d.decimal(vn, where, k) {
+				continue
+			}
 			var v any
 			if err := vn.Decode(&v); err != nil {
 				d.add(vn.Line, "", "%s: %s: %v", where, k, err)
@@ -474,7 +477,22 @@ func (d *decoder) str(n *yaml.Node, where, k string) string {
 	return strings.TrimSpace(n.Value)
 }
 
+// decimal refuses a number not written in decimal (§1): YAML reads 010 as
+// octal 8 and 0x10 as 16, and an address or a unit id that is not what it
+// looks like moves an output to another coil. A leading zero, a 0x, 0o or
+// 0b prefix and an underscore are refused, in every numeric column alike.
+func (d *decoder) decimal(n *yaml.Node, where, k string) bool {
+	if n.Kind == yaml.ScalarNode && nonDecimalRe.MatchString(strings.TrimSpace(n.Value)) {
+		d.add(n.Line, "IO003", "%s: %s %s is not written in decimal: give it with no leading zero, 0x, 0o, 0b or underscore (YAML would read 010 as 8)", where, k, n.Value)
+		return false
+	}
+	return true
+}
+
 func (d *decoder) int(n *yaml.Node, where, k string) int {
+	if !d.decimal(n, where, k) {
+		return 0
+	}
 	if n.Kind == yaml.ScalarNode {
 		if x, err := strconv.Atoi(strings.TrimSpace(n.Value)); err == nil {
 			return x
@@ -485,6 +503,9 @@ func (d *decoder) int(n *yaml.Node, where, k string) int {
 }
 
 func (d *decoder) float(n *yaml.Node, where, k string) float64 {
+	if !d.decimal(n, where, k) {
+		return 0
+	}
 	if n.Kind == yaml.ScalarNode && n.Tag != "!!bool" {
 		if x, err := strconv.ParseFloat(strings.TrimSpace(n.Value), 64); err == nil {
 			return x
@@ -510,6 +531,9 @@ func (d *decoder) pair(n *yaml.Node, where, k string) *Range {
 		var r [2]float64
 		ok := true
 		for i, c := range n.Content {
+			if !d.decimal(c, where, k) {
+				return nil
+			}
 			x, err := strconv.ParseFloat(strings.TrimSpace(c.Value), 64)
 			if c.Kind != yaml.ScalarNode || c.Tag == "!!bool" || err != nil {
 				ok = false
@@ -549,6 +573,9 @@ func field(n *yaml.Node, key string) string {
 var (
 	identRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	channelRe = regexp.MustCompile(`^(?i)(DI|DO|AI|AO)([0-9]+)$`)
+	// nonDecimalRe is a number YAML or Go would not read as the decimal it
+	// looks like: 010, 0x10, 0o10, 0b10, 1_000.
+	nonDecimalRe = regexp.MustCompile(`^[+-]?(0[0-9]|0[xXoObB]|[0-9]+_)`)
 )
 
 // parseChannel reads a grouped module's channel, "AI0" or "di12".

@@ -29,8 +29,17 @@ func (f *File) Check() []Problem {
 		ids[key] = i
 	}
 	used := map[string]*Signal{} // module.kind.channel -> the row on it
+	signals := map[string]*Signal{}
 	for i := range f.Signals {
 		s := &f.Signals[i]
+		if s.Signal != "" {
+			key := strings.ToLower(s.Signal)
+			if prev, dup := signals[key]; dup {
+				c.add(s.Line, "", "signal %s is listed twice (line %d and line %d): a signal is one row", s.Signal, prev.Line, s.Line)
+				continue
+			}
+			signals[key] = s
+		}
 		c.signal(s, ids)
 		if s.Module < 0 || s.Channel < 0 {
 			continue
@@ -238,6 +247,10 @@ func (c *checker) scaling(s *Signal, kind string, g *Group) {
 	}
 	if hasRange && hasScale {
 		c.add(s.Line, "IO006", "%s: give one scaling form, range with raw or scale/offset, not both", who)
+		return
+	}
+	if s.Scale != nil && *s.Scale == 0 {
+		c.add(s.Line, "IO006", "%s: scale 0 would read every value as offset; a driver takes 0 as 1, so give the scale itself (1 for none)", who)
 		return
 	}
 	if s.Raw != nil && s.Range == nil {

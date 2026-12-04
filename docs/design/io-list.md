@@ -315,10 +315,10 @@ disabled project-wide in `check.disable`; IO020 may not (§5).
 |---|---|---|
 | IO001 | error | the `signal`'s equipment is not a plant id, or no `plant:` is named |
 | IO002 | error | `at` names no module, channel, device point or wiring member |
-| IO003 | error | `kind` or `type` does not fit the channel, group, catalog entry, profile point or wiring member (§3.3); a networked row with no `kind` |
+| IO003 | error | `kind` or `type` does not fit the channel, group, catalog entry, profile point or wiring member (§3.3); a networked row with no `kind`; a number not written in decimal (a leading zero, `0x`, `0o`, `0b` or `_`: YAML reads `010` as 8) |
 | IO004 | error | within one module, two rows on one (table, address, bit) where either one writes. Reads may share a word: `Running` `bit:0` and `VfdFault` `bit:3` both read 2000. A channel used by two rows is the same error. Across contributors, the endpoint rule refuses a shared endpoint (§3.1) |
 | IO005 | error | a tag declared twice (by `NameKey`): by the list and by `tags:`, a tag file, a device or wiring, or by two rows |
-| IO006 | error | an AI/AO with no scaling form, or with two (§4) |
+| IO006 | error | an AI/AO with no scaling form, or with two (§4); `scale: 0` |
 | IO007 | error | a row bound elsewhere whose `tag:` is not that member (§2, §3.3) |
 | IO008 | error | a module key the driver does not take; a module id that is also a `devices:` row or wiring instance; a module `driver:` that does not resolve while bindings are on |
 | IO009 | error | `bind: false` with any field driver other than `memory`; `bind: false` with `target.logix` and a rack row; a rack row with no `target.logix` (§3.4, §3.5) |
@@ -578,6 +578,10 @@ Each slice is one PR off main, landed before the next is branched.
      A Modbus channel AI/AO with no form is IO006.
    - DO/AO rows bind writable with read-back (polled), as lift-station's
      manifest does today, not write-only as a wiring `to:` member does.
+   - Fable review (2026-12-03): every number in the list is decimal only
+     (IO003), a signal is one row, `scale: 0` is IO006, and a live I/O apply
+     refuses an I/O list edit (check `io-list`), as it refuses a wiring
+     edit: the list is applied by a restart.
    - The driver columns a row may carry are the list's own table (iobind,
      no build tag), pinned by a test to wirebind's, so an invented column
      is refused on the bench and in the playground too.

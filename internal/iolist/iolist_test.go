@@ -100,6 +100,15 @@ func TestDecodeRefusesUnknownKeysWithDidYouMean(t *testing.T) {
 		{"kind value", "signals:\n  - { signal: A.B, at: M, kind: DQ }\n", `kind "DQ" is DI, DO, AI or AO`},
 		{"range shape", "signals:\n  - { signal: A.B, at: M.AI0, range: [0] }\n", `range is two numbers`},
 		{"bool", "signals:\n  - { signal: A.B, at: M.AI0, spare: yes please }\n", `spare "yes please" is true or false`},
+		{"octal row address", "signals:\n  - { signal: A.B, at: M, kind: DO, table: coil, address: 010 }\n", "io.yaml:2: IO003: signal A.B: address 010 is not written in decimal"},
+		{"hex row address", "signals:\n  - { signal: A.B, at: M, kind: DO, table: coil, address: 0x11 }\n", "IO003: signal A.B: address 0x11 is not written in decimal"},
+		{"quoted octal address", "signals:\n  - { signal: A.B, at: M, kind: DO, table: coil, address: \"010\" }\n", "IO003: signal A.B: address 010 is not written in decimal"},
+		{"octal unit-id", "modules:\n  - { id: M, driver: modbus, endpoint: 10.0.0.1, unit-id: 010 }\n", "io.yaml:2: IO003: module M: unit-id 010 is not written in decimal"},
+		{"octal group base", "modules:\n  - id: M\n    groups:\n      DI: { channels: 8, base: 010 }\n", "io.yaml:4: IO003: module M group DI: base 010 is not written in decimal"},
+		{"hex group base", "modules:\n  - id: M\n    groups:\n      DI: { channels: 0x10 }\n", "IO003: module M group DI: channels 0x10 is not written in decimal"},
+		{"octal range", "signals:\n  - { signal: A.B, at: M.AI0, range: [0, 0o100] }\n", "IO003: signal A.B: range 0o100 is not written in decimal"},
+		{"underscore", "signals:\n  - { signal: A.B, at: M, kind: AI, table: input, address: 1_000 }\n", "IO003: signal A.B: address 1_000 is not written in decimal"},
+		{"leading-zero scale", "signals:\n  - { signal: A.B, at: M.AI0, scale: 00.5 }\n", "IO003: signal A.B: scale 00.5 is not written in decimal"},
 		{"twice", "signals:\n  - { signal: A.B, at: M.AI0, at: M.AI1 }\n", `at is given twice`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -140,6 +149,8 @@ func TestCheckRules(t *testing.T) {
 		{"BOOL on AI", "  - { signal: A.B, at: RIO.AI0, type: BOOL, range: [0, 1] }", "IO003: signal A.B: type BOOL, and an AI is a number"},
 		{"channel twice", "  - { signal: A.B, at: RIO.DI1 }\n  - { signal: A.C, at: rio.di1 }", "IO004: signal A.C: channel rio.di1 is already signal A.B (line 12)"},
 		{"spare on used channel", "  - { signal: A.B, at: RIO.DI1 }\n  - { at: RIO.DI1, spare: true }", "IO004: spare RIO.DI1: channel RIO.DI1 is already signal A.B"},
+		{"scale zero", "  - { signal: A.B, at: RIO.AI0, scale: 0 }", "IO006: signal A.B: scale 0 would read every value as offset"},
+		{"signal twice", "  - { signal: A.B, at: RIO.DI1 }\n  - { signal: a.b, at: RIO.DI2 }", "io.yaml:13: signal a.b is listed twice (line 12 and line 13)"},
 		{"both scaling forms", "  - { signal: A.B, at: RIO.AI0, range: [0, 100], scale: 2 }", "IO006: signal A.B: give one scaling form"},
 		{"range with no raw", "  - { signal: A.B, at: RIO.AO0, range: [0, 100] }", "IO006: signal A.B: range: needs a raw range"},
 		{"raw alone", "  - { signal: A.B, at: RIO.AO0, raw: [0, 100] }", "IO006: signal A.B: raw: needs range:"},
@@ -185,6 +196,22 @@ func TestCheckModules(t *testing.T) {
 				t.Fatalf("got\n%s\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Decimals with a zero before the point, an endpoint and a duration are
+// not refused by the decimal rule.
+func TestDecimalRuleLeavesOrdinaryValues(t *testing.T) {
+	src := "modules:\n  - { id: M, driver: modbus, endpoint: 10.0.0.1, unit-id: 0, timeout: 500ms }\nsignals:\n  - { signal: A.B, at: M, kind: AI, table: input, address: 0, format: int16, scale: 0.01, offset: -0.5 }\n  - { signal: A.C, at: M, kind: AI, table: input, address: 10, format: int16, range: [0.0, 100], raw: [0, 32000] }\n"
+	f, err := Decode("io.yaml", []byte(src), vocab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Err(f.Check()); err != nil {
+		t.Fatal(err)
+	}
+	if f.Signals[0].Cols["address"] != 0 || *f.Signals[0].Scale != 0.01 || f.Modules[0].Keys["unit-id"] != 0 {
+		t.Errorf("values: %+v %+v", f.Signals[0], f.Modules[0].Keys)
 	}
 }
 
