@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/joyautomation/nautilus/logix/writer"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,18 +63,78 @@ func TestCheckJSONCleanProjectHasEmptyList(t *testing.T) {
 	}
 }
 
-func TestParseCheckLine(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		want checkDiag
-	}{
-		{"a/b.st:3:5: undeclared identifier \"y\"", checkDiag{"a/b.st", 3, 5, "error", "", "undeclared identifier \"y\"", ""}},
-		{"main.st:1:1: warning: empty [x/y-z]", checkDiag{"main.st", 1, 1, "warning", "x/y-z", "empty", ""}},
-		{"nautilus.yaml: logix target: warning: no output [logix/fb-no-output]", checkDiag{"nautilus.yaml", 0, 0, "warning", "logix/fb-no-output", "no output", ""}},
-		{"nautilus.yaml: info: note", checkDiag{"nautilus.yaml", 0, 0, "info", "", "note", ""}},
-	} {
-		if got := parseCheckLine(c.in); got != c.want {
-			t.Errorf("%q:\n got %+v\nwant %+v", c.in, got, c.want)
+// The contract between the text and the JSON form, over every example
+// project and a broken one: the whole of stdout in --json is one object;
+// it reports errors exactly when the exit code is 1; and its warnings are
+// the text's.
+func TestCheckJSONMatchesText(t *testing.T) {
+	dirs, _ := filepath.Glob("../../examples/*")
+	broken := t.TempDir()
+	os.WriteFile(filepath.Join(broken, "main.st"), []byte("PROGRAM main\nVAR x : BOOL; END_VAR\nx := y;\nEND_PROGRAM\n"), 0o644)
+	os.WriteFile(filepath.Join(broken, "washer.sfc"), nil, 0o644)
+	dirs = append(dirs, broken)
+	for _, dir := range dirs {
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			continue
+		}
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			var tcode, jcode int
+			text := captureStdout(t, func() int { tcode = runCheck([]string{"-render=false", dir}); return tcode })
+			js := captureStdout(t, func() int { jcode = runCheck([]string{"--json", "-render=false", dir}); return jcode })
+			if tcode != jcode {
+				t.Errorf("exit code text %d, json %d", tcode, jcode)
+			}
+			if tcode == 2 {
+				if js != "" {
+					t.Errorf("a usage error prints no JSON, got %q", js)
+				}
+				return // e.g. a project with no program files: said on stderr
+			}
+			var r checkReport
+			if err := json.Unmarshal([]byte(js), &r); err != nil {
+				t.Fatalf("stdout is not one JSON object: %v\n%s", err, js)
+			}
+			if (r.Errors > 0) != (tcode == 1) {
+				t.Errorf("errors=%d but exit code %d", r.Errors, tcode)
+			}
+			if n := strings.Count(text, ": warning: "); n != r.Warnings {
+				t.Errorf("text has %d warning lines, json %d", n, r.Warnings)
+			}
+			for _, d := range r.Diagnostics {
+				if d.ID == "" || d.Severity == "" {
+					t.Errorf("a diagnostic with no ID or severity: %+v", d)
+				}
+			}
+		})
+	}
+}
+
+// A build tool's message that starts with its own position is reported at
+// that position (the one message read for one), as a warning.
+func TestCheckJSONHMIWarningPosition(t *testing.T) {
+	d := hmiDiag("nautilus.yaml", "hmi/warning", sevWarning, "hmi/src/routes/app.css:3:13: Unexpected token")
+	chk = &checkSink{json: true}
+	emit(d)
+	got := chk.diags[0]
+	if got.Severity != "warning" || got.File != "hmi/src/routes/app.css" || got.Line != 3 || got.Col != 13 {
+		t.Errorf("got %+v", got)
+	}
+	if want := "nautilus.yaml: warning: hmi: hmi/src/routes/app.css:3:13: Unexpected token"; d.Text() != want {
+		t.Errorf("text %q, want %q", d.Text(), want)
+	}
+}
+
+// An error's ID is for machines: @allow does not silence it.
+func TestAllowDoesNotSilenceAnErrorID(t *testing.T) {
+	out, code := checkIn(t, map[string]string{
+		"main.st": "(* @allow st/compile: trust me *)\nPROGRAM main\nVAR x : BOOL; END_VAR\nx := y;\nEND_PROGRAM\n",
+	})
+	if code != 1 || !strings.Contains(out, `"y"`) {
+		t.Fatalf("exit %d, the error must stay:\n%s", code, out)
+	}
+	for _, c := range checkIDs {
+		if warn, _ := writer.IsWarningRule(c.ID); warn {
+			t.Errorf("%s is a Logix warning rule: an ID of check's own must not be one", c.ID)
 		}
 	}
 }

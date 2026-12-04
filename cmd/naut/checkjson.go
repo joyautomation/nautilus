@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/joyautomation/nautilus/internal/iolist"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -36,10 +38,67 @@ type checkReport struct {
 	Diagnostics []checkDiag `json:"diagnostics"`
 }
 
-// checkSink is where runCheck's output lines go. In text mode a line is
-// printed as it is; in JSON mode it is also (for chkf/chkln lines, not
-// chkinfof's summary lines) read back into a checkDiag, and nothing is
-// printed.
+// Diag is one thing naut check says. Every site that reports builds one
+// and hands it to emit; the text printer and --json both read its fields.
+type Diag struct {
+	File     string
+	Line     int // 0: no position
+	Col      int
+	Sev      string // sevError, sevWarning or sevInfo
+	ID       string // the rule's code; see check_ids.go
+	Msg      string
+	Fix      string // an obvious fix, when there is one
+	Raw      string // the text line, when the message already carries its own place (a manifest error, a helper's line)
+	Implicit bool   // text omits the "error: " word (a bare line is an error)
+	Prefix   string // "logix target: " / "siemens target: "
+	SevFirst bool   // text puts the severity before Prefix (the Siemens lines)
+	ShowID   bool   // text ends "[ID]": the sites that always did
+	// JSON-only position, for a message that carries its own (a build
+	// tool's "path:3:13: ..."): the text keeps the message as it is.
+	JFile       string
+	JLine, JCol int
+}
+
+const (
+	sevError   = "error"
+	sevWarning = "warning"
+	sevInfo    = "info"
+)
+
+// Text is the line naut check prints for d (without the newline).
+func (d Diag) Text() string {
+	if d.Raw != "" {
+		return d.Raw
+	}
+	var b strings.Builder
+	if d.File != "" {
+		b.WriteString(d.File)
+		if d.Line > 0 {
+			fmt.Fprintf(&b, ":%d:%d", d.Line, d.Col)
+		}
+		b.WriteString(": ")
+	}
+	sev := ""
+	if !d.Implicit {
+		sev = d.Sev + ": "
+	}
+	if d.SevFirst {
+		b.WriteString(sev)
+		b.WriteString(d.Prefix)
+	} else {
+		b.WriteString(d.Prefix)
+		b.WriteString(sev)
+	}
+	b.WriteString(d.Msg)
+	if d.ShowID && d.ID != "" {
+		b.WriteString(" [" + d.ID + "]")
+	}
+	return b.String()
+}
+
+// checkSink is where runCheck's diagnostics go. In text mode each is
+// printed as a line; in JSON mode they are collected and printed as one
+// object at the end.
 type checkSink struct {
 	out    io.Writer
 	json   bool
@@ -50,66 +109,63 @@ type checkSink struct {
 
 var chk = &checkSink{}
 
-func (s *checkSink) line(text string, diag bool) {
-	if !s.json {
-		fmt.Fprint(s.out, text)
+// emit reports d. It returns d's severity so a caller can count.
+func emit(d Diag) {
+	if d.Fix == "" {
+		d.Fix = checkFixes[d.ID]
+	}
+	if chk.json {
+		cd := checkDiag{File: filepath.ToSlash(d.File), Line: d.Line, Col: d.Col, Severity: d.Sev, ID: d.ID, Message: d.Msg, Fix: d.Fix}
+		if d.JFile != "" {
+			cd.File, cd.Line, cd.Col = filepath.ToSlash(d.JFile), d.JLine, d.JCol
+		}
+		chk.diags = append(chk.diags, cd)
 		return
 	}
-	if diag {
-		s.diags = append(s.diags, parseCheckLine(strings.TrimRight(text, "\n")))
+	fmt.Fprintln(chk.out, d.Text())
+}
+
+// say prints a line that is not a diagnostic (the per-file counts and the
+// summary): text mode only.
+func say(format string, a ...any) {
+	if !chk.json {
+		fmt.Fprint(chk.out, fmt.Sprintf(format, a...))
 	}
 }
 
-func chkf(format string, a ...any) { chk.line(fmt.Sprintf(format, a...), true) }
-func chkln(a ...any)               { chk.line(fmt.Sprintln(a...), true) }
+// dw and de are a warning and an error with the usual "file: sev: msg" text.
+func dwf(file, id, format string, a ...any) { dw(file, id, fmt.Sprintf(format, a...)) }
+func def(file, id, format string, a ...any) { de(file, id, fmt.Sprintf(format, a...)) }
 
-// chkinfof is for lines that are not diagnostics (the per-file counts and
-// the summary): printed in text mode, absent from the JSON.
-func chkinfof(format string, a ...any) { chk.line(fmt.Sprintf(format, a...), false) }
+// dbare is an error whose text has no "error:" word; dposf a diagnostic
+// at line:col; dbarepos both.
+func dbare(file, id, format string, a ...any) {
+	emit(Diag{File: file, Sev: sevError, Implicit: true, ID: id, Msg: fmt.Sprintf(format, a...)})
+}
+func dposf(file string, line, col int, sev, id, format string, a ...any) {
+	emit(Diag{File: file, Line: line, Col: col, Sev: sev, ID: id, Msg: fmt.Sprintf(format, a...)})
+}
+func dbarepos(file string, line, col int, id, format string, a ...any) {
+	emit(Diag{File: file, Line: line, Col: col, Sev: sevError, Implicit: true, ID: id, Msg: fmt.Sprintf(format, a...)})
+}
 
-var (
-	reDiagPos  = regexp.MustCompile(`^(.+?):(\d+):(\d+): (.*)$`)
-	reDiagFile = regexp.MustCompile(`^([^\s:][^:]*): (.*)$`)
-	reDiagSev  = regexp.MustCompile(`^(?:(?:logix|siemens) target: )?(?:(error|warning|info): )?(.*)$`)
-	reDiagRule = regexp.MustCompile(`^(.*) \[([A-Za-z][A-Za-z0-9/._-]*)\]$`)
-)
+// hmiPos reads the position a build tool's message starts with
+// ("hmi/src/app.css:3:13: Unexpected ..."): the one place a message's text
+// is read for a position, because the message is another tool's.
+var reHMIPos = regexp.MustCompile(`^([^\s:][^:]*):(\d+):(\d+): `)
 
-// parseCheckLine reads one printed diagnostic line (gcc style, in a few
-// shapes) into its fields. A line with no severity word is an error, as
-// the exit code treats it.
-func parseCheckLine(l string) checkDiag {
-	d := checkDiag{Severity: "error"}
-	rest := l
-	if m := reDiagPos.FindStringSubmatch(l); m != nil {
-		d.File = m[1]
-		d.Line, _ = strconv.Atoi(m[2])
-		d.Col, _ = strconv.Atoi(m[3])
-		rest = m[4]
-	} else if m := reDiagFile.FindStringSubmatch(l); m != nil && looksLikeFile(m[1]) {
-		d.File = m[1]
-		rest = m[2]
+func hmiDiag(file, id, sev, msg string) Diag {
+	d := Diag{File: file, Sev: sev, ID: id, Msg: "hmi: " + msg}
+	if m := reHMIPos.FindStringSubmatch(msg); m != nil {
+		d.JFile = m[1]
+		d.JLine, _ = strconv.Atoi(m[2])
+		d.JCol, _ = strconv.Atoi(m[3])
 	}
-	d.File = filepath.ToSlash(d.File)
-	sm := reDiagSev.FindStringSubmatch(rest)
-	if sm[1] != "" {
-		d.Severity = sm[1]
-	}
-	rest = sm[2]
-	if rm := reDiagRule.FindStringSubmatch(rest); rm != nil {
-		rest, d.ID = rm[1], rm[2]
-	}
-	d.Message = rest
 	return d
 }
 
-// looksLikeFile says whether the text before the first ": " is a path
-// (no spaces, or a known extension) and not the start of a sentence.
-func looksLikeFile(s string) bool {
-	if !strings.ContainsAny(s, "/.") {
-		return false
-	}
-	return !strings.ContainsAny(s, " ") || strings.Contains(s, ".yaml") || strings.Contains(s, ".st")
-}
+func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, Msg: msg}) }
+func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
 	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Diagnostics: s.diags}
@@ -133,4 +189,26 @@ func (s *checkSink) writeJSON(w io.Writer, target string, files int) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(s.report(target, files))
+}
+
+// emitManifestErr reports an error from loading the manifest. The decoder's
+// errors begin with the manifest's name already (manifestLoc.say); an error
+// that joins several (the I/O list's rule problems) is one diagnostic each,
+// carrying the rule's own ID.
+func emitManifestErr(loc manifestLoc, err error) {
+	leaves := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		leaves = j.Unwrap()
+	}
+	for _, e := range leaves {
+		id := "manifest/load"
+		var p iolist.Problem
+		if errors.As(e, &p) {
+			id = "io-list/problem"
+			if p.ID != "" {
+				id = p.ID
+			}
+		}
+		emit(Diag{File: loc.file, Sev: sevError, ID: id, Msg: e.Error(), Raw: loc.say(e)})
+	}
 }

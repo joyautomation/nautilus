@@ -268,13 +268,18 @@ func ioListSummary(set *iobind.Set) string {
 // row (file:line:1) when it has one, else at the manifest, with its rule ID
 // last, so --json gets the file, the line and the id.
 func ioDiag(loc manifestLoc, severity string, p iolist.Problem) string {
-	where := loc.file
+	return ioDiagOf(loc, severity, p).Text()
+}
+
+// ioDiagOf is an I/O list problem as a diagnostic, at its io.yaml row,
+// with its own IOnnn.
+func ioDiagOf(loc manifestLoc, severity string, p iolist.Problem) Diag {
+	d := Diag{File: loc.file, Sev: severity, ID: p.ID, Msg: p.Msg, ShowID: true}
+	if p.ID == "" {
+		d.ID, d.ShowID = "io-list/problem", false
+	}
 	if p.Line > 0 && p.File != "" {
-		where = fmt.Sprintf("%s:%d:1", filepath.Join(loc.dir, filepath.FromSlash(p.File)), p.Line)
+		d.File, d.Line, d.Col = filepath.Join(loc.dir, filepath.FromSlash(p.File)), p.Line, 1
 	}
-	msg := fmt.Sprintf("%s: %s: %s", where, severity, p.Msg)
-	if p.ID != "" {
-		msg += " [" + p.ID + "]"
-	}
-	return msg
+	return d
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,5 +226,30 @@ func TestIOCheckWarnings(t *testing.T) {
 		if strings.Contains(out, "IO010") || strings.Contains(out, "IO020") || strings.Contains(out, `state "LIT101_Level"`) {
 			t.Errorf("%s: monitor: and allow: leave it quiet:\n%s", list, out)
 		}
+	}
+}
+
+// The same IO010 and IO020 warnings in --json: each at its io.yaml row, as
+// a warning, with its own ID.
+func TestIOCheckWarningsJSON(t *testing.T) {
+	dir := ioTestProject(t, "io-list: io.yaml\ndrivers: [{ type: modbus }]\n")
+	var code int
+	out, _ := capture(t, func() int { code = runCheck([]string{"--json", "-render=false", dir}); return code })
+	var r checkReport
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, out)
+	}
+	got := map[string]checkDiag{}
+	for _, d := range r.Diagnostics {
+		got[d.ID] = d
+	}
+	for id, line := range map[string]int{"IO010": 12, "IO020": 14} {
+		d, ok := got[id]
+		if !ok || d.Severity != "warning" || d.Line != line || !strings.HasSuffix(d.File, "io.yaml") {
+			t.Errorf("%s: %+v, want a warning at io.yaml:%d", id, d, line)
+		}
+	}
+	if code != 0 || r.Errors != 0 {
+		t.Errorf("exit %d, errors %d", code, r.Errors)
 	}
 }
