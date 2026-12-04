@@ -50,6 +50,10 @@ func TestCheckWarnsWhenAckOnStartHasNoReader(t *testing.T) {
 			edit(t, dir, "fill.st", gate, "")
 			edit(t, dir, "fill.st", "PROGRAM Fill\n", "PROGRAM Fill\n(* @allow substitutes/ack-unread *)\n")
 		}, true},
+		{"a reason without a colon silences it too", func(t *testing.T, dir string) {
+			edit(t, dir, "fill.st", gate, "")
+			edit(t, dir, "fill.st", "PROGRAM Fill\n", "PROGRAM Fill\n(* @allow substitutes/ack-unread an operator waits at the panel *)\n")
+		}, false},
 		{"silenced with @allow and a reason", func(t *testing.T, dir string) {
 			edit(t, dir, "fill.st", gate, "")
 			edit(t, dir, "fill.st", "PROGRAM Fill\n", "PROGRAM Fill\n(* @allow substitutes/ack-unread: an operator waits at the panel *)\n")
