@@ -16,7 +16,7 @@ import (
 // cannedTranscript is what a short Claude Code session prints with
 // --output-format stream-json: a few tool calls, then the result event.
 var cannedTranscript = strings.Join([]string{
-	`{"type":"system","subtype":"init","model":"fake"}`,
+	`{"type":"system","subtype":"init","model":"fake","tools":["Bash","Edit","Glob","Grep","Read","Write"],"mcp_servers":[]}`,
 	`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/p/AGENTS.md"}}]}}`,
 	`{"type":"assistant","message":{"content":[{"type":"text","text":"writing"},{"type":"tool_use","name":"Write","input":{"file_path":"/p/motor.ld"}}]}}`,
 	`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"naut check; true"}}]}}`,
@@ -57,6 +57,7 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "ghs_should_not_pass")
 	t.Setenv("ACTIONS_RUNTIME_TOKEN", "should_not_pass")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-the-cli-needs-this")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-subscription-token")
 
 	out := t.TempDir()
 	nautDir := t.TempDir()
@@ -91,7 +92,8 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 	args := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
 	for _, want := range []string{"-p", "do the task", "--model", "haiku", "--permission-prompts", "none",
 		"Read(./**)", "Write(./**)", "Bash(naut:*)", "Bash(" + filepath.Join(nautDir, "naut") + ":*)",
-		"--max-budget-usd", "1.50", "--setting-sources", "project,local"} {
+		"--max-budget-usd", "1.50", "--setting-sources", "project,local",
+		"--strict-mcp-config", "--disable-slash-commands"} {
 		if !slices.Contains(args, want) {
 			t.Errorf("argument %q missing from %v", want, args)
 		}
@@ -123,11 +125,17 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 			t.Errorf("%s reached the agent CLI", gone)
 		}
 	}
+	if env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
+		t.Error("auto-memory is on: one trial's notes would reach the next")
+	}
 	if env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] != "1" {
 		t.Error("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 not set: the agent's shell would inherit the API key")
 	}
 	if env["ANTHROPIC_API_KEY"] != "sk-ant-the-cli-needs-this" {
 		t.Error("the CLI itself lost its API key")
+	}
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-subscription-token" {
+		t.Error("the CLI lost its subscription token: a run on a setup-token would not authenticate")
 	}
 	if !strings.HasPrefix(env["PATH"], nautDir+string(os.PathListSeparator)) {
 		t.Errorf("PATH does not start with the naut dir: %s", env["PATH"])
@@ -260,9 +268,58 @@ func TestRedactDir(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", key)
 	t.Setenv("GH_TOKEN", "short") // too short to scan for safely
 	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()) // not logged in
 	got := secretsFromEnv()
 	if len(got) != 1 || got[0].name != "ANTHROPIC_API_KEY" {
 		t.Errorf("secretsFromEnv = %v", got)
+	}
+}
+
+// A run with no key uses the subscription Claude Code is logged in to, so
+// that login's tokens are scanned for like any key.
+func TestSubscriptionSecrets(t *testing.T) {
+	for _, k := range secretEnvVars {
+		t.Setenv(k, "")
+	}
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	creds := `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-access-value","refreshToken":"sk-ant-ort01-refresh-value","scopes":["user:inference"]}}`
+	if err := os.WriteFile(filepath.Join(cfg, ".credentials.json"), []byte(creds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := secretsFromEnv()
+	want := []secret{{"SUBSCRIPTION_ACCESS_TOKEN", "sk-ant-oat01-access-value"}, {"SUBSCRIPTION_REFRESH_TOKEN", "sk-ant-ort01-refresh-value"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("secretsFromEnv = %v, want the subscription's two tokens", got)
+	}
+
+	dir := t.TempDir()
+	leak := filepath.Join(dir, "transcript.jsonl")
+	if err := os.WriteFile(leak, []byte("token sk-ant-oat01-access-value here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := RedactDir(dir, got); err != nil || len(found) != 1 {
+		t.Fatalf("RedactDir = %v, %v; want the transcript found", found, err)
+	}
+	if raw, _ := os.ReadFile(leak); strings.Contains(string(raw), "access-value") {
+		t.Errorf("the access token survived: %s", raw)
+	}
+}
+
+// authMode follows Claude Code's own order.
+func TestAuthMode(t *testing.T) {
+	for _, c := range []struct{ key, auth, oauth, want string }{
+		{"", "", "", "subscription"},
+		{"", "", "sk-ant-oat", "oauth-token"},
+		{"sk-ant-api", "", "sk-ant-oat", "api-key"},
+		{"sk-ant-api", "tok", "sk-ant-oat", "auth-token"},
+	} {
+		t.Setenv("ANTHROPIC_API_KEY", c.key)
+		t.Setenv("ANTHROPIC_AUTH_TOKEN", c.auth)
+		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", c.oauth)
+		if got := authMode(); got != c.want {
+			t.Errorf("authMode with %+v = %q, want %q", c, got, c.want)
+		}
 	}
 }
 
@@ -294,5 +351,61 @@ func TestSealTrial(t *testing.T) {
 	clean := &Record{Task: "b", Run: &AgentRun{Result: "fine"}}
 	if got := sealTrial(cfg, t.TempDir(), clean); got != clean || got.SecretsRedacted != nil {
 		t.Error("a clean trial should come back untouched")
+	}
+}
+
+// A report from a subscription run says its dollars are estimates; an API
+// key run's report does not.
+func TestReportSaysEstimate(t *testing.T) {
+	for auth, want := range map[string]bool{"subscription": true, "oauth-token": true, "api-key": false, "auth-token": false, "": false} {
+		var b strings.Builder
+		WriteMarkdown(&b, Summary{Meta: Meta{Agent: "claude", Model: "haiku", Auth: auth}}, nil)
+		if got := strings.Contains(b.String(), "list-price estimate"); got != want {
+			t.Errorf("auth %q: estimate note %v, want %v", auth, got, want)
+		}
+	}
+}
+
+// Every section file naut ships is in the eval's AGENTS.md: one left out
+// (devices.md was) makes the text unknown to naut, and every trial then
+// carries an agents-md warning that is the harness's, not the agent's.
+func TestAgentsSectionsCoverTemplates(t *testing.T) {
+	files, err := filepath.Glob("../../cmd/naut/templates/agents/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no section templates found: %v", err)
+	}
+	for _, f := range files {
+		if !slices.Contains(agentsSections, filepath.Base(f)) {
+			t.Errorf("%s is not in agentsSections", filepath.Base(f))
+		}
+	}
+	if agentsSections[len(agentsSections)-1] != "tail.md" {
+		t.Error("tail.md must come last, as naut writes it")
+	}
+}
+
+// A trial whose agent had more than the harness grants is refused, with
+// the extras named, and so is one whose transcript shows no tool list.
+// This is what keeps a subscription's claude.ai connectors from coming
+// back unnoticed if --strict-mcp-config is ever lost.
+func TestUngrantedToolsFailTheTrial(t *testing.T) {
+	gmail := `{"type":"system","subtype":"init","tools":["Bash","Read","mcp__claude_ai_Gmail__send_message"],"mcp_servers":[{"name":"claude.ai Gmail","status":"connected"}]}`
+	server := `{"type":"system","subtype":"init","tools":["Bash","Read"],"mcp_servers":[{"name":"claude.ai Drive"}]}`
+	notools := `{"type":"system","subtype":"init","model":"fake"}`
+	noinit := `{"type":"system","subtype":"status"}`
+	for name, c := range map[string]struct{ first, want string }{
+		"connector tool": {gmail, "mcp__claude_ai_Gmail__send_message"},
+		"mcp server":     {server, `MCP server "claude.ai Drive"`},
+		"no tool list":   {notools, "lists no tools"},
+		"no init event":  {noinit, "lists no tools"},
+	} {
+		transcript := c.first + "\n" + strings.SplitN(cannedTranscript, "\n", 2)[1]
+		bin, _, _ := fakeClaude(t, "printf '%s' '"+strings.ReplaceAll(transcript, "'", `'"'"'`)+"'")
+		req := AgentRequest{Dir: t.TempDir(), Prompt: "p", Model: "haiku", Timeout: 30 * time.Second,
+			NautDir: t.TempDir(), Transcript: filepath.Join(t.TempDir(), "transcript.jsonl")}
+		_, err := claudeAgent{Bin: bin}.Run(context.Background(), req)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want one naming %q", name, err, c.want)
+		}
 	}
 }

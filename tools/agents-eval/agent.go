@@ -108,11 +108,16 @@ const claudeTools = "Bash,Read,Edit,Write,Glob,Grep"
 //     claude process would be a way to the key; Read covers project files. Claude Code also refuses `$VAR` expansion and reads of
 //     /proc/*/environ under these rules (probed with a canary), and naut
 //     itself never prints its environment.
+//   - rm and mv, which resolve to the confined scripts first on PATH
+//     (confine.go): they refuse any path outside the project.
 func claudeAllowed(nautDir string) []string {
 	return []string{
 		"Read(./**)", "Edit(./**)", "Write(./**)", "Glob(./**)", "Grep(./**)",
 		"Bash(naut:*)", "Bash(" + filepath.Join(nautDir, "naut") + ":*)",
 		"Bash(pwd)", "Bash(true)", "Bash(which:*)", "Bash(command -v:*)",
+		// rm and mv resolve to the confined scripts first on PATH
+		// (confine.go); the rules match the name, so /bin/rm stays refused.
+		"Bash(rm:*)", "Bash(mv:*)",
 	}
 }
 
@@ -123,6 +128,10 @@ func (a claudeAgent) Run(ctx context.Context, req AgentRequest) (*AgentRun, erro
 		// Project settings only: the developer's own hooks, plugins and
 		// permission rules stay out of the run.
 		"--setting-sources", "project,local",
+		// Nothing the account brings: a subscription login attaches its
+		// claude.ai connectors (mail, drive, calendar) as MCP servers, and
+		// skills ride in as commands. An API-key run in CI had neither.
+		"--strict-mcp-config", "--disable-slash-commands",
 		"--tools", claudeTools,
 		"--allowedTools",
 	}
@@ -143,15 +152,64 @@ func (a claudeAgent) Run(ctx context.Context, req AgentRequest) (*AgentRun, erro
 	if err != nil {
 		return nil, err
 	}
-	parseClaudeTranscript(req.Transcript, run)
+	init := parseClaudeTranscript(req.Transcript, run)
+	if err := checkGranted(init, len(run.ToolCalls) > 0); err != nil {
+		return nil, err
+	}
 	return run, nil
 }
 
-// parseClaudeTranscript fills run from Claude Code's stream-json events.
-func parseClaudeTranscript(path string, run *AgentRun) {
+// claudeInit is the session's init event: what the agent was given.
+type claudeInit struct {
+	seen       bool
+	Tools      []string `json:"tools"`
+	MCPServers []struct {
+		Name string `json:"name"`
+	} `json:"mcp_servers"`
+}
+
+// checkGranted fails a trial whose agent had more than claudeTools: a
+// subscription login hands the CLI the account's claude.ai connectors
+// (mail, drive, calendar) unless --strict-mcp-config keeps them out, and
+// a flag lost in a later change must stop the run, not go unnoticed. An
+// init event with no tool list fails too, and so does a session that used
+// tools with no init event at all: then nothing was checked. A CLI that
+// died before its init event (no tool calls either) had nothing to use.
+func checkGranted(init claudeInit, usedTools bool) error {
+	if !init.seen && !usedTools {
+		return nil
+	}
+	if !init.seen || init.Tools == nil {
+		return errors.New("the agent's init event lists no tools, so the harness cannot check what it was given")
+	}
+	granted := map[string]bool{}
+	for _, t := range strings.Split(claudeTools, ",") {
+		granted[t] = true
+	}
+	var extra []string
+	for _, t := range init.Tools {
+		if !granted[t] {
+			extra = append(extra, t)
+		}
+	}
+	for _, m := range init.MCPServers {
+		extra = append(extra, "MCP server "+strconv.Quote(m.Name))
+	}
+	if len(extra) > 0 {
+		if len(extra) > 8 {
+			extra = append(extra[:8], fmt.Sprintf("and %d more", len(extra)-8))
+		}
+		return fmt.Errorf("the agent was given tools the harness does not grant: %s", strings.Join(extra, ", "))
+	}
+	return nil
+}
+
+// parseClaudeTranscript fills run from Claude Code's stream-json events
+// and returns the init event.
+func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return init
 	}
 	defer f.Close()
 	run.ToolCalls = map[string]int{}
@@ -178,6 +236,10 @@ func parseClaudeTranscript(path string, run *AgentRun) {
 			continue
 		}
 		switch ev.Type {
+		case "system":
+			if ev.Subtype == "init" && !init.seen && json.Unmarshal(sc.Bytes(), &init) == nil {
+				init.seen = true
+			}
 		case "assistant":
 			for _, c := range ev.Message.Content {
 				if c.Type != "tool_use" {
@@ -217,6 +279,7 @@ func parseClaudeTranscript(path string, run *AgentRun) {
 	if len(run.ToolCalls) == 0 {
 		run.ToolCalls = nil
 	}
+	return init
 }
 
 // ─── Codex (stub) ───────────────────────────────────────────────────
@@ -297,18 +360,21 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 // agentEnv is the environment the agent CLI starts with: the harness's own,
 // minus anything that would tell it it is nested inside another agent
 // session and minus credentials it has no use for (a CI job's GitHub and
-// Actions tokens), with naut first on PATH.
+// Actions tokens), with naut and the confined rm and mv first on PATH.
 //
-// The agent CLI itself needs its API key, so ANTHROPIC_API_KEY stays here;
-// CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 makes Claude Code strip it (and the
-// other Anthropic credentials) from every tool subprocess, so the agent's
-// shell never sees it. Claude Code needs bubblewrap for that, and turns it
-// on by itself under GitHub Actions.
+// The agent CLI itself needs its credential, so ANTHROPIC_API_KEY and
+// CLAUDE_CODE_OAUTH_TOKEN (a subscription's `claude setup-token`) stay here;
+// with neither, the CLI uses the subscription it is logged in to (see
+// authMode). CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 makes Claude Code strip
+// them (and the other Anthropic credentials) from every tool subprocess,
+// so the agent's shell never sees them. Claude Code needs bubblewrap for
+// that, and turns it on by itself under GitHub Actions.
 func agentEnv(nautDir string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
+		case k == "CLAUDE_CODE_OAUTH_TOKEN":
 		case k == "CLAUDECODE", k == "CLAUDE_PID", k == "CLAUDE_EFFORT", k == "AI_AGENT",
 			strings.HasPrefix(k, "CLAUDE_CODE_"):
 			continue
@@ -319,7 +385,32 @@ func agentEnv(nautDir string) []string {
 		}
 		env = append(env, kv)
 	}
-	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
+	// No auto-memory either: a trial would write notes under the
+	// developer's ~/.claude and the next trial could read them.
+	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+}
+
+// authMode names what the agent CLI bills to, in Claude Code's order:
+// an auth token (a gateway's bearer), an API key, a subscription's OAuth
+// token, then the subscription the CLI is logged in to. On the last two
+// a trial's cost is Claude Code's list-price estimate (subscriptionAuth),
+// which the per-trial budget and -stop-after-usd still cap.
+func authMode() string {
+	switch {
+	case os.Getenv("ANTHROPIC_AUTH_TOKEN") != "":
+		return "auth-token"
+	case os.Getenv("ANTHROPIC_API_KEY") != "":
+		return "api-key"
+	case os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "":
+		return "oauth-token"
+	}
+	return "subscription"
+}
+
+// subscriptionAuth reports whether mode bills to a subscription rather
+// than per token.
+func subscriptionAuth(mode string) bool {
+	return mode == "oauth-token" || mode == "subscription"
 }
 
 func truncate(s string, n int) string {

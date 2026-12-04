@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,14 +21,56 @@ var secretEnvVars = []string{
 
 type secret struct{ name, value string }
 
-// secretsFromEnv returns the set secrets worth scanning for. A value under
-// 8 bytes is skipped: replacing it would mangle ordinary text.
+// secretsFromEnv returns the set secrets worth scanning for: the
+// credential variables, and the tokens of the subscription Claude Code is
+// logged in to, which a run with no key in the environment uses. A value
+// under 8 bytes is skipped: replacing it would mangle ordinary text.
 func secretsFromEnv() []secret {
 	var out []secret
 	for _, k := range secretEnvVars {
 		if v := os.Getenv(k); len(v) >= 8 {
 			out = append(out, secret{k, v})
 		}
+	}
+	for _, s := range subscriptionSecrets() {
+		if len(s.value) >= 8 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// subscriptionSecrets reads the OAuth tokens from Claude Code's credentials
+// file ($CLAUDE_CONFIG_DIR, else ~/.claude). No file, no tokens: on macOS
+// they live in the keychain, where no trial can write them out either.
+func subscriptionSecrets() []secret {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".credentials.json"))
+	if err != nil {
+		return nil
+	}
+	var creds struct {
+		OAuth struct {
+			Access  string `json:"accessToken"`
+			Refresh string `json:"refreshToken"`
+		} `json:"claudeAiOauth"`
+	}
+	if json.Unmarshal(raw, &creds) != nil {
+		return nil
+	}
+	var out []secret
+	if creds.OAuth.Access != "" {
+		out = append(out, secret{"SUBSCRIPTION_ACCESS_TOKEN", creds.OAuth.Access})
+	}
+	if creds.OAuth.Refresh != "" {
+		out = append(out, secret{"SUBSCRIPTION_REFRESH_TOKEN", creds.OAuth.Refresh})
 	}
 	return out
 }

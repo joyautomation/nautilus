@@ -142,7 +142,7 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc.Check = ParseCheck(out, code)
+	sc.Check = withoutHarnessWarnings(ParseCheck(out, code))
 	sc.Compiles = code == 0 && sc.Check.Errors == 0
 
 	langs, err := manifestLanguages(dir)
@@ -448,4 +448,30 @@ func copyProject(src, dst string) error {
 		}
 		return os.WriteFile(filepath.Join(dst, rel), raw, 0o644)
 	})
+}
+
+// harnessWarnings are warning IDs about files the harness wrote, not the
+// agent. AGENTS.md is the eval's full text, every section in, and naut
+// check wants the text for the languages the project uses, so once the
+// agent writes a program it warns in every trial.
+var harnessWarnings = map[string]bool{"agents-md": true}
+
+// withoutHarnessWarnings drops the harness's own warnings from r.
+func withoutHarnessWarnings(r CheckResult) CheckResult {
+	kept := r.Diagnostics[:0:0]
+	for _, d := range r.Diagnostics {
+		if d.Severity == "warning" && harnessWarnings[d.ID] {
+			r.Warnings--
+			if r.WarningIDs[d.ID]--; r.WarningIDs[d.ID] <= 0 {
+				delete(r.WarningIDs, d.ID)
+			}
+			continue
+		}
+		kept = append(kept, d)
+	}
+	r.Diagnostics = kept
+	if len(r.WarningIDs) == 0 {
+		r.WarningIDs = nil
+	}
+	return r
 }

@@ -45,9 +45,9 @@ type RunConfig struct {
 	// (secretsFromEnv by default).
 	Secrets []secret
 
-	// agentBin is the directory put first on the agent's PATH: a copy of
-	// Naut outside the checkout, so `which naut` does not lead the agent
-	// to the repository (and its hidden tests).
+	// agentBin holds a copy of Naut outside the checkout, so `which naut`
+	// does not lead the agent to the repository (and its hidden tests).
+	// Each trial's own PATH dir links to it beside its confined rm and mv.
 	agentBin string
 	// trial runs one trial; runTrial unless a test replaces it.
 	trial func(ctx context.Context, cfg RunConfig, task *Task, cond string, trial int) *Record
@@ -65,6 +65,9 @@ type Meta struct {
 	NautCommit  string    `json:"nautCommit,omitempty"`
 	TimeoutSec  float64   `json:"timeoutSec"`
 	BudgetUSD   float64   `json:"budgetUsd"`
+	// Auth is what the agent billed to (authMode); on a subscription the
+	// costs are list-price estimates.
+	Auth string `json:"auth,omitempty"`
 }
 
 // Record is one trial: the session and its score.
@@ -198,6 +201,19 @@ func runTrial(ctx context.Context, cfg RunConfig, task *Task, cond string, trial
 			return fail(err)
 		}
 	}
+	// The agent's PATH dir for this trial: naut, and rm and mv confined to
+	// this project. Outside the project, so the agent cannot replace them.
+	bin, err := os.MkdirTemp("", "agents-eval-tbin-*")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(bin)
+	if err := os.Symlink(filepath.Join(cfg.agentBin, "naut"), filepath.Join(bin, "naut")); err != nil {
+		return fail(err)
+	}
+	if err := installConfined(bin, project); err != nil {
+		return fail(err)
+	}
 	timeout, budget := cfg.Timeout, cfg.BudgetUSD
 	if task.Timeout > 0 {
 		timeout = time.Duration(task.Timeout)
@@ -209,7 +225,7 @@ func runTrial(ctx context.Context, cfg RunConfig, task *Task, cond string, trial
 	rec.Run, err = cfg.Agent.Run(ctx, AgentRequest{
 		Dir: project, Prompt: task.Spec, Model: cfg.Model,
 		Timeout: timeout, BudgetUSD: budget,
-		NautDir: cfg.agentBin, Transcript: filepath.Join(dir, "transcript.jsonl"),
+		NautDir: bin, Transcript: filepath.Join(dir, "transcript.jsonl"),
 	})
 	if err != nil {
 		return fail(err)
