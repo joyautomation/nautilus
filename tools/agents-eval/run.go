@@ -109,6 +109,9 @@ func Run(ctx context.Context, cfg RunConfig) ([]*Record, error) {
 		if err := os.WriteFile(filepath.Join(bin, "naut"), raw, 0o755); err != nil {
 			return nil, err
 		}
+		if err := installConfined(bin); err != nil {
+			return nil, err
+		}
 		cfg.agentBin = bin
 	}
 	type job struct {

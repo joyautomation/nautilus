@@ -192,6 +192,13 @@ better. So the key stays an environment variable of the
    `echo`, `env`, `printenv`, `set` or `cat`, and naut never prints its
    environment. Under these rules Claude Code also refuses `$VAR`
    expansion and reads of `/proc/*/environ` (probed with the same canary).
+   The agent can delete and move files, but only through `rm` and `mv`
+   scripts the harness puts first on its PATH, which refuse any operand
+   that resolves outside the project: `..`, an absolute path, a symlink
+   pointing out, or a path through a symlinked directory. The permission
+   rules match the command name, so `/bin/rm` itself stays refused.
+   Without them, an agent's probe files and the scaffold's `program.st`
+   stayed behind and failed `naut check`.
 3. **Not stored.** Every trial directory (transcript, project copy,
    record) is scanned for the values of `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`,

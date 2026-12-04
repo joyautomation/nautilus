@@ -108,11 +108,16 @@ const claudeTools = "Bash,Read,Edit,Write,Glob,Grep"
 //     claude process would be a way to the key; Read covers project files. Claude Code also refuses `$VAR` expansion and reads of
 //     /proc/*/environ under these rules (probed with a canary), and naut
 //     itself never prints its environment.
+//   - rm and mv, which resolve to the confined scripts first on PATH
+//     (confine.go): they refuse any path outside the project.
 func claudeAllowed(nautDir string) []string {
 	return []string{
 		"Read(./**)", "Edit(./**)", "Write(./**)", "Glob(./**)", "Grep(./**)",
 		"Bash(naut:*)", "Bash(" + filepath.Join(nautDir, "naut") + ":*)",
 		"Bash(pwd)", "Bash(true)", "Bash(which:*)", "Bash(command -v:*)",
+		// rm and mv resolve to the confined scripts first on PATH
+		// (confine.go); the rules match the name, so /bin/rm stays refused.
+		"Bash(rm:*)", "Bash(mv:*)",
 	}
 }
 
@@ -328,7 +333,7 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
-	cmd.Env = agentEnv(req.NautDir)
+	cmd.Env = agentEnv(req.NautDir, req.Dir)
 	cmd.Stdout = out
 	cmd.Stderr = errLog
 	cmd.Stdin = nil
@@ -355,7 +360,7 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 // agentEnv is the environment the agent CLI starts with: the harness's own,
 // minus anything that would tell it it is nested inside another agent
 // session and minus credentials it has no use for (a CI job's GitHub and
-// Actions tokens), with naut first on PATH.
+// Actions tokens), with naut and the confined rm and mv first on PATH.
 //
 // The agent CLI itself needs its credential, so ANTHROPIC_API_KEY and
 // CLAUDE_CODE_OAUTH_TOKEN (a subscription's `claude setup-token`) stay here;
@@ -364,7 +369,7 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 // them (and the other Anthropic credentials) from every tool subprocess,
 // so the agent's shell never sees them. Claude Code needs bubblewrap for
 // that, and turns it on by itself under GitHub Actions.
-func agentEnv(nautDir string) []string {
+func agentEnv(nautDir, project string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
@@ -382,7 +387,9 @@ func agentEnv(nautDir string) []string {
 	}
 	// No auto-memory either: a trial would write notes under the
 	// developer's ~/.claude and the next trial could read them.
-	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+		// The one directory the confined rm and mv may touch.
+		confinedRoot+"="+project)
 }
 
 // authMode names what the agent CLI bills to, in Claude Code's order:
