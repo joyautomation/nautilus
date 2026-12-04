@@ -264,7 +264,7 @@ tags: [{ name: Go, role: state, type: BOOL }]
 redundancy:
   peers: { a: "ctl-a:9450", b: "ctl-b:9450" }
   witness: "wit:9460"
-  takeover-hold: { release: Go, safe: { wetwell_horn: true, P1.Cmd.Start: false } }
+  takeover-hold: { release: Go, safe: { wetwell_horn: true, P1.Cmd.Start: false, LSHH101: true } }
 wirings:
   - type: Pump
     params: { endpoint: null }
@@ -306,6 +306,11 @@ instances:
 	}
 	if s := ioListSummary(m.IOListSet()); s != "io list: 4 signals declared and bound on 2 modules; 2 signals bound elsewhere, checked" {
 		t.Errorf("summary: %q", s)
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, "WetWell.HiHi") && strings.Contains(l, "takeover hold") {
+			t.Errorf("a takeover hold is an output's: an input in safe: gets no line: %q", l)
+		}
 	}
 	if strings.Contains(got, "P1.Running  takeover") || strings.Contains(got, "P1.Cmd.Start  input") {
 		t.Errorf("an input has no takeover hold, and a row bound elsewhere declares no tag:\n%s", got)
