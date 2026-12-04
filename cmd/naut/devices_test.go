@@ -69,7 +69,7 @@ func runDevicesSuite(t *testing.T, dir string) []acceptance.Result {
 	drivers := proj.Drivers()
 	rs, err := acceptance.RunSuite(suite, proj.Runtime, acceptance.WithDevices(func(clk runtime.Clock) (acceptance.DeviceDriver, error) {
 		return virtdev.NewInProcess(set, clk, drivers)
-	}))
+	}), acceptance.WithSubstitutes(proj.AcceptanceSubstitutes()))
 	if err != nil {
 		t.Fatal(err)
 	}
