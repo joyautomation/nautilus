@@ -42,7 +42,14 @@
 # swap, its checks and the layout migration, runtime core the playground runs;
 # deps = main: naut-wasm 4,904,417 in CI, +10,376 over the old limit; set to
 # CI + 1% (naut-lead OK, budget-only commit).
+# the I/O list (#1706 slice 1a, #1720): internal/iolist and iobind's tag half,
+# read by the manifest the playground also loads, so a bench whose I/O is an
+# io.yaml with bindings off runs there and refuses what naut check refuses;
+# deps = main plus exactly those two packages (iobind's Modbus half is !js,
+# modbus stays out). naut-wasm 4,973,959 in CI, +20,498 over the old limit;
+# the size is the rules' call sites and messages (agent-facing, kept). Set to
+# CI + 1% (naut-lead OK on keeping the growth, budget-only commit).
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 4953461
+naut-wasm 5023698
 naut-wasm-hmi 3863413
