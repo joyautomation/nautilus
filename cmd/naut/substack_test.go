@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/internal/project"
 )
 
 // #1693: ack-on-start holds nothing unless a program reads
@@ -44,6 +46,10 @@ func TestCheckWarnsWhenAckOnStartHasNoReader(t *testing.T) {
 				edit(t, dir, "nautilus.yaml", "ack-on-start: true", "ack-on-start: false")
 			}
 		}(t), false},
+		{"@allow without a reason does not silence it", func(t *testing.T, dir string) {
+			edit(t, dir, "fill.st", gate, "")
+			edit(t, dir, "fill.st", "PROGRAM Fill\n", "PROGRAM Fill\n(* @allow substitutes/ack-unread *)\n")
+		}, true},
 		{"silenced with @allow and a reason", func(t *testing.T, dir string) {
 			edit(t, dir, "fill.st", gate, "")
 			edit(t, dir, "fill.st", "PROGRAM Fill\n", "PROGRAM Fill\n(* @allow substitutes/ack-unread: an operator waits at the panel *)\n")
@@ -64,5 +70,41 @@ func TestCheckWarnsWhenAckOnStartHasNoReader(t *testing.T) {
 				t.Errorf("warned = %v, want %v:\n%s", got, c.warn, out)
 			}
 		})
+	}
+}
+
+// The runtime's substitute tags are for the checker and the editor
+// (WithSubstituteCompanions); the vendor exports build controller tags from
+// TagDefs, and Logix refuses a name with consecutive underscores.
+func TestSubstituteCompanionsStayOutOfControllerTags(t *testing.T) {
+	m, err := project.ReadManifest(os.DirFS("../../examples/bin-fill"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := project.TagDefs(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range defs {
+		if strings.HasPrefix(d.Name, "__") || strings.HasSuffix(d.Name, "__Substituted") {
+			t.Errorf("TagDefs carries the runtime's %s", d.Name)
+		}
+	}
+	if types, err := logixTagTypes(m); err == nil {
+		for n := range types {
+			if strings.Contains(n, "__") {
+				t.Errorf("logixTagTypes carries %s", n)
+			}
+		}
+	}
+	with := project.WithSubstituteCompanions(m, defs)
+	for _, want := range []string{"__SubstitutesUnacked", "__Substitute_Expired", "__Substitute_Fault", "Plugged__Substituted"} {
+		found := false
+		for _, d := range with {
+			found = found || d.Name == want
+		}
+		if !found {
+			t.Errorf("WithSubstituteCompanions lacks %s", want)
+		}
 	}
 }

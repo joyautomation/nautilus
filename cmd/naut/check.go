@@ -933,10 +933,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// The substitute table's tags are declared by the runtime when it
 	// starts (runtime.Options.Substitutable), not under tags:.
 	if len(proj.Runtime.Substitutable) > 0 {
-		for _, n := range proj.Runtime.Substitutable {
-			declared[ir.NameKey(n+runtime.SubstitutedSuffix)] = true
-		}
-		for _, n := range []string{runtime.SubstitutesUnackedTag, runtime.SubstituteExpiredTag, runtime.SubstituteFaultTag} {
+		for _, n := range project.SubstituteCompanionNames(proj.Runtime.Substitutable) {
 			declared[ir.NameKey(n)] = true
 		}
 	}

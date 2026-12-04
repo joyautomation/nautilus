@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2409,16 +2408,6 @@ func TagDefs(m *Manifest) ([]runtime.TagDef, error) {
 			defs = append(defs, runtime.State(t.DtTag, 0.0))
 		}
 	}
-	// The tags the runtime adds when the manifest has substitute rules
-	// (declareSubstituteCompanions), so a program that reads one compiles
-	// in the checker and the editor as it does at run time (#1693).
-	if m.Substitutes != nil && len(m.Substitutes.Rules) > 0 {
-		for _, n := range []string{runtime.SubstitutesUnackedTag, runtime.SubstituteExpiredTag, runtime.SubstituteFaultTag} {
-			if !slices.ContainsFunc(defs, func(d runtime.TagDef) bool { return ir.SameName(d.Name, n) }) {
-				defs = append(defs, runtime.State(n, false, runtime.Desc("set by the runtime from the substitute table (read-only)")))
-			}
-		}
-	}
 	return defs, nil
 }
 
@@ -2459,7 +2448,7 @@ func TagDefsForErr(file, manifestName string) (defs []runtime.TagDef, manifestDi
 	if err != nil {
 		return nil, dir, name, err
 	}
-	return defs, dir, name, nil
+	return WithSubstituteCompanions(m, defs), dir, name, nil
 }
 
 // governingManifest finds the manifest that governs the file at abs: the

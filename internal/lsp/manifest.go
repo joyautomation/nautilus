@@ -560,6 +560,7 @@ func readTags(mpath string) ([]ProjectTag, []runtime.TagDef, []badTag, []string,
 		}
 		defs, _ = project.TagDefs(&project.Manifest{Tags: good, Tasks: m.Tasks})
 	}
+	defs = project.WithSubstituteCompanions(m, defs)
 	files := make([]string, 0, len(m.TagFiles))
 	for _, f := range m.TagFiles {
 		files = append(files, filepath.Join(dir, filepath.FromSlash(f)))

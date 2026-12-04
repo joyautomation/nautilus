@@ -19,10 +19,12 @@ package project
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/joyautomation/nautilus/acceptance"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/server"
 )
@@ -231,6 +233,44 @@ func substitutableRoots(specs []SubstituteSpec) []string {
 		if k := strings.ToLower(s.Root); !seen[k] {
 			seen[k] = true
 			out = append(out, s.Root)
+		}
+	}
+	return out
+}
+
+// SubstituteCompanionNames are the tags the runtime declares for these
+// substitutable inputs when it starts (runtime.Options.Substitutable): an
+// <input>__Substituted flag each, and __SubstitutesUnacked,
+// __Substitute_Expired and __Substitute_Fault. The one list `naut check`
+// and the editor read.
+func SubstituteCompanionNames(substitutable []string) []string {
+	if len(substitutable) == 0 {
+		return nil
+	}
+	var out []string
+	for _, n := range substitutable {
+		out = append(out, n+runtime.SubstitutedSuffix)
+	}
+	return append(out, runtime.SubstitutesUnackedTag, runtime.SubstituteExpiredTag, runtime.SubstituteFaultTag)
+}
+
+// WithSubstituteCompanions adds the runtime-owned substitute tags to defs,
+// so a program that reads one compiles in `naut check` and the editor as
+// it does at run time (#1693). Only for those two: TagDefs stays the
+// project's own tags, which the Logix and Siemens exports turn into
+// controller tags (the __ names would not survive Logix).
+func WithSubstituteCompanions(m *Manifest, defs []runtime.TagDef) []runtime.TagDef {
+	if m == nil || m.Substitutes == nil {
+		return defs
+	}
+	specs, err := resolveSubstitutes(m.Substitutes, defs)
+	if err != nil {
+		return defs // the rules report their own problem
+	}
+	out := slices.Clone(defs)
+	for _, n := range SubstituteCompanionNames(substitutableRoots(specs)) {
+		if !slices.ContainsFunc(out, func(d runtime.TagDef) bool { return ir.SameName(d.Name, n) }) {
+			out = append(out, runtime.State(n, false, runtime.Desc("set by the runtime from the substitute table (read-only)")))
 		}
 	}
 	return out
