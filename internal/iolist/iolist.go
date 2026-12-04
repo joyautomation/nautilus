@@ -228,6 +228,16 @@ var (
 	spareKeys = []string{"at", "desc", "doc", "spare"}
 )
 
+// Keys are the list's own keys by where they go (file, module, rack, group,
+// signal, spare), copied, for the editor's schema test.
+func Keys() map[string][]string {
+	out := map[string][]string{}
+	for k, v := range map[string][]string{"file": fileKeys, "module": moduleKeys, "rack": rackKeys, "group": groupKeys, "signal": signalKeys, "spare": spareKeys} {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
+
 // Warnings are the warning IDs a row's allow: may silence (§6). Every other
 // IO ID is an error, and an error is never silenced.
 var Warnings = []string{"IO010", "IO012", "IO020"}

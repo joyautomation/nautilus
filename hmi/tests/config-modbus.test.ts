@@ -104,7 +104,8 @@ describe('modbus points', () => {
 		expect(o.changed.join()).toBe('m.yaml');
 	});
 	it('reads the real example manifests', () => {
-		for (const f of ['lift-station/modbus_manifest.yaml', 'bin-fill/modbus_manifest.yaml']) {
+		// lift-station has no manifest file: its I/O list derives the bindings.
+		for (const f of ['bin-fill/modbus_manifest.yaml']) {
 			const m = parseModbus(readFileSync('../examples/' + f, 'utf8'));
 			expect(m.tags.length > 0).toBe(true);
 			expect(problems(m).length).toBe(0);

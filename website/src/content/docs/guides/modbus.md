@@ -24,7 +24,10 @@ driver:
 tag-files: [tags/modbus.yaml]
 ```
 
-`manifest:` is the only required key — a project missing it fails
+`manifest:` is the only required key, unless the bindings come from
+elsewhere: an [I/O list](/guides/io-list/) (`io.yaml`, a project's field
+signals across racks and devices, each under the tag programs use),
+`devices:` rows or struct wiring. A project with none of them fails
 `naut check`, not `naut run`, so a bad config never reaches the
 field. `New` **never dials**: it decodes the manifest, validates every
 cross-reference and format, and computes the block-read plan offline, so

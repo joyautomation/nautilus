@@ -1,0 +1,338 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "nautilus I/O list",
+  "description": "The I/O list (io.yaml), named by the manifest's io-list:. Every field signal once: the module or device it is wired to, the tag programs read, its range and where the row came from. See docs/design/io-list.md and `naut io render`.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/module"
+      },
+      "description": "What the rows are wired to: a remote-I/O rack with channel groups, or a networked device whose rows give their own registers."
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/signal"
+      },
+      "description": "One row per signal, and one per spare channel."
+    }
+  },
+  "definitions": {
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "description": "A module: a Modbus source with its id. With groups:, a rack whose channels map to addresses; without, a networked device.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "description": "Unique in the list. It is also the driver source's id, so its companion tags are <id>__Online and <id>__Outages."
+        },
+        "driver": {
+          "type": "string",
+          "description": "A drivers: entry by name, or the driver type (modbus) when the project has one driver of it."
+        },
+        "desc": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string",
+          "description": "The drawing sheet the module appears on."
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Channel groups by kind.",
+          "properties": {
+            "DI": {
+              "$ref": "#/definitions/group"
+            },
+            "DO": {
+              "$ref": "#/definitions/group"
+            },
+            "AI": {
+              "$ref": "#/definitions/group"
+            },
+            "AO": {
+              "$ref": "#/definitions/group"
+            }
+          }
+        },
+        "part": {
+          "type": "string",
+          "description": "A vendor rack card's part number. Rack cards arrive in a later slice (#1706 slice 3) and are refused until then."
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "A rack card's slot (later slice)."
+        },
+        "kind": {
+          "enum": [
+            "DI",
+            "DO",
+            "AI",
+            "AO"
+          ],
+          "description": "A single-kind rack card's kind (later slice)."
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "A rack card's channel count (later slice)."
+        },
+        "alias": {
+          "type": "string",
+          "description": "A rack card's vendor address for channel {ch} (later slice)."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "host or host:port (default port 502)."
+        },
+        "unit-id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "word-order": {
+          "enum": [
+            "big",
+            "little"
+          ]
+        },
+        "byte-order": {
+          "enum": [
+            "big",
+            "little"
+          ]
+        },
+        "timeout": {
+          "$ref": "nautilus.schema.json#/definitions/duration",
+          "description": "Per-request timeout, e.g. 3s."
+        },
+        "max-block": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most registers one read may span."
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channels"
+      ],
+      "description": "A module's channels of one kind. Channel n lands at base + (n - first) times the format's width in registers. Numbers are decimal only: a leading zero, 0x, 0o, 0b or _ is refused (IO003), since YAML reads 010 as 8.",
+      "properties": {
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many channels."
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "The number of the first channel, as printed on the module and the drawing."
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "The address of the first channel."
+        },
+        "raw": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The raw range of an analog channel, [lo, hi]. A row's range: is scaled from it."
+        },
+        "table": {
+          "enum": [
+            "holding",
+            "input",
+            "coil",
+            "discrete"
+          ],
+          "description": "The Modbus table: holding and coil are writable; input and discrete are read only."
+        },
+        "format": {
+          "type": "string",
+          "pattern": "^(int16|uint16|int32|uint32|float32|float64|bool|bit:([0-9]|1[0-5]))$",
+          "description": "How the register's bits mean a value. A coil or discrete is bool; bit:N is one bit of a holding or input word."
+        },
+        "scan-class": {
+          "type": "string",
+          "description": "A scan class the driver declares (scan-classes:)."
+        },
+        "rewrite": {
+          "$ref": "nautilus.schema.json#/definitions/duration",
+          "description": "On a written row: re-assert the last value on this period even when it is unchanged (a device watchdog's keep-alive)."
+        }
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One signal. A spare row has only at, desc, doc and spare. Numbers are decimal only: a leading zero, 0x, 0o, 0b or _ is refused (IO003), since YAML reads 010 as 8.",
+      "properties": {
+        "signal": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*\\.[A-Za-z][A-Za-z0-9_]*$",
+          "description": "<equipment>.<name>: the equipment is a plant.yaml id. The tag is <equipment>_<name> unless tag: names it."
+        },
+        "at": {
+          "type": "string",
+          "description": "MODULE.CH (a channel: RIO.AI0), or MODULE (a networked device, with the register on the row)."
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The name programs use, when it is not <equipment>_<name> (a name the drawing carries, LIT101_Level)."
+        },
+        "kind": {
+          "enum": [
+            "DI",
+            "DO",
+            "AI",
+            "AO"
+          ],
+          "description": "Required on a networked device's row; on a channel it is the group's, and a given one is checked."
+        },
+        "type": {
+          "type": "string",
+          "description": "The IEC type. Default: BOOL for DI/DO and REAL for AI/AO on a channel; on a networked row, from the format."
+        },
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The engineering range [lo, hi], scaled from the raw range."
+        },
+        "raw": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The channel's raw range, when the group's is not it."
+        },
+        "unit": {
+          "type": "string"
+        },
+        "scale": {
+          "type": "number",
+          "not": {
+            "const": 0
+          },
+          "description": "The driver's scale, instead of range and raw. Giving both forms is IO006."
+        },
+        "offset": {
+          "type": "number",
+          "description": "The driver's offset, with scale."
+        },
+        "init": {
+          "type": [
+            "boolean",
+            "number"
+          ],
+          "description": "The first value (default false or 0.0)."
+        },
+        "fail": {
+          "type": [
+            "string",
+            "boolean",
+            "number"
+          ],
+          "description": "What the signal does when its I/O is lost: off, on or hold on a DO; hold or a value on an AO; the value the program should see on a DI or AI. Recorded, never presented as enforced unless the driver enforces it (IO020, IO021)."
+        },
+        "monitor": {
+          "type": "boolean",
+          "description": "true: read by people (HMI, historian), not by a program, so IO010 does not count it unused."
+        },
+        "instrument": {
+          "type": "string",
+          "description": "The ISA tag number on the drawing (LIT-101)."
+        },
+        "desc": {
+          "type": "string",
+          "description": "Becomes the tag's desc."
+        },
+        "doc": {
+          "type": "string",
+          "description": "Where the row was read: \"IO-01 sh.3\", \"vfd manual p. 61\"."
+        },
+        "unverified": {
+          "type": "boolean",
+          "description": "true: the row was not found in a document (IO012)."
+        },
+        "spare": {
+          "type": "boolean",
+          "description": "A channel deliberately left unused."
+        },
+        "allow": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Silence one warning on this row, with the reason. Errors are never silenced.",
+          "properties": {
+            "IO010": {
+              "type": "string",
+              "minLength": 1
+            },
+            "IO012": {
+              "type": "string",
+              "minLength": 1
+            },
+            "IO020": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "table": {
+          "enum": [
+            "holding",
+            "input",
+            "coil",
+            "discrete"
+          ],
+          "description": "The Modbus table: holding and coil are writable; input and discrete are read only."
+        },
+        "address": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The 0-based register or bit address (a datasheet's 40001 is holding 0)."
+        },
+        "format": {
+          "type": "string",
+          "pattern": "^(int16|uint16|int32|uint32|float32|float64|bool|bit:([0-9]|1[0-5]))$",
+          "description": "How the register's bits mean a value. A coil or discrete is bool; bit:N is one bit of a holding or input word."
+        },
+        "scan-class": {
+          "type": "string",
+          "description": "A scan class the driver declares (scan-classes:)."
+        },
+        "rewrite": {
+          "$ref": "nautilus.schema.json#/definitions/duration",
+          "description": "On a written row: re-assert the last value on this period even when it is unchanged (a device watchdog's keep-alive)."
+        }
+      }
+    }
+  }
+}

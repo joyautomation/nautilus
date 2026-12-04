@@ -7,12 +7,12 @@
   "P102_SpeedHz": 0.0,
   "P102_Amps": 0.0,
   "P102_VfdFault": false,
-  "RIO_Level": 20.0,
-  "RIO_Flow": 0.0,
-  "RIO_LSHH101": false,
-  "RIO_LSLL101": false,
-  "RIO_P101_SealFail": false,
-  "RIO_P101_OverTemp": false,
-  "RIO_P102_SealFail": false,
-  "RIO_P102_OverTemp": false
+  "LIT101_Level": 20.0,
+  "FIT101_Flow": 0.0,
+  "LSHH101": false,
+  "LSLL101": false,
+  "P101_SealFail": false,
+  "P101_OverTemp": false,
+  "P102_SealFail": false,
+  "P102_OverTemp": false
 }

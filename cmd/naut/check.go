@@ -1056,6 +1056,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		if d.Role == runtime.RoleInput {
 			continue
 		}
+		// An I/O list row with bindings off declares its input as state (a
+		// bench sim writes it): it is still a field input, and IO010 is the
+		// rule for one nothing reads.
+		if d.Role == runtime.RoleState && proj.DeclaredByIOList(d.Name) {
+			continue
+		}
 		// A device's command tag that no program writes is not shipped
 		// either: the driver records its first push as the baseline and
 		// sends only changes, so an unwritten command never reaches the
@@ -1238,9 +1244,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 		chkinfof("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
-	// The I/O list (io-list:): its rules ran at load (IO001..IO009), so a
-	// project that got here passed them; say what it declared and bound.
+	// The I/O list (io-list:): its own rules ran at load (IO001..IO009), so
+	// a project that got here passed them. The rules that need the programs,
+	// the alarms and the screens run here (IO010, IO012, IO020, IO021).
 	if set := proj.IOList(); set != nil {
+		ierrs, iwarns := proj.CheckIOList(os.DirFS(dir), rt, defs)
+		for _, p := range ierrs {
+			errs++
+			chkf("%s\n", ioDiag(loc, "error", p))
+		}
+		for _, p := range iwarns {
+			warns++
+			chkf("%s\n", ioDiag(loc, "warning", p))
+		}
 		chkinfof("%s: %s\n", loc.file, ioListSummary(set))
 	}
 	if src := hmiSource(proj); src != "" {

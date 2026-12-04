@@ -1,0 +1,14 @@
+# The plant model (docs/design/plant-model.md): what is in the station and
+# what feeds what. All three pieces are signal-only: io.yaml gives each its
+# field signals (P101.Running, WetWell.Level, ...), and none is one tag or
+# one devices: row, so none gets a generated asset page. The operator screen
+# is the hand-built hmi/ app and the mimic.
+areas:
+  - { id: Station, label: "Lift station" }
+equipment:
+  - { id: WetWell, class: Tank, area: Station, label: "Wet well" }
+  - { id: P101, class: CentrifugalPump, area: Station, label: "P-101" }
+  - { id: P102, class: CentrifugalPump, area: Station, label: "P-102" }
+flows:
+  - { from: WetWell, to: P101, medium: sewage }
+  - { from: WetWell, to: P102, medium: sewage }

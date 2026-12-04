@@ -91,6 +91,10 @@ exists. The sections:
   such as a counter), abort paths declared first, `Step.T` and `MAXTIME`
   for time.
 - **Acceptance tests** in virtual time.
+- **The [I/O list](/guides/io-list/)**, in a project with an `io.yaml`:
+  one row per field signal, every row taken from the drawing or the
+  device's document (`doc:`, or `unverified: true`), and a `fail:` never
+  claimed as enforced.
 
 Its examples (a tank's sequence, interlocks and heater loop) are checked in
 CI: `naut new` ships the file, and a test compiles and runs the examples it

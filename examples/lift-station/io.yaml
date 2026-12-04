@@ -1,0 +1,53 @@
+# The station's I/O list (docs/design/io-list.md): every field signal, once.
+# Both builds name it. field.yaml binds it (io-list: io.yaml): each row's tag
+# reads or writes the remote-I/O rack or a VFD over Modbus TCP, under the
+# name the programs use. nautilus.yaml declares the same tags and binds none
+# (io-list: { file: io.yaml, bind: false }), so the sim task writes them.
+#
+#   naut io render -m field.yaml          the tags and bindings derived
+#   naut check -m field.yaml .            holds the list to its rules
+modules:
+  # The wet-well remote I/O: channel groups map a channel to an address.
+  - id: RIO
+    driver: modbus
+    endpoint: 192.168.20.20
+    unit-id: 3
+    desc: "Wet-well remote I/O"
+    groups:
+      DI: { channels: 8, table: discrete }
+      AI: { channels: 2, table: input, format: int16, raw: [0, 10000] }
+  # The two VFDs: networked devices, so each row gives its own register.
+  - { id: P101, driver: modbus, endpoint: 192.168.20.11, unit-id: 1, desc: "P-101 VFD" }
+  - { id: P102, driver: modbus, endpoint: 192.168.20.12, unit-id: 2, desc: "P-102 VFD" }
+
+signals:
+  # Wet well (RIO). The tags keep the names on the drawing.
+  - { signal: WetWell.Level, tag: LIT101_Level, at: RIO.AI0, range: [0, 100], unit: "%", instrument: LIT-101, desc: "Wet-well level (LIT-101)" }
+  - { signal: WetWell.Flow, tag: FIT101_Flow, at: RIO.AI1, range: [0, 1000], unit: "gpm", instrument: FIT-101, desc: "Discharge flow (FIT-101)" }
+  - { signal: WetWell.HiHi, tag: LSHH101, at: RIO.DI0, instrument: LSHH-101, desc: "High-high float (LSHH-101)" }
+  - { signal: WetWell.LoLo, tag: LSLL101, at: RIO.DI1, instrument: LSLL-101, desc: "Low-low float (LSLL-101)" }
+
+  # Pump-skid contacts (RIO). The default tag is <equipment>_<name>.
+  - { signal: P101.SealFail, at: RIO.DI2, desc: "P-101 seal-leak probe" }
+  - { signal: P101.OverTemp, at: RIO.DI3, desc: "P-101 motor over-temperature" }
+  - { signal: P102.SealFail, at: RIO.DI4, desc: "P-102 seal-leak probe" }
+  - { signal: P102.OverTemp, at: RIO.DI5, desc: "P-102 motor over-temperature" }
+  - { at: RIO.DI6, spare: true }
+  - { at: RIO.DI7, spare: true }
+
+  # P-101 VFD. Running and VfdFault are bits of one status word; RunCmd is
+  # bit 0 of the control word, which the driver read-modify-writes.
+  - { signal: P101.Running, kind: DI, at: P101, table: holding, address: 2000, format: "bit:0", desc: "P-101 VFD running feedback" }
+  - { signal: P101.VfdFault, kind: DI, at: P101, table: holding, address: 2000, format: "bit:3", desc: "P-101 VFD fault" }
+  - { signal: P101.SpeedHz, kind: AI, at: P101, table: holding, address: 2001, format: int16, scale: 0.01, unit: "Hz", desc: "P-101 VFD speed feedback" }
+  - { signal: P101.Amps, kind: AI, at: P101, table: holding, address: 2002, format: int16, scale: 0.1, unit: "A", desc: "P-101 motor current" }
+  - { signal: P101.RunCmd, kind: DO, at: P101, table: holding, address: 2100, format: "bit:0", desc: "P-101 run command" }
+  - { signal: P101.SpeedCmd, kind: AO, at: P101, table: holding, address: 2101, format: int16, scale: 0.01, rewrite: 1s, unit: "Hz", desc: "P-101 speed command" }
+
+  # P-102 VFD, the same registers.
+  - { signal: P102.Running, kind: DI, at: P102, table: holding, address: 2000, format: "bit:0", desc: "P-102 VFD running feedback" }
+  - { signal: P102.VfdFault, kind: DI, at: P102, table: holding, address: 2000, format: "bit:3", desc: "P-102 VFD fault" }
+  - { signal: P102.SpeedHz, kind: AI, at: P102, table: holding, address: 2001, format: int16, scale: 0.01, unit: "Hz", desc: "P-102 VFD speed feedback" }
+  - { signal: P102.Amps, kind: AI, at: P102, table: holding, address: 2002, format: int16, scale: 0.1, unit: "A", desc: "P-102 motor current" }
+  - { signal: P102.RunCmd, kind: DO, at: P102, table: holding, address: 2100, format: "bit:0", desc: "P-102 run command" }
+  - { signal: P102.SpeedCmd, kind: AO, at: P102, table: holding, address: 2101, format: int16, scale: 0.01, rewrite: 1s, unit: "Hz", desc: "P-102 speed command" }

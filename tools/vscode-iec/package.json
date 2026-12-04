@@ -1040,6 +1040,10 @@
       {
         "fileMatch": "wiring/*.yaml",
         "url": "./schemas/nautilus-wiring.schema.json"
+      },
+      {
+        "fileMatch": "io.yaml",
+        "url": "./schemas/nautilus-io.schema.json"
       }
     ],
     "jsonValidation": [

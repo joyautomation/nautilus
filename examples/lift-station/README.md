@@ -127,7 +127,7 @@ commits, independent of both the working tree and the controller.
 | ST: `TYPE`/`STRUCT` UDTs, a `VAR_IN_OUT` function block, plant physics | `lib/pump.st`, `lib/physics.st`, `sim.st` | [Structured Text](https://nautilus.joyautomation.com/languages/structured-text/) |
 | Multiple tasks/scan rates, a project library in `lib/` | `nautilus.yaml` tasks: | [Function blocks, libraries, and tasks](https://nautilus.joyautomation.com/guides/blocks-and-tasks/) |
 | Tag model: roles, units, descriptions, a UDT tag | `nautilus.yaml`/`field.yaml` tags: | [The tag model](https://nautilus.joyautomation.com/guides/tag-model/) |
-| Modbus TCP: a device map, `naut modbus import`, a writable single bit | `devices.yaml`, `modbus_manifest.yaml`, `tags/modbus.yaml` | [Modbus TCP](https://nautilus.joyautomation.com/guides/modbus/) |
+| An I/O list: every field signal once, bound to Modbus TCP in the field and declared with bindings off on the bench; a writable single bit | `io.yaml`, `plant.yaml`, `io-list:` in both manifests | [The I/O list](https://nautilus.joyautomation.com/guides/io-list/) |
 | Alarms: ISA-18.2 states, priorities, ack/shelve, explicit `defs:` | `alarms:` in both manifests | [Alarms](https://nautilus.joyautomation.com/guides/alarms/) |
 | Retained state: setpoints and HOA modes survive a restart | `retain:` in both manifests | [Redundancy & retained state](https://nautilus.joyautomation.com/guides/redundancy/) |
 | Online edits: warm-swap a running program from the editor | `server.online-edits` | [Online edits](https://nautilus.joyautomation.com/guides/online-edits/) |
@@ -215,12 +215,17 @@ is 950; at 640 the lead pump holds it alone) plus a slow sinusoid, so the level 
 `sim` task, so `naut run .` cycles the whole plant with nothing wired up.
 `field.yaml` is the same control programs (`sequence.sfc`, `level.fbd`,
 `permissives.ld`, `stats.st` — byte-identical) pointed at real VFDs and a
-remote-I/O rack over Modbus TCP instead: no `sim` task, and one extra
-program, `field_map.st`, that exists only in this manifest — the device
-map's importer can't produce a few of the tag model's bare names (see
-`devices.yaml`'s header and `docs/design/examples-dogfood.md`), so this
-small program renames the Modbus-imported `RIO_*` tags onto the
-canonical ones every other program reads.
+remote-I/O rack over Modbus TCP instead, with no `sim` task.
+
+Both name the station's I/O list, `io.yaml`: 20 field signals, each on a
+rack channel (`RIO.AI0`, `RIO.DI3`) or a VFD register, under the tag the
+programs use (`LIT101_Level`, `LSHH101`, `P101_Running`). The field build
+binds it (`io-list: io.yaml`), so each row's tag reads or writes its
+channel or register. The bench names it with bindings off
+(`io-list: { file: io.yaml, bind: false }`), so the same tags are declared
+and the sim task writes them. `naut io render -m field.yaml` prints what
+the list derives. `plant.yaml` names the three pieces the signals belong
+to: the wet well and the two pumps.
 
 `retain: { file: retain.json }` means a stray `retain.json` left over from
 an earlier run changes the bench's (or field's) start state on the next
@@ -234,26 +239,26 @@ Two terminals — a `naut modbus serve` slave standing in for the VFDs and
 the remote I/O, then the field manifest polling it:
 
 ```sh
-naut modbus import --map devices.yaml   # regenerate the committed manifest + tag file
-
-# terminal 1
-naut modbus serve --manifest modbus_manifest.yaml --values seed.json
+# terminal 1: the list's bindings as one manifest, served with seed values
+naut io render -m field.yaml -modbus all -o /tmp/lift-modbus.yaml
+naut modbus serve --manifest /tmp/lift-modbus.yaml --values seed.json
 
 # terminal 2
 naut run -m field.yaml .
 ```
 
+`io.yaml`'s modules give the real hosts (`endpoint:`); point them at the
+slave (`127.0.0.1:5020`) to poll it, or leave them and it's the same
+command against real drives.
+
 `curl localhost:8080/api/state` shows the driver connected to all three
-sources (`P101`, `P102`, `RIO`) and the seeded values flowing through
-`field_map.st` onto `LIT101_Level`, `FIT101_Flow`, `LSHH101`, `LSLL101`,
-and the two pumps' seal-fail/over-temp contacts. A write — e.g. putting
+sources (`P101`, `P102`, `RIO`) and the seeded values on `LIT101_Level`,
+`FIT101_Flow`, `LSHH101`, `LSLL101`, and the two pumps' seal-fail and
+over-temp contacts, with no glue program between. A write — e.g. putting
 `P101_Mode` to `1` (Hand) from the dashboard — reaches the slave: read
 it back with `naut modbus browse -host 127.0.0.1 -port 5020 -unit 1
 -table holding -from 2100 -count 2` and see the control-word bit and the
 scaled speed register change.
-
-Point `devices.yaml`'s instances at real hosts and it's the same command
-against real drives.
 
 The slave stood up by `naut modbus serve` doesn't emulate the drive — it
 just holds whatever registers `seed.json` gives it, so writing `RunCmd`

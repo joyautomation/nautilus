@@ -50,3 +50,29 @@ signals:
 		t.Error("the program wrote the list's input (as state) and its output did not follow")
 	}
 }
+
+// The playground's lift-station is the real example: its bench names the
+// station's io.yaml with bindings off and its plant.yaml, and runs under js
+// with the sim writing the list's inputs (#1706 slice 1b).
+func TestThePlaygroundRunsLiftStation(t *testing.T) {
+	if _, err := load("../../examples/lift-station"); err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	r := current()
+	if r == nil {
+		t.Fatal("nothing is running")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	level := func() float64 {
+		v, _ := r.rt.Tags().ReadPath("LIT101_Level")
+		f, _ := v.(float64)
+		return f
+	}
+	for time.Now().Before(deadline) && level() < 10 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if l := level(); l < 10 || l > 30 {
+		t.Errorf("LIT101_Level = %v: the sim starts the well near 20 %%", l)
+	}
+}

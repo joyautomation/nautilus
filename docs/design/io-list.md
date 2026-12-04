@@ -587,9 +587,34 @@ Each slice is one PR off main, landed before the next is branched.
      is refused on the bench and in the playground too.
 2. **1b.** Lift-station (§12, with every file listed there); IO010, IO012,
    IO020 and IO021; `agents/io.md`; a JSON schema for `io.yaml`.
+   As built (naut-lead rulings, 2026-12-04):
+   - IO021 is a table in `iobind` (`FailVerdict`): Modbus records, and the
+     PLCnext output watchdog enforces `off` and the raw zero and
+     contradicts the rest. A list binds Modbus modules only until slice 5,
+     so IO021 cannot fire from a project before then; a unit test holds
+     the table.
+   - IO010 counts a program's binding, an alarm's tag, any identifier in a
+     mimic or scene file, and an asset type's expanded templates. A bench
+     input the list declares as state is not also the generic "state no
+     program binds" warning: IO010 is its rule.
+   - `check.disable` takes IO010 and IO012 and refuses IO020 with "silenced
+     on its row"; the manifest schema's enum carries the two.
+   - `naut io render` takes `-m <manifest>`, and `-modbus` takes several
+     modules or `all`, since `naut modbus serve` takes one manifest. The
+     file it writes spells a bit table's format `bool` and says it comes
+     from the list.
+   - Lift-station: `BothUnavail` gains `equipment: WetWell` (taking the
+     well out of service for a clean-out silences it, with the well's
+     level alarms, which are on WetWell already), since naming `plant:`
+     warns on an alarm equipment the plant does not have. An alarm
+     behaviour change in the example, OK'd by naut-lead.
+   - The lift-station acceptance suite passed on the bench build with no
+     test edited: the tests that suspend the sim give the level they need.
 3. Rows bound elsewhere (§3.3); `naut checkout init` from the list; Logix rack
    aliases and IO009's target half; signal-only asset pages (§9), with the
    context-map row for `internal/assetpages` taking signals.
+   `naut io render` prints a row's redundancy takeover-hold beside its
+   `fail:` (§5); left out of 1b (naut-lead, 2026-12-04).
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;

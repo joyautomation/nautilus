@@ -241,6 +241,13 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 		return cfg, nil
 	}
 	for _, id := range c.Disable {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "IO0") {
+			// An I/O list rule: naut check reads it (IODisabled).
+			if why := ioRuleProblem(id); why != "" {
+				return cfg, errors.New(why)
+			}
+			continue
+		}
 		if strings.Contains(id, "/") {
 			// A deploy target's rule: its writer reads it (TargetDisabled),
 			// and naut check says when it is not one of its warnings.
@@ -1396,6 +1403,8 @@ type Project struct {
 	devices   *devbind.Set      // devices: resolved; nil when none
 	wired     *wirebind.Set     // struct wiring resolved; nil when none
 	ioList    *iobind.Set       // the I/O list resolved; nil when none
+	// ioDisabled: the I/O list warnings check.disable switches off.
+	ioDisabled map[string]bool
 	// exprShadows: an expr: member's sibling hides a project tag (warnings).
 	exprShadows []string
 	// wiringWarnings: how the instances' connections connect (warnings).
@@ -2232,6 +2241,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		devices:         m.devices,
 		wired:           m.wired,
 		ioList:          m.ioList,
+		ioDisabled:      m.Check.IODisabled(),
 		exprShadows:     m.exprShadows,
 		wiringWarnings:  m.wiringWarnings,
 		wiredAlarms:     m.wiredAlarms,
