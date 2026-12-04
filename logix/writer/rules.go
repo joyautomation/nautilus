@@ -40,6 +40,7 @@ const (
 	ruleName           = "logix/name"            // Logix tag naming limits
 	ruleFB             = "logix/fb"              // a block the v1 subset lacks
 	ruleFBPin          = "logix/fb-pin"          // a pin binding with no mapping
+	ruleFBNoOutput     = "logix/fb-no-output"    // a rung that ends on a user block with no VAR_OUTPUT
 	ruleMessage        = "logix/message"         // a READ/WRITE the MSG it is written as cannot say
 	ruleGlobalInstance = "logix/global-instance" // a global READ/WRITE instance (#1661)
 	rulePreset         = "logix/preset"          // PT / PV that is not a literal or a variable
@@ -75,6 +76,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
 	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},
 	{ruleFBPin, "timers bind PT (TONR also Reset), counters PV and R, user blocks their declared parameters, each input of an ST call a tag, a member or element of one, or a literal (an expression fails the Logix build); the rung's power drives IN, or a user block's first unbound BOOL input"},
+	{ruleFBNoOutput, "a rung must not end on a call of a user block that declares no VAR_OUTPUT (the Logix build wants an output instruction at the right rail): give the block a VAR_OUTPUT, which may stay unwired, or put a coil after the call"},
 	{rulePreset, "a preset is a literal or a declared variable"},
 	{ruleReset, "a counter reset is a plain BOOL reference"},
 	{ruleTOFPosition, "a TOF or CTU sits on the rung itself, not inside a branch: its done bit outlives its rung-in"},

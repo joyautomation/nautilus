@@ -1599,3 +1599,38 @@ func TestStructExtendsUnflattenableIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// #1713: a rung that ends on a call of a block with no VAR_OUTPUT passes
+// the writer but fails the Studio 5000 build (RxCMP_E_AUDIT_OUTPUTS).
+func TestRungEndingOnABlockWithNoOutputRefused(t *testing.T) {
+	blk := func(outs string) string {
+		return "FUNCTION_BLOCK Outer\nVAR_INPUT Go : BOOL; END_VAR\n" + outs + "VAR n : DINT; END_VAR\nLD\n RUNG r0 Go { n := 1 }\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	}
+	prog := func(rung string) string {
+		return "PROGRAM P\nVAR_EXTERNAL A : BOOL; B : BOOL; END_VAR\nVAR o : Outer; END_VAR\nLD\n" + rung + "\nEND_LD\nEND_PROGRAM\n"
+	}
+	cases := []struct {
+		name, src string
+		refused   bool
+	}{
+		{"alone", blk("") + prog("RUNG r0 o:Outer(Go := A)"), true},
+		{"after a contact", blk("") + prog("RUNG r0 B o:Outer(Go := A)"), true},
+		{"with a VAR_OUTPUT", blk("VAR_OUTPUT Q : BOOL; END_VAR\n") + prog("RUNG r0 o:Outer(Go := A)"), false},
+		{"with a coil after", blk("") + prog("RUNG r0 o:Outer(Go := A) ( B )"), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			diags, err := Check(c.src)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			got := hasDiag(diags, ruleFBNoOutput, "VAR_OUTPUT")
+			if got != c.refused {
+				t.Errorf("refused = %v, want %v:\n%s", got, c.refused, joinDiags(diags))
+			}
+			if c.refused && !hasDiag(diags, ruleFBNoOutput, "or put a coil after") {
+				t.Errorf("message lacks the coil fix:\n%s", joinDiags(diags))
+			}
+		})
+	}
+}
