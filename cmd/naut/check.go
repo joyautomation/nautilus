@@ -46,6 +46,32 @@ var checkVerbose bool
 
 // Exit code 0 = clean, 1 = diagnostics found, 2 = usage/IO error.
 func runCheck(args []string) int {
+	jsonOut := false
+	rest := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "--json" || a == "-json" || a == "--json=true" {
+			jsonOut = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	chk = &checkSink{out: os.Stdout, json: jsonOut}
+	if !jsonOut {
+		return runCheckBody(rest)
+	}
+	// JSON mode: stdout carries the one object and nothing else, so any
+	// stray print from a deeper package goes to stderr.
+	realOut := os.Stdout
+	os.Stdout = os.Stderr
+	code := runCheckBody(rest)
+	os.Stdout = realOut
+	if code != 2 {
+		chk.writeJSON(realOut, chk.target, chk.files)
+	}
+	return code
+}
+
+func runCheckBody(args []string) int {
 	fset := flag.NewFlagSet("check", flag.ContinueOnError)
 	manifest := fset.String("m", "", manifestFlagUsage)
 	render := fset.Bool("render", true, "render the operator screen in the browser on this machine (Chrome, Chromium or Edge; NAUT_BROWSER names one) and report a page that throws or is blank, a pipe that draws nothing, a drawing far outside its box, sideways scroll on a phone")
@@ -55,6 +81,7 @@ func runCheck(args []string) int {
 		return 2
 	}
 	renderScreens = *render
+	defer func() { chk.target = *target }()
 	checkVerbose = *verbose
 	if *target != "" && *target != "logix" && *target != "siemens" {
 		fmt.Fprintf(os.Stderr, "naut check: unknown target %q (the targets are: logix, siemens)\n", *target)
@@ -93,6 +120,7 @@ func runCheck(args []string) int {
 	}
 
 	var files []string
+	defer func() { chk.files = len(files) }()
 	var deviceDirs []string // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
 	for _, p := range paths {
 		info, err := os.Stat(p)
@@ -152,7 +180,7 @@ func runCheck(args []string) int {
 			}
 			if err != nil {
 				plantBad++
-				fmt.Printf("%s: %v\n", where, err)
+				chkf("%s: %v\n", where, err)
 				continue
 			}
 			for _, f := range set.SourceFiles() {
@@ -162,7 +190,7 @@ func runCheck(args []string) int {
 			}
 			if err := checkPlant(set); err != nil {
 				plantBad++
-				fmt.Printf("%s: the virtual devices' plant does not compile: %v\n", where, err)
+				chkf("%s: the virtual devices' plant does not compile: %v\n", where, err)
 			}
 		}
 		kept := files[:0]
@@ -231,7 +259,7 @@ func runCheck(args []string) int {
 						shown = rel
 					}
 				}
-				fmt.Println(newManifestLoc(shown, mname).say(err))
+				chkln(newManifestLoc(shown, mname).say(err))
 			}
 		}
 		return defs
@@ -274,7 +302,7 @@ func runCheck(args []string) int {
 		// library by the composition, which reports it.)
 		if strings.EqualFold(filepath.Ext(f), ".sfc") && strings.TrimSpace(source) == "" {
 			blankWarns++
-			fmt.Printf("%s:1:1: warning: empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)\n", f)
+			chkf("%s:1:1: warning: empty chart — no PROGRAM yet; open it as a diagram and click \"initialize\" (or delete it)\n", f)
 			continue
 		}
 		original := source
@@ -283,7 +311,7 @@ func runCheck(args []string) int {
 		// task), so it is refused here, by its project-relative path.
 		if inLibDir(f) && stproject.DeclaresProgram(source) {
 			markBad(f)
-			fmt.Printf("%s: declares a PROGRAM, but %s/ holds libraries only — "+
+			chkf("%s: declares a PROGRAM, but %s/ holds libraries only — "+
 				"programs belong in the root and in `tasks:`\n", f, stproject.LibDir)
 			continue
 		}
@@ -312,12 +340,12 @@ func runCheck(args []string) int {
 			prog, perr := sfc.Parse(source)
 			if perr != nil {
 				markBad(f)
-				fmt.Printf("%s: %s\n", f, perr.Error())
+				chkf("%s: %s\n", f, perr.Error())
 				continue
 			}
 			hasErr := false
 			for _, d := range sfc.CheckWith(prog, tagNames(projectTags(f))) {
-				fmt.Printf("%s:%d:%d: %s: %s\n", f, d.Pos.Line, d.Pos.Col, d.Severity, d.Message)
+				chkf("%s:%d:%d: %s: %s\n", f, d.Pos.Line, d.Pos.Col, d.Severity, d.Message)
 				if d.Severity == sfc.SeverityError {
 					hasErr = true
 				}
@@ -329,7 +357,7 @@ func runCheck(args []string) int {
 			stSrc, lm, terr := sfc.TranspileWithLines(source)
 			if terr != nil {
 				markBad(f)
-				fmt.Printf("%s: %s\n", f, terr.Error())
+				chkf("%s: %s\n", f, terr.Error())
 				continue
 			}
 			source, lineMap = stSrc, lm
@@ -338,7 +366,7 @@ func runCheck(args []string) int {
 			fbdSrc, lm, terr := ld.TranspileWithLines(source, libSources...)
 			if terr != nil {
 				markBad(f)
-				fmt.Printf("%s: %s\n", f, terr.Error())
+				chkf("%s: %s\n", f, terr.Error())
 				continue
 			}
 			source, lineMap = fbdSrc, lm
@@ -349,7 +377,7 @@ func runCheck(args []string) int {
 			stSrc, lm, terr := fbd.TranspileWithLines(source)
 			if terr != nil {
 				markBad(f)
-				fmt.Printf("%s: %s\n", f, terr.Error())
+				chkf("%s: %s\n", f, terr.Error())
 				continue
 			}
 			// Compose: ST line → FBD line → (for .ld) LD line.
@@ -386,10 +414,10 @@ func runCheck(args []string) int {
 			if lineMap != nil {
 				pos = st.Pos{Line: mapLine(pos.Line), Col: 1}
 			}
-			fmt.Printf("%s:%d:%d: %s\n", f, pos.Line, pos.Col, res.msg)
+			chkf("%s:%d:%d: %s\n", f, pos.Line, pos.Col, res.msg)
 			raw, _ := os.ReadFile(f) // the file as written (a rung's ST is derived)
 			for _, hint := range portOutInSource(f, string(raw), portOutRoots) {
-				fmt.Printf("%s: error: %s\n", hint.at, hint.text)
+				chkf("%s: error: %s\n", hint.at, hint.text)
 			}
 			continue
 		}
@@ -401,7 +429,7 @@ func runCheck(args []string) int {
 			if lineMap != nil {
 				col = 1
 			}
-			fmt.Printf("%s:%d:%d: warning: local %s shadows the project tag %s — "+
+			chkf("%s:%d:%d: warning: local %s shadows the project tag %s — "+
 				"this program reads and writes its own %s, not the tag; rename it, "+
 				"or drop the declaration to use the tag\n", f, line, col, vd.Name, vd.Name, vd.Name)
 		}
@@ -411,7 +439,7 @@ func runCheck(args []string) int {
 			if lineMap != nil {
 				col = 1
 			}
-			fmt.Printf("%s:%d:%d: warning: %s\n", f, line, col, w.Msg)
+			chkf("%s:%d:%d: warning: %s\n", f, line, col, w.Msg)
 		}
 		// An FB instance named like a FUNCTION hides it in that POU (#336).
 		for _, sh := range st.InstancesShadowingFunctions(res.prog, res.composed) {
@@ -420,7 +448,7 @@ func runCheck(args []string) int {
 			if lineMap != nil {
 				col = 1
 			}
-			fmt.Printf("%s:%d:%d: warning: %s\n", f, line, col, sh.Message())
+			chkf("%s:%d:%d: warning: %s\n", f, line, col, sh.Message())
 		}
 		// A program must not assign a member its wiring reads from a device
 		// or computes (from:, expr:), itself or through a block it passes
@@ -437,7 +465,7 @@ func runCheck(args []string) int {
 					libErrs = append(libErrs, le)
 				} else {
 					markBad(f)
-					fmt.Printf("%s:1:1: %s\n", f, le.msg)
+					chkf("%s:1:1: %s\n", f, le.msg)
 				}
 				continue
 			}
@@ -446,20 +474,20 @@ func runCheck(args []string) int {
 			if lineMap != nil {
 				col = 1
 			}
-			fmt.Printf("%s:%d:%d: error: %s\n", f, line, col, w.Message(blockLocation(w, res, mapLine)))
+			chkf("%s:%d:%d: error: %s\n", f, line, col, w.Message(blockLocation(w, res, mapLine)))
 		}
 		// Diagram structure (#561): a ladder, FBD or SFC file that compiles
 		// can still draw as a knot. The rules, their IDs and thresholds:
 		// lang/lint and docs/structure-warnings.md.
 		for _, sf := range project.Structure(f, original, structureFor(f)) {
 			blankWarns++
-			fmt.Printf("%s:%d:%d: warning: %s [%s]\n", f, sf.Line, sf.Col, sf.Message, sf.Rule)
+			chkf("%s:%d:%d: warning: %s [%s]\n", f, sf.Line, sf.Col, sf.Message, sf.Rule)
 		}
 		// An @allow pragma says why (lint.NoReasonRule); one that does not
 		// still takes effect.
 		for _, rf := range lint.ReasonFindings(original) {
 			blankWarns++
-			fmt.Printf("%s:%d:%d: warning: %s [%s]\n", f, rf.Line, rf.Col, rf.Message, rf.Rule)
+			chkf("%s:%d:%d: warning: %s [%s]\n", f, rf.Line, rf.Col, rf.Message, rf.Rule)
 		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
@@ -489,7 +517,7 @@ func runCheck(args []string) int {
 				}
 			}
 		}
-		fmt.Printf("%s:%d:%d: %s\n", name, le.line, le.col, le.msg)
+		chkf("%s:%d:%d: %s\n", name, le.line, le.col, le.msg)
 		if !libCounted[le.path] {
 			libCounted[le.path] = true
 			bad++
@@ -507,11 +535,11 @@ func runCheck(args []string) int {
 	}
 	manifestWarns += blankWarns
 
-	fmt.Printf("naut check: %d file(s), %d with errors", len(files), bad)
+	chkinfof("naut check: %d file(s), %d with errors", len(files), bad)
 	if manifestWarns > 0 {
-		fmt.Printf(", %d warning(s)", manifestWarns)
+		chkinfof(", %d warning(s)", manifestWarns)
 	}
-	fmt.Println()
+	chkinfof("\n")
 	if bad > 0 {
 		return 1
 	}
@@ -531,22 +559,22 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 		return false
 	}
 	if writer.Language(f) == "" {
-		fmt.Printf("%s: logix target: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later\n", f)
+		chkf("%s: logix target: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset; SFC comes later\n", f)
 		return true
 	}
 	diags, warnings, err := writer.CheckProgramWarnings(f, source, libs...)
 	if err != nil {
-		fmt.Printf("%s: logix target: %s\n", f, err)
+		chkf("%s: logix target: %s\n", f, err)
 		return true
 	}
 	for _, d := range diags {
-		fmt.Printf("%s:%d:1: logix target: %s [%s]\n", f, d.Line, d.Message, d.Rule)
+		chkf("%s:%d:1: logix target: %s [%s]\n", f, d.Line, d.Message, d.Rule)
 	}
 	for _, d := range warnings {
 		if quiet[d.Rule] {
 			continue // check: disable: in nautilus.yaml
 		}
-		fmt.Printf("%s:%d:1: logix target: warning: %s [%s]\n", f, d.Line, d.Message, d.Rule)
+		chkf("%s:%d:1: logix target: warning: %s [%s]\n", f, d.Line, d.Message, d.Rule)
 	}
 	return len(diags) > 0
 }
@@ -559,12 +587,12 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 	in, err := siemensWriterInput(dir, manifestName)
 	if err != nil {
-		fmt.Printf("%s: siemens target: %s\n", manifestFile, err)
+		chkf("%s: siemens target: %s\n", manifestFile, err)
 		return 1
 	}
 	out, diags, err := swriter.Write(in)
 	if err != nil {
-		fmt.Printf("%s: siemens target: %s\n", manifestFile, err)
+		chkf("%s: siemens target: %s\n", manifestFile, err)
 		return 1
 	}
 	report := func(d swriter.Diag, level string) {
@@ -573,9 +601,9 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 			where = manifestFile
 		}
 		if d.Line > 0 {
-			fmt.Printf("%s:%d:1: %ssiemens target: %s [%s]\n", where, d.Line, level, d.Message, d.Rule)
+			chkf("%s:%d:1: %ssiemens target: %s [%s]\n", where, d.Line, level, d.Message, d.Rule)
 		} else {
-			fmt.Printf("%s: %ssiemens target: %s [%s]\n", where, level, d.Message, d.Rule)
+			chkf("%s: %ssiemens target: %s [%s]\n", where, level, d.Message, d.Rule)
 		}
 	}
 	for _, d := range diags {
@@ -589,7 +617,7 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 		}
 		return p
 	}, checkVerbose) {
-		fmt.Println(l)
+		chkln(l)
 	}
 	return len(diags)
 }
@@ -616,7 +644,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	loc := newManifestLoc(dir, manifestName)
 	proj, err := project.Load(os.DirFS(dir), manifestName)
 	if err != nil {
-		fmt.Println(loc.say(err))
+		chkln(loc.say(err))
 		return 1, 0
 	}
 
@@ -625,30 +653,30 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// runs on laptops that have none of the secrets a controller will.
 	for _, w := range driverWarnings(proj.Runtime.Driver) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	for _, w := range sharedHostWarnings(proj.Runtime.Driver) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	for _, w := range sendBudgetWarnings(proj) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	for _, w := range leaseWarnings(proj) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	for _, w := range peerTLSWarnings(proj, os.Getenv) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 
 	// A test's skip: ran out its day: the test runs again, and the file
 	// should say so (#1507).
 	for _, w := range expiredSkipWarnings(dir, time.Now()) {
 		warns++
-		fmt.Printf("%s\n", w)
+		chkf("%s\n", w)
 	}
 
 	// The project's guidance for AI assistants is older than this naut's,
@@ -656,7 +684,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// home-grown AGENTS.md is deliberately not a warning).
 	for _, w := range agentsWarnings(dir) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 
 	// The served HMI predates an edit it compiles in (a mimic, a scene,
@@ -664,7 +692,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if !proj.HMIMissing && proj.HMIApp == "" {
 		if src := project.StaleHMISource(os.DirFS(dir), proj.HMIDir); src != "" {
 			warns++
-			fmt.Printf("%s: warning: server.hmi: %s is older than %s — run npm run build in %s\n",
+			chkf("%s: warning: server.hmi: %s is older than %s — run npm run build in %s\n",
 				loc.file, proj.HMIDir, src, project.HMIBuildHint(proj.HMIDir))
 		}
 	}
@@ -675,7 +703,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil {
 		for _, p := range raw.Target.Problems() {
 			errs++
-			fmt.Printf("%s: error: %s\n", loc.file, p)
+			chkf("%s: error: %s\n", loc.file, p)
 		}
 	}
 
@@ -686,7 +714,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// be trusted. A gap, named, rather than a device that never updates.
 	if (target == "logix" || target == "siemens") && proj.Devices().Len() > 0 {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, devicesOnTargetMessage(target))
+		chkf("%s: error: %s\n", loc.file, devicesOnTargetMessage(target))
 	}
 
 	// A wired instance (#1458) is filled and commanded by the nautilus
@@ -701,15 +729,15 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			quiet = m.Check.TargetDisabled("logix")
 			for _, msg := range logixQuietErrors(quiet) {
 				errs++
-				fmt.Printf("%s: error: %s\n", loc.file, msg)
+				chkf("%s: error: %s\n", loc.file, msg)
 			}
 			if err := project.WiredOnTarget(m, target); err != nil {
 				errs++
-				fmt.Printf("%s: error: %s\n", loc.file, err)
+				chkf("%s: error: %s\n", loc.file, err)
 			}
 			for _, name := range undeclaredControllerScoped(dir, m) {
 				errs++
-				fmt.Printf("%s: error: %s\n", loc.file, undeclaredScopedMessage(name))
+				chkf("%s: error: %s\n", loc.file, undeclaredScopedMessage(name))
 			}
 		}
 		// A memory-only instance is written as a controller tag (Q15), and
@@ -718,7 +746,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		if !quiet[writer.RestartRule] {
 			for _, w := range logixRestartWarnings(proj.Wired(), proj.Retain != nil) {
 				warns++
-				fmt.Printf("%s: warning: %s [%s]\n", loc.file, w, writer.RestartRule)
+				chkf("%s: warning: %s [%s]\n", loc.file, w, writer.RestartRule)
 			}
 		}
 	}
@@ -730,28 +758,28 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// warning above says so for the same members.
 	if w := retainedMemoryWarning(proj.Wired(), proj.Retain != nil); w != "" && target != "logix" {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	// A member the wiring leaves out is retained memory (design §1): one
 	// line listing them, so a forgotten entry is seen. Not a warning: it is
 	// how user members on a wired type need no wiring at all.
 	if l := implicitMemoryInfo(proj.Wired()); l != "" {
-		fmt.Printf("%s: info: %s\n", loc.file, l)
+		chkf("%s: info: %s\n", loc.file, l)
 	}
 	// An expr: member's bare name that reads a sibling where a project tag
 	// of that name exists: the sibling wins (one-struct-model §6).
 	for _, w := range proj.ExprShadows() {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	for _, w := range proj.WiringWarnings() {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	// A profile's event: point in tags mode is a level command (#1538).
 	for _, w := range proj.Devices().TagsModeWarnings() {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 
 	// Members mode: an IO-Link master's ports' process data out is no master
@@ -760,7 +788,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if ds := proj.Devices(); ds.Members() {
 		for _, msg := range portOutWrites(dir, ds) {
 			errs++
-			fmt.Printf("%s: error: %s\n", msg.at, msg.text)
+			chkf("%s: error: %s\n", msg.at, msg.text)
 		}
 	}
 	// Tags mode: a twin of a port's process data out (the ice3's PdoU32) is
@@ -769,7 +797,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if ds := proj.Devices(); !ds.Members() {
 		for _, msg := range twinWrites(dir, ds) {
 			warns++
-			fmt.Printf("%s: warning: %s\n", msg.at, msg.text)
+			chkf("%s: warning: %s\n", msg.at, msg.text)
 		}
 	}
 
@@ -778,7 +806,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if ds := proj.Devices(); ds.Len() > 0 && !ds.Members() && ds.MembersRefusal() == nil && filepath.Base(loc.file) == project.ManifestName {
 		if rs := append(commandRenames(ds), portRenames(ds)...); len(rs) > 0 {
 			warns++
-			fmt.Printf("%s: warning: devices: rows still make command tags (%s); run `naut devices migrate` to use %s\n", loc.file, rs[0].old, rs[0].new)
+			chkf("%s: warning: devices: rows still make command tags (%s); run `naut devices migrate` to use %s\n", loc.file, rs[0].old, rs[0].new)
 		}
 	}
 
@@ -786,13 +814,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// alarms and every device's comms-loss alarm are alarms like the rest.
 	if proj.Devices().Len() > 0 && proj.Alarms == nil {
 		warns++
-		fmt.Printf("%s: warning: devices: rows are declared but there is no alarms: section, so a device that stops answering raises nothing (add `alarms: {}` to get the devices' comms-loss and profile alarms)\n", loc.file)
+		chkf("%s: warning: devices: rows are declared but there is no alarms: section, so a device that stops answering raises nothing (add `alarms: {}` to get the devices' comms-loss and profile alarms)\n", loc.file)
 	}
 	// The same for the instances: their connections' comms-loss alarms and
 	// the wirings' alarms are alarms like the rest.
 	if wiredConnections(proj.Wired()) && proj.Alarms == nil {
 		warns++
-		fmt.Printf("%s: warning: instances read devices or their wirings declare alarms, but there is no alarms: section, so nothing is raised (add `alarms: {}` to get the instances' comms-loss and wiring alarms)\n", loc.file)
+		chkf("%s: warning: instances read devices or their wirings declare alarms, but there is no alarms: section, so nothing is raised (add `alarms: {}` to get the instances' comms-loss and wiring alarms)\n", loc.file)
 	}
 
 	// The Siemens writer's rules, on the project it would write.
@@ -812,7 +840,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil &&
 		len(raw.Tasks) > 0 && raw.Tasks[0].Name != "" {
 		warns++
-		fmt.Printf("%s: warning: %s's first task names itself %q, but the first task "+
+		chkf("%s: warning: %s's first task names itself %q, but the first task "+
 			"is always %q — the name: key on it is ignored; drop it (or move the "+
 			"program to a later task if it should be named %q)\n",
 			loc.file, manifestLabel(manifestName), raw.Tasks[0].Name, runtime.MainTaskName, raw.Tasks[0].Name)
@@ -822,11 +850,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if err != nil {
 		// The per-file pass already reported real compile errors; reaching
 		// here means the composed resource failed for some other reason.
-		fmt.Printf("%s: %s\n", loc.tag(tagNamedInError(err)), err)
+		chkf("%s: %s\n", loc.tag(tagNamedInError(err)), err)
 		return 1, 0
 	}
 	if err := globalInstanceGaps(proj, rt); err != nil {
-		fmt.Printf("%s: %s\n", loc.file, err)
+		chkf("%s: %s\n", loc.file, err)
 		return 1, 0
 	}
 
@@ -834,14 +862,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// or too big for the budget at 10 a second.
 	for _, w := range streamWarnings(proj) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 
 	// A READ or WRITE whose ID names no channel would fail every request
 	// with STATUS -1; say so now, with the fix.
 	for _, id := range rt.UnknownChannels() {
 		errs++
-		fmt.Printf("%s: error: a READ or WRITE names channel %q, which channels: does not "+
+		chkf("%s: error: a READ or WRITE names channel %q, which channels: does not "+
 			"declare — add it to %s (name: %s, type: cip, host: …) or fix the ID\n",
 			loc.file, id, manifestLabel(manifestName), id)
 	}
@@ -853,7 +881,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// HMI or a Sparkplug birth with no value for it. Say so, with the fix.
 	for _, name := range rt.UntypedCommsInputs() {
 		warns++
-		fmt.Printf("%s: warning: input %q comes from a communications driver but has no "+
+		chkf("%s: warning: input %q comes from a communications driver but has no "+
 			"knowable type (no type:, no program declares it, the driver cannot say), "+
 			"so it has no value until the device first delivers one — give it a type: "+
 			"to have it read as zero until then\n", loc.tag(name), name)
@@ -866,7 +894,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// `M1_KW`, and nothing else says so (#544).
 	for _, m := range caseOnlyBindings(proj.Runtime.Tags, proj.Runtime.Driver) {
 		errs++
-		fmt.Printf("%s: error: tag %q is spelled %q in the driver's bindings — the driver "+
+		chkf("%s: error: tag %q is spelled %q in the driver's bindings — the driver "+
 			"matches names exactly, so this tag would never %s; spell both the same\n",
 			loc.tag(m.tag), m.tag, m.binding, m.never)
 	}
@@ -876,13 +904,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// class ("Pump[12]") that is an array index now.
 	for _, w := range sparkplug.WritableWarnings(rt, proj.SparkplugWritable()) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	// Under an auth: block a command writes only what auth.sparkplug
 	// allows (#708 PR 8b): sparkplug.writable with no grant opens nothing.
 	if sparkplugGrantMissing(proj) {
 		warns++
-		fmt.Printf("%s: warning: sparkplug.writable opens tags, but the auth: block's sparkplug: grants no write "+
+		chkf("%s: warning: sparkplug.writable opens tags, but the auth: block's sparkplug: grants no write "+
 			"(no grant, or a role without write such as viewer), so every Sparkplug command write is refused; "+
 			"set `sparkplug: operator` (or a role with write, with areas) under auth:\n", loc.file)
 	}
@@ -892,7 +920,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if proj.Auth != nil {
 		for _, w := range proj.Auth.Warnings() {
 			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, w)
+			chkf("%s: warning: %s\n", loc.file, w)
 		}
 	}
 
@@ -900,7 +928,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// mapped certificate read nothing (#1131).
 	if msg := strings.TrimSpace(opcuaAnonymousReadsNotice(proj)); msg != "" {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, strings.Join(strings.Fields(strings.TrimPrefix(msg, "auth: ")), " "))
+		chkf("%s: warning: %s\n", loc.file, strings.Join(strings.Fields(strings.TrimPrefix(msg, "auth: ")), " "))
 	}
 
 	// opcua.writable against the tags it is meant to open: a pattern that
@@ -910,11 +938,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if proj.OPCUA != nil {
 		for _, w := range opcuaserver.WritableWarnings(rt, proj.OPCUA.Writable) {
 			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, w)
+			chkf("%s: warning: %s\n", loc.file, w)
 		}
 		if w := opcuaserver.AnonymousWritesWarning(proj.OPCUA.AnonymousWrites, proj.OPCUA.Writable, proj.OPCUA.Endpoint); w != "" {
 			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, w)
+			chkf("%s: warning: %s\n", loc.file, w)
 		}
 	}
 
@@ -952,12 +980,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		switch {
 		case uses.Read[name]:
 			errs++
-			fmt.Printf("%s: error: the programs read %q, which %s declares no tag for — "+
+			chkf("%s: error: the programs read %q, which %s declares no tag for — "+
 				"an undeclared tag is never seeded and never driver-fed, so the first "+
 				"read faults the scan\n", loc.file, name, manifestLabel(manifestName))
 		default:
 			warns++
-			fmt.Printf("%s: warning: the programs write %q, which %s declares no tag for — "+
+			chkf("%s: warning: the programs write %q, which %s declares no tag for — "+
 				"it will reach an HMI with no unit and no description\n",
 				loc.file, name, manifestLabel(manifestName))
 		}
@@ -995,13 +1023,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		switch {
 		case len(sure) > 0:
 			errs++
-			fmt.Printf("%s: error: output %q has no init: or type:, and %s — an untyped output with "+
+			chkf("%s: error: output %q has no init: or type:, and %s — an untyped output with "+
 				"no init: holds nothing until it is written, so that read faults the scan with "+
 				"\"undefined tag %s\"; give it an init:%s, or a type: to start it at that type's zero\n",
 				loc.tag(d.Name), d.Name, earlyReads(sure, writtenAnywhere[ir.NameKey(d.Name)]), d.Name, initHint(d, rt))
 		case len(maybe) > 0:
 			warns++
-			fmt.Printf("%s: warning: output %q has no init: or type:, and %s — if a read comes "+
+			chkf("%s: warning: output %q has no init: or type:, and %s — if a read comes "+
 				"first it faults the scan with \"undefined tag %s\"; give it an init:%s, or a "+
 				"type: to start it at that type's zero\n",
 				loc.tag(d.Name), d.Name, earlyReads(maybe, true), d.Name, initHint(d, rt))
@@ -1042,7 +1070,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			continue
 		}
 		warns++
-		fmt.Printf("%s: warning: %s declares %s %q, which no program binds — "+
+		chkf("%s: warning: %s declares %s %q, which no program binds — "+
 			"dead, or a stale generated entry\n",
 			loc.tag(d.Name), manifestLabel(manifestName), roleName(d.Role), d.Name)
 	}
@@ -1056,7 +1084,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			continue
 		}
 		warns++
-		fmt.Printf("%s: warning: tag-meta documents %q, which is not a declared tag — "+
+		chkf("%s: warning: tag-meta documents %q, which is not a declared tag — "+
 			"documentation for a tag that does not exist reaches nothing\n", loc.file, key)
 	}
 
@@ -1066,16 +1094,16 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	defs, aerrs, awarns, err := proj.CheckAlarms(rt)
 	if err != nil {
 		errs++
-		fmt.Printf("%s: error: alarms: %s\n", loc.file, err)
+		chkf("%s: error: alarms: %s\n", loc.file, err)
 		return errs, warns
 	}
 	for _, m := range aerrs {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, m := range awarns {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, m)
+		chkf("%s: warning: %s\n", loc.file, m)
 	}
 	if proj.Alarms != nil {
 		// The contacts and secrets on this machine, when it has them: a
@@ -1092,15 +1120,15 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		cerrs, cwarns = append(cerrs, aerr2...), append(cwarns, awarn2...)
 		for _, m := range cwarns {
 			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, m)
+			chkf("%s: warning: %s\n", loc.file, m)
 		}
 		for _, m := range cerrs {
 			errs++
-			fmt.Printf("%s: error: %s\n", loc.file, m)
+			chkf("%s: error: %s\n", loc.file, m)
 		}
 		// The count is the auditable half of "a few rules cover thousands
 		// of alarms": `naut alarms list` dumps what they became.
-		fmt.Printf("%s: %d alarm definitions\n", loc.file, len(defs))
+		chkinfof("%s: %d alarm definitions\n", loc.file, len(defs))
 	}
 
 	// Substitutes: every rule's value really fits its tag's type (the rules
@@ -1108,14 +1136,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// loaded, so one matching nothing is already an error).
 	for _, m := range proj.CheckSubstitutes(rt) {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, w := range substituteAckWarnings(dir, proj.Substitutes()) {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, w)
+		chkf("%s: warning: %s\n", loc.file, w)
 	}
 	if n := len(proj.Substitutes()); n > 0 {
-		fmt.Printf("%s: %d substitutable inputs\n", loc.file, n)
+		chkinfof("%s: %d substitutable inputs\n", loc.file, n)
 	}
 
 	// Checkout (#719): the sheet's points name tags the project has, a
@@ -1123,13 +1151,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	cerrs, cwarns := proj.CheckCheckout(rt)
 	for _, m := range cerrs {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, m := range cwarns {
-		fmt.Printf("%s: warning: %s\n", loc.file, m)
+		chkf("%s: warning: %s\n", loc.file, m)
 	}
 	if sh := proj.CheckoutSheet(); sh != nil {
-		fmt.Printf("%s: %d checkout points\n", loc.file, len(sh.Points))
+		chkinfof("%s: %d checkout points\n", loc.file, len(sh.Points))
 	}
 
 	// Cameras (#724): each names equipment the plant has, and a camera that
@@ -1144,14 +1172,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	}
 	for _, m := range camErrs {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, m := range camWarns {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, m)
+		chkf("%s: warning: %s\n", loc.file, m)
 	}
 	if n := len(proj.Cameras); n > 0 {
-		fmt.Printf("%s: %d cameras\n", loc.file, n)
+		chkinfof("%s: %d cameras\n", loc.file, n)
 	}
 
 	// Scenes: every *.scene.json at the root really binds struct tags the
@@ -1160,19 +1188,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	reports, serrs, swarns, err := proj.CheckScenes(os.DirFS(dir), rt)
 	if err != nil {
 		errs++
-		fmt.Printf("%s: error: scenes: %s\n", loc.file, err)
+		chkf("%s: error: scenes: %s\n", loc.file, err)
 		return errs, warns
 	}
 	for _, m := range serrs {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, m := range swarns {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, m)
+		chkf("%s: warning: %s\n", loc.file, m)
 	}
 	for _, r := range reports {
-		fmt.Printf("%s: scene %s: %d nodes, %d pipes\n", loc.file, r.File, r.Nodes, r.Pipes)
+		chkinfof("%s: scene %s: %d nodes, %d pipes\n", loc.file, r.File, r.Nodes, r.Pipes)
 	}
 
 	// Screens: every *.mimic.json binds tags the project declares, its
@@ -1183,14 +1211,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	mreports, merrs, mwarns := proj.CheckMimics(os.DirFS(dir), manifestName == project.ManifestName)
 	for _, m := range merrs {
 		errs++
-		fmt.Printf("%s: error: %s\n", loc.file, m)
+		chkf("%s: error: %s\n", loc.file, m)
 	}
 	for _, m := range mwarns {
 		warns++
-		fmt.Printf("%s: warning: %s\n", loc.file, m)
+		chkf("%s: warning: %s\n", loc.file, m)
 	}
 	for _, r := range mreports {
-		fmt.Printf("%s: screen %s: %d equipment, %d pipes\n", loc.file, r.File, r.Equipment, r.Pipes)
+		chkinfof("%s: screen %s: %d equipment, %d pipes\n", loc.file, r.File, r.Equipment, r.Pipes)
 	}
 
 	// The plant model (plant:): its own rules, its tags and devices, the
@@ -1202,18 +1230,18 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if prep, perrs, pwarns := proj.CheckPlant(os.DirFS(dir), rt, eqKeys); proj.Plant != nil {
 		for _, m := range perrs {
 			errs++
-			fmt.Printf("%s: error: %s\n", loc.file, m)
+			chkf("%s: error: %s\n", loc.file, m)
 		}
 		for _, m := range pwarns {
 			warns++
-			fmt.Printf("%s: warning: %s\n", loc.file, m)
+			chkf("%s: warning: %s\n", loc.file, m)
 		}
-		fmt.Printf("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
+		chkinfof("%s: plant: %s, %d %s, %s, %s\n", loc.file, plural(prep.Areas, "area"), prep.Equipment, map[bool]string{true: "piece of equipment", false: "pieces of equipment"}[prep.Equipment == 1], plural(prep.Flows, "flow"), plural(prep.Types, "asset type"))
 	}
 	// The I/O list (io-list:): its rules ran at load (IO001..IO009), so a
 	// project that got here passed them; say what it declared and bound.
 	if set := proj.IOList(); set != nil {
-		fmt.Printf("%s: %s\n", loc.file, ioListSummary(set))
+		chkinfof("%s: %s\n", loc.file, ioListSummary(set))
 	}
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)
@@ -1222,17 +1250,17 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		case errors.As(err, &be):
 			for _, m := range be.Messages {
 				errs++
-				fmt.Printf("%s: error: hmi: %s\n", loc.file, m)
+				chkf("%s: error: hmi: %s\n", loc.file, m)
 			}
 		case err != nil:
 			errs++
-			fmt.Printf("%s: error: hmi: %s\n", loc.file, err)
+			chkf("%s: error: hmi: %s\n", loc.file, err)
 		default:
 			for _, w := range res.Warnings {
 				warns++
-				fmt.Printf("%s: warning: hmi: %s\n", loc.file, w)
+				chkf("%s: warning: hmi: %s\n", loc.file, w)
 			}
-			fmt.Printf("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
+			chkinfof("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
 			if renderScreens {
 				e, w := renderHMI(loc.file, proj, res)
 				errs += e
