@@ -169,7 +169,7 @@ func cmdRun(args []string) error {
 	meta := Meta{
 		Started: time.Now().UTC(), Agent: agent.Name(), Model: *model, K: *k,
 		Conditions: conditions, AgentsMdSHA: sha256Hex(md), NautCommit: gitCommit(root),
-		TimeoutSec: timeout.Seconds(), BudgetUSD: *budget,
+		TimeoutSec: timeout.Seconds(), BudgetUSD: *budget, Auth: authMode(),
 	}
 	for _, t := range tasks {
 		meta.Tasks = append(meta.Tasks, t.ID)
@@ -194,7 +194,7 @@ func cmdRun(args []string) error {
 	logf := func(format string, a ...any) {
 		fmt.Fprintf(os.Stderr, time.Now().Format("15:04:05")+" "+format+"\n", a...)
 	}
-	logf("%d tasks × %v × k=%d with %s %s → %s", len(tasks), conditions, *k, agent.Name(), *model, *out)
+	logf("%d tasks × %v × k=%d with %s %s on %s → %s", len(tasks), conditions, *k, agent.Name(), *model, meta.Auth, *out)
 	_, runErr := Run(ctx, RunConfig{
 		Tasks: tasks, Conditions: conditions, K: *k, Model: *model, Agent: agent,
 		Parallel: *parallel, Timeout: *timeout, BudgetUSD: *budget, AgentsMd: md, ClaudeMd: cm,

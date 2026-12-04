@@ -57,6 +57,7 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "ghs_should_not_pass")
 	t.Setenv("ACTIONS_RUNTIME_TOKEN", "should_not_pass")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-the-cli-needs-this")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-subscription-token")
 
 	out := t.TempDir()
 	nautDir := t.TempDir()
@@ -128,6 +129,9 @@ func TestClaudeAgentWithFakeCLI(t *testing.T) {
 	}
 	if env["ANTHROPIC_API_KEY"] != "sk-ant-the-cli-needs-this" {
 		t.Error("the CLI itself lost its API key")
+	}
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-subscription-token" {
+		t.Error("the CLI lost its subscription token: a run on a setup-token would not authenticate")
 	}
 	if !strings.HasPrefix(env["PATH"], nautDir+string(os.PathListSeparator)) {
 		t.Errorf("PATH does not start with the naut dir: %s", env["PATH"])
@@ -260,9 +264,59 @@ func TestRedactDir(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", key)
 	t.Setenv("GH_TOKEN", "short") // too short to scan for safely
 	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()) // not logged in
 	got := secretsFromEnv()
 	if len(got) != 1 || got[0].name != "ANTHROPIC_API_KEY" {
 		t.Errorf("secretsFromEnv = %v", got)
+	}
+}
+
+// A run with no key uses the subscription Claude Code is logged in to, so
+// that login's tokens are scanned for like any key.
+func TestSubscriptionSecrets(t *testing.T) {
+	for _, k := range secretEnvVars {
+		t.Setenv(k, "")
+	}
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	creds := `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-access-value","refreshToken":"sk-ant-ort01-refresh-value","scopes":["user:inference"]}}`
+	if err := os.WriteFile(filepath.Join(cfg, ".credentials.json"), []byte(creds), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := secretsFromEnv()
+	want := []secret{{"SUBSCRIPTION_ACCESS_TOKEN", "sk-ant-oat01-access-value"}, {"SUBSCRIPTION_REFRESH_TOKEN", "sk-ant-ort01-refresh-value"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("secretsFromEnv = %v, want the subscription's two tokens", got)
+	}
+
+	dir := t.TempDir()
+	leak := filepath.Join(dir, "transcript.jsonl")
+	if err := os.WriteFile(leak, []byte("token sk-ant-oat01-access-value here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := RedactDir(dir, got); err != nil || len(found) != 1 {
+		t.Fatalf("RedactDir = %v, %v; want the transcript found", found, err)
+	}
+	if raw, _ := os.ReadFile(leak); strings.Contains(string(raw), "access-value") {
+		t.Errorf("the access token survived: %s", raw)
+	}
+}
+
+// authMode follows Claude Code's own order, and only an API key is billed
+// per token.
+func TestAuthMode(t *testing.T) {
+	for _, c := range []struct{ key, auth, oauth, want string }{
+		{"", "", "", "subscription"},
+		{"", "", "sk-ant-oat", "oauth-token"},
+		{"", "tok", "sk-ant-oat", "auth-token"},
+		{"sk-ant-api", "tok", "sk-ant-oat", "api-key"},
+	} {
+		t.Setenv("ANTHROPIC_API_KEY", c.key)
+		t.Setenv("ANTHROPIC_AUTH_TOKEN", c.auth)
+		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", c.oauth)
+		if got := authMode(); got != c.want {
+			t.Errorf("authMode with %+v = %q, want %q", c, got, c.want)
+		}
 	}
 }
 
@@ -294,5 +348,17 @@ func TestSealTrial(t *testing.T) {
 	clean := &Record{Task: "b", Run: &AgentRun{Result: "fine"}}
 	if got := sealTrial(cfg, t.TempDir(), clean); got != clean || got.SecretsRedacted != nil {
 		t.Error("a clean trial should come back untouched")
+	}
+}
+
+// A report from a subscription run says its dollars are estimates; an API
+// key run's report does not.
+func TestReportSaysEstimate(t *testing.T) {
+	for auth, want := range map[string]bool{"subscription": true, "oauth-token": true, "api-key": false, "": false} {
+		var b strings.Builder
+		WriteMarkdown(&b, Summary{Meta: Meta{Agent: "claude", Model: "haiku", Auth: auth}}, nil)
+		if got := strings.Contains(b.String(), "list-price estimate"); got != want {
+			t.Errorf("auth %q: estimate note %v, want %v", auth, got, want)
+		}
 	}
 }

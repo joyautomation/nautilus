@@ -47,6 +47,15 @@ defaults), `-agents-md` (default `cmd/naut/templates/AGENTS.md.tmpl`),
 are skipped), `-naut` (default: build `./cmd/naut` into the run directory,
 so the agent and the scorer use the same naut).
 
+**What a run bills to** is whatever `claude` itself would use, in its
+order: `ANTHROPIC_API_KEY` (per token), `ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_OAUTH_TOKEN` (a subscription's `claude setup-token`, passed
+through to the CLI), and with none of them the subscription `claude` is
+logged in to. `meta.json` records which (`auth`), and on a subscription the
+summary says its dollar figures are Claude Code's list-price estimate:
+`-budget` and `-stop-after-usd` still cap that estimate, so they keep
+guarding the run's size.
+
 The **AGENTS.md eval** workflow (`.github/workflows/agents-eval.yml`) runs
 the same thing by hand from the Actions tab (`workflow_dispatch`), with an
 `agents_md_ref` input to evaluate an AGENTS.md on another branch. It skips
@@ -158,8 +167,10 @@ For each task × condition × trial:
 
 ### Keeping the API key in
 
-`claude -p` reads its credential from the environment (`ANTHROPIC_API_KEY`)
-or from an `apiKeyHelper` command in its settings. There is no flag or
+`claude -p` reads its credential from the environment (`ANTHROPIC_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN`), from an `apiKeyHelper` command in its settings,
+or from the subscription it is logged in to (`~/.claude/.credentials.json`
+on Linux). There is no flag or
 stdin path, and a helper would only move the key into a file, which is no
 better. So the key stays an environment variable of the
 `claude` process, and these layers keep it from the agent:
@@ -179,7 +190,11 @@ better. So the key stays an environment variable of the
 3. **Not stored.** Every trial directory (transcript, project copy,
    record) is scanned for the values of `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`,
-   `GITHUB_TOKEN` and `GH_TOKEN` as it is written. A value found is
+   `GITHUB_TOKEN` and `GH_TOKEN`, and for the access and refresh tokens
+   in Claude Code's credentials file, as it is written. (The agent's file
+   tools reach only the project; naut is the one command that takes an
+   outside path, so this scan is what catches a token a naut error might
+   quote.) A value found is
    replaced with `[REDACTED:<NAME>]`, the trial is flagged, and `run` exits
    non-zero. `agents-eval redact <dir>` runs the same scan over a whole
    directory.

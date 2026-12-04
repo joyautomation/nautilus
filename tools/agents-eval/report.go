@@ -127,6 +127,9 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 	fmt.Fprintf(w, "# AGENTS.md eval: %s, %s\n\n", m.Agent, m.Model)
 	fmt.Fprintf(w, "Started %s. k = %d per cell. AGENTS.md sha256 `%.12s`. naut at `%.12s`. Limits per run: %.0f s, $%.2f.\n\n",
 		m.Started.UTC().Format("2006-01-02 15:04 UTC"), m.K, m.AgentsMdSHA, m.NautCommit, m.TimeoutSec, m.BudgetUSD)
+	if m.Auth != "" && m.Auth != "api-key" {
+		fmt.Fprintf(w, "Auth: %s, not billed per token. Every dollar figure is Claude Code's list-price estimate, not a charge.\n\n", m.Auth)
+	}
 	fmt.Fprintln(w, "**Good** = compiles, the required language is a task program, every hidden acceptance test passes, `naut check` prints no warning, and no structure rule is broken. The other columns split that verdict: correct (compiles + language + hidden tests), clean (no warnings), structured (no structure rule broken).")
 	fmt.Fprintln(w)
 

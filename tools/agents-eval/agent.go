@@ -299,16 +299,19 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 // session and minus credentials it has no use for (a CI job's GitHub and
 // Actions tokens), with naut first on PATH.
 //
-// The agent CLI itself needs its API key, so ANTHROPIC_API_KEY stays here;
-// CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 makes Claude Code strip it (and the
-// other Anthropic credentials) from every tool subprocess, so the agent's
-// shell never sees it. Claude Code needs bubblewrap for that, and turns it
-// on by itself under GitHub Actions.
+// The agent CLI itself needs its credential, so ANTHROPIC_API_KEY and
+// CLAUDE_CODE_OAUTH_TOKEN (a subscription's `claude setup-token`) stay here;
+// with neither, the CLI uses the subscription it is logged in to (see
+// authMode). CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 makes Claude Code strip
+// them (and the other Anthropic credentials) from every tool subprocess,
+// so the agent's shell never sees them. Claude Code needs bubblewrap for
+// that, and turns it on by itself under GitHub Actions.
 func agentEnv(nautDir string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
+		case k == "CLAUDE_CODE_OAUTH_TOKEN":
 		case k == "CLAUDECODE", k == "CLAUDE_PID", k == "CLAUDE_EFFORT", k == "AI_AGENT",
 			strings.HasPrefix(k, "CLAUDE_CODE_"):
 			continue
@@ -320,6 +323,23 @@ func agentEnv(nautDir string) []string {
 		env = append(env, kv)
 	}
 	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
+}
+
+// authMode names what the agent CLI bills to, in Claude Code's order:
+// an API key, then an auth token, then a subscription's OAuth token, then
+// the subscription the CLI is logged in to. Only "api-key" is billed per
+// token; on the others a trial's cost is Claude Code's list-price
+// estimate, which the per-trial budget and -stop-after-usd still cap.
+func authMode() string {
+	switch {
+	case os.Getenv("ANTHROPIC_API_KEY") != "":
+		return "api-key"
+	case os.Getenv("ANTHROPIC_AUTH_TOKEN") != "":
+		return "auth-token"
+	case os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "":
+		return "oauth-token"
+	}
+	return "subscription"
 }
 
 func truncate(s string, n int) string {
