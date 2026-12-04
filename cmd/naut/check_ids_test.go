@@ -16,7 +16,7 @@ var updateIDs = flag.Bool("update-ids", false, "rewrite testdata/check-ids.golde
 
 // ioCodes are the I/O list's IDs (design §6). IO010, IO012 and IO020 are
 // the warnings a row's allow: may silence; the rest are errors.
-var ioCodes = []string{"IO001", "IO002", "IO003", "IO004", "IO005", "IO006", "IO008", "IO009", "IO010", "IO012", "IO020", "IO021"}
+var ioCodes = []string{"IO001", "IO002", "IO003", "IO004", "IO005", "IO006", "IO007", "IO008", "IO009", "IO010", "IO012", "IO020", "IO021"}
 
 func allCheckIDs() []string {
 	var out []string
