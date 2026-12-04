@@ -333,7 +333,7 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
-	cmd.Env = agentEnv(req.NautDir, req.Dir)
+	cmd.Env = agentEnv(req.NautDir)
 	cmd.Stdout = out
 	cmd.Stderr = errLog
 	cmd.Stdin = nil
@@ -369,7 +369,7 @@ func runProcess(ctx context.Context, bin string, args []string, req AgentRequest
 // them (and the other Anthropic credentials) from every tool subprocess,
 // so the agent's shell never sees them. Claude Code needs bubblewrap for
 // that, and turns it on by itself under GitHub Actions.
-func agentEnv(nautDir, project string) []string {
+func agentEnv(nautDir string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
@@ -387,9 +387,7 @@ func agentEnv(nautDir, project string) []string {
 	}
 	// No auto-memory either: a trial would write notes under the
 	// developer's ~/.claude and the next trial could read them.
-	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
-		// The one directory the confined rm and mv may touch.
-		confinedRoot+"="+project)
+	return append(env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 }
 
 // authMode names what the agent CLI bills to, in Claude Code's order:
