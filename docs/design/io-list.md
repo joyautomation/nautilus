@@ -615,6 +615,32 @@ Each slice is one PR off main, landed before the next is branched.
    context-map row for `internal/assetpages` taking signals.
    `naut io render` prints a row's redundancy takeover-hold beside its
    `fail:` (§5); left out of 1b (naut-lead, 2026-12-04).
+   Split into three PRs (naut-lead, 2026-12-04): **3a** rows bound
+   elsewhere and the takeover hold in render; **3b** Logix rack rows and
+   IO009's target half (Fable reviews it); **3c** signal-only asset pages
+   and `naut checkout init` from the list. As built in 3a:
+   - The manifest hands `iobind` each `at: X.PATH` resolved (`Env.Member`):
+     what X is, the member's path, the tag a program reads it by and the
+     one it writes it through, its type and the driver behind it. A
+     `devices:` point is read by its member and, when writable, written
+     through its command (`DevicePoints.Command`, so members mode gives
+     `Cmd.<point>`); a point the master owns is not writable. A wiring
+     `from:` is read, `to:` written, `both:` either. Memory, expr and
+     retained members and a profile's derived points are IO003, not field
+     I/O.
+   - The kind comes from the member when the row gives none: an output
+     when the point is written, else an input; DI/DO when it is BOOL. A
+     writable point's read-back is its command's signal, so two rows on one
+     point or member are IO004 (naut-lead ruling 5).
+   - What binds the point scales it: `raw:`, `scale:` and `offset:` on such
+     a row are IO006, and `range:` alone is the engineering range. A
+     `tag:` may be the dotted member path, on this row only.
+   - `fail:` is held to the driver behind the device or the wiring, with
+     bindings on or off, since the list does not bind it (ruling 2).
+   - `naut io render` lists the rows bound elsewhere and what binds them,
+     and prints an output's `redundancy.takeover-hold.safe` beside its
+     `fail:`, on a row with either. `naut check`'s line counts the rows
+     bound elsewhere.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;

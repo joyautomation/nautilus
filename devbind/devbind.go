@@ -621,6 +621,10 @@ type DevicePoints struct {
 	// Members is device-commands: members: a writable point's command is the
 	// device's member Cmd.<point>, not a command tag.
 	Members bool
+	// Protocol is the profile's protocol (modbus, opcua): the driver that
+	// polls the device, which an I/O list row on one of its points names
+	// for what a fail: is against.
+	Protocol string
 }
 
 // Command is the tag a writable point is commanded through: the command tag
@@ -656,7 +660,7 @@ func (s *Set) DevicePoints() []DevicePoints {
 				alarms[strings.ToLower(a.Point)] = true
 			}
 		}
-		out = append(out, DevicePoints{Device: d.Name, Title: d.prof.Title, Desc: d.Desc, Points: pts, Derived: d.derived, Alarms: alarms, Members: s.members})
+		out = append(out, DevicePoints{Device: d.Name, Title: d.prof.Title, Desc: d.Desc, Points: pts, Derived: d.derived, Alarms: alarms, Members: s.members, Protocol: d.prof.Protocol})
 	}
 	return out
 }

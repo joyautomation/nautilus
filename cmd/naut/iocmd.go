@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/iobind"
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/modbus/codegen"
 	"github.com/joyautomation/nautilus/wirebind"
@@ -75,7 +76,11 @@ func ioMain(args []string, stdout, stderr io.Writer) int {
 	if *mod != "" {
 		return renderModbus(set, mm, *mod, *out, stdout, stderr)
 	}
-	renderIOList(stdout, set, mm)
+	var hold map[string]any
+	if m.Redundancy != nil && m.Redundancy.TakeoverHold != nil {
+		hold = m.Redundancy.TakeoverHold.Safe
+	}
+	renderIOList(stdout, set, mm, hold)
 	return 0
 }
 
@@ -145,7 +150,10 @@ func renderModbus(set *iobind.Set, mm modbus.Manifest, modules, out string, stdo
 	return 0
 }
 
-func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest) {
+// renderIOList prints what the list derives. hold is
+// redundancy.takeover-hold.safe, by tag: an output's takeover value,
+// printed beside its fail: since neither implies the other (§5).
+func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest, hold map[string]any) {
 	f := set.File
 	signals := 0
 	for _, s := range f.Signals {
@@ -184,36 +192,78 @@ func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest) {
 		}
 	}
 
+	var elsewhere []string
+	for i, s := range f.Signals {
+		if b := set.BoundBy(i); b != nil {
+			elsewhere = append(elsewhere, fmt.Sprintf("  %s\t%s\t%s\tbound by the %s", s.Signal, set.TagOf(i), set.Kind(i), b.What))
+		}
+	}
+	if len(elsewhere) > 0 {
+		fmt.Fprintf(w, "\nbound elsewhere (listed and checked, no binding added):\n")
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		for _, l := range elsewhere {
+			fmt.Fprintln(tw, l)
+		}
+		tw.Flush()
+	}
+
 	var fails []string
 	for i, s := range f.Signals {
-		if s.Fail == nil {
+		tag := set.TagOf(i)
+		safe, held := takeoverSafe(hold, tag)
+		held = held && (set.Kind(i) == iolist.DO || set.Kind(i) == iolist.AO)
+		if (s.Fail == nil && !held) || tag == "" {
 			continue
 		}
-		c := set.FailCase(i)
-		by := "bindings off"
-		if c.Driver != "" {
-			by = driverOf(set, f.Modules[s.Module].ID)
+		fail := "fail: none\t"
+		if s.Fail != nil {
+			c := set.FailCase(i)
+			by := "bindings off"
+			switch {
+			case set.BoundBy(i) != nil && c.Driver != "":
+				by = c.Driver + ", " + set.BoundBy(i).What
+			case set.BoundBy(i) != nil:
+				by = set.BoundBy(i).What
+			case c.Driver != "":
+				by = driverOf(set, f.Modules[s.Module].ID)
+			}
+			verdict := "recorded, not enforced (" + by + ")"
+			switch v, why := iobind.FailVerdict(c); v {
+			case iobind.Enforced:
+				verdict = "enforced by " + c.Driver
+			case iobind.Contradicted:
+				verdict = "contradicted: " + why
+			}
+			if where := s.Allow["IO020"]; where != "" {
+				verdict += "; where: " + where
+			}
+			fail = fmt.Sprintf("fail: %v\t%s", s.Fail, verdict)
 		}
-		verdict := "recorded, not enforced (" + by + ")"
-		switch v, why := iobind.FailVerdict(c); v {
-		case iobind.Enforced:
-			verdict = "enforced by " + c.Driver
-		case iobind.Contradicted:
-			verdict = "contradicted: " + why
+		line := fmt.Sprintf("  %s\t%s\t%s\t", s.Signal, tag, fail)
+		if held {
+			line += fmt.Sprintf("takeover hold: %v", safe)
 		}
-		if where := s.Allow["IO020"]; where != "" {
-			verdict += "; where: " + where
-		}
-		fails = append(fails, fmt.Sprintf("  %s\t%s\tfail: %v\t%s", s.Signal, set.TagOf(i), s.Fail, verdict))
+		fails = append(fails, line)
 	}
 	if len(fails) > 0 {
-		fmt.Fprintf(w, "\nfail-state:\n")
+		fmt.Fprintf(w, "\nfail-state (fail: is on loss of the I/O, takeover hold on a redundancy takeover; neither implies the other):\n")
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		for _, l := range fails {
 			fmt.Fprintln(tw, l)
 		}
 		tw.Flush()
 	}
+}
+
+// takeoverSafe is tag's redundancy.takeover-hold.safe value, matched as
+// the tag store matches names.
+func takeoverSafe(hold map[string]any, tag string) (any, bool) {
+	for k, v := range hold {
+		if ir.SameName(k, tag) {
+			return v, true
+		}
+	}
+	return nil, false
 }
 
 func driverOf(set *iobind.Set, module string) string {
@@ -252,8 +302,12 @@ func bindingNotes(b modbus.TagBinding) string {
 // ioListSummary is naut check's line for the I/O list (design §3.5).
 func ioListSummary(set *iobind.Set) string {
 	n := len(set.Tags)
+	elsewhere := ""
+	if k := set.BoundElsewhere(); k > 0 {
+		elsewhere = fmt.Sprintf("; %s bound elsewhere, checked", plural(k, "signal"))
+	}
 	if !set.Bind {
-		return fmt.Sprintf("io list: bindings off, %s declared (inputs as state), none bound", plural(n, "signal"))
+		return fmt.Sprintf("io list: bindings off, %s declared (inputs as state), none bound%s", plural(n, "signal"), elsewhere)
 	}
 	mods := 0
 	for _, d := range set.Drivers {
@@ -261,7 +315,7 @@ func ioListSummary(set *iobind.Set) string {
 			mods++
 		}
 	}
-	return fmt.Sprintf("io list: %s declared and bound on %s", plural(n, "signal"), plural(mods, "module"))
+	return fmt.Sprintf("io list: %s declared and bound on %s%s", plural(n, "signal"), plural(mods, "module"), elsewhere)
 }
 
 // ioDiag is one I/O list problem as naut check prints it: at its io.yaml

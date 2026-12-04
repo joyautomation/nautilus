@@ -175,6 +175,13 @@ func TestCheckRules(t *testing.T) {
 		{"allow null word", "  - { signal: A.B, at: RIO.DI3, allow: { IO010: null } }", "allow: IO010 needs a reason"},
 		{"allow no value", "  - { signal: A.B, at: RIO.DI3, allow: { IO012: } }", "allow: IO012 needs a reason"},
 		{"allow list reason", "  - { signal: A.B, at: RIO.DI3, allow: { IO020: [a, b] } }", "allow: IO020 needs a reason"},
+		{"dotted tag on a channel", "  - { signal: A.B, at: RIO.DI2, tag: VFD1.Run }", `tag "VFD1.Run" is a letter`},
+		{"columns elsewhere", "  - { signal: A.B, at: VFD1.Speed, table: holding, address: 3 }", "signal A.B: address, table on a row bound elsewhere: VFD1.Speed binds the point with its own address"},
+		{"scale elsewhere", "  - { signal: A.B, at: VFD1.Speed, scale: 2 }", "IO006: signal A.B: raw, scale and offset scale a raw value, and VFD1.Speed is scaled by what binds it"},
+		{"range on a bit elsewhere", "  - { signal: A.B, kind: DI, at: VFD1.Run, range: [0, 1] }", "IO006: signal A.B: range: is an analog value's, and a DI is a bit"},
+		{"type elsewhere", "  - { signal: A.B, kind: DI, at: VFD1.Run, type: INT }", "IO003: signal A.B: type INT, and a DI is BOOL"},
+		{"fail elsewhere", "  - { signal: A.B, kind: DO, at: VFD1.Run, fail: 3 }", "fail: on a DO is off, on or hold"},
+		{"allow elsewhere", "  - { signal: A.B, at: VFD1.Run, allow: { IO004: x } }", "allow: IO004: only a warning is silenced"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, got := decodeCheck(t, mods+"signals:\n"+c.rows+"\n")
@@ -182,6 +189,19 @@ func TestCheckRules(t *testing.T) {
 				t.Fatalf("got\n%s\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A row bound elsewhere may give range: alone (the engineering range, for
+// checkout) and a dotted tag: (the member a program reads), and leaves its
+// address and scaling to what binds it.
+func TestCheckElsewhereRow(t *testing.T) {
+	f, got := decodeCheck(t, mods+"signals:\n  - { signal: A.B, at: VFD1.Speed, tag: VFD1.Speed, range: [0, 60], unit: Hz, fail: hold, kind: AO }\n")
+	if got != "" {
+		t.Fatal(got)
+	}
+	if s := f.Signals[0]; !s.Elsewhere || s.Module != -1 || s.Range == nil {
+		t.Errorf("%+v", s)
 	}
 }
 

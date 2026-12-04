@@ -139,9 +139,6 @@ func TestResolveRules(t *testing.T) {
 	}{
 		{"no plant", "  - { signal: A.B, at: RIO.DI0 }", func(e *Env) { e.Plant = nil }, "IO001: signal A.B: the manifest names no plant:"},
 		{"not in plant", "  - { signal: Tank9.Hi, at: RIO.DI0 }", nil, "IO001: signal Tank9.Hi: Tank9 is not an equipment id in the plant"},
-		{"bound elsewhere", "  - { signal: P101.Speed, at: Pump.Speed }", func(e *Env) {
-			e.Elsewhere = func(x string) (string, bool) { return "devices: row Pump", strings.EqualFold(x, "Pump") }
-		}, "io.yaml:11: signal P101.Speed: at: Pump.Speed is a point of the devices: row Pump, and rows bound elsewhere arrive in slice 3 of #1706: remove this row for now"},
 		{"nowhere", "  - { signal: P101.Speed, at: Nope.Speed }", nil, "IO002: signal P101.Speed: at: Nope.Speed: Nope is no module, devices: row or wiring instance"},
 		{"declared elsewhere", "  - { signal: P101.Run, at: RIO.DI0 }", func(e *Env) { e.Declared = map[string]string{"P101_RUN": "tags:"} }, "IO005: signal P101.Run declares the tag P101_Run, which tags: declares too"},
 		{"declared twice", "  - { signal: P101.Run, at: RIO.DI0 }\n  - { signal: P101.Other, tag: p101_run, at: RIO.DI1 }", nil, "IO005: signal P101.Other declares the tag p101_run, which signal P101.Run (line 11) declares too"},

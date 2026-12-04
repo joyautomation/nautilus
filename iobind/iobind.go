@@ -56,6 +56,39 @@ type Env struct {
 	// FieldDrivers are the types of the drivers the project configures
 	// other than memory, for IO009.
 	FieldDrivers []string
+	// Member resolves a row bound elsewhere, at: X.PATH (§3.3): ok is
+	// false when X is no devices: row or wiring instance; a Bound with no
+	// Member when X has no member at PATH.
+	Member func(x, path string) (b Bound, ok bool)
+}
+
+// Bound is a point of a devices: row or a member of a wiring instance, as
+// a row bound elsewhere sees it (§3.3). What binds it keeps the binding:
+// the row lists the signal and is held to the member.
+type Bound struct {
+	// What X is: "devices: row P101", "wiring instance Line1".
+	What string
+	// Member is the member's full path as declared (P101.Speed); "" when
+	// X has none at the path.
+	Member string
+	// Read is the tag a program reads the point by (the member, or a
+	// writable point's read-back); "" when nothing is read from the field
+	// (a wiring to: member).
+	Read string
+	// Command is the tag a program writes the point through: a device's
+	// command tag (P101_Speed, or P101.Cmd.Speed in members mode), a wiring
+	// to: or both: member; "" when the point is not written.
+	Command string
+	// Type is the member's IEC type; "" when it is not elementary.
+	Type string
+	// Driver is the type of the driver behind it (modbus, opcua, ...), for
+	// what fail: is against.
+	Driver string
+	// NotIO says why the member is not field I/O (a memory or expr member,
+	// a derived point); "" for a point or a from/to/both member.
+	NotIO string
+	// Members are X's member paths, for a did-you-mean.
+	Members []string
 }
 
 // Tag is a tag a row declares.
@@ -80,7 +113,19 @@ type Set struct {
 	tag []string
 	// at is each tagged row's place on its module, by signal index.
 	at []place
+	// kind is each tagged row's kind, by signal index: the channel's, the
+	// row's, or for a row bound elsewhere the member's.
+	kind []string
+	// bound is what binds each row bound elsewhere, by signal index; nil
+	// on every other row.
+	bound []*Bound
 }
+
+// Kind is row i's kind (DI, DO, AI, AO), "" on a spare or a refused row.
+func (s *Set) Kind(i int) string { return s.kind[i] }
+
+// BoundBy is what binds row i when it is bound elsewhere (§3.3), else nil.
+func (s *Set) BoundBy(i int) *Bound { return s.bound[i] }
 
 // place is where a row lands on its module: the table, the first
 // address, the format and its width in registers (1 on a bit table).
@@ -123,13 +168,16 @@ func (s *Set) Signalled() map[string]bool {
 }
 
 // Resolve derives a checked list's tags and holds it to what only the
-// project can say: IO001 (the plant), IO002 (a row on no module), IO003
-// (kind and type against the driver's columns), IO005 (a tag declared
-// twice), IO006 (an analog with no scaling form), IO008 (a module's id and
-// driver) and IO009 (bindings off in a field build). Rows bound elsewhere
-// arrive in slice 3 and are refused, naming the row and the column.
+// project can say: IO001 (the plant), IO002 (a row on no module or
+// member), IO003 (kind and type against the driver's columns or the
+// member), IO004 (two rows on one member), IO005 (a tag declared twice),
+// IO006 (an analog with no scaling form), IO007 (a row bound elsewhere
+// whose tag: is not the member's), IO008 (a module's id and driver) and
+// IO009 (bindings off in a field build). A row bound elsewhere declares no
+// tag and adds no binding (§3.3).
 func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
-	r := &resolver{f: f, env: env, set: &Set{File: f, Bind: env.Bind, Drivers: make([]string, len(f.Modules)), tag: make([]string, len(f.Signals)), at: make([]place, len(f.Signals))}}
+	n := len(f.Signals)
+	r := &resolver{f: f, env: env, set: &Set{File: f, Bind: env.Bind, Drivers: make([]string, len(f.Modules)), tag: make([]string, n), at: make([]place, n), kind: make([]string, n), bound: make([]*Bound, n)}}
 	if !env.Bind && len(env.FieldDrivers) > 0 {
 		types := append([]string(nil), env.FieldDrivers...)
 		sort.Strings(types)
@@ -139,9 +187,24 @@ func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
 		r.module(i)
 	}
 	seen := map[string]int{}
+	onMember := map[string]int{}
 	for i := range f.Signals {
 		s := &f.Signals[i]
 		if s.Spare {
+			continue
+		}
+		if s.Elsewhere {
+			b, ok := r.elsewhere(s, i)
+			if !ok {
+				continue
+			}
+			key := ir.NameKey(b.Member)
+			if prev, dup := onMember[key]; dup {
+				o := &f.Signals[prev]
+				r.add(s.Line, "IO004", "signal %s and signal %s (line %d) are both on %s: a signal is one row, and a writable point's read-back is its command's signal, not a second one", s.Signal, o.Signal, o.Line, b.Member)
+				continue
+			}
+			onMember[key] = i
 			continue
 		}
 		t, ok := r.signal(s)
@@ -284,26 +347,21 @@ func (r *resolver) groupCols(m *iolist.Module, g *iolist.Group) {
 	}
 }
 
-func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
-	ok := true
+// inPlant is IO001: the signal's equipment is a plant id.
+func (r *resolver) inPlant(s *iolist.Signal) bool {
 	if r.env.Plant == nil {
 		r.add(s.Line, "IO001", "signal %s: the manifest names no plant:, and every signal hangs off a plant.yaml equipment id", s.Signal)
-		ok = false
-	} else if !r.env.Plant(s.Equipment()) {
+		return false
+	}
+	if !r.env.Plant(s.Equipment()) {
 		r.add(s.Line, "IO001", "signal %s: %s is not an equipment id in the plant", s.Signal, s.Equipment())
-		ok = false
+		return false
 	}
-	if s.Elsewhere {
-		x, _, _ := strings.Cut(s.At, ".")
-		if r.env.Elsewhere != nil {
-			if what, found := r.env.Elsewhere(x); found {
-				r.add(s.Line, "", "signal %s: at: %s is a point of the %s, and rows bound elsewhere arrive in slice 3 of #1706: remove this row for now (its at: names %s)", s.Signal, s.At, what, x)
-				return Tag{}, false
-			}
-		}
-		r.add(s.Line, "IO002", "signal %s: at: %s: %s is no module, devices: row or wiring instance", s.Signal, s.At, x)
-		return Tag{}, false
-	}
+	return true
+}
+
+func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
+	ok := r.inPlant(s)
 	if s.Module < 0 {
 		return Tag{}, false // iolist reported it
 	}
@@ -316,6 +374,7 @@ func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
 		return Tag{}, false
 	}
 	r.set.at[r.index(s)] = r.place(s, kind)
+	r.set.kind[r.index(s)] = kind
 	t := Tag{Name: s.Tag, Type: typ, Unit: s.Unit, Desc: s.Desc, Init: s.Init, Signal: s.Signal, Line: s.Line}
 	if t.Name == "" {
 		t.Name = s.Equipment() + "_" + s.Name()

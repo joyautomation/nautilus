@@ -81,6 +81,8 @@ declares it in `tags:`.
   rows bind writable, with read-back.
 - An analog gives `range:` with a raw range (on the row or its group), or
   `scale:`/`offset:` for a register already in engineering units. Not both.
+- `at:` may name a point of a `devices:` row or a member of a wiring
+  instance instead of a module (see below).
 - `doc:` says where the row was read; `unverified: true` marks one that was
   not found in a document. `instrument:` is the ISA tag number.
 - `monitor: true` marks an input only people read. `spare: true` marks a
@@ -88,6 +90,36 @@ declares it in `tags:`.
 
 Every number in the file is decimal: YAML reads `010` as 8, so a leading
 zero, `0x`, `0o`, `0b` or `_` is refused.
+
+## Rows bound elsewhere
+
+A signal a `devices:` row or a wiring instance already binds is listed with
+`at:` naming its point or member, so the list stays the one table of the
+station's signals:
+
+```yaml
+- { signal: P101.Speed, at: P101.Reference1, range: [0, 60], unit: Hz, doc: "IO-02 sh.1" }
+- { signal: Line1.Running, at: Line1.Motor.Running }
+```
+
+- The device or the wiring keeps its binding. The row declares no tag and
+  adds no binding; it is listed for people, checkout and the documents.
+- The tag is the one a program uses. An input reads the member
+  (`P101.Current`). An output writes the point's command tag (`P101_Reference1`,
+  or `P101.Cmd.Reference1` with `device-commands: members`), or the wiring
+  `to:`/`both:` member. `tag:` may repeat that name, and any other is IO007.
+- The kind comes from the member when the row gives none: an output when the
+  point is written, else an input, and a DI or DO when it is BOOL. A writable
+  point's read-back is the same signal as its command, so a second row on
+  the point is IO004.
+- `naut check` holds the row to the member: it must exist (IO002), be read
+  for an input and written for an output, and have the row's `type:`
+  (IO003). A `memory:` or `expr:` member, or a profile's derived point, is
+  not field I/O.
+- What binds the point scales it, so the row gives no `raw:`, `scale:` or
+  `offset:` (IO006). `range:` alone records the engineering range.
+- A `fail:` on such a row is held to the driver behind the device or the
+  wiring, with bindings on or off.
 
 ## Bench and field
 
@@ -130,11 +162,12 @@ and IO012 may also be listed in `check.disable`.
 | ID | Kind | Rule |
 |---|---|---|
 | IO001 | error | the signal's equipment is not a plant id, or the manifest names no `plant:` |
-| IO002 | error | `at:` names no module or channel |
-| IO003 | error | the kind or type does not fit the channel or the register; a networked row with no `kind:`; a number not in decimal |
-| IO004 | error | two rows on one register or bit of a module where either writes; one channel used twice |
+| IO002 | error | `at:` names no module, channel, device point or wiring member |
+| IO003 | error | the kind or type does not fit the channel, the register or the member; a networked row with no `kind:`; a number not in decimal |
+| IO004 | error | two rows on one register or bit of a module where either writes; one channel, device point or wiring member used twice |
 | IO005 | error | a tag declared twice |
-| IO006 | error | an analog with no scaling form, or with two; `scale: 0` |
+| IO006 | error | an analog with no scaling form, or with two; `scale: 0`; `raw:`, `scale:` or `offset:` on a row bound elsewhere |
+| IO007 | error | a row bound elsewhere whose `tag:` is not the name a program uses for the member |
 | IO008 | error | a module key the driver does not take; a module id that is also a device or wiring instance; a driver that does not resolve |
 | IO009 | error | `bind: false` in a build with a field driver |
 | IO010 | warning | a wired input that nothing reads: no program, alarm, screen or asset type names it. Networked devices' inputs are telemetry and do not count |
@@ -154,8 +187,11 @@ naut modbus serve --manifest /tmp/modbus.yaml --values seed.json
 ```
 
 `naut io render` prints the tag each row declares and its role, each
-module's source and the binding each row adds, and for each `fail:`
-whether anything enforces it. Nothing is written to the project: the tags and
+module's source and the binding each row adds, the rows bound elsewhere and
+what binds them, and for each `fail:` whether anything enforces it. Beside
+it is an output's `redundancy.takeover-hold.safe` value: that is what the
+output gets during a redundancy takeover, `fail:` is what it does when its I/O
+is lost, and neither implies the other. Nothing is written to the project: the tags and
 bindings are derived at load, every time. `-modbus` writes the named modules
 (`RIO`, `RIO,P101`, or `all`) as one Modbus manifest, for `naut modbus
 serve` to stand in for the devices.
@@ -166,7 +202,6 @@ An edit to `io.yaml` is applied by a restart, not by a live I/O apply.
 
 - A row cannot bind a member of a struct tag. Write each signal as its own
   tag, or use [struct wiring](/guides/struct-wiring/) for a struct.
-- A row on a `devices:` row or a wiring instance (`at: P101.Speed`), vendor
-  rack cards with aliases, and `naut checkout init` from the list come in a
-  later release.
+- Vendor rack cards with aliases, and `naut checkout init` from the list,
+  come in a later release.
 - Modules on drivers other than Modbus, and a CSV round trip, come later.

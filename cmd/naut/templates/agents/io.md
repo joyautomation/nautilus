@@ -41,8 +41,12 @@ signals:
   only with `allow: { IO020: "<where it is enforced>" }` once you know.
 - An input only people read (a screen, a historian) gets `monitor: true`; a
   channel nothing uses is a `spare`.
-- A row binds a plain tag. It cannot bind a member of a struct tag yet, and a
-  row on a `devices:` row or a wiring instance comes later: write the signal
-  as its own tag for now.
+- A signal a `devices:` row or a wiring instance already binds is listed
+  with `at:` naming its point or member (`at: P101.Reference1`). The row adds
+  no tag and no binding, and gives no `raw:`/`scale:`/`offset:`. Programs
+  read the member (`P101.Current`) and write the point's command tag
+  (`P101_Reference1`); give `kind:` only when it differs from the member.
+- A row cannot bind a member of a struct tag in `tags:`: write the signal as
+  its own tag.
 - `naut io render` prints the tags and bindings the list derives; `naut
   check` holds it to the IO rules.

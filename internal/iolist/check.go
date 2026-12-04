@@ -126,9 +126,14 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 			c.add(s.Line, "", "%s: a signal is <equipment>.<name>, each a letter, then letters, digits and underscores", who)
 		}
 	}
-	if s.Tag != "" && !identRe.MatchString(s.Tag) {
+	// A tag is an identifier; on a row bound elsewhere it may be the
+	// member path a program reads (P101.Speed, §2), known once at: is.
+	defer func() {
+		if s.Tag == "" || identRe.MatchString(s.Tag) || (s.Elsewhere && memberPath(s.Tag)) {
+			return
+		}
 		c.add(s.Line, "", "%s: tag %q is a letter, then letters, digits and underscores", who, s.Tag)
-	}
+	}()
 	if s.At == "" {
 		c.add(s.Line, "IO002", "%s needs at: (MODULE.CH, a networked MODULE, or a device's point)", who)
 		return
@@ -140,11 +145,14 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 			c.add(s.Line, "IO002", "%s: at: %s names no module%s", who, s.At, c.nearModule(modName))
 			return
 		}
-		// X.POINT: a devices: row or a wiring instance; the manifest says.
+		// X.POINT: a devices: row or a wiring instance; the manifest says
+		// which, and holds the row to the member (§3.3).
 		s.Elsewhere = true
 		if s.Spare {
 			c.add(s.Line, "IO002", "%s: a spare is a module's channel, and %s names no module%s", who, modName, c.nearModule(modName))
+			return
 		}
+		c.elsewhere(s)
 		return
 	}
 	s.Module = mi
@@ -206,6 +214,16 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 	c.scaling(s, g.Kind, g)
 	c.fail(s, g.Kind)
 	c.allow(s)
+}
+
+// memberPath says p is identifiers joined by dots.
+func memberPath(p string) bool {
+	for _, part := range strings.Split(p, ".") {
+		if !identRe.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 // signalTypes are the IEC elementary types a field signal may be.
@@ -273,13 +291,48 @@ func (c *checker) scaling(s *Signal, kind string, g *Group) {
 	}
 }
 
+// elsewhere holds a row bound elsewhere (§3.3) to what the list alone can
+// say. What binds it keeps its own address and scaling, so the row gives
+// neither; range: alone is kept as the engineering range (checkout's
+// expected readings). Its kind may come from the member, so the manifest
+// checks fail: against the kind it derives (FailFits).
+func (c *checker) elsewhere(s *Signal) {
+	who := c.name(s)
+	if len(s.Cols) > 0 {
+		cols := make([]string, 0, len(s.Cols))
+		for col := range s.Cols {
+			cols = append(cols, col)
+		}
+		sort.Strings(cols)
+		c.add(s.Line, "", "%s: %s on a row bound elsewhere: %s binds the point with its own address, so the row gives none", who, strings.Join(cols, ", "), s.At)
+	}
+	c.typeFits(s, s.Kind)
+	switch {
+	case s.Raw != nil || s.Scale != nil || s.Offset != nil:
+		c.add(s.Line, "IO006", "%s: raw, scale and offset scale a raw value, and %s is scaled by what binds it (its devices: row or wiring): give range: alone, as the engineering range, or nothing", who, s.At)
+	case s.Range != nil && (s.Kind == DI || s.Kind == DO):
+		c.add(s.Line, "IO006", "%s: range: is an analog value's, and %s %s is a bit", who, an(s.Kind), s.Kind)
+	case s.Range != nil && s.Range.Lo == s.Range.Hi:
+		c.add(s.Line, "IO006", "%s: range [%g, %g] is no range", who, s.Range.Lo, s.Range.Hi)
+	}
+	c.fail(s, s.Kind)
+	c.allow(s)
+}
+
 // fail holds a fail: value to its kind (§5). Whether it is enforced is
 // the driver's to say.
 func (c *checker) fail(s *Signal, kind string) {
-	if s.Fail == nil || kind == "" {
-		return
+	if msg := FailFits(s, kind); msg != "" {
+		c.add(s.Line, "", "%s: %s", c.name(s), msg)
 	}
-	who := c.name(s)
+}
+
+// FailFits says what is wrong with a row's fail: for kind, "" when nothing
+// is (or the row has no fail:, or the kind is not known yet).
+func FailFits(s *Signal, kind string) string {
+	if s.Fail == nil || kind == "" {
+		return ""
+	}
 	str, isStr := s.Fail.(string)
 	_, isBool := s.Fail.(bool)
 	isNum := false
@@ -290,21 +343,22 @@ func (c *checker) fail(s *Signal, kind string) {
 	switch kind {
 	case DO:
 		if !isStr || (str != "off" && str != "on" && str != "hold") {
-			c.add(s.Line, "", "%s: fail: on a DO is off, on or hold", who)
+			return "fail: on a DO is off, on or hold"
 		}
 	case AO:
 		if !(isNum || (isStr && str == "hold")) {
-			c.add(s.Line, "", "%s: fail: on an AO is hold or a value", who)
+			return "fail: on an AO is hold or a value"
 		}
 	case DI:
 		if !isBool {
-			c.add(s.Line, "", "%s: fail: on a DI is the value the program should see, true or false", who)
+			return "fail: on a DI is the value the program should see, true or false"
 		}
 	case AI:
 		if !isNum {
-			c.add(s.Line, "", "%s: fail: on an AI is the value the program should see, a number", who)
+			return "fail: on an AI is the value the program should see, a number"
 		}
 	}
+	return ""
 }
 
 func (c *checker) allow(s *Signal) {
