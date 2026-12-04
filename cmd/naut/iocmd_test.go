@@ -133,3 +133,15 @@ func TestIOListSummary(t *testing.T) {
 		}
 	}
 }
+
+// naut hmi scheme reads the plant as naut check does: equipment the I/O
+// list gives signals is no error for having neither tag nor device.
+func TestSchemeAcceptsSignalOnlyEquipment(t *testing.T) {
+	dir := ioTestProject(t, "io-list: io.yaml\n")
+	if err := os.WriteFile(filepath.Join(dir, "plant.yaml"), []byte("areas: [{ id: Station }]\nequipment:\n  - { id: WetWell, area: Station }\n  - { id: P101, area: Station }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runHMIScheme([]string{dir}); code != 0 {
+		t.Fatalf("naut hmi scheme exited %d on a plant of signal-only equipment", code)
+	}
+}

@@ -185,6 +185,14 @@ func TestIOListLoadRefusals(t *testing.T) {
 			"io.yaml:12: IO001: signal WetWell.Level: the manifest names no plant:"},
 		{"tag declared twice", base + "tags:\n  - { name: lshh101, role: input, type: BOOL }\n", ioList("192.0.2.1"), nil,
 			"io.yaml:13: IO005: signal WetWell.HiHi declares the tag LSHH101, which tags: (or a tag file) declares too"},
+		{"bad type", base, strings.Replace(ioList("192.0.2.1"), "kind: AO, at: P101", "kind: AO, type: FLOAT, at: P101", 1), nil,
+			"io.yaml:16: IO003: signal P101.SpeedCmd: type FLOAT is not an IEC elementary type a signal can have"},
+		{"DI type", base, strings.Replace(ioList("192.0.2.1"), "tag: LSHH101, at: RIO.DI0", "tag: LSHH101, at: RIO.DI0, type: INT", 1), nil,
+			"io.yaml:13: IO003: signal WetWell.HiHi: type INT, and a DI is BOOL"},
+		{"write overlaps a read", base, strings.Replace(ioList("192.0.2.1"), "address: 2101", "address: 2000", 1), nil,
+			"io.yaml:16: IO004: signal P101.SpeedCmd and signal P101.Running (line 15) are both on P101 holding 2000"},
+		{"two modbus drivers", strings.Replace(base, "drivers: [{ type: modbus, scan-rate: 20ms }]", "drivers: [{ type: modbus, name: a }, { type: modbus, name: b }]", 1), ioList("192.0.2.1"), nil,
+			"module RIO names driver: modbus, and the project has more than one modbus driver"},
 		{"unknown column", base, strings.Replace(ioList("192.0.2.1"), "address: 2000", "adress: 2000", 1), nil,
 			`io.yaml:15: signal P101.Running: unknown key "adress" (did you mean address?)`},
 		{"module on a device a wiring instance polls", base + pumpWiring + "instances:\n  - { name: Pump1, type: Pump, params: { endpoint: \"192.0.2.1\", unit-id: 3 } }\n", ioList("192.0.2.1"),
@@ -201,6 +209,30 @@ func TestIOListLoadRefusals(t *testing.T) {
 				t.Fatalf("got %v\nwant %q", err, c.want)
 			}
 		})
+	}
+}
+
+// An unscaled integer row is declared with its integer type and starts
+// at an integer zero, bound or not.
+func TestIOListIntegerRow(t *testing.T) {
+	list := ioList("192.0.2.1") + "  - { signal: P101.Status, kind: AI, at: P101, table: holding, address: 2003, format: uint16 }\n"
+	for _, manifest := range []string{ioManifest, strings.Replace(strings.Replace(ioManifest, "io-list: io.yaml", "io-list: { file: io.yaml, bind: false }", 1), "drivers: [{ type: modbus, scan-rate: 20ms }]\n", "", 1)} {
+		proj, err := Load(ioProject(manifest, list), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range proj.Runtime.Tags {
+			if d.Name == "P101_Status" {
+				found = true
+				if d.Type != "UINT" || d.Init != 0 {
+					t.Errorf("P101_Status: type %q, init %#v", d.Type, d.Init)
+				}
+			}
+		}
+		if !found {
+			t.Error("P101_Status is not declared")
+		}
 	}
 }
 

@@ -199,17 +199,27 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 	c.allow(s)
 }
 
+// signalTypes are the IEC elementary types a field signal may be.
+var signalTypes = []string{"BOOL", "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT", "REAL", "LREAL", "BYTE", "WORD", "DWORD", "LWORD"}
+
 // typeFits holds a given type to the kind: a discrete is BOOL, an analog
 // is not. The manifest holds it to the IEC types when it declares the tag.
 func (c *checker) typeFits(s *Signal, kind string) {
-	if s.Type == "" || kind == "" {
+	if s.Type == "" {
+		return
+	}
+	if !contains(signalTypes, s.Type) {
+		c.add(s.Line, "IO003", "%s: type %s is not an IEC elementary type a signal can have (%s)", c.name(s), s.Type, strings.Join(signalTypes, ", "))
+		return
+	}
+	if kind == "" {
 		return
 	}
 	switch {
 	case (kind == DI || kind == DO) && s.Type != "BOOL":
-		c.add(s.Line, "IO003", "%s: type %s, and a %s is BOOL", c.name(s), s.Type, kind)
+		c.add(s.Line, "IO003", "%s: type %s, and %s %s is BOOL", c.name(s), s.Type, an(kind), kind)
 	case (kind == AI || kind == AO) && s.Type == "BOOL":
-		c.add(s.Line, "IO003", "%s: type BOOL, and a %s is a number (read one bit of a register as a DI with format bit:N)", c.name(s), kind)
+		c.add(s.Line, "IO003", "%s: type BOOL, and %s %s is a number (read one bit of a register as a DI with format bit:N)", c.name(s), an(kind), kind)
 	}
 }
 
@@ -222,7 +232,7 @@ func (c *checker) scaling(s *Signal, kind string, g *Group) {
 	hasScale := s.Scale != nil || s.Offset != nil
 	if kind == DI || kind == DO {
 		if hasRange || hasScale {
-			c.add(s.Line, "IO006", "%s: range, raw, scale and offset scale an analog value, and a %s is a bit", who, kind)
+			c.add(s.Line, "IO006", "%s: range, raw, scale and offset scale an analog value, and %s %s is a bit", who, an(kind), kind)
 		}
 		return
 	}
@@ -323,4 +333,13 @@ func span(g *Group) string {
 		return g.Kind + "?"
 	}
 	return fmt.Sprintf("%s%d..%s%d", g.Kind, g.First, g.Kind, g.First+g.Channels-1)
+}
+
+// an is the article before a kind: "an" before AI and AO, "a" before DI
+// and DO.
+func an(kind string) string {
+	if strings.HasPrefix(kind, "A") {
+		return "an"
+	}
+	return "a"
 }

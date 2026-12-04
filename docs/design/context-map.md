@@ -321,7 +321,7 @@ Legitimate per-context meanings, so nobody "deduplicates" them:
 | **Source** | Field and IT drivers: one polled endpoint (`Source`, `SourceConfig`, `SourceHealth`). Struct wiring: a named connection in a wiring (`wiring.Source`), which a driver makes one or more polled endpoints of. Languages: a file of IEC text. Say "IEC source" when both are in play |
 | **Module** | Go: a Go module (`go.mod`). PLCnext and EPIC manifests: an I/O card in a slot. I/O list: anything a row is wired to, a card, a rack or a networked device (`iolist.Module`); its id is also its driver source's id |
 | **Signal** | I/O list: one row, `<equipment>.<name>` (`iolist.Signal`). Not a term anywhere else; a signal's tag is what a program reads |
-| **Channel** | Logix: a CIP connection a project declares (`channels:`). I/O list: a numbered point on a module (`RIO.AI0`). Say "I/O channel" when both are in play |
+| **Channel** | Manifest: a communication channel the programs' READ and WRITE blocks name by ID (`channels:`, IEC 61131-5), one peer reached by one protocol. I/O list: a numbered point on a module (`RIO.AI0`). Say "I/O channel" when both are in play |
 
 Known duplicates, kept on purpose under §2.3:
 

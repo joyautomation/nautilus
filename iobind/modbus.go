@@ -4,7 +4,6 @@ package iobind
 
 import (
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/joyautomation/nautilus/internal/iolist"
@@ -19,10 +18,11 @@ import (
 // row lands at base + (ch - first) times the format's width; a networked
 // row at its own columns. DO and AO rows are writable and read back.
 //
-// IO004 is checked here, over each module's rows: two rows on one
-// (table, address, bit) where either one writes. Two modules on one
-// device are refused as well; the endpoint rule in wirebind.MergeModbusAs
-// refuses a module on a device another contributor polls.
+// IO004 is the tag half's (Resolve), so a bench with bindings off holds a
+// list to it too. Two modules on one device are refused here (IO008), and
+// the endpoint rule in wirebind.MergeModbusAs refuses a module on a device
+// another contributor polls: both need the modbus package, so they fire
+// only when the driver is built (naut check and run of a bound list).
 func (s *Set) ModbusManifest(owns func(driver string) bool) (modbus.Manifest, []iolist.Problem) {
 	var m modbus.Manifest
 	var out []iolist.Problem
@@ -49,61 +49,37 @@ func (s *Set) ModbusManifest(owns func(driver string) bool) (modbus.Manifest, []
 		}
 		devices[wirebind.Endpoint(src)] = mod.ID
 		m.Sources = append(m.Sources, src)
-		type row struct {
-			b   modbus.TagBinding
-			sig *iolist.Signal
-		}
-		var rows []row
 		for j := range s.File.Signals {
 			sig := &s.File.Signals[j]
 			if sig.Module != i || s.tag[j] == "" {
 				continue
 			}
-			b, err := s.binding(sig, s.tag[j], mod)
+			b, err := s.binding(j, mod)
 			if err != nil {
 				add(sig.Line, "IO003", "signal %s: %v", sig.Signal, err)
 				continue
 			}
-			for _, o := range rows {
-				if (b.Writable || o.b.Writable) && wirebind.Overlap(b, o.b) {
-					add(sig.Line, "IO004", "signal %s and signal %s (line %d) are both on %s %s %d, and one of them writes: a register a command writes is that command's alone", sig.Signal, o.sig.Signal, o.sig.Line, mod.ID, b.Table, b.Address)
-				}
-			}
-			rows = append(rows, row{b, sig})
 			m.Tags = append(m.Tags, b)
 		}
 	}
 	return m, out
 }
 
-// binding is one row's Modbus binding, named tag.
-func (s *Set) binding(sig *iolist.Signal, tag string, mod *iolist.Module) (modbus.TagBinding, error) {
-	b := modbus.TagBinding{Name: tag, Source: mod.ID}
-	kind := s.File.EffectiveKind(sig)
+// binding is row j's Modbus binding, named by its tag, at the place the
+// tag half worked out (Resolve), so the bench's IO004 and the field's
+// addresses are one computation.
+func (s *Set) binding(j int, mod *iolist.Module) (modbus.TagBinding, error) {
+	sig := &s.File.Signals[j]
+	p := s.at[j]
+	b := modbus.TagBinding{Name: s.tag[j], Source: mod.ID, Table: p.table, Format: p.format}
+	if p.addr < 0 || p.last() > 65535 {
+		return b, fmt.Errorf("lands at address %d, outside 0..65535", p.addr)
+	}
+	b.Address = uint16(p.addr)
+	g := s.File.ChannelGroup(sig)
 	cols := sig.Cols
-	addr := 0
-	if g := s.File.ChannelGroup(sig); g != nil {
+	if g != nil {
 		cols = g.Cols
-		f, _ := modbus.ParseFormat(fmt.Sprint(valueOr(g.Cols["format"], "bool")))
-		width := f.Words()
-		if g.Cols["table"] == modbus.TableCoil || g.Cols["table"] == modbus.TableDiscrete {
-			width = 1
-		}
-		addr = g.Base + (sig.Channel-g.First)*width
-	} else {
-		n, err := strconv.Atoi(fmt.Sprint(sig.Cols["address"]))
-		if err != nil {
-			return b, fmt.Errorf("address %v is not a whole number", sig.Cols["address"])
-		}
-		addr = n
-	}
-	if addr < 0 || addr > 65535 {
-		return b, fmt.Errorf("lands at address %d, outside 0..65535", addr)
-	}
-	b.Address = uint16(addr)
-	b.Table, _ = cols["table"].(string)
-	if v, ok := cols["format"]; ok {
-		b.Format = fmt.Sprint(v)
 	}
 	if v, ok := cols["scan-class"]; ok {
 		b.ScanClass = fmt.Sprint(v)
@@ -115,10 +91,8 @@ func (s *Set) binding(sig *iolist.Signal, tag string, mod *iolist.Module) (modbu
 		}
 		b.Rewrite = d
 	}
-	b.Scale, b.Offset = scaling(sig, s.File.ChannelGroup(sig))
-	if kind == iolist.DO || kind == iolist.AO {
-		b.Writable = true
-	}
+	b.Scale, b.Offset = scaling(sig, g)
+	b.Writable = p.writes
 	return b, nil
 }
 

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/modbus"
@@ -90,34 +89,8 @@ func TestRangeScaling(t *testing.T) {
 	}
 }
 
-func TestIO004(t *testing.T) {
-	head := "modules:\n  - id: P\n    driver: modbus\n    endpoint: 10.0.0.1\nsignals:\n"
-	for _, c := range []struct{ name, rows, want string }{
-		{"reads share a word", "  - { signal: A.Run, kind: DI, at: P, table: holding, address: 5, format: \"bit:0\" }\n  - { signal: A.Word, kind: AI, at: P, table: holding, address: 5, format: uint16 }", ""},
-		{"write on a read", "  - { signal: A.Run, kind: DI, at: P, table: holding, address: 5, format: \"bit:0\" }\n  - { signal: A.Cmd, kind: DO, at: P, table: holding, address: 5, format: \"bit:0\" }", "io.yaml:7: IO004: signal A.Cmd and signal A.Run (line 6) are both on P holding 5"},
-		{"two writes, other bits", "  - { signal: A.Cmd1, kind: DO, at: P, table: holding, address: 5, format: \"bit:0\" }\n  - { signal: A.Cmd2, kind: DO, at: P, table: holding, address: 5, format: \"bit:1\" }", ""},
-		{"a write spans a read", "  - { signal: A.Set, kind: AO, at: P, table: holding, address: 4, format: float32 }\n  - { signal: A.Act, kind: AI, at: P, table: holding, address: 5, format: int16 }", "IO004: signal A.Act and signal A.Set (line 6)"},
-		{"other table", "  - { signal: A.Set, kind: AO, at: P, table: holding, address: 4, format: int16 }\n  - { signal: A.Act, kind: AI, at: P, table: input, address: 4, format: int16 }", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			set, probs := resolve(t, head+c.rows+"\n", Env{Bind: true, Plant: plantOf("A"), Driver: modbusDriver})
-			if probs != "" {
-				t.Fatal(probs)
-			}
-			_, ps := set.ModbusManifest(all)
-			got := ""
-			if err := iolist.Err(ps); err != nil {
-				got = err.Error()
-			}
-			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
-				t.Fatalf("got %q, want %q", got, c.want)
-			}
-		})
-	}
-}
-
 func TestModulesOnOneDevice(t *testing.T) {
-	src := "modules:\n  - { id: A1, driver: modbus, endpoint: 10.0.0.1, unit-id: 1 }\n  - { id: A2, driver: modbus, endpoint: \"10.0.0.1:502\", unit-id: 1 }\n  - { id: A3, driver: modbus, endpoint: 10.0.0.1, unit-id: 2 }\n  - { id: A4, driver: modbus }\n"
+	src := "modules:\n  - { id: A1, driver: modbus, endpoint: 10.0.0.1, unit-id: 1 }\n  - { id: A2, driver: modbus, endpoint: \"10.0.0.1:502\", unit-id: 1 }\n  - { id: A3, driver: modbus, endpoint: 10.0.0.1, unit-id: 2 }\n  - { id: A4, driver: modbus, endpoint: \"10.0.0.1:x\" }\n"
 	set, probs := resolve(t, src, env(true))
 	if probs != "" {
 		t.Fatal(probs)
@@ -126,7 +99,7 @@ func TestModulesOnOneDevice(t *testing.T) {
 	got := iolist.Err(ps).Error()
 	for _, want := range []string{
 		"io.yaml:3: IO008: module A1 and module A2 are both on 10.0.0.1:502 unit 1",
-		"io.yaml:5: IO008: module A4: a Modbus source needs endpoint:",
+		"io.yaml:5: IO008: module A4: endpoint \"10.0.0.1:x\" is not host or host:port",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("got\n%s\nwant %q", got, want)
@@ -171,6 +144,46 @@ func TestFormatTypeMatchesIECType(t *testing.T) {
 	}
 }
 
+// The tag half's widths and overlap are the modbus package's and
+// wirebind's, which it cannot link under js.
+func TestPlaceMatchesModbus(t *testing.T) {
+	formats := []string{"", "bool", "int16", "uint16", "int32", "uint32", "float32", "float64", "bit:0", "bit:3"}
+	for _, table := range []string{"holding", "input", "coil", "discrete"} {
+		for _, f := range formats {
+			want := 1
+			if pf, err := modbus.ParseFormat(f); err == nil && table != "coil" && table != "discrete" {
+				want = pf.Words()
+			}
+			if got := formatWidth(table, f); got != want {
+				t.Errorf("%s %q: width %d, modbus %d", table, f, got, want)
+			}
+		}
+	}
+	mk := func(table string, addr int, format string) (modbus.TagBinding, place) {
+		b := modbus.TagBinding{Table: table, Address: uint16(addr), Format: format}
+		p := place{table: table, addr: addr, format: format, width: formatWidth(table, format), bit: -1}
+		if n, ok := strings.CutPrefix(format, "bit:"); ok {
+			fmt.Sscan(n, &p.bit)
+		}
+		return b, p
+	}
+	for _, ta := range []string{"holding", "input"} {
+		for _, tb := range []string{"holding", "input"} {
+			for a := 0; a < 6; a++ {
+				for _, fa := range formats[2:] {
+					for _, fb := range formats[2:] {
+						ba, pa := mk(ta, 4, fa)
+						bb, pb := mk(tb, a, fb)
+						if got, want := pa.overlaps(pb), wirebind.Overlap(ba, bb); got != want {
+							t.Fatalf("%s 4 %s vs %s %d %s: place %v, wirebind %v", ta, fa, tb, a, fb, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestVocabMatchesWirebind(t *testing.T) {
 	source, member := wirebind.ModbusKeys()
 	if !slices.Equal(source, modbusModuleKeys) {
@@ -194,5 +207,4 @@ func TestVocabMatchesWirebind(t *testing.T) {
 			t.Errorf("group column %s is not a row column", k)
 		}
 	}
-	_ = time.Second
 }

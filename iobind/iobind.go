@@ -78,6 +78,30 @@ type Set struct {
 	Drivers []string
 	// tag is each row's tag name, by signal index ("" on a spare).
 	tag []string
+	// at is each tagged row's place on its module, by signal index.
+	at []place
+}
+
+// place is where a row lands on its module: the table, the first
+// address, the format and its width in registers (1 on a bit table).
+type place struct {
+	table  string
+	addr   int
+	format string
+	width  int
+	bit    int // a bit:N row's N, else -1
+	writes bool
+}
+
+func (p place) last() int { return p.addr + p.width - 1 }
+
+// overlaps is wirebind.Overlap over two places (a !js test pins the two
+// together): one table, a common address, and the same bit or a whole word.
+func (p place) overlaps(q place) bool {
+	if p.table != q.table || p.last() < q.addr || q.last() < p.addr {
+		return false
+	}
+	return p.bit < 0 || q.bit < 0 || p.bit == q.bit
 }
 
 // TagOf is the tag row i declares, "" for a spare.
@@ -105,7 +129,7 @@ func (s *Set) Signalled() map[string]bool {
 // driver) and IO009 (bindings off in a field build). Rows bound elsewhere
 // arrive in slice 3 and are refused, naming the row and the column.
 func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
-	r := &resolver{f: f, env: env, set: &Set{File: f, Bind: env.Bind, Drivers: make([]string, len(f.Modules)), tag: make([]string, len(f.Signals))}}
+	r := &resolver{f: f, env: env, set: &Set{File: f, Bind: env.Bind, Drivers: make([]string, len(f.Modules)), tag: make([]string, len(f.Signals)), at: make([]place, len(f.Signals))}}
 	if !env.Bind && len(env.FieldDrivers) > 0 {
 		types := append([]string(nil), env.FieldDrivers...)
 		sort.Strings(types)
@@ -137,7 +161,55 @@ func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
 		r.set.tag[i] = t.Name
 		r.set.Tags = append(r.set.Tags, t)
 	}
+	r.overlaps()
 	return r.set, r.probs
+}
+
+// overlaps is IO004 over each module (design §6): two rows on one (table,
+// address, bit) where either one writes, and two of a module's groups on
+// one address. Reads may share a word (a status word and its bit:N flags).
+// It runs with bindings off too, so a bench check refuses what the field
+// build would.
+func (r *resolver) overlaps() {
+	for mi := range r.f.Modules {
+		m := &r.f.Modules[mi]
+		for a := 0; a < len(m.Groups); a++ {
+			for b := a + 1; b < len(m.Groups); b++ {
+				ga, gb := groupPlace(&m.Groups[a]), groupPlace(&m.Groups[b])
+				if ga.width > 0 && gb.width > 0 && ga.overlaps(gb) {
+					r.add(m.Groups[b].Line, "IO004", "module %s: groups %s and %s both use %s %d..%d: each channel needs its own address (move one group's base)", m.ID, m.Groups[a].Kind, m.Groups[b].Kind, ga.table, max(ga.addr, gb.addr), min(ga.last(), gb.last()))
+				}
+			}
+		}
+		var rows []int
+		for i := range r.f.Signals {
+			sig := &r.f.Signals[i]
+			if sig.Module != mi || r.set.tag[i] == "" || r.f.ChannelGroup(sig) != nil {
+				continue // a channel row's place is its group's; iolist holds one row to a channel
+			}
+			p := r.set.at[i]
+			for _, j := range rows {
+				q := r.set.at[j]
+				if (p.writes || q.writes) && p.overlaps(q) {
+					o := &r.f.Signals[j]
+					r.add(sig.Line, "IO004", "signal %s and signal %s (line %d) are both on %s %s %d, and one of them writes: a register a command writes is that command's alone", sig.Signal, o.Signal, o.Line, m.ID, p.table, max(p.addr, q.addr))
+				}
+			}
+			rows = append(rows, i)
+		}
+	}
+}
+
+// groupPlace is the block of addresses a group's channels take; width 0
+// when the group's columns were refused.
+func groupPlace(g *iolist.Group) place {
+	table, _ := g.Cols["table"].(string)
+	format := fmt.Sprint(valueOr(g.Cols["format"], ""))
+	w := formatWidth(table, format)
+	if table == "" || g.Channels < 1 {
+		return place{}
+	}
+	return place{table: table, addr: g.Base, width: g.Channels * w, bit: -1}
 }
 
 type resolver struct {
@@ -161,6 +233,9 @@ func (r *resolver) module(i int) {
 			r.add(m.Line, "IO008", "module %s has the name of the %s: a module, a devices: row and a wiring instance share at:'s names, so rename one", m.ID, what)
 		}
 	}
+	if ep, ok := m.Keys["endpoint"]; !ok || fmt.Sprint(ep) == "" {
+		r.add(m.Line, "IO008", "module %s needs endpoint: (host or host:port): a Modbus module is one device on the network", m.ID)
+	}
 	for _, g := range m.Groups {
 		r.groupCols(m, &g)
 	}
@@ -175,7 +250,7 @@ func (r *resolver) module(i int) {
 	case !ok:
 		r.add(m.Line, "IO008", "module %s: driver %s is neither a drivers: entry nor a driver type", m.ID, m.Driver)
 	case typ != "modbus":
-		r.add(m.Line, "IO008", "module %s: driver %s is a %s driver, and an I/O list binds Modbus modules only for now (#1706 slice 5 adds the others)", m.ID, m.Driver, typ)
+		r.add(m.Line, "IO008", "module %s: driver %s is %s %s driver, and an I/O list binds Modbus modules only for now (#1706 slice 5 adds the others)", m.ID, m.Driver, an(typ), typ)
 	default:
 		r.set.Drivers[i] = m.Driver
 	}
@@ -195,11 +270,17 @@ func (r *resolver) groupCols(m *iolist.Module, g *iolist.Group) {
 		return
 	}
 	f := fmt.Sprint(valueOr(g.Cols["format"], ""))
-	if _, err := formatType(table, f); err != nil {
+	derived, err := formatType(table, f)
+	switch {
+	case err != nil:
 		r.add(g.Line, "IO003", "%s: %v", where, err)
+	case strings.HasPrefix(f, "bit:"):
+		r.add(g.Line, "IO003", "%s: format %s reads one bit, and a group's channels each need their own: packed bits are written one networked row each (format bit:N)", where, f)
+	case (g.Kind == iolist.DI || g.Kind == iolist.DO) != (derived == "BOOL"):
+		r.add(g.Line, "IO003", "%s: %s %s, and %s (format %s) delivers %s", where, an(g.Kind), g.Kind, table, valueOr(g.Cols["format"], "bool"), derived)
 	}
 	if _, ok := g.Cols["rewrite"]; ok && (g.Kind == iolist.DI || g.Kind == iolist.AI) {
-		r.add(g.Line, "IO003", "%s: rewrite: re-asserts a command, and an %s is read", where, g.Kind)
+		r.add(g.Line, "IO003", "%s: rewrite: re-asserts a command, and %s %s is read", where, an(g.Kind), g.Kind)
 	}
 }
 
@@ -234,6 +315,7 @@ func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
 	if !good || !ok {
 		return Tag{}, false
 	}
+	r.set.at[r.index(s)] = r.place(s, kind)
 	t := Tag{Name: s.Tag, Type: typ, Unit: s.Unit, Desc: s.Desc, Init: s.Init, Signal: s.Signal, Line: s.Line}
 	if t.Name == "" {
 		t.Name = s.Equipment() + "_" + s.Name()
@@ -250,13 +332,65 @@ func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
 		t.Role = "output"
 	}
 	if t.Init == nil {
-		if typ == "BOOL" {
+		switch {
+		case typ == "BOOL":
 			t.Init = false
-		} else {
+		case fraction(typ):
 			t.Init = 0.0
+		default:
+			t.Init = 0
 		}
 	}
 	return t, true
+}
+
+func (r *resolver) index(s *iolist.Signal) int {
+	for i := range r.f.Signals {
+		if &r.f.Signals[i] == s {
+			return i
+		}
+	}
+	return -1
+}
+
+// place is where a checked row lands (§3.1): a channel at base + (ch -
+// first) times its format's width, a networked row at its own columns.
+func (r *resolver) place(s *iolist.Signal, kind string) place {
+	p := place{bit: -1, writes: kind == iolist.DO || kind == iolist.AO}
+	cols := s.Cols
+	if g := r.f.ChannelGroup(s); g != nil {
+		cols = g.Cols
+	}
+	p.table, _ = cols["table"].(string)
+	if v, ok := cols["format"]; ok {
+		p.format = fmt.Sprint(v)
+	}
+	p.width = formatWidth(p.table, p.format)
+	if n, ok := strings.CutPrefix(p.format, "bit:"); ok {
+		p.bit, _ = strconv.Atoi(n)
+	}
+	if g := r.f.ChannelGroup(s); g != nil {
+		p.addr = g.Base + (s.Channel-g.First)*p.width
+	} else {
+		p.addr, _ = strconv.Atoi(fmt.Sprint(s.Cols["address"]))
+	}
+	return p
+}
+
+// formatWidth is how many addresses one value of format takes on table:
+// one on a bit table (a coil or a discrete), else its registers, as
+// modbus.Format.Words says (pinned by a !js test).
+func formatWidth(table, format string) int {
+	if table == "coil" || table == "discrete" {
+		return 1
+	}
+	switch format {
+	case "int32", "uint32", "float32":
+		return 2
+	case "float64":
+		return 4
+	}
+	return 1
 }
 
 // rowType is the row's IEC type, given or derived (§1.2), held to the
@@ -297,7 +431,7 @@ func (r *resolver) rowType(s *iolist.Signal, kind string) (string, bool) {
 		return "", false
 	}
 	if _, ok := s.Cols["rewrite"]; ok && (kind == iolist.DI || kind == iolist.AI) {
-		r.add(s.Line, "IO003", "signal %s: rewrite: re-asserts a command, and an %s is read", s.Signal, kind)
+		r.add(s.Line, "IO003", "signal %s: rewrite: re-asserts a command, and %s %s is read", s.Signal, an(kind), kind)
 		return "", false
 	}
 	derived, err := formatType(table, fmt.Sprint(valueOr(s.Cols["format"], "")))
@@ -310,7 +444,7 @@ func (r *resolver) rowType(s *iolist.Signal, kind string) (string, bool) {
 		derived = "REAL"
 	}
 	if (kind == iolist.DI || kind == iolist.DO) != (derived == "BOOL") {
-		r.add(s.Line, "IO003", "signal %s: a %s, and %s (format %s) delivers %s", s.Signal, kind, table, valueOr(s.Cols["format"], "bool"), derived)
+		r.add(s.Line, "IO003", "signal %s: %s %s, and %s (format %s) delivers %s", s.Signal, an(kind), kind, table, valueOr(s.Cols["format"], "bool"), derived)
 		return "", false
 	}
 	if s.Type == "" {
@@ -373,7 +507,7 @@ func kindTable(kind, table string) string {
 		return ""
 	case "input", "discrete":
 		if kind == iolist.DO || kind == iolist.AO {
-			return fmt.Sprintf("a %s is written, and table %s is read-only: outputs go to holding or coil", kind, table)
+			return fmt.Sprintf("%s %s is written, and table %s is read-only: outputs go to holding or coil", an(kind), kind, table)
 		}
 		return ""
 	}
@@ -397,4 +531,13 @@ func valueOr(v any, def string) any {
 		return def
 	}
 	return v
+}
+
+// an is the article before word: "an" before a vowel (AI, AO,
+// opcua-client), else "a" (DI, DO, modbus).
+func an(word string) string {
+	if word != "" && strings.ContainsRune("AEIOUaeiou", rune(word[0])) {
+		return "an"
+	}
+	return "a"
 }
