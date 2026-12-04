@@ -2,7 +2,8 @@ PROGRAM Fill
 (* Start the conveyor (ABB Drives profile: 0x0476 until READY TO SWITCH ON,
    then 0x047F OPERATING at full speed), open the gate once the drive is at
    speed, close it at the high level, run the conveyor empty for 3 s, stop.
-   A plug or a drive trip stops everything.
+   A plug or a drive trip stops everything. A held plug-switch reading
+   (substitutes: in nautilus.yaml) must be acknowledged before a start.
 
    Idle holds the control word at 0. The Modbus driver records a project's
    first output push as its start-up baseline and never sends it, so a
@@ -17,7 +18,7 @@ CASE Step OF
     Conv_CW := 0;
     Conv_Ref := 0;
     RB_Out := 0;
-    IF StartReq AND NOT BinHigh THEN
+    IF StartReq AND NOT BinHigh AND NOT __SubstitutesUnacked THEN
       Step := 1;
     END_IF;
   1: (* conveyor starting: READY TO SWITCH ON first, then OPERATING *)

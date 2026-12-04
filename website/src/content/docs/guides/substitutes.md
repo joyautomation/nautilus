@@ -77,6 +77,11 @@ true while any such substitute waits; gate your start on it:
 Permit := NOT __SubstitutesUnacked;
 ```
 
+`naut check` warns (`substitutes/ack-unread`) when a rule has `ack-on-start: true`,
+by its own key or through `defaults:`, and no program reads
+`__SubstitutesUnacked`: without that read the rule holds nothing. To keep it
+on purpose, put `(* @allow substitutes/ack-unread: reason *)` in a program.
+
 Someone then acknowledges the substitute (`POST /api/substitutes/ack`, or
 the panel's acknowledge bar), which is audited like the start.
 

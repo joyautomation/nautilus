@@ -43,3 +43,13 @@ tests:
       - plant: { CONV_Trip: true }
         advance: 500ms
         expect: { Step: 9, RB_Out: 0 }
+
+  - name: a held plug-switch reading must be acknowledged before the fill starts
+    steps:
+      - substitute: { tag: Plugged }
+        given: { StartReq: true }
+        advance: 2s
+        expect: { Step: 0, __SubstitutesUnacked: true }
+      - ack-substitutes: all
+        until: 10s
+        expect: { Step: 2, __SubstitutesUnacked: false }
