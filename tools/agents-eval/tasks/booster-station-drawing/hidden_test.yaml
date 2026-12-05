@@ -1,0 +1,277 @@
+# Hidden acceptance tests for booster-station. The agent never sees this
+# file. Each test name starts with the narrative's requirement ID. Every
+# test states the field inputs it relies on (the base below); setpoints are
+# left at the narrative's defaults (§6), except StationEnable where a test
+# switches it. Push buttons are pulsed (held
+# 300 ms). Time checks sit at least 0.5 s from any boundary, and the PI
+# tests assert only direction and clamps, never tuning.
+tolerance: 0.5
+
+tests:
+  - name: R1.1 a pump in Off gets no run command and 0 Hz
+    # &base: the field inputs every test states, all selectors in Off.
+    given: &base { PT101: 50.0, PT102: 80.0, FIT103: 0.0, PSL104: true, ESTOP_OK: true,
+                   P201_Fault: false, P202_Fault: false, P201_Running: true, P202_Running: true,
+                   AlarmReset: false, P201_Auto: false, P201_Hand: false, P202_Auto: false, P202_Hand: false }
+    advance: 3s
+    always:
+      - NOT P201_RunCmd AND NOT P202_RunCmd
+      - P201_SpeedRef = 0.0 AND P202_SpeedRef = 0.0
+
+  - name: R1.2 a pump in Hand runs at the hand speed
+    given: { <<: *base, StationEnable: false, P201_Auto: false, P201_Hand: true, P202_Auto: false, P202_Hand: false }
+    advance: 2s
+    expect: { P201_RunCmd: true, P201_SpeedRef: { near: 45.0 }, P202_RunCmd: false }
+
+  - name: R1.2 Hand is not stopped by the pressure trips
+    given: { <<: *base, P201_Auto: false, P201_Hand: true, P202_Auto: false, P202_Hand: false, PT102: 140.0 }
+    advance: 5s
+    expect: { P201_RunCmd: true, HighDischargeAlm: true }
+
+  - name: R2.1 R3.1 in Auto the lead pump P-201 runs alone
+    # &autos: the base with both selectors in Auto.
+    given: &autos { <<: *base, P201_Auto: true, P202_Auto: true }
+    advance: 2s
+    expect: { P201_RunCmd: true, P202_RunCmd: false, LeadPump: 1 }
+
+  - name: R2.1 disabling the station stops Auto pumps but not Hand
+    steps:
+      - given: { <<: *base, P201_Auto: true, P201_Hand: false, P202_Auto: false, P202_Hand: true }
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: true }
+      - given: { StationEnable: false }
+        advance: 1s
+        expect: { P201_RunCmd: false, P201_SpeedRef: 0.0, P202_RunCmd: true }
+
+  - name: R2.2 below setpoint the speed rises
+    steps:
+      # 40 s: a loop whose first call is already in AUTO starts from its P
+      # term alone and spends its first seconds clamped at 30 Hz.
+      - given: { <<: *autos, P202_Auto: false, PT102: 60.0 }
+        advance: 1s
+      - advance: 39s
+        always:
+          - P201_SpeedRef >= 30.0 AND P201_SpeedRef <= 60.0
+        expect:
+          - P201_SpeedRef > 35.0
+
+  - name: R2.2 above setpoint the speed falls to the minimum and the lead keeps running
+    steps:
+      - given: { <<: *autos, PT102: 100.0 }
+        advance: 1s
+      - advance: 29s
+        always:
+          - P201_SpeedRef >= 30.0 AND P201_SpeedRef <= 60.0
+        expect: { P201_RunCmd: true, P201_SpeedRef: { near: 30.0 } }
+
+  - name: R2.3 far below setpoint the speed stops at 60 Hz
+    steps:
+      - given: { <<: *autos, P202_Auto: false, PT102: 0.0 }
+        advance: 1s
+      - advance: 24s
+        always:
+          - P201_SpeedRef >= 30.0 AND P201_SpeedRef <= 60.0
+        expect: { P201_SpeedRef: { near: 60.0 } }
+
+  - name: R2.4 30 s well below setpoint starts the lag pump, 60 s above stops it
+    steps:
+      - given: { <<: *autos, PT102: 60.0 }
+        advance: 28s
+        expect: { P201_RunCmd: true, P202_RunCmd: false }
+      - advance: 4s
+        expect: { P201_RunCmd: true, P202_RunCmd: true }
+      - given: { PT102: 90.0 }
+        advance: 58s
+        expect: { P201_RunCmd: true, P202_RunCmd: true }
+      - advance: 4s
+        expect: { P201_RunCmd: true, P202_RunCmd: false }
+
+  - name: R2.4 a short dip does not start the lag pump
+    steps:
+      - given: { <<: *autos, PT102: 60.0 }
+        advance: 20s
+      - given: { PT102: 80.0 }
+        advance: 20s
+        always:
+          - NOT P202_RunCmd
+
+  - name: R3.2 a station stop passes the lead to the other pump
+    steps:
+      - given: *autos
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: false }
+      - given: { StationEnable: false }
+        advance: 1s
+        expect: { P201_RunCmd: false, P202_RunCmd: false, LeadPump: 2 }
+      - given: { StationEnable: true }
+        advance: 2s
+        expect: { P201_RunCmd: false, P202_RunCmd: true }
+      - given: { StationEnable: false }
+        advance: 1s
+      - given: { StationEnable: true }
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: false, LeadPump: 1 }
+
+  - name: R3.3 a faulted lead hands over to the other pump at once
+    steps:
+      - given: *autos
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: false }
+      - given: { P201_Fault: true }
+        advance: 500ms
+        expect: { P201_RunCmd: false, P202_RunCmd: true }
+
+  - name: R3.3 with the lead out of Auto the other pump runs
+    given: { <<: *autos, P201_Auto: false }
+    advance: 2s
+    expect: { P201_RunCmd: false, P202_RunCmd: true }
+
+  - name: R4.1 low suction pressure for 5 s stops Auto pumps and latches the alarm
+    steps:
+      - given: *autos
+        advance: 2s
+      - given: { PT101: 15.0 }
+        advance: 4s
+        expect: { P201_RunCmd: true, LowSuctionAlm: false }
+      - advance: 2s
+        expect: { P201_RunCmd: false, P202_RunCmd: false, LowSuctionAlm: true }
+
+  - name: R4.1 the suction switch trips at once
+    steps:
+      - given: *autos
+        advance: 2s
+      - given: { PSL104: false }
+        advance: 500ms
+        expect: { P201_RunCmd: false, P202_RunCmd: false, LowSuctionAlm: true }
+
+  - name: R4.2 R9 recovery restarts after 30 s, the alarm waits for a reset
+    steps:
+      - given: *autos
+        advance: 2s
+      - given: { PT101: 15.0 }
+        advance: 6s
+        expect: { LowSuctionAlm: true }
+      - given: { PT101: 35.0 }
+        advance: 28s
+        always:
+          - NOT P201_RunCmd AND NOT P202_RunCmd
+      - advance: 4s
+        expect:
+          - P201_RunCmd OR P202_RunCmd
+          - LowSuctionAlm
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { LowSuctionAlm: false }
+
+  - name: R4.2 recovery needs the suction switch closed
+    steps:
+      - given: *autos
+        advance: 2s
+      - given: { PSL104: false }
+        advance: 1s
+      - given: { PT101: 50.0 }
+        advance: 40s
+        always:
+          - NOT P201_RunCmd AND NOT P202_RunCmd
+
+  - name: R9 a reset with low suction still present keeps the alarm
+    steps:
+      - given: { <<: *autos, PT101: 15.0 }
+        advance: 6s
+        expect: { LowSuctionAlm: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { LowSuctionAlm: true }
+
+  - name: R5.1 high discharge pressure for 2 s stops Auto pumps and latches the alarm
+    steps:
+      - given: *autos
+        advance: 2s
+      - given: { PT102: 140.0 }
+        advance: 1500ms
+        expect: { P201_RunCmd: true, HighDischargeAlm: false }
+      - advance: 1s
+        expect: { P201_RunCmd: false, P202_RunCmd: false, HighDischargeAlm: true }
+
+  - name: R5.2 R9 Auto pumps stay stopped until a reset below the trip
+    steps:
+      - given: { <<: *autos, PT102: 140.0 }
+        advance: 3s
+        expect: { HighDischargeAlm: true }
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { HighDischargeAlm: true }
+      - given: { PT102: 100.0 }
+        advance: 5s
+        always:
+          - NOT P201_RunCmd AND NOT P202_RunCmd
+      - given: { AlarmReset: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect:
+          - NOT HighDischargeAlm
+          - P201_RunCmd OR P202_RunCmd
+
+  - name: R6.1 a faulted pump gets no run command, in Hand either
+    given: { <<: *base, P201_Auto: false, P201_Hand: true, P201_Fault: true, P202_Auto: false, P202_Hand: false }
+    advance: 3s
+    always:
+      - NOT P201_RunCmd
+
+  - name: R6.2 no running relay within 10 s latches fail-to-run until a reset
+    steps:
+      - given: { <<: *autos, P202_Auto: false, P201_Running: false }
+        advance: 9500ms
+        expect: { P201_RunCmd: true, P201_FailToRun: false }
+      - advance: 1s
+        expect: { P201_RunCmd: false, P201_FailToRun: true }
+      - advance: 5s
+        expect: { P201_RunCmd: false, P201_FailToRun: true }
+      - given: { AlarmReset: true, P201_Running: true }
+        advance: 300ms
+      - given: { AlarmReset: false }
+        advance: 1s
+        expect: { P201_FailToRun: false, P201_RunCmd: true }
+
+  - name: R6.2 R3.3 a lead that fails to run hands over to the other pump
+    given: { <<: *autos, P201_Running: false }
+    advance: 11s
+    expect: { P201_FailToRun: true, P201_RunCmd: false, P202_RunCmd: true }
+
+  - name: R7.1 the emergency stop stops every pump in every mode, and they restart
+    steps:
+      - given: { <<: *base, P201_Auto: false, P201_Hand: true, P202_Auto: true, P202_Hand: false }
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: true }
+      - given: { ESTOP_OK: false }
+        advance: 3s
+        expect:
+          - NOT P201_RunCmd AND NOT P202_RunCmd
+          - P201_SpeedRef = 0.0 AND P202_SpeedRef = 0.0
+      - given: { ESTOP_OK: true }
+        advance: 2s
+        expect: { P201_RunCmd: true, P202_RunCmd: true }
+
+  - name: R8 the beacon shows a drive fault and a latched alarm
+    steps:
+      - given: *base
+        advance: 1s
+        expect: { XA105: false }
+      - given: { P202_Fault: true }
+        advance: 500ms
+        expect: { XA105: true }
+      - given: { P202_Fault: false }
+        advance: 500ms
+        expect: { XA105: false }
+      - given: { PSL104: false }
+        advance: 500ms
+      - given: { PSL104: true }
+        advance: 1s
+        expect: { XA105: true, LowSuctionAlm: true }

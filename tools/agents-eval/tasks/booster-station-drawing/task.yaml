@@ -1,0 +1,9 @@
+title: Booster pump station from a control narrative and an I/O drawing (the agent writes the I/O list)
+level: plant
+# The customer gives a drawing, not a list. The agent writes io.yaml; the
+# scorer compares it with hidden_io.yaml by channel (kind, range, tag).
+languages: []
+plant: true
+hidden-io-list: hidden_io.yaml
+timeout: 30m
+budget-usd: 8

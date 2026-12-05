@@ -34,11 +34,16 @@ type Task struct {
 	Target string `yaml:"target"`
 	// Timeout and BudgetUSD, when set, replace the run's -timeout and
 	// -budget for this task's trials: a plant takes longer than a rung.
-	Timeout    Duration `yaml:"timeout"`
-	BudgetUSD  float64  `yaml:"budget-usd"`
-	Spec       string   `yaml:"-"`
-	HiddenTest []byte   `yaml:"-"`
-	Dir        string   `yaml:"-"`
+	Timeout   Duration `yaml:"timeout"`
+	BudgetUSD float64  `yaml:"budget-usd"`
+	// HiddenIOList is the task's hidden I/O list (an io.yaml in the task
+	// directory) when the customer gives a drawing, not a list: the scorer
+	// compares the agent's list with it (ScoreIOList).
+	HiddenIOList string `yaml:"hidden-io-list"`
+	Spec         string `yaml:"-"`
+	HiddenIO     []byte `yaml:"-"`
+	HiddenTest   []byte `yaml:"-"`
+	Dir          string `yaml:"-"`
 	// Inputs is the inputs/ directory, or "" when the task has none.
 	Inputs string `yaml:"-"`
 }
@@ -112,6 +117,11 @@ func LoadTask(dir string) (*Task, error) {
 	t.Spec = strings.TrimSpace(string(spec))
 	if t.HiddenTest, err = os.ReadFile(filepath.Join(dir, "hidden_test.yaml")); err != nil {
 		return nil, err
+	}
+	if t.HiddenIOList != "" {
+		if t.HiddenIO, err = os.ReadFile(filepath.Join(dir, t.HiddenIOList)); err != nil {
+			return nil, err
+		}
 	}
 	if len(t.Languages) == 0 && !t.Plant {
 		return nil, fmt.Errorf("%s: task.yaml names no languages", t.ID)
