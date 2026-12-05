@@ -171,7 +171,9 @@ func (a *checkoutAPI) handleCheckoutRun(w http.ResponseWriter, r *http.Request) 
 	sh := a.co.Sheet
 	writeJSON(w, http.StatusOK, checkoutRunView{Run: run, Latest: latest,
 		ByDevice: sh.ProgressBy(func(p checkout.Point) string { return p.Device }, latest),
-		ByArea:   sh.ProgressBy(func(p checkout.Point) string { return p.Area }, latest)})
+		// the auth area, else the plant area, for the whole sheet (AreaKey):
+		// one map never mixes the two
+		ByArea: sh.ProgressBy(sh.AreaKey(), latest)})
 }
 
 // handleCheckoutExport is a run as a file: ?format=json (the default) or csv.

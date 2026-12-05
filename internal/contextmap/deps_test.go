@@ -190,6 +190,11 @@ func rules(u universe) []rule {
 			why:  "iobind derives an I/O list's tags and each driver's manifest additions from resolved inputs, as devbind does; the manifest composes it, so it never reaches into the runtime side",
 		},
 		{
+			from: []string{"internal/assetpages"},
+			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "cmd", "internal/iolist", "iobind"},
+			why:  "the asset pages are made from what they are handed (a plant, the device rows, the I/O list's signals as assetpages.Signal), so the CLI and the playground build the same pages; they never read the manifest or the list",
+		},
+		{
 			from: []string{"iolink/iodd"},
 			to:   u.allBut(),
 			why:  "the IODD model and process data codec are a published language like the profile format: the device library, the IO-Link adapter and the CLI read it, and it reads none of them",

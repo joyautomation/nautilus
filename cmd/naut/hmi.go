@@ -49,7 +49,7 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 		return nil, err
 	}
 	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil}
-	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints())
+	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}
 		if c := proj.PWA; c != nil {

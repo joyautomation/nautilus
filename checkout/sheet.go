@@ -65,6 +65,10 @@ type Point struct {
 	Address   string `yaml:"address" json:"address,omitempty"`
 	Equipment string `yaml:"equipment" json:"equipment,omitempty"`
 	Area      string `yaml:"area" json:"area,omitempty"`
+	// PlantArea is the plant model's area of the equipment (`naut checkout
+	// init` from an I/O list): where it is, not who may check it. Progress
+	// groups by it when the sheet has no auth area (AreaKey).
+	PlantArea string `yaml:"plant-area,omitempty" json:"plantArea,omitempty"`
 	// Kind is DI, DO, AI or AO.
 	Kind string `yaml:"kind" json:"kind"`
 	// Expect says what a pass looks like: a state or a range, in words.
@@ -157,6 +161,19 @@ type Progress struct {
 	Fail    int `json:"fail"`
 	Noted   int `json:"noted"`
 	Pending int `json:"pending"`
+}
+
+// AreaKey is what a sheet's progress by area groups by: the auth area when
+// any point has one, else the plant area. It is chosen for the whole sheet,
+// never per point, so one grouping never mixes auth-area names with plant
+// area ids.
+func (s *Sheet) AreaKey() func(Point) string {
+	for _, p := range s.Points {
+		if p.Area != "" {
+			return func(p Point) string { return p.Area }
+		}
+	}
+	return func(p Point) string { return p.PlantArea }
 }
 
 // ProgressBy groups the sheet's points by key (a device or an area; "" is

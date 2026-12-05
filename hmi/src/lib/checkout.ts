@@ -30,6 +30,8 @@ export interface CheckoutPoint {
 	address?: string;
 	equipment?: string;
 	area?: string;
+	/** The plant model's area of the equipment (from an I/O list); `byArea` groups by it when no point has an auth area. */
+	plantArea?: string;
 	kind: PointKind;
 	expect?: string;
 	method: 'observe' | 'force';

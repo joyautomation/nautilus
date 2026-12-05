@@ -19,6 +19,8 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/iobind"
+	"github.com/joyautomation/nautilus/lang/ir"
 )
 
 const checkoutUsage = `naut checkout — the I/O checkout and commissioning sign-off (#719)
@@ -168,8 +170,14 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 		return ""
 	}
 	sh := &checkout.Sheet{Title: m.Name + " I/O checkout"}
+	// With an I/O list, its rows come first (design §11), and a tag a row
+	// declares is not listed again from its role.
+	onList := listPoints(m, sh, areaOf)
 	var skipped []string
 	for _, t := range m.Tags {
+		if onList[ir.NameKey(t.Name)] {
+			continue
+		}
 		role := strings.ToLower(t.Role)
 		if role != "input" && role != "output" {
 			continue
@@ -205,6 +213,94 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 			Area: areaOf(t.Name), Kind: kind, Method: method, Desc: t.Desc})
 	}
 	return sh, skipped
+}
+
+// listPoints adds a point for each of the I/O list's non-spare rows (design
+// §11) and returns the tags they cover, by ir.NameKey; nil without a list.
+// The point is the row's tag: what a program reads for an input, and for an
+// output what it writes, so a force drives the row's own point (for a row
+// bound elsewhere, the command of the device point or wiring member, never
+// its read-back).
+func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) string) map[string]bool {
+	set := m.IOListSet()
+	if set == nil {
+		return nil
+	}
+	plantArea := map[string]string{}
+	if pl := m.PlantModel(); pl != nil {
+		for _, e := range pl.Equipment {
+			plantArea[strings.ToLower(e.ID)] = e.Area
+		}
+	}
+	alias := map[string]string{}
+	for _, t := range m.Tags {
+		if t.Alias != "" {
+			alias[ir.NameKey(t.Name)] = t.Alias
+		}
+	}
+	on := map[string]bool{}
+	f := set.File
+	for i := range f.Signals {
+		sig := &f.Signals[i]
+		tag := set.TagOf(i)
+		if sig.Spare || tag == "" {
+			continue
+		}
+		on[ir.NameKey(tag)] = true
+		kind := set.Kind(i)
+		method := checkout.Observe
+		if checkout.Output(kind) {
+			method = checkout.Force
+		}
+		device := ""
+		if set.BoundBy(i) != nil {
+			device, _, _ = strings.Cut(sig.At, ".")
+		} else if sig.Module >= 0 {
+			device = f.Modules[sig.Module].ID
+		}
+		addr := sig.At
+		if a := alias[ir.NameKey(tag)]; a != "" {
+			addr += " · " + a
+		}
+		sh.Points = append(sh.Points, checkout.Point{ID: tag, Tag: tag, Device: device, Address: addr,
+			Equipment: sig.Equipment(), Area: areaOf(tag), PlantArea: plantArea[strings.ToLower(sig.Equipment())],
+			Kind: kind, Method: method, Desc: sig.Desc, Expect: listExpect(set, i)})
+	}
+	return on
+}
+
+// listExpect is what a pass looks like, as far as the row says: an
+// analog's range at low, mid and high, and a fail: nautilus does not
+// enforce (IO020), so the person checking it knows to test it in the
+// device's or card's own configuration.
+func listExpect(set *iobind.Set, i int) string {
+	sig := &set.File.Signals[i]
+	var parts []string
+	if r := sig.Range; r != nil && (set.Kind(i) == checkout.AI || set.Kind(i) == checkout.AO) {
+		unit := ""
+		if sig.Unit != "" {
+			unit = " " + sig.Unit
+		}
+		e := fmt.Sprintf("low %g, mid %g, high %g%s", r.Lo, (r.Lo+r.Hi)/2, r.Hi, unit)
+		raw := sig.Raw
+		if g := set.File.ChannelGroup(sig); raw == nil && g != nil {
+			raw = g.Raw
+		}
+		if raw != nil {
+			e += fmt.Sprintf(" (raw %g, %g, %g)", raw.Lo, (raw.Lo+raw.Hi)/2, raw.Hi)
+		}
+		parts = append(parts, e)
+	}
+	if sig.Fail != nil {
+		if v, _ := iobind.FailVerdict(set.FailCase(i)); v == iobind.Recorded {
+			e := fmt.Sprintf("on loss of I/O: %v, recorded, not enforced by nautilus", sig.Fail)
+			if where := sig.Allow["IO020"]; where != "" {
+				e += " (enforced: " + where + ")"
+			}
+			parts = append(parts, e)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // checkoutVerify is naut checkout verify.

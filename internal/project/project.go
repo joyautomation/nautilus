@@ -2217,9 +2217,12 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 	}
 	noApp := m.Server.HMI == "" && hmiFS == nil
 	mimics := noApp && hasMimics(fsys)
-	// a plant model with equipment is enough for the asset and area pages;
-	// equipment with only I/O list signals has no page yet (io-list.md §9)
-	plantPages := noApp && !mimics && m.plant != nil && slices.ContainsFunc(m.plant.Equipment, func(e plant.Equipment) bool { return e.Tag != "" || e.Device != "" })
+	// a plant model with equipment is enough for the asset and area pages,
+	// equipment with only I/O list signals included (io-list.md §9)
+	signalled := m.ioList.Signalled()
+	plantPages := noApp && !mimics && m.plant != nil && slices.ContainsFunc(m.plant.Equipment, func(e plant.Equipment) bool {
+		return e.Tag != "" || e.Device != "" || signalled[strings.ToLower(e.ID)]
+	})
 	screens := mimics
 	return &Project{
 		Notices: platformNotices(m),

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -255,7 +256,9 @@ func TestIOListConfigForms(t *testing.T) {
 
 // The plant's equipment WetWell and P101 have neither tag nor device: the
 // list's signals are what they are (§9). naut check's plant rules accept
-// them, and they get no generated asset page until slice 3.
+// them, and each gets a page of its signals, every one a reading, outputs
+// included; spares show nowhere. Since such a plant has pages, it is an HMI
+// to build (slice 3c reverses 1a's "no HMI to build").
 func TestIOListSignalOnlyPlant(t *testing.T) {
 	fsys := ioProject(ioManifest, ioList("192.0.2.1"))
 	proj, err := Load(fsys, "")
@@ -265,11 +268,63 @@ func TestIOListSignalOnlyPlant(t *testing.T) {
 	if _, errs, warns := proj.CheckPlant(fsys, nil, nil); len(errs)+len(warns) != 0 {
 		t.Fatalf("errors %v, warnings %v", errs, warns)
 	}
-	if pages := assetpages.PlantAssets(proj.Plant, nil); len(pages) != 0 {
-		t.Errorf("signal-only equipment has no page yet: %s", pages)
+	if pages := assetpages.PlantAssets(proj.Plant, nil, nil); len(pages) != 0 {
+		t.Errorf("without the signals, signal-only equipment has no page: %s", pages)
 	}
-	if proj.HMIPlant {
-		t.Error("a plant of signal-only equipment gives no pages, so it is no HMI to build (naut check would say: nothing to build)")
+	assets, areas := assetpages.For(proj.Plant, nil, proj.AssetSignals())
+	type reading struct {
+		Tag, Label, Unit, On, Off string
+		Decimals                  *int
+		Min, Max                  *float64
+	}
+	type page struct {
+		ID, Title, Equipment, Area, Subtitle string
+		Panel                                struct {
+			Readings  []reading
+			Commands  []any
+			Setpoints []any
+		}
+	}
+	got := map[string]page{}
+	for _, raw := range assets {
+		var p page
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		got[p.ID] = p
+		if len(p.Panel.Commands)+len(p.Panel.Setpoints) != 0 {
+			t.Errorf("%s: a signal-only page shows readings only: %s", p.ID, raw)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("pages %v, want WetWell and P101", got)
+	}
+	ww, p1 := got["WetWell"], got["P101"]
+	if ww.Equipment != "WetWell" || ww.Area != "Station" || ww.Subtitle != "Station" {
+		t.Errorf("WetWell page %+v: an alarm on it names the equipment; the area from the plant", ww)
+	}
+	var tags []string
+	for _, r := range ww.Panel.Readings {
+		tags = append(tags, r.Tag)
+	}
+	if strings.Join(tags, ",") != "LIT101_Level,LSHH101,WetWell_Horn" {
+		t.Errorf("WetWell readings %v: the rows' tags in list order, the output too, no spare", tags)
+	}
+	lvl := ww.Panel.Readings[0]
+	if lvl.Label != "Level" || lvl.Unit != "%" || lvl.Decimals == nil || *lvl.Decimals != 1 || lvl.Min == nil || *lvl.Min != 0 || lvl.Max == nil || *lvl.Max != 100 || lvl.On != "" {
+		t.Errorf("the AI reading %+v: unit, one decimal on a REAL, the range as min/max", lvl)
+	}
+	if hh := ww.Panel.Readings[1]; hh.On != "On" || hh.Off != "Off" || hh.Decimals != nil {
+		t.Errorf("the DI reading %+v: On/Off words", hh)
+	}
+	if len(p1.Panel.Readings) != 2 || p1.Panel.Readings[1].Tag != "P101_SpeedCmd" || p1.Panel.Readings[1].Label != "SpeedCmd" {
+		t.Errorf("P101 readings %+v: the AO command is a reading too", p1.Panel.Readings)
+	}
+	if len(areas) != 1 || !strings.Contains(string(areas[0]), `"assets":["WetWell","P101"]`) {
+		t.Errorf("areas %s: the area page lists both", areas)
+	}
+	if !proj.HMIPlant {
+		t.Error("a plant of signal-only equipment has pages, so it is an HMI to build")
 	}
 }
 

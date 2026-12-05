@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/wiring"
 )
 
 // loadCheckoutSheet reads and validates the sheet at path in the project (the
@@ -62,7 +63,7 @@ func (p *Project) CheckCheckout(rt *runtime.Runtime) (errs, warns []string) {
 			errs = append(errs, fmt.Sprintf("checkout point %q: %q is a struct or an array, not one I/O point: name a member (%s.Member or %s[0])", pt.ID, pt.Tag, pt.Tag, pt.Tag))
 			continue
 		}
-		if _, out := tags.DeclaredOutput(root); !out {
+		if _, out := tags.DeclaredOutput(root); !out && !p.drivenMember(pt.Tag) {
 			switch {
 			case pt.Method == checkout.Force:
 				errs = append(errs, fmt.Sprintf("checkout point %q: %q is not an output the controller drives, so a force would not reach the field: observe it, or declare the tag role: output", pt.ID, pt.Tag))
@@ -96,4 +97,30 @@ func scalarReading(v any) bool {
 		return false
 	}
 	return true
+}
+
+// drivenMember reports whether path is a member the controller writes to
+// the field without its root being a declared output: a wiring instance's
+// to: or both: member, or a device's command (Cmd.<point> in members mode).
+// A force on one counts as a write and goes out (runtime, instance push),
+// so a checkout may force it (an I/O list row bound elsewhere, design §11).
+func (p *Project) drivenMember(path string) bool {
+	for _, d := range p.devices.DevicePoints() {
+		for _, pt := range d.Points {
+			if pt.Writable && ir.SameName(d.Command(pt.Name), path) {
+				return true
+			}
+		}
+	}
+	if p.wired == nil {
+		return false
+	}
+	for _, in := range p.wired.Instances {
+		for _, mem := range in.Members {
+			if (mem.Kind == wiring.To || mem.Kind == wiring.Both) && ir.SameName(in.Name+"."+mem.Path, path) {
+				return true
+			}
+		}
+	}
+	return false
 }

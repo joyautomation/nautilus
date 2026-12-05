@@ -113,7 +113,7 @@ func (e Export) JSON() ([]byte, error) {
 
 // csvHeader is the CSV's columns: one row per result, and one row for a point
 // with none, every row saying what the record is.
-var csvHeader = []string{"record", "run", "point", "tag", "kind", "device", "address", "area", "equipment", "expect",
+var csvHeader = []string{"record", "run", "point", "tag", "kind", "device", "address", "area", "plant_area", "equipment", "expect",
 	"n", "seq", "at", "outcome", "by", "seen", "quality", "note", "forced", "force_seconds", "force_ended"}
 
 // Neutralize makes a text cell safe to open in a spreadsheet: one that starts
@@ -173,7 +173,7 @@ func (e Export) CSV() ([]byte, error) {
 	}
 	base := func(p Point) []string {
 		return []string{record, Neutralize(e.Run.ID), Neutralize(p.ID), Neutralize(p.Tag), p.Kind, Neutralize(p.Device), Neutralize(p.Address),
-			Neutralize(p.Area), Neutralize(p.Equipment), Neutralize(p.Expect)}
+			Neutralize(p.Area), Neutralize(p.PlantArea), Neutralize(p.Equipment), Neutralize(p.Expect)}
 	}
 	for _, p := range e.Points {
 		if len(p.Results) == 0 {
