@@ -1044,6 +1044,10 @@
       {
         "fileMatch": "io.yaml",
         "url": "./schemas/nautilus-io.schema.json"
+      },
+      {
+        "fileMatch": "requirements.yaml",
+        "url": "./schemas/nautilus-requirements.schema.json"
       }
     ],
     "jsonValidation": [

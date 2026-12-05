@@ -63,6 +63,9 @@ func TestRequirements(t *testing.T) {
 		"a test with no ID":               nil,
 		"R3 then R4 later in the name":    {"R3"},
 		"Rx is not an ID":                 nil,
+		// One grammar with naut check (reqs.Cited): two levels, from 1.
+		"R1.2.3 three levels": nil,
+		"R01 leading zero":    nil,
 	} {
 		if got := RequirementIDs(name); !reflect.DeepEqual(got, want) {
 			t.Errorf("RequirementIDs(%q) = %v, want %v", name, got, want)

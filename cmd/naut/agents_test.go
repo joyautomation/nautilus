@@ -387,8 +387,12 @@ func TestAgentsFeaturesFollowTheFiles(t *testing.T) {
 		t.Errorf("every kind of program file, with a device profile: %+v", got)
 	}
 	write("io.yaml")
-	if got := agentsFeaturesFor(dir); got != agentsAll {
+	if got := agentsFeaturesFor(dir); got != (agentsFeatures{ST: true, LD: true, FBD: true, SFC: true, Screens: true, Devices: true, IO: true}) {
 		t.Errorf("every kind of file, with a device profile and an I/O list: %+v", got)
+	}
+	write("requirements.yaml")
+	if got := agentsFeaturesFor(dir); got != agentsAll {
+		t.Errorf("every kind of file, with a device profile, an I/O list and requirements: %+v", got)
 	}
 
 	// The loader lower-cases extensions, so Main.ST and Loop.FBD count.

@@ -1299,6 +1299,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 		say("%s: %s\n", loc.file, ioListSummary(set))
 	}
+	// The requirements file (requirements:): its own rules, its references
+	// and the trace from the tests that cite it (REQ001..REQ008).
+	{
+		e, w := checkRequirements(loc, dir, proj, rt, defs, time.Now())
+		errs += e
+		warns += w
+	}
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)
 		var be *hmibuild.Error

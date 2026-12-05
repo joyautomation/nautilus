@@ -33,6 +33,11 @@
         }
       ]
     },
+    "requirements": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The requirements file (requirements.yaml): the numbered statements of what the system must do (R1, R3.2), which acceptance tests cite by starting their names with the IDs. naut check holds every test's citations to it and warns on a requirement no test covers. naut build leaves it out, like the tests. See docs/design/requirements.md."
+    },
     "dialect": {
       "type": "string",
       "enum": ["nautilus", "logix", "siemens", "codesys"],
@@ -819,9 +824,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "logix/alias-shared-input", "logix/local-module", "logix/pair-state", "logix/restart"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/local-module", "logix/pair-state", "logix/restart"]
           },
-          "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 is silenced on its row (allow:)."
+          "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, the requirements file's REQ006, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 and REQ005 are silenced on their row (allow:)."
         },
         "max-series": {
           "type": "integer",

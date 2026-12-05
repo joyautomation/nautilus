@@ -1,0 +1,65 @@
+# Booster station BS-1, the agents-eval task's synthetic narrative
+# (tools/agents-eval/tasks/booster-station/inputs/narrative.md) written as a
+# requirements file. requirements_test.go checks it against the task's
+# reference project and hidden tests. The task has no plant.yaml, so no
+# requirement names equipment or an area.
+requirements:
+  - { id: R1, title: Hand-Off-Auto, kind: mode, doc: "Narrative rev B §2",
+      text: "Each pump's Hand-Off-Auto selector decides its mode." }
+  - { id: R1.1, title: Off, tags: [P201_RunCmd, P201_SpeedRef, P202_RunCmd, P202_SpeedRef],
+      text: "In Off (neither Hand nor Auto), the pump's run command is off and its speed reference is 0 Hz." }
+  - { id: R1.2, title: Hand, tags: [HandSpeedSP],
+      text: "In Hand, the pump runs at the hand speed, whatever the duty logic says. Hand obeys the emergency stop (R7) and the pump's own fault (R6), not the pressure protections (R4, R5)." }
+  - { id: R1.3, title: Auto, allow: { REQ005: "a pointer to R2 and R3, whose tests check it" },
+      text: "In Auto, the duty logic (R2, R3) decides whether the pump runs." }
+
+  - { id: R2, title: Pressure control, kind: control, doc: "Narrative rev B §3",
+      text: "The station holds discharge pressure at its setpoint." }
+  - { id: R2.1, title: Station enable, tags: [StationEnable],
+      text: "The station is enabled by the operator. While enabled and not tripped (R4, R5, R7), the lead pump in Auto runs continuously." }
+  - { id: R2.2, title: Discharge pressure loop, tags: [DischargeSP, PT102],
+      text: "The speed of every pump running in Auto follows one PI controller on discharge pressure. Below setpoint the speed rises, above it falls." }
+  - { id: R2.3, title: Speed limits,
+      text: "A pump running in Auto never gets a speed reference below 30 Hz or above 60 Hz. A pump not running in Auto or Hand gets 0 Hz." }
+  - { id: R2.4, title: Lag pump,
+      text: "If discharge pressure stays more than 10 psi below setpoint for 30 s while the lead pump runs, the lag pump starts too. It stops once pressure has been more than 5 psi above setpoint for 60 s." }
+
+  - { id: R3, title: Lead and lag, kind: sequence, doc: "Narrative rev B §3",
+      text: "One pump is lead, the other lag." }
+  - { id: R3.1, title: Lead indication, tags: [LeadPump],
+      text: "LeadPump (1 = P-201, 2 = P-202) shows which pump is lead. On first start P-201 is lead." }
+  - { id: R3.2, title: Alternation,
+      text: "Each time the station stops, the lead passes to the other pump." }
+  - { id: R3.3, title: Availability,
+      text: "A pump is available when in Auto, not faulted and not failed to run. If the lead is not available, the other pump runs in its place at once." }
+
+  - { id: R4, title: Low suction pressure, kind: interlock, doc: "Narrative rev B §4",
+      text: "Low suction pressure stops the pumps in Auto." }
+  - { id: R4.1, title: Low suction trip, tags: [PT101, PSL104, LowSuctionSP, LowSuctionAlm],
+      text: "If PT-101 is below LowSuctionSP for 5 s, or PSL-104 opens, every pump in Auto stops and LowSuctionAlm latches." }
+  - { id: R4.2, title: Recovery after low suction, tags: [LowSuctionResetSP, AlarmReset],
+      text: "Pumps in Auto run again once PT-101 has been above LowSuctionResetSP for 30 s and PSL-104 is closed. The alarm stays latched until a reset with the condition clear." }
+
+  - { id: R5, title: High discharge pressure, kind: interlock, doc: "Narrative rev B §4",
+      text: "High discharge pressure stops the pumps in Auto." }
+  - { id: R5.1, title: High discharge trip, tags: [PT102, HighDischargeSP, HighDischargeAlm],
+      text: "If PT-102 is above HighDischargeSP for 2 s, every pump in Auto stops and HighDischargeAlm latches." }
+  - { id: R5.2, title: Reset after high discharge,
+      text: "Pumps in Auto stay stopped until AlarmReset is pressed while PT-102 is below HighDischargeSP." }
+
+  - { id: R6, title: Pump faults, kind: interlock, doc: "Narrative rev B §4",
+      text: "A faulted pump does not run." }
+  - { id: R6.1, title: VFD fault, tags: [P201_Fault, P202_Fault],
+      text: "A pump whose VFD fault relay is on gets no run command, in Auto or Hand." }
+  - { id: R6.2, title: Fail to run, tags: [P201_FailToRun, P202_FailToRun],
+      text: "If a pump's running relay has not closed within 10 s of its run command, the command drops and its fail-to-run alarm latches until a reset." }
+
+  - { id: R7, title: Emergency stop, kind: interlock, doc: "Narrative rev B §4",
+      text: "The emergency stop stops every pump." }
+  - { id: R7.1, title: Emergency stop circuit, tags: [ESTOP_OK],
+      text: "While the emergency stop circuit is open, every run command is off and every speed reference is 0 Hz, in every mode. Pumps restart when it closes." }
+
+  - { id: R8, title: Beacon, kind: alarm, tags: [XA105], doc: "Narrative rev B §5",
+      text: "The beacon XA-105 is on while any latched alarm is on, or while either VFD fault relay is on." }
+  - { id: R9, title: Alarm reset, kind: alarm, tags: [AlarmReset], doc: "Narrative rev B §5",
+      text: "AlarmReset clears each latched alarm whose condition has cleared. An alarm whose condition is still present stays latched." }

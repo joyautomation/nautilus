@@ -3,7 +3,7 @@
 #1705 part 3 of the agentic front half. Builds on the plant model
 ([plant-model.md](plant-model.md)), the I/O list ([io-list.md](io-list.md),
 whose §13 fixed the ID shape) and acceptance testing ([testing.md](testing.md)).
-Status: **design headline, for naut-lead.** There is no code or sub-issue yet.
+Status: **approved by naut-lead (2026-12-04)** after one Fable review (§10). Slice 1 is #1730.
 
 ## 0. Why
 
@@ -92,7 +92,7 @@ requirements:
 | `text` | what is required, as the narrative says it. Markdown. Required unless the requirement is dropped |
 | `kind` | `mode`, `sequence`, `interlock`, `alarm`, `setpoint`, `control` or `general`. The spec groups by it. A child requirement inherits it from its parent; the default is `general` |
 | `equipment`, `area` | what it applies to: `plant.yaml` equipment ids, or an area id (one id or a list). Inherited like `kind`. Optional, so a project with no plant can have requirements |
-| `tags` | the tags it is about (setpoints, inputs, outputs). They are references, checked to exist (§4) the way `plant.yaml`'s `tag:` is: case-exact, with a did-you-mean (internal/project/plantcheck.go:130), so sibling files agree. Any tag the project declares counts: `tags:`, tag files, devices, wiring and the I/O list. A member path (`P201.Running`) counts when the member exists |
+| `tags` | the tags it is about (setpoints, inputs, outputs). They are references, checked to exist (§4) the way `plant.yaml`'s `tag:` is (internal/project/plantcheck.go), so sibling files agree: the tag's name case aside, then the member path. A name that is not declared gets a did-you-mean. Any tag the project declares counts: `tags:`, tag files, devices, wiring and the I/O list. A member path (`P201.Running`) counts when the member exists |
 | `alarms` | alarm ids it is about: the `id` (which defaults to the tag) of each alarm `naut check` materializes from `alarms:` defs, alarm files and rules. They are references, checked to exist |
 | `verify` | `test` (the default): an acceptance test must cite it. `fat`: checked by hand at FAT, with `how:` saying how; no test needs to cite it. Only a leaf takes `verify`, and it is not inherited: on a parent it is REQ001 |
 | `how` | for `verify: fat`, the FAT step. Required there, and refused anywhere else |
@@ -448,7 +448,7 @@ Nits folded in:
 
 - the existing `Suite.Skipped` helper;
 - coverage uses today's skips and ignores `-no-skip`;
-- tags are checked case-exact with a did-you-mean, as the plant's are;
+- tags are checked as the plant's are (case aside; slice 1 found the plant's check is case-insensitive, not case-exact as review 1 read it), with a did-you-mean;
 - `doc` is inherited;
 - a `type` key on the JSON event, and both NDJSON readers are named;
 - the live-apply note;
