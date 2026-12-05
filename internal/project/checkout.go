@@ -10,8 +10,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/nautilus/checkout"
+	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
+	"github.com/joyautomation/nautilus/wirebind"
 	"github.com/joyautomation/nautilus/wiring"
 )
 
@@ -101,23 +103,36 @@ func scalarReading(v any) bool {
 
 // drivenMember reports whether path is a member the controller writes to
 // the field without its root being a declared output: a wiring instance's
-// to: or both: member, or a device's command (Cmd.<point> in members mode).
-// A force on one counts as a write and goes out (runtime, instance push),
-// so a checkout may force it (an I/O list row bound elsewhere, design §11).
+// to: member, or a device's command (Cmd.<point> in members mode, a to:
+// member too). A force on one counts as a write and goes out
+// (runtime.TestPushForcedCommandGoesOut), so a checkout may force it (an
+// I/O list row bound elsewhere, design §11). A both: member is not one: a
+// force of it is the logic's view and is never sent
+// (runtime.TestPushBothForceIsNoCommand).
 func (p *Project) drivenMember(path string) bool {
-	for _, d := range p.devices.DevicePoints() {
+	return forceSendsOut(p.devices, p.wired, path)
+}
+
+// ForceSendsOut is drivenMember for a manifest: `naut checkout init` writes
+// method: force only for a point naut check accepts.
+func (m *Manifest) ForceSendsOut(path string) bool {
+	return forceSendsOut(m.devices, m.wired, path)
+}
+
+func forceSendsOut(devs *devbind.Set, wired *wirebind.Set, path string) bool {
+	for _, d := range devs.DevicePoints() {
 		for _, pt := range d.Points {
 			if pt.Writable && ir.SameName(d.Command(pt.Name), path) {
 				return true
 			}
 		}
 	}
-	if p.wired == nil {
+	if wired == nil {
 		return false
 	}
-	for _, in := range p.wired.Instances {
+	for _, in := range wired.Instances {
 		for _, mem := range in.Members {
-			if (mem.Kind == wiring.To || mem.Kind == wiring.Both) && ir.SameName(in.Name+"."+mem.Path, path) {
+			if mem.Kind == wiring.To && ir.SameName(in.Name+"."+mem.Path, path) {
 				return true
 			}
 		}

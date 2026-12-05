@@ -223,8 +223,9 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 // §11) and returns the tags they cover, by ir.NameKey; nil without a list.
 // The point is the row's tag: what a program reads for an input, and for an
 // output what it writes, so a force drives the row's own point (for a row
-// bound elsewhere, the command of the device point or wiring member, never
-// its read-back).
+// bound elsewhere, the command of the device point or wiring to: member,
+// never its read-back). A both: member's output is observed: a force of it
+// is never sent (Manifest.ForceSendsOut).
 func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) string) map[string]bool {
 	set := m.IOListSet()
 	if set == nil {
@@ -253,8 +254,14 @@ func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) str
 		on[ir.NameKey(tag)] = true
 		kind := set.Kind(i)
 		method := checkout.Observe
-		if checkout.Output(kind) {
+		expect := listExpect(set, i)
+		switch {
+		case !checkout.Output(kind):
+		case set.BoundBy(i) == nil || m.ForceSendsOut(tag):
 			method = checkout.Force
+		default:
+			// a both: member: a force is the logic's view, never sent
+			expect = strings.TrimPrefix(expect+"; a force of "+tag+" is not sent to the field (a both: member): check it from the peer", "; ")
 		}
 		device := ""
 		if set.BoundBy(i) != nil {
@@ -268,7 +275,7 @@ func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) str
 		}
 		sh.Points = append(sh.Points, checkout.Point{ID: tag, Tag: tag, Device: device, Address: addr,
 			Equipment: sig.Equipment(), Area: areaOf(tag), PlantArea: plantArea[strings.ToLower(sig.Equipment())],
-			Kind: kind, Method: method, Desc: sig.Desc, Expect: listExpect(set, i)})
+			Kind: kind, Method: method, Desc: sig.Desc, Expect: expect})
 	}
 	return on
 }
