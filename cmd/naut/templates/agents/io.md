@@ -58,3 +58,8 @@ signals:
 - `naut io render` prints the tags and bindings the list derives; `naut
   check` holds it to the IO rules. `naut checkout init` writes the I/O
   checkout sheet from the list's rows.
+- A customer's I/O list in a spreadsheet becomes rows with `naut io import
+  <file.csv>` (columns are the row keys; `-dry-run` first). It merges into
+  `io.yaml` and keeps its comments; read the summary's "rebinds" and
+  "rescales" lines. `naut io export -o io-list.csv` writes the table back
+  out. Check afterwards with `naut check`.

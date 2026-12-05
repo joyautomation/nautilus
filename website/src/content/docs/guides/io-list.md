@@ -249,6 +249,35 @@ serve` to stand in for the devices.
 
 An edit to `io.yaml` is applied by a restart, not by a live I/O apply.
 
+## CSV round trip
+
+`io.yaml` is the source. A spreadsheet is for people who edit a table:
+
+```sh
+naut io export -o io-list.csv            # one row per signal, one column per key
+naut io export -o io-list.csv -modules modules.csv   # the modules too, for reading
+naut io import -dry-run io-list.csv      # what would change, nothing written
+naut io import io-list.csv               # merge it into io.yaml
+```
+
+Comments in the YAML do not survive into the CSV. Import merges by `signal`
+(by `at` for a spare): new rows are added, changed rows are edited in place,
+so the file's comments stay, and untouched rows keep their bytes. A row the
+CSV lacks is listed and kept; `-prune` removes it. A column the CSV lacks
+leaves its keys alone; an empty cell removes that key from the row. A column
+that is not a row key is an error naming the keys. A cell of `range`,
+`raw`, `scale`, `offset`, `init`, `fail`, `monitor`, `unverified`, `spare`
+or `allow` is YAML (`[0, 100]`, `{ IO010: "why" }`); the others are text.
+
+A change to `at`, `kind`, `tag`, `type` or a driver's address column
+rebinds a signal, and one to `range`, `raw`, `scale` or `offset` rescales it,
+on the next deploy. The summary lists each changed row with the old and new
+value of every changed field and marks those two kinds, so read it, or run
+`-dry-run`, before you commit. After writing, import loads the merged list as
+the manifest does (a row at a module that does not exist is IO002) and
+writes nothing unless it loads; `naut check` then runs the rules that need
+the whole project (IO010, IO012, IO020, IO021).
+
 ## The I/O checkout
 
 With a list, [`naut checkout init`](/guides/checkout/) writes the sheet from
@@ -268,4 +297,4 @@ observed instead, and a row at a whole struct or array is left out.
   tag, or use [struct wiring](/guides/struct-wiring/) for a struct.
 - A module catalog that checks a card's `part:`, and Siemens `%I`/`%Q`
   addresses, come later.
-- Modules on drivers other than Modbus, and a CSV round trip, come later.
+- Modules on drivers other than Modbus, and an xlsx round trip, come later.
