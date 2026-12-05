@@ -722,10 +722,12 @@ Each slice is one PR off main, landed before the next is branched.
      groups by the auth area when any point has one, else by the plant
      area, for the whole sheet, so one grouping never mixes the two. The
      CSV export has its own `plant_area` column.
-   - `naut check`'s checkout rule took a force on a wiring `to:` or
-     `both:` member, or a members-mode device command, for a force on an
-     input: only a declared output's root counted. A force on such a
-     member counts as a write and goes out, so it is accepted now.
+   - `naut check`'s checkout rule took a force on a wiring `to:` member,
+     or a members-mode device command, for a force on an input: only a
+     declared output's root counted. A force on such a member counts as a
+     write and goes out, so it is accepted now. A `both:` member's force is
+     the logic's view and is never sent, so it is still refused, and init
+     writes an output row bound to one as observed, saying so in `expect`.
    - Later fold-in, no issue: `naut hmi scheme` gives signal-only
      equipment no panel yet.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).

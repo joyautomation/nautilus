@@ -172,6 +172,23 @@ func TestCheckoutRunAndResults(t *testing.T) {
 	if rv.ByDevice["rio1"].Pass != 1 || rv.ByDevice["rio2"].Pending != 1 || rv.ByArea["RCV"].Total != 2 || rv.Latest["SP"].Outcome != "pass" {
 		t.Errorf("run view %+v", rv)
 	}
+	// a sheet with no auth area (written from an I/O list) groups by the
+	// plant area; one with any auth area never mixes the two (AreaKey)
+	co := ckOf(srv)
+	authSheet := co.Sheet
+	plantSheet := &checkout.Sheet{Title: "Test"}
+	for _, p := range authSheet.Points {
+		p.Area, p.PlantArea = "", "Station"
+		plantSheet.Points = append(plantSheet.Points, p)
+	}
+	co.Sheet = plantSheet
+	rec = call(t, srv, "GET", "/api/checkout/runs/"+run.ID, "", eng)
+	var pv checkoutRunView
+	json.Unmarshal(rec.Body.Bytes(), &pv)
+	if len(pv.ByArea) != 1 || pv.ByArea["Station"].Total != 3 || pv.ByArea["Station"].Pass != 1 {
+		t.Errorf("no auth area: byArea %+v, want the plant area", pv.ByArea)
+	}
+	co.Sheet = authSheet
 
 	// abandon: needs a reason, then results are refused
 	if rec := call(t, srv, "POST", "/api/checkout/runs/"+run.ID+"/abandon", `{}`, eng); rec.Code != http.StatusBadRequest {

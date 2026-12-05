@@ -48,7 +48,8 @@ checkout: {}                  # or {file: checkout.yaml, signoff: two-person}
 
 `naut check` holds the sheet to the project: a point names a tag the
 project has, a point that is forced is an output the controller drives (a
-declared output, a device's command, or a wiring `to:` or `both:` member),
+declared output, a device's command, or a wiring `to:` member; a force of
+a `both:` member is never sent, so init observes one),
 and `signoff: single` is a warning.
 
 Progress by area groups by `area` (the auth area) when any point has one,
