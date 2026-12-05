@@ -375,6 +375,9 @@ func TestAgentsSectionsCoverTemplates(t *testing.T) {
 		t.Fatalf("no section templates found: %v", err)
 	}
 	for _, f := range files {
+		if strings.HasPrefix(filepath.Base(f), "target-") {
+			continue // a deploy target's section, put in by withTarget
+		}
 		if !slices.Contains(agentsSections, filepath.Base(f)) {
 			t.Errorf("%s is not in agentsSections", filepath.Base(f))
 		}
@@ -407,5 +410,21 @@ func TestUngrantedToolsFailTheTrial(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want one naming %q", name, err, c.want)
 		}
+	}
+}
+
+// A target task's AGENTS.md carries its target's section above the language
+// table, as naut writes it for a project that names the target; a task with
+// none gets the text as it is.
+func TestWithTargetPutsTheSectionAboveTheTable(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "target-logix.md"), []byte("## This project targets Allen-Bradley Logix\n\nno SFC\n"), 0o644)
+	md := []byte("intro\n\n## Pick the language for new logic\n\ntable\n")
+	got := string(withTarget(md, dir, "logix"))
+	if i, j := strings.Index(got, "targets Allen-Bradley Logix"), strings.Index(got, "## Pick the language"); i < 0 || j < i {
+		t.Errorf("section not above the table:\n%s", got)
+	}
+	if string(withTarget(md, dir, "")) != string(md) || string(withTarget(md, dir, "siemens")) != string(md) {
+		t.Error("no target, or a target with no section, must leave the text alone")
 	}
 }
