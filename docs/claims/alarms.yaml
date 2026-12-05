@@ -150,7 +150,7 @@ claims:
       - go ./alarm TestShelveExpires
       - go ./alarm TestShelveRejectsThePastAndTheUnshelvable
       - go ./server TestAckShelveAndUnshelve
-      - naut examples/lift-station a shelved high-level alarm is silent and always expires
+      - naut examples/lift-station R6.2 a shelved high-level alarm is silent and always expires
     note: >-
       The 400 status and "permanent shelf" message dropped from the claim (not
       on the page); the tests still show both a past shelf and an open-ended
@@ -164,7 +164,7 @@ claims:
     tests:
       - go ./alarm TestShelveIsSilentButStillTracks
       - go ./alarm TestShelveExpires
-      - naut examples/lift-station a shelved high-level alarm is silent and always expires
+      - naut examples/lift-station R6.2 a shelved high-level alarm is silent and always expires
     note: >-
       "Condition still tracked" dropped: not on the page, and the test cannot
       show it (the condition ends true and the interrupted state was already
@@ -464,7 +464,7 @@ claims:
       logic computes, on a one-box memory-driver project.
     source: "#where-the-engine-runs"
     tests:
-      - naut examples/lift-station a shelved high-level alarm is silent and always expires
+      - naut examples/lift-station R6.2 a shelved high-level alarm is silent and always expires
     note: TestLiveSealInAndAlarm removed (it checks a tag on a fake live controller; no alarm engine is involved).
 
   - id: ALM-043

@@ -240,7 +240,7 @@ claims:
     tests:
       - go ./acceptance TestAlarmOnDelayWalksInVirtualTime
       - go ./acceptance TestAlarmShelveAndUnshelveVerbs
-      - naut examples/lift-station a shelved high-level alarm is silent and always expires
+      - naut examples/lift-station R6.2 a shelved high-level alarm is silent and always expires
   - id: TEST-021
     claim: >-
       Using alarms: keys without a manifest alarms: section is an error

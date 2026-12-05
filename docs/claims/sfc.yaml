@@ -447,7 +447,7 @@ claims:
     source: "#tooling"
     tests:
       - go ./lang/conformance TestConformance/sfc-step-t
-      - naut examples/lift-station lead pump starts at LeadOn and post-runs after LeadOff
+      - naut examples/lift-station R1.1 lead pump starts at LeadOn and post-runs after LeadOff
 
   - id: SFC-041
     claim: >-

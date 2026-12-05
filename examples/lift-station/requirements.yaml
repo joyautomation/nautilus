@@ -1,0 +1,155 @@
+# The lift station's requirements: what the control narrative says the
+# station must do, numbered. Each acceptance test in lift-station_test.yaml
+# starts its name with the IDs it checks, so `naut test` shows which of these
+# the suite covers. Values (levels, delays, limits) are not repeated here:
+# they live in the tags' init: and in alarms:, and `tags:` / `alarms:` name them.
+requirements:
+  - id: R1
+    title: Duty and standby sequencing
+    kind: sequence
+    area: Station
+    text: The station calls its pumps by wet-well level and shares the duty between them.
+  - id: R1.1
+    title: Lead pump
+    text: |
+      When the level reaches `LeadOnLevel` the lead pump starts. When it falls
+      to `LeadOffLevel` the pump keeps running for `PostRunSec`, then stops.
+    tags: [LeadOnLevel, LeadOffLevel, PostRunSec, LeadIsP101]
+  - id: R1.2
+    title: Lag pump
+    text: |
+      When the level reaches `LagOnLevel` the standby pump joins the lead. It
+      drops out again at `LagOffLevel`, while the lead keeps running.
+    tags: [LagOnLevel, LagOffLevel]
+  - id: R1.3
+    title: Alternation
+    text: After each completed cycle the duty passes to the other pump.
+    tags: [CycleCount, LeadIsP101]
+  - id: R1.4
+    title: Lead selection
+    text: |
+      `LeadSelect` lets the operator hold P-101 or P-102 as lead, or leave it
+      to alternate. A held pump keeps the lead across a pump-down.
+    tags: [LeadSelect, LeadIsP101]
+  - id: R1.5
+    title: Never lead with a pump that cannot run
+    text: |
+      A pump that is in Off, or whose permissive is false, is not fit to lead.
+      The sequence gives the lead to the other pump before the call, and fails
+      over to it if the call came first.
+    equipment: [P101, P102]
+    tags: [P101_DutyOk, P102_DutyOk, LeadIsP101]
+
+  - id: R2
+    title: Failover and lockout
+    kind: sequence
+    area: Station
+    text: A pump that does not run when called is replaced, and a pump that keeps failing is locked out.
+  - id: R2.1
+    title: Fail-to-run failover
+    text: |
+      A pump called to run that does not confirm it is running within 5 s
+      raises its fail-to-run alarm, and the standby pump takes the call.
+    equipment: [P101, P102]
+    tags: [P101_FailToRun, P102_FailToRun, ResetFaults]
+    alarms: [P101_FailToRun, P102_FailToRun]
+  - id: R2.2
+    title: Lockout after three trips
+    text: |
+      The third fail-to-run trip locks the pump out, so it is not available.
+      Only a reset clears the lockout and the trip count.
+    equipment: [P101, P102]
+    tags: [P101_LockedOut, P102_LockedOut, P101_Avail, P102_Avail, ResetFaults]
+    alarms: [P101_LockedOut, P102_LockedOut]
+
+  - id: R3
+    title: Interlocks and overrides
+    kind: interlock
+    area: Station
+    text: Wet-well floats and pump faults override or block the sequence.
+  - id: R3.1
+    title: High-high float
+    text: |
+      The high-high float runs both pumps whatever the sequence says, unless
+      a pump's selector is Off, and raises a critical alarm.
+    equipment: [WetWell, P101, P102]
+    tags: [LSHH101, P101_Mode, P102_Mode]
+    alarms: [LSHH101]
+  - id: R3.2
+    title: Permissive
+    text: |
+      A pump's permissive is false, and it does not start, while its seal-leak
+      probe or VFD fault is active, or while the low-low float shows a dry
+      well. The low-low float blocks both pumps.
+    equipment: [P101, P102, WetWell]
+    tags: [P101_Permissive, P102_Permissive, LSLL101, P101_SealFail, P101_VfdFault]
+    alarms: [P101_VfdFault, P101_SealFail]
+  - id: R3.3
+    title: Dry-run hold
+    text: |
+      A pump in Hand that pumps the well down to the low-low float is stopped
+      and both pumps are held off until the level has refilled to
+      `LeadOffLevel`, so the pump does not chatter on the float's reset.
+    equipment: [WetWell, P101, P102]
+    tags: [DryRunHold, LSLL101, LeadOffLevel]
+
+  - id: R4
+    title: Modes
+    kind: mode
+    area: Station
+    text: Each pump's selector decides how it is run.
+  - id: R4.1
+    title: Hand
+    text: A pump in Hand runs at its own `HandSpeedHz`, whatever the level.
+    equipment: [P101, P102]
+    tags: [P101_Mode, P102_Mode, P101_HandSpeedHz, P102_HandSpeedHz]
+
+  - id: R5
+    title: Level control
+    kind: control
+    area: Station
+    text: The pumps' speed follows the wet-well level.
+  - id: R5.1
+    title: Level loop
+    text: |
+      One PID on wet-well level, setpoint `LevelSP`, sets the speed reference.
+      Above the setpoint the speed rises. Below it, the speed backs down to
+      `MinSpeedHz`.
+    equipment: [WetWell]
+    tags: [LevelSP, SpeedRef, MinSpeedHz, MaxSpeedHz]
+  - id: R5.2
+    title: Storm inflow
+    text: |
+      Under a storm inflow the level stays below the high-level alarm, and when
+      the storm passes the pumps settle and stop.
+    equipment: [WetWell]
+    tags: [LIT101_Level, InflowGpm]
+
+  - id: R6
+    title: Alarms
+    kind: alarm
+    area: Station
+    text: Wet-well level alarms.
+  - id: R6.1
+    title: High level
+    text: |
+      The high-level alarm latches when the level reaches `HighLevelAlmSP` and
+      clears only at 5 points below it.
+    equipment: [WetWell]
+    tags: [HighLevelAlmSP, HighLevelAlm]
+    alarms: [HighLevel]
+  - id: R6.2
+    title: Shelving
+    text: A shelved alarm is silent while shelved, and always comes back when the shelf expires.
+    alarms: [HighLevel]
+
+  - id: R7
+    title: Statistics
+    kind: general
+    area: Station
+    text: The station keeps running totals.
+  - id: R7.1
+    title: Runtime, starts and flow
+    text: Each pump accumulates its run hours and its start count, and the station totalizes discharge flow.
+    equipment: [P101, P102]
+    tags: [P101_Stats, P102_Stats, StationFlowGal]

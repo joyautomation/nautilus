@@ -493,8 +493,10 @@ list.
 
 ## 13. Requirement IDs (for part 3 and the eval)
 
-The plant-sized eval narratives (#1707) number their requirements. Part 3's
-requirements file will use the same shape, so tests written now carry over.
+The plant-sized eval narratives (#1707) number their requirements. The
+requirements file ([requirements.md](requirements.md), `naut check` REQ001 to
+REQ008) uses the same shape, so tests written in it carry over. Part 3 added no
+area scoping: the area is a field, not part of the ID (requirements.md §2).
 
 - The shape is **`R<n>` or `R<n>.<m>`** (`R3`, `R3.2`).
 - An ID is unique in a project.
@@ -502,9 +504,6 @@ requirements file will use the same shape, so tests written now carry over.
   leaves a gap.
 - An ID names a requirement, not a position in a document, even though a
   narrative lists them in order.
-
-Part 3's headline may add scoping by area. If it does, the eval tasks are
-renamed with it.
 
 ## 14. Decisions
 
