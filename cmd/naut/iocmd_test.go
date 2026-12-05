@@ -201,7 +201,7 @@ func TestIORenderManifestAndModules(t *testing.T) {
 func TestIOCheckWarnings(t *testing.T) {
 	for _, list := range []string{"io-list: io.yaml\ndrivers: [{ type: modbus }]\n", "io-list: { file: io.yaml, bind: false }\n"} {
 		dir := ioTestProject(t, list)
-		out, code := capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+		out, code := capture(t, func() int { return runCheck([]string{dir}) })
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
@@ -222,7 +222,7 @@ func TestIOCheckWarnings(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "io.yaml"), []byte(list2), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, _ = capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+		out, _ = capture(t, func() int { return runCheck([]string{dir}) })
 		if strings.Contains(out, "IO010") || strings.Contains(out, "IO020") || strings.Contains(out, `state "LIT101_Level"`) {
 			t.Errorf("%s: monitor: and allow: leave it quiet:\n%s", list, out)
 		}

@@ -57,7 +57,7 @@ signals:
 // passes the project the write accepts.
 func TestIOListRackAliasesReachTheL5X(t *testing.T) {
 	dir := rackProject(t, rackIOList)
-	if code := runCheck([]string{"-render=false", "--target", "logix", dir}); code != 0 {
+	if code := runCheck([]string{"--target", "logix", dir}); code != 0 {
 		t.Fatalf("naut check --target logix exit %d", code)
 	}
 	out := filepath.Join(t.TempDir(), "out.L5X")
@@ -128,7 +128,7 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 			}
 			var code int
 			stdout := captureStdout(t, func() int {
-				code = runCheck([]string{"-render=false", "--target", "logix", dir})
+				code = runCheck([]string{"--target", "logix", dir})
 				return code
 			})
 			line := ""
@@ -166,7 +166,7 @@ func TestCheckRefusesListModbusModuleOnLogix(t *testing.T) {
 	dir := rackProject(t, list)
 	var code int
 	stdout := captureStdout(t, func() int {
-		code = runCheck([]string{"-render=false", "--target", "logix", dir})
+		code = runCheck([]string{"--target", "logix", dir})
 		return code
 	})
 	if code != 1 || !strings.Contains(stdout, "module VFD of the I/O list (io.yaml) is bound to driver modbus; the Logix writer does not carry driver bindings") {
@@ -194,7 +194,7 @@ func TestCheckRefusesUnreadableHardware(t *testing.T) {
 	}
 	var code int
 	stdout := captureStdout(t, func() int {
-		code = runCheck([]string{"-render=false", "--target", "logix", dir})
+		code = runCheck([]string{"--target", "logix", dir})
 		return code
 	})
 	if code != 1 || !strings.Contains(stdout, "hardware.L5X: no <Modules> section") || !strings.Contains(stdout, "[logix/hardware]") {
@@ -297,7 +297,7 @@ func TestBenchManifestRefusedOnLogix(t *testing.T) {
 	const want = "the I/O list (io.yaml) has rack rows and bindings off (io-list: bind: false), so it carries no aliases"
 	var code int
 	stdout := captureStdout(t, func() int {
-		code = runCheck([]string{"-render=false", "--target", "logix", dir})
+		code = runCheck([]string{"--target", "logix", dir})
 		return code
 	})
 	if code != 1 || !strings.Contains(stdout, want) {
@@ -323,7 +323,7 @@ func TestSharedInputAliasWarns(t *testing.T) {
 	const want = "FlowSw and FlowSw2 are both aliases of remote1:1:I.Data.0: Logix allows it"
 	var code int
 	stdout := captureStdout(t, func() int {
-		code = runCheck([]string{"-render=false", "--target", "logix", dir})
+		code = runCheck([]string{"--target", "logix", dir})
 		return code
 	})
 	if code != 0 || !strings.Contains(stdout, want) || !strings.Contains(stdout, "warning:") || !strings.Contains(stdout, "[logix/alias-shared-input]") {
@@ -340,7 +340,7 @@ func TestSharedInputAliasWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout = captureStdout(t, func() int {
-		code = runCheck([]string{"-render=false", "--target", "logix", dir})
+		code = runCheck([]string{"--target", "logix", dir})
 		return code
 	})
 	if code != 0 || strings.Contains(stdout, "alias-shared-input") {

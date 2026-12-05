@@ -507,9 +507,7 @@ func TestAgentsIOSection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// -render=false: the plant is signal-only, so check builds the generated
-	// screen of its asset pages; this test is about the list, not the screen.
-	out, code := capture(t, func() int { return runCheck([]string{"-render=false", dir}) })
+	out, code := capture(t, func() int { return runCheck([]string{dir}) })
 	if code != 0 || strings.Contains(out, "warning") || !strings.Contains(out, "io list: 4 signals declared and bound on 2 modules") {
 		t.Errorf("naut check on io.md's list (exit %d) must pass with no warning:\n%s", code, out)
 	}

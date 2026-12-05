@@ -122,7 +122,7 @@ func initAndCheck(t *testing.T, dir string, args ...string) *checkout.Sheet {
 	if err := os.WriteFile(man, append(m, "checkout: {}\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, code := capture(t, func() int { return runCheck(append(append([]string{"-render=false"}, args...), dir)) })
+	got, code := capture(t, func() int { return runCheck(append(args, dir)) })
 	if code != 0 || strings.Contains(got, "checkout point \"") {
 		t.Fatalf("naut check on the sheet init wrote = %d\n%s\nsheet:\n%s", code, got, b)
 	}
