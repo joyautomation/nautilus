@@ -46,6 +46,13 @@ signals:
   no tag and no binding, and gives no `raw:`/`scale:`/`offset:`. Programs
   read the member (`P101.Current`) and write the point's command tag
   (`P101_Reference1`); give `kind:` only when it differs from the member.
+- On a Logix project (`target.logix`), a card in the controller's rack is a
+  module with no `driver:`: `{ id: DI1, part: 1756-IB16, slot: 1, kind: DI,
+  channels: 16, alias: "Local:1:I.Data.{ch}" }`. Its rows are `at: DI1.2`
+  (channels from 0), and each tag becomes an alias of the channel. Give an
+  analog `range:` only; the card's own configuration scales it. A bench
+  manifest with `bind: false` and no `target.logix` declares the same tags
+  as plain tags.
 - A row cannot bind a member of a struct tag in `tags:`: write the signal as
   its own tag.
 - `naut io render` prints the tags and bindings the list derives; `naut

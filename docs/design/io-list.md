@@ -207,8 +207,10 @@ A module with `alias:` and no `driver`. The row's tag is declared and carries
 (§7).
 
 Nautilus itself never binds such a tag, so the project must say where it runs.
-A rack row in a project with no `target.logix` is an error (IO009). Run
-natively for tests, the tag behaves as any unbound input or output does today.
+A bound rack row in a project with no `target.logix` is an error (IO009). A
+bench that shares the list (`bind: false`, no `target.logix`) declares the
+rows as plain tags, inputs as state (§3.5). Run natively for tests, the tag
+behaves as any unbound input or output does today.
 
 ### 3.5 Bindings off
 
@@ -321,7 +323,7 @@ disabled project-wide in `check.disable`; IO020 may not (§5).
 | IO006 | error | an AI/AO with no scaling form, or with two (§4); `scale: 0` |
 | IO007 | error | a row bound elsewhere whose `tag:` is not that member (§2, §3.3) |
 | IO008 | error | a module key the driver does not take; a module id that is also a `devices:` row or wiring instance; a module `driver:` that does not resolve while bindings are on |
-| IO009 | error | `bind: false` with any field driver other than `memory`; `bind: false` with `target.logix` and a rack row; a rack row with no `target.logix` (§3.4, §3.5) |
+| IO009 | error | `bind: false` with any field driver other than `memory`; `bind: false` with `target.logix` and a rack row; a bound rack row with no `target.logix` (§3.4, §3.5) |
 | IO010 | warning | a hardwired input (a channel row) that nothing references. Nothing means: no program binds it (the reference analysis `naut check` already runs, check.go:998-1034; it tracks references, not reads or writes), and no alarm, mimic, scene or asset type names it. `monitor: true` marks an input that only people read. Networked-device inputs are telemetry and are not counted, as `naut check` already skips unbound inputs. A list output that no program binds gets the existing unbound-output warning (check.go:1032), not IO010. A generated asset page does not count as a reference |
 | IO012 | warning | an `unverified: true` row |
 | IO020 | warning | `fail:` recorded, not enforced (§5) |
@@ -641,6 +643,39 @@ Each slice is one PR off main, landed before the next is branched.
      and prints an output's `redundancy.takeover-hold.safe` beside its
      `fail:`, on a row with either. `naut check`'s line counts the rows
      bound elsewhere.
+
+   As built in 3b (naut-lead rulings, 2026-12-04):
+   - A rack card is a module with `alias:` (with `{ch}`), `kind:` and
+     `channels:`, and no `driver:`, `groups:` or connection keys. Its
+     channels are numbered from 0 and a row is `at: CARD.N`; `CARD.DI2` is
+     refused with a hint. `slot:`, when given, must be the slot the alias
+     names (`iolist.RackSlot`, pinned to the writer's `RackPoint` by a
+     test). `part:` is free text until a catalog checks it.
+   - The card's module configuration scales an analog channel: `range:`
+     alone is recorded; `raw:`, `scale:`, `offset:` are IO006. An analog
+     is REAL unless the row gives a type (INT for raw counts).
+   - The row's tag carries the alias (`TagConfig.Alias`), and the one
+     builder of the writer's aliases (`manifestAliases`) reads the
+     manifest's tags, so `naut logix write`, deploy, serve and test all
+     get it.
+   - IO009 (ruling Q1): a bound rack row with no `target.logix`, at the
+     card; `bind: false` with `target.logix` and a rack row, at the
+     manifest. `bind: false` with no `target.logix` is the bench sharing
+     the field's list, and is allowed.
+   - A card's `fail:` is IO020 naming the card, with bindings on or off;
+     never IO021, since nautilus drives no card.
+   - `logix/io-module` (ruling Q2): `naut check --target logix` ran no
+     hardware rule before, and passed an alias the write refused. The
+     writer's rule is now one exported function (`writer.AliasProblems`)
+     over every alias of the project, called by the write and by check:
+     a list row is reported at its `io.yaml` row, a hand-written alias at
+     the manifest. With no `hardware:`, both refuse a rack alias.
+   - A list's module bound to a driver is refused on a vendor target by
+     `WiredOnTarget` (ruling Q3), as a wired instance is: nothing on the
+     controller would fill its tags.
+   - Fold-ins: a `fail:` that does not fit its kind is IO003 at both sites,
+     and `iolist.Rules` is the one table of IO IDs that allow:,
+     `check.disable`, the schema test and the pinned ID list read.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;
