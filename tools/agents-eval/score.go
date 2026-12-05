@@ -133,7 +133,12 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 		checkArgs = append(checkArgs, "-target", task.Target)
 		sc.Target = task.Target
 	}
-	out, code, err := s.naut(dir, checkArgs...)
+	checkDir, cleanup, err := withoutPlaceholders(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	out, code, err := s.naut(checkDir, checkArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +501,46 @@ func copyProject(src, dst string) error {
 // agent. AGENTS.md is the eval's full text, every section in, and naut
 // check wants the text for the languages the project uses, so once the
 // agent writes a program it warns in every trial.
-var harnessWarnings = map[string]bool{"agents-md": true}
+var harnessWarnings = map[string]bool{"agents-md": true, "agents/stale": true}
+
+// sandboxPlaceholders are the zero-byte files the agent's sandbox leaves in
+// the project root (the files it hides from the agent: .env*, .npmrc,
+// package.json, the lock files, ...). They are not the agent's work, and an
+// empty package.json makes naut check read the project as an HMI app and
+// report 47 errors on a plant project. A file of these names with content is
+// the agent's own and is kept.
+var sandboxPlaceholders = map[string]bool{
+	"package.json": true, "package-lock.json": true, "pnpm-lock.yaml": true, "yarn.lock": true,
+	"bunfig.toml": true, ".npmrc": true, ".gitmodules": true,
+	".env": true, ".env.local": true, ".env.development": true, ".env.development.local": true,
+	".env.production": true, ".env.production.local": true, ".env.test": true, ".env.test.local": true,
+}
+
+// withoutPlaceholders returns dir itself when it holds no placeholder, else
+// a copy without them (dir is never modified), and the cleanup to call.
+func withoutPlaceholders(dir string) (string, func(), error) {
+	var found []string
+	for name := range sandboxPlaceholders {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() && fi.Size() == 0 {
+			found = append(found, name)
+		}
+	}
+	if len(found) == 0 {
+		return dir, func() {}, nil
+	}
+	tmp, err := os.MkdirTemp("", "agents-eval-check-*")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := copyProject(dir, tmp); err != nil {
+		os.RemoveAll(tmp)
+		return "", nil, err
+	}
+	for _, name := range found {
+		os.Remove(filepath.Join(tmp, name))
+	}
+	return tmp, func() { os.RemoveAll(tmp) }, nil
+}
 
 // withoutHarnessWarnings drops the harness's own warnings from r.
 func withoutHarnessWarnings(r CheckResult) CheckResult {
