@@ -728,6 +728,12 @@ Each slice is one PR off main, landed before the next is branched.
      write and goes out, so it is accepted now. A `both:` member's force is
      the logic's view and is never sent, so it is still refused, and init
      writes an output row bound to one as observed, saying so in `expect`.
+   - `naut check` builds a screen naut generates whole (plant pages, no
+     app, no mimic) but no longer renders it (naut-lead fold-in): the
+     render skips `/assets/[id]`, where a project's readings, units and
+     ranges are, and the rest is the kit's layout, so it cost the agent
+     loop ~40 s a check to report what nobody could fix (agents/io.md's
+     example: 41.6 s to 3.5 s).
    - Later fold-in, no issue: `naut hmi scheme` gives signal-only
      equipment no panel yet.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).

@@ -443,7 +443,10 @@ person would see wrong:
 The screen is served from naut's own server over the project's runtime
 without scanning it: no driver starts, no write reaches anything, and
 every tag shows its initial value. `NAUT_BROWSER` names the browser to
-use (`NAUT_BROWSER=none`, or `naut check -render=false`, skips it).
+use (`NAUT_BROWSER=none`, or `naut check -render=false`, skips it). A
+screen naut generates whole (the plant model's asset and area pages, with
+no app and no mimic of the project's) is built but not rendered: nothing
+on it is the project's to lay out.
 `naut check` waits up to two minutes for the browser to start;
 `NAUT_BROWSER_START_TIMEOUT` (`5m`, `90s`) changes that on a slow machine.
 Without a browser, `naut check` says the screen wasn't rendered and
