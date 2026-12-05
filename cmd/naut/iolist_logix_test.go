@@ -91,19 +91,32 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 		list string
 		tags string // the tag file, "" to keep rackProject's
 		noHW bool
-		at   string // where check reports it
-		want string
-		rule string // "" for logix/io-module
+		// noTarget drops target.logix: a project's program is still
+		// written with its aliases, and no hardware configuration.
+		noTarget bool
+		at       string // where check reports it
+		want     string
+		rule     string // "" for logix/io-module
 	}{
 		{name: "list row, slot the rack lacks", list: moved, at: "io.yaml:7:1:", want: "RunCmd is an alias of Local:5:O.Data.0, and hardware.L5X has no module in slot 5 of the controller's chassis (Local)"},
 		{name: "hand-written alias, slot the rack lacks", list: rackIOList, tags: "- { name: FlowAlm, role: output, init: false }\n- { name: FlowSw, role: input, type: BOOL, alias: \"Local:9:I.Data.0\" }\n", at: "nautilus.yaml:", want: "FlowSw is an alias of Local:9:I.Data.0, and hardware.L5X has no module in slot 9"},
 		{name: "no hardware", list: rackIOList, noHW: true, at: "io.yaml:5:1:", want: "StartPB is an alias of Local:1:I.Data.0, a point of the module in slot 1 of the controller's chassis (Local), and the project has no hardware configuration to carry it"},
+		{name: "no target.logix", list: "modules: []\nsignals: []\n", tags: "- { name: FlowAlm, role: output, init: false }\n- { name: FlowSw, role: input, type: BOOL }\n- { name: RunCmd, role: output, type: BOOL }\n- { name: StartPB, role: input, type: BOOL, alias: \"Local:1:I.Data.0\" }\n- { name: StopPB, role: input, type: BOOL }\n", noTarget: true, at: "nautilus.yaml:", want: "StartPB is an alias of Local:1:I.Data.0, a point of the module in slot 1 of the controller's chassis (Local), and the project has no hardware configuration to carry it"},
 		{name: "two hand-written aliases on one point", list: rackIOList, tags: "- { name: FlowAlm, role: output, init: false }\n- { name: FlowSw, role: input, type: BOOL, alias: \"Remote1:1:I.Data.0\" }\n- { name: FlowSw2, role: input, type: BOOL, alias: \"remote1:1:I.Data.0\" }\n", at: "nautilus.yaml:", want: "FlowSw and FlowSw2 are both aliases of remote1:1:I.Data.0: one point, one tag", rule: "logix/alias-shared"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := rackProject(t, c.list)
 			if c.tags != "" {
 				if err := os.WriteFile(filepath.Join(dir, "tags", "logix.yaml"), []byte(c.tags), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.noTarget {
+				man, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+				m := string(man)
+				i := strings.Index(m, "target:\n")
+				m = m[:i] + m[i+strings.Index(m[i:], "\nplant:")+1:]
+				if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
