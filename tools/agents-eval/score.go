@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/joyautomation/nautilus/internal/reqs"
 )
 
 // Diag is one `naut check` diagnostic line.
@@ -54,22 +56,11 @@ type ReqResult struct {
 	Total  int `json:"total"`
 }
 
-// reqID is a requirement ID as the narratives and part 3's requirements
-// file write it: R3, R3.2 (docs/design/io-list.md §13).
-var reqID = regexp.MustCompile(`^R[0-9]+(\.[0-9]+)*$`)
-
 // RequirementIDs returns the requirement IDs a test name starts with:
-// "R5.2 R9 Auto pumps stay stopped" covers R5.2 and R9.
-func RequirementIDs(name string) []string {
-	var ids []string
-	for _, f := range strings.Fields(name) {
-		if !reqID.MatchString(f) {
-			break
-		}
-		ids = append(ids, f)
-	}
-	return ids
-}
+// "R5.2 R9 Auto pumps stay stopped" covers R5.2 and R9. It is naut check's
+// own reading (reqs.Cited, docs/design/requirements.md §3), so the scorer
+// and a project's trace never disagree on what a name cites.
+func RequirementIDs(name string) []string { return reqs.Cited(name) }
 
 // Requirements groups a run's tests by the requirement IDs their names
 // start with. A test that names two requirements counts for both; a test

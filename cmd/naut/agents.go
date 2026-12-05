@@ -126,7 +126,7 @@ func embeddedText(name string) string {
 // screens does not pay for 180 lines about them. A kind the project does
 // not use gets a short stub that says how to get the full text.
 type agentsFeatures struct {
-	ST, LD, FBD, SFC, Screens, Devices, IO bool
+	ST, LD, FBD, SFC, Screens, Devices, IO, Reqs bool
 	// Target is the deploy target the manifest names ("logix"), or "" for
 	// none. A target that refuses part of the language table gets a section
 	// before the table that says what it accepts (agents/target-<t>.md).
@@ -135,7 +135,7 @@ type agentsFeatures struct {
 
 // agentsAll is every section: the text of a project with none of the
 // signs below (no program yet, so no way to know what it will use).
-var agentsAll = agentsFeatures{ST: true, LD: true, FBD: true, SFC: true, Screens: true, Devices: true, IO: true}
+var agentsAll = agentsFeatures{ST: true, LD: true, FBD: true, SFC: true, Screens: true, Devices: true, IO: true, Reqs: true}
 
 // agentsFeaturesFor reads a project directory for the files each section is
 // about. A project with no program file at all gets every section.
@@ -178,6 +178,8 @@ func agentsFeaturesFor(dir string) agentsFeatures {
 			f.Devices = true
 		case n == "io.yaml":
 			f.IO = true
+		case n == "requirements.yaml":
+			f.Reqs = true
 		}
 		return nil
 	})
@@ -241,6 +243,8 @@ func agentsText(f agentsFeatures) string {
 		{f.Screens, "screens.md", "Operator screens", "operator screen (`*.mimic.json`; this section does not cover 3D scenes or a hand-built `hmi/` app)", docs + "/guides/operator-screens/"},
 		{f.Devices, "devices.md", "Field devices (`devices:` and `profiles/`)", "device profile in `profiles/`", "`naut devices help`"},
 		{f.IO, "io.md", "The I/O list (`io.yaml`)", "I/O list (`io.yaml`)", docs + "/guides/io-list/"},
+		{f.Reqs, "requirements.md", "Requirements (`requirements.yaml`)", "requirements file (`requirements.yaml`)",
+			"when a control narrative numbers its requirements (R1, R3.2), create `requirements.yaml`, name it in nautilus.yaml (`requirements: requirements.yaml`), and run `naut agents`."},
 	} {
 		b.WriteString("\n\n")
 		if sec.on {

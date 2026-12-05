@@ -1,0 +1,127 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "nautilus requirements",
+  "description": "The requirements file (requirements.yaml), named by the manifest's requirements:. The numbered statements of what the system must do; a test cites one by starting its name with the ID (`R4.1 low suction trips the pumps`). See docs/design/requirements.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "requirements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/requirement"
+      },
+      "description": "In document order. An ID is never renumbered or reused: a dropped requirement keeps its ID with dropped:."
+    }
+  },
+  "definitions": {
+    "names": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^R[1-9][0-9]*(\\.[1-9][0-9]*)?$",
+          "description": "R<n> or R<n>.<m>, numbered from 1 with no leading zero. R3.1 needs R3 in the file (its heading). Unique, never renumbered or reused."
+        },
+        "title": {
+          "type": "string",
+          "description": "A short name: the heading in the rendered spec."
+        },
+        "text": {
+          "type": "string",
+          "description": "What is required, as the narrative says it (Markdown). Required unless the requirement is dropped."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "mode",
+            "sequence",
+            "interlock",
+            "alarm",
+            "setpoint",
+            "control",
+            "general"
+          ],
+          "description": "The spec's group. A child inherits its parent's; the default is general."
+        },
+        "equipment": {
+          "$ref": "#/definitions/names",
+          "description": "plant.yaml equipment ids it applies to. Inherited by children."
+        },
+        "area": {
+          "$ref": "#/definitions/names",
+          "description": "plant.yaml area ids it applies to. Inherited by children."
+        },
+        "tags": {
+          "$ref": "#/definitions/names",
+          "description": "The tags it is about (setpoints, inputs, outputs): references, checked to exist. A setpoint's value stays in its tag's init:."
+        },
+        "alarms": {
+          "$ref": "#/definitions/names",
+          "description": "Alarm ids it is about (alarms: defs, alarm files and rules): references, checked to exist. Limits stay in alarms:."
+        },
+        "verify": {
+          "type": "string",
+          "enum": [
+            "test",
+            "fat"
+          ],
+          "default": "test",
+          "description": "test: an acceptance test must cite it. fat: checked by hand at FAT, as how: says. Only a leaf takes it; it is not inherited."
+        },
+        "how": {
+          "type": "string",
+          "description": "For verify: fat, the FAT step that checks it."
+        },
+        "doc": {
+          "type": "string",
+          "description": "Where it was read (\"Narrative rev B §4\"). Inherited by children."
+        },
+        "unverified": {
+          "type": "boolean",
+          "description": "true: read with doubt; REQ006 warns until someone checks it."
+        },
+        "dropped": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The reason it was dropped. The ID stays reserved; a dropped requirement has only id and dropped."
+        },
+        "allow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "REQ005": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Why no test covers it."
+            },
+            "REQ006": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Why it stays unverified."
+            }
+          },
+          "description": "A warning silenced on this requirement, with the reason. Errors are never silenced."
+        }
+      }
+    }
+  }
+}

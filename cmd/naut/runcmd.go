@@ -1873,6 +1873,17 @@ func emitBinary(self, dir, out, manifest string, history []byte, hmi map[string]
 			fixtures[abs] = true
 		}
 	}
+	// The requirements file is dev-time too: the runtime never reads it,
+	// and without the suites its trace means nothing (requirements.md §6).
+	mname := manifest
+	if mname == "" {
+		mname = project.ManifestName
+	}
+	if m, err := project.ReadManifest(os.DirFS(dir), mname); err == nil && m.Requirements != "" {
+		if abs, err := filepath.Abs(filepath.Join(dir, filepath.FromSlash(path.Clean(m.Requirements)))); err == nil {
+			fixtures[abs] = true
+		}
+	}
 	zw := zip.NewWriter(f)
 	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {

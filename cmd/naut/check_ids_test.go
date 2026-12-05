@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/internal/iolist"
+	"github.com/joyautomation/nautilus/internal/reqs"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -36,6 +37,9 @@ func allCheckIDs() []string {
 		out = append(out, r.ID)
 	}
 	out = append(out, ioCodes...)
+	for _, r := range reqs.Rules {
+		out = append(out, r.ID)
+	}
 	sort.Strings(out)
 	return out
 }
