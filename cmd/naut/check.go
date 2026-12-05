@@ -608,6 +608,9 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 			d = Diag{File: loc.file}
 		}
 		d.Sev, d.Prefix, d.ID, d.Msg, d.ShowID = sevError, "logix target: ", p.Rule, p.Msg, true
+		if p.Warning {
+			d.Sev = sevWarning
+		}
 		out = append(out, d)
 	}
 	return out
@@ -773,7 +776,14 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				de(loc.file, "logix/controller-scoped-undeclared", undeclaredScopedMessage(name))
 			}
 			for _, d := range logixAliasDiags(dir, loc, m) {
-				errs++
+				if d.Sev == sevWarning {
+					if quiet[d.ID] {
+						continue // check: disable: in nautilus.yaml
+					}
+					warns++
+				} else {
+					errs++
+				}
 				emit(d)
 			}
 		}

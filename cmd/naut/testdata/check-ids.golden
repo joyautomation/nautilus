@@ -60,6 +60,7 @@ instances/no-alarms-section
 io-list/problem
 ld/transpile
 logix/alias-shared
+logix/alias-shared-input
 logix/array-init
 logix/array-shape
 logix/block-position

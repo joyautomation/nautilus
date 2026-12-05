@@ -357,8 +357,11 @@ claims:
       generated controller module. An alias of a rack point whose module
       the configuration lacks (a slot of `Local` or of an adapter, or a
       module by name), or with no configuration at all, stops `naut logix
-      write` and `naut logix deploy` with `logix/io-module` naming the alias
-      and the module; a configuration whose `Local` module is not the
+      write`, `naut logix deploy` and `naut check --target logix` with
+      `logix/io-module` naming the alias and the module (one rule,
+      writer.AliasProblems, so check and write refuse the same aliases);
+      two aliases of one output point stop them with `logix/alias-shared`,
+      and two of one input point warn (`logix/alias-shared-input`); a configuration whose `Local` module is not the
       target's processor at its revision stops them with `logix/hardware`.
       A project written with a configuration imports and builds in Logix
       Designer with its aliases resolved.
@@ -370,6 +373,8 @@ claims:
       - go ./logix/writer TestRackPoint
       - go ./cmd/naut TestAliasedTagsRunInSimulationAndDeployAsAliases
       - go ./cmd/naut TestLogixImportHardwareRoundTrip
+      - go ./cmd/naut TestCheckAndWriteAgreeOnAliases
+      - go ./cmd/naut TestSharedInputAliasWarns
       - go ./logix/writer TestSDKConvertAndBuild/ioline
     partial: true
     note: >-
