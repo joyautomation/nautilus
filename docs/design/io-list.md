@@ -759,7 +759,8 @@ Each slice is one PR off main, landed before the next is branched.
      verbatim; any other is YAML. An empty cell is the key not given.
    - Import edits the document in place, so a person's comments survive. A
      changed row is replaced where it stands, a new row appended, a pruned
-     row (and the comment directly above it) cut, and a row it does not
+     row cut (every comment stays where it is: an orphaned heading is
+     harmless, a lost one is not), and a row it does not
      touch keeps its bytes. That is spliced into the original text when
      every touched row is a one-line flow mapping (the shape the guide
      teaches); a block-style row falls back to re-encoding the document
@@ -773,6 +774,10 @@ Each slice is one PR off main, landed before the next is branched.
      catches an `at:` naming no module) and writes nothing unless it loads.
      The rules that need the whole project (IO010, IO012, IO020, IO021) run
      in `naut check`, which import tells the user to run.
+   - A comment the merge cannot keep (a pruned row's own trailing comment,
+     or one the re-encode fallback drops) is listed in the summary as
+     `comment lost: # ...`. The write is a temporary file beside io.yaml,
+     renamed over it with the original's mode.
    - Modules are exported (`-modules`) for reading and not imported.
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;

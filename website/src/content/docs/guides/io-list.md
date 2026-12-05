@@ -263,7 +263,9 @@ naut io import io-list.csv               # merge it into io.yaml
 Comments in the YAML do not survive into the CSV. Import merges by `signal`
 (by `at` for a spare): new rows are added, changed rows are edited in place,
 so the file's comments stay, and untouched rows keep their bytes. A row the
-CSV lacks is listed and kept; `-prune` removes it. A column the CSV lacks
+CSV lacks is listed and kept; `-prune` removes it and leaves every comment
+where it is. A comment import cannot keep (a pruned row's own trailing
+comment) is listed as `comment lost`. Flags go before the file name. A column the CSV lacks
 leaves its keys alone; an empty cell removes that key from the row. A column
 that is not a row key is an error naming the keys. A cell of `range`,
 `raw`, `scale`, `offset`, `init`, `fail`, `monitor`, `unverified`, `spare`

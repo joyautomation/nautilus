@@ -240,6 +240,10 @@ type Imported struct {
 	// Missing are the file's rows the CSV lacks, kept unless pruned.
 	Missing []string
 	Pruned  bool
+	// Lost are the comments of the file that the merged text lacks: a
+	// pruned row's own line comment, or any comment the re-encode fallback
+	// could not keep. Empty on an ordinary import.
+	Lost []string
 }
 
 // Bindings counts the changed fields that rebind, rescale or change a
@@ -440,6 +444,7 @@ func ImportCSV(raw, data []byte, v Vocab, prune bool) (*Imported, error) {
 	}
 	if out, ok := sp.apply(); ok {
 		res.Out = out
+		res.Lost = lostComments(raw, out)
 		return res, nil
 	}
 	var b bytes.Buffer
@@ -450,7 +455,48 @@ func ImportCSV(raw, data []byte, v Vocab, prune bool) (*Imported, error) {
 	}
 	e.Close()
 	res.Out = b.Bytes()
+	res.Lost = lostComments(raw, res.Out)
 	return res, nil
+}
+
+// lostComments are the comments of before that after lacks, each as
+// written, in order.
+func lostComments(before, after []byte) []string {
+	count := func(raw []byte) (map[string]int, []string) {
+		m := map[string]int{}
+		var order []string
+		doc, err := rootDoc(raw)
+		if err != nil {
+			return m, nil
+		}
+		var walk func(n *yaml.Node)
+		walk = func(n *yaml.Node) {
+			for _, c := range []string{n.HeadComment, n.LineComment, n.FootComment} {
+				for _, l := range strings.Split(c, "\n") {
+					if l = strings.TrimSpace(l); l != "" {
+						m[l]++
+						order = append(order, l)
+					}
+				}
+			}
+			for _, k := range n.Content {
+				walk(k)
+			}
+		}
+		walk(doc)
+		return m, order
+	}
+	_, was := count(before)
+	have, _ := count(after)
+	var lost []string
+	for _, c := range was {
+		if have[c] > 0 {
+			have[c]--
+		} else {
+			lost = append(lost, c)
+		}
+	}
+	return lost
 }
 
 func allEmpty(m map[string]string) bool {
@@ -642,12 +688,6 @@ func (sp *splicer) apply() ([]byte, bool) {
 	for _, row := range sp.cuts {
 		s := sp.span[row]
 		drop[s[0]-1] = true
-		// A comment directly above a removed row is about it.
-		for i := s[0] - 2; i >= 0 && strings.HasPrefix(strings.TrimSpace(out[i]), "#"); i-- {
-			if i == 0 || strings.TrimSpace(out[i-1]) == "" || strings.HasPrefix(strings.TrimSpace(out[i-1]), "#") || strings.Contains(out[i-1], "{") || strings.HasSuffix(strings.TrimSpace(out[i-1]), ":") {
-				drop[i] = true
-			}
-		}
 	}
 	var res []string
 	var after int

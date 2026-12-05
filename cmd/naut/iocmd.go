@@ -40,9 +40,11 @@ export writes the signals as CSV (stdout, or -o), one column per row key;
 -modules also writes the modules, for reading. Comments in io.yaml do not
 survive into the CSV, and the YAML stays the source.
 
-import merges a CSV into io.yaml by signal (by at for a spare): new rows are
+import (flags go before the file) merges a CSV into io.yaml by signal (by at for a spare): new rows are
 added, changed rows edited in place, so the file's comments stay. A row the
-CSV lacks is listed and kept; -prune removes it. A change that rebinds or
+CSV lacks is listed and kept; -prune removes it, and leaves every comment
+where it is. A comment the merge cannot keep (a pruned row's own trailing
+comment, or one the fallback re-encode drops) is listed as "comment lost". A change that rebinds or
 rescales a signal is marked in the summary. -dry-run prints it and writes
 nothing. The result is checked as the manifest loads it; naut check then
 runs the rules that need the whole project.

@@ -357,8 +357,8 @@ func TestIOImportCellForms(t *testing.T) {
 		t.Fatalf("prune: exit %d\n%s%s", code, out, errs)
 	}
 	got, _ = os.ReadFile(filepath.Join(dir, "io.yaml"))
-	if strings.Contains(string(got), "# speed command") || strings.Contains(string(got), "P101.SpeedCmd") {
-		t.Errorf("a pruned row's comment stayed:\n%s", got)
+	if !strings.Contains(string(got), "# speed command") || strings.Contains(string(got), "P101.SpeedCmd") {
+		t.Errorf("prune removed a comment, or kept the row:\n%s", got)
 	}
 }
 
@@ -400,5 +400,61 @@ func TestIOImportTrailingCommentsAndForms(t *testing.T) {
 	got, _ = os.ReadFile(filepath.Join(dir, "io.yaml"))
 	if !strings.Contains(string(got), "WetWell.HiHi") {
 		t.Errorf("row not added:\n%s", got)
+	}
+}
+
+// Prune never deletes a comment; a comment the merge cannot keep is
+// reported by its text; a write keeps the file's mode and leaves no
+// temporary file.
+func TestIOImportCommentsAndWrite(t *testing.T) {
+	dir := csvProject(t)
+	body := strings.Replace(ioCommented, "  - { signal: P101.SpeedCmd", "  # --- Drives ---\n  - { signal: P101.SpeedCmd", 1)
+	body = strings.Replace(body, "rewrite: 1s }", "rewrite: 1s }  # vendor map p.4", 1)
+	path := filepath.Join(dir, "io.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	p := writeCSV(t, "signal,at\nWetWell.Level,RIO.AI0\nWetWell.HiHi,RIO.DI0\nWetWell.Horn,RIO.DO1\n")
+	code, out, errs := ioRun(t, "import", "--project", dir, "-prune", p)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "# --- Drives ---") {
+		t.Errorf("prune deleted the comment above the pruned row:\n%s", got)
+	}
+	if !strings.Contains(out, "comment lost: # vendor map p.4") {
+		t.Errorf("a pruned row's own comment is not reported:\n%s", out)
+	}
+	if strings.Contains(out, "comment lost: # --- Drives") {
+		t.Errorf("a kept comment is reported lost:\n%s", out)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, want 0640", st.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 4 {
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Errorf("a temporary file is left: %v", names)
+	}
+
+	// The re-encode fallback (a block-style row) says what it drops.
+	block := "signals:\n  - signal: WetWell.HiHi\n    at: RIO.DI0\n  # note about it\n# trailing block\n"
+	mod := "modules:\n  - { id: RIO, driver: modbus, endpoint: 192.0.2.20, unit-id: 3, groups: { DI: { channels: 8, table: discrete } } }\n"
+	if err := os.WriteFile(path, []byte(mod+block), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p = writeCSV(t, "signal,at\nWetWell.LoLo,RIO.DI2\n")
+	code, out, errs = ioRun(t, "import", "--project", dir, "-prune", p)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out, "comment lost: # note about it") {
+		t.Errorf("the fallback dropped a comment without saying:\n%s", out)
 	}
 }

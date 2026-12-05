@@ -115,7 +115,7 @@ func ioImport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "dry run: nothing written; the merged list loads\n")
 		return 0
 	}
-	if err := os.WriteFile(abs, res.Out, 0o644); err != nil {
+	if err := writeKeepingMode(abs, res.Out); err != nil {
 		fmt.Fprintf(stderr, "naut io import: %v\n", err)
 		return 1
 	}
@@ -155,6 +155,9 @@ func printImport(w io.Writer, csvName, rel string, res *iolist.Imported, v iolis
 			fmt.Fprintf(w, "             %s: %s -> %s%s\n", f.Key, old, nw, note)
 		}
 	}
+	for _, c := range res.Lost {
+		fmt.Fprintf(w, "  comment lost: %s\n", c)
+	}
 	if len(res.Missing) > 0 {
 		verb := "kept (-prune removes them)"
 		if res.Pruned {
@@ -166,4 +169,36 @@ func printImport(w io.Writer, csvName, rel string, res *iolist.Imported, v iolis
 	if n := res.Bindings(); n > 0 {
 		fmt.Fprintf(w, "%d change(s) rebind or rescale a signal or change its fail state: read them before the next deploy\n", n)
 	}
+}
+
+// writeKeepingMode replaces path with data: a temporary file in the same
+// directory, synced, then renamed over it, with the original's mode, so a
+// crash leaves the old file or the new one and never half of either.
+func writeKeepingMode(path string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		os.Remove(name)
+	}
+	return err
 }
