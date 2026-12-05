@@ -751,6 +751,34 @@ Each slice is one PR off main, landed before the next is branched.
      not exist as init names it; check refuses that sheet, so it fails
      safe.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
+
+   As built in 4a (the CSV round trip; naut-lead rulings, 2026-12-04):
+   - The code is in `internal/iolist` (`csv.go`; stdlib and YAML only), the
+     commands in `cmd/naut/iocsv.go`. Columns are the signal keys then the
+     driver's address columns (`iolist.CSVColumns`). A cell of a text key is
+     verbatim; any other is YAML. An empty cell is the key not given.
+   - Import edits the document in place, so a person's comments survive. A
+     changed row is replaced where it stands, a new row appended, a pruned
+     row cut (every comment stays where it is: an orphaned heading is
+     harmless, a lost one is not), and a row it does not
+     touch keeps its bytes. That is spliced into the original text when
+     every touched row is a one-line flow mapping (the shape the guide
+     teaches); a block-style row falls back to re-encoding the document
+     (comments kept, formatting may change).
+   - The summary lists each changed field old -> new and marks `rebinds`
+     (at, kind, tag, type, a driver column), `rescales` (range, raw, scale,
+     offset), and the fail state and first value. `-dry-run` prints it and
+     writes nothing.
+   - After merging, import loads the result through `project.ReadManifest`
+     (the io-list half of check: decode, the list's rules, resolve; IO002
+     catches an `at:` naming no module) and writes nothing unless it loads.
+     The rules that need the whole project (IO010, IO012, IO020, IO021) run
+     in `naut check`, which import tells the user to run.
+   - A comment the merge cannot keep (a pruned row's own trailing comment,
+     or one the re-encode fallback drops) is listed in the summary as
+     `comment lost: # ...`. The write is a temporary file beside io.yaml,
+     renamed over it with the original's mode.
+   - Modules are exported (`-modules`) for reading and not imported.
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;
    packed-bit DI groups; xlsx if James wants it.

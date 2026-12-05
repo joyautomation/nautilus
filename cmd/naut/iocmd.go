@@ -24,6 +24,8 @@ const ioUsage = `naut io — the I/O list (#1706, docs/design/io-list.md)
 Usage:
   naut io render [--project dir] [-m field.yaml]
   naut io render [--project dir] [-m field.yaml] -modbus <modules> [-o modbus_manifest.yaml]
+  naut io export [--project dir] [-m field.yaml] [-o io-list.csv] [-modules modules.csv]
+  naut io import [--project dir] [-m field.yaml] [-dry-run] [-prune] <io-list.csv>
 
 render prints what the manifest's io-list: derives: the tag each row
 declares and its role, each module's driver source and the binding each row
@@ -33,6 +35,19 @@ Nothing is written: the tags and bindings are derived at load, every time.
 -modbus writes the derived bindings of the modules it names (RIO, or
 RIO,P101, or all) as one modbus_manifest.yaml (stdout, or -o), for naut
 modbus serve --manifest and anything else that reads one.
+
+export writes the signals as CSV (stdout, or -o), one column per row key;
+-modules also writes the modules, for reading. Comments in io.yaml do not
+survive into the CSV, and the YAML stays the source.
+
+import (flags go before the file) merges a CSV into io.yaml by signal (by at for a spare): new rows are
+added, changed rows edited in place, so the file's comments stay. A row the
+CSV lacks is listed and kept; -prune removes it, and leaves every comment
+where it is. A comment the merge cannot keep (a pruned row's own trailing
+comment, or one the fallback re-encode drops) is listed as "comment lost". A change that rebinds or
+rescales a signal is marked in the summary. -dry-run prints it and writes
+nothing. The result is checked as the manifest loads it; naut check then
+runs the rules that need the whole project.
 
 naut check holds the list to its rules (IO001..IO021).
 `
@@ -44,7 +59,13 @@ func ioMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, ioUsage)
 		return 0
 	}
-	if args[0] != "render" {
+	switch args[0] {
+	case "export":
+		return ioExport(args[1:], stdout, stderr)
+	case "import":
+		return ioImport(args[1:], stdout, stderr)
+	case "render":
+	default:
 		fmt.Fprintf(stderr, "naut io: unknown subcommand %q\n\n%s", args[0], ioUsage)
 		return 2
 	}
