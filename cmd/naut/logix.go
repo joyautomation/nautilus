@@ -723,6 +723,18 @@ func runLogixWrite(args []string) int {
 					fmt.Fprintln(os.Stderr, "naut logix write:", err)
 					return 2
 				}
+				// The hardware's Local module is held to the processor, so
+				// every program of the project takes the target's processor
+				// and revision with it (a flag given still wins), not only
+				// the task's program below.
+				set := map[string]bool{}
+				fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+				if t := m.Target.Logix; !set["processor"] && t.Processor != "" {
+					opts.ProcessorType = t.Processor
+				}
+				if t := m.Target.Logix; !set["revision"] && t.Revision != "" {
+					*revision = t.Revision
+				}
 			}
 			// The project's aliases (tags: and tag files, the I/O list's
 			// rack rows), for every program of it, not only the task's: a

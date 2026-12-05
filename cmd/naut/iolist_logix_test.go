@@ -231,6 +231,21 @@ func TestIORenderRackAliases(t *testing.T) {
 // row and hand-written alias as a plain tag.
 func TestLogixWriteSecondProgramCarriesAliases(t *testing.T) {
 	dir := rackProject(t, rackIOList)
+	// A processor that is not the write's default, in the hardware and the
+	// target alike: a second program takes the target's processor and
+	// revision with its hardware, or its Local module would not match.
+	for name, from := range map[string][2]string{
+		"hardware.L5X":  {`<Module Name="Local" CatalogNumber="1756-L85E" Vendor="1" ProductType="14" ProductCode="168" Major="38" Minor="11"`, `<Module Name="Local" CatalogNumber="1756-L83E" Vendor="1" ProductType="14" ProductCode="168" Major="36" Minor="11"`},
+		"nautilus.yaml": {"    processor: 1756-L85E\n    revision: \"38.11\"\n", "    processor: 1756-L83E\n    revision: \"36.11\"\n"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(raw), from[0]) {
+			t.Fatalf("%s: %v, or no %q", name, err, from[0])
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(raw), from[0], from[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	src, err := os.ReadFile(filepath.Join(dir, "MainProgram.ld"))
 	if err != nil {
 		t.Fatal(err)
