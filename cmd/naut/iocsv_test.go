@@ -309,3 +309,55 @@ func TestIOExportModules(t *testing.T) {
 		}
 	}
 }
+
+// A cell that spells an unchanged value differently ([0,100] for
+// [0, 100]) is no change; a text cell is never read as YAML ("pump: A"
+// stays a string); a driver column's change is a rebind; a pruned row
+// takes the comment directly above it.
+func TestIOImportCellForms(t *testing.T) {
+	dir := csvProject(t)
+	p := writeCSV(t, "signal,at,range,desc\nWetWell.Level,RIO.AI0,\"[0,100]\",\"Wet-well level, ft\"\n")
+	code, out, errs := ioRun(t, "import", "--project", dir, "-dry-run", p)
+	if code != 0 || !strings.Contains(out, "0 added, 0 updated, 1 unchanged") {
+		t.Fatalf("respelled value: exit %d\n%s%s", code, out, errs)
+	}
+
+	p = writeCSV(t, "signal,at,desc\nWetWell.Level,RIO.AI0,\"pump: A\"\n")
+	if code, out, errs = ioRun(t, "import", "--project", dir, p); code != 0 {
+		t.Fatalf("text cell: exit %d\n%s%s", code, out, errs)
+	}
+	_, csv, _ := ioRun(t, "export", "--project", dir)
+	if !strings.Contains(csv, "pump: A") {
+		t.Errorf("a text cell was read as YAML:\n%s", csv)
+	}
+
+	p = writeCSV(t, "signal,at,address\nP101.SpeedCmd,P101,2200\n")
+	_, out, _ = ioRun(t, "import", "--project", dir, "-dry-run", p)
+	if !strings.Contains(out, "address: 2101 -> 2200   <- rebinds") {
+		t.Errorf("an address change is not marked:\n%s", out)
+	}
+
+	body := strings.Replace(ioCommented, "  - { signal: P101.SpeedCmd", "  # speed command, vendor register map p.4\n  - { signal: P101.SpeedCmd", 1)
+	if err := os.WriteFile(filepath.Join(dir, "io.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p = writeCSV(t, "signal,at\nWetWell.Level,RIO.AI0\nWetWell.HiHi,RIO.DI0\nWetWell.Horn,RIO.DO1\nP101.SpeedCmd,P101\n")
+	if code, out, errs = ioRun(t, "import", "--project", dir, "-prune", p); code != 0 {
+		t.Fatalf("prune: exit %d\n%s%s", code, out, errs)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "io.yaml"))
+	if strings.Contains(string(got), "RIO.DI6") || strings.Contains(string(got), "# spare") {
+		t.Errorf("spare kept:\n%s", got)
+	}
+	if !strings.Contains(string(got), "# speed command") {
+		t.Errorf("the comment of a kept row was removed:\n%s", got)
+	}
+	p = writeCSV(t, "signal,at\nWetWell.Level,RIO.AI0\n")
+	if code, out, errs = ioRun(t, "import", "--project", dir, "-prune", p); code != 0 {
+		t.Fatalf("prune: exit %d\n%s%s", code, out, errs)
+	}
+	got, _ = os.ReadFile(filepath.Join(dir, "io.yaml"))
+	if strings.Contains(string(got), "# speed command") || strings.Contains(string(got), "P101.SpeedCmd") {
+		t.Errorf("a pruned row's comment stayed:\n%s", got)
+	}
+}
