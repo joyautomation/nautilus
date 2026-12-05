@@ -100,7 +100,7 @@ th{background:#eee} .fail{color:#b91c1c;font-weight:700} .mono{font-family:ui-mo
 <h2>Points</h2>
 <table><tr><th>Point</th><th>Tag</th><th>Kind</th><th>Where</th><th>Expect</th><th>Result</th></tr>
 {{range .Export.Points}}<tr>
-<td>{{.ID}}</td><td>{{.Tag}}</td><td>{{.Kind}}</td><td>{{.Device}} {{.Address}} {{.Area}}</td><td>{{.Expect}}</td>
+<td>{{.ID}}</td><td>{{.Tag}}</td><td>{{.Kind}}</td><td>{{.Device}} {{.Address}} {{.Area}} {{.PlantArea}}</td><td>{{.Expect}}</td>
 <td>{{if not .Results}}not checked{{end}}{{range .Results}}<div{{if eq .Outcome "fail"}} class="fail"{{end}}>{{.Outcome}}: {{.By}}, {{when .At}}{{if ne (val .Seen) ""}}, read {{val .Seen}}{{if .Quality}} ({{.Quality}}){{end}}{{end}}{{if .Force}}, forced {{val .Force.Value}} for {{.Force.Seconds}} s{{if .Force.Ended}} ({{.Force.Ended}}){{end}}{{end}}{{if .Note}}: {{.Note}}{{end}}</div>{{end}}</td>
 </tr>{{end}}</table>
 {{if .Export.Orphans}}<h2>Results for points the sheet no longer lists</h2>

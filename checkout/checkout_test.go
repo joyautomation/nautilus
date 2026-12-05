@@ -1,6 +1,8 @@
 package checkout
 
 import (
+	"bytes"
+	csvpkg "encoding/csv"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // tmpDir is a temp directory only its owner can write, as a state directory
@@ -408,5 +412,57 @@ func TestWireFieldNamesTheHMIReads(t *testing.T) {
 				t.Errorf("%s has no JSON field %q (the HMI reads it): has %v", c.name, w, got)
 			}
 		}
+	}
+}
+
+// Progress by area groups by the auth area when any point has one, else by
+// the plant area (an I/O list's sheet, design §11), for the whole sheet:
+// one grouping never mixes auth-area names with plant area ids.
+func TestProgressByAreaKey(t *testing.T) {
+	latest := map[string]Result{"A": {Outcome: Pass}}
+	plantOnly := &Sheet{Points: []Point{{ID: "A", PlantArea: "Station"}, {ID: "B", PlantArea: "Station"}, {ID: "C", PlantArea: "Line"}}}
+	got := plantOnly.ProgressBy(plantOnly.AreaKey(), latest)
+	if got["Station"] != (Progress{Total: 2, Pass: 1, Pending: 1}) || got["Line"] != (Progress{Total: 1, Pending: 1}) {
+		t.Errorf("no auth area: by plant area %+v", got)
+	}
+	mixed := &Sheet{Points: []Point{{ID: "A", Area: "rcv", PlantArea: "Station"}, {ID: "B", PlantArea: "Station"}}}
+	got = mixed.ProgressBy(mixed.AreaKey(), latest)
+	if len(got) != 2 || got["rcv"].Total != 1 || got["unassigned"].Total != 1 {
+		t.Errorf("an auth area on one point: every point by its auth area (unassigned without), never by plant area: %+v", got)
+	}
+}
+
+// A point with no plant area writes no plantArea key, so the hash of every
+// sheet written before the field (and of a sheet with no I/O list) is
+// unchanged, and a run begun on it does not read as a changed sheet.
+func TestPlantAreaLeavesOldSheetsAlone(t *testing.T) {
+	s := sheet()
+	b, _ := json.Marshal(s)
+	if bytes.Contains(b, []byte("plantArea")) || bytes.Contains(b, []byte("plant_area")) {
+		t.Errorf("a sheet without plant areas carries the key: %s", b)
+	}
+	y, _ := yaml.Marshal(s)
+	if bytes.Contains(y, []byte("plant-area")) {
+		t.Errorf("a sheet without plant areas carries the key in YAML: %s", y)
+	}
+	s.Points[0].PlantArea = "Station"
+	// a result, a point not checked, and an orphan: every kind of row
+	ex := BuildExport(Run{ID: "r1"}, s, []Result{{Run: "r1", Seq: 1, Point: s.Points[0].ID, Outcome: Pass}, {Run: "r1", Seq: 2, Point: "GONE", Outcome: Fail}})
+	csv, err := ex.CSV()
+	rows, rerr := csvpkg.NewReader(bytes.NewReader(csv)).ReadAll()
+	if err != nil || rerr != nil || len(rows) < 2 {
+		t.Fatalf("csv %v %v:\n%s", err, rerr, csv)
+	}
+	head := rows[0]
+	if head[len(head)-1] != "plant_area" || head[7] != "area" || head[8] != "equipment" {
+		t.Errorf("the plant_area column is not the last, or an earlier column moved: %v", head)
+	}
+	for _, r := range rows[1:] {
+		if len(r) != len(head) {
+			t.Errorf("a row of %d cells under a header of %d: %v", len(r), len(head), r)
+		}
+	}
+	if rows[1][len(head)-1] != "Station" {
+		t.Errorf("the first point's plant area is not in the last column: %v", rows[1])
 	}
 }

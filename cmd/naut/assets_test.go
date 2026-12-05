@@ -145,7 +145,7 @@ trend: ["{tag}_Flow"]
 // page of its own.
 func TestPlantAssets(t *testing.T) {
 	p := plantTestProject(t)
-	list := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints())
+	list := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints(), nil)
 	if len(list) != 2 {
 		t.Fatalf("%d assets, want the pump and the belt", len(list))
 	}
@@ -207,7 +207,7 @@ func TestPlantAssets(t *testing.T) {
 
 func TestNoPlantNoPlantAssets(t *testing.T) {
 	p := &project.Project{}
-	if got := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints()); got != nil {
+	if got := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints(), nil); got != nil {
 		t.Errorf("a project with no plant makes %d", len(got))
 	}
 }
@@ -239,7 +239,7 @@ func TestPlantIDAgainstAnUnnamedDevicesPage(t *testing.T) {
 func TestPlantAssetKeysAlarmsOnTheTagRoot(t *testing.T) {
 	p := plantTestProjectWith(t, "  - { id: Dot1, type: Pump, tag: P101.Inner }\n")
 	var found bool
-	for _, raw := range assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints()) {
+	for _, raw := range assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints(), nil) {
 		var a struct{ ID, Equipment string }
 		_ = json.Unmarshal(raw, &a)
 		if a.ID == "Dot1" {
@@ -256,7 +256,7 @@ func TestPlantAssetKeysAlarmsOnTheTagRoot(t *testing.T) {
 
 func TestPlantAreasListTheEquipmentThatHasAPage(t *testing.T) {
 	p := plantTestProject(t)
-	assets := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints())
+	assets := assetpages.PlantAssets(p.Plant, p.Devices().DevicePoints(), nil)
 	areas := assetpages.PlantAreas(p.Plant, assets)
 	if len(areas) != 1 {
 		t.Fatalf("%d areas", len(areas))
@@ -374,7 +374,7 @@ func TestDeviceAssetFromAProfileCarriesItsTrippedAlarm(t *testing.T) {
 // does not name, and the areas listing the plant's.
 func TestForMakesTheAssetsAndAreasTheBuilderIsGiven(t *testing.T) {
 	p := plantTestProject(t)
-	assets, areas := assetpages.For(p.Plant, p.Devices().DevicePoints())
+	assets, areas := assetpages.For(p.Plant, p.Devices().DevicePoints(), nil)
 	var ids []string
 	for _, raw := range assets {
 		var a struct{ ID string }

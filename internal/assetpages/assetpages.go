@@ -1,7 +1,7 @@
 // Package assetpages makes the HMI's asset and area descriptors (#714) from
-// the plant model and the device rows. It takes both as arguments and
-// imports no manifest, so the CLI and the playground's wasm build the same
-// pages from the same code.
+// the plant model, the device rows and the I/O list's signals. It takes them
+// as arguments and imports no manifest or list, so the CLI and the
+// playground's wasm build the same pages from the same code.
 package assetpages
 
 import (
@@ -144,20 +144,60 @@ func pointLabel(pt devprofile.Point) string {
 }
 
 // decimalsOf: a whole-number type shows none, a REAL one.
-func decimalsOf(pt devprofile.Point) *int {
+func decimalsOf(pt devprofile.Point) *int { return decimalsFor(pt.Type) }
+
+func decimalsFor(typ string) *int {
 	n := 1
-	switch strings.ToUpper(pt.Type) {
+	switch strings.ToUpper(typ) {
 	case "INT", "UINT", "DINT", "UDINT", "WORD", "DWORD", "SINT", "USINT", "LINT", "ULINT", "BYTE":
 		n = 0
 	}
 	return &n
 }
 
+// Signal is one I/O list row (design §9), handed in by the manifest: the
+// equipment it belongs to and the tag that shows it.
+type Signal struct {
+	// Equipment is the plant id; Name the signal's name after it.
+	Equipment, Name string
+	// Tag is what the page reads: the row's tag, or for a row bound
+	// elsewhere what the field delivers (its command when it delivers
+	// nothing).
+	Tag string
+	// Kind is DI, DO, AI or AO; Type the tag's IEC type.
+	Kind, Type string
+	Unit, Desc string
+	// Min and Max are the row's engineering range, when it gives one.
+	Min, Max *float64
+}
+
+// SignalPanel is the panel of equipment that has only I/O list signals
+// (design §9): every signal is a reading, outputs included, since an
+// operator button on a tag the program writes would just be overwritten.
+func SignalPanel(sigs []Signal) map[string]any {
+	readings := []assetReading{}
+	for _, sg := range sigs {
+		label := sg.Desc
+		if label == "" {
+			label = sg.Name
+		}
+		r := assetReading{Tag: sg.Tag, Label: label, Unit: sg.Unit}
+		if sg.Kind == "DI" || sg.Kind == "DO" {
+			r.On, r.Off = "On", "Off"
+		} else {
+			r.Decimals, r.Min, r.Max = decimalsFor(sg.Type), sg.Min, sg.Max
+		}
+		readings = append(readings, r)
+	}
+	return map[string]any{"readings": readings}
+}
+
 // PlantAssets are the asset pages the plant model makes (#714): one per
 // equipment, titled and placed by the plant. A device's page is made from
 // its profile's points; a tag's from its asset type, each entry's {tag}
-// filled with the equipment's tag.
-func PlantAssets(pl *plant.Plant, devs []devbind.DevicePoints) []json.RawMessage {
+// filled with the equipment's tag; equipment with only I/O list signals
+// from its signals (SignalPanel).
+func PlantAssets(pl *plant.Plant, devs []devbind.DevicePoints, sigs []Signal) []json.RawMessage {
 	if pl == nil {
 		return nil
 	}
@@ -173,6 +213,11 @@ func PlantAssets(pl *plant.Plant, devs []devbind.DevicePoints) []json.RawMessage
 	for _, d := range devs {
 		devices[strings.ToLower(d.Device)] = d
 	}
+	signals := map[string][]Signal{}
+	for _, sg := range sigs {
+		k := strings.ToLower(sg.Equipment)
+		signals[k] = append(signals[k], sg)
+	}
 	var out []json.RawMessage
 	for _, e := range pl.Equipment {
 		var a map[string]any
@@ -185,9 +230,12 @@ func PlantAssets(pl *plant.Plant, devs []devbind.DevicePoints) []json.RawMessage
 			a = DeviceAsset(d)
 			key = e.Device
 		} else if e.Tag == "" {
-			// Equipment with only I/O list signals gets no generated page
-			// until the signals reach the HMI side (#1706 slice 3).
-			continue
+			sg := signals[strings.ToLower(e.ID)]
+			if len(sg) == 0 {
+				continue // naut check says so
+			}
+			a = map[string]any{"panel": SignalPanel(sg)}
+			key = e.ID // an alarm on it names the equipment
 		} else if t := pl.Type(e.Type); t != nil {
 			a = map[string]any{"panel": TypePanel(t, e.Tag)}
 		} else {
@@ -313,9 +361,10 @@ func PlantAreas(pl *plant.Plant, assets []json.RawMessage) []json.RawMessage {
 	return out
 }
 
-// For is every asset descriptor a project's plant and devices make (the
-// plant's pages first), and the plant's areas listing them.
-func For(pl *plant.Plant, devs []devbind.DevicePoints) (assets, areas []json.RawMessage) {
-	assets = append(PlantAssets(pl, devs), DeviceAssets(pl, devs)...)
+// For is every asset descriptor a project's plant, devices and I/O list
+// signals make (the plant's pages first), and the plant's areas listing
+// them.
+func For(pl *plant.Plant, devs []devbind.DevicePoints, sigs []Signal) (assets, areas []json.RawMessage) {
+	assets = append(PlantAssets(pl, devs, sigs), DeviceAssets(pl, devs)...)
 	return assets, PlantAreas(pl, assets)
 }

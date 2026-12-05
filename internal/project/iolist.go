@@ -8,7 +8,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/nautilus/internal/assetpages"
 	"github.com/joyautomation/nautilus/internal/iolist"
+	"github.com/joyautomation/nautilus/internal/plant"
 	"github.com/joyautomation/nautilus/iobind"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/wiring"
@@ -339,3 +341,43 @@ func (p *Project) IOList() *iobind.Set { return p.ioList }
 
 // IOListSet is the manifest's I/O list resolved, nil without io-list:.
 func (m *Manifest) IOListSet() *iobind.Set { return m.ioList }
+
+// PlantModel is the manifest's plant model, nil without plant:.
+func (m *Manifest) PlantModel() *plant.Plant { return m.plant }
+
+// AssetSignals are the I/O list's rows as the asset pages take them (design
+// §9): one per tagged row, in the list's order. A row bound elsewhere shows
+// what the field delivers, its read-back on a written point, and its
+// command only when nothing is read. Nil without a list.
+func (p *Project) AssetSignals() []assetpages.Signal {
+	set := p.ioList
+	if set == nil {
+		return nil
+	}
+	types := make(map[string]string, len(set.Tags))
+	for _, t := range set.Tags {
+		types[ir.NameKey(t.Name)] = t.Type
+	}
+	var out []assetpages.Signal
+	for i := range set.File.Signals {
+		sig := &set.File.Signals[i]
+		tag := set.TagOf(i)
+		if sig.Spare || tag == "" {
+			continue
+		}
+		typ := types[ir.NameKey(tag)]
+		if b := set.BoundBy(i); b != nil {
+			if b.Read != "" {
+				tag = b.Read
+			}
+			typ = b.Type
+		}
+		sg := assetpages.Signal{Equipment: sig.Equipment(), Name: sig.Name(), Tag: tag, Kind: set.Kind(i), Type: typ, Unit: sig.Unit, Desc: sig.Desc}
+		if sig.Range != nil {
+			lo, hi := sig.Range.Lo, sig.Range.Hi
+			sg.Min, sg.Max = &lo, &hi
+		}
+		out = append(out, sg)
+	}
+	return out
+}

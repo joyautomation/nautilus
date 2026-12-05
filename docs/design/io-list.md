@@ -379,12 +379,12 @@ signal. Then:
 
 - **Exactly one of tag/device** (:267). A signalled equipment may have neither.
   Neither, with no signal, is still an error.
-- **A tag needs a type** (:276). Signal-only equipment needs no asset type, and gets
-  **no generated asset page until slice 3**. Generating one needs the signals
-  on the HMI side: `internal/assetpages` would be handed them by the manifest,
-  as it is handed device rows. When the page comes, every signal is a reading,
-  outputs included; an operator button on a tag the program writes would just
-  be overwritten. If signal-only equipment names a type anyway:
+- **A tag needs a type** (:276). Signal-only equipment needs no asset type. Its
+  generated asset page (slice 3c) is made from its signals:
+  `internal/assetpages` is handed them by the manifest, as it is handed
+  device rows. Every signal is a reading, outputs included; an operator
+  button on a tag the program writes would just be overwritten. If
+  signal-only equipment names a type anyway:
   - each `{tag}` entry in the type is an error, since there is no tag to expand;
   - the type's other parts (`component`, `ports`, `class`) are used.
 - Both callers of `plant.Check` pass the signalled ids: the manifest, and
@@ -689,6 +689,67 @@ Each slice is one PR off main, landed before the next is branched.
    - Fold-ins: a `fail:` that does not fit its kind is IO003 at both sites,
      and `iolist.Rules` is the one table of IO IDs that allow:,
      `check.disable`, the schema test and the pinned ID list read.
+
+   As built in 3c (naut-lead rulings, 2026-12-04):
+   - `assetpages.For` takes the list's signals as its own
+     `assetpages.Signal` rows, built by one function
+     (`Project.AssetSignals`) that the CLI and the playground both call;
+     the context map's `internal/assetpages` row says so, and a deps rule
+     keeps it off the manifest and the list.
+   - Only equipment with neither tag nor device gets the new page; tagged
+     and device pages are unchanged. A reading is the row's tag: On/Off for
+     DI/DO; unit, the range as min/max, and one decimal (none on an
+     integer type) for AI/AO. Its label is `desc:`, else the signal's name.
+     A row bound elsewhere shows what the field delivers: a writable
+     device point's read-back, and a wiring `to:` member, which nothing
+     reads, its command. No commands, setpoints or trend.
+   - `HMIPlant` counts signalled equipment, so a plant of only signal-only
+     equipment is an HMI to build: this reverses 1a's ruling, now that the
+     page exists. The pages feed only a generated screen (a project with no
+     app and no mimic), so lift-station, whose screen is its hand-built
+     app, looks the same on the bench and in the playground.
+   - `naut checkout init` with a list writes one point per non-spare row
+     first, in the list's order, then, as without a list, the input and
+     output tags the list does not declare. The point is the row's tag (an
+     output's is what the program writes, so a force drives the row's own
+     point: a device command, a wiring `to:` member, never a read-back);
+     device is the module (or X of a row bound elsewhere); address is
+     `at:`, then the alias; `expect` gives an analog's range at low, mid
+     and high (with its raw values), and an IO020 row's "recorded, not
+     enforced by nautilus" with its `allow:` reason. `equipment` keeps its
+     meaning without a list, the equipment of an alarm on the tag (or
+     empty): the force interlock takes it out of service, and a plant id
+     that holds no alarm cannot be. The list's equipment shows in
+     `plant-area` and in `desc` (the signal's name, then its `desc:`). A
+     row at a whole struct or array (bound elsewhere, `kind:` given) is not
+     one I/O point and is left out, reported like a struct tag.
+   - `checkout.Point` keeps `area` (the auth area) and gains `plant-area`
+     (omitempty, so an older sheet's hash is unchanged). Progress by area
+     groups by the auth area when any point has one, else by the plant
+     area, for the whole sheet, so one grouping never mixes the two. The
+     CSV export has its own `plant_area` column, the last, so a reader
+     that reads the earlier columns by position is unchanged.
+   - `naut check`'s checkout rule took a force on a wiring `to:` member,
+     or a members-mode device command, for a force on an input: only a
+     declared output's root counted. A force on such a member counts as a
+     write and goes out, so it is accepted now. Two such members are still
+     refused, each with its own reason: a `both:` member, whose force is
+     the logic's view and is never sent, and an `event:` command (a wiring
+     member, or a members-mode device command of an `event:` profile
+     point), whose forced value at its baseline sends nothing. init writes
+     an output row bound to one as observed, saying why in `expect`, and
+     check does not warn on it.
+   - `naut check` builds a screen naut generates whole (plant pages, no
+     app, no mimic) but no longer renders it (naut-lead fold-in): the
+     render skips `/assets/[id]`, where a project's readings, units and
+     ranges are, and the rest is the kit's layout, so it cost the agent
+     loop ~40 s a check to report what nobody could fix (agents/io.md's
+     example: 41.6 s to 3.5 s).
+   - Later fold-in, no issue: `naut hmi scheme` gives signal-only
+     equipment no panel yet.
+   - Later, no issue: an IO-Link port's command (`Master.Cmd.PortN_x`) may
+     not exist as init names it; check refuses that sheet, so it fails
+     safe.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;

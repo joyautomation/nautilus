@@ -19,6 +19,8 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/checkout"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/iobind"
+	"github.com/joyautomation/nautilus/lang/ir"
 )
 
 const checkoutUsage = `naut checkout — the I/O checkout and commissioning sign-off (#719)
@@ -31,7 +33,12 @@ init writes checkout.yaml: one row for each scalar input and output tag the
 project declares, with the device, address, equipment and area the project
 knows (an alias's hardware address; the equipment of an alarm on the tag;
 the first auth area whose tag patterns match), the kind (DI, DO, AI, AO) and
-the method (observe an input; force an output). Edit the rows (the device
+the method (observe an input; force an output). With an I/O list (io-list:),
+its rows come first, one point per signal: the row's kind, module and at:
+(and alias), the signal's plant area, an analog's range at low, mid and
+high, and a fail: nautilus records but does not enforce (IO020); an output
+whose force is never sent (both:, event:) is observed; the input
+and output tags the list does not declare follow. Edit the rows (the device
 and equipment the project cannot know, what a pass looks like) and commit
 the file. Struct and array tags are not listed: add their member rows by
 hand ("P101.Speed").
@@ -168,8 +175,13 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 		return ""
 	}
 	sh := &checkout.Sheet{Title: m.Name + " I/O checkout"}
-	var skipped []string
+	// With an I/O list, its rows come first (design §11), and a tag a row
+	// declares is not listed again from its role.
+	onList, skipped := listPoints(m, sh, areaOf, func(tag string) string { return equip[strings.ToLower(tag)] })
 	for _, t := range m.Tags {
+		if onList[ir.NameKey(t.Name)] {
+			continue
+		}
 		role := strings.ToLower(t.Role)
 		if role != "input" && role != "output" {
 			continue
@@ -205,6 +217,122 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 			Area: areaOf(t.Name), Kind: kind, Method: method, Desc: t.Desc})
 	}
 	return sh, skipped
+}
+
+// listPoints adds a point for each of the I/O list's non-spare rows (design
+// §11) and returns the tags they cover, by ir.NameKey; nil without a list.
+// The point is the row's tag: what a program reads for an input, and for an
+// output what it writes, so a force drives the row's own point (for a row
+// bound elsewhere, the command of the device point or wiring to: member,
+// never its read-back). A both: member's output is observed: a force of it
+// is never sent (Manifest.ForceSendsOut).
+func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf, equipOf func(string) string) (map[string]bool, []string) {
+	set := m.IOListSet()
+	if set == nil {
+		return nil, nil
+	}
+	plantArea := map[string]string{}
+	if pl := m.PlantModel(); pl != nil {
+		for _, e := range pl.Equipment {
+			plantArea[strings.ToLower(e.ID)] = e.Area
+		}
+	}
+	alias := map[string]string{}
+	for _, t := range m.Tags {
+		if t.Alias != "" {
+			alias[ir.NameKey(t.Name)] = t.Alias
+		}
+	}
+	on := map[string]bool{}
+	var skipped []string
+	f := set.File
+	for i := range f.Signals {
+		sig := &f.Signals[i]
+		tag := set.TagOf(i)
+		if sig.Spare || tag == "" {
+			continue
+		}
+		on[ir.NameKey(tag)] = true
+		b := set.BoundBy(i)
+		if b != nil && b.Type == "" {
+			// a whole struct or array (a row that gave kind:): not one
+			// I/O point (§11), as a struct tag is not
+			skipped = append(skipped, tag)
+			continue
+		}
+		kind := set.Kind(i)
+		method := checkout.Observe
+		expect := listExpect(set, i)
+		switch {
+		case !checkout.Output(kind):
+		case b == nil || m.ForceSendsOut(tag):
+			method = checkout.Force
+		default:
+			// written by the controller, but a force of it is never sent:
+			// a checkout would record a force that did not happen
+			why := m.NotSent(tag)
+			if why == "" {
+				why = "not an output the controller drives"
+			}
+			expect = strings.TrimPrefix(expect+"; "+tag+" is "+why+": a force of it is never sent to the field, so check it by what the program or the peer does", "; ")
+		}
+		device := ""
+		if set.BoundBy(i) != nil {
+			device, _, _ = strings.Cut(sig.At, ".")
+		} else if sig.Module >= 0 {
+			device = f.Modules[sig.Module].ID
+		}
+		addr := sig.At
+		if a := alias[ir.NameKey(tag)]; a != "" {
+			addr += " · " + a
+		}
+		// equipment keeps its meaning without a list (the equipment of an
+		// alarm on the tag): the force interlock takes it out of service,
+		// and a plant id that holds no alarm cannot be. The list's
+		// equipment shows in plant-area and desc.
+		desc := sig.Signal
+		if sig.Desc != "" {
+			desc += ": " + sig.Desc
+		}
+		sh.Points = append(sh.Points, checkout.Point{ID: tag, Tag: tag, Device: device, Address: addr,
+			Equipment: equipOf(tag), Area: areaOf(tag), PlantArea: plantArea[strings.ToLower(sig.Equipment())],
+			Kind: kind, Method: method, Desc: desc, Expect: expect})
+	}
+	return on, skipped
+}
+
+// listExpect is what a pass looks like, as far as the row says: an
+// analog's range at low, mid and high, and a fail: nautilus does not
+// enforce (IO020), so the person checking it knows to test it in the
+// device's or card's own configuration.
+func listExpect(set *iobind.Set, i int) string {
+	sig := &set.File.Signals[i]
+	var parts []string
+	if r := sig.Range; r != nil && (set.Kind(i) == checkout.AI || set.Kind(i) == checkout.AO) {
+		unit := ""
+		if sig.Unit != "" {
+			unit = " " + sig.Unit
+		}
+		e := fmt.Sprintf("low %g, mid %g, high %g%s", r.Lo, (r.Lo+r.Hi)/2, r.Hi, unit)
+		raw := sig.Raw
+		if g := set.File.ChannelGroup(sig); raw == nil && g != nil {
+			raw = g.Raw
+		}
+		if raw != nil {
+			e += fmt.Sprintf(" (raw %g, %g, %g)", raw.Lo, (raw.Lo+raw.Hi)/2, raw.Hi)
+		}
+		parts = append(parts, e)
+	}
+	if sig.Fail != nil {
+		if v, _ := iobind.FailVerdict(set.FailCase(i)); v == iobind.Recorded {
+			e := fmt.Sprintf("on loss of I/O: %v, recorded, not enforced by nautilus", sig.Fail)
+			if where := sig.Allow["IO020"]; where != "" {
+				e += " (enforced: " + where + ")"
+			}
+			parts = append(parts, e)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // checkoutVerify is naut checkout verify.

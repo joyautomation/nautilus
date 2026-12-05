@@ -67,7 +67,7 @@ func startHMI(proj *project.Project, root string) *hmiBuild {
 	}
 	// The plant model's and the devices' asset pages (#714): the same
 	// descriptors naut run builds, handed to the screen builder as data.
-	b.req.Assets, b.req.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints())
+	b.req.Assets, b.req.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	b.root = root
 	return b
 }

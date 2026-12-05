@@ -244,7 +244,7 @@
 							<td>{pt.id}</td>
 							<td>{pt.tag}</td>
 							<td>{pt.kind}</td>
-							<td>{[pt.device, pt.address, pt.area].filter(Boolean).join(' · ')}</td>
+							<td>{[pt.device, pt.address, pt.area, pt.plantArea].filter(Boolean).join(' · ')}</td>
 							<td>{pt.expect ?? ''}</td>
 							<td class:pass={r?.outcome === 'pass'} class:fail={r?.outcome === 'fail'}>{r ? resultLine(r) : 'not checked'}</td>
 							<td class="acts">

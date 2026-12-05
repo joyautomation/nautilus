@@ -1324,7 +1324,11 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				emit(hmiDiag(loc.file, "hmi/warning", sevWarning, w))
 			}
 			say("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
-			if renderScreens {
+			switch {
+			case !renderScreens:
+			case generatedScreen(proj):
+				emit(Diag{File: loc.file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: every page is generated from plant.yaml (no app, no mimic), and nothing in them is the project's to lay out"})
+			default:
 				e, w := renderHMI(loc.file, proj, res)
 				errs += e
 				warns += w

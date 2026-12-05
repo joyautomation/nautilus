@@ -49,7 +49,7 @@ func buildHMI(proj *project.Project, dir string) (*hmibuild.Result, error) {
 		return nil, err
 	}
 	opts := hmibuild.Options{Project: abs, Title: proj.Name, Minify: true, Checkout: proj.Checkout != nil}
-	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints())
+	opts.Assets, opts.Areas = assetpages.For(proj.Plant, proj.Devices().DevicePoints(), proj.AssetSignals())
 	if proj.PWA != nil || proj.PWAIcon != nil {
 		opts.PWA = &hmibuild.PWA{Icon: proj.PWAIcon}
 		if c := proj.PWA; c != nil {
@@ -231,6 +231,18 @@ func writeBuiltFiles(dir string, files map[string][]byte) error {
 
 // renderScreens is naut check -render (on unless -render=false).
 var renderScreens = true
+
+// generatedScreen reports a screen naut generates whole: the plant model's
+// asset and area pages in the default shell, with no app and no mimic of
+// the project's. naut check builds it (a label that breaks the build is
+// caught) but does not render it: the pages that carry the project's
+// readings, units and ranges (/assets/[id]) are never rendered anyway (a
+// route with a parameter), and the rest is the kit's own layout, which
+// the project cannot change, so a render would cost the agent loop ~40 s a
+// check to report what nobody can fix.
+func generatedScreen(proj *project.Project) bool {
+	return proj.HMIApp == "" && !proj.HMIScreens && proj.HMIPlant
+}
 
 // renderHMI serves the built screen from naut's own server over a runtime
 // that never scans (no driver, no write reaches anything; every tag at
