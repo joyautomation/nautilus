@@ -263,3 +263,65 @@ func TestParseCheckJSON(t *testing.T) {
 		t.Errorf("the text form no longer parses: %+v", text)
 	}
 }
+
+// The sandbox leaves zero-byte placeholders (package.json, .env, ...) in the
+// project; they must not make a plant project fail its check, and a
+// package.json with content is the agent's own and stays.
+func TestPlaceholdersAreNotTheAgents(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"package.json", ".env", "yarn.lock"} {
+		os.WriteFile(filepath.Join(dir, n), nil, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "bunfig.toml"), []byte("x"), 0o644)
+	got, cleanup, err := withoutPlaceholders(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if got == dir {
+		t.Fatal("no copy was made")
+	}
+	for _, n := range []string{"package.json", ".env", "yarn.lock"} {
+		if _, err := os.Stat(filepath.Join(got, n)); err == nil {
+			t.Errorf("%s kept in the check copy", n)
+		}
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s removed from the project itself", n)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(got, "bunfig.toml")); err != nil {
+		t.Error("a file with content was dropped")
+	}
+	clean := t.TempDir()
+	if g, c, _ := withoutPlaceholders(clean); g != clean {
+		t.Error("a project with no placeholder was copied")
+	} else {
+		c()
+	}
+	if !harnessWarnings["agents/stale"] {
+		t.Error("the agents/stale harness warning is not dropped")
+	}
+}
+
+// End to end: the plant reference stays Good with the sandbox's empty files
+// in its root, and without the strip it would not.
+func TestPlantReferenceWithPlaceholders(t *testing.T) {
+	task, err := LoadTask("tasks/booster-station-drawing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := copyProject(filepath.Join(task.Dir, "reference"), dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"package.json", ".env", "bunfig.toml"} {
+		os.WriteFile(filepath.Join(dir, n), nil, 0o644)
+	}
+	sc, err := (&Scorer{Naut: buildNaut(t)}).ScoreProject(dir, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sc.Verdict.Good {
+		t.Errorf("%v (check %+v)", sc.Verdict.Reasons, sc.Check)
+	}
+}
