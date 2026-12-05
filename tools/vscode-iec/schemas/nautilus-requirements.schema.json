@@ -71,19 +71,11 @@
           "description": "plant.yaml area ids it applies to. Inherited by children."
         },
         "tags": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
+          "$ref": "#/definitions/names",
           "description": "The tags it is about (setpoints, inputs, outputs): references, checked to exist. A setpoint's value stays in its tag's init:."
         },
         "alarms": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
+          "$ref": "#/definitions/names",
           "description": "Alarm ids it is about (alarms: defs, alarm files and rules): references, checked to exist. Limits stay in alarms:."
         },
         "verify": {

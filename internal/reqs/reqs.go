@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,8 +119,9 @@ func (f *File) Effective(r *Req) Req {
 var idRe = regexp.MustCompile(`^R[1-9][0-9]*(\.[1-9][0-9]*)?$`)
 
 // looseRe is what a test name's leading word that was meant as an ID looks
-// like (§3): any case, any depth, leading zeros, punctuation on the end.
-var looseRe = regexp.MustCompile(`^[Rr][0-9]+(\.[0-9]+)*[\p{P}]*$`)
+// like (§3): any case, any depth, leading zeros, anything stuck on the end
+// ("R4.1:", "R4.1+", "R2-D2").
+var looseRe = regexp.MustCompile(`^[Rr][0-9]+(\.[0-9]+)*\S*$`)
 
 // IDPattern is the ID shape, for a schema or a message.
 const IDPattern = `^R[1-9][0-9]*(\.[1-9][0-9]*)?$`
@@ -131,6 +133,7 @@ func Valid(id string) bool { return idRe.MatchString(id) }
 // run that have the ID shape. "R5.2 R9 Auto pumps stay stopped" cites R5.2
 // and R9; "R3 then R4" cites R3. A word that nearly has the shape
 // ("R4.1:") cites nothing and does not end the run (NearMisses names it).
+// An ID given twice is cited once.
 func Cited(name string) []string {
 	ids, _ := leading(name)
 	return ids
@@ -147,7 +150,9 @@ func leading(name string) (ids, near []string) {
 	for _, w := range strings.Fields(name) {
 		switch {
 		case idRe.MatchString(w):
-			ids = append(ids, w)
+			if !slices.Contains(ids, w) {
+				ids = append(ids, w)
+			}
 		case looseRe.MatchString(w):
 			near = append(near, w)
 		default:
@@ -379,7 +384,9 @@ func (d *decoder) req(n *yaml.Node) *Req {
 		case "title":
 			r.Title = d.str(v, where, k)
 		case "text":
-			r.Text = d.str(v, where, k)
+			if v.Tag != "!!null" { // no value: check says it needs text
+				r.Text = d.str(v, where, k)
+			}
 		case "kind":
 			r.Kind = d.str(v, where, k)
 		case "equipment":
@@ -402,8 +409,10 @@ func (d *decoder) req(n *yaml.Node) *Req {
 			}
 			r.Unverified = v.Value == "true"
 		case "dropped":
-			r.Dropped = d.str(v, where, k)
-			if r.Dropped == "" {
+			if v.Tag != "!!null" {
+				r.Dropped = d.str(v, where, k)
+			}
+			if r.Dropped == "" && (v.Tag == "!!null" || v.Kind == yaml.ScalarNode) {
 				d.add(v.Line, "%s: dropped: gives the reason it was dropped", where)
 			}
 		case "allow":

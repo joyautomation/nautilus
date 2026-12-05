@@ -54,6 +54,16 @@ func ids(ps []Problem) []string {
 	return out
 }
 
+func count(ps []Problem, id string) int {
+	n := 0
+	for _, p := range ps {
+		if p.ID == id {
+			n++
+		}
+	}
+	return n
+}
+
 func want(t *testing.T, ps []Problem, id, contains string) {
 	t.Helper()
 	for _, p := range ps {
@@ -93,20 +103,22 @@ func TestIDGrammar(t *testing.T) {
 		"untagged":                        nil,
 		"R4.1 R4.2, foo":                  {"R4.1"},
 		"R4.1: low suction":               nil,
+		"R4.1 R4.1 twice":                 {"R4.1"},
 	} {
 		if got := Cited(name); !reflect.DeepEqual(got, cites) {
 			t.Errorf("Cited(%q) = %v, want %v", name, got, cites)
 		}
 	}
 	for name, near := range map[string][]string{
-		"R4.1: low suction":   {"R4.1:"},
-		"R4.1 R4.2, foo":      {"R4.2,"},
-		"r4.1 lower case":     {"r4.1"},
-		"R01 leading zero":    {"R01"},
-		"R1.2.3 three levels": {"R1.2.3"},
-		"R2-D2 is not near":   nil,
-		"R4.1 R4.2 clean":     nil,
-		"Relay R1 picks up":   nil,
+		"R4.1: low suction":    {"R4.1:"},
+		"R4.1 R4.2, foo":       {"R4.2,"},
+		"r4.1 lower case":      {"r4.1"},
+		"R01 leading zero":     {"R01"},
+		"R1.2.3 three levels":  {"R1.2.3"},
+		"R2-D2 looks like one": {"R2-D2"},
+		"R4.1+ symbol":         {"R4.1+"},
+		"R4.1 R4.2 clean":      nil,
+		"Relay R1 picks up":    nil,
 	} {
 		if got := NearMisses(name); !reflect.DeepEqual(got, near) {
 			t.Errorf("NearMisses(%q) = %v, want %v", name, got, near)
@@ -122,6 +134,7 @@ func TestREQ001(t *testing.T) {
 		{"three levels", "requirements:\n  - { id: R1, text: x }\n  - { id: R1.1, text: x }\n  - { id: R1.1.1, text: x }\n", "an ID is R<n> or R<n>.<m>"},
 		{"duplicate", "requirements:\n  - { id: R1, text: x }\n  - { id: R1, text: y }\n", "is given twice"},
 		{"no parent", "requirements:\n  - { id: R3.1, text: x }\n", "needs its parent R3"},
+		{"dropped, no parent", "requirements:\n  - { id: R3.1, dropped: gone }\n", "needs its parent R3"},
 		{"no text", "requirements:\n  - { id: R1 }\n", "needs text:"},
 		{"fat without how", "requirements:\n  - { id: R1, text: x, verify: fat }\n", "needs how:"},
 		{"how without fat", "requirements:\n  - { id: R1, text: x, how: look }\n", "give verify: fat"},
@@ -146,6 +159,21 @@ func TestREQ001(t *testing.T) {
 			}
 			want(t, ps, "REQ001", c.msg)
 		})
+	}
+	// A key with no value is one problem, not two.
+	for src, msg := range map[string]string{
+		"requirements:\n  - id: R1\n    text:\n":                             "needs text:",
+		"requirements:\n  - { id: R1, text: x }\n  - id: R2\n    dropped:\n": "gives the reason",
+	} {
+		e := env()
+		e.Tests = nil
+		ps := run(t, src, e)
+		want(t, ps, "REQ001", msg)
+		for _, p := range ps {
+			if strings.Contains(p.Msg, "is a single value") {
+				t.Errorf("%q: a key with no value is reported once, also got %s", src, p.Error())
+			}
+		}
 	}
 }
 
@@ -190,6 +218,12 @@ func TestREQ004(t *testing.T) {
 	want(t, ps, "REQ004", "cites R7.4, which requirements.yaml does not have")
 	want(t, ps, "REQ004", "cites R4, which was dropped (Rev C: remote start removed)")
 	want(t, ps, "REQ004", "cites R1, which has children: cite R1.1 or R1.2")
+	e = env()
+	e.Tests = append(e.Tests, TestRef{File: "b_test.yaml", Line: 2, Name: "R7.4 R7.4 twice"})
+	if n := count(run(t, base, e), "REQ004"); n != 1 {
+		t.Errorf("an ID given twice in one name is one REQ004, got %d", n)
+	}
+	e = env()
 	for _, p := range ps {
 		if p.ID == "REQ004" && (p.File != "b_test.yaml" || p.Line == 0) {
 			t.Errorf("REQ004 is reported at the test's line, got %s", p.Error())
@@ -265,11 +299,15 @@ func TestREQ007(t *testing.T) {
 		TestRef{File: "c_test.yaml", Line: 2, Name: "R1.1: colon"},
 		TestRef{File: "c_test.yaml", Line: 4, Name: "R1.1 R1.2, comma"},
 		TestRef{File: "c_test.yaml", Line: 6, Name: "R1.2.3 deep"},
+		TestRef{File: "c_test.yaml", Line: 8, Name: "R1.1+ symbol"},
+		TestRef{File: "c_test.yaml", Line: 10, Name: "R2-D2 droid"},
 	)
 	ps := run(t, base, e)
 	want(t, ps, "REQ007", `"R1.1:" is not cited as a requirement: write it as R1.1`)
 	want(t, ps, "REQ007", `"R1.2," is not cited`)
 	want(t, ps, "REQ007", `"R1.2.3" is not cited as a requirement: an ID is R<n> or R<n>.<m>`)
+	want(t, ps, "REQ007", `"R1.1+" is not cited as a requirement: write it as R1.1`)
+	want(t, ps, "REQ007", `"R2-D2" is not cited as a requirement: an ID is R<n> or R<n>.<m>`)
 }
 
 // REQ008: a suite that does not load holds REQ005 back.

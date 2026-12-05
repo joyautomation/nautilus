@@ -100,6 +100,9 @@ func (c *checker) own() {
 			if len(extra) > 0 {
 				c.add(f.Name, r.Line, "REQ001", "requirement %s is dropped, so it has only id: and dropped: (remove %s)", r.ID, strings.Join(extra, ", "))
 			}
+			if p := Parent(r.ID); p != "" && f.Find(p) == nil {
+				c.add(f.Name, at("id"), "REQ001", "requirement %s needs its parent %s in the file (the parent is its heading)", r.ID, p)
+			}
 			continue
 		}
 		if p := Parent(r.ID); p != "" {

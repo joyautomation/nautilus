@@ -145,7 +145,9 @@ tests:
 ```
 
 The leading words that match the ID shape are the citations. The first word
-that does not match ends them, so `R3 then R4 later` cites only R3. There is
+that matches neither the ID shape nor the near-miss pattern below ends them,
+so `R3 then R4 later` cites only R3. A near miss does not end them, and is
+REQ007. There is
 no `covers:` key, so there is only one way to cite.
 
 - It works today, for every test already written in this shape: 58 hidden
@@ -154,7 +156,7 @@ no `covers:` key, so there is only one way to cite.
   `R4.1: low suction`, `R4.1 R4.2, foo`, `r4.1 …`, `R01 …` and `R1.2.3 …` cite
   less than they look like they do, and the only symptom would be REQ005 on
   another file. So every word of the leading run is held to a loose pattern
-  (any case, any depth, leading zeros, punctuation stuck on the end). A word
+  (any case, any depth, leading zeros, anything stuck on the end). A word
   that matches it but not the strict ID shape is REQ007 at the test's line,
   naming the spelling that cites.
 - **A test cites leaves only.** Citing a requirement that has children is

@@ -128,9 +128,11 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 	return h, nil
 }
 
-// skipPath mirrors the build's archive walk: snapshots hold what a built
-// binary ships — no dotfiles, no acceptance suites. (Diffs still show test
-// changes; suites just aren't part of what activation would run.)
+// skipPath follows the build's archive walk: no dotfiles, no acceptance
+// suites. (Diffs still show test changes; suites just aren't part of what
+// activation would run.) The build also leaves out the files the manifest
+// names for the requirements and virtual devices; snapshots keep them,
+// since skipPath sees only a path, and keeping them loads the same.
 func skipPath(path string) bool {
 	if strings.HasSuffix(path, acceptance.SuffixTest) {
 		return true
