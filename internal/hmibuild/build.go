@@ -81,6 +81,9 @@ type Result struct {
 	Warnings []string // "file:line:col: message (code)"
 	Took     time.Duration
 	Compiled int // Svelte files compiled
+	// Notes are things the build set aside that the person did not cause
+	// (see EmptyPackageJSONNote): information, not warnings.
+	Notes []string
 }
 
 // FS serves the built files (an fs.FS for server.Options.HMI).
@@ -105,6 +108,10 @@ func IsApp(dir string) bool {
 
 // Build builds the app. A failed build returns *Error.
 func Build(o Options) (*Result, error) {
+	return withProjectPackageJSON(o, build)
+}
+
+func build(o Options) (*Result, error) {
 	t0 := time.Now()
 	root, err := packRoot()
 	if err != nil {

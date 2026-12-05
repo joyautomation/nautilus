@@ -58,6 +58,7 @@ driver/shared-host
 driver/warning
 fbd/transpile
 hmi/build-failed
+hmi/empty-package-json
 hmi/error
 hmi/not-rendered
 hmi/render-error
