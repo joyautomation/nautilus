@@ -262,9 +262,6 @@ func (r *resolver) overlaps() {
 				}
 			}
 		}
-		if m.Rack() {
-			continue // a card's channel is its alias; iolist holds one row to a channel
-		}
 		var rows []int
 		for i := range r.f.Signals {
 			sig := &r.f.Signals[i]
@@ -475,7 +472,9 @@ func (r *resolver) index(s *iolist.Signal) int {
 func (r *resolver) place(s *iolist.Signal, kind string) place {
 	p := place{bit: -1, writes: kind == iolist.DO || kind == iolist.AO}
 	if r.f.RackRow(s) {
-		return p // a card's channel is its alias, not a register
+		// A card's channel is its alias, not a register: no width, so it
+		// overlaps nothing (iolist holds one row to a channel).
+		return p
 	}
 	cols := s.Cols
 	if g := r.f.ChannelGroup(s); g != nil {
