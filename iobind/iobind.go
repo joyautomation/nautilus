@@ -56,6 +56,10 @@ type Env struct {
 	// FieldDrivers are the types of the drivers the project configures
 	// other than memory, for IO009.
 	FieldDrivers []string
+	// Aliased names the tag that already aliases each point, by
+	// iolist.AliasKey: the manifest's alias: on tags: and tag files. A rack
+	// row's alias on one of them is two tags on one point (IO004).
+	Aliased map[string]string
 	// Logix: the project names target.logix, whose writer writes a rack
 	// card's rows as alias tags (§3.4). A bound rack row needs it (IO009).
 	Logix bool
@@ -206,6 +210,7 @@ func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
 	}
 	seen := map[string]int{}
 	onMember := map[string]int{}
+	onPoint := map[string]int{} // a rack row's alias key -> its row
 	for i := range f.Signals {
 		s := &f.Signals[i]
 		if s.Spare {
@@ -237,6 +242,21 @@ func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
 		if prev, dup := seen[key]; dup {
 			r.add(s.Line, "IO005", "signal %s declares the tag %s, which signal %s (line %d) declares too: give one of them tag:", s.Signal, t.Name, f.Signals[prev].Signal, f.Signals[prev].Line)
 			continue
+		}
+		if t.Alias != "" {
+			// Two tags on one point: two outputs would drive it, and an input
+			// read twice is one signal listed twice (§3.4).
+			ak := iolist.AliasKey(t.Alias)
+			if who, dup := env.Aliased[ak]; dup {
+				r.add(s.Line, "IO004", "signal %s is %s, which the tag %s already aliases: one point, one tag. Remove the row or the other tag's alias:, or move the row to its own channel", s.Signal, t.Alias, who)
+				continue
+			}
+			if prev, dup := onPoint[ak]; dup {
+				o := &f.Signals[prev]
+				r.add(s.Line, "IO004", "signal %s and signal %s (line %d) are both %s: their cards' aliases name one point. Give each card its own slot in alias:", s.Signal, o.Signal, o.Line, t.Alias)
+				continue
+			}
+			onPoint[ak] = i
 		}
 		seen[key] = i
 		r.set.tag[i] = t.Name

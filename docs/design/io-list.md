@@ -673,6 +673,19 @@ Each slice is one PR off main, landed before the next is branched.
    - A list's module bound to a driver is refused on a vendor target by
      `WiredOnTarget` (ruling Q3), as a wired instance is: nothing on the
      controller would fill its tags.
+   - Fable review (2026-12-04): an input card's alias addresses its input
+     image (`:I`), an output card's its output image (`:O`) (IO003 at the
+     card, with the corrected alias). One point, one tag: a rack row whose
+     alias another row or a hand-written `alias:` already names is IO004
+     at the row, and two hand-written aliases on one rack point are
+     `logix/alias-shared` in `writer.AliasProblems`, so check and write
+     agree. Every program of a project is written with the project's
+     aliases and hardware, not only the task's. `WiredOnTarget` refuses
+     rack rows with bindings off on Logix (the bench's manifest) and rack
+     rows on Siemens.
+   - Not checked yet: a card's `channels:` against its catalog entry
+     (`channels: 64` on a 16-channel card writes `Local:1:I.Data.40`).
+     It waits for the module catalog (part 6).
    - Fold-ins: a `fail:` that does not fit its kind is IO003 at both sites,
      and `iolist.Rules` is the one table of IO IDs that allow:,
      `check.disable`, the schema test and the pinned ID list read.

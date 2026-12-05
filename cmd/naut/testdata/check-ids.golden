@@ -59,6 +59,7 @@ hmi/warning
 instances/no-alarms-section
 io-list/problem
 ld/transpile
+logix/alias-shared
 logix/array-init
 logix/array-shape
 logix/block-position

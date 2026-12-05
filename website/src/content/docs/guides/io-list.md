@@ -142,6 +142,11 @@ signals:
   No driver binds it, and `naut io render` lists the aliases.
 - `slot:`, when given, must be the slot the alias names. `part:` is the
   catalog number, as free text for now.
+- An input card's alias addresses the module's input image (`:I`), an
+  output card's its output image (`:O`).
+- One point, one tag: a row whose alias another row or a tag's `alias:`
+  already names is IO004, and two tags with one alias are
+  `logix/alias-shared`.
 - The card's module configuration (its properties in Logix Designer) scales
   an analog channel, so a row gives `range:` alone, as the engineering
   range, and never `raw:`, `scale:` or `offset:` (IO006). An analog is
@@ -168,7 +173,8 @@ A list with rack cards works the same way. The Logix build binds it and
 names `target.logix`; the bench names neither, and declares the rack rows
 as plain tags (inputs as state) for the simulation. A bound rack row with no
 `target.logix`, or `bind: false` with `target.logix` and rack rows, is
-IO009.
+IO009, and a Logix build of the bench's manifest (`naut check --target
+logix`, `naut logix write`) is refused, since it carries no aliases.
 
 ## Fail state
 

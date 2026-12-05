@@ -257,8 +257,44 @@ func (c *checker) rackCard(m *Module, where string) {
 			c.add(m.Line, "IO003", "%s: slot %d, and alias %s is a point of slot %s: give them one slot", where, m.Slot, m.Alias, slot)
 		case m.Slot >= 0 && slot == "":
 			c.add(m.Line, "IO003", "%s: slot %d, and alias %s names a module, not a slot (<chassis>:<slot>:<point>): give the slot in the alias, or remove slot:", where, m.Slot, m.Alias)
+		case m.Kind != "" && !strings.EqualFold(RackImage(m.Alias), imageOf(m.Kind)):
+			c.add(m.Line, "IO003", "%s: %s %s card, and alias %s addresses the %s: an input card's channels are its input image (:I), an output card's its output image (:O). Write %s", where, an(m.Kind), m.Kind, m.Alias, imageName(RackImage(m.Alias)), fixImage(m.Alias, imageOf(m.Kind)))
 		}
 	}
+}
+
+// imageOf is the module image a kind's channels are in: I for an input,
+// O for an output.
+func imageOf(kind string) string {
+	if kind == DO || kind == AO {
+		return "O"
+	}
+	return "I"
+}
+
+func imageName(img string) string {
+	switch strings.ToUpper(img) {
+	case "I":
+		return "input image (:I)"
+	case "O":
+		return "output image (:O)"
+	case "C":
+		return "configuration (:C)"
+	}
+	return fmt.Sprintf("image %q", img)
+}
+
+// fixImage is alias with its image replaced by img.
+func fixImage(alias, img string) string {
+	base := alias
+	if i := strings.IndexAny(base, ".["); i >= 0 {
+		base = base[:i]
+	}
+	j := strings.LastIndex(base, ":")
+	if j < 0 {
+		return alias
+	}
+	return alias[:j+1] + img + alias[len(base):]
 }
 
 func slotOr(m *Module, def string) string {

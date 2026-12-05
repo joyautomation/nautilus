@@ -576,17 +576,20 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 	return len(diags) > 0
 }
 
-// logixAliasDiags is logix/io-module over the project's aliases, the rule
-// the write runs (writer.AliasProblems over the same manifestAliases and
-// target.logix.hardware), so check refuses what the write would: an I/O
-// list's rack row at its io.yaml row, a hand-written alias at the
-// manifest. A hardware file that does not read is reported as the write
-// reports it. Nothing without target.logix: the write has no aliases then.
+// logixAliasDiags is logix/io-module and logix/alias-shared over the
+// project's aliases, the rules the write runs (writer.AliasProblems over
+// the same manifestAliases and target.logix.hardware), so check refuses
+// what the write would: an I/O list's rack row at its io.yaml row, a
+// hand-written alias at the manifest. A hardware file that does not read
+// is reported as the write reports it; with no target.logix there is no
+// hardware configuration, as with no hardware: (the write of a project's
+// program carries its aliases either way).
 func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
-	if m.Target == nil || m.Target.Logix == nil {
-		return nil
+	var hw *writer.Hardware
+	var err error
+	if m.Target != nil && m.Target.Logix != nil {
+		hw, err = logixHardware(dir, m.Target.Logix)
 	}
-	hw, err := logixHardware(dir, m.Target.Logix)
 	if err != nil {
 		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: writer.HardwareRule, Msg: err.Error(), ShowID: true}}
 	}
@@ -604,7 +607,7 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 		if !ok {
 			d = Diag{File: loc.file}
 		}
-		d.Sev, d.Prefix, d.ID, d.Msg, d.ShowID = sevError, "logix target: ", writer.IOModuleRule, p.Msg, true
+		d.Sev, d.Prefix, d.ID, d.Msg, d.ShowID = sevError, "logix target: ", p.Rule, p.Msg, true
 		out = append(out, d)
 	}
 	return out

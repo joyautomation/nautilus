@@ -135,3 +135,34 @@ func TestRackFailRecorded(t *testing.T) {
 		}
 	}
 }
+
+// One point, one tag (§3.4): two cards whose aliases name one point, and
+// a card row on a point a hand-written alias: already names, are IO004 at
+// the row; Logix compares the names without case.
+func TestRackSharedPoint(t *testing.T) {
+	twoCards := `
+modules:
+  - { id: S4, kind: DO, channels: 16, alias: "Local:4:O.Data.{ch}" }
+  - { id: S9, kind: DO, channels: 16, alias: "local:4:o.data.{ch}" }
+signals:
+  - { signal: Mixer.Start, at: S4.0 }
+  - { signal: Mixer.Stop, at: S9.0 }
+  - { signal: Mixer.Horn, at: S9.1 }
+`
+	_, probs := resolve(t, twoCards, rackEnv(true, true))
+	if !strings.Contains(probs, "io.yaml:7: IO004: signal Mixer.Stop and signal Mixer.Start (line 6) are both local:4:o.data.0") || strings.Contains(probs, "Mixer.Horn") {
+		t.Errorf("two cards on one point:\n%s", probs)
+	}
+
+	e := rackEnv(true, true)
+	e.Aliased = map[string]string{"local:3:i.data.2": "FlowSw"}
+	_, probs = resolve(t, rack, e)
+	if !strings.Contains(probs, "io.yaml:7: IO004: signal Mixer.Running is Local:3:I.Data.2, which the tag FlowSw already aliases") {
+		t.Errorf("a row on a hand-written alias's point:\n%s", probs)
+	}
+
+	// Bindings off carry no alias, so the bench is not refused for one.
+	if _, probs := resolve(t, twoCards, rackEnv(false, false)); probs != "" {
+		t.Errorf("bench: %s", probs)
+	}
+}

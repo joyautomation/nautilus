@@ -103,3 +103,37 @@ func TestWiredOnTargetIOListModule(t *testing.T) {
 		t.Errorf("bindings off binds nothing: %v", err)
 	}
 }
+
+// A rack row on the point a tag's alias: already names is IO004 at the
+// row: the manifest hands its aliases to iobind.
+func TestIOListRackRowOnAHandAlias(t *testing.T) {
+	fsys := ioProject(strings.Replace(rackField, "io-list: io.yaml\n", "io-list: io.yaml\ntags:\n  - { name: Horn2, role: output, type: BOOL, alias: \"LOCAL:4:O.Data.0\" }\n", 1), rackList)
+	_, err := ReadManifest(fsys, "nautilus.yaml")
+	if err == nil || !strings.Contains(err.Error(), "io.yaml:6: IO004: signal WetWell.Horn is Local:4:O.Data.0, which the tag Horn2 already aliases") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Rack rows reach a controller only as the Logix writer's aliases: with
+// bindings off (the bench's manifest) a Logix build refuses them, and a
+// Siemens build refuses them bound or not. The bench run itself, with no
+// vendor target, is the shared list Q1 allows.
+func TestWiredOnTargetRackRows(t *testing.T) {
+	fsys := ioProject(rackField, rackList)
+	fsys["bench.yaml"] = &fstest.MapFile{Data: []byte(rackBench)}
+	bench, err := ReadManifest(fsys, "bench.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WiredOnTarget(bench, "logix"); err == nil || !strings.Contains(err.Error(), "the I/O list (io.yaml) has rack rows and bindings off (io-list: bind: false), so it carries no aliases") {
+		t.Errorf("bench on logix: %v", err)
+	}
+	for name, m := range map[string]*Manifest{"field": mustManifest(t, fsys), "bench": bench} {
+		if err := WiredOnTarget(m, "siemens"); err == nil || !strings.Contains(err.Error(), "the I/O list (io.yaml) has Logix rack cards (alias:); the Siemens writer does not carry them") {
+			t.Errorf("%s on siemens: %v", name, err)
+		}
+	}
+	if err := WiredOnTarget(bench, "nautilus"); err != nil {
+		t.Errorf("no vendor target: %v", err)
+	}
+}

@@ -160,13 +160,27 @@ func DriversOnTarget(m *Manifest, target string) error {
 // reason (io-list.md §3.4: only a Logix rack card reaches the controller,
 // as alias tags): every check and deploy path that hands the manifest to a
 // writer calls it, so check and deploy agree. A memory-only instance
-// passes, and so does a list with bindings off.
+// passes, and so does a list with bindings off, except for its rack rows:
+// they reach the controller only as the Logix writer's aliases, so they
+// are refused on Logix with bindings off and on Siemens at all.
 func WiredOnTarget(m *Manifest, target string) error {
 	writer := map[string]string{"logix": "Logix", "siemens": "Siemens"}[target]
 	if writer == "" {
 		return nil
 	}
 	var errs []string
+	if set := m.ioList; set != nil && set.RackCards() > 0 {
+		// A rack row is the Logix writer's alias tag (io-list.md §3.4): with
+		// bindings off it has no alias, and another writer has no aliases.
+		switch {
+		case target == "siemens":
+			errs = append(errs, fmt.Sprintf("the I/O list (%s) has Logix rack cards (alias:); the Siemens writer does not carry them, so their signals' tags would be plain tags no card fills. "+
+				"Not supported on this target: list the signals on modules the target binds, or run the project on nautilus", set.File.Name))
+		case !set.Bind:
+			errs = append(errs, fmt.Sprintf("the I/O list (%s) has rack rows and bindings off (io-list: bind: false), so it carries no aliases, and the Logix writer would write their tags as plain tags no card fills. "+
+				"Use the manifest that binds the list (io-list: %s) for the Logix build, and keep bind: false for the bench", set.File.Name, set.File.Name))
+		}
+	}
 	if set := m.ioList; set != nil && set.Bind {
 		for i, drv := range set.Drivers {
 			if drv == "" {

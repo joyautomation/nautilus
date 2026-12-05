@@ -98,32 +98,38 @@ func (lw *lowered) checkHardware() {
 		}
 	}
 	for _, p := range AliasProblems(h, lw.opts.Aliases) {
-		lw.diag(ruleIOModule, lines[ir.NameKey(p.Tag)], "", "%s", p.Msg)
+		lw.diag(p.Rule, lines[ir.NameKey(p.Tag)], "", "%s", p.Msg)
 	}
 }
 
 // IOModuleRule is logix/io-module: an alias of a rack point whose module
-// the hardware configuration lacks. HardwareRule is logix/hardware, the
+// the hardware configuration lacks. AliasSharedRule is logix/alias-shared:
+// two tags aliasing one rack point. HardwareRule is logix/hardware, the
 // hardware configuration itself.
 const (
-	IOModuleRule = ruleIOModule
-	HardwareRule = ruleHardware
+	IOModuleRule    = ruleIOModule
+	AliasSharedRule = ruleAliasShared
+	HardwareRule    = ruleHardware
 )
 
-// AliasProblem is one alias of a rack point whose module the hardware
-// configuration lacks.
+// AliasProblem is one alias of a rack point the project cannot carry: its
+// module is not in the hardware configuration (IOModuleRule), or another
+// tag aliases the same point (AliasSharedRule).
 type AliasProblem struct {
+	Rule       string
 	Tag, Alias string
 	// Msg is the diagnostic, naming the tag, the alias and what to do.
 	Msg string
 }
 
-// AliasProblems is the logix/io-module rule over a project's aliases (tag
-// name -> alias target, Options.Aliases), sorted by tag name. h is nil for
-// a project with no target.logix.hardware, where every alias of a rack
-// point is a problem. An alias of a tag is not checked. The writer runs it
-// at write time and naut check --target logix runs it too, so the two
-// refuse the same aliases.
+// AliasProblems is the logix/io-module and logix/alias-shared rules over
+// a project's aliases (tag name -> alias target, Options.Aliases), sorted
+// by tag name. h is nil for a project with no target.logix.hardware, where
+// every alias of a rack point is a problem. Two tags on one rack point
+// (Logix compares names without case) are a problem at the second, by
+// name. An alias of a tag is not checked. The writer runs it at write time
+// and naut check --target logix runs it too, so the two refuse the same
+// aliases.
 func AliasProblems(h *Hardware, aliases map[string]string) []AliasProblem {
 	names := make([]string, 0, len(aliases))
 	for n := range aliases {
@@ -131,14 +137,21 @@ func AliasProblems(h *Hardware, aliases map[string]string) []AliasProblem {
 	}
 	sort.Strings(names)
 	var out []AliasProblem
+	first := map[string]string{} // the point, folded -> the first tag on it
 	for _, n := range names {
 		a := aliases[n]
 		parent, slot, ok := RackPoint(a)
 		if !ok {
 			continue
 		}
+		key := strings.ToLower(strings.TrimSpace(a))
+		if prev, dup := first[key]; dup {
+			out = append(out, AliasProblem{Rule: ruleAliasShared, Tag: n, Alias: a, Msg: fmt.Sprintf("%s and %s are both aliases of %s: one point, one tag (two outputs would drive it, and an input read twice is one signal declared twice). Remove one alias, or point it at its own channel", prev, n, a)})
+			continue
+		}
+		first[key] = n
 		if msg := h.missing(parent, slot); msg != "" {
-			out = append(out, AliasProblem{Tag: n, Alias: a, Msg: fmt.Sprintf("%s is an alias of %s, %s", n, a, msg)})
+			out = append(out, AliasProblem{Rule: ruleIOModule, Tag: n, Alias: a, Msg: fmt.Sprintf("%s is an alias of %s, %s", n, a, msg)})
 		}
 	}
 	return out

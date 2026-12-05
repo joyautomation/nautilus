@@ -698,6 +698,24 @@ func RackSlot(alias string) (parent, slot string, ok bool) {
 	return "", "", false
 }
 
+// RackImage is the module image a rack point's alias addresses: "I" in
+// Local:3:I.Data.{ch} and Drive1:I.Ch{ch}, "O" in Local:4:O.Data.{ch};
+// "" when the alias names no module's point.
+func RackImage(alias string) string {
+	if _, _, ok := RackSlot(alias); !ok {
+		return ""
+	}
+	base := alias
+	if i := strings.IndexAny(base, ".["); i >= 0 {
+		base = base[:i]
+	}
+	return base[strings.LastIndex(base, ":")+1:]
+}
+
+// AliasKey is an alias target as Logix compares it: names are not case
+// sensitive. Two tags with one key are two tags on one point.
+func AliasKey(alias string) string { return strings.ToLower(strings.TrimSpace(alias)) }
+
 // parseChannel reads a grouped module's channel, "AI0" or "di12".
 func parseChannel(s string) (kind string, n int, ok bool) {
 	m := channelRe.FindStringSubmatch(s)

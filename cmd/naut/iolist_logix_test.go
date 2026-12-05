@@ -93,10 +93,12 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 		noHW bool
 		at   string // where check reports it
 		want string
+		rule string // "" for logix/io-module
 	}{
 		{name: "list row, slot the rack lacks", list: moved, at: "io.yaml:7:1:", want: "RunCmd is an alias of Local:5:O.Data.0, and hardware.L5X has no module in slot 5 of the controller's chassis (Local)"},
 		{name: "hand-written alias, slot the rack lacks", list: rackIOList, tags: "- { name: FlowAlm, role: output, init: false }\n- { name: FlowSw, role: input, type: BOOL, alias: \"Local:9:I.Data.0\" }\n", at: "nautilus.yaml:", want: "FlowSw is an alias of Local:9:I.Data.0, and hardware.L5X has no module in slot 9"},
 		{name: "no hardware", list: rackIOList, noHW: true, at: "io.yaml:5:1:", want: "StartPB is an alias of Local:1:I.Data.0, a point of the module in slot 1 of the controller's chassis (Local), and the project has no hardware configuration to carry it"},
+		{name: "two hand-written aliases on one point", list: rackIOList, tags: "- { name: FlowAlm, role: output, init: false }\n- { name: FlowSw, role: input, type: BOOL, alias: \"Remote1:1:I.Data.0\" }\n- { name: FlowSw2, role: input, type: BOOL, alias: \"remote1:1:I.Data.0\" }\n", at: "nautilus.yaml:", want: "FlowSw and FlowSw2 are both aliases of remote1:1:I.Data.0: one point, one tag", rule: "logix/alias-shared"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := rackProject(t, c.list)
@@ -122,7 +124,11 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 					line = l
 				}
 			}
-			if code != 1 || line == "" || !strings.Contains(line, "[logix/io-module]") || !strings.Contains(line, string(filepath.Separator)+c.at) {
+			rule := "[logix/io-module]"
+			if c.rule != "" {
+				rule = "[" + c.rule + "]"
+			}
+			if code != 1 || line == "" || !strings.Contains(line, rule) || !strings.Contains(line, string(filepath.Separator)+c.at) {
 				t.Errorf("check: exit %d, want the io-module line at %s\n%s", code, c.at, stdout)
 			}
 			var wcode int
@@ -132,7 +138,7 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 				})
 				return wcode
 			})
-			if wcode == 0 || !strings.Contains(wout, c.want) || !strings.Contains(wout, "[logix/io-module]") {
+			if wcode == 0 || !strings.Contains(wout, c.want) || !strings.Contains(wout, rule) {
 				t.Errorf("write: exit %d, want the same io-module refusal\n%s", wcode, wout)
 			}
 		})
@@ -204,5 +210,75 @@ func TestIORenderRackAliases(t *testing.T) {
 	}
 	if strings.Contains(got, "bindings:") {
 		t.Errorf("a list of cards has no driver bindings:\n%s", got)
+	}
+}
+
+// Every program of a project carries the project's aliases, not only the
+// task's: a second program written without them would carry each rack
+// row and hand-written alias as a plain tag.
+func TestLogixWriteSecondProgramCarriesAliases(t *testing.T) {
+	dir := rackProject(t, rackIOList)
+	src, err := os.ReadFile(filepath.Join(dir, "MainProgram.ld"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "Other.ld")
+	if err := os.WriteFile(other, []byte(strings.ReplaceAll(string(src), "MainProgram", "Other")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "other.L5X")
+	if msg, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, other}) }); code != 0 {
+		t.Fatalf("write: exit %d\n%s", code, msg)
+	}
+	doc, err := l5x.ParseFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tg := range doc.Controller.Tags {
+		got[tg.Name] = tg.AliasFor
+	}
+	for name, want := range map[string]string{"StartPB": "Local:1:I.Data.0", "RunCmd": "Local:2:O.Data.0", "FlowSw": "Remote1:1:I.Data.0"} {
+		if got[name] != want {
+			t.Errorf("%s aliases %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+// The bench's manifest (bindings off, no target.logix) carries no
+// aliases, so a Logix build of it is refused by check and by the write:
+// its rack rows would be plain tags no card fills.
+func TestBenchManifestRefusedOnLogix(t *testing.T) {
+	dir := rackProject(t, rackIOList)
+	man, err := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bench := string(man)
+	if i := strings.Index(bench, "target:\n"); i >= 0 {
+		end := strings.Index(bench[i:], "\nplant:")
+		bench = bench[:i] + bench[i+end+1:]
+	}
+	bench = strings.Replace(bench, "io-list: io.yaml\n", "io-list: { file: io.yaml, bind: false }\n", 1)
+	if strings.Contains(bench, "logix:") {
+		t.Fatalf("target still in the bench manifest:\n%s", bench)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(bench), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const want = "the I/O list (io.yaml) has rack rows and bindings off (io-list: bind: false), so it carries no aliases"
+	var code int
+	stdout := captureStdout(t, func() int {
+		code = runCheck([]string{"--target", "logix", dir})
+		return code
+	})
+	if code != 1 || !strings.Contains(stdout, want) {
+		t.Errorf("check: exit %d\n%s", code, stdout)
+	}
+	msg, wcode := captureStderr(t, func() int {
+		return runLogixWrite([]string{"-o", filepath.Join(t.TempDir(), "o.L5X"), filepath.Join(dir, "MainProgram.ld")})
+	})
+	if wcode == 0 || !strings.Contains(msg, want) {
+		t.Errorf("write: exit %d\n%s", wcode, msg)
 	}
 }
