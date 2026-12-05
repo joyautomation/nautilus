@@ -197,7 +197,7 @@ func cmdRun(args []string) error {
 	logf("%d tasks × %v × k=%d with %s %s on %s → %s", len(tasks), conditions, *k, agent.Name(), *model, meta.Auth, *out)
 	_, runErr := Run(ctx, RunConfig{
 		Tasks: tasks, Conditions: conditions, K: *k, Model: *model, Agent: agent,
-		Parallel: *parallel, Timeout: *timeout, BudgetUSD: *budget, AgentsMd: md, ClaudeMd: cm,
+		Parallel: *parallel, Timeout: *timeout, BudgetUSD: *budget, AgentsMd: md, AgentsDir: filepath.Join(filepath.Dir(*agentsMd), "agents"), ClaudeMd: cm,
 		Naut: *naut, Out: *out, Log: logf, StopAfterUSD: *stopAfter, Secrets: secretsFromEnv(),
 	})
 	// Report every trial in the directory, not only this invocation's:
@@ -416,7 +416,7 @@ func gitCommit(root string) string {
 // agentsSections are the section files in the order cmd/naut's agentsText
 // writes them. A file missing here gives the agent a text naut does not
 // know, and `naut check` warns about it (agents-md) in every trial.
-var agentsSections = []string{"st.md", "ld.md", "fbd.md", "sfc.md", "screens.md", "devices.md", "io.md", "tail.md"}
+var agentsSections = []string{"st.md", "ld.md", "fbd.md", "sfc.md", "screens.md", "devices.md", "io.md", "requirements.md", "tail.md"}
 
 // withSections appends, to the core AGENTS.md template, every section of the
 // project-aware text (cmd/naut/templates/agents/), in the order naut writes
@@ -437,4 +437,27 @@ func withSections(core []byte, dir string) []byte {
 		return core
 	}
 	return []byte(out + "\n")
+}
+
+// withTarget puts a deploy target's section (agents/target-<t>.md) just
+// above the language table, as cmd/naut's agentsText does for a project
+// whose manifest names the target. The eval's projects name it only once
+// the agent writes the manifest, so the harness gives the text a target
+// task's project would have. No target, no section file, or an older
+// template without the table heading: the text as it is.
+func withTarget(md []byte, dir, target string) []byte {
+	if target == "" {
+		return md
+	}
+	sec, err := os.ReadFile(filepath.Join(dir, "target-"+target+".md"))
+	if err != nil {
+		return md
+	}
+	const heading = "## Pick the language for new logic"
+	text := string(md)
+	at := strings.Index(text, heading)
+	if at < 0 {
+		return md
+	}
+	return []byte(text[:at] + strings.TrimRight(string(sec), "\n") + "\n\n" + text[at:])
 }

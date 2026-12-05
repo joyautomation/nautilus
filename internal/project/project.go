@@ -123,8 +123,13 @@ type Manifest struct {
 	// IOList names the I/O list (io.yaml, docs/design/io-list.md): one row
 	// per field signal and the modules they land on. Its rows declare their
 	// tags and, unless bind: false, bind them to their modules' drivers.
-	IOList  *IOListConfig    `yaml:"io-list"`
-	Devices []devbind.Device `yaml:"devices"`
+	IOList *IOListConfig `yaml:"io-list"`
+	// Requirements names the requirements file (requirements.yaml,
+	// docs/design/requirements.md): the numbered statements of what the
+	// system must do, which tests cite by ID. naut check reads it; the
+	// runtime never does, and naut build leaves it out like the tests.
+	Requirements string           `yaml:"requirements"`
+	Devices      []devbind.Device `yaml:"devices"`
 	// DeviceCommands is how the rows make a writable point's command:
 	// "tags" (the default for now) a command tag beside the device's struct
 	// tag (PUMP_ControlWord), "members" a member of the struct (PUMP.Cmd.
@@ -244,6 +249,13 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "IO0") {
 			// An I/O list rule: naut check reads it (IODisabled).
 			if why := ioRuleProblem(id); why != "" {
+				return cfg, errors.New(why)
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "REQ") {
+			// A requirements file rule: naut check reads it (ReqDisabled).
+			if why := reqRuleProblem(id); why != "" {
 				return cfg, errors.New(why)
 			}
 			continue
@@ -1413,6 +1425,11 @@ type Project struct {
 	wiredAlarms *wiredAlarmSet
 	// Plant is the plant model (plant:), nil when the manifest has none.
 	Plant *plant.Plant
+	// Requirements is the requirements file's path in the project
+	// (requirements:), "" when none. naut check reads it; nothing else does.
+	Requirements string
+	// ReqDisabled: the requirements warnings check.disable switches off.
+	ReqDisabled map[string]bool
 
 	// ioDiffers, set by NewIOConfig, says whether a driver runs a live I/O
 	// configuration other than the manifest's (the status row's differs).
@@ -1702,6 +1719,13 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 			return nil, fmt.Errorf("%s: plant: %w", name, err)
 		}
 		m.plant = pl
+	}
+	if m.Requirements != "" {
+		rf, err := projectPath(m.Requirements)
+		if err != nil {
+			return nil, fmt.Errorf("%s: requirements: %w", name, err)
+		}
+		m.Requirements = rf
 	}
 	if err := m.readPWA(fsys); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -2249,6 +2273,8 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 		wiringWarnings:  m.wiringWarnings,
 		wiredAlarms:     m.wiredAlarms,
 		Plant:           m.plant,
+		Requirements:    m.Requirements,
+		ReqDisabled:     m.Check.ReqDisabled(),
 		OPCUA:           m.OPCUA,
 		Retain:          m.Retain,
 		WriteBack:       m.WriteBackMode(),

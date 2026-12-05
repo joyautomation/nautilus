@@ -33,6 +33,7 @@ type RunConfig struct {
 	Timeout    time.Duration
 	BudgetUSD  float64
 	AgentsMd   []byte // the AGENTS.md under test
+	AgentsDir  string // its agents/ section directory (target sections come from here)
 	ClaudeMd   []byte // the CLAUDE.md written beside it
 	Naut       string // naut binary, used by the agent and the scorer
 	Out        string // results directory for this run
@@ -192,7 +193,7 @@ func runTrial(ctx context.Context, cfg RunConfig, task *Task, cond string, trial
 		return fail(err)
 	}
 	defer os.RemoveAll(parent)
-	project, templateTests, err := scaffold(cfg, parent, cond)
+	project, templateTests, err := scaffold(cfg, parent, cond, task.Target)
 	if err != nil {
 		return fail(err)
 	}
@@ -296,7 +297,7 @@ func reasonsTail(r *Record) string {
 // scaffold makes a fresh `naut new --template minimal` project under parent
 // and sets up the condition's guidance files. It returns the project
 // directory and the test files the template wrote.
-func scaffold(cfg RunConfig, parent, cond string) (string, map[string]bool, error) {
+func scaffold(cfg RunConfig, parent, cond, target string) (string, map[string]bool, error) {
 	cmd := exec.Command(cfg.Naut, "new", "--template", "minimal", "--no-input", "plant")
 	cmd.Dir = parent
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -311,7 +312,7 @@ func scaffold(cfg RunConfig, parent, cond string) (string, map[string]bool, erro
 		}
 	}
 	if cond == condWith {
-		if err := os.WriteFile(filepath.Join(project, "AGENTS.md"), cfg.AgentsMd, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(project, "AGENTS.md"), withTarget(cfg.AgentsMd, cfg.AgentsDir, target), 0o644); err != nil {
 			return "", nil, err
 		}
 		if err := os.WriteFile(filepath.Join(project, "CLAUDE.md"), cfg.ClaudeMd, 0o644); err != nil {
