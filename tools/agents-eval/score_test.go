@@ -242,3 +242,24 @@ func TestHarnessWarningsDropped(t *testing.T) {
 		t.Errorf("agents-md alone: %+v; want a clean check", only)
 	}
 }
+
+// `naut check --json`: info lines are neither errors nor warnings (a plant
+// project prints some without a position, which the text form reads as
+// errors), and a warning keeps its own ID.
+func TestParseCheckJSON(t *testing.T) {
+	out := `{"schema":1,"errors":0,"warnings":1,"infos":2,"diagnostics":[
+	 {"file":"nautilus.yaml","severity":"info","id":"hmi/pages","message":"hmi: 9 pages"},
+	 {"file":"io.yaml","line":16,"severity":"warning","id":"IO010","message":"nothing reads it"},
+	 {"file":"nautilus.yaml","severity":"info","id":"plant","message":"plant: 5 pieces of equipment"}]}`
+	r := ParseCheck(out, 0)
+	if r.Errors != 0 || r.Warnings != 1 || r.WarningIDs["IO010"] != 1 || len(r.Diagnostics) != 1 {
+		t.Errorf("%+v", r)
+	}
+	bad := ParseCheck(`{"schema":1,"errors":1,"diagnostics":[{"file":"io.yaml","line":3,"severity":"error","id":"IO005","message":"x"}]}`, 1)
+	if bad.Errors != 1 || bad.Diagnostics[0].ID != "IO005" {
+		t.Errorf("%+v", bad)
+	}
+	if text := ParseCheck("main.st:3:1: warning: shadows the project tag X\n", 0); text.Warnings != 1 {
+		t.Errorf("the text form no longer parses: %+v", text)
+	}
+}

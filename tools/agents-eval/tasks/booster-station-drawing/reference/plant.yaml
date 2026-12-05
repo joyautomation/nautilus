@@ -1,0 +1,6 @@
+equipment:
+  - { id: SuctionHeader }
+  - { id: DischargeHeader }
+  - { id: Panel }
+  - { id: P201 }
+  - { id: P202 }

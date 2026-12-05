@@ -23,6 +23,7 @@ type Row struct {
 	HiddenTotal  int    `json:"hiddenTotal"`
 	// Requirements: a plant task's hidden tests by requirement ID.
 	Requirements map[string]ReqResult `json:"requirements,omitempty"`
+	IOList       *IOListScore         `json:"ioList,omitempty"`
 	Warnings     map[string]int       `json:"warnings,omitempty"`
 	Violations   []string             `json:"violations,omitempty"`
 	Languages    []string             `json:"languages,omitempty"`
@@ -59,6 +60,7 @@ func toRow(r *Record) Row {
 		row.Compiles = s.Compiles
 		row.HiddenPassed, row.HiddenTotal = s.Hidden.Passed, s.Hidden.Total
 		row.Requirements = s.Requirements
+		row.IOList = s.IOList
 		row.Warnings = s.Check.WarningIDs
 		row.Violations = s.Violations
 		row.Languages, row.Missing = s.TaskLanguages, s.MissingLanguages
@@ -183,6 +185,7 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 	fmt.Fprint(w, "\n\n")
 
 	writeRequirements(w, s.Rows, tasks, conds)
+	writeIOList(w, s.Rows, tasks, conds)
 
 	// Failure causes.
 	fmt.Fprintln(w, "## Why runs were not Good\n\nRuns showing each cause (a run can show several).")
@@ -414,4 +417,52 @@ func dedupe(xs []string) []string {
 		}
 	}
 	return out
+}
+
+// writeIOList renders, for each task with a hidden I/O list, how much of it
+// the agents' own lists got right, summed over the trials: rows found by
+// channel, each field right, and recall and precision of the fully right
+// rows (see IOListScore).
+func writeIOList(w io.Writer, rows []Row, tasks, conds []string) {
+	for _, t := range tasks {
+		sum := map[string]*IOListScore{}
+		trials := map[string]int{}
+		missing := map[string]int{}
+		for _, r := range rows {
+			if r.Task != t || r.IOList == nil {
+				continue
+			}
+			trials[r.Condition]++
+			x := sum[r.Condition]
+			if x == nil {
+				x = &IOListScore{}
+				sum[r.Condition] = x
+			}
+			if !r.IOList.Found {
+				missing[r.Condition]++
+			}
+			x.Hidden += r.IOList.Hidden
+			x.Agent += r.IOList.Agent
+			x.At += r.IOList.At
+			x.Kind += r.IOList.Kind
+			x.Range += r.IOList.Range
+			x.Tag += r.IOList.Tag
+			x.Full += r.IOList.Full
+		}
+		if len(sum) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "## I/O list: %s\n\nThe agent's io.yaml against the hidden list, rows matched by channel (`at:`), summed over the trials. A row is right when kind, range and tag all match.\n\n", t)
+		fmt.Fprint(w, "| | trials | no list | rows on the right channel | kind | range | tag | recall | precision |\n|---|---|---|---|---|---|---|---|---|\n")
+		for _, c := range conds {
+			x := sum[c]
+			if x == nil {
+				continue
+			}
+			fmt.Fprintf(w, "| %s | %d | %d | %s | %s | %s | %s | %s | %s |\n", c, trials[c], missing[c],
+				frac(x.At, x.Hidden), frac(x.Kind, x.At), frac(x.Range, x.At), frac(x.Tag, x.At),
+				pct(x.Full, x.Hidden), pct(x.Full, x.Agent))
+		}
+		fmt.Fprintln(w)
+	}
 }

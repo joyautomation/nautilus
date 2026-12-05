@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,6 +97,9 @@ type Score struct {
 	// Requirements: the hidden tests grouped by requirement ID (plant
 	// tasks; nil for a task whose test names carry no IDs).
 	Requirements map[string]ReqResult `json:"requirements,omitempty"`
+	// IOList: the agent's I/O list against the task's hidden one; nil
+	// when the task has none.
+	IOList *IOListScore `json:"ioList,omitempty"`
 	// Target is the deploy target `naut check` was run against, if any.
 	Target           string          `json:"target,omitempty"`
 	AgentTests       TestResult      `json:"agentTests"`
@@ -124,7 +128,7 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 
 	// With a target, `naut check -target` is the whole check: it runs every
 	// rule `naut check` does and the target writer's on top.
-	checkArgs := []string{"check"}
+	checkArgs := []string{"check", "--json"}
 	if task.Target != "" {
 		checkArgs = append(checkArgs, "-target", task.Target)
 		sc.Target = task.Target
@@ -181,6 +185,9 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	}
 	sc.Hidden = s.runTests(scratch)
 	sc.Requirements = Requirements(sc.Hidden)
+	if task.HiddenIO != nil {
+		sc.IOList = ScoreIOList(dir, task.HiddenIO)
+	}
 
 	if sc.Metrics, err = MeasureProject(dir); err != nil {
 		return nil, err
@@ -268,6 +275,50 @@ var diagLine = regexp.MustCompile(`^(\S+?):(?:(\d+):(\d+):)? (warning: )?(.+)$`)
 // ParseCheck turns `naut check` output into counts and diagnostics. naut
 // check has no JSON mode, so this reads its gcc-style lines.
 func ParseCheck(out string, exitCode int) CheckResult {
+	if r, ok := parseCheckJSON(out, exitCode); ok {
+		return r
+	}
+	return parseCheckText(out, exitCode)
+}
+
+// parseCheckJSON reads `naut check --json` (schema 1). Its info lines (a
+// plant's summary, the HMI's pages) are neither errors nor warnings, which
+// the text form cannot tell from a positionless error.
+func parseCheckJSON(out string, exitCode int) (CheckResult, bool) {
+	var j struct {
+		Schema      int    `json:"schema"`
+		Diagnostics []Diag `json:"diagnostics"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &j); err != nil || j.Schema == 0 {
+		return CheckResult{}, false
+	}
+	r := CheckResult{ExitCode: exitCode, WarningIDs: map[string]int{}}
+	for _, d := range j.Diagnostics {
+		switch d.Severity {
+		case "error":
+			r.Errors++
+		case "warning":
+			r.Warnings++
+			if d.ID == "" {
+				d.ID = WarningID(d.Message)
+			}
+			r.WarningIDs[d.ID]++
+		default:
+			continue
+		}
+		r.Diagnostics = append(r.Diagnostics, d)
+	}
+	if exitCode != 0 && r.Errors == 0 {
+		r.Errors = 1
+		r.Diagnostics = append(r.Diagnostics, Diag{Severity: "error", ID: "error", Message: "naut check exited " + strconv.Itoa(exitCode)})
+	}
+	if len(r.WarningIDs) == 0 {
+		r.WarningIDs = nil
+	}
+	return r, true
+}
+
+func parseCheckText(out string, exitCode int) CheckResult {
 	r := CheckResult{ExitCode: exitCode, WarningIDs: map[string]int{}}
 	sc := bufio.NewScanner(strings.NewReader(out))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)

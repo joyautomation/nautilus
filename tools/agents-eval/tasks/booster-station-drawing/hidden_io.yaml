@@ -1,0 +1,31 @@
+# The hidden I/O list for booster-station-drawing: what the drawing says, as an io.yaml.
+modules:
+  - id: RIO1
+    driver: modbus
+    endpoint: 192.0.2.30
+    unit-id: 1
+    groups:
+      DI: { channels: 16, table: discrete }
+      DO: { channels: 8, table: coil }
+      AI: { channels: 4, table: input, format: int16, raw: [0, 10000] }
+      AO: { channels: 2, table: holding, format: int16, raw: [0, 10000] }
+signals:
+  - { signal: SuctionHeader.PT101, tag: PT101, at: RIO1.AI0, range: [0, 100] }
+  - { signal: DischargeHeader.PT102, tag: PT102, at: RIO1.AI1, range: [0, 150] }
+  - { signal: DischargeHeader.FIT103, tag: FIT103, at: RIO1.AI2, range: [0, 1000] }
+  - { signal: SuctionHeader.PSL104, tag: PSL104, at: RIO1.DI0 }
+  - { signal: Panel.ESTOP_OK, tag: ESTOP_OK, at: RIO1.DI1 }
+  - { signal: P201.P201_Auto, tag: P201_Auto, at: RIO1.DI2 }
+  - { signal: P201.P201_Hand, tag: P201_Hand, at: RIO1.DI3 }
+  - { signal: P201.P201_Running, tag: P201_Running, at: RIO1.DI4 }
+  - { signal: P201.P201_Fault, tag: P201_Fault, at: RIO1.DI5 }
+  - { signal: P202.P202_Auto, tag: P202_Auto, at: RIO1.DI6 }
+  - { signal: P202.P202_Hand, tag: P202_Hand, at: RIO1.DI7 }
+  - { signal: P202.P202_Running, tag: P202_Running, at: RIO1.DI8 }
+  - { signal: P202.P202_Fault, tag: P202_Fault, at: RIO1.DI9 }
+  - { signal: Panel.AlarmReset, tag: AlarmReset, at: RIO1.DI10 }
+  - { signal: P201.P201_RunCmd, tag: P201_RunCmd, at: RIO1.DO0 }
+  - { signal: P202.P202_RunCmd, tag: P202_RunCmd, at: RIO1.DO1 }
+  - { signal: Panel.XA105, tag: XA105, at: RIO1.DO2 }
+  - { signal: P201.P201_SpeedRef, tag: P201_SpeedRef, at: RIO1.AO0, range: [0, 60] }
+  - { signal: P202.P202_SpeedRef, tag: P202_SpeedRef, at: RIO1.AO1, range: [0, 60] }

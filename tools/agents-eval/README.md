@@ -112,6 +112,7 @@ Good stays all-or-nothing.
 | task | target | what it exercises |
 | --- | --- | --- |
 | `booster-station` | nautilus | duplex VFD booster station: Hand-Off-Auto, a PI pressure loop with clamps, lead/lag with alternation, low suction and high discharge trips, fail-to-run, E-stop, a beacon; 19 I/O, 25 hidden tests over 18 requirements |
+| `booster-station-drawing` | nautilus | the same plant and the same 25 hidden tests, but the customer gives an I/O *drawing* (`inputs/io-drawing.md`, cards and channels with tags and scaling), not a list. The agent writes `io.yaml` (`bind: false`) and `plant.yaml`; `hidden_io.yaml` is the list the drawing means, and the report compares the agent's list with it (below) |
 | `blend-skid` | logix | two-ingredient blend and heat: a dosed batch sequence with hold/resume/abort, totalizers, a PI steam loop, interlocks, agitator fail-to-run; 25 I/O as alias tags on a 1756 rack, 33 hidden tests. `inputs/hardware.L5X` is synthetic (slots 1-4, no module configuration): it is there for `logix/io-module`, not for a download. The Logix subset has no SFC and no FBD `PID` today, so the reference is ST and a hand-built PI; an agent that follows AGENTS.md's SFC/PID advice fails the target check, which is part of what the task measures |
 
 The hidden tests check behaviour through tags only, so any correct design
@@ -120,6 +121,24 @@ choice for `StopPB` does not decide the verdict), time checks sit at least
 half a second from any boundary, and the PI tests assert only direction
 and clamps, not tuning. Each test file was checked against its reference
 and against a mutant that breaks one requirement (`score_test.go`).
+
+### The hidden I/O list (#1707 task 3b)
+
+`task.yaml` may set `hidden-io-list: hidden_io.yaml`: an io.yaml in the task
+directory that the agent never sees. The scorer reads the agent's list (the
+file the manifest's `io-list:` names), matches rows to the hidden ones by the
+channel they sit on (`at:`, case-insensitive), because the agent names the
+signals, and counts how many have the right kind (the channel's own), range
+and tag (`tag:`, or `<equipment>_<name>` by default, case-insensitive). A row
+with all three right is *full*. The report's "I/O list" table gives, per
+condition and summed over the trials, the rows on the right channel, each
+field, recall (full / hidden rows) and precision (full / the agent's rows).
+It is a measure, not part of the verdict: Good stays the hidden tests, a
+clean check and the structure rules.
+
+`naut check` is scored from its `--json` output now: the text form read a
+plant project's positionless info lines (the plant's summary, the HMI's
+pages) as errors.
 
 ## A run
 
