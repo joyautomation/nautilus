@@ -3,6 +3,7 @@ package iolist
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -44,8 +45,7 @@ func (f *File) Check() []Problem {
 		if s.Module < 0 || s.Channel < 0 {
 			continue
 		}
-		g := f.channelGroup(s)
-		key := fmt.Sprintf("%d.%s.%d", s.Module, g.Kind, s.Channel)
+		key := fmt.Sprintf("%d.%s.%d", s.Module, f.EffectiveKind(s), s.Channel)
 		if prev, dup := used[key]; dup {
 			c.add(s.Line, "IO004", "%s: channel %s is already %s (line %d): one channel, one signal", c.name(s), s.At, c.name(prev), prev.Line)
 			continue
@@ -80,9 +80,8 @@ func (c *checker) module(m *Module) {
 	case !identRe.MatchString(m.ID):
 		c.add(m.Line, "", "module %q: an id is a letter, then letters, digits and underscores", m.ID)
 	}
-	if len(m.Rack) > 0 {
-		sort.Strings(m.Rack)
-		c.add(m.Line, "", "%s: %s describe a vendor rack card, which arrives in slice 3 of #1706: remove the module (and its rows) for now", where, strings.Join(m.Rack, ", "))
+	if m.Rack() {
+		c.rackCard(m, where)
 		return
 	}
 	if m.Driver == "" {
@@ -157,8 +156,9 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 	}
 	s.Module = mi
 	m := &c.f.Modules[mi]
-	if len(m.Rack) > 0 {
-		return // refused with the module
+	if m.Rack() {
+		c.rackRow(s, m, ch, hasCh)
+		return
 	}
 	if m.Networked() {
 		if hasCh {
@@ -213,6 +213,112 @@ func (c *checker) signal(s *Signal, ids map[string]int) {
 	c.typeFits(s, g.Kind)
 	c.scaling(s, g.Kind, g)
 	c.fail(s, g.Kind)
+	c.allow(s)
+}
+
+// rackCard holds a vendor rack card (§1.1, §3.4, §7) to its own keys: one
+// kind, a channel count and the alias of channel {ch}, with no driver: no
+// driver binds it, the target's writer aliases each row's tag.
+func (c *checker) rackCard(m *Module, where string) {
+	if m.Driver != "" {
+		c.add(m.Line, "IO008", "%s: driver: %s, and a rack card (alias:) is bound by no driver: the target's writer aliases each row's tag to the card's channel. Remove driver:, or the rack keys (%s)", where, m.Driver, strings.Join(sorted(m.rack), ", "))
+	}
+	if len(m.Groups) > 0 {
+		c.add(m.Line, "", "%s: groups: and the rack keys (%s) on one module: a rack card is one kind of channel (kind:, channels:), and groups: are a remote-I/O rack's on a driver", where, strings.Join(sorted(m.rack), ", "))
+	}
+	if len(m.Keys) > 0 {
+		keys := make([]string, 0, len(m.Keys))
+		for k := range m.Keys {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		c.add(m.Line, "IO008", "%s: %s on a rack card: a card in a controller's rack has no connection keys", where, strings.Join(keys, ", "))
+	}
+	if m.Kind == "" {
+		c.add(m.Line, "", "%s: a rack card needs kind: (DI, DO, AI or AO), the kind of its channels", where)
+	}
+	if m.Channels < 1 {
+		c.add(m.Line, "", "%s: a rack card needs channels: (how many channels it has, 1 or more)", where)
+	}
+	if m.Slot < -1 || (m.Slot == -1 && contains(m.rack, "slot")) {
+		c.add(m.Line, "", "%s: slot %d is the card's slot in its chassis, 0 or more", where, m.Slot)
+	}
+	switch {
+	case m.Alias == "":
+		c.add(m.Line, "", "%s: a rack card needs alias: (the vendor address of channel {ch}, such as Local:%s:I.Data.{ch})", where, slotOr(m, "3"))
+	case !strings.Contains(m.Alias, "{ch}"):
+		c.add(m.Line, "IO003", "%s: alias %s has no {ch}: every channel would alias one address. Write {ch} where the channel number goes (Local:%s:I.Data.{ch}, Local:%s:I.Ch{ch}Data)", where, m.Alias, slotOr(m, "3"), slotOr(m, "5"))
+	default:
+		_, slot, ok := RackSlot(m.Alias)
+		switch {
+		case !ok:
+			c.add(m.Line, "IO003", "%s: alias %s names no module's point: a rack card's alias is <chassis>:<slot>:<point> (Local:%s:I.Data.{ch}) or <module>:<point>", where, m.Alias, slotOr(m, "3"))
+		case m.Slot >= 0 && slot != "" && slot != strconv.Itoa(m.Slot):
+			c.add(m.Line, "IO003", "%s: slot %d, and alias %s is a point of slot %s: give them one slot", where, m.Slot, m.Alias, slot)
+		case m.Slot >= 0 && slot == "":
+			c.add(m.Line, "IO003", "%s: slot %d, and alias %s names a module, not a slot (<chassis>:<slot>:<point>): give the slot in the alias, or remove slot:", where, m.Slot, m.Alias)
+		}
+	}
+}
+
+func slotOr(m *Module, def string) string {
+	if m.Slot >= 0 {
+		return strconv.Itoa(m.Slot)
+	}
+	return def
+}
+
+// rackRow holds a row on a rack card: at: CARD.N with N its channel from
+// 0, the card's kind, and no scaling of its own: the card's module
+// configuration scales an analog channel, so range: alone is recorded as
+// the engineering range.
+func (c *checker) rackRow(s *Signal, m *Module, ch string, hasCh bool) {
+	who := c.name(s)
+	if !hasCh {
+		c.add(s.Line, "IO002", "%s: at: %s needs a channel (%s.0 to %s.%d)", who, m.ID, m.ID, m.ID, max(m.Channels-1, 0))
+		return
+	}
+	n, err := strconv.Atoi(ch)
+	switch {
+	case err != nil || nonDecimalRe.MatchString(ch) || strings.ContainsAny(ch, "+-"):
+		hint := ""
+		if k, kn, ok := parseChannel(ch); ok && k == m.Kind {
+			hint = fmt.Sprintf(": a rack card's channels are numbers, write %s.%d", m.ID, kn)
+		}
+		c.add(s.Line, "IO002", "%s: at: %s: %q is not one of %s's channels (0 to %d)%s", who, s.At, ch, m.ID, max(m.Channels-1, 0), hint)
+		return
+	case m.Channels >= 1 && n >= m.Channels:
+		c.add(s.Line, "IO002", "%s: at: %s: %s has %d channels, 0 to %d", who, s.At, m.ID, m.Channels, m.Channels-1)
+		return
+	}
+	s.Channel = n
+	if len(s.Cols) > 0 {
+		cols := make([]string, 0, len(s.Cols))
+		for col := range s.Cols {
+			cols = append(cols, col)
+		}
+		sort.Strings(cols)
+		c.add(s.Line, "", "%s: %s on a rack card's row: the card's alias is its address", who, strings.Join(cols, ", "))
+	}
+	if m.Kind == "" {
+		return // reported with the card
+	}
+	if s.Kind != "" && s.Kind != m.Kind {
+		c.add(s.Line, "IO003", "%s: kind %s, and %s is a %s card", who, s.Kind, m.ID, m.Kind)
+	}
+	if s.Spare {
+		return
+	}
+	c.typeFits(s, m.Kind)
+	switch {
+	case (m.Kind == DI || m.Kind == DO) && (s.Range != nil || s.Raw != nil || s.Scale != nil || s.Offset != nil):
+		c.add(s.Line, "IO006", "%s: range, raw, scale and offset scale an analog value, and %s %s is a bit", who, an(m.Kind), m.Kind)
+	case s.Raw != nil || s.Scale != nil || s.Offset != nil:
+		c.add(s.Line, "IO006", "%s: raw, scale and offset scale a raw count, and %s's channels are scaled by the card's module configuration (its properties in the vendor's tool): give range: alone, as the engineering range, or nothing", who, m.ID)
+	case s.Range != nil && s.Range.Lo == s.Range.Hi:
+		c.add(s.Line, "IO006", "%s: range [%g, %g] is no range", who, s.Range.Lo, s.Range.Hi)
+	}
+	c.fail(s, m.Kind)
 	c.allow(s)
 }
 
@@ -323,7 +429,7 @@ func (c *checker) elsewhere(s *Signal) {
 // the driver's to say.
 func (c *checker) fail(s *Signal, kind string) {
 	if msg := FailFits(s, kind); msg != "" {
-		c.add(s.Line, "", "%s: %s", c.name(s), msg)
+		c.add(s.Line, "IO003", "%s: %s", c.name(s), msg)
 	}
 }
 

@@ -56,15 +56,32 @@ type Module struct {
 	Keys map[string]any
 	// Groups are the channel groups, one per kind at most, in Kinds order.
 	Groups []Group
-	// Rack names the vendor rack-card keys given (part, slot, kind,
-	// channels, alias), which arrive in slice 3: Check refuses them.
-	Rack []string
+	// A vendor rack card (§3.4, §7): one kind of channel, numbered from 0,
+	// and the vendor address of channel {ch}. No driver binds it: the
+	// target's writer writes each row's tag as an alias of that address.
+	// Part names the card (free text until a catalog checks it); Slot is
+	// its slot, -1 when not given.
+	Part, Kind, Alias string
+	Slot, Channels    int
+	// rack names the rack-card keys given, so a card given half is
+	// reported as one, not as a networked device.
+	rack []string
 	Line int
 }
 
+// Rack says the module is a vendor rack card: it was given part, slot,
+// kind, channels or alias.
+func (m *Module) Rack() bool { return len(m.rack) > 0 }
+
 // Networked says the module is a networked device: its rows carry their
 // own address columns.
-func (m *Module) Networked() bool { return len(m.Groups) == 0 }
+func (m *Module) Networked() bool { return len(m.Groups) == 0 && !m.Rack() }
+
+// AliasOf is a rack card's vendor address of channel ch: its alias with
+// {ch} filled in (§7).
+func (m *Module) AliasOf(ch int) string {
+	return strings.ReplaceAll(m.Alias, "{ch}", strconv.Itoa(ch))
+}
 
 // Group finds the module's group of kind k.
 func (m *Module) Group(k string) *Group {
@@ -145,15 +162,23 @@ func (s *Signal) Name() string {
 	return n
 }
 
-// EffectiveKind is the row's kind: the channel's on a channel row, else
-// the given kind.
+// EffectiveKind is the row's kind: the channel's on a channel row (its
+// group's, or its rack card's), else the given kind.
 func (f *File) EffectiveKind(s *Signal) string {
 	if s.Module >= 0 && s.Channel >= 0 {
+		if m := &f.Modules[s.Module]; m.Rack() {
+			return m.Kind
+		}
 		if g := f.channelGroup(s); g != nil {
 			return g.Kind
 		}
 	}
 	return s.Kind
+}
+
+// RackRow says row s is a channel of a vendor rack card (§3.4).
+func (f *File) RackRow(s *Signal) bool {
+	return s.Module >= 0 && s.Channel >= 0 && f.Modules[s.Module].Rack()
 }
 
 // ChannelGroup is the group a channel row lands on, nil on any other row.
@@ -238,9 +263,53 @@ func Keys() map[string][]string {
 	return out
 }
 
-// Warnings are the warning IDs a row's allow: may silence (§6). Every other
-// IO ID is an error, and an error is never silenced.
-var Warnings = []string{"IO010", "IO012", "IO020"}
+// Rule is one of the list's rule IDs (design §6).
+type Rule struct {
+	ID string
+	// Warning: a row's allow: may silence it, with a reason. Every other ID
+	// is an error, and an error is never silenced.
+	Warning bool
+	// Disable: check.disable may switch it off project-wide. IO020 may
+	// not: it is silenced on its row, saying where the fail state is
+	// enforced (§5).
+	Disable bool
+	Rule    string
+}
+
+// Rules are the I/O list's rule IDs: the one table naut check's pinned ID
+// list, allow:, check.disable and the editor's schema read.
+var Rules = []Rule{
+	{ID: "IO001", Rule: "the signal's equipment is not a plant id, or no plant: is named"},
+	{ID: "IO002", Rule: "at: names no module, channel, device point or wiring member"},
+	{ID: "IO003", Rule: "kind, type, fail: or a number does not fit the channel, the card, the member or decimal"},
+	{ID: "IO004", Rule: "two rows on one channel, member or written register"},
+	{ID: "IO005", Rule: "a tag declared twice"},
+	{ID: "IO006", Rule: "an analog's scaling forms: none where one is needed, two, or one where the card or the binder scales"},
+	{ID: "IO007", Rule: "a row bound elsewhere whose tag: is not the member's"},
+	{ID: "IO008", Rule: "a module key, id or driver: that does not fit"},
+	{ID: "IO009", Rule: "bindings off in a field build or on a Logix build with rack rows; a bound rack row with no target.logix"},
+	{ID: "IO010", Warning: true, Disable: true, Rule: "a hardwired input nothing references"},
+	{ID: "IO012", Warning: true, Disable: true, Rule: "an unverified row"},
+	{ID: "IO020", Warning: true, Rule: "fail: recorded, not enforced"},
+	{ID: "IO021", Rule: "fail: contradicted by the driver"},
+}
+
+// Warnings are the warning IDs a row's allow: may silence (§6), from
+// Rules. Every other IO ID is an error, and an error is never silenced.
+var Warnings = ruleIDs(func(r Rule) bool { return r.Warning })
+
+// Disableable are the warning IDs check.disable may switch off, from Rules.
+var Disableable = ruleIDs(func(r Rule) bool { return r.Disable })
+
+func ruleIDs(keep func(Rule) bool) []string {
+	var out []string
+	for _, r := range Rules {
+		if keep(r) {
+			out = append(out, r.ID)
+		}
+	}
+	return out
+}
 
 // Decode reads an io.yaml. Every problem of the file's shape (an unknown
 // key, a value of the wrong kind) is reported, with its line, as one error;
@@ -337,7 +406,7 @@ func (d *decoder) mapping(n *yaml.Node, where string, own, cols []string, on fun
 }
 
 func (d *decoder) module(n *yaml.Node) Module {
-	m := Module{Line: n.Line}
+	m := Module{Line: n.Line, Slot: -1}
 	where := fmt.Sprintf("module at line %d", n.Line)
 	if id := field(n, "id"); id != "" {
 		where = "module " + id
@@ -356,7 +425,22 @@ func (d *decoder) module(n *yaml.Node) Module {
 		case "groups":
 			m.Groups = d.groups(v, where)
 		default: // a rack-card key
-			m.Rack = append(m.Rack, k)
+			m.rack = append(m.rack, k)
+			switch k {
+			case "part":
+				m.Part = d.str(v, where, k)
+			case "slot":
+				m.Slot = d.int(v, where, k)
+			case "kind":
+				m.Kind = strings.ToUpper(d.str(v, where, k))
+				if !contains(Kinds, m.Kind) {
+					d.add(v.Line, "", "%s: kind %q is DI, DO, AI or AO", where, v.Value)
+				}
+			case "channels":
+				m.Channels = d.int(v, where, k)
+			case "alias":
+				m.Alias = d.str(v, where, k)
+			}
 		}
 	})
 	return m
@@ -593,6 +677,26 @@ var (
 	// looks like: 010, 0x10, 0o10, 0b10, 1_000.
 	nonDecimalRe = regexp.MustCompile(`^[+-]?(0[0-9]|0[xXoObB]|[0-9]+_)`)
 )
+
+// RackSlot splits a rack card's alias into the module it names, as the
+// Logix writer's RackPoint does (a cmd/naut test pins the two together;
+// this package imports no writer): Local:3:I.Data.{ch} is slot "3" under
+// Local, Remote1:2:O.Data.{ch} slot "2" under Remote1, Drive1:I.Ch{ch} the
+// module Drive1 itself (slot ""). ok is false for an alias of a tag.
+func RackSlot(alias string) (parent, slot string, ok bool) {
+	base := alias
+	if i := strings.IndexAny(base, ".["); i >= 0 {
+		base = base[:i]
+	}
+	parts := strings.Split(base, ":")
+	switch {
+	case len(parts) == 3 && parts[0] != "" && parts[1] != "" && strings.Trim(parts[1], "0123456789") == "":
+		return parts[0], parts[1], true
+	case len(parts) == 2 && parts[0] != "" && !strings.EqualFold(parts[0], "Program"):
+		return parts[0], "", true
+	}
+	return "", "", false
+}
 
 // parseChannel reads a grouped module's channel, "AI0" or "di12".
 func parseChannel(s string) (kind string, n int, ok bool) {

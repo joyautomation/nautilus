@@ -56,6 +56,9 @@ type Env struct {
 	// FieldDrivers are the types of the drivers the project configures
 	// other than memory, for IO009.
 	FieldDrivers []string
+	// Logix: the project names target.logix, whose writer writes a rack
+	// card's rows as alias tags (§3.4). A bound rack row needs it (IO009).
+	Logix bool
 	// Member resolves a row bound elsewhere, at: X.PATH (§3.3): ok is
 	// false when X is no devices: row or wiring instance; a Bound with no
 	// Member when X has no member at PATH.
@@ -95,6 +98,9 @@ type Bound struct {
 type Tag struct {
 	Name, Role, Type, Unit, Desc string
 	Init                         any
+	// Alias is a rack card's row's vendor address (Local:3:I.Data.2) with
+	// bindings on, for the target's writer (§3.4); "" on every other row.
+	Alias string
 	// Signal is the row's signal; Line its line in the list.
 	Signal string
 	Line   int
@@ -123,6 +129,17 @@ type Set struct {
 
 // Kind is row i's kind (DI, DO, AI, AO), "" on a spare or a refused row.
 func (s *Set) Kind(i int) string { return s.kind[i] }
+
+// RackCards is how many rack cards carry a tagged row (§3.4).
+func (s *Set) RackCards() int {
+	cards := map[int]bool{}
+	for i := range s.File.Signals {
+		if sig := &s.File.Signals[i]; s.tag[i] != "" && s.File.RackRow(sig) {
+			cards[sig.Module] = true
+		}
+	}
+	return len(cards)
+}
 
 // BoundBy is what binds row i when it is bound elsewhere (§3.3), else nil.
 func (s *Set) BoundBy(i int) *Bound { return s.bound[i] }
@@ -183,6 +200,7 @@ func Resolve(f *iolist.File, env Env) (*Set, []iolist.Problem) {
 		sort.Strings(types)
 		r.add(0, "IO009", "io-list: bind: false, and the project configures a field driver (%s): bindings off is for a bench on the memory driver, and a field build binds its list. Remove bind: false, or the field driver", strings.Join(types, ", "))
 	}
+	r.rackTarget()
 	for i := range f.Modules {
 		r.module(i)
 	}
@@ -244,6 +262,9 @@ func (r *resolver) overlaps() {
 				}
 			}
 		}
+		if m.Rack() {
+			continue // a card's channel is its alias; iolist holds one row to a channel
+		}
 		var rows []int
 		for i := range r.f.Signals {
 			sig := &r.f.Signals[i]
@@ -286,15 +307,49 @@ func (r *resolver) add(line int, id, format string, a ...any) {
 	r.probs = append(r.probs, iolist.Problem{File: r.f.Name, Line: line, ID: id, Msg: fmt.Sprintf(format, a...)})
 }
 
+// rackTarget is IO009's target half (§3.4, §3.5): no driver binds a rack
+// card, so a bound rack row needs target.logix, whose writer aliases its
+// tag; and bindings off drops the aliases, so a Logix build with rack rows
+// must bind them. Bindings off with no target.logix is a bench sharing
+// the field's list: its rack rows are plain tags, which is right there.
+func (r *resolver) rackTarget() {
+	cards := map[int]bool{}
+	var first *iolist.Signal
+	for i := range r.f.Signals {
+		s := &r.f.Signals[i]
+		if s.Spare || !r.f.RackRow(s) {
+			continue
+		}
+		if first == nil {
+			first = s
+		}
+		cards[s.Module] = true
+	}
+	switch {
+	case first == nil:
+	case !r.env.Bind && r.env.Logix:
+		r.add(0, "IO009", "io-list: bind: false, and the project names target.logix and its list has rack rows (signal %s, line %d): bindings off drops the aliases, so the Logix build would write each rack row's tag as a plain tag that no card fills. Bind the list on the Logix build, and keep bind: false for the bench's manifest", first.Signal, first.Line)
+	case r.env.Bind && !r.env.Logix:
+		for mi := range r.f.Modules {
+			if m := &r.f.Modules[mi]; cards[mi] {
+				r.add(m.Line, "IO009", "module %s is a rack card (alias: %s), and the project names no target.logix: no driver binds a rack card, only the Logix writer's alias tags do. Add target: logix, or bind: false for a bench that runs the list on memory", m.ID, m.Alias)
+			}
+		}
+	}
+}
+
 func (r *resolver) module(i int) {
 	m := &r.f.Modules[i]
-	if len(m.Rack) > 0 || m.ID == "" {
+	if m.ID == "" {
 		return // refused by iolist
 	}
 	if r.env.Elsewhere != nil {
 		if what, ok := r.env.Elsewhere(m.ID); ok {
 			r.add(m.Line, "IO008", "module %s has the name of the %s: a module, a devices: row and a wiring instance share at:'s names, so rename one", m.ID, what)
 		}
+	}
+	if m.Rack() {
+		return // no driver binds a card: its rows' tags are aliases (§3.4)
 	}
 	if ep, ok := m.Keys["endpoint"]; !ok || fmt.Sprint(ep) == "" {
 		r.add(m.Line, "IO008", "module %s needs endpoint: (host or host:port): a Modbus module is one device on the network", m.ID)
@@ -379,6 +434,9 @@ func (r *resolver) signal(s *iolist.Signal) (Tag, bool) {
 	if t.Name == "" {
 		t.Name = s.Equipment() + "_" + s.Name()
 	}
+	if r.env.Bind && r.f.RackRow(s) {
+		t.Alias = r.f.Modules[s.Module].AliasOf(s.Channel)
+	}
 	switch kind {
 	case iolist.DI, iolist.AI:
 		t.Role = "input"
@@ -416,6 +474,9 @@ func (r *resolver) index(s *iolist.Signal) int {
 // first) times its format's width, a networked row at its own columns.
 func (r *resolver) place(s *iolist.Signal, kind string) place {
 	p := place{bit: -1, writes: kind == iolist.DO || kind == iolist.AO}
+	if r.f.RackRow(s) {
+		return p // a card's channel is its alias, not a register
+	}
 	cols := s.Cols
 	if g := r.f.ChannelGroup(s); g != nil {
 		cols = g.Cols
@@ -456,6 +517,18 @@ func formatWidth(table, format string) int {
 // driver's columns: on a channel BOOL for DI/DO and REAL for AI/AO; on a
 // networked row the format's.
 func (r *resolver) rowType(s *iolist.Signal, kind string) (string, bool) {
+	if r.f.RackRow(s) {
+		// The card's module configuration scales an analog channel: REAL
+		// unless the row gives its type (INT for raw counts); iolist held a
+		// given type to the kind.
+		switch {
+		case s.Type != "":
+			return s.Type, true
+		case kind == iolist.DI || kind == iolist.DO:
+			return "BOOL", true
+		}
+		return "REAL", true
+	}
 	g := r.f.ChannelGroup(s)
 	if g != nil {
 		if (kind == iolist.AI || kind == iolist.AO) && s.Range == nil && s.Scale == nil && s.Offset == nil {

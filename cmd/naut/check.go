@@ -576,6 +576,40 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 	return len(diags) > 0
 }
 
+// logixAliasDiags is logix/io-module over the project's aliases, the rule
+// the write runs (writer.AliasProblems over the same manifestAliases and
+// target.logix.hardware), so check refuses what the write would: an I/O
+// list's rack row at its io.yaml row, a hand-written alias at the
+// manifest. A hardware file that does not read is reported as the write
+// reports it. Nothing without target.logix: the write has no aliases then.
+func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
+	if m.Target == nil || m.Target.Logix == nil {
+		return nil
+	}
+	hw, err := logixHardware(dir, m.Target.Logix)
+	if err != nil {
+		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: writer.HardwareRule, Msg: err.Error(), ShowID: true}}
+	}
+	rows := map[string]Diag{}
+	if set := m.IOListSet(); set != nil {
+		for i, sig := range set.File.Signals {
+			if tag := set.TagOf(i); tag != "" {
+				rows[ir.NameKey(tag)] = Diag{File: filepath.Join(loc.dir, filepath.FromSlash(set.File.Name)), Line: sig.Line, Col: 1}
+			}
+		}
+	}
+	var out []Diag
+	for _, p := range writer.AliasProblems(hw, manifestAliases(m)) {
+		d, ok := rows[ir.NameKey(p.Tag)]
+		if !ok {
+			d = Diag{File: loc.file}
+		}
+		d.Sev, d.Prefix, d.ID, d.Msg, d.ShowID = sevError, "logix target: ", writer.IOModuleRule, p.Msg, true
+		out = append(out, d)
+	}
+	return out
+}
+
 // checkSiemensTarget reports every construct the S7-1500 SCL writer
 // (siemens/writer) refuses in the project in dir, in check's gcc-style
 // lines: the writer itself runs, so check and the deploy share one rule
@@ -734,6 +768,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			for _, name := range undeclaredControllerScoped(dir, m) {
 				errs++
 				de(loc.file, "logix/controller-scoped-undeclared", undeclaredScopedMessage(name))
+			}
+			for _, d := range logixAliasDiags(dir, loc, m) {
+				errs++
+				emit(d)
 			}
 		}
 		// A memory-only instance is written as a controller tag (Q15), and

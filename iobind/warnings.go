@@ -31,6 +31,9 @@ type FailCase struct {
 	Fail   any
 	// RawZero is the engineering value of a raw 0 (an AO's offset).
 	RawZero float64
+	// Rack is a vendor rack card's channel (§3.4): no driver binds it, and
+	// the card's own configuration in the controller decides.
+	Rack string
 }
 
 // failRules is what each driver does on loss of its I/O. A driver not
@@ -68,6 +71,12 @@ func (s *Set) FailCase(i int) FailCase {
 	f := s.File
 	sig := &f.Signals[i]
 	c := FailCase{Kind: s.kind[i], Fail: sig.Fail}
+	if f.RackRow(sig) {
+		// No driver of nautilus's: Recorded, with bindings on or off, since
+		// the card's configuration decides in the field either way.
+		c.Rack = f.Modules[sig.Module].ID
+		return c
+	}
 	switch b := s.bound[i]; {
 	case b != nil:
 		c.Driver = b.Driver
@@ -102,8 +111,12 @@ func scaling(sig *iolist.Signal, g *iolist.Group) (scale, offset float64) {
 }
 
 // FailVerdict is what c's driver does with its fail:, and for a
-// contradiction, why.
+// contradiction, why. A rack card's channel is Recorded: nautilus drives
+// no card, so it neither enforces nor contradicts (§5).
 func FailVerdict(c FailCase) (Verdict, string) {
+	if c.Rack != "" {
+		return Recorded, ""
+	}
 	if rule := failRules[strings.ToLower(c.Driver)]; rule != nil {
 		return rule(c)
 	}
@@ -130,10 +143,10 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// The warnings check.disable may switch off project-wide. IO020 is not
-// among them: it is silenced on its row, with a reason saying where the
-// fail state is enforced (§5, §6).
-var Disableable = []string{"IO010", "IO012"}
+// The warnings check.disable may switch off project-wide (iolist.Rules).
+// IO020 is not among them: it is silenced on its row, with a reason saying
+// where the fail state is enforced (§5, §6).
+var Disableable = iolist.Disableable
 
 // Checks holds the rows to the rules naut check runs after load (§6):
 // IO010 (a hardwired input nothing references), IO012 (an unverified row),
@@ -175,6 +188,10 @@ func (s *Set) Checks(referenced func(tag string) bool, disabled map[string]bool)
 			case Contradicted:
 				errs = append(errs, iolist.Problem{File: f.Name, Line: sig.Line, ID: "IO021", Msg: fmt.Sprintf("signal %s: fail: %v is contradicted: %s. Give the fail: the driver delivers, or configure the output's loss behaviour so it matches", sig.Signal, sig.Fail, why)})
 			case Recorded:
+				if c.Rack != "" {
+					warn("IO020", "signal %s: fail: %v is recorded, not enforced by nautilus: rack card %s is the controller's, and its module configuration decides what happens when the I/O is lost (an output card's fault and program mode states). Once you have set it there, say where with allow: { IO020: \"<where it is enforced>\" }", sig.Signal, sig.Fail, c.Rack)
+					break
+				}
 				by := "by " + c.Driver
 				switch {
 				case s.bound[i] != nil && c.Driver == "":

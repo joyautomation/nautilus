@@ -10,8 +10,8 @@ package writer
 // and invents nothing — a module's configuration, connections and
 // identity are Logix Designer's own.
 //
-// An alias of a rack point is checked against it at write time
-// (logix/io-module): Local:1:I.Data.3 needs a module in slot 1 of the
+// An alias of a rack point is checked against it at write time and by
+// naut check --target logix (logix/io-module, AliasProblems): Local:1:I.Data.3 needs a module in slot 1 of the
 // controller's chassis, Remote1:1:I.Data.0 one in slot 1 under the
 // adapter Remote1, Drive1:I.Speed a module named Drive1. Without the
 // module the SDK imports the project and then fails the build with
@@ -19,8 +19,10 @@ package writer
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
@@ -86,18 +88,60 @@ func (lw *lowered) checkHardware() {
 				h.File, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev)
 		}
 	}
+	// Every alias of the project, written or not, so naut check (which
+	// runs AliasProblems over the same aliases) and the write agree; a tag
+	// the program names is reported at its line.
+	lines := map[string]int{}
 	for _, t := range lw.ctrlTags {
-		if t.Alias == "" {
-			continue
+		if t.Alias != "" {
+			lines[ir.NameKey(t.Name)] = t.Line
 		}
-		parent, slot, ok := RackPoint(t.Alias)
+	}
+	for _, p := range AliasProblems(h, lw.opts.Aliases) {
+		lw.diag(ruleIOModule, lines[ir.NameKey(p.Tag)], "", "%s", p.Msg)
+	}
+}
+
+// IOModuleRule is logix/io-module: an alias of a rack point whose module
+// the hardware configuration lacks. HardwareRule is logix/hardware, the
+// hardware configuration itself.
+const (
+	IOModuleRule = ruleIOModule
+	HardwareRule = ruleHardware
+)
+
+// AliasProblem is one alias of a rack point whose module the hardware
+// configuration lacks.
+type AliasProblem struct {
+	Tag, Alias string
+	// Msg is the diagnostic, naming the tag, the alias and what to do.
+	Msg string
+}
+
+// AliasProblems is the logix/io-module rule over a project's aliases (tag
+// name -> alias target, Options.Aliases), sorted by tag name. h is nil for
+// a project with no target.logix.hardware, where every alias of a rack
+// point is a problem. An alias of a tag is not checked. The writer runs it
+// at write time and naut check --target logix runs it too, so the two
+// refuse the same aliases.
+func AliasProblems(h *Hardware, aliases map[string]string) []AliasProblem {
+	names := make([]string, 0, len(aliases))
+	for n := range aliases {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []AliasProblem
+	for _, n := range names {
+		a := aliases[n]
+		parent, slot, ok := RackPoint(a)
 		if !ok {
 			continue
 		}
 		if msg := h.missing(parent, slot); msg != "" {
-			lw.diag(ruleIOModule, t.Line, "", "%s is an alias of %s, %s", t.Name, t.Alias, msg)
+			out = append(out, AliasProblem{Tag: n, Alias: a, Msg: fmt.Sprintf("%s is an alias of %s, %s", n, a, msg)})
 		}
 	}
+	return out
 }
 
 // RackPoint splits an alias target that is a module's I/O point into the

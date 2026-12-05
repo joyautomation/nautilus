@@ -94,6 +94,7 @@ func composeIOList(fsys fs.FS, m *Manifest, manifestName string) error {
 		Elsewhere: elsewhere(m),
 		Member:    boundMember(m),
 		Driver:    m.wiringDriver,
+		Logix:     m.Target != nil && m.Target.Logix != nil,
 	}
 	if m.plant != nil {
 		env.Plant = func(id string) bool { _, ok := m.plant.Find(id); return ok }
@@ -112,7 +113,7 @@ func composeIOList(fsys fs.FS, m *Manifest, manifestName string) error {
 		return err
 	}
 	for _, t := range set.Tags {
-		m.Tags = append(m.Tags, TagConfig{Name: t.Name, Role: t.Role, Type: t.Type, Init: t.Init, Unit: t.Unit, Desc: t.Desc})
+		m.Tags = append(m.Tags, TagConfig{Name: t.Name, Role: t.Role, Type: t.Type, Init: t.Init, Unit: t.Unit, Desc: t.Desc, Alias: t.Alias})
 	}
 	m.ioList = set
 	return nil

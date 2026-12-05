@@ -1,6 +1,9 @@
 package iolist
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -213,7 +216,6 @@ func TestCheckModules(t *testing.T) {
 		{"no driver", "modules:\n  - { id: M }\n", "module M needs driver:"},
 		{"no channels", "modules:\n  - id: M\n    driver: modbus\n    groups:\n      DI: { table: discrete }\n", "module M group DI needs channels:"},
 		{"raw on DI", "modules:\n  - id: M\n    driver: modbus\n    groups:\n      DI: { channels: 2, raw: [0, 1] }\n", "IO006: module M group DI: raw: scales an analog channel"},
-		{"rack card", "modules:\n  - { id: S3, part: 1756-IB16, slot: 3, kind: DI, channels: 16, alias: \"Local:3:I.Data.{ch}\" }\n", "module S3: alias, channels, kind, part, slot describe a vendor rack card, which arrives in slice 3 of #1706"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, got := decodeCheck(t, c.src)
@@ -244,5 +246,120 @@ func TestEmptyFileIsAnEmptyList(t *testing.T) {
 	f, err := Decode("io.yaml", []byte("# nothing yet\n"), vocab)
 	if err != nil || len(f.Modules)+len(f.Signals) != 0 || len(f.Check()) != 0 {
 		t.Fatalf("got %v, %v", f, err)
+	}
+}
+
+// A vendor rack card (§3.4): one kind, channels from 0, the alias of
+// channel {ch}; its rows take the card's kind and fill the template.
+func TestRackCard(t *testing.T) {
+	src := "modules:\n" +
+		"  - { id: S3, part: 1756-IB16, slot: 3, kind: DI, channels: 16, alias: \"Local:3:I.Data.{ch}\" }\n" +
+		"  - { id: S5, kind: AI, channels: 4, alias: \"Remote1:5:I.Ch{ch}Data\" }\n" +
+		"  - { id: S6, kind: DO, channels: 8, alias: \"Local:6:O.Data.{ch}\" }\n" +
+		"signals:\n" +
+		"  - { signal: A.Run, at: S3.2 }\n" +
+		"  - { signal: A.Level, at: S5.3, range: [0, 100], unit: \"%\", fail: 0 }\n" +
+		"  - { signal: A.Raw, at: S5.0, type: INT }\n" +
+		"  - { signal: A.Cmd, at: S6.0, fail: off }\n" +
+		"  - { signal: A.Cmd2, at: S6.1, kind: DO }\n" +
+		"  - { at: S3.15, spare: true }\n"
+	f, got := decodeCheck(t, src)
+	if got != "" {
+		t.Fatal(got)
+	}
+	m := &f.Modules[0]
+	if !m.Rack() || m.Networked() || m.Kind != DI || m.Channels != 16 || m.Slot != 3 || m.Part != "1756-IB16" {
+		t.Errorf("card: %+v", m)
+	}
+	if f.Modules[1].Slot != -1 {
+		t.Errorf("no slot: is -1, got %d", f.Modules[1].Slot)
+	}
+	for i, want := range []struct {
+		kind, alias string
+		ch          int
+	}{{DI, "Local:3:I.Data.2", 2}, {AI, "Remote1:5:I.Ch3Data", 3}, {AI, "Remote1:5:I.Ch0Data", 0}, {DO, "Local:6:O.Data.0", 0}} {
+		s := &f.Signals[i]
+		if !f.RackRow(s) || s.Channel != want.ch || f.EffectiveKind(s) != want.kind || f.Modules[s.Module].AliasOf(s.Channel) != want.alias {
+			t.Errorf("row %d: rack %v channel %d kind %s alias %s, want %+v", i, f.RackRow(s), s.Channel, f.EffectiveKind(s), f.Modules[s.Module].AliasOf(s.Channel), want)
+		}
+	}
+}
+
+func TestRackCardProblems(t *testing.T) {
+	card := func(keys string) string { return "modules:\n  - { id: S3, " + keys + " }\n" }
+	ok := `kind: DI, channels: 16, alias: "Local:3:I.Data.{ch}"`
+	rows := func(rows string) string { return card(ok) + "  - { id: S6, kind: AO, channels: 4, alias: \"Local:6:O.Ch{ch}Data\" }\nsignals:\n" + rows + "\n" }
+	for _, c := range []struct{ name, src, want string }{
+		{"no kind", card(`channels: 16, alias: "Local:3:I.Data.{ch}"`), "module S3: a rack card needs kind:"},
+		{"bad kind", card(`kind: XI, channels: 16, alias: "Local:3:I.Data.{ch}"`), `module S3: kind "XI" is DI, DO, AI or AO`},
+		{"no channels", card(`kind: DI, alias: "Local:3:I.Data.{ch}"`), "module S3: a rack card needs channels:"},
+		{"no alias", card(`kind: DI, channels: 16, slot: 3`), "module S3: a rack card needs alias: (the vendor address of channel {ch}, such as Local:3:I.Data.{ch})"},
+		{"alias without ch", card(`kind: DI, channels: 16, alias: "Local:3:I.Data.0"`), "IO003: module S3: alias Local:3:I.Data.0 has no {ch}"},
+		{"alias of a tag", card(`kind: DI, channels: 16, alias: "Inputs[{ch}]"`), "IO003: module S3: alias Inputs[{ch}] names no module's point"},
+		{"slot disagrees", card(`slot: 4, ` + ok), "IO003: module S3: slot 4, and alias Local:3:I.Data.{ch} is a point of slot 3"},
+		{"remote slot disagrees", card(`slot: 2, kind: DI, channels: 8, alias: "Remote1:1:I.Data.{ch}"`), "IO003: module S3: slot 2, and alias Remote1:1:I.Data.{ch} is a point of slot 1"},
+		{"slot on a module alias", card(`slot: 2, kind: AI, channels: 4, alias: "Drive1:I.Ch{ch}"`), "IO003: module S3: slot 2, and alias Drive1:I.Ch{ch} names a module, not a slot"},
+		{"negative slot", card(`slot: -2, ` + ok), "module S3: slot -2 is the card's slot"},
+		{"driver on a card", card(`driver: modbus, ` + ok), "IO008: module S3: driver: modbus, and a rack card (alias:) is bound by no driver"},
+		{"endpoint on a card", card(`endpoint: 10.0.0.1, ` + ok), "IO008: module S3: endpoint on a rack card"},
+		{"groups on a card", "modules:\n  - id: S3\n    alias: \"Local:3:I.Data.{ch}\"\n    kind: DI\n    channels: 4\n    groups:\n      DI: { channels: 2 }\n", "module S3: groups: and the rack keys (alias, channels, kind) on one module"},
+		{"card channels count from 0", rows("  - { signal: A.B, at: S3.16 }"), "IO002: signal A.B: at: S3.16: S3 has 16 channels, 0 to 15"},
+		{"kind-prefixed channel", rows("  - { signal: A.B, at: S3.DI2 }"), `IO002: signal A.B: at: S3.DI2: "DI2" is not one of S3's channels (0 to 15): a rack card's channels are numbers, write S3.2`},
+		{"no channel", rows("  - { signal: A.B, at: S3 }"), "IO002: signal A.B: at: S3 needs a channel (S3.0 to S3.15)"},
+		{"leading zero channel", rows("  - { signal: A.B, at: S3.02 }"), `IO002: signal A.B: at: S3.02: "02" is not one of S3's channels`},
+		{"negative channel", rows("  - { signal: A.B, at: S3.-1 }"), `IO002: signal A.B: at: S3.-1: "-1" is not one of S3's channels`},
+		{"kind disagrees", rows("  - { signal: A.B, at: S3.1, kind: DO }"), "IO003: signal A.B: kind DO, and S3 is a DI card"},
+		{"type on a bit", rows("  - { signal: A.B, at: S3.1, type: INT }"), "IO003: signal A.B: type INT, and a DI is BOOL"},
+		{"BOOL analog", rows("  - { signal: A.B, at: S6.1, type: BOOL }"), "IO003: signal A.B: type BOOL, and an AO is a number"},
+		{"raw on a card row", rows("  - { signal: A.B, at: S6.1, range: [0, 100], raw: [0, 32767] }"), "IO006: signal A.B: raw, scale and offset scale a raw count, and S6's channels are scaled by the card's module configuration"},
+		{"scale on a card row", rows("  - { signal: A.B, at: S6.1, scale: 2 }"), "IO006: signal A.B: raw, scale and offset scale a raw count"},
+		{"range on a bit card", rows("  - { signal: A.B, at: S3.1, range: [0, 1] }"), "IO006: signal A.B: range, raw, scale and offset scale an analog value, and a DI is a bit"},
+		{"flat range on a card", rows("  - { signal: A.B, at: S6.1, range: [3, 3] }"), "IO006: signal A.B: range [3, 3] is no range"},
+		{"fail on a card", rows("  - { signal: A.B, at: S6.1, fail: off }"), "IO003: signal A.B: fail: on an AO is hold or a value"},
+		{"two rows on a card channel", rows("  - { signal: A.B, at: S3.1 }\n  - { signal: A.C, at: S3.1 }"), "IO004: signal A.C: channel S3.1 is already signal A.B"},
+		{"spare on a used card channel", rows("  - { signal: A.B, at: S3.1 }\n  - { at: S3.1, spare: true }"), "IO004: spare S3.1: channel S3.1 is already signal A.B"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, got := decodeCheck(t, c.src)
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("got\n%s\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+// Every IO ID the list's rules give is in the one table (Rules), and the
+// table lists no ID nothing gives.
+func TestRulesTableCoversEveryID(t *testing.T) {
+	re := regexp.MustCompile(`(\{ID: )?"(IO0[0-9][0-9])"`) // {ID: is the table's own entry
+	given := map[string]bool{}
+	for _, dir := range []string{".", "../../iobind"} {
+		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			src, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+				if m[1] == "" {
+					given[m[2]] = true
+				}
+			}
+		}
+	}
+	table := map[string]bool{}
+	for _, r := range Rules {
+		table[r.ID] = true
+		if !given[r.ID] {
+			t.Errorf("%s is in Rules, and no rule gives it", r.ID)
+		}
+	}
+	for id := range given {
+		if !table[id] {
+			t.Errorf("%s is given, and is not in Rules", id)
+		}
 	}
 }

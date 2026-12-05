@@ -69,7 +69,7 @@ func (r *resolver) elsewhere(s *iolist.Signal, i int) (Bound, bool) {
 	if s.Kind == "" {
 		// iolist checked fail: only against a given kind.
 		if msg := iolist.FailFits(s, kind); msg != "" {
-			r.add(s.Line, "", "signal %s: %s (%s is %s %s)", s.Signal, msg, b.Member, an(kind), kind)
+			r.add(s.Line, "IO003", "signal %s: %s (%s is %s %s)", s.Signal, msg, b.Member, an(kind), kind)
 			return Bound{}, false
 		}
 	}

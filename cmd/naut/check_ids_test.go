@@ -8,15 +8,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/internal/iolist"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 var updateIDs = flag.Bool("update-ids", false, "rewrite testdata/check-ids.golden")
 
-// ioCodes are the I/O list's IDs (design §6). IO010, IO012 and IO020 are
-// the warnings a row's allow: may silence; the rest are errors.
-var ioCodes = []string{"IO001", "IO002", "IO003", "IO004", "IO005", "IO006", "IO007", "IO008", "IO009", "IO010", "IO012", "IO020", "IO021"}
+// ioCodes are the I/O list's IDs (design §6), from its one table.
+var ioCodes = func() []string {
+	var out []string
+	for _, r := range iolist.Rules {
+		out = append(out, r.ID)
+	}
+	return out
+}()
 
 func allCheckIDs() []string {
 	var out []string
