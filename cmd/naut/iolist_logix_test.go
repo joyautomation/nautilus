@@ -127,7 +127,9 @@ func TestCheckAndWriteAgreeOnAliases(t *testing.T) {
 			}
 			var wcode int
 			wout := captureStdout(t, func() int {
-				_, wcode = captureStderr(t, func() int { return runLogixWrite([]string{"-o", filepath.Join(t.TempDir(), "o.L5X"), filepath.Join(dir, "MainProgram.ld")}) })
+				_, wcode = captureStderr(t, func() int {
+					return runLogixWrite([]string{"-o", filepath.Join(t.TempDir(), "o.L5X"), filepath.Join(dir, "MainProgram.ld")})
+				})
 				return wcode
 			})
 			if wcode == 0 || !strings.Contains(wout, c.want) || !strings.Contains(wout, "[logix/io-module]") {

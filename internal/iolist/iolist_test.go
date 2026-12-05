@@ -288,7 +288,9 @@ func TestRackCard(t *testing.T) {
 func TestRackCardProblems(t *testing.T) {
 	card := func(keys string) string { return "modules:\n  - { id: S3, " + keys + " }\n" }
 	ok := `kind: DI, channels: 16, alias: "Local:3:I.Data.{ch}"`
-	rows := func(rows string) string { return card(ok) + "  - { id: S6, kind: AO, channels: 4, alias: \"Local:6:O.Ch{ch}Data\" }\nsignals:\n" + rows + "\n" }
+	rows := func(rows string) string {
+		return card(ok) + "  - { id: S6, kind: AO, channels: 4, alias: \"Local:6:O.Ch{ch}Data\" }\nsignals:\n" + rows + "\n"
+	}
 	for _, c := range []struct{ name, src, want string }{
 		{"no kind", card(`channels: 16, alias: "Local:3:I.Data.{ch}"`), "module S3: a rack card needs kind:"},
 		{"bad kind", card(`kind: XI, channels: 16, alias: "Local:3:I.Data.{ch}"`), `module S3: kind "XI" is DI, DO, AI or AO`},
