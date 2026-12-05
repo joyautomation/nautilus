@@ -120,7 +120,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		return nil, err
 	}
 	_, libs, _ := stproject.PreludeSources(progPath, nil)
-	inits, descs, aliases := map[string]any{}, map[string]string{}, map[string]string{}
+	inits, descs, aliases := map[string]any{}, map[string]string{}, manifestAliases(m)
 	tags, err := logixTagTypes(m)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
@@ -131,9 +131,6 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		}
 		if tg.Desc != "" {
 			descs[tg.Name] = tg.Desc
-		}
-		if tg.Alias != "" {
-			aliases[tg.Name] = tg.Alias
 		}
 	}
 	// A memory-only instance is a controller tag of its type, its set:
@@ -165,16 +162,9 @@ func loadLogixProject(dir string) (*logixProject, error) {
 	if tgt.Side != nil {
 		side.Heartbeat = tgt.Side.Heartbeat
 	}
-	var hw *writer.Hardware
-	if tgt.Hardware != "" {
-		path := filepath.Join(dir, filepath.FromSlash(tgt.Hardware))
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, &hardwareError{err}
-		}
-		if hw, err = writer.ParseHardware(tgt.Hardware, raw); err != nil {
-			return nil, &hardwareError{err}
-		}
+	hw, err := logixHardware(dir, tgt)
+	if err != nil {
+		return nil, err
 	}
 	period := int(time.Duration(task.Scan) / time.Millisecond)
 	if tgt.Continuous {
@@ -343,6 +333,36 @@ func runLogixDeploy(args []string) int {
 		fmt.Println("no comm path: built only")
 	}
 	return 0
+}
+
+// manifestAliases are the manifest's alias bindings (tag name -> alias
+// target), for writer.Options.Aliases and naut check's logix/io-module: a
+// tag's alias:, written by hand or derived from an I/O list's rack row.
+func manifestAliases(m *project.Manifest) map[string]string {
+	out := map[string]string{}
+	for _, tg := range m.Tags {
+		if tg.Alias != "" {
+			out[tg.Name] = tg.Alias
+		}
+	}
+	return out
+}
+
+// logixHardware reads target.logix.hardware, nil when the target names
+// none; an error is a *hardwareError.
+func logixHardware(dir string, tgt *project.LogixTarget) (*writer.Hardware, error) {
+	if tgt.Hardware == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tgt.Hardware)))
+	if err != nil {
+		return nil, &hardwareError{err}
+	}
+	hw, err := writer.ParseHardware(tgt.Hardware, raw)
+	if err != nil {
+		return nil, &hardwareError{err}
+	}
+	return hw, nil
 }
 
 // logixTagTypes is the manifest's tags with the IEC type each has in scope

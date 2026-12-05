@@ -174,7 +174,7 @@ func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest, hold map[str
 	}
 	tw.Flush()
 
-	if set.Bind {
+	if set.Bind && len(mm.Sources) > 0 {
 		fmt.Fprintf(w, "\nbindings:\n")
 		for i, src := range mm.Sources {
 			if i > 0 {
@@ -187,6 +187,22 @@ func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest, hold map[str
 					continue
 				}
 				fmt.Fprintf(tw, "    %s\t%s %d\t%s\t%s\n", b.Name, b.Table, b.Address, formatOf(b), bindingNotes(b))
+			}
+			tw.Flush()
+		}
+	}
+	if set.Bind {
+		var aliases []string
+		for _, t := range set.Tags {
+			if t.Alias != "" {
+				aliases = append(aliases, fmt.Sprintf("  %s\t%s\t%s", t.Name, t.Alias, t.Signal))
+			}
+		}
+		if len(aliases) > 0 {
+			fmt.Fprintf(w, "\naliases (rack cards: the Logix target writes each tag as an alias of the card's channel):\n")
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			for _, l := range aliases {
+				fmt.Fprintln(tw, l)
 			}
 			tw.Flush()
 		}
@@ -220,6 +236,8 @@ func renderIOList(w io.Writer, set *iobind.Set, mm modbus.Manifest, hold map[str
 			c := set.FailCase(i)
 			by := "bindings off"
 			switch {
+			case c.Rack != "":
+				by = "rack card " + c.Rack + "'s module configuration"
 			case set.BoundBy(i) != nil && c.Driver != "":
 				by = c.Driver + ", " + set.BoundBy(i).What
 			case set.BoundBy(i) != nil:
@@ -315,7 +333,14 @@ func ioListSummary(set *iobind.Set) string {
 			mods++
 		}
 	}
-	return fmt.Sprintf("io list: %s declared and bound on %s%s", plural(n, "signal"), plural(mods, "module"), elsewhere)
+	on := plural(mods, "module")
+	switch cards := set.RackCards(); {
+	case cards > 0 && mods == 0:
+		on = plural(cards, "rack card") + " (aliases)"
+	case cards > 0:
+		on += fmt.Sprintf(" and %s (aliases)", plural(cards, "rack card"))
+	}
+	return fmt.Sprintf("io list: %s declared and bound on %s%s", plural(n, "signal"), on, elsewhere)
 }
 
 // ioDiag is one I/O list problem as naut check prints it: at its io.yaml

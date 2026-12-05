@@ -121,6 +121,43 @@ station's signals:
 - A `fail:` on such a row is held to the driver behind the device or the
   wiring, with bindings on or off.
 
+## Logix rack cards
+
+On a project deployed to an Allen-Bradley Logix controller (`target.logix`),
+a card in the controller's rack is a module with `alias:` and no `driver:`:
+
+```yaml
+modules:
+  - { id: DI1, part: 1756-IB16, slot: 1, kind: DI, channels: 16, alias: "Local:1:I.Data.{ch}" }
+  - { id: AI5, part: 1756-IF8, slot: 5, kind: AI, channels: 8, alias: "Local:5:I.Ch{ch}Data" }
+signals:
+  - { signal: Mixer.Running, at: DI1.2, doc: "IO-03 sh.2" }
+  - { signal: Mixer.Level, at: AI5.0, range: [0, 100], unit: "%", doc: "IO-03 sh.4" }
+```
+
+- A card is one kind of channel (`kind:`), numbered from 0 (`channels:`),
+  so a row's `at:` is the card and the channel number: `DI1.2`.
+- Each row's tag is written by the Logix writer as an alias tag of the
+  card's channel, the `alias:` with `{ch}` filled in (`Local:1:I.Data.2`).
+  No driver binds it, and `naut io render` lists the aliases.
+- `slot:`, when given, must be the slot the alias names. `part:` is the
+  catalog number, as free text for now.
+- An input card's alias addresses the module's input image (`:I`), an
+  output card's its output image (`:O`).
+- One point, one tag: a row whose alias another row or a tag's `alias:`
+  already names is IO004, and two tags with one alias are
+  `logix/alias-shared`.
+- The card's module configuration (its properties in Logix Designer) scales
+  an analog channel, so a row gives `range:` alone, as the engineering
+  range, and never `raw:`, `scale:` or `offset:` (IO006). An analog is
+  `REAL` unless the row gives `type:` (`INT` for raw counts).
+- `naut check --target logix` and `naut logix write` hold each alias to the
+  hardware configuration (`target.logix.hardware`) with one rule,
+  `logix/io-module`: an alias of a slot the rack does not have is an error
+  at its `io.yaml` row.
+- A list's Modbus module is not carried to the controller, so on a Logix
+  target it is refused, as a wired instance is.
+
 ## Bench and field
 
 A field build binds the list. A bench build, on the memory driver with a
@@ -131,6 +168,13 @@ program could not drive one under test.
 
 `bind: false` is refused in a manifest that configures any field driver
 other than `memory` (IO009), so it cannot ship to the field by mistake.
+
+A list with rack cards works the same way. The Logix build binds it and
+names `target.logix`; the bench names neither, and declares the rack rows
+as plain tags (inputs as state) for the simulation. A bound rack row with no
+`target.logix`, or `bind: false` with `target.logix` and rack rows, is
+IO009, and a Logix build of the bench's manifest (`naut check --target
+logix`, `naut logix write`) is refused, since it carries no aliases.
 
 ## Fail state
 
@@ -149,6 +193,10 @@ in the device, say where on the row:
     fail: "off", allow: { IO020: "drive comm-loss action = stop, param F-123" } }
 ```
 
+A rack card's `fail:` is recorded too: the card's own configuration in the
+controller (an output card's fault and program mode states) decides, and
+IO020 names the card.
+
 IO020 is silenced only on its row, never in `check.disable`. A `fail:` that
 the driver's own behaviour contradicts is an error, IO021; it applies once
 modules on drivers that act on loss (PLCnext) join the list.
@@ -163,13 +211,13 @@ and IO012 may also be listed in `check.disable`.
 |---|---|---|
 | IO001 | error | the signal's equipment is not a plant id, or the manifest names no `plant:` |
 | IO002 | error | `at:` names no module, channel, device point or wiring member |
-| IO003 | error | the kind or type does not fit the channel, the register or the member; a networked row with no `kind:`; a number not in decimal |
+| IO003 | error | the kind, type or `fail:` does not fit the channel, the card, the register or the member; a networked row with no `kind:`; a number not in decimal; a rack card's alias with no `{ch}`, or a slot the alias does not name |
 | IO004 | error | two rows on one register or bit of a module where either writes; one channel, device point or wiring member used twice |
 | IO005 | error | a tag declared twice |
-| IO006 | error | an analog with no scaling form, or with two; `scale: 0`; `raw:`, `scale:` or `offset:` on a row bound elsewhere |
+| IO006 | error | an analog with no scaling form, or with two; `scale: 0`; `raw:`, `scale:` or `offset:` on a row bound elsewhere or on a rack card's row |
 | IO007 | error | a row bound elsewhere whose `tag:` is not the name a program uses for the member |
-| IO008 | error | a module key the driver does not take; a module id that is also a device or wiring instance; a driver that does not resolve |
-| IO009 | error | `bind: false` in a build with a field driver |
+| IO008 | error | a module key the driver does not take; a module id that is also a device or wiring instance; a driver that does not resolve; `driver:` or connection keys on a rack card |
+| IO009 | error | `bind: false` in a build with a field driver; a bound rack row with no `target.logix`; `bind: false` with `target.logix` and rack rows |
 | IO010 | warning | a wired input that nothing reads: no program, alarm, screen or asset type names it. Networked devices' inputs are telemetry and do not count |
 | IO012 | warning | an `unverified: true` row |
 | IO020 | warning | a `fail:` recorded, not enforced |
@@ -187,7 +235,8 @@ naut modbus serve --manifest /tmp/modbus.yaml --values seed.json
 ```
 
 `naut io render` prints the tag each row declares and its role, each
-module's source and the binding each row adds, the rows bound elsewhere and
+module's source and the binding each row adds, each rack row's alias, the
+rows bound elsewhere and
 what binds them, and for each `fail:` whether anything enforces it. Beside
 it is an output's `redundancy.takeover-hold.safe` value: that is what the
 output gets during a redundancy takeover, `fail:` is what it does when its I/O
@@ -202,6 +251,7 @@ An edit to `io.yaml` is applied by a restart, not by a live I/O apply.
 
 - A row cannot bind a member of a struct tag. Write each signal as its own
   tag, or use [struct wiring](/guides/struct-wiring/) for a struct.
-- Vendor rack cards with aliases, and `naut checkout init` from the list,
-  come in a later release.
+- `naut checkout init` from the list comes in a later release.
+- A module catalog that checks a card's `part:`, and Siemens `%I`/`%Q`
+  addresses, come later.
 - Modules on drivers other than Modbus, and a CSV round trip, come later.

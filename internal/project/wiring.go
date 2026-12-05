@@ -156,14 +156,51 @@ func DriversOnTarget(m *Manifest, target string) error {
 
 // WiredOnTarget refuses a manifest's wired instances for a vendor target
 // (logix, siemens) whose writer does not carry wiring yet (design §14,
-// #1478): every check and deploy path that hands the manifest to a writer
-// calls it, so check and deploy agree. A memory-only instance passes.
+// #1478), and the I/O list's modules bound to a driver, for the same
+// reason (io-list.md §3.4: only a Logix rack card reaches the controller,
+// as alias tags): every check and deploy path that hands the manifest to a
+// writer calls it, so check and deploy agree. A memory-only instance
+// passes, and so does a list with bindings off, except for its rack rows:
+// they reach the controller only as the Logix writer's aliases, so they
+// are refused on Logix with bindings off and on Siemens at all.
 func WiredOnTarget(m *Manifest, target string) error {
 	writer := map[string]string{"logix": "Logix", "siemens": "Siemens"}[target]
-	if writer == "" || m.wired == nil {
+	if writer == "" {
 		return nil
 	}
 	var errs []string
+	if set := m.ioList; set != nil && set.RackCards() > 0 {
+		// A rack row is the Logix writer's alias tag (io-list.md §3.4): with
+		// bindings off it has no alias, and another writer has no aliases.
+		switch {
+		case target == "siemens":
+			errs = append(errs, fmt.Sprintf("the I/O list (%s) has Logix rack cards (alias:); the Siemens writer does not carry them, so their signals' tags would be plain tags no card fills. "+
+				"Not supported on this target: list the signals on modules the target binds, or run the project on nautilus", set.File.Name))
+		case !set.Bind:
+			errs = append(errs, fmt.Sprintf("the I/O list (%s) has rack rows and bindings off (io-list: bind: false), so it carries no aliases, and the Logix writer would write their tags as plain tags no card fills. "+
+				"Use the manifest that binds the list (io-list: %s) for the Logix build, and keep bind: false for the bench", set.File.Name, set.File.Name))
+		}
+	}
+	if set := m.ioList; set != nil && set.Bind {
+		for i, drv := range set.Drivers {
+			if drv == "" {
+				continue
+			}
+			mod := set.File.Modules[i]
+			alt := "remove the module"
+			if target == "logix" {
+				alt = "make it a rack card (alias:, no driver:) when it is a card in the controller's rack, remove the module"
+			}
+			errs = append(errs, fmt.Sprintf("module %s of the I/O list (%s) is bound to driver %s; the %s writer does not carry driver bindings, so nothing on the controller would fill its signals' tags. "+
+				"Not supported on this target yet: %s, or run the project on nautilus", mod.ID, set.File.Name, drv, writer, alt))
+		}
+	}
+	if m.wired == nil {
+		if len(errs) == 0 {
+			return nil
+		}
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
 	for _, in := range m.wired.Instances {
 		if !in.Wired() {
 			continue

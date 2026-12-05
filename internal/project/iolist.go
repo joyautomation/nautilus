@@ -94,6 +94,8 @@ func composeIOList(fsys fs.FS, m *Manifest, manifestName string) error {
 		Elsewhere: elsewhere(m),
 		Member:    boundMember(m),
 		Driver:    m.wiringDriver,
+		Logix:     m.Target != nil && m.Target.Logix != nil,
+		Aliased:   aliasedBy(m),
 	}
 	if m.plant != nil {
 		env.Plant = func(id string) bool { _, ok := m.plant.Find(id); return ok }
@@ -112,7 +114,7 @@ func composeIOList(fsys fs.FS, m *Manifest, manifestName string) error {
 		return err
 	}
 	for _, t := range set.Tags {
-		m.Tags = append(m.Tags, TagConfig{Name: t.Name, Role: t.Role, Type: t.Type, Init: t.Init, Unit: t.Unit, Desc: t.Desc})
+		m.Tags = append(m.Tags, TagConfig{Name: t.Name, Role: t.Role, Type: t.Type, Init: t.Init, Unit: t.Unit, Desc: t.Desc, Alias: t.Alias})
 	}
 	m.ioList = set
 	return nil
@@ -131,6 +133,18 @@ func declaredBy(m *Manifest) map[string]string {
 	for _, dt := range m.devices.TagsByDevice() {
 		for _, t := range dt.Tags {
 			out[ir.NameKey(t.Name)] = "the devices: row " + dt.Device
+		}
+	}
+	return out
+}
+
+// aliasedBy names the tag that aliases each point so far, by
+// iolist.AliasKey: alias: on tags: and the tag files.
+func aliasedBy(m *Manifest) map[string]string {
+	out := map[string]string{}
+	for _, t := range m.Tags {
+		if t.Alias != "" {
+			out[iolist.AliasKey(t.Alias)] = t.Name
 		}
 	}
 	return out

@@ -192,7 +192,8 @@ message:
 | `logix/st` | no `RETURN`, `CONTINUE`, `STRING`, `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`, `ATAN2`, user calls |
 | `logix/data-op` | an assignment Logix has a data instruction or a `CPT` for |
 | `logix/conversion` | a conversion the controller would compute differently: REAL to an integer inside an expression or into a tag of another type (as the whole right-hand side into a tag of its own type it is written as a store), an integer `/` whose quotient meets a REAL, in ST or on a rung (`r := a / 2`, `a / 2 > x` with `x` REAL, `{ r := a / 2 }`, `GT(a / 2, x)`: the controller divides in REAL, 3.5 where nautilus gives 3; compute it into a DINT tag first), unsigned, bit-string, `LINT`, `LTIME` and `STRING` conversions, a BOOL or `LREAL` conversion inside an expression, an integer *expression* converted to REAL |
-| `logix/io-module` | an alias of a rack point whose module the hardware configuration has (`naut logix write` and deploy only; see [I/O](#io-tag-aliases)) |
+| `logix/io-module` | an alias of a rack point whose module the hardware configuration has (`naut check --target logix`, `naut logix write` and deploy; see [I/O](#io-tag-aliases)) |
+| `logix/alias-shared` | one tag on a rack output point: two aliases of it would both drive the output |
 | `logix/hardware` | a hardware configuration whose `Local` module is the target's processor at its revision (`naut logix write` and deploy only) |
 
 Every rule above is an error: the writer cannot write what it reports,
@@ -204,6 +205,7 @@ program but not as nautilus runs it:
 | `logix/pair-state` | `TAKEOVER_SCAN`, `HOT_TAKEOVER`, `PEER_READY`, `TAKEOVERS` and `TAKEOVER_HOLD` read a nautilus pair, and are constants (`FALSE`, `0`) on Logix, so logic gated on them never runs there |
 | `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve) |
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
+| `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 
 Each is printed with its rule, and switched off like a structure warning.
 In one POU, with an `@allow` pragma in its header, the reason after the
@@ -290,8 +292,8 @@ changing it in Logix Designer and exporting over the file.
 
 An alias of a rack point needs its module in the configuration, and
 `naut logix write` and `naut logix deploy` check that before anything
-reaches Logix Designer (`logix/io-module`; `naut check` does not read the
-hardware configuration): `Local:1:I.Data.3` needs a module in slot 1 of the
+reaches Logix Designer, and so does `naut check --target logix`, with the
+same rule (`logix/io-module`): `Local:1:I.Data.3` needs a module in slot 1 of the
 controller's chassis, `Remote1:1:I.Data.0` one in slot 1 under the
 adapter `Remote1`, `Drive1:I.Speed` a module named `Drive1`. The error
 names the alias, the module it needs and the modules the configuration

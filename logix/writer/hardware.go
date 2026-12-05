@@ -10,8 +10,8 @@ package writer
 // and invents nothing — a module's configuration, connections and
 // identity are Logix Designer's own.
 //
-// An alias of a rack point is checked against it at write time
-// (logix/io-module): Local:1:I.Data.3 needs a module in slot 1 of the
+// An alias of a rack point is checked against it at write time and by
+// naut check --target logix (logix/io-module, AliasProblems): Local:1:I.Data.3 needs a module in slot 1 of the
 // controller's chassis, Remote1:1:I.Data.0 one in slot 1 under the
 // adapter Remote1, Drive1:I.Speed a module named Drive1. Without the
 // module the SDK imports the project and then fails the build with
@@ -19,8 +19,10 @@ package writer
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
@@ -86,18 +88,94 @@ func (lw *lowered) checkHardware() {
 				h.File, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev)
 		}
 	}
+	// Every alias of the project, written or not, so naut check (which
+	// runs AliasProblems over the same aliases) and the write agree; a tag
+	// the program names is reported at its line.
+	lines := map[string]int{}
 	for _, t := range lw.ctrlTags {
-		if t.Alias == "" {
+		if t.Alias != "" {
+			lines[ir.NameKey(t.Name)] = t.Line
+		}
+	}
+	for _, p := range AliasProblems(h, lw.opts.Aliases) {
+		line := lines[ir.NameKey(p.Tag)]
+		if !p.Warning {
+			lw.diag(p.Rule, line, "", "%s", p.Msg)
 			continue
 		}
-		parent, slot, ok := RackPoint(t.Alias)
+		if lw.opts.Quiet[p.Rule] || allowed(lw.allows, p.Rule, line) {
+			continue
+		}
+		lw.warns = append(lw.warns, Diag{Rule: p.Rule, Line: line, Message: p.Msg})
+		if lw.opts.Warn != nil {
+			lw.opts.Warn(tagged(p.Rule, p.Msg))
+		}
+	}
+}
+
+// IOModuleRule is logix/io-module: an alias of a rack point whose module
+// the hardware configuration lacks. AliasSharedRule is logix/alias-shared:
+// two tags aliasing one rack output point (AliasSharedInputRule, a
+// warning, is an input point's). HardwareRule is logix/hardware, the
+// hardware configuration itself.
+const (
+	IOModuleRule    = ruleIOModule
+	AliasSharedRule = ruleAliasShared
+	HardwareRule    = ruleHardware
+)
+
+// AliasProblem is one alias of a rack point the project cannot carry: its
+// module is not in the hardware configuration (IOModuleRule), or another
+// tag aliases the same output point (AliasSharedRule); or, a warning, the
+// same input point (AliasSharedInputRule).
+type AliasProblem struct {
+	Rule       string
+	Tag, Alias string
+	// Warning: the write goes on; a project's check.disable or a POU's
+	// @allow switches it off.
+	Warning bool
+	// Msg is the diagnostic, naming the tag, the alias and what to do.
+	Msg string
+}
+
+// AliasProblems is the logix/io-module and logix/alias-shared rules over
+// a project's aliases (tag name -> alias target, Options.Aliases), sorted
+// by tag name. h is nil for a project with no target.logix.hardware, where
+// every alias of a rack point is a problem. Two tags on one rack point
+// (Logix compares names without case) are a problem at the second, by
+// name: an error on an output point, where both would drive it, and a
+// warning on any other, which Logix allows and imported controllers have. An alias of a tag is not checked. The writer runs it at write time
+// and naut check --target logix runs it too, so the two refuse the same
+// aliases.
+func AliasProblems(h *Hardware, aliases map[string]string) []AliasProblem {
+	names := make([]string, 0, len(aliases))
+	for n := range aliases {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []AliasProblem
+	first := map[string]string{} // the point, folded -> the first tag on it
+	for _, n := range names {
+		a := aliases[n]
+		parent, slot, ok := RackPoint(a)
 		if !ok {
 			continue
 		}
+		key := strings.ToLower(strings.TrimSpace(a))
+		if prev, dup := first[key]; dup {
+			if strings.EqualFold(rackImage(a), "O") {
+				out = append(out, AliasProblem{Rule: ruleAliasShared, Tag: n, Alias: a, Msg: fmt.Sprintf("%s and %s are both aliases of the output point %s: two tags would drive one output. Remove one alias, or point it at its own channel", prev, n, a)})
+			} else {
+				out = append(out, AliasProblem{Rule: AliasSharedInputRule, Tag: n, Alias: a, Warning: true, Msg: fmt.Sprintf("%s and %s are both aliases of %s: Logix allows it, and the program reads one signal under two names. Keep one, or say why both stay with check: disable: [%s]", prev, n, a, AliasSharedInputRule)})
+			}
+			continue
+		}
+		first[key] = n
 		if msg := h.missing(parent, slot); msg != "" {
-			lw.diag(ruleIOModule, t.Line, "", "%s is an alias of %s, %s", t.Name, t.Alias, msg)
+			out = append(out, AliasProblem{Rule: ruleIOModule, Tag: n, Alias: a, Msg: fmt.Sprintf("%s is an alias of %s, %s", n, a, msg)})
 		}
 	}
+	return out
 }
 
 // RackPoint splits an alias target that is a module's I/O point into the
@@ -118,6 +196,17 @@ func RackPoint(target string) (parent, slot string, ok bool) {
 		return parts[0], "", true
 	}
 	return "", "", false
+}
+
+// rackImage is the module image a rack point's alias addresses: "I" in
+// Local:1:I.Data.3 and Drive1:I.Speed, "O" in Local:2:O.Data.0 (as
+// iolist.RackImage reads a card's alias).
+func rackImage(target string) string {
+	base := target
+	if i := strings.IndexAny(base, ".["); i >= 0 {
+		base = base[:i]
+	}
+	return base[strings.LastIndex(base, ":")+1:]
 }
 
 func isDigits(s string) bool {

@@ -10,7 +10,7 @@
       "items": {
         "$ref": "#/definitions/module"
       },
-      "description": "What the rows are wired to: a remote-I/O rack with channel groups, or a networked device whose rows give their own registers."
+      "description": "What the rows are wired to: a remote-I/O rack with channel groups, a networked device whose rows give their own registers, or a Logix rack card (alias:, no driver:)."
     },
     "signals": {
       "type": "array",
@@ -27,7 +27,7 @@
       "required": [
         "id"
       ],
-      "description": "A module: a Modbus source with its id. With groups:, a rack whose channels map to addresses; without, a networked device.",
+      "description": "A module. With driver: and groups:, a Modbus rack whose channels map to addresses; with driver: alone, a networked device; with alias:, kind: and channels: and no driver:, a Logix rack card whose rows the Logix writer writes as alias tags (needs target.logix).",
       "properties": {
         "id": {
           "type": "string",
@@ -66,12 +66,12 @@
         },
         "part": {
           "type": "string",
-          "description": "A vendor rack card's part number. Rack cards arrive in a later slice (#1706 slice 3) and are refused until then."
+          "description": "A rack card's catalog number (1756-IB16), as free text until a module catalog checks it."
         },
         "slot": {
           "type": "integer",
           "minimum": 0,
-          "description": "A rack card's slot (later slice)."
+          "description": "A rack card's slot in its chassis. When given, it must be the slot the alias names (Local:3:... is slot 3)."
         },
         "kind": {
           "enum": [
@@ -80,16 +80,16 @@
             "AI",
             "AO"
           ],
-          "description": "A single-kind rack card's kind (later slice)."
+          "description": "A rack card's kind: every channel is one kind. A row on the card takes it."
         },
         "channels": {
           "type": "integer",
           "minimum": 1,
-          "description": "A rack card's channel count (later slice)."
+          "description": "A rack card's channel count. Its channels are numbered from 0: at: S3.0 to S3.<channels-1>."
         },
         "alias": {
           "type": "string",
-          "description": "A rack card's vendor address for channel {ch} (later slice)."
+          "description": "A rack card's vendor address of channel {ch}: Local:3:I.Data.{ch}, Local:5:I.Ch{ch}Data, Remote1:2:O.Data.{ch}. Each row's tag is written as an alias of it with {ch} filled in."
         },
         "endpoint": {
           "type": "string",
@@ -194,7 +194,7 @@
         },
         "at": {
           "type": "string",
-          "description": "MODULE.CH (a channel: RIO.AI0); MODULE (a networked device, with the register on the row); or X.POINT, a point of a devices: row or a member of a wiring instance (P101.Reference1), which binds it: the row adds no tag and no binding."
+          "description": "MODULE.CH (a channel: RIO.AI0; on a rack card the number alone: S3.2); MODULE (a networked device, with the register on the row); or X.POINT, a point of a devices: row or a member of a wiring instance (P101.Reference1), which binds it: the row adds no tag and no binding."
         },
         "tag": {
           "type": "string",
