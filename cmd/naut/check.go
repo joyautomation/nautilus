@@ -1323,6 +1323,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				warns++
 				emit(hmiDiag(loc.file, "hmi/warning", sevWarning, w))
 			}
+			for _, n := range res.Notes {
+				emit(Diag{File: loc.file, Sev: sevInfo, ID: "hmi/empty-package-json", Msg: "hmi: " + n})
+			}
 			say("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
 			switch {
 			case !renderScreens:
