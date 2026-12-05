@@ -413,6 +413,25 @@ func TestIOListRowsBoundElsewhere(t *testing.T) {
 	}
 }
 
+// A row bound elsewhere shows on its equipment's page as what the field
+// delivers: a writable device point's read-back (the member), not the
+// command the program writes; a wiring to: member, which nothing reads,
+// as its command.
+func TestIOListRowsBoundElsewherePages(t *testing.T) {
+	proj, err := Load(elsewhereProject(t, elsewhereList), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, sg := range proj.AssetSignals() {
+		got = append(got, sg.Equipment+":"+sg.Tag+":"+sg.Kind+":"+sg.Type)
+	}
+	want := "Conveyor:CONV.Reference1:AO:INT,Conveyor:CONV.Current:AI:REAL,Pump1:P1.Running:DI:BOOL,Pump1:P1.Cmd.Start:DO:BOOL"
+	if strings.Join(got, ",") != want {
+		t.Errorf("signals %v\nwant %s", got, want)
+	}
+}
+
 func TestIOListRowsBoundElsewhereRefusals(t *testing.T) {
 	for _, c := range []struct{ name, from, to, want string }{
 		{"derived point", "at: CONV.Current,", "at: CONV.Tripped,", "IO003: signal Conveyor.Amps: at: CONV.Tripped is a derived member"},
