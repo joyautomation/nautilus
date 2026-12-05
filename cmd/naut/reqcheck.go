@@ -142,13 +142,11 @@ func reportCoverage(f *reqs.File, note string, all []reqs.TestRef, results []acc
 		}
 		return
 	}
-	var ran []reqs.Outcome
+	var chosen []reqs.Outcome
 	for _, r := range results {
-		if !r.Skipped {
-			ran = append(ran, reqs.Outcome{Name: r.Name, Failed: !r.Passed})
-		}
+		chosen = append(chosen, reqs.Outcome{Name: r.Name, Failed: !r.Passed && !r.Skipped, Skipped: r.Skipped})
 	}
-	cv := reqs.Cover(f, all, ran, selected)
+	cv := reqs.Cover(f, all, chosen, selected)
 	if !asJSON {
 		cv.Write(os.Stdout)
 		return

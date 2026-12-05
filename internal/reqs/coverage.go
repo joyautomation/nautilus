@@ -16,10 +16,12 @@ const (
 	AtFAT     = "fat"
 )
 
-// Outcome is one test that ran, as naut test hands it in.
+// Outcome is one test naut test chose, as it hands it in: run, or
+// skipped (a skipped test does not cover).
 type Outcome struct {
-	Name   string
-	Failed bool
+	Name    string
+	Failed  bool
+	Skipped bool
 }
 
 // Leaf is one leaf's coverage.
@@ -43,10 +45,11 @@ type Coverage struct {
 }
 
 // Cover works out each leaf's coverage from every test of every suite
-// (all) and the tests that ran (ran; a skipped test did not run). A test
+// (all) and the tests naut test chose (chosen; a skipped one did not run).
+// With selected, a leaf is shown when a chosen test cites it, ran or not. A test
 // that cites a parent, a dropped or an unknown ID covers nothing: that is
 // check's REQ004.
-func Cover(f *File, all []TestRef, ran []Outcome, selected bool) Coverage {
+func Cover(f *File, all []TestRef, chosen []Outcome, selected bool) Coverage {
 	cv := Coverage{Selected: selected}
 	cites := func(name, id string) bool {
 		for _, c := range Cited(name) {
@@ -69,12 +72,18 @@ func Cover(f *File, all []TestRef, ran []Outcome, selected bool) Coverage {
 				l.Tests++
 			}
 		}
-		for _, o := range ran {
-			if cites(o.Name, r.ID) {
-				l.Ran++
-				if o.Failed {
-					l.Failed++
-				}
+		picked := false
+		for _, o := range chosen {
+			if !cites(o.Name, r.ID) {
+				continue
+			}
+			picked = true
+			if o.Skipped {
+				continue
+			}
+			l.Ran++
+			if o.Failed {
+				l.Failed++
 			}
 		}
 		switch {
@@ -82,8 +91,8 @@ func Cover(f *File, all []TestRef, ran []Outcome, selected bool) Coverage {
 			l.Status = Failed
 		case l.Ran > 0:
 			l.Status = Passed
-		case selected:
-			continue // not cited by a test that ran
+		case selected && !picked:
+			continue // no chosen test cites it
 		case r.Method() == FAT:
 			l.Status = AtFAT
 		default:
@@ -133,11 +142,11 @@ func (cv Coverage) Write(w io.Writer) {
 		var mark, note string
 		switch {
 		case l.Status == Failed && cv.Selected:
-			mark, note = "FAIL", fmt.Sprintf("%d of %d tests run, %d failed", l.Ran, l.Tests, l.Failed)
+			mark, note = "FAIL", fmt.Sprintf("%d of %s run, %d failed", l.Ran, plural(l.Tests, "test", "tests"), l.Failed)
 		case l.Status == Failed:
-			mark, note = "FAIL", fmt.Sprintf("%d of %d tests failed", l.Failed, l.Ran)
+			mark, note = "FAIL", fmt.Sprintf("%d of %s failed", l.Failed, plural(l.Ran, "test", "tests"))
 		case l.Status == Passed && cv.Selected:
-			mark, note = "ok", fmt.Sprintf("%d of %d tests run", l.Ran, l.Tests)
+			mark, note = "ok", fmt.Sprintf("%d of %s run", l.Ran, plural(l.Tests, "test", "tests"))
 		case l.Status == Uncovered && !l.Allowed:
 			mark = "none"
 			if l.Tests > 0 {

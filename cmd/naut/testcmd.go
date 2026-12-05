@@ -181,6 +181,10 @@ func runTest(args []string) int {
 				ids = append(ids, id)
 			}
 		}
+		if len(ids) == 0 {
+			fmt.Fprintln(os.Stderr, "naut test: -req: give requirement IDs, comma-separated (-req R4.1,R5)")
+			return 2
+		}
 		if reqSel, err = reqs.Select(reqFile, ids); err != nil {
 			fmt.Fprintln(os.Stderr, "naut test: -req:", err)
 			return 2

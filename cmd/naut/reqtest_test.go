@@ -75,6 +75,15 @@ func TestRequirementsTestBlockCounts(t *testing.T) {
 		t.Errorf("a skipped test does not cover:\n%s", reqTail(out))
 	}
 
+	// -req of a leaf whose one test is skipped still shows it, not covered;
+	// --no-skip runs that test, and it covers.
+	if out, _, _ = nautTest(t, "-req", "R8", dir); !strings.Contains(out, "  none   R8    Beacon (only skipped tests cite it)\n") {
+		t.Errorf("-req of a skipped-only leaf shows it:\n%s", reqTail(out))
+	}
+	if out, _, _ = nautTest(t, "-no-skip", dir); strings.Contains(out, "R8    Beacon") || !strings.Contains(out, "19 leaves: 18 passed, 1 allowed uncovered") {
+		t.Errorf("-no-skip: the skipped test runs and covers R8:\n%s", reqTail(out))
+	}
+
 	// Without the allow:, an uncovered leaf still leaves the exit code alone.
 	dir = boosterWithRequirements(t, func(dir string) { replaceIn(t, dir, "requirements.yaml", boosterAllowR13, "") })
 	if out, _, code = nautTest(t, dir); code != 0 || !strings.Contains(out, "  none   R1.3  Auto\n") {
@@ -112,10 +121,27 @@ func TestRequirementsTestReq(t *testing.T) {
 	for _, c := range []struct{ arg, msg string }{
 		{"R99", "requirements.yaml has no requirement R99"},
 		{"R4,R99", "has no requirement R99"},
+		{",", "give requirement IDs"},
 	} {
 		if _, errOut, code := nautTest(t, "-req", c.arg, dir); code != 2 || !strings.Contains(errOut, c.msg) {
 			t.Errorf("-req %s: want exit 2 and %q, got %d %q", c.arg, c.msg, code, errOut)
 		}
+	}
+}
+
+// -list -req lists the selection and runs nothing; no match is exit 1
+// with a message that names what was asked.
+func TestRequirementsTestReqListAndNoMatch(t *testing.T) {
+	dir := boosterWithRequirements(t, nil)
+	out, _, code := nautTest(t, "-list", "-req", "R4.1", dir)
+	if code != 0 || strings.Count(out, "\n") != 2 || !strings.Contains(out, `"name":"R4.1 the suction switch trips at once"`) || strings.Contains(out, "requirements") {
+		t.Errorf("-list -req lists R4.1's two tests and no block, got %d:\n%s", code, out)
+	}
+	if _, errOut, code := nautTest(t, "-list", "-req", "R99", dir); code != 2 || !strings.Contains(errOut, "no requirement R99") {
+		t.Errorf("-list -req of an unknown ID: want exit 2, got %d %q", code, errOut)
+	}
+	if _, errOut, code := nautTest(t, "-req", "R4.1", "-run", "nothing-matches", dir); code != 1 || !strings.Contains(errOut, `no test that cites R4.1 matched "nothing-matches"`) {
+		t.Errorf("-req and -run matching nothing: got %d %q", code, errOut)
 	}
 }
 

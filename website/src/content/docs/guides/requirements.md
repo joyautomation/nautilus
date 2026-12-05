@@ -132,7 +132,7 @@ naut test -req R1
 2 tests, 2 passed, 0 failed
 
 requirements cited by these tests: 2 leaves: 2 passed
-  ok     R1.1  Tracks the error (1 of 1 tests run)
+  ok     R1.1  Tracks the error (1 of 1 test run)
   ok     R1.2  Clamp (2 of 2 tests run)
 ```
 
@@ -239,12 +239,15 @@ After the summary, when the manifest names a requirements file:
 - A `verify: fat` leaf no test cites is counted as **FAT**. One a test cites
   is counted by its tests.
 - **Not covered** is what REQ005 is: an allowed one is counted, not listed.
-- With `-run` or `-req`, the block lists every requirement the tests that ran
-  cite, with how many of its tests ran, and no "not covered" line.
+- With `-run` or `-req`, the block lists every requirement the chosen tests
+  cite, with how many of its tests ran. A requirement no chosen test cites is
+  left out, so there is no list of everything not covered.
 - `-req` takes a comma-separated list. A parent selects all its leaves. An ID
   the file does not have, or a dropped one, is a usage error (exit 2).
-- If the file has a shape error, the block is replaced by one line,
+- If the file cannot be read or has a shape error, the block is replaced by
+  one line, such as
   `requirements: not shown, naut check reports REQ001 in requirements.yaml`.
+  Run `naut check` to see the problem. With `-json` that line goes to stderr.
 
 `naut test -json` ends with one event per leaf, after the test events:
 

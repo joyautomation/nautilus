@@ -89,6 +89,22 @@ func TestCoverSelected(t *testing.T) {
 	if b.String() != want {
 		t.Errorf("got %q, want %q", b.String(), want)
 	}
+	// A leaf a chosen test cites is shown even when that test was skipped:
+	// not covered, in a selection too.
+	cv2 := Cover(f, all, []Outcome{{Name: "R1.2 hand", Skipped: true}}, true)
+	if got := statuses(cv2); !reflect.DeepEqual(got, map[string]string{"R1.2": Uncovered}) {
+		t.Errorf("a skipped chosen test: got %v", got)
+	}
+	b.Reset()
+	cv2.Write(&b)
+	if !strings.Contains(b.String(), "  none   R1.2  Hand (only skipped tests cite it)\n") {
+		t.Errorf("got:\n%s", b.String())
+	}
+	// One test run of two, one skipped: passed, 1 of 2 run.
+	l := Cover(f, all, []Outcome{{Name: "R1.1 off"}, {Name: "R1.1 off again", Skipped: true}}, false).Leaves[0]
+	if l.Status != Passed || l.Ran != 1 || l.Tests != 2 {
+		t.Errorf("a skipped test beside a passing one: %+v", l)
+	}
 	ev := cv.Events()
 	if len(ev) != 1 || ev[0] != (Event{Type: "requirement", Requirement: "R1.1", Status: Passed, Tests: 2, Ran: 1}) {
 		t.Errorf("events: %+v", ev)
