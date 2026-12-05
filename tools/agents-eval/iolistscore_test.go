@@ -73,6 +73,16 @@ func TestScoreIOList(t *testing.T) {
 		})
 	}
 
+	// The kind of a channel row is the channel's, given or not; a hidden row
+	// with no tag: has the default <equipment>_<name>.
+	t.Run("kind from the channel, default tag", func(t *testing.T) {
+		hidden := mod + "signals:\n  - { signal: Tank.Lo, at: R.DI1 }\n"
+		agent := mod + "signals:\n  - { signal: Plant.Lo, tag: Tank_Lo, kind: DI, at: R.DI1 }\n"
+		got := ScoreIOList(listProject(t, man, agent), []byte(hidden))
+		if got.Kind != 1 || got.Tag != 1 || got.Full != 1 {
+			t.Errorf("%+v", *got)
+		}
+	})
 	t.Run("no io-list", func(t *testing.T) {
 		got := ScoreIOList(listProject(t, "name: x\n", hiddenList), []byte(hiddenList))
 		if got.Found || got.Hidden != 3 || !strings.Contains(got.Error, "no io-list") {
