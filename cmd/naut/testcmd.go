@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 
 	"context"
 	"time"
 
 	"github.com/joyautomation/nautilus/acceptance"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/reqs"
 	"github.com/joyautomation/nautilus/logix/facade"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/virtdev"
@@ -88,6 +90,7 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 func runTest(args []string) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	run := fs.String("run", "", "only run tests whose name matches this regexp")
+	reqFlag := fs.String("req", "", "only run tests that cite these requirements (comma-separated IDs; a parent selects its leaves)")
 	verbose := fs.Bool("v", false, "print virtual elapsed time and scan counts for passing tests")
 	asJSON := fs.Bool("json", false, "emit one NDJSON event per test (for editors and CI tooling)")
 	list := fs.Bool("list", false, "list the tests (suite, name, line) without running them")
@@ -155,6 +158,39 @@ func runTest(args []string) int {
 		}
 	}
 
+	// The requirements file (docs/design/requirements.md §5): the block
+	// after the summary, and -req's selection.
+	var reqFile *reqs.File
+	var reqNote string
+	if proj.Requirements != "" {
+		reqFile, reqNote = testRequirements(fsys, proj.Requirements)
+	}
+	var reqSel map[string]bool
+	if *reqFlag != "" {
+		switch {
+		case proj.Requirements == "":
+			fmt.Fprintln(os.Stderr, "naut test: -req: the manifest names no requirements file (requirements:)")
+			return 2
+		case reqFile == nil:
+			fmt.Fprintf(os.Stderr, "naut test: -req: %s\n", reqNote)
+			return 2
+		}
+		var ids []string
+		for _, id := range strings.Split(*reqFlag, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			fmt.Fprintln(os.Stderr, "naut test: -req: give requirement IDs, comma-separated (-req R4.1,R5)")
+			return 2
+		}
+		if reqSel, err = reqs.Select(reqFile, ids); err != nil {
+			fmt.Fprintln(os.Stderr, "naut test: -req:", err)
+			return 2
+		}
+	}
+
 	// The project's virtual devices, when it has any: a suite with
 	// `devices: true` runs against them, in process and in virtual time.
 	runOpts := []acceptance.Option{acceptance.WithAlarms(proj.AlarmEngine), acceptance.WithSubstitutes(proj.AcceptanceSubstitutes())}
@@ -172,16 +208,20 @@ func runTest(args []string) int {
 	}
 
 	var results []acceptance.Result
+	var all []reqs.TestRef // every test, for the block's "n of m tests run"
 	for _, p := range paths {
 		suite, err := acceptance.LoadSuite(fsys, p)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut test:", err)
 			return 1
 		}
-		if filter != nil {
+		for _, t := range suite.Tests {
+			all = append(all, reqs.TestRef{File: p, Line: t.Line, Name: t.Name})
+		}
+		if filter != nil || reqSel != nil {
 			kept := suite.Tests[:0]
 			for _, t := range suite.Tests {
-				if filter.MatchString(t.Name) {
+				if (filter == nil || filter.MatchString(t.Name)) && (reqSel == nil || reqs.Cites(t.Name, reqSel)) {
 					kept = append(kept, t)
 				}
 			}
@@ -219,7 +259,14 @@ func runTest(args []string) int {
 		return 0
 	}
 	if len(results) == 0 {
-		fmt.Fprintf(os.Stderr, "naut test: no tests matched %q\n", *run)
+		switch {
+		case *reqFlag != "" && *run != "":
+			fmt.Fprintf(os.Stderr, "naut test: no test that cites %s matched %q\n", *reqFlag, *run)
+		case *reqFlag != "":
+			fmt.Fprintf(os.Stderr, "naut test: no test cites %s\n", *reqFlag)
+		default:
+			fmt.Fprintf(os.Stderr, "naut test: no tests matched %q\n", *run)
+		}
 		return 1
 	}
 	var failed int
@@ -228,6 +275,7 @@ func runTest(args []string) int {
 	} else {
 		failed = acceptance.Report(os.Stdout, results, *verbose)
 	}
+	reportCoverage(reqFile, reqNote, all, results, filter != nil || reqSel != nil, *asJSON)
 	if failed > 0 {
 		return 1
 	}
