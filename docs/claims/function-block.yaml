@@ -144,7 +144,7 @@ claims:
     source: "#how-a-diagram-evaluates"
     tests:
       - go ./lang/fbd TestSealInLatch
-      - naut examples/lift-station the high-level alarm latches at 90% and clears only at or below 85%
+      - naut examples/lift-station R6.1 the high-level alarm latches at 90% and clears only at or below 85%
     note: >-
       TestSealInLatch runs one program and tag store across scans with nothing
       re-seeded, so Run stays on only through the carried value; the

@@ -16,7 +16,7 @@ tolerance: 0.5
 suspend: [sim]
 
 tests:
-  - name: lead pump starts at LeadOn and post-runs after LeadOff
+  - name: R1.1 lead pump starts at LeadOn and post-runs after LeadOff
     given: { LIT101_Level: 65.0, P101_Running: true } # RunFb, so the starter doesn't fail-to-run
     steps:
       - advance: 1s
@@ -27,7 +27,7 @@ tests:
       - advance: 21s # PostRunSec (20 s) elapses — pump drops, duty alternates
         expect: { P101_RunCmd: false, LeadIsP101: false }
 
-  - name: lag joins at LagOn and drops at LagOff
+  - name: R1.2 lag joins at LagOn and drops at LagOff
     given: { LIT101_Level: 65.0, P101_Running: true, P102_Running: true }
     steps:
       - advance: 1s
@@ -39,7 +39,7 @@ tests:
         advance: 1s
         expect: { P101_RunCmd: true, P102_RunCmd: false }
 
-  - name: duty alternates every completed cycle
+  - name: R1.3 duty alternates every completed cycle
     steps:
       - given: { LIT101_Level: 65.0, P101_Running: true }
         advance: 1s
@@ -51,7 +51,7 @@ tests:
         advance: 1s
         expect: { P101_RunCmd: false, P102_RunCmd: true, CycleCount: 2 }
 
-  - name: failover on fail-to-run — the standby takes the call and the fault latches an alarm
+  - name: R2.1 failover on fail-to-run — the standby takes the call and the fault latches an alarm
     given: { LIT101_Level: 65.0 } # P101_Running left false: never confirms it started
     steps:
       - advance: 5.5s # 5 s fail-to-run timer plus settling
@@ -61,7 +61,7 @@ tests:
         advance: 200ms
         expect: { P101_FailToRun: false }
 
-  - name: three fail-to-run trips lock the pump out, and a reset clears it
+  - name: R2.2 three fail-to-run trips lock the pump out, and a reset clears it
     # A direct continuation of the failover test above: keep P101 as lead
     # for all three trips by re-asserting LeadIsP101 after every reset —
     # [main] (sequence.sfc) stays active (unlike the other open-loop
@@ -93,7 +93,7 @@ tests:
         advance: 200ms                # see lib/motor.ld's `lockout` rung for why
         expect: { P101_FailToRun: false, P101_LockedOut: false }
 
-  - name: the high-high float runs both pumps unless HOA is Off, and alarms critical
+  - name: R3.1 the high-high float runs both pumps unless HOA is Off, and alarms critical
     given: { LSHH101: true, P101_Mode: 0, P102_Running: true } # Off wins over the float
     steps:
       - advance: 2.5s
@@ -106,7 +106,7 @@ tests:
         advance: 2.5s
         alarms: { active: [], state: { LSHH101: normal } }
 
-  - name: a seal fail on the lead hands the call to the standby at once
+  - name: R1.5 R3.2 a seal fail on the lead hands the call to the standby at once
     # A seal fail blocks the lead pump's permissive, so it is not fit to
     # lead (P101_DutyOk false): the sequence gives the lead to P-102 before
     # the call (or fails over to it, if the call came first) instead of
@@ -115,7 +115,7 @@ tests:
     advance: 1s
     expect: { P101_Permissive: false, P101_RunCmd: false, LeadIsP101: false, P102_RunCmd: true }
 
-  - name: LeadSelect holds P-102 as lead across a pump-down
+  - name: R1.4 LeadSelect holds P-102 as lead across a pump-down
     given: { LeadSelect: 2, LIT101_Level: 65.0, P102_Running: true }
     steps:
       - advance: 1s
@@ -126,7 +126,7 @@ tests:
       - advance: 1s # ...and back in Idle the selection takes the lead again
         expect: { LeadIsP101: false }
 
-  - name: LeadSelect alternate swaps the lead after each pump-down
+  - name: R1.3 LeadSelect alternate swaps the lead after each pump-down
     given: { LeadSelect: 0, LeadIsP101: true, LIT101_Level: 65.0, P101_Running: true }
     steps:
       - advance: 1s
@@ -135,7 +135,7 @@ tests:
         advance: 23s
         expect: { LeadIsP101: false }
 
-  - name: a lead in Off hands the lead over while idle, whatever LeadSelect says
+  - name: R1.5 a lead in Off hands the lead over while idle, whatever LeadSelect says
     given: { LeadSelect: 1, P101_Mode: 0, LIT101_Level: 40.0 } # idle: below LeadOn
     steps:
       - advance: 1s
@@ -147,7 +147,7 @@ tests:
         advance: 23s # pump-down done; P-101 is back in Auto
         expect: { LeadIsP101: true } # the selection holds again
 
-  - name: a lead switched to Off mid-cycle fails over to the other pump
+  - name: R1.5 a lead switched to Off mid-cycle fails over to the other pump
     given: { LIT101_Level: 65.0, LeadIsP101: true, P101_Running: true }
     steps:
       - advance: 1s
@@ -156,7 +156,7 @@ tests:
         advance: 1s
         expect: { P101_RunCmd: false, LeadIsP101: false, P102_RunCmd: true }
 
-  - name: a low-low float blocks the lead's permissive, same as a seal fail
+  - name: R3.2 a low-low float blocks the lead's permissive, same as a seal fail
     # permissives.ld's p101perm rung ANDs in /LSLL101 — a dry well blocks
     # BOTH pumps, not just the lead, so P102's permissive drops too even
     # though nothing else is wrong with it.
@@ -165,7 +165,7 @@ tests:
       - advance: 1s
         expect: { P101_Permissive: false, P102_Permissive: false, P101_RunCmd: false }
 
-  - name: a VFD fault blocks the lead's permissive, same as a seal fail
+  - name: R3.2 a VFD fault blocks the lead's permissive, same as a seal fail
     given: { LIT101_Level: 65.0, P101_VfdFault: true }
     steps:
       - advance: 1s
@@ -173,7 +173,7 @@ tests:
       - advance: 500ms # P101_VfdFault's 1 s on-delay
         alarms: { active: ["P101_VfdFault"] }
 
-  - name: hand mode runs each pump at its own hand speed regardless of level
+  - name: R4.1 hand mode runs each pump at its own hand speed regardless of level
     given: { P101_Mode: 1, P102_Mode: 1, P101_HandSpeedHz: 40.0, P102_HandSpeedHz: 52.0, LIT101_Level: 10.0 } # well below LeadOnLevel
     advance: 1s
     expect:
@@ -182,7 +182,7 @@ tests:
       - P102_RunCmd: true
       - P102_SpeedCmd: { near: 52.0, tol: 0.5 }
 
-  - name: the level PID raises speed above setpoint and lowers it below
+  - name: R5.1 the level PID raises speed above setpoint and lowers it below
     suspend: [sim, main] # drive LeadReq and the level directly; the first
                          # task (sequence.sfc, unnamed in the manifest) is
                          # always the runtime's "main" task regardless —
@@ -196,7 +196,7 @@ tests:
         advance: 60s
         expect: { SpeedRef: { near: 30.0, tol: 2.0 } }
 
-  - name: the high-level alarm latches at 90% and clears only at or below 85%
+  - name: R6.1 the high-level alarm latches at 90% and clears only at or below 85%
     # level.fbd's seal-in: above/below straddle a 5-point hysteresis band
     # around HighLevelAlmSP (90). Without the hysteresis, a naive
     # `HighLevelAlm := GE(Level, 90)` would already read false once the
@@ -216,7 +216,7 @@ tests:
         advance: 1s
         expect: { HighLevelAlm: false }
 
-  - name: stats.st accumulates runtime, starts, and station flow
+  - name: R7.1 stats.st accumulates runtime, starts, and station flow
     suspend: [sim, main, level, permissives] # only stats.st runs; drive its
                                               # inputs directly
     given: { P101_Running: false, FIT101_Flow: 160.0 }
@@ -230,7 +230,7 @@ tests:
           - P101_Stats.Hours: { near: 1.0, tol: 0.05 }
           - StationFlowGal: { near: 9600.0, tol: 500.0 } # 160 gpm * ~3601 s / 60
 
-  - name: closed loop rides out a storm inflow and settles once it passes
+  - name: R5.2 closed loop rides out a storm inflow and settles once it passes
     suspend: [] # override the file default: the sim runs, closed loop
     given: { LIT101_Level: 45.0, InflowGpm: 640.0 } # a storm from mid-level
     steps:
@@ -247,7 +247,7 @@ tests:
         until: 900s
         expect: { P101_RunCmd: false, P102_RunCmd: false }
 
-  - name: a pump in Hand pumps the well to low-low once, then is held off until it refills
+  - name: R3.3 a pump in Hand pumps the well to low-low once, then is held off until it refills
     # What used to chatter: Hand ran the well down to LSLL, the trip
     # stopped the pump, the float cleared a moment later, the pump started
     # again, every few seconds. Now the trip latches DryRunHold, which
@@ -268,7 +268,7 @@ tests:
       - advance: 2s
         expect: { P101_RunCmd: true } # Hand runs it again
 
-  - name: a shelved high-level alarm is silent and always expires
+  - name: R6.2 a shelved high-level alarm is silent and always expires
     # Drives the level, not HighLevelAlm itself — level is left running
     # (only permissives is suspended beyond the file default, sim), so
     # this exercises the same hysteresis seal-in as the test above rather
