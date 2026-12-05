@@ -113,8 +113,10 @@ func (e Export) JSON() ([]byte, error) {
 
 // csvHeader is the CSV's columns: one row per result, and one row for a point
 // with none, every row saying what the record is.
-var csvHeader = []string{"record", "run", "point", "tag", "kind", "device", "address", "area", "plant_area", "equipment", "expect",
-	"n", "seq", "at", "outcome", "by", "seen", "quality", "note", "forced", "force_seconds", "force_ended"}
+var csvHeader = []string{"record", "run", "point", "tag", "kind", "device", "address", "area", "equipment", "expect",
+	"n", "seq", "at", "outcome", "by", "seen", "quality", "note", "forced", "force_seconds", "force_ended",
+	// last, so a reader that reads the earlier columns by position is unchanged
+	"plant_area"}
 
 // Neutralize makes a text cell safe to open in a spreadsheet: one that starts
 // with = + - @ (or a tab or carriage return, which some programs strip before
@@ -173,24 +175,24 @@ func (e Export) CSV() ([]byte, error) {
 	}
 	base := func(p Point) []string {
 		return []string{record, Neutralize(e.Run.ID), Neutralize(p.ID), Neutralize(p.Tag), p.Kind, Neutralize(p.Device), Neutralize(p.Address),
-			Neutralize(p.Area), Neutralize(p.PlantArea), Neutralize(p.Equipment), Neutralize(p.Expect)}
+			Neutralize(p.Area), Neutralize(p.Equipment), Neutralize(p.Expect)}
 	}
 	for _, p := range e.Points {
 		if len(p.Results) == 0 {
-			row := append(base(p.Point), "", "", "", NotChecked, "", "", "", "", "", "", "")
+			row := append(base(p.Point), "", "", "", NotChecked, "", "", "", "", "", "", "", Neutralize(p.PlantArea))
 			if err := put(row); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		for i, r := range p.Results {
-			if err := put(append(base(p.Point), resultCells(i+1, r)...)); err != nil {
+			if err := put(append(append(base(p.Point), resultCells(i+1, r)...), Neutralize(p.PlantArea))); err != nil {
 				return nil, err
 			}
 		}
 	}
 	for i, r := range e.Orphans {
-		row := append(base(Point{ID: r.Point}), resultCells(i+1, r)...)
+		row := append(append(base(Point{ID: r.Point}), resultCells(i+1, r)...), "")
 		row[3] = "(not on the sheet now)"
 		if err := put(row); err != nil {
 			return nil, err

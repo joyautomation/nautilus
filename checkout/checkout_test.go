@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"bytes"
+	csvpkg "encoding/csv"
 	"encoding/json"
 	"errors"
 	"os"
@@ -445,9 +446,23 @@ func TestPlantAreaLeavesOldSheetsAlone(t *testing.T) {
 		t.Errorf("a sheet without plant areas carries the key in YAML: %s", y)
 	}
 	s.Points[0].PlantArea = "Station"
-	ex := BuildExport(Run{ID: "r1"}, s, nil)
+	// a result, a point not checked, and an orphan: every kind of row
+	ex := BuildExport(Run{ID: "r1"}, s, []Result{{Run: "r1", Seq: 1, Point: s.Points[0].ID, Outcome: Pass}, {Run: "r1", Seq: 2, Point: "GONE", Outcome: Fail}})
 	csv, err := ex.CSV()
-	if err != nil || !bytes.Contains(csv, []byte(",area,plant_area,equipment,")) || !bytes.Contains(csv, []byte(",Station,")) {
-		t.Errorf("the CSV export has no plant_area column of its own: %v\n%s", err, csv)
+	rows, rerr := csvpkg.NewReader(bytes.NewReader(csv)).ReadAll()
+	if err != nil || rerr != nil || len(rows) < 2 {
+		t.Fatalf("csv %v %v:\n%s", err, rerr, csv)
+	}
+	head := rows[0]
+	if head[len(head)-1] != "plant_area" || head[7] != "area" || head[8] != "equipment" {
+		t.Errorf("the plant_area column is not the last, or an earlier column moved: %v", head)
+	}
+	for _, r := range rows[1:] {
+		if len(r) != len(head) {
+			t.Errorf("a row of %d cells under a header of %d: %v", len(r), len(head), r)
+		}
+	}
+	if rows[1][len(head)-1] != "Station" {
+		t.Errorf("the first point's plant area is not in the last column: %v", rows[1])
 	}
 }

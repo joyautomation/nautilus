@@ -176,8 +176,7 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 	sh := &checkout.Sheet{Title: m.Name + " I/O checkout"}
 	// With an I/O list, its rows come first (design §11), and a tag a row
 	// declares is not listed again from its role.
-	onList := listPoints(m, sh, areaOf)
-	var skipped []string
+	onList, skipped := listPoints(m, sh, areaOf, func(tag string) string { return equip[strings.ToLower(tag)] })
 	for _, t := range m.Tags {
 		if onList[ir.NameKey(t.Name)] {
 			continue
@@ -226,10 +225,10 @@ func deriveSheet(m *project.Manifest) (*checkout.Sheet, []string) {
 // bound elsewhere, the command of the device point or wiring to: member,
 // never its read-back). A both: member's output is observed: a force of it
 // is never sent (Manifest.ForceSendsOut).
-func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) string) map[string]bool {
+func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf, equipOf func(string) string) (map[string]bool, []string) {
 	set := m.IOListSet()
 	if set == nil {
-		return nil
+		return nil, nil
 	}
 	plantArea := map[string]string{}
 	if pl := m.PlantModel(); pl != nil {
@@ -244,6 +243,7 @@ func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) str
 		}
 	}
 	on := map[string]bool{}
+	var skipped []string
 	f := set.File
 	for i := range f.Signals {
 		sig := &f.Signals[i]
@@ -252,16 +252,28 @@ func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) str
 			continue
 		}
 		on[ir.NameKey(tag)] = true
+		b := set.BoundBy(i)
+		if b != nil && b.Type == "" {
+			// a whole struct or array (a row that gave kind:): not one
+			// I/O point (§11), as a struct tag is not
+			skipped = append(skipped, tag)
+			continue
+		}
 		kind := set.Kind(i)
 		method := checkout.Observe
 		expect := listExpect(set, i)
 		switch {
 		case !checkout.Output(kind):
-		case set.BoundBy(i) == nil || m.ForceSendsOut(tag):
+		case b == nil || m.ForceSendsOut(tag):
 			method = checkout.Force
 		default:
-			// a both: member: a force is the logic's view, never sent
-			expect = strings.TrimPrefix(expect+"; a force of "+tag+" is not sent to the field (a both: member): check it from the peer", "; ")
+			// written by the controller, but a force of it is never sent:
+			// a checkout would record a force that did not happen
+			why := m.NotSent(tag)
+			if why == "" {
+				why = "not an output the controller drives"
+			}
+			expect = strings.TrimPrefix(expect+"; "+tag+" is "+why+": a force of it is never sent to the field, so check it by what the program or the peer does", "; ")
 		}
 		device := ""
 		if set.BoundBy(i) != nil {
@@ -273,11 +285,19 @@ func listPoints(m *project.Manifest, sh *checkout.Sheet, areaOf func(string) str
 		if a := alias[ir.NameKey(tag)]; a != "" {
 			addr += " · " + a
 		}
+		// equipment keeps its meaning without a list (the equipment of an
+		// alarm on the tag): the force interlock takes it out of service,
+		// and a plant id that holds no alarm cannot be. The list's
+		// equipment shows in plant-area and desc.
+		desc := sig.Signal
+		if sig.Desc != "" {
+			desc += ": " + sig.Desc
+		}
 		sh.Points = append(sh.Points, checkout.Point{ID: tag, Tag: tag, Device: device, Address: addr,
-			Equipment: sig.Equipment(), Area: areaOf(tag), PlantArea: plantArea[strings.ToLower(sig.Equipment())],
-			Kind: kind, Method: method, Desc: sig.Desc, Expect: expect})
+			Equipment: equipOf(tag), Area: areaOf(tag), PlantArea: plantArea[strings.ToLower(sig.Equipment())],
+			Kind: kind, Method: method, Desc: desc, Expect: expect})
 	}
-	return on
+	return on, skipped
 }
 
 // listExpect is what a pass looks like, as far as the row says: an

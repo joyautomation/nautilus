@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/checkout"
+	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 // listCkProject is a bound I/O list with every kind of row bound here
@@ -36,6 +41,9 @@ drivers: [{ type: modbus, scan-rate: 20ms }]
 devices:
   - { name: CONV, profile: abb-acs355-fmbt21, endpoint: "192.0.2.1" }
 io-list: io.yaml
+alarms:
+  defs:
+    - { id: HiHi, tag: LSHH101, equipment: Panel }
 wirings:
   - type: Pump
     params: { endpoint: null }
@@ -58,7 +66,7 @@ instances:
 		"nautilus.yaml":                   manifest,
 		"main.st":                         program,
 		"types.st":                        "TYPE PumpCmd : STRUCT\n  Start : BOOL;\n  SpeedRef : REAL;\nEND_STRUCT; END_TYPE\nTYPE Pump : STRUCT\n  Running : BOOL;\n  Speed : REAL;\n  Cmd : PumpCmd;\nEND_STRUCT; END_TYPE\n",
-		"plant.yaml":                      "areas: [{ id: Station }, { id: Line }]\nequipment:\n  - { id: WetWell, area: Station }\n  - { id: Conveyor, area: Line }\n  - { id: Pump1, area: Line }\n",
+		"plant.yaml":                      "areas: [{ id: Station }, { id: Line }]\nequipment:\n  - { id: WetWell, area: Station }\n  - { id: Panel, area: Station }\n  - { id: Conveyor, area: Line }\n  - { id: Pump1, area: Line }\n",
 		"profiles/abb-acs355-fmbt21.yaml": string(prof),
 		"profiles/abb-drives.st":          string(sim),
 		"io.yaml": `modules:
@@ -75,6 +83,7 @@ signals:
   - { signal: WetWell.HiHi, tag: LSHH101, at: RIO.DI0 }
   - { signal: WetWell.Horn, at: RIO.DO1, fail: off }
   - { signal: WetWell.Valve, tag: FV101_Pos, at: RIO.AO0, range: [0, 100], unit: "%" }
+  - { signal: Panel.EStop, tag: ESTOP, at: RIO.DI1, monitor: true }
   - { at: RIO.DI7, spare: true }
   - { signal: Conveyor.Speed, at: CONV.Reference1, desc: "Speed reference" }
   - { signal: Conveyor.Amps, at: CONV.Current, range: [0, 50], unit: A }
@@ -131,6 +140,35 @@ func initAndCheck(t *testing.T, dir string, args ...string) *checkout.Sheet {
 
 type ckRow struct{ tag, kind, method, device, address, equipment, plantArea, expect string }
 
+// ckDescs is each point's desc, by tag.
+func ckDescs(sh *checkout.Sheet) map[string]string {
+	out := map[string]string{}
+	for _, p := range sh.Points {
+		out[p.Tag] = p.Desc
+	}
+	return out
+}
+
+// ckAlarmEngine is the project's alarm engine, as the controller runs it,
+// for what the checkout's force interlock asks of it.
+func ckAlarmEngine(t *testing.T, dir string) *alarm.Engine {
+	t.Helper()
+	proj, err := project.Load(os.DirFS(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := proj.AlarmEngine(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { eng.Close() })
+	return eng
+}
+
 func ckRows(sh *checkout.Sheet) map[string]ckRow {
 	out := map[string]ckRow{}
 	for _, p := range sh.Points {
@@ -143,11 +181,14 @@ func ckRows(sh *checkout.Sheet) map[string]ckRow {
 }
 
 // naut checkout init from an I/O list (design §11): one point per
-// non-spare row, in the list's order, with the row's kind, place,
-// equipment and plant area, and an analog's range. An output's point is
-// what the program writes, so a force drives the row's own point: a
-// writable device point's command, never its read-back. Each sheet passes
-// naut check, in both device-command modes.
+// non-spare row, in the list's order, with the row's kind, place, plant
+// area and an analog's range; the list's equipment shows in plant-area and
+// desc. equipment keeps its meaning without a list, the equipment of an
+// alarm on the tag, since the force interlock takes it out of service: a
+// plant id that holds no alarm cannot be (Fable on #1731). An output's
+// point is what the program writes, so a force drives the row's own point:
+// a writable device point's command, never its read-back. Each sheet
+// passes naut check, in both device-command modes.
 func TestCheckoutInitFromTheIOList(t *testing.T) {
 	for _, mode := range []string{"", "members"} {
 		t.Run("device-commands="+mode, func(t *testing.T) {
@@ -155,12 +196,13 @@ func TestCheckoutInitFromTheIOList(t *testing.T) {
 			if mode != "" {
 				cmd = "CONV.Cmd.Reference1"
 			}
-			sh := initAndCheck(t, listCkProject(t, mode))
+			dir := listCkProject(t, mode)
+			sh := initAndCheck(t, dir)
 			var order []string
 			for _, p := range sh.Points {
 				order = append(order, p.Tag)
 			}
-			want := []string{"LIT101_Level", "LSHH101", "WetWell_Horn", "FV101_Pos", cmd, "CONV.Current", "P1.Running", "P1.Cmd.Start", "P1.Speed", "P1.Cmd.SpeedRef"}
+			want := []string{"LIT101_Level", "LSHH101", "WetWell_Horn", "FV101_Pos", "ESTOP", cmd, "CONV.Current", "P1.Running", "P1.Cmd.Start", "P1.Speed", "P1.Cmd.SpeedRef"}
 			if len(order) < len(want) || strings.Join(order[:len(want)], ",") != strings.Join(want, ",") {
 				t.Fatalf("points %v, want %v first: the list's rows in order, no spare", order, want)
 			}
@@ -179,16 +221,16 @@ func TestCheckoutInitFromTheIOList(t *testing.T) {
 			}
 			rows := ckRows(sh)
 			for tag, w := range map[string]ckRow{
-				"LIT101_Level":    {"LIT101_Level", "AI", "observe", "RIO", "RIO.AI0", "WetWell", "Station", "low 0, mid 5, high 10 ft (raw 0, 5000, 10000)"},
-				"LSHH101":         {"LSHH101", "DI", "observe", "RIO", "RIO.DI0", "WetWell", "Station", ""},
-				"WetWell_Horn":    {"WetWell_Horn", "DO", "force", "RIO", "RIO.DO1", "WetWell", "Station", "on loss of I/O: off, recorded, not enforced by nautilus"},
-				"FV101_Pos":       {"FV101_Pos", "AO", "force", "RIO", "RIO.AO0", "WetWell", "Station", "low 0, mid 50, high 100 % (raw 0, 2000, 4000)"},
-				cmd:               {cmd, "AO", "force", "CONV", "CONV.Reference1", "Conveyor", "Line", ""},
-				"CONV.Current":    {"CONV.Current", "AI", "observe", "CONV", "CONV.Current", "Conveyor", "Line", "low 0, mid 25, high 50 A"},
-				"P1.Running":      {"P1.Running", "DI", "observe", "P1", "P1.Running", "Pump1", "Line", ""},
-				"P1.Cmd.Start":    {"P1.Cmd.Start", "DO", "force", "P1", "P1.Cmd.Start", "Pump1", "Line", ""},
-				"P1.Speed":        {"P1.Speed", "AI", "observe", "P1", "P1.Speed", "Pump1", "Line", ""},
-				"P1.Cmd.SpeedRef": {"P1.Cmd.SpeedRef", "AO", "force", "P1", "P1.Cmd.SpeedRef", "Pump1", "Line", ""},
+				"LIT101_Level":    {"LIT101_Level", "AI", "observe", "RIO", "RIO.AI0", "", "Station", "low 0, mid 5, high 10 ft (raw 0, 5000, 10000)"},
+				"LSHH101":         {"LSHH101", "DI", "observe", "RIO", "RIO.DI0", "Panel", "Station", ""},
+				"WetWell_Horn":    {"WetWell_Horn", "DO", "force", "RIO", "RIO.DO1", "", "Station", "on loss of I/O: off, recorded, not enforced by nautilus"},
+				"FV101_Pos":       {"FV101_Pos", "AO", "force", "RIO", "RIO.AO0", "", "Station", "low 0, mid 50, high 100 % (raw 0, 2000, 4000)"},
+				cmd:               {cmd, "AO", "force", "CONV", "CONV.Reference1", "", "Line", ""},
+				"CONV.Current":    {"CONV.Current", "AI", "observe", "CONV", "CONV.Current", "", "Line", "low 0, mid 25, high 50 A"},
+				"P1.Running":      {"P1.Running", "DI", "observe", "P1", "P1.Running", "", "Line", ""},
+				"P1.Cmd.Start":    {"P1.Cmd.Start", "DO", "force", "P1", "P1.Cmd.Start", "", "Line", ""},
+				"P1.Speed":        {"P1.Speed", "AI", "observe", "P1", "P1.Speed", "", "Line", ""},
+				"P1.Cmd.SpeedRef": {"P1.Cmd.SpeedRef", "AO", "force", "P1", "P1.Cmd.SpeedRef", "", "Line", ""},
 			} {
 				if got := rows[tag]; got != w {
 					t.Errorf("%s:\n got %+v\nwant %+v", tag, got, w)
@@ -198,6 +240,25 @@ func TestCheckoutInitFromTheIOList(t *testing.T) {
 				if p.Area != "" {
 					t.Errorf("%s: area %q: the project has no auth areas, so the plant's is plant-area only", p.ID, p.Area)
 				}
+			}
+			descs := ckDescs(sh)
+			if descs["LIT101_Level"] != "WetWell.Level: Wet well level" || descs["P1.Running"] != "Pump1.Running" {
+				t.Errorf("desc names the list's signal (and its desc): %q, %q", descs["LIT101_Level"], descs["P1.Running"])
+			}
+			// Each equipment init wrote is one the force interlock can take
+			// out of service; a plant id that holds no alarm (WetWell)
+			// could not be, which is why equipment is not the list's.
+			eng := ckAlarmEngine(t, dir)
+			for _, p := range sh.Points {
+				if p.Equipment == "" {
+					continue
+				}
+				if err := eng.CheckOutOfService(p.Equipment, time.Now().Add(time.Hour), "I/O checkout"); err != nil {
+					t.Errorf("%s: equipment %q cannot be taken out of service, so its force could never start: %v", p.ID, p.Equipment, err)
+				}
+			}
+			if err := eng.CheckOutOfService("WetWell", time.Now().Add(time.Hour), "I/O checkout"); !errors.Is(err, alarm.ErrNoEquipment) {
+				t.Errorf("WetWell holds no alarm, so it is not equipment the interlock can use: %v", err)
 			}
 		})
 	}
@@ -260,5 +321,84 @@ func TestCheckoutInitFromRackRows(t *testing.T) {
 	}
 	if got := rows["FlowSw"]; got.address != "Remote1:1:I.Data.0" || got.plantArea != "" {
 		t.Errorf("a hand-declared tag is listed as without a list: %+v", got)
+	}
+}
+
+// eipCkProject is an I/O list whose rows are bound by EtherNet/IP wiring
+// members a force of which is never sent, or that are no one I/O point: a
+// both: member (the logic's view, runtime.TestPushBothForceIsNoCommand), an
+// event: command (its forced value at its baseline sends nothing), and a
+// whole struct written by a to: member, listed with kind: given.
+func eipCkProject(t *testing.T, withStruct bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"nautilus.yaml": `name: st
+tasks: [{ program: main.st, scan: 20ms }]
+plant: plant.yaml
+drivers: [{ type: eip, name: line-plc, host: "192.0.2.9", manifest: eip.yaml, scan-rate: 20ms }]
+io-list: io.yaml
+wirings:
+  - type: Drive
+    sources: { plc: { driver: line-plc } }
+    members:
+      SpeedSP: { both: plc, read: Drive_SpeedFb, write: Drive_SpeedSP }
+      Run: { to: plc, tag: Drive_Run, event: true }
+instances:
+  - { name: D1, type: Drive }
+`,
+		"types.st":   "TYPE DriveCmd : STRUCT\n  A : REAL;\n  B : REAL;\nEND_STRUCT; END_TYPE\nTYPE Drive : STRUCT\n  SpeedSP : REAL;\n  Cmd : DriveCmd;\n  Run : BOOL;\nEND_STRUCT; END_TYPE\n",
+		"main.st":    "PROGRAM Main\nEND_PROGRAM\n",
+		"eip.yaml":   "types:\n  - name: DriveCmd\n    fields:\n      - { name: A, type: REAL }\n      - { name: B, type: REAL }\ntags: []\n",
+		"plant.yaml": "areas: [{ id: A }]\nequipment:\n  - { id: Drv, area: A }\n",
+		"io.yaml":    "signals:\n  - { signal: Drv.SP, at: D1.SpeedSP }\n  - { signal: Drv.Run, at: D1.Run }\n",
+	} {
+		if withStruct {
+			// the build refuses a whole-struct to: on EtherNet/IP; init must
+			// leave its row out whatever the driver says
+			body = strings.Replace(body, "      Run: {", "      Cmd: { to: plc, tag: Drive_Cmd }\n      Run: {", 1)
+			body = strings.Replace(body, "  - { signal: Drv.Run,", "  - { signal: Drv.Cmd, at: D1.Cmd, kind: AO }\n  - { signal: Drv.Run,", 1)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// init observes an output whose force is never sent, saying why, so its
+// sheet passes naut check with no checkout error or warning; a whole
+// struct row is not one I/O point and is left out (§11). A hand-written
+// force on such a member is refused with its own reason, not "declare the
+// tag role: output".
+func TestCheckoutInitObservesWhatAForceWouldNotSend(t *testing.T) {
+	dir := eipCkProject(t, false)
+	sh := initAndCheck(t, dir)
+	rows := ckRows(sh)
+	for tag, why := range map[string]string{"D1.SpeedSP": "is a both: member: a force of it is never sent", "D1.Run": "is an event: command: a force of it is never sent"} {
+		if got := rows[tag]; got.method != "observe" || got.kind == "" || !strings.Contains(got.expect, why) {
+			t.Errorf("%s: %+v, want observed, saying it %s", tag, got, why)
+		}
+	}
+	sdir := eipCkProject(t, true)
+	var out, errb bytes.Buffer
+	if code := checkoutMain([]string{"init", "--project", sdir}, &out, &errb); code != 0 {
+		t.Fatalf("init: %d\n%s%s", code, out.String(), errb.String())
+	}
+	b, _ := os.ReadFile(filepath.Join(sdir, "checkout.yaml"))
+	if strings.Contains(string(b), "D1.Cmd") || !strings.Contains(errb.String(), "D1.Cmd") || !strings.Contains(string(b), "tag: D1.Run") {
+		t.Errorf("a whole struct row is on the sheet, or not reported as left out:\n%s\n%s", b, errb.String())
+	}
+	for _, c := range []struct{ tag, want string }{
+		{"D1.SpeedSP", `"D1.SpeedSP" is a both: member, and a force of it is never sent`},
+		{"D1.Run", `"D1.Run" is an event: command, and a force of it is never sent`},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "checkout.yaml"), []byte("title: T\npoints:\n  - {id: X, tag: "+c.tag+", kind: AO, method: force}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, code := capture(t, func() int { return runCheck([]string{dir}) })
+		if code != 1 || !strings.Contains(out, c.want) || strings.Contains(out, "declare the tag role: output") {
+			t.Errorf("a force on %s: naut check = %d\n%s\nwant its own reason: %s", c.tag, code, out, c.want)
+		}
 	}
 }
