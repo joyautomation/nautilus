@@ -71,7 +71,9 @@ declares it in `tags:`.
 
 - `signal:` is `<equipment>.<name>`, and the equipment is an id in
   `plant.yaml`. Equipment that has only signals (no tag, no device) is
-  allowed, and gets no generated asset page.
+  allowed. Its generated asset page shows each of its signals as a reading,
+  outputs included: what the program commands is shown, never offered as a
+  button the program would overwrite.
 - The tag is `<equipment>_<name>` (`P101_Running`). `tag:` gives another
   name, for one the drawing already carries (`LIT101_Level`). There is no
   rename step: the binding attaches to that name.
@@ -247,11 +249,21 @@ serve` to stand in for the devices.
 
 An edit to `io.yaml` is applied by a restart, not by a live I/O apply.
 
+## The I/O checkout
+
+With a list, [`naut checkout init`](/guides/checkout/) writes the sheet from
+its rows: one point per signal (spares left out), in the list's order, with
+the row's kind, its module and `at:` (and alias), its equipment and plant
+area, and an analog's range at low, mid and high. A row whose `fail:` is
+recorded, not enforced (IO020) says so on its point, so the person checking
+it tests the loss behaviour in the device's own configuration. An output's
+point is what the program writes: forcing it during the checkout drives the
+row's own point, a device's command or a wiring `to:` member included.
+
 ## Not yet
 
 - A row cannot bind a member of a struct tag. Write each signal as its own
   tag, or use [struct wiring](/guides/struct-wiring/) for a struct.
-- `naut checkout init` from the list comes in a later release.
 - A module catalog that checks a card's `part:`, and Siemens `%I`/`%Q`
   addresses, come later.
 - Modules on drivers other than Modbus, and a CSV round trip, come later.

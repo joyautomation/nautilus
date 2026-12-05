@@ -1,8 +1,9 @@
 # The plant model (docs/design/plant-model.md): what is in the station and
 # what feeds what. All three pieces are signal-only: io.yaml gives each its
 # field signals (P101.Running, WetWell.Level, ...), and none is one tag or
-# one devices: row, so none gets a generated asset page. The operator screen
-# is the hand-built hmi/ app and the mimic.
+# one devices: row. In a generated screen each would get a page of its
+# signals as readings; this station's operator screen is the hand-built
+# hmi/ app and the mimic, so it shows none.
 areas:
   - { id: Station, label: "Lift station" }
 equipment:

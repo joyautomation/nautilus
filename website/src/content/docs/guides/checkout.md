@@ -31,6 +31,12 @@ points:
     expect: valve opens within 5 s
 ```
 
+With an [I/O list](/guides/io-list/), the list's rows come first, one point
+per signal with what the list knows: the module and `at:` (and the alias),
+the equipment, its `plant-area` from `plant.yaml`, and an analog's range in
+`expect` (low, mid and high). The input and output tags the list does not
+declare follow, as without a list.
+
 Edit it by hand (the device and equipment the project cannot know, and what a
 pass looks like) and commit it. Struct and array tags are not listed: add
 their member rows (`P101.Speed`) yourself. Turn the checkout on in the
@@ -41,8 +47,12 @@ checkout: {}                  # or {file: checkout.yaml, signoff: two-person}
 ```
 
 `naut check` holds the sheet to the project: a point names a tag the
-project has, a point that is forced is a declared output, and
-`signoff: single` is a warning.
+project has, a point that is forced is an output the controller drives (a
+declared output, a device's command, or a wiring `to:` or `both:` member),
+and `signoff: single` is a warning.
+
+Progress by area groups by `area` (the auth area) when any point has one,
+and otherwise by `plant-area`. The CSV export has a column for each.
 
 ## Runs and results
 

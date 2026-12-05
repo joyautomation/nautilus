@@ -56,4 +56,5 @@ signals:
 - A row cannot bind a member of a struct tag in `tags:`: write the signal as
   its own tag.
 - `naut io render` prints the tags and bindings the list derives; `naut
-  check` holds it to the IO rules.
+  check` holds it to the IO rules. `naut checkout init` writes the I/O
+  checkout sheet from the list's rows.
