@@ -130,6 +130,13 @@ func canon(key, text string) string {
 	if err := yaml.Unmarshal([]byte(text), &n); err != nil || len(n.Content) == 0 {
 		return text
 	}
+	if v := n.Content[0]; v.Kind == yaml.ScalarNode && v.Tag != "!!str" {
+		// TRUE and true, 0.010 and 0.01 are one value.
+		var x any
+		if v.Decode(&x) == nil && x != nil {
+			return fmt.Sprintf("%T:%v", x, x)
+		}
+	}
 	return flow(n.Content[0])
 }
 
@@ -311,6 +318,9 @@ func ImportCSV(raw, data []byte, v Vocab, prune bool) (*Imported, error) {
 		m := doc.Content[0]
 		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "signals"}, sigs)
 	}
+	if sigs.Kind == yaml.ScalarNode && sigs.Tag == "!!null" {
+		*sigs = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"} // a bare signals: key
+	}
 	if sigs.Kind != yaml.SequenceNode {
 		return nil, errors.New("signals: is not a list")
 	}
@@ -485,6 +495,7 @@ type splicer struct {
 	ok      bool
 	rows    []*yaml.Node
 	span    map[*yaml.Node][3]int // line (1-based), column (1-based), last line
+	end     map[*yaml.Node]int    // index in the line just past the row's closing brace
 	edits   []*yaml.Node
 	cuts    []*yaml.Node
 	adds    []*yaml.Node
@@ -492,7 +503,7 @@ type splicer struct {
 }
 
 func newSplicer(raw []byte, sigs *yaml.Node) *splicer {
-	sp := &splicer{nl: "\n", span: map[*yaml.Node][3]int{}, ok: true}
+	sp := &splicer{nl: "\n", span: map[*yaml.Node][3]int{}, end: map[*yaml.Node]int{}, ok: true}
 	if bytes.Contains(raw, []byte("\r\n")) {
 		sp.nl = "\r\n"
 	}
@@ -522,7 +533,55 @@ func (sp *splicer) oneLineFlow(row *yaml.Node) bool {
 		return false
 	}
 	line := sp.lines[s[0]-1]
-	return s[1]-1 <= len(line) && strings.HasSuffix(strings.TrimRight(line, " \t"), "}")
+	if s[1]-1 >= len(line) || line[s[1]-1] != '{' {
+		return false
+	}
+	end := flowEnd(line, s[1]-1)
+	if end < 0 {
+		return false
+	}
+	// What follows the row's own brace must be nothing or a comment, which
+	// stays; anything else (a comma and a next row, a closing bracket) is
+	// not a row alone on its line.
+	rest := strings.TrimSpace(line[end:])
+	if rest != "" && !strings.HasPrefix(rest, "#") {
+		return false
+	}
+	sp.end[row] = end
+	return true
+}
+
+// flowEnd is the index just past the } that closes the { at line[i], or -1.
+func flowEnd(line string, i int) int {
+	depth := 0
+	for ; i < len(line); i++ {
+		switch c := line[i]; c {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		case '"':
+			for i++; i < len(line) && line[i] != '"'; i++ {
+				if line[i] == '\\' {
+					i++
+				}
+			}
+		case '\'':
+			for i++; i < len(line); i++ {
+				if line[i] == '\'' {
+					if i+1 < len(line) && line[i+1] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+		}
+	}
+	return -1
 }
 
 func (sp *splicer) changed(row *yaml.Node) {
@@ -578,7 +637,7 @@ func (sp *splicer) apply() ([]byte, bool) {
 	for _, row := range sp.edits {
 		s := sp.span[row]
 		line := out[s[0]-1]
-		out[s[0]-1] = line[:s[1]-1] + renderRow(row)
+		out[s[0]-1] = line[:s[1]-1] + renderRow(row) + line[sp.end[row]:]
 	}
 	for _, row := range sp.cuts {
 		s := sp.span[row]

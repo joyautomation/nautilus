@@ -361,3 +361,44 @@ func TestIOImportCellForms(t *testing.T) {
 		t.Errorf("a pruned row's comment stayed:\n%s", got)
 	}
 }
+
+// A trailing comment on a spliced row stays, even one that ends in a
+// brace, and does not force the document to be re-encoded; TRUE for true
+// and 0.010 for 0.01 are no change; a bare `signals:` takes rows.
+func TestIOImportTrailingCommentsAndForms(t *testing.T) {
+	dir := csvProject(t)
+	body := strings.Replace(ioCommented, "at: RIO.DI0 }", "at: RIO.DI0 }  # keep {me}", 1)
+	body = strings.Replace(body, "{ at: RIO.DI6, spare: true }", "{ at: RIO.DI6, spare: true }  # spare", 1)
+	if err := os.WriteFile(filepath.Join(dir, "io.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := writeCSV(t, "signal,at,tag\nWetWell.HiHi,RIO.DI0,LSHH101_X\n")
+	if code, out, errs := ioRun(t, "import", "--project", dir, p); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "io.yaml"))
+	want := strings.Replace(body, "tag: LSHH101,", "tag: LSHH101_X,", 1)
+	want = strings.Replace(want, "{ signal: WetWell.HiHi, tag: LSHH101, at: RIO.DI0 }", "{ signal: WetWell.HiHi, tag: LSHH101_X, at: RIO.DI0 }", 1)
+	if string(got) != want {
+		t.Errorf("trailing comment lost or other rows reformatted:\n%s", got)
+	}
+
+	p = writeCSV(t, "at,spare\nRIO.DI6,TRUE\n")
+	code, out, errs := ioRun(t, "import", "--project", dir, "-dry-run", p)
+	if code != 0 || !strings.Contains(out, "1 unchanged") {
+		t.Errorf("TRUE for true: exit %d\n%s%s", code, out, errs)
+	}
+
+	bare := "modules:\n  - { id: RIO, driver: modbus, endpoint: 192.0.2.20, unit-id: 3, groups: { DI: { channels: 8, table: discrete } } }\nsignals:\n"
+	if err := os.WriteFile(filepath.Join(dir, "io.yaml"), []byte(bare), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p = writeCSV(t, "signal,at\nWetWell.HiHi,RIO.DI0\n")
+	if code, out, errs = ioRun(t, "import", "--project", dir, p); code != 0 {
+		t.Fatalf("bare signals: exit %d\n%s%s", code, out, errs)
+	}
+	got, _ = os.ReadFile(filepath.Join(dir, "io.yaml"))
+	if !strings.Contains(string(got), "WetWell.HiHi") {
+		t.Errorf("row not added:\n%s", got)
+	}
+}
