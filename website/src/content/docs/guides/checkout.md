@@ -33,9 +33,13 @@ points:
 
 With an [I/O list](/guides/io-list/), the list's rows come first, one point
 per signal with what the list knows: the module and `at:` (and the alias),
-the equipment, its `plant-area` from `plant.yaml`, and an analog's range in
-`expect` (low, mid and high). The input and output tags the list does not
-declare follow, as without a list.
+the signal's equipment as its `plant-area` from `plant.yaml` and in `desc`,
+and an analog's range in `expect` (low, mid and high). `equipment` stays the
+equipment of an alarm on the tag, since that is what the force interlock
+takes out of service. An output whose force would never reach the field (a
+wiring `both:` member, an `event:` command) is observed, and `expect` says
+why. The input and output tags the list does not declare follow, as without
+a list.
 
 Edit it by hand (the device and equipment the project cannot know, and what a
 pass looks like) and commit it. Struct and array tags are not listed: add

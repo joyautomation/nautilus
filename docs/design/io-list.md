@@ -716,18 +716,29 @@ Each slice is one PR off main, landed before the next is branched.
      device is the module (or X of a row bound elsewhere); address is
      `at:`, then the alias; `expect` gives an analog's range at low, mid
      and high (with its raw values), and an IO020 row's "recorded, not
-     enforced by nautilus" with its `allow:` reason.
+     enforced by nautilus" with its `allow:` reason. `equipment` keeps its
+     meaning without a list, the equipment of an alarm on the tag (or
+     empty): the force interlock takes it out of service, and a plant id
+     that holds no alarm cannot be. The list's equipment shows in
+     `plant-area` and in `desc` (the signal's name, then its `desc:`). A
+     row at a whole struct or array (bound elsewhere, `kind:` given) is not
+     one I/O point and is left out, reported like a struct tag.
    - `checkout.Point` keeps `area` (the auth area) and gains `plant-area`
      (omitempty, so an older sheet's hash is unchanged). Progress by area
      groups by the auth area when any point has one, else by the plant
      area, for the whole sheet, so one grouping never mixes the two. The
-     CSV export has its own `plant_area` column.
+     CSV export has its own `plant_area` column, the last, so a reader
+     that reads the earlier columns by position is unchanged.
    - `naut check`'s checkout rule took a force on a wiring `to:` member,
      or a members-mode device command, for a force on an input: only a
      declared output's root counted. A force on such a member counts as a
-     write and goes out, so it is accepted now. A `both:` member's force is
-     the logic's view and is never sent, so it is still refused, and init
-     writes an output row bound to one as observed, saying so in `expect`.
+     write and goes out, so it is accepted now. Two such members are still
+     refused, each with its own reason: a `both:` member, whose force is
+     the logic's view and is never sent, and an `event:` command (a wiring
+     member, or a members-mode device command of an `event:` profile
+     point), whose forced value at its baseline sends nothing. init writes
+     an output row bound to one as observed, saying why in `expect`, and
+     check does not warn on it.
    - `naut check` builds a screen naut generates whole (plant pages, no
      app, no mimic) but no longer renders it (naut-lead fold-in): the
      render skips `/assets/[id]`, where a project's readings, units and
@@ -736,6 +747,9 @@ Each slice is one PR off main, landed before the next is branched.
      example: 41.6 s to 3.5 s).
    - Later fold-in, no issue: `naut hmi scheme` gives signal-only
      equipment no panel yet.
+   - Later, no issue: an IO-Link port's command (`Master.Cmd.PortN_x`) may
+     not exist as init names it; check refuses that sheet, so it fails
+     safe.
 4. `naut io export`/`import` (CSV); the list as an eval input (#1707 task 3b).
 5. Importers write rows (`--io-list`); EPIC and PLCnext modules; Siemens
    `%I`/`%Q` addresses; member rows on plain structs if §3.2's check holds;

@@ -35,8 +35,9 @@ knows (an alias's hardware address; the equipment of an alarm on the tag;
 the first auth area whose tag patterns match), the kind (DI, DO, AI, AO) and
 the method (observe an input; force an output). With an I/O list (io-list:),
 its rows come first, one point per signal: the row's kind, module and at:
-(and alias), equipment and plant area, an analog's range at low, mid and
-high, and a fail: nautilus records but does not enforce (IO020); the input
+(and alias), the signal's plant area, an analog's range at low, mid and
+high, and a fail: nautilus records but does not enforce (IO020); an output
+whose force is never sent (both:, event:) is observed; the input
 and output tags the list does not declare follow. Edit the rows (the device
 and equipment the project cannot know, what a pass looks like) and commit
 the file. Struct and array tags are not listed: add their member rows by

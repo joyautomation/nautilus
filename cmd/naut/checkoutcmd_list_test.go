@@ -282,7 +282,7 @@ func TestCheckoutInitFromRackRows(t *testing.T) {
 		}
 	}
 	rows := ckRows(initAndCheck(t, dir))
-	if got := rows["StartPB"]; got != (ckRow{"StartPB", "DI", "observe", "DI1", "DI1.0", "Line", "Area1", ""}) {
+	if got := rows["StartPB"]; got != (ckRow{"StartPB", "DI", "observe", "DI1", "DI1.0", "", "Area1", ""}) {
 		t.Errorf("bindings off, StartPB: %+v", got)
 	}
 	if got := rows["RunCmd"]; got.method != "force" || got.address != "DO2.0" {

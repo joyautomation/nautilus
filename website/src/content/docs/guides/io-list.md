@@ -253,12 +253,14 @@ An edit to `io.yaml` is applied by a restart, not by a live I/O apply.
 
 With a list, [`naut checkout init`](/guides/checkout/) writes the sheet from
 its rows: one point per signal (spares left out), in the list's order, with
-the row's kind, its module and `at:` (and alias), its equipment and plant
+the row's kind, its module and `at:` (and alias), its equipment's plant
 area, and an analog's range at low, mid and high. A row whose `fail:` is
 recorded, not enforced (IO020) says so on its point, so the person checking
 it tests the loss behaviour in the device's own configuration. An output's
 point is what the program writes: forcing it during the checkout drives the
-row's own point, a device's command or a wiring `to:` member included.
+row's own point, a device's command or a wiring `to:` member included. An
+output whose force is never sent (a `both:` member, an `event:` command) is
+observed instead, and a row at a whole struct or array is left out.
 
 ## Not yet
 
