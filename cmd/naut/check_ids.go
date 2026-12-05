@@ -38,6 +38,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"hmi/build-failed", ""},
 	{"hmi/error", ""},
 	{"hmi/not-rendered", ""},
+	{"hmi/empty-package-json", ""},
 	{"hmi/render-error", ""},
 	{"hmi/render-warning", ""},
 	{"hmi/stale-build", ""},
