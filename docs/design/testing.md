@@ -224,6 +224,11 @@ line, tag, want, got, virtual time) for the VS Code extension's test explorer. `
 and `-v` behave like `go test`. Not TAP: it loses the structure the extension wants and reads
 worse than this in a CI log.
 
+When the manifest names a requirements file, the summary is followed by a requirements
+block (counts, then a line per failed or uncovered requirement), `-req <ids>` selects the
+tests that cite them, and `--json` ends with one `"type":"requirement"` event per leaf. The
+block never changes the exit code. requirements.md §5 has the rules.
+
 Deliberately *not* in v1, but cheap later: `--trace TempC,Heater` printing the tag's value at
 every tick of a failing step. That is the thing you actually want when a PI test fails, and
 the harness already visits every tick.

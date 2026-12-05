@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -106,4 +107,56 @@ func requirementsEnv(fsys fs.FS, proj *project.Project, rt *runtime.Runtime, def
 		}
 	}
 	return env
+}
+
+// testRequirements loads the requirements file for naut test. When it does
+// not load cleanly, the block is not shown and note says so: naut check
+// reports why.
+func testRequirements(fsys fs.FS, name string) (*reqs.File, string) {
+	raw, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, fmt.Sprintf("requirements: not shown, %s cannot be read (naut check reports REQ001)", name)
+	}
+	f, shape := reqs.Decode(name, raw)
+	if f == nil || len(shape) > 0 {
+		id := "REQ001"
+		if len(shape) > 0 {
+			id = shape[0].ID
+		}
+		return nil, fmt.Sprintf("requirements: not shown, naut check reports %s in %s", id, name)
+	}
+	return f, ""
+}
+
+// reportCoverage prints naut test's requirements block after the summary
+// (§5), or with --json one event per leaf after the test events. Coverage
+// never changes the exit code.
+func reportCoverage(f *reqs.File, note string, all []reqs.TestRef, results []acceptance.Result, selected, asJSON bool) {
+	if f == nil {
+		if note != "" {
+			if asJSON {
+				fmt.Fprintln(os.Stderr, "naut test:", note)
+			} else {
+				fmt.Fprintln(os.Stdout, "\n"+note)
+			}
+		}
+		return
+	}
+	var ran []reqs.Outcome
+	for _, r := range results {
+		if !r.Skipped {
+			ran = append(ran, reqs.Outcome{Name: r.Name, Failed: !r.Passed})
+		}
+	}
+	cv := reqs.Cover(f, all, ran, selected)
+	if !asJSON {
+		cv.Write(os.Stdout)
+		return
+	}
+	enc := json.NewEncoder(os.Stdout)
+	for _, ev := range cv.Events() {
+		if enc.Encode(ev) != nil {
+			return
+		}
+	}
 }

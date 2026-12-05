@@ -109,6 +109,7 @@ export default defineConfig({
           items: [
             { slug: 'guides/modbus' },
             { slug: 'guides/io-list' },
+            { slug: 'guides/requirements' },
             { slug: 'guides/struct-wiring' },
             { slug: 'guides/opcua-server' },
             { slug: 'guides/opcua-client' },

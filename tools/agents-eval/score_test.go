@@ -93,7 +93,10 @@ func TestParseTestJSON(t *testing.T) {
 	out := `{"suite":"h_test.yaml","name":"a","line":3,"passed":true,"scans":5,"elapsedMs":500}
 {"suite":"h_test.yaml","name":"b","line":9,"passed":false,"scans":5,"failure":{"step":1},"elapsedMs":500}
 not json
+{"type":"requirement","requirement":"R4.2","status":"failed","tests":2,"ran":2,"failed":1}
 `
+	// naut test --json ends with one event per requirement (requirements.md
+	// §5): no name key, so it is not a test.
 	r := ParseTestJSON(out)
 	if r.Total != 2 || r.Passed != 1 || !reflect.DeepEqual(r.Failures, []string{"b"}) || !reflect.DeepEqual(r.Names, []string{"a", "b"}) {
 		t.Errorf("got %+v", r)

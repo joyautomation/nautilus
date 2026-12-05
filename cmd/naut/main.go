@@ -43,7 +43,8 @@ Usage:
                           no npm, and list what's wrong with it (-o dir).
   naut test [dir]     Run a manifest project's acceptance tests
                           (*_test.yaml) in virtual time, so timers and loop
-                          responses assert exactly (-run re, -v, -json).
+                          responses assert exactly (-run re, -req ids, -v,
+                          -json).
   naut build [dir]    Emit a self-contained controller binary from a
                           manifest project (-o name). Ships like any compiled
                           program; no Go toolchain involved. -runtime <naut>
