@@ -162,3 +162,59 @@ func TestCheckoutInitStaysInsideTheProject(t *testing.T) {
 		t.Error("a file was written outside the project")
 	}
 }
+
+// A declared input with no init: is not in the runtime's store until a driver
+// delivers it, but it is a tag the project has. The sheet `naut checkout init`
+// writes for it must pass `naut check` (#1732), while a name nothing declares,
+// a member of an undelivered tag and an undelivered struct still refuse.
+func TestCheckoutPointsOnUnseededDeclaredTags(t *testing.T) {
+	const manifest = `name: n
+tasks:
+  - program: main.st
+    scan: 100ms
+tags:
+  - { name: SW1, role: input, type: BOOL }
+  - { name: FlowSw, role: input, type: BOOL, alias: "Local:1:I.Data.1" }
+  - { name: Valve, role: output, type: BOOL }
+  - { name: Pump1, role: input, type: Motor }
+checkout: {}
+`
+	prog := map[string]string{"main.st": "TYPE Motor : STRUCT Speed : REAL; END_STRUCT END_TYPE\nPROGRAM Main\nVAR_EXTERNAL SW1 : BOOL; FlowSw : BOOL; Valve : BOOL; Pump1 : Motor; END_VAR\nValve := SW1 AND FlowSw;\nEND_PROGRAM\n"}
+	with := func(files map[string]string) map[string]string {
+		for k, v := range prog {
+			files[k] = v
+		}
+		return files
+	}
+	dir := ckProject(t, manifest, prog)
+	var out, errb bytes.Buffer
+	if code := checkoutMain([]string{"init", "--project", dir}, &out, &errb); code != 0 {
+		t.Fatalf("init: %s", errb.String())
+	}
+	for _, id := range []string{"SW1", "FlowSw", "Valve"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, "checkout.yaml")); !strings.Contains(string(b), "tag: "+id) {
+			t.Fatalf("init did not list %s:\n%s", id, b)
+		}
+	}
+	if o, code := capture(t, func() int { return runCheck([]string{dir}) }); code != 0 {
+		t.Errorf("the sheet init wrote fails check = %d\n%s", code, o)
+	}
+	// a force of a declared output with no init: is still accepted
+	sheet := "title: T\npoints:\n  - {id: V, tag: Valve, kind: DO, method: force}\n  - {id: S, tag: sw1, kind: DI, method: observe}\n"
+	dir2 := ckProject(t, manifest, with(map[string]string{"checkout.yaml": sheet}))
+	if o, code := capture(t, func() int { return runCheck([]string{dir2}) }); code != 0 {
+		t.Errorf("force of an unseeded output, case-folded input = %d\n%s", code, o)
+	}
+	for name, c := range map[string]struct{ points, want string }{
+		"undeclared":            {"  - {id: X, tag: Nope, kind: DI, method: observe}\n", `the project has no tag "Nope"`},
+		"member of undelivered": {"  - {id: X, tag: SW1.Bit, kind: DI, method: observe}\n", `the project has no tag "SW1.Bit"`},
+		"undelivered struct":    {"  - {id: X, tag: Pump1, kind: AI, method: observe}\n", "is a struct or an array"},
+		"force on an input":     {"  - {id: X, tag: SW1, kind: DO, method: force}\n", "is not an output the controller drives"},
+	} {
+		d := ckProject(t, manifest, with(map[string]string{"checkout.yaml": "title: T\npoints:\n" + c.points}))
+		o, code := capture(t, func() int { return runCheck([]string{d}) })
+		if code != 1 || !strings.Contains(o, c.want) {
+			t.Errorf("%s: naut check = %d\n%s\nwant 1 and %q", name, code, o, c.want)
+		}
+	}
+}
