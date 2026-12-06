@@ -291,7 +291,7 @@ func moduleKey(m *l5x.Module) string {
 // planInput is what a plan is made of.
 type planInput struct {
 	o       Options
-	src     string
+	written string    // the project's L5X before values are kept: source and manifest
 	gen     *l5x.File // what the download sends
 	before  *l5x.File // the controller's upload
 	empty   bool      // the controller holds no project
@@ -362,13 +362,13 @@ func planToken(in planInput, p *DownloadPlan) string {
 		Controller, Processor, Rev string
 		Serial                     string
 		Empty                      bool
-		Source                     string
+		Written                    string
 		Program, Routine, CommPath string
 		ResetValues, RemoveModules bool
 	}{
 		Logic: l5x.LogicOf(in.before), Modules: mods,
 		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
-		Source: in.src, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
+		Written: in.written, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
 		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules,
 	}
 	raw, _ := json.Marshal(doc) // maps marshal in key order

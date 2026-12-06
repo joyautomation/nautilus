@@ -1145,7 +1145,8 @@ claims:
       name, processor, revision and (reached directly) serial, its mode and
       that it stops, every I/O module and any the download removes, the
       values kept and reset, the logic differences, and a token. The token
-      covers the logic, modules, tag set, identity, source and options,
+      covers the controller's logic, modules, tag set and identity, the
+      project as written (its source and nautilus.yaml) and the options,
       never a value. A download is refused before anything is built or
       sent when the controller holds another project or processor, when it
       would remove a module the project does not list (unless

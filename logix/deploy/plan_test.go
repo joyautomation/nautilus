@@ -132,8 +132,23 @@ func TestPlanTokenIgnoresValuesButNotLogic(t *testing.T) {
 		}
 	}
 	f.running = running(t)
-	if got := buildPlan(t, f, c, src+"\n", Options{}).Token; got == base {
+	if got := buildPlan(t, f, c, src+"\n", Options{}).Token; got != base {
+		t.Error("a blank line at the end changes nothing written, and the token changed")
+	}
+	if got := buildPlan(t, f, c, strings.Replace(src, "END_LD", "  RUNG extra\n    StopPB ( HiLevelAlm )\nEND_LD", 1), Options{}).Token; got == base {
 		t.Error("the source changed and the token did not")
+	}
+	// The manifest is part of what is downloaded: the same program with a
+	// tag's description or initial value changed is another plan.
+	for name, change := range map[string]func(*Target){
+		"a description in nautilus.yaml":    func(tg *Target) { tg.Descs["HiLevelSP"] = "LAH-101 setpoint, raised" },
+		"an initial value in nautilus.yaml": func(tg *Target) { tg.Inits["HiLevelSP"] = 90.0 },
+	} {
+		tg := keepTarget(t)
+		change(&tg)
+		if got := buildPlan(t, f, c, src, Options{Target: tg}).Token; got == base {
+			t.Errorf("%s: the token did not change", name)
+		}
 	}
 	if got := buildPlan(t, f, c, src, Options{ResetValues: true}).Token; got == base {
 		t.Error("--reset-values and the token did not change")

@@ -367,6 +367,11 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	if err != nil {
 		return done(fmt.Errorf("generated L5X does not parse: %w", err))
 	}
+	// What the project writes, before any value is kept: the source and
+	// the manifest (tags, inits, aliases, hardware) both, for the plan's
+	// token. The writer pins ExportDate, so the same project writes the
+	// same bytes.
+	written := string(full)
 	rep.Controller = gen.Controller.Name
 	rep.Program = gen.Controller.Programs[0].Name
 	rep.Routine = gen.Controller.Programs[0].Routines[0].Name
@@ -460,7 +465,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			rep.Values = plan
 		}
 		// The plan, and its refusals, before anything is built or sent.
-		dp := planFor(ctx, o, src, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
 		for _, l := range dp.Lines() {
 			logf("%s", l)
 		}
@@ -608,7 +613,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	if o.Mode == BuildOnly {
 		// What a download would do, and whether it would be refused.
-		dp := planFor(ctx, o, src, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
 		dp.Diffs = append([]string{}, rep.Diffs...)
 		if err := dp.check(o); err != nil {
 			dp.Refused = err.Error()
@@ -764,8 +769,8 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 }
 
 // planFor makes a download's plan and puts it in the report.
-func planFor(ctx context.Context, o Options, src string, gen, before *l5x.File, empty bool, rep *Report, beforeACD string) *DownloadPlan {
-	in := planInput{o: o, src: src, gen: gen, before: before, empty: empty, mode: rep.ModeBefore, values: rep.Values}
+func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, empty bool, rep *Report, beforeACD string) *DownloadPlan {
+	in := planInput{o: o, written: written, gen: gen, before: before, empty: empty, mode: rep.ModeBefore, values: rep.Values}
 	if o.Mode == BuildOnly && !empty {
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)

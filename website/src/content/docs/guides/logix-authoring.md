@@ -575,7 +575,8 @@ It ends with the command that downloads exactly that plan:
 `--plan` is the plan's token. The download uploads the controller again
 and refuses, with nothing sent, when the controller no longer matches the
 plan: its logic, I/O modules, tag set (names and types) or identity
-changed, or the project or the options did. Tag values are not in the
+changed, or the project (its source or `nautilus.yaml`) or the options
+did. Tag values are not in the
 token: they move every scan on a controller in Run, and the plan stays
 good while they do.
 
