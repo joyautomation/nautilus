@@ -42,7 +42,13 @@ type AgentRun struct {
 	TimedOut    bool    `json:"timedOut,omitempty"`
 	DurationSec float64 `json:"durationSec"`
 	CostUSD     float64 `json:"costUsd"`
-	Turns       int     `json:"turns"`
+	// Tokens and CostCheckUSD cross-check CostUSD: the tokens of every
+	// distinct model reply in the transcript, priced at list price (see
+	// pricing.go). CostCheckUSD is 0 when the model is not in the table.
+	Tokens       Tokens  `json:"tokens"`
+	Model        string  `json:"model,omitempty"`
+	CostCheckUSD float64 `json:"costCheckUsd,omitempty"`
+	Turns        int     `json:"turns"`
 	// Tool use, from the transcript: how the agent worked, not how it
 	// scored. Useful to tell "did not read AGENTS.md" from "read it and
 	// ignored it".
@@ -213,6 +219,7 @@ func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 	}
 	defer f.Close()
 	run.ToolCalls = map[string]int{}
+	replies := map[string]Tokens{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 16<<20), 16<<20)
 	for sc.Scan() {
@@ -220,6 +227,14 @@ func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 			Type    string `json:"type"`
 			Subtype string `json:"subtype"`
 			Message struct {
+				ID    string `json:"id"`
+				Model string `json:"model"`
+				Usage struct {
+					In         int64 `json:"input_tokens"`
+					CacheRead  int64 `json:"cache_read_input_tokens"`
+					CacheWrite int64 `json:"cache_creation_input_tokens"`
+					Out        int64 `json:"output_tokens"`
+				} `json:"usage"`
 				Content []struct {
 					Type  string          `json:"type"`
 					Name  string          `json:"name"`
@@ -241,6 +256,14 @@ func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 				init.seen = true
 			}
 		case "assistant":
+			// One reply is streamed as several events sharing a message id,
+			// each carrying the reply's usage so far: the last one counts.
+			if ev.Message.ID != "" {
+				replies[ev.Message.ID] = Tokens{ev.Message.Usage.In, ev.Message.Usage.CacheRead, ev.Message.Usage.CacheWrite, ev.Message.Usage.Out}
+				if ev.Message.Model != "" && !strings.HasPrefix(ev.Message.Model, "<") {
+					run.Model = ev.Message.Model
+				}
+			}
 			for _, c := range ev.Message.Content {
 				if c.Type != "tool_use" {
 					continue
@@ -279,6 +302,13 @@ func parseClaudeTranscript(path string, run *AgentRun) (init claudeInit) {
 	if len(run.ToolCalls) == 0 {
 		run.ToolCalls = nil
 	}
+	for _, t := range replies {
+		run.Tokens.Input += t.Input
+		run.Tokens.CacheRead += t.CacheRead
+		run.Tokens.CacheWrite += t.CacheWrite
+		run.Tokens.Output += t.Output
+	}
+	run.CostCheckUSD, _ = recomputeCost(run.Model, run.Tokens)
 	return init
 }
 

@@ -100,6 +100,10 @@ type Score struct {
 	// IOList: the agent's I/O list against the task's hidden one; nil
 	// when the task has none.
 	IOList *IOListScore `json:"ioList,omitempty"`
+	// WrotePlant: the tags the hidden plant writes that the agent's own
+	// programs also write (a model of the tank under another task name, which
+	// fights the hidden plant); nil when none or the task has no hidden plant.
+	WrotePlant []string `json:"wrotePlant,omitempty"`
 	// Target is the deploy target `naut check` was run against, if any.
 	Target           string          `json:"target,omitempty"`
 	AgentTests       TestResult      `json:"agentTests"`
@@ -191,6 +195,7 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	if err := overlayHiddenSim(scratch, task); err != nil {
 		return nil, err
 	}
+	sc.WrotePlant = agentWritesPlantTags(dir, task)
 	sc.Hidden = s.runTests(scratch)
 	sc.Requirements = Requirements(sc.Hidden)
 	if task.HiddenIO != nil {
