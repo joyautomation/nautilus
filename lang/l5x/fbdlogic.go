@@ -3,9 +3,11 @@ package l5x
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The logic of an FBD routine, for LogicOf and LogicDiff: its sheets,
@@ -89,13 +91,42 @@ func endKey(key map[string]string, id string) string {
 	return "[ID " + id + "]"
 }
 
-// fbdOperand compares a numeric operand by value.
+// fbdOperand compares a numeric operand by value. Only a number literal
+// is one: a tag named Inf or NaN is a tag.
 func fbdOperand(op string) string {
+	if !numberRe.MatchString(op) {
+		return op
+	}
 	if f, err := strconv.ParseFloat(op, 64); err == nil {
 		return strconv.FormatFloat(f, 'g', -1, 64)
 	}
 	return op
 }
+
+// fbdFold is an FBD logic line as Logix compares it: names without
+// case (an operand START is tag Start), quoted text (a text box's, a
+// sheet's description) exactly.
+func fbdFold(s string) string {
+	var b strings.Builder
+	quoted, esc := false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = false
+		case quoted && r == '\\':
+			esc = true
+		case r == '"':
+			quoted = !quoted
+		case !quoted:
+			r = unicode.ToLower(r)
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// numberRe is a decimal number literal as an IRef carries it.
+var numberRe = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 // isFBDBody says whether a routine's body is <FBDContent>: a partial
 // export carries its target routine without the Type attribute.
@@ -117,14 +148,22 @@ func fbdDiff(k, a, b string) []string {
 		return m
 	}
 	ca, cb := count(a), count(b)
+	// Matched without case (fbdFold), shown as each side spells it.
+	fa, fb := map[string]int{}, map[string]int{}
+	for l, n := range ca {
+		fa[fbdFold(l)] += n
+	}
+	for l, n := range cb {
+		fb[fbdFold(l)] += n
+	}
 	var out []string
 	for l, n := range ca {
-		if cb[l] < n {
+		if fb[fbdFold(l)] < fa[fbdFold(l)] && n > 0 {
 			out = append(out, fmt.Sprintf("routine %s %s: only on the first side", k, l))
 		}
 	}
 	for l, n := range cb {
-		if ca[l] < n {
+		if fa[fbdFold(l)] < fb[fbdFold(l)] && n > 0 {
 			out = append(out, fmt.Sprintf("routine %s %s: only on the second side", k, l))
 		}
 	}

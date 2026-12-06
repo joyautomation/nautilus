@@ -1088,13 +1088,16 @@ claims:
       sent, when it is an import that did not carry every sheet, when a
       name the import gave a program tag is not exactly one tag on the
       controller, when it names a tag the controller lacks in that scope
-      and type (a block the edit adds included) or an alias, and when a
-      stored setting the source states differs from the controller's; a
-      build or download of one is refused, and no refusal of an FBD edit
-      offers a download as the way out. Before the import, it warns of
-      each timer it wires back in that was timing when last scanned.
-      After the import the routine is read back and compared sheet by
-      sheet, IDs and element order aside.
+      and type (a block the edit adds included) or an alias, when it
+      names a controller tag its program also has, when a block it adds
+      would share a backing tag with a block in another routine, when it
+      draws nothing, and when a stored setting the source states (an
+      initializer's, or a literal on a call's pin) differs from the
+      controller's; a build or download of one is refused, and no refusal
+      of an FBD edit offers a download as the way out. Before the import,
+      it warns of each timer it wires back in that was timing when last
+      scanned. After the import the routine is read back and compared
+      sheet by sheet, IDs, element order and the case of names aside.
     source: "#the-loop"
     tests:
       - go ./logix/deploy TestFBDDownloadAndBuildAreRefused
@@ -1115,6 +1118,9 @@ claims:
       - go ./logix/facade TestDeployErrorFBDNeedsDownloadOffersNoDownload
       - go ./cmd/naut TestLogixDeployNeedsDownloadWayOut
       - go ./logix/deploy TestFBDEditWarnsOfATimerWiredBackInMidTiming
+      - go ./logix/deploy TestFBDPlanRefusesAChangedCallLiteral
+      - go ./lang/l5x TestFBDLogicComparesNamesWithoutCase
+      - go ./lang/l5x TestFBDLogicReadsOnlyNumberLiteralsAsNumbers
     partial: true
     note: >-
       In CI against a fake agent. On an Echo controller (v38, 2026-12-06),

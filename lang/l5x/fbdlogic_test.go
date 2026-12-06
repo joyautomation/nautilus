@@ -108,3 +108,27 @@ func TestFBDLogicCountsADuplicateElement(t *testing.T) {
 		t.Errorf("a wire moved to the other twin differs:\n%s", strings.Join(d, "\n"))
 	}
 }
+
+// Logix names are case-blind: an operand spelled START is tag Start, and
+// an edit that only respells it runs the same logic. A text box's words
+// are not names: their case is compared.
+func TestFBDLogicComparesNamesWithoutCase(t *testing.T) {
+	if d := LogicDiff(fbdRoutine("FBD", fbdBase), fbdRoutine("FBD", strings.ReplaceAll(fbdBase, `Operand="Raw"`, `Operand="RAW"`))); len(d) > 0 {
+		t.Errorf("RAW and Raw differ:\n%s", strings.Join(d, "\n"))
+	}
+	box := strings.Replace(fbdBase, `</Sheet>`, `<TextBox ID="30" X="60" Y="300" Width="0"><Text><![CDATA[Pump ON]]></Text></TextBox>
+</Sheet>`, 1)
+	if d := LogicDiff(fbdRoutine("FBD", box), fbdRoutine("FBD", strings.Replace(box, "Pump ON", "Pump on", 1))); len(d) == 0 {
+		t.Error("a text box's case change compared the same")
+	}
+}
+
+// Only a number literal compares by value: tags named Inf and Infinity
+// are two tags, though ParseFloat reads both as +Inf.
+func TestFBDLogicReadsOnlyNumberLiteralsAsNumbers(t *testing.T) {
+	a := strings.Replace(fbdBase, `Operand="Raw"`, `Operand="Inf"`, 1)
+	b := strings.Replace(fbdBase, `Operand="Raw"`, `Operand="Infinity"`, 1)
+	if d := LogicDiff(fbdRoutine("FBD", a), fbdRoutine("FBD", b)); len(d) == 0 {
+		t.Error("tags Inf and Infinity compared the same")
+	}
+}

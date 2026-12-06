@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -33,7 +35,11 @@ type fakeAgent struct {
 	// routineKeeps makes a routine import leave the controller as it was,
 	// so the verify after it finds it different.
 	routineKeeps bool
-	mode         string
+	// studioShape makes a routine import renumber an FBD routine's
+	// element IDs and reorder its elements, as Studio's import does
+	// (measured on Echo, 2026-12-02): a verify must not care.
+	studioShape bool
+	mode        string
 	// startState makes a download refuse unless it switches to Program
 	// mode, as the SDK does with a controller in Run.
 	startState bool
@@ -190,6 +196,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		f.running = f.files[file]
 		if full, ok := f.files[strings.TrimSuffix(file, ".routine.L5X")+".L5X"]; ok {
 			f.running = full
+		}
+		if f.studioShape {
+			f.running = studioReshaped(f.running)
 		}
 		ok(map[string]any{})
 	case strings.HasSuffix(r.URL.Path, "/partial-import"):
@@ -818,4 +827,38 @@ func TestDeployLeavesOutAQuietWarning(t *testing.T) {
 	if len(rep.Warnings) != 0 {
 		t.Errorf("switched off: warnings %q", rep.Warnings)
 	}
+}
+
+var (
+	fbdElementLineRe = regexp.MustCompile(`^\s*<(IRef|ORef|ICon|OCon|Block|AddOnInstruction|JSR|TextBox)\b`)
+	fbdIDRe          = regexp.MustCompile(`\b(ID|FromID|ToID)="(\d+)"`)
+)
+
+// studioReshaped is doc as Studio's import leaves an FBD routine: each
+// element and wire ID renumbered, and each sheet's elements in the other
+// order. One element per line, as the writer writes them.
+func studioReshaped(doc []byte) []byte {
+	lines := strings.Split(string(doc), "\n")
+	var out, els []string
+	flush := func() {
+		for i := len(els) - 1; i >= 0; i-- {
+			out = append(out, els[i])
+		}
+		els = nil
+	}
+	for _, l := range lines {
+		l = fbdIDRe.ReplaceAllStringFunc(l, func(m string) string {
+			sub := fbdIDRe.FindStringSubmatch(m)
+			n, _ := strconv.Atoi(sub[2])
+			return fmt.Sprintf(`%s="%d"`, sub[1], n+100)
+		})
+		if fbdElementLineRe.MatchString(l) {
+			els = append(els, l)
+			continue
+		}
+		flush()
+		out = append(out, l)
+	}
+	flush()
+	return []byte(strings.Join(out, "\n"))
 }

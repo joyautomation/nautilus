@@ -422,6 +422,9 @@ func TestDeployErrorFBDNeedsDownloadOffersNoDownload(t *testing.T) {
 	if code != 422 || strings.Contains(msg, "--download") || strings.Contains(msg, "Download Project") || !strings.Contains(msg, "a download of an FBD program is not in the Logix subset yet") {
 		t.Errorf("FBD: %d %q", code, msg)
 	}
+	if code, msg := deployError(&deploy.FBDRefusedError{Reasons: []string{"x"}}); code != 422 || strings.Contains(msg, "download") {
+		t.Errorf("FBD refusal: %d %q", code, msg)
+	}
 	if _, msg := deployError(&deploy.NeedsDownloadError{RoutineMissing: true}); !strings.Contains(msg, "--download --yes") || strings.Contains(msg, "FBD") {
 		t.Errorf("ladder: %q", msg)
 	}

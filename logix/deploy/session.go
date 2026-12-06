@@ -55,7 +55,10 @@ type Session struct {
 	// the controller may have written since: the MOVEs to a PRE in the
 	// upload and in every routine sent since. A code value of one of them
 	// is compared with a fresh upload.
-	ctrl       *l5x.File
+	ctrl *l5x.File
+	// exported is the routine the last exportRoutine read, as the
+	// controller exports it (an FBD edit puts it into ctrl: fbd.go).
+	exported   *l5x.Routine
 	preWritten map[string]bool
 	rungs      []l5x.Rung // what the routine runs now (ladder)
 	lines      []string   // what the routine runs now (ST), one per line
@@ -453,6 +456,14 @@ func (s *Session) exportRoutine(ctx context.Context, xpath, out string) (*l5x.Ro
 	now := l5x.LogicOf(exp).Routines[s.prog+"/"+s.rout]
 	if now == nil {
 		return nil, &VerifyError{Diffs: []string{"routine " + s.prog + "/" + s.rout + ": not in the controller's export"}}
+	}
+	s.exported = nil
+	for _, p := range exp.Controller.Programs {
+		for _, r := range p.Routines {
+			if strings.EqualFold(p.Name, s.prog) && strings.EqualFold(r.Name, s.rout) {
+				s.exported = r
+			}
+		}
 	}
 	return now, nil
 }

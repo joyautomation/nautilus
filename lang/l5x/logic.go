@@ -137,7 +137,7 @@ func LogicDiff(a, b *Logic) []string {
 		if ar.Text != br.Text {
 			out = append(out, fmt.Sprintf("routine %s: ST body differs", k))
 		}
-		if ar.FBD != br.FBD {
+		if fbdFold(ar.FBD) != fbdFold(br.FBD) {
 			out = append(out, fbdDiff(k, ar.FBD, br.FBD)...)
 		}
 		n := len(ar.Rungs)

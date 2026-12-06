@@ -110,6 +110,18 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	if len(gen.Controller.Programs) != 1 || len(gen.Controller.Programs[0].Routines) != 1 {
 		return nil, errors.New("generated FBD partial is not one routine")
 	}
+	genR := gen.Controller.Programs[0].Routines[0]
+	if body, err := l5x.ParseFBD(genR); err == nil {
+		n := 0
+		for _, sh := range body.Sheets {
+			n += len(sh.Elements)
+		}
+		if n == 0 {
+			// As an empty rung import would: it replaces every sheet the
+			// controller runs with nothing.
+			return nil, &FBDRefusedError{Reasons: []string{"the program draws nothing, and an online edit of it would replace every sheet the controller runs with an empty one"}}
+		}
+	}
 	want := l5x.LogicOf(gen)
 	have := l5x.LogicOf(upload)
 	e := &fbdEdit{partial: partial}
@@ -149,7 +161,6 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	if len(tagDiffs) > 0 {
 		return nil, &NeedsDownloadError{FBD: true, Diffs: tagDiffs}
 	}
-
 	// The routine the controller runs.
 	var running *l5x.RoutineLogic
 	for k, r := range have.Routines {
@@ -163,6 +174,20 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	}
 	if running.Type != "FBD" {
 		return nil, fmt.Errorf("%s/%s is a %s routine on the controller, not FBD: an online edit cannot change a routine's language", e.program, e.routine, running.Type)
+	}
+
+	// A controller tag the program also has as its own: Logix binds the
+	// routine to the program's, and a verify by name would pass.
+	var refused []string
+	_, progTags := routineOf(upload, prog, rout)
+	for _, k := range keys {
+		if scope, name, _ := strings.Cut(k, "/"); scope == "" && hasTag(progTags, name) {
+			refused = append(refused, fmt.Sprintf("the program names controller tag %s, but program %s has a tag %s of its own, which Logix would bind the routine to instead: rename one of them", name, prog, name))
+		}
+	}
+	refused = append(refused, sharedBackingTags(upload, prog, rout, genR)...)
+	if len(refused) > 0 {
+		return nil, &FBDRefusedError{Reasons: refused}
 	}
 
 	// Stored settings the source states.
@@ -193,40 +218,8 @@ func routineDiff(name string, have, want *l5x.RoutineLogic) []string {
 // Measured on Echo, 2026-12-06: a TONR left with TT=1 and ACC 17400 ms
 // came back with ACC about four days and DN set.
 func staleTimers(upload *l5x.File, prog, rout string, edited *l5x.Routine) []string {
-	blocks := func(r *l5x.Routine) map[string]string { // backing tag -> instruction
-		out := map[string]string{}
-		if r == nil {
-			return out
-		}
-		rr := *r
-		rr.Type = "FBD"
-		body, err := l5x.ParseFBD(&rr)
-		if err != nil {
-			return out
-		}
-		for _, sh := range body.Sheets {
-			for _, el := range sh.Elements {
-				if el.Kind == "Block" && el.Operand != "" {
-					out[strings.ToLower(el.Operand)] = el.Type
-				}
-			}
-		}
-		return out
-	}
-	var running *l5x.Routine
-	var progTags []*l5x.Tag
-	for _, p := range upload.Controller.Programs {
-		if !strings.EqualFold(p.Name, prog) {
-			continue
-		}
-		progTags = p.Tags
-		for _, r := range p.Routines {
-			if strings.EqualFold(r.Name, rout) {
-				running = r
-			}
-		}
-	}
-	before, after := blocks(running), blocks(edited)
+	running, progTags := routineOf(upload, prog, rout)
+	before, after := fbdBlocks(running), fbdBlocks(edited)
 	ops := make([]string, 0, len(after))
 	for op := range after {
 		if _, drawn := before[op]; !drawn {
@@ -253,7 +246,7 @@ func staleTimers(upload *l5x.File, prog, rout string, edited *l5x.Routine) []str
 			continue
 		}
 		acc, _ := memberValue(tag.Value, "ACC")
-		out = append(out, fmt.Sprintf("%s (%s) had TT=1 and ACC=%s ms when the controller was read, from when it last ran: wired back in, it adds the time since then on its first scan and may be done at once, firing what it drives", tag.Name, after[op], acc))
+		out = append(out, fmt.Sprintf("%s (%s) had TT=1 and ACC=%s ms when the controller was read, from when it last ran: wired back in, it adds the time since then on its first scan and may be done at once, firing what it drives", tag.Name, after[op].typ, acc))
 	}
 	return out
 }
@@ -268,14 +261,26 @@ func settingDiff(label string, v writer.CodeValue, t *l5x.Tag) string {
 	if sameSetting(got, v.Value) {
 		return ""
 	}
+	if strings.Contains(v.Value, ".") && !strings.ContainsAny(got, ".eE") {
+		// A REAL the export spelled as a whole number: say it as a
+		// REAL, which is what the source must write (5 into a REAL pin
+		// is refused).
+		if _, err := strconv.ParseInt(got, 10, 64); err == nil {
+			got += ".0"
+		}
+	}
 	lit := got
 	if v.Time {
 		if ms, err := strconv.ParseInt(got, 10, 64); err == nil {
 			lit = iecTime(ms)
 		}
 	}
-	return fmt.Sprintf("%s.%s: %s on the controller, %s in the project. To keep the controller's value, put %s := %s in the source's initializer.",
-		label, v.Member, got, v.Value, v.Pin, lit)
+	where := "in the source's initializer"
+	if v.Call {
+		where = "on the call in the source"
+	}
+	return fmt.Sprintf("%s.%s: %s on the controller, %s in the project. To keep the controller's value, put %s := %s %s.",
+		label, v.Member, got, v.Value, v.Pin, lit, where)
 }
 
 // memberValue is a structure member's value in the Decorated spelling.
@@ -540,6 +545,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 			s.drop()
 		} else {
 			s.adopt(now)
+			s.adoptFBD()
 		}
 		return done(ierr)
 	}
@@ -562,7 +568,134 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 		return inDoubt("verify", &VerifyError{Diffs: d})
 	}
 	s.adopt(&nowCmp)
+	s.adoptFBD()
 	rep.Verified = true
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
+}
+
+// adoptFBD puts the routine the session last read back into its upload,
+// which the next edit is planned against: a block an earlier edit
+// removed is then new again, and staleTimers warns of it.
+func (s *Session) adoptFBD() {
+	if s.exported == nil || s.ctrl == nil || s.ctrl.Controller == nil {
+		return
+	}
+	r := *s.exported
+	if r.Type == "" {
+		r.Type = "FBD"
+	}
+	for _, p := range s.ctrl.Controller.Programs {
+		if !strings.EqualFold(p.Name, s.prog) {
+			continue
+		}
+		for i, old := range p.Routines {
+			if strings.EqualFold(old.Name, s.rout) {
+				r.Name = old.Name
+				p.Routines[i] = &r
+			}
+		}
+	}
+}
+
+// fbdBlock is a block or Add-On Instruction instance an FBD routine draws.
+type fbdBlock struct{ typ, operand string }
+
+// fbdBlocks is each block and Add-On Instruction instance an FBD routine
+// draws, by backing tag in lower case. Any other routine: none.
+func fbdBlocks(r *l5x.Routine) map[string]fbdBlock {
+	out := map[string]fbdBlock{}
+	if r == nil || (r.Type != "FBD" && r.Type != "") {
+		return out
+	}
+	rr := *r
+	rr.Type = "FBD"
+	body, err := l5x.ParseFBD(&rr)
+	if err != nil {
+		return out
+	}
+	for _, sh := range body.Sheets {
+		for _, el := range sh.Elements {
+			if (el.Kind == "Block" || el.Kind == "AddOnInstruction") && el.Operand != "" {
+				typ := el.Type
+				if typ == "" {
+					typ = el.Name
+				}
+				out[strings.ToLower(el.Operand)] = fbdBlock{typ, el.Operand}
+			}
+		}
+	}
+	return out
+}
+
+// routineOf is program prog's routine rout in the upload, and the
+// program's tags.
+func routineOf(upload *l5x.File, prog, rout string) (*l5x.Routine, []*l5x.Tag) {
+	for _, p := range upload.Controller.Programs {
+		if !strings.EqualFold(p.Name, prog) {
+			continue
+		}
+		for _, r := range p.Routines {
+			if strings.EqualFold(r.Name, rout) {
+				return r, p.Tags
+			}
+		}
+		return nil, p.Tags
+	}
+	return nil, nil
+}
+
+// hasTag says whether tags has one named name.
+func hasTag(tags []*l5x.Tag, name string) bool {
+	for _, t := range tags {
+		if strings.EqualFold(t.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedBackingTags refuses each block the edit adds whose backing tag a
+// block in another routine already uses (a generated ADD_02 another
+// routine's ADD has, or a named instance): the two would share one
+// tag's state. The scope decides which routines can see the tag: a
+// program tag, its program's; a controller tag, every program without
+// a tag of that name.
+func sharedBackingTags(upload *l5x.File, prog, rout string, edited *l5x.Routine) []string {
+	running, progTags := routineOf(upload, prog, rout)
+	before, after := fbdBlocks(running), fbdBlocks(edited)
+	ops := make([]string, 0, len(after))
+	for op := range after {
+		if _, drawn := before[op]; !drawn {
+			ops = append(ops, op)
+		}
+	}
+	sort.Strings(ops)
+	var out []string
+	for _, op := range ops {
+		progScope := hasTag(progTags, op)
+		for _, p := range upload.Controller.Programs {
+			same := strings.EqualFold(p.Name, prog)
+			if (progScope && !same) || (!progScope && !same && hasTag(p.Tags, op)) {
+				continue
+			}
+			for _, r := range p.Routines {
+				if same && strings.EqualFold(r.Name, rout) {
+					continue
+				}
+				if other, ok := fbdBlocks(r)[op]; ok {
+					out = append(out, fmt.Sprintf("the %s block this edit adds would use backing tag %s, which the %s block in routine %s/%s already uses: two blocks cannot share one tag's state (name the instance, or draw it in a routine of its own program)", after[op].typ, after[op].operand, other.typ, p.Name, r.Name))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// FBDRefusedError refuses an FBD online edit, before anything is sent,
+// for reasons a download would not clear.
+type FBDRefusedError struct{ Reasons []string }
+
+func (e *FBDRefusedError) Error() string {
+	return "FBD online edit refused, nothing sent: " + strings.Join(e.Reasons, "; ")
 }

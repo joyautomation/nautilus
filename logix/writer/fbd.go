@@ -3,6 +3,7 @@ package writer
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +91,7 @@ type fbdTag struct {
 type fbdSetting struct {
 	member, pin, value string
 	time               bool // the source's value is a TIME (milliseconds in the data)
+	call               bool // a literal on the call's pin, not an initializer's
 }
 
 type fbdMember struct{ name, typ, value string }
@@ -726,7 +728,13 @@ func (w *fbdWriter) connect() {
 						w.diag(lit.Line, "%s: %s is not a value %s.%s can hold", n.ID, lit.Label, to.operand, pin)
 						continue
 					}
-					setMember(w.tags[strings.ToLower(to.operand)].data, pin, v)
+					t := w.tags[strings.ToLower(to.operand)]
+					setMember(t.data, pin, v)
+					// A stored setting too: an online edit cannot change
+					// it, so deploy compares it with the controller's.
+					_, isTime := parseTime(lit.Label)
+					t.set = slices.DeleteFunc(t.set, func(s fbdSetting) bool { return strings.EqualFold(s.member, pin) })
+					t.set = append(t.set, fbdSetting{member: pin, pin: e.ToPin, value: v, time: isTime, call: true})
 					continue
 				}
 				s, ok := w.source(e, p, pinType)

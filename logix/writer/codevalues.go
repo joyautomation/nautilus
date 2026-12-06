@@ -51,6 +51,9 @@ type CodeValue struct {
 	// Time says a SettingKind value is a TIME in the source (T#2S),
 	// milliseconds in the data.
 	Time bool
+	// Call says a SettingKind value is a literal on the call's pin
+	// (ADD(A, 5.0), Dly(IN := x, PT := T#2S)), not an initializer's.
+	Call bool
 }
 
 // CodeValues lists the code values the program at path puts in tag

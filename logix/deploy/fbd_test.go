@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -87,6 +88,7 @@ func TestFBDDownloadAndBuildAreRefused(t *testing.T) {
 
 func TestFBDOnlineEditSendsNoDataAndVerifies(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+	f.studioShape = true
 	o := Options{Client: c, Target: fbdTarget(), Mode: Online}
 	rep, err := Run(context.Background(), fbdSrc, o)
 	if err != nil || !rep.Same {
@@ -120,20 +122,53 @@ func TestFBDOnlineEditSendsNoDataAndVerifies(t *testing.T) {
 	}
 }
 
+// An edit that does not verify, or whose import log has a problem after
+// the routine went in, is in doubt on both paths: deploy --online and
+// the editor's session.
 func TestFBDOnlineEditThatDoesNotVerifyIsInDoubt(t *testing.T) {
-	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-	f.routineKeeps = true
 	edited := strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)
-	_, err := Run(context.Background(), edited, Options{Client: c, Target: fbdTarget(), Mode: Online})
-	var ou *OutcomeUnknownError
-	var ve *VerifyError
-	if !errors.As(err, &ou) || !errors.As(err, &ve) {
-		t.Fatalf("err = %v, want an in-doubt verify failure", err)
+	paths := map[string]func(c *logixd.Client) error{
+		"deploy --online": func(c *logixd.Client) error {
+			_, err := Run(context.Background(), edited, Options{Client: c, Target: fbdTarget(), Mode: Online})
+			return err
+		},
+		"session": func(c *logixd.Client) error {
+			s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget()})
+			if err != nil {
+				return err
+			}
+			defer s.Close(context.Background())
+			_, err = s.Edit(context.Background(), edited)
+			return err
+		},
+	}
+	for name, run := range paths {
+		t.Run(name+": verify", func(t *testing.T) {
+			f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+			f.routineKeeps = true
+			err := run(c)
+			var ou *OutcomeUnknownError
+			var ve *VerifyError
+			if !errors.As(err, &ou) || !errors.As(err, &ve) {
+				t.Fatalf("err = %v, want an in-doubt verify failure", err)
+			}
+		})
+		t.Run(name+": import log", func(t *testing.T) {
+			f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+			f.importLog = map[string][]any{"import": droppedEvents("Dly")}
+			err := run(c)
+			var ou *OutcomeUnknownError
+			var le *ImportLogError
+			if !errors.As(err, &ou) || !errors.As(err, &le) {
+				t.Fatalf("err = %v, want OUTCOME UNKNOWN wrapping an ImportLogError", err)
+			}
+		})
 	}
 }
 
 func TestSessionEditsAnFBDRoutine(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+	f.studioShape = true
 	s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget()})
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +228,17 @@ func TestFBDPlanRefuses(t *testing.T) {
 	ladder.Controller.Programs[0].Routines[0].Type = "RLL"
 	other := fbdUpload(t, fbdSrc)
 	other.Controller.Programs[0].Routines[0].Name = "Other"
+	// Program Line has its own Stop as well as the controller's.
+	shadowed := fbdUpload(t, fbdSrc)
+	shadowed.Controller.Programs[0].Tags = append(shadowed.Controller.Programs[0].Tags, &l5x.Tag{Name: "Stop", DataType: "BOOL"})
+	// Routine Other in program Line draws Dly2; Main does not.
+	shared := fbdUpload(t, staleEdit)
+	shared.Controller.Programs[0].Routines[0].Name = "Other"
+	shared.Controller.Programs[0].Routines = append(shared.Controller.Programs[0].Routines, fbdUpload(t, staleSrc).Controller.Programs[0].Routines[0])
+	// The same, but Dly2 is a tag of another program: not Main's to share.
+	elsewhere := fbdUpload(t, staleEdit)
+	elsewhere.Controller.Programs[0].Name = "Pack"
+	elsewhere.Controller.Programs = append(elsewhere.Controller.Programs, fbdUpload(t, staleSrc).Controller.Programs[0])
 	cases := []struct {
 		name, src string
 		upload    *l5x.File
@@ -218,8 +264,17 @@ func TestFBDPlanRefuses(t *testing.T) {
 		{"routine in another language", fbdSrc, ladder, "is a RLL routine on the controller", func(err error) bool { return err != nil }},
 		{"promoted name the controller lacks", strings.Replace(strings.Replace(fbdSrc, "    Stop : BOOL;\n", "    Stop : BOOL;\n    Line_Ghost : BOOL;\n", 1), "IN := Start", "IN := Line_Ghost", 1), base,
 			"Line_Ghost is neither", isErr[*writer.PromotedNameError]},
+		{"a controller tag the program shadows", strings.Replace(fbdSrc, "IN := Start", "IN := Stop", 1), shadowed,
+			"program Line has a tag Stop of its own", isErr[*FBDRefusedError]},
+		{"a backing tag another routine's block uses", staleEdit, shared,
+			"the TONR block this edit adds would use backing tag Dly2, which the TONR block in routine Line/Other already uses", isErr[*FBDRefusedError]},
+		{"nothing drawn", strings.Replace(fbdSrc, "  NETWORK\n  Dly(IN := Start)\n  Line_Run := Dly.Q\n", "", 1), base,
+			"draws nothing", isErr[*FBDRefusedError]},
 		{"a drawing the writer cannot give back", strings.Replace(fbdSrc, "END_FBD", "END_FBD\n(* @logix-merged 1: IRef Start at 60,100 is read by nothing *)", 1), base,
 			"logix-merged", isErr[*DiagError]},
+	}
+	if e, err := planFBD(staleEdit, fbdWopts(), elsewhere); err != nil {
+		t.Errorf("a backing tag of the same name in another program refused: %v (%+v)", err, e)
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -358,6 +413,31 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 			t.Errorf("no warning before the write:\n%s", strings.Join(lines, "\n"))
 		}
 	})
+	// The lab case on the warm path: the session opened with the timer
+	// running, one edit removed it, the next wires it back in. The plan
+	// must see what the session's own edits left, not the open's upload.
+	t.Run("session: removed by one edit, wired back by the next", func(t *testing.T) {
+		_, c := newFakeAgent(t, staleRunning(t, staleEdit, "1", "17400"))
+		var lines []string
+		s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget(), Log: logged(&lines)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close(context.Background())
+		if rep, err := s.Edit(context.Background(), staleSrc); err != nil || rep.Applied != Online {
+			t.Fatalf("remove: err=%v report=%+v", err, rep)
+		}
+		if before(lines) {
+			t.Fatalf("warned on the edit that removes the timer:\n%s", strings.Join(lines, "\n"))
+		}
+		lines = nil
+		if rep, err := s.Edit(context.Background(), staleEdit); err != nil || rep.Applied != Online {
+			t.Fatalf("wire back: err=%v report=%+v", err, rep)
+		}
+		if !before(lines) {
+			t.Errorf("no warning before wiring it back:\n%s", strings.Join(lines, "\n"))
+		}
+	})
 	t.Run("not timing, or already drawn", func(t *testing.T) {
 		for name, c := range map[string]struct{ upload, src string }{
 			"TT=0": {string(staleRunning(t, staleSrc, "0", "17400")), staleEdit},
@@ -373,4 +453,51 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 			}
 		}
 	})
+}
+
+// callSrc keeps two settings on calls, not initializers: a timer's PT and
+// a function's literal input. Both live in backing-tag data, which an
+// online edit never sends.
+const callSrc = `PROGRAM Line_Main
+VAR_EXTERNAL
+    Start : BOOL;
+    Line_Run : BOOL;
+END_VAR
+VAR
+    Dly : TON;
+    A : REAL;
+    B : REAL;
+END_VAR
+FBD
+  NETWORK
+  Dly(IN := Start, PT := T#2S)
+  Line_Run := Dly.Q
+  NETWORK
+  B := ADD(A, 5.0)
+END_FBD
+END_PROGRAM
+`
+
+// A literal on a call is a stored setting like an initializer's: changed,
+// the edit is refused naming both values, never read as "already runs"
+// (or, with a rewire, applied and verified while the controller keeps
+// the old value).
+func TestFBDPlanRefusesAChangedCallLiteral(t *testing.T) {
+	upload := fbdUpload(t, callSrc)
+	if e, err := planFBD(callSrc, fbdWopts(), upload); err != nil || len(e.diffs) > 0 {
+		t.Fatalf("unchanged: err=%v diffs=%v", err, e.diffs)
+	}
+	for _, c := range []struct{ name, from, to, want string }{
+		{"timer PT", "PT := T#2S", "PT := T#9S", "Dly.PRE: 2000 on the controller, 9000 in the project. To keep the controller's value, put PT := T#2S on the call in the source"},
+		{"function input", "ADD(A, 5.0)", "ADD(A, 7.0)", "SourceB: 5.0 on the controller, 7.0 in the project. To keep the controller's value, put IN2 := 5.0 on the call in the source"},
+		{"with a rewire", "ADD(A, 5.0)", "ADD(B, 7.0)", "SourceB: 5.0 on the controller, 7.0 in the project"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := planFBD(strings.Replace(callSrc, c.from, c.to, 1), fbdWopts(), upload)
+			var nd *NeedsDownloadError
+			if !errors.As(err, &nd) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err %v\nwant a NeedsDownloadError saying %q", err, c.want)
+			}
+		})
+	}
 }

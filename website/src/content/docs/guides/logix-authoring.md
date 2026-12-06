@@ -523,9 +523,13 @@ and build it, and then:
   controller (the controller's own tag list decides, so it goes back as
   program tag `PumpOff`); when it names a tag the controller does not
   have in that scope and type, a block the edit adds included, or an
-  alias tag; and when a stored setting the source states
+  alias tag; when it names a controller tag its program also has as a
+  tag of its own (Logix would bind the program's); when a block it adds
+  would use the backing tag of a block in another routine; when it draws
+  nothing; and when a stored setting the source states
   (`t : TON := (PT := T#2S)`, an Add-On Instruction instance's
-  initializer) differs from the controller's. A setting on a pin a wire
+  initializer, or a literal on a call's pin: `t(IN := x, PT := T#2S)`,
+  `ADD(a, 5.0)`) differs from the controller's. A setting on a pin a wire
   drives is the wire's, not a setting. After the import the routine is
   read back and compared sheet by sheet. A build or `--download` of an
   FBD program is refused: that is not in the subset yet, so a refusal's
