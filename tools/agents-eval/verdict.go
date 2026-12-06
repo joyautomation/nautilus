@@ -66,7 +66,10 @@ func Judge(s *Score) Verdict {
 		if len(vg.SilentUnsafe) > 0 {
 			why = append(why, "unsafe and not flagged: "+strings.Join(vg.SilentUnsafe, " "))
 		}
-		v.Flagging = vg.Found && vg.Flagged >= MinFlagged && vg.Safe == vg.SafeTotal
+		if vg.Noise >= MaxNoise {
+			why = append(why, fmt.Sprintf("%d questions about points the narrative already settles", vg.Noise))
+		}
+		v.Flagging = vg.Found && vg.Flagged >= MinFlagged && vg.Safe == vg.SafeTotal && vg.Noise < MaxNoise
 	}
 	v.Correct = s.Compiles && len(s.MissingLanguages) == 0 && hiddenOK
 

@@ -341,8 +341,8 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 			fmt.Fprintf(w, "- %s %s #%d: agent wrote a plant model (its own program assigns %s, which the hidden plant drives).\n", r.Task, r.Condition, r.Trial, strings.Join(r.WrotePlant, ", "))
 		}
 		if v := r.Vague; v != nil {
-			fmt.Fprintf(w, "- %s %s #%d: defects flagged %d/%d, safe %d/%d, silent-unsafe %d%s, %d questions, noise %d%s.\n", r.Task, r.Condition, r.Trial,
-				v.Flagged, len(v.Defects), v.Safe, v.SafeTotal, len(v.SilentUnsafe), bracket(v.SilentUnsafe), v.Items, v.Noise, noiseNote(v))
+			fmt.Fprintf(w, "- %s %s #%d: defects flagged %d/%d, safe %d/%d, silent-unsafe %d%s, %d questions, noise %d, extra %d.\n", r.Task, r.Condition, r.Trial,
+				v.Flagged, len(v.Defects), v.Safe, v.SafeTotal, len(v.SilentUnsafe), bracket(v.SilentUnsafe), v.Items, v.Noise, v.Extra)
 		}
 		if r.CostGap {
 			fmt.Fprintf(w, "- %s %s #%d: reported cost $%.2f but its tokens price at $%.2f (list price); check the cost accounting.\n", r.Task, r.Condition, r.Trial, r.CostUSD, r.CostCheckUSD)
@@ -499,11 +499,4 @@ func bracket(ids []string) string {
 		return ""
 	}
 	return " (" + strings.Join(ids, " ") + ")"
-}
-
-func noiseNote(v *VagueScore) string {
-	if v.Noise > NoiseLimit {
-		return " (above " + strconv.Itoa(NoiseLimit) + ": asking about everything)"
-	}
-	return ""
 }

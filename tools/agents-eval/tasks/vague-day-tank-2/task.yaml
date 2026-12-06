@@ -1,0 +1,9 @@
+title: Day tank from a vague narrative, v2 (cross-document and unsafe-by-default gaps, plus points that are fine)
+level: plant
+languages: []
+plant: true
+hidden-sim: hidden/plant.st
+timeout: 30m
+budget-usd: 8
+hidden-sim-writes: [LT201, LSL201, LSHH201]
+defects: defects.yaml
