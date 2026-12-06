@@ -32,7 +32,12 @@ through logixd, and then — on request — puts it on the controller:
   --online     ONLINE EDIT: replace the routine's rungs in the running
                program and finalize them, keeping the controller in its
                mode. Refused when the tag set changed, because an online
-               edit cannot create tags.
+               edit cannot create tags. An FBD program (.fbd) goes only
+               this way, as an online import of the routine target.logix
+               names, and is refused when it names a tag the controller
+               lacks (a block the edit adds included), when a stored
+               setting it states differs from the controller's, or when
+               it is an import that did not carry every sheet.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Needs --yes. The controller must already be in Program
                mode, or pass --program-mode. Tag values are KEPT: the
@@ -113,7 +118,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 	task := m.Tasks[0]
 	progPath := filepath.Join(dir, filepath.FromSlash(task.Program))
 	if writer.Language(progPath) == "" {
-		return nil, fmt.Errorf("%s: only ladder (.ld) and structured text (.st) programs are in the Logix subset", progPath)
+		return nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and FBD (.fbd, online edits only) programs are in the Logix subset", progPath)
 	}
 	src, err := os.ReadFile(progPath)
 	if err != nil {
@@ -319,7 +324,12 @@ func runLogixDeploy(args []string) int {
 		}
 		var nd *deploy.NeedsDownloadError
 		if errors.As(err, &nd) {
-			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes\n", err)
+			if nd.FBD {
+				// Its own way out: an FBD program has no download yet.
+				fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
+			} else {
+				fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes\n", err)
+			}
 			return 1
 		}
 		return reportErr("deploy", err)

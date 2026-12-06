@@ -78,6 +78,18 @@ type fbdTag struct {
 	aoi            []aoiMember // an Add-On Instruction instance's (aoidata.go)
 	value          string      // a scalar's initial value, Logix-spelled ("" none)
 	dim            int         // an array's element count (0 a scalar)
+	// set is what the source's initializer (or a global instance's
+	// manifest init:) states, member by member: the stored settings an
+	// online edit cannot change (WriteFBDOnline).
+	set []fbdSetting
+}
+
+// fbdSetting is one stored setting the source states: the backing tag's
+// or Add-On Instruction parameter's member, the name the source gives it,
+// and its value in the Decorated spelling.
+type fbdSetting struct {
+	member, pin, value string
+	time               bool // the source's value is a TIME (milliseconds in the data)
 }
 
 type fbdMember struct{ name, typ, value string }
@@ -350,7 +362,7 @@ func (w *fbdWriter) declare() {
 		}
 		if logix, d, ok := fbdmap.ForIEC(fbType(typ)); ok && d.Stateful {
 			t := w.addTag(v.Name, fbdmap.Backing[logix], scope)
-			t.data = w.instanceData(v, logix, d)
+			t.data, t.set = w.instanceData(v, logix, d)
 			continue
 		}
 		if t, known := w.fbTypes[typ]; known && !t.User {
@@ -400,7 +412,9 @@ func (w *fbdWriter) declare() {
 					w.diagRule(ruleInit, v.Line, "%s: %v", v.Name, err)
 					continue
 				}
-				w.addTag(v.Name, strings.TrimSpace(v.Type), scope).aoi = data
+				t := w.addTag(v.Name, strings.TrimSpace(v.Type), scope)
+				t.aoi = data
+				t.set = aoiSettings(data, init, scope == "" && strings.EqualFold(v.Section, "VAR_EXTERNAL"), v.Name, w.opts.Inits)
 				continue
 			}
 			// A structure: the controller has its type; a context tag
@@ -475,16 +489,17 @@ func setMember(ms []fbdMember, name, value string) bool {
 
 // instanceData is an instance's backing tag Data: Studio's values, its
 // initializer's members over them.
-func (w *fbdWriter) instanceData(v fbd.VarDecl, logix string, d fbdmap.Instr) []fbdMember {
+func (w *fbdWriter) instanceData(v fbd.VarDecl, logix string, d fbdmap.Instr) ([]fbdMember, []fbdSetting) {
 	ms := members(fbdmap.Backing[logix])
 	init := strings.TrimSpace(v.Init)
 	if init == "" {
-		return ms
+		return ms, nil
 	}
 	if !strings.HasPrefix(init, "(") || !strings.HasSuffix(init, ")") {
 		w.diag(v.Line, "%s: initial value %q is not a (Name := value) list", v.Name, init)
-		return ms
+		return ms, nil
 	}
+	var set []fbdSetting
 	for _, item := range splitTop(init[1 : len(init)-1]) {
 		k, val, ok := strings.Cut(item, ":=")
 		if !ok {
@@ -510,8 +525,10 @@ func (w *fbdWriter) instanceData(v fbd.VarDecl, logix string, d fbdmap.Instr) []
 			continue
 		}
 		setMember(ms, pin, lit)
+		_, isTime := parseTime(val)
+		set = append(set, fbdSetting{member: pin, pin: k, value: lit, time: isTime})
 	}
-	return ms
+	return ms, set
 }
 
 // dataLiteral is a nautilus literal in the Decorated spelling of a pin
@@ -1552,7 +1569,7 @@ func (w *fbdWriter) emit(b *strings.Builder) {
 
 // emitTags writes the context tags of one scope, a backing tag with its
 // Decorated Data.
-func (w *fbdWriter) emitTags(b *strings.Builder, scope string) {
+func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 	var list []*fbdTag
 	for _, k := range w.tagOrder {
 		if t := w.tags[k]; t.scope == scope {
@@ -1568,6 +1585,20 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string) {
 	}
 	wr(`<Tags Use="Context">`)
 	for _, t := range list {
+		if online {
+			// An online edit never writes a value (logix/deploy): each
+			// tag as a name and a shape, which Studio takes for a tag it
+			// has.
+			dims, radix := "", ""
+			if t.dim > 0 {
+				dims = fmt.Sprintf(` Dimensions="%d"`, t.dim)
+			}
+			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
+				radix = fmt.Sprintf(` Radix="%s"`, radixOrDecimal(t.dataType))
+			}
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s"%s%s Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), dims, radix)
+			continue
+		}
 		if t.value != "" {
 			radix := radixOrDecimal(t.dataType)
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType), radix)
@@ -1621,6 +1652,12 @@ func writeFBDRoutine(src string, opts Options) ([]byte, []Diag, error) {
 		sort.SliceStable(w.diags, func(i, j int) bool { return w.diags[i].Line < w.diags[j].Line })
 		return nil, w.diags, nil
 	}
+	return w.routine(false), nil, nil
+}
+
+// routine is the Routine-target partial export of the lowered routine;
+// online, every context tag without its data.
+func (w *fbdWriter) routine(online bool) []byte {
 	o := w.opts
 	var b strings.Builder
 	wr := func(format string, a ...any) {
@@ -1646,10 +1683,10 @@ func writeFBDRoutine(src string, opts Options) ([]byte, []Diag, error) {
 		wr(`<DataType Name="%s" Family="NoFamily" Class="ProductDefined"/>`, dt)
 	}
 	wr(`</DataTypes>`)
-	w.emitTags(&b, "")
+	w.emitTags(&b, "", online)
 	wr(`<Programs Use="Context">`)
 	wr(`<Program Use="Context" Name="%s">`, attr(o.Program))
-	w.emitTags(&b, o.Program)
+	w.emitTags(&b, o.Program, online)
 	wr(`<Routines Use="Context">`)
 	wr(`<Routine Use="Target" Name="%s" Type="FBD">`, attr(o.Routine))
 	w.emit(&b)
@@ -1659,5 +1696,5 @@ func writeFBDRoutine(src string, opts Options) ([]byte, []Diag, error) {
 	wr(`</Programs>`)
 	wr(`</Controller>`)
 	wr(`</RSLogix5000Content>`)
-	return []byte(b.String()), nil, nil
+	return []byte(b.String())
 }

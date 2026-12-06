@@ -137,3 +137,43 @@ func TestLogixModeTakesTheProjectDirectory(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 }
+
+// An online edit a download would clear names the way out, and for an FBD
+// program that is not --download: a download of one is refused too
+// (deploy.FBDOnlineOnlyError), so the hint would only lead to a second
+// refusal.
+func TestLogixDeployNeedsDownloadWayOut(t *testing.T) {
+	for _, c := range []struct {
+		name, file, src, want, never string
+	}{
+		{"ladder", "Fill.ld", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nLD\n  RUNG r X ( Y )\nEND_LD\nEND_PROGRAM\n",
+			"use --download --yes", "not in the Logix subset yet"},
+		{"FBD", "Fill.fbd", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nFBD\n  NETWORK\n  Y := X\nEND_FBD\nEND_PROGRAM\n",
+			"a download of an FBD program is not in the Logix subset yet", "--download"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			// The controller runs a project without this program.
+			f.controllerL5X = uploadedL5X
+			dir := writeFiles(t, map[string]string{
+				"nautilus.yaml": "name: line\ntasks:\n  - program: " + c.file + "\n    scan: 100ms\ntarget:\n  logix:\n    controller: Line\n    agent: " + url +
+					"\n    comm-path: AB_ETH-1\\192.0.2.10\n    program: Fill\n    routine: Main\n",
+				c.file: c.src,
+			})
+			var code int
+			out := captureStdout(t, func() int {
+				var errOut string
+				errOut, code = captureStderr(t, func() int { return runLogixDeploy([]string{"--agent", url, "--online", dir}) })
+				t.Log(errOut)
+				if !strings.Contains(errOut, c.want) || strings.Contains(errOut, c.never) {
+					t.Errorf("stderr wants %q, never %q:\n%s", c.want, c.never, errOut)
+				}
+				return code
+			})
+			if code != 1 {
+				t.Errorf("exit %d\n%s", code, out)
+			}
+		})
+	}
+}

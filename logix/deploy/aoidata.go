@@ -147,16 +147,20 @@ var (
 
 // onlinePartial is what an online edit sends: ladder as a rung import,
 // an ST routine as a whole-routine import (which the SDK also takes
-// online). Both paths, Session.Edit and Run in Online mode, build it here
+// online), an FBD routine as one too (fbd.go). Both paths, Session.Edit
+// and Run in Online mode, build it here
 // and put it through checkOnlineData; a test swaps it for one that
 // carries data.
 var onlinePartial = func(language, src string, o writer.Options) ([]byte, error) {
 	var p []byte
 	var diags []writer.Diag
 	var err error
-	if language == "st" {
+	switch language {
+	case "st":
 		p, diags, err = writer.WriteRoutine("program.st", src, o)
-	} else {
+	case "fbd":
+		p, _, diags, err = writer.WriteFBDOnline(src, o)
+	default:
 		p, diags, err = writer.WriteRungs(src, o)
 	}
 	if err != nil {

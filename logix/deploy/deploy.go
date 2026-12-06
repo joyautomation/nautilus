@@ -182,9 +182,24 @@ type NeedsDownloadError struct {
 	// Values are the code values the controller does not hold, one
 	// sentence each (codevalues.go).
 	Values []string
+	// FBD says the program is FBD, which has no download in the Logix
+	// subset yet (FBDOnlineOnlyError): the error says so, and a caller
+	// must not offer a download as the way out.
+	FBD bool
 }
 
+// fbdNoDownload ends an FBD program's NeedsDownloadError.
+const fbdNoDownload = "but a download of an FBD program is not in the Logix subset yet: change the program to fit what the controller runs (its tags, its stored settings, its routine)"
+
 func (e *NeedsDownloadError) Error() string {
+	msg := e.message()
+	if e.FBD {
+		msg += "; " + fbdNoDownload
+	}
+	return msg
+}
+
+func (e *NeedsDownloadError) message() string {
 	if e.RoutineMissing {
 		return "the controller does not run this program's routine yet: a download is needed"
 	}
@@ -309,6 +324,12 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 				rep.Warnings = append(rep.Warnings, w)
 			}
 		},
+	}
+	if t.Language == "fbd" {
+		if o.Mode != Online {
+			return done(&FBDOnlineOnlyError{Mode: o.Mode})
+		}
+		return runFBDOnline(ctx, src, o, wopts, rep, done)
 	}
 	full, diags, err := t.write(src, wopts)
 	if err != nil {

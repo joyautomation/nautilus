@@ -423,9 +423,10 @@ chip or laying the diagram out again never changes which is which;
 renaming or deleting the block it feeds carries the list along. A routine
 imported before the list existed keeps the IRefs it was drawn with: its
 first edit writes the list from them. On
-a running controller, a routine edit leaves an existing block's data as it
-is: a changed setting takes effect at the next download, and a new block
-starts at its initializer. `naut check --target logix` runs the same rules,
+a running controller, a routine edit never writes a block's data: a
+setting the source changed is refused, naming the controller's value and
+the project's, and so is a block the edit adds, whose backing tag would
+be a new tag (see `--online` [below](#the-loop)). `naut check --target logix` runs the same rules,
 and refuses by name what Logix FBD computes another way or has no form
 for: a block it has none of (LIMIT, ABS, TOF), an integer into a compare
 or math block (Logix computes those in REAL: write `DINT_TO_REAL(x)`, and
@@ -513,6 +514,26 @@ and build it, and then:
   tuned from an HMI: the refusal names both values, and you either put
   the controller's value in the source or download. (A preset in ST, or
   one from a variable, is in the logic and goes online as usual.)
+  An FBD program goes this way only, as an online import of its routine
+  (`target.logix` names the `program:` and `routine:`). Beyond the above,
+  it is refused, with nothing sent, when the program is an import that
+  did not carry every sheet (its header says NOT deployable: the edit
+  would delete the sheets kept as comments); when a name the import gave
+  a program tag (`MainProgram_PumpOff`) is not exactly one tag on the
+  controller (the controller's own tag list decides, so it goes back as
+  program tag `PumpOff`); when it names a tag the controller does not
+  have in that scope and type, a block the edit adds included, or an
+  alias tag; and when a stored setting the source states
+  (`t : TON := (PT := T#2S)`, an Add-On Instruction instance's
+  initializer) differs from the controller's. A setting on a pin a wire
+  drives is the wire's, not a setting. After the import the routine is
+  read back and compared sheet by sheet. A build or `--download` of an
+  FBD program is refused: that is not in the subset yet, so a refusal's
+  way out is to change the program to fit what the controller runs.
+  Before the import, the edit warns of each timer it wires back in whose
+  tag says it was timing when last scanned (`TT` set): on its first scan
+  the timer adds all the time since then to `ACC`, so it may be done at
+  once and fire what it drives.
 - with `--download --yes`, downloads the project. **That stops the
   controller.** The controller must be in Program mode already, or pass
   `--program-mode`. Tag values are kept (below); `--reset-values` starts

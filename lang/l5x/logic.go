@@ -25,6 +25,18 @@ type RoutineLogic struct {
 	Type  string
 	Rungs []Rung // RLL: Text and Comment are compared
 	Text  string // ST
+	// FBD is an FBD routine's sheets, elements and wires (fbdlogic.go),
+	// without Studio's IDs and element order.
+	FBD string
+}
+
+// routineLogic is one routine's logic view.
+func routineLogic(r *Routine) *RoutineLogic {
+	l := &RoutineLogic{Type: r.Type, Rungs: r.Rungs, Text: r.Text}
+	if isFBDBody(r) {
+		l.FBD = fbdLogic(r)
+	}
+	return l
 }
 
 // LogicOf extracts the logic-only view.
@@ -53,7 +65,7 @@ func LogicOf(f *File) *Logic {
 			addTag(p.Name, t)
 		}
 		for _, r := range p.Routines {
-			l.Routines[p.Name+"/"+r.Name] = &RoutineLogic{Type: r.Type, Rungs: r.Rungs, Text: r.Text}
+			l.Routines[p.Name+"/"+r.Name] = routineLogic(r)
 		}
 	}
 	// An Add-On Instruction is logic too: its interface as "tags" under
@@ -72,7 +84,7 @@ func LogicOf(f *File) *Logic {
 			addTag("AOI:"+a.Name, t)
 		}
 		for _, r := range a.Routines {
-			l.Routines["AOI:"+a.Name+"/"+r.Name] = &RoutineLogic{Type: r.Type, Rungs: r.Rungs, Text: r.Text}
+			l.Routines["AOI:"+a.Name+"/"+r.Name] = routineLogic(r)
 		}
 	}
 	return l
@@ -124,6 +136,9 @@ func LogicDiff(a, b *Logic) []string {
 		}
 		if ar.Text != br.Text {
 			out = append(out, fmt.Sprintf("routine %s: ST body differs", k))
+		}
+		if ar.FBD != br.FBD {
+			out = append(out, fbdDiff(k, ar.FBD, br.FBD)...)
 		}
 		n := len(ar.Rungs)
 		if len(br.Rungs) != n {

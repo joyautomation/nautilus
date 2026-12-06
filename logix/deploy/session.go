@@ -146,7 +146,11 @@ func (s *Session) open(ctx context.Context) error {
 			}
 		}
 	}
-	s.log("session open and online to %s in %s (%d rungs in %s/%s)", s.t.CommPath, time.Since(t0).Round(time.Millisecond), len(s.rungs), s.prog, s.rout)
+	if s.t.Language == "fbd" {
+		s.log("session open and online to %s in %s (FBD routine %s/%s)", s.t.CommPath, time.Since(t0).Round(time.Millisecond), s.prog, s.rout)
+	} else {
+		s.log("session open and online to %s in %s (%d rungs in %s/%s)", s.t.CommPath, time.Since(t0).Round(time.Millisecond), len(s.rungs), s.prog, s.rout)
+	}
 	return nil
 }
 
@@ -235,6 +239,9 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 				rep.Warnings = append(rep.Warnings, w)
 			}
 		},
+	}
+	if s.t.Language == "fbd" {
+		return s.editFBD(ctx, src, wopts, reopened, rep, started, done)
 	}
 	full, diags, err := s.t.write(src, wopts)
 	if err != nil {

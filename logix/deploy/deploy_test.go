@@ -30,7 +30,10 @@ type fakeAgent struct {
 	imports []map[string]any
 	// routineImports records whole-routine online imports (ST).
 	routineImports []map[string]any
-	mode           string
+	// routineKeeps makes a routine import leave the controller as it was,
+	// so the verify after it finds it different.
+	routineKeeps bool
+	mode         string
 	// startState makes a download refuse unless it switches to Program
 	// mode, as the SDK does with a controller in Run.
 	startState bool
@@ -179,6 +182,10 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"mode": f.mode})
 	case strings.HasSuffix(r.URL.Path, "/partial-import-with-target"):
 		f.routineImports = append(f.routineImports, body)
+		if f.routineKeeps {
+			ok(map[string]any{})
+			return
+		}
 		file := body["file"].(string)
 		f.running = f.files[file]
 		if full, ok := f.files[strings.TrimSuffix(file, ".routine.L5X")+".L5X"]; ok {

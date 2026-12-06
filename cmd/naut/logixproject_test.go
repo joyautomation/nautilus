@@ -274,7 +274,7 @@ func TestLogixTargetRefusesSFCAndASecondTask(t *testing.T) {
 			"seq.sfc":       seqSFC,
 		})
 		out, code := captureStderr(t, func() int { return runLogixDeploy([]string{"--agent", "http://127.0.0.1:1", dir}) })
-		if code != 2 || !strings.Contains(out, "only ladder (.ld) and structured text (.st) programs are in the Logix subset") {
+		if code != 2 || !strings.Contains(out, "only ladder (.ld), structured text (.st) and FBD (.fbd, online edits only) programs are in the Logix subset") {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})
