@@ -17,7 +17,7 @@ func TestLiftStationRequirementsAllCovered(t *testing.T) {
 	if want := "requirements: 23, 16 leaves: 16 passed\n"; !strings.Contains(out, want) {
 		t.Errorf("want %q in:\n%s", want, reqTail(out))
 	}
-	cout, cerr, ccode := captureOutErr(t, func() int { return runCheck([]string{dir}) })
+	cout, cerr, ccode := captureOutErr(t, func() int { return runCheck([]string{"-render=false", dir}) })
 	if ccode != 0 {
 		t.Fatalf("naut check exit %d\n%s%s", ccode, cout, cerr)
 	}

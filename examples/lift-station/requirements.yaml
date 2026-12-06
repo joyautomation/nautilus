@@ -48,7 +48,7 @@ requirements:
   - id: R2.1
     title: Fail-to-run failover
     text: |
-      A pump called to run that does not confirm it is running within 5 s
+      A pump called to run that does not confirm it is running within its fail-to-run delay
       raises its fail-to-run alarm, and the standby pump takes the call.
     equipment: [P101, P102]
     tags: [P101_FailToRun, P102_FailToRun, ResetFaults]
