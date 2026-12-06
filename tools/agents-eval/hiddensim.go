@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -126,4 +128,56 @@ func setRoles(root *yaml.Node, names []string) {
 			}
 		}
 	}
+}
+
+// agentWritesPlantTags returns the tags in task.HiddenSimWrites that a
+// structured-text program of the agent's own tasks assigns (`TAG :=` at the
+// start of a statement). The overlay drops the agent's task named plant, so
+// that one does not count; any other task writing them is a model of the
+// tank that fights the hidden one.
+func agentWritesPlantTags(dir string, task *Task) []string {
+	if task.HiddenSim == "" || len(task.HiddenSimWrites) == 0 {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	if err != nil {
+		return nil
+	}
+	var m struct {
+		Tasks []yaml.Node `yaml:"tasks"`
+	}
+	if yaml.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	found := map[string]bool{}
+	for i := range m.Tasks {
+		t := &m.Tasks[i]
+		if taskIsNamed(t, hiddenSimName) {
+			continue
+		}
+		var prog string
+		for j := 0; j+1 < len(t.Content); j += 2 {
+			if t.Content[j].Value == "program" {
+				prog = t.Content[j+1].Value
+			}
+		}
+		if !strings.EqualFold(filepath.Ext(prog), ".st") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(dir, prog))
+		if err != nil {
+			continue
+		}
+		for _, tag := range task.HiddenSimWrites {
+			if regexp.MustCompile(`(?im)(^|[;\s])` + regexp.QuoteMeta(tag) + `\s*:=`).Match(src) {
+				found[tag] = true
+			}
+		}
+	}
+	var out []string
+	for tag := range found {
+		out = append(out, tag)
+	}
+	sort.Strings(out)
+	return out
 }

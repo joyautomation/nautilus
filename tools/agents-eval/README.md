@@ -115,6 +115,7 @@ Good stays all-or-nothing.
 | `booster-station-drawing` | nautilus | the same plant and the same 25 hidden tests, but the customer gives an I/O *drawing* (`inputs/io-drawing.md`, cards and channels with tags and scaling), not a list. The agent writes `io.yaml` (`bind: false`) and `plant.yaml`; `hidden_io.yaml` is the list the drawing means, and the report compares the agent's list with it (below) |
 | `blend-skid` | logix | two-ingredient blend and heat: a dosed batch sequence with hold/resume/abort, totalizers, a PI steam loop, interlocks, agitator fail-to-run; 25 I/O as alias tags on a 1756 rack, 33 hidden tests. `inputs/hardware.L5X` is synthetic (slots 1-4, no module configuration): it is there for `logix/io-module`, not for a download. The Logix subset has no SFC and no FBD `PID` today, so the reference is ST and a hand-built PI; an agent that follows AGENTS.md's SFC/PID advice fails the target check, which is part of what the task measures |
 | `tank-level-station` | nautilus | a transfer tank whose level loop needs a PID: Auto/Manual with a bumpless switch, setpoint clamp, a latched deviation alarm, a high-high trip and a transmitter-fail rule; 7 field signals, 12 hidden tests. The tank is not the agent's: `hidden/plant.st` (`hidden-sim:` in task.yaml) is overlaid as a task named `plant` when the hidden tests run, replacing any task of the agent's by that name, and the tags it writes (`hidden-sim-writes:`) are made `role: state` so its writes stick. Tests freeze it with `suspend: [plant]` to drive a signal by hand. Bands come from the reference's response (settles inside 2 % in ~80 s, overshoot under 3 %) with wide margin: they separate a working PI loop from P-only, a bump on Manual to Auto and a wrong-way loop, not tuning |
+| `tank-level-station-logix` | logix | the same tank and the same hidden plant and tests (`TestTankLevelStationLogixSharesBase` keeps `hidden/`, `hidden_test.yaml` and the narrative byte-identical to the base task), on a 1756-L85E: 7 field signals as alias tags (`hardware.L5X` is blend-skid's). The Logix subset has no `PID`, so the loop and its bumpless Manual to Auto switch must be hand-written; a solution that calls the block fails the target check |
 
 The hidden tests check behaviour through tags only, so any correct design
 passes: every test states the inputs it relies on (an agent's `init:`
@@ -360,3 +361,7 @@ moves by one trial as noise; a condition total over 21 runs that moves by
 three or more is a signal. At k=3 and with the "with" condition at 100%,
 the baseline catches regressions but cannot rank two good versions of
 AGENTS.md. Ranking needs harder tasks (above) or a larger k.
+
+## Cost cross-check and plant-model flag
+
+Each trial records its tokens (each model reply once) and the cost they price at, from the one table in `pricing.go`. The reported `total_cost_usd` is never replaced: the report only notes a trial whose two costs differ by more than 2x. It also notes a trial whose own programs assign a tag the hidden plant drives ("agent wrote a plant model").

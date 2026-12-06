@@ -1,0 +1,168 @@
+# Hidden acceptance tests for tank-level-station. The agent never sees this
+# file. Each test name starts with the narrative's requirement ID. The plant
+# (hidden/plant.st, a task named `plant`) moves LT101 and LSHH101 from the
+# valve and FIT102; a test that drives those two itself freezes it with
+# `suspend: [plant]`. All times are the test's virtual time. The loop tests
+# assert a band and a direction, never tuning: the reference settles inside
+# +-2 % in about 80 s from a 40 % step and overshoots by under 3 %; the bands
+# below give a working PI loop more than twice that room.
+tolerance: 0.5
+
+tests:
+  - name: R1.1 R1.2 from an emptier tank the level reaches the setpoint and stays
+    # &run: Auto, the tank at 20 %, the outlet drawing 40 %, so the valve must
+    # settle at 40 % to hold the level.
+    given: &run { AutoSel: true, AlarmReset: false, LT101: 20.0, FIT102: 40.0, LSHH101: false }
+    steps:
+      - advance: 100s
+        always:
+          - LCV101_Out >= 0.0 AND LCV101_Out <= 100.0
+          - LT101 < 72.0
+      - advance: 20s
+        always:
+          - LT101 > 58.0 AND LT101 < 62.0
+          - LCV101_Out >= 0.0 AND LCV101_Out <= 100.0
+
+  - name: R1.2 after the outlet demand rises the level returns to the setpoint
+    steps:
+      - given: { <<: *run, LT101: 60.0, FIT102: 20.0 }
+        advance: 60s
+      - given: { FIT102: 60.0 }
+        advance: 100s
+        always:
+          - LT101 > 40.0
+      - advance: 20s
+        always:
+          - LT101 > 58.0 AND LT101 < 62.0
+
+  - name: R1.2 a lower setpoint is followed
+    steps:
+      - given: { <<: *run, LT101: 60.0, FIT102: 30.0, LevelSP: 40.0 }
+        advance: 110s
+      - advance: 20s
+        always:
+          - LT101 > 38.0 AND LT101 < 42.0
+
+  - name: R2 in Manual the valve follows ManOut, limited to 0-100
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: false, LT101: 50.0, FIT102: 0.0, ManOut: 35.0 }
+        advance: 2s
+        expect: { LCV101_Out: { near: 35.0 } }
+      - given: { ManOut: 150.0 }
+        advance: 2s
+        expect: { LCV101_Out: { near: 100.0 } }
+      - given: { ManOut: -10.0 }
+        advance: 2s
+        expect: { LCV101_Out: { near: 0.0 } }
+
+  - name: R3.1 switching Manual to Auto does not bump the valve
+    suspend: [plant]
+    steps:
+      # Manual at 40 % with the level 5 % under setpoint: a loop that starts
+      # fresh in Auto would jump to its P term (10 %) or to 0.
+      - given: { AutoSel: false, LT101: 55.0, FIT102: 0.0, ManOut: 40.0 }
+        advance: 3s
+        expect: { LCV101_Out: { near: 40.0 } }
+      - given: { AutoSel: true }
+        advance: 1s
+        always:
+          - LCV101_Out > 36.0 AND LCV101_Out < 46.0
+
+  - name: R3.1 after the switch the loop takes over in the right direction
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: false, LT101: 55.0, FIT102: 0.0, ManOut: 40.0 }
+        advance: 3s
+      - given: { AutoSel: true }
+        advance: 10s
+        expect:
+          - LCV101_Out > 40.0
+
+  - name: R7 the setpoint is limited to 10-90
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: false, LT101: 50.0, LevelSP: 95.0 }
+        advance: 1s
+        expect: { LevelSP_Eff: { near: 90.0 } }
+      - given: { LevelSP: 5.0 }
+        advance: 1s
+        expect: { LevelSP_Eff: { near: 10.0 } }
+      - given: { LevelSP: 55.0 }
+        advance: 1s
+        expect: { LevelSP_Eff: { near: 55.0 } }
+
+  - name: R4 R8 the deviation alarm waits 10 s, latches and needs a reset inside the band
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: true, AlarmReset: false, LT101: 40.0, FIT102: 0.0, LSHH101: false }
+        advance: 9s
+        expect: { LevelDevAlm: false, XA101: false }
+      - advance: 2s
+        expect: { LevelDevAlm: true, XA101: true }
+      - given: { AlarmReset: true }
+        advance: 500ms
+        expect: { LevelDevAlm: true }          # a reset outside the band does nothing
+      - given: { AlarmReset: false, LT101: 60.0 }
+        advance: 2s
+        expect: { LevelDevAlm: true }          # latched after the level returns
+      - given: { AlarmReset: true }
+        advance: 500ms
+        expect: { LevelDevAlm: false, XA101: false }
+
+  - name: R4 a level inside the band for most of the time does not alarm
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: true, AlarmReset: false, LT101: 40.0, FIT102: 0.0, LSHH101: false }
+        advance: 6s
+      - given: { LT101: 62.0 }              # back inside the 5 % band
+        advance: 6s
+      - given: { LT101: 40.0 }              # the 10 s count starts again
+        advance: 6s
+        expect: { LevelDevAlm: false }
+
+  - name: R4 in Manual there is no deviation alarm
+    suspend: [plant]
+    given: { AutoSel: false, ManOut: 20.0, AlarmReset: false, LT101: 40.0, FIT102: 0.0, LSHH101: false }
+    advance: 15s
+    expect: { LevelDevAlm: false }
+
+  - name: R5 R8 high-high closes the valve in any mode and latches until reset
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: false, ManOut: 50.0, AlarmReset: false, LT101: 90.0, FIT102: 0.0, LSHH101: false }
+        advance: 2s
+        expect: { LCV101_Out: { near: 50.0 }, HiHiTrip: false }
+      - given: { LSHH101: true }
+        advance: 1s
+        expect: { LCV101_Out: { near: 0.0 }, HiHiTrip: true, XA101: true }
+      - given: { AutoSel: true }
+        advance: 1s
+        expect: { LCV101_Out: { near: 0.0 } }
+      - given: { LSHH101: false, LT101: 60.0 }
+        advance: 2s
+        expect: { HiHiTrip: true, LCV101_Out: { near: 0.0 } }    # still latched
+      - given: { AlarmReset: true }
+        advance: 500ms
+        expect: { HiHiTrip: false }
+      - given: { AlarmReset: false }
+        advance: 2s
+        expect: { XA101: false }
+
+  - name: R6 R8 a failed transmitter closes the valve and clears when the signal returns
+    suspend: [plant]
+    steps:
+      - given: { AutoSel: false, ManOut: 50.0, AlarmReset: false, LT101: 50.0, FIT102: 0.0, LSHH101: false }
+        advance: 2s
+        expect: { LCV101_Out: { near: 50.0 }, LT101_Fail: false }
+      - given: { LT101: -5.0 }
+        advance: 1s
+        expect: { LT101_Fail: true, LCV101_Out: { near: 0.0 }, XA101: true }
+      - given: { AutoSel: true }
+        advance: 1s
+        expect: { LCV101_Out: { near: 0.0 } }
+      - given: { LT101: 50.0 }
+        advance: 3s
+        expect: { LT101_Fail: false, XA101: false }
+      # The valve is not asserted here: the loop's integral may have wound
+      # down while the signal was bad, so how soon it reopens is tuning.

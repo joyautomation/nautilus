@@ -1,0 +1,8 @@
+Tag,Description,Equipment,Signal,Type,Range,Units,Module,Channel,Address,Notes
+LT101,Tank level,TK-1,AI,REAL,0-100,%,Local:3 (1756-IF8),0,Local:3:I.Ch0Data,4-20 mA; card scales to %; a broken wire reads below -2 %
+FIT102,Outlet flow demand,TK-1,AI,REAL,0-100,%,Local:3 (1756-IF8),1,Local:3:I.Ch1Data,4-20 mA; card scales to % of full outlet flow
+LSHH101,Tank high-high level switch,TK-1,DI,BOOL,,,Local:1 (1756-IB16),0,Local:1:I.Data.0,TRUE when the level is at or above 95 %
+AutoSel,Panel selector in Auto,TK-1,DI,BOOL,,,Local:1 (1756-IB16),1,Local:1:I.Data.1,TRUE = Auto; FALSE = Manual
+AlarmReset,Alarm reset push button,TK-1,DI,BOOL,,,Local:1 (1756-IB16),2,Local:1:I.Data.2,Momentary
+LCV101_Out,Inlet control valve position,TK-1,AO,REAL,0-100,%,Local:4 (1756-OF8),0,Local:4:O.Ch0Data,4-20 mA; 100 % = fully open; more opening fills the tank
+XA101,Alarm beacon,TK-1,DO,BOOL,,,Local:2 (1756-OB16E),0,Local:2:O.Data.0,On while any alarm is active

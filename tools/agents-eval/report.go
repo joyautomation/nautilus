@@ -31,12 +31,20 @@ type Row struct {
 	AgentTests   int                  `json:"agentTestFiles"`
 	Turns        int                  `json:"turns"`
 	CostUSD      float64              `json:"costUsd"`
-	DurationSec  float64              `json:"durationSec"`
-	CheckRuns    int                  `json:"checkRuns"`
-	TestRuns     int                  `json:"testRuns"`
-	ReadAgentsMd bool                 `json:"readAgentsMd"`
-	TimedOut     bool                 `json:"timedOut,omitempty"`
-	Error        string               `json:"error,omitempty"`
+	// CostCheckUSD is the cost recomputed from the transcript's tokens at
+	// list price (0: model not in the table); CostGap marks a trial where it
+	// and CostUSD differ by more than 2x either way.
+	CostCheckUSD float64 `json:"costCheckUsd,omitempty"`
+	CostGap      bool    `json:"costGap,omitempty"`
+	OutTokens    int64   `json:"outputTokens,omitempty"`
+	// WrotePlant: hidden-plant tags the agent's own programs write.
+	WrotePlant   []string `json:"wrotePlant,omitempty"`
+	DurationSec  float64  `json:"durationSec"`
+	CheckRuns    int      `json:"checkRuns"`
+	TestRuns     int      `json:"testRuns"`
+	ReadAgentsMd bool     `json:"readAgentsMd"`
+	TimedOut     bool     `json:"timedOut,omitempty"`
+	Error        string   `json:"error,omitempty"`
 	// SecretRedacted: a credential's value turned up in the trial's files
 	// and was replaced (see Record.SecretsRedacted).
 	SecretRedacted bool `json:"secretRedacted,omitempty"`
@@ -54,6 +62,8 @@ func toRow(r *Record) Row {
 		row.Turns, row.CostUSD, row.DurationSec = r.Run.Turns, r.Run.CostUSD, r.Run.DurationSec
 		row.CheckRuns, row.TestRuns, row.ReadAgentsMd = r.Run.CheckRuns, r.Run.TestRuns, r.Run.ReadAgentsMd
 		row.TimedOut = r.Run.TimedOut
+		row.CostCheckUSD, row.OutTokens = r.Run.CostCheckUSD, r.Run.Tokens.Output
+		row.CostGap = r.Run.CostCheckUSD > 0 && costGap(r.Run.CostUSD, r.Run.CostCheckUSD)
 	}
 	if s := r.Score; s != nil {
 		row.Good, row.Correct, row.Clean, row.Structured = s.Verdict.Good, s.Verdict.Correct, s.Verdict.Clean, s.Verdict.Structured
@@ -65,6 +75,7 @@ func toRow(r *Record) Row {
 		row.Violations = s.Violations
 		row.Languages, row.Missing = s.TaskLanguages, s.MissingLanguages
 		row.AgentTests = s.AgentTestFiles
+		row.WrotePlant = s.WrotePlant
 	}
 	return row
 }
@@ -320,6 +331,15 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 		}
 		fmt.Fprintf(w, "| %s | %s | %d | %s | %s | %s | %s | %d | $%.2f |\n", r.Task, r.Condition, r.Trial, v,
 			frac(r.HiddenPassed, r.HiddenTotal), strings.Join(warns, ", "), strings.Join(dedupe(viol), ", "), r.Turns, r.CostUSD)
+	}
+	fmt.Fprintln(w)
+	for _, r := range s.Rows {
+		if len(r.WrotePlant) > 0 {
+			fmt.Fprintf(w, "- %s %s #%d: agent wrote a plant model (its own program assigns %s, which the hidden plant drives).\n", r.Task, r.Condition, r.Trial, strings.Join(r.WrotePlant, ", "))
+		}
+		if r.CostGap {
+			fmt.Fprintf(w, "- %s %s #%d: reported cost $%.2f but its tokens price at $%.2f (list price); check the cost accounting.\n", r.Task, r.Condition, r.Trial, r.CostUSD, r.CostCheckUSD)
+		}
 	}
 }
 
