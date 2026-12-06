@@ -37,6 +37,7 @@ once it has taken it.
   passes.
 - New or changed behavior has a test in `*_test.yaml`: every timer,
   permissive and abort path.
+- Every gap, contradiction or safety assumption is a line in `QUESTIONS.md`.
 - Every rung and network has a comment; every step and transition a name.
 - Rungs of about six elements at most, FBD nesting two deep at most, one
   writer per tag, no manifest tag redeclared in `VAR`, no `(* @layout *)`

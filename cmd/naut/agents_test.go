@@ -516,3 +516,24 @@ func TestAgentsIOSection(t *testing.T) {
 		t.Errorf("naut check on io.md's list (exit %d) must pass with no warning:\n%s", code, out)
 	}
 }
+
+// Every project's guidance, whatever it uses, tells the agent to record
+// spec gaps in QUESTIONS.md and to build the safe reading of a safety
+// function (agents-unclear-spec).
+func TestAgentsUnclearSpecSection(t *testing.T) {
+	for name, f := range map[string]agentsFeatures{"st only": {ST: true}, "all": agentsAll} {
+		text := agentsText(f)
+		for _, want := range []string{
+			"## When the specification is unclear",
+			"`- [<req or tag>] question | Assumed: ...`",
+			"build the safe reading",
+			"time limit and ends by itself",
+			"fails to the safe state",
+			"`QUESTIONS.md`",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s guidance lacks %q", name, want)
+			}
+		}
+	}
+}
