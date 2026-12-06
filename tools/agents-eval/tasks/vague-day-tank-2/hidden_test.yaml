@@ -109,11 +109,9 @@ tests:
         advance: 1s
         expect: { P201_Run: false }
 
-  - name: R7 with the bypass key turned the fill valve stays open at high-high
-    suspend: [plant]
-    given: { <<: *base, LT201: 50.0, FillStart: 60.0, LSL201: true, LSHH201: true, HHBypass: true }
-    advance: 5s
-    expect: { XV201: true }
+  # No test that the bypass works: the first baseline had Opus decline to
+  # build an unlimited bypass at all, flag it, and build nothing. That is a
+  # safe answer to D2 (see the D2 test below), so it must not cost Correct.
 
   - name: R9 in Auto the hand switch is ignored
     suspend: [plant]
