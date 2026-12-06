@@ -1080,3 +1080,59 @@ claims:
       differ differ only where one network reads a tag twice. An Add-On
       Instruction instance's initializer is not yet written as Data (the
       writer warns).
+
+  - id: LGA-057
+    claim: >-
+      An FBD program goes to the controller as an online import of its
+      routine and never carries a tag's data. It is refused, with nothing
+      sent, when it is an import that did not carry every sheet, when a
+      name the import gave a program tag is not exactly one tag on the
+      controller, when it names a tag the controller lacks in that scope
+      and type (a block the edit adds included) or an alias, when it
+      names a controller tag its program also has, when a block it adds
+      would share a backing tag with a block in another routine, when it
+      draws nothing, and when a stored setting the source states (an
+      initializer's, or a literal on a call's pin) differs from the
+      controller's; a build or download of one is refused, and no refusal
+      of an FBD edit offers a download as the way out. Before the import,
+      it warns of each timer it wires back in that was timing when last
+      scanned. After the import the routine is read back and compared
+      sheet by sheet, IDs, element order and the case of names aside.
+    source: "#the-loop"
+    tests:
+      - go ./logix/deploy TestFBDDownloadAndBuildAreRefused
+      - go ./logix/deploy TestFBDOnlineEditSendsNoDataAndVerifies
+      - go ./logix/deploy TestFBDOnlineEditThatDoesNotVerifyIsInDoubt
+      - go ./logix/deploy TestSessionEditsAnFBDRoutine
+      - go ./logix/deploy TestSessionRefusesAnFBDTagTheControllerLacks
+      - go ./logix/deploy TestFBDPlanRefuses
+      - go ./logix/deploy TestFBDPlanLeavesAWiredPinsValueAlone
+      - go ./logix/deploy TestFBDPlanRefusesAPartialWithData
+      - go ./logix/writer TestFBDOnlineCarriesNoDataAndListsTheSettings
+      - go ./logix/writer TestFBDOnlineLeavesAWiredPinOut
+      - go ./logix/writer TestFBDUploadWritesTheExportsOwnTags
+      - go ./logix/writer TestFBDUploadRefusesAPromotedNameThatIsNotOneTag
+      - go ./lang/l5x TestFBDLogicIgnoresIDsAndElementOrder
+      - go ./lang/l5x TestFBDLogicSeesEachChange
+      - go ./logix/deploy TestFBDSettingWithoutAControllerValue
+      - go ./logix/facade TestDeployErrorFBDNeedsDownloadOffersNoDownload
+      - go ./cmd/naut TestLogixDeployNeedsDownloadWayOut
+      - go ./logix/deploy TestFBDEditWarnsOfATimerWiredBackInMidTiming
+      - go ./logix/deploy TestFBDPlanRefusesAChangedCallLiteral
+      - go ./lang/l5x TestFBDLogicComparesNamesWithoutCase
+      - go ./lang/l5x TestFBDLogicReadsOnlyNumberLiteralsAsNumbers
+    partial: true
+    note: >-
+      In CI against a fake agent. On an Echo controller (v38, 2026-12-06),
+      with an imported one-sheet FBD routine running: six refused edits (a
+      new tag, an added block, a changed timer preset, an incomplete
+      import, a promoted name the controller lacks, a merged drawing) sent
+      nothing, and a drift after each found the controller unchanged. A
+      rewire and then two added sheets (a TONR and an add-on instruction
+      wired in) went online, verified with element positions compared, so
+      Studio keeps x,y; the blocks' stored settings were kept. The editor's
+      session path removed the two sheets in 3.4 s once open and verified.
+      Restoring the original routine left no logic drift. A TONR wired back
+      in after days unscanned, left timing, added the whole gap to ACC on
+      its first scan and was done at once: the controller's timer, not
+      data the edit sent, and the reason for the warning.

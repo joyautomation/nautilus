@@ -413,3 +413,19 @@ func TestDeployStreamStartStateRefusal(t *testing.T) {
 		t.Errorf("other refusals changed: %d %q", code, msg)
 	}
 }
+
+// An FBD program has no download yet (deploy.FBDOnlineOnlyError), so the
+// editor's refusal of its online edit must not send the user to one; a
+// ladder program's still does.
+func TestDeployErrorFBDNeedsDownloadOffersNoDownload(t *testing.T) {
+	code, msg := deployError(&deploy.NeedsDownloadError{FBD: true, RoutineMissing: true})
+	if code != 422 || strings.Contains(msg, "--download") || strings.Contains(msg, "Download Project") || !strings.Contains(msg, "a download of an FBD program is not in the Logix subset yet") {
+		t.Errorf("FBD: %d %q", code, msg)
+	}
+	if code, msg := deployError(&deploy.FBDRefusedError{Reasons: []string{"x"}}); code != 422 || strings.Contains(msg, "download") {
+		t.Errorf("FBD refusal: %d %q", code, msg)
+	}
+	if _, msg := deployError(&deploy.NeedsDownloadError{RoutineMissing: true}); !strings.Contains(msg, "--download --yes") || strings.Contains(msg, "FBD") {
+		t.Errorf("ladder: %q", msg)
+	}
+}

@@ -39,8 +39,21 @@ type CodeValue struct {
 	// Value is the project's value: a preset in milliseconds or counts,
 	// a message parameter as the writer writes it.
 	Value string
-	// Kind is "TIMER", "COUNTER" or "MESSAGE".
+	// Kind is "TIMER", "COUNTER" or "MESSAGE", or SettingKind for an FBD
+	// block's stored setting (WriteFBDOnline): Member is then the backing
+	// tag's or Add-On Instruction parameter's member, Value its Decorated
+	// spelling.
 	Kind string
+	// Pin is a SettingKind value's name in the source's initializer (PT
+	// for a TONR's PRE), for the message that says how to keep the
+	// controller's.
+	Pin string
+	// Time says a SettingKind value is a TIME in the source (T#2S),
+	// milliseconds in the data.
+	Time bool
+	// Call says a SettingKind value is a literal on the call's pin
+	// (ADD(A, 5.0), Dly(IN := x, PT := T#2S)), not an initializer's.
+	Call bool
 }
 
 // CodeValues lists the code values the program at path puts in tag

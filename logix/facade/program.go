@@ -326,6 +326,11 @@ func deployError(err error) (int, string) {
 			lines = append(lines, d.String())
 		}
 		return http.StatusUnprocessableEntity, "outside the Logix v1 subset:\n" + strings.Join(lines, "\n")
+	case errors.As(err, new(*deploy.FBDRefusedError)):
+		return http.StatusUnprocessableEntity, err.Error()
+	case errors.As(err, &nd) && nd.FBD:
+		// An FBD program has no download yet: the error names its way out.
+		return http.StatusUnprocessableEntity, err.Error()
 	case errors.As(err, &nd):
 		return http.StatusUnprocessableEntity, err.Error() + ". Download the project to the controller (nautilus: Download Project to Logix Controller, or `naut logix deploy --download --yes`) — it stops the controller."
 	case errors.As(err, &ve):

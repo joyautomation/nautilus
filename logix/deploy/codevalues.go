@@ -65,6 +65,12 @@ func codeValueDiffs(want []writer.CodeValue, have *l5x.File) []string {
 			label = v.AOI + "'s local " + label
 			where = "in the controller's definition"
 		}
+		if v.Kind == writer.SettingKind {
+			if d := settingDiff(label, v, t); d != "" {
+				out = append(out, d)
+			}
+			continue
+		}
 		if v.Kind == "MESSAGE" {
 			got, ok := messageParam(t, v.Member)
 			switch {
