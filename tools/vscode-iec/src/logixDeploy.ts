@@ -21,10 +21,17 @@ import {
   declaresLogixTarget,
   DeployEvent,
   DeployMode,
-  DOWNLOAD,
-  DOWNLOAD_PROGRAM_MODE,
   doneSummary,
   downloadConfirmMessage,
+  offerRunAfter,
+  planDocument,
+  planNeedsProgramMode,
+  PLAN_AGAIN,
+  PUT_IN_RUN,
+  runAfterMessage,
+  SHOW_PLAN,
+  typedConfirmError,
+  typedConfirmPrompt,
   LogixInfo,
   DOWNLOAD_PROJECT,
   onlineEditConfirmMessage,
@@ -161,44 +168,74 @@ export class LogixDeploy implements vscode.Disposable {
     await this.deploy("online", info, prog, { baseHash: info.hash });
   }
 
-  /** Download the project: stops the controller. Always asks first. */
+  /** Download the project: stops the controller. Always asks first, shows
+   * the plan (built and compared, nothing sent), and goes only on the
+   * controller's name typed. */
   async download(): Promise<void> {
     const prog = await this.online.programForLogix("download");
     if (!prog) return;
     const info = await this.logixInfo(prog.dir, "a download");
     if (!info) return;
-    if (!info.canDownload) {
-      void notifyError(`nautilus: the server at ${runtimeUrl()} does not take downloads — run \`naut logix deploy --download --yes\``);
+    if (!info.canDownload || !info.canPlan) {
+      void notifyError(
+        `nautilus: the server at ${runtimeUrl()} does not take downloads from the editor (no download, or a \`naut logix serve\` ` +
+          "older than this extension, without the plan and typed confirm) — update naut, or run `naut logix deploy --download`"
+      );
       return;
     }
     const resetValues = vscode.workspace.getConfiguration("nautilus").get<boolean>("logix.resetValuesOnDownload", false);
-    const pick = await notifyWarning(
-      downloadConfirmMessage(info, prog.programFile, resetValues),
-      { modal: true },
-      DOWNLOAD,
-      DOWNLOAD_PROGRAM_MODE
-    );
-    if (pick !== DOWNLOAD && pick !== DOWNLOAD_PROGRAM_MODE) return;
-    await this.deploy("download", info, prog, { yes: true, programMode: pick === DOWNLOAD_PROGRAM_MODE, resetValues });
+    const go = await notifyWarning(downloadConfirmMessage(info, prog.programFile, resetValues), { modal: true }, SHOW_PLAN);
+    if (go !== SHOW_PLAN) return;
+
+    const planned = await this.send("plan", info, prog, { resetValues }, "download plan");
+    if (planned?.event !== "done" || !planned.plan) {
+      await this.failed("plan", planned, {});
+      return;
+    }
+    const plan = planned.plan;
+    const lines = planned.lines ?? [];
+    for (const l of lines) this.out.appendLine("  " + l);
+    const doc = await vscode.workspace.openTextDocument({ content: planDocument(prog.programFile, lines), language: "plaintext" });
+    await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+    if (plan.refused) {
+      void notifyError(`nautilus: this download would be refused, so nothing was sent — ${plan.refused}`);
+      return;
+    }
+    const name = planned.confirm || plan.controller || plan.projectController || "";
+    const typed = await vscode.window.showInputBox({
+      title: `Download ${prog.programFile} to ${name}`,
+      prompt: typedConfirmPrompt(name, plan),
+      placeHolder: name,
+      ignoreFocusOut: true,
+      validateInput: (v) => typedConfirmError(v, name),
+    });
+    if (typed !== name) return;
+    await this.deploy("download", info, prog, {
+      confirm: typed,
+      plan: plan.token,
+      programMode: planNeedsProgramMode(plan),
+      resetValues,
+    });
   }
 
-  private async deploy(
+  /** POST /api/logix/deploy, its progress in a notification and the
+   * output channel; the result event, or undefined. */
+  private async send(
     mode: DeployMode,
     info: LogixInfo,
     prog: { programFile: string; programBody: string; dir: vscode.Uri },
-    extra: Record<string, unknown>
-  ): Promise<void> {
+    extra: Record<string, unknown>,
+    what: string
+  ): Promise<DeployEvent | undefined> {
     if (this.running) {
       void notifyWarning("nautilus: a Logix deploy is already running — see the nautilus Logix output");
-      return;
+      return undefined;
     }
     this.running = true;
-    const what = mode === "download" ? "download" : "online edit";
     const name = info.controller || "the Logix controller";
     this.out.appendLine(`── ${new Date().toLocaleTimeString()} ${what}: ${prog.programFile} → ${name}${info.commPath ? " (" + info.commPath + ")" : ""}`);
-    let final: DeployEvent | undefined;
     try {
-      final = await vscode.window.withProgress(
+      return await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: `nautilus: ${what} → ${name}` },
         async (progress) => {
           const res = await apiFetch(runtimeUrl() + "/api/logix/deploy", {
@@ -227,17 +264,38 @@ export class LogixDeploy implements vscode.Disposable {
         }
       );
     } catch (e) {
-      final = { event: "error", error: String(e) };
+      return { event: "error", error: String(e) };
     } finally {
       this.running = false;
     }
+  }
 
+  private async deploy(
+    mode: DeployMode,
+    info: LogixInfo,
+    prog: { programFile: string; programBody: string; dir: vscode.Uri },
+    extra: Record<string, unknown>
+  ): Promise<void> {
+    const what = mode === "download" ? "download" : "online edit";
+    const final = await this.send(mode, info, prog, extra, what);
+    if (final === undefined && this.running) return;
     if (final?.event === "done") {
       const msg = doneSummary(mode, info, final);
       this.out.appendLine("  " + msg);
       void notifyInfo(msg);
+      if (offerRunAfter(final)) await this.runAfter(info);
       return;
     }
+    const pick = await this.failed(mode, final, extra);
+    if (pick === PUSH_ANYWAY) await this.deploy("online", info, prog, {});
+    else if (pick === DOWNLOAD_PROJECT) await this.download();
+    // The controller is not as the plan said: plan again, from the start.
+    else if (pick === PLAN_AGAIN) await this.download();
+  }
+
+  /** Says why a deploy or plan did not go, and answers the button picked. */
+  private async failed(mode: DeployMode, final: DeployEvent | undefined, extra: Record<string, unknown>): Promise<string | undefined> {
+    const what = mode === "download" ? "download" : mode === "plan" ? "download plan" : "online edit";
     const err = final?.event === "error" ? final : { event: "error" as const, error: "the server closed the stream without a result" };
     this.out.appendLine("  FAILED: " + err.error);
     if (err.detail) this.out.appendLine("  the SDK said: " + err.detail.replace(/\n/g, "\n  "));
@@ -246,11 +304,27 @@ export class LogixDeploy implements vscode.Disposable {
     const verdict = err.status !== undefined ? "refused" : "failed";
     const pick = await notifyError(`nautilus: ${what} ${verdict} — ${err.error}`, ...buttons);
     if (pick === SHOW_OUTPUT) this.out.show(true);
-    else if (pick === PUSH_ANYWAY) await this.deploy("online", info, prog, {});
-    else if (pick === DOWNLOAD_PROJECT) await this.download();
-    // The user has already said yes to a download that stops the
-    // controller; this one switches it to Program mode first.
-    else if (pick === DOWNLOAD_PROGRAM_MODE) await this.deploy("download", info, prog, { ...extra, programMode: true });
+    return pick;
+  }
+
+  /** The second confirmation after a verified download that found the
+   * controller running: back to Run, only on the person's word. */
+  private async runAfter(info: LogixInfo): Promise<void> {
+    const pick = await notifyWarning(runAfterMessage(info), { modal: true }, PUT_IN_RUN);
+    if (pick !== PUT_IN_RUN) return;
+    try {
+      const res = await apiFetch(runtimeUrl() + "/api/logix/run", { method: "POST", headers: writeHeaders(), body: "{}" });
+      const body = (await res.json().catch(() => ({}))) as { mode?: string; error?: string };
+      if (!res.ok) {
+        this.out.appendLine("  Run refused: " + (body.error ?? res.statusText));
+        void notifyError(`nautilus: putting the controller in Run failed — ${body.error ?? res.statusText}`);
+        return;
+      }
+      this.out.appendLine(`  the controller is in ${body.mode}`);
+      void notifyInfo(`nautilus: ${info.controller || "the controller"} is in ${body.mode}`);
+    } catch (e) {
+      void notifyError(`nautilus: putting the controller in Run failed — ${String(e)}`);
+    }
   }
 
   /** Run a naut verb in a VS Code terminal, which still never leaves the

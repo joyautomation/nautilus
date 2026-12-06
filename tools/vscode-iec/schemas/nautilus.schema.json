@@ -880,6 +880,10 @@
               "type": "string",
               "description": "FactoryTalk Linx path logixd uses to reach the controller, e.g. AB_ETH-1\\10.0.0.5\\Backplane\\0. Required to deploy."
             },
+            "serial": {
+              "type": "string",
+              "description": "Pins the controller a download may go to: its serial number (16#00C0_FFEE or decimal). A download to another unit, or to one whose serial cannot be read (only a controller the comm path reaches directly can be), is refused."
+            },
             "host": {
               "type": "string",
               "description": "The controller's EtherNet/IP address, for live values (`naut logix serve`)."

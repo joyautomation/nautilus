@@ -39,6 +39,9 @@ type fakeLogixd struct {
 	// controllerL5X, when set, is the export a convert produces: what the
 	// controller "holds" for drift.
 	controllerL5X string
+	// projectL5X, when set, is the export of a convert whose input is not
+	// an upload (named controller.ACD): a staged project's own.
+	projectL5X string
 	// mode is the controller's mode; a mode change sets it.
 	mode string
 	// linxXML is the FT Linx configuration /v1/linx-config returns.
@@ -55,6 +58,9 @@ type fakeLogixd struct {
 	uploadHold    chan struct{}
 	// hook, when set, sees each request before it is answered.
 	hook func(r *http.Request)
+	// downloadFails, when set, is the message a download answers with,
+	// as an SDK failure (500).
+	downloadFails string
 }
 
 func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
@@ -142,6 +148,9 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			if f.controllerL5X != "" {
 				f.files[out] = []byte(f.controllerL5X)
 			}
+			if in, _ := body["input"].(string); f.projectL5X != "" && !strings.HasSuffix(in, "controller.ACD") {
+				f.files[out] = []byte(f.projectL5X)
+			}
 			ok(map[string]any{"input": body["input"], "output": out, "bytes": len(f.files[out])})
 		case strings.HasSuffix(r.URL.Path, "/import-rungs"):
 			_ = json.NewDecoder(r.Body).Decode(&f.importRungs)
@@ -167,6 +176,10 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 		case r.URL.Path == "/v1/linx-config":
 			ok(map[string]any{"dir": `C:\ProgramData\Rockwell\RSLinx Enterprise`,
 				"files": []any{map[string]any{"name": "RSLinxNG.xml", "xml": f.linxXML}}})
+		case strings.HasSuffix(r.URL.Path, "/download") && f.downloadFails != "":
+			w.WriteHeader(500)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false,
+				"error": map[string]any{"kind": "operation_not_performed", "message": f.downloadFails, "fatal": true}})
 		case strings.HasSuffix(r.URL.Path, "/download"):
 			ok(map[string]any{"downloaded": "p", "elapsedMs": 9})
 		case strings.HasSuffix(r.URL.Path, "/build"):

@@ -350,7 +350,7 @@ func TestLogixServeProjectEnforcesAuth(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	download := `{"mode": "download", "source": "x", "yes": true}`
+	download := `{"mode": "download", "source": "x", "confirm": "Line", "plan": "0123456789abcdef"}`
 	if code := send("POST", "/api/logix/deploy", download, "admin-secret"); code != http.StatusForbidden {
 		t.Errorf("a download with NAUTILUS_TOKEN as a viewer = %d, want 403", code)
 	}

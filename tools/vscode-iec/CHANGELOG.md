@@ -7,6 +7,19 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Download Project to Logix Controller goes plan first. After the first
+  warning, nautilus builds the project and shows, in a read-only document,
+  what the download will do. Nothing is sent at this step. The plan shows
+  the controller's mode and that it stops (Run → Program, and it stays
+  there), its name, processor and serial, its I/O modules (every output
+  goes to its Program-mode state) and any the download would remove, the
+  tag values kept and reset, and the logic differences. To go ahead, you
+  type the controller's name. A plan the server refuses (another project
+  or processor on the controller, a module the download would remove)
+  stops there. After a verified download of a controller that was
+  running, a second confirmation offers to put it back in Run. Needs a
+  naut with the plan (`canPlan`). An older `naut logix serve` is refused
+  with a message to update.
 - `io.yaml`, the I/O list, has a schema: completion, hover text and a
   squiggle on an unknown key for its modules, channel groups and signal
   rows. `check.disable` offers IO010 and IO012.

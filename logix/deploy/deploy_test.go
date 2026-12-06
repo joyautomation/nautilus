@@ -43,8 +43,14 @@ type fakeAgent struct {
 	// startState makes a download refuse unless it switches to Program
 	// mode, as the SDK does with a controller in Run.
 	startState bool
-	// modeFails makes the mode read answer an error.
+	// modeFails makes the mode read (not a mode change) answer an error.
 	modeFails bool
+	// modeSets are the modes asked for, in order; keyswitchRun keeps the
+	// controller in its mode whatever is asked (a keyswitch in RUN).
+	modeSets     []string
+	keyswitchRun bool
+	// identity, when set, is what ListIdentity answers.
+	identity *logixd.Identity
 	// hook, when set, sees each request before it is answered (#1404:
 	// a caller that goes away mid-call).
 	hook func(r *http.Request)
@@ -181,11 +187,23 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{})
 	case strings.HasSuffix(r.URL.Path, "/comm-path"), strings.HasSuffix(r.URL.Path, "/online"), strings.HasSuffix(r.URL.Path, "/offline"):
 		ok(map[string]any{"connected": "Online", "commPath": "x"})
-	case strings.HasSuffix(r.URL.Path, "/mode") && f.modeFails:
+	case strings.HasSuffix(r.URL.Path, "/mode") && f.modeFails && r.Method == http.MethodGet:
 		w.WriteHeader(500)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"kind": "operation_failed", "message": "mode unavailable", "fatal": false}})
+	case strings.HasSuffix(r.URL.Path, "/mode") && r.Method == http.MethodPost:
+		f.modeSets = append(f.modeSets, fmt.Sprint(body["mode"]))
+		if !f.keyswitchRun {
+			f.mode = fmt.Sprint(body["mode"])
+		}
+		ok(map[string]any{"mode": f.mode})
 	case strings.HasSuffix(r.URL.Path, "/mode"):
 		ok(map[string]any{"mode": f.mode})
+	case r.URL.Path == "/v1/list-identity":
+		if f.identity == nil {
+			ok(map[string]any{"address": body["address"], "answered": false, "why": "no answer"})
+			return
+		}
+		ok(map[string]any{"address": body["address"], "answered": true, "reply": f.identityReply()})
 	case strings.HasSuffix(r.URL.Path, "/partial-import-with-target"):
 		f.routineImports = append(f.routineImports, body)
 		if f.routineKeeps {
@@ -380,8 +398,8 @@ func TestOnlineEditRefusesATagChange(t *testing.T) {
 
 func TestDownloadVerifies(t *testing.T) {
 	src := demoSource(t)
-	f, c := newFakeAgent(t, []byte(`<?xml version="1.0"?><RSLogix5000Content><Controller Name="Empty"><Programs/></Controller></RSLogix5000Content>`))
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true})
+	f, c := newFakeAgent(t, []byte(`<?xml version="1.0"?><RSLogix5000Content><Controller Name="DemoLine"><Programs/></Controller></RSLogix5000Content>`))
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +473,7 @@ func TestDownloadInRunSaysToSwitchToProgramMode(t *testing.T) {
 		t.Fatalf("err = %v (%T)", err, err)
 	}
 	if se.Mode != "Run" || !strings.Contains(err.Error(), "the controller is in Run mode") ||
-		!strings.Contains(err.Error(), `"Switch to Program Mode and Download"`) || !strings.Contains(err.Error(), "--program-mode") {
+		!strings.Contains(err.Error(), `"Show a New Plan…"`) || !strings.Contains(err.Error(), "--program-mode") {
 		t.Errorf("message = %q", err)
 	}
 	if strings.Contains(err.Error(), "RxE_") {
@@ -469,7 +487,7 @@ func TestDownloadInRunSaysToSwitchToProgramMode(t *testing.T) {
 	}
 
 	// Program mode asked for, and refused all the same.
-	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true})
+	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
 	var ou *OutcomeUnknownError
 	if errors.As(err, &se) || !errors.As(err, &ou) || !strings.Contains(err.Error(), "RxE_INVALID_START_STATE") {
 		t.Errorf("program mode, refused: %v (%T)", err, err)
@@ -665,7 +683,7 @@ func TestDownloadKeepsTheControllersValues(t *testing.T) {
 	// A new rung, so there is something to download.
 	src := strings.Replace(keepSource(t), "END_LD", "  RUNG extra\n    StopPB ( HiLevelAlm )\nEND_LD", 1)
 	var lines []string
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true,
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine",
 		Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
 	if err != nil || !rep.Verified {
 		t.Fatalf("err = %v, report = %+v", err, rep)
@@ -704,7 +722,7 @@ func TestDownloadKeepsTheControllersValues(t *testing.T) {
 
 	// --reset-values: the project's values, and no upload before the build.
 	f, c = newFakeAgent(t, running(t))
-	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ResetValues: true, ProgramMode: true})
+	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ResetValues: true, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil || rep.Values != nil {
 		t.Fatalf("err = %v, values = %+v", err, rep.Values)
 	}
@@ -757,20 +775,18 @@ func TestDownloadInRunRefusedBeforeBuild(t *testing.T) {
 	}
 }
 
-// Program mode asked for: no check, the download goes ahead. A mode that
-// is not Run goes ahead too.
+// Program mode asked for: the download goes ahead, the mode switched as a
+// step of its own first. A mode that is not Run goes ahead too.
 func TestDownloadProgramModeSkipsTheModeCheck(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, running(t))
 	f.startState = false
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, ResetValues: true})
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
 	if err != nil || rep.Applied != Download {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}
-	for _, call := range f.calls {
-		if strings.HasSuffix(call, "/mode") && !strings.Contains(strings.Join(f.calls, " "), "/download") {
-			t.Errorf("mode read before the download: %v", f.calls)
-		}
+	if strings.Join(f.modeSets, ",") != "Program" {
+		t.Errorf("modes asked for = %v, want Program before the download", f.modeSets)
 	}
 	// Program mode on the controller: a plain download proceeds.
 	f2, c2 := newFakeAgent(t, running(t))

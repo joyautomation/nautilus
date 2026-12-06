@@ -413,6 +413,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			o := dopts
 			o.Target, o.Mode, o.ProgramMode, o.ResetValues = fresh.target, deploy.Download, do.ProgramMode, do.ResetValues
+			o.Confirm, o.Plan, o.RemoveModules = do.Confirm, do.Plan, do.RemoveModules
 			rep, err := deploy.Run(ctx, src, o)
 			if err != nil {
 				return rep, err
@@ -421,6 +422,35 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			// its session once this report is out.
 			dopts.Target = fresh.target
 			return rep, nil
+		},
+		// What a download would do: the build and the comparison, the
+		// controller untouched (the online session, if open, stays).
+		Plan: func(ctx context.Context, src string, do facade.DownloadOptions, progress func(string)) (*deploy.Report, error) {
+			lock(progress)
+			defer mu.Unlock()
+			defer attach(progress)()
+			fresh, err := loadLogixProject(dir)
+			if err != nil {
+				return &deploy.Report{}, err
+			}
+			if fresh.target.CommPath == "" {
+				fresh.target.CommPath = p.target.CommPath
+			}
+			o := dopts
+			o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules = fresh.target, deploy.BuildOnly, do.ProgramMode, do.ResetValues, do.RemoveModules
+			return deploy.Run(ctx, src, o)
+		},
+		// Back in Run after a verified download that found it running
+		// (the plane checks that): the editor's second confirmation.
+		RunAfter: func(ctx context.Context) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			logf("putting the controller at %s back in Run", dopts.Target.CommPath)
+			mode, err := deploy.PutInRun(ctx, client, dopts.Target.CommPath)
+			if err == nil {
+				logf("the controller at %s is in %s", dopts.Target.CommPath, mode)
+			}
+			return mode, err
 		},
 		// Warm the next online edit after a download, so it is a rung
 		// import and not another minute. Best effort: the edit opens the

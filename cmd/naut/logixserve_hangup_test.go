@@ -57,7 +57,9 @@ func TestLogixServeDownloadOutlivesAHangUp(t *testing.T) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	raw, _ := json.Marshal(map[string]any{"mode": "download", "source": fillLadder, "yes": true, "programMode": true})
+	// The editor's way: the plan first, then the download it confirms.
+	token := planToken(t, base, fillLadder)
+	raw, _ := json.Marshal(map[string]any{"mode": "download", "source": fillLadder, "confirm": "Line", "plan": token, "programMode": true})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/logix/deploy", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	if res, err := http.DefaultClient.Do(req); err == nil {
@@ -77,7 +79,12 @@ func TestLogixServeDownloadOutlivesAHangUp(t *testing.T) {
 		}
 		_ = json.NewDecoder(res.Body).Decode(&out)
 		res.Body.Close()
-		entries = out.Entries
+		entries = entries[:0]
+		for _, e := range out.Entries { // the plan has an entry of its own
+			if d, _ := e["detail"].(map[string]any); d["mode"] == "download" {
+				entries = append(entries, e)
+			}
+		}
 	}
 	if downloads != 1 {
 		t.Fatalf("%d download call(s) reached the agent; want 1", downloads)
@@ -88,6 +95,31 @@ func TestLogixServeDownloadOutlivesAHangUp(t *testing.T) {
 	if !seenAfter(f.seen, "/download", "/upload-to-new") {
 		t.Errorf("no verify upload after the download: %v", f.seen)
 	}
+}
+
+// planToken asks the serve for a download's plan and returns its token.
+func planToken(t *testing.T, base, source string) string {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"mode": "plan", "source": source})
+	res, err := http.Post(base+"/api/logix/deploy", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	for _, line := range strings.Split(string(body), "\n") {
+		var ev struct {
+			Event string `json:"event"`
+			Plan  *struct {
+				Token string `json:"token"`
+			} `json:"plan"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Event == "done" && ev.Plan != nil {
+			return ev.Plan.Token
+		}
+	}
+	t.Fatalf("no plan in the serve's answer:\n%s", body)
+	return ""
 }
 
 // seenAfter says a call ending in later came after one ending in first.
@@ -123,7 +155,7 @@ func TestLogixDeployVerifyMismatchIsOutcomeUnknown(t *testing.T) {
 	var code int
 	stdout := captureStdout(t, func() int {
 		out, code = captureStderr(t, func() int {
-			return runLogixDeploy([]string{"--download", "--yes", "--program-mode", dir})
+			return runLogixDeploy([]string{"--download", "--yes", "--program-mode", "--confirm", "Line", dir})
 		})
 		return code
 	})
@@ -163,7 +195,7 @@ func TestLogixServeStopWaitsForADeployUnderWay(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, _ = plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+			_, _ = plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
 		}()
 		<-entered
 		released := make(chan struct{})

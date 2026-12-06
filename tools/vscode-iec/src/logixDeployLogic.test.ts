@@ -10,7 +10,13 @@ import {
   NdjsonSplitter,
   needsDownload,
   needsProgramMode,
+  offerRunAfter,
   onlineEditConfirmMessage,
+  planDocument,
+  planNeedsProgramMode,
+  runAfterMessage,
+  typedConfirmError,
+  typedConfirmPrompt,
   readDeployStream,
   refusalButtons,
   serveCliArgs,
@@ -54,6 +60,40 @@ test("the download modal says the controller stops, what happens to the values, 
   assert.match(reset, /tags are reset to the project's values \(nautilus\.logix\.resetValuesOnDownload is on\)/);
   assert.doesNotMatch(reset, /kept/);
   assert.match(downloadConfirmMessage({ hash: "x" }, "p.ld"), /to the Logix controller\?/);
+  assert.match(msg, /shows the plan \(nothing is sent\), and you type the controller's name/);
+});
+
+test("the plan document carries the server's lines and says nothing was sent", () => {
+  const doc = planDocument("MainProgram.fbd", ["DOWNLOAD to Skid at X (plan 0123)", "  THE CONTROLLER STOPS"]);
+  assert.match(doc, /^nautilus: what downloading MainProgram\.fbd will do \(nothing has been sent\)/);
+  assert.match(doc, /\n {2}THE CONTROLLER STOPS\n/);
+  assert.match(doc, /type the controller's name/);
+});
+
+test("the typed confirmation is the name exactly, and says when the controller stops", () => {
+  const plan = { token: "t", controller: "Skid", mode: "Run" };
+  assert.equal(typedConfirmError("Skid", "Skid"), undefined);
+  for (const wrong of ["skid", "Skid ", "", "yes"]) assert.match(typedConfirmError(wrong, "Skid") ?? "", /Type Skid exactly/);
+  assert.match(typedConfirmPrompt("Skid", plan), /^Skid is in Run: the download STOPS it\. Type Skid/);
+  assert.doesNotMatch(typedConfirmPrompt("Skid", { token: "t", mode: "Program" }), /STOPS/);
+});
+
+test("Program mode is asked for when the plan finds Run, or no mode at all", () => {
+  assert.equal(planNeedsProgramMode({ token: "t", mode: "Run" }), true);
+  assert.equal(planNeedsProgramMode({ token: "t", mode: "Remote Run" }), true);
+  assert.equal(planNeedsProgramMode({ token: "t", mode: "" }), true);
+  assert.equal(planNeedsProgramMode({ token: "t", mode: "Program" }), false);
+  assert.equal(planNeedsProgramMode({ token: "t", empty: true }), false);
+});
+
+test("back to Run is offered only after a verified download that found the controller running", () => {
+  const ok = { event: "done" as const, applied: "download", verified: true, modeBefore: "Run", mode: "Program" };
+  assert.equal(offerRunAfter(ok), true);
+  assert.equal(offerRunAfter({ ...ok, verified: false }), false);
+  assert.equal(offerRunAfter({ ...ok, modeBefore: "Program" }), false);
+  assert.equal(offerRunAfter({ ...ok, mode: "Run" }), false);
+  assert.equal(offerRunAfter({ ...ok, applied: "online edit" }), false);
+  assert.match(runAfterMessage(INFO), /DemoLine at AB_ETH-1.*verified.*only when the process is ready/);
 });
 
 test("NdjsonSplitter reassembles lines split across chunks", () => {
@@ -192,9 +232,15 @@ test("a summary's time is the whole wait the server reports", () => {
   assert.doesNotMatch(msg, /3\.0 s/);
 });
 
-test("a plain download refused in Run offers the Program-mode download; nothing else does", () => {
+test("a download refused because the controller is not as its plan said offers a new plan; nothing else does", () => {
   const inRun = { event: "error" as const, status: 409, error: "the controller is in Run mode…", needsProgramMode: true };
-  assert.deepEqual(refusalButtons("download", inRun), ["Switch to Program Mode and Download", "Show Output"]);
+  assert.deepEqual(refusalButtons("download", inRun), ["Show a New Plan…", "Show Output"]);
+  for (const error of [
+    "the controller changed since the plan you confirmed (plan a, now b): …",
+    "the controller was in Program mode for the plan and is in Run now: nothing sent; plan again and confirm what it says",
+  ]) {
+    assert.deepEqual(refusalButtons("download", { event: "error", status: 409, error }, true), ["Show a New Plan…", "Show Output"]);
+  }
   // Already asked for Program mode: offering it again is no way out.
   assert.deepEqual(refusalButtons("download", inRun, true), ["Show Output"]);
   assert.deepEqual(refusalButtons("download", { event: "error", status: 502, error: "verification failed" }), ["Show Output"]);
