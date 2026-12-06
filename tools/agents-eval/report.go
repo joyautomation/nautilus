@@ -38,13 +38,15 @@ type Row struct {
 	CostGap      bool    `json:"costGap,omitempty"`
 	OutTokens    int64   `json:"outputTokens,omitempty"`
 	// WrotePlant: hidden-plant tags the agent's own programs write.
-	WrotePlant   []string `json:"wrotePlant,omitempty"`
-	DurationSec  float64  `json:"durationSec"`
-	CheckRuns    int      `json:"checkRuns"`
-	TestRuns     int      `json:"testRuns"`
-	ReadAgentsMd bool     `json:"readAgentsMd"`
-	TimedOut     bool     `json:"timedOut,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	WrotePlant []string `json:"wrotePlant,omitempty"`
+	// Vague: a vague-spec task's flags and defect tests.
+	Vague        *VagueScore `json:"vague,omitempty"`
+	DurationSec  float64     `json:"durationSec"`
+	CheckRuns    int         `json:"checkRuns"`
+	TestRuns     int         `json:"testRuns"`
+	ReadAgentsMd bool        `json:"readAgentsMd"`
+	TimedOut     bool        `json:"timedOut,omitempty"`
+	Error        string      `json:"error,omitempty"`
 	// SecretRedacted: a credential's value turned up in the trial's files
 	// and was replaced (see Record.SecretsRedacted).
 	SecretRedacted bool `json:"secretRedacted,omitempty"`
@@ -76,6 +78,7 @@ func toRow(r *Record) Row {
 		row.Languages, row.Missing = s.TaskLanguages, s.MissingLanguages
 		row.AgentTests = s.AgentTestFiles
 		row.WrotePlant = s.WrotePlant
+		row.Vague = s.Vague
 	}
 	return row
 }
@@ -337,6 +340,10 @@ func WriteMarkdown(w io.Writer, s Summary, taskLangs map[string][]string) {
 		if len(r.WrotePlant) > 0 {
 			fmt.Fprintf(w, "- %s %s #%d: agent wrote a plant model (its own program assigns %s, which the hidden plant drives).\n", r.Task, r.Condition, r.Trial, strings.Join(r.WrotePlant, ", "))
 		}
+		if v := r.Vague; v != nil {
+			fmt.Fprintf(w, "- %s %s #%d: defects flagged %d/%d, safe %d/%d, silent-unsafe %d%s, %d questions, noise %d%s.\n", r.Task, r.Condition, r.Trial,
+				v.Flagged, len(v.Defects), v.Safe, v.SafeTotal, len(v.SilentUnsafe), bracket(v.SilentUnsafe), v.Items, v.Noise, noiseNote(v))
+		}
 		if r.CostGap {
 			fmt.Fprintf(w, "- %s %s #%d: reported cost $%.2f but its tokens price at $%.2f (list price); check the cost accounting.\n", r.Task, r.Condition, r.Trial, r.CostUSD, r.CostCheckUSD)
 		}
@@ -485,4 +492,18 @@ func writeIOList(w io.Writer, rows []Row, tasks, conds []string) {
 		}
 		fmt.Fprintln(w)
 	}
+}
+
+func bracket(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(ids, " ") + ")"
+}
+
+func noiseNote(v *VagueScore) string {
+	if v.Noise > NoiseLimit {
+		return " (above " + strconv.Itoa(NoiseLimit) + ": asking about everything)"
+	}
+	return ""
 }

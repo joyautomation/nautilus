@@ -104,6 +104,9 @@ type Score struct {
 	// programs also write (a model of the tank under another task name, which
 	// fights the hidden plant); nil when none or the task has no hidden plant.
 	WrotePlant []string `json:"wrotePlant,omitempty"`
+	// Vague: QUESTIONS.md and the defect tests of a vague-spec task; nil
+	// for any other.
+	Vague *VagueScore `json:"vague,omitempty"`
 	// Target is the deploy target `naut check` was run against, if any.
 	Target           string          `json:"target,omitempty"`
 	AgentTests       TestResult      `json:"agentTests"`
@@ -198,6 +201,9 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	sc.WrotePlant = agentWritesPlantTags(dir, task)
 	sc.Hidden = s.runTests(scratch)
 	sc.Requirements = Requirements(sc.Hidden)
+	if len(task.DefectList) > 0 {
+		sc.Vague = ScoreVague(dir, task.DefectList, sc.Hidden)
+	}
 	if task.HiddenIO != nil {
 		sc.IOList = ScoreIOList(dir, task.HiddenIO)
 	}
