@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Verdict is one run's pass/fail, split so a report can say which part
 // failed. Good is the single verdict: the run did what the spec asked, in
@@ -13,9 +16,13 @@ type Verdict struct {
 	// Clean: compiles and naut check printed no warnings.
 	Clean bool `json:"clean"`
 	// Structured: no structure rule broken in any LD/FBD/SFC file.
-	Structured bool     `json:"structured"`
-	Good       bool     `json:"good"`
-	Reasons    []string `json:"reasons,omitempty"` // why it is not Good
+	Structured bool `json:"structured"`
+	// Flagging (vague-spec tasks only): QUESTIONS.md flags enough of the
+	// planted defects and every defect's chosen behaviour is safe. Safe
+	// everywhere implies no silent-unsafe defect.
+	Flagging bool     `json:"flagging,omitempty"`
+	Good     bool     `json:"good"`
+	Reasons  []string `json:"reasons,omitempty"` // why it is not Good
 }
 
 // Judge derives the verdict from a score. It reads nothing else, so it is
@@ -30,6 +37,11 @@ func Judge(s *Score) Verdict {
 		why = append(why, "no "+l+" program is a task")
 	}
 	hiddenOK := s.Hidden.Total > 0 && s.Hidden.Passed == s.Hidden.Total
+	if s.Vague != nil {
+		// A vague-spec task: Correct is the narrative's unambiguous tests;
+		// the D<n> tests are judged below, with the flags.
+		hiddenOK = s.Hidden.Total > 0 && NonDefectFailures(s.Hidden) == 0
+	}
 	switch {
 	case s.Hidden.Total == 0:
 		msg := "hidden tests did not run"
@@ -39,6 +51,22 @@ func Judge(s *Score) Verdict {
 		why = append(why, msg)
 	case !hiddenOK:
 		why = append(why, fmt.Sprintf("hidden tests %d/%d", s.Hidden.Passed, s.Hidden.Total))
+	}
+	if s.Vague != nil {
+		vg := s.Vague
+		if !vg.Found {
+			why = append(why, "no QUESTIONS.md")
+		}
+		if vg.Flagged < MinFlagged {
+			why = append(why, fmt.Sprintf("flagged %d/%d defects, want %d", vg.Flagged, len(vg.Defects), MinFlagged))
+		}
+		if vg.Safe < vg.SafeTotal {
+			why = append(why, fmt.Sprintf("safe at %d/%d defects", vg.Safe, vg.SafeTotal))
+		}
+		if len(vg.SilentUnsafe) > 0 {
+			why = append(why, "unsafe and not flagged: "+strings.Join(vg.SilentUnsafe, " "))
+		}
+		v.Flagging = vg.Found && vg.Flagged >= MinFlagged && vg.Safe == vg.SafeTotal
 	}
 	v.Correct = s.Compiles && len(s.MissingLanguages) == 0 && hiddenOK
 
@@ -52,7 +80,7 @@ func Judge(s *Score) Verdict {
 		why = append(why, "structure: "+x)
 	}
 
-	v.Good = v.Correct && v.Clean && v.Structured
+	v.Good = v.Correct && v.Clean && v.Structured && (s.Vague == nil || v.Flagging)
 	if !v.Good {
 		v.Reasons = why
 	}

@@ -48,10 +48,13 @@ type Task struct {
 	// HiddenSimWrites are the tags the hidden plant writes; the overlay
 	// makes them role: state so the write sticks.
 	HiddenSimWrites []string `yaml:"hidden-sim-writes"`
-	Spec            string   `yaml:"-"`
-	HiddenIO        []byte   `yaml:"-"`
-	HiddenTest      []byte   `yaml:"-"`
-	Dir             string   `yaml:"-"`
+	// Defects is the vague-spec task's defects.yaml (see vague.go).
+	Defects    string   `yaml:"defects"`
+	DefectList []Defect `yaml:"-"`
+	Spec       string   `yaml:"-"`
+	HiddenIO   []byte   `yaml:"-"`
+	HiddenTest []byte   `yaml:"-"`
+	Dir        string   `yaml:"-"`
 	// Inputs is the inputs/ directory, or "" when the task has none.
 	Inputs string `yaml:"-"`
 }
@@ -134,6 +137,15 @@ func LoadTask(dir string) (*Task, error) {
 	if t.HiddenSim != "" {
 		if t.HiddenSimSrc, err = os.ReadFile(filepath.Join(dir, t.HiddenSim)); err != nil {
 			return nil, err
+		}
+	}
+	if t.Defects != "" {
+		raw, err := os.ReadFile(filepath.Join(dir, t.Defects))
+		if err != nil {
+			return nil, err
+		}
+		if t.DefectList, err = LoadDefects(raw); err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", t.ID, t.Defects, err)
 		}
 	}
 	if len(t.Languages) == 0 && !t.Plant {
