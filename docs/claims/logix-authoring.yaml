@@ -1136,3 +1136,57 @@ claims:
       in after days unscanned, left timing, added the whole gap to ACC on
       its first scan and was done at once: the controller's timer, not
       data the edit sent, and the reason for the warning.
+
+  - id: LGA-058
+    claim: >-
+      A download goes plan first. Without --yes, `naut logix deploy
+      --download` (and the editor's plan step) builds the project, uploads
+      the controller and says what the download will do: the controller's
+      name, processor, revision and (reached directly) serial, its mode and
+      that it stops, every I/O module and any the download removes, the
+      values kept and reset, the logic differences, and a token. The token
+      covers the logic, modules, tag set, identity, source and options,
+      never a value. A download is refused before anything is built or
+      sent when the controller holds another project or processor, when it
+      would remove a module the project does not list (unless
+      --remove-modules), when target.logix.serial pins another unit or an
+      unreadable serial, when the typed confirmation is not the
+      controller's name or is missing for a controller in Run, and when the
+      controller no longer matches the confirmed plan. Program mode is its
+      own step, read back: a controller that stays in Run is refused with
+      nothing downloaded. --run-after puts a controller that was in Run
+      back in Run only after the verify. The editor's server refuses a
+      download without the plan token and the typed name. `naut logix
+      download <acd>` checks the typed name against the controller and the
+      project, and a download call of its that fails is in doubt (OUTCOME
+      UNKNOWN), except the SDK's refusal of a plain download in Run.
+    source: "#the-downloads-plan-and-confirmation"
+    tests:
+      - go ./logix/deploy TestPlanTokenIgnoresValuesButNotLogic
+      - go ./logix/deploy TestDownloadRefusesAStalePlan
+      - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
+      - go ./logix/deploy TestDownloadRefusesAnotherController
+      - go ./logix/deploy TestDownloadProgramModeStepAndRunAfter
+      - go ./logix/deploy TestPlanLinesSayWhatHappens
+      - go ./logix/facade TestDeployStreamDownload
+      - go ./logix/facade TestDeployStreamPlan
+      - go ./logix/facade TestRunAfterAVerifiedDownload
+      - go ./cmd/naut TestLogixDeployDownloadWithoutYesPrintsThePlan
+      - go ./cmd/naut TestLogixDownloadNameGate
+      - go ./cmd/naut TestLogixDownloadFailureIsInDoubt
+    partial: true
+    note: >-
+      In CI against a fake agent. On an Echo controller (v38, 2026-12-06):
+      the plan of a ladder project read the serial over ListIdentity and
+      named the mode change and 78 logic differences; its token stayed the
+      same over ten minutes of runs with the controller in Run. A wrong
+      name, no name for the controller in Run, a project with another
+      name, and a stale token were each refused with nothing sent, and a
+      drift after found the controller unchanged. The plan's own command
+      downloaded, switched to Program mode as its own step, verified and
+      put the controller back in Run (3 min 6 s); the same command again
+      was refused as a changed plan. The gated `naut logix download`
+      refused a wrong name and restored the original project, with no
+      logic drift after. The keyswitch (Echo has none), module lines (a
+      chassis-less controller) and the serial pin are covered by tests
+      only.

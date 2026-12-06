@@ -320,6 +320,11 @@ type LogixTarget struct {
 	// CommPath is the FactoryTalk Linx path logixd uses to reach the
 	// controller (AB_ETH-1\10.0.0.5\Backplane\0). Required to deploy.
 	CommPath string `yaml:"comm-path"`
+	// Serial, when set, pins the controller a download may go to: its
+	// serial number (16#00C0_FFEE or decimal) must be the one the
+	// controller answers ListIdentity with, or the download is refused.
+	// Only a controller the comm path reaches directly can be checked.
+	Serial string `yaml:"serial"`
 	// Host and Slot are the controller's EtherNet/IP address for live
 	// values (`naut logix serve`); Port 0 is 44818.
 	Host string `yaml:"host"`

@@ -492,8 +492,9 @@ naut check                    # the target's rules, plus everything else
 naut test                     # scenarios on the nautilus runtime, virtual time
 naut logix deploy             # write, import and build through logixd
 naut logix deploy --online    # ...and online-edit the running program
-naut logix deploy --download --yes --program-mode
-                              # ...or download: stops the controller
+naut logix deploy --download  # ...the download's plan: nothing sent
+naut logix deploy --download --yes --program-mode --confirm <controller> --plan <token>
+                              # ...and download it: stops the controller
 naut test --target logix      # the same scenarios on the controller, real time
 naut logix serve --project .  # live values, set-value, online edit and download in VS Code
 ```
@@ -543,10 +544,74 @@ and build it, and then:
   tag says it was timing when last scanned (`TT` set): on its first scan
   the timer adds all the time since then to `ACC`, so it may be done at
   once and fire what it drives.
+- with `--download` alone, prints the download's **plan** and sends
+  nothing (below);
 - with `--download --yes`, downloads the project. **That stops the
   controller.** The controller must be in Program mode already, or pass
-  `--program-mode`. Tag values are kept (below); `--reset-values` starts
-  every tag at the project's value instead.
+  `--program-mode`; a controller in Run also needs its name typed,
+  `--confirm <controller>`. Tag values are kept (below); `--reset-values`
+  starts every tag at the project's value instead.
+
+### The download's plan and confirmation
+
+A download stops the controller, so it is never one flag away.
+`naut logix deploy --download` without `--yes` builds the project,
+uploads what the controller runs, and prints what the download would do:
+
+```text
+DOWNLOAD to DemoLine at AB_ETH-1\192.0.2.21 (plan 2ba33c647617e1b0)
+  controller: DemoLine, 5069-L310ER rev 38.11, serial 16#0012_3456
+  project:    DemoLine, 5069-L310ER rev 38.11
+  mode: Run now → Program for the download → it STAYS in Program mode afterwards
+  THE CONTROLLER STOPS: the logic stops scanning and every output goes to the state its module's configuration gives Program mode
+  I/O modules: none besides the controller's own
+  tag values: 1 kept from the controller
+  logic: 78 difference(s) from what the controller runs
+```
+
+It ends with the command that downloads exactly that plan:
+`naut logix deploy --download --yes --program-mode --confirm DemoLine --plan
+2ba33c647617e1b0`. `--confirm` is the controller's name as you type it;
+`--plan` is the plan's token. The download uploads the controller again
+and refuses, with nothing sent, when the controller no longer matches the
+plan: its logic, I/O modules, tag set (names and types) or identity
+changed, or the project or the options did. Tag values are not in the
+token: they move every scan on a controller in Run, and the plan stays
+good while they do.
+
+Before anything is sent, a download is also refused when:
+
+- the controller holds a project with another name than
+  `target.logix.controller`, or is another processor type than the
+  project's;
+- it would remove an I/O module the controller has, because the project's
+  `target.logix.hardware` does not list it (pass `--remove-modules` when
+  you mean it). Every module is named in the plan: its outputs go to the
+  Program-mode state its configuration gives;
+- `target.logix.serial` pins the controller's serial number and the one
+  at the comm path is another unit, or its serial cannot be read.
+  ListIdentity answers for the first hop of the comm path only, so the
+  pin works for a controller the path reaches directly (a CompactLogix
+  5380, an Echo emulator), not behind an EtherNet/IP bridge;
+- the confirmation is not the controller's name, or a controller in Run
+  (or one whose mode cannot be read) has none.
+
+`--program-mode` puts the controller in Program mode as a step of its
+own, and reads the mode back. A controller that stays in Run (its
+keyswitch in RUN) is refused, nothing downloaded and still running. The
+controller stays in Program mode after the download; `--run-after` puts
+it back in Run once the download is verified, and only if it was in Run
+before. A build (`naut logix deploy` with no flag) prints the same plan,
+with any refusal in it.
+
+`naut logix download <project.ACD>`, which sends a Logix Designer project
+as it is, needs `--yes --confirm <controller>` too: the name is checked
+against the controller (uploaded first) and the project before anything
+is sent, and a project for another controller or processor is refused.
+A download call that fails is **OUTCOME UNKNOWN**: the controller may hold
+part of the project and be stopped in Program mode, so check what it runs
+before anything else. Only the SDK's refusal of a plain download to a
+controller in Run (no `--program-mode`) changed nothing.
 
 Every path ends by uploading the controller's program again and comparing
 its logic with what was sent (`naut logix drift --logic`). `--keep DIR`
@@ -626,11 +691,15 @@ palette:
   controller again. **nautilus: Download Program to
   Controller** does the same thing on a Logix server.
 - **nautilus: Download Project to Logix Controller** (in the title bar's
-  `…` menu). The same as `naut logix deploy --download --yes`. A modal
-  says first that the download **stops the controller**, that tag values
-  are kept (the rule above) and that it leaves the controller in Program
-  mode; choose **Download** if it is in Program mode already, or **Switch
-  to Program Mode and Download**. The setting
+  `…` menu). The same as `naut logix deploy --download`, plan first. A
+  modal says the download **stops the controller**, that tag values are
+  kept (the rule above) and that it leaves the controller in Program
+  mode; **Show the Plan…** builds the project and opens the plan (above)
+  beside the editor, with nothing sent. A plan the server refuses stops
+  there. Otherwise you type the controller's name to go ahead (Esc
+  cancels); a controller in Run is switched to Program mode first. After
+  a verified download of a controller that was in Run, a second modal
+  offers **Put Controller in Run**. The setting
   `nautilus.logix.resetValuesOnDownload` makes the download start every
   tag at the project's value, as `--reset-values` does, and the modal says
   so. The summary says how many values were kept and which tags were
@@ -639,7 +708,8 @@ palette:
   download is verified; the server then opens the online session again
   (about a minute, in the output channel), so the next online edit is
   warm. An edit pushed meanwhile waits for that session and says so.
-  A plain **Download** with the controller in Run is refused: the
+  A download that still finds the controller in Run without Program
+  mode asked (it was switched to Run after the plan) is refused: the
   message says so, the SDK's own text is in the output channel, and the
   notification offers **Switch to Program Mode and Download**.
 
@@ -677,12 +747,19 @@ EtherNet/IP, separately from the deploy. If nothing answers at
 `target.logix.agent`) and `NAUTILUS_LOGIXD_TOKEN`, as the CLI does.
 
 The server answers these commands on `POST /api/logix/deploy`:
-`{"mode": "online" | "download", "source", "baseHash", "programMode",
-"resetValues", "yes"}`; a download's `done` event carries `valuesKept`
-and the `resets`. The answer is a stream of JSON lines (`progress` events, then
+`{"mode": "online" | "plan" | "download", "source", "baseHash",
+"programMode", "resetValues", "removeModules", "confirm", "plan"}`. A
+`plan` answers with a `done` event carrying the `plan` (its `token`,
+the controller, the mode, the modules, `refused`), its `lines` and the
+name to `confirm`, and sends nothing. A `download` must carry `confirm`
+(the controller's name as typed) and `plan` (the token reviewed); an
+older extension's `"yes": true` alone is refused, saying to update the
+extension. A download's `done` event carries `valuesKept` and the
+`resets`. `POST /api/logix/run` puts the controller back in Run, only
+right after a verified download that found it in Run. The answer is a stream of JSON lines (`progress` events, then
 `done` or `error`; an `error` with `"outcome": "unknown"` failed after
-the write to the controller began, and is journalled `unknown`). A download is refused unless the body says
-`"yes": true`, and only one deploy runs at a time. The server needs
+the write to the controller began, and is journalled `unknown`). Only
+one deploy runs at a time. The server needs
 `--project`; without it, it serves live values only.
 
 ## What it does not do yet

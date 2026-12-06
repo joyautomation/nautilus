@@ -43,6 +43,25 @@ func waitEntries(t *testing.T, url, action string, n int) []map[string]any {
 	return es
 }
 
+// A download's plan sends nothing, and its journal entry says it was a
+// plan, so a plan is never read as a deploy.
+func TestDownloadPlanIsJournalledAsAPlan(t *testing.T) {
+	url := startPlaneWith(t, &ProgramPlane{
+		Source: ladderA, Controller: "DemoLine",
+		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+			return nil, errors.New("not here")
+		},
+		Plan: testPlan,
+	})
+	if code, _ := postDeploy(t, url, map[string]any{"mode": "plan", "source": ladderB}); code != 200 {
+		t.Fatalf("plan = %d", code)
+	}
+	es := waitEntries(t, url, "logix.deploy", 1)
+	if d, _ := es[0]["detail"].(map[string]any); len(es) != 1 || es[0]["result"] != "ok" || d["mode"] != "plan" {
+		t.Fatalf("a plan's entry: %v", es)
+	}
+}
+
 // A deploy through the facade is journalled once, with who, what and how
 // it ended (#709): accepted, failed, and refused.
 func TestDeployIsJournalled(t *testing.T) {

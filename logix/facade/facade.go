@@ -218,10 +218,12 @@ func (f *Facade) Handler() http.Handler {
 		mux.HandleFunc("GET /api/program", f.prog.get)
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", f.prog.auditTarget(false), f.prog.put))
 		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", f.prog.auditTarget(true), f.prog.deployStream))
+		mux.Handle("POST /api/logix/run", f.srv.Audited("logix.run", f.prog.auditTarget(false), f.prog.runAfter))
 	} else {
 		mux.HandleFunc("GET /api/program", programGone)
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", nil, programLocked))
 		mux.Handle("POST /api/logix/deploy", f.srv.AuditedStream("logix.deploy", nil, noProject))
+		mux.Handle("POST /api/logix/run", f.srv.Audited("logix.run", nil, noProject))
 	}
 	if f.l5x != nil {
 		// The GET is a read: the server's read gate (GuardHost) decides it.

@@ -605,11 +605,12 @@ func runLogixDownload(args []string) int {
 	programMode := fs.Bool("program-mode", false,
 		"put the controller in Program mode first; the SDK will NOT do this for you")
 	yes := fs.Bool("yes", false, "confirm: this stops the controller and resets its tags")
+	confirm := fs.String("confirm", "", "the controller's name, typed to confirm which controller stops")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 1 || *commPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: naut logix download --comm-path <path> [--program-mode] --yes <project.ACD>")
+		fmt.Fprintln(os.Stderr, "usage: naut logix download --comm-path <path> [--program-mode] --yes --confirm <controller name> <project.ACD>")
 		return 2
 	}
 	if !*yes {
@@ -618,7 +619,15 @@ func runLogixDownload(args []string) int {
 				"  A download STOPS the controller at %s and RESETS its tags to\n"+
 				"  project values. Unlike Logix Designer, the SDK will not change the\n"+
 				"  controller mode for you and does not check that it is right.\n\n"+
-				"  Re-run with --yes when you mean it.\n", *commPath)
+				"  Re-run with --yes --confirm <controller name> when you mean it.\n", *commPath)
+		return 2
+	}
+	if strings.TrimSpace(*confirm) == "" {
+		fmt.Fprintf(os.Stderr,
+			"naut logix download: refusing without --confirm.\n\n"+
+				"  Type the name of the controller at %s that this download stops\n"+
+				"  (--confirm <controller name>): it is checked against the controller\n"+
+				"  and against the project before anything is sent.\n", *commPath)
 		return 2
 	}
 
@@ -631,6 +640,16 @@ func runLogixDownload(args []string) int {
 	if err != nil {
 		return reportErr("download", err)
 	}
+	// The name gate: the controller the person typed is the one at the
+	// path, and the project is for it. Nothing is sent before.
+	ctrl, proj, err := downloadNames(ctx, c, runID, rel, *commPath)
+	if err != nil {
+		return reportErr("download", err)
+	}
+	if msg := downloadGate(ctrl, proj, *confirm); msg != "" {
+		fmt.Fprintln(os.Stderr, "naut logix download: "+msg)
+		return 1
+	}
 	s, err := c.Open(ctx, rel)
 	if err != nil {
 		return reportErr("download", err)
@@ -641,12 +660,25 @@ func runLogixDownload(args []string) int {
 		return reportErr("download", err)
 	}
 	if mode, err := s.Mode(ctx); err == nil {
-		fmt.Printf("controller at %s is %s\n", *commPath, mode)
+		fmt.Printf("controller %s at %s is %s; the download STOPS it and replaces its project with %s (%s)\n",
+			*confirm, *commPath, mode, filepath.Base(fs.Arg(0)), proj.ProcessorType)
 	}
 	evs, err := s.Download(ctx, *programMode)
 	printEvents(evs)
 	if err != nil {
-		return reportErr("download", err)
+		// A plain download to a controller in Run: the SDK refused it
+		// before it began, and nothing changed.
+		if !*programMode && strings.Contains(err.Error(), "RxE_INVALID_START_STATE") {
+			return reportErr("download", err)
+		}
+		// Anything else may follow a partial download, or the switch to
+		// Program mode the agent makes in the same call: in doubt, never
+		// a plain failure.
+		reportErr("download", err)
+		fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the controller at %s may hold part or all of %s, and be stopped in Program mode.\n"+
+			"Check what it runs before anything else: `naut logix drift --logic --comm-path ... <project.L5X>` compares\n"+
+			"it with a project and changes nothing; `naut logix mode` reads its mode.\n", *commPath, filepath.Base(fs.Arg(0)))
+		return 1
 	}
 	fmt.Printf("downloaded %s to %s\n", filepath.Base(fs.Arg(0)), *commPath)
 	if mode, err := s.Mode(ctx); err == nil {
@@ -656,6 +688,63 @@ func runLogixDownload(args []string) int {
 		fmt.Fprintf(os.Stderr, "warning: going offline: %v\n", err)
 	}
 	return 0
+}
+
+// downloadNames reads the controller's name and processor (from its
+// upload; nil for a controller with no project) and the project's (from
+// the staged ACD, converted).
+func downloadNames(ctx context.Context, c *logixd.Client, runID, acdRel, commPath string) (ctrl, proj *l5x.Controller, err error) {
+	read := func(acd, out string) (*l5x.Controller, error) {
+		if _, evs, err := c.Convert(ctx, acd, out, false); err != nil {
+			printEvents(evs)
+			return nil, err
+		}
+		raw, err := c.GetFile(ctx, out)
+		if err != nil {
+			return nil, err
+		}
+		f, err := l5x.Parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		if f.Controller == nil {
+			return nil, fmt.Errorf("%s: no controller in the export", acd)
+		}
+		return f.Controller, nil
+	}
+	if proj, err = read(acdRel, path.Join(runID, "project.L5X")); err != nil {
+		return nil, nil, fmt.Errorf("reading the project's name: %w", err)
+	}
+	up := path.Join(runID, "controller.ACD")
+	if evs, err := c.UploadToNew(ctx, commPath, up); err != nil {
+		if strings.Contains(err.Error(), "RxE_NOT_FOUND") {
+			return nil, proj, nil // holds no project: a first download
+		}
+		printEvents(evs)
+		return nil, nil, fmt.Errorf("reading the controller's name: %w", err)
+	}
+	if ctrl, err = read(up, path.Join(runID, "controller.L5X")); err != nil {
+		return nil, nil, fmt.Errorf("reading the controller's name: %w", err)
+	}
+	return ctrl, proj, nil
+}
+
+// downloadGate is why a download of proj to ctrl, confirmed as typed, is
+// refused; "" lets it go.
+func downloadGate(ctrl, proj *l5x.Controller, typed string) string {
+	want := proj.Name
+	if ctrl != nil {
+		want = ctrl.Name
+	}
+	switch {
+	case typed != want:
+		return fmt.Sprintf("the confirmation %q is not the controller's name %q: nothing sent", typed, want)
+	case ctrl != nil && !strings.EqualFold(ctrl.Name, proj.Name):
+		return fmt.Sprintf("the controller holds project %q, and this file is project %q: a download would replace another project; nothing sent", ctrl.Name, proj.Name)
+	case ctrl != nil && ctrl.ProcessorType != "" && proj.ProcessorType != "" && !strings.EqualFold(ctrl.ProcessorType, proj.ProcessorType):
+		return fmt.Sprintf("the controller is a %s, and this project is for a %s: nothing sent", ctrl.ProcessorType, proj.ProcessorType)
+	}
+	return ""
 }
 
 // --- drift ----------------------------------------------------------------

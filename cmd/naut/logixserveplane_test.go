@@ -66,7 +66,7 @@ func TestLogixServePlaneDownloadRewarmsTheSession(t *testing.T) {
 		// The download's verification compares the controller's upload with
 		// what was sent: let the fake controller hold what the deploy
 		// generates, as a real one does after the download.
-		_, _ = plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+		_, _ = plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
 		gen := ""
 		for name, raw := range f.files {
 			if strings.HasSuffix(name, "/Line.L5X") {
@@ -79,7 +79,7 @@ func TestLogixServePlaneDownloadRewarmsTheSession(t *testing.T) {
 		f.controllerL5X = gen
 
 		f.seen, lines = nil, nil
-		rep, err := plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true}, progress)
+		rep, err := plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, progress)
 		if err != nil || rep.Applied != deploy.Download || !rep.Verified {
 			t.Fatalf("download: %v %+v", err, rep)
 		}
@@ -140,7 +140,7 @@ func TestLogixServePlaneEditWaitsForTheWarmUp(t *testing.T) {
 		ctx := context.Background()
 		// A controller that runs what the project generates, as after a
 		// download.
-		_, _ = plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+		_, _ = plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
 		for name, raw := range f.files {
 			if strings.HasSuffix(name, "/Line.L5X") {
 				f.controllerL5X = string(raw)
@@ -322,7 +322,7 @@ func TestLogixServePlaneRefusesADownloadInRunUpFront(t *testing.T) {
 			t.Errorf("work after the refusal: %v", f.seen)
 		}
 		f.seen = nil
-		if _, err := plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {}); errors.As(err, &se) {
+		if _, err := plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {}); errors.As(err, &se) {
 			t.Errorf("program mode was refused: %v", err)
 		}
 		if indexOf(f.seen, "/download") < 0 {
@@ -392,7 +392,7 @@ func TestLogixServePlaneEditReadsTheManifestAgain(t *testing.T) {
 		defer release()
 		ctx := context.Background()
 		// Download, and let the fake controller hold what was generated.
-		_, derr := plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+		_, derr := plane.Download(ctx, fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
 		_ = derr // the empty controller fails the verify; the fake then holds what was sent
 		for name, raw := range f.files {
 			if strings.HasSuffix(name, "/Line.L5X") {

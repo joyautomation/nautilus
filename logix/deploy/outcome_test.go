@@ -17,7 +17,7 @@ import (
 // finishes, not whether the caller stayed.
 
 // emptyController is a controller with no program yet: a download is due.
-const emptyController = `<?xml version="1.0"?><RSLogix5000Content><Controller Name="Empty"><Programs/></Controller></RSLogix5000Content>`
+const emptyController = `<?xml version="1.0"?><RSLogix5000Content><Controller Name="DemoLine"><Programs/></Controller></RSLogix5000Content>`
 
 // hangUpAt makes the fake agent's call to path the moment the caller goes
 // away: the caller's context is cancelled, and the agent answers only
@@ -74,7 +74,7 @@ func TestDownloadFinishesWhenTheCallerGoesAway(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hangUpAt(f, "/download", cancel)
-	rep, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true})
+	rep, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil {
 		t.Fatalf("a download the caller left mid-call: %v", err)
 	}
@@ -84,17 +84,14 @@ func TestDownloadFinishesWhenTheCallerGoesAway(t *testing.T) {
 }
 
 // A cancel before the write stops the deploy, and nothing reaches the
-// controller. The cancel lands on the mode read just before the download,
-// whose failure the deploy shrugs off: only the check before the write
-// stops it.
+// controller. The cancel lands on the mode read for the plan, whose
+// failure the deploy shrugs off: the check after the plan stops it.
 func TestDownloadStopsWhenCancelledBeforeTheWrite(t *testing.T) {
 	f, c := newFakeAgent(t, []byte(emptyController))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hangUpAt(f, "/mode", cancel)
-	// Program mode and reset values: no upload of values and no mode check
-	// before the build, so the first mode read is the one before the write.
-	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, ResetValues: true})
+	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v; want the caller's cancel", err)
 	}
@@ -115,7 +112,7 @@ func TestDownloadDeadlineAfterTheWriteIsInDoubt(t *testing.T) {
 	defer cancel()
 	holdPast(t, f, "/download")
 	started := time.Now()
-	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true})
+	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
 	if waited := time.Since(started); waited > 8*time.Second {
 		t.Fatalf("the deadline did not stop the download (%s)", waited)
 	}
@@ -133,7 +130,7 @@ func TestDownloadDeadlineAfterTheWriteIsInDoubt(t *testing.T) {
 func TestDownloadVerifyMismatchIsInDoubt(t *testing.T) {
 	f, c := newFakeAgent(t, []byte(emptyController))
 	f.downloadKeeps = true
-	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true})
+	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
 	var ou *OutcomeUnknownError
 	var ve *VerifyError
 	if !errors.As(err, &ou) || ou.Step != "verify" || !errors.As(err, &ve) || len(ve.Diffs) == 0 {
@@ -413,7 +410,7 @@ func TestModeUnreadAfterTheWriteWarns(t *testing.T) {
 	for _, programMode := range []bool{true, false} {
 		f, c := newFakeAgent(t, []byte(emptyController))
 		f.modeFails = true
-		rep, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: programMode})
+		rep, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: programMode, Confirm: "DemoLine"})
 		if err != nil || !rep.Verified {
 			t.Fatalf("program mode %v: err=%v report=%+v; a verified download stays ok", programMode, err, rep)
 		}

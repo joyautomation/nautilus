@@ -96,6 +96,10 @@ type Target struct {
 	Quiet map[string]bool
 	// Language is the program's language, "ld" (default) or "st".
 	Language string
+	// Serial, when set, pins the controller a download may go to: its
+	// serial number (16#00C0_FFEE or decimal) must be the one ListIdentity
+	// reads (target.logix.serial).
+	Serial string
 }
 
 // write lowers src in the target's language.
@@ -118,6 +122,20 @@ type Options struct {
 	// value. By default a download keeps the controller's values of the
 	// tags that survive it unchanged (PlanValues has the rule).
 	ResetValues bool
+	// Confirm is the controller's name, typed by the person who confirms
+	// a download (plan.go): wrong, the download is refused; missing, it is
+	// refused for a controller that is in Run (or whose mode cannot be
+	// read) and is asked into Program mode.
+	Confirm string
+	// Plan is the token of the plan the person reviewed, "" for none: a
+	// download whose plan no longer matches the controller is refused.
+	Plan string
+	// RemoveModules lets a download take away I/O modules the project
+	// does not list; without it, such a download is refused.
+	RemoveModules bool
+	// RunAfter puts the controller back in Run once the download is
+	// verified, and only if it was in Run before.
+	RunAfter bool
 	// Keep, when set, receives every artifact: the generated L5X files,
 	// the built ACD, the controller's before/after exports.
 	Keep func(name string, raw []byte)
@@ -159,6 +177,9 @@ type Report struct {
 	// a build, what one would do); nil when they were not looked at — an
 	// online edit, a reset, or a controller with nothing to upload.
 	Values *ValuePlan
+	// Plan is what a download does (did, or would do: a build reports
+	// it), nil for an online edit or a target with no comm path.
+	Plan *DownloadPlan
 }
 
 // DiagError carries the writer's rule diagnostics: the program is outside
@@ -415,19 +436,19 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// the program changes between the upload and the download, about
 	// the import + build's time, is not carried.)
 	var plan *ValuePlan
-	if o.Mode == Download && t.CommPath != "" && (!o.ResetValues || !o.ProgramMode) {
+	if o.Mode == Download && t.CommPath != "" {
 		if err := uploadBefore(); err != nil {
 			return done(err)
 		}
+		if beforeRaw != nil {
+			rep.ModeBefore = controllerMode(ctx, c, rel("before.ACD"), t.CommPath)
+		}
 		// A plain download to a controller in Run is refused by the SDK
 		// only after the whole import and build (~76 s on a real
-		// controller): read the mode now and refuse in seconds (#391).
-		if !o.ProgramMode && beforeRaw != nil {
-			if mode := controllerMode(ctx, c, rel("before.ACD"), t.CommPath); inRun(mode) {
-				rep.ModeBefore = mode
-				logf("the controller at %s is in %s mode; a download needs Program mode", t.CommPath, mode)
-				return done(&StartStateError{Mode: mode})
-			}
+		// controller): refuse it now, in seconds (#391).
+		if !o.ProgramMode && inRun(rep.ModeBefore) {
+			logf("the controller at %s is in %s mode; a download needs Program mode", t.CommPath, rep.ModeBefore)
+			return done(&StartStateError{Mode: rep.ModeBefore})
 		}
 		if beforeRaw != nil && !o.ResetValues {
 			if plan, err = PlanValues(gen, beforeRaw); err != nil {
@@ -437,7 +458,20 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 				return done(fmt.Errorf("keeping tag values: %w", err))
 			}
 			rep.Values = plan
-			logf("%s", plan.Summary())
+		}
+		// The plan, and its refusals, before anything is built or sent.
+		dp := planFor(ctx, o, src, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		for _, l := range dp.Lines() {
+			logf("%s", l)
+		}
+		if err := dp.check(o); err != nil {
+			return done(err)
+		}
+		if err := dp.confirm(o); err != nil {
+			return done(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return done(err)
 		}
 	}
 	keep(rep.Controller+".L5X", full)
@@ -572,7 +606,19 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			logf("  %s", d)
 		}
 	}
-	if o.Mode == BuildOnly || (rep.Same && o.Mode == Online) {
+	if o.Mode == BuildOnly {
+		// What a download would do, and whether it would be refused.
+		dp := planFor(ctx, o, src, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp.Diffs = append([]string{}, rep.Diffs...)
+		if err := dp.check(o); err != nil {
+			dp.Refused = err.Error()
+		}
+		return done(nil)
+	}
+	if rep.Plan != nil {
+		rep.Plan.Diffs = append([]string{}, rep.Diffs...)
+	}
+	if rep.Same && o.Mode == Online {
 		return done(nil)
 	}
 	if o.Mode == Online && (rep.TagsChanged || rep.RoutineMissing || len(rep.CodeDiffs) > 0) {
@@ -675,6 +721,16 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	wctx, cancel := committed(ctx)
 	defer cancel()
+	if o.ProgramMode && beforeRaw != nil && (inRun(rep.ModeBefore) || rep.ModeBefore == "") {
+		// Program mode as a step of its own, read back: a controller that
+		// will not leave Run (its keyswitch) is refused with nothing
+		// downloaded, instead of a download that fails in doubt.
+		mode, err := toProgram(wctx, c, rel("before.ACD"), t.CommPath)
+		if err != nil {
+			return done(err)
+		}
+		logf("the controller at %s is in %s mode for the download", t.CommPath, mode)
+	}
 	evs, err = s.Download(wctx, o.ProgramMode)
 	if err != nil {
 		err = withEvents("download", err, evs)
@@ -693,7 +749,86 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	_, _ = s.GoOffline(context.Background())
 	rep.Applied, rep.ModeAfter = Download, string(mode)
 	logf("downloaded %s to %s — controller is %s (the SDK does not put it back in Run)", rep.Controller, t.CommPath, mode)
-	return verify(wctx)
+	if _, err := verify(wctx); err != nil || !o.RunAfter {
+		return rep, err
+	}
+	// Verified, and asked to: back to Run, as it was before.
+	if now, err := setMode(wctx, c, rel("after.ACD"), t.CommPath, logixd.ModeRun); err != nil {
+		rep.ModeWarning = "the download is verified, but putting the controller back in Run failed (" + err.Error() + "): it is STOPPED; put it in Run when the process is ready"
+		logf("warning: %s", rep.ModeWarning)
+	} else {
+		rep.ModeAfter = now
+		logf("the controller at %s is back in %s", t.CommPath, now)
+	}
+	return done(nil)
+}
+
+// planFor makes a download's plan and puts it in the report.
+func planFor(ctx context.Context, o Options, src string, gen, before *l5x.File, empty bool, rep *Report, beforeACD string) *DownloadPlan {
+	in := planInput{o: o, src: src, gen: gen, before: before, empty: empty, mode: rep.ModeBefore, values: rep.Values}
+	if o.Mode == BuildOnly && !empty {
+		// A build reads the mode for the plan; a download read it first.
+		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)
+	}
+	if !empty {
+		in.serial, in.note = readSerial(ctx, o.Client, o.Target.CommPath)
+	}
+	rep.Plan = makePlan(in)
+	return rep.Plan
+}
+
+// setMode changes the controller's mode through a project correlated
+// with it (its upload, acdRel) and reads the mode back.
+func setMode(ctx context.Context, c *logixd.Client, acdRel, commPath string, m logixd.RequestedMode) (string, error) {
+	s, err := c.Open(ctx, acdRel)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close(context.Background())
+	if _, err := s.SetCommPath(ctx, commPath); err != nil {
+		return "", err
+	}
+	now, err := s.SetMode(ctx, m)
+	if err != nil {
+		if read, rerr := s.Mode(ctx); rerr == nil {
+			return string(read), err
+		}
+		return "", err
+	}
+	return string(now), nil
+}
+
+// toProgram puts the controller in Program mode before a download. A
+// controller still in Run after it is refused (KeyswitchError): nothing
+// changed. Any other failure is in doubt: the controller may have
+// stopped.
+func toProgram(ctx context.Context, c *logixd.Client, acdRel, commPath string) (string, error) {
+	mode, err := setMode(ctx, c, acdRel, commPath, logixd.ModeProgram)
+	switch {
+	case inRun(mode):
+		return mode, &KeyswitchError{Mode: mode, Err: err}
+	case err != nil:
+		return mode, &OutcomeUnknownError{Step: "program mode", Err: err}
+	}
+	return mode, nil
+}
+
+// PutInRun puts a controller back in Run after a verified download: the
+// editor's second confirmation. It uploads the controller first (the SDK
+// changes a mode through a project correlated with it).
+func PutInRun(ctx context.Context, c *logixd.Client, commPath string) (string, error) {
+	rel := path.Join("run-"+time.Now().UTC().Format("20060102-150405.000"), "controller.ACD")
+	if evs, err := c.UploadToNew(ctx, commPath, rel); err != nil {
+		return "", withEvents("upload", err, evs)
+	}
+	mode, err := setMode(ctx, c, rel, commPath, logixd.ModeRun)
+	if err != nil {
+		return mode, err
+	}
+	if !inRun(mode) {
+		return mode, fmt.Errorf("asked for Run, the controller is in %s", mode)
+	}
+	return mode, nil
 }
 
 // controllerEmpty recognizes the SDK's answer to uploading from a

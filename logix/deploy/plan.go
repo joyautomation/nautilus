@@ -1,0 +1,488 @@
+package deploy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/logixd"
+)
+
+// The download plan (Logix part 4): what a download will do to the
+// controller, made before anything is sent, so the person sees it and
+// confirms it by typing the controller's name.
+//
+// A download stops the controller (Program mode), replaces its whole
+// project and, unless the values are kept, starts its tags at the
+// project's values; every output goes to the state its module's
+// configuration gives Program mode. The plan names all of that, and is
+// refused outright before any write when:
+//
+//   - the controller holds a project with another name, or another
+//     processor type, than the one being sent (MismatchError);
+//   - the download would remove an I/O module the controller has, unless
+//     the caller says so (ModulesRemovedError, Options.RemoveModules);
+//   - target.logix.serial is set and the controller is another unit, or
+//     its serial cannot be read (MismatchError);
+//   - the typed confirmation is not the controller's name, or is missing
+//     for a controller in Run (ConfirmError);
+//   - the plan the person confirmed no longer describes the controller
+//     (PlanChangedError): its logic, I/O, tag set or identity changed, or
+//     the source or the options did.
+//
+// The plan's token covers the logic, the I/O modules, the tag set (names,
+// types, dimensions), the controller's identity, the source and the
+// options that change what is sent. Never a tag's value: on a controller
+// in Run those move every scan, and a plan would be stale before anyone
+// could read it. Values are in the plan's text only (what is kept, what
+// is reset).
+
+// DownloadPlan is what a download will do.
+type DownloadPlan struct {
+	CommPath string `json:"commPath"`
+	// Controller, Processor and Revision are the controller's own, from
+	// its upload; Empty says it holds no project (a first download).
+	Controller string `json:"controller"`
+	Processor  string `json:"processor"`
+	Revision   string `json:"revision"`
+	Empty      bool   `json:"empty"`
+	// Serial is the controller's serial number as ListIdentity reads it,
+	// "" when it could not be read; SerialNote says why not.
+	Serial     string `json:"serial,omitempty"`
+	SerialNote string `json:"serialNote,omitempty"`
+	// Project* are what the download sends.
+	ProjectController string `json:"projectController"`
+	ProjectProcessor  string `json:"projectProcessor"`
+	ProjectRevision   string `json:"projectRevision"`
+	// Mode is the controller's mode now, "" when it could not be read.
+	Mode string `json:"mode"`
+	// ProgramMode, ResetValues, RemoveModules and RunAfter are the
+	// options asked for.
+	ProgramMode   bool `json:"programMode"`
+	ResetValues   bool `json:"resetValues"`
+	RemoveModules bool `json:"removeModules"`
+	RunAfter      bool `json:"runAfter"`
+	// Modules are the controller's I/O modules (its own Local module left
+	// out), "Name (catalog, slot S)"; Removed and Added are what the
+	// download takes away from that and puts there.
+	Modules []string `json:"modules"`
+	Removed []string `json:"modulesRemoved"`
+	Added   []string `json:"modulesAdded"`
+	// Diffs are the logic differences, controller first; nil when they
+	// were not worked out (they come after the build).
+	Diffs []string `json:"diffs"`
+	// Values is what the download does with the tag values; nil with
+	// ResetValues, or a controller with nothing to keep.
+	Values *ValuePlan `json:"-"`
+	// Token names this plan: a download sent with it is refused when the
+	// controller no longer matches it.
+	Token string `json:"token"`
+	// Refused, on a build's plan, is why the download would be refused
+	// before anything is sent ("" for none).
+	Refused string `json:"refused,omitempty"`
+}
+
+// Confirmation is what the person must type: the controller's own name,
+// or, for a controller with no project, the project's.
+func (p *DownloadPlan) Confirmation() string {
+	if p.Empty || p.Controller == "" {
+		return p.ProjectController
+	}
+	return p.Controller
+}
+
+// Lines is the plan in words, the same for the CLI and the editor.
+func (p *DownloadPlan) Lines() []string {
+	var out []string
+	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	add("DOWNLOAD to %s at %s (plan %s)", p.Confirmation(), p.CommPath, p.Token)
+	if p.Refused != "" {
+		add("  REFUSED: %s", p.Refused)
+	}
+	if p.Empty {
+		add("  controller: holds no project (a first download); the project is %s, %s rev %s", p.ProjectController, p.ProjectProcessor, p.ProjectRevision)
+	} else {
+		serial := p.Serial
+		if serial == "" {
+			serial = "not read"
+			if p.SerialNote != "" {
+				serial += " (" + p.SerialNote + ")"
+			}
+		}
+		add("  controller: %s, %s rev %s, serial %s", p.Controller, p.Processor, p.Revision, serial)
+		add("  project:    %s, %s rev %s", p.ProjectController, p.ProjectProcessor, p.ProjectRevision)
+	}
+	switch {
+	case inRun(p.Mode):
+		after := "it STAYS in Program mode afterwards"
+		if p.RunAfter {
+			after = "back to Run once the download is verified (--run-after)"
+		}
+		add("  mode: %s now → Program for the download → %s", p.Mode, after)
+		add("  THE CONTROLLER STOPS: the logic stops scanning and every output goes to the state its module's configuration gives Program mode")
+	case p.Mode == "":
+		add("  mode: could not be read; a download needs Program mode, and the controller stays in Program afterwards")
+	default:
+		add("  mode: %s (stopped already); it stays in Program mode afterwards", p.Mode)
+	}
+	if len(p.Modules) == 0 {
+		add("  I/O modules: none besides the controller's own")
+	} else {
+		add("  I/O modules (outputs go to their Program-mode state): %s", strings.Join(p.Modules, "; "))
+	}
+	if len(p.Removed) > 0 {
+		add("  REMOVED by the download (not in the project): %s", strings.Join(p.Removed, "; "))
+	}
+	if len(p.Added) > 0 {
+		add("  added by the download: %s", strings.Join(p.Added, "; "))
+	}
+	switch {
+	case p.ResetValues:
+		add("  tag values: RESET, every tag starts at the project's value (--reset-values)")
+	case p.Empty:
+		add("  tag values: every tag starts at the project's value (nothing to keep)")
+	case p.Values != nil:
+		add("  tag values: %d kept from the controller", len(p.Values.Kept))
+		for _, r := range p.Values.Reset {
+			add("    reset to the project's value: %s", r)
+		}
+		for _, r := range p.Values.Fresh {
+			add("    %s", r)
+		}
+	}
+	if p.Diffs != nil {
+		add("  logic: %d difference(s) from what the controller runs", len(p.Diffs))
+		for i, d := range p.Diffs {
+			if i == 20 {
+				add("    … and %d more", len(p.Diffs)-20)
+				break
+			}
+			add("    %s", d)
+		}
+	}
+	return out
+}
+
+// MismatchError refuses a download to a controller that is not the one
+// the project is for: another project name, another processor type, or
+// another unit than target.logix.serial pins. Nothing was sent.
+type MismatchError struct {
+	What, Controller, Project string
+	// Note says why a pinned serial could not be checked.
+	Note string
+}
+
+func (e *MismatchError) Error() string {
+	if e.Note != "" {
+		return fmt.Sprintf("target.logix.serial pins %s, but the controller's serial could not be read (%s): nothing sent; remove the pin to download without the check", e.Project, e.Note)
+	}
+	switch e.What {
+	case "name":
+		return fmt.Sprintf("the controller holds project %q, and this project is %q: a download would replace another project, so nothing was sent; if that is what you mean, set target.logix.controller to %q", e.Controller, e.Project, e.Controller)
+	case "processor":
+		return fmt.Sprintf("the controller is a %s, and this project is for a %s: nothing sent; set target.logix.processor to the controller's", e.Controller, e.Project)
+	}
+	return fmt.Sprintf("the controller's serial is %s, and target.logix.serial pins %s: this is another controller, nothing sent", e.Controller, e.Project)
+}
+
+// ModulesRemovedError refuses a download that would take I/O modules
+// away from the controller: the project's hardware does not list them.
+type ModulesRemovedError struct{ Modules []string }
+
+func (e *ModulesRemovedError) Error() string {
+	return fmt.Sprintf("the download would REMOVE %d I/O module(s) the controller has, because the project does not list them: %s. Nothing sent: list them in target.logix.hardware, or pass --remove-modules when you mean it", len(e.Modules), strings.Join(e.Modules, "; "))
+}
+
+// ConfirmError refuses a download whose typed confirmation is missing or
+// is not the controller's name.
+type ConfirmError struct {
+	Want, Got string
+	Mode      string
+}
+
+func (e *ConfirmError) Error() string {
+	if e.Got == "" {
+		return fmt.Sprintf("the controller is in %s mode, and a download stops it: type its name to confirm (--confirm %s); nothing sent", e.Mode, e.Want)
+	}
+	return fmt.Sprintf("the confirmation %q is not the controller's name %q: nothing sent", e.Got, e.Want)
+}
+
+// PlanChangedError refuses a download whose confirmed plan no longer
+// describes the controller.
+type PlanChangedError struct{ Confirmed, Now string }
+
+func (e *PlanChangedError) Error() string {
+	return fmt.Sprintf("the controller changed since the plan you confirmed (plan %s, now %s): its logic, I/O, tags or identity are not what you reviewed. Nothing sent: review the new plan and confirm again", e.Confirmed, e.Now)
+}
+
+// KeyswitchError says the controller did not leave Run when asked for
+// Program mode: its keyswitch is in RUN (or something holds it there).
+// Nothing was downloaded, and the controller still runs.
+type KeyswitchError struct {
+	Mode string
+	Err  error
+}
+
+func (e *KeyswitchError) Error() string {
+	msg := "asked for Program mode, the controller stayed in " + e.Mode + ": is its keyswitch in RUN? Turn it to REM or PROG. Nothing was downloaded, and the controller still runs"
+	if e.Err != nil {
+		msg += " (" + e.Err.Error() + ")"
+	}
+	return msg
+}
+
+func (e *KeyswitchError) Unwrap() error { return e.Err }
+
+// RunAfterError refuses --run-after for a controller that was not
+// running: nautilus puts it back in Run only when it was in Run before.
+type RunAfterError struct{ Mode string }
+
+func (e *RunAfterError) Error() string {
+	mode := e.Mode
+	if mode == "" {
+		mode = "a mode that could not be read"
+	}
+	return fmt.Sprintf("--run-after: the controller is in %s now, and nautilus puts a controller back in Run only when it was running before the download; nothing sent", mode)
+}
+
+// moduleLabel names a module for the plan.
+func moduleLabel(m *l5x.Module) string {
+	where := m.Slot()
+	switch {
+	case where == "":
+	case strings.Contains(where, "."):
+		where = ", at " + where
+	default:
+		where = ", slot " + where
+	}
+	parent := ""
+	if m.ParentModule != "" && m.ParentModule != "Local" {
+		parent = " under " + m.ParentModule
+	}
+	return fmt.Sprintf("%s (%s%s%s)", m.Name, m.CatalogNumber, where, parent)
+}
+
+// ioModules are a project's modules other than the controller's own.
+func ioModules(f *l5x.File) map[string]*l5x.Module {
+	out := map[string]*l5x.Module{}
+	if f == nil || f.Controller == nil {
+		return out
+	}
+	for _, m := range f.Controller.Modules {
+		if m.Name != "Local" {
+			out[strings.ToLower(m.Name)] = m
+		}
+	}
+	return out
+}
+
+// moduleKey is what makes two modules the same for the plan: the name,
+// the catalog number and where it sits.
+func moduleKey(m *l5x.Module) string {
+	return strings.ToLower(strings.Join([]string{m.Name, m.CatalogNumber, m.ParentModule, m.Slot()}, "|"))
+}
+
+// planInput is what a plan is made of.
+type planInput struct {
+	o       Options
+	src     string
+	gen     *l5x.File // what the download sends
+	before  *l5x.File // the controller's upload
+	empty   bool      // the controller holds no project
+	mode    string
+	serial  string
+	note    string
+	values  *ValuePlan
+	resetsV bool
+}
+
+// makePlan works out the plan and its token. It refuses nothing; check
+// does.
+func makePlan(in planInput) *DownloadPlan {
+	t := in.o.Target
+	p := &DownloadPlan{
+		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
+		Serial: in.serial, SerialNote: in.note,
+		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, RunAfter: in.o.RunAfter,
+		Values: in.values,
+	}
+	if g := in.gen.Controller; g != nil {
+		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType
+		p.ProjectRevision = strings.Trim(g.MajorRev+"."+g.MinorRev, ".")
+	}
+	if c := in.before.Controller; c != nil && !in.empty {
+		p.Controller, p.Processor = c.Name, c.ProcessorType
+		p.Revision = strings.Trim(c.MajorRev+"."+c.MinorRev, ".")
+	}
+	have, want := ioModules(in.before), ioModules(in.gen)
+	var keys []string
+	for k := range have {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		m := have[k]
+		p.Modules = append(p.Modules, moduleLabel(m))
+		if w, ok := want[k]; !ok || moduleKey(w) != moduleKey(m) {
+			p.Removed = append(p.Removed, moduleLabel(m))
+		}
+	}
+	keys = keys[:0]
+	for k := range want {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		w := want[k]
+		if h, ok := have[k]; !ok || moduleKey(h) != moduleKey(w) {
+			p.Added = append(p.Added, moduleLabel(w))
+		}
+	}
+	p.Token = planToken(in, p)
+	return p
+}
+
+// planToken hashes what the plan rests on, never a tag's value.
+func planToken(in planInput, p *DownloadPlan) string {
+	var mods []string
+	for _, m := range ioModules(in.before) {
+		mods = append(mods, moduleKey(m)+"|"+m.Vendor+"|"+m.ProductType+"|"+m.ProductCode+"|"+m.Major+"."+m.Minor)
+	}
+	sort.Strings(mods)
+	t := in.o.Target
+	doc := struct {
+		Logic                      *l5x.Logic
+		Modules                    []string
+		Controller, Processor, Rev string
+		Serial                     string
+		Empty                      bool
+		Source                     string
+		Program, Routine, CommPath string
+		ResetValues, RemoveModules bool
+	}{
+		Logic: l5x.LogicOf(in.before), Modules: mods,
+		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
+		Source: in.src, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
+		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules,
+	}
+	raw, _ := json.Marshal(doc) // maps marshal in key order
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
+}
+
+// check refuses a plan the download must not go ahead with, whoever
+// confirms it. Called before anything is built or sent; a build reports
+// it as the plan's Refused.
+func (p *DownloadPlan) check(o Options) error {
+	if !p.Empty {
+		if !strings.EqualFold(p.Controller, p.ProjectController) {
+			return &MismatchError{What: "name", Controller: p.Controller, Project: p.ProjectController}
+		}
+		if p.ProjectProcessor != "" && p.Processor != "" && !strings.EqualFold(p.Processor, p.ProjectProcessor) {
+			return &MismatchError{What: "processor", Controller: p.Processor, Project: p.ProjectProcessor}
+		}
+	}
+	if pin := strings.TrimSpace(o.Target.Serial); pin != "" {
+		want, err := parseSerial(pin)
+		if err != nil {
+			return fmt.Errorf("target.logix.serial %q: %w", pin, err)
+		}
+		if p.Serial == "" {
+			return &MismatchError{What: "serial", Project: pin, Note: p.SerialNote}
+		}
+		if got, _ := parseSerial(p.Serial); got != want {
+			return &MismatchError{What: "serial", Controller: p.Serial, Project: pin}
+		}
+	}
+	if len(p.Removed) > 0 && !o.RemoveModules {
+		return &ModulesRemovedError{Modules: p.Removed}
+	}
+	if o.RunAfter && !inRun(p.Mode) {
+		return &RunAfterError{Mode: p.Mode}
+	}
+	return nil
+}
+
+// confirm refuses a download whose typed confirmation or reviewed plan
+// does not match.
+func (p *DownloadPlan) confirm(o Options) error {
+	want := p.Confirmation()
+	switch {
+	case o.Confirm != "" && o.Confirm != want:
+		return &ConfirmError{Want: want, Got: o.Confirm}
+	case o.Confirm == "" && o.ProgramMode && (inRun(p.Mode) || p.Mode == "") && !p.Empty:
+		mode := p.Mode
+		if mode == "" {
+			mode = "an unread"
+		}
+		return &ConfirmError{Want: want, Mode: mode}
+	}
+	if o.Plan != "" && o.Plan != p.Token {
+		return &PlanChangedError{Confirmed: o.Plan, Now: p.Token}
+	}
+	return nil
+}
+
+// parseSerial reads a serial number as Logix shows it (16#00C0_FFEE),
+// as hex (0x00c0ffee) or as decimal.
+func parseSerial(s string) (uint32, error) {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "_", "")
+	base := 10
+	switch {
+	case strings.HasPrefix(s, "16#"):
+		s, base = s[3:], 16
+	case strings.HasPrefix(strings.ToLower(s), "0x"):
+		s, base = s[2:], 16
+	}
+	n, err := strconv.ParseUint(s, base, 32)
+	if err != nil {
+		return 0, fmt.Errorf("not a serial number (16#00C0_FFEE, 0x00C0FFEE or decimal)")
+	}
+	return uint32(n), nil
+}
+
+// formatSerial is Logix's spelling of a serial number.
+func formatSerial(n uint32) string {
+	h := fmt.Sprintf("%08X", n)
+	return "16#" + h[:4] + "_" + h[4:]
+}
+
+// readSerial asks the controller its serial number with ListIdentity.
+// That reaches the first hop of the comm path only, so it is the
+// controller's own serial only when the path ends at its address (a
+// CompactLogix 5380, an Echo emulator); behind a bridge it would be the
+// bridge's, and the serial is left unread.
+func readSerial(ctx context.Context, c *logixd.Client, commPath string) (serial, note string) {
+	parts := strings.Split(strings.Trim(commPath, `\`), `\`)
+	if len(parts) != 2 {
+		return "", "the comm path goes through " + firstHop(parts) + " to the controller, and ListIdentity answers for the first hop only"
+	}
+	a, err := c.ListIdentity(ctx, parts[1])
+	if err != nil {
+		return "", "ListIdentity: " + err.Error()
+	}
+	if a.Identity == nil {
+		why := a.Why
+		if why == "" {
+			why = "no answer"
+		}
+		return "", "ListIdentity: " + why
+	}
+	if a.Identity.DeviceType != logixd.DeviceTypeController {
+		return "", fmt.Sprintf("%s answers as %s, not a controller", parts[1], a.Identity.ProductName)
+	}
+	return formatSerial(a.Identity.Serial), ""
+}
+
+func firstHop(parts []string) string {
+	if len(parts) > 1 {
+		return parts[1]
+	}
+	return "a bridge"
+}
