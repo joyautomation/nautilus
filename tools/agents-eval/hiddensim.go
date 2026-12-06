@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -95,11 +96,12 @@ func taskIsNamed(t *yaml.Node, name string) bool {
 // setRoles makes the named tags of the manifest's tags: list role: state.
 // A tag with role input is held by its driver's input image, which undoes a
 // program's write each scan; the hidden plant writes the process values, as
-// a bench build's simulated plant does (examples/lift-station).
+// a bench build's simulated plant does (examples/lift-station). Names match
+// case-insensitively, as IEC identifiers do.
 func setRoles(root *yaml.Node, names []string) {
 	want := map[string]bool{}
 	for _, n := range names {
-		want[n] = true
+		want[strings.ToLower(n)] = true
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value != "tags" {
@@ -119,7 +121,7 @@ func setRoles(root *yaml.Node, names []string) {
 					role = tag.Content[j+1]
 				}
 			}
-			if want[name] && role != nil {
+			if want[strings.ToLower(name)] && role != nil {
 				role.Value = "state"
 			}
 		}
