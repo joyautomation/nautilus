@@ -372,7 +372,18 @@ func oneSimulated([]nio.NamedDriver) (nio.Driver, bool) { return nil, false }
 // how a meter with mixed word order is read, and those sources share one
 // connection, which keeps their writes in order. Do not widen this compare
 // to pairs within a driver.
-func oneDriverPerModbusDevice(named []nio.NamedDriver) error {
+//
+// configs are the entries named was built from, in order: one with no
+// name: is named after its type ("modbus", "modbus-2"), which a wiring
+// instance or an I/O list module cannot name while the project has two,
+// so the fix says to name it.
+func oneDriverPerModbusDevice(named []nio.NamedDriver, configs []DriverConfig) error {
+	unnamed := map[string]bool{}
+	for i, nd := range named {
+		if i < len(configs) && configs[i].Name == "" {
+			unnamed[nd.Name] = true
+		}
+	}
 	type poller struct{ driver, source string }
 	seen := map[string]poller{}
 	for _, nd := range named {
@@ -390,7 +401,11 @@ func oneDriverPerModbusDevice(named []nio.NamedDriver) error {
 			if prev.driver == nd.Name {
 				continue // one driver, one connection: see above
 			}
-			return fmt.Errorf("modbus device %s is polled by driver %s (source %s) and driver %s (source %s): one device, two connections, and both may write it (the device keeps whichever write came last). Poll each device from one drivers: entry: move source %s into driver %s (its manifest:, or driver: %s on the wiring instance or I/O list module), or give it its own unit-id if a gateway fronts two devices", dev, prev.driver, prev.source, nd.Name, src.ID, src.ID, prev.driver, prev.driver)
+			via := fmt.Sprintf("driver: %s on the wiring instance or I/O list module", prev.driver)
+			if unnamed[prev.driver] {
+				via = "give that entry a name: and name it in driver: on the wiring instance or I/O list module"
+			}
+			return fmt.Errorf("modbus device %s is polled by driver %s (source %s) and driver %s (source %s): one device, two connections, and both may write it (the device keeps whichever write came last). Poll each device from one drivers: entry: move source %s into driver %s (its manifest:, or %s), or give it its own unit-id if a gateway fronts two devices", dev, prev.driver, prev.source, nd.Name, src.ID, src.ID, prev.driver, via)
 		}
 	}
 	return nil

@@ -167,7 +167,7 @@ func oneSimulated(named []nio.NamedDriver) (nio.Driver, bool) {
 
 // oneDriverPerModbusDevice: in the browser every field driver is simulated
 // (nothing dials a device), and naut check holds a project to the rule.
-func oneDriverPerModbusDevice([]nio.NamedDriver) error { return nil }
+func oneDriverPerModbusDevice([]nio.NamedDriver, []DriverConfig) error { return nil }
 
 // withWiredOPCUA: in the browser every driver is simulated and an
 // address is checked by naut check, not here, so an instance's own OPC UA

@@ -65,11 +65,21 @@ func TestOneModbusDeviceTwoDriversRefused(t *testing.T) {
 			mbFile("Skid", "192.0.2.10", "", 1, "SkidRunA"),
 			mbFile("Skid2", "192.0.2.10", "", 1, "SkidRunB"),
 			twoDriversErr("Skid", "Skid2")},
-		// One device spelled two ways: host case, an explicit 502.
-		{"one device, two spellings", twoDriversManifest,
+		// One device spelled two ways: an explicit 502, and host case.
+		{"one device, explicit port", twoDriversManifest,
 			mbFile("Skid", "192.0.2.10", "502", 1, "SkidRunA"),
 			mbFile("Skid2", "192.0.2.10", "", 1, "SkidRunB"),
 			twoDriversErr("Skid", "Skid2")},
+		{"one device, host case", twoDriversManifest,
+			mbFile("Skid", "Skid-GW.example", "", 1, "SkidRunA"),
+			mbFile("Skid2", "skid-gw.EXAMPLE", "", 1, "SkidRunB"),
+			strings.Replace(twoDriversErr("Skid", "Skid2"), "192.0.2.10", "skid-gw.example", 1)},
+		// Entries with no name: are named after their type, and a wiring
+		// instance cannot name one while there are two: the fix says so.
+		{"unnamed entries", strings.NewReplacer(", name: a", "", ", name: b", "").Replace(twoDriversManifest),
+			mbFile("Skid", "192.0.2.10", "", 1, "SkidRunA"),
+			mbFile("Skid2", "192.0.2.10", "", 1, "SkidRunB"),
+			"drivers: modbus device 192.0.2.10:502 unit 1 is polled by driver modbus (source Skid) and driver modbus-2 (source Skid2): one device, two connections, and both may write it (the device keeps whichever write came last). Poll each device from one drivers: entry: move source Skid2 into driver modbus (its manifest:, or give that entry a name: and name it in driver: on the wiring instance or I/O list module), or give it its own unit-id if a gateway fronts two devices"},
 		// Reads alone are refused too: two connections to one device.
 		{"read only on both", twoDriversManifest,
 			strings.Replace(mbFile("Skid", "192.0.2.10", "", 1, "SkidRunA"), ", writable: true", "", 1),
@@ -176,6 +186,11 @@ END_PROGRAM
 	want := fmt.Sprintf("modbus device 127.0.0.1:%d unit 1 is polled by driver a (source DEV_A) and driver b (source DEV_B)", pa)
 	if v.Valid || !strings.Contains(fmt.Sprint(v.Checks), want) {
 		t.Fatalf("valid %v, checks %+v\nwant a check naming %q", v.Valid, v.Checks, want)
+	}
+	if v.NeedsRestart {
+		// A restart would refuse it too: the screen must not offer to save
+		// it for one.
+		t.Fatalf("NeedsRestart for a candidate no restart would run: %+v", v.Checks)
 	}
 	if _, err := r.io.Apply(r.ctx, c, "tester"); err == nil {
 		t.Fatal("the candidate was applied")
