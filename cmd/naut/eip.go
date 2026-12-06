@@ -74,6 +74,28 @@ func eipDial(host string, slot, port int) (*logix.Controller, error) {
 	return logix.Dial(ctx, host, opts...)
 }
 
+// logixChangeSignal reads a Logix controller's change counters at
+// target.logix.host (deploy.Options.ChangeSignal): nil without a host,
+// and the download plan then says it is not checked.
+func logixChangeSignal(p *logixProject) func(context.Context) (string, error) {
+	if p.host == "" {
+		return nil
+	}
+	host, slot, port := p.host, p.slot, p.port
+	return func(ctx context.Context) (string, error) {
+		opts := []logix.Option{logix.WithSlot(slot)}
+		if port != 0 {
+			opts = append(opts, logix.WithPort(port))
+		}
+		c, err := logix.Dial(ctx, host, opts...)
+		if err != nil {
+			return "", err
+		}
+		defer c.Close()
+		return c.ChangeSignature(ctx)
+	}
+}
+
 func splitPatterns(s string) []string {
 	if s == "" {
 		return nil

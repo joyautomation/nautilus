@@ -138,10 +138,9 @@ func TestLogixModeTakesTheProjectDirectory(t *testing.T) {
 	}
 }
 
-// An online edit a download would clear names the way out, and for an FBD
-// program that is not --download: a download of one is refused too
-// (deploy.FBDOnlineOnlyError), so the hint would only lead to a second
-// refusal.
+// An online edit a download would clear names the way out, --download,
+// for an FBD program as for ladder: an FBD program has a download
+// (deploy's fbddownload.go).
 func TestLogixDeployNeedsDownloadWayOut(t *testing.T) {
 	for _, c := range []struct {
 		name, file, src, want, never string
@@ -149,7 +148,7 @@ func TestLogixDeployNeedsDownloadWayOut(t *testing.T) {
 		{"ladder", "Fill.ld", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nLD\n  RUNG r X ( Y )\nEND_LD\nEND_PROGRAM\n",
 			"use --download --yes", "not in the Logix subset yet"},
 		{"FBD", "Fill.fbd", "PROGRAM Fill\nVAR X : BOOL; Y : BOOL; END_VAR\nFBD\n  NETWORK\n  Y := X\nEND_FBD\nEND_PROGRAM\n",
-			"a download of an FBD program is not in the Logix subset yet", "--download"},
+			"use --download --yes", "not in the Logix subset yet"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)

@@ -104,6 +104,9 @@ type ProgramPlane struct {
 	// Controller and CommPath name the target on GET /api/program, so a
 	// confirmation can say where a download goes.
 	Controller, CommPath string
+	// Language is the program's language, "ld" (the default), "st" or
+	// "fbd", as GET /api/program answers it (#1755).
+	Language string
 	// Timeout bounds one deploy (default 15 minutes).
 	Timeout time.Duration
 }
@@ -138,6 +141,14 @@ func sourceHash(src string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
+// language is the program's language for GET /api/program.
+func (p *programPlane) language() string {
+	if l := strings.ToLower(strings.TrimSpace(p.cfg.Language)); l != "" {
+		return l
+	}
+	return "ld"
+}
+
 // programInfo mirrors server's GET /api/program shape, with what is true
 // of a deployed ladder program.
 type programInfo struct {
@@ -167,7 +178,7 @@ func (p *programPlane) get(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	info := programInfo{
-		Task: "main", POU: runtime.POUOf(p.source), Source: p.source, Language: "ld",
+		Task: "main", POU: runtime.POUOf(p.source), Source: p.source, Language: p.language(),
 		Hash: sourceHash(p.source), Editable: true,
 		Target: "logix", Controller: p.cfg.Controller, CommPath: p.cfg.CommPath, CanDownload: p.cfg.Download != nil && p.cfg.Plan != nil,
 		CanPlan: p.cfg.Plan != nil,
@@ -362,7 +373,8 @@ func deployError(err error) (int, string) {
 		return http.StatusConflict, se.Error()
 	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanChangedError)),
 		errors.As(err, new(*deploy.ConfirmError)), errors.As(err, new(*deploy.MismatchError)),
-		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.RunAfterError)):
+		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.RunAfterError)),
+		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)):
 		// Refused before anything was sent (a keyswitch: before the
 		// download, the controller still running).
 		return http.StatusConflict, err.Error()
@@ -372,10 +384,7 @@ func deployError(err error) (int, string) {
 			lines = append(lines, d.String())
 		}
 		return http.StatusUnprocessableEntity, "outside the Logix v1 subset:\n" + strings.Join(lines, "\n")
-	case errors.As(err, new(*deploy.FBDRefusedError)):
-		return http.StatusUnprocessableEntity, err.Error()
-	case errors.As(err, &nd) && nd.FBD:
-		// An FBD program has no download yet: the error names its way out.
+	case errors.As(err, new(*deploy.FBDRefusedError)), errors.As(err, new(*deploy.FBDDownloadRefusedError)):
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.As(err, &nd):
 		return http.StatusUnprocessableEntity, err.Error() + ". Download the project to the controller (nautilus: Download Project to Logix Controller, or `naut logix deploy --download --yes`) — it stops the controller."

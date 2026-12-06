@@ -86,6 +86,17 @@ type DownloadPlan struct {
 	// Refused, on a build's plan, is why the download would be refused
 	// before anything is sent ("" for none).
 	Refused string `json:"refused,omitempty"`
+	// FBD says the download is an FBD program's, built on the
+	// controller's own project (fbddownload.go): its I/O modules never
+	// change, and every value is kept as of the upload except Settings,
+	// the stored settings the source states that the download changes.
+	FBD      bool     `json:"fbd,omitempty"`
+	Settings []string `json:"settings,omitempty"`
+	// Unchecked, when set, is why an edit made on the controller after
+	// its upload would not be seen before the download (no change
+	// signal, or its first read failed): the person reads it before
+	// typing the name.
+	Unchecked string `json:"unchecked,omitempty"`
 }
 
 // Confirmation is what the person must type: the controller's own name,
@@ -131,9 +142,14 @@ func (p *DownloadPlan) Lines() []string {
 	default:
 		add("  mode: %s (stopped already); it stays in Program mode afterwards", p.Mode)
 	}
-	if len(p.Modules) == 0 {
+	switch {
+	case p.FBD && len(p.Modules) == 0:
+		add("  I/O modules: none besides the controller's own; an FBD download never changes them")
+	case p.FBD:
+		add("  I/O modules, unchanged by an FBD download (outputs go to their Program-mode state): %s", strings.Join(p.Modules, "; "))
+	case len(p.Modules) == 0:
 		add("  I/O modules: none besides the controller's own")
-	} else {
+	default:
 		add("  I/O modules (outputs go to their Program-mode state): %s", strings.Join(p.Modules, "; "))
 	}
 	if len(p.Removed) > 0 {
@@ -143,6 +159,13 @@ func (p *DownloadPlan) Lines() []string {
 		add("  added by the download: %s", strings.Join(p.Added, "; "))
 	}
 	switch {
+	case p.FBD && len(p.Settings) == 0:
+		add("  tag values: all kept as of the controller's upload")
+	case p.FBD:
+		add("  tag values: all kept as of the controller's upload, except these settings the source states:")
+		for _, st := range p.Settings {
+			add("    %s", st)
+		}
 	case p.ResetValues:
 		add("  tag values: RESET, every tag starts at the project's value (--reset-values)")
 	case p.Empty:
@@ -166,8 +189,12 @@ func (p *DownloadPlan) Lines() []string {
 			add("    %s", d)
 		}
 	}
-	if !p.Empty {
-		add("  checked again when the download starts, not after its build: an online edit made on the controller in that minute or so is replaced by the download")
+	switch {
+	case p.Empty:
+	case p.Unchecked != "":
+		add("  NOT CHECKED for edits since the upload: %s. An online edit made on the controller after its upload is replaced by the download", p.Unchecked)
+	default:
+		add("  edits since the upload: the controller's change counters are read again just before the download, and an online edit or a download made since refuses it, nothing sent")
 	}
 	return out
 }

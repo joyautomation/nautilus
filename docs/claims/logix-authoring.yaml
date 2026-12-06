@@ -711,9 +711,8 @@ claims:
       - go ./cmd/naut TestCheckTargetLogixRefusesOtherLanguages
     note: >-
       Every rule in the page's table has a refusal case (trailing-underscore
-      names and an AOI with an array parameter included), and SFC programs,
-      a whole-program FBD download and a multi-task project are refused,
-      each with nothing written.
+      names and an AOI with an array parameter included), and SFC programs
+      and a multi-task project are refused, each with nothing written.
 
   - id: LGA-037
     claim: >-
@@ -1093,14 +1092,13 @@ claims:
       would share a backing tag with a block in another routine, when it
       draws nothing, and when a stored setting the source states (an
       initializer's, or a literal on a call's pin) differs from the
-      controller's; a build or download of one is refused, and no refusal
-      of an FBD edit offers a download as the way out. Before the import,
+      controller's; a refusal a download would clear offers one (LGA-059).
+      Before the import,
       it warns of each timer it wires back in that was timing when last
       scanned. After the import the routine is read back and compared
       sheet by sheet, IDs, element order and the case of names aside.
     source: "#the-loop"
     tests:
-      - go ./logix/deploy TestFBDDownloadAndBuildAreRefused
       - go ./logix/deploy TestFBDOnlineEditSendsNoDataAndVerifies
       - go ./logix/deploy TestFBDOnlineEditThatDoesNotVerifyIsInDoubt
       - go ./logix/deploy TestSessionEditsAnFBDRoutine
@@ -1115,7 +1113,7 @@ claims:
       - go ./lang/l5x TestFBDLogicIgnoresIDsAndElementOrder
       - go ./lang/l5x TestFBDLogicSeesEachChange
       - go ./logix/deploy TestFBDSettingWithoutAControllerValue
-      - go ./logix/facade TestDeployErrorFBDNeedsDownloadOffersNoDownload
+      - go ./logix/facade TestDeployErrorFBDNeedsDownloadOffersADownload
       - go ./cmd/naut TestLogixDeployNeedsDownloadWayOut
       - go ./logix/deploy TestFBDEditWarnsOfATimerWiredBackInMidTiming
       - go ./logix/deploy TestFBDPlanRefusesAChangedCallLiteral
@@ -1196,3 +1194,63 @@ claims:
       logic drift after. The keyswitch (Echo has none), module lines (a
       chassis-less controller) and the serial pin are covered by tests
       only.
+
+  - id: LGA-059
+    claim: >-
+      An FBD program downloads on the controller's own project: the upload
+      is copied, the routine overwrite-imported into it with every tag it
+      names carrying the upload's data, built, read back and downloaded.
+      Every value is kept as of the upload except the stored settings the
+      source states, which the plan lists; I/O never changes. Any
+      difference the plan does not list, in logic, definitions, modules or
+      any tag's data, refuses the download, each named, nothing sent; so
+      do a controller with no project, --reset-values, a retyped or alias
+      tag, a missing program or definition, a new tag of a type whose data
+      is not measured, and a setting whose packed place is not known.
+    source: "#the-downloads-plan-and-confirmation"
+    tests:
+      - go ./logix/deploy TestFBDDownloadKeepsValuesAndChangesTheStatedSetting
+      - go ./logix/deploy TestFBDDownloadReadBackRefusesWhatThePlanDidNotSay
+      - go ./logix/deploy TestFBDDownloadReadBackCatchesAResetTag
+      - go ./logix/deploy TestFBDDownloadRefusalsByName
+      - go ./logix/deploy TestFBDDownloadTokenIgnoresValues
+      - go ./logix/deploy TestNewTagDataFailsClosed
+      - go ./logix/deploy TestPatchL5K
+      - go ./logix/writer TestFBDTimerDataIsStudiosWholeData
+      - go ./logix/facade TestProgramInfoLanguage
+      - go ./logix/facade TestDeployErrorFBDNeedsDownloadOffersADownload
+    partial: true
+    note: >-
+      In CI against a fake agent whose overwrite import does what Studio's
+      did. On an Echo controller (v38, 2026-12-06), on copies of its upload:
+      an overwrite import reset every context tag the partial named unless
+      it carried the upload's data; carried, the read-back showed only the
+      planned change (a timer's PRE 600000 to 5000, its ACC and hidden words
+      kept), an Add-On Instruction instance's locals kept, and a routine the
+      program lacked created. Of the writer's FBD block types only
+      FBD_TIMER needs its packed data for a new tag's preset to land. Then
+      on the controller: the plan's read-back found no false difference,
+      its token held over runs in Run, a download with --run-after verified
+      and went back to Run (3 min 6 s) with the planned presets and every
+      other value kept, and through `naut logix serve` GET /api/program
+      answered "fbd", a stale plan was refused (409), and the reviewed plan
+      downloaded and verified. Restored, with no logic drift after.
+
+  - id: LGA-060
+    claim: >-
+      With target.logix.host set, a download reads the controller's change
+      counters before its upload and again just before it changes the
+      controller, and refuses, nothing sent, when they moved or cannot be
+      read the second time; without them the plan says NOT CHECKED.
+    source: "#the-downloads-plan-and-confirmation"
+    tests:
+      - go ./logix/deploy TestChangeSignalGuardsTheDownload
+      - go ./logix/deploy TestPlanLinesSayWhatHappens
+      - go ./logix/facade TestDeployErrorFBDDownloadRefusals
+    partial: true
+    note: >-
+      The counters are CIP class 0xAC instance 1, attributes 1, 2, 3, 4 and
+      10. On an Echo controller (v38, 2026-12-06) they read in about 2 ms,
+      held still while tag values moved, changed on a download (attributes
+      3 and 4) and on an online edit (attribute 1). The refusal itself is
+      covered by tests only.

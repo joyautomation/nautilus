@@ -410,7 +410,7 @@ func TestPlanLinesSayWhatHappens(t *testing.T) {
 		"REMOVED by the download (not in the project): Out1 (1756-OB16E, slot 1)",
 		"tag values: 12 kept from the controller",
 		"REFUSED: the download would REMOVE 1 I/O module(s)",
-		"an online edit made on the controller in that minute or so is replaced by the download",
+		"NOT CHECKED for edits since the upload: no change signal (target.logix.host is not set). An online edit made on the controller after its upload is replaced by the download",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("plan lacks %q:\n%s", want, text)

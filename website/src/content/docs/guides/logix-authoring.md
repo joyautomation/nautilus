@@ -111,9 +111,9 @@ touches your routine; `naut test --target logix` waits on it.
 
 The Logix target takes **one task running one ladder (`.ld`) or
 structured text (`.st`) program**, plus the libraries it uses. An FBD
-program (`.fbd`) is written routine by routine, as an online edit of the
-routine (see below); downloading one as a whole program, and SFC, are not
-in the subset yet.
+program (`.fbd`) is written routine by routine: as an online edit of the
+routine, or as a download built on the controller's own project (see
+below). SFC is not in the subset yet.
 
 | nautilus | on the controller |
 |---|---|
@@ -520,7 +520,7 @@ and build it, and then:
   tuned from an HMI: the refusal names both values, and you either put
   the controller's value in the source or download. (A preset in ST, or
   one from a variable, is in the logic and goes online as usual.)
-  An FBD program goes this way only, as an online import of its routine
+  An FBD program goes as an online import of its routine
   (`target.logix` names the `program:` and `routine:`). Beyond the above,
   it is refused, with nothing sent, when the program is an import that
   did not carry every sheet (its header says NOT deployable: the edit
@@ -537,9 +537,8 @@ and build it, and then:
   initializer, or a literal on a call's pin: `t(IN := x, PT := T#2S)`,
   `ADD(a, 5.0)`) differs from the controller's. A setting on a pin a wire
   drives is the wire's, not a setting. After the import the routine is
-  read back and compared sheet by sheet. A build or `--download` of an
-  FBD program is refused: that is not in the subset yet, so a refusal's
-  way out is to change the program to fit what the controller runs.
+  read back and compared sheet by sheet. A refusal a download would
+  clear says so: `--download` (below) takes an FBD program too.
   Before the import, the edit warns of each timer it wires back in whose
   tag says it was timing when last scanned (`TT` set): on its first scan
   the timer adds all the time since then to `ACC`, so it may be done at
@@ -617,6 +616,36 @@ before. It reads the mode back: a controller still in Program after it
 is reported as stopped, never as back in Run. Without `--plan`, `--yes`
 downloads on the plan the same run makes and prints. A build (`naut logix deploy` with no flag) prints the same plan,
 with any refusal in it.
+
+**Edits since the upload.** With `target.logix.host` set (the address
+`naut logix serve` reads live values at), a download reads the
+controller's change counters before its upload and again just before it
+changes the controller: an online edit or a download made in between
+refuses it, nothing sent, since the download would replace that change.
+Without the host, or when the first read fails, the plan says
+`NOT CHECKED for edits since the upload`, before you type the name.
+
+**An FBD program's download** is built on the controller's own project:
+its upload is copied at download time, the routine imported into the copy
+(an overwrite import), and the copy built and downloaded, through the same
+plan, confirmation and verify. Every tag value is kept as of the upload,
+except the stored settings the source states (`t : TON := (PT := T#5S)`,
+a literal on a block's pin), which the plan lists one by one; the I/O
+configuration never changes. The import would reset every tag it names,
+so each one carries the upload's own data with only those settings
+changed. Before anything is sent, the built copy is read back and
+compared with the upload, and the download is refused, every difference
+listed by name, on any change the plan does not list: logic outside the
+routine, a tag's data beyond the planned settings, a new tag's setting
+that does not read back, a data type, Add-On Instruction or module. It is
+also refused, nothing sent, for a controller with no project to build on,
+`--reset-values` (the values come from the upload), a program the
+controller does not have, a tag the routine retypes or names as an alias,
+an Add-On Instruction or data type the controller lacks or defines
+otherwise, a new tag of a type whose data is not measured yet (state no
+value for it, or create it on the controller first), and a setting whose
+place in the tag's packed data is not known (a `BOOL` pin's, an Add-On
+Instruction's parameter: keep the controller's value in the source).
 
 `naut logix download <project.ACD>`, which sends a Logix Designer project
 as it is, needs `--yes --confirm <controller>` too: the name is checked
@@ -792,8 +821,8 @@ one deploy runs at a time. The server needs
   the project, unless the project has a hardware configuration
   (`target.logix.hardware`), whose own `Local` module is used instead.
 - **One task, one program.** Multi-task projects and SFC are not in the
-  subset; an FBD program goes routine by routine (an online edit), not as a
-  whole-program download yet.
+  subset; an FBD program goes routine by routine, into the controller's own
+  project.
 - **Not everything IEC 61131-3 has.** No `STRING`, unsigned, bit-string,
   `LINT` or `LTIME` types; no `TP`, `CTD`, `CTUD` or edge-trigger
   instances; no `MIN`, `MAX`, `LIMIT`, `SEL`, `MUX` or `ATAN2` in ST; no

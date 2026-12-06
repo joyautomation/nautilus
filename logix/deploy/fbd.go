@@ -20,8 +20,8 @@ import (
 //
 // An FBD program goes to the controller one routine at a time, as an
 // online edit: an online Routine-target import with FinalizeEdits, as an
-// ST routine does. There is no whole-program FBD document yet, so a
-// download or a build of one is refused (FBDOnlineOnlyError).
+// ST routine does. Its download and build are built on the controller's
+// own project instead (fbddownload.go).
 //
 // The edit is planned against the controller's upload before anything is
 // sent (planFBD), and refused, with nothing imported, when:
@@ -47,13 +47,6 @@ import (
 //
 // After the import, the routine is read back from the controller and
 // compared sheet by sheet (l5x LogicOf's FBD logic).
-
-// FBDOnlineOnlyError refuses a download or build of an FBD program.
-type FBDOnlineOnlyError struct{ Mode Mode }
-
-func (e *FBDOnlineOnlyError) Error() string {
-	return fmt.Sprintf("an FBD program goes to the controller as an online edit of its routine only; a %s of one is not in the Logix subset yet", e.Mode)
-}
 
 // IncompleteImportError refuses an online edit of a program the import
 // did not carry whole.

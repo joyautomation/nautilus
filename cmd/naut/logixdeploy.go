@@ -33,12 +33,12 @@ through logixd, and then — on request — puts it on the controller:
   --online     ONLINE EDIT: replace the routine's rungs in the running
                program and finalize them, keeping the controller in its
                mode. Refused when the tag set changed, because an online
-               edit cannot create tags. An FBD program (.fbd) goes only
-               this way, as an online import of the routine target.logix
-               names, and is refused when it names a tag the controller
-               lacks (a block the edit adds included), when a stored
-               setting it states differs from the controller's, or when
-               it is an import that did not carry every sheet.
+               edit cannot create tags. An FBD program (.fbd) goes as an
+               online import of the routine target.logix names, and is
+               refused when it names a tag the controller lacks (a block
+               the edit adds included), when a stored setting it states
+               differs from the controller's, or when it is an import
+               that did not carry every sheet.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Without --yes it prints the PLAN and sends nothing: the
                controller's mode and what happens to it (Run → Program,
@@ -72,6 +72,17 @@ through logixd, and then — on request — puts it on the controller:
                changed ones start at the project's values, and each
                changed one is reported. --reset-values starts every tag
                at the project's value instead.
+               An FBD program's download is built on the controller's
+               own project: its upload is copied, the routine imported
+               into it, and that downloaded. Every value is kept as of
+               the upload except the stored settings the source states
+               (listed in the plan); I/O never changes. The built copy is
+               read back first and the download refused, every difference
+               named, on any change the plan does not list. Refused too:
+               a controller with no project, --reset-values, a tag the
+               routine retypes, a new tag of a type whose data is not
+               measured yet, and a setting whose place in packed data is
+               not known.
 
 Every path ends with a verification: the controller's program is uploaded
 again and its logic compared with what was sent (naut logix drift --logic).
@@ -138,7 +149,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 	task := m.Tasks[0]
 	progPath := filepath.Join(dir, filepath.FromSlash(task.Program))
 	if writer.Language(progPath) == "" {
-		return nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and FBD (.fbd, online edits only) programs are in the Logix subset", progPath)
+		return nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset", progPath)
 	}
 	src, err := os.ReadFile(progPath)
 	if err != nil {
@@ -289,7 +300,8 @@ func runLogixDeploy(args []string) int {
 	opts := deploy.Options{
 		Client: logixd.New(*agent, *token), Target: p.target, Mode: mode, ProgramMode: *programMode, ResetValues: *resetValues,
 		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, RunAfter: *runAfter,
-		Log: func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
+		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
+		ChangeSignal: logixChangeSignal(p),
 	}
 	if *download && !*yes {
 		// The plan first: what the download would do, built and compared,
@@ -360,12 +372,7 @@ func runLogixDeploy(args []string) int {
 		}
 		var nd *deploy.NeedsDownloadError
 		if errors.As(err, &nd) {
-			if nd.FBD {
-				// Its own way out: an FBD program has no download yet.
-				fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
-			} else {
-				fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes\n", err)
-			}
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes\n", err)
 			return 1
 		}
 		return reportErr("deploy", err)

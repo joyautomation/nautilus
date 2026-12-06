@@ -306,7 +306,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		sink.Store(&progress)
 		return func() { sink.Store(nil) }
 	}
-	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf}
+	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: logixChangeSignal(p)}
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -347,6 +347,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		Source:     p.source,
 		Controller: p.target.Controller,
 		CommPath:   p.target.CommPath,
+		Language:   p.target.Language,
 		Deploy: func(ctx context.Context, src string, progress func(string)) (*deploy.Report, error) {
 			lock(progress)
 			defer mu.Unlock()

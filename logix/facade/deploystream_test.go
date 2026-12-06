@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -429,19 +430,16 @@ func TestDeployStreamStartStateRefusal(t *testing.T) {
 	}
 }
 
-// An FBD program has no download yet (deploy.FBDOnlineOnlyError), so the
-// editor's refusal of its online edit must not send the user to one; a
-// ladder program's still does.
-func TestDeployErrorFBDNeedsDownloadOffersNoDownload(t *testing.T) {
+// An FBD program's online edit that needs a download sends the user to
+// one, as a ladder program's does: FBD has a download (fbddownload.go).
+// An FBD refusal a download would not clear does not.
+func TestDeployErrorFBDNeedsDownloadOffersADownload(t *testing.T) {
 	code, msg := deployError(&deploy.NeedsDownloadError{FBD: true, RoutineMissing: true})
-	if code != 422 || strings.Contains(msg, "--download") || strings.Contains(msg, "Download Project") || !strings.Contains(msg, "a download of an FBD program is not in the Logix subset yet") {
+	if code != 422 || !strings.Contains(msg, "--download --yes") || strings.Contains(msg, "not in the Logix subset") {
 		t.Errorf("FBD: %d %q", code, msg)
 	}
 	if code, msg := deployError(&deploy.FBDRefusedError{Reasons: []string{"x"}}); code != 422 || strings.Contains(msg, "download") {
 		t.Errorf("FBD refusal: %d %q", code, msg)
-	}
-	if _, msg := deployError(&deploy.NeedsDownloadError{RoutineMissing: true}); !strings.Contains(msg, "--download --yes") || strings.Contains(msg, "FBD") {
-		t.Errorf("ladder: %q", msg)
 	}
 }
 
@@ -581,5 +579,41 @@ func TestRunAfterAVerifiedDownload(t *testing.T) {
 	postDeploy(t, url, dl)
 	if code, _ := run(); code != 409 || runs != 1 {
 		t.Errorf("after the window: %d", code)
+	}
+}
+
+// #1755: GET /api/program answers the program's own language, so the
+// editor opens an ST or FBD program as one; ladder when none is set. A
+// download is offered for each, FBD included.
+func TestProgramInfoLanguage(t *testing.T) {
+	for _, c := range []struct{ lang, want string }{{"", "ld"}, {"st", "st"}, {"FBD", "fbd"}} {
+		p := &programPlane{cfg: ProgramPlane{Source: "PROGRAM P\nEND_PROGRAM\n", Language: c.lang, Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) { return nil, nil }, Plan: testPlan}}
+		w := httptest.NewRecorder()
+		p.get(w, httptest.NewRequest("GET", "/api/program", nil))
+		var info programInfo
+		if err := json.NewDecoder(w.Body).Decode(&info); err != nil {
+			t.Fatal(err)
+		}
+		if info.Language != c.want || !info.CanDownload {
+			t.Errorf("language %q: answered %q, canDownload %v; want %q and true", c.lang, info.Language, info.CanDownload, c.want)
+		}
+	}
+}
+
+// A download refused before anything was sent, for a controller changed
+// since its upload or a built copy that is not the plan, is a conflict;
+// an FBD download refused by name is not the person's to retry.
+func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		code int
+	}{
+		{&deploy.ControllerChangedError{Before: "a", Now: "b"}, 409},
+		{&deploy.ReadBackError{Diffs: []string{"tag X: gone"}}, 409},
+		{&deploy.FBDDownloadRefusedError{Reasons: []string{"x"}}, 422},
+	} {
+		if code, msg := deployError(c.err); code != c.code || msg == "" {
+			t.Errorf("%T: %d %q, want %d", c.err, code, msg, c.code)
+		}
 	}
 }

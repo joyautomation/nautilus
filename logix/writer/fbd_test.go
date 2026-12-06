@@ -599,3 +599,40 @@ END_PROGRAM`)
 		t.Errorf("INT_TO_DINT into a REAL coil: %v, want it refused", diags)
 	}
 }
+
+// A new FBD_TIMER's data is Studio's whole data for one, L5K included:
+// Studio ignores a Decorated list without the hidden members, and a new
+// timer then starts with PRE 0 (Echo, 2026-12-06).
+func TestFBDTimerDataIsStudiosWholeData(t *testing.T) {
+	doc, diags, err := writer.WriteRoutine("main.fbd", `PROGRAM Line_Main
+VAR_EXTERNAL
+    Go : BOOL;
+    Done : BOOL;
+END_VAR
+VAR
+    t : TON := (PT := T#5S);
+END_VAR
+FBD
+  t(IN := Go)
+  Done := t.Q
+END_FBD
+END_PROGRAM`, writer.Options{Controller: "Plant", Program: "Line", Routine: "Main"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	s := string(doc)
+	i := strings.Index(s, `<Tag Name="t"`)
+	tag := s[i : i+strings.Index(s[i:], "</Tag>")]
+	for _, want := range []string{
+		`<![CDATA[[1,0,5000,0,0,0,0,0,0,4,0,0]]]>`,
+		`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"/>`,
+		`<DataValueMember Name="Status" DataType="DINT" Radix="Hex" Value="16#0000_0000"/>`,
+		`<DataValueMember Name="InstructFault" DataType="BOOL" Value="0"/>`,
+		`<DataValueMember Name="PresetInv" DataType="BOOL" Value="0"/>`,
+		`<DataValueMember Name="EnableOut" DataType="BOOL" Value="0"/>`,
+	} {
+		if !strings.Contains(tag, want) {
+			t.Errorf("t's data lacks %s:\n%s", want, tag)
+		}
+	}
+}
