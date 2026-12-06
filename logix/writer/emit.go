@@ -482,6 +482,9 @@ func cdata(s string) string {
 // not an online edit's to create — a program whose tag set changed needs
 // a download, which deploy decides by comparing tag sets.
 func WriteRungs(src string, opts Options) ([]byte, []Diag, error) {
+	if err := errUploadNotFBD(opts); err != nil {
+		return nil, nil, err
+	}
 	m, err := ld.Graph(src, opts.Libs...)
 	if err != nil {
 		return nil, nil, err
@@ -598,8 +601,14 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 	case "fbd":
 		return writeFBDRoutine(src, opts)
 	case "st":
+		if err := errUploadNotFBD(opts); err != nil {
+			return nil, nil, err
+		}
 		lw, err = lowerST(src, opts)
 	case "ld":
+		if err := errUploadNotFBD(opts); err != nil {
+			return nil, nil, err
+		}
 		m, gerr := ld.Graph(src, opts.Libs...)
 		if gerr != nil {
 			return nil, nil, gerr
@@ -887,6 +896,9 @@ func blockArray(t tagDef, w func(string, ...any)) {
 
 // lowerAny lowers a program in whichever language its path says.
 func lowerAny(path, src string, opts Options) (*lowered, error) {
+	if err := errUploadNotFBD(opts); err != nil {
+		return nil, err
+	}
 	switch Language(path) {
 	case "st":
 		return lowerST(src, opts)

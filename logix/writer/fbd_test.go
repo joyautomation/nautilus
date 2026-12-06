@@ -39,6 +39,12 @@ func fbdExport(t *testing.T) ([]byte, *l5x.File) {
 // back, keyed by "Program/Routine".
 func writeImported(t *testing.T, f *l5x.File) map[string]*l5x.File {
 	t.Helper()
+	return writeImportedWith(t, f, nil)
+}
+
+// writeImportedWith is writeImported with Options.Upload set to upload.
+func writeImportedWith(t *testing.T, f *l5x.File, upload *writer.UploadTags) map[string]*l5x.File {
+	t.Helper()
 	p, err := importer.Import(f, importer.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +65,7 @@ func writeImported(t *testing.T, f *l5x.File) map[string]*l5x.File {
 		}
 		doc, diags, err := writer.WriteRoutine(r.File, string(p.Files[r.File]), writer.Options{
 			Controller: f.Controller.Name, Program: r.Program, Routine: r.Routine,
-			ControllerScoped: scoped,
+			ControllerScoped: scoped, Upload: upload,
 		})
 		if err != nil || len(diags) > 0 {
 			t.Fatalf("%s: %v %v\n%s", r.File, err, diags, p.Files[r.File])

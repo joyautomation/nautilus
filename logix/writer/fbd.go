@@ -140,6 +140,7 @@ type fbdWriter struct {
 	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
 	ownNot   map[string]string         // entries whose read rides a NOT wire another block drew first
 	allows   []lint.TargetAllow        // the @allow pragmas that switch a Logix warning off
+	promoted map[string]string         // lower-case promoted name → program tag (promoted.go)
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -218,6 +219,9 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	w.refuseUnwritable()
 	w.pagesFromNetworks()
 	w.declare()
+	if err := w.mapPromoted(); err != nil {
+		return nil, err
+	}
 	w.place()
 	w.connect()
 	w.refuseUnplacedOwnBoxes(src)
@@ -1511,13 +1515,13 @@ func (w *fbdWriter) emit(b *strings.Builder) {
 				}
 				switch k {
 				case "IRef", "ORef":
-					wr(`<%s ID="%d" X="%d" Y="%d" Operand="%s" HideDesc="false"/>`, k, el.id, el.x, el.y, attr(el.operand))
+					wr(`<%s ID="%d" X="%d" Y="%d" Operand="%s" HideDesc="false"/>`, k, el.id, el.x, el.y, attr(w.logixOperand(el.operand)))
 				case "ICon", "OCon":
 					wr(`<%s ID="%d" X="%d" Y="%d" Name="%s"/>`, k, el.id, el.x, el.y, attr(el.name))
 				case "Block":
-					wr(`<Block Type="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, el.typ, el.id, el.x, el.y, attr(el.operand), el.visiblePins())
+					wr(`<Block Type="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, el.typ, el.id, el.x, el.y, attr(w.logixOperand(el.operand)), el.visiblePins())
 				case "AddOnInstruction":
-					wr(`<AddOnInstruction Name="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, attr(el.name), el.id, el.x, el.y, attr(el.operand), el.visiblePins())
+					wr(`<AddOnInstruction Name="%s" ID="%d" X="%d" Y="%d" Operand="%s" VisiblePins="%s" HideDesc="false"/>`, attr(el.name), el.id, el.x, el.y, attr(w.logixOperand(el.operand)), el.visiblePins())
 				}
 			}
 		}
