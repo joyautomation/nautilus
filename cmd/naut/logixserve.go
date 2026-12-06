@@ -306,7 +306,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		sink.Store(&progress)
 		return func() { sink.Store(nil) }
 	}
-	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: logixChangeSignal(p)}
+	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf}
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -412,10 +412,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if w := writer.LocalModuleWarning(fresh.target.Processor); w != "" && !fresh.target.Quiet[writer.LocalModuleRule] {
 				logf("warning: %s [%s]", w, writer.LocalModuleRule)
 			}
-			o := dopts
-			o.Target, o.Mode, o.ProgramMode, o.ResetValues = fresh.target, deploy.Download, do.ProgramMode, do.ResetValues
-			o.Confirm, o.Plan, o.RemoveModules = do.Confirm, do.Plan, do.RemoveModules
-			rep, err := deploy.Run(ctx, src, o)
+			rep, err := deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.Download, do))
 			if err != nil {
 				return rep, err
 			}
@@ -437,9 +434,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
-			o := dopts
-			o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules = fresh.target, deploy.BuildOnly, do.ProgramMode, do.ResetValues, do.RemoveModules
-			return deploy.Run(ctx, src, o)
+			return deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.BuildOnly, do))
 		},
 		// Back in Run after a verified download that found it running
 		// (the plane checks that): the editor's second confirmation.
@@ -473,4 +468,19 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 		},
 	}, release
+}
+
+// downloadOptions are a plan's or a download's options for one request,
+// from the manifest as it is now (fresh): its target, and the change
+// signal at its target.logix.host, never the one the server started
+// with. A plan (BuildOnly) and the download that confirms it read the
+// same host, so a checked plan's token matches a checked download's.
+func downloadOptions(base deploy.Options, fresh *logixProject, mode deploy.Mode, do facade.DownloadOptions) deploy.Options {
+	o := base
+	o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules = fresh.target, mode, do.ProgramMode, do.ResetValues, do.RemoveModules
+	o.ChangeSignal = logixChangeSignal(fresh)
+	if mode == deploy.Download {
+		o.Confirm, o.Plan = do.Confirm, do.Plan
+	}
+	return o
 }

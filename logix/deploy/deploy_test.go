@@ -83,8 +83,11 @@ type fakeAgent struct {
 	// Studio that did something the plan did not say.
 	fbdOverwrite bool
 	fbdTamper    func([]byte) []byte
-	project      string // the project the last session opened
-	imported     string // the project the last FBD import went into
+	// fbdAfter, when set, changes what the controller holds after an FBD
+	// download (a write that lands between the download and the verify).
+	fbdAfter func([]byte) []byte
+	project  string // the project the last session opened
+	imported string // the project the last FBD import went into
 }
 
 // logFor is the import log the agent answers a call with.
@@ -301,6 +304,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		case f.downloadKeeps:
 		case f.fbdOverwrite && f.imported != "":
 			f.running = f.files[f.imported]
+			if f.fbdAfter != nil {
+				f.running = f.fbdAfter(f.running)
+			}
 		default:
 			f.running = f.generated()
 		}

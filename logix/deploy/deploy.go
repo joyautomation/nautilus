@@ -141,26 +141,41 @@ type Options struct {
 	Keep func(name string, raw []byte)
 	// Log, when set, receives progress lines as they happen.
 	Log func(format string, a ...any)
-	// ChangeSignal, when set, reads the controller's change counters
-	// (eip/logix Controller.ChangeSignature; the caller dials it). A
-	// download reads them before its upload and again just before it
-	// changes the controller, and refuses, nothing sent, when they moved:
-	// an online edit or a download made since the upload, which the
-	// download would replace (ControllerChangedError). Unset, or a first
-	// read that fails, leaves that unchecked, and the plan says so.
-	ChangeSignal func(ctx context.Context) (string, error)
+	// ChangeSignal, when set, reads the controller's change counters and
+	// the serial of the controller they come from (eip/logix
+	// Controller.ChangeSignature and IdentitySerial; the caller dials
+	// it). A download reads them before its upload and again just before
+	// it changes the controller, and refuses, nothing sent, when they
+	// moved: an online edit or a download made since the upload, which
+	// the download would replace (ControllerChangedError). Unset, a first
+	// read that fails, or counters from a controller whose serial is not
+	// the one the comm path reaches, leave that unchecked, and the plan
+	// says so. A plan made checked never confirms an unchecked download.
+	ChangeSignal func(ctx context.Context) (Signal, error)
+}
+
+// Signal is one read of Options.ChangeSignal: the serial of the
+// controller that answered, and its change counters.
+type Signal struct {
+	Serial   uint32
+	Counters string
 }
 
 // ControllerChangedError refuses a download whose controller was edited
-// or downloaded to since its upload (its change counters moved), or
-// whose counters, read before the upload, could not be read again.
+// or downloaded to since its upload (its change counters moved), whose
+// counters, read before the upload, could not be read again, or whose
+// plan was checked when this run's counters are not (Unchecked, why).
 // Nothing was sent.
 type ControllerChangedError struct {
-	Before, Now string
+	Before, Now Signal
 	Err         error
+	Unchecked   string
 }
 
 func (e *ControllerChangedError) Error() string {
+	if e.Unchecked != "" {
+		return fmt.Sprintf("the plan was confirmed with the controller's change counters read, and this run could not use them (%s): nothing sent; plan again, or confirm a plan that says NOT CHECKED", e.Unchecked)
+	}
 	if e.Err != nil {
 		return fmt.Sprintf("the controller's change counters, read before its upload, could not be read again before the download (%v): nothing sent", e.Err)
 	}
@@ -186,6 +201,24 @@ func (rep *Report) readSignal(ctx context.Context, o Options) {
 	rep.signal, rep.signalOK = s, true
 }
 
+// bindSignal keeps the counters only when they are the comm path's
+// controller's: the serial that answered at target.logix.host must be
+// the one the plan read over the comm path.
+func (rep *Report) bindSignal(serial, note string) {
+	if !rep.signalOK {
+		return
+	}
+	if serial == "" {
+		rep.signalOK = false
+		rep.signalNote = "the controller's serial could not be read over its comm path (" + note + "), so the change counters at target.logix.host are not known to be its"
+		return
+	}
+	if n, err := parseSerial(serial); err != nil || n != rep.signal.Serial {
+		rep.signalOK = false
+		rep.signalNote = fmt.Sprintf("the change counters at target.logix.host are controller %s's, and the comm path reaches %s", formatSerial(rep.signal.Serial), serial)
+	}
+}
+
 // recheckSignal reads the counters again, just before the download.
 func (rep *Report) recheckSignal(ctx context.Context, o Options) error {
 	if !rep.signalOK {
@@ -205,8 +238,9 @@ func (rep *Report) recheckSignal(ctx context.Context, o Options) error {
 type Report struct {
 	// signal is the controller's change counters read before the upload
 	// (signalOK), or signalNote why they were not.
-	signal, signalNote    string
-	signalOK, signalTried bool
+	signal                       Signal
+	signalNote                   string
+	signalOK, signalTried        bool
 	Controller, Program, Routine string
 	// Warnings are the writer's (writer.Options.Warn): written on purpose,
 	// differently from nautilus.
@@ -733,9 +767,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		_, _ = s.GoOffline(context.Background())
 		rep.Applied, rep.Replaced, rep.ModeAfter = Online, replaced, string(after)
 		logf("online edit live: %s/%s replaced online (FinalizeEdits), controller %s → %s", rep.Program, rep.Routine, mode, after)
-		return verifyAgainst(wctx, t.CommPath, rep, want, upload, logf, done)
+		return verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, upload, logf, done)
+	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, nil, upload, logf, done)
 }
 
 // uploader uploads the controller at commPath into a new project and
@@ -761,12 +795,16 @@ func uploader(c *logixd.Client, commPath string, rel func(string) string, keep f
 
 // verifyAgainst is step 4. Verify, after the write: on the write's
 // context, and a failure is in doubt.
-func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.Logic, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
+func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.Logic, extra func(*l5x.File) []string, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
 	after, _, err := upload(ctx, "after")
 	if err != nil {
 		return done(&OutcomeUnknownError{Step: "verify", Err: err})
 	}
-	if d := l5x.LogicDiff(want, l5x.LogicOf(after)); len(d) > 0 {
+	d := l5x.LogicDiff(want, l5x.LogicOf(after))
+	if extra != nil {
+		d = append(d, extra(after)...)
+	}
+	if len(d) > 0 {
 		return done(&OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: d}})
 	}
 	rep.Verified = true
@@ -776,12 +814,13 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 
 // downloadBuilt is step 3 of a download: the built project at acdRel to
 // the controller (the mode read again first, Program mode as a step of
-// its own), then the verify against want, then Run when asked. hadProject
-// says the controller held a project when it was planned.
-func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string) string, acdRel string, hadProject bool, want *l5x.Logic, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
+// its own), then the verify against want (and extra, when set: what
+// else the controller must hold), then Run when asked. hadProject says
+// the controller held a project when it was planned.
+func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string) string, acdRel string, hadProject bool, want *l5x.Logic, extra func(*l5x.File) []string, upload func(context.Context, string) (*l5x.File, []byte, error), logf func(string, ...any), done func(error) (*Report, error)) (*Report, error) {
 	c, t := o.Client, o.Target
 	verify := func(ctx context.Context) (*Report, error) {
-		return verifyAgainst(ctx, t.CommPath, rep, want, upload, logf, done)
+		return verifyAgainst(ctx, t.CommPath, rep, want, extra, upload, logf, done)
 	}
 	s, err := c.Open(ctx, acdRel)
 	if err != nil {
@@ -873,8 +912,11 @@ func planFor(ctx context.Context, o Options, written string, gen, before *l5x.Fi
 		in.serial, in.note = readSerial(ctx, o.Client, o.Target.CommPath)
 	}
 	rep.readSignal(ctx, o)
+	if !empty {
+		rep.bindSignal(in.serial, in.note)
+	}
+	in.checked, in.unchecked = rep.signalOK, rep.signalNote
 	rep.Plan = makePlan(in)
-	rep.Plan.Unchecked = rep.signalNote
 	return rep.Plan
 }
 

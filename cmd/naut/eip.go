@@ -14,6 +14,7 @@ import (
 	"github.com/joyautomation/nautilus/eip/codegen"
 	"github.com/joyautomation/nautilus/eip/logix"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/logix/deploy"
 	"gopkg.in/yaml.v3"
 )
 
@@ -75,24 +76,35 @@ func eipDial(host string, slot, port int) (*logix.Controller, error) {
 }
 
 // logixChangeSignal reads a Logix controller's change counters at
-// target.logix.host (deploy.Options.ChangeSignal): nil without a host,
-// and the download plan then says it is not checked.
-func logixChangeSignal(p *logixProject) func(context.Context) (string, error) {
+// target.logix.host, with the serial of the controller that answers
+// them (deploy.Options.ChangeSignal): nil without a host, and the
+// download plan then says it is not checked. The serial is the Identity
+// object's over the same connection as the counters, so it is the
+// controller in the slot, which the deploy matches with the comm path's.
+func logixChangeSignal(p *logixProject) func(context.Context) (deploy.Signal, error) {
 	if p.host == "" {
 		return nil
 	}
 	host, slot, port := p.host, p.slot, p.port
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (deploy.Signal, error) {
 		opts := []logix.Option{logix.WithSlot(slot)}
 		if port != 0 {
 			opts = append(opts, logix.WithPort(port))
 		}
 		c, err := logix.Dial(ctx, host, opts...)
 		if err != nil {
-			return "", err
+			return deploy.Signal{}, err
 		}
 		defer c.Close()
-		return c.ChangeSignature(ctx)
+		serial, err := c.IdentitySerial(ctx)
+		if err != nil {
+			return deploy.Signal{}, err
+		}
+		counters, err := c.ChangeSignature(ctx)
+		if err != nil {
+			return deploy.Signal{}, err
+		}
+		return deploy.Signal{Serial: serial, Counters: counters}, nil
 	}
 }
 

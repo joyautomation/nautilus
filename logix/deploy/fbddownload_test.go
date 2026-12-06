@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -280,9 +281,11 @@ func TestFBDDownloadRefusalsByName(t *testing.T) {
 	}
 }
 
-// The plan's token covers no value: a controller whose values moved
-// between a build and a download still matches the plan confirmed.
-func TestFBDDownloadTokenIgnoresValues(t *testing.T) {
+// The plan's token covers no value but the settings the source states:
+// a controller whose values moved between a build and a download still
+// matches the plan confirmed, and one whose planned setting was written
+// in between (an HMI) does not.
+func TestFBDDownloadTokenCoversOnlyThePlannedSettings(t *testing.T) {
 	still := strings.NewReplacer(`Value="1234"`, `Value="0"`, `,2000,1234,`, `,2000,0,`).Replace(string(fbdLive(t, fbdSrc)))
 	_, c1 := newFakeAgent(t, []byte(still))
 	r1, err := Run(context.Background(), fbdPT2to5, Options{Client: c1, Target: fbdTarget(), Mode: BuildOnly})
@@ -294,6 +297,259 @@ func TestFBDDownloadTokenIgnoresValues(t *testing.T) {
 	r2, err := Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token})
 	if err != nil || r2.Applied != Download {
 		t.Fatalf("download with the build's plan: %v", err)
+	}
+
+	// The plan: the controller's preset is already the source's 5000, all
+	// kept. Then an HMI writes 2000: the plan no longer says what the
+	// download does (2000 → 5000), so it is stale.
+	src := strings.Replace(fbdSrc, "T#2S", "T#5S", 1)
+	at5000 := liveWithPRE(t, string(fbdLive(t, fbdSrc)), "5000")
+	_, c3 := newFakeAgent(t, []byte(at5000))
+	r3, err := Run(context.Background(), src, Options{Client: c3, Target: fbdTarget(), Mode: BuildOnly})
+	if err != nil || r3.Plan == nil || len(r3.Plan.Settings) != 0 {
+		t.Fatalf("plan at 5000: %v %+v", err, r3.Plan)
+	}
+	f4, c4 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f4.fbdOverwrite = true
+	_, err = Run(context.Background(), src, Options{Client: c4, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r3.Plan.Token})
+	var pc *PlanChangedError
+	if !errors.As(err, &pc) {
+		t.Fatalf("err = %v, want the plan stale after the preset was written", err)
+	}
+	if calledFBD(f4, "/download") || len(f4.modeSets) > 0 {
+		t.Errorf("sent on a stale plan: %v", f4.calls)
+	}
+}
+
+// liveWithPRE sets Dly's preset in both forms of fbdLive's data.
+func liveWithPRE(t *testing.T, raw, pre string) string {
+	t.Helper()
+	raw = setTagValue(t, raw, "Dly", `Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="`+pre+`"`)
+	return setTagValue(t, raw, "Dly", `,2000,1234,`, `,`+pre+`,1234,`)
+}
+
+// echoSignal is a change signal from the comm path's controller, and the
+// fake agent set up so the plan reads that controller's serial.
+func echoSignal(f *fakeAgent, o *Options, fail bool) {
+	f.identity = &logixd.Identity{Vendor: 1, DeviceType: 14, ProductCode: 1, Serial: 0xC0FFEE, ProductName: "1756-L85E"}
+	o.Target.CommPath = `EmulateEthernet\10.0.0.9`
+	o.ChangeSignal = func(context.Context) (Signal, error) {
+		if fail {
+			return Signal{}, errors.New("no answer")
+		}
+		return Signal{Serial: 0xC0FFEE, Counters: "a"}, nil
+	}
+}
+
+// A plan made with the change counters read says they are read again
+// before the download; a confirmation run that cannot read them is
+// refused, never downloaded unchecked on that plan.
+func TestFBDDownloadCheckedPlanNeverConfirmsAnUncheckedRun(t *testing.T) {
+	f1, c1 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	o1 := Options{Client: c1, Target: fbdTarget(), Mode: BuildOnly}
+	echoSignal(f1, &o1, false)
+	r1, err := Run(context.Background(), fbdPT2to5, o1)
+	if err != nil || r1.Plan == nil || r1.Plan.Unchecked != "" {
+		t.Fatalf("checked plan: %v %+v", err, r1.Plan)
+	}
+	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f2.fbdOverwrite = true
+	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
+	echoSignal(f2, &o2, true)
+	_, err = Run(context.Background(), fbdPT2to5, o2)
+	var ce *ControllerChangedError
+	if !errors.As(err, &ce) || ce.Unchecked == "" || !strings.Contains(err.Error(), "could not be read (no answer)") {
+		t.Fatalf("err = %v, want the unchecked run refused", err)
+	}
+	if calledFBD(f2, "/download") || len(f2.modeSets) > 0 {
+		t.Errorf("sent unchecked on a checked plan: %v", f2.calls)
+	}
+
+	// The same run checked goes on that plan.
+	f3, c3 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f3.fbdOverwrite = true
+	o3 := o2
+	o3.Client = c3
+	echoSignal(f3, &o3, false)
+	if r, err := Run(context.Background(), fbdPT2to5, o3); err != nil || r.Applied != Download {
+		t.Fatalf("checked run on the checked plan: %v", err)
+	}
+}
+
+// liveWithAttrs is fbdLive with Dly read-only, described and commented,
+// and Start constant: attributes a download must keep.
+func liveWithAttrs(t *testing.T) []byte {
+	t.Helper()
+	raw := setTagValue(t, string(fbdLive(t, fbdSrc)), "Dly", `ExternalAccess="Read/Write">`, `ExternalAccess="Read Only">
+<Description>
+<![CDATA[Start delay]]>
+</Description>`)
+	raw = setTagValue(t, raw, "Start", `Constant="false"`, `Constant="true"`)
+	return []byte(raw)
+}
+
+// Every tag the routine names keeps its attributes, description and
+// comments: the partial carries the upload's whole element (Studio's
+// overwrite import puts the partial's element in place, attributes and
+// all), and the read-back compares them.
+func TestFBDDownloadKeepsTagAttributes(t *testing.T) {
+	f, c := newFakeAgent(t, liveWithAttrs(t))
+	f.fbdOverwrite = true
+	rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	if err != nil || !rep.Verified {
+		t.Fatalf("download: %v", err)
+	}
+	dly := tagOf(t, f.running, "Line", "Dly")
+	if dly.ExternalAccess != "Read Only" || dly.Description != "Start delay" {
+		t.Errorf("Dly after the download: access %q, description %q", dly.ExternalAccess, dly.Description)
+	}
+	if st := tagOf(t, f.running, "", "Start"); !st.Constant {
+		t.Error("Start is no longer constant after the download")
+	}
+	if pre, _ := memberValue(dly.Value, "PRE"); pre != "5000" {
+		t.Errorf("Dly.PRE = %s, want 5000", pre)
+	}
+
+	// A Studio that dropped them is refused before the download, by name.
+	f2, c2 := newFakeAgent(t, liveWithAttrs(t))
+	f2.fbdOverwrite = true
+	f2.fbdTamper = func(doc []byte) []byte {
+		s := setTagValue(t, string(doc), "Dly", `ExternalAccess="Read Only"`, `ExternalAccess="Read/Write"`)
+		s = setTagValue(t, s, "Dly", "<![CDATA[Start delay]]>", "<![CDATA[]]>")
+		return []byte(setTagValue(t, s, "Start", `Constant="true"`, `Constant="false"`))
+	}
+	_, err = Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	var rb *ReadBackError
+	if !errors.As(err, &rb) {
+		t.Fatalf("%v, want ReadBackError", err)
+	}
+	for _, want := range []string{"tag Line.Dly: its ExternalAccess changed (Read Only → Read/Write)", "tag Line.Dly: its Description changed", "tag Start: its Constant changed (true → false)"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("read-back lacks %q: %v", want, err)
+		}
+	}
+	if calledFBD(f2, "/download") {
+		t.Errorf("sent after a refused read-back: %v", f2.calls)
+	}
+}
+
+// An integer setting compares exactly: a preset of 3600003 is not the
+// 3600000 the plan said.
+func TestFBDDownloadReadBackComparesIntegersExactly(t *testing.T) {
+	src := strings.Replace(fbdPT2to5, "T#5S", "T#1H", 1)
+	f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f.fbdOverwrite = true
+	f.fbdTamper = func(doc []byte) []byte {
+		s := setTagValue(t, string(doc), "Dly", `Value="3600000"`, `Value="3600003"`)
+		return []byte(setTagValue(t, s, "Dly", `,3600000,`, `,3600003,`))
+	}
+	_, err := Run(context.Background(), src, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	var rb *ReadBackError
+	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "tag Line.Dly: its data changed (PRE 3600000 → 3600003)") {
+		t.Fatalf("%v, want Dly's preset named", err)
+	}
+}
+
+func TestSameSettingAndScalar(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"3600000", "3600003", false},
+		{"5000", "5000", true},
+		{"150", "150.0", true},
+		{"0.1", "1.00000001e-001", true},
+		{"7.25", "7.25000000e+000", true},
+		{"1.5", "1.5000001", false},
+		{"TRUE", "1", true},
+		{"abc", "ABC", false},
+		{"abc", "abc", true},
+	} {
+		if got := sameSetting(c.a, c.b); got != c.same {
+			t.Errorf("sameSetting(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+	nan := math.NaN()
+	for _, c := range []struct {
+		a, b any
+		same bool
+	}{
+		{int64(3600000), int64(3600003), false},
+		{int64(1), true, true},
+		{1.5, 1.5000001, false},
+		{0.1, float64(float32(0.1)), true},
+		{nan, nan, true},
+		{nan, 0.0, false},
+		{"Run", "run", false},
+		{int64(150), 150.0, true},
+		{nil, "", false},
+	} {
+		if got := sameScalar(c.a, c.b); got != c.same {
+			t.Errorf("sameScalar(%v, %v) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+// A new tag starts at the value the project states: a built copy that
+// does not hold it is refused.
+func TestFBDDownloadReadsBackANewTagsValue(t *testing.T) {
+	src := strings.NewReplacer("Dly : TON := (PT := T#2S);", "Dly : TON := (PT := T#2S);\n    Hold : BOOL := TRUE;", "Line_Run := Dly.Q", "Line_Run := AND(Dly.Q, Hold)").Replace(fbdSrc)
+	f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f.fbdOverwrite = true
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: fbdTarget(), Mode: BuildOnly})
+	if err != nil || rep.Plan == nil || rep.Plan.Refused != "" {
+		t.Fatalf("build with a new tag: %v %+v", err, rep.Plan)
+	}
+	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f2.fbdOverwrite = true
+	f2.fbdTamper = func(doc []byte) []byte {
+		return []byte(setTagValue(t, string(doc), "Hold", `Value="1"`, `Value="0"`))
+	}
+	_, err = Run(context.Background(), src, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	var rb *ReadBackError
+	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "new tag Line.Hold: does not read back as the project states it (1 → 0)") {
+		t.Fatalf("%v, want Hold's value named", err)
+	}
+}
+
+// A tag's data in another format (a MESSAGE's parameters) is compared
+// raw.
+func TestFBDDownloadReadBackComparesMessageDataRaw(t *testing.T) {
+	msg := `<Tag Name="Msg" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">
+<Data Format="Message">
+<MessageParameters MessageType="CIP Data Table Read" RemoteElement="Src" RequestedLength="1" ConnectedFlag="2" ConnectionPath="1,0" CommTypeCode="0" ServiceCode="16#004c" ObjectType="16#0000" TargetObject="0" AttributeNumber="16#0000" LocalElement="Dst" CacheConnections="TRUE" LargePacketUsage="FALSE"/>
+</Data>
+</Tag>
+`
+	live := string(fbdLive(t, fbdSrc))
+	i := strings.Index(live, `<Tag Name="Start"`)
+	live = live[:i] + msg + live[i:]
+	f, c := newFakeAgent(t, []byte(live))
+	f.fbdOverwrite = true
+	f.fbdTamper = func(doc []byte) []byte {
+		return []byte(setTagValue(t, string(doc), "Msg", `RemoteElement="Src"`, `RemoteElement="Other"`))
+	}
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	var rb *ReadBackError
+	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "tag Msg: its Data changed") {
+		t.Fatalf("%v, want Msg's data named", err)
+	}
+}
+
+// The verify checks the settings too: a controller that does not hold
+// the preset the download sent is in doubt, by name.
+func TestFBDDownloadVerifiesTheSettings(t *testing.T) {
+	f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f.fbdOverwrite = true
+	f.fbdAfter = func(doc []byte) []byte {
+		s := setTagValue(t, string(doc), "Dly", `Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"`)
+		return []byte(s)
+	}
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	var ou *OutcomeUnknownError
+	var ve *VerifyError
+	if !errors.As(err, &ou) || ou.Step != "verify" || !errors.As(err, &ve) || strings.Join(ve.Diffs, "; ") != `Line.Dly.PRE: the controller holds "2000", the download sent 5000` {
+		t.Fatalf("%v (%+v), want the verify to name Dly's preset", err, ve)
 	}
 }
 
@@ -344,12 +600,20 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 		reads   []string // answers in order; "ERR" fails the read
 		refused bool
 		plan    string
+		// serial is the controller the counters come from (0: the comm
+		// path's); bridge sends the comm path through a bridge.
+		serial uint32
+		bridge bool
 	}
 	for _, sc := range []step{
-		{"still", []string{"a", "a"}, false, "change counters are read again just before the download"},
-		{"edited since", []string{"a", "b"}, true, "change counters are read again"},
-		{"second read fails", []string{"a", "ERR"}, true, "change counters are read again"},
-		{"first read fails", []string{"ERR"}, false, "NOT CHECKED for edits since the upload: the change counters could not be read (no answer)"},
+		{"still", []string{"a", "a"}, false, "change counters are read again just before the download", 0, false},
+		{"edited since", []string{"a", "b"}, true, "change counters are read again", 0, false},
+		{"second read fails", []string{"a", "ERR"}, true, "change counters are read again", 0, false},
+		{"first read fails", []string{"ERR"}, false, "NOT CHECKED for edits since the upload: the change counters could not be read (no answer)", 0, false},
+		// Counters from another controller check nothing: the plan says so,
+		// and the moved counters do not refuse.
+		{"another controller", []string{"a", "b"}, false, "NOT CHECKED for edits since the upload: the change counters at target.logix.host are controller 16#0000_0BAD's, and the comm path reaches 16#00C0_FFEE", 0xBAD, false},
+		{"behind a bridge", []string{"a", "b"}, false, "NOT CHECKED for edits since the upload: the controller's serial could not be read over its comm path", 0, true},
 	} {
 		for _, fbd := range []bool{false, true} {
 			name := sc.name + map[bool]string{false: "/ladder", true: "/fbd"}[fbd]
@@ -367,7 +631,15 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 				}
 				i := 0
 				o.Client, o.Mode, o.ProgramMode = c, Download, true
-				o.ChangeSignal = func(context.Context) (string, error) {
+				f.identity = &logixd.Identity{Vendor: 1, DeviceType: 14, ProductCode: 1, Serial: 0xC0FFEE, ProductName: "1756-L85E"}
+				if !sc.bridge {
+					o.Target.CommPath = `EmulateEthernet\10.0.0.9`
+				}
+				serial := sc.serial
+				if serial == 0 {
+					serial = 0xC0FFEE
+				}
+				o.ChangeSignal = func(context.Context) (Signal, error) {
 					if i >= len(sc.reads) {
 						t.Fatalf("read %d times", i+1)
 					}
@@ -377,9 +649,9 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 					r := sc.reads[i]
 					i++
 					if r == "ERR" {
-						return "", errors.New("no answer")
+						return Signal{}, errors.New("no answer")
 					}
-					return r, nil
+					return Signal{Serial: serial, Counters: r}, nil
 				}
 				rep, err := Run(context.Background(), src, o)
 				var ce *ControllerChangedError

@@ -622,8 +622,12 @@ with any refusal in it.
 controller's change counters before its upload and again just before it
 changes the controller: an online edit or a download made in between
 refuses it, nothing sent, since the download would replace that change.
-Without the host, or when the first read fails, the plan says
-`NOT CHECKED for edits since the upload`, before you type the name.
+The counters count only when the controller answering at the host has the
+serial the comm path reaches (so not behind a bridge yet), and every
+counter answers. Otherwise the plan says
+`NOT CHECKED for edits since the upload`, and why, before you type the
+name. A plan that said they are checked never confirms a download that
+cannot read them.
 
 **An FBD program's download** is built on the controller's own project:
 its upload is copied at download time, the routine imported into the copy
@@ -632,12 +636,17 @@ plan, confirmation and verify. Every tag value is kept as of the upload,
 except the stored settings the source states (`t : TON := (PT := T#5S)`,
 a literal on a block's pin), which the plan lists one by one; the I/O
 configuration never changes. The import would reset every tag it names,
-so each one carries the upload's own data with only those settings
-changed. Before anything is sent, the built copy is read back and
+its external access and description too, so each one carries the
+upload's own tag, whole, with only those settings changed. The plan's
+token covers each of those settings with the controller's value of it: a
+setting an HMI writes between the plan and the download makes the plan
+stale. Before anything is sent, the built copy is read back and
 compared with the upload, and the download is refused, every difference
 listed by name, on any change the plan does not list: logic outside the
-routine, a tag's data beyond the planned settings, a new tag's setting
-that does not read back, a data type, Add-On Instruction or module. It is
+routine, a tag's data beyond the planned settings (an integer must match
+exactly), a tag's attributes, description or comments, a new tag's
+value that does not read back, a data type, Add-On Instruction or
+module. After the download, the verify checks the settings too. It is
 also refused, nothing sent, for a controller with no project to build on,
 `--reset-values` (the values come from the upload), a program the
 controller does not have, a tag the routine retypes or names as an alias,

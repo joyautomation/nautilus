@@ -1199,11 +1199,15 @@ claims:
     claim: >-
       An FBD program downloads on the controller's own project: the upload
       is copied, the routine overwrite-imported into it with every tag it
-      names carrying the upload's data, built, read back and downloaded.
-      Every value is kept as of the upload except the stored settings the
-      source states, which the plan lists; I/O never changes. Any
-      difference the plan does not list, in logic, definitions, modules or
-      any tag's data, refuses the download, each named, nothing sent; so
+      names carrying the upload's whole tag (attributes, description,
+      comments, data), built, read back and downloaded, and the verify
+      checks the stated settings. Every value is kept as of the upload
+      except the stored settings the source states, which the plan lists
+      and its token covers with the controller's value of each; I/O never
+      changes. Any difference the plan does not list, in logic,
+      definitions, modules, any tag's data (integers exactly, a REAL as
+      stored), attributes or other data, or a new tag's value, refuses the
+      download, each named, nothing sent; so
       do a controller with no project, --reset-values, a retyped or alias
       tag, a missing program or definition, a new tag of a type whose data
       is not measured, and a setting whose packed place is not known.
@@ -1213,7 +1217,13 @@ claims:
       - go ./logix/deploy TestFBDDownloadReadBackRefusesWhatThePlanDidNotSay
       - go ./logix/deploy TestFBDDownloadReadBackCatchesAResetTag
       - go ./logix/deploy TestFBDDownloadRefusalsByName
-      - go ./logix/deploy TestFBDDownloadTokenIgnoresValues
+      - go ./logix/deploy TestFBDDownloadTokenCoversOnlyThePlannedSettings
+      - go ./logix/deploy TestFBDDownloadKeepsTagAttributes
+      - go ./logix/deploy TestFBDDownloadReadBackComparesIntegersExactly
+      - go ./logix/deploy TestSameSettingAndScalar
+      - go ./logix/deploy TestFBDDownloadReadsBackANewTagsValue
+      - go ./logix/deploy TestFBDDownloadReadBackComparesMessageDataRaw
+      - go ./logix/deploy TestFBDDownloadVerifiesTheSettings
       - go ./logix/deploy TestNewTagDataFailsClosed
       - go ./logix/deploy TestPatchL5K
       - go ./logix/writer TestFBDTimerDataIsStudiosWholeData
@@ -1234,17 +1244,30 @@ claims:
       and went back to Run (3 min 6 s) with the planned presets and every
       other value kept, and through `naut logix serve` GET /api/program
       answered "fbd", a stale plan was refused (409), and the reviewed plan
-      downloaded and verified. Restored, with no logic drift after.
+      downloaded and verified. Restored, with no logic drift after. Later
+      the same day, on copies only: an overwrite import applied the
+      partial's ExternalAccess and Description to tags the controller had
+      (so each tag carries the upload's own), and a plan with the stricter
+      read-back (attributes, exact integers, new tags' values) read back
+      clean. Data in a Message or Alarm format is compared in tests only:
+      the lab project has none.
 
   - id: LGA-060
     claim: >-
       With target.logix.host set, a download reads the controller's change
       counters before its upload and again just before it changes the
       controller, and refuses, nothing sent, when they moved or cannot be
-      read the second time; without them the plan says NOT CHECKED.
+      read the second time. They count only when the controller that
+      answers them has the serial the comm path reaches, and every counter
+      answers; otherwise the plan says NOT CHECKED, and why. A plan made
+      checked never confirms a download that is not.
     source: "#the-downloads-plan-and-confirmation"
     tests:
       - go ./logix/deploy TestChangeSignalGuardsTheDownload
+      - go ./logix/deploy TestFBDDownloadCheckedPlanNeverConfirmsAnUncheckedRun
+      - go ./eip/logix TestParseChangeSignatureTakesEchosReplies
+      - go ./eip/logix TestParseChangeSignatureRefusesAnUnsupportedAttribute
+      - go ./cmd/naut TestServeDownloadOptionsReadTheChangeSignalFromTheManifestNow
       - go ./logix/deploy TestPlanLinesSayWhatHappens
       - go ./logix/facade TestDeployErrorFBDDownloadRefusals
     partial: true
@@ -1252,5 +1275,7 @@ claims:
       The counters are CIP class 0xAC instance 1, attributes 1, 2, 3, 4 and
       10. On an Echo controller (v38, 2026-12-06) they read in about 2 ms,
       held still while tag values moved, changed on a download (attributes
-      3 and 4) and on an online edit (attribute 1). The refusal itself is
-      covered by tests only.
+      3 and 4) and on an online edit (attribute 1). The Identity object's
+      serial, read over the same connection, matched the serial the comm
+      path's ListIdentity reads, and the plan said checked. The refusal
+      itself is covered by tests only.

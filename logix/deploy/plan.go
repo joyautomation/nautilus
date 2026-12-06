@@ -38,10 +38,15 @@ import (
 //
 // The plan's token covers the logic, the I/O modules, the tag set (names,
 // types, dimensions), the controller's identity, the source and the
-// options that change what is sent. Never a tag's value: on a controller
-// in Run those move every scan, and a plan would be stale before anyone
-// could read it. Values are in the plan's text only (what is kept, what
-// is reset).
+// options that change what is sent, and whether the change counters are
+// checked (a plan that said so never confirms a download that cannot
+// read them). Never a tag's value: on a controller in Run those move
+// every scan, and a plan would be stale before anyone could read it.
+// Values are in the plan's text only (what is kept, what is reset). The
+// one exception is an FBD download's settings (fbddownload.go): each
+// setting the source states, with the controller's value of it, is in
+// the token, so a setting written between the plan and its confirmation
+// (an HMI) stales the plan instead of being downloaded over unshown.
 
 // DownloadPlan is what a download will do.
 type DownloadPlan struct {
@@ -97,6 +102,10 @@ type DownloadPlan struct {
 	// signal, or its first read failed): the person reads it before
 	// typing the name.
 	Unchecked string `json:"unchecked,omitempty"`
+	// checkedToken is the token this plan would have with its change
+	// counters checked, when they are not: a confirmed token that matches
+	// it was made checked, and confirm says so.
+	checkedToken string
 }
 
 // Confirmation is what the person must type: the controller's own name,
@@ -330,6 +339,10 @@ type planInput struct {
 	note    string
 	values  *ValuePlan
 	resetsV bool
+	// checked says the change counters were read and are the comm path
+	// controller's; unchecked is why not.
+	checked   bool
+	unchecked string
 }
 
 // makePlan works out the plan and its token. It refuses nothing; check
@@ -374,7 +387,13 @@ func makePlan(in planInput) *DownloadPlan {
 			p.Added = append(p.Added, moduleLabel(w))
 		}
 	}
+	p.Unchecked = in.unchecked
 	p.Token = planToken(in, p)
+	if !in.checked {
+		c := in
+		c.checked = true
+		p.checkedToken = planToken(c, p)
+	}
 	return p
 }
 
@@ -401,12 +420,16 @@ func planToken(in planInput, p *DownloadPlan) string {
 		// the download ends with.
 		Running  string
 		RunAfter bool
+		// Checked: a plan that said the counters are read again before
+		// the download never confirms one that cannot read them.
+		Checked bool
 	}{
 		Logic: logicForToken(in.before), Modules: mods,
 		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
 		Written: in.written, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
 		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules,
 		Running: runState(in.mode), RunAfter: in.o.RunAfter,
+		Checked: in.checked,
 	}
 	raw, _ := json.Marshal(doc) // maps marshal in key order
 	sum := sha256.Sum256(raw)
@@ -547,6 +570,9 @@ func (p *DownloadPlan) confirm(o Options) error {
 		return &ConfirmError{Want: want, Mode: mode}
 	}
 	if o.Plan != "" && o.Plan != p.Token {
+		if p.checkedToken != "" && o.Plan == p.checkedToken {
+			return &ControllerChangedError{Unchecked: p.Unchecked}
+		}
 		return &PlanChangedError{Confirmed: o.Plan, Now: p.Token}
 	}
 	return nil

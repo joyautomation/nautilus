@@ -77,7 +77,8 @@ type fbdDownload struct {
 	// with its data.
 	partial []byte
 	// token is what the plan's token covers of the project: the online
-	// partial (no values) and the settings the source states.
+	// partial (no values), the settings the source states, and the
+	// controller's value of each one on an existing tag.
 	token            string
 	program, routine string // as the controller names them (the source's, for a new routine)
 	newRoutine       bool
@@ -92,7 +93,13 @@ type fbdDownload struct {
 	newSettings []writer.CodeValue
 	// sent are the existing tags whose data the partial changes (a
 	// patched setting): key → the partial's tag.
-	sent     map[string]bool
+	sent map[string]bool
+	// settingValues are the settings the source states on existing tags,
+	// with the controller's value of each: key, member, controller's,
+	// source's. The plan's token covers them.
+	settingValues [][4]string
+	// checks are every setting the source states, for the verify.
+	checks   []settingCheck
 	sheets   int
 	warnings []string
 }
@@ -254,22 +261,28 @@ func planFBDDownload(src string, wopts writer.Options, upload *l5x.File, uploadR
 	}
 	d.partial = partial
 	tok, _ := jsonString(settings)
-	d.token = string(online) + "\x00" + tok
+	vals, _ := jsonString(d.settingValues)
+	d.token = string(online) + "\x00" + tok + "\x00" + vals
 	d.warnings = staleTimers(upload, d.program, d.routine, genR)
 	return d, nil
 }
 
-// withData puts each existing context tag's upload data into the
-// partial, with the source's settings patched in, and lists the
-// settings it changes. why are refusals by name.
+// withData puts each existing context tag into the partial as the
+// upload has it, whole: its attributes (TagType, ExternalAccess,
+// Constant, Usage), its description and member comments, its
+// produce/consume information and every <Data>, with the source's
+// settings patched into the data. It records, for the plan's token,
+// every setting the source states on an existing tag with the
+// controller's value of it, and lists the settings it changes. why are
+// refusals by name.
 func (d *fbdDownload) withData(partial []byte, upload *l5x.File, uploadRaw []byte, settings []writer.CodeValue) ([]byte, []string, error) {
 	upSpans, err := tagSpans(uploadRaw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the controller's export: %w", err)
 	}
-	upData := map[string][]dataElem{}
+	upSpan := map[string]tagSpan{}
 	for _, s := range upSpans {
-		upData[s.key] = s.data
+		upSpan[s.key] = s
 	}
 	upTags := map[string]*l5x.Tag{}
 	for _, t := range scopedTags(upload) {
@@ -286,7 +299,7 @@ func (d *fbdDownload) withData(partial []byte, upload *l5x.File, uploadRaw []byt
 		}
 	}
 	var why []string
-	data := map[string][]byte{}
+	elems := map[string][]byte{}
 	for _, s := range spans {
 		ut := upTags[s.key]
 		if ut == nil {
@@ -301,17 +314,22 @@ func (d *fbdDownload) withData(partial []byte, upload *l5x.File, uploadRaw []byt
 			continue
 		}
 		label := tagName(ut)
-		elems := upData[s.key]
-		if len(elems) == 0 {
+		us := upSpan[s.key]
+		if len(us.data) == 0 {
 			why = append(why, fmt.Sprintf("tag %s: the controller's export carries no data for it, and the import would reset it", label))
 			continue
 		}
-		patched := append([]dataElem(nil), elems...)
+		patched := append([]dataElem(nil), us.data...)
 		for _, v := range settings {
 			if v.Kind != writer.SettingKind || tagKey(v.Scope, v.Tag) != s.key {
 				continue
 			}
 			got, ok := memberValue(ut.Value, v.Member)
+			// The token covers every setting the source states with the
+			// controller's value of it, kept or changed: a write to one
+			// between the plan and its confirmation stales the plan.
+			d.settingValues = append(d.settingValues, [4]string{s.key, strings.ToLower(v.Member), got, v.Value})
+			d.checks = append(d.checks, settingCheck{key: s.key, label: label, member: v.Member, value: v.Value})
 			if ok && sameSetting(got, v.Value) {
 				continue
 			}
@@ -328,9 +346,44 @@ func (d *fbdDownload) withData(partial []byte, upload *l5x.File, uploadRaw []byt
 			d.sent[s.key] = true
 			d.settings = append(d.settings, fmt.Sprintf("%s.%s: %s on the controller → %s (the source's %s)", label, v.Member, got, v.Value, v.Pin))
 		}
-		data[s.key] = joinData(patched)
+		// The upload's element, its data region replaced by the patched data.
+		raw := uploadRaw[us.start:us.end]
+		a, b := us.data[0].start-us.start, us.data[len(us.data)-1].end-us.start
+		el := append([]byte{}, raw[:a]...)
+		el = append(el, joinData(patched)...)
+		elems[s.key] = append(el, raw[b:]...)
 	}
-	return spliceData(partial, spans, data), why, nil
+	for _, v := range settings {
+		if v.Kind == writer.SettingKind && upTags[tagKey(v.Scope, v.Tag)] == nil {
+			label := v.Tag
+			if v.Scope != "" {
+				label = v.Scope + "." + v.Tag
+			}
+			d.checks = append(d.checks, settingCheck{key: tagKey(v.Scope, v.Tag), label: label, member: v.Member, value: v.Value})
+		}
+	}
+	return spliceTags(partial, spans, elems), why, nil
+}
+
+// settingCheck is one setting the source states, which the controller
+// must hold after the download (the verify).
+type settingCheck struct{ key, label, member, value string }
+
+// spliceTags replaces each named tag's whole element in doc.
+func spliceTags(doc []byte, spans []tagSpan, elems map[string][]byte) []byte {
+	var out bytes.Buffer
+	at := 0
+	for _, s := range spans {
+		el, ok := elems[s.key]
+		if !ok {
+			continue
+		}
+		out.Write(doc[at:s.start])
+		out.Write(el)
+		at = s.end
+	}
+	out.Write(doc[at:])
+	return out.Bytes()
 }
 
 // measuredNew are the types whose data a NEW tag takes from the
@@ -476,37 +529,6 @@ func l5kReal(f float64) string {
 	return fmt.Sprintf("%se%s%03d", mant, sign, n)
 }
 
-// spliceData replaces each named tag's <Data> elements in doc.
-func spliceData(doc []byte, spans []tagSpan, data map[string][]byte) []byte {
-	var out bytes.Buffer
-	at := 0
-	for _, s := range spans {
-		raw, ok := data[s.key]
-		if !ok {
-			continue
-		}
-		switch {
-		case len(s.data) > 0:
-			out.Write(doc[at:s.data[0].start])
-			out.Write(raw)
-			at = s.data[len(s.data)-1].end
-		case s.selfClosing:
-			out.Write(doc[at : s.close-2])
-			out.WriteString(">\n")
-			out.Write(raw)
-			out.WriteString("\n</Tag>")
-			at = s.close
-		default:
-			out.Write(doc[at:s.close])
-			out.Write(raw)
-			out.WriteString("\n")
-			at = s.close
-		}
-	}
-	out.Write(doc[at:])
-	return out.Bytes()
-}
-
 // fbdReadBack compares the built copy with the upload it was made from:
 // nil when the only changes are the plan's, else every difference.
 func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) error {
@@ -573,6 +595,14 @@ func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) erro
 		return err
 	}
 	sp, _ := l5kOf(d.partial)
+	bs, err := tagShells(beforeRaw)
+	if err != nil {
+		return err
+	}
+	as, err := tagShells(built)
+	if err != nil {
+		return err
+	}
 	keys := sortedKeys(bt, at)
 	for _, k := range keys {
 		b, a := bt[k], at[k]
@@ -583,9 +613,15 @@ func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) erro
 		case b == nil:
 			if _, planned := d.newTags[logicKey(a)]; !planned {
 				diffs = append(diffs, "tag "+tagName(a)+": new, not in the plan")
+			} else if st := sentTags[k]; st != nil && st.Value != nil && !valueCovers(st.Value, a.Value) {
+				// A new tag starts at the partial's data, every member it states.
+				diffs = append(diffs, fmt.Sprintf("new tag %s: does not read back as the project states it (%s)", tagName(a), coverDiff(st.Value, a.Value)))
 			}
 			continue
 		}
+		// Its attributes, description, comments and data in any other
+		// format (a MESSAGE's, an alarm's), as the upload has them.
+		diffs = append(diffs, shellDiff(tagName(b), bs[k], as[k])...)
 		wantV, wantP := b.Value, bp[k]
 		if d.sent[k] && sentTags[k] != nil {
 			wantV, wantP = sentTags[k].Value, sp[k]
@@ -724,7 +760,64 @@ func sameValue(a, b any) bool {
 		}
 		return true
 	}
-	return sameSetting(scalarText(a), scalarText(b))
+	return sameScalar(a, b)
+}
+
+// sameScalar compares two decoded scalars by type: an integer (DINT,
+// INT, SINT, LINT, BOOL) exactly, a REAL as the 32-bit float the
+// controller stores (two NaNs are the same NaN-valued tag), a string
+// exactly.
+func sameScalar(a, b any) bool {
+	asInt := func(v any) (int64, bool) {
+		switch x := v.(type) {
+		case int64:
+			return x, true
+		case bool:
+			if x {
+				return 1, true
+			}
+			return 0, true
+		}
+		return 0, false
+	}
+	if x, ok := asInt(a); ok {
+		if y, ok := asInt(b); ok {
+			return x == y
+		}
+	}
+	x, xok := a.(float64)
+	y, yok := b.(float64)
+	switch {
+	case xok && yok:
+		return sameReal(x, y)
+	case xok || yok:
+		// A REAL and an integer: one side changed type, or the export
+		// spelled a whole REAL as an integer; the stored values decide.
+		if i, ok := asInt(a); ok && yok {
+			return sameReal(float64(i), y)
+		}
+		if i, ok := asInt(b); ok && xok {
+			return sameReal(x, float64(i))
+		}
+		return false
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	xs, xok := a.(string)
+	ys, yok := b.(string)
+	if xok && yok {
+		return xs == ys
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// sameReal compares two REALs as the controller stores them.
+func sameReal(x, y float64) bool {
+	if math.IsNaN(x) || math.IsNaN(y) {
+		return math.IsNaN(x) && math.IsNaN(y)
+	}
+	return float32(x) == float32(y)
 }
 
 func scalarText(v any) string {
@@ -929,11 +1022,199 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 	if err != nil {
 		return done(err)
 	}
-	return downloadBuilt(ctx, o, rep, rel, acdRel, true, l5x.LogicOf(built), upload, logf, done)
+	return downloadBuilt(ctx, o, rep, rel, acdRel, true, l5x.LogicOf(built), d.verifySettings, upload, logf, done)
+}
+
+// verifySettings names each setting the source states that the
+// controller, uploaded after the download, does not hold.
+func (d *fbdDownload) verifySettings(after *l5x.File) []string {
+	tags := map[string]*l5x.Tag{}
+	for _, t := range scopedTags(after) {
+		tags[t.key] = t.tag
+	}
+	var out []string
+	for _, c := range d.checks {
+		t := tags[c.key]
+		if t == nil {
+			out = append(out, fmt.Sprintf("%s.%s: the controller has no tag %s", c.label, c.member, c.label))
+			continue
+		}
+		if got, ok := memberValue(t.Value, c.member); !ok || !sameSetting(got, c.value) {
+			out = append(out, fmt.Sprintf("%s.%s: the controller holds %q, the download sent %s", c.label, c.member, got, c.value))
+		}
+	}
+	return out
 }
 
 // jsonString is v as JSON, for a token.
 func jsonString(v any) (string, error) {
 	raw, err := json.Marshal(v)
 	return string(raw), err
+}
+
+// tagShell is a tag's element apart from its L5K and Decorated data:
+// the attributes of its <Tag>, and each other child (Description,
+// Comments, ProduceInfo, ConsumeInfo, a <Data> of another format) raw,
+// whitespace collapsed.
+type tagShell struct {
+	attrs    map[string]string
+	children []string // "Name: raw"
+}
+
+// tagShells is every controller- and program-scope tag's shell in doc.
+func tagShells(doc []byte) (map[string]tagShell, error) {
+	spans, err := tagSpans(doc)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]tagShell{}
+	for _, s := range spans {
+		raw := doc[s.start:s.end]
+		dec := xml.NewDecoder(bytes.NewReader(raw))
+		sh := tagShell{attrs: map[string]string{}}
+		depth, childAt := 0, 0
+		var child string
+		for {
+			off := int(dec.InputOffset())
+			tok, err := dec.RawToken()
+			if err != nil {
+				break
+			}
+			switch t := tok.(type) {
+			case xml.StartElement:
+				depth++
+				if depth == 1 {
+					for _, a := range t.Attr {
+						sh.attrs[a.Name.Local] = a.Value
+					}
+				}
+				if depth == 2 {
+					child, childAt = t.Name.Local, off
+					if child == "Data" {
+						for _, a := range t.Attr {
+							if a.Name.Local == "Format" && (a.Value == "L5K" || a.Value == "Decorated") {
+								child = "" // the values, compared by sameValue and sameWords
+							}
+						}
+					}
+				}
+			case xml.EndElement:
+				if depth == 2 && child != "" {
+					body := strings.Join(strings.Fields(string(raw[childAt:int(dec.InputOffset())])), " ")
+					sh.children = append(sh.children, child+": "+body)
+				}
+				depth--
+			}
+		}
+		sort.Strings(sh.children)
+		out[s.key] = sh
+	}
+	return out, nil
+}
+
+// shellDiff names how a tag's shell changed between two exports.
+func shellDiff(label string, a, b tagShell) []string {
+	var out []string
+	for _, k := range sortedKeys(a.attrs, b.attrs) {
+		x, xok := a.attrs[k]
+		y, yok := b.attrs[k]
+		switch {
+		case !yok:
+			out = append(out, fmt.Sprintf("tag %s: its %s (%s) is gone", label, k, x))
+		case !xok:
+			out = append(out, fmt.Sprintf("tag %s: it has a %s (%s) it did not have", label, k, y))
+		case x != y:
+			out = append(out, fmt.Sprintf("tag %s: its %s changed (%s → %s)", label, k, x, y))
+		}
+	}
+	if !reflect.DeepEqual(a.children, b.children) {
+		names := map[string]bool{}
+		x := map[string]bool{}
+		for _, c := range a.children {
+			x[c] = true
+		}
+		y := map[string]bool{}
+		for _, c := range b.children {
+			y[c] = true
+		}
+		for c := range x {
+			if !y[c] {
+				n, _, _ := strings.Cut(c, ":")
+				names[n] = true
+			}
+		}
+		for c := range y {
+			if !x[c] {
+				n, _, _ := strings.Cut(c, ":")
+				names[n] = true
+			}
+		}
+		var ns []string
+		for n := range names {
+			ns = append(ns, n)
+		}
+		sort.Strings(ns)
+		out = append(out, fmt.Sprintf("tag %s: its %s changed", label, strings.Join(ns, ", ")))
+	}
+	return out
+}
+
+// valueCovers says every member want states is in got, the same.
+func valueCovers(want, got any) bool {
+	switch x := want.(type) {
+	case map[string]any:
+		y, ok := got.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k, v := range x {
+			w, ok := y[k]
+			if !ok {
+				for gk, gv := range y {
+					if strings.EqualFold(gk, k) {
+						w, ok = gv, true
+					}
+				}
+			}
+			if !ok || !valueCovers(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := got.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !valueCovers(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return sameValue(want, got)
+}
+
+// coverDiff names the members of want got does not hold: "PRE 5000 →
+// 0", the project's value first.
+func coverDiff(want, got any) string {
+	x, xok := want.(map[string]any)
+	y, yok := got.(map[string]any)
+	if !xok || !yok {
+		return fmt.Sprintf("%s → %s", scalarText(want), scalarText(got))
+	}
+	var out []string
+	for _, k := range sortedKeys(x, x) {
+		var w any
+		for gk, gv := range y {
+			if strings.EqualFold(gk, k) {
+				w = gv
+			}
+		}
+		if !valueCovers(x[k], w) {
+			out = append(out, fmt.Sprintf("%s %s → %s", k, scalarText(x[k]), scalarText(w)))
+		}
+	}
+	return strings.Join(out, ", ")
 }

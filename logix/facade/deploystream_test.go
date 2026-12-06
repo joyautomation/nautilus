@@ -608,7 +608,8 @@ func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
 		err  error
 		code int
 	}{
-		{&deploy.ControllerChangedError{Before: "a", Now: "b"}, 409},
+		{&deploy.ControllerChangedError{Before: deploy.Signal{Counters: "a"}, Now: deploy.Signal{Counters: "b"}}, 409},
+		{&deploy.ControllerChangedError{Unchecked: "the change counters could not be read (timeout)"}, 409},
 		{&deploy.ReadBackError{Diffs: []string{"tag X: gone"}}, 409},
 		{&deploy.FBDDownloadRefusedError{Reasons: []string{"x"}}, 422},
 	} {

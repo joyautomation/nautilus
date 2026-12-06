@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"path"
 	"sort"
 	"strconv"
@@ -304,28 +303,36 @@ func memberValue(v any, member string) (string, bool) {
 	return "", false
 }
 
-// sameSetting compares two values by number when both are one (150 and
-// 150.0, a REAL's last digits), else as text.
+// sameSetting compares two values spelled as text (a source's literal,
+// an export's Decorated value, an L5K word): two integers exactly, two
+// numbers of which one is a REAL as the 32-bit float the controller
+// stores (150 and 150.0, a REAL's last printed digits), anything else as
+// exactly the same text. Never a tolerance on an integer: a preset of
+// 3600000 and one of 3600003 differ.
 func sameSetting(a, b string) bool {
-	num := func(s string) (float64, bool) {
-		switch strings.ToUpper(strings.TrimSpace(s)) {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	num := func(s string) (int64, float64, bool, bool) {
+		switch strings.ToUpper(s) {
 		case "TRUE":
-			return 1, true
+			return 1, 1, true, true
 		case "FALSE":
-			return 0, true
+			return 0, 0, true, true
 		}
-		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		return f, err == nil
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return n, float64(n), true, true
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		return 0, f, false, err == nil
 	}
-	x, xok := num(a)
-	y, yok := num(b)
-	if !xok || !yok {
-		return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+	xi, xf, xint, xok := num(a)
+	yi, yf, yint, yok := num(b)
+	switch {
+	case !xok || !yok:
+		return a == b
+	case xint && yint:
+		return xi == yi
 	}
-	if x == y {
-		return true
-	}
-	return math.Abs(x-y) <= 1e-6*math.Max(math.Abs(x), math.Abs(y))
+	return sameReal(xf, yf)
 }
 
 // runFBDOnline is Run for an FBD program: always an online edit.

@@ -569,6 +569,7 @@ type dataElem struct {
 // document: its <Data> elements, and the start of its </Tag>.
 type tagSpan struct {
 	key         string
+	start, end  int // the whole element, from "<Tag" to just past its end
 	data        []dataElem
 	close       int // the offset of </Tag>, or just past "/>" when self-closing
 	selfClosing bool
@@ -621,7 +622,7 @@ func tagSpans(doc []byte) ([]tagSpan, error) {
 					if parent == "Program" {
 						scope = fr.program
 					}
-					cur = &tagSpan{key: tagKey(scope, attrOf(se, "Name"))}
+					cur = &tagSpan{key: tagKey(scope, attrOf(se, "Name")), start: off}
 					depth = 0
 				}
 			}
@@ -633,7 +634,7 @@ func tagSpans(doc []byte) ([]tagSpan, error) {
 			}
 			end := int(dec.InputOffset()) + bom
 			if depth == 0 {
-				cur.close = off
+				cur.close, cur.end = off, end
 				if end == off {
 					// A self-closing <Tag/>: no end tag of its own.
 					cur.selfClosing = true
