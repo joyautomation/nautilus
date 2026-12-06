@@ -165,6 +165,10 @@ func oneSimulated(named []nio.NamedDriver) (nio.Driver, bool) {
 	return named[0].Driver, len(named) > 0
 }
 
+// oneDriverPerModbusDevice: the playground does not apply the one-device
+// rule (#1721): every field driver is simulated, and nothing dials a device.
+func oneDriverPerModbusDevice(fs.FS, []nio.NamedDriver, []DriverConfig) error { return nil }
+
 // withWiredOPCUA: in the browser every driver is simulated and an
 // address is checked by naut check, not here, so an instance's own OPC UA
 // connection only needs a driver of its name for its inputs and companion.

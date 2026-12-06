@@ -648,6 +648,18 @@ func (io *IOConfig) restoreUnits(r *restore, boot map[string]ioUnit) (map[string
 			keep[k] = cu
 		}
 	}
+	// One Modbus device, one driver (#1721): the kept units come back over
+	// the deployed manifest's for the rest, a mix nothing built, so it is
+	// checked here. A kept device another driver polls in that mix does not
+	// come back (the deployed set alone passed the check at load).
+	for {
+		k, why := keptDeviceClash(boot, keep)
+		if k == "" {
+			break
+		}
+		delete(keep, k)
+		r.drop(k, boot[k].hash, why)
+	}
 	// A Modbus driver's own settings swap it whole, with every device it
 	// has: not over a device that did not come back.
 	for _, k := range sortedKeys(keep) {
@@ -980,4 +992,40 @@ func (io *IOConfig) driverDiffers(name string) bool {
 		}
 	}
 	return false
+}
+
+// keptDeviceClash is a kept unit of keep whose Modbus device another
+// driver's unit polls, with boot's units for the rest, and why it does not
+// come back; "" when there is none. Of a clashing pair the kept one goes
+// (boot's units alone are clash-free); of two kept, the later key.
+func keptDeviceClash(boot, keep map[string]ioUnit) (string, string) {
+	target := copyUnits(boot)
+	for k, u := range keep {
+		target[k] = u
+	}
+	seen := map[string]string{} // device -> unit key
+	for _, k := range sortedKeys(target) {
+		u := target[k]
+		if u.typ != "modbus" || u.device == "" {
+			continue
+		}
+		dev := modbusDevice(u.src)
+		prev, dup := seen[dev]
+		if !dup {
+			seen[dev] = k
+			continue
+		}
+		if target[prev].driver == u.driver {
+			continue // one driver, one connection (oneDriverPerModbusDevice)
+		}
+		drop, other := k, prev
+		if _, kept := keep[k]; !kept {
+			drop, other = prev, k
+		}
+		if _, kept := keep[drop]; !kept {
+			continue // two deployed units: load refused those, not a restore's to drop
+		}
+		return drop, fmt.Sprintf("with the deployed manifest's units for the rest, it would poll modbus device %s, which %s polls too: one device, two connections (a deploy changed the other side; pull the kept files with naut pull --io before deploying to keep it)", dev, other)
+	}
+	return "", ""
 }

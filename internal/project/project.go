@@ -2807,6 +2807,11 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 		labelCuts(d, name, true)
 		named = append(named, nio.NamedDriver{Name: name, Driver: d})
 	}
+	// One Modbus device, one driver (#1721): checked across the set, before
+	// a simulated set collapses to one.
+	if err := oneDriverPerModbusDevice(fsys, named, configs); err != nil {
+		return nil, nil, fmt.Errorf("drivers: %w", err)
+	}
 	if d, ok := oneSimulated(named); ok {
 		return d, named, nil
 	}
