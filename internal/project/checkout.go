@@ -58,6 +58,12 @@ func (p *Project) CheckCheckout(rt *runtime.Runtime) (errs, warns []string) {
 		}
 		v, ok := tags.ReadPath(pt.Tag)
 		if !ok {
+			// A declared input with no init: is not in the store until a
+			// driver delivers it, but it is still a tag the project has:
+			// judge the point by the declaration (#1732).
+			v, ok = p.declaredScalar(pt.Tag)
+		}
+		if !ok {
 			errs = append(errs, fmt.Sprintf("checkout point %q: the project has no tag %q", pt.ID, pt.Tag))
 			continue
 		}
@@ -87,6 +93,25 @@ func (p *Project) CheckCheckout(rt *runtime.Runtime) (errs, warns []string) {
 		warns = append(warns, "checkout.real-io: the manifest says "+strings.Join(names, ", ")+" reach real field devices: the controller does not check that for them (a loopback or unreadable endpoint), and a sealed record lists them as attested")
 	}
 	return errs, warns
+}
+
+// declaredScalar stands in for a read of path when the store does not hold
+// it yet: path is exactly a tag the project declares, with a type. A scalar
+// type reads as its zero value; any other (a struct, an array, a block, or
+// a type not resolvable without the programs) reads as an empty struct, so
+// the caller's struct-or-array refusal applies. A member path, or an
+// undeclared name, is not found.
+func (p *Project) declaredScalar(path string) (any, bool) {
+	for _, d := range p.Runtime.Tags {
+		if d.Name == "" || d.Type == "" || !ir.SameName(d.Name, path) {
+			continue
+		}
+		if t, err := runtime.ResolveTagType(d.Type, nil); err == nil && t.Kind != ir.TypeArray && t.Kind != ir.TypeStruct && t.Kind != ir.TypeFB {
+			return ir.Zero(t), true
+		}
+		return map[string]any{}, true
+	}
+	return nil, false
 }
 
 // scalarReading reports whether a tag's value is one number, flag or text:
