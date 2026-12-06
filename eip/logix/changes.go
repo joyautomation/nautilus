@@ -1,0 +1,93 @@
+package logix
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+
+	"github.com/joyautomation/nautilus/eip/cip"
+)
+
+// changeAttrs are the change counters ChangeSignature reads (class 0xAC
+// instance 1), each with the size of its value in the reply: UINT, UINT,
+// UDINT, UDINT, UDINT, as Echo answers them (v38, 2026-12-06).
+var changeAttrs = []struct {
+	id   uint16
+	size int
+}{{1, 2}, {2, 2}, {3, 4}, {4, 4}, {10, 4}}
+
+// ChangeSignature reads the controller's change counters: class 0xAC
+// instance 1, attributes 1, 2, 3, 4 and 10, by GetAttributeList, as hex.
+// Measured on Echo (v38, 2026-12-06): stable while tag values move, a
+// download changes attributes 3 and 4, an online edit attribute 1. A
+// deploy compares two reads to know that nothing edited or downloaded
+// to the controller in between.
+//
+// Every attribute must answer: one the controller does not support (a
+// non-zero status in the reply) makes the whole read fail, never a
+// constant that would hide a change.
+func (c *Controller) ChangeSignature(ctx context.Context) (string, error) {
+	req := []byte{byte(len(changeAttrs)), 0}
+	for _, a := range changeAttrs {
+		req = binary.LittleEndian.AppendUint16(req, a.id)
+	}
+	resp, err := c.sendConnected(ctx, cip.ServiceGetAttributeList, cip.BuildPath(0xAC, 1, 0), req)
+	if err != nil {
+		return "", err
+	}
+	if resp.GeneralStatus != 0 {
+		return "", fmt.Errorf("logix: change counters: CIP status 0x%02x", resp.GeneralStatus)
+	}
+	return parseChangeSignature(resp.Data)
+}
+
+// parseChangeSignature checks a GetAttributeList reply for the change
+// counters: [u16 count] then, per attribute, [u16 id][u16 status][value].
+func parseChangeSignature(b []byte) (string, error) {
+	if len(b) < 2 {
+		return "", fmt.Errorf("logix: change counters: a %d-byte answer", len(b))
+	}
+	if n := int(binary.LittleEndian.Uint16(b)); n != len(changeAttrs) {
+		return "", fmt.Errorf("logix: change counters: %d attribute(s) answered, %d asked", n, len(changeAttrs))
+	}
+	at := 2
+	for _, a := range changeAttrs {
+		if len(b) < at+4 {
+			return "", fmt.Errorf("logix: change counters: the answer ends before attribute %d", a.id)
+		}
+		id, st := binary.LittleEndian.Uint16(b[at:]), binary.LittleEndian.Uint16(b[at+2:])
+		if id != a.id {
+			return "", fmt.Errorf("logix: change counters: attribute %d answered where %d was asked", id, a.id)
+		}
+		if st != 0 {
+			return "", fmt.Errorf("logix: change counters: attribute %d: status 0x%02x (not supported by this controller)", a.id, st)
+		}
+		at += 4 + a.size
+		if len(b) < at {
+			return "", fmt.Errorf("logix: change counters: attribute %d's value is cut short", a.id)
+		}
+	}
+	if at != len(b) {
+		return "", fmt.Errorf("logix: change counters: %d byte(s) past the last attribute", len(b)-at)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// IdentitySerial reads the serial number of the device the connection
+// reaches (the Identity object, class 1 instance 1 attribute 6), over
+// the same connected route as ChangeSignature: the controller in the
+// slot, not the Ethernet module ListIdentity answers for.
+func (c *Controller) IdentitySerial(ctx context.Context) (uint32, error) {
+	resp, err := c.sendConnected(ctx, cip.ServiceGetAttributeSingle, cip.BuildPath(uint32(cip.ClassIdentity), 1, 6), nil)
+	if err != nil {
+		return 0, err
+	}
+	if resp.GeneralStatus != 0 {
+		return 0, fmt.Errorf("logix: identity serial: CIP status 0x%02x", resp.GeneralStatus)
+	}
+	if len(resp.Data) != 4 {
+		return 0, fmt.Errorf("logix: identity serial: a %d-byte answer", len(resp.Data))
+	}
+	return binary.LittleEndian.Uint32(resp.Data), nil
+}

@@ -1637,6 +1637,31 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			continue
 		}
 		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType))
+		if l5k, full, ok := fbdTimerData(t.dataType, t.data); ok {
+			// Studio ignores an FBD_TIMER's Decorated data without its
+			// hidden members, and a new timer starts with PRE 0 (measured
+			// on Echo, 2026-12-06): its whole data, as Studio exports a
+			// new one.
+			wr(`<Data Format="L5K">`)
+			wr(`<![CDATA[%s]]>`, l5k)
+			wr(`</Data>`)
+			wr(`<Data Format="Decorated">`)
+			wr(`<Structure DataType="FBD_TIMER">`)
+			for _, m := range full {
+				radix := ""
+				switch {
+				case m.name == "Status":
+					radix = ` Radix="Hex"`
+				case m.typ == "DINT":
+					radix = ` Radix="Decimal"`
+				}
+				wr(`<DataValueMember Name="%s" DataType="%s"%s Value="%s"/>`, m.name, m.typ, radix, m.value)
+			}
+			wr(`</Structure>`)
+			wr(`</Data>`)
+			wr(`</Tag>`)
+			continue
+		}
 		wr(`<Data Format="Decorated">`)
 		wr(`<Structure DataType="%s">`, attr(t.dataType))
 		for _, m := range t.data {
@@ -1661,6 +1686,41 @@ func writeFBDRoutine(src string, opts Options) ([]byte, []Diag, error) {
 		return nil, w.diags, nil
 	}
 	return w.routine(false), nil, nil
+}
+
+// fbdTimerData is a new FBD_TIMER's whole data as Studio writes it (on
+// Echo, v38: L5K [1,0,0,0,0,0,0,0,0,4,0,0], EnableOut 0) with the
+// preset over it. ok is false for any other type, or for a timer whose
+// data sets a member besides PRE: only the preset's place in the packed
+// form is known, and that tag keeps the Decorated data alone.
+func fbdTimerData(dataType string, data []fbdMember) (l5k string, full []fbdMember, ok bool) {
+	if dataType != "FBD_TIMER" {
+		return "", nil, false
+	}
+	pre := "0"
+	for _, m := range data {
+		def := ""
+		for _, d := range backingMembers["FBD_TIMER"] {
+			if d.name == m.name {
+				def = d.value
+			}
+		}
+		switch {
+		case m.name == "PRE":
+			pre = m.value
+		case m.name != "EnableOut" && m.value != def:
+			return "", nil, false
+		}
+	}
+	if _, err := strconv.ParseInt(pre, 10, 32); err != nil {
+		return "", nil, false
+	}
+	full = []fbdMember{
+		{"EnableIn", "BOOL", "1"}, {"TimerEnable", "BOOL", "0"}, {"PRE", "DINT", pre}, {"Reset", "BOOL", "0"},
+		{"EnableOut", "BOOL", "0"}, {"ACC", "DINT", "0"}, {"EN", "BOOL", "0"}, {"TT", "BOOL", "0"}, {"DN", "BOOL", "0"},
+		{"Status", "DINT", "16#0000_0000"}, {"InstructFault", "BOOL", "0"}, {"PresetInv", "BOOL", "0"},
+	}
+	return "[1,0," + pre + ",0,0,0,0,0,0,4,0,0]", full, true
 }
 
 // routine is the Routine-target partial export of the lowered routine;

@@ -72,20 +72,6 @@ func fbdWopts() writer.Options {
 	return writer.Options{Controller: "Plant", Program: "Line", Routine: "Main"}
 }
 
-func TestFBDDownloadAndBuildAreRefused(t *testing.T) {
-	for _, m := range []Mode{Download, BuildOnly} {
-		f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-		_, err := Run(context.Background(), fbdSrc, Options{Client: c, Target: fbdTarget(), Mode: m})
-		var oe *FBDOnlineOnlyError
-		if !errors.As(err, &oe) {
-			t.Errorf("%s: %v, want FBDOnlineOnlyError", m, err)
-		}
-		if len(f.calls) != 0 {
-			t.Errorf("%s: the agent was called: %v", m, f.calls)
-		}
-	}
-}
-
 func TestFBDOnlineEditSendsNoDataAndVerifies(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
 	f.studioShape = true
@@ -288,15 +274,10 @@ func TestFBDPlanRefuses(t *testing.T) {
 			if !strings.Contains(err.Error(), c.want) {
 				t.Errorf("err %q\nwant it to say %q", err, c.want)
 			}
-			// A download of FBD is refused (FBDOnlineOnlyError): every
-			// refusal a download would clear says the program has none.
+			// A refusal a download would clear says the program is FBD.
 			var nd *NeedsDownloadError
-			if errors.As(err, &nd) && (!nd.FBD || !strings.Contains(err.Error(), fbdNoDownload)) {
-				t.Errorf("err %q does not say an FBD program has no download yet", err)
-			}
-			// No refusal of an FBD edit may send the user to a download.
-			if strings.Contains(err.Error(), "restore the project's") || strings.Contains(err.Error(), "; download") {
-				t.Errorf("err %q points to a download, which an FBD program does not have yet", err)
+			if errors.As(err, &nd) && !nd.FBD {
+				t.Errorf("err %q is not marked FBD", err)
 			}
 		})
 	}
@@ -364,7 +345,7 @@ func staleRunning(t *testing.T, src, tt, acc string) []byte {
 	}
 	tag := raw[i:]
 	tag = strings.Replace(tag, `Name="TT" DataType="BOOL" Value="0"`, `Name="TT" DataType="BOOL" Value="`+tt+`"`, 1)
-	tag = strings.Replace(tag, `Name="ACC" DataType="DINT" Value="0"`, `Name="ACC" DataType="DINT" Value="`+acc+`"`, 1)
+	tag = strings.Replace(tag, `Name="ACC" DataType="DINT" Radix="Decimal" Value="0"`, `Name="ACC" DataType="DINT" Radix="Decimal" Value="`+acc+`"`, 1)
 	return []byte(raw[:i] + tag)
 }
 

@@ -75,6 +75,19 @@ type fakeAgent struct {
 	// "full" are the conversions of a two-step build's skeleton and of a
 	// whole project, "import" a program or rung import (aoidata.go).
 	importLog map[string][]any
+	// fbdOverwrite makes a partial import of an FBD routine partial
+	// (*.routine.L5X) into an open project do what Studio's overwrite
+	// import did on Echo: the routine and every context tag replaced by
+	// the partial's, data included (fbdOverwriteDoc). A download then
+	// sends that project. fbdTamper, when set, changes the result, as a
+	// Studio that did something the plan did not say.
+	fbdOverwrite bool
+	fbdTamper    func([]byte) []byte
+	// fbdAfter, when set, changes what the controller holds after an FBD
+	// download (a write that lands between the download and the verify).
+	fbdAfter func([]byte) []byte
+	project  string // the project the last session opened
+	imported string // the project the last FBD import went into
 }
 
 // logFor is the import log the agent answers a call with.
@@ -180,6 +193,7 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		f.files[body["output"].(string)] = []byte("UPLOADED")
 		ok(map[string]any{})
 	case r.URL.Path == "/v1/sessions" && r.Method == http.MethodPost:
+		f.project, _ = body["project"].(string)
 		ok(map[string]any{"session": "S1", "project": body["project"]})
 	case strings.HasSuffix(r.URL.Path, "/build"):
 		ok(map[string]any{"target": "DefaultTarget", "elapsedMs": 7})
@@ -218,6 +232,17 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		if f.studioShape {
 			f.running = studioReshaped(f.running)
 		}
+		ok(map[string]any{})
+	case strings.HasSuffix(r.URL.Path, "/partial-import") && f.fbdOverwrite && strings.HasSuffix(body["file"].(string), ".routine.L5X"):
+		cur := f.files[f.project]
+		if string(cur) == "UPLOADED" {
+			cur = f.running
+		}
+		merged := fbdOverwriteDoc(f.t, cur, f.files[body["file"].(string)])
+		if f.fbdTamper != nil {
+			merged = f.fbdTamper(merged)
+		}
+		f.files[f.project], f.imported = merged, f.project
 		ok(map[string]any{})
 	case strings.HasSuffix(r.URL.Path, "/partial-import"):
 		// A program imported over the skeleton: the project is now the
@@ -275,7 +300,14 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 				}})
 			return
 		}
-		if !f.downloadKeeps {
+		switch {
+		case f.downloadKeeps:
+		case f.fbdOverwrite && f.imported != "":
+			f.running = f.files[f.imported]
+			if f.fbdAfter != nil {
+				f.running = f.fbdAfter(f.running)
+			}
+		default:
 			f.running = f.generated()
 		}
 		f.mode = "Program"
