@@ -179,10 +179,11 @@ func TestRoundTripArrayPresets(t *testing.T) {
 // Every controller tag goes back on a write (#370, target.logix.all-tags),
 // so the tag file types each one whose init: does not already say its
 // type — a DINT (init: 0 alone is a REAL), an array, a tag with no value
-// in the export — and reports each it cannot type, which a write-back
-// therefore does not create, as it reports a LINT, which the Logix
-// target's subset lacks. A controller-scoped timer the logic drives
-// is the program's block instance, listed under
+// in the export (which starts at its type's zero, #1579) — and reports
+// each it cannot type, which a write-back therefore does not create, as
+// it reports a LINT, which the Logix target's subset lacks. A
+// controller-scoped timer the logic drives is the program's block
+// instance, listed under
 // target.logix.controller-scoped so it goes back to controller scope
 // (#371).
 func TestImportTypesEveryControllerTag(t *testing.T) {
@@ -191,14 +192,16 @@ func TestImportTypesEveryControllerTag(t *testing.T) {
 	p := mustImport(t, doc)
 	tags := string(p.Files["tags/logix.yaml"])
 	for _, want := range []string{
-		"- { name: Run, role: input, type: BOOL }",
-		"- { name: Count, role: input, type: DINT }",
+		// An elementary input with no value in the export starts at its
+		// type's zero, so the first scan reading it does not fault (#1579).
+		"- { name: Run, role: input, type: BOOL, init: false }",
+		"- { name: Count, role: input, type: DINT, init: 0 }",
 		// An array starts at the export's values, here none: all zero (#774).
 		"- { name: Hist, role: input, type: \"ARRAY [0..9] OF INT\", init: [] }",
 		"- { name: Grid, role: input }",
 		"- { name: Msg, role: input }",
 		"- { name: Spare, role: input }",
-		"- { name: Big, role: input, type: LINT }",
+		"- { name: Big, role: input, type: LINT, init: 0 }",
 	} {
 		if !strings.Contains(tags, want+"\n") {
 			t.Errorf("tags/logix.yaml lacks %q:\n%s", want, tags)

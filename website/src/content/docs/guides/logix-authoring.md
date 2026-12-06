@@ -329,6 +329,11 @@ in like any other: the tag takes its target's type, whether the target is
 a tag, a member of a UDT or Add-On Instruction instance, an array element,
 a bit (`Status.5`) or a rack point's bit (`Local:1:I.Data.3`). An alias the
 import cannot type, such as one of a whole rack word, is refused by name.
+Every other input starts at the export's value, or at its type's zero
+when the export has none, so `naut run` runs the imported project with
+no driver. An alias gets no start value: it is the I/O point, and a start
+would hide a missing I/O driver. A rung that reads one faults until a
+driver delivers it, and the import's notes list those tags.
 An export with I/O modules also gives the project its hardware
 configuration: `hardware.L5X`, holding the export's `<Modules>` section
 unchanged, and `hardware: hardware.L5X` in the manifest, so the write-back
