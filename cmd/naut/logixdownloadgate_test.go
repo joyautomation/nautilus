@@ -26,6 +26,18 @@ func TestLogixDeployDownloadWithoutYesPrintsThePlan(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
+	// The options are in the plan's token, so the command it prints
+	// repeats them.
+	var errRA string
+	captureStdout(t, func() int {
+		errRA, _ = captureStderr(t, func() int {
+			return runLogixDeploy([]string{"--agent", url, "--download", "--run-after", "--reset-values", dir})
+		})
+		return 0
+	})
+	if !strings.Contains(errRA, "--program-mode --reset-values --run-after --confirm Line --plan ") {
+		t.Errorf("the command printed for --run-after --reset-values:\n%s", errRA)
+	}
 	for _, want := range []string{"DOWNLOAD to Line at AB_ETH-1\\192.0.2.10 (plan ", "mode: Run now → Program", "THE CONTROLLER STOPS"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)

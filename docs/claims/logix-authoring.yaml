@@ -863,9 +863,9 @@ claims:
   - id: LGA-050
     claim: >-
       A plain download refused because the controller is in Run is
-      answered with what to do — "Switch to Program Mode and Download" —
-      instead of the SDK's raw RxE_INVALID_START_STATE, which stays
-      available underneath; the editor offers the Program-mode download.
+      answered with what to do — a new plan, "Show a New Plan…" in the
+      editor — instead of the SDK's raw RxE_INVALID_START_STATE, which
+      stays available underneath.
     source: "#from-the-editor"
     tests:
       - go ./logix/deploy TestDownloadInRunSaysToSwitchToProgramMode
@@ -1145,9 +1145,10 @@ claims:
       name, processor, revision and (reached directly) serial, its mode and
       that it stops, every I/O module and any the download removes, the
       values kept and reset, the logic differences, and a token. The token
-      covers the controller's logic, modules, tag set and identity, the
-      project as written (its source and nautilus.yaml) and the options,
-      never a value. A download is refused before anything is built or
+      covers the controller's logic (data type and Add-On Instruction
+      definitions included, where a rung sits in the export not), modules,
+      tag set, identity and whether it runs, the project as written (its
+      source and nautilus.yaml) and the options, never a value. A download is refused before anything is built or
       sent when the controller holds another project or processor, when it
       would remove a module the project does not list (unless
       --remove-modules), when target.logix.serial pins another unit or an
@@ -1155,8 +1156,10 @@ claims:
       controller's name or is missing for a controller in Run, and when the
       controller no longer matches the confirmed plan. Program mode is its
       own step, read back: a controller that stays in Run is refused with
-      nothing downloaded. --run-after puts a controller that was in Run
-      back in Run only after the verify. The editor's server refuses a
+      nothing downloaded. The mode is read again after the build, and a
+      controller that stopped or started since its plan is refused with
+      nothing changed. --run-after puts a controller that was in Run back
+      in Run only after the verify, and reports one that stays stopped. The editor's server refuses a
       download without the plan token and the typed name. `naut logix
       download <acd>` checks the typed name against the controller and the
       project, and a download call of its that fails is in doubt (OUTCOME
@@ -1169,6 +1172,8 @@ claims:
       - go ./logix/deploy TestDownloadRefusesAnotherController
       - go ./logix/deploy TestDownloadProgramModeStepAndRunAfter
       - go ./logix/deploy TestPlanLinesSayWhatHappens
+      - go ./logix/deploy TestDownloadRefusesAControllerThatChangedModeSincePlan
+      - go ./logix/deploy TestRunAfterReadsTheModeBack
       - go ./logix/facade TestDeployStreamDownload
       - go ./logix/facade TestDeployStreamPlan
       - go ./logix/facade TestRunAfterAVerifiedDownload

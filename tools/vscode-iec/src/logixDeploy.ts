@@ -21,12 +21,12 @@ import {
   declaresLogixTarget,
   DeployEvent,
   DeployMode,
-  DOWNLOAD_PROGRAM_MODE,
   doneSummary,
   downloadConfirmMessage,
   offerRunAfter,
   planDocument,
   planNeedsProgramMode,
+  PLAN_AGAIN,
   PUT_IN_RUN,
   runAfterMessage,
   SHOW_PLAN,
@@ -289,9 +289,8 @@ export class LogixDeploy implements vscode.Disposable {
     const pick = await this.failed(mode, final, extra);
     if (pick === PUSH_ANYWAY) await this.deploy("online", info, prog, {});
     else if (pick === DOWNLOAD_PROJECT) await this.download();
-    // The user has already typed the name for a download that stops the
-    // controller; this one switches it to Program mode first.
-    else if (pick === DOWNLOAD_PROGRAM_MODE) await this.deploy("download", info, prog, { ...extra, programMode: true });
+    // The controller is not as the plan said: plan again, from the start.
+    else if (pick === PLAN_AGAIN) await this.download();
   }
 
   /** Says why a deploy or plan did not go, and answers the button picked. */

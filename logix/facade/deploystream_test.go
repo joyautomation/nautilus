@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -404,7 +405,7 @@ func TestDeployStreamStartStateRefusal(t *testing.T) {
 	raw := fmt.Errorf("download: %w\n  status [Download]: Preparing the download", fmt.Errorf("logixd: operation_failed (OperationFailedException): RxE_INVALID_START_STATE - Invalid start state.  Internal error."))
 	url := startPlaneWith(t, &ProgramPlane{Source: ladderA,
 		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, nil },
-		Plan: testPlan,
+		Plan:   testPlan,
 		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
 			return &deploy.Report{}, &deploy.StartStateError{Mode: "Run", Raw: raw}
 		}})
@@ -417,7 +418,7 @@ func TestDeployStreamStartStateRefusal(t *testing.T) {
 	if e["status"] != float64(409) || e["needsProgramMode"] != true {
 		t.Errorf("error = %v", e)
 	}
-	if msg := e["error"].(string); !strings.Contains(msg, "in Run mode") || !strings.Contains(msg, "Switch to Program Mode and Download") || strings.Contains(msg, "RxE_") {
+	if msg := e["error"].(string); !strings.Contains(msg, "in Run mode") || !strings.Contains(msg, "Show a New Plan…") || strings.Contains(msg, "RxE_") {
 		t.Errorf("message = %q", msg)
 	}
 	if d, _ := e["detail"].(string); !strings.Contains(d, "RxE_INVALID_START_STATE") || !strings.Contains(d, "Preparing the download") {
@@ -493,7 +494,9 @@ func TestDeployStreamPlan(t *testing.T) {
 	}
 	// No Plan configured: no download either (a download needs its plan).
 	noPlan := startPlaneWith(t, &ProgramPlane{Source: ladderA,
-		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) { return &deploy.Report{}, nil }})
+		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+			return &deploy.Report{}, nil
+		}})
 	if info := getProgram(t, noPlan); info["canDownload"] != false {
 		t.Errorf("canDownload without a Plan: %v", info)
 	}
@@ -508,13 +511,20 @@ func TestDeployStreamPlan(t *testing.T) {
 func TestRunAfterAVerifiedDownload(t *testing.T) {
 	runs := 0
 	modeBefore, verified := "Run", true
+	var inDoubt bool
 	plane := &ProgramPlane{Source: ladderA,
 		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
 			return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
 		},
 		Plan: testPlan,
 		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
-			return &deploy.Report{Applied: deploy.Download, Verified: verified, ModeBefore: modeBefore, ModeAfter: "Program"}, nil
+			rep := &deploy.Report{Applied: deploy.Download, Verified: verified, ModeBefore: modeBefore, ModeAfter: "Program"}
+			if inDoubt {
+				// What deploy.Run gives back when the verify after the
+				// download cannot settle it: the report and an in-doubt error.
+				return rep, &deploy.OutcomeUnknownError{Step: "verify", Err: errors.New("upload timed out")}
+			}
+			return rep, nil
 		},
 		RunAfter: func(context.Context) (string, error) { runs++; return "Run", nil },
 	}
@@ -555,5 +565,21 @@ func TestRunAfterAVerifiedDownload(t *testing.T) {
 	postDeploy(t, url, map[string]any{"mode": "online", "source": ladderA})
 	if code, _ := run(); code != 409 || runs != 1 {
 		t.Errorf("after an online edit that followed the download: %d", code)
+	}
+	// A verified download whose offer was declined, then a download that
+	// ends in doubt: the first one's offer is gone.
+	postDeploy(t, url, dl)
+	inDoubt = true
+	postDeploy(t, url, dl)
+	if code, _ := run(); code != 409 || runs != 1 {
+		t.Errorf("after a download in doubt that followed a verified one: %d", code)
+	}
+	// The offer lasts runAfterWindow.
+	inDoubt = false
+	defer func(w time.Duration) { runAfterWindow = w }(runAfterWindow)
+	runAfterWindow = -time.Second
+	postDeploy(t, url, dl)
+	if code, _ := run(); code != 409 || runs != 1 {
+		t.Errorf("after the window: %d", code)
 	}
 }

@@ -275,7 +275,7 @@ func (e *StartStateError) Error() string {
 		mode = "is in " + e.Mode + " mode"
 	}
 	return "the controller " + mode + ", and a download needs it in Program mode: download again with " +
-		"\"Switch to Program Mode and Download\" (naut logix deploy --download --program-mode), " +
+		"a new plan (\"Show a New Plan…\" in the editor; naut logix deploy --download --program-mode), " +
 		"or put the controller in Program mode first"
 }
 
@@ -718,8 +718,20 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	if _, err := s.SetCommPath(ctx, t.CommPath); err != nil {
 		return done(err)
 	}
+	modeNow := ""
 	if mode, err := s.Mode(ctx); err == nil {
-		rep.ModeBefore = string(mode)
+		modeNow = string(mode)
+	}
+	// The mode is read again after the build, before anything changes
+	// the controller: one that stopped or started since its plan is not
+	// the download that was confirmed.
+	if rep.Plan != nil && beforeRaw != nil {
+		if err := modeMoved(rep.Plan.Mode, modeNow); err != nil {
+			return done(err)
+		}
+	}
+	if modeNow != "" {
+		rep.ModeBefore = modeNow
 	}
 	if err := ctx.Err(); err != nil {
 		return done(err)
@@ -760,6 +772,10 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// Verified, and asked to: back to Run, as it was before.
 	if now, err := setMode(wctx, c, rel("after.ACD"), t.CommPath, logixd.ModeRun); err != nil {
 		rep.ModeWarning = "the download is verified, but putting the controller back in Run failed (" + err.Error() + "): it is STOPPED; put it in Run when the process is ready"
+		logf("warning: %s", rep.ModeWarning)
+	} else if !inRun(now) {
+		rep.ModeAfter = now
+		rep.ModeWarning = "the download is verified, but asked for Run the controller reads " + now + ": it is STOPPED; put it in Run when the process is ready"
 		logf("warning: %s", rep.ModeWarning)
 	} else {
 		rep.ModeAfter = now

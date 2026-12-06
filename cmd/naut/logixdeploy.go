@@ -48,7 +48,10 @@ through logixd, and then — on request — puts it on the controller:
                kept and reset, the logic differences, and a plan token.
                --yes goes; a controller in Run also needs its name typed
                (--confirm NAME) and --program-mode. --plan TOKEN refuses
-               the download if the controller changed since that plan.
+               the download if the controller, the project or the
+               options changed since that plan. Without --plan, --yes
+               downloads on the plan this same run makes and prints
+               (nothing reviewed earlier is checked).
                Refused before anything is sent: a controller holding
                another project (name) or another processor, a download
                that would remove an I/O module the project does not list
@@ -403,6 +406,16 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode bool) 
 	cmd := "naut logix deploy --download --yes"
 	if inRunMode(p.Mode) || programMode {
 		cmd += " --program-mode"
+	}
+	// The options are part of the plan's token: the command repeats them.
+	if p.ResetValues {
+		cmd += " --reset-values"
+	}
+	if p.RemoveModules {
+		cmd += " --remove-modules"
+	}
+	if p.RunAfter {
+		cmd += " --run-after"
 	}
 	fmt.Fprintf(&b, "\n  To download what the plan above says, type the controller's name:\n    %s --confirm %s --plan %s\n", cmd, p.Confirmation(), p.Token)
 	return b.String()

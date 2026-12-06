@@ -122,9 +122,16 @@ type programPlane struct {
 	last     *deploy.Report
 	lastAt   time.Time
 	// runnable says the last deploy was a verified download of a
-	// controller that was in Run: POST /api/logix/run may put it back.
-	runnable bool
+	// controller that was in Run: POST /api/logix/run may put it back,
+	// until runnableUntil. Any deploy or plan that begins clears it, so a
+	// download that ends in doubt never leaves an earlier one's offer.
+	runnable      bool
+	runnableUntil time.Time
 }
+
+// runAfterWindow is how long after a verified download POST
+// /api/logix/run may put the controller back in Run.
+var runAfterWindow = 10 * time.Minute
 
 func sourceHash(src string) string {
 	sum := sha256.Sum256([]byte(src))
@@ -269,7 +276,7 @@ func (p *programPlane) begin(w http.ResponseWriter, baseHash string) bool {
 		})
 		return false
 	}
-	p.busy = true
+	p.busy, p.runnable = true, false
 	return true
 }
 
@@ -295,6 +302,7 @@ func (p *programPlane) applied(src string, rep *deploy.Report, started time.Time
 	p.last = rep
 	p.lastAt = time.Now()
 	p.runnable = rep.Applied == deploy.Download && rep.Verified && inRun(rep.ModeBefore) && !inRun(rep.ModeAfter)
+	p.runnableUntil = time.Now().Add(runAfterWindow)
 	hash := sourceHash(p.source)
 	p.mu.Unlock()
 	body := map[string]any{
@@ -543,7 +551,8 @@ func (p *programPlane) runAfter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, "a deploy is in progress on this controller")
 		return
 	}
-	if !p.runnable {
+	if !p.runnable || time.Now().After(p.runnableUntil) {
+		p.runnable = false
 		p.mu.Unlock()
 		writeJSON(w, http.StatusConflict, "nautilus puts the controller back in Run only right after a verified download that found it running; use `naut logix mode --yes run`")
 		return

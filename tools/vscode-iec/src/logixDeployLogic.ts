@@ -167,7 +167,7 @@ function inRunMode(mode?: string): boolean {
 export const DOWNLOAD = "Download";
 export const SHOW_PLAN = "Show the Plan…";
 export const PUT_IN_RUN = "Put Controller in Run";
-export const DOWNLOAD_PROGRAM_MODE = "Switch to Program Mode and Download";
+export const PLAN_AGAIN = "Show a New Plan…";
 export const PUSH = "Push Online Edit";
 export const PUSH_ANYWAY = "Push Anyway";
 export const DOWNLOAD_PROJECT = "Download Project…";
@@ -300,13 +300,21 @@ export function needsDownload(ev: Extract<DeployEvent, { event: "error" }>): boo
  * controller is in Run offers the Program-mode download (programMode: the
  * refused request already asked for it, so offering it again is no way
  * out). Show Output always. */
+/** A download refused because the controller changed since its plan. */
+function planMoved(err: Extract<DeployEvent, { event: "error" }>): boolean {
+  return err.status === 409 && /changed since the plan you confirmed|mode for the plan and is in/.test(err.error);
+}
+
 export function refusalButtons(
   mode: DeployMode,
   err: Extract<DeployEvent, { event: "error" }>,
   programMode = false
 ): string[] {
   const buttons = [SHOW_OUTPUT];
-  if (mode === "download" && !programMode && needsProgramMode(err)) buttons.unshift(DOWNLOAD_PROGRAM_MODE);
+  // A download refused because the controller is not as its plan said
+  // (in Run after all, its mode or logic changed since): a new plan,
+  // reviewed and confirmed again; never the old one resent.
+  if (mode === "download" && ((needsProgramMode(err) && !programMode) || planMoved(err))) buttons.unshift(PLAN_AGAIN);
   if (mode === "online" && err.status === 409 && /changed since your base/.test(err.error)) buttons.unshift(PUSH_ANYWAY);
   if (mode === "online" && needsDownload(err)) buttons.unshift(DOWNLOAD_PROJECT);
   return buttons;

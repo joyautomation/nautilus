@@ -166,6 +166,9 @@ func (p *DownloadPlan) Lines() []string {
 			add("    %s", d)
 		}
 	}
+	if !p.Empty {
+		add("  checked again when the download starts, not after its build: an online edit made on the controller in that minute or so is replaced by the download")
+	}
 	return out
 }
 
@@ -357,7 +360,7 @@ func planToken(in planInput, p *DownloadPlan) string {
 	sort.Strings(mods)
 	t := in.o.Target
 	doc := struct {
-		Logic                      *l5x.Logic
+		Logic                      tokenLogic
 		Modules                    []string
 		Controller, Processor, Rev string
 		Serial                     string
@@ -365,15 +368,108 @@ func planToken(in planInput, p *DownloadPlan) string {
 		Written                    string
 		Program, Routine, CommPath string
 		ResetValues, RemoveModules bool
+		// Running is the controller's state the plan was made on (run,
+		// stopped, or unread): a plan that said "stopped already" never
+		// confirms a download that would stop it. RunAfter changes what
+		// the download ends with.
+		Running  string
+		RunAfter bool
 	}{
-		Logic: l5x.LogicOf(in.before), Modules: mods,
+		Logic: logicForToken(in.before), Modules: mods,
 		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
 		Written: in.written, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
 		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules,
+		Running: runState(in.mode), RunAfter: in.o.RunAfter,
 	}
 	raw, _ := json.Marshal(doc) // maps marshal in key order
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
+}
+
+// runState is a mode as the plan's token sees it: whether the download
+// would stop a running controller.
+func runState(mode string) string {
+	switch {
+	case inRun(mode):
+		return "run"
+	case strings.TrimSpace(mode) == "":
+		return "unread"
+	}
+	return "stopped"
+}
+
+// tokenLogic is the controller's logic as the plan's token covers it:
+// LogicOf without where things sit in the export (a rung's line), plus the
+// definitions LogicOf leaves out (a UDT's members, an Add-On
+// Instruction's parameters, locals and revision).
+type tokenLogic struct {
+	Tags     map[string]string
+	Routines map[string]tokenRoutine
+	Types    map[string][]string
+	AOIs     map[string][]string
+}
+
+type tokenRoutine struct {
+	Type      string
+	Rungs     []string // type, text and comment, in order
+	Text, FBD string
+}
+
+func logicForToken(f *l5x.File) tokenLogic {
+	lg := l5x.LogicOf(f)
+	t := tokenLogic{Tags: lg.Tags, Routines: map[string]tokenRoutine{}, Types: map[string][]string{}, AOIs: map[string][]string{}}
+	for k, r := range lg.Routines {
+		tr := tokenRoutine{Type: r.Type, Text: r.Text, FBD: r.FBD}
+		for _, g := range r.Rungs {
+			tr.Rungs = append(tr.Rungs, g.Type+"\x00"+g.Text+"\x00"+g.Comment)
+		}
+		t.Routines[k] = tr
+	}
+	if f == nil || f.Controller == nil {
+		return t
+	}
+	for _, d := range f.Controller.DataTypes {
+		var ms []string
+		for _, m := range d.Members {
+			ms = append(ms, fmt.Sprintf("%s|%s|%d|%t|%s|%d", m.Name, m.DataType, m.Dimension, m.Hidden, m.Target, m.BitNumber))
+		}
+		t.Types[d.Name] = ms
+	}
+	for _, a := range f.Controller.AOIs {
+		ds := []string{"rev " + a.Revision}
+		for _, p := range a.Parameters {
+			ds = append(ds, fmt.Sprintf("param %s|%s|%d|%s|%s|%t", p.Name, p.DataType, p.Dimension, p.Usage, p.TagType, p.Required))
+		}
+		for _, l := range a.LocalTags {
+			ds = append(ds, fmt.Sprintf("local %s|%s|%s", l.Name, l.DataType, l.Dimensions))
+		}
+		t.AOIs[a.Name] = ds
+	}
+	return t
+}
+
+// ModeChangedError refuses a download whose controller left the state
+// its plan was made on (running, or stopped) before anything was sent:
+// stopped since, it would be downloaded and put back in Run (--run-after)
+// on a plan that never said so; running since, it would be stopped on a
+// plan that said it was stopped already.
+type ModeChangedError struct{ Plan, Now string }
+
+func (e *ModeChangedError) Error() string {
+	now := e.Now
+	if now == "" {
+		now = "a mode that could not be read"
+	}
+	return fmt.Sprintf("the controller was in %s mode for the plan and is in %s now: nothing sent; plan again and confirm what it says", e.Plan, now)
+}
+
+// modeMoved refuses a download whose controller left its plan's state.
+// A plan made on an unread mode already asked for the name typed.
+func modeMoved(plan, now string) error {
+	if runState(plan) == "unread" || runState(plan) == runState(now) {
+		return nil
+	}
+	return &ModeChangedError{Plan: plan, Now: now}
 }
 
 // check refuses a plan the download must not go ahead with, whoever

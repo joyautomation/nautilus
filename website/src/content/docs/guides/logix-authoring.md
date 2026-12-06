@@ -567,6 +567,7 @@ DOWNLOAD to DemoLine at AB_ETH-1\192.0.2.21 (plan 2ba33c647617e1b0)
   I/O modules: none besides the controller's own
   tag values: 1 kept from the controller
   logic: 78 difference(s) from what the controller runs
+  checked again when the download starts, not after its build: an online edit made on the controller in that minute or so is replaced by the download
 ```
 
 It ends with the command that downloads exactly that plan:
@@ -575,10 +576,20 @@ It ends with the command that downloads exactly that plan:
 `--plan` is the plan's token. The download uploads the controller again
 and refuses, with nothing sent, when the controller no longer matches the
 plan: its logic, I/O modules, tag set (names and types) or identity
-changed, or the project (its source or `nautilus.yaml`) or the options
-did. Tag values are not in the
-token: they move every scan on a controller in Run, and the plan stays
-good while they do.
+changed, or the project (its source or `nautilus.yaml`), the options
+(`--run-after` included) or whether the controller is running did. Tag
+values are not in the token: they move every scan on a controller in
+Run, and the plan stays good while they do. Nor is where a rung sits in
+the controller's export: blank lines or a longer description leave the
+plan alone, while a changed data type or Add-On Instruction definition
+does not.
+
+The controller is checked against the plan when the download starts,
+and its mode once more after the build, just before anything changes it:
+a controller that stopped or started since its plan is refused with
+nothing sent. Its logic is not read again after the build, so an online
+edit someone makes on it in that minute or so is replaced by the
+download; the plan says so.
 
 Before anything is sent, a download is also refused when:
 
@@ -602,7 +613,9 @@ own, and reads the mode back. A controller that stays in Run (its
 keyswitch in RUN) is refused, nothing downloaded and still running. The
 controller stays in Program mode after the download; `--run-after` puts
 it back in Run once the download is verified, and only if it was in Run
-before. A build (`naut logix deploy` with no flag) prints the same plan,
+before. It reads the mode back: a controller still in Program after it
+is reported as stopped, never as back in Run. Without `--plan`, `--yes`
+downloads on the plan the same run makes and prints. A build (`naut logix deploy` with no flag) prints the same plan,
 with any refusal in it.
 
 `naut logix download <project.ACD>`, which sends a Logix Designer project
@@ -709,10 +722,10 @@ palette:
   download is verified; the server then opens the online session again
   (about a minute, in the output channel), so the next online edit is
   warm. An edit pushed meanwhile waits for that session and says so.
-  A download that still finds the controller in Run without Program
-  mode asked (it was switched to Run after the plan) is refused: the
-  message says so, the SDK's own text is in the output channel, and the
-  notification offers **Switch to Program Mode and Download**.
+  A download that finds the controller is not as its plan said (its
+  mode, logic or tags changed since) is refused with nothing sent, and
+  the notification offers **Show a New Plan…**: the plan is made again
+  and you confirm what it says. The old plan is never resent.
 
 Both show the deploy's progress in a notification and in the **nautilus
 Logix** output channel as it happens, and end with what happened: verified

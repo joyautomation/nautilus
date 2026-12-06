@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // identityReply is the fake agent's ListIdentity answer, base64 as the
@@ -150,6 +152,47 @@ func TestPlanTokenIgnoresValuesButNotLogic(t *testing.T) {
 			t.Errorf("%s: the token did not change", name)
 		}
 	}
+	// The project's hardware list and tag set, the controller's state and
+	// --run-after: each is another plan.
+	hw, err := writer.ParseHardware("hw.L5X", withModules(t, running(t), "Out1:1756-OB16E"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := keepTarget(t)
+	tg.Hardware = hw
+	if got := buildPlan(t, f, c, src, Options{Target: tg}).Token; got == base {
+		t.Error("a module added to target.logix.hardware: the token did not change")
+	}
+	if got := buildPlan(t, f, c, strings.Replace(src, "SpareSP    : DINT;", "SpareSP    : DINT;\n    Extra2     : DINT;", 1), Options{}).Token; got == base {
+		t.Error("a tag added to the project: the token did not change")
+	}
+	f.mode = "Program"
+	stopped := buildPlan(t, f, c, src, Options{}).Token
+	f.mode = "Run"
+	if stopped == base {
+		t.Error("the same plan on a stopped and a running controller: one token")
+	}
+	if got := buildPlan(t, f, c, src, Options{RunAfter: true}).Token; got == base {
+		t.Error("--run-after and the token did not change")
+	}
+	// Where a rung sits in the export is not logic: blank lines or a
+	// longer description above it leave the plan alone.
+	f.running = []byte(strings.Replace(run, `<Rung Number="0"`, "\n\n\n"+`<Rung Number="0"`, 1))
+	if string(f.running) == run {
+		t.Fatal("fixture: no rung 0")
+	}
+	if got := buildPlan(t, f, c, src, Options{}).Token; got != base {
+		t.Error("rungs moved down the export, nothing else changed, and the token changed")
+	}
+	// A UDT member retyped on the controller is.
+	f.running = []byte(strings.Replace(run, `<Member Name="Speed" DataType="REAL"`, `<Member Name="Speed" DataType="DINT"`, 1))
+	if string(f.running) == run {
+		t.Fatal("fixture: no UDT member Speed REAL")
+	}
+	if got := buildPlan(t, f, c, src, Options{}).Token; got == base {
+		t.Error("a UDT member retyped on the controller: the token did not change")
+	}
+	f.running = running(t)
 	if got := buildPlan(t, f, c, src, Options{ResetValues: true}).Token; got == base {
 		t.Error("--reset-values and the token did not change")
 	}
@@ -367,6 +410,7 @@ func TestPlanLinesSayWhatHappens(t *testing.T) {
 		"REMOVED by the download (not in the project): Out1 (1756-OB16E, slot 1)",
 		"tag values: 12 kept from the controller",
 		"REFUSED: the download would REMOVE 1 I/O module(s)",
+		"an online edit made on the controller in that minute or so is replaced by the download",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("plan lacks %q:\n%s", want, text)
@@ -374,5 +418,60 @@ func TestPlanLinesSayWhatHappens(t *testing.T) {
 	}
 	if p.Confirmation() != "DemoLine" {
 		t.Errorf("confirmation = %q", p.Confirmation())
+	}
+}
+
+// The mode is read again after the build: a controller that left the
+// state its plan was made on is refused with nothing changed.
+func TestDownloadRefusesAControllerThatChangedModeSincePlan(t *testing.T) {
+	src := keepSource(t)
+	for _, c := range []struct {
+		name, plan, during string
+		o                  Options
+	}{
+		// Run at the plan, --run-after; stopped during the build: it would
+		// be downloaded and started.
+		{"stopped since", "Run", "Program", Options{ProgramMode: true, Confirm: "DemoLine", RunAfter: true}},
+		// Program at the plan, no name typed; started during the build: it
+		// would be stopped on a plan that said it was stopped already.
+		{"started since", "Program", "Run", Options{ProgramMode: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, cl := newFakeAgent(t, running(t))
+			f.mode = c.plan
+			f.hook = func(r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/build") {
+					f.mode = c.during
+				}
+			}
+			o := c.o
+			o.Client, o.Target, o.Mode = cl, keepTarget(t), Download
+			_, err := Run(context.Background(), src, o)
+			var me *ModeChangedError
+			if !errors.As(err, &me) || me.Plan != c.plan || me.Now != c.during {
+				t.Fatalf("err = %v (%T)", err, err)
+			}
+			if w := writes(f); len(w) > 0 {
+				t.Errorf("changed the controller: %v", w)
+			}
+		})
+	}
+}
+
+// --run-after reads the mode back: a controller that stays in Program is
+// reported as stopped, never as back in Run.
+func TestRunAfterReadsTheModeBack(t *testing.T) {
+	f, c := newFakeAgent(t, running(t))
+	f.hook = func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/download") {
+			f.keyswitchRun = true // held in Program from here on
+		}
+	}
+	rep, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", RunAfter: true})
+	if err != nil || !rep.Verified {
+		t.Fatalf("err = %v, report = %+v", err, rep)
+	}
+	if inRun(rep.ModeAfter) || !strings.Contains(rep.ModeWarning, "it is STOPPED") {
+		t.Errorf("mode after %q, warning %q", rep.ModeAfter, rep.ModeWarning)
 	}
 }

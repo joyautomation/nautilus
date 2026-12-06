@@ -232,9 +232,15 @@ test("a summary's time is the whole wait the server reports", () => {
   assert.doesNotMatch(msg, /3\.0 s/);
 });
 
-test("a plain download refused in Run offers the Program-mode download; nothing else does", () => {
+test("a download refused because the controller is not as its plan said offers a new plan; nothing else does", () => {
   const inRun = { event: "error" as const, status: 409, error: "the controller is in Run mode…", needsProgramMode: true };
-  assert.deepEqual(refusalButtons("download", inRun), ["Switch to Program Mode and Download", "Show Output"]);
+  assert.deepEqual(refusalButtons("download", inRun), ["Show a New Plan…", "Show Output"]);
+  for (const error of [
+    "the controller changed since the plan you confirmed (plan a, now b): …",
+    "the controller was in Program mode for the plan and is in Run now: nothing sent; plan again and confirm what it says",
+  ]) {
+    assert.deepEqual(refusalButtons("download", { event: "error", status: 409, error }, true), ["Show a New Plan…", "Show Output"]);
+  }
   // Already asked for Program mode: offering it again is no way out.
   assert.deepEqual(refusalButtons("download", inRun, true), ["Show Output"]);
   assert.deepEqual(refusalButtons("download", { event: "error", status: 502, error: "verification failed" }), ["Show Output"]);

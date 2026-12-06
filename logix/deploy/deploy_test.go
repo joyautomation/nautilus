@@ -473,7 +473,7 @@ func TestDownloadInRunSaysToSwitchToProgramMode(t *testing.T) {
 		t.Fatalf("err = %v (%T)", err, err)
 	}
 	if se.Mode != "Run" || !strings.Contains(err.Error(), "the controller is in Run mode") ||
-		!strings.Contains(err.Error(), `"Switch to Program Mode and Download"`) || !strings.Contains(err.Error(), "--program-mode") {
+		!strings.Contains(err.Error(), `"Show a New Plan…"`) || !strings.Contains(err.Error(), "--program-mode") {
 		t.Errorf("message = %q", err)
 	}
 	if strings.Contains(err.Error(), "RxE_") {
