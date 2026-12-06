@@ -145,6 +145,13 @@ type Options struct {
 	// module in it (hardware.go). nil: the Local module only, from the
 	// processor (localModules).
 	Hardware *Hardware
+	// Upload is the controller's tag names (UploadTagsOf an upload), for
+	// an FBD routine `naut logix import` made: a controller tag it named
+	// <Program>_<Tag> is written as program Program's tag Tag when the
+	// controller has it there, and a name that is both or neither is a
+	// PromotedNameError (promoted.go). nil: names are written as they
+	// are. Only an FBD routine takes it; any other write refuses it.
+	Upload *UploadTags
 	// Side is the side code: logic nautilus adds beside the user's
 	// program, in its own Logix program scheduled after it, for testing,
 	// verification and metrics. Nothing of it touches the user's routine.
@@ -343,6 +350,9 @@ func Check(src string, libs ...string) ([]Diag, error) {
 // returned alongside a nil document when any rule fires: the writer never
 // emits a project it knows will not build.
 func Write(src string, opts Options) ([]byte, []Diag, error) {
+	if err := errUploadNotFBD(opts); err != nil {
+		return nil, nil, err
+	}
 	m, err := ld.Graph(src, opts.Libs...)
 	if err != nil {
 		return nil, nil, err
