@@ -69,6 +69,7 @@ tasks:
 # writes them, and nothing is bound to a driver.
 plant: plant.yaml
 io-list: { file: io.yaml, bind: false }
+requirements: requirements.yaml
 
 tags:
   # Bench-only setpoint (tags/station.yaml has the rest — every other
