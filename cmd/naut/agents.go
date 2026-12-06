@@ -77,6 +77,8 @@ var agentsPrevious = map[string]string{
 	"26b563d51068d64cc392fc5c8b5deffed38ea440b9c4d8ef9604b86633651dc4": "intuitive labels, 2026-11-16",
 	"7853952eb79b350e6c2f45058c6daa75274d591a6c2ac250481db35dcad6b815": "#697, 2026-11-16",
 	"52a38d7987d10ec03b530d28cba5d2881a9b55a44e75deef24197a604cced6f6": "before the project-aware sections, #1076, 2026-11-20",
+	"fdf077fc6f8cc7e9e8d7b091787381f1591e0bf59dec15605c614762a98bc178": "before the unclear-spec section, 2026-12-06",
+	"a8a7d60db759cf3271f70ca7a29e25fb13477c12112e0573807c80ec8acef310": "unclear-spec section, first wording, 2026-12-06",
 }
 
 // agentsState is what a project's AGENTS.md is, as far as naut is concerned.

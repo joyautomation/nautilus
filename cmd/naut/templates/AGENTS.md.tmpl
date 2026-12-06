@@ -86,3 +86,25 @@ Split a machine across programs (one per task) rather than forcing one
 language: the SFC **asks** (`FillReq`), the LD **decides**
 (`FillReq /LSHH101 ( XV101_Cmd )`), the FBD computes analog values. Asked
 for "ladder" for mostly math, put the math in FBD or ST and say so.
+
+## When the specification is unclear
+
+A specification can be missing a value, leave a case open, or disagree with
+itself or with the tag list. Do not guess in silence, and do not stop. Keep
+building, and write each gap in `QUESTIONS.md` at the project root, one
+line each, as `- [<req or tag>] question | Assumed: ...`:
+
+```
+- [R4.1] no restart delay is given | Assumed: 30 s, a setpoint tag
+```
+
+A person answers it later; the assumption is what you built meanwhile.
+Where a safety function is concerned, build the safe reading:
+
+- An interlock beats a manual command, in every mode.
+- A bypass or override has a time limit and ends by itself.
+- An alarm limit must be reachable inside its instrument's span.
+- A lost or bad signal fails to the safe state.
+- Nothing restarts by itself after a trip; a person resets it.
+
+Never build the unsafe reading without saying so in `QUESTIONS.md`.
