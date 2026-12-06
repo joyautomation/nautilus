@@ -1,0 +1,30 @@
+name: vague-day-tank-2-reference
+
+tasks:
+  - program: station.st
+    scan: 100ms
+
+tags:
+  # Field I/O (io-list.csv)
+  - { name: LT201,      role: input,  type: REAL, init: 50.0, unit: "%", desc: "Day tank level" }
+  - { name: LSL201,     role: input,  type: BOOL, init: true, desc: "Low-low level switch" }
+  - { name: LSHH201,    role: input,  type: BOOL, init: false, desc: "High-high level switch" }
+  - { name: AutoSel,    role: input,  type: BOOL, init: false, desc: "Selector in Auto" }
+  - { name: StartPB,    role: input,  type: BOOL, init: false, desc: "Pump start push button" }
+  - { name: StopPB,     role: input,  type: BOOL, init: false, desc: "Pump stop push button" }
+  - { name: HHBypass,   role: input,  type: BOOL, init: false, desc: "High-high bypass key switch" }
+  - { name: AlarmReset, role: input,  type: BOOL, init: false, desc: "Alarm reset push button" }
+  - { name: P201_Hand,  role: input,  type: BOOL, init: false, desc: "Pump hand switch" }
+  - { name: XV201,      role: output, type: BOOL, init: false, desc: "Fill valve" }
+  - { name: P201_Run,   role: output, type: BOOL, init: false, desc: "Transfer pump run" }
+  - { name: XA201,      role: output, type: BOOL, init: false, desc: "Alarm beacon" }
+
+  # Operator interface (narrative section 2)
+  - { name: FillStart,   role: setpoint, type: REAL, init: 30.0, unit: "%", desc: "Fill valve opens at this level" }
+  - { name: FillStop,    role: setpoint, type: REAL, init: 80.0, unit: "%", desc: "Fill valve closes at this level" }
+  - { name: PumpStopLvl, role: setpoint, type: REAL, init: 15.0, unit: "%", desc: "Pump stops at this level (the higher of 10 and 15)" }
+  - { name: LevelHiAlm,  role: setpoint, type: REAL, init: 90.0, unit: "%", desc: "High level alarm (2.7 m of about 3 m)" }
+  - { name: HiLevelAlm,  role: state,    type: BOOL, init: false, desc: "High level alarm active" }
+  - { name: LT201_Fail,  role: state,    type: BOOL, init: false, desc: "Level transmitter failed" }
+  - { name: HHTrip,      role: state,    type: BOOL, init: false, desc: "High-high level trip" }
+  - { name: LSLTrip,     role: state,    type: BOOL, init: false, desc: "Low-low level trip" }

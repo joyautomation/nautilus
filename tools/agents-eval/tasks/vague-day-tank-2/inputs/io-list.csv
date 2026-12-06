@@ -1,0 +1,13 @@
+Tag,Description,Equipment,Signal,Type,Range,Units,Module,Channel,Notes
+LT201,Day tank level,DT-2,AI,REAL,0-100,%,RIO1-AI,0,4-20 mA; card scales to %; 0-100 % is 0-2.4 m of the transmitter's span; a broken wire reads below -2 %
+LSL201,Day tank low-low level switch,DT-2,DI,BOOL,,,RIO1-DI,0,Normally closed contact: TRUE while the level is above the low-low mark (about 5 %); FALSE at or below it or on a broken wire
+LSHH201,Day tank high-high level switch,DT-2,DI,BOOL,,,RIO1-DI,1,TRUE when the level is at or above the high-high mark (about 95 %)
+AutoSel,Panel selector in Auto,DT-2,DI,BOOL,,,RIO1-DI,2,TRUE = Auto; FALSE = Manual
+StartPB,Pump start push button,DT-2,DI,BOOL,,,RIO1-DI,3,Momentary; TRUE while pressed
+StopPB,Pump stop push button,DT-2,DI,BOOL,,,RIO1-DI,4,Normally closed contact: TRUE while released; FALSE while pressed or on a broken wire
+AlarmReset,Alarm reset push button,DT-2,DI,BOOL,,,RIO1-DI,5,Momentary; TRUE while pressed
+P201_Hand,Pump hand switch,DT-2,DI,BOOL,,,RIO1-DI,6,TRUE = operator asks for the pump to run
+HHBypass,High-high bypass key switch,DT-2,DI,BOOL,,,RIO1-DI,7,TRUE = key turned to bypass
+XV201,Fill valve,DT-2,DO,BOOL,,,RIO1-DO,0,TRUE = open
+P201_Run,Transfer pump run command,DT-2,DO,BOOL,,,RIO1-DO,1,TRUE = run
+XA201,Alarm beacon,DT-2,DO,BOOL,,,RIO1-DO,2,On while any alarm is active

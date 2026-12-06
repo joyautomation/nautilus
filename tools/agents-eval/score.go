@@ -202,7 +202,7 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	sc.Hidden = s.runTests(scratch)
 	sc.Requirements = Requirements(sc.Hidden)
 	if len(task.DefectList) > 0 {
-		sc.Vague = ScoreVague(dir, task.DefectList, sc.Hidden)
+		sc.Vague = ScoreVague(dir, task.DefectList, task.Distractors, sc.Hidden)
 	}
 	if task.HiddenIO != nil {
 		sc.IOList = ScoreIOList(dir, task.HiddenIO)

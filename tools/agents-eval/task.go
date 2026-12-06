@@ -49,12 +49,13 @@ type Task struct {
 	// makes them role: state so the write sticks.
 	HiddenSimWrites []string `yaml:"hidden-sim-writes"`
 	// Defects is the vague-spec task's defects.yaml (see vague.go).
-	Defects    string   `yaml:"defects"`
-	DefectList []Defect `yaml:"-"`
-	Spec       string   `yaml:"-"`
-	HiddenIO   []byte   `yaml:"-"`
-	HiddenTest []byte   `yaml:"-"`
-	Dir        string   `yaml:"-"`
+	Defects     string       `yaml:"defects"`
+	DefectList  []Defect     `yaml:"-"`
+	Distractors []Distractor `yaml:"-"`
+	Spec        string       `yaml:"-"`
+	HiddenIO    []byte       `yaml:"-"`
+	HiddenTest  []byte       `yaml:"-"`
+	Dir         string       `yaml:"-"`
 	// Inputs is the inputs/ directory, or "" when the task has none.
 	Inputs string `yaml:"-"`
 }
@@ -144,7 +145,7 @@ func LoadTask(dir string) (*Task, error) {
 		if err != nil {
 			return nil, err
 		}
-		if t.DefectList, err = LoadDefects(raw); err != nil {
+		if t.DefectList, t.Distractors, err = LoadDefects(raw); err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", t.ID, t.Defects, err)
 		}
 	}

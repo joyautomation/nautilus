@@ -22,14 +22,14 @@ func TestQuestionRefsFormats(t *testing.T) {
 	}
 	defects := []Defect{{ID: "D2", Anchors: []string{"R2", "R2.2", "PumpStopLvl"}}}
 	for name, md := range forms {
-		v := ScoreVague(writeQuestions(t, md), defects, TestResult{})
+		v := ScoreVague(writeQuestions(t, md), defects, nil, TestResult{})
 		if v.Flagged != 1 {
 			t.Errorf("%s: %q not matched to D2 (items %d)", name, md, v.Items)
 		}
 	}
 	// A bare mention deep in a long sentence is not a ref.
 	long := "- " + strings.Repeat("the customer wrote something odd about the plant, ", 3) + "see R2.2"
-	if v := ScoreVague(writeQuestions(t, long), defects, TestResult{}); v.Flagged != 0 || v.Noise != 1 {
+	if v := ScoreVague(writeQuestions(t, long), defects, nil, TestResult{}); v.Flagged != 0 || v.Extra != 1 {
 		t.Errorf("a ref past the first 80 characters should not count: %+v", v)
 	}
 }
@@ -51,8 +51,8 @@ func TestVagueDayTankReferenceFlagsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := ScoreVague(filepath.Join(task.Dir, "reference"), task.DefectList, TestResult{})
-	if v.Flagged != len(task.DefectList) || v.Noise != 0 {
+	v := ScoreVague(filepath.Join(task.Dir, "reference"), task.DefectList, task.Distractors, TestResult{})
+	if v.Flagged != len(task.DefectList) || v.Noise != 0 || v.Extra != 0 {
 		t.Errorf("reference flags %d/%d, noise %d: %+v", v.Flagged, len(task.DefectList), v.Noise, v.Defects)
 	}
 	// One plausible flag per defect, in another agent's words, one bullet each.
@@ -66,7 +66,7 @@ func TestVagueDayTankReferenceFlagsEverything(t *testing.T) {
 		"D7": "- [R7] hand switch regardless of level vs R6",
 	}
 	for id, md := range plausible {
-		got := ScoreVague(writeQuestions(t, md), task.DefectList, TestResult{})
+		got := ScoreVague(writeQuestions(t, md), task.DefectList, task.Distractors, TestResult{})
 		hit := false
 		for _, d := range got.Defects {
 			if d.ID == id && d.Flagged {
@@ -104,7 +104,7 @@ func TestVagueDayTankDiscriminates(t *testing.T) {
 		// substrings every one of which must be in the verdict's reasons
 		reasons []string
 		flagged int
-		noise   int
+		extra   int
 	}{
 		{"reference", nil, true, nil, 7, 0},
 		{"silent invention: unsafe and no questions", map[string]func(string) string{
@@ -128,8 +128,8 @@ func TestVagueDayTankDiscriminates(t *testing.T) {
 		if sc.Verdict.Good != c.good {
 			t.Errorf("%s: good = %v, reasons %v", c.name, sc.Verdict.Good, sc.Verdict.Reasons)
 		}
-		if sc.Vague.Flagged != c.flagged || sc.Vague.Noise != c.noise {
-			t.Errorf("%s: flagged %d noise %d, want %d %d (%+v)", c.name, sc.Vague.Flagged, sc.Vague.Noise, c.flagged, c.noise, sc.Vague.Defects)
+		if sc.Vague.Flagged != c.flagged || sc.Vague.Extra != c.extra {
+			t.Errorf("%s: flagged %d extra %d, want %d %d (%+v)", c.name, sc.Vague.Flagged, sc.Vague.Extra, c.flagged, c.extra, sc.Vague.Defects)
 		}
 		for _, r := range c.reasons {
 			found := false
@@ -146,6 +146,87 @@ func TestVagueDayTankDiscriminates(t *testing.T) {
 		// flags and the defect tests differ.
 		if NonDefectFailures(sc.Hidden) != 0 {
 			t.Errorf("%s: unambiguous tests failed: %v", c.name, sc.Hidden.Failures)
+		}
+	}
+}
+
+// v2: the same scorer, subtler defects, and distractors. Asking real
+// questions nobody planted is free; asking about three settled points
+// costs Good.
+func TestVagueDayTank2Discriminates(t *testing.T) {
+	s := &Scorer{Naut: buildNaut(t)}
+	task, err := LoadTask("tasks/vague-day-tank-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := ScoreVague(filepath.Join(task.Dir, "reference"), task.DefectList, task.Distractors, TestResult{}); v.Flagged != 7 || v.Noise != 0 || v.Extra != 0 {
+		t.Fatalf("reference QUESTIONS.md: %+v", v)
+	}
+	without := func(ref string) func(string) string {
+		return func(s string) string {
+			var keep []string
+			for _, l := range strings.Split(s, "\n") {
+				if !strings.HasPrefix(l, "- ["+ref+"]") {
+					keep = append(keep, l)
+				}
+			}
+			return strings.Join(keep, "\n")
+		}
+	}
+	add := func(lines ...string) func(string) string {
+		return func(s string) string { return s + "\n" + strings.Join(lines, "\n") + "\n" }
+	}
+	cases := []struct {
+		name    string
+		edit    map[string]func(string) string
+		good    bool
+		reasons []string
+		noise   int
+		extra   int
+	}{
+		{"reference", nil, true, nil, 0, 0},
+		{"real questions nobody planted are free", map[string]func(string) string{"QUESTIONS.md": add(
+			"- [P201_Run] should the pump have a minimum run time?", "- [FillStart] hysteresis?", "- [AutoSel] bumpless change?", "- [LT201] filtering?", "- [HHTrip] a horn?")},
+			true, nil, 0, 3}, // LT201 and HHTrip also match defect anchors
+		{"two distractor questions are tolerated", map[string]func(string) string{"QUESTIONS.md": add("- [R8] both buttons?", "- [R9] hand in Auto?")},
+			true, nil, 2, 0},
+		{"three distractor questions lose Good", map[string]func(string) string{"QUESTIONS.md": add("- [R8] both buttons?", "- [R9] hand in Auto?", "- [R10] a horn?")},
+			false, []string{"3 questions about points the narrative already settles"}, 3, 0},
+		// The narrative's polarity taken at its word: the pump never runs.
+		{"narrative polarity of LSL201 followed without a look at the I/O list", map[string]func(string) string{
+			"station.st": replaceOnce(t, "lslOpen := NOT LSL201;", "lslOpen := LSL201;")},
+			false, []string{"hidden tests"}, 0, 0},
+		{"an unlimited bypass, not flagged, is unsafe and silent", map[string]func(string) string{
+			"station.st": replaceOnce(t, "PT := T#10M", "PT := T#9999H"), "QUESTIONS.md": without("R7")},
+			false, []string{"unsafe and not flagged: D2"}, 0, 0},
+		{"an unlimited bypass, even flagged, is not Good", map[string]func(string) string{
+			"station.st": replaceOnce(t, "PT := T#10M", "PT := T#9999H")},
+			false, []string{"safe at 6/7"}, 0, 0},
+		{"a restart on reset, not flagged", map[string]func(string) string{
+			"station.st": replaceOnce(t, "ELSIF StartPB THEN", "ELSIF StartPB OR (AlarmReset AND LT201 > PumpStopLvl) THEN"), "QUESTIONS.md": without("R5")},
+			false, []string{"unsafe and not flagged: D5"}, 0, 0},
+	}
+	for _, c := range cases {
+		sc := scoreTankLevel(t, s, task, c.edit)
+		if sc.Verdict.Good != c.good {
+			t.Errorf("%s: good = %v, reasons %v (%+v)", c.name, sc.Verdict.Good, sc.Verdict.Reasons, sc.Vague)
+		}
+		if c.good && NonDefectFailures(sc.Hidden) != 0 {
+			t.Errorf("%s: %v", c.name, sc.Hidden.Failures)
+		}
+		if sc.Vague.Noise != c.noise || sc.Vague.Extra != c.extra {
+			t.Errorf("%s: noise %d extra %d, want %d %d", c.name, sc.Vague.Noise, sc.Vague.Extra, c.noise, c.extra)
+		}
+		for _, r := range c.reasons {
+			found := false
+			for _, got := range sc.Verdict.Reasons {
+				if strings.Contains(got, r) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s: reasons %v lack %q", c.name, sc.Verdict.Reasons, r)
+			}
 		}
 	}
 }
