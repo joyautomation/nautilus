@@ -354,6 +354,55 @@ func buildChannel(c ChannelConfig) (runtime.ChannelIO, error) {
 // (the browser's simulated stand-ins collapse to one; project_js.go).
 func oneSimulated([]nio.NamedDriver) (nio.Driver, bool) { return nil, false }
 
+// oneDriverPerModbusDevice refuses a Modbus device (host:port and unit id)
+// that two drivers: entries poll (#1721). Each driver's own contributors
+// are compared as they merge (wirebind.MergeModbusAs), but two drivers were
+// never compared: both would poll the device and both could write it, and
+// the device keeps whichever write came last. A bit command's
+// read-modify-write and a write held for a timed-out request are kept in
+// order on one driver's connection to a host (#1531), not across two, so
+// two drivers race even on different bits of one register: the refusal is
+// outright, whatever either writes. It runs on the built drivers, so a
+// manifest file, a devices: row, a wiring instance and an I/O list module
+// are each seen as the source it becomes, at naut check, at start and on a
+// live I/O apply (each builds through buildDrivers).
+//
+// Two sources of ONE driver on one device stay allowed, deliberately: word
+// and byte order are per source, so splitting a device into two sources is
+// how a meter with mixed word order is read, and those sources share one
+// connection, which keeps their writes in order. Do not widen this compare
+// to pairs within a driver.
+func oneDriverPerModbusDevice(named []nio.NamedDriver) error {
+	type poller struct{ driver, source string }
+	seen := map[string]poller{}
+	for _, nd := range named {
+		md, ok := nd.Driver.(interface{ Manifest() modbus.Manifest })
+		if !ok {
+			continue
+		}
+		for _, src := range md.Manifest().Sources {
+			dev := modbusDevice(src)
+			prev, dup := seen[dev]
+			if !dup {
+				seen[dev] = poller{nd.Name, src.ID}
+				continue
+			}
+			if prev.driver == nd.Name {
+				continue // one driver, one connection: see above
+			}
+			return fmt.Errorf("modbus device %s is polled by driver %s (source %s) and driver %s (source %s): one device, two connections, and both may write it (the device keeps whichever write came last). Poll each device from one drivers: entry: move source %s into driver %s (its manifest:, or driver: %s on the wiring instance or I/O list module), or give it its own unit-id if a gateway fronts two devices", dev, prev.driver, prev.source, nd.Name, src.ID, src.ID, prev.driver, prev.driver)
+		}
+	}
+	return nil
+}
+
+// modbusDevice is the device a Modbus source polls: its host:port as the
+// driver dials it (Source.Addr: port 502 when none, "[::1]" bare), lower
+// cased, and its unit id.
+func modbusDevice(src modbus.Source) string {
+	return fmt.Sprintf("%s unit %d", strings.ToLower(src.Addr()), src.UnitID)
+}
+
 // opcuaManifest is what an opcua-client driver binds: an OPC UA devices:
 // row's manifest, derived from its vendored profile (device-library.md
 // §3), else the manifest file the entry names. A live I/O apply

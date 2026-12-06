@@ -201,6 +201,18 @@ as you spelled it, so `localhost` and `127.0.0.1` are two connections. Sources
 in different `drivers:` entries do not share one; `naut check` warns when two
 entries use one host.
 
+One **device** (one `host`, `port` and unit id) is polled by one `drivers:`
+entry. Two entries on one device would open two connections to it and could
+both write it, and the device keeps whichever write came last, so `naut check`,
+`naut run` and a live I/O apply refuse it with an error naming both drivers,
+both sources and the device. This holds whatever the sources come from: a
+`manifest:` file, a wiring instance or an I/O list module. Move the second
+source into the first entry (its manifest, or `driver:` naming that entry), or
+give it its own unit id if a gateway fronts two devices. Within one entry, two
+sources on one device are allowed: word and byte order are per source, so a
+meter with mixed word order is read as two sources, and they share the entry's
+one connection.
+
 Each source keeps its own unit id, word and byte order, `maxblock`, `enable:`
 and `timeout`. What changes when a connection carries several units:
 
