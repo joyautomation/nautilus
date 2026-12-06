@@ -7,7 +7,7 @@ import (
 
 // The lift station is the dogfooded example of the requirements file
 // (#1730 slice 3): every one of its 16 leaf requirements is cited by a
-// passing test, it allows no REQ warning, and `naut check` stays silent.
+// passing test, it allows no REQ warning, and `naut check` raises no REQ finding.
 func TestLiftStationRequirementsAllCovered(t *testing.T) {
 	const dir = "../../examples/lift-station"
 	out, stderr, code := nautTest(t, dir)
@@ -21,7 +21,11 @@ func TestLiftStationRequirementsAllCovered(t *testing.T) {
 	if ccode != 0 {
 		t.Fatalf("naut check exit %d\n%s%s", ccode, cout, cerr)
 	}
-	if strings.Contains(strings.ToLower(cout+cerr), "warning") || strings.Contains(cout+cerr, "REQ0") {
-		t.Errorf("naut check should be silent on the lift station:\n%s%s", cout, cerr)
+	// Only what the requirements own: the HMI build has its own warnings
+	// (#1742), which depend on the toolchain the machine has.
+	for _, line := range strings.Split(cout+cerr, "\n") {
+		if strings.Contains(line, "REQ0") {
+			t.Errorf("naut check raises a requirements finding on the lift station: %s", line)
+		}
 	}
 }
