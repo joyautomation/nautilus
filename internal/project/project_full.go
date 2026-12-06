@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -365,57 +366,150 @@ func oneSimulated([]nio.NamedDriver) (nio.Driver, bool) { return nil, false }
 // outright, whatever either writes. It runs on the built drivers, so a
 // manifest file, a devices: row, a wiring instance and an I/O list module
 // are each seen as the source it becomes, at naut check, at start and on a
-// live I/O apply (each builds through buildDrivers).
+// live I/O apply (each builds through buildDrivers; a kept configuration's
+// restore, which mixes kept and deployed units, checks its own set:
+// restoreUnits). configs are the entries named was built from, in order.
 //
 // Two sources of ONE driver on one device stay allowed, deliberately: word
 // and byte order are per source, so splitting a device into two sources is
 // how a meter with mixed word order is read, and those sources share one
 // connection, which keeps their writes in order. Do not widen this compare
 // to pairs within a driver.
-//
-// configs are the entries named was built from, in order: one with no
-// name: is named after its type ("modbus", "modbus-2"), which a wiring
-// instance or an I/O list module cannot name while the project has two,
-// so the fix says to name it.
-func oneDriverPerModbusDevice(named []nio.NamedDriver, configs []DriverConfig) error {
-	unnamed := map[string]bool{}
-	for i, nd := range named {
-		if i < len(configs) && configs[i].Name == "" {
-			unnamed[nd.Name] = true
-		}
+func oneDriverPerModbusDevice(fsys fs.FS, named []nio.NamedDriver, configs []DriverConfig) error {
+	type poller struct {
+		at     int // index in named
+		source string
 	}
-	type poller struct{ driver, source string }
 	seen := map[string]poller{}
-	for _, nd := range named {
+	for i, nd := range named {
+		if i >= len(configs) || !strings.EqualFold(configs[i].Type, "modbus") {
+			continue
+		}
 		md, ok := nd.Driver.(interface{ Manifest() modbus.Manifest })
 		if !ok {
-			continue
+			// Fail closed: a Modbus driver this cannot see into could poll
+			// any device.
+			return fmt.Errorf("driver %s: a modbus driver that does not report its sources (%T): the one-device check cannot see it", nd.Name, nd.Driver)
 		}
 		for _, src := range md.Manifest().Sources {
 			dev := modbusDevice(src)
 			prev, dup := seen[dev]
 			if !dup {
-				seen[dev] = poller{nd.Name, src.ID}
+				seen[dev] = poller{i, src.ID}
 				continue
 			}
-			if prev.driver == nd.Name {
+			if prev.at == i {
 				continue // one driver, one connection: see above
 			}
-			via := fmt.Sprintf("driver: %s on the wiring instance or I/O list module", prev.driver)
-			if unnamed[prev.driver] {
-				via = "give that entry a name: and name it in driver: on the wiring instance or I/O list module"
-			}
-			return fmt.Errorf("modbus device %s is polled by driver %s (source %s) and driver %s (source %s): one device, two connections, and both may write it (the device keeps whichever write came last). Poll each device from one drivers: entry: move source %s into driver %s (its manifest:, or %s), or give it its own unit-id if a gateway fronts two devices", dev, prev.driver, prev.source, nd.Name, src.ID, src.ID, prev.driver, via)
+			first := sourceOrigin(fsys, configs[prev.at], named[prev.at].Name, prev.source)
+			second := sourceOrigin(fsys, configs[i], nd.Name, src.ID)
+			return fmt.Errorf("modbus device %s is polled by driver %s (%s) and driver %s (%s): one device, two connections, and both may write it (the device keeps whichever write came last). %s, or give one its own unit-id if a gateway fronts two devices",
+				dev, named[prev.at].Name, first.what, nd.Name, second.what, oneDeviceFix(first, second))
 		}
 	}
 	return nil
 }
 
-// modbusDevice is the device a Modbus source polls: its host:port as the
-// driver dials it (Source.Addr: port 502 when none, "[::1]" bare), lower
-// cased, and its unit id.
+// origin is where a Modbus source of a driver comes from, for the fix
+// text: a source of a manifest file, a devices: row, a wiring instance or
+// an I/O list module.
+type origin struct {
+	kind string // "manifest", "row", "instance", "module"
+	name string // the source, row, instance or module
+	file string // the manifest or I/O list file
+	what string // how the error names it
+}
+
+// sourceOrigin finds which of c's contributors made source id (c built as
+// driver name). Each contributor is derived again: this runs only to word
+// an error.
+func sourceOrigin(fsys fs.FS, c DriverConfig, name, id string) origin {
+	c.Name = name
+	has := func(m modbus.Manifest) bool {
+		for _, s := range m.Sources {
+			if strings.EqualFold(s.ID, id) {
+				return true
+			}
+		}
+		return false
+	}
+	if c.ioList != nil {
+		if m, _ := c.ioList.ModbusManifest(wiredOwns(c, c.Name)); has(m) {
+			return origin{"module", id, c.ioList.File.Name, fmt.Sprintf("I/O list module %s in %s", id, c.ioList.File.Name)}
+		}
+	}
+	if c.wired != nil {
+		for _, in := range c.wired.Instances {
+			for _, cn := range in.Conns {
+				if cn.DriverType == "modbus" && strings.EqualFold(cn.ID, id) && wiredOwns(c, c.Name)(cn.Driver) {
+					return origin{"instance", in.Name, "", "wiring instance " + in.Name}
+				}
+			}
+		}
+	}
+	if c.devices != nil {
+		if m, err := c.devices.MergeModbus(modbus.Manifest{}); err == nil && has(m) {
+			return origin{"row", id, "", "devices: row " + id}
+		}
+	}
+	if c.Manifest == "" {
+		return origin{"manifest", id, "", "source " + id}
+	}
+	return origin{"manifest", id, c.Manifest, fmt.Sprintf("source %s in %s", id, c.Manifest)}
+}
+
+// oneDeviceFix is the fix for one device two drivers poll, worded so that
+// doing it loads: moving a wiring instance or an I/O list module onto the
+// other driver would only meet that driver's own one-device rule, so the
+// fix is one poller, carrying the other's points.
+func oneDeviceFix(first, second origin) string {
+	if first.kind == "manifest" && second.kind == "manifest" {
+		into := "source " + first.name
+		if first.file != "" {
+			into += " in " + first.file
+		}
+		from := second.name
+		if second.file != "" {
+			from += " from " + second.file
+		}
+		return fmt.Sprintf("Poll it from one source: move the tags of source %s into %s and remove %s (a second source on one device belongs in the same manifest only for a different word or byte order, and never with two writable tags on one address)", second.name, into, from)
+	}
+	return fmt.Sprintf("Poll it from one of them: remove %s and carry its points %s, or remove %s and carry its points %s", second.what, carry(first), first.what, carry(second))
+}
+
+// carry is where a removed poller's points go on o.
+func carry(o origin) string {
+	switch o.kind {
+	case "instance":
+		return "as members of instance " + o.name
+	case "module":
+		return fmt.Sprintf("as signals of module %s in %s", o.name, o.file)
+	case "row":
+		return "through devices: row " + o.name
+	}
+	if o.file == "" {
+		return "as tags of source " + o.name
+	}
+	return fmt.Sprintf("as tags of source %s in %s", o.name, o.file)
+}
+
+// modbusDevice is the device a Modbus source polls, one spelling per
+// device: an IP address in its canonical form (an IPv4-mapped IPv6 address
+// as IPv4, "0:0:0:0:0:0:0:1" as "::1"), a host name lower cased with no
+// trailing dot, the port (502 when none), and the unit id. Two names for
+// one address (a host name and its IP) are not seen as one device.
 func modbusDevice(src modbus.Source) string {
-	return fmt.Sprintf("%s unit %d", strings.ToLower(src.Addr()), src.UnitID)
+	host, _, _ := modbus.SplitHost(src.Host) // a hand-written "[::1]" is the bare address
+	if a, err := netip.ParseAddr(host); err == nil {
+		host = a.Unmap().WithZone("").String()
+	} else {
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+	}
+	port := src.Port
+	if port == 0 {
+		port = 502
+	}
+	return fmt.Sprintf("%s unit %d", net.JoinHostPort(host, strconv.Itoa(int(port))), src.UnitID)
 }
 
 // opcuaManifest is what an opcua-client driver binds: an OPC UA devices:

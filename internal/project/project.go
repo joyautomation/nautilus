@@ -2809,7 +2809,7 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 	}
 	// One Modbus device, one driver (#1721): checked across the set, before
 	// a simulated set collapses to one.
-	if err := oneDriverPerModbusDevice(named, configs); err != nil {
+	if err := oneDriverPerModbusDevice(fsys, named, configs); err != nil {
 		return nil, nil, fmt.Errorf("drivers: %w", err)
 	}
 	if d, ok := oneSimulated(named); ok {

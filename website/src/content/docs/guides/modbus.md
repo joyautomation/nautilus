@@ -206,12 +206,20 @@ entry. Two entries on one device would open two connections to it and could
 both write it, and the device keeps whichever write came last, so `naut check`,
 `naut run` and a live I/O apply refuse it with an error naming both drivers,
 both sources and the device. This holds whatever the sources come from: a
-`manifest:` file, a wiring instance or an I/O list module. Move the second
-source into the first entry (its manifest, or `driver:` naming that entry), or
-give it its own unit id if a gateway fronts two devices. Within one entry, two
-sources on one device are allowed: word and byte order are per source, so a
-meter with mixed word order is read as two sources, and they share the entry's
-one connection.
+`manifest:` file, a wiring instance or an I/O list module. Poll the device from
+one of them: for two manifest files, move the second source's tags into the
+first source and remove the second; otherwise remove one (the source, the
+instance or the module) and carry its points on the other. Moving a wiring
+instance or a module onto the other entry is not enough: that entry already
+polls the device, and one entry refuses a second instance or module on it.
+If a gateway fronts two devices, give each its own unit id. Within one entry,
+two manifest sources on one device are allowed: word and byte order are per
+source, so a meter with mixed word order is read as two sources, and they share
+the entry's one connection. Keep writes to one address in one source.
+
+A kept live I/O change that a deploy has partly replaced is checked the same
+way when it is restored: a kept device that would land on a device another
+entry polls does not come back, and is reported with the reason.
 
 Each source keeps its own unit id, word and byte order, `maxblock`, `enable:`
 and `timeout`. What changes when a connection carries several units:
