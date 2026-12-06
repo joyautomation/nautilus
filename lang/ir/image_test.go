@@ -156,7 +156,9 @@ END_PROGRAM`
 
 	const oneSrc = `TYPE One : STRUCT x : REAL; END_STRUCT; END_TYPE
 PROGRAM Main
-VAR w : WRITE; o : One := (x := 2.5); a : ARRAY[0..0] OF INT := (7); v : WRITE; END_VAR
+VAR w : WRITE; o : One; a : ARRAY[0..0] OF INT; v : WRITE; END_VAR
+o.x := 2.5;
+a[0] := 7;
 w(REQ := TRUE, ID := 'peer', VAR_1 := 'x', SD_1 := o);
 v(REQ := TRUE, ID := 'peer', VAR_1 := 'y', SD_1 := a);
 END_PROGRAM`
