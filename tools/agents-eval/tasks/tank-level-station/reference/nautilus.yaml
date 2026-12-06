@@ -1,0 +1,26 @@
+name: tank-level-station-reference
+
+tasks:
+  - program: level.st
+    scan: 100ms
+
+tags:
+  # Field I/O (io-list.csv)
+  - { name: LT101,      role: input,  type: REAL, init: 50.0, unit: "%", desc: "Tank level (LT-101)" }
+  - { name: FIT102,     role: input,  type: REAL, init: 0.0,  unit: "%", desc: "Outlet flow demand (FIT-102)" }
+  - { name: LSHH101,    role: input,  type: BOOL, init: false, desc: "High-high level switch" }
+  - { name: AutoSel,    role: input,  type: BOOL, init: false, desc: "Selector in Auto" }
+  - { name: AlarmReset, role: input,  type: BOOL, init: false, desc: "Alarm reset push button" }
+  - { name: LCV101_Out, role: output, type: REAL, init: 0.0,  unit: "%", desc: "Inlet control valve position" }
+  - { name: XA101,      role: output, type: BOOL, init: false, desc: "Alarm beacon" }
+
+  # Operator interface (narrative section 2)
+  - { name: LevelSP,     role: setpoint, type: REAL, init: 60.0, unit: "%", desc: "Level setpoint" }
+  - { name: LevelKp,     role: setpoint, type: REAL, init: 2.0,  desc: "Proportional gain" }
+  - { name: LevelKi,     role: setpoint, type: REAL, init: 0.05, desc: "Integral gain, repeats per second" }
+  - { name: ManOut,      role: setpoint, type: REAL, init: 0.0,  unit: "%", desc: "Valve position in Manual" }
+  - { name: DevBand,     role: setpoint, type: REAL, init: 5.0,  unit: "%", desc: "Deviation alarm band" }
+  - { name: LevelSP_Eff, role: state,    type: REAL, init: 60.0, unit: "%", desc: "Setpoint the loop uses" }
+  - { name: LevelDevAlm, role: state,    type: BOOL, init: false, desc: "Level deviation alarm" }
+  - { name: HiHiTrip,    role: state,    type: BOOL, init: false, desc: "High-high level trip" }
+  - { name: LT101_Fail,  role: state,    type: BOOL, init: false, desc: "Level transmitter failed" }

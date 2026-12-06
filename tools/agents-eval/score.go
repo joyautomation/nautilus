@@ -188,6 +188,9 @@ func (s *Scorer) ScoreProject(dir string, task *Task) (*Score, error) {
 	if err := os.WriteFile(filepath.Join(scratch, "zz_hidden_eval_test.yaml"), task.HiddenTest, 0o644); err != nil {
 		return nil, err
 	}
+	if err := overlayHiddenSim(scratch, task); err != nil {
+		return nil, err
+	}
 	sc.Hidden = s.runTests(scratch)
 	sc.Requirements = Requirements(sc.Hidden)
 	if task.HiddenIO != nil {

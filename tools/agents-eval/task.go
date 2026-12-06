@@ -40,10 +40,18 @@ type Task struct {
 	// directory) when the customer gives a drawing, not a list: the scorer
 	// compares the agent's list with it (ScoreIOList).
 	HiddenIOList string `yaml:"hidden-io-list"`
-	Spec         string `yaml:"-"`
-	HiddenIO     []byte `yaml:"-"`
-	HiddenTest   []byte `yaml:"-"`
-	Dir          string `yaml:"-"`
+	// HiddenSim is a program (path in the task directory) overlaid when the
+	// hidden tests run, as a task named "plant": the plant model the agent
+	// must not write itself (see overlayHiddenSim).
+	HiddenSim    string `yaml:"hidden-sim"`
+	HiddenSimSrc []byte `yaml:"-"`
+	// HiddenSimWrites are the tags the hidden plant writes; the overlay
+	// makes them role: state so the write sticks.
+	HiddenSimWrites []string `yaml:"hidden-sim-writes"`
+	Spec            string   `yaml:"-"`
+	HiddenIO        []byte   `yaml:"-"`
+	HiddenTest      []byte   `yaml:"-"`
+	Dir             string   `yaml:"-"`
 	// Inputs is the inputs/ directory, or "" when the task has none.
 	Inputs string `yaml:"-"`
 }
@@ -120,6 +128,11 @@ func LoadTask(dir string) (*Task, error) {
 	}
 	if t.HiddenIOList != "" {
 		if t.HiddenIO, err = os.ReadFile(filepath.Join(dir, t.HiddenIOList)); err != nil {
+			return nil, err
+		}
+	}
+	if t.HiddenSim != "" {
+		if t.HiddenSimSrc, err = os.ReadFile(filepath.Join(dir, t.HiddenSim)); err != nil {
 			return nil, err
 		}
 	}
