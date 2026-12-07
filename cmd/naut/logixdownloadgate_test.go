@@ -114,6 +114,9 @@ func TestLogixDownloadFailureIsInDoubt(t *testing.T) {
 		inDoubt     bool
 	}{
 		{"the SDK broke mid-download", "Could not reach LdSdkService", true, true},
+		// #1759: the SDK service died under a plain download. Not the
+		// SDK's refusal, so in doubt like any other failure.
+		{"the SDK service died, plain download", "the Logix Designer SDK service (LdSdkService) is not running", false, true},
 		{"refused in Run, program mode asked", "RxE_INVALID_START_STATE", true, true},
 		{"refused in Run, plain download", "RxE_INVALID_START_STATE", false, false},
 	} {
@@ -140,4 +143,3 @@ func TestLogixDownloadFailureIsInDoubt(t *testing.T) {
 		})
 	}
 }
-

@@ -68,6 +68,9 @@ type fakeAgent struct {
 	// answer, but the controller took the rungs all the same) or "fatal"
 	// (operation_not_performed: the channel broke after the rungs went).
 	importFails string
+	// importErr, when set, is the agent's answer to an online import (rung
+	// or routine): its error object, the import not taken (#1759).
+	importErr map[string]any
 	// gone makes the agent answer not_found (the session was reaped) to
 	// this many calls on a session route ending in the key (#1410).
 	gone map[string]int
@@ -152,6 +155,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data, "events": f.logFor(r, body)})
 	}
 	switch {
+	case (strings.HasSuffix(r.URL.Path, "/import-rungs") || strings.HasSuffix(r.URL.Path, "/partial-import-with-target")) && f.importErr != nil:
+		w.WriteHeader(502)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": f.importErr})
 	case strings.HasPrefix(r.URL.Path, "/v1/files/"):
 		name := strings.TrimPrefix(r.URL.Path, "/v1/files/")
 		if r.Method == http.MethodPut {

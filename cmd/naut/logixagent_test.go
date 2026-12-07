@@ -48,6 +48,10 @@ type fakeLogixd struct {
 	linxXML string
 	// commAllow is the LOGIXD_COMM_ALLOW /v1/health reports.
 	commAllow []string
+	// sdkService and sdkRestarts are the SDK service state /v1/health
+	// reports (#1759).
+	sdkService  string
+	sdkRestarts int
 	// identity maps an address to the ListIdentity reply
 	// /v1/list-identity returns for it; any other address is silent.
 	identity map[string][]byte
@@ -99,7 +103,8 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			}
 		case r.URL.Path == "/v1/health":
 			ok(map[string]any{"service": "logixd", "version": "test", "sdkClient": "2.2.1109.0",
-				"commAllowlist": append([]string{}, f.commAllow...)})
+				"commAllowlist": append([]string{}, f.commAllow...),
+				"sdkService":    f.sdkService, "sdkServiceRestarts": f.sdkRestarts})
 		case r.URL.Path == "/v1/list-identity":
 			var body struct{ Address string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -507,5 +512,39 @@ func TestLogixDriftAsksForTheRepoFilesExportKind(t *testing.T) {
 				t.Errorf("convert asked for detailedL5x = %v, want %v (body %v)", f.convert["detailedL5x"], c.want, f.convert)
 			}
 		})
+	}
+}
+
+// #1759: `naut logix agent` says when the Logix Designer SDK service is
+// down, how to bring it back, and that it restarted, and says nothing of
+// it for a logixd too old to report it.
+func TestLogixAgentReportsTheSDKService(t *testing.T) {
+	for _, c := range []struct {
+		state     string
+		restarts  int
+		want, not []string
+	}{
+		{"stopped", 0, []string{"Logix Designer SDK service: STOPPED", "Start-Service LdSdkService"}, []string{"restarted"}},
+		{"running", 2, []string{"Logix Designer SDK service: running", "restarted 2 time(s)"}, []string{"STOPPED"}},
+		{"", 0, nil, []string{"SDK service"}},
+	} {
+		f, url, stop := newFakeLogixd(t)
+		f.sdkService, f.sdkRestarts = c.state, c.restarts
+		var code int
+		out := captureStdout(t, func() int { code = runLogixAgent([]string{"--agent", url}); return code })
+		stop()
+		if code != 0 {
+			t.Fatalf("%q: exit %d:\n%s", c.state, code, out)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q: output lacks %q:\n%s", c.state, w, out)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(out, n) {
+				t.Errorf("%q: output has %q:\n%s", c.state, n, out)
+			}
+		}
 	}
 }

@@ -230,6 +230,17 @@ func runLogixAgent(args []string) int {
 	}
 	fmt.Printf("%s %s at %s\n", h.Service, h.Version, c.BaseURL)
 	fmt.Printf("SDK client %s, %d open session(s)\n", h.SDKClient, h.Sessions)
+	switch h.SDKService {
+	case "": // a logixd older than #1759 does not say
+	case "stopped":
+		fmt.Println("Logix Designer SDK service: STOPPED. Every SDK call fails until it runs; it may have crashed (see the\n" +
+			"  Application event log on the agent's machine). Start it there: Start-Service LdSdkService")
+	default:
+		fmt.Printf("Logix Designer SDK service: %s\n", h.SDKService)
+	}
+	if h.SDKServiceRestarts > 0 {
+		fmt.Printf("  it has restarted %d time(s) since the agent started: the sessions open then lost their projects\n", h.SDKServiceRestarts)
+	}
 	if len(h.CommAllowlist) > 0 {
 		fmt.Printf("comm-path allowlist: %s\n", strings.Join(h.CommAllowlist, ", "))
 	} else {

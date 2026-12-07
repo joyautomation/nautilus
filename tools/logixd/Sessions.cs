@@ -38,6 +38,9 @@ public sealed class Session : IAsyncDisposable
     public LogixProject Project { get; }
     public CollectingLogger Log { get; }
     public DateTimeOffset OpenedAt { get; } = DateTimeOffset.UtcNow;
+    /// <summary>LdSdkServer's PIDs when the project opened: the process that
+    /// holds it. A failure after it is gone is sdk_service_stopped (#1759).</summary>
+    public int[]? SdkPids { get; } = SdkFault.ServerPids();
     public DateTimeOffset LastUsed { get; private set; } = DateTimeOffset.UtcNow;
 
     // One operation at a time per project: the SDK permits concurrency

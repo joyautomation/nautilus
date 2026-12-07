@@ -196,6 +196,9 @@ await using var sessions = new SessionStore(TimeSpan.FromMinutes(idleMinutes));
 
 app.Use(async (ctx, next) =>
 {
+    // The service's PIDs as this request begins: a call with no session
+    // that fails after LdSdkServer restarted is sdk_service_stopped (#1759).
+    SdkFault.CallPids.Value = SdkFault.ServerPids();
     if (!string.IsNullOrEmpty(token))
     {
         var got = ctx.Request.Headers.Authorization.ToString();
@@ -223,8 +226,26 @@ static IResult Ok(object? data, CollectingLogger? log) =>
 // wrong and the caller can fix it; OperationNotPerformed means the SDK or
 // the channel broke and the session should be torn down. Collapsing the two
 // would hide exactly the distinction a caller needs.
-static IResult Fail(Exception ex, CollectingLogger? log)
+//
+// Before the class decides, the service and the channel are asked
+// (SdkFault.cs, #1759): a service that is down or restarted, or a call
+// whose channel broke, did not answer, and what it did is unknown. Those
+// are fatal whatever the class. Refusals of logixd's own (the allowlist, a
+// bad path, a missing file, a closed session) are not asked: nothing
+// reached the SDK. before is LdSdkServer's PIDs when the session opened;
+// null for a call with no session, which uses the PIDs when it began.
+static IResult Fail(Exception ex, CollectingLogger? log, int[]? before = null)
 {
+    var chain = SdkFault.Chain(ex);
+    var ours = ex is CommPathRefusedException or ArgumentException or FileNotFoundException or InvalidOperationException;
+    if (!ours && SdkFault.Decide(chain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids,
+            () => Thread.Sleep(1500)) is { } down)
+        return Results.Json(new
+        {
+            ok = false,
+            error = new { kind = down.kind, message = down.message, type = ex.GetType().Name, fatal = true, chain },
+            events = log?.Drain(),
+        }, statusCode: down.status);
     var (status, kind, fatal) = ex switch
     {
         CommPathRefusedException => (StatusCodes.Status403Forbidden, "forbidden", false),
@@ -239,7 +260,7 @@ static IResult Fail(Exception ex, CollectingLogger? log)
     return Results.Json(new
     {
         ok = false,
-        error = new { kind, message = ex.Message, type = ex.GetType().Name, fatal },
+        error = new { kind, message = ex.Message, type = ex.GetType().Name, fatal, chain },
         events = log?.Drain(),
     }, statusCode: status);
 }
@@ -251,7 +272,7 @@ async Task<IResult> WithSession(string? id, Func<Session, Task<object?>> op, Can
     var s = sessions.Get(id!);
     if (s is null) return Results.NotFound(new { ok = false, error = new { kind = "not_found", message = $"no session {id}" } });
     try { return Ok(await s.RunAsync(_ => op(s), ct), s.Log); }
-    catch (Exception ex) { return Fail(ex, s.Log); }
+    catch (Exception ex) { return Fail(ex, s.Log, s.SdkPids); }
 }
 
 // GuardController asks the allowlist about the comm path STORED IN THE
@@ -436,6 +457,13 @@ app.MapGet("/v1/health", () => Results.Json(new
         sdkClient = typeof(LogixProject).Assembly.GetName().Version?.ToString(),
         sessions = sessions.All.Count,
         commAllowlist = commGuard.Allowlist,
+        // running | stopped | unknown (#1759). logixd stays up when the SDK
+        // service dies, and never restarts it: the service manager's
+        // recovery (install.ps1) does. sdkServiceRestarts counts the times
+        // this agent saw a new LdSdkServer since it started: each one dropped
+        // the projects the sessions held.
+        sdkService = SdkFault.ServiceState(SdkFault.ServerPids()),
+        sdkServiceRestarts = SdkFault.Restarts,
     },
 }));
 
