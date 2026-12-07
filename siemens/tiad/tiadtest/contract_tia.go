@@ -683,7 +683,7 @@ func contractSoftwareOwnership(t *testing.T, start Starter) {
 	}
 	for _, src := range []string{"src/Clash.scl", "src/Bare.scl", "src/NextLine.scl"} {
 		// With an owned source beside it: nothing of the call is imported.
-		_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{src, "src/Main.scl"}, Prune: true})
+		_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{src, "src/Main.scl"}, Prune: true, PrunePrefix: "naut_"})
 		if tiad.Kind(err) != tiad.KindForeignBlock || !strings.Contains(err.Error(), src+` declares "Main" [OB1] in the program blocks' root`) ||
 			!strings.Contains(err.Error(), "Nothing was imported") || !strings.Contains(err.Error(), "Rename it in the source") {
 			t.Fatalf("%s: %v, want foreign_block naming Main [OB1]", src, err)
@@ -930,36 +930,65 @@ func contractImportTouchesForeignType(t *testing.T, start Starter) {
 	}
 }
 
-// contractSoftwarePrunePrefix (D1b): with prunePrefix, a prune refuses
-// when the group holds a block or data type that no source declares and
-// that lacks the prefix (a customer's object there would be deleted),
-// naming it, before anything is imported; with none, it prunes as before.
+// contractSoftwarePrunePrefix (D1b, #1586): a prune refuses when the
+// group holds a block, cyclic interrupt OB or data type that no source
+// declares and that lacks prunePrefix (a customer's object there would be
+// deleted), naming it, before anything is imported; a prune with no
+// prefix (empty, or only white space) is refused, imports nothing and
+// deletes nothing.
 func contractSoftwarePrunePrefix(t *testing.T, start Starter) {
 	a, s := compiledBench(t, start)
 	c := a.Client()
-	if _, err := c.PutFile(ctx, "src/Theirs.scl", []byte("FUNCTION \"Theirs\" : Void\nVERSION : 0.1\nBEGIN\nEND_FUNCTION\n")); err != nil {
+	put := func(p, body string) {
+		t.Helper()
+		if _, err := c.PutFile(ctx, p, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("src/Theirs.scl", "FUNCTION \"Theirs\" : Void\nVERSION : 0.1\nBEGIN\nEND_FUNCTION\n")
+	put("src/Shared.udt", "TYPE \"Shared\"\nVERSION : 0.1\n   STRUCT\n      x : Int;\n   END_STRUCT;\n\nEND_TYPE\n")
+	put("src/CustCycle.scl", obSCL("CustCycle"))
+	put("src/OB_main.scl", obSCL("naut_OB_main"))
+	put("src/New.scl", "FUNCTION \"naut_New\" : Void\nVERSION : 0.1\nBEGIN\nEND_FUNCTION\n")
+	theirs := []string{"src/Shared.udt", "src/Theirs.scl", "src/Main.scl", "src/CustCycle.scl"}
+	custOB := []tiad.CyclicOB{{Name: "CustCycle", Number: 32, CycleMS: 100}}
+	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: theirs, OBs: custOB}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.PutFile(ctx, "src/Shared.udt", []byte("TYPE \"Shared\"\nVERSION : 0.1\n   STRUCT\n      x : Int;\n   END_STRUCT;\n\nEND_TYPE\n")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Shared.udt", "src/Theirs.scl", "src/Main.scl"}}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true, PrunePrefix: "naut_"})
-	if tiad.Kind(err) != tiad.KindForeignBlock || !strings.Contains(err.Error(), `: "Theirs" [FC1] in group "nautilus"; data type "Shared" in data types group "nautilus": not named with the prefix "naut_"`) ||
+	const all = "OB:CustCycle,UDT:Shared,FC:Theirs,FB:naut_Main,DB:naut_Main_DB"
+	// nautilus's OB asks the customer's number: with prune the plan would
+	// remove the customer's OB that holds it, so the call is refused first.
+	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/OB_main.scl"}, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 32, CycleMS: 100}}, Prune: true, PrunePrefix: "naut_"})
+	if tiad.Kind(err) != tiad.KindForeignBlock || !strings.Contains(err.Error(), `: "CustCycle" [OB32] in group "nautilus"; "Theirs" [FC1] in group "nautilus"; data type "Shared" in data types group "nautilus": not named with the prefix "naut_"`) ||
 		!strings.Contains(err.Error(), "Nothing was imported") {
 		t.Fatalf("a prune over objects without the prefix: %v", err)
 	}
-	r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Shared.udt", "src/Theirs.scl", "src/Main.scl"}, Prune: true, PrunePrefix: "naut_"})
-	if err != nil || blockNames(r.Blocks) != "UDT:Shared,FC:Theirs,FB:naut_Main,DB:naut_Main_DB" {
-		t.Fatalf("declared ones are kept: %s %v", blockNames(r.Blocks), err)
+	// still reads the group by an import that declares and prunes nothing,
+	// so what a refused call deleted would show missing.
+	still := func(after string) {
+		t.Helper()
+		r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}})
+		if err != nil || blockNames(r.Blocks) != all {
+			t.Fatalf("after %s: %s %v, want %s", after, blockNames(r.Blocks), err, all)
+		}
 	}
-	// No prefix (an older caller): the blocks are pruned as before, the
-	// data types never.
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true})
-	if err != nil || blockNames(r.Blocks) != "UDT:Shared,FB:naut_Main,DB:naut_Main_DB" {
-		t.Fatalf("no prefix: blocks pruned as before, data types kept: %s %v", blockNames(r.Blocks), err)
+	still("the refused prefixed prune")
+	r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: theirs, OBs: custOB, Prune: true, PrunePrefix: "naut_"})
+	if err != nil || blockNames(r.Blocks) != all || obSteps(r.OBs) != "CustCycle kept now OB32, cyclic interrupt, 100 ms" {
+		t.Fatalf("declared ones are kept: %s %s %v", blockNames(r.Blocks), obSteps(r.OBs), err)
+	}
+	// No prefix (an older or other caller): refused, nothing imported,
+	// nothing deleted, the session still usable.
+	for _, prefix := range []string{"", " \t"} {
+		_, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/New.scl"}, Prune: true, PrunePrefix: prefix})
+		if tiad.Kind(err) != tiad.KindBadRequest || !strings.Contains(err.Error(), `prune needs prunePrefix`) ||
+			!strings.Contains(err.Error(), `every block in group "nautilus" that no source declares`) || !strings.Contains(err.Error(), "Nothing was imported") {
+			t.Fatalf("a prune with prefix %q: %v, want bad_request naming prunePrefix", prefix, err)
+		}
+	}
+	still("the prunes with no prefix")
+	if _, err := s.Save(ctx, false); err != nil {
+		t.Fatalf("a save after the refusals: %v", err)
 	}
 }
 
@@ -970,7 +999,7 @@ func contractSoftwarePrunePrefix(t *testing.T, start Starter) {
 func contractSoftwareReplacedForeign(t *testing.T, start Starter) {
 	a, s := compiledBench(t, start)
 	a.SetImportReplacesForeign(t, true)
-	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true})
+	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true, PrunePrefix: "naut_"})
 	if tiad.Kind(err) != tiad.KindOperationFailed ||
 		!strings.Contains(err.Error(), `"Main" [OB1] in the program blocks' root is now "Main" [FB1] in the program blocks' root`) ||
 		!strings.Contains(err.Error(), "Close it without saving") {
@@ -1047,7 +1076,7 @@ func contractSoftwareCyclicOBs(t *testing.T, start Starter) {
 	src := []string{"src/Main.scl", "src/OB_main.scl"}
 	main100 := []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 100}}
 
-	r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: main100, Prune: true})
+	r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: main100, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main created now OB30, cyclic interrupt, 100 ms" {
 		t.Fatalf("first import: %s %v", obSteps(r.OBs), err)
 	}
@@ -1062,11 +1091,11 @@ func contractSoftwareCyclicOBs(t *testing.T, start Starter) {
 	if _, err := s.Compile(ctx, true, true); err != nil {
 		t.Fatal(err)
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: main100, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: main100, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main kept now OB30, cyclic interrupt, 100 ms" {
 		t.Fatalf("the same again: %s %v", obSteps(r.OBs), err)
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main recreated was OB30, cyclic interrupt, 100 ms now OB30, cyclic interrupt, 50 ms" {
 		t.Fatalf("a new cycle: %s %v", obSteps(r.OBs), err)
 	}
@@ -1094,26 +1123,26 @@ func contractSoftwareCyclicOBs(t *testing.T, start Starter) {
 		}
 	}
 	// The refusals changed nothing.
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main kept now OB30, cyclic interrupt, 50 ms" {
 		t.Fatalf("after the refusals: %s %v", obSteps(r.OBs), err)
 	}
 	// Two OBs trade numbers: every delete comes before any import.
 	put("src/OB_b.scl", obSCL("naut_OB_b"))
 	pair := []string{"src/Main.scl", "src/OB_main.scl", "src/OB_b.scl"}
-	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: pair, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}, {Name: "naut_OB_b", Number: 31, CycleMS: 10}}, Prune: true}); err != nil {
+	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: pair, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}, {Name: "naut_OB_b", Number: 31, CycleMS: 10}}, Prune: true, PrunePrefix: "naut_"}); err != nil {
 		t.Fatal(err)
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: pair, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 31, CycleMS: 50}, {Name: "naut_OB_b", Number: 30, CycleMS: 10}}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: pair, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 31, CycleMS: 50}, {Name: "naut_OB_b", Number: 30, CycleMS: 10}}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main recreated was OB30, cyclic interrupt, 50 ms now OB31, cyclic interrupt, 50 ms; naut_OB_b recreated was OB31, cyclic interrupt, 10 ms now OB30, cyclic interrupt, 10 ms" {
 		t.Fatalf("a swap: %s %v", obSteps(r.OBs), err)
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: src, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 50}}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_b removed was OB30, cyclic interrupt, 10 ms; naut_OB_main recreated was OB31, cyclic interrupt, 50 ms now OB30, cyclic interrupt, 50 ms" {
 		t.Fatalf("back to one (prune removes the OB that holds 30): %s %v", obSteps(r.OBs), err)
 	}
 	// With prune, an OB of the group that holds the number goes first.
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/OB_fast.scl"}, OBs: []tiad.CyclicOB{{Name: "naut_OB_fast", Number: 30, CycleMS: 10}}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/OB_fast.scl"}, OBs: []tiad.CyclicOB{{Name: "naut_OB_fast", Number: 30, CycleMS: 10}}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || obSteps(r.OBs) != "naut_OB_main removed was OB30, cyclic interrupt, 50 ms; naut_OB_fast created now OB30, cyclic interrupt, 10 ms" ||
 		blockNames(r.Blocks) != "FB:naut_Main,DB:naut_Main_DB,OB:naut_OB_fast" {
 		t.Fatalf("prune: %s %s %v", obSteps(r.OBs), blockNames(r.Blocks), err)
@@ -1130,7 +1159,7 @@ func contractSoftwareCyclicOBNotAsAsked(t *testing.T, start Starter) {
 		t.Fatal(err)
 	}
 	a.SetOBImportIgnoresClass(t, true)
-	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/OB_main.scl"}, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 100}}, Prune: true})
+	_, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl", "src/OB_main.scl"}, OBs: []tiad.CyclicOB{{Name: "naut_OB_main", Number: 30, CycleMS: 100}}, Prune: true, PrunePrefix: "naut_"})
 	if tiad.Kind(err) != tiad.KindOperationFailed || !strings.Contains(err.Error(), `"naut_OB_main" is OB30, ProgramCycle, not OB30, cyclic interrupt, 100 ms`) {
 		t.Fatalf("an OB TIA made as a program cycle OB: %v", err)
 	}
@@ -1186,7 +1215,7 @@ func contractSoftware(t *testing.T, start Starter) {
 		}
 	}
 	put("src/Main.scl", programSCL)
-	put("src/Helpers.scl", "\t FUNCTION \"Helper\" : Void\r\nBEGIN\r\nEND_FUNCTION\r\n")
+	put("src/Helpers.scl", "\t FUNCTION \"naut_Helper\" : Void\r\nBEGIN\r\nEND_FUNCTION\r\n")
 	put("src/none.scl", "// nothing here\nFUNCTION_BLOCKX \"No\"\n")
 	put("tags/Tags.xml", "<TagTable/>")
 
@@ -1194,7 +1223,7 @@ func contractSoftware(t *testing.T, start Starter) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := blockNames(r.Blocks); got != "FC:Helper,FB:naut_Main,DB:naut_Main_DB" {
+	if got := blockNames(r.Blocks); got != "FC:naut_Helper,FB:naut_Main,DB:naut_Main_DB" {
 		t.Fatalf("blocks = %s", got)
 	}
 	if len(r.Results) != 3 || !r.Results[0].OK || r.Results[2].Path != "tags/Tags.xml" {
@@ -1203,10 +1232,10 @@ func contractSoftware(t *testing.T, start Starter) {
 	// Without prune, blocks from earlier imports stay; with it, only what
 	// the sources produced is left.
 	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}})
-	if err != nil || blockNames(r.Blocks) != "FC:Helper,FB:naut_Main,DB:naut_Main_DB" {
+	if err != nil || blockNames(r.Blocks) != "FC:naut_Helper,FB:naut_Main,DB:naut_Main_DB" {
 		t.Fatalf("no prune: %s %v", blockNames(r.Blocks), err)
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true})
+	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true, PrunePrefix: "naut_"})
 	if err != nil || blockNames(r.Blocks) != "FB:naut_Main,DB:naut_Main_DB" {
 		t.Fatalf("prune: %s %v", blockNames(r.Blocks), err)
 	}

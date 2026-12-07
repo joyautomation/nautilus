@@ -104,10 +104,12 @@ func mixedRefused(ds []declared) *failure {
 		"%s declares a data type and a block: put the data types (TYPE ... END_TYPE) in sources of their own. Nothing was imported", strings.Join(mixed, ", "))
 }
 
-// pruneRefused is Ownership.PruneRefused.
+// pruneRefused is Ownership.PruneRefused: a prune with no prefix (empty,
+// or only white space) is refused (#1586).
 func pruneRefused(objects []projectBlock, ds []declared, group, prefix string) *failure {
-	if prefix == "" {
-		return nil
+	if strings.TrimSpace(prefix) == "" {
+		return fail(http.StatusBadRequest, tiad.KindBadRequest,
+			"prune needs prunePrefix, the block prefix nautilus names its blocks with: without it the prune would delete every block in group %q that no source declares, a customer's included. Nothing was imported", group)
 	}
 	named := map[string]bool{}
 	for _, d := range ds {

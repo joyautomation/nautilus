@@ -144,8 +144,9 @@ namespace Tiad.Test
         }
 
         // OwnershipPrunesOnlyPrefixedObjects: with a prefix, a prune
-        // refuses when the group holds a block or data type that no source
-        // declares and that lacks the prefix; with none, as before.
+        // refuses when the group holds a block, cyclic OB or data type that
+        // no source declares and that lacks the prefix; with none (empty,
+        // or only white space) it is refused, naming prunePrefix (#1586).
         static void OwnershipPrunesOnlyPrefixedObjects()
         {
             var objects = new List<ProjectBlock>
@@ -153,15 +154,25 @@ namespace Tiad.Test
                 PB("Main", "OB", 1, ""),
                 PB("naut_Old", "FB", 1, "nautilus"),
                 PB("Theirs", "FC", 2, "nautilus/sub"),
+                PB("CustCycle", "OB", 32, "nautilus"),
                 TY("Shared", "nautilus", "1"),
                 TY("Cust", "", "1"),
             };
             var declared = new List<Declared> { new Declared { Kind = "FB", Name = "naut_Main" } };
             TiadException e = Ownership.PruneRefused(objects, declared, "nautilus", "naut_");
             True(e != null && e.Status == 409, "a prune over objects nautilus did not write is refused");
-            Eq(e.Message.Substring(0, e.Message.IndexOf(':')), "\"Theirs\" [FC2] in group \"nautilus/sub\"; data type \"Shared\" in data types group \"nautilus\"", "each named, block and data type, outside objects left out");
+            Eq(e.Message.Substring(0, e.Message.IndexOf(':')), "\"CustCycle\" [OB32] in group \"nautilus\"; \"Theirs\" [FC2] in group \"nautilus/sub\"; data type \"Shared\" in data types group \"nautilus\"", "each named, block, OB and data type, outside objects left out");
             Contains(e.Message, "Nothing was imported", "says nothing changed");
-            True(Ownership.PruneRefused(objects, declared, "nautilus", "") == null, "no prefix: the prune as before");
+            foreach (string none in new[] { "", " \t", null })
+            {
+                TiadException n = Ownership.PruneRefused(objects, declared, "nautilus", none);
+                True(n != null && n.Status == 400 && n.Kind == Kinds.BadRequest, "no prefix: the prune is refused as a bad request");
+                Contains(n.Message, "prune needs prunePrefix", "names the field");
+                Contains(n.Message, "every block in group \"nautilus\" that no source declares", "says what it would delete");
+                Contains(n.Message, "Nothing was imported", "says nothing changed");
+            }
+            True(Ownership.PruneRefused(new List<ProjectBlock>(), declared, "{0}", "") != null, "a group with braces is refused, not a format error");
+            declared.Add(new Declared { Kind = "OB", Name = "CustCycle" });
             declared.Add(new Declared { Kind = "FC", Name = "theirs" });
             declared.Add(new Declared { Kind = "UDT", Name = "Shared" });
             True(Ownership.PruneRefused(objects, declared, "nautilus", "NAUT_") == null, "declared ones are kept, not pruned; the prefix in any case");

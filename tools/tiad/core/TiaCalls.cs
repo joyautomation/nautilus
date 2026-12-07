@@ -822,7 +822,8 @@ namespace Tiad
                 List<string> tables = r.Strs("tagTables");
                 bool prune = r.Bool("prune");
                 // prunePrefix: with prune, every object in the group that no
-                // source declares must carry it (Ownership.PruneRefused).
+                // source declares must carry it, and a prune without it is
+                // refused (Ownership.PruneRefused).
                 string prunePrefix = r.Str("prunePrefix");
                 List<CyclicOB> obs = CyclicObs.Read(r.Children("obs"));
                 r.Done();
@@ -901,7 +902,7 @@ namespace Tiad
                             touched = true;
                             t.ImportBlock(s.Handle, group, CyclicObs.Xml(st.Want));
                         }
-                        sr = t.ImportSoftware(s.Handle, group, sources, tagTables, prune, prune && prunePrefix != "");
+                        sr = t.ImportSoftware(s.Handle, group, sources, tagTables, prune, prune);
                     }
                     catch (Exception e)
                     {

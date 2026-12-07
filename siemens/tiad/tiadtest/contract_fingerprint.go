@@ -234,7 +234,7 @@ func contractFingerprintRetired(t *testing.T, start Starter) {
 	if _, err := c.PutFile(ctx, "src/Main.scl", []byte(programSCL)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s2.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true}); err != nil {
+	if _, err := s2.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true, PrunePrefix: "naut_"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s2.Compile(ctx, true, true); err != nil {
