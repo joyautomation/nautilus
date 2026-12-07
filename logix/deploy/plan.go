@@ -106,6 +106,10 @@ type DownloadPlan struct {
 	// counters checked, when they are not: a confirmed token that matches
 	// it was made checked, and confirm says so.
 	checkedToken string
+	// uncheckedToken is the token this plan would have with its change
+	// counters not read, when they are: a confirmed token that matches it
+	// was made NOT CHECKED, and confirm says so.
+	uncheckedToken string
 }
 
 // Confirmation is what the person must type: the controller's own name,
@@ -260,6 +264,16 @@ func (e *PlanChangedError) Error() string {
 	return fmt.Sprintf("the controller changed since the plan you confirmed (plan %s, now %s): its logic, I/O, tags or identity are not what you reviewed. Nothing sent: review the new plan and confirm again", e.Confirmed, e.Now)
 }
 
+// PlanUncheckedError refuses a download whose confirmed plan said NOT
+// CHECKED for edits since the upload, on a run that reads the change
+// counters: the plan was made without them, so it never described the
+// guarded download. Nothing was sent.
+type PlanUncheckedError struct{}
+
+func (e *PlanUncheckedError) Error() string {
+	return "the plan was confirmed as NOT CHECKED for edits since the upload, and this run reads the controller's change counters: nothing sent; plan again, and confirm a plan that is checked"
+}
+
 // KeyswitchError says the controller did not leave Run when asked for
 // Program mode: its keyswitch is in RUN (or something holds it there).
 // Nothing was downloaded, and the controller still runs.
@@ -393,6 +407,10 @@ func makePlan(in planInput) *DownloadPlan {
 		c := in
 		c.checked = true
 		p.checkedToken = planToken(c, p)
+	} else {
+		c := in
+		c.checked = false
+		p.uncheckedToken = planToken(c, p)
 	}
 	return p
 }
@@ -572,6 +590,9 @@ func (p *DownloadPlan) confirm(o Options) error {
 	if o.Plan != "" && o.Plan != p.Token {
 		if p.checkedToken != "" && o.Plan == p.checkedToken {
 			return &ControllerChangedError{Unchecked: p.Unchecked}
+		}
+		if p.uncheckedToken != "" && o.Plan == p.uncheckedToken {
+			return &PlanUncheckedError{}
 		}
 		return &PlanChangedError{Confirmed: o.Plan, Now: p.Token}
 	}

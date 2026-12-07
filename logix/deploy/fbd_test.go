@@ -321,7 +321,7 @@ func TestFBDPlanRefusesAPartialWithData(t *testing.T) {
 // A setting the controller's export does not carry cannot be compared;
 // the refusal must not send the user to a download an FBD program lacks.
 func TestFBDSettingWithoutAControllerValue(t *testing.T) {
-	d := settingDiff("Dly", writer.CodeValue{Member: "PRE", Value: "2000", Pin: "PT"}, &l5x.Tag{Name: "Dly"})
+	d := settingDiff("Dly", writer.CodeValue{Member: "PRE", Value: "2000", Pin: "PT"}, &l5x.Tag{Name: "Dly"}, nil)
 	if !strings.Contains(d, "Dly.PRE: the controller's export carries no value") || strings.Contains(strings.ToLower(d), "download") {
 		t.Errorf("%q", d)
 	}

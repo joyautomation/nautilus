@@ -245,12 +245,12 @@ func staleTimers(upload *l5x.File, prog, rout string, edited *l5x.Routine) []str
 
 // settingDiff is a SettingKind code value against the controller's tag,
 // "" when they agree.
-func settingDiff(label string, v writer.CodeValue, t *l5x.Tag) string {
+func settingDiff(label string, v writer.CodeValue, t *l5x.Tag, r *typeRes) string {
 	got, ok := memberValue(t.Value, v.Member)
 	if !ok {
 		return fmt.Sprintf("%s.%s: the controller's export carries no value; the project's is %s, and an online edit cannot set it.", label, v.Member, v.Value)
 	}
-	if sameSetting(got, v.Value) {
+	if sameSettingT(got, v.Value, strings.EqualFold(r.member(t.DataType, v.Member), "LREAL")) {
 		return ""
 	}
 	if strings.Contains(v.Value, ".") && !strings.ContainsAny(got, ".eE") {
@@ -309,7 +309,11 @@ func memberValue(v any, member string) (string, bool) {
 // stores (150 and 150.0, a REAL's last printed digits), anything else as
 // exactly the same text. Never a tolerance on an integer: a preset of
 // 3600000 and one of 3600003 differ.
-func sameSetting(a, b string) bool {
+func sameSetting(a, b string) bool { return sameSettingT(a, b, false) }
+
+// sameSettingT is sameSetting, two non-integers as 64-bit floats when
+// lreal (the member is an LREAL).
+func sameSettingT(a, b string, lreal bool) bool {
 	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 	num := func(s string) (int64, float64, bool, bool) {
 		switch strings.ToUpper(s) {
@@ -331,6 +335,9 @@ func sameSetting(a, b string) bool {
 		return a == b
 	case xint && yint:
 		return xi == yi
+	}
+	if lreal {
+		return sameLReal(xf, yf)
 	}
 	return sameReal(xf, yf)
 }
