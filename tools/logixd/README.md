@@ -74,6 +74,14 @@ a firewall rule if it is not on loopback, then starts the agent and prints
 the licensing probe gate by gate. Re-running it is an upgrade: the old agent
 is stopped first.
 
+It also sets **service recovery on `LdSdkService`**: restart after 5 s, twice,
+then nothing; the count resets after a day. The SDK service ships without it,
+and it can die on its own (an unhandled exception in its keep-alive cleanup,
+#1759), which leaves every call failing until someone starts it. Windows
+counts failures until a full day passes without one. On a machine where the
+service already failed twice that day, the next failure is past both restarts:
+`Start-Service LdSdkService` by hand.
+
 Two things it will not let you get wrong:
 
 - **It refuses to install while `DOTNET_ROOT` is set**, and prints the two
@@ -220,11 +228,44 @@ Everything answers the same envelope:
 `fatal` is the SDK's own distinction, and callers act on it:
 `OperationFailed` means the request or the controller's state was wrong and
 you can fix it; `OperationNotPerformed` means the SDK or the channel broke
-and the session is dead.
+and the session is dead. `chain` lists the exception and its causes,
+outermost first.
+
+The class alone does not settle it (#1759). The Logix Designer SDK service
+(`LdSdkService`, process `LdSdkServer.exe`) can die under a call, and the SDK
+then reports even a crash as `OperationFailed` ("The request was aborted.").
+So before the class decides, logixd checks the service and the channel. Both
+answers below are `fatal: true`, and a caller treats a write that gets one as
+**in doubt**:
+
+| kind | status | when |
+|---|---|---|
+| `sdk_service_stopped` | 503 | `LdSdkServer` is not running, or a process that held the session's project is gone (it died and came back). logixd looks again 1.5 s after a broken call, because a killed server is still listed for a moment. |
+| `sdk_aborted` | 502 | the service still runs, but the call's channel broke: a transport exception anywhere in the chain, by its class or one it derives from (gRPC, HTTP, socket, I/O but not a missing file, timeout), or the words for that, case ignored ("The request was aborted", "Could not reach LdSdkService", "Unable to complete connection to LdSdkService", "Error reading next message", "The response ended prematurely", gRPC status texts). |
+
+A **controller write** (a mode change, a download, an online import) is
+judged by where it failed, not by its class: whatever escapes one is
+`ControllerWriteFault`, and logixd asks about the service twice (1.5 s
+apart) whatever the failure says, because a crash can surface in words no
+list knows. Only the SDK's refusal classes keep their kind in a write:
+`OperationFailed` stays `operation_failed` (non-fatal), and
+`OperationNotPerformed` stays fatal. Anything else thrown inside a write is
+`internal`, fatal: an `ObjectDisposedException`, `InvalidOperationException`
+or `FileNotFoundException` from the SDK is never read as logixd's own
+`conflict`, `not_found` or `bad_request`.
+
+What stays non-fatal is a bare `OperationFailed` the SDK raises from the
+controller's or the project's answer while the service runs. Measured on
+Echo: `RxE_INVALID_START_STATE` (a plain download to a controller in Run) and
+`RxCL_E_CHANGE_LOG_HAS_WRAPPED` (going online to a project whose change log no
+longer matches the controller's). Each refuses the call before it starts.
+logixd never restarts the service; `/v1/health` reports `sdkService`
+(`running`, `stopped`, `unknown`) and `sdkServiceRestarts`, the times it saw
+a new `LdSdkServer` since it started.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/v1/health` | version, SDK client version, open sessions |
+| GET | `/v1/health` | version, SDK client version, open sessions, the SDK service's state |
 | GET | `/v1/probe` | the licensing gates |
 | GET | `/v1/linx-config` | the raw FactoryTalk Linx configuration — parsed into comm paths in Go (`logix/logixd/linx.go`), because the agent runs on the machine hardest to test on |
 | POST | `/v1/list-identity` | `{"address":"10.0.0.5"}`: one unicast ListIdentity (TCP 44818, 2 s, reply capped at 512 bytes, 4 in flight) and the raw reply, parsed in Go (`logix/logixd/identity.go`). Only an address that is the first hop of a `LOGIXD_COMM_ALLOW` path or, with no list, one FT Linx saved; anything else is 403 (`Identity.cs`) |

@@ -247,6 +247,13 @@ type Health struct {
 	SDKClient     string   `json:"sdkClient"`
 	Sessions      int      `json:"sessions"`
 	CommAllowlist []string `json:"commAllowlist"`
+	// SDKService is the Logix Designer SDK service's state: running,
+	// stopped or unknown ("" from a logixd older than #1759).
+	SDKService string `json:"sdkService"`
+	// SDKServiceRestarts counts the times the agent saw the service come
+	// back as a new process since it started: each time, the sessions open
+	// then lost their projects.
+	SDKServiceRestarts int `json:"sdkServiceRestarts"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {

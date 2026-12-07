@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
 )
@@ -59,10 +60,14 @@ func (e *OutcomeUnknownError) Unwrap() error { return e.Err }
 // it got no answer (it never arrived, the reply was cut off or
 // unreadable, the context ended the wait), or the answer was that the SDK
 // or its channel broke (fatal: operation_not_performed, sdk, internal,
-// which covers an SDK timeout). Either way the agent may have done the
-// call, or be doing it still. A non-fatal answer (operation_failed,
-// conflict, not_found, bad_request) and a refused token are the SDK's or
-// the agent's word that it did not (tools/logixd/Program.cs, Fail).
+// which covers an SDK timeout), or that the SDK service died or its
+// channel broke under the call (sdk_service_stopped, sdk_aborted, #1759).
+// Either way the agent may have done the call, or be doing it still. A
+// non-fatal answer (operation_failed, conflict, not_found, bad_request)
+// and a refused token are the SDK's or the agent's word that it did not
+// (tools/logixd/Program.cs, Fail), except an operation_failed in the words
+// the SDK uses for a broken channel: a logixd older than #1759 answered
+// the 2026-12-06 service crash that way, non-fatal.
 func unsettled(err error) bool {
 	if err == nil {
 		return false
@@ -71,10 +76,55 @@ func unsettled(err error) bool {
 	if !errors.As(err, &e) {
 		return true // a context error, or anything else that is not the agent's
 	}
-	if e.Kind == "unreachable" || e.Kind == "bad_reply" {
+	if unsettledKinds[e.Kind] {
 		return true
 	}
-	return e.Fatal && e.Kind != "unauthorized"
+	if e.Fatal {
+		return e.Kind != "unauthorized"
+	}
+	msg := strings.ToLower(e.Message)
+	for _, t := range brokenChannelTexts {
+		if strings.Contains(msg, strings.ToLower(t)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Unsettled says a failed call to the agent did not settle what it did:
+// for a call that writes to the controller, its outcome is unknown. For
+// the commands that write outside a deploy (`naut logix push`, `mode`,
+// `download`).
+func Unsettled(err error) bool { return unsettled(err) }
+
+// unsettledKinds are answers that never settle a call, whatever their
+// fatal flag says.
+var unsettledKinds = map[string]bool{
+	"unreachable": true, "bad_reply": true,
+	"sdk_service_stopped": true, "sdk_aborted": true,
+	// ok:false with no error object (the client names it): not an answer.
+	"unknown": true,
+}
+
+// brokenChannelTexts are the words for a channel to the SDK service
+// that broke (the SDK's client, the 2026-12-06 crash on Echo, .NET's
+// HTTP/2 and gRPC), as an older logixd passed them on in a non-fatal
+// answer. Matched case ignored. tools/logixd/SdkFault.cs keeps the same
+// list (TransportTexts).
+var brokenChannelTexts = []string{
+	"The request was aborted",
+	"Could not reach LdSdkService",
+	"Unable to complete connection to LdSdkService",
+	"Error starting gRPC call",
+	"Error reading next message",
+	"The response ended prematurely",
+	"Incomplete message",
+	`StatusCode="Unavailable"`,
+	`StatusCode="Cancelled"`,
+	`StatusCode="Internal"`,
+	`StatusCode="Unknown"`,
+	`StatusCode="DeadlineExceeded"`,
+	`StatusCode="Aborted"`,
 }
 
 // modeUnread sets the report's ModeWarning when the mode read after the

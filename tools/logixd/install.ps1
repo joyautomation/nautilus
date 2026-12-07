@@ -181,7 +181,18 @@ Ok "SDK client package source at $pkgDir"
 
 if (-not (Get-Service 'LdSdkService' -EA SilentlyContinue)) {
     Warn "the LdSdkService service was not found -- the SDK may not be installed"
-} else { Ok "LdSdkService present" }
+} else {
+    Ok "LdSdkService present"
+    # The SDK service can die on its own (#1759: an unhandled exception in
+    # its keep-alive cleanup) and ships with no recovery action, so it stays
+    # Stopped and every call fails until someone starts it. Restart it
+    # twice, 5 s after a failure, then leave it (a service that keeps dying
+    # needs a person); the count resets after a day. logixd never restarts
+    # it: a call already begun when it died is answered as in doubt.
+    $null = & sc.exe failure LdSdkService reset= 86400 actions= restart/5000/restart/5000//
+    if ($LASTEXITCODE -eq 0) { Ok "LdSdkService recovery: restart, restart, none (reset after 1 day)" }
+    else { Warn "could not set LdSdkService's recovery (sc.exe failure exited $LASTEXITCODE); set it by hand: sc.exe failure LdSdkService reset= 86400 actions= restart/5000/restart/5000//" }
+}
 
 # ---------------------------------------------------------------- 2. build
 Write-Host "`n2. Build"

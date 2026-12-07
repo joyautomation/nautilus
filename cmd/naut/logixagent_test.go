@@ -48,6 +48,10 @@ type fakeLogixd struct {
 	linxXML string
 	// commAllow is the LOGIXD_COMM_ALLOW /v1/health reports.
 	commAllow []string
+	// sdkService and sdkRestarts are the SDK service state /v1/health
+	// reports (#1759).
+	sdkService  string
+	sdkRestarts int
 	// identity maps an address to the ListIdentity reply
 	// /v1/list-identity returns for it; any other address is silent.
 	identity map[string][]byte
@@ -58,6 +62,13 @@ type fakeLogixd struct {
 	uploadHold    chan struct{}
 	// hook, when set, sees each request before it is answered.
 	hook func(r *http.Request)
+	// importFails and modeSetFails, when set, are the error objects an
+	// import-rungs and a mode change answer with (#1759).
+	importFails, modeSetFails map[string]any
+	// downloadFailKind is the kind of that answer; empty: as Echo answers
+	// it, operation_failed for the SDK's RxE_ refusal, else
+	// operation_not_performed.
+	downloadFailKind string
 	// downloadFails, when set, is the message a download answers with,
 	// as an SDK failure (500).
 	downloadFails string
@@ -99,7 +110,8 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			}
 		case r.URL.Path == "/v1/health":
 			ok(map[string]any{"service": "logixd", "version": "test", "sdkClient": "2.2.1109.0",
-				"commAllowlist": append([]string{}, f.commAllow...)})
+				"commAllowlist": append([]string{}, f.commAllow...),
+				"sdkService":    f.sdkService, "sdkServiceRestarts": f.sdkRestarts})
 		case r.URL.Path == "/v1/list-identity":
 			var body struct{ Address string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -152,6 +164,14 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				f.files[out] = []byte(f.projectL5X)
 			}
 			ok(map[string]any{"input": body["input"], "output": out, "bytes": len(f.files[out])})
+		case strings.HasSuffix(r.URL.Path, "/import-rungs") && f.importFails != nil,
+			strings.HasSuffix(r.URL.Path, "/mode") && r.Method == http.MethodPost && f.modeSetFails != nil:
+			e := f.importFails
+			if strings.HasSuffix(r.URL.Path, "/mode") {
+				e = f.modeSetFails
+			}
+			w.WriteHeader(502)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": e})
 		case strings.HasSuffix(r.URL.Path, "/import-rungs"):
 			_ = json.NewDecoder(r.Body).Decode(&f.importRungs)
 			ok(map[string]any{
@@ -179,7 +199,7 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 		case strings.HasSuffix(r.URL.Path, "/download") && f.downloadFails != "":
 			w.WriteHeader(500)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false,
-				"error": map[string]any{"kind": "operation_not_performed", "message": f.downloadFails, "fatal": true}})
+				"error": map[string]any{"kind": f.downloadKind(), "message": f.downloadFails, "fatal": f.downloadKind() != "operation_failed"}})
 		case strings.HasSuffix(r.URL.Path, "/download"):
 			ok(map[string]any{"downloaded": "p", "elapsedMs": 9})
 		case strings.HasSuffix(r.URL.Path, "/build"):
@@ -508,4 +528,100 @@ func TestLogixDriftAsksForTheRepoFilesExportKind(t *testing.T) {
 			}
 		})
 	}
+}
+
+// #1759: `naut logix agent` says when the Logix Designer SDK service is
+// down, how to bring it back, and that it restarted, and says nothing of
+// it for a logixd too old to report it.
+func TestLogixAgentReportsTheSDKService(t *testing.T) {
+	for _, c := range []struct {
+		state     string
+		restarts  int
+		want, not []string
+	}{
+		{"stopped", 0, []string{"Logix Designer SDK service: STOPPED", "Start-Service LdSdkService"}, []string{"restarted"}},
+		{"running", 2, []string{"Logix Designer SDK service: running", "restarted 2 time(s)"}, []string{"STOPPED"}},
+		{"", 0, nil, []string{"SDK service"}},
+	} {
+		f, url, stop := newFakeLogixd(t)
+		f.sdkService, f.sdkRestarts = c.state, c.restarts
+		var code int
+		out := captureStdout(t, func() int { code = runLogixAgent([]string{"--agent", url}); return code })
+		stop()
+		if code != 0 {
+			t.Fatalf("%q: exit %d:\n%s", c.state, code, out)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q: output lacks %q:\n%s", c.state, w, out)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(out, n) {
+				t.Errorf("%q: output has %q:\n%s", c.state, n, out)
+			}
+		}
+	}
+}
+
+// #1759 (Fable on #1766): an online push or a mode change the agent did
+// not settle (the SDK service died, the channel broke) is in doubt; the
+// SDK's refusal is not.
+func TestLogixPushAndModeUnsettledAreInDoubt(t *testing.T) {
+	stopped := map[string]any{"kind": "sdk_service_stopped", "fatal": true,
+		"message": "the Logix Designer SDK service (LdSdkService) is not running"}
+	refused := map[string]any{"kind": "operation_failed", "fatal": false, "message": "rung 1 does not verify"}
+	for _, c := range []struct {
+		name    string
+		answer  map[string]any
+		inDoubt bool
+	}{{"service stopped", stopped, true}, {"refused", refused, false}} {
+		t.Run("push "+c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.importFails = c.answer
+			rungs := writeTemp(t, "r.L5X", "<x/>")
+			var code int
+			out := ""
+			captureStdout(t, func() int {
+				out, code = captureStderr(t, func() int {
+					return runLogixPush([]string{"--agent", url, "--program", "MainProgram", "--routine", "MainRoutine",
+						"--finalize", "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, rungs})
+				})
+				return code
+			})
+			if code != 1 || strings.Contains(out, "OUTCOME UNKNOWN") != c.inDoubt {
+				t.Fatalf("exit %d, in doubt want %v:\n%s", code, c.inDoubt, out)
+			}
+			if c.inDoubt && !strings.Contains(out, "may hold the rungs, in part or in whole, in MainProgram/MainRoutine") {
+				t.Errorf("no word of what the controller may hold:\n%s", out)
+			}
+		})
+		t.Run("mode "+c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.mode, f.modeSetFails = "Run", c.answer
+			var code int
+			out := ""
+			captureStdout(t, func() int {
+				out, code = captureStderr(t, func() int {
+					return runLogixMode([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, "--yes", "program"})
+				})
+				return code
+			})
+			if code != 1 || strings.Contains(out, "OUTCOME UNKNOWN") != c.inDoubt {
+				t.Fatalf("exit %d, in doubt want %v:\n%s", code, c.inDoubt, out)
+			}
+		})
+	}
+}
+
+func (f *fakeLogixd) downloadKind() string {
+	switch {
+	case f.downloadFailKind != "":
+		return f.downloadFailKind
+	case strings.Contains(f.downloadFails, "RxE_"):
+		return "operation_failed"
+	}
+	return "operation_not_performed"
 }

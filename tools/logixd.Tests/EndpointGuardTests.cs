@@ -87,6 +87,10 @@ public class EndpointGuardTests
     {
         new(@"^\s*await GuardController\(s, ControllerAccess\.(?<access>Read|Write), ct\);\s*$", RegexOptions.Multiline),
         new(@"^\s*if \(await NotOffline\(s, ct\)\) await GuardController\(s, ControllerAccess\.(?<access>Write), ct\);\s*$", RegexOptions.Multiline),
+        // The same, when the endpoint also needs to know it is online (an
+        // online partial import runs as a ControllerWrite): the flag is read
+        // from NotOffline on the line before, nothing between.
+        new(@"^\s*var online = await NotOffline\(s, ct\);\n\s*if \(online\) await GuardController\(s, ControllerAccess\.(?<access>Write), ct\);\s*$", RegexOptions.Multiline),
         new(@"^\s*if \(CommGuard\.ReachesController\(mode\.ToString\(\)\)\) await GuardController\(s, ControllerAccess\.(?<access>Read|Write), ct\);\s*$", RegexOptions.Multiline),
         new(@"^\s*if \(commGuard\.Refusal\(req\.(?:Path|CommPath), ControllerAccess\.(?<access>Read)\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
         // The ListIdentity target rule (Identity.cs): a read of the device's
@@ -145,6 +149,24 @@ public class EndpointGuardTests
             eps.Add(($"{r.Groups[1].Value.ToUpperInvariant()} {r.Groups[2].Value}", src[start..end]));
         }
         return (src[..maps[0].Index], eps, src[run..]);
+    }
+
+    // The SDK calls that change a controller's program or mode (WriteCalls
+    // without the tag writes, which are values, not a write that can be
+    // left half done). An endpoint
+    // making one runs it through ControllerWrite: it is not cancelled by a
+    // caller that goes away, and its failure is judged as a write
+    // (ControllerWriteFault, #1759). An offline partial import, the same
+    // endpoint, may run outside it.
+    static readonly string[] ProgramWriteCalls = WriteCalls.Where(c => !c.StartsWith("SetTagValue")).ToArray();
+
+    [Fact]
+    public void EveryControllerWriteRunsThroughControllerWrite()
+    {
+        var bare = Split().Endpoints
+            .Where(e => Calls(e.Body).Any(c => ProgramWriteCalls.Contains(c.Method)) && !e.Body.Contains("ControllerWrite(\""))
+            .Select(e => e.Route).ToList();
+        Assert.True(bare.Count == 0, "endpoints that change a controller outside ControllerWrite: " + string.Join(", ", bare));
     }
 
     [Fact]
