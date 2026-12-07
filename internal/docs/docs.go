@@ -40,13 +40,39 @@ type Project struct {
 	// row that names none gets the default <equipment>_<name>, which only
 	// the resolved list knows). Short or nil: the row's own tag is used.
 	SignalTags []string
-	Reqs   *reqs.File
-	Tags   []Tag
-	Alarms []Alarm
+	Reqs       *reqs.File
+	Tags       []Tag
+	Alarms     []Alarm
 	// AlarmRules is how many alarm rules the project has. A rule expands to
 	// alarms only against a running project, so they are not listed, and the
 	// spec says so rather than leave them out silently.
 	AlarmRules int
+	// Tests are every acceptance test of every suite, for the FAT procedure.
+	Tests []Test
+	// Checkout is the I/O checkout sheet's points, with its title.
+	Checkout      []Point
+	CheckoutTitle string
+}
+
+// Test is an acceptance test as a procedure: its steps are already worded
+// by the CLI, which knows the suite format. A test cites requirements by its
+// name (reqs.Cited).
+type Test struct {
+	Name    string
+	File    string
+	Skipped bool
+	Steps   []Step
+}
+
+// Step is one thing done and what is expected after it.
+type Step struct {
+	Do     []string
+	Expect []string
+}
+
+// Point is one row of the I/O checkout sheet.
+type Point struct {
+	ID, Tag, Device, Address, Kind, Expect, Method, Desc string
 }
 
 const none = "None in this project."

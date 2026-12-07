@@ -22,10 +22,13 @@ Usage:
   io     the I/O list: modules and signals (io.yaml, plant.yaml)
   spec   the functional specification: the plant, then each requirement
          (requirements.yaml) with the tag values and alarms it names
-  all    both
+  fat    the FAT procedure: requirement to test trace, each requirement's
+         steps with blank result, initials and date, the I/O checkout, and
+         a sign-off page
+  all    all three
 
 Markdown, to stdout, or with -o one file per document in that directory
-(io-list.md, functional-spec.md). The output holds no date or run
+(io-list.md, functional-spec.md, fat-procedure.md). The output holds no date or run
 state: the same files give the same bytes. A source the project does not
 have (no io-list:, no requirements:) leaves its section saying so. Nothing
 here is a source: edit the project's files and render again, and do not
@@ -48,15 +51,15 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs_.NArg() != 1 {
-		fmt.Fprint(stderr, "naut docs: name a document: io, spec or all\n\n"+docsUsage)
+		fmt.Fprint(stderr, "naut docs: name a document: io, spec, fat or all\n\n"+docsUsage)
 		return 2
 	}
 	which := fs_.Arg(0)
-	if which != "io" && which != "spec" && which != "all" {
-		fmt.Fprintf(stderr, "naut docs: unknown document %q (io, spec or all)\n", which)
+	if which != "io" && which != "spec" && which != "fat" && which != "all" {
+		fmt.Fprintf(stderr, "naut docs: unknown document %q (io, spec, fat or all)\n", which)
 		return 2
 	}
-	p, err := loadDocsProject(os.DirFS(*dir), *manifest)
+	p, err := loadDocsProject(os.DirFS(*dir), *manifest, which)
 	if err != nil {
 		fmt.Fprintf(stderr, "naut docs: %v\n", err)
 		return 1
@@ -68,6 +71,9 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 	}
 	if which == "spec" || which == "all" {
 		ds = append(ds, doc{"functional-spec.md", docs.Spec(p)})
+	}
+	if which == "fat" || which == "all" {
+		ds = append(ds, doc{"fat-procedure.md", docs.FAT(p)})
 	}
 	for i, d := range ds {
 		if *out == "" {
@@ -93,7 +99,7 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 // loadDocsProject reads the manifest and hands the pieces a document is made
 // from to internal/docs. Alarms are the manifest's own definitions (a rule's
 // generated ones are not listed).
-func loadDocsProject(fsys fs.FS, manifest string) (docs.Project, error) {
+func loadDocsProject(fsys fs.FS, manifest, which string) (docs.Project, error) {
 	m, err := project.ReadManifest(fsys, manifest)
 	if err != nil {
 		return docs.Project{}, err
@@ -118,6 +124,14 @@ func loadDocsProject(fsys fs.FS, manifest string) (docs.Project, error) {
 			return p, fmt.Errorf("%s does not parse (naut check says why): %s", m.Requirements, probs[0].Msg)
 		}
 		p.Reqs = f
+	}
+	if which == "fat" || which == "all" {
+		tests, err := docsTests(fsys, time.Now())
+		if err != nil {
+			return p, err
+		}
+		p.Tests = tests
+		p.CheckoutTitle, p.Checkout = docsCheckout(m)
 	}
 	for _, t := range m.Tags {
 		p.Tags = append(p.Tags, docs.Tag{Name: t.Name, Role: t.Role, Unit: t.Unit, Desc: t.Desc, Init: t.Init})

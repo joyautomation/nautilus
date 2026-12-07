@@ -72,3 +72,62 @@ func TestSpecSaysRulesGenerateMoreAlarms(t *testing.T) {
 		t.Error("a note with no rules")
 	}
 }
+
+func fatReqs(t *testing.T) *reqs.File {
+	t.Helper()
+	rf, probs := reqs.Decode("r.yaml", []byte(`requirements:
+  - { id: R1, title: Pumps, text: Parent. }
+  - { id: R1.1, title: Start, text: Starts at the level. }
+  - { id: R1.2, title: Hand check, text: Looks right., verify: fat, how: "Look at the panel.\nRead the lamp." }
+  - { id: R1.3, title: Pointer, text: See R1.1., allow: { REQ005: "through R1.1" } }
+  - { id: R2, title: Untested, text: Nobody checks this. }
+  - { id: R3, title: Skipped only, text: Only a skipped test. }
+`))
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	return rf
+}
+
+func TestFATProcedure(t *testing.T) {
+	got := FAT(Project{Name: "p", Reqs: fatReqs(t),
+		Tests: []Test{
+			{Name: "R1.1 starts", Steps: []Step{{Do: []string{"set L to 65"}, Expect: []string{"Run is true"}}}},
+			{Name: "R3 later", Skipped: true},
+		},
+		Checkout:      []Point{{ID: "DI1", Tag: "Lsh", Address: "RIO.DI0", Kind: "DI", Method: "observe", Expect: "closes"}},
+		CheckoutTitle: "Site checkout"})
+	for _, want := range []string{
+		"| R1.1 | Start | test | 1 |",
+		"| R1.2 | Hand check | FAT, by hand | 0 |",
+		"| R1.3 | Pointer | covered through other requirements | 0 |",
+		"| R2 | Untested | NOT COVERED | 0 |",
+		"| R3 | Skipped only | NOT COVERED | 0 |",
+		"- Look at the panel.\n- Read the lamp.",
+		"**NOT COVERED.**",
+		`Test "R3 later" is skipped and does not cover this requirement.`,
+		"| 1 | set L to 65 | Run is true |  |  |  |",
+		"| DI1 | Lsh |  | RIO.DI0 | DI | observe | closes |  |  |  |",
+		"| Tested by |  |  |  |", "| Accepted by |  |  |  |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Parent.") && !strings.Contains(got, "### R1 Pumps") {
+		t.Error("a parent is a heading only")
+	}
+	if strings.Contains(got, "Parent.\n") {
+		t.Errorf("a parent's text is printed in the procedure:\n%s", got)
+	}
+}
+
+func TestFATWithNothing(t *testing.T) {
+	got := FAT(Project{Name: "p"})
+	if n := strings.Count(got, "None in this project."); n != 2 {
+		t.Errorf("want 2 empty sections, got %d:\n%s", n, got)
+	}
+	if !strings.Contains(got, "## Sign-off") {
+		t.Error("no sign-off page")
+	}
+}

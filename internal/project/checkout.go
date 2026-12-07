@@ -42,6 +42,13 @@ func (p *Project) CheckoutSheet() *checkout.Sheet {
 	return sh
 }
 
+// CheckoutSheet is the checkout sheet the manifest names, nil without one
+// (naut docs reads it without loading the whole project).
+func (m *Manifest) CheckoutSheet() *checkout.Sheet {
+	sh, _ := m.checkoutSheet.(*checkout.Sheet)
+	return sh
+}
+
 // CheckCheckout is what `naut check` says about a checkout: every point
 // names a tag the project has, a point that is forced is an output the
 // controller drives, and a single-person sign-off is a warning.
