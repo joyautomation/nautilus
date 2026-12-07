@@ -240,8 +240,19 @@ answers below are `fatal: true`, and a caller treats a write that gets one as
 
 | kind | status | when |
 |---|---|---|
-| `sdk_service_stopped` | 503 | `LdSdkServer` is not running, or it is not the process that held the session's project (it died and came back). logixd looks again 1.5 s after a broken call, because a killed server is still listed for a moment. |
-| `sdk_aborted` | 502 | the service still runs, but the call's channel broke: a transport exception in the chain (gRPC, HTTP, socket, I/O, timeout), or the SDK's own words for that ("The request was aborted", "Could not reach LdSdkService", "Unable to complete connection to LdSdkService"). |
+| `sdk_service_stopped` | 503 | `LdSdkServer` is not running, or a process that held the session's project is gone (it died and came back). logixd looks again 1.5 s after a broken call, because a killed server is still listed for a moment. |
+| `sdk_aborted` | 502 | the service still runs, but the call's channel broke: a transport exception anywhere in the chain, by its class or one it derives from (gRPC, HTTP, socket, I/O but not a missing file, timeout), or the words for that, case ignored ("The request was aborted", "Could not reach LdSdkService", "Unable to complete connection to LdSdkService", "Error reading next message", "The response ended prematurely", gRPC status texts). |
+
+A **controller write** (a mode change, a download, an online import) is
+judged by where it failed, not by its class: whatever escapes one is
+`ControllerWriteFault`, and logixd asks about the service twice (1.5 s
+apart) whatever the failure says, because a crash can surface in words no
+list knows. Only the SDK's refusal classes keep their kind in a write:
+`OperationFailed` stays `operation_failed` (non-fatal), and
+`OperationNotPerformed` stays fatal. Anything else thrown inside a write is
+`internal`, fatal: an `ObjectDisposedException`, `InvalidOperationException`
+or `FileNotFoundException` from the SDK is never read as logixd's own
+`conflict`, `not_found` or `bad_request`.
 
 What stays non-fatal is a bare `OperationFailed` the SDK raises from the
 controller's or the project's answer while the service runs. Measured on

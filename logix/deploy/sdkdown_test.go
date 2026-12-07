@@ -115,9 +115,27 @@ func TestSDKRefusalsAreSettled(t *testing.T) {
 		{Kind: "sdk_aborted"},
 		{Kind: "operation_not_performed", Fatal: true, Message: "Unable to complete connection to LdSdkService"},
 		{Kind: "operation_failed", Message: "The request was aborted. (x.ACD)"},
+		{Kind: "operation_failed", Message: "THE REQUEST WAS ABORTED"},
+		{Kind: "operation_failed", Message: "Error reading next message. HttpIOException: The response ended prematurely."},
+		{Kind: "unknown", Message: "HTTP 500"}, // ok:false with no error object
 	} {
 		if !unsettled(e) {
 			t.Errorf("unsettled(%s: %s) = false; the call may have taken", e.Kind, e.Message)
 		}
+	}
+}
+
+// A plain download whose answer is that the service died is in doubt,
+// even when the message quotes the SDK's refusal of a download in Run
+// (Fable on #1766): the kind decides before the text.
+func TestDownloadServiceDownQuotingTheRefusalIsInDoubt(t *testing.T) {
+	f, c := newFakeAgent(t, nil)
+	f.downloadErr = map[string]any{"kind": "sdk_service_stopped", "fatal": true, "type": "OperationFailedException",
+		"message": `the Logix Designer SDK service (LdSdkService) is not running. SDK: RxE_INVALID_START_STATE - Invalid start state. (C:\work\DemoLine.ACD)`}
+	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download})
+	var ou *OutcomeUnknownError
+	var se *StartStateError
+	if !errors.As(err, &ou) || ou.Step != "download" || errors.As(err, &se) {
+		t.Fatalf("err = %v (%T); want OUTCOME UNKNOWN at the download, not the start-state refusal", err, err)
 	}
 }

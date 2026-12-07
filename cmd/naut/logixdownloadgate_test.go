@@ -112,18 +112,22 @@ func TestLogixDownloadFailureIsInDoubt(t *testing.T) {
 		name, fails string
 		program     bool
 		inDoubt     bool
+		kind        string // the answer's kind; empty: as Echo answers it
 	}{
-		{"the SDK broke mid-download", "Could not reach LdSdkService", true, true},
+		{"the SDK broke mid-download", "Could not reach LdSdkService", true, true, ""},
 		// #1759: the SDK service died under a plain download. Not the
 		// SDK's refusal, so in doubt like any other failure.
-		{"the SDK service died, plain download", "the Logix Designer SDK service (LdSdkService) is not running", false, true},
-		{"refused in Run, program mode asked", "RxE_INVALID_START_STATE", true, true},
-		{"refused in Run, plain download", "RxE_INVALID_START_STATE", false, false},
+		{"the SDK service died, plain download", "the Logix Designer SDK service (LdSdkService) is not running", false, true, ""},
+		// The kind decides before the text (Fable on #1766): a fatal
+		// answer that quotes the refusal's code is still in doubt.
+		{"the SDK service died, quoting the refusal", "the SDK service is not running. SDK: RxE_INVALID_START_STATE", false, true, "sdk_service_stopped"},
+		{"refused in Run, program mode asked", "RxE_INVALID_START_STATE", true, true, ""},
+		{"refused in Run, plain download", "RxE_INVALID_START_STATE", false, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)
 			defer stop()
-			f.controllerL5X, f.projectL5X, f.downloadFails = skid, skid, c.fails
+			f.controllerL5X, f.projectL5X, f.downloadFails, f.downloadFailKind = skid, skid, c.fails, c.kind
 			args := []string{"--agent", url, "--comm-path", `EmulateEthernet\10.0.0.9`, "--yes", "--confirm", "Skid"}
 			if c.program {
 				args = append(args, "--program-mode")

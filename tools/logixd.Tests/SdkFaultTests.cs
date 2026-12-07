@@ -94,7 +94,7 @@ public class SdkFaultTests
         Assert.Null(SdkFault.ServiceDown(Up, null));
         Assert.NotNull(SdkFault.ServiceDown(null, Array.Empty<int>()));
         Assert.Null(SdkFault.ServiceDown(null, Up));
-        Assert.Null(SdkFault.ServiceDown(new[] { 1, 2 }, new[] { 2, 3 })); // one of them survived
+        Assert.Null(SdkFault.ServiceDown(new[] { 1, 2 }, new[] { 1, 2, 3 })); // all still there
         Assert.Equal("stopped", SdkFault.ServiceState(Array.Empty<int>()));
         Assert.Equal("running", SdkFault.ServiceState(Up));
         Assert.Equal("unknown", SdkFault.ServiceState(null));
@@ -144,6 +144,81 @@ public class SdkFaultTests
     }
 }
 
+// Fable on #1766: a controller write is judged by where it failed.
+public class SdkWriteFaultTests
+{
+    static readonly int[] Up = { 4242 };
+
+    static (int status, string kind, string message, bool fatal) Write(Exception ex, Func<int[]?>? pids = null, Action? settle = null) =>
+        SdkFault.WriteFault(SdkFault.Chain(ex), Up, pids ?? (() => Up), settle ?? (() => { }));
+
+    // Classes logixd also throws itself are not its refusals inside a
+    // write: never conflict, not_found or bad_request (read as "did not
+    // take" or "session gone, import again"). ObjectDisposed derives from
+    // InvalidOperation.
+    [Theory]
+    [InlineData(typeof(ObjectDisposedException))]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(FileNotFoundException))]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(NullReferenceException))]
+    public void ANonSdkExceptionInAWriteIsFatal(Type t)
+    {
+        var ex = t == typeof(ObjectDisposedException)
+            ? new ObjectDisposedException("LogixProject")
+            : (Exception)Activator.CreateInstance(t, "x")!;
+        var got = Write(ex);
+        Assert.True(got.fatal, $"{t.Name}: {got.kind}");
+        Assert.DoesNotContain(got.kind, new[] { "conflict", "not_found", "bad_request", "operation_failed" });
+    }
+
+    // A crash in words no list knows: the second look finds the service
+    // gone. Asked even when nothing in the failure says channel.
+    [Fact]
+    public void AnUnknownWordingStillLooksAtTheServiceTwice()
+    {
+        var looks = new Queue<int[]?>(new[] { Up, Array.Empty<int>() });
+        var settled = 0;
+        var got = Write(new OperationFailedException("Something nobody has seen."), () => looks.Dequeue(), () => settled++);
+        Assert.Equal(("sdk_service_stopped", true), (got.kind, got.fatal));
+        Assert.Equal(1, settled);
+    }
+
+    // The SDK's own refusal, the service up at both looks, keeps its kind.
+    [Fact]
+    public void AnSdkRefusalInAWriteStaysARefusal()
+    {
+        var settled = 0;
+        var got = Write(new OperationFailedException("RxE_INVALID_START_STATE - Invalid start state."), settle: () => settled++);
+        Assert.Equal(("operation_failed", false, 409), (got.kind, got.fatal, got.status));
+        Assert.Equal(1, settled);
+        Assert.Equal(("operation_not_performed", true), (Write(new OperationNotPerformedException("x")).kind, Write(new OperationNotPerformedException("x")).fatal));
+    }
+
+    [Theory]
+    [InlineData("Error reading next message. HttpIOException: The response ended prematurely.")]
+    [InlineData("incomplete MESSAGE received")]
+    public void HttpStreamWordsAreTheChannel(string m) =>
+        Assert.Equal("sdk_aborted", Write(new OperationFailedException(m)).kind);
+
+    // A transport class by what it derives from, anywhere in the chain,
+    // the later inners of an AggregateException included.
+    [Fact]
+    public void TransportClassesAreFoundByTheirBases()
+    {
+        Assert.Equal("sdk_aborted", Write(new OperationFailedException("x", new EndOfStreamException("eof"))).kind);
+        var agg = new AggregateException(new Exception("first"), new RpcException("second"));
+        Assert.Equal("sdk_aborted", Write(new OperationFailedException("x", agg)).kind);
+        // Not a missing file under the SDK's refusal.
+        Assert.Equal("operation_failed", Write(new OperationFailedException("x", new FileNotFoundException("gone"))).kind);
+    }
+
+    // Any process that held the project gone, even if another remains.
+    [Fact]
+    public void AnyLostServerProcessIsTheServiceDown() =>
+        Assert.NotNull(SdkFault.ServiceDown(new[] { 1, 2 }, new[] { 2, 3 }));
+}
+
 // Program.cs links the SDK and cannot be compiled here: its wiring of
 // SdkFault is pinned as text, like EndpointGuardTests does.
 public class SdkFaultWiringTests
@@ -175,9 +250,25 @@ public class SdkFaultWiringTests
         var byClass = fail.IndexOf("ex switch", StringComparison.Ordinal);
         Assert.True(decide >= 0 && byClass > decide, "Fail must call SdkFault.Decide before `ex switch`");
         Assert.Contains("fatal = true", fail[decide..byClass]);
-        // Reviewed forms: only logixd's own refusals skip the question.
+        // Reviewed forms: only logixd's own refusals, by exact class, skip
+        // the question.
         Assert.Contains("\n    if (!ours && SdkFault.Decide(chain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids,", fail);
-        Assert.Contains("var ours = ex is CommPathRefusedException or ArgumentException or FileNotFoundException or InvalidOperationException;", fail);
+        Assert.Contains("var ours = ex is CommPathRefusedException or ArgumentException\n" +
+            "        || ex.GetType() == typeof(FileNotFoundException) || ex.GetType() == typeof(InvalidOperationException);", fail);
+        // A write's failure is judged by its origin, first.
+        var write = fail.IndexOf("if (ex is ControllerWriteFault { InnerException: { } inner })", StringComparison.Ordinal);
+        Assert.True(write >= 0 && write < decide, "Fail must judge a ControllerWriteFault first");
+        Assert.Contains("SdkFault.WriteFault(wchain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids, () => Thread.Sleep(1500));", fail);
+        Assert.Contains("fatal = w.fatal", fail);
+    }
+
+    // Whatever escapes a controller write is wrapped, never rethrown bare.
+    [Fact]
+    public void AControllerWriteWrapsWhatEscapesIt()
+    {
+        var body = Body(Program(), "async Task<object?> ControllerWrite(");
+        Assert.Contains("throw new ControllerWriteFault(what, ex);", body);
+        Assert.DoesNotContain("throw;", body);
     }
 
     // A session's failure is judged against the LdSdkServer that opened

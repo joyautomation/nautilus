@@ -236,8 +236,25 @@ static IResult Ok(object? data, CollectingLogger? log) =>
 // null for a call with no session, which uses the PIDs when it began.
 static IResult Fail(Exception ex, CollectingLogger? log, int[]? before = null)
 {
+    // A controller write is judged by where it failed, not by the class
+    // (SdkFault.WriteFault): the service asked twice, and only the SDK's
+    // refusal classes keep their kind.
+    if (ex is ControllerWriteFault { InnerException: { } inner })
+    {
+        var wchain = SdkFault.Chain(inner);
+        var w = SdkFault.WriteFault(wchain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids, () => Thread.Sleep(1500));
+        return Results.Json(new
+        {
+            ok = false,
+            error = new { kind = w.kind, message = w.message, type = inner.GetType().Name, fatal = w.fatal, chain = wchain },
+            events = log?.Drain(),
+        }, statusCode: w.status);
+    }
     var chain = SdkFault.Chain(ex);
-    var ours = ex is CommPathRefusedException or ArgumentException or FileNotFoundException or InvalidOperationException;
+    // logixd's own refusals, by exact class: a subclass (ObjectDisposed is
+    // an InvalidOperation) is not one of ours.
+    var ours = ex is CommPathRefusedException or ArgumentException
+        || ex.GetType() == typeof(FileNotFoundException) || ex.GetType() == typeof(InvalidOperationException);
     if (!ours && SdkFault.Decide(chain, before ?? SdkFault.CallPids.Value, SdkFault.ServerPids,
             () => Thread.Sleep(1500)) is { } down)
         return Results.Json(new
@@ -328,7 +345,8 @@ async Task<object?> ControllerWrite(string what, Session s, CancellationToken ca
             foreach (var e in s.Log.Peek().Where(e => e.Kind != "progress"))
                 app.Logger.LogWarning("controller write {What} on session {Session}: {Kind} [{Source}] {Message}",
                     what, s.Id, e.Kind, e.Source, e.Message);
-        throw;
+        // Wrapped, so Fail judges it as a write whatever its class.
+        throw new ControllerWriteFault(what, ex);
     }
 }
 

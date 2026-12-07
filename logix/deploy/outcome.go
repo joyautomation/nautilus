@@ -82,28 +82,49 @@ func unsettled(err error) bool {
 	if e.Fatal {
 		return e.Kind != "unauthorized"
 	}
+	msg := strings.ToLower(e.Message)
 	for _, t := range brokenChannelTexts {
-		if strings.Contains(e.Message, t) {
+		if strings.Contains(msg, strings.ToLower(t)) {
 			return true
 		}
 	}
 	return false
 }
 
+// Unsettled says a failed call to the agent did not settle what it did:
+// for a call that writes to the controller, its outcome is unknown. For
+// the commands that write outside a deploy (`naut logix push`, `mode`,
+// `download`).
+func Unsettled(err error) bool { return unsettled(err) }
+
 // unsettledKinds are answers that never settle a call, whatever their
 // fatal flag says.
 var unsettledKinds = map[string]bool{
 	"unreachable": true, "bad_reply": true,
 	"sdk_service_stopped": true, "sdk_aborted": true,
+	// ok:false with no error object (the client names it): not an answer.
+	"unknown": true,
 }
 
-// brokenChannelTexts are the SDK's words for a channel to its service
-// that broke (its client, and the 2026-12-06 crash on Echo), as an older
-// logixd passed them on in a non-fatal answer.
+// brokenChannelTexts are the words for a channel to the SDK service
+// that broke (the SDK's client, the 2026-12-06 crash on Echo, .NET's
+// HTTP/2 and gRPC), as an older logixd passed them on in a non-fatal
+// answer. Matched case ignored. tools/logixd/SdkFault.cs keeps the same
+// list (TransportTexts).
 var brokenChannelTexts = []string{
 	"The request was aborted",
 	"Could not reach LdSdkService",
 	"Unable to complete connection to LdSdkService",
+	"Error starting gRPC call",
+	"Error reading next message",
+	"The response ended prematurely",
+	"Incomplete message",
+	`StatusCode="Unavailable"`,
+	`StatusCode="Cancelled"`,
+	`StatusCode="Internal"`,
+	`StatusCode="Unknown"`,
+	`StatusCode="DeadlineExceeded"`,
+	`StatusCode="Aborted"`,
 }
 
 // modeUnread sets the report's ModeWarning when the mode read after the

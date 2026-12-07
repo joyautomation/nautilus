@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
@@ -577,7 +578,15 @@ func runLogixPush(args []string) int {
 	res, evs, err := s.ImportRungs(ctx, xpath, uint32(*at), uint32(*replace), rungRel, opt)
 	printEvents(evs)
 	if err != nil {
-		return reportErr("push", err)
+		code := reportErr("push", err)
+		// Online, an import the agent did not settle may have reached the
+		// controller (#1759): in doubt, never "did not take".
+		if *commPath != "" && deploy.Unsettled(err) {
+			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the controller at %s may hold the rungs, in part or in whole, in %s/%s.\n"+
+				"Check what it runs before anything else: `naut logix drift --logic --comm-path ... <project.L5X>` compares\n"+
+				"it with a project and changes nothing.\n", *commPath, *program, *routine)
+		}
+		return code
 	}
 	fmt.Printf("imported rungs at %d (replacing %d) in %s/%s — %s, %s\n",
 		res.InsertPosition, res.ReplaceCount, *program, *routine, res.OnlineOption,
@@ -678,8 +687,9 @@ func runLogixDownload(args []string) int {
 	printEvents(evs)
 	if err != nil {
 		// A plain download to a controller in Run: the SDK refused it
-		// before it began, and nothing changed.
-		if !*programMode && strings.Contains(err.Error(), "RxE_INVALID_START_STATE") {
+		// before it began, and nothing changed. The kind first: an answer
+		// that the SDK service died is in doubt whatever it quotes.
+		if !*programMode && !deploy.Unsettled(err) && strings.Contains(err.Error(), "RxE_INVALID_START_STATE") {
 			return reportErr("download", err)
 		}
 		// Anything else may follow a partial download, or the switch to
@@ -1016,7 +1026,12 @@ func runLogixMode(args []string) int {
 	}
 	after, err := s.SetMode(ctx, want)
 	if err != nil {
-		return reportErr("mode", err)
+		code := reportErr("mode", err)
+		if deploy.Unsettled(err) { // #1759
+			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the controller at %s may have changed to %s, or be changing.\n"+
+				"Read its mode before anything else: `naut logix mode --comm-path ...` changes nothing.\n", *commPath, want)
+		}
+		return code
 	}
 	fmt.Printf("%s: %s → %s\n", *commPath, mode, after)
 	return 0

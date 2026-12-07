@@ -870,7 +870,9 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 		err = withEvents("download", err, evs)
 		// A plain download to a controller in Run: the SDK refused it
 		// before it began, and nothing changed.
-		if !o.ProgramMode && invalidStartState(err) {
+		// The kind first: an answer that the service died may quote the
+		// refusal's code and still be in doubt.
+		if !o.ProgramMode && !unsettled(err) && invalidStartState(err) {
 			return done(&StartStateError{Mode: rep.ModeBefore, Raw: err})
 		}
 		// Any other failure may follow a partial download, or the switch
