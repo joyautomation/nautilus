@@ -15,6 +15,7 @@ import (
 func FAT(p Project) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# FAT procedure: %s\n\n", p.Name)
+	b.WriteString("In the test steps, the Do column sets inputs by simulation or by force on the test bench.\n\n")
 	cites := map[string][]Test{}
 	for _, t := range p.Tests {
 		for _, id := range reqs.Cited(t.Name) {

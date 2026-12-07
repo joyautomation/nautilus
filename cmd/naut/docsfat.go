@@ -32,12 +32,21 @@ type rawStep struct {
 	Unshelve any            `yaml:"unshelve"`
 	Force    map[string]any `yaml:"force"`
 	Unforce  any            `yaml:"unforce"`
+
+	Substitute     any            `yaml:"substitute"`
+	Restore        any            `yaml:"restore"`
+	AckSubstitutes any            `yaml:"ack-substitutes"`
+	Plant          map[string]any `yaml:"plant"`
+
+	// A step that is a group of steps, repeated as a whole; on a test,
+	// its steps.
+	Repeat *int      `yaml:"repeat"`
+	Steps  []rawStep `yaml:"steps"`
 }
 
 type rawTest struct {
 	Name    string `yaml:"name"`
 	rawStep `yaml:",inline"`
-	Steps   []rawStep `yaml:"steps"`
 }
 
 type rawSuite struct {
@@ -68,25 +77,49 @@ func docsTests(fsys fs.FS, today time.Time) ([]docs.Test, error) {
 		}
 		for i, t := range s.Tests {
 			dt := docs.Test{Name: t.Name, File: path, Skipped: s.Skipped(t, today)}
-			if i < len(rs.Tests) {
-				dt.Steps = wordSteps(rs.Tests[i])
+			// A step sheet under the wrong test would tell a witness the
+			// wrong thing, so the two reads must agree test by test.
+			if err := linesUp(path, i, t.Name, len(s.Tests), rs.Tests); err != nil {
+				return nil, err
 			}
+			dt.Steps = wordSteps(rs.Tests[i].rawStep)
 			out = append(out, dt)
 		}
 	}
 	return out, nil
 }
 
-// wordSteps turns a test into steps. A test's own given:/time/expect: (the
-// one-step shorthand) comes first, then its steps.
-func wordSteps(t rawTest) []docs.Step {
+// linesUp holds the loaded test i to the raw read of the same file: the same
+// count, the same name at the same place.
+func linesUp(path string, i int, name string, n int, raw []rawTest) error {
+	if len(raw) != n || raw[i].Name != name {
+		return fmt.Errorf("%s: test %d (%q) does not line up with the file read as data: the FAT steps would land under the wrong test", path, i+1, name)
+	}
+	return nil
+}
+
+// wordSteps turns a test (or a group) into steps. Its own given:/time/
+// expect: (the one-step shorthand) comes first, then its steps in order. A
+// repeated group is announced, then its steps follow once.
+func wordSteps(t rawStep) []docs.Step {
 	var out []docs.Step
-	if s, ok := wordStep(t.rawStep); ok {
+	if s, ok := wordStep(t); ok {
 		out = append(out, s)
 	}
-	for _, s := range t.Steps {
-		w, _ := wordStep(s)
-		out = append(out, w)
+	for _, c := range t.Steps {
+		if len(c.Steps) == 0 {
+			w, _ := wordStep(c)
+			if c.Repeat != nil {
+				w.Do = append(w.Do, fmt.Sprintf("repeat this step %d times", *c.Repeat))
+			}
+			out = append(out, w)
+			continue
+		}
+		kids := wordSteps(c)
+		if c.Repeat != nil {
+			out = append(out, docs.Step{Do: []string{fmt.Sprintf("repeat the next %d steps %d times", len(kids), *c.Repeat)}})
+		}
+		out = append(out, kids...)
 	}
 	return out
 }
@@ -110,6 +143,18 @@ func wordStep(s rawStep) (docs.Step, bool) {
 			w.Do = append(w.Do, op.verb+" "+valueText(op.v))
 		}
 	}
+	for _, k := range docKeys(s.Plant) {
+		w.Do = append(w.Do, fmt.Sprintf("set plant value %s to %s", k, valueText(s.Plant[k])))
+	}
+	if s.Substitute != nil {
+		w.Do = append(w.Do, "substitute "+valueText(s.Substitute))
+	}
+	if s.Restore != nil {
+		w.Do = append(w.Do, "restore substituted: "+valueText(s.Restore))
+	}
+	if s.AckSubstitutes != nil {
+		w.Do = append(w.Do, "acknowledge substitutes: "+valueText(s.AckSubstitutes))
+	}
 	switch {
 	case s.Advance != nil:
 		w.Do = append(w.Do, "wait "+valueText(s.Advance))
@@ -126,6 +171,9 @@ func wordStep(s rawStep) (docs.Step, bool) {
 	w.Expect = append(w.Expect, expectText("throughout: ", s.Always)...)
 	if s.Alarms != nil {
 		w.Expect = append(w.Expect, "alarms "+valueText(s.Alarms))
+	}
+	if s.Repeat != nil && len(s.Steps) == 0 && len(w.Do)+len(w.Expect) == 0 {
+		w.Do = append(w.Do, fmt.Sprintf("repeat %d times", *s.Repeat))
 	}
 	return w, len(w.Do)+len(w.Expect) > 0
 }

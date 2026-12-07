@@ -1,5 +1,7 @@
 # FAT procedure: lift-station
 
+In the test steps, the Do column sets inputs by simulation or by force on the test bench.
+
 ## Requirements
 
 ### Trace

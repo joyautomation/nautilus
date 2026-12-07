@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"github.com/joyautomation/nautilus/acceptance"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -116,7 +119,7 @@ func TestDocsFATLiftStationGolden(t *testing.T) {
 func TestDocsFATWordsEveryStepShape(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"nautilus.yaml": "name: w\nrequirements: requirements.yaml\ntags:\n  - { name: A, role: state, init: 0.0 }\n  - { name: B, role: state, init: false }\n",
+		"nautilus.yaml":     "name: w\nrequirements: requirements.yaml\ntags:\n  - { name: A, role: state, init: 0.0 }\n  - { name: B, role: state, init: false }\n",
 		"requirements.yaml": "requirements:\n  - { id: R1, title: One, text: One thing. }\n",
 		"w_test.yaml": `tests:
   - name: R1 shorthand
@@ -165,5 +168,104 @@ func TestDocsFATRefusesABrokenSuite(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := docsMain([]string{"--project", dir, "fat"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "b_test.yaml does not load") {
 		t.Errorf("exit %d, %q", code, errb.String())
+	}
+}
+
+func TestDocsFATLinesUpByName(t *testing.T) {
+	raw := []rawTest{{Name: "a"}, {Name: "b"}}
+	if err := linesUp("x_test.yaml", 1, "b", 2, raw); err != nil {
+		t.Errorf("matching: %v", err)
+	}
+	if err := linesUp("x_test.yaml", 1, "c", 2, raw); err == nil || !strings.Contains(err.Error(), "wrong test") {
+		t.Errorf("a name mismatch must stop the render: %v", err)
+	}
+	if err := linesUp("x_test.yaml", 0, "a", 3, raw); err == nil {
+		t.Error("a count mismatch must stop the render")
+	}
+}
+
+// Every key the acceptance grammar gives a step, or a test as a one-step
+// shorthand, is worded in the sheet. A key added to acceptance without
+// wording it here fails this test, instead of silently vanishing from a
+// customer's FAT sheet.
+func TestDocsFATWordsEveryAcceptanceKey(t *testing.T) {
+	sample := map[string]string{
+		"given": "{A: 1}", "scans": "2", "advance": "1s", "until": "1s", "hold": "1s\nuntil: 1s",
+		"expect": "{A: 1}", "always": "{A: 1}", "alarms": "{A: active}", "ack": "A", "shelve": "A",
+		"unshelve": "A", "force": "{A: 1}", "unforce": "all", "substitute": "{tag: A, value: 1}",
+		"restore": "all", "ack-substitutes": "all", "plant": "{A: 1}", "repeat": "3",
+		"steps": "[{expect: {A: 1}}]",
+	}
+	testOnly := map[string]bool{"name": true, "suspend": true, "tolerance": true, "skip": true, "skip-until": true}
+	keys := func(v any, skip map[string]bool) []string {
+		var out []string
+		rt := reflect.TypeOf(v)
+		for i := 0; i < rt.NumField(); i++ {
+			tag := strings.Split(rt.Field(i).Tag.Get("yaml"), ",")[0]
+			if tag != "" && tag != "-" && !skip[tag] {
+				out = append(out, tag)
+			}
+		}
+		return out
+	}
+	seen := map[string]bool{}
+	for _, k := range append(keys(acceptance.Step{}, nil), keys(acceptance.Test{}, testOnly)...) {
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		v, ok := sample[k]
+		if !ok {
+			t.Errorf("acceptance has the key %q: add a sample here and word it in docsfat.go", k)
+			continue
+		}
+		var r rawStep
+		if err := yaml.Unmarshal([]byte(k+": "+v+"\n"), &r); err != nil {
+			t.Errorf("%s: %v", k, err)
+			continue
+		}
+		steps := wordSteps(rawStep{Steps: []rawStep{r}})
+		var words int
+		for _, s := range steps {
+			words += len(s.Do) + len(s.Expect)
+		}
+		if words == 0 {
+			t.Errorf("the key %q is not worded in the FAT sheet", k)
+		}
+	}
+}
+
+// A group of steps and a repeat are worded, in order.
+func TestDocsFATWordsGroupsAndRepeats(t *testing.T) {
+	var r rawStep
+	src := "steps:\n  - { given: {A: 1}, advance: 1s, expect: {B: true}, repeat: 2 }\n  - repeat: 3\n    steps:\n      - { advance: 1s }\n      - { expect: {B: false} }\n"
+	if err := yaml.Unmarshal([]byte(src), &r); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range wordSteps(r) {
+		got = append(got, strings.Join(s.Do, "; ")+" => "+strings.Join(s.Expect, "; "))
+	}
+	want := []string{
+		"set A to 1; wait 1s; repeat this step 2 times => B is true",
+		"repeat the next 2 steps 3 times => ",
+		"wait 1s => ",
+		" => B is false",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestDocsFATWordsPlantAndSubstitutes(t *testing.T) {
+	var r rawStep
+	src := "plant: {Pump_Plug: true}\nsubstitute: {tag: A, value: 1, for: 5m}\nrestore: all\nack-substitutes: [A]\n"
+	if err := yaml.Unmarshal([]byte(src), &r); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := wordStep(r)
+	want := "set plant value Pump_Plug to true; substitute {for: 5m, tag: A, value: 1}; restore substituted: all; acknowledge substitutes: [A]"
+	if got := strings.Join(s.Do, "; "); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
