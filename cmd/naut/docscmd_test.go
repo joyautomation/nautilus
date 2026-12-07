@@ -152,3 +152,18 @@ func TestDocsFATWordsEveryStepShape(t *testing.T) {
 		}
 	}
 }
+
+// A suite that does not load stops the FAT procedure: one without its tests
+// would read as requirements nothing checks.
+func TestDocsFATRefusesABrokenSuite(t *testing.T) {
+	dir := t.TempDir()
+	for n, c := range map[string]string{"nautilus.yaml": "name: b\n", "b_test.yaml": "tests:\n  - name: x\n    bogus-key: 1\n"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := docsMain([]string{"--project", dir, "fat"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "b_test.yaml does not load") {
+		t.Errorf("exit %d, %q", code, errb.String())
+	}
+}
