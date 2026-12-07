@@ -963,9 +963,19 @@ func contractSoftwarePrunePrefix(t *testing.T, start Starter) {
 		!strings.Contains(err.Error(), "Nothing was imported") {
 		t.Fatalf("a prune over objects without the prefix: %v", err)
 	}
+	// still reads the group by an import that declares and prunes nothing,
+	// so what a refused call deleted would show missing.
+	still := func(after string) {
+		t.Helper()
+		r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}})
+		if err != nil || blockNames(r.Blocks) != all {
+			t.Fatalf("after %s: %s %v, want %s", after, blockNames(r.Blocks), err, all)
+		}
+	}
+	still("the refused prefixed prune")
 	r, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: theirs, OBs: custOB, Prune: true, PrunePrefix: "naut_"})
-	if err != nil || blockNames(r.Blocks) != all {
-		t.Fatalf("declared ones are kept: %s %v", blockNames(r.Blocks), err)
+	if err != nil || blockNames(r.Blocks) != all || obSteps(r.OBs) != "CustCycle kept now OB32, cyclic interrupt, 100 ms" {
+		t.Fatalf("declared ones are kept: %s %s %v", blockNames(r.Blocks), obSteps(r.OBs), err)
 	}
 	// No prefix (an older or other caller): refused, nothing imported,
 	// nothing deleted, the session still usable.
@@ -976,10 +986,7 @@ func contractSoftwarePrunePrefix(t *testing.T, start Starter) {
 			t.Fatalf("a prune with prefix %q: %v, want bad_request naming prunePrefix", prefix, err)
 		}
 	}
-	r, err = s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: theirs, OBs: custOB})
-	if err != nil || blockNames(r.Blocks) != all {
-		t.Fatalf("after the refusals: %s %v, want %s", blockNames(r.Blocks), err, all)
-	}
+	still("the prunes with no prefix")
 	if _, err := s.Save(ctx, false); err != nil {
 		t.Fatalf("a save after the refusals: %v", err)
 	}
