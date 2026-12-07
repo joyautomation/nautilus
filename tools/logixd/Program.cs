@@ -624,9 +624,20 @@ app.MapPost("/v1/sessions/{id}/partial-import", async (string id, PartialImportR
         // Documented offline-only, but that documentation was wrong once
         // about online imports (logix-sdk-api.md §9): on a session that is
         // online, treat it as a controller write like the other two.
-        if (await NotOffline(s, ct)) await GuardController(s, ControllerAccess.Write, ct);
-        await s.Project.PartialImportFromXmlFileAsync(req.XPath, Resolve(req.File), collision, req.ContinueOnErrors, ct);
-        return new { xpath = req.XPath, file = req.File, collision = collision.ToString() };
+        var file = Resolve(req.File);
+        var online = await NotOffline(s, ct);
+        if (online) await GuardController(s, ControllerAccess.Write, ct);
+        var result = new { xpath = req.XPath, file = req.File, collision = collision.ToString() };
+        // Online it is a write: it runs to its end and a failure is judged
+        // as one (ControllerWriteFault, #1759).
+        if (online)
+            return await ControllerWrite("partial-import", s, ct, async w =>
+            {
+                await s.Project.PartialImportFromXmlFileAsync(req.XPath, file, collision, req.ContinueOnErrors, w);
+                return result;
+            });
+        await s.Project.PartialImportFromXmlFileAsync(req.XPath, file, collision, req.ContinueOnErrors, ct);
+        return result;
     }, ct));
 
 // ONLINE-CAPABLE. This and import-rungs are the two calls that can change a
