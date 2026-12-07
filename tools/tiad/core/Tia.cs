@@ -276,9 +276,8 @@ namespace Tiad
         // source marked DataTypes into the PLC data types' user group of the
         // same name (made when it is not there); with prune, it deletes the
         // blocks in the group that no source produced, and with pruneTypes
-        // then the data types too (the agent sets it only when the caller
-        // sent prunePrefix: an older caller's prune never deletes data
-        // types). It fails (TiaException) when TIA hands back an object
+        // then the data types too (the agent sets it with prune: it refuses
+        // a prune without prunePrefix, Ownership.PruneRefused). It fails (TiaException) when TIA hands back an object
         // that is not a block in the block group or a data type in the data
         // types' group: TIA replaces a same-named object where it sits. The
         // agent checks first (Ownership), with Blocks and Types, and the

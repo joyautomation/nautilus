@@ -1461,8 +1461,9 @@ namespace Tiad.Openness
                     {
                         if (!made.Contains(b.Name)) b.Delete();
                     }
-                    // Data types only when the agent says so (pruneTypes): an
-                    // older caller's prune never deletes them.
+                    // Data types when the agent says so (pruneTypes): it does
+                    // with every prune, a prune without prunePrefix being
+                    // refused first (Ownership.PruneRefused).
                     if (pruneTypes && tg != null)
                     {
                         foreach (PlcType t in new List<PlcType>(tg.Types))

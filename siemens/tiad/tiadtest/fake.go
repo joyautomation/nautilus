@@ -1605,9 +1605,9 @@ func (f *Fake) software(r *http.Request) (any, *failure) {
 		madeNow[strings.ToLower(b.Name)] = true
 	}
 	for _, b := range s.blocks {
-		// Prune deletes only in the import's group, data types only with
-		// prunePrefix (the agent's pruneTypes).
-		if req.Prune && owned(s.groups[strings.ToLower(b.Name)], req.Group) && (b.Kind != "UDT" || req.PrunePrefix != "") {
+		// Prune deletes only in the import's group, blocks and data types
+		// (a prune always carries prunePrefix: pruneRefused).
+		if req.Prune && owned(s.groups[strings.ToLower(b.Name)], req.Group) {
 			if !madeNow[strings.ToLower(b.Name)] {
 				delete(s.obInfo, strings.ToLower(b.Name))
 			}

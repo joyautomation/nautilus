@@ -345,11 +345,13 @@ namespace Tiad
         // not write: with prefix set, every block or data type in group
         // (its own tree's group of that name, and their user groups) that
         // no source declares must carry the prefix, any case. A customer's
-        // object put in the group is named and nothing is imported. An
-        // empty prefix keeps the prune as it was (an older caller).
+        // object put in the group is named and nothing is imported. A
+        // prune with no prefix (empty, or only white space) is refused
+        // (#1586): it would delete every block in the group that no source
+        // declares, a customer's included.
         public static TiadException PruneRefused(List<ProjectBlock> objects, List<Declared> declared, string group, string prefix)
         {
-            if (prefix == "") return null;
+            if (prefix == null || prefix.Trim() == "") return NoPrefix(group);
             var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in declared) named.Add(d.Name);
             var not = new List<string>();
@@ -363,6 +365,13 @@ namespace Tiad
             not.Sort(StringComparer.Ordinal);
             return new TiadException(409, Kinds.ForeignBlock,
                 string.Join("; ", not.ToArray()) + ": not named with the prefix \"" + prefix + "\", so not nautilus's, and the prune would delete it. Nothing was imported. Move it out of group \"" + group + "\" in the project, deploy into another group, or deploy with the block prefix that made it");
+        }
+
+        // NoPrefix is the 400 for a prune that sent no prunePrefix.
+        public static TiadException NoPrefix(string group)
+        {
+            return new TiadException(400, Kinds.BadRequest, "prune needs prunePrefix, the block prefix nautilus names its blocks with: without it the prune would delete every block in group " +
+                Json.Quote(group) + " that no source declares, a customer's included. Nothing was imported");
         }
 
         // GroupRefused refuses a group name with a path separator: a group

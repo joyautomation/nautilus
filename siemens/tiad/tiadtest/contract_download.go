@@ -141,7 +141,7 @@ func compiledBenchWith(t *testing.T, start Starter, cfg Config) (Target, *tiad.S
 	if _, err := c.PutFile(ctx, "src/Main.scl", []byte(programSCL)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true}); err != nil {
+	if _, err := s.Software(ctx, tiad.SoftwareRequest{Group: "nautilus", Sources: []string{"src/Main.scl"}, Prune: true, PrunePrefix: "naut_"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Compile(ctx, true, true); err != nil {
