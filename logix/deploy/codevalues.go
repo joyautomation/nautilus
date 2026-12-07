@@ -48,6 +48,7 @@ func codeValueDiffs(want []writer.CodeValue, have *l5x.File) []string {
 			tags["aoi:"+strings.ToLower(a.Name)+"/"+strings.ToLower(t.Name)] = t
 		}
 	}
+	types := newTypeRes(have)
 	var out []string
 	for _, v := range want {
 		key := tagKey(v.Scope, v.Tag)
@@ -66,7 +67,7 @@ func codeValueDiffs(want []writer.CodeValue, have *l5x.File) []string {
 			where = "in the controller's definition"
 		}
 		if v.Kind == writer.SettingKind {
-			if d := settingDiff(label, v, t); d != "" {
+			if d := settingDiff(label, v, t, types); d != "" {
 				out = append(out, d)
 			}
 			continue

@@ -11,6 +11,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // An FBD program's download (fbddownload.go): built on a copy of the
@@ -668,6 +669,81 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 					t.Errorf("plan lacks %q", sc.plan)
 				}
 			})
+		}
+	}
+}
+
+// A plan made NOT CHECKED, confirmed on a run that reads the change
+// counters, is refused with its own message, not the generic "the
+// controller changed".
+func TestFBDDownloadUncheckedPlanNeverConfirmsACheckedRun(t *testing.T) {
+	f1, c1 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	o1 := Options{Client: c1, Target: fbdTarget(), Mode: BuildOnly}
+	echoSignal(f1, &o1, true)
+	r1, err := Run(context.Background(), fbdPT2to5, o1)
+	if err != nil || r1.Plan == nil || r1.Plan.Unchecked == "" {
+		t.Fatalf("unchecked plan: %v %+v", err, r1.Plan)
+	}
+	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
+	f2.fbdOverwrite = true
+	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
+	echoSignal(f2, &o2, false)
+	_, err = Run(context.Background(), fbdPT2to5, o2)
+	var ue *PlanUncheckedError
+	var pe *PlanChangedError
+	if !errors.As(err, &ue) || errors.As(err, &pe) || !strings.Contains(err.Error(), "confirmed as NOT CHECKED") {
+		t.Fatalf("err = %v, want the unchecked plan refused by its own message", err)
+	}
+	if calledFBD(f2, "/download") || len(f2.modeSets) > 0 {
+		t.Errorf("sent on an unchecked plan: %v", f2.calls)
+	}
+}
+
+// An LREAL compares as the 64-bit float it is: a value that differs only
+// beyond float32 precision is a change. A REAL still compares as float32.
+func TestSameValueComparesAnLREALAsFloat64(t *testing.T) {
+	r := newTypeRes(&l5x.File{Controller: &l5x.Controller{DataTypes: []*l5x.DataType{
+		{Name: "Pair", Members: []l5x.Member{{Name: "D", DataType: "LREAL"}, {Name: "F", DataType: "REAL"}}},
+	}}})
+	a, b := 1.0, 1.0+1e-12
+	if !sameValueT(a, b, "REAL", r) {
+		t.Error("REAL: a difference beyond float32 must still match")
+	}
+	if sameValueT(a, b, "LREAL", r) {
+		t.Error("LREAL: a difference beyond float32 must be a mismatch")
+	}
+	if !sameValueT(a, a, "LREAL", r) || !sameValueT(math.NaN(), math.NaN(), "LREAL", r) {
+		t.Error("LREAL: equal values (and two NaNs) match")
+	}
+	// A structure member and an array element take the declared type.
+	x := map[string]any{"D": a, "F": a}
+	if sameValueT(x, map[string]any{"D": b, "F": a}, "Pair", r) {
+		t.Error("Pair.D (LREAL) differs beyond float32: mismatch")
+	}
+	if !sameValueT(x, map[string]any{"D": a, "F": b}, "Pair", r) {
+		t.Error("Pair.F (REAL) differs only beyond float32: match")
+	}
+	if sameValueT([]any{a}, []any{b}, "LREAL", r) {
+		t.Error("an LREAL array element compares as float64")
+	}
+}
+
+// The post-download settings check reads a member's type from the
+// declared data type: an LREAL setting differing beyond float32 is
+// reported, a REAL one is not.
+func TestSettingDiffComparesAnLREALMemberAsFloat64(t *testing.T) {
+	r := newTypeRes(&l5x.File{Controller: &l5x.Controller{DataTypes: []*l5x.DataType{
+		{Name: "Dbl", Members: []l5x.Member{{Name: "SP", DataType: "LREAL"}}},
+		{Name: "Sgl", Members: []l5x.Member{{Name: "SP", DataType: "REAL"}}},
+	}}})
+	v := writer.CodeValue{Member: "SP", Value: "1.0", Pin: "SP"}
+	for _, c := range []struct {
+		typ  string
+		want bool // a difference is reported
+	}{{"Dbl", true}, {"Sgl", false}} {
+		t1 := &l5x.Tag{Name: "T", DataType: c.typ, Value: map[string]any{"SP": 1.0 + 1e-12}}
+		if got := settingDiff("T", v, t1, r) != ""; got != c.want {
+			t.Errorf("%s: difference reported = %v, want %v", c.typ, got, c.want)
 		}
 	}
 }

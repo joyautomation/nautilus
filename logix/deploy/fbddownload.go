@@ -603,6 +603,7 @@ func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) erro
 	if err != nil {
 		return err
 	}
+	types := newTypeRes(before, after)
 	keys := sortedKeys(bt, at)
 	for _, k := range keys {
 		b, a := bt[k], at[k]
@@ -626,7 +627,7 @@ func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) erro
 		if d.sent[k] && sentTags[k] != nil {
 			wantV, wantP = sentTags[k].Value, sp[k]
 		}
-		if !sameValue(wantV, a.Value) {
+		if !sameValueT(wantV, a.Value, b.DataType, types) {
 			diffs = append(diffs, fmt.Sprintf("tag %s: its data changed (%s)", tagName(b), valueDiff(wantV, a.Value)))
 		} else if !sameWords(wantP, ap[k]) {
 			diffs = append(diffs, fmt.Sprintf("tag %s: its packed data changed (%s → %s)", tagName(b), wantP, ap[k]))
@@ -734,7 +735,12 @@ func sameWords(a, b string) bool {
 }
 
 // sameValue compares two decoded Decorated values, numbers by value.
-func sameValue(a, b any) bool {
+func sameValue(a, b any) bool { return sameValueT(a, b, "", nil) }
+
+// sameValueT is sameValue for a value of the declared type typ (a decoded
+// value carries none): an LREAL compares as the 64-bit float it is, a
+// structure's or Add-On Instruction's member by the type r finds for it.
+func sameValueT(a, b any, typ string, r *typeRes) bool {
 	switch x := a.(type) {
 	case map[string]any:
 		y, ok := b.(map[string]any)
@@ -743,7 +749,7 @@ func sameValue(a, b any) bool {
 		}
 		for k, v := range x {
 			w, ok := y[k]
-			if !ok || !sameValue(v, w) {
+			if !ok || !sameValueT(v, w, r.member(typ, k), r) {
 				return false
 			}
 		}
@@ -754,20 +760,79 @@ func sameValue(a, b any) bool {
 			return false
 		}
 		for i := range x {
-			if !sameValue(x[i], y[i]) {
+			if !sameValueT(x[i], y[i], typ, r) {
 				return false
 			}
 		}
 		return true
 	}
-	return sameScalar(a, b)
+	return sameScalarT(a, b, strings.EqualFold(typ, "LREAL"))
+}
+
+// typeRes finds the declared type of a structure's member from the
+// data types and Add-On Instructions of the exports it is built from.
+type typeRes struct {
+	dts  map[string]*l5x.DataType
+	aois map[string]*l5x.AddOnInstruction
+}
+
+func newTypeRes(files ...*l5x.File) *typeRes {
+	r := &typeRes{dts: map[string]*l5x.DataType{}, aois: map[string]*l5x.AddOnInstruction{}}
+	for _, f := range files {
+		if f == nil || f.Controller == nil {
+			continue
+		}
+		for _, d := range f.Controller.DataTypes {
+			r.dts[strings.ToLower(d.Name)] = d
+		}
+		for _, a := range f.Controller.AOIs {
+			r.aois[strings.ToLower(a.Name)] = a
+		}
+	}
+	return r
+}
+
+// member is the declared type of member name of type parent, "" when
+// unknown (a nil r knows none).
+func (r *typeRes) member(parent, name string) string {
+	if r == nil {
+		return ""
+	}
+	key := strings.ToLower(parent)
+	if d := r.dts[key]; d != nil {
+		for _, m := range d.Members {
+			if strings.EqualFold(m.Name, name) {
+				return m.DataType
+			}
+		}
+	}
+	if a := r.aois[key]; a != nil {
+		for _, p := range a.Parameters {
+			if strings.EqualFold(p.Name, name) {
+				return p.DataType
+			}
+		}
+		for _, t := range a.LocalTags {
+			if strings.EqualFold(t.Name, name) {
+				return t.DataType
+			}
+		}
+	}
+	return ""
 }
 
 // sameScalar compares two decoded scalars by type: an integer (DINT,
 // INT, SINT, LINT, BOOL) exactly, a REAL as the 32-bit float the
 // controller stores (two NaNs are the same NaN-valued tag), a string
 // exactly.
-func sameScalar(a, b any) bool {
+func sameScalar(a, b any) bool { return sameScalarT(a, b, false) }
+
+// sameScalarT is sameScalar, the float as an LREAL's 64 bits when lreal.
+func sameScalarT(a, b any, lreal bool) bool {
+	same := sameReal
+	if lreal {
+		same = sameLReal
+	}
 	asInt := func(v any) (int64, bool) {
 		switch x := v.(type) {
 		case int64:
@@ -789,15 +854,15 @@ func sameScalar(a, b any) bool {
 	y, yok := b.(float64)
 	switch {
 	case xok && yok:
-		return sameReal(x, y)
+		return same(x, y)
 	case xok || yok:
 		// A REAL and an integer: one side changed type, or the export
 		// spelled a whole REAL as an integer; the stored values decide.
 		if i, ok := asInt(a); ok && yok {
-			return sameReal(float64(i), y)
+			return same(float64(i), y)
 		}
 		if i, ok := asInt(b); ok && xok {
-			return sameReal(x, float64(i))
+			return same(x, float64(i))
 		}
 		return false
 	}
@@ -818,6 +883,14 @@ func sameReal(x, y float64) bool {
 		return math.IsNaN(x) && math.IsNaN(y)
 	}
 	return float32(x) == float32(y)
+}
+
+// sameLReal compares two LREALs as the controller stores them.
+func sameLReal(x, y float64) bool {
+	if math.IsNaN(x) || math.IsNaN(y) {
+		return math.IsNaN(x) && math.IsNaN(y)
+	}
+	return x == y
 }
 
 func scalarText(v any) string {
