@@ -246,7 +246,7 @@ func failedCommand(args []string) (c problem.Command, rest []string) {
 // words its commands take after them. A report keeps only these as the
 // failed command's verbs: any other word is an argument.
 var (
-	nautCommands = wordSet(`lsp check run build deploy hmi test new agents eip logix siemens sparkplug modbus opcua
+	nautCommands = wordSet(`lsp check docs run build deploy hmi test new agents eip logix siemens sparkplug modbus opcua
 		devices iolink optommp plcnext profinet snmp redfish prometheus tags scene notes checkout io camera alarms codesys
 		pull params compose historian witness redundancy audit users auth fbd ld sfc version help report`)
 	nautSubcommands = wordSet(`add backup browse cert certs clear-duplicate commission contacts convert diag diff
