@@ -190,6 +190,16 @@ func rules(u universe) []rule {
 			why:  "the requirements file is a published language like the plant model: the manifest, the CLI and the eval read it, and it reads none of them (the plant ids, tags, alarms and tests are resolved by the CLI and handed in)",
 		},
 		{
+			from: []string{"internal/docs"},
+			to:   u.allBut("internal/plant", "internal/iolist", "internal/reqs"),
+			why:  "the rendered documents (#1705 part 5) are made from the plant, the I/O list and the requirements file, which the CLI reads and hands in; they know no manifest, runtime, alarm or test runner",
+		},
+		{
+			from: u.allBut("cmd", "internal/docs"),
+			to:   []string{"internal/docs"},
+			why:  "only the CLI renders documents (naut docs), so nothing that runs on a controller or in the playground links them",
+		},
+		{
 			from: []string{"iobind"},
 			to:   []string{"runtime", "server", "alarm", "acceptance", "internal/project", "internal/lsp", "virtdev", "cmd"},
 			why:  "iobind derives an I/O list's tags and each driver's manifest additions from resolved inputs, as devbind does; the manifest composes it, so it never reaches into the runtime side",

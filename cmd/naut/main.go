@@ -117,6 +117,8 @@ Usage:
                           row's tag, its module's driver binding, and whether
                           its fail: is enforced (-modbus <module> writes a
                           modbus_manifest.yaml).
+  naut docs io|spec   Render the I/O list or the functional spec from the
+                          project's files (Markdown; -o dir writes files).
   naut tags <cmd>     Generate a tag file from a spreadsheet export
                           (import-csv). Commit the output and compose it
                           with tag-files:.
@@ -268,6 +270,8 @@ func main() {
 		os.Exit(runCheckout(os.Args[2:]))
 	case "io":
 		os.Exit(runIO(os.Args[2:]))
+	case "docs":
+		os.Exit(runDocs(os.Args[2:]))
 	case "camera":
 		os.Exit(runCamera(os.Args[2:]))
 	case "alarms":
