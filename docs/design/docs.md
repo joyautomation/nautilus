@@ -24,5 +24,18 @@ format packages (context map), is CLI-only, and the playground never links it.
   names with priority and on-delay. Values are read from the tags and alarms,
   never typed into the requirement. The alarm table follows. Alarms are the
   manifest's own definitions; ones a rule generates are not listed yet.
-- **Next:** the FAT procedure (slice 2), HTML and the document header
-  (slice 3). Slice 1 prints the project's name only.
+- **FAT procedure (`naut docs fat`):** a trace table (each leaf requirement,
+  how it is verified, how many tests); then each leaf with its text and the
+  tests that cite it (`reqs.Cited`), as Step / Do / Expected tables with blank
+  Result, Initials and Date columns; a `verify: fat` leaf prints its `how:`
+  as a list with a blank result row; a leaf no test covers prints NOT COVERED
+  (and a blank result row), one with an `allow: REQ005` says it is covered
+  through other requirements, and a skipped test is named as not covering.
+  Then the I/O checkout sheet (`checkout.yaml`) as a table with the same blank
+  columns, and a sign-off page. The CLI words the steps from the suite files
+  (`set X to v`, `wait 2s`, `X is true`); the package only lays them out.
+  A suite that does not load is an error, since a procedure missing its tests
+  would read as requirements nothing checks.
+- **Next:** HTML and the document header (slice 3). Until then the title is
+  the project's name only. Signing a FAT run on the controller (a sealed
+  record like the I/O checkout's) is not here; print and sign first.

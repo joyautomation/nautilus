@@ -62,7 +62,7 @@ func TestDocsDeterministicAndWritesFiles(t *testing.T) {
 	}
 	dir := t.TempDir()
 	renderDocs(t, "--project", "../../examples/lift-station", "-o", dir, "all")
-	for _, f := range []string{"io-list.md", "functional-spec.md"} {
+	for _, f := range []string{"io-list.md", "functional-spec.md", "fat-procedure.md"} {
 		raw, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil || len(raw) == 0 || !strings.Contains(a, string(raw)) {
 			t.Errorf("%s: err %v, or not what stdout prints", f, err)
@@ -78,14 +78,14 @@ func TestDocsMissingSourcesSaySo(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := renderDocs(t, "--project", dir, "all")
-	if n := strings.Count(got, "None in this project."); n != 4 {
-		t.Errorf("want 4 'None in this project.' (list, plant, requirements, alarms), got %d:\n%s", n, got)
+	if n := strings.Count(got, "None in this project."); n != 6 {
+		t.Errorf("want 6 (list, plant, requirements, alarms, fat requirements, checkout), got %d:\n%s", n, got)
 	}
 }
 
 func TestDocsRefusals(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := docsMain([]string{"fat"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), `unknown document "fat"`) {
+	if code := docsMain([]string{"pdf"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), `unknown document "pdf"`) {
 		t.Errorf("unknown document: exit %d, %q", code, errb.String())
 	}
 	errb.Reset()
@@ -104,5 +104,51 @@ func TestDocsCountsAlarmRules(t *testing.T) {
 	got := renderDocs(t, "--project", dir, "spec")
 	if !strings.Contains(got, "1 alarm rule generates further alarms that are not listed here.") {
 		t.Errorf("rule not counted:\n%s", got)
+	}
+}
+
+func TestDocsFATLiftStationGolden(t *testing.T) {
+	golden(t, "lift-station-fat-procedure.md", renderDocs(t, "--project", "../../examples/lift-station", "fat"))
+}
+
+// A suite worded as a procedure: time keys, forces, a matcher, an expression
+// and the one-step shorthand.
+func TestDocsFATWordsEveryStepShape(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"nautilus.yaml": "name: w\nrequirements: requirements.yaml\ntags:\n  - { name: A, role: state, init: 0.0 }\n  - { name: B, role: state, init: false }\n",
+		"requirements.yaml": "requirements:\n  - { id: R1, title: One, text: One thing. }\n",
+		"w_test.yaml": `tests:
+  - name: R1 shorthand
+    given: { A: 1.5 }
+    advance: 2s
+    expect: { B: false }
+  - name: R1 steps
+    steps:
+      - force: { B: true }
+        until: 10s
+        hold: 1s
+        expect: { A: { near: 72, tol: 0.5 } }
+      - expect: A > 1.0
+        always: { B: true }
+      - unforce: all
+        scans: 3
+`,
+	}
+	for n, c := range files {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := renderDocs(t, "--project", dir, "fat")
+	for _, want := range []string{
+		"| 1 | set A to 1.5; wait 2s | B is false |",
+		"force B to true; wait up to 10s for the expected result, which must then hold for 1s | A is {near: 72, tol: 0.5} |",
+		"|  | A > 1.0 holds; throughout: B is true |",
+		"release forced: all; run 3 scans |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
 	}
 }
