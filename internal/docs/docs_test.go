@@ -56,3 +56,19 @@ func TestSpecRequirements(t *testing.T) {
 		t.Errorf("a dropped requirement is rendered:\n%s", got)
 	}
 }
+
+// Alarms a rule generates are not silently dropped: the spec says how many
+// rules there are, with or without listed alarms.
+func TestSpecSaysRulesGenerateMoreAlarms(t *testing.T) {
+	one := Spec(Project{Name: "p", AlarmRules: 1, Alarms: []Alarm{{ID: "A"}}})
+	if !strings.Contains(one, "1 alarm rule generates further alarms that are not listed here.") {
+		t.Errorf("no note for one rule:\n%s", one)
+	}
+	two := Spec(Project{Name: "p", AlarmRules: 2})
+	if !strings.Contains(two, "2 alarm rules generate further alarms") {
+		t.Errorf("no note for two rules, no listed alarms:\n%s", two)
+	}
+	if strings.Contains(Spec(Project{Name: "p"}), "not listed here") {
+		t.Error("a note with no rules")
+	}
+}

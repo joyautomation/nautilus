@@ -43,6 +43,10 @@ type Project struct {
 	Reqs   *reqs.File
 	Tags   []Tag
 	Alarms []Alarm
+	// AlarmRules is how many alarm rules the project has. A rule expands to
+	// alarms only against a running project, so they are not listed, and the
+	// spec says so rather than leave them out silently.
+	AlarmRules int
 }
 
 const none = "None in this project."
@@ -160,6 +164,7 @@ func Spec(p Project) string {
 	b.WriteString("## Alarms\n\n")
 	if len(p.Alarms) == 0 {
 		b.WriteString(none + "\n")
+		writeRules(&b, p.AlarmRules)
 		return b.String()
 	}
 	al := append([]Alarm(nil), p.Alarms...)
@@ -169,7 +174,19 @@ func Spec(p Project) string {
 	for _, a := range al {
 		row(&b, a.ID, a.Name, a.Tag, a.Priority, a.Class, a.Equipment, a.OnDelay)
 	}
+	writeRules(&b, p.AlarmRules)
 	return b.String()
+}
+
+func writeRules(b *strings.Builder, n int) {
+	if n == 0 {
+		return
+	}
+	noun := "rules generate"
+	if n == 1 {
+		noun = "rule generates"
+	}
+	fmt.Fprintf(b, "\n%d alarm %s further alarms that are not listed here.\n", n, noun)
 }
 
 func writeReq(b *strings.Builder, f *reqs.File, r *reqs.Req, tags map[string]Tag, alarms map[string]Alarm) {

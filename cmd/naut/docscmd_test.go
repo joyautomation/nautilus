@@ -93,3 +93,16 @@ func TestDocsRefusals(t *testing.T) {
 		t.Errorf("no manifest: exit %d, %q", code, errb.String())
 	}
 }
+
+// A manifest with an alarm rule: the spec counts it.
+func TestDocsCountsAlarmRules(t *testing.T) {
+	dir := t.TempDir()
+	m := "name: r\ntags:\n  - { name: A, role: state, init: false }\nalarms:\n  rules:\n    - match: { type: Anything }\n"
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
+		t.Skipf("fixture manifest: %v", err)
+	}
+	got := renderDocs(t, "--project", dir, "spec")
+	if !strings.Contains(got, "1 alarm rule generates further alarms that are not listed here.") {
+		t.Errorf("rule not counted:\n%s", got)
+	}
+}

@@ -123,6 +123,7 @@ func loadDocsProject(fsys fs.FS, manifest string) (docs.Project, error) {
 		p.Tags = append(p.Tags, docs.Tag{Name: t.Name, Role: t.Role, Unit: t.Unit, Desc: t.Desc, Init: t.Init})
 	}
 	if m.Alarms != nil {
+		p.AlarmRules = len(m.Alarms.Rules)
 		for _, d := range m.Alarms.Defs {
 			id := d.ID
 			if id == "" {
