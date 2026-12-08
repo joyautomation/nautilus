@@ -187,7 +187,7 @@ func TestOnlineEditRefusesTagData(t *testing.T) {
 	}
 
 	f, c = newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ END_LD`, 1)
 	}
 
 	f, c = newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: tgt})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestSessionEditDataDroppedIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -94,6 +94,14 @@ type fakeAgent struct {
 	fbdAfter func([]byte) []byte
 	project  string // the project the last session opened
 	imported string // the project the last FBD import went into
+	// edits and downloads are the controller's change counters (#1757),
+	// as Echo moves them: an online import that takes adds
+	// onlineEditStep to the first, a download resets it and moves the
+	// third. Read through signal (checked); guarded by callsMu.
+	edits     uint16
+	downloads uint32
+	// signalErr, when set, fails the counters' read.
+	signalErr error
 }
 
 // logFor is the import log the agent answers a call with.
@@ -244,6 +252,7 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		if f.studioShape {
 			f.running = studioReshaped(f.running)
 		}
+		f.tookEdit()
 		ok(map[string]any{})
 	case strings.HasSuffix(r.URL.Path, "/partial-import") && f.fbdOverwrite && strings.HasSuffix(body["file"].(string), ".routine.L5X"):
 		cur := f.files[f.project]
@@ -284,6 +293,7 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.importFails != "refuse" {
 			f.running = f.files[body["file"].(string)]
+			f.tookEdit()
 		}
 		w.WriteHeader(500)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"kind": kind, "message": "rung 1 does not verify", "fatal": fatal}})
@@ -298,6 +308,7 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		if full, ok := f.files[strings.TrimSuffix(file, ".rungs.L5X")+".L5X"]; ok {
 			f.running = full
 		}
+		f.tookEdit()
 		ok(map[string]any{"insertPosition": body["insertPosition"], "replaceCount": body["replaceCount"], "onlineOption": body["onlineOption"], "elapsedMs": 3})
 	case strings.HasSuffix(r.URL.Path, "/download"):
 		if f.startState && (f.mode == "Run" || body["ensureProgramMode"] == true) {
@@ -322,6 +333,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		default:
 			f.running = f.generated()
 		}
+		f.callsMu.Lock()
+		f.edits, f.downloads = 0, f.downloads+1
+		f.callsMu.Unlock()
 		f.mode = "Program"
 		ok(map[string]any{})
 	case r.Method == http.MethodDelete:
@@ -543,7 +557,7 @@ func TestSessionEditsWithoutReopening(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,8 +604,8 @@ func TestSessionEditsWithoutReopening(t *testing.T) {
 func TestSessionRefusesATagChange(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
-	_, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	f, c := newFakeAgent(t, same)
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,7 +635,7 @@ func TestSessionEditsAnSTRoutine(t *testing.T) {
 	f, c := newFakeAgent(t, same)
 	tgt := target()
 	tgt.Language = "st"
-	s, err := Connect(context.Background(), Options{Client: c, Target: tgt})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,8 +709,8 @@ func TestSessionEditsTheProgramNotTheSideProgram(t *testing.T) {
 	}
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
 	for i := 0; i < 12; i++ {
-		_, c := newFakeAgent(t, same)
-		s, err := Connect(context.Background(), Options{Client: c, Target: tgt})
+		f, c := newFakeAgent(t, same)
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}

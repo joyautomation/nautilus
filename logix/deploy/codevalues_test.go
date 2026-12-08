@@ -214,7 +214,7 @@ func TestOnlineEditRefusesACodeValueChange(t *testing.T) {
 		}
 
 		f, cl = newFakeAgent(t, running)
-		s, err := Connect(context.Background(), Options{Client: cl, Target: tgt})
+		s, err := Connect(context.Background(), f.checked(Options{Client: cl, Target: tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -286,7 +286,7 @@ func TestSessionRereadsAPresetItsOwnEditMoved(t *testing.T) {
 	v1, v2 := dlySrc("T#2S", "/Go"), dlySrc("Dly", "/Go")
 	running, _, _ := writer.Write(v1, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, running)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestSessionRereadsAPresetItsOwnEditMoved(t *testing.T) {
 func TestSessionRereadsBeforeRefusing(t *testing.T) {
 	running, _, _ := writer.Write(dlySrc("T#2S", "/Go"), writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, running)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestOnlineEditRefusesABlockBodyPreset(t *testing.T) {
 		t.Errorf("Run online: err = %v, imports %d", err, len(f.imports))
 	}
 	f, c = newFakeAgent(t, running)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

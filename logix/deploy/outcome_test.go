@@ -173,7 +173,7 @@ func TestSessionEditFinishesWhenTheCallerGoesAway(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestSessionEditStopsWhenCancelledBeforeTheImport(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestSessionEditInDoubtReadsTheControllerBeforeTheNextEdit(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestSessionImportPastTheDeadlineIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestSessionImportRefusedIsNotInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestSessionImportFatalAnswerIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,12 +374,15 @@ func TestOnlineEditFatalImportAnswerIsInDoubt(t *testing.T) {
 
 // After an import the SDK refused, the session reads the routine back
 // rather than trust its rungs: had the controller taken them all the
-// same, the next edit replaces the count it really runs.
+// same, the next edit replaces the count it really runs. Its change
+// counters moved under a refusal, so the session cannot tell that move
+// from another workstation's edit (#1757): it reads the controller again
+// before the next edit, and never adopts the moved counters.
 func TestSessionImportRefusedReadsTheRoutineBack(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,8 +399,8 @@ func TestSessionImportRefusedReadsTheRoutineBack(t *testing.T) {
 	if _, err := s.Edit(context.Background(), src); err != nil {
 		t.Fatalf("the edit after the refusal: %v", err)
 	}
-	if called(f, "/upload-to-new") != uploads || len(f.imports) != 1 || f.imports[0]["replaceCount"] != float64(3) {
-		t.Errorf("after a refusal: uploads %d -> %d, imports %v; want no reopen and the 3 rungs the controller runs replaced",
+	if called(f, "/upload-to-new") != uploads+1 || len(f.imports) != 1 || f.imports[0]["replaceCount"] != float64(3) {
+		t.Errorf("after a refusal the controller took: uploads %d -> %d, imports %v; want one reopen and the 3 rungs the controller runs replaced",
 			uploads, called(f, "/upload-to-new"), f.imports)
 	}
 }
@@ -425,7 +428,7 @@ func TestModeUnreadAfterTheWriteWarns(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +449,7 @@ func TestSessionEditReopensAReapedSession(t *testing.T) {
 			src := demoSource(t)
 			same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 			f, c := newFakeAgent(t, same)
-			s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+			s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -473,7 +476,7 @@ func TestSessionEditReapedTwiceDoesNotLoop(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

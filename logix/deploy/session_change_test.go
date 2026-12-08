@@ -1,0 +1,344 @@
+package deploy
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
+)
+
+// tookEdit is an online import the controller took: its first change
+// counter moves by one edit's step, as Echo's does.
+func (f *fakeAgent) tookEdit() {
+	f.callsMu.Lock()
+	f.edits += onlineEditStep
+	f.callsMu.Unlock()
+}
+
+// signal reads the fake controller's change counters, laid out as
+// eip/logix ChangeSignature returns them (attributes 1, 2, 3, 4, 10).
+func (f *fakeAgent) signal(context.Context) (Signal, error) {
+	f.callsMu.Lock()
+	defer f.callsMu.Unlock()
+	if f.signalErr != nil {
+		return Signal{}, f.signalErr
+	}
+	le := binary.LittleEndian
+	b := le.AppendUint16(nil, 5)
+	attr := func(id uint16, v []byte) {
+		b = le.AppendUint16(b, id)
+		b = le.AppendUint16(b, 0)
+		b = append(b, v...)
+	}
+	attr(1, le.AppendUint16(nil, f.edits))
+	attr(2, le.AppendUint16(nil, 2))
+	attr(3, le.AppendUint32(nil, 0x5b39ffc1+f.downloads))
+	attr(4, le.AppendUint32(nil, 0x43e03dd4))
+	attr(10, le.AppendUint32(nil, 0x43e03bea))
+	return Signal{Serial: 0xC0FFEE, Counters: hex.EncodeToString(b)}, nil
+}
+
+// changeElsewhere is an online edit made from another workstation: the
+// controller now runs running, and its first counter moved by one step.
+func (f *fakeAgent) changeElsewhere(running []byte) {
+	f.callsMu.Lock()
+	f.running = running
+	f.edits += onlineEditStep
+	f.callsMu.Unlock()
+}
+
+// downloadElsewhere is a download made from another workstation.
+func (f *fakeAgent) downloadElsewhere(running []byte) {
+	f.callsMu.Lock()
+	f.running = running
+	f.edits, f.downloads = 0, f.downloads+1
+	f.callsMu.Unlock()
+}
+
+// checked gives a session's options the change signal (#1757): the comm
+// path reaches the fake's controller directly, and ListIdentity answers
+// with the serial the counters come from.
+func (f *fakeAgent) checked(o Options) Options {
+	f.identity = &logixd.Identity{Vendor: 1, DeviceType: 14, ProductCode: 1, Serial: 0xC0FFEE, ProductName: "1756-L85E"}
+	o.Target.CommPath = `EmulateEthernet\10.0.0.9`
+	o.ChangeSignal = f.signal
+	return o
+}
+
+// demoWith is the demo program with Extra declared (decl, "" for none)
+// and a third rung that uses it (rung, "" for none).
+func demoWith(t *testing.T, decl, rung string) string {
+	src := demoSource(t)
+	if decl != "" {
+		src = strings.Replace(src, "    HiLevelSP  : REAL := 85.0;", "    HiLevelSP  : REAL := 85.0;\n    Extra      : "+decl+";", 1)
+	}
+	if rung != "" {
+		src = strings.Replace(src, "END_LD", "  RUNG extra\n    "+rung+"\nEND_LD", 1)
+	}
+	return src
+}
+
+func controllerOf(t *testing.T, src string) []byte {
+	t.Helper()
+	raw, diags, err := writer.Write(src, writer.Options{Controller: "DemoLine"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write: %v %v", err, diags)
+	}
+	return raw
+}
+
+// The issue's case (#1757): the session opened on a controller whose tag
+// list then changed from elsewhere. An edit planned on the old list would
+// name a tag the controller no longer has (deleted), or has in another
+// shape (retyped), and Studio would create it. The change counters moved,
+// so the session reads the controller again: the edit is refused and
+// nothing is sent. A tag made since (new) was never on the old list: that
+// edit is refused as needing a download, as before.
+func TestSessionNeverEditsOnAStaleTagList(t *testing.T) {
+	edit := demoWith(t, "BOOL", "StartPB ( Extra )")
+	for _, tc := range []struct {
+		name         string
+		atOpen, then string
+		download     bool
+	}{
+		{"deleted by a download", demoWith(t, "BOOL", ""), demoSource(t), true},
+		{"retyped by a download", demoWith(t, "BOOL", ""), demoWith(t, "DINT", ""), true},
+		{"made online since", demoSource(t), demoWith(t, "BOOL", ""), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, c := newFakeAgent(t, controllerOf(t, tc.atOpen))
+			s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close(context.Background())
+			if tc.download {
+				f.downloadElsewhere(controllerOf(t, tc.then))
+			} else {
+				f.changeElsewhere(controllerOf(t, tc.then))
+			}
+			_, err = s.Edit(context.Background(), edit)
+			var nd *NeedsDownloadError
+			if !errors.As(err, &nd) || len(nd.Diffs) == 0 {
+				t.Fatalf("err = %v (%T); want a refusal that names the tag set", err, err)
+			}
+			if len(f.imports) != 0 || len(f.routineImports) != 0 {
+				t.Fatalf("sent on the old tag list: %v", f.imports)
+			}
+			var sc *SessionChangedError
+			if tc.download && !errors.As(err, &sc) {
+				t.Errorf("err = %v; want it to say the controller changed", err)
+			}
+		})
+	}
+}
+
+// An edit made elsewhere that this edit's plan does not see (counters
+// moved, the routine and tags as they were): read again, the plan is the
+// same, and the edit goes.
+func TestSessionChangedElsewhereSamePlanGoes(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.changeElsewhere(f.running)
+	rep, err := s.Edit(context.Background(), strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1))
+	if err != nil || !rep.Verified {
+		t.Fatalf("err = %v report %+v", err, rep)
+	}
+	if n := called(f, "/upload-to-new"); n != 2 {
+		t.Errorf("uploads = %d, want the open and one read again", n)
+	}
+}
+
+// An edit made elsewhere to the routine this edit replaces: read again,
+// the plan is not the one made before, and it is refused unsent (the
+// person reviews the edit again).
+func TestSessionChangedElsewherePlanDiffersIsRefused(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.changeElsewhere(controllerOf(t, strings.Replace(src, "GE(LevelPct", "GT(LevelPct", 1)))
+	_, err = s.Edit(context.Background(), strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1))
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || !strings.Contains(err.Error(), "review the edit again") {
+		t.Fatalf("err = %v; want SessionChangedError", err)
+	}
+	if len(f.imports) != 0 {
+		t.Fatalf("sent: %v", f.imports)
+	}
+}
+
+// Counters that cannot be read before the import refuse the edit unsent,
+// and the next edit reads the controller again.
+func TestSessionCountersUnreadableRefuses(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.signalErr = errors.New("no answer")
+	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
+	_, err = s.Edit(context.Background(), edited)
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || sc.Read == nil || len(f.imports) != 0 {
+		t.Fatalf("err = %v, imports %v; want a refusal, nothing sent", err, f.imports)
+	}
+	f.signalErr = nil
+	if _, err := s.Edit(context.Background(), edited); err != nil {
+		t.Fatal(err)
+	}
+	if n := called(f, "/upload-to-new"); n != 2 {
+		t.Errorf("uploads = %d, want the next edit to read the controller again", n)
+	}
+}
+
+// Moved again while the session read the controller: refused unsent.
+func TestSessionChangedTwiceIsRefused(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.changeElsewhere(f.running)
+	uploads := 0
+	f.hook = func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/upload-to-new") {
+			if uploads++; uploads == 1 {
+				f.changeElsewhere(f.running)
+			}
+		}
+	}
+	_, err = s.Edit(context.Background(), strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1))
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || !sc.Again || len(f.imports) != 0 {
+		t.Fatalf("err = %v, imports %v; want refused as changed twice", err, f.imports)
+	}
+}
+
+// After this session's own verified edit, the counters moved by exactly
+// one edit are adopted and the next edit stays warm; moved by more (an
+// edit elsewhere landed between the import and the read), the session
+// reads the controller again before the next edit.
+func TestSessionRebasesOnlyOnItsOwnEdit(t *testing.T) {
+	for _, elsewhere := range []bool{false, true} {
+		src := demoSource(t)
+		f, c := newFakeAgent(t, controllerOf(t, src))
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if elsewhere {
+			f.hook = func(r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/partial-export") {
+					f.hook = nil
+					f.changeElsewhere(f.running)
+				}
+			}
+		}
+		edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
+		if rep, err := s.Edit(context.Background(), edited); err != nil || !rep.Verified {
+			t.Fatalf("elsewhere %v: err = %v", elsewhere, err)
+		}
+		if rep, err := s.Edit(context.Background(), src); err != nil || !rep.Verified {
+			t.Fatalf("elsewhere %v: second edit: err = %v", elsewhere, err)
+		}
+		want := 1
+		if elsewhere {
+			want = 2
+		}
+		if n := called(f, "/upload-to-new"); n != want {
+			t.Errorf("elsewhere %v: uploads = %d, want %d", elsewhere, n, want)
+		}
+		s.Close(context.Background())
+	}
+}
+
+// Without counters known to be the comm path's controller's (no host, a
+// path through a bridge, a first read that fails), every edit reads the
+// controller again first, so a tag deleted since is never planned on.
+func TestSessionWithoutCountersReadsEveryEdit(t *testing.T) {
+	edit := demoWith(t, "BOOL", "StartPB ( Extra )")
+	for _, tc := range []struct {
+		name string
+		opts func(f *fakeAgent, o Options) Options
+	}{
+		{"no host", func(f *fakeAgent, o Options) Options { return o }},
+		{"through a bridge", func(f *fakeAgent, o Options) Options {
+			o = f.checked(o)
+			o.Target.CommPath = `AB_ETH-1\10.0.0.9\Backplane\0`
+			return o
+		}},
+		{"first read fails", func(f *fakeAgent, o Options) Options {
+			f.signalErr = errors.New("no answer")
+			return f.checked(o)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, c := newFakeAgent(t, controllerOf(t, demoWith(t, "BOOL", "")))
+			var lines []string
+			s, err := Connect(context.Background(), tc.opts(f, Options{Client: c, Target: target(), Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close(context.Background())
+			f.signalErr = nil
+			f.downloadElsewhere(controllerOf(t, demoSource(t)))
+			_, err = s.Edit(context.Background(), edit)
+			var nd *NeedsDownloadError
+			if !errors.As(err, &nd) || len(f.imports) != 0 {
+				t.Fatalf("err = %v, imports %v; want a refusal on the fresh tag list", err, f.imports)
+			}
+			if n := called(f, "/upload-to-new"); n != 2 {
+				t.Errorf("uploads = %d, want the edit to read the controller again", n)
+			}
+			if !strings.Contains(strings.Join(lines, "\n"), "change counters are not used") {
+				t.Errorf("the log does not say why: %q", lines)
+			}
+		})
+	}
+}
+
+// One online edit moves attribute 1 by 2 and nothing else (Echo,
+// 2026-12-08, the readings below).
+func TestOneOnlineEdit(t *testing.T) {
+	const at = "050001000000%s02000000010003000000cc10e35e04000000d43de0430a000000ea3be043"
+	sig := func(a1 string) Signal { return Signal{Serial: 0x601fb3aa, Counters: fmt.Sprintf(at, a1)} }
+	for _, tc := range []struct {
+		before, now Signal
+		want        bool
+	}{
+		{sig("0000"), sig("0200"), true},
+		{sig("0600"), sig("0800"), true},
+		{sig("ffff"), sig("0100"), true}, // a UINT wraps
+		{sig("0000"), sig("0000"), false},
+		{sig("0000"), sig("0400"), false}, // two edits
+		{sig("0000"), sig("0100"), false},
+		{sig("0200"), sig("0000"), false}, // a download resets it
+		{sig("0000"), Signal{Serial: 0x601fb3aa, Counters: strings.Replace(sig("0200").Counters, "cc10e35e", "c1ff395b", 1)}, false},
+		{sig("0000"), Signal{Serial: 1, Counters: sig("0200").Counters}, false},
+		{sig("0000"), Signal{Serial: 0x601fb3aa, Counters: "zz"}, false},
+	} {
+		if got := oneOnlineEdit(tc.before, tc.now); got != tc.want {
+			t.Errorf("%s -> %s: %v, want %v", tc.before.Counters[12:16], tc.now.Counters, got, tc.want)
+		}
+	}
+}

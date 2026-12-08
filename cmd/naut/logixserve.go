@@ -306,7 +306,12 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		sink.Store(&progress)
 		return func() { sink.Store(nil) }
 	}
-	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf}
+	// The session reads the controller's change counters at
+	// target.logix.host before each edit's import, and reads the
+	// controller again when they moved (#1757); without a host, every
+	// edit reads it again first. signalAt is the host they are read at.
+	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: logixChangeSignal(p)}
+	signalAt := signalHost(p)
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -364,7 +369,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
-			if !reflect.DeepEqual(fresh.target, dopts.Target) {
+			if !reflect.DeepEqual(fresh.target, dopts.Target) || signalHost(fresh) != signalAt {
 				if sess != nil {
 					logf("nautilus.yaml changed: opening the online session again with it")
 					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -373,6 +378,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 					sess = nil
 				}
 				dopts.Target = fresh.target
+				dopts.ChangeSignal, signalAt = logixChangeSignal(fresh), signalHost(fresh)
 			}
 			if sess == nil {
 				logf("opening the online session (upload, open, go online): the first edit takes about a minute")
@@ -419,6 +425,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			// The next online edit edits what was downloaded. Warm opens
 			// its session once this report is out.
 			dopts.Target = fresh.target
+			dopts.ChangeSignal, signalAt = logixChangeSignal(fresh), signalHost(fresh)
 			return rep, nil
 		},
 		// What a download would do: the build and the comparison, the
@@ -468,6 +475,12 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 		},
 	}, release
+}
+
+// signalHost is where a project's change counters are read: its
+// target.logix host, slot and port.
+func signalHost(p *logixProject) string {
+	return fmt.Sprintf("%s/%d/%d", p.host, p.slot, p.port)
 }
 
 // downloadOptions are a plan's or a download's options for one request,

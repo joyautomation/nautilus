@@ -155,7 +155,7 @@ func TestFBDOnlineEditThatDoesNotVerifyIsInDoubt(t *testing.T) {
 func TestSessionEditsAnFBDRoutine(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
 	f.studioShape = true
-	s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestSessionEditsAnFBDRoutine(t *testing.T) {
 
 func TestSessionRefusesAnFBDTagTheControllerLacks(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-	s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget()})
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,9 +380,9 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 		}
 	})
 	t.Run("session", func(t *testing.T) {
-		_, c := newFakeAgent(t, staleRunning(t, staleSrc, "1", "17400"))
+		f, c := newFakeAgent(t, staleRunning(t, staleSrc, "1", "17400"))
 		var lines []string
-		s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget(), Log: logged(&lines)})
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -398,9 +398,9 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 	// running, one edit removed it, the next wires it back in. The plan
 	// must see what the session's own edits left, not the open's upload.
 	t.Run("session: removed by one edit, wired back by the next", func(t *testing.T) {
-		_, c := newFakeAgent(t, staleRunning(t, staleEdit, "1", "17400"))
+		f, c := newFakeAgent(t, staleRunning(t, staleEdit, "1", "17400"))
 		var lines []string
-		s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget(), Log: logged(&lines)})
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
 		if err != nil {
 			t.Fatal(err)
 		}
