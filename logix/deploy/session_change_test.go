@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
@@ -301,6 +303,13 @@ func TestSessionWithoutCountersReadsEveryEdit(t *testing.T) {
 			}
 			defer s.Close(context.Background())
 			f.signalErr = nil
+			// Opened just now: the edit uses the session as it is (the
+			// editor connects and edits at once).
+			if rep, err := s.Edit(context.Background(), demoWith(t, "BOOL", "")); err != nil || !rep.Same || called(f, "/upload-to-new") != 1 {
+				t.Fatalf("fresh session: err %v, uploads %d; want it used as opened", err, called(f, "/upload-to-new"))
+			}
+			// A minute later, the controller downloaded to from elsewhere.
+			s.opened = s.opened.Add(-time.Minute)
 			f.downloadElsewhere(controllerOf(t, demoSource(t)))
 			_, err = s.Edit(context.Background(), edit)
 			var nd *NeedsDownloadError
@@ -340,5 +349,37 @@ func TestOneOnlineEdit(t *testing.T) {
 		if got := oneOnlineEdit(tc.before, tc.now); got != tc.want {
 			t.Errorf("%s -> %s: %v, want %v", tc.before.Counters[12:16], tc.now.Counters, got, tc.want)
 		}
+	}
+}
+
+// The FBD session has the same guard (#1757): a controller tag the edit
+// names, deleted by a download from elsewhere after the session opened,
+// is never planned on.
+func TestSessionFBDNeverEditsOnAStaleTagList(t *testing.T) {
+	stop := `<Tag Name="Stop" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/>`
+	running := fbdRunning(t, fbdSrc)
+	if !bytes.Contains(running, []byte(stop)) {
+		t.Fatal("fixture: no Stop tag")
+	}
+	withExtra := bytes.Replace(running, []byte(stop), []byte(stop+"\n"+strings.ReplaceAll(stop, `"Stop"`, `"Extra"`)), 1)
+	f, c := newFakeAgent(t, withExtra)
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.downloadElsewhere(running)
+	edit := strings.Replace(fbdSrc, "    Stop : BOOL;\n", "    Stop : BOOL;\n    Extra : BOOL;\n", 1)
+	edit = strings.Replace(edit, "Dly(IN := Start)", "Dly(IN := Extra)", 1)
+	_, err = s.Edit(context.Background(), edit)
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || !strings.Contains(err.Error(), "Extra") {
+		t.Fatalf("err = %v; want refused as changed, naming Extra", err)
+	}
+	if len(f.routineImports) != 0 {
+		t.Fatalf("sent on the old tag list: %v", f.routineImports)
+	}
+	if n := called(f, "/upload-to-new"); n != 2 {
+		t.Errorf("uploads = %d, want the open and one read again", n)
 	}
 }

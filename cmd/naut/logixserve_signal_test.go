@@ -32,3 +32,34 @@ func TestServeDownloadOptionsReadTheChangeSignalFromTheManifestNow(t *testing.T)
 		t.Errorf("plan: confirm %q plan %q, want none", o.Confirm, o.Plan)
 	}
 }
+
+// The online session reads the change counters at the manifest's
+// target.logix.host (#1757), follows a host set, moved or taken away
+// while serve runs, and is opened again when it does.
+func TestServeSessionFollowsTheChangeSignal(t *testing.T) {
+	cp := deploy.Target{CommPath: `EmulateEthernet\192.0.2.1`}
+	withHost := &logixProject{host: "192.0.2.1", target: cp}
+	o, at := sessionOptions(nil, withHost, nil), signalHost(withHost)
+	if o.ChangeSignal == nil || o.Mode != deploy.Online {
+		t.Fatalf("session options with a host: signal %v, mode %v", o.ChangeSignal != nil, o.Mode)
+	}
+	same := &logixProject{host: "192.0.2.1", target: cp}
+	if followManifest(&o, &at, same) || o.ChangeSignal == nil {
+		t.Errorf("the same manifest reopened the session or lost the signal")
+	}
+	moved := &logixProject{host: "192.0.2.1", slot: 2, target: cp}
+	if !followManifest(&o, &at, moved) || o.ChangeSignal == nil {
+		t.Errorf("a moved slot did not reopen the session")
+	}
+	gone := &logixProject{target: cp}
+	if !followManifest(&o, &at, gone) || o.ChangeSignal != nil {
+		t.Errorf("the host is gone from the manifest: reopen %v, signal still read %v", false, o.ChangeSignal != nil)
+	}
+	if !followManifest(&o, &at, withHost) || o.ChangeSignal == nil {
+		t.Errorf("a host set again is not read")
+	}
+	retarget := &logixProject{host: "192.0.2.1", target: deploy.Target{CommPath: `EmulateEthernet\192.0.2.1`, Program: "P"}}
+	if !followManifest(&o, &at, retarget) || o.Target.Program != "P" {
+		t.Errorf("a changed target did not reopen the session")
+	}
+}

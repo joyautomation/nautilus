@@ -180,6 +180,12 @@ func TestSessionEditsAnFBDRoutine(t *testing.T) {
 	if err != nil || !rep.Same || len(f.routineImports) != 1 {
 		t.Fatalf("again: err=%v report=%+v imports=%d", err, rep, len(f.routineImports))
 	}
+	// Back again: the session took its own edit's step on the change
+	// counters (#1757), so this edit stays warm, no second upload.
+	rep, err = s.Edit(context.Background(), fbdSrc)
+	if err != nil || !rep.Verified || called(f, "/upload-to-new") != 1 {
+		t.Fatalf("back: err=%v report=%+v uploads=%d", err, rep, called(f, "/upload-to-new"))
+	}
 }
 
 func TestSessionRefusesAnFBDTagTheControllerLacks(t *testing.T) {

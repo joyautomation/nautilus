@@ -388,6 +388,11 @@ func deployError(err error) (int, string) {
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.As(err, &nd):
 		return http.StatusUnprocessableEntity, err.Error() + ". Download the project to the controller (nautilus: Download Project to Logix Controller, or `naut logix deploy --download --yes`) — it stops the controller."
+	case errors.As(err, new(*deploy.SessionChangedError)):
+		// An online edit refused unsent: the controller changed since the
+		// session read it (#1757). One whose new plan needs a download is
+		// answered as that, above, with its message.
+		return http.StatusConflict, err.Error()
 	case errors.As(err, &ve):
 		return http.StatusBadGateway, err.Error() + ": " + strings.Join(ve.Diffs, "; ")
 	default:

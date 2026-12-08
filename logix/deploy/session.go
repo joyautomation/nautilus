@@ -117,6 +117,11 @@ func oneOnlineEdit(before, now Signal) bool {
 	return bytes.Equal(b[:6], n[:6]) && bytes.Equal(b[8:], n[8:])
 }
 
+// sessionFresh is how long after its open a session without usable
+// change counters is used as it is: an edit that connects first and then
+// edits reads the controller once, not twice.
+const sessionFresh = 10 * time.Second
+
 // editState is what an edit carries into its retries.
 type editState struct {
 	// reopened: the agent dropped the session once already (#1410).
@@ -413,8 +418,10 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		return rep, err
 	}
 	// Without usable change counters, a session opened before this edit
-	// may hold a tag list the controller no longer has: read it again.
-	if s.s != nil && !s.checked && s.opened.Before(started) {
+	// may hold a tag list the controller no longer has: read it again,
+	// unless it was opened just now (the editor's first edit connects and
+	// edits at once; its view is as old as the open itself, a minute).
+	if s.s != nil && !s.checked && started.Sub(s.opened) > sessionFresh {
 		s.log("reading the controller again before this edit: %s", s.unchecked)
 		s.drop()
 	}

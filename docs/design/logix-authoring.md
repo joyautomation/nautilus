@@ -518,6 +518,21 @@ warm path at about 2 s**, with a one-time session cost at startup. The
 stale-base 409 and the refusals (tags changed → "needs a download", a
 construct outside the subset) are what the extension shows verbatim.
 
+**The session's view, kept true (#1757, measured on Echo 2026-12-08).** A
+held SDK session does not keep the controller's tag list true: after a
+download from elsewhere deleted a tag, it still said Online and still
+exported the tag, and an online import naming it would make Studio create
+it. So the session reads the controller's change counters (CIP class 0xAC,
+at `target.logix.host`, 6–8 ms) before its upload, and again just before
+each import. If they moved, it reads the controller again (about a
+minute) and plans again; a plan that differs is refused unsent ("review
+the edit again"). One `FinalizeEdits` import (a rung, a routine, or a tag
+created online) moves attribute 1 by exactly 2, so after its own verified
+import the session adopts that step, and any other movement makes the next
+edit read the controller again. Without `target.logix.host` (or with a
+comm path whose serial cannot be bound to the counters), every edit reads
+the controller first, so the warm path needs the host.
+
 ### Phase B — check (2026-10-03)
 
 Estimate about a week; one session (same day as Phase A). Timebox not hit.
