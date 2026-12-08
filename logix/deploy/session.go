@@ -90,6 +90,8 @@ type Session struct {
 	base      Signal
 	checked   bool
 	unchecked string
+	// fresh: opened and not yet used by an edit (sessionFresh).
+	fresh bool
 }
 
 // onlineEditStep is how far one FinalizeEdits import moves the first
@@ -130,8 +132,9 @@ type editState struct {
 	// found moved, nil for none: the plan made after reading it again must
 	// be the same, or the edit is refused (#1757).
 	prior []string
-	// sent is set once the import is asked for.
-	sent bool
+	// sent is set once the import is asked for; cleared once the guard
+	// passed (the plan made again matched, the counters held).
+	sent, cleared bool
 }
 
 // SessionChangedError refuses an online edit whose controller changed
@@ -163,25 +166,53 @@ func (e *SessionChangedError) Unwrap() error { return e.Err }
 
 // planPrint is an edit's plan, as compared across a read of the
 // controller: the differences found, the partial that would be sent,
-// the routine it goes to.
-func planPrint(rep *Report, partial []byte) []string {
-	p := []string{fmt.Sprintf("%s/%s same=%v tags=%v missing=%v rungs=%d partial=%x", rep.Program, rep.Routine, rep.Same, rep.TagsChanged, rep.RoutineMissing, rep.Rungs, sha256.Sum256(partial))}
+// the routine it goes to, and what the controller holds that the edit
+// replaces (its routine as read: rungs with their comments, ST text,
+// FBD body; and the tag shapes). The differences alone are not enough:
+// they say "ST body differs" without the body, and ladder rungs past
+// the shorter side's count are never compared, so an edit made from
+// elsewhere to the very routine this edit replaces could leave them
+// the same.
+func (s *Session) planPrint(rep *Report, partial []byte) []string {
+	h := sha256.New()
+	if r := s.routines[s.prog+"/"+s.rout]; r != nil {
+		for _, g := range r.Rungs {
+			fmt.Fprintf(h, "rung %q %q\n", g.Comment, g.Text)
+		}
+		fmt.Fprintf(h, "st %q\nfbd %q\n", strings.TrimRight(r.Text, "\n"), r.FBD)
+	}
+	tags := make([]string, 0, len(s.tags))
+	for k := range s.tags {
+		tags = append(tags, k)
+	}
+	sort.Strings(tags)
+	for _, k := range tags {
+		fmt.Fprintf(h, "tag %q %q\n", k, s.tags[k])
+	}
+	p := []string{fmt.Sprintf("%s/%s same=%v tags=%v missing=%v rungs=%d partial=%x controller=%x", rep.Program, rep.Routine, rep.Same, rep.TagsChanged, rep.RoutineMissing, rep.Rungs, sha256.Sum256(partial), h.Sum(nil))}
 	p = append(p, rep.Diffs...)
 	return append(p, rep.CodeDiffs...)
 }
 
-// guard is the change check just before an import. An edit that had to
-// read the controller again must plan what it planned before. Then the
-// counters are read: the same as at open, the import goes; moved, the
-// session is dropped and again says to plan once more on a fresh read;
-// unreadable, the edit is refused. A session without usable counters
-// read the controller at the start of this edit.
+// guard is the change check just before an import, and before an edit
+// is answered as already running. An edit that had to read the
+// controller again must plan what it planned before. Then the counters
+// are read: the same as at open, the import goes; moved, the session is
+// dropped and again says to plan once more on a fresh read; unreadable,
+// the edit is refused. A session without usable counters read the
+// controller at the start of this edit, unless it lost them on the read
+// again (refused: it can no longer tell).
 func (s *Session) guard(ctx context.Context, st *editState, rep *Report, partial []byte) (again bool, err error) {
-	print := planPrint(rep, partial)
+	print := s.planPrint(rep, partial)
 	if st.prior != nil && !slices.Equal(print, st.prior) {
 		return false, &SessionChangedError{Before: st.prior, Now: print}
 	}
 	if !s.checked {
+		if st.prior != nil {
+			s.drop()
+			return false, &SessionChangedError{Read: errors.New("read again, the controller's change counters are not usable: " + s.unchecked)}
+		}
+		st.cleared = true
 		return false, nil
 	}
 	now, err := s.sig(ctx)
@@ -190,6 +221,7 @@ func (s *Session) guard(ctx context.Context, st *editState, rep *Report, partial
 		return false, &SessionChangedError{Read: err}
 	}
 	if now == s.base {
+		st.cleared = true
 		return false, nil
 	}
 	s.drop()
@@ -208,7 +240,11 @@ func (s *Session) guard(ctx context.Context, st *editState, rep *Report, partial
 // dropped and the next edit reads the controller again (a second
 // path's online edit moves the counters by the same step, so only a
 // taken import may claim it).
-func (s *Session) rebase(ctx context.Context, taken bool) {
+//
+// A drop also warns on the report: the edit itself went as reported,
+// but the controller may have been changed from elsewhere at the same
+// time.
+func (s *Session) rebase(ctx context.Context, taken bool, rep *Report) {
 	if !s.checked || s.s == nil {
 		return
 	}
@@ -224,6 +260,7 @@ func (s *Session) rebase(ctx context.Context, taken bool) {
 		return
 	}
 	s.log("the controller's change counters %s: the next edit reads the controller again", why)
+	rep.Warnings = append(rep.Warnings, "the controller's change counters "+why+" during this edit: it may have been changed from elsewhere at the same time; check its tags and logic (the next edit reads the controller again)")
 	s.drop()
 }
 
@@ -292,7 +329,7 @@ func (s *Session) open(ctx context.Context) error {
 		_ = sess.Close(context.Background())
 		return fmt.Errorf("go online: %w", err)
 	}
-	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
+	s.s, s.tags, s.opened, s.ctrl, s.fresh = sess, logic.Tags, time.Now(), f, true
 	if s.unchecked == "" {
 		serial, note := readSerial(ctx, s.c, s.t.CommPath)
 		if why := signalUnbound(pre, serial, note); why != "" {
@@ -412,16 +449,20 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	done := func(err error) (*Report, error) {
 		rep.Elapsed = time.Since(started)
 		var sc *SessionChangedError
-		if st.prior != nil && !st.sent && !errors.As(err, &sc) {
-			err = &SessionChangedError{Before: st.prior, Now: planPrint(rep, nil), Err: err}
+		if st.prior != nil && !st.sent && !st.cleared && !errors.As(err, &sc) {
+			err = &SessionChangedError{Before: st.prior, Now: s.planPrint(rep, nil), Err: err}
 		}
 		return rep, err
 	}
 	// Without usable change counters, a session opened before this edit
 	// may hold a tag list the controller no longer has: read it again,
-	// unless it was opened just now (the editor's first edit connects and
-	// edits at once; its view is as old as the open itself, a minute).
-	if s.s != nil && !s.checked && started.Sub(s.opened) > sessionFresh {
+	// unless it was opened just now and no edit has used it yet (the
+	// editor's first edit connects and edits at once; its view is as old
+	// as the open itself, a minute). Wall time: a monotonic clock stops
+	// while the machine sleeps.
+	justOpened := s.fresh && started.Round(0).Sub(s.opened.Round(0)) <= sessionFresh
+	s.fresh = false
+	if s.s != nil && !s.checked && !justOpened {
 		s.log("reading the controller again before this edit: %s", s.unchecked)
 		s.drop()
 	}
@@ -513,6 +554,12 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	rep.Diffs = l5x.LogicDiff(have, &l5x.Logic{Tags: want.Tags, Routines: map[string]*l5x.RoutineLogic{key: want.Routines[key]}})
 	if len(rep.Diffs) == 0 {
 		rep.Same = true
+		// Not on a view the controller has moved on from.
+		if again, err := s.guard(ctx, st, rep, partial); err != nil {
+			return done(err)
+		} else if again {
+			return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+		}
 		s.log("the controller already runs this logic")
 		return done(nil)
 	}
@@ -603,7 +650,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 			s.drop()
 		} else {
 			s.adopt(now)
-			s.rebase(wctx, false)
+			s.rebase(wctx, false, rep)
 		}
 		return done(ierr)
 	}
@@ -637,7 +684,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true
-	s.rebase(wctx, true)
+	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
 }

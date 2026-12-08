@@ -502,6 +502,12 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	rep.Diffs = routineDiff(s.prog+"/"+s.rout, s.routines[s.prog+"/"+s.rout], e.want)
 	if len(rep.Diffs) == 0 {
 		rep.Same = true
+		// Not on a view the controller has moved on from.
+		if again, err := s.guard(ctx, st, rep, e.partial); err != nil {
+			return done(err)
+		} else if again {
+			return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+		}
 		s.log("the controller already runs this logic")
 		return done(nil)
 	}
@@ -559,7 +565,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 		} else {
 			s.adopt(now)
 			s.adoptFBD()
-			s.rebase(wctx, false)
+			s.rebase(wctx, false, rep)
 		}
 		return done(ierr)
 	}
@@ -584,7 +590,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	s.adopt(&nowCmp)
 	s.adoptFBD()
 	rep.Verified = true
-	s.rebase(wctx, true)
+	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
 }

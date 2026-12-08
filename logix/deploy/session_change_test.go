@@ -257,8 +257,12 @@ func TestSessionRebasesOnlyOnItsOwnEdit(t *testing.T) {
 			}
 		}
 		edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-		if rep, err := s.Edit(context.Background(), edited); err != nil || !rep.Verified {
+		rep, err := s.Edit(context.Background(), edited)
+		if err != nil || !rep.Verified {
 			t.Fatalf("elsewhere %v: err = %v", elsewhere, err)
+		}
+		if warned := strings.Contains(strings.Join(rep.Warnings, "\n"), "changed from elsewhere"); warned != elsewhere {
+			t.Errorf("elsewhere %v: warnings %q", elsewhere, rep.Warnings)
 		}
 		if rep, err := s.Edit(context.Background(), src); err != nil || !rep.Verified {
 			t.Fatalf("elsewhere %v: second edit: err = %v", elsewhere, err)
@@ -381,5 +385,201 @@ func TestSessionFBDNeverEditsOnAStaleTagList(t *testing.T) {
 	}
 	if n := called(f, "/upload-to-new"); n != 2 {
 		t.Errorf("uploads = %d, want the open and one read again", n)
+	}
+}
+
+// An edit made elsewhere to the very routine this edit replaces must not
+// pass as the same plan, even where the differences read the same: an ST
+// routine's difference is "the body differs" without the body, and ladder
+// rungs past the shorter side are never compared. Replacing them would
+// revert the other workstation's edit on a running controller.
+func TestSessionSameRoutineEditedElsewhereIsRefused(t *testing.T) {
+	t.Run("ST body", func(t *testing.T) {
+		src := "PROGRAM Calc\nVAR_EXTERNAL\n  A : REAL;\n  B : REAL;\nEND_VAR\nB := A * 2.0;\nEND_PROGRAM\n"
+		write := func(s string) []byte {
+			raw, _, err := writer.WriteST(s, writer.Options{Controller: "DemoLine"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		f, c := newFakeAgent(t, write(src))
+		tgt := target()
+		tgt.Language = "st"
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close(context.Background())
+		f.changeElsewhere(write(strings.Replace(src, "B := A * 2.0;", "B := A * 2.0;\nA := 0.0;", 1)))
+		_, err = s.Edit(context.Background(), strings.Replace(src, "A * 2.0", "A * 3.0", 1))
+		var sc *SessionChangedError
+		if !errors.As(err, &sc) || len(f.routineImports) != 0 {
+			t.Fatalf("err = %v, imports %v; want refused unsent", err, f.routineImports)
+		}
+	})
+	t.Run("ladder tail rung", func(t *testing.T) {
+		src := demoSource(t)
+		f, c := newFakeAgent(t, controllerOf(t, src))
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close(context.Background())
+		f.changeElsewhere(controllerOf(t, strings.Replace(src, "END_LD", "  RUNG interlock\n    StopPB ( HiLevelAlm )\nEND_LD", 1)))
+		_, err = s.Edit(context.Background(), strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1))
+		var sc *SessionChangedError
+		if !errors.As(err, &sc) || len(f.imports) != 0 {
+			t.Fatalf("err = %v, imports %v; want refused unsent", err, f.imports)
+		}
+	})
+}
+
+// The counters are read after the plan, just before the import: a
+// download from elsewhere that lands while the edit is being planned and
+// staged is seen there, and nothing is sent.
+func TestSessionChangeDuringTheEditIsSeen(t *testing.T) {
+	f, c := newFakeAgent(t, controllerOf(t, demoWith(t, "BOOL", "StartPB ( Extra )")))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.hook = func(r *http.Request) {
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/files/edit-") {
+			f.hook = nil
+			f.downloadElsewhere(controllerOf(t, demoSource(t)))
+		}
+	}
+	_, err = s.Edit(context.Background(), demoWith(t, "BOOL", "StopPB ( Extra )"))
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || len(f.imports) != 0 {
+		t.Fatalf("err = %v, imports %v; want refused unsent", err, f.imports)
+	}
+}
+
+// Read again after the counters moved, a session whose counters can no
+// longer be read cannot tell whether the controller moved once more: the
+// edit is refused unsent.
+func TestSessionCountersLostOnTheReadAgainRefuses(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.changeElsewhere(f.running)
+	// The counters fail from the moment the guard drops the session: the
+	// open's first read (before its upload) is the one that fails.
+	f.hook = func(r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sessions/") {
+			f.callsMu.Lock()
+			f.signalErr = errors.New("no answer")
+			f.callsMu.Unlock()
+		}
+	}
+	_, err = s.Edit(context.Background(), strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1))
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || sc.Read == nil || len(f.imports) != 0 {
+		t.Fatalf("err = %v, imports %v; want refused unsent", err, f.imports)
+	}
+}
+
+// "Already runs this logic" is not answered on a view the controller has
+// moved on from: the counters are read first. Moved with the routine
+// unchanged, the answer stands after the read again; moved with the
+// routine changed, the edit is refused for review.
+func TestSessionSameIsCheckedAgainstTheCounters(t *testing.T) {
+	src := demoSource(t)
+	for _, changed := range []bool{false, true} {
+		f, c := newFakeAgent(t, controllerOf(t, src))
+		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := f.running
+		if changed {
+			now = controllerOf(t, strings.Replace(src, "GE(LevelPct", "GT(LevelPct", 1))
+		}
+		f.changeElsewhere(now)
+		rep, err := s.Edit(context.Background(), src)
+		var sc *SessionChangedError
+		switch {
+		case changed && !errors.As(err, &sc):
+			t.Errorf("changed: err = %v; want refused for review", err)
+		case !changed && (err != nil || !rep.Same):
+			t.Errorf("unchanged: err = %v, same %v", err, rep.Same)
+		}
+		if n := called(f, "/upload-to-new"); n != 2 || len(f.imports) != 0 {
+			t.Errorf("changed %v: uploads %d imports %d; want one read again, nothing sent", changed, n, len(f.imports))
+		}
+		s.Close(context.Background())
+	}
+}
+
+// The FBD session's "already runs this logic" is checked against the
+// counters too.
+func TestSessionFBDSameIsCheckedAgainstTheCounters(t *testing.T) {
+	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.changeElsewhere(fbdRunning(t, strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)))
+	_, err = s.Edit(context.Background(), fbdSrc)
+	var sc *SessionChangedError
+	if !errors.As(err, &sc) || len(f.routineImports) != 0 || called(f, "/upload-to-new") != 2 {
+		t.Fatalf("err = %v, imports %v; want read again and refused for review", err, f.routineImports)
+	}
+}
+
+// An FBD import the SDK refused but the controller took moves the
+// counters: the session cannot claim that step, and the next edit reads
+// the controller again.
+func TestSessionFBDRefusedButTakenReadsAgain(t *testing.T) {
+	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
+	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	f.importErr = map[string]any{"kind": "operation_failed", "message": "sheet 1 does not verify", "fatal": false}
+	f.hook = func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/partial-import-with-target") {
+			f.tookEdit()
+		}
+	}
+	edited := strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)
+	if _, err := s.Edit(context.Background(), edited); err == nil {
+		t.Fatal("the refused import reported success")
+	}
+	f.importErr, f.hook = nil, nil
+	if _, err := s.Edit(context.Background(), edited); err != nil {
+		t.Fatal(err)
+	}
+	if n := called(f, "/upload-to-new"); n != 2 {
+		t.Errorf("uploads = %d, want the next edit to read the controller again", n)
+	}
+}
+
+// The just-opened shortcut is one edit's: a second edit at once reads the
+// controller again.
+func TestSessionFreshShortcutIsOneShot(t *testing.T) {
+	src := demoSource(t)
+	f, c := newFakeAgent(t, controllerOf(t, src))
+	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	for i := 1; i <= 2; i++ {
+		if _, err := s.Edit(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+		if n := called(f, "/upload-to-new"); n != i {
+			t.Errorf("edit %d: uploads = %d, want %d", i, n, i)
+		}
 	}
 }
