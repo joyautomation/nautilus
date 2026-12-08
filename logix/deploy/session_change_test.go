@@ -564,8 +564,9 @@ func TestSessionFBDRefusedButTakenReadsAgain(t *testing.T) {
 	}
 }
 
-// The just-opened shortcut is one edit's: a second edit at once reads the
-// controller again.
+// The just-opened shortcut is one edit's, and only for Connect's open: a
+// second edit at once reads the controller again, and so does a third
+// right after the second (whose own open is not a fresh session).
 func TestSessionFreshShortcutIsOneShot(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
@@ -574,7 +575,7 @@ func TestSessionFreshShortcutIsOneShot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close(context.Background())
-	for i := 1; i <= 2; i++ {
+	for i := 1; i <= 3; i++ {
 		if _, err := s.Edit(context.Background(), src); err != nil {
 			t.Fatal(err)
 		}

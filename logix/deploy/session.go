@@ -90,7 +90,7 @@ type Session struct {
 	base      Signal
 	checked   bool
 	unchecked string
-	// fresh: opened and not yet used by an edit (sessionFresh).
+	// fresh: opened by Connect and not yet used by an edit (sessionFresh).
 	fresh bool
 }
 
@@ -281,6 +281,9 @@ func Connect(ctx context.Context, o Options) (*Session, error) {
 	if err := s.open(ctx); err != nil {
 		return nil, err
 	}
+	// Only Connect's open: one an edit makes itself is read by that edit,
+	// and the next edit reads the controller again.
+	s.fresh = true
 	return s, nil
 }
 
@@ -329,7 +332,7 @@ func (s *Session) open(ctx context.Context) error {
 		_ = sess.Close(context.Background())
 		return fmt.Errorf("go online: %w", err)
 	}
-	s.s, s.tags, s.opened, s.ctrl, s.fresh = sess, logic.Tags, time.Now(), f, true
+	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
 	if s.unchecked == "" {
 		serial, note := readSerial(ctx, s.c, s.t.CommPath)
 		if why := signalUnbound(pre, serial, note); why != "" {
