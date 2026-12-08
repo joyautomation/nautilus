@@ -11,6 +11,8 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,6 +25,28 @@ import (
 	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
+// withCounters makes the plane's online session read f's change counters
+// (#1757) for a comm path that reaches 10.0.0.5 directly, which answers
+// ListIdentity as the controller they come from: the session stays warm
+// across edits, as with target.logix.host set.
+func withCounters(t *testing.T, f *fakeLogixd) {
+	const serial = 1612697999
+	f.identity = map[string][]byte{"10.0.0.5": listIdentityReply(288, serial, "Emulate 5580 Controller")}
+	old := sessionSignal
+	t.Cleanup(func() { sessionSignal = old })
+	sessionSignal = func(*logixProject) func(context.Context) (deploy.Signal, error) {
+		return func(context.Context) (deploy.Signal, error) {
+			le := binary.LittleEndian
+			b := le.AppendUint16(nil, 5)
+			for i, v := range [][]byte{le.AppendUint16(nil, f.edits), le.AppendUint16(nil, 2), le.AppendUint32(nil, 7), le.AppendUint32(nil, 9), le.AppendUint32(nil, 11)} {
+				b = le.AppendUint16(b, []uint16{1, 2, 3, 4, 10}[i])
+				b = append(le.AppendUint16(b, 0), v...)
+			}
+			return deploy.Signal{Serial: serial, Counters: hex.EncodeToString(b)}, nil
+		}
+	}
+}
+
 // emptyLine is a controller named Line with no program in it yet.
 const emptyLine = `<?xml version="1.0"?><RSLogix5000Content><Controller Name="Line"><Programs/></Controller></RSLogix5000Content>`
 
@@ -30,9 +54,10 @@ func TestLogixServePlaneDownloadRewarmsTheSession(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
 	f, url, stop := newFakeLogixd(t)
 	defer stop()
+	withCounters(t, f)
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n")), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
@@ -370,10 +395,11 @@ func TestLogixServePlaneEditReadsTheManifestAgain(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
 	f, url, stop := newFakeLogixd(t)
 	defer stop()
+	withCounters(t, f)
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
 	manifest := func(target string) {
-		m := strings.Replace(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n"),
+		m := strings.Replace(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n"),
 			"  - { name: Start, role: input, init: false }", `  - { name: Start, role: input, type: BOOL, alias: "`+target+`" }`, 1)
 		if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 			t.Fatal(err)

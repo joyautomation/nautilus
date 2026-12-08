@@ -479,8 +479,12 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 // before each edit's import, and reads the controller again when they
 // moved (#1757); without a host, every edit reads it again first.
 func sessionOptions(client *logixd.Client, p *logixProject, logf func(string, ...any)) deploy.Options {
-	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: logixChangeSignal(p)}
+	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: sessionSignal(p)}
 }
+
+// sessionSignal is the online session's change signal for a project:
+// logixChangeSignal. A test stands a fake controller's counters in.
+var sessionSignal = logixChangeSignal
 
 // followManifest brings the session's options up to the manifest as it
 // is now (fresh): its target (#1700) and the change signal at its
@@ -491,7 +495,7 @@ func followManifest(o *deploy.Options, at *string, fresh *logixProject) bool {
 		return false
 	}
 	o.Target = fresh.target
-	o.ChangeSignal, *at = logixChangeSignal(fresh), signalHost(fresh)
+	o.ChangeSignal, *at = sessionSignal(fresh), signalHost(fresh)
 	return true
 }
 
