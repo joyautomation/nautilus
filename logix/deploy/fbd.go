@@ -510,7 +510,6 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	for _, w := range e.warnings {
 		s.log("WARNING: %s", w)
 	}
-	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	rel := path.Join(run, rep.Controller+".routine.L5X")
 	if err := s.c.PutFile(ctx, rel, e.partial); err != nil {
 		return done(err)
@@ -531,6 +530,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 		return done(err)
 	}
 	st.sent = true
+	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	inDoubt := func(step string, err error) (*Report, error) {

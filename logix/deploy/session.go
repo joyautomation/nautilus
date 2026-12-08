@@ -517,7 +517,6 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	}
 	run := "edit-" + time.Now().UTC().Format("20060102-150405.000")
 	xpath := logixd.RoutinePath(s.prog, s.rout)
-	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	var rel string
 	if s.t.Language == "st" {
 		rel = path.Join(run, rep.Controller+".routine.L5X")
@@ -545,6 +544,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 		return done(err)
 	}
 	st.sent = true
+	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	// inDoubt is a failure from the import on that leaves the routine
