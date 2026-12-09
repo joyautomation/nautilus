@@ -63,8 +63,26 @@ func New(baseURL, token string) *Client {
 		Token:   token,
 		// Generous: opening a 500 MB project, a build, or a download are
 		// all minutes-long operations. Callers bound them with a context.
-		HTTP: &http.Client{Timeout: 30 * time.Minute},
+		HTTP: &http.Client{Timeout: 30 * time.Minute, Transport: direct(), CheckRedirect: refuseRedirect},
 	}
+}
+
+// direct is the transport to logixd: Go's default, with no proxy. A
+// download is bound to the logixd the manifest names (target.logix.agent)
+// by comparing URLs, and HTTP_PROXY / HTTPS_PROXY would carry a request
+// somewhere that comparison never sees (#1795).
+func direct() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}
+
+// refuseRedirect refuses every redirect, for the reason direct has no
+// proxy: a followed redirect sends the request, a download's included, to
+// a logixd the URL comparison never saw (#1795).
+func refuseRedirect(req *http.Request, _ []*http.Request) error {
+	return fmt.Errorf("logixd is reached directly, and it answered with a redirect to %s: following it would hide where the request goes, so it is refused, nothing sent there. "+
+		"Point --agent or $NAUTILUS_LOGIXD_URL (or target.logix.agent) at the logixd itself", req.URL.Redacted())
 }
 
 // Event is one entry from the SDK's own operation-event stream.
