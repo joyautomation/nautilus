@@ -162,7 +162,25 @@ type Options struct {
 	// serial are not the ones the comm path reaches (readIdentity), leave
 	// that unchecked, and the plan says so. A plan made checked never confirms an unchecked download.
 	ChangeSignal func(ctx context.Context) (Signal, error)
+	// BeforeDownload, when set, is called once per download after its
+	// last check, right before anything changes the controller (the
+	// Program-mode step included), with the report as it stands (its
+	// plan: the controller, serial, token). An error refuses the download,
+	// nothing sent (RecordError): the caller records an audit entry here
+	// and a download it cannot record does not go (#1784). The note it
+	// returns is added to the loud line.
+	BeforeDownload func(rep *Report) (note string, err error)
 }
+
+// RecordError refuses a download whose Options.BeforeDownload failed:
+// its record could not be written before it, so nothing was sent.
+type RecordError struct{ Err error }
+
+func (e *RecordError) Error() string {
+	return fmt.Sprintf("the download's audit entry could not be written before it (%v): nothing sent", e.Err)
+}
+
+func (e *RecordError) Unwrap() error { return e.Err }
 
 // Signal is one read of Options.ChangeSignal: the vendor and serial of
 // the controller that answered (a serial is unique within one vendor
@@ -876,10 +894,21 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	if err := rep.recheckSignal(ctx, o); err != nil {
 		return done(err)
 	}
-	// The loud line now, after the build and every check, right before
-	// the controller is changed: never for a download a check refused.
+	// The record, then the loud line, after the build and every check,
+	// right before the controller is changed: never for a download a
+	// check refused, and a record that cannot be written refuses it.
+	note := ""
+	if o.BeforeDownload != nil {
+		n, err := o.BeforeDownload(rep)
+		if err != nil {
+			return done(&RecordError{Err: err})
+		}
+		note = n
+	}
 	if o.ByFlags == ByFlagsAllowed {
-		logf("%s", LoudLine(o.Confirm, t.CommPath, c.BaseURL))
+		logf("%s%s", LoudLine(o.Confirm, t.CommPath, c.BaseURL), note)
+	} else if note != "" {
+		logf("%s", strings.TrimPrefix(note, "; "))
 	}
 	wctx, cancel := committed(ctx)
 	defer cancel()

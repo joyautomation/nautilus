@@ -54,7 +54,11 @@ through logixd, and then — on request — puts it on the controller:
                history), and the default is refused. Allowed, a loud line
                (DOWNLOAD CONFIRMED BY FLAGS) goes before anything is
                sent, naming the controller, its path and the logixd,
-               and every check below still applies. Refused (exit 4): a
+               and every check below still applies. It leaves an audit
+               entry in the project's journal (audit.path, which it
+               needs: without one, or with a journal it cannot write,
+               it is refused, exit 4, nothing sent); the loud line names
+               the entry and the journal. Refused (exit 4): a
                --comm-path that is not the target's, and, when the
                manifest sets target.logix.agent, a logixd (--agent or
                $NAUTILUS_LOGIXD_URL) that is not that one. A controller in Run
@@ -132,6 +136,9 @@ type logixProject struct {
 	stateDir, name string
 	// downloads is target.logix.downloads: allowed (DownloadsAllowed).
 	downloads bool
+	// audit is the manifest's audit: section, where a download confirmed
+	// by flags records its entry (#1784); nil without one.
+	audit *project.AuditConfig
 }
 
 // hardwareError is a target.logix.hardware file that cannot be read.
@@ -243,6 +250,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		auth: m.AuthPolicy(),
 		tls:  m.Server.TLS, stateDir: m.AuthStateDir(), name: m.Name,
 		downloads: downloads,
+		audit:     m.Audit,
 	}, nil
 }
 
@@ -265,7 +273,7 @@ func writerMessages(ms []project.LogixMessage) []writer.Message {
 	return out
 }
 
-func runLogixDeploy(args []string) int {
+func runLogixDeploy(args []string) (code int) {
 	fs := flag.NewFlagSet("logix deploy", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, logixDeployUsage) }
 	agent, token := agentFlags(fs)
@@ -300,16 +308,38 @@ func runLogixDeploy(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
 		return 2
 	}
-	if code := checkBeforeWrite("naut logix deploy", dir, "logix", "nothing written or downloaded"); code != 0 {
-		return code
-	}
 	// --yes is a download confirmed by flags: nothing reads a name a
 	// person types here, so the manifest's opt-in decides (#1758), and no
 	// flag widens it to a controller the manifest does not name.
 	byFlags := *download && *yes
+	// One the manifest allows leaves an audit entry (#1784): its journal
+	// is opened first, and one that cannot be is a refusal, nothing sent.
+	var rec *downloadAudit
+	if byFlags && p.downloads {
+		rec, err = openDownloadAudit(p.audit, filepath.Join(dir, project.ManifestName), "naut logix deploy --download", os.Getenv, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: refusing a download confirmed by flags:", err)
+			return 4
+		}
+		defer func() { rec.Close(code) }()
+		rec.keepSecret(*token)
+		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+		rec.setTarget(p.target.Controller)
+		rec.set(map[string]any{"commPath": p.target.CommPath, "confirm": *confirm, "plan": *planToken,
+			"options": map[string]any{"programMode": *programMode, "resetValues": *resetValues, "removeModules": *removeModules, "runAfter": *runAfter}})
+	}
+	refuse := func(code int, format string, a ...any) int {
+		msg := fmt.Sprintf(format, a...)
+		fmt.Fprintln(os.Stderr, "naut logix deploy: "+msg)
+		rec.Refused(msg)
+		return code
+	}
+	if code := checkBeforeWrite("naut logix deploy", dir, "logix", "nothing written or downloaded"); code != 0 {
+		rec.Refused("naut check found errors in the project")
+		return code
+	}
 	if byFlags && *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
-		fmt.Fprintf(os.Stderr, "naut logix deploy: refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent\n", *commPath, p.target.CommPath)
-		return 4
+		return refuse(4, "refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent", *commPath, p.target.CommPath)
 	}
 	// The manifest's spelling of a path the flag names too: what the
 	// plan, the loud line and the agent see is the reviewed file's.
@@ -323,15 +353,14 @@ func runLogixDeploy(args []string) int {
 	// logixds (two identical skids at two sites): a manifest that names
 	// its logixd is the only one a download confirmed by flags goes
 	// through, whatever --agent or the environment says.
+	rec.set(map[string]any{"agent": agentURL(logixd.New(*agent, "").BaseURL)})
 	if byFlags {
 		if msg := otherAgent(logixd.New(*agent, "").BaseURL, p.agent); msg != "" {
-			fmt.Fprintln(os.Stderr, "naut logix deploy: "+msg)
-			return 4
+			return refuse(4, "%s", msg)
 		}
 	}
 	if (*online || *download) && p.target.CommPath == "" {
-		fmt.Fprintln(os.Stderr, "naut logix deploy: no comm path — set target.logix.comm-path or pass --comm-path")
-		return 2
+		return refuse(2, "no comm path — set target.logix.comm-path or pass --comm-path")
 	}
 	if w := writer.LocalModuleWarning(p.target.Processor); w != "" && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
 		fmt.Fprintf(os.Stderr, "naut logix deploy: warning: %s [%s]\n", w, writer.LocalModuleRule)
@@ -349,6 +378,12 @@ func runLogixDeploy(args []string) int {
 		ByFlags:      flagDownloads(*download, p.downloads),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
 		ChangeSignal: logixChangeSignal(p),
+	}
+	if rec != nil {
+		opts.BeforeDownload = func(rep *deploy.Report) (string, error) {
+			rec.fromReport(rep)
+			return rec.Intent()
+		}
 	}
 	if *download && (!*yes || !p.downloads) {
 		// The plan first: what the download would do, built and compared,
@@ -394,6 +429,7 @@ func runLogixDeploy(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 	rep, err := deploy.Run(ctx, p.source, opts)
+	rec.deployOutcome(rep, err)
 	for _, w := range rep.Warnings {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
 	}

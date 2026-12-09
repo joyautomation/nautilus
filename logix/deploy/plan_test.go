@@ -627,3 +627,92 @@ func TestRunAfterReadsTheModeBack(t *testing.T) {
 		t.Errorf("mode after %q, warning %q", rep.ModeAfter, rep.ModeWarning)
 	}
 }
+
+// #1784: Options.BeforeDownload is called once, after the build and
+// every check and before anything changes the controller; its note ends
+// the loud line, and its error refuses the download, nothing sent. A
+// download a check refuses never calls it.
+func TestBeforeDownloadIsTheRecordBeforeTheWrite(t *testing.T) {
+	src := keepSource(t)
+	for _, tc := range []struct {
+		name   string
+		moveTo string // the mode the controller reads once the build is done; "" stays
+		fail   bool   // the hook's record fails
+		called bool
+		sends  bool
+	}{
+		{"sent", "", false, true, true},
+		{"the record fails", "", true, true, false},
+		{"a check refuses it", "Program", false, false, false},
+	} {
+		f, c := newFakeAgent(t, running(t))
+		f.mode = "Run"
+		var mu sync.Mutex
+		var events []string
+		add := func(e string) {
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, e)
+		}
+		built := false
+		f.hook = func(r *http.Request) {
+			add("REQ " + r.Method + " " + r.URL.Path)
+			if strings.HasSuffix(r.URL.Path, "/build") {
+				built = true
+			}
+			if built && tc.moveTo != "" && strings.HasSuffix(r.URL.Path, "/mode") && r.Method == http.MethodGet {
+				f.mode = tc.moveTo
+			}
+		}
+		calls := 0
+		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed,
+			Log: func(format string, a ...any) { add(fmt.Sprintf(format, a...)) },
+			BeforeDownload: func(rep *Report) (string, error) {
+				calls++
+				add("RECORD")
+				if rep.Plan == nil || rep.Plan.Token == "" {
+					t.Errorf("%s: the record has no plan: %+v", tc.name, rep.Plan)
+				}
+				if tc.fail {
+					return "", errors.New("disk full")
+				}
+				return "; audit entry X -> /j", nil
+			}})
+		mu.Lock()
+		ev := append([]string{}, events...)
+		mu.Unlock()
+		recordAt, buildAt, loudAt, writeAt := -1, -1, -1, -1
+		for i, e := range ev {
+			switch {
+			case e == "RECORD":
+				recordAt = i
+			case strings.HasPrefix(e, "DOWNLOAD CONFIRMED BY FLAGS"):
+				loudAt = i
+				if want := LoudLine("DemoLine", keepTarget(t).CommPath, c.BaseURL) + "; audit entry X -> /j"; e != want {
+					t.Errorf("%s: loud line %q, want %q", tc.name, e, want)
+				}
+			case strings.HasSuffix(e, "/build"):
+				buildAt = i
+			case writeAt < 0 && (strings.HasSuffix(e, "/download") || strings.HasPrefix(e, "REQ POST") && strings.HasSuffix(e, "/mode")):
+				writeAt = i
+			}
+		}
+		want := 0
+		if tc.called {
+			want = 1
+		}
+		if calls != want {
+			t.Errorf("%s: BeforeDownload called %d times, want %d", tc.name, calls, want)
+		}
+		if !tc.sends {
+			var re *RecordError
+			if err == nil || writeAt >= 0 || loudAt >= 0 || tc.fail != errors.As(err, &re) {
+				t.Errorf("%s: err = %v, loud at %d, write at %d:\n%s", tc.name, err, loudAt, writeAt, strings.Join(ev, "\n"))
+			}
+			continue
+		}
+		if err != nil || !(buildAt < recordAt && recordAt < loudAt && loudAt < writeAt) {
+			t.Errorf("%s: err = %v; build at %d, record at %d, loud line at %d, first write at %d:\n%s", tc.name, err, buildAt, recordAt, loudAt, writeAt, strings.Join(ev, "\n"))
+		}
+	}
+}

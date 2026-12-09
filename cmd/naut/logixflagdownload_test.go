@@ -39,6 +39,8 @@ func flagProjectAt(t *testing.T, agent, path, downloads string) string {
 		extra += "    downloads: " + downloads + "\n"
 	}
 	dir := t.TempDir()
+	// A download confirmed by flags records its audit entry here (#1784).
+	extra += auditPathLine(dir)
 	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, extra)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +48,12 @@ func flagProjectAt(t *testing.T, agent, path, downloads string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// auditPathLine is a manifest's audit: section placing the journal in
+// dir/journal: a download confirmed by flags records its entry there.
+func auditPathLine(dir string) string {
+	return "audit:\n  path: " + filepath.ToSlash(filepath.Join(dir, "journal")) + "\n"
 }
 
 // sent says whether the fake agent was asked to download or to change
@@ -223,6 +231,7 @@ func skidProject(t *testing.T, downloads string) string {
 		m += "    downloads: " + downloads + "\n"
 	}
 	dir := t.TempDir()
+	m += auditPathLine(dir)
 	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +243,7 @@ func skidProject(t *testing.T, downloads string) string {
 func TestLogixDownloadNeedsTheProjectsOptIn(t *testing.T) {
 	const skid = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Skid" ProcessorType="5069-L310ER"/></RSLogix5000Content>`
 	other := skidProject(t, "allowed")
-	if err := os.WriteFile(filepath.Join(other, "nautilus.yaml"), []byte("name: boiler\ntarget:\n  logix:\n    controller: Boiler\n    comm-path: EmulateEthernet\\10.0.0.9\n    downloads: allowed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(other, "nautilus.yaml"), []byte("name: boiler\ntarget:\n  logix:\n    controller: Boiler\n    comm-path: EmulateEthernet\\10.0.0.9\n    downloads: allowed\n"+auditPathLine(other)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -357,6 +366,7 @@ func writeSkid(t *testing.T, lines ...string) string {
 		m += "    " + l + "\n"
 	}
 	dir := t.TempDir()
+	m += auditPathLine(dir)
 	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 		t.Fatal(err)
 	}
