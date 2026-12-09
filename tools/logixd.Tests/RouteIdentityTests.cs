@@ -7,6 +7,7 @@ using Xunit;
 // The routed identity read (Identity.cs, #1762): what path it may take, the
 // exact bytes it sends, and what it returns. Addresses are documentation
 // ranges; no real device is reached.
+[Collection(IdentityProbes.Name)]
 public class RouteIdentityTests
 {
     const string Linx = """
