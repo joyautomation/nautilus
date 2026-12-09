@@ -85,10 +85,13 @@ type failDriver struct{ fakeDriver }
 
 func (*failDriver) WriteOutputs(nio.Values) error { return errors.New("the master did not answer") }
 
-// A port that could not carry its image refuses no key: its gate took the
-// values and holds them. That is safe only because the gate plans again on
-// every push: in members mode the runtime hands a taken leaf no more, and
-// once the image can be made the next push carries the held value.
+// A port that could not carry its image refuses no key. Its event (the
+// re-arm) was acted on by the gate at once, never held, so it was taken.
+// Its levels are held by the gate, which is safe only because the gate
+// plans again on every push: in members mode the runtime hands a taken leaf
+// no more, and once the image can be made the next push carries the held
+// value. (The image then rides every push at the port; the master's driver
+// sends it once, as it does every unchanged write.)
 func TestPortCarrierFailureTakesItsValuesAndSendsThemLater(t *testing.T) {
 	ps := newPorts(membersMaster(t, nil).devices[0].ports)
 	o := ps.out[0]
@@ -114,13 +117,16 @@ func TestPortCarrierFailureTakesItsValuesAndSendsThemLater(t *testing.T) {
 	}
 
 	o.spec = &spec
-	got, err := push(nio.Values{"LEVEL1.Cmd.Mode": int64(0)})
+	got, err := push(nio.Values{"LEVEL1.Cmd.Mode": int64(0), "LEVEL1.Cmd.Rearm": true}) // and a re-arm the gate acts on
 	var partial *nio.PartialWriteError
 	if !errors.As(err, &partial) {
 		t.Fatalf("the premise: a carrier that cannot be made: %v (%T), want a PartialWriteError", err, err)
 	}
 	if !partial.Taken("LEVEL1.Cmd.Mode") {
 		t.Error("Taken(LEVEL1.Cmd.Mode) = false: the gate holds it")
+	}
+	if !partial.Taken("LEVEL1.Cmd.Rearm") {
+		t.Error("Taken(LEVEL1.Cmd.Rearm) = false: the gate re-armed, and handing it again would be a late press")
 	}
 	if img, sent := got["M.Cmd.Port1_PdoBytes"]; sent {
 		t.Fatalf("the premise: the image %v went out", img)
