@@ -132,8 +132,7 @@ func TestConstInitIsLowering(t *testing.T) {
 }
 
 // TestConstInitBlock (#1816): a FUNCTION_BLOCK's declaration folds as
-// lowering declares the block (FBVarBlocks: inputs and outputs ahead of
-// the block's own VARs), checked against the lowered FBDef's slot.
+// lowering declares the block (source order, #1820), checked against the lowered FBDef's slot.
 func TestConstInitBlock(t *testing.T) {
 	const gvl = "VAR_GLOBAL CONSTANT LC : DINT := 7; END_VAR\n"
 	const head = "FUNCTION_BLOCK B\nVAR CONSTANT K : DINT := 3; END_VAR\n"
