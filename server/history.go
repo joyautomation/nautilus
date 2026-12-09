@@ -228,6 +228,8 @@ func (s *Server) handleActivate(w http.ResponseWriter, r *http.Request) {
 	swap := s.rt.SwapWarmGroup
 	if req.DryRun {
 		swap = s.rt.PreviewWarmGroup
+	} else if refuseSwitching(w, s.rt.TakenOver()) {
+		return // a pair's takeover still to run: it replays the store's programs (#1788)
 	}
 	group, err := swap(sources)
 	if refuseSwitching(w, err) {

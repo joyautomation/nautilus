@@ -180,6 +180,8 @@ func (s *Server) handlePutProgram(w http.ResponseWriter, r *http.Request) {
 	swap := p.SwapWarm
 	if req.DryRun {
 		swap = p.PreviewWarm
+	} else if refuseSwitching(w, s.rt.TakenOver()) {
+		return // a pair's takeover still to run: it replays the store's programs (#1788)
 	}
 	report, err := swap(req.Source)
 	if refuseSwitching(w, err) {
@@ -211,6 +213,9 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": errMsg})
 		return
+	}
+	if refuseSwitching(w, s.rt.TakenOver()) {
+		return // a pair's takeover still to run (#1788)
 	}
 	report, err := p.Rollback()
 	if refuseSwitching(w, err) {

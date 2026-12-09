@@ -93,6 +93,21 @@ func (r *Runtime) takenOver() error {
 	return nil
 }
 
+// TakenOver is the pair's write gate for the changes the API makes through
+// a program rather than the store (an online edit, an activation, a
+// rollback, an SFC command): nil without a coordinator, else
+// ErrTakeoverPending until this runtime's takeover has run for the
+// coordinator's current term (the takeover replays the store's programs
+// and resets the frames, #1788). The servers check it at those routes; the
+// runtime's own program methods do not, since a standby's are set up
+// through them.
+func (r *Runtime) TakenOver() error {
+	if r.tags.takenOver == nil {
+		return nil
+	}
+	return r.tags.takenOver()
+}
+
 // notTakenOverLocked is the pair's write gate (takenOver): nil without a
 // coordinator. Caller holds t.mu.
 func (t *Tags) notTakenOverLocked() error {

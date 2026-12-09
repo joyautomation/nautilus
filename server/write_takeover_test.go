@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -40,7 +42,7 @@ func TestAWriteBeforeTheTakeoverAnswers503AndTheRetrySticks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(rt)
+	srv := New(rt, Options{OnlineEdits: true})
 
 	// The lease is held; the takeover runs at the next scan.
 	rec := postTag(t, srv, `{"name":"SP","value":22}`)
@@ -55,6 +57,19 @@ func TestAWriteBeforeTheTakeoverAnswers503AndTheRetrySticks(t *testing.T) {
 	if rec := call(t, srv, "POST", "/api/parameters/import", `{"version":1,"parameters":{"SP":44}}`); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("a parameter import before the takeover: %d %s, want 503 with Retry-After", rec.Code, rec.Body)
 	}
+	// An online edit and a rollback: the takeover replays the store's
+	// programs. A dry run changes nothing and is answered.
+	edit, _ := json.Marshal(map[string]any{"source": strings.Replace(testProgram, "Out := SP - Level;", "Out := SP + Level;", 1)})
+	if rec := call(t, srv, "PUT", "/api/program", string(edit)); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("an online edit before the takeover: %d %s, want 503 with Retry-After", rec.Code, rec.Body)
+	}
+	if rec := call(t, srv, "POST", "/api/program/rollback", ""); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("a rollback before the takeover: %d %s, want 503 with Retry-After", rec.Code, rec.Body)
+	}
+	dry, _ := json.Marshal(map[string]any{"source": testProgram, "dryRun": true})
+	if rec := call(t, srv, "PUT", "/api/program", string(dry)); rec.Code != http.StatusOK {
+		t.Errorf("a dry-run edit before the takeover: %d %s, want 200", rec.Code, rec.Body)
+	}
 
 	rt.Scan() // the takeover loads the store
 	if got := rt.Tags().Real("SP"); got != 11.0 {
@@ -62,6 +77,9 @@ func TestAWriteBeforeTheTakeoverAnswers503AndTheRetrySticks(t *testing.T) {
 	}
 	if rec := postTag(t, srv, `{"name":"SP","value":22}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("the retry after the takeover: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(t, srv, "PUT", "/api/program", string(edit)); rec.Code != http.StatusOK {
+		t.Errorf("the online edit after the takeover: %d %s", rec.Code, rec.Body)
 	}
 	rt.Scan()
 	if got := rt.Tags().Real("SP"); got != 22.0 {

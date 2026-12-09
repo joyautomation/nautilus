@@ -61,11 +61,6 @@ func (e *TaskError) Unwrap() error { return e.Err }
 // source is at fault). On success the report has one SwapReport per task,
 // and the global instances the swap restarts at their declarations.
 func (r *Runtime) SwapWarmGroup(sources map[string]string) (GroupReport, error) {
-	if r.tags.takenOver != nil {
-		if err := r.tags.takenOver(); err != nil {
-			return GroupReport{}, err // the takeover replays the store's programs (#1788)
-		}
-	}
 	return r.swapGroup(sources, true, false)
 }
 

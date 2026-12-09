@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/retain"
@@ -34,23 +33,17 @@ func TestAWriteBeforeTheTakeoverIsRefusedNotUndone(t *testing.T) {
 	if out := rt.Tags().WriteSet([]WriteOp{{Path: "SP", Value: 44.0}}, "test", false); !errors.Is(out[0].Err, ErrNotRunning) {
 		t.Errorf("a parameter set before the takeover: %+v, want ErrNotRunning", out[0])
 	}
-	// An online edit too: the takeover replays the store's programs and
-	// resets the frames.
-	edited := strings.Replace(counterProgram, "n := n + 1;", "n := n + 10;", 1)
-	if _, err := rt.Program().SwapWarm(edited); !errors.Is(err, ErrTakeoverPending) {
-		t.Errorf("an online edit before the takeover: %v, want ErrTakeoverPending", err)
-	}
-	if _, err := rt.SwapWarmGroup(map[string]string{MainTaskName: edited}); !errors.Is(err, ErrTakeoverPending) {
-		t.Errorf("an activation before the takeover: %v, want ErrTakeoverPending", err)
-	}
-	if _, err := rt.Program().Rollback(); !errors.Is(err, ErrTakeoverPending) {
-		t.Errorf("a rollback before the takeover: %v, want ErrTakeoverPending", err)
-	}
-	if _, err := rt.Program().PreviewWarm(edited); err != nil {
-		t.Errorf("a preview (it changes nothing) before the takeover: %v", err)
+	// The gate the servers check before an online edit, an activation, a
+	// rollback or an SFC command: the takeover replays the store's
+	// programs and resets the frames.
+	if err := rt.TakenOver(); !errors.Is(err, ErrTakeoverPending) {
+		t.Errorf("TakenOver before the takeover: %v, want ErrTakeoverPending", err)
 	}
 
 	rt.Scan() // the takeover: SP is the store's
+	if err := rt.TakenOver(); err != nil {
+		t.Errorf("TakenOver after the takeover: %v", err)
+	}
 	if got := rt.Tags().Real("SP"); got != 11.0 {
 		t.Fatalf("SP = %v after the takeover, want the store's 11", got)
 	}
@@ -101,6 +94,9 @@ func TestASingleControllersWriteBeforeTheFirstScanStands(t *testing.T) {
 	store := &fakeStore{state: retain.State{Tags: map[string]any{"SP": 11.0}}}
 	rt := newRetained(t, store, nil)
 	rt.LoadRetained()
+	if err := rt.TakenOver(); err != nil {
+		t.Errorf("TakenOver on a single controller: %v", err)
+	}
 	if err := rt.Tags().WriteAs([]WriteOp{{Path: "SP", Value: 22.0}}, "test")[0]; err != nil {
 		t.Fatalf("a write before the first scan of a single controller: %v", err)
 	}
