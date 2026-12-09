@@ -272,8 +272,42 @@ func TestParseDurationRangeAndRounding(t *testing.T) {
 	if _, err := ParseDuration("T#1x"); !errors.Is(err, ErrTypeMismatch) {
 		t.Errorf("ParseDuration(T#1x): %v, want ErrTypeMismatch", err)
 	}
-	v, err := SeedFromInit(TimeT, "T#1.5ms")
-	if err != nil || v.I != 2 {
-		t.Errorf("init: T#1.5ms = %v, %v; want 2 ms (init: rounds)", v.I, err)
+	// init: no longer rounds: finer than a millisecond is refused (#1810).
+	for _, s := range []string{"T#1.5ms", "T#1500us", "LTIME#1500us", "T#3ns"} {
+		if v, err := SeedFromInit(TimeT, s); err == nil {
+			t.Errorf("init: %s = %v; want it refused", s, v.I)
+		} else if !strings.Contains(err.Error(), "finer than the millisecond") {
+			t.Errorf("init: %s: %v; want the finer-than-a-millisecond message", s, err)
+		}
+	}
+	if v, err := SeedFromInit(TimeT, "T#1500ms"); err != nil || v.I != 1500 {
+		t.Errorf("init: T#1500ms = %v, %v", v.I, err)
+	}
+}
+
+// TestDurationGrammar (#1810): one scanner for every duration literal.
+func TestDurationGrammar(t *testing.T) {
+	good := map[string]int64{
+		"T#1h_30m": 5400000, "T#1_000ms": 1000, "T#1.5s": 1500, "T#1_0.5_0s": 10500,
+		"T#1d_2h_3m_4s_5ms": 93784005, "t#-1m_30s": -90000, "TIME#2s": 2000, "T#1.5ms_": 0,
+	}
+	delete(good, "T#1.5ms_")
+	for in, want := range good {
+		if got, err := ParseDuration(in); err != nil || got != want {
+			t.Errorf("ParseDuration(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	if got, err := ParseDuration("LTIME#1500us"); err != nil || got != 2 {
+		t.Errorf("ParseDuration(LTIME#1500us) = %d, %v", got, err)
+	}
+	for _, bad := range []string{
+		"T#_5s", "T#5s_", "T#1__0s", "T#1_", "T#5m_s", "T#5_m", "T#.5s", "T#1.s", "T#1..5s", "T#1.5.5s",
+		"T#1s_h", "T#1s1s", "T#30s1m", "T#1ms1s", "T#1.5m30s", "T#1.5s_2ms", "T#1_.5s", "T#1._5s", "T#--5s", "T#-_5s",
+	} {
+		if v, err := ParseDuration(bad); err == nil {
+			t.Errorf("ParseDuration(%q) = %d; want it refused", bad, v)
+		} else if !errors.Is(err, ErrTypeMismatch) {
+			t.Errorf("ParseDuration(%q): %v; want ErrTypeMismatch", bad, err)
+		}
 	}
 }

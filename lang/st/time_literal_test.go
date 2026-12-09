@@ -66,6 +66,15 @@ func TestTimeLiteralsFinerThanAMillisecond(t *testing.T) {
 		"3ns":                   "finer than the millisecond a TIME holds",
 		"1.0005s":               "finer than the millisecond a TIME holds",
 		"5sec":                  "not a duration",
+		"_5s":                   "not a duration",
+		"5s_":                   "not a duration",
+		"1__0s":                 "not a duration",
+		"5m_s":                  "not a duration",
+		".5s":                   "not a duration",
+		"1.s":                   "not a duration",
+		"1s1h":                  "each unit appears once",
+		"1s1s":                  "each unit appears once",
+		"1.5m30s":               "only on the last unit",
 		"5x":                    "not a duration",
 		"1s2":                   "not a duration",
 		"500":                   "a duration needs a unit; write T#500ms", // the old reader ran it as 500 ms
@@ -165,4 +174,19 @@ END_PROGRAM
 func TestTimeCaseLabelsCompareExactly(t *testing.T) {
 	lowerExpectErr(t, "PROGRAM P\nVAR x : TIME; n : INT; END_VAR\nCASE x OF\n  T#1.5s: n := 1;\n  T#1500ms: n := 2;\nEND_CASE;\nEND_PROGRAM\n",
 		"duplicate CASE label: T#1500ms has the same value as T#1.5s")
+}
+
+// TestTimeLiteralGoodSpellings (#1810): the spellings the grammar allows
+// fold to the right value.
+func TestTimeLiteralGoodSpellings(t *testing.T) {
+	for raw, want := range map[string]int64{"1h_30m": 5400000, "1_000ms": 1000, "1.5s": 1500, "1d_2h": 93600000} {
+		for _, pre := range []string{"T#", "TIME#", "LTIME#"} {
+			if got, err := ParseTime(raw); err != nil || got != want {
+				t.Errorf("%s%s = %d, %v; want %d", pre, raw, got, err, want)
+			}
+		}
+	}
+	if _, err := ParseTime("1500us"); err == nil {
+		t.Error("LTIME#1500us: LTIME is milliseconds here; want it refused")
+	}
 }

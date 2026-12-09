@@ -152,7 +152,9 @@ func scalarFromInit(t *Type, v any, path string) (Value, error) {
 		// number of milliseconds — a recipe's step times (#201).
 		switch x := v.(type) {
 		case string:
-			ms, err := ParseDuration(x)
+			// Whole, like ST since #1809: init: T#1500us is refused, not
+			// rounded to a different value than the one written.
+			ms, err := ParseDurationWhole(x)
 			if err != nil {
 				return Value{}, fmt.Errorf("%s: want TIME, got %q: %v", path, x, err)
 			}
@@ -223,6 +225,18 @@ var msPerUnit = map[string]*big.Rat{
 	"s": big.NewRat(1000, 1), "ms": big.NewRat(1, 1), "us": big.NewRat(1, 1000), "ns": big.NewRat(1, 1000000),
 }
 
+// durationUnits is the units a duration is written in, largest first.
+var durationUnits = []string{"d", "h", "m", "s", "ms", "us", "ns"}
+
+func unitRank(u string) int {
+	for i, n := range durationUnits {
+		if n == u {
+			return i
+		}
+	}
+	return -1
+}
+
 // parseDurationExact sums the duration in exact decimal arithmetic, so a
 // sum near the int64 limit neither loses digits nor wraps, and reports
 // whether it was a whole number of milliseconds before rounding. A
@@ -236,22 +250,41 @@ func parseDurationExact(s string) (ms int64, whole bool, err error) {
 			break
 		}
 	}
-	low = strings.ReplaceAll(low, "_", "")
 	neg := strings.HasPrefix(low, "-")
 	low = strings.TrimPrefix(low, "-")
 	if low == "" {
 		return 0, false, mismatchf("not a duration")
 	}
 	total := new(big.Rat)
+	rank := -1 // index in durationUnits of the last unit read
+	isDigit := func(i int) bool { return i >= 0 && i < len(low) && low[i] >= '0' && low[i] <= '9' }
 	for i := 0; i < len(low); {
+		// number: digits, a `_` only between two digits, then at most
+		// one `.` with digits after it.
 		j := i
-		for j < len(low) && (low[j] >= '0' && low[j] <= '9' || low[j] == '.') {
-			j++
+		fracAt := -1
+		for j < len(low) {
+			switch {
+			case isDigit(j):
+				j++
+				continue
+			case low[j] == '_' && isDigit(j-1) && isDigit(j+1):
+				j++
+				continue
+			case low[j] == '.' && fracAt < 0 && isDigit(j-1) && isDigit(j+1):
+				fracAt = j
+				j++
+				continue
+			}
+			break
 		}
 		if j == i {
-			return 0, false, mismatchf("not a duration (a number then d, h, m, s or ms)")
+			return 0, false, mismatchf("not a duration (a number then d, h, m, s, ms, us or ns; `_` only between two digits or between a unit and the next number, and no bare `.`)")
 		}
-		num, ok := new(big.Rat).SetString(low[i:j])
+		if j < len(low) && (low[j] == '_' || low[j] == '.') {
+			return 0, false, mismatchf("not a duration (misplaced %q after %q; `_` goes only between two digits or between a unit and the next number, and `.` needs digits on both sides)", low[j], low[i:j])
+		}
+		num, ok := new(big.Rat).SetString(strings.ReplaceAll(low[i:j], "_", ""))
 		if !ok {
 			return 0, false, mismatchf("not a duration")
 		}
@@ -259,12 +292,28 @@ func parseDurationExact(s string) (ms int64, whole bool, err error) {
 		for k < len(low) && low[k] >= 'a' && low[k] <= 'z' {
 			k++
 		}
-		scale, ok := msPerUnit[low[j:k]]
+		unit := low[j:k]
+		scale, ok := msPerUnit[unit]
 		if !ok {
-			return 0, false, mismatchf("not a duration (unit %q; use d, h, m, s or ms)", low[j:k])
+			return 0, false, mismatchf("not a duration (unit %q; use d, h, m, s, ms, us or ns)", unit)
+		}
+		r := unitRank(unit)
+		if r <= rank {
+			return 0, false, mismatchf("not a duration (%q after %q: each unit appears once, largest first: d h m s ms us ns)", unit, durationUnits[rank])
+		}
+		rank = r
+		if i2 := k; fracAt >= 0 && i2 < len(low) {
+			return 0, false, mismatchf("not a duration (a fraction, %q, goes only on the last unit)", low[i:j])
 		}
 		total.Add(total, num.Mul(num, scale))
 		i = k
+		// One `_` may join a unit to the next number, never end the literal.
+		if i < len(low) && low[i] == '_' {
+			if i+1 >= len(low) || !isDigit(i+1) {
+				return 0, false, mismatchf("not a duration (a trailing or doubled `_` after %q)", unit)
+			}
+			i++
+		}
 	}
 	if neg {
 		total.Neg(total)

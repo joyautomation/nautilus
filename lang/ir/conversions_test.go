@@ -195,6 +195,10 @@ func TestConversionFaults(t *testing.T) {
 		{"STRING_TO_WORD", StringVal("3#12"), "is not an integer"},
 		{"STRING_TO_REAL", StringVal("NaN"), "is not a number"},
 		{"STRING_TO_TIME", StringVal("soon"), "is not a duration"},
+		// #1810: a malformed literal takes the same error path (an error to the caller, no panic).
+		{"STRING_TO_TIME", StringVal("T#1__0s"), "is not a duration"},
+		{"STRING_TO_TIME", StringVal("T#5s_"), "is not a duration"},
+		{"STRING_TO_TIME", StringVal("T#1s1h"), "is not a duration"},
 		{"STRING_TO_BOOL", StringVal("yes"), "is not TRUE/FALSE"},
 	} {
 		_, err := call(t, c.fn, c.in)
