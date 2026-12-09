@@ -144,11 +144,67 @@ func TestLogixWrite(t *testing.T) {
 	}
 
 	bad := filepath.Join(dir, "pulse.L5X")
-	printed, code := capture(t, func() int { return runLogix([]string{"write", "-o", bad, filepath.Join(dir, "pulse.ld")}) })
+	printed, code := captureStderr(t, func() int { return runLogix([]string{"write", "-o", bad, filepath.Join(dir, "pulse.ld")}) })
 	if code != 1 || !strings.Contains(printed, "[logix/fb]") {
 		t.Fatalf("pulse: exit %d\n%s", code, printed)
 	}
 	if _, err := os.Stat(bad); err == nil {
 		t.Error("a refused program still produced a file")
+	}
+}
+
+// `naut logix write` runs the check `naut check --target logix` runs
+// (#1821): an error refuses, by line, and writes no file; a clean program
+// writes as before; a warning prints and does not block.
+func TestLogixWriteRunsCheck(t *testing.T) {
+	bad := "PROGRAM Main\nVAR\n    Out : BOOL;\nEND_VAR\n    Out := Missing;\nEND_PROGRAM\n"
+	dir := writeFiles(t, map[string]string{"main.st": bad})
+	out := filepath.Join(dir, "out.L5X")
+	msg, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, filepath.Join(dir, "main.st")}) })
+	if code == 0 || !strings.Contains(msg, "main.st:5") || !strings.Contains(msg, "nothing written") {
+		t.Errorf("exit %d:\n%s", code, msg)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Errorf("an L5X was written for a program check refuses")
+	}
+
+	dir = writeFiles(t, map[string]string{"main.ld": cleanLadder})
+	out = filepath.Join(dir, "out.L5X")
+	if msg, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, filepath.Join(dir, "main.ld")}) }); code != 0 {
+		t.Fatalf("clean program: exit %d\n%s", code, msg)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Errorf("clean program wrote nothing: %v", err)
+	}
+}
+
+// With the L5X going to stdout, check's output never reaches it.
+func TestLogixWriteCheckOutputStaysOffStdout(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.ld": cleanLadder})
+	var errOut string
+	out, code := capture(t, func() int {
+		var c int
+		errOut, c = captureStderr(t, func() int { return runLogixWrite([]string{filepath.Join(dir, "main.ld")}) })
+		return c
+	})
+	if code != 0 || !strings.HasPrefix(out, "<?xml") || strings.Contains(out, "naut check") {
+		t.Errorf("exit %d, stdout:\n%.300s", code, out)
+	}
+	if !strings.Contains(errOut, "naut check:") {
+		t.Errorf("check's summary went missing:\n%s", errOut)
+	}
+}
+
+// A warning-only program is written, and the warning is printed.
+func TestLogixWriteWarningDoesNotBlock(t *testing.T) {
+	src := "PROGRAM Main\nVAR\n    Start : BOOL;\n    Run : BOOL;\nEND_VAR\nLD\n  RUNG r [ Start | Run ] ( Run )\nEND_LD\nEND_PROGRAM\n"
+	dir := writeFiles(t, map[string]string{"main.ld": src})
+	out := filepath.Join(dir, "out.L5X")
+	msg, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, filepath.Join(dir, "main.ld")}) })
+	if code != 0 || !strings.Contains(msg, "warning") || !strings.Contains(msg, "[LD005]") {
+		t.Errorf("exit %d:\n%s", code, msg)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Errorf("a warning-only program was not written: %v", err)
 	}
 }

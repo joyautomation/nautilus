@@ -59,8 +59,8 @@ func TestLogixDeployRefusesATagWithNoRole(t *testing.T) {
 		t.Error("loadLogixProject accepted a tag with no role")
 	}
 	out, code = captureStderr(t, func() int { return runLogixWrite([]string{filepath.Join(dir, "MainProgram.ld")}) })
-	if code != 2 || !strings.Contains(out, "tag LevelPct: role must be") {
-		t.Errorf("logix write: exit %d, want 2 naming LevelPct:\n%s", code, out)
+	if code != 1 || !strings.Contains(out, "tag LevelPct: role must be") {
+		t.Errorf("logix write: exit %d, want 1 (check refuses) naming LevelPct:\n%s", code, out)
 	}
 }
 

@@ -694,6 +694,9 @@ func runLogixWrite(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix write:", err)
 		return 2
 	}
+	if code := checkBeforeLogixWrite("naut logix write", path); code != 0 {
+		return code
+	}
 	_, libs, _ := stproject.PreludeSources(path, nil)
 	opts := writer.Options{
 		Controller: *controller, Program: *program, Routine: *routine, Task: *task,
@@ -823,4 +826,23 @@ func projectDirOf(file string) (string, bool) {
 		return "", false
 	}
 	return dir, true
+}
+
+// checkBeforeLogixWrite runs the check `naut check --target logix` runs,
+// on the file being written (check finds its project and libraries itself), before a command
+// writes or downloads from source (#1821). An error refuses: the command's
+// exit code is check's, the errors are printed by file:line, nothing is
+// written. Warnings print and do not block; @allow and check: disable
+// silence them as in check. Standard output is moved to standard error
+// while it runs, so an L5X on stdout stays clean.
+func checkBeforeLogixWrite(who, path string) int {
+	target := path
+	prevRender, prevVerbose, prevOut := renderScreens, checkVerbose, os.Stdout
+	os.Stdout = os.Stderr
+	code := runCheck([]string{"-render=false", "--target", "logix", target})
+	os.Stdout, renderScreens, checkVerbose = prevOut, prevRender, prevVerbose
+	if code != 0 {
+		fmt.Fprintf(os.Stderr, "%s: naut check refuses this program (see above); nothing written\n", who)
+	}
+	return code
 }

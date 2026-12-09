@@ -285,14 +285,14 @@ func TestNestSet(t *testing.T) {
 }
 
 // A project whose manifest does not read (here a set: path the TYPE does
-// not have) stops `naut logix write` with the reason, never a write of the
+// not have) stops `naut logix write` (check refuses it, #1821) with the reason, never a write of the
 // program without the project's types and initial values.
 func TestLogixWriteRefusesAProjectThatDoesNotRead(t *testing.T) {
 	bad := strings.Replace(logixInstWiring, `"Hist[1]": 5 }`, `"Hist[1]": 5, Count.X: 1 }`, 1)
 	dir := writeInstFiles(t, map[string]string{"nautilus.yaml": logixInstHead + bad, "main.st": logixInstOne, "types.st": logixInstTypes})
 	out := filepath.Join(dir, "out.L5X")
 	errOut, code := captureStderr(t, func() int { return runLogixWrite([]string{"-o", out, filepath.Join(dir, "main.st")}) })
-	if code != 2 || !strings.Contains(errOut, `names member "Count.X"`) || !strings.Contains(errOut, "does not read: ") || !strings.Contains(errOut, "fix the project (naut check), or write the program outside it") {
+	if code != 1 || !strings.Contains(errOut, `names member "Count.X"`) || !strings.Contains(errOut, "nothing written") {
 		t.Errorf("exit %d:\n%s", code, errOut)
 	}
 	if _, err := os.Stat(out); err == nil {
