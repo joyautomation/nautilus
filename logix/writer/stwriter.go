@@ -375,7 +375,11 @@ func (w *stWriter) stmt(s st.Statement, depth int) {
 				if kind := w.lw.presetKind(base.Name + "." + m.Member); kind != "" {
 					text, why := w.lw.presetConst(v.Value, kind)
 					if why != "" {
-						w.diag(rulePreset, w.line, "%s.%s: %s", base.Name, m.Member, why)
+						label := base.Name
+						if obj != m.Object {
+							label = w.expr(m.Object) // ts[1], with its index
+						}
+						w.diag(rulePreset, w.line, "%s.%s: %s", label, m.Member, why)
 						break
 					}
 					if text != "" {

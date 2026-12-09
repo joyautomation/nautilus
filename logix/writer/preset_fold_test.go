@@ -45,7 +45,7 @@ func TestSTPresetFolds(t *testing.T) {
 		{"t(IN := g, PT := DINT_TO_TIME(-5000));", "t:TON: PT is -5000 ms, " + neg},
 		{"f(IN := g, PT := -T#5s);", "f:TOF: PT is -5000 ms, " + neg},
 		{"t.PT := -T#5s;", "t.PT: PT is -5000 ms, " + neg},
-		{"ts[1].PT := T#1s - T#5s;", "ts.PT: PT is -4000 ms, " + neg},
+		{"ts[1].PT := T#1s - T#5s;", "ts[1].PT: PT is -4000 ms, " + neg},
 		{"t(IN := g, PT := T#0s - T#1ms);", "t:TON: PT is -1 ms, " + neg},
 		{"t(IN := g, PT := TIME#2147483647ms + T#1ms);", "t:TON: PT is 2147483648 ms, beyond the DINT of milliseconds"},
 		{"t(IN := g, PT := T#20d + T#20d);", "t:TON: PT is 3456000000 ms, beyond the DINT of milliseconds"},
@@ -132,4 +132,128 @@ func TestSTArrayElementMembers(t *testing.T) {
 	}
 	_, diags, _ := WriteST(decls+"x := ts[1].XYZ;\nEND_PROGRAM\n", Options{Controller: "C"})
 	wantDiag(t, "ts[1].XYZ", diags, 3, "TON has no XYZ member")
+}
+
+// TestLDPresetLocalShadows (#1822 review): a ladder POU's local is a
+// variable, never the library constant of its name, as in nautilus: a
+// preset that reads it is the run time's (ADD, not a folded MOVE). The
+// POU's own declarations still let a library constant fold, beside a
+// VAR_EXTERNAL tag.
+func TestLDPresetLocalShadows(t *testing.T) {
+	lib := "VAR_GLOBAL CONSTANT Delay : DINT := 1; Wait : TIME := T#1s; Step : TIME := T#2s; END_VAR\n"
+	src := "PROGRAM P\nVAR Go : BOOL; Done : BOOL; Delay : DINT := 9; Wait : TIME := T#9s; c : CTU; t : TON; t2 : TON; END_VAR\nVAR_EXTERNAL Lvl : REAL; END_VAR\nLD\n" +
+		"  RUNG a { c.PV := Delay + 1; t.PT := Step + T#500ms; }\n  RUNG b Go t2:TON(PT := Wait) ( Done )\nEND_LD\nEND_PROGRAM"
+	doc, diags, err := Write(src, Options{Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	for _, want := range []string{"ADD(Delay,1,c.PRE)", "MOVE(Wait,t2.PRE)", "MOVE(2500,t.PRE)"} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("no %s in\n%s", want, doc)
+		}
+	}
+	if strings.Contains(string(doc), "MOVE(2,c.PRE)") {
+		t.Errorf("the local Delay was folded as the library's constant:\n%s", doc)
+	}
+	// A TIME local in a data box is the run time's, refused as before; it
+	// is never the library's T#1s.
+	doc, _, err = Write("PROGRAM P\nVAR Wait : TIME := T#9s; t : TON; END_VAR\nLD\n  RUNG a { t.PT := Wait; }\nEND_LD\nEND_PROGRAM", Options{Libs: []string{lib}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc != nil {
+		t.Errorf("written:\n%s", doc)
+	}
+	// A ladder FUNCTION_BLOCK's VAR_INPUT shadows it too.
+	lb := "FUNCTION_BLOCK LB\nVAR_INPUT go : BOOL; Delay : DINT; END_VAR\nVAR_OUTPUT q : BOOL; END_VAR\nVAR c : CTU; END_VAR\nLD\n  RUNG a { c.PV := Delay + 1; }\n  RUNG b go c:CTU(PV := 5) ( q )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	doc, diags, err = Write("PROGRAM P\nVAR g : BOOL; b : LB; END_VAR\nLD\n  RUNG a g b:LB(Delay := 3) ( g )\nEND_LD\nEND_PROGRAM", Options{Libs: []string{lib, lb}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "ADD(Delay,1,c.PRE)") || strings.Contains(string(doc), "MOVE(2,c.PRE)") {
+		t.Errorf("block: the input Delay was not the run time's:\n%s", doc)
+	}
+}
+
+// TestPresetREALRefused (#1822 review): a constant that folds to a REAL
+// is no TIME or integer; nautilus refuses it, and so does the writer,
+// rather than write a negative or fractional PRE.
+func TestPresetREALRefused(t *testing.T) {
+	const decls = "PROGRAM P\nVAR t : TON; c : CTU; g : BOOL; END_VAR\n"
+	for _, c := range []struct{ body, want string }{
+		{"t(IN := g, PT := T#1s * -2.5);", "t:TON: PT is a REAL constant; nautilus doesn't pass a REAL as TIME"},
+		{"c(CU := g, PV := -5.5);", "c:CTU: PV is a REAL constant; nautilus doesn't pass a REAL as an integer"},
+		{"c.PV := 2.5;", "c.PV: PV is a REAL constant"},
+	} {
+		doc, diags, err := WriteST(decls+c.body+"\nEND_PROGRAM\n", Options{Controller: "C"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc != nil {
+			t.Errorf("%s: written:\n%s", c.body, doc)
+		}
+		wantDiag(t, c.body, diags, 3, c.want)
+	}
+	const head = "PROGRAM P\nVAR t : TON; c : CTU; END_VAR\nLD\n  RUNG a  "
+	for _, c := range []struct{ rung, want string }{
+		{"{ c.PV := -5.5; }", "{ c.PV := -5.5 }: PV is a REAL constant"},
+		{"{ t.PT := T#1s * -2.5; }", "PT is a REAL constant"},
+	} {
+		doc, diags, err := Write(head+c.rung+"\nEND_LD\nEND_PROGRAM", Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc != nil {
+			t.Errorf("%s: written", c.rung)
+		}
+		wantDiag(t, c.rung, diags, 4, c.want)
+	}
+}
+
+// TestPresetFoldMoreShapes (#1822 review): the fold on an array element
+// in a data box and an ST member, a TONR and a TOF, a PV just past a
+// DINT's low end, and a constant PT in an ST block that is written.
+func TestPresetFoldMoreShapes(t *testing.T) {
+	const decls = "PROGRAM P\nVAR g : BOOL; i : DINT; r : TONR; f : TOF; c : CTU; cs : ARRAY [0..1] OF CTU; ts : ARRAY [0..1] OF TON; END_VAR\n"
+	for _, c := range []struct{ body, want string }{
+		{"r(IN := g, PT := T#1s + T#1s);", "r.PRE := 2000;"},
+		{"f.PT := T#1s + T#1s;", "f.PRE := 2000;"},
+		{"cs[i].PV := 2 * 3;", "cs[i].PRE := 6;"},
+	} {
+		doc, diags, err := WriteST(decls+c.body+"\nEND_PROGRAM\n", Options{Controller: "C"})
+		if err != nil || len(diags) > 0 {
+			t.Errorf("%s: %v %v", c.body, err, diags)
+			continue
+		}
+		if !strings.Contains(string(doc), c.want) {
+			t.Errorf("%s: no %q in\n%s", c.body, c.want, doc)
+		}
+	}
+	_, diags, err := WriteST(decls+"c(CU := g, PV := -2147483649);\nEND_PROGRAM\n", Options{Controller: "C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDiag(t, "PV := -2147483649", diags, 3, "c:CTU: PV is -2147483649, beyond the DINT a Logix counter preset holds")
+	_, diags, err = WriteST(decls+"ts[1].PT := T#1s - T#5s;\nEND_PROGRAM\n", Options{Controller: "C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDiag(t, "ts[1].PT", diags, 3, "ts[1].PT: PT is -4000 ms, negative")
+
+	doc, diags, err := Write("PROGRAM P\nVAR i : DINT; ts : ARRAY [0..1] OF TON; END_VAR\nLD\n  RUNG a { ts[i].PT := T#1s + T#1s; }\nEND_LD\nEND_PROGRAM", Options{})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "MOVE(2000,ts[i].PRE)") {
+		t.Errorf("no MOVE(2000,ts[i].PRE) in\n%s", doc)
+	}
+
+	lib := "FUNCTION_BLOCK Blk\nVAR CONSTANT K : TIME := T#2s; END_VAR\nVAR_INPUT go : BOOL; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nVAR t : TON; END_VAR\nt(IN := go, PT := K + T#1s);\nQ := t.Q;\nEND_FUNCTION_BLOCK\n"
+	doc, diags, err = WriteST("PROGRAM Main\nVAR b : Blk; END_VAR\nb();\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "t.PRE := 3000;") {
+		t.Errorf("block: no t.PRE := 3000; in\n%s", doc)
+	}
 }

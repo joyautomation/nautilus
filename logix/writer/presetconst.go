@@ -3,10 +3,12 @@ package writer
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
+	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -23,16 +25,72 @@ type constScope struct {
 	file   *st.Program
 	blocks []st.VarBlock
 	libs   []*st.Program
+	// opaque: the POU's declarations are not in blocks, so an expression
+	// naming one of them is the run time's, never a library constant.
+	opaque bool
 }
 
-// scope is the POU's constScope; a ladder POU's holds the libraries'
-// constants only.
+// scope is the POU's constScope. An ST POU's is set where it is parsed;
+// a ladder POU's is its declarations (declBlocks) and the libraries, so
+// a local shadows a library constant of its name, as in nautilus.
 func (lw *lowered) scope() constScope {
 	if lw.cs != nil {
 		return *lw.cs
 	}
 	lw.cs = &constScope{file: &st.Program{}, libs: parsedLibs(lw.opts.Libs, "")}
+	if blocks, ok := lw.declBlocks(); ok {
+		lw.cs.blocks = blocks
+	} else {
+		lw.cs.opaque = true
+	}
 	return *lw.cs
+}
+
+// declBlocks are a ladder POU's VAR blocks, rebuilt from its declarations
+// in source order (deterministic; the Logix writer refuses a ladder VAR
+// CONSTANT, so no fold here depends on it); ok is false when they do not
+// parse back, and the scope is then opaque.
+func (lw *lowered) declBlocks() ([]st.VarBlock, bool) {
+	vars := make([]ld.VarDecl, 0, len(lw.vars))
+	for _, v := range lw.vars {
+		vars = append(vars, v)
+	}
+	sort.SliceStable(vars, func(i, j int) bool {
+		if vars[i].Line != vars[j].Line {
+			return vars[i].Line < vars[j].Line
+		}
+		return strings.ToLower(vars[i].Name) < strings.ToLower(vars[j].Name)
+	})
+	var b strings.Builder
+	b.WriteString("PROGRAM nautilus_decls\n")
+	sec := ""
+	for _, v := range vars {
+		s := strings.ToUpper(strings.TrimSpace(v.Section))
+		if s == "" {
+			s = "VAR"
+		}
+		if s != sec {
+			if sec != "" {
+				b.WriteString("END_VAR\n")
+			}
+			b.WriteString(s + "\n")
+			sec = s
+		}
+		b.WriteString(v.Name + " : " + v.Type)
+		if strings.TrimSpace(v.Init) != "" {
+			b.WriteString(" := " + v.Init)
+		}
+		b.WriteString(";\n")
+	}
+	if sec != "" {
+		b.WriteString("END_VAR\n")
+	}
+	b.WriteString("END_PROGRAM\n")
+	p, err := st.Parse(b.String())
+	if err != nil {
+		return nil, false
+	}
+	return p.VarBlocks, true
 }
 
 // presetKind names the preset target is, "TIMER" for inst.PT and
@@ -75,6 +133,13 @@ func (lw *lowered) presetConst(e st.Expression, kind string) (text, why string) 
 	if kind == "COUNTER" {
 		hint = "LINT"
 	}
+	if cs.opaque {
+		for _, r := range st.ExprRefs(e) {
+			if _, declared := lw.vars[strings.ToLower(r.Root)]; declared {
+				return "", ""
+			}
+		}
+	}
 	v, folded, err := st.ConstExpr(cs.file, cs.blocks, e, hint, cs.libs...)
 	if err != nil {
 		if le, ok := st.AsLowerError(err); ok {
@@ -82,8 +147,16 @@ func (lw *lowered) presetConst(e st.Expression, kind string) (text, why string) 
 		}
 		return "", err.Error()
 	}
-	if !folded || v.Kind != ir.TypeInt && v.Kind != ir.TypeTime {
+	if !folded {
 		return "", ""
+	}
+	if v.Kind != ir.TypeInt && v.Kind != ir.TypeTime {
+		// Nautilus refuses it too: no IEC conversion makes a REAL (or a
+		// BOOL, a STRING) a TIME or an integer implicitly.
+		if kind == "TIMER" {
+			return "", fmt.Sprintf("PT is a %s constant; nautilus doesn't pass a %s as TIME", v.Kind, v.Kind)
+		}
+		return "", fmt.Sprintf("PV is a %s constant; nautilus doesn't pass a %s as an integer", v.Kind, v.Kind)
 	}
 	if why := presetRangeWhy(kind, v.I); why != "" {
 		return "", why
