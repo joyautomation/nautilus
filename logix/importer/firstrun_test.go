@@ -211,3 +211,24 @@ func writeBack(t *testing.T, p *Project) {
 		t.Errorf("the zero starts change the code values: %v, without them %v", cvA, cvB)
 	}
 }
+
+// #1754: the manifest carries a commented driver stub naming the alias
+// points an I/O driver must deliver; it is all comment, and absent when
+// the logic reads no alias.
+func TestImportManifestNamesTheAliasPointsADriverMustDeliver(t *testing.T) {
+	doc := string(miniL5X([]string{"x:BOOL", "y:BOOL"}, "XIC(Local:1:I.Data.4)OTE(y);", "XIC(x)OTE(y);"))
+	p := mustImport(t, []byte(doc))
+	m := string(p.Files["nautilus.yaml"])
+	if !strings.Contains(m, "#   Local_1_I_Data_4\n") || !strings.Contains(m, "# driver:\n") {
+		t.Errorf("manifest lacks the driver stub:\n%s", m)
+	}
+	for _, line := range strings.Split(m, "\n") {
+		if strings.Contains(line, "Local_1_I_Data_4") && !strings.HasPrefix(line, "#") {
+			t.Errorf("stub line is not a comment: %q", line)
+		}
+	}
+	plain := mustImport(t, miniL5X([]string{"x:BOOL", "y:BOOL"}, "XIC(x)OTE(y);"))
+	if strings.Contains(string(plain.Files["nautilus.yaml"]), "alias points") {
+		t.Errorf("a stub without aliases:\n%s", plain.Files["nautilus.yaml"])
+	}
+}

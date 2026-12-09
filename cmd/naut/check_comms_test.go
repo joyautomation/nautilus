@@ -103,3 +103,31 @@ END_PROGRAM`,
 		}
 	}
 }
+
+// #1754: an alias input the programs read that no driver delivers is a
+// warning naming the point; a driver that delivers it, or an init:, or a
+// program that does not read it, keep it quiet.
+func TestCheckWarnsOnAnAliasInputNoDriverDelivers(t *testing.T) {
+	files := func(tags string) map[string]string {
+		return map[string]string{
+			"nautilus.yaml": "tasks:\n  - program: program.st\ntags:\n" + tags,
+			"program.st":    "PROGRAM Main\nVAR_EXTERNAL StartPB : BOOL; Run : BOOL; END_VAR\nRun := StartPB;\nEND_PROGRAM",
+		}
+	}
+	out, code := checkIn(t, files("  - { name: StartPB, role: input, type: BOOL, alias: \"Local:1:I.Data.3\" }\n  - { name: Run, role: state, type: BOOL }\n"))
+	if code != 0 {
+		t.Fatalf("a warning must not fail the check (%d):\n%s", code, out)
+	}
+	if !strings.Contains(out, `input "StartPB" is an alias (Local:1:I.Data.3) the programs read, and no driver delivers it`) {
+		t.Errorf("no warning:\n%s", out)
+	}
+	quiet := files("  - { name: StartPB, role: input, type: BOOL, alias: \"Local:1:I.Data.3\" }\n  - { name: Run, role: state, type: BOOL }\n")
+	quiet["nautilus.yaml"] = "check:\n  disable: [tags/alias-undelivered]\n" + quiet["nautilus.yaml"]
+	if out, _ = checkIn(t, quiet); strings.Contains(out, "no driver delivers it") {
+		t.Errorf("check: disable did not silence it:\n%s", out)
+	}
+	out, _ = checkIn(t, files("  - { name: StartPB, role: input, type: BOOL }\n  - { name: Run, role: state, type: BOOL }\n"))
+	if strings.Contains(out, "no driver delivers it") {
+		t.Errorf("a non-alias input warned:\n%s", out)
+	}
+}

@@ -136,6 +136,7 @@ streams/warning
 substitutes/ack-unread
 substitutes/error
 tag-meta/unknown-tag
+tags/alias-undelivered
 tags/declared-unbound
 tags/invalid
 tags/output-untyped
