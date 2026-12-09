@@ -38,16 +38,25 @@
 			const w = el.getBoundingClientRect().width;
 			if (Math.abs(w - el.offsetWidth) >= 1) px *= w / el.offsetWidth;
 		}
-		// a solid halo (opaque text-shadow copies, no blur, a pixel out in four
-		// or more directions) is what the text sits on: lettering over a
-		// picture, as the 3D view's labels are
+		// a solid halo: opaque, unblurred text-shadow copies of one colour a
+		// pixel out to the left, right, above and below (each 0.5 to 1.5 px),
+		// which wrap every letter in that colour. That rim, not the picture
+		// behind it, is what the lettering sits on (the 3D view's labels are
+		// haloed lettering over a canvas). Copies that don't cover all four
+		// sides (or all at one offset) are no rim.
 		let halo = '';
 		if (!svg && cs.textShadow && cs.textShadow !== 'none') {
 			const seen = {};
 			for (const m of cs.textShadow.matchAll(/(rgba?\([^)]*\)|color\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px/g)) {
-				if (+m[4] === 0 && Math.abs(+m[2]) <= 1.5 && Math.abs(+m[3]) <= 1.5) seen[m[1]] = (seen[m[1]] || 0) + 1;
+				const dx = +m[2], dy = +m[3];
+				if (+m[4] !== 0 || Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) continue;
+				const sides = (seen[m[1]] = seen[m[1]] || { l: 0, r: 0, u: 0, d: 0 });
+				if (dx <= -0.5) sides.l = 1;
+				if (dx >= 0.5) sides.r = 1;
+				if (dy <= -0.5) sides.u = 1;
+				if (dy >= 0.5) sides.d = 1;
 			}
-			for (const c in seen) if (seen[c] >= 4) halo = c;
+			for (const c in seen) if (seen[c].l && seen[c].r && seen[c].u && seen[c].d) halo = c;
 		}
 		for (const b of lines) out.push({
 			halo,

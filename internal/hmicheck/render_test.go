@@ -31,6 +31,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 		"/dim":       `<p style="color:#30353b">XV-101</p><p style="color:#c3c2b7">P-501 running</p>`,
 		"/themed":    `<script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'dark'</script><style>[data-theme=dark] body{background:#0d0d0d;color:#e8e6e1} [data-theme=light] body{background:#f3f2ee;color:#f0efe9}</style><p>Filter F-2 washing</p>`,
 		"/halo":      `<div style="background:#c5c4c2;padding:20px"><p style="margin:0;font-size:14px;color:#fff;text-shadow:1px 0 0 #141517,-1px 0 0 #141517,0 1px 0 #141517,0 -1px 0 #141517">WW-101 haloed</p><p style="margin:0;font-size:14px;color:#fff">WW-102 bare</p></div>`,
+		"/halo-fake": `<div style="background:#c5c4c2;padding:20px"><p style="margin:0;font-size:14px;color:#fff;text-shadow:1px 0 0 #141517,1px 0 0 #141517,1px 0 0 #141517,1px 0 0 #141517,0 0 0 #141517">WW-103 fake</p></div>`,
 		"/tiny":      `<div style="transform:scale(0.5);transform-origin:0 0"><p style="font-size:14px;color:#000">closed</p></div>`,
 		"/overlap":   `<p style="position:absolute;left:10px;top:10px;margin:0;font-size:14px;color:#fff;background:#000">XV-104 closed</p><p style="position:absolute;left:40px;top:12px;margin:0;font-size:14px;color:#fff">XV-105 open</p><p style="position:absolute;left:10px;top:60px;margin:0;font-size:14px;color:#fff">FIT-501</p><p style="position:absolute;left:10px;top:80px;margin:0;font-size:14px;color:#fff">0 gpm</p>`,
 		"/fold":      `<div style="height:1200px">screen</div><label>Run time <input value="72"></label><label>High-rate flow <input value="7200"></label>`,
@@ -52,7 +53,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	routes := []string{"/fine", "/throws", "/logged", "/blank", "/pipes", "/outside", "/wide", "/tall", "/small", "/below", "/crossed", "/through", "/overlap", "/fold", "/fieldover", "/dim", "/themed", "/halo", "/tiny", "/[id]"}
+	routes := []string{"/fine", "/throws", "/logged", "/blank", "/pipes", "/outside", "/wide", "/tall", "/small", "/below", "/crossed", "/through", "/overlap", "/fold", "/fieldover", "/dim", "/themed", "/halo", "/halo-fake", "/tiny", "/[id]"}
 	found, err := Render(ctx, path, srv.URL, routes)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +79,7 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 		`warning: screen /dim (desktop): 1 of 2 texts are hard to read (under 4.5:1 contrast, 3:1 for large text): "P-501 running" #c3c2b7 on #ffffff (1.8:1)`,
 		`warning: screen /themed (desktop): in the light theme, 1 of 1 texts are hard to read`,
 		`warning: screen /halo (desktop): 1 of 2 texts are hard to read (under 4.5:1 contrast, 3:1 for large text): "WW-102 bare"`,
+		`warning: screen /halo-fake (desktop): 1 of 1 texts are hard to read (under 4.5:1 contrast, 3:1 for large text): "WW-103 fake"`,
 		`warning: screen /tiny (desktop): 1 of 1 texts are drawn under 12 px in a 1920×1080 window (the smallest 7.0 px): "closed"`,
 		"warning: screen /tall (desktop): a 1904×1476 drawing (viewBox 1600×1240) runs 404 px past the bottom of a 1920×1080 window",
 		"warning: screen /small (desktop): the 2120×1400 drawing is drawn at 60% to fit a 1920×1080 window, so 14 px text reads as 8 px",
