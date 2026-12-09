@@ -59,7 +59,7 @@ func TestRoutedPathBindsOnTheControllerAtItsEnd(t *testing.T) {
 			f, c := newFakeAgent(t, running(t))
 			f.mode, f.identity = "Program", en2t
 			sc.route(f)
-			o := Options{Client: c, Target: keepTarget(t), Confirm: "DemoLine", Mode: Download, ProgramMode: true}
+			o := Options{Client: c, Target: keepTarget(t), Confirm: "DemoLine", Mode: Download, ByFlags: Typed, ProgramMode: true}
 			o.Target.CommPath = bridgePath
 			i := 0
 			o.ChangeSignal = func(context.Context) (Signal, error) {
@@ -150,7 +150,7 @@ func TestRoutedPathSerialPin(t *testing.T) {
 			f.mode, f.identity, f.route.id = "Program", bridge, sc.route
 			tg := keepTarget(t)
 			tg.CommPath, tg.Serial = bridgePath, sc.pin
-			_, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: tg, Mode: Download, Confirm: "DemoLine"})
+			_, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine"})
 			if sc.want == "" {
 				if err != nil || called(f, "/download") != 1 {
 					t.Fatalf("err = %v, downloads %d; want one download", err, called(f, "/download"))

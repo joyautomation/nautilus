@@ -122,7 +122,7 @@ func latchRun(t *testing.T, lang, live, init string) (*Report, error, *fakeAgent
 	if lang == "RLL" {
 		tg.Libs = []string{latchLibs["RLL"]}
 	}
-	rep, err := Run(context.Background(), latchSrc(init), Options{Client: c, Target: tg, Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	rep, err := Run(context.Background(), latchSrc(init), Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	return rep, err, f
 }
 

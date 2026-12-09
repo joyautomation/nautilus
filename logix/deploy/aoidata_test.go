@@ -268,7 +268,7 @@ func TestDownloadFailsOnAnImportLogProblem(t *testing.T) {
 		}
 		f, cl := newFakeAgent(t, nil)
 		f.importLog = map[string][]any{c.kind: droppedEvents("m101")}
-		rep, err := Run(context.Background(), c.src, Options{Client: cl, Target: tgt, Mode: Download})
+		rep, err := Run(context.Background(), c.src, Options{Client: cl, Target: tgt, Mode: Download, ByFlags: Typed})
 		var le *ImportLogError
 		if !errors.As(err, &le) || le.Step != c.step || strings.Join(le.Dropped, ",") != "m101" {
 			t.Errorf("%s: err = %v, want an ImportLogError from %s naming m101", c.kind, err, c.step)

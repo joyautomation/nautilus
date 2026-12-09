@@ -74,7 +74,7 @@ func TestDownloadFinishesWhenTheCallerGoesAway(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hangUpAt(f, "/download", cancel)
-	rep, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	rep, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil {
 		t.Fatalf("a download the caller left mid-call: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestDownloadStopsWhenCancelledBeforeTheWrite(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hangUpAt(f, "/mode", cancel)
-	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
+	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v; want the caller's cancel", err)
 	}
@@ -112,7 +112,7 @@ func TestDownloadDeadlineAfterTheWriteIsInDoubt(t *testing.T) {
 	defer cancel()
 	holdPast(t, f, "/download")
 	started := time.Now()
-	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	_, err := Run(ctx, demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	if waited := time.Since(started); waited > 8*time.Second {
 		t.Fatalf("the deadline did not stop the download (%s)", waited)
 	}
@@ -130,7 +130,7 @@ func TestDownloadDeadlineAfterTheWriteIsInDoubt(t *testing.T) {
 func TestDownloadVerifyMismatchIsInDoubt(t *testing.T) {
 	f, c := newFakeAgent(t, []byte(emptyController))
 	f.downloadKeeps = true
-	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	var ou *OutcomeUnknownError
 	var ve *VerifyError
 	if !errors.As(err, &ou) || ou.Step != "verify" || !errors.As(err, &ve) || len(ve.Diffs) == 0 {
@@ -144,7 +144,7 @@ func TestDownloadStartStateRefusalIsNotInDoubt(t *testing.T) {
 	f, c := newFakeAgent(t, []byte(emptyController))
 	f.startState = true
 	f.modeFails = true // the mode check before the build cannot refuse it
-	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download})
+	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 	var se *StartStateError
 	var ou *OutcomeUnknownError
 	if !errors.As(err, &se) || errors.As(err, &ou) {
@@ -413,7 +413,7 @@ func TestModeUnreadAfterTheWriteWarns(t *testing.T) {
 	for _, programMode := range []bool{true, false} {
 		f, c := newFakeAgent(t, []byte(emptyController))
 		f.modeFails = true
-		rep, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ProgramMode: programMode, Confirm: "DemoLine"})
+		rep, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: programMode, Confirm: "DemoLine"})
 		if err != nil || !rep.Verified {
 			t.Fatalf("program mode %v: err=%v report=%+v; a verified download stays ok", programMode, err, rep)
 		}

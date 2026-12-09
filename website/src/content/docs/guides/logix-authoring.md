@@ -635,21 +635,41 @@ and is refused, with nothing sent and exit status 4. Allowed changes
 nothing else: the name is still needed, and every check above still
 applies. A `--comm-path` that is not `target.logix.comm-path` is refused
 too, also with exit status 4, because the opt-in covers the controller
-the manifest names and no other. Just before anything is sent, the
-download prints
+the manifest names and no other. The same goes for the logixd: when the
+manifest sets `target.logix.agent`, a download confirmed by flags goes
+through that logixd only, and an `--agent` or `$NAUTILUS_LOGIXD_URL`
+naming another is refused with exit status 4. Two identical skids can have
+the same controller name and private address behind two sites' logixds;
+the manifest's agent decides which one is downloaded to. After the build
+and every check, right before the controller is changed, the download
+prints
 
 ```text
-DOWNLOAD CONFIRMED BY FLAGS of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0 (target.logix.downloads: allowed)
+DOWNLOAD CONFIRMED BY FLAGS of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0 via http://10.0.0.20:8188 (target.logix.downloads: allowed)
 ```
 
 and the plan always says which way the setting is. `naut check` refuses
-any other value. A download from the editor (`naut logix serve`), where
-you type the controller's name, does not read the setting.
+any other value.
+
+`naut logix download <project.ACD>` reads the same opt-in from
+`--project <dir>`: the manifest must name the controller and its comm
+path and say `downloads: allowed`. Without `--comm-path` it downloads to
+the manifest's path, through the manifest's logixd by default, and, with
+`target.logix.serial` set, it reads the controller's serial first and
+refuses another unit or a serial it cannot read (exit status 1).
+
+A download from the editor (`naut logix serve`), where you type the
+controller's name, does not read the setting. The opt-in guards against a
+download made by accident, not against one made on purpose: anyone who can
+reach a running `naut logix serve` can also script its plan-and-download
+requests (#1795).
 
 **Breaking (#1758):** a scripted `naut logix deploy --download --yes` or
 `naut logix download` that ran before is now refused until its project
 says `target.logix.downloads: allowed`. A download confirmed by flags
-also needs `--confirm` now, even for a controller already in Program mode.
+also needs `--confirm` now, even for a controller already in Program mode,
+and, when the manifest sets `target.logix.agent`, goes through that logixd
+only: an `--agent` or `$NAUTILUS_LOGIXD_URL` naming another is refused.
 
 `--program-mode` puts the controller in Program mode as a step of its
 own, and reads the mode back. A controller that stays in Run (its

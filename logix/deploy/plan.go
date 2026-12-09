@@ -258,9 +258,13 @@ func (e *ModulesRemovedError) Error() string {
 type FlagDownloads int
 
 const (
+	// Unconfirmed is the zero value: a caller that does not say how its
+	// download is confirmed. A download refuses it, nothing sent: the gate
+	// fails closed, so a new caller that forgets ByFlags never downloads.
+	Unconfirmed FlagDownloads = iota
 	// Typed: the confirmation is a name a person typed at a prompt (the
-	// editor). The zero value.
-	Typed FlagDownloads = iota
+	// editor), set explicitly.
+	Typed
 	// ByFlagsRefused: confirmed by flags, and target.logix.downloads is
 	// refused or absent.
 	ByFlagsRefused
@@ -279,16 +283,20 @@ func (e *FlagDownloadsRefusedError) Error() string {
 		"To let a script or pipeline download to this controller, set target.logix.downloads: allowed in the project's manifest; every other check still applies", e.Controller, e.CommPath)
 }
 
-// confirmed is confirm, and the loud line a download confirmed by flags
-// goes with once it is: the last thing before anything is sent.
-func (p *DownloadPlan) confirmed(o Options, logf func(string, ...any)) error {
-	if err := p.confirm(o); err != nil {
-		return err
-	}
-	if o.ByFlags == ByFlagsAllowed {
-		logf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s (target.logix.downloads: allowed)", p.Confirmation(), p.CommPath)
-	}
-	return nil
+// UnconfirmedError refuses a download whose caller did not say how it
+// was confirmed (Options.ByFlags left at its zero value): a caller's bug,
+// never a person's, and refused rather than read as either.
+type UnconfirmedError struct{}
+
+func (e *UnconfirmedError) Error() string {
+	return "refusing a download whose caller does not say how it was confirmed (deploy.Options.ByFlags is unset); nothing sent"
+}
+
+// LoudLine is what a download confirmed by flags prints just before the
+// controller is changed: which controller, where, and through which
+// logixd.
+func LoudLine(controller, commPath, agent string) string {
+	return fmt.Sprintf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s via %s (target.logix.downloads: allowed)", controller, commPath, agent)
 }
 
 // ConfirmError refuses a download whose typed confirmation is missing or
@@ -607,17 +615,8 @@ func (p *DownloadPlan) check(o Options) error {
 			return &MismatchError{What: "processor", Controller: p.Processor, Project: p.ProjectProcessor}
 		}
 	}
-	if pin := strings.TrimSpace(o.Target.Serial); pin != "" {
-		want, err := parseSerial(pin)
-		if err != nil {
-			return fmt.Errorf("target.logix.serial %q: %w", pin, err)
-		}
-		if p.Serial == "" {
-			return &MismatchError{What: "serial", Project: pin, Note: p.SerialNote}
-		}
-		if got, _ := parseSerial(p.Serial); got != want {
-			return &MismatchError{What: "serial", Controller: p.Serial, Project: pin}
-		}
+	if err := serialPinned(o.Target.Serial, p.Serial, p.SerialNote); err != nil {
+		return err
 	}
 	if len(p.Removed) > 0 && !o.RemoveModules {
 		return &ModulesRemovedError{Modules: p.Removed}
@@ -634,6 +633,8 @@ func (p *DownloadPlan) confirm(o Options) error {
 	want := p.Confirmation()
 	switch o.ByFlags {
 	case Typed, ByFlagsAllowed:
+	case Unconfirmed:
+		return &UnconfirmedError{}
 	default: // ByFlagsRefused, and any value this switch does not know
 		return &FlagDownloadsRefusedError{Controller: want, CommPath: p.CommPath}
 	}
@@ -659,6 +660,43 @@ func (p *DownloadPlan) confirm(o Options) error {
 		return &PlanChangedError{Confirmed: o.Plan, Now: p.Token}
 	}
 	return nil
+}
+
+// serialPinned is why a controller whose serial reads as serial ("" when
+// it could not be read, note saying why) is not the unit pin
+// (target.logix.serial) names; nil lets it go, and an empty pin.
+func serialPinned(pin, serial, note string) error {
+	pin = strings.TrimSpace(pin)
+	if pin == "" {
+		return nil
+	}
+	want, err := parseSerial(pin)
+	if err != nil {
+		return fmt.Errorf("target.logix.serial %q: %w", pin, err)
+	}
+	if serial == "" {
+		return &MismatchError{What: "serial", Project: pin, Note: note}
+	}
+	if got, _ := parseSerial(serial); got != want {
+		return &MismatchError{What: "serial", Controller: serial, Project: pin}
+	}
+	return nil
+}
+
+// CheckSerial asks the controller at commPath who it is and refuses it
+// unless its serial is the one pin (target.logix.serial) names; an empty
+// pin checks nothing. A serial that cannot be read is refused, never
+// ignored: the same check a download's plan makes.
+func CheckSerial(ctx context.Context, c *logixd.Client, commPath, pin string) error {
+	if strings.TrimSpace(pin) == "" {
+		return nil
+	}
+	id, note := readIdentity(ctx, c, commPath)
+	serial := ""
+	if id != nil {
+		serial = formatSerial(id.Serial)
+	}
+	return serialPinned(pin, serial, note)
 }
 
 // parseSerial reads a serial number as Logix shows it (16#00C0_FFEE),

@@ -88,7 +88,7 @@ func TestHardwareDownloadKeepsValuesUnlessReset(t *testing.T) {
 	}
 	download := func(src string, reset bool) *Report {
 		t.Helper()
-		rep, err := Run(ctx, src, Options{Client: c, Target: tgt, Mode: Download, ProgramMode: true, Confirm: "DemoLine", ResetValues: reset})
+		rep, err := Run(ctx, src, Options{Client: c, Target: tgt, Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", ResetValues: reset})
 		if err != nil {
 			t.Fatalf("download: %v", err)
 		}

@@ -154,7 +154,7 @@ func TestFBDDownloadKeepsValuesAndChangesTheStatedSetting(t *testing.T) {
 	f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
 	f.fbdOverwrite = true
 	var lines []string
-	rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant",
+	rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant",
 		Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, strings.Join(lines, "\n"))
@@ -236,7 +236,7 @@ func TestFBDDownloadReadBackRefusesWhatThePlanDidNotSay(t *testing.T) {
 		s := setTagValue(t, string(doc), "Start", `Value="1"`, `Value="0"`)
 		return []byte(setTagValue(t, s, "Start", `<![CDATA[1]]>`, `<![CDATA[0]]>`))
 	}
-	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) {
 		t.Fatalf("%v, want ReadBackError", err)
@@ -265,7 +265,7 @@ func TestFBDDownloadReadBackCatchesAResetTag(t *testing.T) {
 	f.fbdTamper = func(doc []byte) []byte {
 		return []byte(setTagValue(t, string(doc), "Dly", `,1234,`, `,0,`))
 	}
-	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "tag Line.Dly: its packed data changed") {
 		t.Fatalf("%v, want Dly's packed data named", err)
@@ -296,7 +296,7 @@ func TestFBDDownloadRefusalsByName(t *testing.T) {
 			}
 			f, c := newFakeAgent(t, run)
 			f.fbdOverwrite = true
-			o := Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"}
+			o := Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"}
 			if tc.opts != nil {
 				tc.opts(&o)
 			}
@@ -324,7 +324,7 @@ func TestFBDDownloadTokenCoversOnlyThePlannedSettings(t *testing.T) {
 	}
 	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
 	f2.fbdOverwrite = true
-	r2, err := Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token})
+	r2, err := Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token})
 	if err != nil || r2.Applied != Download {
 		t.Fatalf("download with the build's plan: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestFBDDownloadTokenCoversOnlyThePlannedSettings(t *testing.T) {
 	}
 	f4, c4 := newFakeAgent(t, fbdLive(t, fbdSrc))
 	f4.fbdOverwrite = true
-	_, err = Run(context.Background(), src, Options{Client: c4, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r3.Plan.Token})
+	_, err = Run(context.Background(), src, Options{Client: c4, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant", Plan: r3.Plan.Token})
 	var pc *PlanChangedError
 	if !errors.As(err, &pc) {
 		t.Fatalf("err = %v, want the plan stale after the preset was written", err)
@@ -384,7 +384,7 @@ func TestFBDDownloadCheckedPlanNeverConfirmsAnUncheckedRun(t *testing.T) {
 	}
 	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
 	f2.fbdOverwrite = true
-	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
+	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
 	echoSignal(f2, &o2, true)
 	_, err = Run(context.Background(), fbdPT2to5, o2)
 	var ce *ControllerChangedError
@@ -425,7 +425,7 @@ func liveWithAttrs(t *testing.T) []byte {
 func TestFBDDownloadKeepsTagAttributes(t *testing.T) {
 	f, c := newFakeAgent(t, liveWithAttrs(t))
 	f.fbdOverwrite = true
-	rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	if err != nil || !rep.Verified {
 		t.Fatalf("download: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestFBDDownloadKeepsTagAttributes(t *testing.T) {
 		s = setTagValue(t, s, "Dly", "<![CDATA[Start delay]]>", "<![CDATA[]]>")
 		return []byte(setTagValue(t, s, "Start", `Constant="true"`, `Constant="false"`))
 	}
-	_, err = Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err = Run(context.Background(), fbdPT2to5, Options{Client: c2, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) {
 		t.Fatalf("%v, want ReadBackError", err)
@@ -473,7 +473,7 @@ func TestFBDDownloadReadBackComparesIntegersExactly(t *testing.T) {
 		s := setTagValue(t, string(doc), "Dly", `Value="3600000"`, `Value="3600003"`)
 		return []byte(setTagValue(t, s, "Dly", `,3600000,`, `,3600003,`))
 	}
-	_, err := Run(context.Background(), src, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "tag Line.Dly: its data changed (PRE 3600000 → 3600003)") {
 		t.Fatalf("%v, want Dly's preset named", err)
@@ -535,7 +535,7 @@ func TestFBDDownloadReadsBackANewTagsValue(t *testing.T) {
 	f2.fbdTamper = func(doc []byte) []byte {
 		return []byte(setTagValue(t, string(doc), "Hold", `Value="1"`, `Value="0"`))
 	}
-	_, err = Run(context.Background(), src, Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err = Run(context.Background(), src, Options{Client: c2, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "new tag Line.Hold: does not read back as the project states it (1 → 0)") {
 		t.Fatalf("%v, want Hold's value named", err)
@@ -559,7 +559,7 @@ func TestFBDDownloadReadBackComparesMessageDataRaw(t *testing.T) {
 	f.fbdTamper = func(doc []byte) []byte {
 		return []byte(setTagValue(t, string(doc), "Msg", `RemoteElement="Src"`, `RemoteElement="Other"`))
 	}
-	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var rb *ReadBackError
 	if !errors.As(err, &rb) || !strings.Contains(err.Error(), "tag Msg: its Data changed") {
 		t.Fatalf("%v, want Msg's data named", err)
@@ -575,7 +575,7 @@ func TestFBDDownloadVerifiesTheSettings(t *testing.T) {
 		s := setTagValue(t, string(doc), "Dly", `Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="2000"`)
 		return []byte(s)
 	}
-	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant"})
+	_, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant"})
 	var ou *OutcomeUnknownError
 	var ve *VerifyError
 	if !errors.As(err, &ou) || ou.Step != "verify" || !errors.As(err, &ve) || strings.Join(ve.Diffs, "; ") != `Line.Dly.PRE: the controller holds "2000", the download sent 5000` {
@@ -660,7 +660,7 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 					src, o = keepSource(t), Options{Target: keepTarget(t), Confirm: "DemoLine"}
 				}
 				i := 0
-				o.Client, o.Mode, o.ProgramMode = c, Download, true
+				o.Client, o.Mode, o.ProgramMode, o.ByFlags = c, Download, true, Typed
 				f.identity = &logixd.Identity{Vendor: 1, DeviceType: 14, ProductCode: 1, Serial: 0xC0FFEE, ProductName: "1756-L85E"}
 				if !sc.bridge {
 					o.Target.CommPath = `EmulateEthernet\10.0.0.9`
@@ -715,7 +715,7 @@ func TestFBDDownloadUncheckedPlanNeverConfirmsACheckedRun(t *testing.T) {
 	}
 	f2, c2 := newFakeAgent(t, fbdLive(t, fbdSrc))
 	f2.fbdOverwrite = true
-	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
+	o2 := Options{Client: c2, Target: fbdTarget(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "Plant", Plan: r1.Plan.Token}
 	echoSignal(f2, &o2, false)
 	_, err = Run(context.Background(), fbdPT2to5, o2)
 	var ue *PlanUncheckedError

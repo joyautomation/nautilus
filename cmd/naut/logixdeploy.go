@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,8 +53,11 @@ through logixd, and then — on request — puts it on the controller:
                confirmed by flags (a script, a pipeline, a shell
                history), and the default is refused. Allowed, a loud line
                (DOWNLOAD CONFIRMED BY FLAGS) goes before anything is
-               sent, and every check below still applies; a --comm-path
-               that is not the target's is refused. A controller in Run
+               sent, naming the controller, its path and the logixd,
+               and every check below still applies. Refused (exit 4): a
+               --comm-path that is not the target's, and, when the
+               manifest sets target.logix.agent, a logixd (--agent or
+               $NAUTILUS_LOGIXD_URL) that is not that one. A controller in Run
                also needs --program-mode. --plan TOKEN refuses
                the download if the controller, the project or the
                options changed since that plan. Without --plan, --yes
@@ -96,7 +100,8 @@ again and its logic compared with what was sent (naut logix drift --logic).
 
 Exit status: 0 done; 1 refused or failed; 2 usage, or --download without
 --yes; 4 a download confirmed by flags that target.logix.downloads does
-not allow, or aimed by --comm-path at another controller (nothing sent).
+not allow, or aimed by --comm-path at another controller or by --agent
+or $NAUTILUS_LOGIXD_URL at another logixd (nothing sent).
 
 Flags:
   --online, --download, --yes, --confirm, --plan, --program-mode,
@@ -303,11 +308,23 @@ func runLogixDeploy(args []string) int {
 		fmt.Fprintf(os.Stderr, "naut logix deploy: refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent\n", *commPath, p.target.CommPath)
 		return 4
 	}
-	if *commPath != "" {
+	// The manifest's spelling of a path the flag names too: what the
+	// plan, the loud line and the agent see is the reviewed file's.
+	if *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
 		p.target.CommPath = *commPath
 	}
 	if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
 		*agent = p.agent
+	}
+	// The same controller name and private address can sit behind two
+	// logixds (two identical skids at two sites): a manifest that names
+	// its logixd is the only one a download confirmed by flags goes
+	// through, whatever --agent or the environment says.
+	if byFlags {
+		if msg := otherAgent(logixd.New(*agent, "").BaseURL, p.agent); msg != "" {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: "+msg)
+			return 4
+		}
 	}
 	if (*online || *download) && p.target.CommPath == "" {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: no comm path — set target.logix.comm-path or pass --comm-path")
@@ -458,6 +475,30 @@ func downloadsHint(allowed bool) string {
 		return ""
 	}
 	return " (with target.logix.downloads: allowed in the manifest: a download confirmed by flags is refused by default)"
+}
+
+// otherAgent is why a download confirmed by flags through the logixd at
+// effective is refused when the manifest names its logixd (want, its
+// target.logix.agent); "" lets it go, and a manifest that names none.
+func otherAgent(effective, want string) string {
+	if strings.TrimSpace(want) == "" || sameAgentURL(effective, want) {
+		return ""
+	}
+	return fmt.Sprintf("refusing a download confirmed by flags through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
+}
+
+// sameAgentURL says two logixd base URLs name the same agent: trailing
+// slashes, surrounding space and the case of the scheme and host aside.
+func sameAgentURL(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.TrimRight(strings.TrimSpace(s), "/")
+		if u, err := url.Parse(s); err == nil && u.Host != "" {
+			u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+			return u.String()
+		}
+		return s
+	}
+	return norm(a) == norm(b)
 }
 
 // sameCommPath says two FactoryTalk Linx paths name the same route: the

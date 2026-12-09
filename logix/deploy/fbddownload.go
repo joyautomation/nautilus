@@ -1027,7 +1027,7 @@ func runFBDDownload(ctx context.Context, src string, o Options, wopts writer.Opt
 		for _, l := range dp.Lines() {
 			logf("%s", l)
 		}
-		if err := dp.confirmed(o, logf); err != nil {
+		if err := dp.confirm(o); err != nil {
 			return done(err)
 		}
 	}

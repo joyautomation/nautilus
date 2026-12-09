@@ -1,10 +1,16 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/joyautomation/nautilus/logix/deploy"
 )
 
 // #1758: a download confirmed by flags (--yes --confirm NAME: what a
@@ -55,7 +61,8 @@ func sent(f *fakeLogixd) bool {
 
 func TestLogixDeployFlagDownloadGate(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
-	loud := "DOWNLOAD CONFIRMED BY FLAGS of Line at " + flagPath + " (target.logix.downloads: allowed)"
+	// loud stands for the loud line, which names the fake's URL.
+	const loud = "<loud>"
 	for _, c := range []struct {
 		name, downloads, mode string
 		args                  []string
@@ -127,8 +134,10 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 			stderr: []string{`refusing a download confirmed by flags at --comm-path AB_ETH-1\10.0.0.6\Backplane\0`, "nothing sent"},
 		},
 		{
+			// The manifest's spelling, not the flag's.
 			name: "allowed, --comm-path the target's: sent", downloads: "allowed", mode: "Run",
 			args: []string{"--download", "--yes", "--program-mode", "--confirm", "Line", "--comm-path", strings.ToLower(flagPath)}, code: 1, sends: true,
+			stdout: []string{loud, "DOWNLOAD to Line at " + flagPath},
 		},
 		{
 			name: "a value neither allowed nor refused: refused before the agent", downloads: "yes", mode: "Run",
@@ -170,6 +179,9 @@ func TestLogixDeployFlagDownloadGate(t *testing.T) {
 				t.Errorf("the refusal reached the agent: %v", f.seen)
 			}
 			for _, w := range c.stdout {
+				if w == loud {
+					w = deploy.LoudLine("Line", flagPath, agent)
+				}
 				if !strings.Contains(out, w) {
 					t.Errorf("stdout lacks %q:\n%s", w, out)
 				}
@@ -271,8 +283,180 @@ func TestLogixDownloadNeedsTheProjectsOptIn(t *testing.T) {
 			if c.noAgent && len(f.seen) > 0 {
 				t.Errorf("the refusal reached the agent: %v", f.seen)
 			}
-			if loud := strings.Contains(out, `DOWNLOAD CONFIRMED BY FLAGS of Skid at EmulateEthernet\10.0.0.9 (target.logix.downloads: allowed)`); loud != (c.code == 0) {
+			if loud := strings.Contains(out, deploy.LoudLine("Skid", `EmulateEthernet\10.0.0.9`, url)); loud != (c.code == 0) {
 				t.Errorf("the loud line: %v:\n%s", loud, out)
+			}
+		})
+	}
+}
+
+// A manifest that names its logixd (target.logix.agent) is the only one
+// a download confirmed by flags goes through: the same controller name
+// and private address can sit behind another site's logixd, and
+// --agent or $NAUTILUS_LOGIXD_URL pointing there is refused before
+// either agent is asked anything.
+func TestLogixDeployFlagDownloadStaysOnTheProjectsAgent(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		flag   string // --agent: "A", "A/" (trailing slash), "B" or ""
+		env    string // $NAUTILUS_LOGIXD_URL: "B" or ""
+		code   int
+		viaA   bool // sent through the manifest's logixd
+		stderr string
+	}{
+		{name: "the environment names another logixd", env: "B", code: 4, stderr: "refusing a download confirmed by flags through the logixd at "},
+		{name: "--agent names another logixd", flag: "B", code: 4, stderr: "target.logix.agent is "},
+		{name: "--agent the project's, with a slash", flag: "A/", code: 1, viaA: true},
+		{name: "no flag, no environment: the project's", code: 1, viaA: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fa, a, stopA := newFakeLogixd(t)
+			defer stopA()
+			fb, b, stopB := newFakeLogixd(t)
+			defer stopB()
+			fa.controllerL5X, fa.mode = emptyLine, "Run"
+			fb.controllerL5X, fb.mode = emptyLine, "Run"
+			pick := map[string]string{"": "", "A": a, "A/": a + "/", "B": b}
+			t.Setenv("NAUTILUS_LOGIXD_URL", pick[c.env])
+			dir := flagProject(t, a, "allowed")
+			args := []string{"--download", "--yes", "--program-mode", "--confirm", "Line"}
+			if c.flag != "" {
+				args = append(args, "--agent", pick[c.flag])
+			}
+			var errOut string
+			var code int
+			out := captureStdout(t, func() int {
+				errOut, code = captureStderr(t, func() int { return runLogixDeploy(append(args, dir)) })
+				return code
+			})
+			if code != c.code || !strings.Contains(errOut, c.stderr) {
+				t.Fatalf("exit %d, want %d %q\nstdout: %s\nstderr: %s", code, c.code, c.stderr, out, errOut)
+			}
+			if len(fb.seen) > 0 {
+				t.Errorf("the other logixd was asked: %v", fb.seen)
+			}
+			if sent(fa) != c.viaA {
+				t.Errorf("sent through the project's logixd = %v; calls %v", sent(fa), fa.seen)
+			}
+			if !c.viaA && len(fa.seen) > 0 {
+				t.Errorf("a refused download reached the project's logixd: %v", fa.seen)
+			}
+			if loud := strings.Contains(out, deploy.LoudLine("Line", flagPath, a)); loud != c.viaA {
+				t.Errorf("the loud line naming the project's logixd: %v:\n%s", loud, out)
+			}
+		})
+	}
+}
+
+// writeSkid writes a project manifest of the lines given under
+// target.logix (each "key: value"), named skid.
+func writeSkid(t *testing.T, lines ...string) string {
+	t.Helper()
+	m := "name: skid\ntarget:\n  logix:\n"
+	for _, l := range lines {
+		m += "    " + l + "\n"
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// naut logix download --project: the manifest must name the controller
+// and its comm path; without --comm-path the download goes to the
+// manifest's path; through the project's logixd by default, and only
+// that one when it names one; and a target.logix.serial pin is checked
+// against the unit, an unread serial refused.
+func TestLogixDownloadBindsToTheProjectsTarget(t *testing.T) {
+	const skid = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Skid" ProcessorType="5069-L310ER"/></RSLogix5000Content>`
+	const path = `EmulateEthernet\10.0.0.9`
+	for _, c := range []struct {
+		name    string
+		lines   []string // target.logix, past the opt-in; "A" in a line is the fake's URL
+		flag    string   // --agent: "A" or "B" ("" none)
+		env     string   // $NAUTILUS_LOGIXD_URL: "B" or ""
+		serial  uint32   // the controller's serial (0: it does not answer)
+		code    int
+		want    string
+		noAgent bool // neither logixd is asked anything
+	}{
+		{name: "no comm-path in the manifest", lines: []string{"controller: Skid"}, flag: "A", code: 4, want: "sets no target.logix.comm-path", noAgent: true},
+		{name: "no controller in the manifest", lines: []string{"comm-path: " + path}, flag: "A", code: 4, want: "sets no target.logix.controller", noAgent: true},
+		{name: "no --comm-path: the manifest's path", lines: []string{"controller: Skid", "comm-path: " + path}, flag: "A"},
+		{name: "no --agent: the project's logixd", lines: []string{"controller: Skid", "comm-path: " + path, "agent: A"}},
+		{name: "the project's logixd spelled with a slash", lines: []string{"controller: Skid", "comm-path: " + path, "agent: A/"}},
+		{name: "--agent another logixd", lines: []string{"controller: Skid", "comm-path: " + path, "agent: A"}, flag: "B", code: 4, want: "target.logix.agent is ", noAgent: true},
+		{name: "the environment another logixd", lines: []string{"controller: Skid", "comm-path: " + path, "agent: A"}, env: "B", code: 4, want: "target.logix.agent is ", noAgent: true},
+		{name: "the pinned serial", lines: []string{"controller: Skid", "comm-path: " + path, "serial: 16#0000_0007"}, flag: "A", serial: 7},
+		{name: "another serial", lines: []string{"controller: Skid", "comm-path: " + path, "serial: 16#0000_0007"}, flag: "A", serial: 8, code: 1, want: "this is another controller"},
+		{name: "a serial that cannot be read", lines: []string{"controller: Skid", "comm-path: " + path, "serial: 16#0000_0007"}, flag: "A", code: 1, want: "could not be read"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fa, a, stopA := newFakeLogixd(t)
+			defer stopA()
+			fb, b, stopB := newFakeLogixd(t)
+			defer stopB()
+			fa.controllerL5X, fa.projectL5X = skid, skid
+			if c.serial != 0 {
+				fa.identity = map[string][]byte{"10.0.0.9": listIdentityReply(288, c.serial, "Emulate 5580 Controller")}
+			}
+			var mu sync.Mutex
+			var paths []string
+			fa.hook = func(r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/comm-path") {
+					var body struct{ Path string }
+					raw, _ := io.ReadAll(r.Body)
+					_ = json.Unmarshal(raw, &body)
+					mu.Lock()
+					paths = append(paths, body.Path)
+					mu.Unlock()
+				}
+			}
+			pick := map[string]string{"": "", "A": a, "B": b}
+			t.Setenv("NAUTILUS_LOGIXD_URL", pick[c.env])
+			lines := append([]string{"downloads: allowed"}, c.lines...)
+			for i, l := range lines {
+				lines[i] = strings.ReplaceAll(l, "agent: A", "agent: "+a)
+			}
+			args := []string{"--yes", "--confirm", "Skid", "--project", writeSkid(t, lines...)}
+			if c.flag != "" {
+				args = append(args, "--agent", pick[c.flag])
+			}
+			var code int
+			errOut := ""
+			out := captureStdout(t, func() int {
+				errOut, code = captureStderr(t, func() int { return runLogixDownload(append(args, writeTemp(t, "Skid.ACD", "x"))) })
+				return code
+			})
+			if code != c.code || !strings.Contains(errOut, c.want) {
+				t.Fatalf("exit %d, want %d %q:\n%s\n%s", code, c.code, c.want, out, errOut)
+			}
+			downloaded := false
+			for _, seen := range fa.seen {
+				downloaded = downloaded || strings.HasSuffix(seen, "/download")
+			}
+			if downloaded != (c.code == 0) {
+				t.Errorf("downloaded = %v; calls %v", downloaded, fa.seen)
+			}
+			if len(fb.seen) > 0 || c.noAgent && len(fa.seen) > 0 {
+				t.Errorf("asked: project's %v, other %v", fa.seen, fb.seen)
+			}
+			if c.code != 0 {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(paths) == 0 {
+				t.Fatal("no comm path was set")
+			}
+			for _, p := range paths {
+				if p != path {
+					t.Errorf("comm path %q set, want the manifest's %q", p, path)
+				}
+			}
+			if !strings.Contains(out, deploy.LoudLine("Skid", path, a)) {
+				t.Errorf("no loud line naming the logixd:\n%s", out)
 			}
 		})
 	}

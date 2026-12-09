@@ -59,7 +59,11 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
   naut logix download <project.ACD>
                                   Download a whole project to a controller.
                                   STOPS IT and resets its tags — requires
-                                  --yes, and --comm-path.
+                                  --yes --confirm <name> and --project <dir>
+                                  whose target.logix names the controller
+                                  and says downloads: allowed; its agent
+                                  (the default logixd) and serial, when
+                                  set, must match.
   naut logix drift <local.L5X>
                                   Upload what is really in the controller,
                                   normalize both sides, and report whether
@@ -621,7 +625,8 @@ func runLogixPush(args []string) int {
 // and a shell-history recall at the wrong moment is an outage. And --yes
 // --confirm is a download confirmed by flags, so, as with naut logix
 // deploy, it goes only to a controller a project's manifest names and
-// opts in for (target.logix.downloads: allowed, #1758): --project.
+// opts in for (target.logix.downloads: allowed, #1758): --project, whose
+// target.logix.agent and serial, when set, bind it too.
 func runLogixDownload(args []string) int {
 	fs := flag.NewFlagSet("logix download", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
@@ -661,9 +666,26 @@ func runLogixDownload(args []string) int {
 		return 2
 	}
 
+	// The project's logixd unless --agent or the environment names one;
+	// a manifest that names its logixd is the only one this goes through
+	// (two identical skids, the same name and address behind two logixds).
+	if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+		*agent = tgt.Agent
+	}
 	c := logixd.New(*agent, *token)
+	if msg := otherAgent(c.BaseURL, tgt.Agent); msg != "" {
+		fmt.Fprintln(os.Stderr, "naut logix download: "+msg)
+		return 4
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
+
+	// A target.logix.serial pin is checked before anything is staged:
+	// another unit, or a serial that cannot be read, is refused.
+	if err := deploy.CheckSerial(ctx, c, *commPath, tgt.Serial); err != nil {
+		fmt.Fprintf(os.Stderr, "naut logix download: %v\n", err)
+		return 1
+	}
 
 	runID := newRunID()
 	rel, err := stage(ctx, c, runID, fs.Arg(0))
@@ -698,7 +720,7 @@ func runLogixDownload(args []string) int {
 		fmt.Printf("controller %s at %s is %s; the download STOPS it and replaces its project with %s (%s)\n",
 			*confirm, *commPath, mode, filepath.Base(fs.Arg(0)), proj.ProcessorType)
 	}
-	fmt.Printf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s (target.logix.downloads: allowed)\n", *confirm, *commPath)
+	fmt.Println(deploy.LoudLine(*confirm, *commPath, c.BaseURL))
 	evs, err := s.Download(ctx, *programMode)
 	printEvents(evs)
 	if err != nil {
@@ -766,8 +788,6 @@ func downloadNames(ctx context.Context, c *logixd.Client, runID, acdRel, commPat
 	return ctrl, proj, nil
 }
 
-// downloadGate is why a download of proj to ctrl, confirmed as typed, is
-// refused; "" lets it go.
 // downloadTarget is the target.logix a download confirmed by flags goes
 // to: the project's, which must name the controller, allow downloads
 // confirmed by flags, and be the controller at commPath ("" for the
@@ -810,6 +830,8 @@ func downloadTarget(dir, commPath string) (*project.LogixTarget, int) {
 	return tgt, 0
 }
 
+// downloadGate is why a download of proj to ctrl, confirmed as typed, is
+// refused; "" lets it go.
 func downloadGate(ctrl, proj *l5x.Controller, typed string) string {
 	want := proj.Name
 	if ctrl != nil {

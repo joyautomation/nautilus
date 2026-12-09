@@ -132,7 +132,7 @@ func TestDownloadServiceDownQuotingTheRefusalIsInDoubt(t *testing.T) {
 	f, c := newFakeAgent(t, nil)
 	f.downloadErr = map[string]any{"kind": "sdk_service_stopped", "fatal": true, "type": "OperationFailedException",
 		"message": `the Logix Designer SDK service (LdSdkService) is not running. SDK: RxE_INVALID_START_STATE - Invalid start state. (C:\work\DemoLine.ACD)`}
-	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download})
+	_, err := Run(context.Background(), demoSource(t), Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 	var ou *OutcomeUnknownError
 	var se *StartStateError
 	if !errors.As(err, &ou) || ou.Step != "download" || errors.As(err, &se) {

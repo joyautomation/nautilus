@@ -485,7 +485,7 @@ func TestOnlineEditRefusesATagChange(t *testing.T) {
 func TestDownloadVerifies(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, []byte(`<?xml version="1.0"?><RSLogix5000Content><Controller Name="DemoLine"><Programs/></Controller></RSLogix5000Content>`))
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +534,7 @@ func TestEmptyControllerNeedsADownload(t *testing.T) {
 	if !errors.As(err, &nd) || !nd.RoutineMissing {
 		t.Fatalf("online on an empty controller: err = %v", err)
 	}
-	rep, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download})
+	rep, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 	if err != nil || rep.Applied != Download || !rep.Verified {
 		t.Fatalf("download: err = %v, report = %+v", err, rep)
 	}
@@ -553,7 +553,7 @@ func TestDownloadInRunSaysToSwitchToProgramMode(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, nil)
 	f.startState = true
-	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 	var se *StartStateError
 	if !errors.As(err, &se) {
 		t.Fatalf("err = %v (%T)", err, err)
@@ -573,7 +573,7 @@ func TestDownloadInRunSaysToSwitchToProgramMode(t *testing.T) {
 	}
 
 	// Program mode asked for, and refused all the same.
-	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	var ou *OutcomeUnknownError
 	if errors.As(err, &se) || !errors.As(err, &ou) || !strings.Contains(err.Error(), "RxE_INVALID_START_STATE") {
 		t.Errorf("program mode, refused: %v (%T)", err, err)
@@ -690,7 +690,7 @@ func TestDeployBuildsAnAOIProjectInTwoSteps(t *testing.T) {
 	tgt := target()
 	tgt.Libs = []string{string(motor)}
 	f, c := newFakeAgent(t, nil)
-	rep, err := Run(context.Background(), string(src), Options{Client: c, Target: tgt, Mode: Download})
+	rep, err := Run(context.Background(), string(src), Options{Client: c, Target: tgt, Mode: Download, ByFlags: Typed})
 	if err != nil || rep.Applied != Download || !rep.Verified {
 		t.Fatalf("err=%v report=%+v", err, rep)
 	}
@@ -769,7 +769,7 @@ func TestDownloadKeepsTheControllersValues(t *testing.T) {
 	// A new rung, so there is something to download.
 	src := strings.Replace(keepSource(t), "END_LD", "  RUNG extra\n    StopPB ( HiLevelAlm )\nEND_LD", 1)
 	var lines []string
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine",
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine",
 		Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
 	if err != nil || !rep.Verified {
 		t.Fatalf("err = %v, report = %+v", err, rep)
@@ -808,7 +808,7 @@ func TestDownloadKeepsTheControllersValues(t *testing.T) {
 
 	// --reset-values: the project's values, and no upload before the build.
 	f, c = newFakeAgent(t, running(t))
-	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ResetValues: true, ProgramMode: true, Confirm: "DemoLine"})
+	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ResetValues: true, ProgramMode: true, Confirm: "DemoLine"})
 	if err != nil || rep.Values != nil {
 		t.Fatalf("err = %v, values = %+v", err, rep.Values)
 	}
@@ -841,7 +841,7 @@ func TestDownloadInRunRefusedBeforeBuild(t *testing.T) {
 		f, c := newFakeAgent(t, running(t))
 		f.mode = mode
 		f.startState = true
-		rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download})
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 		var se *StartStateError
 		if !errors.As(err, &se) || se.Mode != mode {
 			t.Fatalf("%s: err = %v (%T)", mode, err, err)
@@ -855,7 +855,7 @@ func TestDownloadInRunRefusedBeforeBuild(t *testing.T) {
 			}
 		}
 		// Reset-values downloads are refused early too.
-		if _, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ResetValues: true}); !errors.As(err, &se) {
+		if _, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ResetValues: true}); !errors.As(err, &se) {
 			t.Errorf("%s reset: err = %v", mode, err)
 		}
 	}
@@ -867,7 +867,7 @@ func TestDownloadProgramModeSkipsTheModeCheck(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, running(t))
 	f.startState = false
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", ResetValues: true})
 	if err != nil || rep.Applied != Download {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}
@@ -877,7 +877,7 @@ func TestDownloadProgramModeSkipsTheModeCheck(t *testing.T) {
 	// Program mode on the controller: a plain download proceeds.
 	f2, c2 := newFakeAgent(t, running(t))
 	f2.mode = "Program"
-	if rep, err := Run(context.Background(), src, Options{Client: c2, Target: target(), Mode: Download}); err != nil || rep.Applied != Download {
+	if rep, err := Run(context.Background(), src, Options{Client: c2, Target: target(), Mode: Download, ByFlags: Typed}); err != nil || rep.Applied != Download {
 		t.Fatalf("program mode: err = %v", err)
 	}
 }
@@ -888,7 +888,7 @@ func TestDownloadModeReadFailureFallsThrough(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, running(t))
 	f.modeFails, f.startState = true, true
-	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed})
 	var se *StartStateError
 	if !errors.As(err, &se) {
 		t.Fatalf("err = %v (%T)", err, err)
@@ -901,7 +901,7 @@ func TestDownloadModeReadFailureFallsThrough(t *testing.T) {
 		t.Errorf("the download did not get as far as the build: %v", f.calls)
 	}
 	f.startState = false
-	if rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download}); err != nil || rep.Applied != Download {
+	if rep, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Download, ByFlags: Typed}); err != nil || rep.Applied != Download {
 		t.Fatalf("download with a failing mode read: err = %v", err)
 	}
 }
