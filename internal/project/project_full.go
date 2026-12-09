@@ -691,7 +691,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		for name, rate := range d.ScanClasses {
 			opts = append(opts, eip.WithScanClass(name, time.Duration(rate)))
 		}
-		for class, patterns := range d.TagClasses {
+		for _, class := range sortedClassNames(d.TagClasses) {
+			patterns := d.TagClasses[class]
 			opts = append(opts, eip.WithTagClass(class, patterns...))
 		}
 		return eip.New(host, em, opts...)
@@ -768,7 +769,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		for name, rate := range d.ScanClasses {
 			opts = append(opts, modbus.WithScanClass(name, time.Duration(rate)))
 		}
-		for class, patterns := range d.TagClasses {
+		for _, class := range sortedClassNames(d.TagClasses) {
+			patterns := d.TagClasses[class]
 			opts = append(opts, modbus.WithTagClass(class, patterns...))
 		}
 		md, err := modbus.New(mm, opts...)
@@ -826,7 +828,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			for name, rate := range d.ScanClasses {
 				opts = append(opts, snmp.WithScanClass(name, time.Duration(rate)))
 			}
-			for class, patterns := range d.TagClasses {
+			for _, class := range sortedClassNames(d.TagClasses) {
+				patterns := d.TagClasses[class]
 				opts = append(opts, snmp.WithTagClass(class, patterns...))
 			}
 			return snmp.New(m, opts...)
@@ -862,7 +865,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			for name, rate := range d.ScanClasses {
 				opts = append(opts, redfish.WithScanClass(name, time.Duration(rate)))
 			}
-			for class, patterns := range d.TagClasses {
+			for _, class := range sortedClassNames(d.TagClasses) {
+				patterns := d.TagClasses[class]
 				opts = append(opts, redfish.WithTagClass(class, patterns...))
 			}
 			return redfish.New(m, opts...)
@@ -885,7 +889,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 			for name, rate := range d.ScanClasses {
 				opts = append(opts, prom.WithScanClass(name, time.Duration(rate)))
 			}
-			for class, patterns := range d.TagClasses {
+			for _, class := range sortedClassNames(d.TagClasses) {
+				patterns := d.TagClasses[class]
 				opts = append(opts, prom.WithTagClass(class, patterns...))
 			}
 			return prom.New(m, opts...)
@@ -971,7 +976,8 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 		for name, rate := range d.ScanClasses {
 			opts = append(opts, opcua.WithScanClass(name, time.Duration(rate)))
 		}
-		for class, patterns := range d.TagClasses {
+		for _, class := range sortedClassNames(d.TagClasses) {
+			patterns := d.TagClasses[class]
 			opts = append(opts, opcua.WithTagClass(class, patterns...))
 		}
 		od, err := opcua.New(d.Endpoint, om, opts...)
