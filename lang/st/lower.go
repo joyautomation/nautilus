@@ -359,10 +359,12 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 // VAR_INPUT ‖ VAR_OUTPUT ‖ VAR_IN_OUT ‖ VAR so the resulting Slots match
 // FBInstance.Slots (FBDef.AllSlots) index-for-index.
 func lowerFBBody(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer) error {
-	blocks := FBVarBlocks(fbDecl)
-
-	bodyProg := &Program{Name: fbDecl.Name, VarBlocks: blocks, Statements: fbDecl.Statements}
+	// Declared in source order, so an initializer names a VAR CONSTANT
+	// declared ahead of it (IEC); the slots keep FBVarBlocks' order, the
+	// one FBDef.AllSlots has.
+	bodyProg := &Program{Name: fbDecl.Name, VarBlocks: fbDecl.VarBlocks, Statements: fbDecl.Statements}
 	sub := env.child(bodyProg)
+	sub.slotPlan = slotPlanFor(FBVarBlocks(fbDecl))
 	if err := sub.collectVars(); err != nil {
 		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
 	}
@@ -575,6 +577,10 @@ func (l *lowerer) runDeferredInits() error {
 }
 
 type lowerer struct {
+	// slotPlan, when set, is each slot variable's index (by ir.NameKey),
+	// for a POU whose blocks are declared in a different order than its
+	// slots lie (lowerFBBody).
+	slotPlan map[string]int
 	// deferred holds FUNCTION_BLOCK slots' structured initializers until
 	// every signature is resolved (runDeferredInits).
 	deferred map[*ir.FBDef][]deferredInit
@@ -1431,7 +1437,28 @@ func (l *lowerer) constInt(e Expression) (int64, error) {
 
 // ─── Slot / symbol table ───────────────────────────────────────────────────
 
+// slotPlanFor numbers the variables that take a slot (not globals,
+// tags or constants of VAR_GLOBAL) in blocks' order.
+func slotPlanFor(blocks []VarBlock) map[string]int {
+	plan := map[string]int{}
+	for _, vb := range blocks {
+		if varKindFor(vb.Kind) == ir.VarGlobal {
+			continue
+		}
+		for _, vd := range vb.Variables {
+			key := ir.NameKey(vd.Name)
+			if _, dup := plan[key]; !dup {
+				plan[key] = len(plan)
+			}
+		}
+	}
+	return plan
+}
+
 func (l *lowerer) collectVars() error {
+	if l.slotPlan != nil {
+		l.irProg.Slots = make([]ir.VarSlot, len(l.slotPlan))
+	}
 	for _, vb := range l.prog.VarBlocks {
 		if err := checkVarBlock(vb); err != nil {
 			return err
@@ -1498,16 +1525,22 @@ func (l *lowerer) collectVars() error {
 				continue
 			}
 			slot := len(l.irProg.Slots)
-			temp := vb.Kind == "VAR_TEMP"
-			l.irProg.Slots = append(l.irProg.Slots, ir.VarSlot{
+			vs := ir.VarSlot{
 				Name:     vd.Name,
 				Type:     t,
 				Init:     init,
 				Retained: vb.Retain,
 				Constant: vb.Constant,
 				Kind:     kind,
-				Temp:     temp,
-			})
+				Temp:     vb.Kind == "VAR_TEMP",
+			}
+			temp := vs.Temp
+			if l.slotPlan != nil {
+				slot = l.slotPlan[ir.NameKey(vd.Name)]
+				l.irProg.Slots[slot] = vs
+			} else {
+				l.irProg.Slots = append(l.irProg.Slots, vs)
+			}
 			if temp {
 				l.irProg.Temps = append(l.irProg.Temps, slot)
 			}
