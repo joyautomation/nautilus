@@ -623,10 +623,13 @@ claims:
       sent to the leader writes and reads back, before and after.
     source: "#redundancy"
     tests:
-      - go ./cmd/naut TestClientsOfARealPairFollowATakeover
       - go ./server TestClusterEndpointNamesThePeersFromPublicURLs
     partial: true
     note: >-
+      The two-controller takeover test (cmd/naut
+      TestClientsOfARealPairFollowATakeover) is quarantined as a flaky test
+      (#1569) and no job reports it, so the takeover and the write that reads
+      back are not evidenced here; the listed test covers only the peer list.
       The browser's own following (the kit's failover to a peer that answers,
       its loop guard, the peers learnt from this list) is tested in the HMI
       kit (hmi/tests/auth.test.ts) and was checked by hand against a pair with a

@@ -309,7 +309,6 @@ claims:
       template; before the first birth an operator write still publishes.
     source: "#outputs-are-commands-the-baseline-rule"
     tests:
-      - go ./sparkplug/host TestMqttMemberBaselineAdoptsLiveValue
       - go ./sparkplug/host TestEdgeToHostMemberBaselineAdoptsLiveValue
       - go ./sparkplug/host TestMemberOutputAdoptsTheLiveValueOnEveryTrigger
       - go ./sparkplug/host TestEdgeToHostQueuedWriteReachesAWokenSite

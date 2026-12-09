@@ -273,8 +273,12 @@ claims:
     tests:
       - go ./sparkplug TestBrokerDropStartsANewSessionWithTheNextBdSeq
       - go ./sparkplug TestBrokerDropResubscribesToThePrimaryHost
-      - go ./sparkplug TestBrokerDropThenHostOfflineDisconnect
       - go ./sparkplug/host TestEdgeBrokerDropIsANewSessionToTheHost
+    partial: true
+    note: >-
+      The drop with the primary host offline and `host-offline: disconnect`
+      (TestBrokerDropThenHostOfflineDisconnect) is quarantined as a flaky
+      test (#1569) and no job reports it, so that case is not evidenced here.
   - id: SPB-023
     claim: >-
       The node passes the Sparkplug TCK edge-node profile, run against a
