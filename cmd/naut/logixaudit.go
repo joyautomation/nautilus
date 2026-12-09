@@ -126,14 +126,17 @@ func recordIn(dir string, e audit.Entry) (audit.Entry, error) {
 
 // keepSecret makes sure s is never written to an entry.
 func (a *downloadAudit) keepSecret(s string) {
-	if a != nil && strings.TrimSpace(s) != "" {
+	// A secret too short to be one would garble unrelated text.
+	if a != nil && len(strings.TrimSpace(s)) >= 8 {
 		a.secrets = append(a.secrets, s)
 	}
 }
 
 // userInfo is a URL's user information (scheme://user:password@), which
-// a logixd URL in an error or a refusal may carry.
-var userInfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s"']*@`)
+// a logixd URL in an error or a refusal may carry: up to the last @
+// before the path, as url.Parse reads it, so a password with an @ in it
+// goes whole.
+var userInfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/\s"']*@`)
 
 // scrub takes credentials out of a text bound for the journal: a URL's
 // user information and every secret the command holds.

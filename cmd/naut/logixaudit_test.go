@@ -442,6 +442,17 @@ func TestLogixFlagDownloadAuditPathIsTheWorkingDirectorys(t *testing.T) {
 }
 
 func TestLogixDownloadAuditFields(t *testing.T) {
+	a := &downloadAudit{}
+	a.keepSecret("1") // too short to be a secret: left alone
+	a.keepSecret(auditToken)
+	for in, want := range map[string]string{
+		"logixd: unreachable: http://u:p@ss@10.0.0.2:8080: refused": "logixd: unreachable: http://10.0.0.2:8080: refused",
+		"token " + auditToken + " at step 1":                        "token [redacted] at step 1",
+	} {
+		if got := a.scrub(in); got != want {
+			t.Errorf("scrub(%q) = %q, want %q", in, got, want)
+		}
+	}
 	if got := agentURL("http://user:" + auditToken + "@10.0.0.2:8080/x?token=" + auditToken); strings.Contains(got, auditToken) || got != "http://10.0.0.2:8080/x" {
 		t.Errorf("agentURL = %q", got)
 	}
