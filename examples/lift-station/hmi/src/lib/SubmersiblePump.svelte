@@ -55,7 +55,7 @@
 	let bodyFill = $derived(real ? `url(#${uid}-steel)` : running ? 'var(--ink-2, #c3c2b7)' : 'var(--surface-2, #232321)');
 	let darkFill = $derived(real ? `url(#${uid}-dark)` : 'var(--surface-2, #232321)');
 	let pipeFill = $derived(real ? `url(#${uid}-steel)` : 'var(--surface-2, #232321)');
-	let font = $derived(Math.max(11, 12 * k));
+	let font = $derived(Math.max(12, 12 * k));
 
 	// discharge: out of the volute low down, the elbow, the stub up to the flange
 	let dy = $derived(volute.end - 9 * k);
