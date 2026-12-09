@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbd"
 	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/lint"
+	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
 )
 
@@ -135,6 +136,8 @@ var convRe = regexp.MustCompile(`^(?:[A-Z]+_)?TO_[A-Z]+$`)
 
 // fbdWriter holds one program's lowering.
 type fbdWriter struct {
+	cs       *constScope // presetScope, built once
+	src      string
 	m        *fbd.Model
 	opts     Options
 	nodes    map[string]*fbd.Node
@@ -194,7 +197,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 		return nil, fmt.Errorf("logix writer: an FBD routine is a PROGRAM's body; this source declares none")
 	}
 	opts = opts.withDefaults(m.Name)
-	w := &fbdWriter{m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
+	w := &fbdWriter{src: src, m: m, opts: opts, nodes: map[string]*fbd.Node{}, in: map[string][]*fbd.Edge{},
 		vars: map[string]fbd.VarDecl{}, wires: map[string]fbd.Wire{}, pageOf: map[int]*fbdPage{},
 		els: map[string]*fbdEl{}, tags: map[string]*fbdTag{}, names: map[string]bool{}, icons: map[string]bool{}, ownUsed: map[string]bool{}, ownNot: map[string]string{}}
 	var notes []Diag
@@ -525,6 +528,14 @@ func (w *fbdWriter) instanceData(v fbd.VarDecl, logix string, d fbdmap.Instr) ([
 			w.diag(v.Line, "%s.%s: %s keeps no such setting in its backing tag", v.Name, k, logix)
 			continue
 		}
+		if pin == "PRE" && fbdmap.Backing[logix] == "FBD_TIMER" && timeWhy(val) == "" {
+			if x, perr := st.ParseExpr(val); perr == nil {
+				if _, why := foldPreset(w.presetScope(), w.declared, x, "TIMER"); why != "" {
+					w.diagRule(rulePreset, v.Line, "%s.%s: %s", v.Name, k, why)
+					continue
+				}
+			}
+		}
 		lit, ok := w.dataLiteral(d.TypeOf(pin), val)
 		if !ok {
 			if why := timeWhy(val); why != "" {
@@ -727,6 +738,16 @@ func (w *fbdWriter) connect() {
 				pin, pinType, ok := w.toPin(n, to, e.ToPin)
 				if !ok {
 					continue
+				}
+				if to.kind == "Block" && pin == "PRE" && e.Arg != nil && !w.m.LiteralRefs[e.From] && timeWhy(e.Arg.Text) == "" {
+					// A timer's PT is folded as in ST and ladder (#1822): a
+					// constant no PRE can hold is refused by line.
+					if x, perr := st.ParseExpr(e.Arg.Text); perr == nil {
+						if _, why := foldPreset(w.presetScope(), w.declared, x, "TIMER"); why != "" {
+							w.diagRule(rulePreset, n.Line, "%s: %s.PT: %s", n.ID, to.operand, why)
+							continue
+						}
+					}
 				}
 				if lit := w.storedLiteral(e); lit != nil && to.kind == "Block" {
 					// A literal the drawing gives no place: the import's
@@ -1781,4 +1802,38 @@ func (w *fbdWriter) routine(online bool) []byte {
 	wr(`</Controller>`)
 	wr(`</RSLogix5000Content>`)
 	return []byte(b.String())
+}
+
+func (w *fbdWriter) declared(name string) bool {
+	_, ok := w.vars[strings.ToLower(name)]
+	return ok
+}
+
+// presetScope is what a constant PT may name: the routine's VAR CONSTANTs
+// (read from the source's declarations: the model drops the CONSTANT
+// qualifier) and the libraries' constants; any other declared variable is
+// the run time's. When the declarations do not parse, every declared name
+// is the run time's.
+func (w *fbdWriter) presetScope() constScope {
+	if w.cs != nil {
+		return *w.cs
+	}
+	cs := constScope{file: &st.Program{}, libs: parsedLibs(w.opts.Libs, ""), opaque: true}
+	var decl []string
+	for _, l := range strings.Split(w.src, "\n") {
+		if strings.EqualFold(strings.TrimSpace(l), "FBD") {
+			p, err := st.Parse(strings.Join(decl, "\n") + "\nEND_PROGRAM\n")
+			if err == nil {
+				cs.blocks, cs.opaque = p.VarBlocks, false
+			}
+			break
+		}
+		decl = append(decl, l)
+	}
+	// The manifest tags win over a library constant of the name, as in ST.
+	for name := range w.opts.Tags {
+		cs.tags = append(cs.tags, name)
+	}
+	w.cs = &cs
+	return cs
 }

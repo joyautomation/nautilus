@@ -60,6 +60,12 @@ func (lw *lowered) declBlocks() ([]st.VarBlock, bool) {
 	for _, v := range lw.vars {
 		vars = append(vars, v)
 	}
+	return declBlocksOf(vars)
+}
+
+// declBlocksOf is declBlocks for any POU's declarations (an FBD
+// routine's too).
+func declBlocksOf(vars []ld.VarDecl) ([]st.VarBlock, bool) {
 	sort.SliceStable(vars, func(i, j int) bool {
 		if vars[i].Line != vars[j].Line {
 			return vars[i].Line < vars[j].Line
@@ -133,13 +139,18 @@ func (lw *lowered) presetKind(target string) string {
 // text is the folded value for a constant, "" for an expression the run
 // time computes; why is set when it is refused.
 func (lw *lowered) presetConst(e st.Expression, kind string) (text, why string) {
-	cs := lw.scope()
+	return foldPreset(lw.scope(), func(n string) bool { _, ok := lw.vars[strings.ToLower(n)]; return ok }, e, kind)
+}
+
+// foldPreset is presetConst over a scope; declared says whether a name
+// is one of the POU's declarations.
+func foldPreset(cs constScope, declared func(string) bool, e st.Expression, kind string) (text, why string) {
 	hint := "TIME"
 	if kind == "COUNTER" {
 		hint = "LINT"
 	}
 	for _, r := range st.ExprRefs(e) {
-		if _, declared := lw.vars[strings.ToLower(r.Root)]; declared && cs.opaque {
+		if declared(r.Root) && cs.opaque {
 			return "", ""
 		}
 		for _, tag := range cs.tags {
