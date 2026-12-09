@@ -1040,6 +1040,9 @@ var table = []mutation{
 	// #1788: client writes wait for the new leader's takeover.
 	{"write_before_takeover", []string{"TestAWriteBeforeTheTakeoverIsRefusedNotUndone", "TestAWriteBeforeTheTakeoverAnswers503AndTheRetrySticks"}},
 	{"write_gate_ignores_term", []string{"TestAWriteBeforeTheTakeoverIsRefusedNotUndone"}},
+	{"write_gate_ignores_lease", []string{"TestTheWriteGateClosesWhenTheLeaseIsLostBeforeAScan"}},
+	{"write_gate_per_op", []string{"TestTheWriteGateAnswersAWholeRequestOnce"}},
+	{"takeover_term_resampled", []string{"TestATermThatMovesDuringTheTakeoversLoadTakesOverAgain"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1624,6 +1627,9 @@ var rowPkgs = map[string][]string{
 	"group_expr_binding_unchecked":       {"./runtime"},
 	"write_before_takeover":              {"./runtime", "./server"},
 	"write_gate_ignores_term":            {"./runtime"},
+	"write_gate_ignores_lease":           {"./runtime"},
+	"write_gate_per_op":                  {"./runtime"},
+	"takeover_term_resampled":            {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

@@ -417,7 +417,7 @@ func (r *Runtime) retimeSubstitutes() {
 // newer substitute.
 func (r *Runtime) AckSubstitutes(ids []uint64, by string) []Substitution {
 	if r.standby() {
-		return nil // see Restore: a standby's ack would be undone at its takeover
+		return nil // see Restore: a standby's ack would be undone at its takeover (and the takeover gate, below)
 	}
 	return r.ackSubstitutes(ids, by, false)
 }
@@ -436,6 +436,13 @@ func (r *Runtime) ackSubstitutes(ids []uint64, by string, replicated bool) []Sub
 	var evs []SubstituteEvent
 	t := r.tags
 	t.mu.Lock()
+	if !replicated && t.notTakenOverLocked() != nil {
+		// A pair's takeover still to run, as for Restore: the table it
+		// loads would replace this acknowledgement (#1788). An oplog entry
+		// (replicated) is applied regardless, on a standby too.
+		t.mu.Unlock()
+		return nil
+	}
 	for _, ss := range t.subs {
 		for i := range ss.entries {
 			e := &ss.entries[i]

@@ -2567,11 +2567,15 @@ returns.
 - **Writes before the takeover (#1788).** A new leader holds the lease a moment before its
   runtime takes over (the next scan tick, after the edge's waits), and the takeover loads the
   retain store over the tags and drops the forces. Until it has run for the current term,
-  every write from outside the programs (tag API, OPC UA, Sparkplug commands, forces, a
-  parameter import, substitute starts and stops, and at the server an online edit, an
-  activation, a rollback or an SFC command) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
-  Retry-After, OPC UA `BadInvalidState`. A client tries again; nothing is answered "done"
-  and then undone. A single controller has no such gate.
+  and while it still holds the lease, every write from outside the programs (tag API, OPC UA,
+  Sparkplug commands, forces, a parameter import, substitute starts, stops and
+  acknowledgements, and at the server an online edit, an activation, a rollback or an SFC
+  command) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
+  Retry-After, OPC UA `BadInvalidState`. A request is refused or taken whole: the gate is
+  asked once for all its items. A client tries again, so no write taken between the lease
+  and the takeover is answered "done" and then undone by that takeover. This does not cover a
+  write taken before a lease lapse that the same box's next takeover reloads over (up to the
+  retain saver's 2 s, #1801). A single controller has no such gate.
 - **OPC UA server.** Non-transparent redundancy: ServerUriArray, RedundancySupport and
   ServiceLevel. The leader reports 200 or more. The standby reports less when it is in sync,
   and 1 when it is not.

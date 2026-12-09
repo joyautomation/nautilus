@@ -74,15 +74,25 @@ var ErrTakeoverPending = fmt.Errorf("this controller holds the lead but has not 
 
 // takenOver is a pair's write gate (Tags.takenOver): nil once this
 // runtime's takeover has run for the coordinator's current term and it
-// leads in it, else ErrTakeoverPending. It reads the lock-free snapshot
-// (LeadingTerm) and the coordinator's atomics, never leadMu, which a
-// takeover holds through its retain-store load.
+// still holds the lease, else ErrTakeoverPending. It reads the lock-free
+// snapshot (LeadingTerm) and asks the coordinator (IsLeader, Term), never
+// leadMu, which a takeover holds through its retain-store load. The
+// coordinator's answers are short: a quorum elector's are atomics, and
+// leader.Elector's take its e.mu read lock, which nothing holds across I/O
+// or a call out, so asking under Tags.mu is safe.
 func (r *Runtime) takenOver() error {
 	if mutRuntime("write_before_takeover") {
 		return nil
 	}
 	term, leading := r.LeadingTerm()
 	if !leading {
+		return ErrTakeoverPending
+	}
+	// The lease lost, and no scan since to stand the runtime down: the
+	// snapshot still says leading, but the takeover the next leadership
+	// runs would load the store over a write taken now. With the scans
+	// stalled nothing else closes this gate.
+	if !r.coord.IsLeader() && !mutRuntime("write_gate_ignores_lease") {
 		return ErrTakeoverPending
 	}
 	// A lease lost and regained between two scans leaves leading set on the
@@ -185,9 +195,16 @@ func (t *Tags) WriteAs(ops []WriteOp, by string) []error {
 	errs := make([]error, len(ops))
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// The pair's gate is asked once for the whole request, so a request is
+	// never half refused because the gate opened or closed between two of
+	// its items (an OPC UA Write is whole or nothing, opcua/server).
+	gate := t.notTakenOverLocked()
 	for i, op := range ops {
-		if err := t.notTakenOverLocked(); err != nil {
-			errs[i] = err
+		if i > 0 && mutRuntime("write_gate_per_op") {
+			gate = t.notTakenOverLocked()
+		}
+		if gate != nil {
+			errs[i] = gate
 			continue
 		}
 		if err := t.switchingLocked(); err != nil {
@@ -294,6 +311,7 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		}
 		return plainNumeric(lv), true
 	}
+	gate := t.notTakenOverLocked() // once for the set, as in WriteAs
 	for i, op := range ops {
 		out[i].Path = op.Path
 		mem, isMember := memberOf(op.Path)
@@ -302,8 +320,8 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		} else if isMember {
 			out[i].From, _ = leaf(mem, mem.base)
 		}
-		if err := t.notTakenOverLocked(); err != nil {
-			out[i].Err = err
+		if gate != nil {
+			out[i].Err = gate
 		} else if err := t.switchingLocked(); err != nil {
 			out[i].Err = err
 		} else if want, guarded := expect[ir.NameKey(op.Path)]; guarded && !paramEq(out[i].From, want) {
