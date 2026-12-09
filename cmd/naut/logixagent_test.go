@@ -62,6 +62,9 @@ type fakeLogixd struct {
 	uploadHold    chan struct{}
 	// hook, when set, sees each request before it is answered.
 	hook func(r *http.Request)
+	// edits is the controller's first change counter (#1757): a rung
+	// import that takes moves it by 2, as Echo's does.
+	edits uint16
 	// importFails and modeSetFails, when set, are the error objects an
 	// import-rungs and a mode change answer with (#1759).
 	importFails, modeSetFails map[string]any
@@ -174,6 +177,7 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": e})
 		case strings.HasSuffix(r.URL.Path, "/import-rungs"):
 			_ = json.NewDecoder(r.Body).Decode(&f.importRungs)
+			f.edits += 2
 			ok(map[string]any{
 				"xpath": f.importRungs["xpath"], "insertPosition": f.importRungs["insertPosition"],
 				"replaceCount": f.importRungs["replaceCount"],

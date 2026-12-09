@@ -612,6 +612,12 @@ func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
 		{&deploy.ControllerChangedError{Unchecked: "the change counters could not be read (timeout)"}, 409},
 		{&deploy.ReadBackError{Diffs: []string{"tag X: gone"}}, 409},
 		{&deploy.FBDDownloadRefusedError{Reasons: []string{"x"}}, 422},
+		// An online edit refused unsent because the controller changed
+		// since the session read it (#1757): a conflict, and one whose new
+		// plan needs a download says so with the download's hint.
+		{&deploy.SessionChangedError{Again: true}, 409},
+		{&deploy.SessionChangedError{Read: errors.New("timeout")}, 409},
+		{&deploy.SessionChangedError{Err: &deploy.NeedsDownloadError{Diffs: []string{"tag X (BOOL): only on the second side"}}}, 422},
 	} {
 		if code, msg := deployError(c.err); code != c.code || msg == "" {
 			t.Errorf("%T: %d %q, want %d", c.err, code, msg, c.code)

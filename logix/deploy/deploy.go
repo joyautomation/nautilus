@@ -208,15 +208,22 @@ func (rep *Report) bindSignal(serial, note string) {
 	if !rep.signalOK {
 		return
 	}
+	if why := signalUnbound(rep.signal, serial, note); why != "" {
+		rep.signalOK, rep.signalNote = false, why
+	}
+}
+
+// signalUnbound says why counters read at target.logix.host (s) are not
+// known to be the comm path's controller's, whose serial readSerial read
+// (or could not: note); "" when they are.
+func signalUnbound(s Signal, serial, note string) string {
 	if serial == "" {
-		rep.signalOK = false
-		rep.signalNote = "the controller's serial could not be read over its comm path (" + note + "), so the change counters at target.logix.host are not known to be its"
-		return
+		return "the controller's serial could not be read over its comm path (" + note + "), so the change counters at target.logix.host are not known to be its"
 	}
-	if n, err := parseSerial(serial); err != nil || n != rep.signal.Serial {
-		rep.signalOK = false
-		rep.signalNote = fmt.Sprintf("the change counters at target.logix.host are controller %s's, and the comm path reaches %s", formatSerial(rep.signal.Serial), serial)
+	if n, err := parseSerial(serial); err != nil || n != s.Serial {
+		return fmt.Sprintf("the change counters at target.logix.host are controller %s's, and the comm path reaches %s", formatSerial(s.Serial), serial)
 	}
+	return ""
 }
 
 // recheckSignal reads the counters again, just before the download.

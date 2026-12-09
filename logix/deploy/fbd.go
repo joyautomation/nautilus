@@ -469,7 +469,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 // editFBD is Session.edit for an FBD program: the routine's online edit,
 // planned against the session's upload (read again once before a
 // refusal on a setting, so a refusal never rests on a stale value).
-func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options, reopened bool, rep *Report, started time.Time, done func(error) (*Report, error)) (*Report, error) {
+func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options, st *editState, rep *Report, started time.Time, done func(error) (*Report, error)) (*Report, error) {
 	if s.s == nil {
 		s.log("the online session was closed; reopening it (upload, open, go online: about a minute)")
 		if err := s.open(ctx); err != nil {
@@ -502,6 +502,12 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	rep.Diffs = routineDiff(s.prog+"/"+s.rout, s.routines[s.prog+"/"+s.rout], e.want)
 	if len(rep.Diffs) == 0 {
 		rep.Same = true
+		// Not on a view the controller has moved on from.
+		if again, err := s.guard(ctx, st, rep, e.partial); err != nil {
+			return done(err)
+		} else if again {
+			return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+		}
 		s.log("the controller already runs this logic")
 		return done(nil)
 	}
@@ -510,21 +516,27 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	for _, w := range e.warnings {
 		s.log("WARNING: %s", w)
 	}
-	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	rel := path.Join(run, rep.Controller+".routine.L5X")
 	if err := s.c.PutFile(ctx, rel, e.partial); err != nil {
 		return done(err)
 	}
 	mode, merr := s.s.Mode(ctx)
-	if sessionGone(merr) && !reopened {
+	if sessionGone(merr) && !st.reopened {
 		s.log("the agent no longer holds the online session; reopening it once")
 		s.drop()
-		return s.edit(ctx, src, true)
+		return s.edit(ctx, src, &editState{reopened: true, prior: st.prior})
 	}
 	rep.ModeBefore = string(mode)
+	if again, err := s.guard(ctx, st, rep, e.partial); err != nil {
+		return done(err)
+	} else if again {
+		return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+	}
 	if err := ctx.Err(); err != nil {
 		return done(err)
 	}
+	st.sent = true
+	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	inDoubt := func(step string, err error) (*Report, error) {
@@ -535,10 +547,10 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	evs, ierr := s.s.ImportWithTarget(wctx, logixd.ProgramPath(s.prog), s.rout, rel, logixd.FinalizeEdits)
 	if ierr != nil {
 		ierr = withEvents(step, ierr, evs)
-		if sessionGone(ierr) && !reopened {
+		if sessionGone(ierr) && !st.reopened {
 			s.log("the agent no longer holds the online session; reopening it once")
 			s.drop()
-			return s.edit(ctx, src, true)
+			return s.edit(ctx, src, &editState{reopened: true, prior: st.prior})
 		}
 		if unsettled(ierr) {
 			return inDoubt(step, ierr)
@@ -553,6 +565,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 		} else {
 			s.adopt(now)
 			s.adoptFBD()
+			s.rebase(wctx, false, rep)
 		}
 		return done(ierr)
 	}
@@ -577,6 +590,7 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	s.adopt(&nowCmp)
 	s.adoptFBD()
 	rep.Verified = true
+	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
 }

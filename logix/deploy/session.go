@@ -1,7 +1,11 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -31,6 +35,18 @@ import (
 // the build runs in CI on every change (§5.4). The tag set cannot change
 // online at all, so a program whose tags differ from the controller's is
 // refused with NeedsDownloadError, exactly as the cold path refuses it.
+//
+// The session's tag list and logic are the controller's as it read them
+// at open; a held SDK session does not keep them true (measured on Echo,
+// 2026-12-08: after a download from elsewhere deleted a tag, the held
+// session still said Online and still exported the tag). An edit planned
+// on a tag the controller lost would make Studio create it, which an
+// online edit must never do (#1757). So the controller's change counters
+// (Options.ChangeSignal), read before the upload, are read again just
+// before each import: moved, the session reads the controller again and
+// plans again, and a plan that comes out different is refused. Without
+// counters that are known to be the comm path's controller's, every edit
+// reads the controller again first.
 
 // Session is one controller held open and online for repeated edits.
 type Session struct {
@@ -66,6 +82,186 @@ type Session struct {
 	rout       string
 	routType   string
 	opened     time.Time
+	// sig reads the controller's change counters (Options.ChangeSignal).
+	// base is the reading taken before the upload the session's view
+	// comes from, when checked; unchecked says why not, and then every
+	// edit reads the controller again first (#1757).
+	sig       func(context.Context) (Signal, error)
+	base      Signal
+	checked   bool
+	unchecked string
+	// fresh: opened by Connect and not yet used by an edit (sessionFresh).
+	fresh bool
+}
+
+// onlineEditStep is how far one FinalizeEdits import moves the first
+// change counter (attribute 1), the others unchanged: measured on Echo
+// (v38, 2026-12-08), 4 of 4 routine imports and one tag created online
+// from a second session. A download resets it and moves attribute 3.
+const onlineEditStep = 2
+
+// oneOnlineEdit reports whether now is before moved by exactly one online
+// edit: attribute 1 (a UINT, eip/logix changes.go's reply layout: a
+// count, then id, status and value per attribute) up by onlineEditStep,
+// every other byte the same.
+func oneOnlineEdit(before, now Signal) bool {
+	if before.Serial != now.Serial {
+		return false
+	}
+	b, err1 := hex.DecodeString(before.Counters)
+	n, err2 := hex.DecodeString(now.Counters)
+	if err1 != nil || err2 != nil || len(b) != len(n) || len(b) < 8 {
+		return false
+	}
+	if binary.LittleEndian.Uint16(n[6:])-binary.LittleEndian.Uint16(b[6:]) != onlineEditStep {
+		return false
+	}
+	return bytes.Equal(b[:6], n[:6]) && bytes.Equal(b[8:], n[8:])
+}
+
+// sessionFresh is how long after its open a session without usable
+// change counters is used as it is: an edit that connects first and then
+// edits reads the controller once, not twice.
+const sessionFresh = 10 * time.Second
+
+// editState is what an edit carries into its retries.
+type editState struct {
+	// reopened: the agent dropped the session once already (#1410).
+	reopened bool
+	// prior is the plan made before the controller's change counters were
+	// found moved, nil for none: the plan made after reading it again must
+	// be the same, or the edit is refused (#1757).
+	prior []string
+	// sent is set once the import is asked for; cleared once the guard
+	// passed (the plan made again matched, the counters held).
+	sent, cleared bool
+}
+
+// SessionChangedError refuses an online edit whose controller changed
+// since the session read it: its change counters moved (an edit from
+// elsewhere, or a download). Nothing was sent. Either the controller was
+// read again and the edit planned on it is not the one planned before
+// (Err is the new plan's own refusal, if any), or the counters could not
+// be read again (Read), or they moved again while it was read.
+type SessionChangedError struct {
+	Before, Now []string
+	Err         error
+	Read        error
+	Again       bool
+}
+
+func (e *SessionChangedError) Error() string {
+	switch {
+	case e.Read != nil:
+		return fmt.Sprintf("the controller's change counters, read when the online session opened, could not be read again before the edit (%v): nothing sent; the next edit reads the controller again", e.Read)
+	case e.Again:
+		return "the controller changed since the online session read it, and changed again while it was read (its change counters moved twice): nothing sent; review the edit again"
+	case e.Err != nil:
+		return "the controller changed since the online session read it (an edit from elsewhere or a download moved its change counters); read again, it plans this edit differently: nothing sent; review the edit again: " + e.Err.Error()
+	}
+	return "the controller changed since the online session read it (an edit from elsewhere or a download moved its change counters); read again, it plans this edit differently: nothing sent; review the edit again"
+}
+
+func (e *SessionChangedError) Unwrap() error { return e.Err }
+
+// planPrint is an edit's plan, as compared across a read of the
+// controller: the differences found, the partial that would be sent,
+// the routine it goes to, and what the controller holds that the edit
+// replaces (its routine as read: rungs with their comments, ST text,
+// FBD body; and the tag shapes). The differences alone are not enough:
+// they say "ST body differs" without the body, and ladder rungs past
+// the shorter side's count are never compared, so an edit made from
+// elsewhere to the very routine this edit replaces could leave them
+// the same.
+func (s *Session) planPrint(rep *Report, partial []byte) []string {
+	h := sha256.New()
+	if r := s.routines[s.prog+"/"+s.rout]; r != nil {
+		for _, g := range r.Rungs {
+			fmt.Fprintf(h, "rung %q %q\n", g.Comment, g.Text)
+		}
+		fmt.Fprintf(h, "st %q\nfbd %q\n", strings.TrimRight(r.Text, "\n"), r.FBD)
+	}
+	tags := make([]string, 0, len(s.tags))
+	for k := range s.tags {
+		tags = append(tags, k)
+	}
+	sort.Strings(tags)
+	for _, k := range tags {
+		fmt.Fprintf(h, "tag %q %q\n", k, s.tags[k])
+	}
+	p := []string{fmt.Sprintf("%s/%s same=%v tags=%v missing=%v rungs=%d partial=%x controller=%x", rep.Program, rep.Routine, rep.Same, rep.TagsChanged, rep.RoutineMissing, rep.Rungs, sha256.Sum256(partial), h.Sum(nil))}
+	p = append(p, rep.Diffs...)
+	return append(p, rep.CodeDiffs...)
+}
+
+// guard is the change check just before an import, and before an edit
+// is answered as already running. An edit that had to read the
+// controller again must plan what it planned before. Then the counters
+// are read: the same as at open, the import goes; moved, the session is
+// dropped and again says to plan once more on a fresh read; unreadable,
+// the edit is refused. A session without usable counters read the
+// controller at the start of this edit, unless it lost them on the read
+// again (refused: it can no longer tell).
+func (s *Session) guard(ctx context.Context, st *editState, rep *Report, partial []byte) (again bool, err error) {
+	print := s.planPrint(rep, partial)
+	if st.prior != nil && !slices.Equal(print, st.prior) {
+		return false, &SessionChangedError{Before: st.prior, Now: print}
+	}
+	if !s.checked {
+		if st.prior != nil {
+			s.drop()
+			return false, &SessionChangedError{Read: errors.New("read again, the controller's change counters are not usable: " + s.unchecked)}
+		}
+		st.cleared = true
+		return false, nil
+	}
+	now, err := s.sig(ctx)
+	if err != nil {
+		s.drop()
+		return false, &SessionChangedError{Read: err}
+	}
+	if now == s.base {
+		st.cleared = true
+		return false, nil
+	}
+	s.drop()
+	if st.prior != nil {
+		return false, &SessionChangedError{Again: true}
+	}
+	s.log("the controller changed since the online session read it (its change counters moved): reading it again and planning this edit again (upload, open, go online: about a minute)")
+	st.prior = print
+	return true, nil
+}
+
+// rebase reads the change counters after an import. Verified taken
+// (taken), one online edit's step from the base is this edit, and the
+// base moves to it. Not taken (refused), only counters unchanged keep
+// the session. Anything else is another change too: the session is
+// dropped and the next edit reads the controller again (a second
+// path's online edit moves the counters by the same step, so only a
+// taken import may claim it).
+//
+// A drop also warns on the report: the edit itself went as reported,
+// but the controller may have been changed from elsewhere at the same
+// time.
+func (s *Session) rebase(ctx context.Context, taken bool, rep *Report) {
+	if !s.checked || s.s == nil {
+		return
+	}
+	now, err := s.sig(ctx)
+	why := "moved by more than this edit"
+	switch {
+	case err != nil:
+		why = "could not be read again (" + err.Error() + ")"
+	case taken && oneOnlineEdit(s.base, now):
+		s.base = now
+		return
+	case !taken && now == s.base:
+		return
+	}
+	s.log("the controller's change counters %s: the next edit reads the controller again", why)
+	rep.Warnings = append(rep.Warnings, "the controller's change counters "+why+" during this edit: it may have been changed from elsewhere at the same time; check its tags and logic (the next edit reads the controller again)")
+	s.drop()
 }
 
 // Connect uploads the running project, opens it and goes online. It
@@ -81,15 +277,29 @@ func Connect(ctx context.Context, o Options) (*Session, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	s := &Session{c: o.Client, t: o.Target, log: logf}
+	s := &Session{c: o.Client, t: o.Target, log: logf, sig: o.ChangeSignal}
 	if err := s.open(ctx); err != nil {
 		return nil, err
 	}
+	// Only Connect's open: one an edit makes itself is read by that edit,
+	// and the next edit reads the controller again.
+	s.fresh = true
 	return s, nil
 }
 
 func (s *Session) open(ctx context.Context) error {
 	t0 := time.Now()
+	// The counters first: a change between this read and the upload is
+	// seen at the next edit's check.
+	var pre Signal
+	s.checked, s.unchecked = false, ""
+	if s.sig == nil {
+		s.unchecked = "no change signal: target.logix.host is not set"
+	} else if v, err := s.sig(ctx); err != nil {
+		s.unchecked = "the change counters could not be read (" + err.Error() + ")"
+	} else {
+		pre = v
+	}
 	run := "session-" + time.Now().UTC().Format("20060102-150405.000")
 	acd, lx := path.Join(run, "controller.ACD"), path.Join(run, "controller.L5X")
 	if evs, err := s.c.UploadToNew(ctx, s.t.CommPath, acd); err != nil {
@@ -123,6 +333,17 @@ func (s *Session) open(ctx context.Context) error {
 		return fmt.Errorf("go online: %w", err)
 	}
 	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
+	if s.unchecked == "" {
+		serial, note := readSerial(ctx, s.c, s.t.CommPath)
+		if why := signalUnbound(pre, serial, note); why != "" {
+			s.unchecked = why
+		} else {
+			s.base, s.checked = pre, true
+		}
+	}
+	if !s.checked {
+		s.log("the controller's change counters are not used (%s): every online edit reads the controller again first (about a minute)", s.unchecked)
+	}
 	s.aoiRoutines = aoiRoutinesOf(logic)
 	s.routines = logic.Routines
 	s.preWritten = preWrites(logic.Routines)
@@ -211,24 +432,42 @@ func (s *Session) drop() {
 func (s *Session) Edit(ctx context.Context, src string) (*Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.edit(ctx, src, false)
+	return s.edit(ctx, src, &editState{})
 }
 
 // sessionGone says the agent no longer holds our session: it answered
 // not_found on a session route (reaped on idle, or the agent restarted).
 func sessionGone(err error) bool { return logixd.Kind(err) == "not_found" }
 
-// edit is Edit with s.mu held. reopened says this is the retry after the
-// agent dropped the session: a second answer that the session is gone is
-// not retried again (#1410). Only calls before the import, and the
+// edit is Edit with s.mu held. st.reopened says this is the retry after
+// the agent dropped the session: a second answer that the session is gone
+// is not retried again (#1410). Only calls before the import, and the
 // import's own refusal (nothing was written), are retried; once the
-// import may have taken, the failure is in doubt, never repeated.
-func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report, error) {
+// import may have taken, the failure is in doubt, never repeated. An
+// edit planned again after the controller changed (st.prior) and
+// stopped before its import, for any reason, is refused as changed.
+func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report, error) {
 	started := time.Now()
 	rep := &Report{}
 	done := func(err error) (*Report, error) {
 		rep.Elapsed = time.Since(started)
+		var sc *SessionChangedError
+		if st.prior != nil && !st.sent && !st.cleared && !errors.As(err, &sc) {
+			err = &SessionChangedError{Before: st.prior, Now: s.planPrint(rep, nil), Err: err}
+		}
 		return rep, err
+	}
+	// Without usable change counters, a session opened before this edit
+	// may hold a tag list the controller no longer has: read it again,
+	// unless it was opened just now and no edit has used it yet (the
+	// editor's first edit connects and edits at once; its view is as old
+	// as the open itself, a minute). Wall time: a monotonic clock stops
+	// while the machine sleeps.
+	justOpened := s.fresh && started.Round(0).Sub(s.opened.Round(0)) <= sessionFresh
+	s.fresh = false
+	if s.s != nil && !s.checked && !justOpened {
+		s.log("reading the controller again before this edit: %s", s.unchecked)
+		s.drop()
 	}
 	major, minor, _ := strings.Cut(s.t.Revision, ".")
 	wopts := writer.Options{
@@ -244,7 +483,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		},
 	}
 	if s.t.Language == "fbd" {
-		return s.editFBD(ctx, src, wopts, reopened, rep, started, done)
+		return s.editFBD(ctx, src, wopts, st, rep, started, done)
 	}
 	full, diags, err := s.t.write(src, wopts)
 	if err != nil {
@@ -318,6 +557,12 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	rep.Diffs = l5x.LogicDiff(have, &l5x.Logic{Tags: want.Tags, Routines: map[string]*l5x.RoutineLogic{key: want.Routines[key]}})
 	if len(rep.Diffs) == 0 {
 		rep.Same = true
+		// Not on a view the controller has moved on from.
+		if again, err := s.guard(ctx, st, rep, partial); err != nil {
+			return done(err)
+		} else if again {
+			return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+		}
 		s.log("the controller already runs this logic")
 		return done(nil)
 	}
@@ -329,7 +574,6 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	}
 	run := "edit-" + time.Now().UTC().Format("20060102-150405.000")
 	xpath := logixd.RoutinePath(s.prog, s.rout)
-	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	var rel string
 	if s.t.Language == "st" {
 		rel = path.Join(run, rep.Controller+".routine.L5X")
@@ -340,17 +584,24 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 		return done(err)
 	}
 	mode, merr := s.s.Mode(ctx)
-	if sessionGone(merr) && !reopened {
+	if sessionGone(merr) && !st.reopened {
 		s.log("the agent no longer holds the online session; reopening it once")
 		s.drop()
-		return s.edit(ctx, src, true)
+		return s.edit(ctx, src, &editState{reopened: true, prior: st.prior})
 	}
 	rep.ModeBefore = string(mode)
+	if again, err := s.guard(ctx, st, rep, partial); err != nil {
+		return done(err)
+	} else if again {
+		return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
+	}
 	// The point of no return (outcome.go, #1404): a cancel before here
 	// changed nothing; from the import on, only the deadline stops it.
 	if err := ctx.Err(); err != nil {
 		return done(err)
 	}
+	st.sent = true
+	s.log("%d difference(s) from the controller; replacing %s/%s online (FinalizeEdits)", len(rep.Diffs), s.prog, s.rout)
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	// inDoubt is a failure from the import on that leaves the routine
@@ -379,11 +630,11 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	}
 	if ierr != nil {
 		ierr = withEvents(step, ierr, evs)
-		if sessionGone(ierr) && !reopened {
+		if sessionGone(ierr) && !st.reopened {
 			// The agent's word that it did not import: nothing changed.
 			s.log("the agent no longer holds the online session; reopening it once")
 			s.drop()
-			return s.edit(ctx, src, true)
+			return s.edit(ctx, src, &editState{reopened: true, prior: st.prior})
 		}
 		if unsettled(ierr) {
 			return inDoubt(step, ierr)
@@ -402,6 +653,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 			s.drop()
 		} else {
 			s.adopt(now)
+			s.rebase(wctx, false, rep)
 		}
 		return done(ierr)
 	}
@@ -435,6 +687,7 @@ func (s *Session) edit(ctx context.Context, src string, reopened bool) (*Report,
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true
+	s.rebase(wctx, true, rep)
 	s.log("online edit live and verified: %s/%s replaced online, controller %s, %s", s.prog, s.rout, after, time.Since(started).Round(time.Millisecond))
 	return done(nil)
 }

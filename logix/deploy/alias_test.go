@@ -59,7 +59,7 @@ END_PROGRAM
 		check("Run online", f, err)
 
 		f, cl = newFakeAgent(t, running)
-		s, err := Connect(context.Background(), Options{Client: cl, Target: c.tgt})
+		s, err := Connect(context.Background(), f.checked(Options{Client: cl, Target: c.tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}

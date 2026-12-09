@@ -61,7 +61,14 @@ Flags:
               (PUT /api/program) deploys it as an ONLINE EDIT through
               logixd ($NAUTILUS_LOGIXD_URL / _TOKEN, or target.logix.agent).
               A change that needs a download is refused with the command
-              that does it. POST /api/logix/deploy is the editor's
+              that does it. An online edit is warm (seconds) when
+              target.logix.host is set: each edit reads the
+              controller's change counters first, and if an edit or a
+              download from elsewhere moved them, it reads the
+              controller again (about a minute) and refuses an edit
+              that now plans differently. Without target.logix.host,
+              every edit reads the controller first.
+              POST /api/logix/deploy is the editor's
               "Push Online Edit" and "Download Project" commands: the same
               online edit, or a DOWNLOAD (stops the controller; the body
               must say "yes": true; tag values are kept as by
@@ -306,7 +313,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		sink.Store(&progress)
 		return func() { sink.Store(nil) }
 	}
-	dopts := deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf}
+	dopts, signalAt := sessionOptions(client, p, logf), signalHost(p)
 	// The Download button is the warm path: one project held open and
 	// online, an edit is one rung import. The session opens on the first
 	// edit and reopens itself if the agent drops it.
@@ -364,15 +371,12 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
-			if !reflect.DeepEqual(fresh.target, dopts.Target) {
-				if sess != nil {
-					logf("nautilus.yaml changed: opening the online session again with it")
-					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-					_ = sess.Close(cctx)
-					ccancel()
-					sess = nil
-				}
-				dopts.Target = fresh.target
+			if followManifest(&dopts, &signalAt, fresh) && sess != nil {
+				logf("nautilus.yaml changed: opening the online session again with it")
+				cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				_ = sess.Close(cctx)
+				ccancel()
+				sess = nil
 			}
 			if sess == nil {
 				logf("opening the online session (upload, open, go online): the first edit takes about a minute")
@@ -418,7 +422,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			// The next online edit edits what was downloaded. Warm opens
 			// its session once this report is out.
-			dopts.Target = fresh.target
+			followManifest(&dopts, &signalAt, fresh)
 			return rep, nil
 		},
 		// What a download would do: the build and the comparison, the
@@ -468,6 +472,37 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 		},
 	}, release
+}
+
+// sessionOptions are the online session's options for project p. The
+// session reads the controller's change counters at target.logix.host
+// before each edit's import, and reads the controller again when they
+// moved (#1757); without a host, every edit reads it again first.
+func sessionOptions(client *logixd.Client, p *logixProject, logf func(string, ...any)) deploy.Options {
+	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: sessionSignal(p)}
+}
+
+// sessionSignal is the online session's change signal for a project:
+// logixChangeSignal. A test stands a fake controller's counters in.
+var sessionSignal = logixChangeSignal
+
+// followManifest brings the session's options up to the manifest as it
+// is now (fresh): its target (#1700) and the change signal at its
+// target.logix.host, read at *at (#1757). True when either changed: a
+// held session was opened with the old ones and must be opened again.
+func followManifest(o *deploy.Options, at *string, fresh *logixProject) bool {
+	if reflect.DeepEqual(fresh.target, o.Target) && signalHost(fresh) == *at {
+		return false
+	}
+	o.Target = fresh.target
+	o.ChangeSignal, *at = sessionSignal(fresh), signalHost(fresh)
+	return true
+}
+
+// signalHost is where a project's change counters are read: its
+// target.logix host, slot and port.
+func signalHost(p *logixProject) string {
+	return fmt.Sprintf("%s/%d/%d", p.host, p.slot, p.port)
 }
 
 // downloadOptions are a plan's or a download's options for one request,
