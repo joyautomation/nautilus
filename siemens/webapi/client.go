@@ -74,9 +74,14 @@ type Client struct {
 	url  string
 	opt  Options
 	http *http.Client
-	// loginMu makes login single-flight: concurrent first calls share one
+	// loginSem makes login single-flight: concurrent first calls share one
 	// login, so they take one of the CPU's few session slots, not many.
-	loginMu sync.Mutex
+	// A channel (capacity 1) rather than a mutex so that a caller waiting
+	// for another's login gives up when its own context ends.
+	loginSem chan struct{}
+	// closed is set by Logout and cleared by the next login: a call
+	// denied after an explicit Logout must not log in again and re-send.
+	closed bool
 	// lastAuth is when an authenticated call last succeeded, and pingID
 	// the CPU's ping ID at login: together they prove a token expired
 	// (idle too long, or the CPU restarted) rather than merely lacking a
@@ -141,8 +146,9 @@ func New(host string, opt Options) (*Client, error) {
 		}
 	}
 	return &Client{
-		url: strings.TrimRight(base, "/") + "/api/jsonrpc",
-		opt: opt,
+		loginSem: make(chan struct{}, 1),
+		url:      strings.TrimRight(base, "/") + "/api/jsonrpc",
+		opt:      opt,
 		http: &http.Client{
 			Timeout:   opt.Timeout,
 			Transport: &http.Transport{TLSClientConfig: tlsCfg, MaxIdleConnsPerHost: 2},
@@ -364,20 +370,28 @@ func (c *Client) Do(ctx context.Context, calls ...Call) ([]Reply, error) {
 		c.touch(token)
 		return out, nil
 	}
-	// Another call re-logged in while this one was in flight on the old
-	// token: the denial belongs to the old token, so try once more with
-	// the current one.
-	c.mu.Lock()
-	current := c.token
-	c.mu.Unlock()
-	if current != "" && current != token {
-		out, err = c.batch(ctx, calls, current)
-		if err == nil && !allDenied(out) {
-			c.touch(current)
-		}
-		return out, err
+	// An explicit Logout while this call was in flight: report the denial.
+	if c.isClosed() {
+		return out, nil
 	}
 	if !c.expired(ctx) {
+		// Another call may have replaced the token while this one was in
+		// flight on the old one (expired asks the CPU, so a re-login may
+		// also finish during it): the denial then belongs to the old
+		// token. Wait for a login in progress and retry once on the
+		// current token. Every path retries at most once.
+		if c.replaced(token) {
+			cur, err := c.ensureToken(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if cur != token {
+				return c.retry(ctx, calls, cur)
+			}
+		}
+		return out, nil
+	}
+	if c.isClosed() { // a Logout landed during the expiry check
 		return out, nil
 	}
 	c.dropToken(token)
@@ -386,6 +400,30 @@ func (c *Client) Do(ctx context.Context, calls ...Call) ([]Reply, error) {
 		return nil, err
 	}
 	out, err = c.batch(ctx, calls, token)
+	if err == nil && !allDenied(out) {
+		c.touch(token)
+	}
+	return out, err
+}
+
+// replaced reports whether the client's current token is no longer tok
+// (a re-login replaced it, or it was dropped and the login is pending)
+// and the client was not logged out on purpose.
+func (c *Client) replaced(tok string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token != tok && !c.closed
+}
+
+func (c *Client) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// retry repeats calls once on token and records the outcome.
+func (c *Client) retry(ctx context.Context, calls []Call, token string) ([]Reply, error) {
+	out, err := c.batch(ctx, calls, token)
 	if err == nil && !allDenied(out) {
 		c.touch(token)
 	}
@@ -463,8 +501,15 @@ func (c *Client) ensureToken(ctx context.Context) (string, error) {
 	if tok != "" {
 		return tok, nil
 	}
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
+	select {
+	case c.loginSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.loginSem }()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	// Another caller may have logged in while this one waited.
 	c.mu.Lock()
 	tok = c.token
@@ -510,6 +555,7 @@ func (c *Client) login(ctx context.Context) (string, error) {
 	ping, _ := c.Ping(ctx) // to recognise a CPU restart later
 	c.mu.Lock()
 	c.token = res.Token
+	c.closed = false
 	c.lastAuth = c.opt.Now()
 	c.loginAt = c.lastAuth
 	c.logins++
@@ -535,6 +581,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	c.mu.Lock()
 	tok := c.token
 	c.token = ""
+	c.closed = true
 	c.mu.Unlock()
 	if tok == "" {
 		return nil
