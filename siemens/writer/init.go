@@ -14,7 +14,8 @@ import (
 // (project.TagDefs), so the tag's type decides the spelling: a whole
 // number is an integer literal for an integer type, keeps a decimal point
 // for REAL and LREAL, and is milliseconds for a TIME (as the runtime reads
-// a numeric TIME seed); a fraction on an integer type or a TIME is refused.
+// a numeric TIME seed, an LTIME too); a fraction on an integer type or a
+// TIME is refused.
 func InitLiteral(v any, typ string) (string, error) {
 	s, err := initLiteral(v, typ)
 	if err != nil {
@@ -67,7 +68,7 @@ func initLiteral(v any, typ string) (string, error) {
 	case "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT", "BYTE", "WORD", "DWORD", "LWORD":
 		integer = true
 	}
-	if u == "TIME" {
+	if isTime(u) {
 		switch x := v.(type) {
 		case int:
 			return "T#" + strconv.Itoa(x) + "ms", nil
@@ -114,7 +115,7 @@ func initLiteral(v any, typ string) (string, error) {
 		if strings.HasPrefix(t, "T#") || strings.HasPrefix(t, "TIME#") {
 			return strings.TrimSpace(x), nil
 		}
-		if u == "TIME" {
+		if isTime(u) {
 			// nautilus seeds a TIME from the duration without its prefix
 			// too (`3s`, `500ms`).
 			return "T#" + strings.TrimSpace(x), nil

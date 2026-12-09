@@ -1245,11 +1245,15 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 			d.say("%s: siemens target: %s [%s]", d.where(x.Path), x.Message, x.Rule)
 		}
 	}
-	for _, l := range siemensWarningLines(out.Warnings, d.where, d.o.verbose) {
+	quiet, bad := siemensQuiet(m.Check)
+	for _, msg := range bad {
+		d.say("%s: error: %s", d.manifestFile, msg)
+	}
+	for _, l := range siemensWarningLines(withoutQuiet(out.Warnings, quiet), d.where, d.o.verbose) {
 		d.say("%s", l)
 	}
-	if len(problems)+len(diags) > 0 {
-		d.fail("%d problem(s): nothing sent to tiad", len(problems)+len(diags))
+	if len(problems)+len(diags)+len(bad) > 0 {
+		d.fail("%d problem(s): nothing sent to tiad", len(problems)+len(diags)+len(bad))
 		return 1
 	}
 	d.out = out

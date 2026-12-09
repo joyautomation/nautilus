@@ -256,7 +256,7 @@ END_PROGRAM
 		`"naut_STR_ULINT"(A := LWORD_TO_ULINT(#lw))`,
 		`"naut_STR_ULINT"(A := LWORD_TO_ULINT(`,
 		`CONCAT(IN1 := 'T#', IN2 := "naut_STR_LINT"(A := DINT_TO_LINT(TIME_TO_DINT(#tm))), IN3 := 'ms')`,
-		`TIME_TO_DINT(T#0ms)`,
+		`TIME_TO_DINT(T#0s)`,
 		`TIME_TO_DINT(`,
 	} {
 		if !strings.Contains(got, want) {

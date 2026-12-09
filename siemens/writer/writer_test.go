@@ -189,8 +189,7 @@ func TestRefusals(t *testing.T) {
 		{"array of instances", "a : ARRAY[1..3] OF TON;", "", "siemens/type", 2},
 		{"unknown function (nautilus refuses first)", "a : INT;", "a := FOO(a);", "siemens/nautilus", 3},
 		{"unknown name (nautilus refuses first)", "a : INT;", "a := Nope;", "siemens/nautilus", 3},
-		{"ltime", "t : LTIME;", "", "siemens/type", 2},
-		{"time arithmetic", "a, b : TIME;", "a := a + b;", "siemens/time", 3},
+		{"a TIME beyond the CPU's", "a : TIME;", "a := T#30d;", "siemens/time", 3},
 		{"int arithmetic into an FB input", "c : CTU; n : INT; b : BOOL;", "c(CU := b, PV := n + 1);", "siemens/int-width", 3},
 		{"int arithmetic as a CASE selector", "n : INT;", "CASE n + 1 OF 1: n := 0; END_CASE;", "siemens/int-width", 3},
 		{"int arithmetic stored into a REAL", "n : INT; r : REAL;", "r := n + 1;", "siemens/int-width", 3},
@@ -458,14 +457,29 @@ func TestImplicitNarrowingIsRefusedByNautilus(t *testing.T) {
 }
 
 func TestTimeLiterals(t *testing.T) {
-	for raw, want := range map[string]string{"5s": "T#5s", "1h30m": "T#1h30m", "250ms": "T#250ms", "-2s": "T#-2s", "24d": "T#24d"} {
+	for raw, want := range map[string]string{"5s": "T#5s", "1h30m": "T#1h30m", "250ms": "T#250ms", "-2s": "T#-2s", "24d": "T#24d",
+		// #1304: written in whole units, each below the next (#1815 N4:
+		// T#1h90m, which TIA might not read, is T#2h30m).
+		"2000ms": "T#2s", "1h90m": "T#2h30m", "90s": "T#1m30s",
+		// N3: the sign before the range: a DINT's least value fits.
+		"-24d20h31m23s648ms": "T#-24d20h31m23s648ms",
+		"1.5s":               "T#1s500ms", "-1.5s": "T#-1s500ms", "1_000ms": "T#1s", "2000us": "T#2ms", "1d_2h": "T#1d2h", "0.5m": "T#30s",
+		"24d20h31m23s647ms": "T#24d20h31m23s647ms"} {
 		if got, why := timeLit(raw); why != "" || got != want {
 			t.Errorf("timeLit(%q) = %q %q, want %q", raw, got, why, want)
 		}
 	}
-	for _, raw := range []string{"1500us", "3ns", "1.5s", "25d", "x"} {
-		if _, why := timeLit(raw); why == "" {
-			t.Errorf("timeLit(%q): want a refusal", raw)
+	for raw, want := range map[string]string{
+		"1500us":             "finer than the millisecond",
+		"3ns":                "finer than the millisecond",
+		"25d":                "beyond the CPU's TIME",
+		"24d20h31m23s648ms":  "beyond the CPU's TIME",
+		"-24d20h31m23s649ms": "beyond the CPU's TIME",
+		"500":                "write T#500ms",
+		"x":                  "the time literal x",
+	} {
+		if _, why := timeLit(raw); !strings.Contains(why, want) || strings.Contains(why, "#1304") {
+			t.Errorf("timeLit(%q) = %q, want %q (a CPU limit or a nautilus refusal, not a gap)", raw, why, want)
 		}
 	}
 	// TIME#5s is a typed literal around a time literal: written once.

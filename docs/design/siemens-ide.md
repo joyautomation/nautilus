@@ -381,8 +381,9 @@ The rules:
   nautilus runs; GRAPH maybe later as an option, James 11-23); F #1303 STRING and the string
   functions (written since F; a WSTRING or a non-ASCII literal is still a
   gap there), #1375 the conversions to and from STRING it cannot write yet
-  (REAL and LREAL text, TIME, bit strings, STRING_TO_BOOL); G #1304 TIME arithmetic, LTIME and dates (64-bit milliseconds against
-  TIA's 32-bit TIME and nanosecond LTIME); #1305 the rest (ULINT and LWORD
+  (REAL and LREAL text, TIME, bit strings, STRING_TO_BOOL); G #1304 TIME arithmetic and LTIME (written since G: LINT
+  milliseconds, a store saturated at TIA's 32-bit TIME and warned, an LTIME
+  in nanoseconds; nautilus has no date types); #1305 the rest (ULINT and LWORD
   arithmetic, an instance of the project's block in a
   program's VAR RETAIN, which could hold a PID, …). Real limits keep their own words (a
   task interval over 60 s, a block name collision).

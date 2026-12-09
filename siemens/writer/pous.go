@@ -563,6 +563,12 @@ func (pw *progWriter) fbCall(b *strings.Builder, c *st.CallExpr, l local, p *pou
 			if pw.refusedTimerWrite(a.Value, line) || pw.refusedPartWrite(a.Value, line) {
 				return
 			}
+			if at := pw.typ(a.Value); timeScaleDiffers(at, pn.typ) {
+				// A limit of the CPU, not a writer gap: TIA passes an
+				// in-out by reference (times.go).
+				pw.diag("siemens/time", line, fmt.Sprintf("%s's in-out %s is a %s and is bound to a %s: TIA passes an in-out by reference, and its TIME counts milliseconds where its LTIME counts nanoseconds; bind a %s", p.what(), pn.name, pn.typ, at, pn.typ))
+				return
+			}
 			parts = append(parts, sclName(pn.name)+" := "+pw.expr(a.Value, 0))
 			inouts = append(inouts, a.Value)
 		default:

@@ -221,9 +221,9 @@ type CheckConfig struct {
 	MaxNesting     *int     `yaml:"max-nesting"`
 }
 
-var targetRuleRe = regexp.MustCompile(`(?i)^logix/[a-z0-9-]+$`)
+var targetRuleRe = regexp.MustCompile(`(?i)^(logix|siemens)/[a-z0-9-]+$`)
 
-// TargetDisabled is the rules of one deploy target (logix) that
+// TargetDisabled is the rules of one deploy target (logix, siemens) that
 // check: disable: switches off, by lower-case ID.
 func (c *CheckConfig) TargetDisabled(target string) map[string]bool {
 	out := map[string]bool{}
@@ -264,7 +264,7 @@ func (c *CheckConfig) Structure() (lint.Config, error) {
 			// A deploy target's rule: its writer reads it (TargetDisabled),
 			// and naut check says when it is not one of its warnings.
 			if !targetRuleRe.MatchString(id) {
-				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, or a target's such as logix/local-module)", id)
+				return cfg, fmt.Errorf("check.disable: %q is not a rule ID (a structure rule such as LD005, or a target's such as logix/local-module or siemens/time-range)", id)
 			}
 			continue
 		}

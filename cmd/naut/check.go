@@ -647,8 +647,18 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 		report(d)
 	}
 	// Where the CPU can behave differently from nautilus (writer.Output
-	// Warnings): warnings, not errors.
-	for _, l := range siemensWarningLines(out.Warnings, func(p string) string {
+	// Warnings): warnings, not errors, and check: disable: switches one
+	// off (an @allow pragma did in the writer).
+	ws, nbad := out.Warnings, 0
+	if m, err := project.ReadManifest(os.DirFS(dir), manifestName); err == nil {
+		quiet, bad := siemensQuiet(m.Check)
+		nbad = len(bad)
+		for _, msg := range bad {
+			emit(Diag{File: manifestFile, Sev: sevError, ID: "siemens/check-disable-unknown", Msg: msg, ShowID: true})
+		}
+		ws = withoutQuiet(ws, quiet)
+	}
+	for _, l := range siemensWarningLines(ws, func(p string) string {
 		if p == "" || p == project.ManifestName {
 			return manifestFile
 		}
@@ -656,7 +666,7 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 	}, checkVerbose) {
 		emit(Diag{Raw: l, Sev: sevWarning, ID: "siemens/output-warning", Msg: l})
 	}
-	return len(diags)
+	return len(diags) + nbad
 }
 
 // checkManifest cross-checks a manifest project's declared tags against the

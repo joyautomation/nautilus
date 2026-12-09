@@ -115,7 +115,7 @@ var instances = map[string]string{
 // sclType maps a declared type to its SCL spelling, or says why not.
 func sclType(t string) (string, string) {
 	u := strings.ToUpper(strings.TrimSpace(t))
-	if elementary[u] && u != "LTIME" {
+	if elementary[u] {
 		if u == "TIME_OF_DAY" {
 			return "TOD", ""
 		}
@@ -129,12 +129,6 @@ func sclType(t string) (string, string) {
 	}
 	if strings.HasPrefix(u, "STRING") || strings.HasPrefix(u, "WSTRING") {
 		return "", gapMessage(gapString, t, "")
-	}
-	if u == "LTIME" {
-		return "", gapMessage(gapTime, "LTIME", "nautilus's LTIME is milliseconds, TIA's nanoseconds")
-	}
-	if u == "DT" || u == "DATE_AND_TIME" || u == "LDT" || u == "DTL" {
-		return "", gapMessage(gapTime, u, "which of DT, LDT and DTL it maps to is still to be decided")
 	}
 	return "", gapMessage(gapOther, "the type "+t, "")
 }
@@ -509,6 +503,13 @@ func (pw *progWriter) declare(vbs []st.VarBlock) []section {
 					line += " := " + n
 				} else if pw.refusedStart(v.Initial, v.Name, v.Datatype, v.Pos.Line) {
 					continue
+				} else if lit, why, ok := durationConst(v.Initial, u); ok && isTime(u) {
+					// An LTIME starts at an LT# literal (times.go).
+					if why != "" {
+						pw.diag("siemens/time", v.Pos.Line, v.Name+": "+why)
+						continue
+					}
+					line += " := " + lit
 				} else {
 					line += " := " + pw.initValue(v.Initial)
 				}
@@ -577,6 +578,11 @@ func (pw *progWriter) diverges(line int, what, cond, onSiemens string) {
 // while a MUX or shift warning stands at its line.
 const ConversionRangeRule = "siemens/conversion-range"
 
+// TimeRangeRule tags a store into a TIME the CPU saturates at its 32-bit
+// range where nautilus keeps counting (times.go). Check and the deploy
+// summarize it per program, as they do ConversionRangeRule.
+const TimeRangeRule = "siemens/time-range"
+
 func (pw *progWriter) divergesAs(rule string, line int, what, cond, onSiemens string) {
 	pw.w.warnings = append(pw.w.warnings, Diag{Rule: rule, Path: pw.path, Line: line,
 		Message: fmt.Sprintf("%s can differ if %s: nautilus faults the scan; on Siemens %s and the scan carries on", what, cond, onSiemens)})
@@ -631,7 +637,9 @@ func (pw *progWriter) stmt(b *strings.Builder, s st.Statement, d int) {
 		}
 		restore := pw.hint(pw.rawTyp(te))
 		defer restore()
-		if pw.w.structOf(tt) != nil || isArrayType(tt) {
+		if vt := pw.typ(s.Value); isArrayType(tt) && timeScaleDiffers(vt, tt) {
+			pw.timeArrayRefused(vt, tt, s.Pos.Line)
+		} else if pw.w.structOf(tt) != nil || isArrayType(tt) {
 			pw.assignStruct(b, target, s.Value, in, at)
 		} else {
 			pw.emit(b, at, "%s%s := %s;\n", in, target, pw.store(s.Value, tt, s.Pos.Line))
@@ -868,7 +876,14 @@ func (pw *progWriter) store(v st.Expression, tt string, line int) string {
 	if tt == "LREAL" && !pw.lreal {
 		return pw.inLREAL(true, func() string { return pw.store(v, tt, line) })
 	}
+	if isTime(tt) {
+		return pw.timeStore(v, tt, line)
+	}
 	vt := pw.typ(v)
+	if isArrayType(tt) && timeScaleDiffers(vt, tt) {
+		pw.timeArrayRefused(vt, tt, line) // a by-value array input
+		return ""
+	}
 	switch {
 	case vt == tWide:
 		if s, ok := pw.narrowNot(v, tt); ok {

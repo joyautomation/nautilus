@@ -46,7 +46,7 @@ BEGIN
 	IF #_f_t_back THEN
 		#_S_Idle_X := TRUE;
 	END_IF;
-	#_S_Wait_t(IN := #_S_Wait_X, PT := T#86400000ms, Q => #"naut__S_Wait_t_last".Q, ET => #"naut__S_Wait_t_last".ET);
+	#_S_Wait_t(IN := #_S_Wait_X, PT := T#1d, Q => #"naut__S_Wait_t_last".Q, ET => #"naut__S_Wait_t_last".ET);
 	IF #_S_Wait_X OR #_act_Observe_prev THEN
 		"naut_Tags".sfc_t := #"naut__S_Wait_t_last".ET;
 		"naut_Tags".sfc_x := #_S_Wait_X;

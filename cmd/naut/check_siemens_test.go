@@ -423,6 +423,37 @@ func TestCheckSiemensTargetSummarizesConversions(t *testing.T) {
 	}
 }
 
+// TestCheckSiemensTargetSummarizesTimeStores (#1304): TIME stores the CPU
+// saturates at its 32-bit range are one summary line per program, worded
+// for what differs (nautilus keeps counting), not as REAL conversions.
+func TestCheckSiemensTargetSummarizesTimeStores(t *testing.T) {
+	prog := "PROGRAM main\nVAR a, b : TIME; n : INT; END_VAR\na := a + b;\nb := TO_TIME(n + 1);\na := b;\nEND_PROGRAM\n"
+	files := map[string]string{"nautilus.yaml": goodSiemensManifest, "main.st": prog}
+	out, code := checkIn(t, files)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	want := "main.st: warning: siemens target: 2 TIME or LTIME stores can differ on Siemens if the value passes the CPU's range (TIME: 32-bit milliseconds, about 24.8 days either way) (nautilus keeps counting; the CPU holds it at the end of its range): see the Siemens target guide; -v lists them [siemens/time-range]"
+	if !strings.Contains(out, want) || strings.Contains(out, "REAL → integer") {
+		t.Errorf("want %q (and no REAL conversion line) in\n%s", want, out)
+	}
+}
+
+// TestCheckSiemensTargetDisable (#1815 review R1): check: disable:
+// switches a Siemens warning off; naming a Siemens error, which nothing
+// switches off, is itself an error.
+func TestCheckSiemensTargetDisable(t *testing.T) {
+	prog := "PROGRAM main\nVAR a, b : TIME; END_VAR\na := a + b;\nEND_PROGRAM\n"
+	out, code := checkIn(t, map[string]string{"nautilus.yaml": goodSiemensManifest + "check:\n  disable: [siemens/time-range]\n", "main.st": prog})
+	if code != 0 || strings.Contains(out, "siemens/time-range") {
+		t.Errorf("disabled: exit %d, still warned:\n%s", code, out)
+	}
+	out, code = checkIn(t, map[string]string{"nautilus.yaml": goodSiemensManifest + "check:\n  disable: [siemens/time]\n", "main.st": prog})
+	if code == 0 || !strings.Contains(out, "check.disable: siemens/time is not a Siemens target warning") || !strings.Contains(out, "[siemens/time-range]") {
+		t.Errorf("an error disabled: exit %d:\n%s", code, out)
+	}
+}
+
 // TestCheckSiemensTargetSummarizesStringGrowth: string results that may
 // pass TIA's 254 bytes are one summary line per program too (#1303), and
 // a STRING_TO_ number of bad text keeps its own line.

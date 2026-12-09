@@ -1,0 +1,11 @@
+DATA_BLOCK "naut_Tags"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      Long : LTIME := LT#100d;
+      Run : BOOL;
+   END_VAR
+
+BEGIN
+
+END_DATA_BLOCK

@@ -240,6 +240,10 @@ func (pw *progWriter) divOperand(e st.Expression, ft string) string {
 	// A REAL division's operands are not integer arithmetic: printed at
 	// their own type even inside a wide comparison, then converted.
 	t := pw.typ(e)
+	if isTime(t) {
+		// A duration is its milliseconds, as nautilus reads it (times.go).
+		return "LINT_TO_" + ft + "(" + pw.wideExpr(e) + ")"
+	}
 	wide := pw.wide
 	pw.wide = false
 	s := pw.expr(e, 0)

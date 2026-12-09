@@ -578,6 +578,7 @@ func Write(in Input) (Output, []Diag, error) {
 		typeOrder = append([]string{name}, typeOrder...)
 	}
 
+	w.warnings = allowWarnings(in.Programs, w.warnings)
 	if len(w.diags) > 0 {
 		return Output{Warnings: w.warnings}, w.diags, nil
 	}
@@ -870,6 +871,11 @@ func constValueOf(lib *library, e st.Expression, typ string) (string, string) {
 	if u, ok := e.(*st.UnaryExpr); ok && u.Op == "-" {
 		if n, ok := u.Operand.(*st.NumberLit); ok {
 			return "-" + number(n), ""
+		}
+	}
+	if tt := strings.ToUpper(strings.TrimSpace(typ)); isTime(tt) {
+		if lit, why, ok := durationConst(e, tt); ok {
+			return lit, why
 		}
 	}
 	switch e.(type) {
