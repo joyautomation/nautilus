@@ -177,8 +177,9 @@ public static class IdentityProbe
     /// <paramref name="path"/> for its identity, or null when it may. With a
     /// LOGIXD_COMM_ALLOW list the whole path must be in it (the controller,
     /// not only the bridge, is one the agent may reach); with no list, its
-    /// first hop must be an address FT Linx saved, as for ListIdentity. The
-    /// path must also be one Route encodes.
+    /// first hop AND every `A\&lt;address&gt;` hop must be an address FT Linx
+    /// saved, so no hop is the caller's free choice. The path must also be
+    /// one Route encodes.
     /// </summary>
     public static string? RouteRefusal(string? path, IReadOnlyList<string> allowlist, Func<IEnumerable<string>> linxXml)
     {
@@ -189,9 +190,19 @@ public static class IdentityProbe
             if (!new CommGuard(allowlist).InList(path))
                 return $"'{CommGuard.Normalize(path)}' is not in LOGIXD_COMM_ALLOW; the agent asks only the controllers it may reach";
         }
-        else if (!LinxAddresses(linxXml()).Contains(ip))
-            return $"{ip} is not an address FactoryTalk Linx has saved; with no LOGIXD_COMM_ALLOW the agent " +
-                   "asks only through those";
+        else
+        {
+            var saved = LinxAddresses(linxXml());
+            var parts = CommGuard.Normalize(path).Split('\\', '/');
+            // The first hop, then each address after an A port.
+            var hops = new List<string> { parts[1] };
+            for (var i = 2; i + 1 < parts.Length; i += 2)
+                if (string.Equals(parts[i], "A", StringComparison.OrdinalIgnoreCase)) hops.Add(parts[i + 1]);
+            foreach (var hop in hops)
+                if (Address(hop) is not { } a || !saved.Contains(a))
+                    return $"{hop} is not an address FactoryTalk Linx has saved; with no LOGIXD_COMM_ALLOW the agent " +
+                           "asks only through those";
+        }
         if (Route(path) is null)
             return $"'{CommGuard.Normalize(path)}' is not a routed path the agent reads: after the first hop it takes " +
                    $"1 to {MaxHops} hops, each Backplane\\<slot> or A\\<IPv4 address>";

@@ -95,6 +95,10 @@ public class RouteIdentityTests
     [InlineData("", @"AB_ETH-1\192.0.2.10\Backplane\2", true)]
     [InlineData("", @"AB_ETH-1\192.0.2.11\Backplane\2", false)]
     [InlineData("", @"AB_ETH-1\plc.example\Backplane\2", false)]
+    // ... and every A\<address> hop too: none is the caller's free choice.
+    [InlineData("", @"AB_ETH-1\192.0.2.10\Backplane\1\A\192.0.2.10\Backplane\0", true)]
+    [InlineData("", @"AB_ETH-1\192.0.2.10\Backplane\1\A\192.0.2.99\Backplane\0", false)]
+    [InlineData("", @"AB_ETH-1\192.0.2.10\Backplane\1\a\192.0.2.99", false)]
     public void OnlyAPathTheAgentMayReachIsAsked(string allow, string path, bool allowed)
     {
         var why = IdentityProbe.RouteRefusal(path, CommGuard.Parse(allow), Files);

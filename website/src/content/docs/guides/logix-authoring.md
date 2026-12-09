@@ -606,7 +606,9 @@ Before anything is sent, a download is also refused when:
   (`AB_ETH-1\10.0.0.5\Backplane\2`, hops `Backplane\<slot>` and
   `A\<address>`) is read from the controller at its end, through the
   bridge; that needs a `logixd` with `POST /v1/route-identity` and, when
-  the agent has a `LOGIXD_COMM_ALLOW`, the whole path in it;
+  the agent has a `LOGIXD_COMM_ALLOW`, the whole path in it. (Proven on
+  an Echo controller's own backplane slot so far; a separate bridge module
+  and `A\<address>` hops are not yet proven on hardware);
 - the confirmation is not the controller's name, or a controller in Run
   (or one whose mode cannot be read) has none.
 
