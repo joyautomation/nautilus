@@ -702,8 +702,8 @@ func (d *Driver) look() (bool, time.Duration, uint64) {
 // reference any more, so the next push sends them all, and no write queued
 // or requeued before the reopen goes out after it (#1040).
 func (d *Driver) forgetWritten() {
+	d.mu.Lock() // the bump and the clear together: flushWrites takes its queue and gen under mu (#1568)
 	d.reopens.Add(1)
-	d.mu.Lock()
 	clear(d.written)
 	clear(d.pending)
 	clear(d.undecided)
@@ -1546,8 +1546,8 @@ func (d *Driver) ForgetWritten(name string) {
 // a healthy session: it is dropped (re-queueing would loop forever) and
 // reported.
 func (d *Driver) flushWrites(ctx context.Context, sess *Session) bool {
-	gen := d.reopens.Load() // before the queue is taken: see the chunk loop
 	d.mu.Lock()
+	gen := d.reopens.Load() // with the queue, under mu: a reopen clears both at once (see the chunk loop)
 	if len(d.pending) == 0 {
 		d.mu.Unlock()
 		return true
