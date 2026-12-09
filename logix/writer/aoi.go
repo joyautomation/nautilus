@@ -406,6 +406,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	}
 	c := lw.child(name, vars)
 	c.st = true
+	c.cs = &constScope{file: prog, blocks: blocks, libs: libs}
 	params, ok := c.aoiParams(name, vars, line)
 	w := &stWriter{lw: c}
 	w.block(decl.Statements, 0)

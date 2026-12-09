@@ -232,7 +232,7 @@ func TestLogixImportTimerMembersInArithmetic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"SUB(T1.PRE,T1.ACC,Remain);", "SUB(T1.PRE,T1.ACC,RemI);", "MUL(T1.ACC,0.001,Secs);", "DIV(T1.ACC,2,Half);", "MOVE(Ms,T2.ACC);", "MOVE(250,T2.PRE);", "ADD(T2.ACC,100,T2.ACC);", "MOVE(16#EE,T2.PRE);", "MUL(Ms,2,T2.PRE);", "CPT(T2.PRE,T1.ACC);", "CPT(Neg,-T1.ACC);"} {
+	for _, want := range []string{"SUB(T1.PRE,T1.ACC,Remain);", "SUB(T1.PRE,T1.ACC,RemI);", "MUL(T1.ACC,0.001,Secs);", "DIV(T1.ACC,2,Half);", "MOVE(Ms,T2.ACC);", "MOVE(250,T2.PRE);", "ADD(T2.ACC,100,T2.ACC);", "MOVE(238,T2.PRE);", "MUL(Ms,2,T2.PRE);", "CPT(T2.PRE,T1.ACC);", "CPT(Neg,-T1.ACC);"} {
 		if !strings.Contains(string(written), want) {
 			t.Errorf("written back without %q", want)
 		}

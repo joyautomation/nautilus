@@ -731,6 +731,12 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 	} else {
 		lit, isLit = parseInt(val)
 	}
+	if isLit && st == "COUNTER" {
+		if why := presetRangeWhy(st, lit); why != "" {
+			c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset: %s", e.Inst, e.Type, why)
+			return false
+		}
+	}
 	if isLit {
 		switch {
 		case instIdx == "":

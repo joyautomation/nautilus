@@ -136,6 +136,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	for _, d := range unfolded {
 		lw.diag(ruleInit, d.Line, "", "%s", d.Message)
 	}
+	lw.cs = &constScope{file: prog, blocks: prog.VarBlocks, libs: libs}
 	lw.loadTypes()
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
@@ -156,6 +157,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	implicit := lw.implicitFrom(prog, func(n int) int { return n })
 	for _, v := range implicit {
 		lw.vars[strings.ToLower(v.Name)] = v
+		lw.cs.tags = append(lw.cs.tags, v.Name)
 	}
 	for _, fn := range prog.FuncDecls {
 		lw.diag(ruleFunctionBlock, fn.Pos.Line, "", "FUNCTION %s: user functions are not in the Logix v1 subset; inline it", fn.Name)
@@ -365,6 +367,29 @@ func (w *stWriter) stmt(s st.Statement, depth int) {
 		if w.boolAssign(lhs, v.Value, depth) {
 			break
 		}
+		if m, ok := target.(*st.MemberExpr); ok {
+			obj := m.Object
+			if ix, ok := obj.(*st.IndexExpr); ok {
+				obj = ix.Array // ts[1].PT: an element of an array of timers
+			}
+			if base, ok := obj.(*st.IdentExpr); ok {
+				if kind := w.lw.presetKind(base.Name + "." + m.Member); kind != "" {
+					text, why := w.lw.presetConst(v.Value, kind)
+					if why != "" {
+						label := base.Name
+						if obj != m.Object {
+							label = w.expr(m.Object) // ts[1], with its index
+						}
+						w.diag(rulePreset, w.line, "%s.%s: %s", label, m.Member, why)
+						break
+					}
+					if text != "" {
+						w.emitf(depth, "%s := %s;", lhs, text)
+						break
+					}
+				}
+			}
+		}
 		w.rhs, w.dest = v.Value, w.typeOf(target)
 		rhs := w.expr(v.Value)
 		w.rhs, w.dest = nil, ""
@@ -467,12 +492,20 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		return
 	}
 	inputs := map[string]string{}
-	negPT := false
 	for _, a := range c.NamedArgs {
-		inputs[strings.ToUpper(a.Name)] = w.expr(a.Value)
-		if strings.EqualFold(a.Name, "PT") {
-			negPT = negativeDuration(a.Value)
+		pin := strings.ToUpper(a.Name)
+		if kind := w.lw.presetKind(c.Name + "." + pin); kind != "" {
+			text, why := w.lw.presetConst(a.Value, kind)
+			if why != "" {
+				w.diag(rulePreset, w.line, "%s:%s: %s", c.Name, typ, why)
+				return
+			}
+			if text != "" {
+				inputs[pin] = text // nautilus's value, not Logix's DINT arithmetic
+				continue
+			}
 		}
+		inputs[pin] = w.expr(a.Value)
 	}
 	inst := c.Name
 	switch typ {
@@ -487,10 +520,6 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 			}
 		}
 		if pt, ok := inputs["PT"]; ok {
-			if negPT {
-				w.diag(rulePreset, w.line, "%s:%s: PT is negative, which a Logix timer preset cannot be", inst, typ)
-				return
-			}
 			w.emitf(depth, "%s.PRE := %s;", inst, pt)
 		}
 		in := inputs["IN"]
@@ -658,6 +687,24 @@ func (w *stWriter) expr(e st.Expression) string {
 
 // member renders a dotted path, renaming timer and counter members.
 func (w *stWriter) member(m *st.MemberExpr) string {
+	if ix, ok := m.Object.(*st.IndexExpr); ok {
+		// An element of an array of timers or counters (ts[1].PT): its
+		// members are renamed as a single instance's are (#1819).
+		if base, ok := ix.Array.(*st.IdentExpr); ok {
+			if v, declared := w.lw.vars[strings.ToLower(base.Name)]; declared {
+				typ := strings.ToUpper(strings.TrimSpace(v.Type))
+				if j := strings.LastIndex(typ, " OF "); strings.HasPrefix(typ, "ARRAY") && j >= 0 {
+					if structType := stBlockTypes[strings.TrimSpace(typ[j+4:])]; structType != "" {
+						if to, ok := stMemberRewrite[structType][strings.ToUpper(m.Member)]; ok {
+							return w.expr(m.Object) + "." + to
+						}
+						w.diag(ruleMember, w.line, "%s[…].%s: %s has no %s member the Logix %s carries; the readable members are %s", base.Name, m.Member, strings.TrimSpace(typ[j+4:]), m.Member, structType, stMembersOf(structType))
+						return w.expr(m.Object) + "." + m.Member
+					}
+				}
+			}
+		}
+	}
 	base, ok := m.Object.(*st.IdentExpr)
 	if ok {
 		if v, declared := w.lw.vars[strings.ToLower(base.Name)]; declared {
@@ -796,25 +843,4 @@ func (w *stWriter) aoiArg(e st.Expression) (string, bool) {
 	}
 	s := w.expr(e)
 	return s, aoiOperand.MatchString(s)
-}
-
-// negativeDuration reports whether e is a negated time literal (-T#5s,
-// -TIME#5s): a constant preset no Logix timer can hold.
-func negativeDuration(e st.Expression) bool {
-	u, ok := e.(*st.UnaryExpr)
-	if !ok || u.Op != "-" {
-		return false
-	}
-	x := u.Operand
-	for {
-		switch v := x.(type) {
-		case *st.TypedLit:
-			x = v.Inner
-			continue
-		case *st.TimeLit:
-			ms, _ := ir.ParseDurationWhole(v.Raw)
-			return ms > 0
-		}
-		return false
-	}
 }
