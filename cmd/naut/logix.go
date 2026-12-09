@@ -842,7 +842,7 @@ func checkBeforeLogixWrite(who, path string) int {
 	code := runCheck([]string{"-render=false", "--target", "logix", target})
 	os.Stdout, renderScreens, checkVerbose = prevOut, prevRender, prevVerbose
 	if code != 0 {
-		fmt.Fprintf(os.Stderr, "%s: naut check refuses this program (see above); nothing written\n", who)
+		fmt.Fprintf(os.Stderr, "%s: naut check refuses this program (see above); nothing written or downloaded\n", who)
 	}
 	return code
 }
