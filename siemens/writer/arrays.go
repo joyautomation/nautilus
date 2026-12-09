@@ -495,6 +495,10 @@ func (pw *progWriter) inBounds(ix st.Expression, d arrayDim) bool {
 // called a FUNCTION that writes a tag, left in place.
 type liftScope struct {
 	read, impure bool
+	// cond: the expression being lifted is evaluated only on some runs of
+	// the statement (the right side of AND, OR, XOR): nothing is hoisted
+	// out of it (nested.go).
+	cond bool
 }
 
 // needsLift reports whether lift would write anything ahead of e: an
@@ -520,7 +524,7 @@ func (pw *progWriter) needsLift(e st.Expression) bool {
 			}
 		}
 	})
-	return found
+	return found || pw.tooDeep(e)
 }
 
 // lift writes, ahead of the statement being written, what e needs done
@@ -566,7 +570,13 @@ func (pw *progWriter) lift(b *strings.Builder, e st.Expression, in string, at in
 		if !ok {
 			return nil, false
 		}
+		wasCond := sc.cond
+		switch strings.ToUpper(x.Op) {
+		case "AND", "OR", "XOR", "&":
+			sc.cond = true
+		}
 		r, ok := pw.lift(b, x.Right, in, at, sc)
+		sc.cond = wasCond
 		if !ok {
 			return nil, false
 		}
@@ -705,7 +715,7 @@ func (pw *progWriter) liftCall(b *strings.Builder, x *st.CallExpr, in string, at
 		}
 	}
 	if p == nil {
-		return &out, true
+		return pw.hoistNested(b, &out, in, at, sc)
 	}
 	impure := pw.w.fcImpure(p)
 	if !pw.w.canFault(p) {
