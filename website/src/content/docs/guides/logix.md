@@ -39,6 +39,10 @@ naut logix convert DemoLine.ACD DemoLine.L5X
 for f in projects/*.ACD; do naut logix convert "$f" "${f%.*}.L5X"; done
 ```
 
+naut reaches logixd directly: it ignores `HTTP_PROXY` / `HTTPS_PROXY` and
+refuses a redirect (new in v0.24), so a request goes only to the logixd its
+URL names.
+
 `--agent` and `--token-file` (new in v0.24; v0.23 has only `--token` and `NAUTILUS_LOGIXD_TOKEN`; a copy of the agent's `logixd.token`) set the same
 two things per command. `--token <value>` works too, but a command line shows
 in any process list, so naut warns when it is used. With neither,
