@@ -365,6 +365,27 @@ func (a *downloadAudit) Close(code int) {
 	}
 }
 
+// modeOutcome records how a mode change ended from its error and the
+// modes read before and after it (#1837): changed without an error; a
+// refusal before the intent, or after it with the controller still in
+// its mode before; otherwise unknown, since logixd changes the mode and
+// reads it back in one call.
+func (a *downloadAudit) modeOutcome(modeBefore, modeNow string, err error) {
+	if a == nil {
+		return
+	}
+	switch {
+	case err == nil:
+		a.Outcome(audit.ResultOK, outcomeModeChanged, map[string]any{"modeAfter": modeNow})
+	case a.intent == "":
+		a.Refused(err.Error())
+	case !deploy.Unsettled(err) && modeNow != "" && modeNow == modeBefore:
+		a.Refused(err.Error())
+	default:
+		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000), "modeNow": modeNow})
+	}
+}
+
 // deployOutcome records how `naut logix deploy --download` ended, from
 // deploy.Run's answer.
 func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {

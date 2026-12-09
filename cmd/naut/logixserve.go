@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -465,12 +466,38 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 		},
 		// Back in Run after a verified download that found it running
 		// (the plane checks that): the editor's second confirmation.
-		RunAfter: func(ctx context.Context) (string, error) {
+		// With audit.path in the manifest, it leaves the mode change's
+		// intent and outcome in the project's journal, as naut logix
+		// mode does (#1837).
+		RunAfter: func(ctx context.Context, who facade.Requester) (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			fresh, err := loadLogixProject(dir)
+			if err != nil {
+				return "", err
+			}
+			rec, err := serveModeAudit(dir, fresh, client, dopts.Target, who)
+			if err != nil {
+				return "", err
+			}
+			code := 1
+			defer func() { rec.Close(code) }()
+			var before func(string) error
+			if rec != nil {
+				before = func(modeBefore string) error {
+					rec.set(map[string]any{"modeBefore": modeBefore})
+					note, err := rec.Intent()
+					if err == nil {
+						logf("%s", strings.TrimPrefix(note, "; "))
+					}
+					return err
+				}
+			}
 			logf("putting the controller at %s back in Run", dopts.Target.CommPath)
-			mode, err := deploy.PutInRun(ctx, client, dopts.Target.CommPath)
+			modeBefore, mode, err := deploy.PutInRun(ctx, client, dopts.Target.CommPath, before)
+			rec.modeOutcome(modeBefore, mode, err)
 			if err == nil {
+				code = 0
 				logf("the controller at %s is in %s", dopts.Target.CommPath, mode)
 			}
 			return mode, err
@@ -519,6 +546,28 @@ func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, 
 	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": capText(do.Confirm, 200), "plan": capText(do.Plan, 200),
 		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
 		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
+		"agent": agentURL(client.BaseURL)})
+	return rec, nil
+}
+
+// serveModeAudit opens the journal the editor's Run button records in
+// (#1837): the manifest's audit.path, as serveDownloadAudit. Nil without
+// one.
+func serveModeAudit(dir string, fresh *logixProject, client *logixd.Client, target deploy.Target, who facade.Requester) (*downloadAudit, error) {
+	rec, err := openOptionalAudit(fresh.audit, "naut logix serve (editor run)", actionLogixMode, "a mode change", os.Getenv, os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	rec.source = audit.SourceIDE
+	rec.keepSecret(client.Token)
+	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+	rec.keepSecret(os.Getenv("NAUTILUS_TOKEN"))
+	rec.setTarget(target.Controller)
+	rec.set(map[string]any{"commPath": target.CommPath, "modeWanted": string(logixd.ModeRun),
+		"confirmedIn": "editor (Run after a verified download, as the request says)", "caller": who.Caller, "from": who.From,
 		"agent": agentURL(client.BaseURL)})
 	return rec, nil
 }

@@ -177,7 +177,7 @@ type Options struct {
 type RecordError struct{ Err error }
 
 func (e *RecordError) Error() string {
-	return fmt.Sprintf("the download's audit entry could not be written before it (%v): nothing sent", e.Err)
+	return fmt.Sprintf("its audit entry could not be written before it (%v): nothing sent", e.Err)
 }
 
 func (e *RecordError) Unwrap() error { return e.Err }
@@ -1021,20 +1021,47 @@ func toProgram(ctx context.Context, c *logixd.Client, acdRel, commPath string) (
 
 // PutInRun puts a controller back in Run after a verified download: the
 // editor's second confirmation. It uploads the controller first (the SDK
-// changes a mode through a project correlated with it).
-func PutInRun(ctx context.Context, c *logixd.Client, commPath string) (string, error) {
+// changes a mode through a project correlated with it) and reads its
+// mode. before, when set, is called with that mode right before the
+// controller is asked to change: an error refuses the change, nothing
+// sent (RecordError). The caller records an audit entry there (#1837).
+// modeBefore is the mode read first ("" when the command failed before
+// it), mode the one read after ("" when it could not be read).
+func PutInRun(ctx context.Context, c *logixd.Client, commPath string, before func(modeBefore string) error) (modeBefore, mode string, err error) {
 	rel := path.Join("run-"+time.Now().UTC().Format("20060102-150405.000"), "controller.ACD")
 	if evs, err := c.UploadToNew(ctx, commPath, rel); err != nil {
-		return "", withEvents("upload", err, evs)
+		return "", "", withEvents("upload", err, evs)
 	}
-	mode, err := setMode(ctx, c, rel, commPath, logixd.ModeRun)
+	s, err := c.Open(ctx, rel)
 	if err != nil {
-		return mode, err
+		return "", "", err
 	}
+	defer s.Close(context.Background())
+	if _, err := s.SetCommPath(ctx, commPath); err != nil {
+		return "", "", err
+	}
+	m, err := s.Mode(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	modeBefore = string(m)
+	if before != nil {
+		if err := before(modeBefore); err != nil {
+			return modeBefore, modeBefore, &RecordError{Err: err}
+		}
+	}
+	now, err := s.SetMode(ctx, logixd.ModeRun)
+	if err != nil {
+		if read, rerr := s.Mode(ctx); rerr == nil {
+			return modeBefore, string(read), err
+		}
+		return modeBefore, "", err
+	}
+	mode = string(now)
 	if !inRun(mode) {
-		return mode, fmt.Errorf("asked for Run, the controller is in %s", mode)
+		return modeBefore, mode, fmt.Errorf("asked for Run, the controller is in %s", mode)
 	}
-	return mode, nil
+	return modeBefore, mode, nil
 }
 
 // controllerEmpty recognizes the SDK's answer to uploading from a
