@@ -202,7 +202,7 @@ VAR_EXTERNAL Mix1 : Cnt; M1 : Mtr; Pulse : BOOL; Run : BOOL; END_VAR
 IF Run THEN
   total := total + 1;
   Mix1(IN := Pulse);
-  M1.Mode := M1.Mode + 1;
+  M1.RunHours := M1.RunHours + 1.0;
 END_IF;
 END_PROGRAM`
 	libs := giLib + mtrLib
@@ -265,13 +265,35 @@ END_PROGRAM`
 	}
 	var st retain.State
 	_ = json.Unmarshal(before, &st)
-	if st.Programs[MainTaskName] == "" || st.ProgramBases[MainTaskName] == "" || st.Tags["Mix1"] == nil ||
-		st.Members["M1"] == nil || st.Locals[MainTaskName] == nil || st.Locals["aux"] == nil || st.Tags["SP"] != 71.0 {
-		t.Fatalf("the state before the takeover lacks a section the test is about: %s", before)
+	if st.Programs[MainTaskName] == "" || st.ProgramBases[MainTaskName] == "" {
+		t.Fatalf("no dirty online edit in the state: %s", before)
 	}
+	// Each section memory holds differs from the file's (the last save),
+	// so a takeover that loaded the file would show.
 	saved, _ := store.snapshot()
-	if savedEnc, _ := json.Marshal(saved); string(savedEnc) == string(before) {
-		t.Fatal("memory equals the last save: the case proves nothing")
+	differs := map[string][2]any{
+		"Tags.SP":        {saved.Tags["SP"], st.Tags["SP"]},
+		"Tags.Mix1":      {saved.Tags["Mix1"], st.Tags["Mix1"]},
+		"Members.M1":     {saved.Members["M1"], st.Members["M1"]},
+		"Locals.main":    {saved.Locals[MainTaskName], st.Locals[MainTaskName]},
+		"Locals.aux":     {saved.Locals["aux"], st.Locals["aux"]},
+		"Programs.main":  {saved.Programs[MainTaskName], st.Programs[MainTaskName]},
+		"ParamEdits":     {saved.ParamEdits, st.ParamEdits},
+		"ParamBases":     {saved.ParamBases, st.ParamBases},
+		"Programs bases": {saved.ProgramBases, st.ProgramBases},
+	}
+	for name, v := range differs {
+		a, _ := json.Marshal(v[0])
+		b, _ := json.Marshal(v[1])
+		if name == "ParamBases" {
+			continue // the base is the init: the same before and after a write
+		}
+		if string(a) == string(b) || string(b) == "null" {
+			t.Errorf("%s: memory holds %s, the file %s; want a value that differs from the file", name, b, a)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 	coord.term.Store(2)
 	coord.lead.Store(true)
@@ -317,8 +339,7 @@ func TestACarryMakesTheNextTakeoverLoadTheStore(t *testing.T) {
 }
 
 // A save that fails leaves what the file holds unknown, so the next
-// takeover loads the file; so does a load that fails. own_saved_kept_on_failure
-// turns it red.
+// takeover loads the file. own_saved_kept_on_failure turns it red.
 func TestAFailedSaveMakesTheNextTakeoverLoadTheStore(t *testing.T) {
 	rt, coord, store := newPairMember(t)
 	writeSP(t, rt, 5)
@@ -333,10 +354,14 @@ func TestAFailedSaveMakesTheNextTakeoverLoadTheStore(t *testing.T) {
 	if got := rt.Tags().Real("SP"); got != 5 {
 		t.Fatalf("SP = %v after a takeover that followed a failed save, want the file's 5", got)
 	}
+}
 
-	// A load that fails: then a save, a write, and the store fails again
-	// at the next takeover's read; once it reads again, the takeover after
-	// loads it.
+// A load that fails at a takeover (the takeover runs on what it holds,
+// as before) leaves what the file holds unknown too: once the file reads
+// again, the next takeover loads it. own_saved_kept_on_failure turns it
+// red.
+func TestAFailedLoadMakesTheNextTakeoverLoadTheStore(t *testing.T) {
+	rt, coord, store := newPairMember(t)
 	writeSP(t, rt, 8)
 	rt.saveRetained(nil)
 	writeSP(t, rt, 9)
@@ -421,7 +446,8 @@ func TestOnlyAPairMembersOwnFileSelfLoads(t *testing.T) {
 
 // A substitute start still being saved is not in the table, so a
 // takeover from memory leaves it out: a start refused once the gate
-// closes is not made active by the takeover (#1800's residual).
+// closes is not made active by the takeover (#1800's residual). An active
+// substitute made after the last save goes on, its section as it was.
 // self_snapshot_keeps_pending turns it red.
 func TestASelfLoadLeavesOutAStartStillBeingSaved(t *testing.T) {
 	store, clk := ownFile{&fakeStore{}}, noon()
@@ -433,15 +459,28 @@ func TestASelfLoadLeavesOutAStartStillBeingSaved(t *testing.T) {
 	rt.Scan()
 	wantLeads(t, rt, 1)
 	rt.saveRetained(nil)
+	flow, err := rt.Substitute("Flow", SubstituteRequest{Value: 7.0, For: time.Hour, By: "op"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := rt.reserveStart("Level", SubstituteRequest{Value: 95.0, For: time.Hour, By: "op"}); err != nil {
 		t.Fatal(err)
 	}
-	retakeover(t, rt, coord, 2, true)
+	coord.lead.Store(false)
+	rt.Scan()
+	before, _ := json.Marshal(rt.retainStateFor(false).Substitutes)
+	coord.term.Store(2)
+	coord.lead.Store(true)
+	rt.Scan()
+	wantLeads(t, rt, 2)
 	if !rt.LastTakeover().RetainFromSelf {
 		t.Fatal("the takeover did not go on from memory: the case proves nothing")
 	}
-	if l := rt.Substitutes(); len(l) != 0 {
-		t.Fatalf("%+v active after the takeover: a start still being saved came in with it", l)
+	if l := rt.Substitutes(); len(l) != 1 || l[0].ID != flow.ID {
+		t.Fatalf("%+v active after the takeover, want only Flow's %d: a start still being saved came in with it", l, flow.ID)
+	}
+	if after, _ := json.Marshal(rt.retainStateFor(false).Substitutes); string(after) != string(before) {
+		t.Fatalf("the substitutes section changed across the takeover:\nbefore %s\n after %s", before, after)
 	}
 }
 
@@ -509,6 +548,44 @@ func TestTheSaverWaitsForTheTakeoverOfItsTerm(t *testing.T) {
 		if st, _ := s.snapshot(); st.Tags["SP"] != 6.0 {
 			t.Errorf("coordinator %T: the store holds SP %v, want 6", coord, st.Tags["SP"])
 		}
+	}
+}
+
+// movingConflict is a store whose first save finds the store changed
+// (ErrConflict) because, meanwhile, the lease went to a new term.
+type movingConflict struct {
+	*fakeStore
+	coord *keepTerm
+	saves atomic.Int32
+}
+
+func (m *movingConflict) Save(s retain.State) error {
+	if m.saves.Add(1) == 1 {
+		m.coord.term.Add(1)
+		return retain.ErrConflict
+	}
+	return m.fakeStore.Save(s)
+}
+
+// SaveRetained's retry over a conflict asks the term again: a lease that
+// moved to a new term between the first try and the retry is a takeover
+// still to run, so the retry writes nothing. saver_ignores_term turns it
+// red.
+func TestTheSaversConflictRetryWaitsForTheTakeoverOfItsTerm(t *testing.T) {
+	coord := &keepTerm{}
+	coord.lead.Store(true)
+	coord.term.Store(1)
+	store := &movingConflict{fakeStore: &fakeStore{}, coord: coord}
+	rt := newRetained(t, store, coord)
+	rt.Scan()
+	wantLeads(t, rt, 1)
+	writeSP(t, rt, 5)
+	ctx := withSaver(t, rt)
+	if err := rt.SaveRetained(ctx); !errors.Is(err, ErrNotLeading) {
+		t.Errorf("SaveRetained whose retry came after the term moved: %v, want ErrNotLeading", err)
+	}
+	if n := store.saves.Load(); n != 1 {
+		t.Errorf("the store was asked to save %d times, want once (the conflict), not the retry", n)
 	}
 }
 

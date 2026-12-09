@@ -1852,8 +1852,10 @@ anything that changes it while the runtime does not lead would ride along. Each 
 - client writes (tag API, OPC UA, Sparkplug commands, forces, parameter import and
   `WriteSet`) and, at the server, online edits, activations, rollbacks and SFC commands:
   the takeover gate (#1788);
-- driver inputs, `READ`/`WRITE` channels, program logic (tags, members, `VAR RETAIN`): only
-  a leader's scan, and a standby does not read its drivers;
+- driver inputs and deliveries to instance members (`Tags.setMany`, the only path a
+  driver's values take into the store), `READ`/`WRITE` channels, and program logic (tags,
+  members, `VAR RETAIN`): only a scan past the gate, which a standby's, and a leader's
+  before its takeover, never are; a delivered member is never a retained one;
 - substitutes: the API refuses on a standby and before the takeover. Substitutes and alarm
   acks/shelves on a pair: the operator-intent log applies them on the standby too, and the
   takeover restores them from the log, the retained copy only filling what an unsynced

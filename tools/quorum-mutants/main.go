@@ -1052,8 +1052,8 @@ var table = []mutation{
 	{"self_snapshot_keeps_pending", []string{"TestASelfLoadLeavesOutAStartStillBeingSaved"}},
 	{"self_load_unreported", []string{"TestASelfLoadIsReportedAndSavedAtTheNextTick"}},
 	{"carry_keeps_own_saved", []string{"TestACarryMakesTheNextTakeoverLoadTheStore"}},
-	{"own_saved_kept_on_failure", []string{"TestAFailedSaveMakesTheNextTakeoverLoadTheStore"}},
-	{"saver_ignores_term", []string{"TestTheSaverWaitsForTheTakeoverOfItsTerm"}},
+	{"own_saved_kept_on_failure", []string{"TestAFailedSaveMakesTheNextTakeoverLoadTheStore", "TestAFailedLoadMakesTheNextTakeoverLoadTheStore"}},
+	{"saver_ignores_term", []string{"TestTheSaverWaitsForTheTakeoverOfItsTerm", "TestTheSaversConflictRetryWaitsForTheTakeoverOfItsTerm"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
