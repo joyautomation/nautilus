@@ -2,11 +2,11 @@ package writer
 
 import (
 	"fmt"
-	"github.com/joyautomation/nautilus/lang/ir"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
@@ -111,11 +111,14 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	opts = opts.withDefaults(prog.Name)
 	allows, _ := logixAllows(src)
 	m := &ld.Model{Name: prog.Name}
+	var unfolded []Diag
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
-			init := ""
-			if v.Initial != nil {
-				init = exprText(v.Initial)
+			init, why := declInit(prog, prog.VarBlocks, v)
+			if why != "" {
+				// Refused below; still declared, so the body's uses of
+				// it say nothing more.
+				unfolded = append(unfolded, Diag{Line: v.Pos.Line, Message: v.Name + ": " + why})
 			}
 			m.Vars = append(m.Vars, ld.VarDecl{Name: v.Name, Type: v.Datatype, Init: init, Section: vb.Kind, Line: v.Pos.Line})
 		}
@@ -127,6 +130,9 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		// Blocks and types declared beside an ST program are its own
 		// library.
 		lw.opts.Libs = append([]string{src}, lw.opts.Libs...)
+	}
+	for _, d := range unfolded {
+		lw.diag(ruleInit, d.Line, "", "%s", d.Message)
 	}
 	lw.loadTypes()
 	for _, vb := range prog.VarBlocks {
@@ -163,6 +169,82 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.stLines = w.lines
 	lw.side()
 	return lw, nil
+}
+
+// declInit is the initial value a declaration carries to declare(): a
+// literal as written, or the constant nautilus folds an expression to
+// (st.ConstInit), so the tag starts where nautilus starts it (#1816; an
+// expression read as text was "", and the tag started at 0). why says
+// why an initializer has no value the writer can carry: it is no
+// constant nautilus folds, or it folds to a negative TIME.
+func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl) (init, why string) {
+	e := v.Initial
+	switch {
+	case e == nil:
+		return "", ""
+	case plainLiteral(e):
+		return exprText(e), ""
+	}
+	val, err := st.ConstInit(file, blocks, v)
+	if err != nil {
+		if _, ok := e.(*st.IdentExpr); ok {
+			return exprText(e), "" // an enumeration member (enum.go)
+		}
+		if le, ok := st.AsLowerError(err); ok {
+			err = le.Err
+		}
+		why := err.Error()
+		if !strings.HasPrefix(why, "initial value") {
+			why = "initial value: " + why
+		}
+		return "", why
+	}
+	switch val.Kind {
+	case ir.TypeBool:
+		if val.B {
+			return "TRUE", ""
+		}
+		return "FALSE", ""
+	case ir.TypeInt:
+		return strconv.FormatInt(val.I, 10), ""
+	case ir.TypeReal:
+		return strconv.FormatFloat(val.F, 'g', -1, 64), ""
+	case ir.TypeTime:
+		if val.I < 0 {
+			return "", fmt.Sprintf("initial value folds to %d ms, a negative TIME, which a Logix timer preset cannot be", val.I)
+		}
+		return "T#" + strconv.FormatInt(val.I, 10) + "ms", ""
+	case ir.TypeString:
+		return st.QuoteString(val.S), ""
+	}
+	return "", fmt.Sprintf("initial value folds to a %v, which the Logix writer does not carry (#1816)", val.Kind)
+}
+
+// plainLiteral reports whether e is an initializer declare() reads as
+// written: a literal, a negative number, a typed literal (INT#5,
+// Mode#Run) or a structured initializer (aoidata.go reads its fields).
+func plainLiteral(e st.Expression) bool {
+	switch v := e.(type) {
+	case *st.NumberLit, *st.BoolLit, *st.TimeLit, *st.StringLit, *st.StructInit:
+		return true
+	case *st.TypedLit:
+		if _, ok := v.Inner.(*st.IdentExpr); ok {
+			return true
+		}
+		return plainLiteral(v.Inner)
+	case *st.UnaryExpr:
+		if v.Op != "-" {
+			return false
+		}
+		switch x := v.Operand.(type) {
+		case *st.NumberLit:
+			return true
+		case *st.TypedLit:
+			_, ok := x.Inner.(*st.NumberLit)
+			return ok
+		}
+	}
+	return false
 }
 
 // exprText renders an initializer the way the declaration carries it.
