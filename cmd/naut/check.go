@@ -1077,6 +1077,19 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		}
 	}
 
+	// An alias input the logic reads that no driver delivers (#1754): an
+	// alias is the I/O point itself, so it gets no start value and a read
+	// faults the scan ("undefined tag") until a driver delivers it.
+	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil {
+		for _, name := range undeliveredAliasInputs(proj.Runtime.Tags, manifestAliases(raw), proj.Runtime.Driver, uses.Read) {
+			warns++
+			dwf(loc.tag(name), "tags/alias-undelivered", "input %q is an alias (%s) the programs read, and no driver delivers it, "+
+				"so it has no value and the first read faults the scan with \"undefined tag %s\": add an I/O driver "+
+				"under driver: or drivers: that delivers %s (the rack's, or a simulated one for a first run)",
+				name, manifestAliases(raw)[name], name, name)
+		}
+	}
+
 	bound := map[string]bool{}
 	for name := range rt.Globals() {
 		bound[ir.NameKey(name)] = true
@@ -2022,6 +2035,38 @@ func expiredSkipWarnings(dir string, today time.Time) []string {
 		for _, e := range acceptance.ExpiredSkips(s, today) {
 			out = append(out, fmt.Sprintf("%s:%d: warning: the skip on test %q expired on %s (%q), so it runs again: fix the test and remove skip:, or set a later skip-until:",
 				e.Suite, e.Line, e.Test, e.Until, e.Reason))
+		}
+	}
+	return out
+}
+
+// undeliveredAliasInputs names the declared input tags with an alias: and
+// no init:, that a program reads, which the project's driver does not name
+// among its inputs. A driver that does not declare its inputs is trusted
+// (it may deliver any); the memory loopback, and a driver whose inputs
+// miss the tag, are not.
+func undeliveredAliasInputs(tags []runtime.TagDef, aliases map[string]string, d nio.Driver, read map[string]bool) []string {
+	delivered := map[string]bool{}
+	if n, ok := d.(interface{ InputNames() []string }); ok {
+		for _, name := range n.InputNames() {
+			delivered[ir.NameKey(name)] = true
+		}
+	} else if _, mem := d.(*nio.Memory); !mem && d != nil {
+		return nil
+	}
+	readKey := map[string]bool{}
+	for name, r := range read {
+		if r {
+			readKey[ir.NameKey(name)] = true
+		}
+	}
+	var out []string
+	for _, t := range tags {
+		if t.Role != runtime.RoleInput || t.Init != nil || aliases[t.Name] == "" {
+			continue
+		}
+		if readKey[ir.NameKey(t.Name)] && !delivered[ir.NameKey(t.Name)] {
+			out = append(out, t.Name)
 		}
 	}
 	return out
