@@ -554,8 +554,11 @@ plant is already running on.
   test's `given:` do: `"T#1m30s"`, `"TIME#500ms"`. A string that is no
   duration is the wrong kind of value, like text for a `REAL`. A literal
   finer than a millisecond (`"T#1.5ms"`) or longer than a `TIME` holds is
-  a `400`, as `2.5` is: a write is never rounded or wrapped (`init:`
-  rounds to the millisecond). The same rules hold for a whole tag, a member, every
+  a `400`, as `2.5` is: a write is never rounded or wrapped, and neither
+  is `init:`: `init: T#1500us` is refused by line, as in ST. A duration
+  is a number then a unit, units once and largest first (`d h m s ms us
+  ns`), a fraction only on the last, and `_` only between two digits or
+  between a unit and the next number (`T#1h_30m`, `T#1_000ms`). The same rules hold for a whole tag, a member, every
   member of an object `value` and every element of a list, and for an
   output no scan has written yet. What the program itself produced is not
   held to them: a retained value comes back after a restart exactly as the

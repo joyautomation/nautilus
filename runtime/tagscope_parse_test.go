@@ -3,6 +3,8 @@ package runtime
 import (
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ir"
 )
 
 // F-19 (#427): when the program source does not parse, the TYPE table is empty
@@ -31,5 +33,18 @@ END_PROGRAM
 	// Exactly the parser's own message: nothing about tags or types.
 	if want := `var decl: line 4: expected an identifier, got ":"`; msg != want {
 		t.Errorf("error = %q, want %q", msg, want)
+	}
+}
+
+// TestTypeOfInitDurationGrammar (#1810): a duration the grammar now refuses
+// is plain text (a STRING), not a TIME and not a failure.
+func TestTypeOfInitDurationGrammar(t *testing.T) {
+	if got := typeOfInit("T#1h_30m"); got != ir.TimeT {
+		t.Errorf("T#1h_30m: %v, want TIME", got)
+	}
+	for _, s := range []string{"T#1__0s", "T#5s_", "T#1s1h"} {
+		if got := typeOfInit(s); got != ir.StringT {
+			t.Errorf("%s: %v, want STRING", s, got)
+		}
 	}
 }
