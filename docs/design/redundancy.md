@@ -2568,7 +2568,8 @@ returns.
   runtime takes over (the next scan tick, after the edge's waits), and the takeover loads the
   retain store over the tags and drops the forces. Until it has run for the current term,
   every write from outside the programs (tag API, OPC UA, Sparkplug commands, forces, a
-  parameter import) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
+  parameter import, substitute starts and stops, and at the server an online edit, an
+  activation, a rollback or an SFC command) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
   Retry-After, OPC UA `BadInvalidState`. A client tries again; nothing is answered "done"
   and then undone. A single controller has no such gate.
 - **OPC UA server.** Non-transparent redundancy: ServerUriArray, RedundancySupport and
