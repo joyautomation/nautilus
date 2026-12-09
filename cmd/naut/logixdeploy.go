@@ -322,6 +322,8 @@ func runLogixDeploy(args []string) (code int) {
 			return 4
 		}
 		defer func() { rec.Close(code) }()
+		rec.keepSecret(*token)
+		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
 		rec.setTarget(p.target.Controller)
 		rec.set(map[string]any{"commPath": p.target.CommPath, "confirm": *confirm, "plan": *planToken,
 			"options": map[string]any{"programMode": *programMode, "resetValues": *resetValues, "removeModules": *removeModules, "runAfter": *runAfter}})
@@ -351,12 +353,12 @@ func runLogixDeploy(args []string) (code int) {
 	// logixds (two identical skids at two sites): a manifest that names
 	// its logixd is the only one a download confirmed by flags goes
 	// through, whatever --agent or the environment says.
+	rec.set(map[string]any{"agent": agentURL(logixd.New(*agent, "").BaseURL)})
 	if byFlags {
 		if msg := otherAgent(logixd.New(*agent, "").BaseURL, p.agent); msg != "" {
 			return refuse(4, "%s", msg)
 		}
 	}
-	rec.set(map[string]any{"agent": agentURL(logixd.New(*agent, "").BaseURL)})
 	if (*online || *download) && p.target.CommPath == "" {
 		return refuse(2, "no comm path — set target.logix.comm-path or pass --comm-path")
 	}

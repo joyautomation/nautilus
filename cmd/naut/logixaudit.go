@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/joyautomation/nautilus/audit"
@@ -48,17 +49,24 @@ const (
 
 // downloadAudit is one command's journal and the fields its entries
 // share. Nil records nothing (a download that is not confirmed by flags).
+//
+// The journal is opened for each entry and closed after it, never held
+// across the build and the download: a `naut run` that starts on the
+// same audit.path meanwhile gets its journal. An entry that cannot be
+// written then is a refusal before the download (the intent) or an
+// unresolved intent after it, which reads as outcome unknown.
 type downloadAudit struct {
-	j *audit.FileJournal
-	// record writes an entry durably (j.Record; a test makes it fail).
+	// record writes an entry durably (recordIn; a test makes it fail).
 	record func(audit.Entry) (audit.Entry, error)
-	dir    string // the journal's directory, absolute
-	user   string
-	target string         // the controller's name
-	fields map[string]any // what every entry carries
-	intent string         // the intent entry's id, "" before one
-	done   bool           // a refusal or an outcome is recorded
-	stderr io.Writer
+	// secrets are values never written (the logixd token).
+	secrets []string
+	dir     string // the journal's directory, absolute
+	user    string
+	target  string         // the controller's name
+	fields  map[string]any // what every entry carries
+	intent  string         // the intent entry's id, "" before one
+	done    bool           // a refusal or an outcome is recorded
+	stderr  io.Writer
 }
 
 // openDownloadAudit opens the journal a download confirmed by flags
@@ -76,11 +84,13 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 	if err != nil {
 		abs = dir
 	}
+	// Opened once now, to refuse before anything is asked of the agent.
 	j, err := audit.OpenFile(abs, audit.FileOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("the audit journal at %s (audit.path) cannot be opened, and a download confirmed by flags is not sent without its audit entry: %v; nothing sent. "+
 			"Set audit.path to a writable directory that no running naut run holds", abs, err)
 	}
+	_ = j.Close()
 	who := processUser()
 	if who == "" {
 		who = "unknown"
@@ -89,7 +99,7 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 	if p := pipelineIdentity(getenv); p != "" {
 		fields["pipeline"] = p
 	}
-	a := &downloadAudit{j: j, record: j.Record, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
+	a := &downloadAudit{record: func(e audit.Entry) (audit.Entry, error) { return recordIn(abs, e) }, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
 	if downloadAuditOpened != nil {
 		downloadAuditOpened(a)
 	}
@@ -99,6 +109,62 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 // downloadAuditOpened, when set (by a test), sees each journal a download
 // opens.
 var downloadAuditOpened func(*downloadAudit)
+
+// recordIn writes e to the journal in dir, opened for it and closed
+// after: durable when it returns without an error.
+func recordIn(dir string, e audit.Entry) (audit.Entry, error) {
+	j, err := audit.OpenFile(dir, audit.FileOptions{})
+	if err != nil {
+		return audit.Entry{}, err
+	}
+	got, err := j.Record(e)
+	if cerr := j.Close(); err == nil && cerr != nil {
+		err = cerr
+	}
+	return got, err
+}
+
+// keepSecret makes sure s is never written to an entry.
+func (a *downloadAudit) keepSecret(s string) {
+	if a != nil && strings.TrimSpace(s) != "" {
+		a.secrets = append(a.secrets, s)
+	}
+}
+
+// userInfo is a URL's user information (scheme://user:password@), which
+// a logixd URL in an error or a refusal may carry.
+var userInfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s"']*@`)
+
+// scrub takes credentials out of a text bound for the journal: a URL's
+// user information and every secret the command holds.
+func (a *downloadAudit) scrub(s string) string {
+	s = userInfo.ReplaceAllString(s, "$1")
+	for _, x := range a.secrets {
+		s = strings.ReplaceAll(s, x, "[redacted]")
+	}
+	return s
+}
+
+// scrubAll applies scrub to every string in v (maps and slices too).
+func (a *downloadAudit) scrubAll(v any) any {
+	switch t := v.(type) {
+	case string:
+		return a.scrub(t)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[k] = a.scrubAll(x)
+		}
+		return out
+	case []string:
+		out := make([]string, len(t))
+		for i, x := range t {
+			out[i] = a.scrub(x)
+		}
+		return out
+	}
+	return v
+}
 
 // pipelineIdentity names the pipeline run from its own variables ("" on
 // a workstation): GitHub Actions, GitLab CI, Jenkins and Azure Pipelines,
@@ -190,7 +256,8 @@ func (a *downloadAudit) entry(action, result string, extra map[string]any) audit
 		}
 		d[k] = v
 	}
-	return audit.Entry{User: a.user, Source: audit.SourceCLI, Action: action, Target: a.target, Result: result, Detail: d}
+	d = a.scrubAll(d).(map[string]any)
+	return audit.Entry{User: a.user, Source: audit.SourceCLI, Action: action, Target: a.scrub(a.target), Result: result, Detail: d}
 }
 
 // Intent records the download about to be sent, durable before it is:
@@ -239,7 +306,7 @@ func (a *downloadAudit) resolve(result, outcome string, extra map[string]any) {
 	}
 }
 
-// Close ends the command's record and closes the journal. code is the
+// Close ends the command's record. code is the
 // command's exit code: an outcome no path recorded is recorded here, as
 // unknown after an intent (never claim more than is known) and as a
 // refusal before one.
@@ -254,7 +321,6 @@ func (a *downloadAudit) Close(code int) {
 			a.Refused(fmt.Sprintf("the command ended (exit %d) before anything was sent", code))
 		}
 	}
-	_ = a.j.Close()
 }
 
 // deployOutcome records how `naut logix deploy --download` ended, from
@@ -265,13 +331,20 @@ func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {
 	}
 	a.fromReport(rep)
 	var ou *deploy.OutcomeUnknownError
+	var ks *deploy.KeyswitchError
+	var ss *deploy.StartStateError
 	switch {
 	case errors.As(err, &ou):
 		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"step": ou.Step, "reason": capText(err.Error(), 2000)})
-	case err != nil:
-		// Before the intent nothing was sent; after it, the only answers
-		// that are not in doubt are refusals before the write began.
+	case err != nil && (a.intent == "" || errors.As(err, &ks) || errors.As(err, &ss)):
+		// Before the intent nothing was sent; after it, only a refusal
+		// known to come before the write began (the keyswitch kept it in
+		// Run, the SDK refused a download in Run) is one.
 		a.Refused(err.Error())
+	case err != nil:
+		// Any other answer after the intent: never claimed as nothing
+		// sent.
+		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000)})
 	case rep != nil && rep.Applied == deploy.Download:
 		a.Outcome(audit.ResultOK, outcomeVerified, map[string]any{"modeAfter": rep.ModeAfter, "modeWarning": rep.ModeWarning})
 	case a.intent != "":

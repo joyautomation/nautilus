@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/audit"
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/logix/deploy"
 )
 
@@ -458,4 +459,197 @@ func TestLogixDownloadAuditFields(t *testing.T) {
 			t.Errorf("pipelineIdentity(%v) = %q, want %q", c.env, got, c.want)
 		}
 	}
+}
+
+// A logixd URL with credentials in it (user:password@) never reaches the
+// journal, whether the refusal names the URL (another logixd) or a
+// transport error does (an agent that does not answer).
+func TestLogixFlagDownloadAuditKeepsURLCredentialsOut(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	const secret = "pw-in-url-1784"
+	const skid = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Skid" ProcessorType="5069-L310ER"/></RSLogix5000Content>`
+	withCreds := func(u string) string { return strings.Replace(u, "://", "://ci:"+secret+"@", 1) }
+	for _, c := range []struct {
+		name string
+		// agent is --agent from the fake's URL, manifest the manifest's.
+		agent, manifest func(fake string) string
+	}{
+		{"another logixd", withCreds, func(u string) string { return u }},
+		{"a logixd that does not answer", func(string) string { return withCreds("http://127.0.0.1:1") }, func(string) string { return withCreds("http://127.0.0.1:1") }},
+	} {
+		t.Run(c.name+"/deploy", func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.controllerL5X, f.mode = emptyLine, "Run"
+			dir := flagProject(t, c.manifest(url), "allowed")
+			out, errOut, code := runFlagDeploy(t, dir, "--download", "--yes", "--program-mode", "--confirm", "Line", "--agent", c.agent(url))
+			if code == 0 || sent(f) {
+				t.Fatalf("exit %d sent %v\n%s%s", code, sent(f), out, errOut)
+			}
+			raw := journalBytes(t, filepath.Join(dir, "journal"))
+			if len(raw) == 0 || bytes.Contains(raw, []byte(secret)) {
+				t.Errorf("the journal holds the URL's password (or nothing):\n%s", raw)
+			}
+		})
+		t.Run(c.name+"/download", func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.controllerL5X, f.projectL5X = skid, skid
+			dir := t.TempDir()
+			writeFiles2(t, dir, map[string]string{"nautilus.yaml": "name: skid\ntarget:\n  logix:\n    controller: Skid\n    comm-path: EmulateEthernet\\10.0.0.9\n    downloads: allowed\n    agent: " + c.manifest(url) + "\n" + auditPathLine(dir)})
+			var errOut string
+			var code int
+			captureStdout(t, func() int {
+				errOut, code = captureStderr(t, func() int {
+					return runLogixDownload([]string{"--agent", c.agent(url), "--project", dir, "--yes", "--confirm", "Skid", writeTemp(t, "Skid.ACD", "x")})
+				})
+				return code
+			})
+			if code == 0 {
+				t.Fatalf("exit 0\n%s", errOut)
+			}
+			raw := journalBytes(t, filepath.Join(dir, "journal"))
+			if len(raw) == 0 || bytes.Contains(raw, []byte(secret)) {
+				t.Errorf("the journal holds the URL's password (or nothing):\n%s", raw)
+			}
+		})
+	}
+}
+
+// Every refusal of naut logix download on a target that allows it is
+// one refused entry with its reason, nothing sent.
+func TestLogixDownloadAuditRefusals(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	const skid = `<?xml version="1.0"?><RSLogix5000Content TargetType="Controller"><Controller Name="Skid" ProcessorType="5069-L310ER"/></RSLogix5000Content>`
+	for _, c := range []struct {
+		name, reason string
+		args         []string // past --project --yes
+		agentLine    bool     // the manifest names the fake as its logixd
+	}{
+		{"no --confirm", "no --confirm", nil, false},
+		{"another comm path", "is not", []string{"--confirm", "Skid", "--comm-path", `EmulateEthernet\10.0.0.8`}, false},
+		{"another logixd", "target.logix.agent is", []string{"--confirm", "Skid", "--agent", "http://127.0.0.1:1"}, true},
+		{"the wrong name", "Skid", []string{"--confirm", "Boiler"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			f.controllerL5X, f.projectL5X = skid, skid
+			dir := t.TempDir()
+			m := "name: skid\ntarget:\n  logix:\n    controller: Skid\n    comm-path: EmulateEthernet\\10.0.0.9\n    downloads: allowed\n"
+			if c.agentLine {
+				m += "    agent: " + url + "\n"
+			}
+			writeFiles2(t, dir, map[string]string{"nautilus.yaml": m + auditPathLine(dir)})
+			args := []string{"--project", dir, "--yes"}
+			if !c.agentLine {
+				args = append(args, "--agent", url)
+			}
+			var errOut string
+			var code int
+			captureStdout(t, func() int {
+				errOut, code = captureStderr(t, func() int {
+					return runLogixDownload(append(append(args, c.args...), writeTemp(t, "Skid.ACD", "x")))
+				})
+				return code
+			})
+			if code == 0 || sent(f) {
+				t.Fatalf("exit %d, sent %v\n%s", code, sent(f), errOut)
+			}
+			es := journalOf(t, filepath.Join(dir, "journal"))
+			if len(es) != 1 || es[0].Result != audit.ResultRefused || es[0].Detail["resolves"] != nil {
+				t.Fatalf("want one refusal, got %+v", es)
+			}
+			if r, _ := es[0].Detail["reason"].(string); !strings.Contains(r, c.reason) || strings.Contains(r, "the command ended") {
+				t.Errorf("reason %q, want it to say %q", r, c.reason)
+			}
+		})
+	}
+}
+
+// Asked for Program mode, the controller stays in Run (its keyswitch):
+// refused after the intent, nothing downloaded, and the intent resolved
+// as refused.
+func TestLogixDeployFlagDownloadAuditKeyswitchRefusal(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, agent, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X, f.mode = emptyLine, "Run"
+	f.modeSetFails = map[string]any{"kind": "operation_failed", "message": "the keyswitch is in RUN", "fatal": false}
+	dir := flagProject(t, agent, "allowed")
+	out, errOut, code := runFlagDeploy(t, dir, "--download", "--yes", "--program-mode", "--confirm", "Line")
+	if code == 0 {
+		t.Fatalf("exit 0\n%s%s", out, errOut)
+	}
+	_, resolved := wantIntentAndOutcome(t, journalOf(t, filepath.Join(dir, "journal")), audit.ResultRefused, outcomeRefused)
+	if r, _ := resolved.Detail["reason"].(string); !strings.Contains(r, "keyswitch") {
+		t.Errorf("reason = %q", r)
+	}
+}
+
+// The outcomes no path says: after an intent, unknown; before one, a
+// refusal. And an answer after the intent that is not a known refusal is
+// never recorded as nothing sent.
+func TestDownloadAuditOutcomeNoPathSays(t *testing.T) {
+	open := func(t *testing.T) (*downloadAudit, string) {
+		dir := filepath.Join(t.TempDir(), "j")
+		a, err := openDownloadAudit(&project.AuditConfig{Path: dir}, "nautilus.yaml", "naut logix deploy --download", func(string) string { return "" }, os.Stderr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, dir
+	}
+	t.Run("killed after the intent", func(t *testing.T) {
+		a, dir := open(t)
+		if _, err := a.Intent(); err != nil {
+			t.Fatal(err)
+		}
+		a.Close(1)
+		_, r := wantIntentAndOutcome(t, journalOf(t, dir), audit.ResultUnknown, outcomeUnknown)
+		if s, _ := r.Detail["reason"].(string); !strings.Contains(s, "exit 1") {
+			t.Errorf("reason = %q", s)
+		}
+	})
+	t.Run("ended before it", func(t *testing.T) {
+		a, dir := open(t)
+		a.Close(2)
+		es := journalOf(t, dir)
+		if len(es) != 1 || es[0].Result != audit.ResultRefused {
+			t.Errorf("got %+v", es)
+		}
+	})
+	t.Run("an unknown answer after the intent", func(t *testing.T) {
+		a, dir := open(t)
+		if _, err := a.Intent(); err != nil {
+			t.Fatal(err)
+		}
+		a.deployOutcome(&deploy.Report{}, errors.New("logixd: connection reset"))
+		wantIntentAndOutcome(t, journalOf(t, dir), audit.ResultUnknown, outcomeUnknown)
+	})
+}
+
+// The command does not hold the journal between its entries: a naut run
+// that starts on the same audit.path meanwhile opens it.
+func TestDownloadAuditDoesNotHoldTheJournal(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the journal is locked on flock platforms only (#1831)")
+	}
+	dir := filepath.Join(t.TempDir(), "j")
+	a, err := openDownloadAudit(&project.AuditConfig{Path: dir}, "nautilus.yaml", "naut logix download", func(string) string { return "" }, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"opened", "intent"} {
+		if step == "intent" {
+			if _, err := a.Intent(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		j, err := audit.OpenFile(dir, audit.FileOptions{})
+		if err != nil {
+			t.Fatalf("%s: a naut run could not open the journal: %v", step, err)
+		}
+		j.Close()
+	}
+	a.Close(0)
 }

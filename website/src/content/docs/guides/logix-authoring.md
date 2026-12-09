@@ -696,7 +696,15 @@ read, the plan token (`plan`, the one confirmed with `--plan`, and
 Who ran it is `os:<user>`, plus the pipeline's own variables
 (`detail.pipeline`) under GitHub Actions, GitLab CI, Jenkins or Azure
 Pipelines. Both are what the machine says, and `detail.identity` says so:
-`self-asserted`. The logixd token is never in an entry.
+`self-asserted`. The logixd token is never in an entry, nor a password in
+a logixd URL.
+
+The command opens the journal for each entry and closes it straight
+after, so a `naut run` on the same `audit.path` can start while a download
+runs. The journal's directory and files are created readable by their
+owner only. Create the directory as the user `naut run` runs as, or give
+both users access, so that a pipeline's first download does not lock out
+the controller's own journal.
 
 A download from the editor (`naut logix serve`), where you type the
 controller's name, does not read the setting. The opt-in guards against a

@@ -1328,8 +1328,12 @@ claims:
       journal. An entry resolving it says verified (deploy), downloaded,
       not verified (naut logix download), refused or outcome unknown; a
       refusal before the intent is one refused entry. Who ran it is the OS
-      user and the pipeline's variables, marked self-asserted, and the
-      logixd token is never in an entry.
+      user and the pipeline's variables, marked self-asserted, and neither
+      the logixd token nor a password in a logixd URL is ever in an entry.
+      After the intent, only a refusal known to come before the write
+      (keyswitch, the SDK refusing a download in Run) is recorded as
+      refused; any other answer is outcome unknown. The journal is not
+      held between entries.
     source: "#its-audit-entry"
     tests:
       - go ./cmd/naut TestLogixDeployFlagDownloadAuditVerified
@@ -1339,6 +1343,11 @@ claims:
       - go ./cmd/naut TestLogixDownloadAuditOutcomes
       - go ./cmd/naut TestLogixFlagDownloadAuditPathIsTheWorkingDirectorys
       - go ./cmd/naut TestLogixDownloadAuditFields
+      - go ./cmd/naut TestLogixFlagDownloadAuditKeepsURLCredentialsOut
+      - go ./cmd/naut TestLogixDownloadAuditRefusals
+      - go ./cmd/naut TestLogixDeployFlagDownloadAuditKeyswitchRefusal
+      - go ./cmd/naut TestDownloadAuditOutcomeNoPathSays
+      - go ./cmd/naut TestDownloadAuditDoesNotHoldTheJournal
       - go ./logix/deploy TestBeforeDownloadIsTheRecordBeforeTheWrite
     partial: true
     note: >-

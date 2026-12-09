@@ -653,22 +653,35 @@ func runLogixDownload(args []string) (code int) {
 				"  Re-run with --yes --confirm <controller name> when you mean it.\n", *commPath)
 		return 2
 	}
-	tgt, auditCfg, code := downloadTarget(*projectDir, *commPath)
-	if code != 0 {
+	tgt, auditCfg, refusal, code := downloadTarget(*projectDir, *commPath)
+	if code != 0 && refusal == "" {
 		return code
 	}
-	*commPath = tgt.CommPath
 	// The project allows it, so it leaves an audit entry (#1784): the
 	// journal first, and one that cannot be opened is a refusal.
 	rec, err := openDownloadAudit(auditCfg, filepath.Join(*projectDir, project.ManifestName), "naut logix download", os.Getenv, os.Stderr)
 	if err != nil {
+		if refusal != "" {
+			fmt.Fprintln(os.Stderr, "naut logix download: "+refusal)
+		}
 		fmt.Fprintln(os.Stderr, "naut logix download: refusing a download confirmed by flags:", err)
 		return 4
 	}
 	defer func() { rec.Close(code) }()
+	rec.keepSecret(*token)
+	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
 	rec.setTarget(tgt.Controller)
+	if *commPath == "" {
+		*commPath = tgt.CommPath
+	}
 	rec.set(map[string]any{"commPath": *commPath, "confirm": *confirm, "file": filepath.Base(fs.Arg(0)),
 		"options": map[string]any{"programMode": *programMode}})
+	if refusal != "" {
+		rec.Refused(refusal)
+		fmt.Fprintln(os.Stderr, "naut logix download: "+refusal)
+		return code
+	}
+	*commPath = tgt.CommPath
 	fail := func(err error) int {
 		rec.Refused(err.Error())
 		return reportErr("download", err)
@@ -831,10 +844,10 @@ func downloadNames(ctx context.Context, c *logixd.Client, runID, acdRel, commPat
 // confirmed by flags, and be the controller at commPath ("" for the
 // target's own). Anything else is refused, nothing sent: the exit status
 // (4; 2 for a manifest that does not read) and the message are printed.
-func downloadTarget(dir, commPath string) (*project.LogixTarget, *project.AuditConfig, int) {
-	refuse := func(format string, a ...any) (*project.LogixTarget, *project.AuditConfig, int) {
+func downloadTarget(dir, commPath string) (tgt *project.LogixTarget, auditCfg *project.AuditConfig, refusal string, code int) {
+	refuse := func(format string, a ...any) (*project.LogixTarget, *project.AuditConfig, string, int) {
 		fmt.Fprintf(os.Stderr, "naut logix download: refusing a download confirmed by flags: "+format+"; nothing sent\n", a...)
-		return nil, nil, 4
+		return nil, nil, "", 4
 	}
 	if dir == "" {
 		return refuse("pass --project <dir>, a project whose nautilus.yaml has target.logix with this controller's comm-path and controller name and downloads: allowed. " +
@@ -843,29 +856,36 @@ func downloadTarget(dir, commPath string) (*project.LogixTarget, *project.AuditC
 	m, err := project.ReadManifest(os.DirFS(dir), "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix download:", err)
-		return nil, nil, 2
+		return nil, nil, "", 2
 	}
 	manifest := filepath.Join(dir, project.ManifestName)
 	if m.Target == nil || m.Target.Logix == nil {
 		return refuse("%s declares no target: logix section", manifest)
 	}
-	tgt := m.Target.Logix
+	tgt = m.Target.Logix
 	allowed, err := tgt.DownloadsAllowed()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "naut logix download: %s: %v\n", manifest, err)
-		return nil, nil, 2
+		return nil, nil, "", 2
 	}
-	switch {
-	case !allowed:
+	if !allowed {
 		return refuse("%s does not allow it (target.logix.downloads is not allowed; the default is refused). Set target.logix.downloads: allowed to let a script or pipeline download to this controller", manifest)
-	case tgt.CommPath == "":
-		return refuse("%s sets no target.logix.comm-path: the opt-in covers the controller it names", manifest)
-	case strings.TrimSpace(tgt.Controller) == "":
-		return refuse("%s sets no target.logix.controller: the opt-in covers the controller it names", manifest)
-	case commPath != "" && !sameCommPath(commPath, tgt.CommPath):
-		return refuse("--comm-path %s is not %s's target.logix.comm-path %q, and the opt-in covers that controller only", commPath, manifest, tgt.CommPath)
 	}
-	return tgt, m.Audit, 0
+	// Allowed: the refusals from here on are the caller's to record in
+	// the project's journal before it says them.
+	why := ""
+	switch {
+	case tgt.CommPath == "":
+		why = fmt.Sprintf("%s sets no target.logix.comm-path: the opt-in covers the controller it names", manifest)
+	case strings.TrimSpace(tgt.Controller) == "":
+		why = fmt.Sprintf("%s sets no target.logix.controller: the opt-in covers the controller it names", manifest)
+	case commPath != "" && !sameCommPath(commPath, tgt.CommPath):
+		why = fmt.Sprintf("--comm-path %s is not %s's target.logix.comm-path %q, and the opt-in covers that controller only", commPath, manifest, tgt.CommPath)
+	}
+	if why != "" {
+		return tgt, m.Audit, "refusing a download confirmed by flags: " + why + "; nothing sent", 4
+	}
+	return tgt, m.Audit, "", 0
 }
 
 // downloadGate is why a download of proj to ctrl, confirmed as typed, is
