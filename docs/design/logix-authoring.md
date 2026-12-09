@@ -530,8 +530,23 @@ the edit again"). One `FinalizeEdits` import (a rung, a routine, or a tag
 created online) moves attribute 1 by exactly 2, so after its own verified
 import the session adopts that step, and any other movement makes the next
 edit read the controller again. Without `target.logix.host` (or with a
-comm path whose serial cannot be bound to the counters), every edit reads
-the controller first, so the warm path needs the host.
+comm path whose controller cannot be bound to the counters), every edit
+reads the controller first, so the warm path needs the host.
+
+**Through a bridge (#1762 (a), measured on Echo 2026-12-08).** The
+counters bind on the vendor and serial of the controller the comm path
+reaches, device type 14. ListIdentity answers for the first hop only, so a
+routed path (`AB_ETH-1\<ip>\Backplane\<slot>`) is read with logixd's
+`POST /v1/route-identity`: one Unconnected Send through the first hop
+carrying Get_Attributes_All on Identity 1, nothing else; the request names
+a comm path only (allowlisted whole, or a first hop FT Linx saved), and Go
+parses the reply. An older agent, a refused path, no reply, a failed route,
+a CIP error or a non-controller leave the identity unread: NOT CHECKED, and
+the session reads the controller before every edit. Never FT Linx's
+saved serial: on the lab machine it was stale (another unit's). On Echo,
+`EmulateEthernet\<ip>\Backplane\0` (the controller's own slot) planned
+CHECKED with the live serial, downloaded checked, and a session on it
+stayed warm (edits 1.9–2.8 s, no re-read).
 
 ### Phase B — check (2026-10-03)
 

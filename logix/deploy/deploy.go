@@ -97,7 +97,7 @@ type Target struct {
 	// Language is the program's language, "ld" (default) or "st".
 	Language string
 	// Serial, when set, pins the controller a download may go to: its
-	// serial number (16#00C0_FFEE or decimal) must be the one ListIdentity
+	// serial number (16#00C0_FFEE or decimal) must be the one readIdentity
 	// reads (target.logix.serial).
 	Serial string
 }

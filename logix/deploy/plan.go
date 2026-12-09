@@ -57,7 +57,7 @@ type DownloadPlan struct {
 	Processor  string `json:"processor"`
 	Revision   string `json:"revision"`
 	Empty      bool   `json:"empty"`
-	// Serial is the controller's serial number as ListIdentity reads it,
+	// Serial is the controller's serial number as readIdentity reads it,
 	// "" when it could not be read; SerialNote says why not.
 	Serial     string `json:"serial,omitempty"`
 	SerialNote string `json:"serialNote,omitempty"`

@@ -13,7 +13,9 @@ package logixd
 // ListIdentity reaches the FIRST HOP only: the device at the IP address in
 // the path. For `AB_ETH-1\10.0.0.5\Backplane\2` an answer proves what sits at
 // 10.0.0.5, never what sits in slot 2, and it carries no project name. So the
-// controller name a row shows is always the one FT Linx saved.
+// controller name a row shows is always the one FT Linx saved. The
+// controller in slot 2 is asked through the bridge with RouteIdentity
+// (#1762), which the deploy uses to bind the change counters.
 
 import (
 	"context"
@@ -198,7 +200,7 @@ func (c *Client) ListIdentity(ctx context.Context, address string) (Answer, erro
 }
 
 // NoIdentityRoute is whether err is an agent that predates
-// POST /v1/list-identity. ASP.NET answers an unknown route with an empty
+// POST /v1/list-identity (or POST /v1/route-identity). ASP.NET answers an unknown route with an empty
 // 404, which the client reports as a bad reply with Status 404.
 func NoIdentityRoute(err error) bool {
 	var e *Error
