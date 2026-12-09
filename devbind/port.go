@@ -819,12 +819,14 @@ func (ps *ports) quality(in map[string]nio.Quality, out map[string]nio.Quality) 
 // transform is what the master's driver is handed for what the runtime
 // pushed: the ports' command tags (and __Rearm) taken out, and each port's
 // gated process data out and valid flag put in as the master's own command
-// bindings. A refused value or re-arm is the returned error; everything
-// else is still in the result.
-func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
+// bindings. A refused value or re-arm makes the returned error; everything
+// else is still in the result. refused is every runtime key a port did not
+// take (a value its gate refused, a refused re-arm), from every port; nil
+// when there is none, so a push every port takes allocates nothing more.
+func (ps *ports) transform(vals nio.Values) (into nio.Values, refused []string, err error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	into := make(nio.Values, len(vals)+len(ps.out))
+	into = make(nio.Values, len(vals)+len(ps.out))
 	for k, v := range vals {
 		into[k] = v
 	}
@@ -842,26 +844,54 @@ func (ps *ports) transform(vals nio.Values) (nio.Values, error) {
 		delete(into, o.outValidC)
 	}
 	ps.twinPush(vals, into)
-	var first error
 	for _, o := range ps.out {
 		if o == nil {
 			continue
 		}
-		if err := o.push(vals, into); err != nil && first == nil {
-			first = err
+		if perr := o.push(vals, into, &refused); perr != nil && err == nil {
+			err = perr
 		}
 	}
-	return into, first
+	return into, refused, err
 }
 
-// write hands the master's driver what transform makes of a push; a
-// refused value is the returned error after everything else was pushed.
+// write hands the master's driver what transform makes of a push. When a
+// port refused a value or a re-arm, or could not plan or carry its image,
+// the master's driver still took everything else, so the error is an
+// io.PartialWriteError whose Taken is every key of vals but the refused
+// ones (#1497): the runtime counts the taken event: commands as handed and
+// retries only the refused ones. A port that could not plan or carry its
+// image took its values all the same (its gate holds them and plans again
+// on every push). The master's own failure is the plain error: nothing
+// was taken.
 func (ps *ports) write(drv nio.Driver, vals nio.Values) error {
-	into, first := ps.transform(vals)
-	if err := drv.WriteOutputs(into); err != nil {
-		return err
+	into, err := ps.writes(vals)
+	if werr := drv.WriteOutputs(into); werr != nil {
+		return werr
 	}
-	return first
+	return err
+}
+
+// writes is transform with its refusals as write returns them: nil, or a
+// PartialWriteError taking every key of vals but the refused ones.
+func (ps *ports) writes(vals nio.Values) (nio.Values, error) {
+	into, refused, first := ps.transform(vals)
+	if first == nil {
+		return into, nil
+	}
+	return into, nio.NewPartialWriteError(first, takenBut(vals, refused))
+}
+
+// takenBut is every key of vals but those in refused.
+func takenBut(vals nio.Values, refused []string) map[string]bool {
+	taken := make(map[string]bool, len(vals))
+	for k := range vals {
+		taken[k] = true
+	}
+	for _, k := range refused {
+		delete(taken, k)
+	}
+	return taken
 }
 
 // ── writing ─────────────────────────────────────────────────────────────
@@ -987,8 +1017,9 @@ func newPortOut(p *portDev) *portOut {
 
 // push takes the values the runtime pushed and puts into what to hand the
 // master's driver for this port: its process data out image when the gate
-// has one to send, and the valid flag.
-func (o *portOut) push(vals nio.Values, into nio.Values) error {
+// has one to send, and the valid flag. Each runtime key it does not take (a
+// value the gate refused, a refused re-arm) is appended to refused.
+func (o *portOut) push(vals nio.Values, into nio.Values, refused *[]string) error {
 	var first error
 	fail := func(err error) {
 		if first == nil {
@@ -1010,6 +1041,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		}
 		if err := o.gate.Set(item, v); err != nil {
 			fail(fmt.Errorf("%s: %w", tag, err))
+			*refused = append(*refused, tag)
 			continue
 		}
 		o.ref[item] = v
@@ -1030,6 +1062,7 @@ func (o *portOut) push(vals nio.Values, into nio.Values) error {
 		if err := o.gate.Rearm(); err != nil {
 			slog.Warn("iolink: re-arm refused", "port", o.Name, "master", o.Master, "number", o.Num, "reason", err.Error())
 			fail(fmt.Errorf("%s: %w", o.rearm, err))
+			*refused = append(*refused, o.rearm)
 		} else {
 			slog.Info("iolink: port re-armed: it sends the program's current values", "port", o.Name, "master", o.Master, "number", o.Num)
 		}

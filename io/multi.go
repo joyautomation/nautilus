@@ -417,7 +417,9 @@ func (m *Multi) OnlineTags() []string {
 // to: or both: leaf no driver claims, so a command of a wired instance
 // never gets here.) When any child fails its share, the result is a
 // *PartialWriteError: the children's errors joined, each naming its child,
-// and which keys the other children took.
+// and which keys the other children took. A child whose own error is a
+// *PartialWriteError (a master whose port refused a value) took the keys
+// it says it took.
 func (m *Multi) WriteOutputs(vals Values) error {
 	m.set.RLock()
 	defer m.set.RUnlock()
@@ -440,7 +442,19 @@ func (m *Multi) WriteOutputs(vals Values) error {
 		}
 		if err := m.children[i].Driver.WriteOutputs(sub); err != nil {
 			errs = append(errs, fmt.Errorf("driver %q: %w", m.children[i].Name, err))
-			perChild[i] = nil // not taken
+			// A child that is itself partial (a master whose port refused
+			// a value) took the keys it says it took; any other failure
+			// took none of its share.
+			var partial *PartialWriteError
+			if !errors.As(err, &partial) {
+				perChild[i] = nil // not taken
+				continue
+			}
+			for k := range sub {
+				if !partial.Taken(k) {
+					delete(sub, k)
+				}
+			}
 		}
 	}
 	if len(errs) == 0 {
@@ -457,7 +471,8 @@ func (m *Multi) WriteOutputs(vals Values) error {
 
 // PartialWriteError is the error of a push that some of a composite
 // driver's children failed while the others took their share
-// (Multi.WriteOutputs). The runtime counts what was taken as handed over
+// (Multi.WriteOutputs), or that one driver took all but some keys of (an
+// IO-Link master whose port refused a value). The runtime counts what was taken as handed over
 // (#1497), so an event: command a healthy child took is not handed to it
 // again, and only the failing children's commands are retried.
 //

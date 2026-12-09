@@ -210,8 +210,9 @@ func (w *OPCUADriver) Quality() map[string]nio.Quality {
 	return out
 }
 
-// PortWrites is what the driver is handed for a push, as WriteOutputs
-// makes it: virtdev's in-process face (naut test) answers the master's
+// PortWrites is what the driver is handed for a push, and the error a
+// refusal makes (a PartialWriteError, as WriteOutputs returns it when the
+// master takes the push), as WriteOutputs makes them: virtdev's in-process face (naut test) answers the master's
 // command bindings itself, and must get the ports' gated output through
 // the same gate, not a silent drop of the ports' command tags. A master
 // with no ports gets the push as it is.
@@ -219,7 +220,7 @@ func (w *OPCUADriver) PortWrites(vals nio.Values) (nio.Values, error) {
 	if w.ports == nil {
 		return vals, nil
 	}
-	return w.ports.transform(vals)
+	return w.ports.writes(vals)
 }
 
 // WriteOutputs hands the driver what the runtime pushed. A master with
