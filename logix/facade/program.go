@@ -387,7 +387,7 @@ func deployError(err error) (int, string) {
 	case errors.As(err, new(*deploy.FBDRefusedError)), errors.As(err, new(*deploy.FBDDownloadRefusedError)):
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.As(err, &nd):
-		return http.StatusUnprocessableEntity, err.Error() + ". Download the project to the controller (nautilus: Download Project to Logix Controller, or `naut logix deploy --download --yes`) — it stops the controller."
+		return http.StatusUnprocessableEntity, err.Error() + ". Download the project to the controller (nautilus: Download Project to Logix Controller, or `naut logix deploy --download` for its plan) — it stops the controller."
 	case errors.As(err, new(*deploy.SessionChangedError)):
 		// An online edit refused unsent: the controller changed since the
 		// session read it (#1757). One whose new plan needs a download is

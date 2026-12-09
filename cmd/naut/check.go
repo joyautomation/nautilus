@@ -771,6 +771,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				errs++
 				de(loc.file, "target/wired-unsupported", err.Error())
 			}
+			if m.Target != nil && m.Target.Logix != nil {
+				if _, err := m.Target.Logix.DownloadsAllowed(); err != nil {
+					errs++
+					de(loc.file, "logix/downloads", err.Error())
+				}
+			}
 			for _, name := range undeclaredControllerScoped(dir, m) {
 				errs++
 				de(loc.file, "logix/controller-scoped-undeclared", undeclaredScopedMessage(name))

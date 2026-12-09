@@ -580,7 +580,8 @@ claims:
     claim: >-
       `naut logix deploy --download` refuses without `--yes`, and the
       controller must already be in Program mode or `--program-mode`
-      passed.
+      passed. With `--yes` it also needs target.logix.downloads: allowed
+      (LGA-061).
     source: "#the-loop"
     tests:
       - go ./cmd/naut TestLogixDeployRefusals
@@ -1151,7 +1152,8 @@ claims:
       would remove a module the project does not list (unless
       --remove-modules), when target.logix.serial pins another unit or an
       unreadable serial, when the typed confirmation is not the
-      controller's name or is missing for a controller in Run, and when the
+      controller's name or is missing for a controller in Run (any
+      controller, for a download confirmed by flags: LGA-061), and when the
       controller no longer matches the confirmed plan. Program mode is its
       own step, read back: a controller that stays in Run is refused with
       nothing downloaded. The mode is read again after the build, and a
@@ -1279,3 +1281,36 @@ claims:
       serial, read over the same connection, matched the serial the comm
       path's ListIdentity reads, and the plan said checked. The refusal
       itself is covered by tests only.
+  - id: LGA-061
+    claim: >-
+      A download confirmed by flags (`naut logix deploy --download --yes`,
+      `naut logix download --yes`) goes only to a controller whose
+      project says target.logix.downloads: allowed. The default is
+      refused: the plan is printed and the download refused, nothing sent,
+      exit status 4. Allowed, it still needs --confirm with the
+      controller's name, whatever the mode, and every check of the
+      download still applies; a --comm-path that is not the target's is
+      refused, and so is a logixd that is not target.logix.agent when the
+      manifest sets one. A loud DOWNLOAD CONFIRMED BY FLAGS line naming
+      the controller, its path and the logixd goes out after the build
+      and every check, right before the controller is changed. `naut
+      logix download` needs --project with that opt-in for the ACD's
+      controller, goes to its comm path and logixd by default, and checks
+      a target.logix.serial pin, refusing a serial it cannot read. naut
+      check refuses any other value. A download whose caller does not say
+      how it was confirmed is refused. A download from the editor, where
+      the person types the name, does not read the setting.
+    source: "#downloads-confirmed-by-flags"
+    tests:
+      - go ./logix/deploy TestDownloadConfirmedByFlags
+      - go ./logix/deploy TestFBDDownloadConfirmedByFlags
+      - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
+      - go ./cmd/naut TestLogixDeployFlagDownloadGate
+      - go ./cmd/naut TestLogixDownloadNeedsTheProjectsOptIn
+      - go ./cmd/naut TestCheckLogixDownloadsValue
+      - go ./logix/deploy TestFlagDownloadLoudLineIsTheLastThingBeforeTheWrite
+      - go ./cmd/naut TestLogixDeployFlagDownloadStaysOnTheProjectsAgent
+      - go ./cmd/naut TestLogixDownloadBindsToTheProjectsTarget
+    partial: true
+    note: >-
+      In CI against a fake agent. Not yet run on an Echo controller.

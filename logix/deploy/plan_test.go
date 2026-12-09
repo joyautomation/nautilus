@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/joyautomation/nautilus/logix/logixd"
@@ -237,7 +239,7 @@ func TestDownloadRefusesAStalePlan(t *testing.T) {
 	token := buildPlan(t, f, c, src, Options{}).Token
 	f.running = []byte(strings.Replace(string(running(t)), "XIC(StartPB)", "XIO(StartPB)", 1))
 	f.calls = nil
-	_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, Confirm: "DemoLine", Plan: token})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: token})
 	var pc *PlanChangedError
 	if !errors.As(err, &pc) || pc.Confirmed != token {
 		t.Fatalf("err = %v (%T)", err, err)
@@ -249,7 +251,7 @@ func TestDownloadRefusesAStalePlan(t *testing.T) {
 	}
 	f.running = running(t)
 	token = buildPlan(t, f, c, src, Options{}).Token
-	if rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, Confirm: "DemoLine", Plan: token}); err != nil || !rep.Verified {
+	if rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: token}); err != nil || !rep.Verified {
 		t.Fatalf("the confirmed plan: err = %v", err)
 	}
 }
@@ -272,7 +274,7 @@ func TestDownloadNeedsTheControllersNameTyped(t *testing.T) {
 	} {
 		f, c := newFakeAgent(t, running(t))
 		f.mode = tc.mode
-		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: tc.programMode, Confirm: tc.confirm})
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: tc.programMode, Confirm: tc.confirm})
 		if tc.want == "" {
 			if err != nil || !rep.Verified {
 				t.Errorf("%s: err = %v", tc.name, err)
@@ -285,6 +287,126 @@ func TestDownloadNeedsTheControllersNameTyped(t *testing.T) {
 		}
 		if w := writes(f); len(w) > 0 {
 			t.Errorf("%s: wrote %v", tc.name, w)
+		}
+	}
+}
+
+// A download confirmed by flags (#1758): refused, nothing written, once
+// the plan is logged, unless target.logix.downloads allows it; allowed, it
+// always needs the name, whatever the mode, and goes with a loud line
+// just before anything is sent. A typed confirmation (the editor) is as
+// it was: TestDownloadNeedsTheControllersNameTyped.
+func TestDownloadConfirmedByFlags(t *testing.T) {
+	src := keepSource(t)
+	for _, tc := range []struct {
+		name, mode, confirm string
+		by                  FlagDownloads
+		programMode         bool
+		want                string // "" goes
+	}{
+		{"refused, named", "Program", "DemoLine", ByFlagsRefused, false, "target.logix.downloads is not allowed"},
+		{"refused, in Run", "Run", "DemoLine", ByFlagsRefused, true, "target.logix.downloads is not allowed"},
+		{"a value the gate does not know", "Program", "DemoLine", FlagDownloads(7), false, "target.logix.downloads is not allowed"},
+		// Fail closed: a caller that never says how its download was
+		// confirmed is refused, never read as typed.
+		{"the zero value: no confirmation source", "Program", "DemoLine", Unconfirmed, false, "does not say how it was confirmed"},
+		{"the zero value, in Run", "Run", "DemoLine", Unconfirmed, true, "does not say how it was confirmed"},
+		{"allowed, program, no name", "Program", "", ByFlagsAllowed, false, "needs the controller's name typed: --confirm DemoLine"},
+		{"allowed, wrong name", "Program", "demoline", ByFlagsAllowed, false, "is not the controller's name"},
+		{"allowed, program, named", "Program", "DemoLine", ByFlagsAllowed, false, ""},
+		{"allowed, run, named", "Run", "DemoLine", ByFlagsAllowed, true, ""},
+	} {
+		f, c := newFakeAgent(t, running(t))
+		f.mode = tc.mode
+		var log []string
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: tc.programMode, Confirm: tc.confirm, ByFlags: tc.by,
+			Log: func(format string, a ...any) { log = append(log, fmt.Sprintf(format, a...)) }})
+		all := strings.Join(log, "\n")
+		loud := strings.Contains(all, "DOWNLOAD CONFIRMED BY FLAGS of DemoLine at ")
+		if !strings.Contains(all, "DOWNLOAD to DemoLine at ") {
+			t.Errorf("%s: the plan was not logged:\n%s", tc.name, all)
+		}
+		if tc.want == "" {
+			if err != nil || !rep.Verified {
+				t.Errorf("%s: err = %v", tc.name, err)
+			}
+			if !loud || !strings.Contains(all, "downloads confirmed by flags: allowed (target.logix.downloads)") {
+				t.Errorf("%s: no loud line or plan line:\n%s", tc.name, all)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+		if w := writes(f); len(w) > 0 {
+			t.Errorf("%s: wrote %v", tc.name, w)
+		}
+		if loud {
+			t.Errorf("%s: the loud line went out for a refused download:\n%s", tc.name, all)
+		}
+	}
+}
+
+// The loud line of a download confirmed by flags goes out after the
+// build and every check, right before the controller is changed, naming
+// the logixd; a check that refuses after the build (the controller left
+// Run since its plan) never prints it.
+func TestFlagDownloadLoudLineIsTheLastThingBeforeTheWrite(t *testing.T) {
+	src := keepSource(t)
+	for _, tc := range []struct {
+		name   string
+		moveTo string // the mode the controller reads once the build is done; "" stays
+		sends  bool
+	}{
+		{"sent", "", true},
+		{"the controller left Run since the plan", "Program", false},
+	} {
+		f, c := newFakeAgent(t, running(t))
+		f.mode = "Run"
+		var mu sync.Mutex
+		var events []string
+		add := func(e string) {
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, e)
+		}
+		built := false
+		f.hook = func(r *http.Request) {
+			add("REQ " + r.Method + " " + r.URL.Path)
+			if strings.HasSuffix(r.URL.Path, "/build") {
+				built = true
+			}
+			if built && tc.moveTo != "" && strings.HasSuffix(r.URL.Path, "/mode") && r.Method == http.MethodGet {
+				f.mode = tc.moveTo
+			}
+		}
+		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", ByFlags: ByFlagsAllowed,
+			Log: func(format string, a ...any) { add(fmt.Sprintf(format, a...)) }})
+		mu.Lock()
+		ev := append([]string{}, events...)
+		mu.Unlock()
+		loudAt, buildAt, writeAt := -1, -1, -1
+		for i, e := range ev {
+			switch {
+			case strings.HasPrefix(e, "DOWNLOAD CONFIRMED BY FLAGS of DemoLine at ") && loudAt < 0:
+				loudAt = i
+				if want := LoudLine("DemoLine", keepTarget(t).CommPath, c.BaseURL); e != want {
+					t.Errorf("%s: loud line %q, want %q", tc.name, e, want)
+				}
+			case strings.HasSuffix(e, "/build"):
+				buildAt = i
+			case writeAt < 0 && (strings.HasSuffix(e, "/download") || strings.HasPrefix(e, "REQ POST") && strings.HasSuffix(e, "/mode")):
+				writeAt = i
+			}
+		}
+		if !tc.sends {
+			if err == nil || loudAt >= 0 || writeAt >= 0 {
+				t.Errorf("%s: err = %v, loud at %d, write at %d:\n%s", tc.name, err, loudAt, writeAt, strings.Join(ev, "\n"))
+			}
+			continue
+		}
+		if err != nil || buildAt < 0 || writeAt < 0 || !(buildAt < loudAt && loudAt < writeAt) {
+			t.Errorf("%s: err = %v; build at %d, loud line at %d, first write at %d:\n%s", tc.name, err, buildAt, loudAt, writeAt, strings.Join(ev, "\n"))
 		}
 	}
 }
@@ -326,7 +448,7 @@ func TestDownloadRefusesAnotherController(t *testing.T) {
 		if tc.target != nil {
 			tc.target(&tg)
 		}
-		_, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, Confirm: "DemoLine", RemoveModules: tc.remove})
+		_, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", RemoveModules: tc.remove})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v\n want %q", tc.name, err, tc.want)
 		}
@@ -351,13 +473,13 @@ func TestDownloadRefusesAnotherController(t *testing.T) {
 	f.identity = &logixd.Identity{Vendor: 1, DeviceType: 14, ProductCode: 1, Serial: 0xC0FFEE, ProductName: "1756-L85E"}
 	tg := keepTarget(t)
 	tg.CommPath, tg.Serial = echoPath, "16#00C0_FFEE"
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, Confirm: "DemoLine"})
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine"})
 	if err != nil || rep.Plan.Serial != "16#00C0_FFEE" {
 		t.Errorf("the pinned serial: err = %v, plan serial %q", err, rep.Plan.Serial)
 	}
 	f, c = newFakeAgent(t, withModules(t, running(t), "Out1:1756-OB16E"))
 	f.mode = "Program"
-	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, Confirm: "DemoLine", RemoveModules: true})
+	rep, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, Confirm: "DemoLine", RemoveModules: true})
 	if err != nil || len(rep.Plan.Removed) != 1 {
 		t.Errorf("--remove-modules: err = %v, removed %v", err, rep.Plan.Removed)
 	}
@@ -371,7 +493,7 @@ func TestDownloadProgramModeStepAndRunAfter(t *testing.T) {
 	src := keepSource(t)
 	f, c := newFakeAgent(t, running(t))
 	f.keyswitchRun = true
-	_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine"})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine"})
 	var ke *KeyswitchError
 	var ou *OutcomeUnknownError
 	if !errors.As(err, &ke) || errors.As(err, &ou) || !strings.Contains(err.Error(), "keyswitch in RUN") {
@@ -385,7 +507,7 @@ func TestDownloadProgramModeStepAndRunAfter(t *testing.T) {
 
 	f, c = newFakeAgent(t, running(t))
 	var lines []string
-	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", RunAfter: true,
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", RunAfter: true,
 		Log: func(format string, a ...any) { lines = append(lines, format) }})
 	if err != nil || !rep.Verified || rep.ModeAfter != "Run" {
 		t.Fatalf("run after: err = %v, report = %+v", err, rep)
@@ -410,7 +532,7 @@ func TestDownloadProgramModeStepAndRunAfter(t *testing.T) {
 	// Stopped before: --run-after is refused, nothing written.
 	f, c = newFakeAgent(t, running(t))
 	f.mode = "Program"
-	_, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, Confirm: "DemoLine", RunAfter: true})
+	_, err = Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, Confirm: "DemoLine", RunAfter: true})
 	var re *RunAfterError
 	if !errors.As(err, &re) || len(writes(f)) > 0 {
 		t.Errorf("run after a stopped controller: err = %v, writes %v", err, writes(f))
@@ -419,7 +541,7 @@ func TestDownloadProgramModeStepAndRunAfter(t *testing.T) {
 	f, c = newFakeAgent(t, running(t))
 	f.downloadKeeps = true
 	src2 := strings.Replace(src, "END_LD", "  RUNG extra\n    StopPB ( HiLevelAlm )\nEND_LD", 1)
-	_, err = Run(context.Background(), src2, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", RunAfter: true})
+	_, err = Run(context.Background(), src2, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", RunAfter: true})
 	if err == nil || strings.Join(f.modeSets, ",") != "Program" {
 		t.Errorf("failed verify: err = %v, modes %v", err, f.modeSets)
 	}
@@ -475,7 +597,7 @@ func TestDownloadRefusesAControllerThatChangedModeSincePlan(t *testing.T) {
 				}
 			}
 			o := c.o
-			o.Client, o.Target, o.Mode = cl, keepTarget(t), Download
+			o.Client, o.Target, o.Mode, o.ByFlags = cl, keepTarget(t), Download, Typed
 			_, err := Run(context.Background(), src, o)
 			var me *ModeChangedError
 			if !errors.As(err, &me) || me.Plan != c.plan || me.Now != c.during {
@@ -497,7 +619,7 @@ func TestRunAfterReadsTheModeBack(t *testing.T) {
 			f.keyswitchRun = true // held in Program from here on
 		}
 	}
-	rep, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: true, Confirm: "DemoLine", RunAfter: true})
+	rep, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, ProgramMode: true, Confirm: "DemoLine", RunAfter: true})
 	if err != nil || !rep.Verified {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}

@@ -75,7 +75,7 @@ func TestLogixDownloadNameGate(t *testing.T) {
 			defer stop()
 			f.controllerL5X, f.projectL5X = c.controller, c.project
 			proj := writeTemp(t, "Skid.ACD", "x")
-			args := []string{"--agent", url, "--comm-path", `EmulateEthernet\10.0.0.9`, "--yes"}
+			args := []string{"--agent", url, "--comm-path", `EmulateEthernet\10.0.0.9`, "--project", skidProject(t, "allowed"), "--yes"}
 			if c.confirm != "" {
 				args = append(args, "--confirm", c.confirm)
 			}
@@ -128,7 +128,7 @@ func TestLogixDownloadFailureIsInDoubt(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)
 			defer stop()
 			f.controllerL5X, f.projectL5X, f.downloadFails, f.downloadFailKind = skid, skid, c.fails, c.kind
-			args := []string{"--agent", url, "--comm-path", `EmulateEthernet\10.0.0.9`, "--yes", "--confirm", "Skid"}
+			args := []string{"--agent", url, "--comm-path", `EmulateEthernet\10.0.0.9`, "--project", skidProject(t, "allowed"), "--yes", "--confirm", "Skid"}
 			if c.program {
 				args = append(args, "--program-mode")
 			}

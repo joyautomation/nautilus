@@ -79,6 +79,7 @@ logix/coil-edge
 logix/controller-scoped-undeclared
 logix/conversion
 logix/data-op
+logix/downloads
 logix/fb
 logix/fb-no-output
 logix/fb-pin

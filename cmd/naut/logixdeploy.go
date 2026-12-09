@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,8 +47,18 @@ through logixd, and then — on request — puts it on the controller:
                its I/O modules (every output goes to its Program-mode
                state) and any the download would remove, the tag values
                kept and reset, the logic differences, and a plan token.
-               --yes goes; a controller in Run also needs its name typed
-               (--confirm NAME) and --program-mode. --plan TOKEN refuses
+               --yes goes, with the controller's name typed (--confirm
+               NAME), and only to a target whose manifest says
+               target.logix.downloads: allowed: --yes is a download
+               confirmed by flags (a script, a pipeline, a shell
+               history), and the default is refused. Allowed, a loud line
+               (DOWNLOAD CONFIRMED BY FLAGS) goes before anything is
+               sent, naming the controller, its path and the logixd,
+               and every check below still applies. Refused (exit 4): a
+               --comm-path that is not the target's, and, when the
+               manifest sets target.logix.agent, a logixd (--agent or
+               $NAUTILUS_LOGIXD_URL) that is not that one. A controller in Run
+               also needs --program-mode. --plan TOKEN refuses
                the download if the controller, the project or the
                options changed since that plan. Without --plan, --yes
                downloads on the plan this same run makes and prints
@@ -87,6 +98,11 @@ through logixd, and then — on request — puts it on the controller:
 Every path ends with a verification: the controller's program is uploaded
 again and its logic compared with what was sent (naut logix drift --logic).
 
+Exit status: 0 done; 1 refused or failed; 2 usage, or --download without
+--yes; 4 a download confirmed by flags that target.logix.downloads does
+not allow, or aimed by --comm-path at another controller or by --agent
+or $NAUTILUS_LOGIXD_URL at another logixd (nothing sent).
+
 Flags:
   --online, --download, --yes, --confirm, --plan, --program-mode,
   --reset-values, --remove-modules, --run-after   as above
@@ -114,6 +130,8 @@ type logixProject struct {
 	// say where a self-signed one is kept (auth.state-dir, the project's).
 	tls            *project.TLSConfig
 	stateDir, name string
+	// downloads is target.logix.downloads: allowed (DownloadsAllowed).
+	downloads bool
 }
 
 // hardwareError is a target.logix.hardware file that cannot be read.
@@ -202,6 +220,10 @@ func loadLogixProject(dir string) (*logixProject, error) {
 	if err != nil {
 		return nil, err
 	}
+	downloads, err := tgt.DownloadsAllowed()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
 	period := int(time.Duration(task.Scan) / time.Millisecond)
 	if tgt.Continuous {
 		period = 0
@@ -220,6 +242,7 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		host: tgt.Host, slot: tgt.Slot, port: tgt.Port, agent: tgt.Agent,
 		auth: m.AuthPolicy(),
 		tls:  m.Server.TLS, stateDir: m.AuthStateDir(), name: m.Name,
+		downloads: downloads,
 	}, nil
 }
 
@@ -277,11 +300,31 @@ func runLogixDeploy(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
 		return 2
 	}
-	if *commPath != "" {
+	// --yes is a download confirmed by flags: nothing reads a name a
+	// person types here, so the manifest's opt-in decides (#1758), and no
+	// flag widens it to a controller the manifest does not name.
+	byFlags := *download && *yes
+	if byFlags && *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
+		fmt.Fprintf(os.Stderr, "naut logix deploy: refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent\n", *commPath, p.target.CommPath)
+		return 4
+	}
+	// The manifest's spelling of a path the flag names too: what the
+	// plan, the loud line and the agent see is the reviewed file's.
+	if *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
 		p.target.CommPath = *commPath
 	}
 	if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
 		*agent = p.agent
+	}
+	// The same controller name and private address can sit behind two
+	// logixds (two identical skids at two sites): a manifest that names
+	// its logixd is the only one a download confirmed by flags goes
+	// through, whatever --agent or the environment says.
+	if byFlags {
+		if msg := otherAgent(logixd.New(*agent, "").BaseURL, p.agent); msg != "" {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: "+msg)
+			return 4
+		}
 	}
 	if (*online || *download) && p.target.CommPath == "" {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: no comm path — set target.logix.comm-path or pass --comm-path")
@@ -300,27 +343,41 @@ func runLogixDeploy(args []string) int {
 	opts := deploy.Options{
 		Client: logixd.New(*agent, *token), Target: p.target, Mode: mode, ProgramMode: *programMode, ResetValues: *resetValues,
 		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, RunAfter: *runAfter,
+		ByFlags:      flagDownloads(*download, p.downloads),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
 		ChangeSignal: logixChangeSignal(p),
 	}
-	if *download && !*yes {
+	if *download && (!*yes || !p.downloads) {
 		// The plan first: what the download would do, built and compared,
-		// nothing sent. Then the refusal, saying how to go on.
+		// nothing sent. Then the refusal, saying how to go on: without
+		// --yes, or confirmed by flags to a target that does not allow it
+		// (exit 4, whatever else the plan would refuse; deploy.Run's own
+		// gate is the backstop).
 		opts.Mode, opts.Log = deploy.BuildOnly, func(string, ...any) {}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 		defer cancel()
 		rep, err := deploy.Run(ctx, p.source, opts)
+		var plan *deploy.DownloadPlan
 		if err == nil && rep.Plan != nil {
-			for _, l := range rep.Plan.Lines() {
+			plan = rep.Plan
+			for _, l := range plan.Lines() {
 				fmt.Println(l)
 			}
-			fmt.Fprint(os.Stderr, downloadRefusal(p.target.CommPath, rep.Plan, *programMode))
-		} else {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "naut logix deploy: could not work out the download's plan: %v\n", err)
-			}
-			fmt.Fprint(os.Stderr, downloadRefusal(p.target.CommPath, nil, *programMode))
+		} else if err != nil {
+			fmt.Fprintf(os.Stderr, "naut logix deploy: could not work out the download's plan: %v\n", err)
 		}
+		if *yes {
+			fr := &deploy.FlagDownloadsRefusedError{Controller: p.target.Controller, CommPath: p.target.CommPath}
+			if plan != nil {
+				fr.Controller = plan.Confirmation()
+			}
+			if fr.Controller == "" {
+				fr.Controller = "the controller"
+			}
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", fr)
+			return 4
+		}
+		fmt.Fprint(os.Stderr, downloadRefusal(p.target.CommPath, plan, *programMode, p.downloads))
 		return 2
 	}
 	if *keep != "" {
@@ -341,6 +398,11 @@ func runLogixDeploy(args []string) int {
 		fmt.Println("  " + d)
 	}
 	if err != nil {
+		var fr *deploy.FlagDownloadsRefusedError
+		if errors.As(err, &fr) {
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
+			return 4
+		}
 		var de *deploy.DiagError
 		if errors.As(err, &de) {
 			for _, d := range de.Diags {
@@ -372,7 +434,7 @@ func runLogixDeploy(args []string) int {
 		}
 		var nd *deploy.NeedsDownloadError
 		if errors.As(err, &nd) {
-			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes\n", err)
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes%s\n", err, downloadsHint(p.downloads))
 			return 1
 		}
 		return reportErr("deploy", err)
@@ -393,17 +455,72 @@ func runLogixDeploy(args []string) int {
 	return 0
 }
 
+// flagDownloads is deploy.Options.ByFlags for the CLI: every download it
+// makes is confirmed by flags (--yes), so the manifest's opt-in decides.
+// Only allowed is allowed.
+func flagDownloads(download, allowed bool) deploy.FlagDownloads {
+	switch {
+	case !download:
+		return deploy.Typed // no download: nothing to confirm
+	case allowed:
+		return deploy.ByFlagsAllowed
+	}
+	return deploy.ByFlagsRefused
+}
+
+// downloadsHint is what a hint to download with --yes adds while the
+// target does not allow a download confirmed by flags.
+func downloadsHint(allowed bool) string {
+	if allowed {
+		return ""
+	}
+	return " (with target.logix.downloads: allowed in the manifest: a download confirmed by flags is refused by default)"
+}
+
+// otherAgent is why a download confirmed by flags through the logixd at
+// effective is refused when the manifest names its logixd (want, its
+// target.logix.agent); "" lets it go, and a manifest that names none.
+func otherAgent(effective, want string) string {
+	if strings.TrimSpace(want) == "" || sameAgentURL(effective, want) {
+		return ""
+	}
+	return fmt.Sprintf("refusing a download confirmed by flags through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
+}
+
+// sameAgentURL says two logixd base URLs name the same agent: trailing
+// slashes, surrounding space and the case of the scheme and host aside.
+func sameAgentURL(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.TrimRight(strings.TrimSpace(s), "/")
+		if u, err := url.Parse(s); err == nil && u.Host != "" {
+			u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+			return u.String()
+		}
+		return s
+	}
+	return norm(a) == norm(b)
+}
+
+// sameCommPath says two FactoryTalk Linx paths name the same route: the
+// same text, case and surrounding space aside.
+func sameCommPath(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 // downloadRefusal is the answer to --download without --yes: nothing was
 // sent, and how to go on once the plan is read.
-func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode bool) string {
+func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allowed bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "naut logix deploy: refusing a download without --yes; nothing sent.\n\n"+
 		"  A download STOPS the controller at %s and replaces its project:\n"+
 		"  every output goes to its Program-mode state, and the controller stays in\n"+
 		"  Program mode afterwards (--run-after puts it back in Run once verified).\n"+
 		"  Tag values are kept where the tag is unchanged; --reset-values resets them all.\n", commPath)
+	if !allowed {
+		b.WriteString("  --yes is a download confirmed by flags, and this target refuses those: set\n  target.logix.downloads: allowed in the manifest to let one go.\n")
+	}
 	if p == nil {
-		b.WriteString("  Re-run with --yes when you mean it (and --confirm <controller name> for a\n  controller in Run); use --online for a change that keeps it running.\n")
+		b.WriteString("  Re-run with --yes --confirm <controller name> when you mean it; use\n  --online for a change that keeps it running.\n")
 		return b.String()
 	}
 	if p.Refused != "" {

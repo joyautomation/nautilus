@@ -127,6 +127,16 @@ type Options struct {
 	// refused for a controller that is in Run (or whose mode cannot be
 	// read) and is asked into Program mode.
 	Confirm string
+	// ByFlags is set by a caller whose download is confirmed by flags
+	// (`naut logix deploy --download --yes --confirm NAME`: a script, a
+	// pipeline or a shell history) rather than by a name a person types at
+	// a prompt (the editor), and says what target.logix.downloads allows.
+	// ByFlagsRefused refuses the download once the plan is printed, nothing
+	// sent (FlagDownloadsRefusedError); ByFlagsAllowed lets it go with a
+	// loud line, and a download confirmed by flags always needs Confirm,
+	// whatever the controller's mode. Typed: a name a person typed. The
+	// zero value (Unconfirmed) refuses a download: every caller says which.
+	ByFlags FlagDownloads
 	// Plan is the token of the plan the person reviewed, "" for none: a
 	// download whose plan no longer matches the controller is refused.
 	Plan string
@@ -865,6 +875,11 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 	// upload would be replaced by this one.
 	if err := rep.recheckSignal(ctx, o); err != nil {
 		return done(err)
+	}
+	// The loud line now, after the build and every check, right before
+	// the controller is changed: never for a download a check refused.
+	if o.ByFlags == ByFlagsAllowed {
+		logf("%s", LoudLine(o.Confirm, t.CommPath, c.BaseURL))
 	}
 	wctx, cancel := committed(ctx)
 	defer cancel()

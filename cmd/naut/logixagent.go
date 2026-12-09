@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/logixd"
@@ -58,7 +59,11 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
   naut logix download <project.ACD>
                                   Download a whole project to a controller.
                                   STOPS IT and resets its tags — requires
-                                  --yes, and --comm-path.
+                                  --yes --confirm <name> and --project <dir>
+                                  whose target.logix names the controller
+                                  and says downloads: allowed; its agent
+                                  (the default logixd) and serial, when
+                                  set, must match.
   naut logix drift <local.L5X>
                                   Upload what is really in the controller,
                                   normalize both sides, and report whether
@@ -617,7 +622,11 @@ func runLogixPush(args []string) int {
 // A download is the one verb here that can stop a plant. It therefore
 // refuses to run on a flag it could have been given by accident: --yes is
 // required, and the message says exactly what will happen. Anything less
-// and a shell-history recall at the wrong moment is an outage.
+// and a shell-history recall at the wrong moment is an outage. And --yes
+// --confirm is a download confirmed by flags, so, as with naut logix
+// deploy, it goes only to a controller a project's manifest names and
+// opts in for (target.logix.downloads: allowed, #1758): --project, whose
+// target.logix.agent and serial, when set, bind it too.
 func runLogixDownload(args []string) int {
 	fs := flag.NewFlagSet("logix download", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
@@ -626,11 +635,12 @@ func runLogixDownload(args []string) int {
 		"put the controller in Program mode first; the SDK will NOT do this for you")
 	yes := fs.Bool("yes", false, "confirm: this stops the controller and resets its tags")
 	confirm := fs.String("confirm", "", "the controller's name, typed to confirm which controller stops")
+	projectDir := fs.String("project", "", "the project whose target.logix names this controller and allows downloads confirmed by flags")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 1 || *commPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: naut logix download --comm-path <path> [--program-mode] --yes --confirm <controller name> <project.ACD>")
+	if fs.NArg() != 1 || *commPath == "" && *projectDir == "" {
+		fmt.Fprintln(os.Stderr, "usage: naut logix download --project <dir> [--comm-path <path>] [--program-mode] --yes --confirm <controller name> <project.ACD>")
 		return 2
 	}
 	if !*yes {
@@ -642,6 +652,11 @@ func runLogixDownload(args []string) int {
 				"  Re-run with --yes --confirm <controller name> when you mean it.\n", *commPath)
 		return 2
 	}
+	tgt, code := downloadTarget(*projectDir, *commPath)
+	if code != 0 {
+		return code
+	}
+	*commPath = tgt.CommPath
 	if strings.TrimSpace(*confirm) == "" {
 		fmt.Fprintf(os.Stderr,
 			"naut logix download: refusing without --confirm.\n\n"+
@@ -651,9 +666,26 @@ func runLogixDownload(args []string) int {
 		return 2
 	}
 
+	// The project's logixd unless --agent or the environment names one;
+	// a manifest that names its logixd is the only one this goes through
+	// (two identical skids, the same name and address behind two logixds).
+	if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+		*agent = tgt.Agent
+	}
 	c := logixd.New(*agent, *token)
+	if msg := otherAgent(c.BaseURL, tgt.Agent); msg != "" {
+		fmt.Fprintln(os.Stderr, "naut logix download: "+msg)
+		return 4
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
+
+	// A target.logix.serial pin is checked before anything is staged:
+	// another unit, or a serial that cannot be read, is refused.
+	if err := deploy.CheckSerial(ctx, c, *commPath, tgt.Serial); err != nil {
+		fmt.Fprintf(os.Stderr, "naut logix download: %v\n", err)
+		return 1
+	}
 
 	runID := newRunID()
 	rel, err := stage(ctx, c, runID, fs.Arg(0))
@@ -670,6 +702,11 @@ func runLogixDownload(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix download: "+msg)
 		return 1
 	}
+	if !strings.EqualFold(proj.Name, tgt.Controller) {
+		fmt.Fprintf(os.Stderr, "naut logix download: refusing a download confirmed by flags: %s is project %q, and the target.logix.downloads opt-in in %s covers controller %q; nothing sent\n",
+			filepath.Base(fs.Arg(0)), proj.Name, filepath.Join(*projectDir, project.ManifestName), tgt.Controller)
+		return 4
+	}
 	s, err := c.Open(ctx, rel)
 	if err != nil {
 		return reportErr("download", err)
@@ -683,6 +720,7 @@ func runLogixDownload(args []string) int {
 		fmt.Printf("controller %s at %s is %s; the download STOPS it and replaces its project with %s (%s)\n",
 			*confirm, *commPath, mode, filepath.Base(fs.Arg(0)), proj.ProcessorType)
 	}
+	fmt.Println(deploy.LoudLine(*confirm, *commPath, c.BaseURL))
 	evs, err := s.Download(ctx, *programMode)
 	printEvents(evs)
 	if err != nil {
@@ -748,6 +786,48 @@ func downloadNames(ctx context.Context, c *logixd.Client, runID, acdRel, commPat
 		return nil, nil, fmt.Errorf("reading the controller's name: %w", err)
 	}
 	return ctrl, proj, nil
+}
+
+// downloadTarget is the target.logix a download confirmed by flags goes
+// to: the project's, which must name the controller, allow downloads
+// confirmed by flags, and be the controller at commPath ("" for the
+// target's own). Anything else is refused, nothing sent: the exit status
+// (4; 2 for a manifest that does not read) and the message are printed.
+func downloadTarget(dir, commPath string) (*project.LogixTarget, int) {
+	refuse := func(format string, a ...any) (*project.LogixTarget, int) {
+		fmt.Fprintf(os.Stderr, "naut logix download: refusing a download confirmed by flags: "+format+"; nothing sent\n", a...)
+		return nil, 4
+	}
+	if dir == "" {
+		return refuse("pass --project <dir>, a project whose nautilus.yaml has target.logix with this controller's comm-path and controller name and downloads: allowed. " +
+			"--yes --confirm is what a script or pipeline can type, so the opt-in lives in a reviewed project file, never on the command line")
+	}
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut logix download:", err)
+		return nil, 2
+	}
+	manifest := filepath.Join(dir, project.ManifestName)
+	if m.Target == nil || m.Target.Logix == nil {
+		return refuse("%s declares no target: logix section", manifest)
+	}
+	tgt := m.Target.Logix
+	allowed, err := tgt.DownloadsAllowed()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "naut logix download: %s: %v\n", manifest, err)
+		return nil, 2
+	}
+	switch {
+	case !allowed:
+		return refuse("%s does not allow it (target.logix.downloads is not allowed; the default is refused). Set target.logix.downloads: allowed to let a script or pipeline download to this controller", manifest)
+	case tgt.CommPath == "":
+		return refuse("%s sets no target.logix.comm-path: the opt-in covers the controller it names", manifest)
+	case strings.TrimSpace(tgt.Controller) == "":
+		return refuse("%s sets no target.logix.controller: the opt-in covers the controller it names", manifest)
+	case commPath != "" && !sameCommPath(commPath, tgt.CommPath):
+		return refuse("--comm-path %s is not %s's target.logix.comm-path %q, and the opt-in covers that controller only", commPath, manifest, tgt.CommPath)
+	}
+	return tgt, 0
 }
 
 // downloadGate is why a download of proj to ctrl, confirmed as typed, is

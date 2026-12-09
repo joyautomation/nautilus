@@ -515,7 +515,9 @@ func downloadOptions(base deploy.Options, fresh *logixProject, mode deploy.Mode,
 	o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules = fresh.target, mode, do.ProgramMode, do.ResetValues, do.RemoveModules
 	o.ChangeSignal = logixChangeSignal(fresh)
 	if mode == deploy.Download {
-		o.Confirm, o.Plan = do.Confirm, do.Plan
+		// A person typed the name in the editor: Typed, said explicitly,
+		// because a download whose confirmation is unset is refused.
+		o.Confirm, o.Plan, o.ByFlags = do.Confirm, do.Plan, deploy.Typed
 	}
 	return o
 }
