@@ -530,3 +530,28 @@ func TestLiveRevokeEndsACameraView(t *testing.T) {
 	callGrant(t, srv, "revoke", `{"name":"akhan","role":"engineer"}`)
 	endsWithin(t, "akhan's camera view after the revoke", ended, 2*time.Second)
 }
+
+// #1568: a giver whose role is on one area gives nothing over the whole
+// controller or on another area; the same role on her own area is fine.
+func TestLiveGrantIsHeldWhereItIsGiven(t *testing.T) {
+	toks := map[string]string{}
+	st := usersMgrSettings("")
+	st.Areas = map[string][]string{"sp": {"SP"}, "receiving": {"RCV_*"}, "shipping": {"SHP_*"}}
+	st.Users["vera"] = []auth.Grant{{Role: "usermgr"}, {Role: auth.Operator, Areas: []string{"receiving"}}}
+	srv := liveServer(t, t.TempDir(), st, toks, Options{})
+	post := func(body string) *httptest.ResponseRecorder {
+		return call(t, srv, "POST", "/api/auth/grant", body, bearer(toks["vera"]), asJSON)
+	}
+	if rec := post(`{"name":"ghost","role":"operator","areas":["receiving"]}`); rec.Code != http.StatusOK {
+		t.Errorf("on her own area: %d %s", rec.Code, rec.Body)
+	}
+	for name, body := range map[string]string{
+		"whole controller": `{"name":"ghost","role":"operator"}`,
+		"another area":     `{"name":"ghost","role":"operator","areas":["shipping"]}`,
+		"both":             `{"name":"ghost","role":"operator","areas":["receiving","shipping"]}`,
+	} {
+		if rec := post(body); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "may not give the role operator") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}

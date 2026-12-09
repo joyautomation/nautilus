@@ -519,9 +519,23 @@ func (s *Server) planChange(st *liveState, r *http.Request, oidc bool, name stri
 	// a way to an administrator's role.
 	actor := s.actorOf(r).pr
 	if op == opGrant {
+		// Held where it is given: a giver whose own role is on area A gives
+		// nothing over the whole controller or on area B (#1568).
+		me := s.policy.Describe(actor)
+		heldAt := func(perm string, areas []string) bool {
+			if slices.Contains(me.Permissions[auth.All], perm) {
+				return true
+			}
+			for _, a := range areas {
+				if !slices.Contains(me.Permissions[a], perm) {
+					return false
+				}
+			}
+			return len(areas) > 0
+		}
 		for _, g := range want {
 			for _, perm := range s.policy.RolePermissions(g.Role) {
-				if !s.policy.Holds(actor, perm) && !mutServer("grant_beyond_giver") {
+				if !heldAt(perm, g.Areas) && !mutServer("grant_beyond_giver") {
 					return c, ans, n, http.StatusForbidden, fmt.Sprintf("%s may not give the role %s: it allows %s, which %s does not hold", actor, g.Role, perm, actor)
 				}
 			}
