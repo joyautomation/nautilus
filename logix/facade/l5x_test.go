@@ -126,11 +126,19 @@ func TestL5XFirstGetUploadsOnceThenServes(t *testing.T) {
 			t.Fatalf("GET while uploading: %d %v %s", a.code, a.h, a.body)
 		}
 	}
-	if n := u.count(); n != 1 {
-		t.Fatalf("%d uploads for 8 GETs, want one", n)
+	// The upload runs on its own goroutine, so a GET can answer before it
+	// has called Upload: wait for it to start. That the 8 GETs started no
+	// second one is checked once the held upload is done, below.
+	for deadline := time.Now().Add(10 * time.Second); u.count() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no upload started for 8 GETs, want one")
+		}
 	}
 	close(u.hold)
 	f.l5x.wait()
+	if n := u.count(); n != 1 {
+		t.Fatalf("%d uploads for 8 GETs, want one", n)
+	}
 
 	a := doL5X(t, "GET", url+"/api/logix/l5x", nil)
 	if a.code != 200 || a.body != "<RSLogix5000Content/>" {
