@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -61,5 +63,30 @@ func TestServeSessionFollowsTheChangeSignal(t *testing.T) {
 	retarget := &logixProject{host: "192.0.2.1", target: deploy.Target{CommPath: `EmulateEthernet\192.0.2.1`, Program: "P"}}
 	if !followManifest(&o, &at, retarget) || o.Target.Program != "P" {
 		t.Errorf("a changed target did not reopen the session")
+	}
+}
+
+type fakeChangeReader struct {
+	vendor uint16
+	serial uint32
+	err    error
+}
+
+func (f fakeChangeReader) IdentityVendor(context.Context) (uint16, error) { return f.vendor, f.err }
+func (f fakeChangeReader) IdentitySerial(context.Context) (uint32, error) { return f.serial, nil }
+func (f fakeChangeReader) ChangeSignature(context.Context) (string, error) {
+	return "0500", nil
+}
+
+// The signal carries the vendor as well as the serial: the deploy binds
+// the counters on both (#1762), so a signal without its vendor would
+// leave every plan NOT CHECKED.
+func TestChangeSignalCarriesVendorAndSerial(t *testing.T) {
+	got, err := readChangeSignal(context.Background(), fakeChangeReader{vendor: 1, serial: 0xC0FFEE})
+	if want := (deploy.Signal{Vendor: 1, Serial: 0xC0FFEE, Counters: "0500"}); err != nil || got != want {
+		t.Errorf("signal = %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := readChangeSignal(context.Background(), fakeChangeReader{err: errors.New("no answer")}); err == nil {
+		t.Error("a vendor that cannot be read gave a signal")
 	}
 }

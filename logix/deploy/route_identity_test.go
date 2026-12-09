@@ -128,3 +128,38 @@ func TestSessionOnARoutedPathUsesTheCounters(t *testing.T) {
 		})
 	}
 }
+
+// target.logix.serial on a routed path (#1762): the pin is checked against
+// the controller at the end of the path. Its serial downloads; a path whose
+// end answers as the bridge (not a controller) is refused, nothing sent,
+// even when the pin is the bridge's own serial.
+func TestRoutedPathSerialPin(t *testing.T) {
+	bridge := &logixd.Identity{Vendor: 1, DeviceType: 12, ProductCode: 166, Serial: 0xB41D, ProductName: "1756-EN2T"}
+	for _, sc := range []struct {
+		name  string
+		route *logixd.Identity
+		pin   string
+		want  string // "" downloads
+	}{
+		{"the controller's serial", l85, "16#00C0_FFEE", ""},
+		{"another unit", l85, "16#0000_0002", "the controller's serial is 16#00C0_FFEE, and target.logix.serial pins 16#0000_0002"},
+		{"the bridge's serial", bridge, "16#0000_B41D", "target.logix.serial pins 16#0000_B41D, but the controller's serial could not be read"},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			f, c := newFakeAgent(t, running(t))
+			f.mode, f.identity, f.route.id = "Program", bridge, sc.route
+			tg := keepTarget(t)
+			tg.CommPath, tg.Serial = bridgePath, sc.pin
+			_, err := Run(context.Background(), keepSource(t), Options{Client: c, Target: tg, Mode: Download, Confirm: "DemoLine"})
+			if sc.want == "" {
+				if err != nil || called(f, "/download") != 1 {
+					t.Fatalf("err = %v, downloads %d; want one download", err, called(f, "/download"))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), sc.want) || called(f, "/download") != 0 {
+				t.Fatalf("err = %v, downloads %d; want refused with %q, nothing sent", err, called(f, "/download"), sc.want)
+			}
+		})
+	}
+}

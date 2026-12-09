@@ -56,7 +56,7 @@ public class RouteIdentityTests
         var req = IdentityProbe.RouteRequest(IdentityProbe.Route(@"EmulateEthernet\192.0.2.21\Backplane\0")!);
         Assert.Equal(
             "00000000" + "0000" + "0200" + "00000000" + "B2001400" +
-            "52022006" + "2401" + "0A02" + "0600" + "010220012401" + "0100" + "0100",
+            "52022006" + "2401" + "0708" + "0600" + "010220012401" + "0100" + "0100",
             Hex(req));
     }
 
@@ -177,6 +177,17 @@ public class RouteIdentityTests
         // Then the session is let go.
         for (var i = 0; i < 50 && seen.Unregister is null; i++) await Task.Delay(20);
         Assert.Equal("6600" + "0000" + "44332211" + "00000000" + "0000000000000000" + "00000000", Hex(seen.Unregister));
+    }
+
+    // A hop that cannot route answers 0xD2 after its own timeout: that
+    // timeout must end inside the agent's budget, or a failed route reads
+    // as silence instead of its CIP status.
+    [Fact]
+    public void TheRouteGivesUpInsideTheAgentsBudget()
+    {
+        var mr = IdentityProbe.RouteRequest([1, 0]).AsSpan(16);
+        var tick = TimeSpan.FromMilliseconds(1 << (mr[6] & 0x0F));
+        Assert.True(tick * mr[7] < IdentityProbe.Timeout * 0.75, $"{tick * mr[7]} is not well inside {IdentityProbe.Timeout}");
     }
 
     [Fact]

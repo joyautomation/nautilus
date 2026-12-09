@@ -97,20 +97,34 @@ func logixChangeSignal(p *logixProject) func(context.Context) (deploy.Signal, er
 			return deploy.Signal{}, err
 		}
 		defer c.Close()
-		vendor, err := c.IdentityVendor(ctx)
-		if err != nil {
-			return deploy.Signal{}, err
-		}
-		serial, err := c.IdentitySerial(ctx)
-		if err != nil {
-			return deploy.Signal{}, err
-		}
-		counters, err := c.ChangeSignature(ctx)
-		if err != nil {
-			return deploy.Signal{}, err
-		}
-		return deploy.Signal{Vendor: vendor, Serial: serial, Counters: counters}, nil
+		return readChangeSignal(ctx, c)
 	}
+}
+
+// changeReader is what readChangeSignal needs of a connected controller
+// (eip/logix Controller).
+type changeReader interface {
+	IdentityVendor(context.Context) (uint16, error)
+	IdentitySerial(context.Context) (uint32, error)
+	ChangeSignature(context.Context) (string, error)
+}
+
+// readChangeSignal reads one change signal: the vendor and serial the
+// deploy binds on (#1762), then the counters.
+func readChangeSignal(ctx context.Context, c changeReader) (deploy.Signal, error) {
+	vendor, err := c.IdentityVendor(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	serial, err := c.IdentitySerial(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	counters, err := c.ChangeSignature(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	return deploy.Signal{Vendor: vendor, Serial: serial, Counters: counters}, nil
 }
 
 func splitPatterns(s string) []string {

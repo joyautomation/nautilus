@@ -220,7 +220,10 @@ public static class IdentityProbe
         var mr = new List<byte>
         {
             0x52, 0x02, 0x20, 0x06, 0x24, 0x01, // Unconnected Send, class 6 (Connection Manager), instance 1
-            0x0A, 0x02,                         // priority/tick 1024 ms, 2 ticks: the target gives up in ~2 s
+            // priority/tick 128 ms x 8 ticks: a hop gives up on the route in
+            // ~1 s, inside the agent's Timeout, so a bridge's "route failed"
+            // (0xD2 and its status) arrives before the agent stops listening.
+            0x07, 0x08,
             (byte)embedded.Length, 0x00,
         };
         mr.AddRange(embedded); // even length: no pad
@@ -265,8 +268,10 @@ public static class IdentityProbe
             await stream.WriteAsync(send, token);
             var reply = await ReadReplyAsync(stream, token);
             // Polite, not needed: closing the connection ends the session too.
+            // The reply is in hand, so a failure here (the budget running
+            // out included) never turns it into "no answer".
             try { await stream.WriteAsync(Header(0x0066, 0, session), token); }
-            catch (IOException) { }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
             return reply;
         }, ct);
 

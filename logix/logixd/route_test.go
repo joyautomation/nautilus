@@ -55,6 +55,35 @@ func TestParseRouteIdentity(t *testing.T) {
 	}
 }
 
+// The parser walks the items by their lengths and skips extended
+// status by its size: an address item with content before the data item,
+// and a reply carrying extended status words, read the same identity.
+func TestParseRouteIdentityWalksItemsAndExtendedStatus(t *testing.T) {
+	want := Identity{Vendor: 1, DeviceType: 14, ProductCode: 260, Revision: "38.11", Serial: liveSerial, ProductName: "Emulate 5380 Controller"}
+	ok := attrsAll(1, 14, 260, liveSerial, "Emulate 5380 Controller")
+
+	le := binary.LittleEndian
+	body := make([]byte, 6)
+	body = le.AppendUint16(body, 2)
+	body = append(body, 0xA1, 0, 4, 0, 0xDE, 0xAD, 0xBE, 0xEF) // an address item with 4 bytes
+	body = append(body, 0xB2, 0)
+	body = le.AppendUint16(body, uint16(len(ok)))
+	body = append(body, ok...)
+	h := make([]byte, 24)
+	le.PutUint16(h, 0x006F)
+	le.PutUint16(h[2:], uint16(len(body)))
+	withItem := append(h, body...)
+
+	ext := append([]byte{0x81, 0, 0, 1, 0x34, 0x12}, ok[4:]...) // one extended status word
+
+	for name, b := range map[string][]byte{"address item with content": withItem, "extended status": rrReply(ext)} {
+		id, err := ParseRouteIdentity(b)
+		if err != nil || id != want {
+			t.Errorf("%s: got %+v, %v; want %+v", name, id, err, want)
+		}
+	}
+}
+
 // Cross-check against an independent encoder: the Get_Attributes_All
 // reply nautilus's own Logix server gives for its Identity object.
 func TestParseRouteIdentityReadsTheLogixServersReply(t *testing.T) {
