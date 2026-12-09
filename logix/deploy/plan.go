@@ -57,7 +57,7 @@ type DownloadPlan struct {
 	Processor  string `json:"processor"`
 	Revision   string `json:"revision"`
 	Empty      bool   `json:"empty"`
-	// Serial is the controller's serial number as ListIdentity reads it,
+	// Serial is the controller's serial number as readIdentity reads it,
 	// "" when it could not be read; SerialNote says why not.
 	Serial     string `json:"serial,omitempty"`
 	SerialNote string `json:"serialNote,omitempty"`
@@ -623,31 +623,46 @@ func formatSerial(n uint32) string {
 	return "16#" + h[:4] + "_" + h[4:]
 }
 
-// readSerial asks the controller its serial number with ListIdentity.
-// That reaches the first hop of the comm path only, so it is the
-// controller's own serial only when the path ends at its address (a
-// CompactLogix 5380, an Echo emulator); behind a bridge it would be the
-// bridge's, and the serial is left unread.
-func readSerial(ctx context.Context, c *logixd.Client, commPath string) (serial, note string) {
+// readIdentity asks the comm path's controller who it is, or says why
+// it cannot (nil, note). A path that ends at the controller's own address
+// (a CompactLogix 5380, an Echo emulator: `driver\address`) asks with
+// ListIdentity. A routed path (`AB_ETH-1\10.0.0.5\Backplane\2`) asks
+// the controller at its END with route-identity (#1762): ListIdentity
+// there would answer for the bridge. Either way the answer must be a
+// controller (device type 14). Everything that is not a clean answer
+// fails closed: an older agent, a refused path, no reply, a failed route
+// or a CIP error leave the identity unread, so the change counters are
+// not used.
+func readIdentity(ctx context.Context, c *logixd.Client, commPath string) (*logixd.Identity, string) {
 	parts := strings.Split(strings.Trim(commPath, `\`), `\`)
-	if len(parts) != 2 {
-		return "", "the comm path goes through " + firstHop(parts) + " to the controller, and ListIdentity answers for the first hop only"
+	var (
+		a    logixd.Answer
+		err  error
+		what = "ListIdentity"
+	)
+	if len(parts) == 2 {
+		a, err = c.ListIdentity(ctx, parts[1])
+	} else {
+		what = "route-identity"
+		a, err = c.RouteIdentity(ctx, commPath)
+		if logixd.NoIdentityRoute(err) {
+			return nil, "the comm path goes through " + firstHop(parts) + " to the controller, and this logixd cannot ask past the first hop (it predates POST /v1/route-identity; update it)"
+		}
 	}
-	a, err := c.ListIdentity(ctx, parts[1])
 	if err != nil {
-		return "", "ListIdentity: " + err.Error()
+		return nil, what + ": " + err.Error()
 	}
 	if a.Identity == nil {
 		why := a.Why
 		if why == "" {
 			why = "no answer"
 		}
-		return "", "ListIdentity: " + why
+		return nil, what + ": " + why
 	}
 	if a.Identity.DeviceType != logixd.DeviceTypeController {
-		return "", fmt.Sprintf("%s answers as %s, not a controller", parts[1], a.Identity.ProductName)
+		return nil, fmt.Sprintf("the device at %s answers as %s (device type %d), not a controller", commPath, a.Identity.ProductName, a.Identity.DeviceType)
 	}
-	return formatSerial(a.Identity.Serial), ""
+	return a.Identity, ""
 }
 
 func firstHop(parts []string) string {

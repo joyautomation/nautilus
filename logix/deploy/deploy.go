@@ -97,7 +97,7 @@ type Target struct {
 	// Language is the program's language, "ld" (default) or "st".
 	Language string
 	// Serial, when set, pins the controller a download may go to: its
-	// serial number (16#00C0_FFEE or decimal) must be the one ListIdentity
+	// serial number (16#00C0_FFEE or decimal) must be the one readIdentity
 	// reads (target.logix.serial).
 	Serial string
 }
@@ -143,20 +143,22 @@ type Options struct {
 	Log func(format string, a ...any)
 	// ChangeSignal, when set, reads the controller's change counters and
 	// the serial of the controller they come from (eip/logix
-	// Controller.ChangeSignature and IdentitySerial; the caller dials
-	// it). A download reads them before its upload and again just before
+	// Controller.ChangeSignature, IdentityVendor and IdentitySerial; the
+	// caller dials it). A download reads them before its upload and again just before
 	// it changes the controller, and refuses, nothing sent, when they
 	// moved: an online edit or a download made since the upload, which
 	// the download would replace (ControllerChangedError). Unset, a first
-	// read that fails, or counters from a controller whose serial is not
-	// the one the comm path reaches, leave that unchecked, and the plan
-	// says so. A plan made checked never confirms an unchecked download.
+	// read that fails, or counters from a controller whose vendor and
+	// serial are not the ones the comm path reaches (readIdentity), leave
+	// that unchecked, and the plan says so. A plan made checked never confirms an unchecked download.
 	ChangeSignal func(ctx context.Context) (Signal, error)
 }
 
-// Signal is one read of Options.ChangeSignal: the serial of the
-// controller that answered, and its change counters.
+// Signal is one read of Options.ChangeSignal: the vendor and serial of
+// the controller that answered (a serial is unique within one vendor
+// only), and its change counters.
 type Signal struct {
+	Vendor   uint16
 	Serial   uint32
 	Counters string
 }
@@ -202,26 +204,30 @@ func (rep *Report) readSignal(ctx context.Context, o Options) {
 }
 
 // bindSignal keeps the counters only when they are the comm path's
-// controller's: the serial that answered at target.logix.host must be
-// the one the plan read over the comm path.
-func (rep *Report) bindSignal(serial, note string) {
+// controller's: the vendor and serial that answered at
+// target.logix.host must be the ones the plan read over the comm path.
+func (rep *Report) bindSignal(id *logixd.Identity, note string) {
 	if !rep.signalOK {
 		return
 	}
-	if why := signalUnbound(rep.signal, serial, note); why != "" {
+	if why := signalUnbound(rep.signal, id, note); why != "" {
 		rep.signalOK, rep.signalNote = false, why
 	}
 }
 
 // signalUnbound says why counters read at target.logix.host (s) are not
-// known to be the comm path's controller's, whose serial readSerial read
-// (or could not: note); "" when they are.
-func signalUnbound(s Signal, serial, note string) string {
-	if serial == "" {
+// known to be the comm path's controller's, whose identity readIdentity
+// read (or could not: id nil, note says why); "" when they are. A serial
+// is unique within one vendor only, so both must match (#1762).
+func signalUnbound(s Signal, id *logixd.Identity, note string) string {
+	if id == nil {
 		return "the controller's serial could not be read over its comm path (" + note + "), so the change counters at target.logix.host are not known to be its"
 	}
-	if n, err := parseSerial(serial); err != nil || n != s.Serial {
-		return fmt.Sprintf("the change counters at target.logix.host are controller %s's, and the comm path reaches %s", formatSerial(s.Serial), serial)
+	if id.Serial != s.Serial {
+		return fmt.Sprintf("the change counters at target.logix.host are controller %s's, and the comm path reaches %s", formatSerial(s.Serial), formatSerial(id.Serial))
+	}
+	if id.Vendor != s.Vendor {
+		return fmt.Sprintf("the change counters at target.logix.host are vendor %d's controller %s, and the comm path reaches vendor %d's", s.Vendor, formatSerial(s.Serial), id.Vendor)
 	}
 	return ""
 }
@@ -917,12 +923,16 @@ func planFor(ctx context.Context, o Options, written string, gen, before *l5x.Fi
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)
 	}
+	var id *logixd.Identity
 	if !empty {
-		in.serial, in.note = readSerial(ctx, o.Client, o.Target.CommPath)
+		id, in.note = readIdentity(ctx, o.Client, o.Target.CommPath)
+		if id != nil {
+			in.serial = formatSerial(id.Serial)
+		}
 	}
 	rep.readSignal(ctx, o)
 	if !empty {
-		rep.bindSignal(in.serial, in.note)
+		rep.bindSignal(id, in.note)
 	}
 	in.checked, in.unchecked = rep.signalOK, rep.signalNote
 	rep.Plan = makePlan(in)

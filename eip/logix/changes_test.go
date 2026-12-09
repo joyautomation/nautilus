@@ -1,6 +1,7 @@
 package logix
 
 import (
+	"context"
 	"encoding/hex"
 	"strings"
 	"testing"
@@ -43,5 +44,22 @@ func TestParseChangeSignatureRefusesAnUnsupportedAttribute(t *testing.T) {
 		} else if name == "unsupported" && !strings.Contains(err.Error(), "not supported") {
 			t.Errorf("unsupported: %v", err)
 		}
+	}
+}
+
+// The vendor and serial the change signal binds on (#1762) are the
+// Identity object's, read over the connection: the emulator answers
+// Allen-Bradley (1) and its own serial.
+func TestIdentityVendorAndSerialOverTheConnection(t *testing.T) {
+	addr, _ := startEmulator(t, testSpec())
+	c := dialTest(t, addr)
+	ctx := context.Background()
+	v, err := c.IdentityVendor(ctx)
+	if err != nil || v != 1 {
+		t.Errorf("vendor = %d, %v; want 1", v, err)
+	}
+	s, err := c.IdentitySerial(ctx)
+	if err != nil || s != 0x1337C0DE {
+		t.Errorf("serial = %#x, %v; want 0x1337c0de", s, err)
 	}
 }

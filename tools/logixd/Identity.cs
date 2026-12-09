@@ -1,5 +1,7 @@
 // The ListIdentity probe behind POST /v1/list-identity: is the device that
 // FactoryTalk Linx saved at an address still the one that answers there?
+// And its routed sibling behind POST /v1/route-identity (#1762): which
+// controller answers at the END of a comm path that goes through a bridge?
 //
 // FT Linx's configuration is a SAVED topology, not a live one. A controller
 // that was swapped, re-imaged or re-flashed keeps its old row (an old
@@ -108,7 +110,201 @@ public static class IdentityProbe
     /// reply (header and body) as read, or null with why there was none.
     /// The port is a parameter for the tests only; the endpoint passes Port.
     /// </summary>
-    public static async Task<(byte[]? Reply, string? Why)> ProbeAsync(IPAddress ip, int port, CancellationToken ct)
+    public static Task<(byte[]? Reply, string? Why)> ProbeAsync(IPAddress ip, int port, CancellationToken ct) =>
+        ExchangeAsync(ip, port, async (stream, token) =>
+        {
+            // Encapsulation header: command 0x0063, length 0, session 0,
+            // status 0, sender context 0, options 0.
+            await stream.WriteAsync(Header(0x0063, 0, 0), token);
+            return await ReadReplyAsync(stream, token);
+        }, ct);
+
+    // ------------------------------------------------------ route-identity
+    //
+    // ListIdentity answers for the first hop only. Behind a bridge
+    // (`AB_ETH-1\10.0.0.5\Backplane\2`) the controller is reached by
+    // routing ONE fixed request through the first hop: an Unconnected Send
+    // (0x52, to the Connection Manager) carrying Get_Attributes_All (0x01)
+    // on the Identity object, instance 1 (#1762). Identity is the only thing
+    // read, and nothing else can be: the service bytes are constants here,
+    // and the request names only a comm path, whose hops become port
+    // segments (Route). The path must be one the agent may reach (RouteRefusal).
+
+    /// <summary>The most hops (port, link) a routed path may have after its first hop.</summary>
+    public const int MaxHops = 4;
+
+    /// <summary>
+    /// The route path of <paramref name="path"/> after its first hop, as CIP
+    /// port segments, or null when it has none or one the agent does not
+    /// encode. Two hops are known: `Backplane\N` (port 1, slot N, 0..255)
+    /// and `A\&lt;address&gt;` (port 2, an EtherNet/IP module's network,
+    /// a literal IPv4 address). Anything else gives null: a path the agent
+    /// cannot read correctly is never guessed at.
+    /// </summary>
+    public static byte[]? Route(string? path)
+    {
+        var parts = CommGuard.Normalize(path).Split('\\', '/');
+        if (parts.Length < 4 || parts.Length % 2 != 0 || FirstHop(path) is null) return null;
+        if ((parts.Length - 2) / 2 > MaxHops) return null;
+        var route = new List<byte>();
+        for (var i = 2; i < parts.Length; i += 2)
+        {
+            var (port, link) = (parts[i], parts[i + 1]);
+            if (string.Equals(port, "Backplane", StringComparison.OrdinalIgnoreCase))
+            {
+                // Only the spelling the slot prints as: "02" or "+2" is no slot.
+                if (!byte.TryParse(link, System.Globalization.NumberStyles.None, null, out var slot)
+                    || slot.ToString() != link) return null;
+                route.Add(0x01);
+                route.Add(slot);
+            }
+            else if (string.Equals(port, "A", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Address(link) is not { } ip) return null;
+                var a = System.Text.Encoding.ASCII.GetBytes(ip.ToString());
+                route.Add(0x12); // port 2, extended link address
+                route.Add((byte)a.Length);
+                route.AddRange(a);
+                if (a.Length % 2 != 0) route.Add(0);
+            }
+            else return null;
+        }
+        return [.. route];
+    }
+
+    /// <summary>
+    /// Why the agent must not ask the controller at the end of
+    /// <paramref name="path"/> for its identity, or null when it may. With a
+    /// LOGIXD_COMM_ALLOW list the whole path must be in it (the controller,
+    /// not only the bridge, is one the agent may reach); with no list, its
+    /// first hop AND every `A\&lt;address&gt;` hop must be an address FT Linx
+    /// saved, so no hop is the caller's free choice. The path must also be
+    /// one Route encodes.
+    /// </summary>
+    public static string? RouteRefusal(string? path, IReadOnlyList<string> allowlist, Func<IEnumerable<string>> linxXml)
+    {
+        if (FirstHop(path) is not { } ip)
+            return $"'{path}' does not start with a driver and a literal IPv4 address";
+        if (allowlist.Count > 0)
+        {
+            if (!new CommGuard(allowlist).InList(path))
+                return $"'{CommGuard.Normalize(path)}' is not in LOGIXD_COMM_ALLOW; the agent asks only the controllers it may reach";
+        }
+        else
+        {
+            var saved = LinxAddresses(linxXml());
+            var parts = CommGuard.Normalize(path).Split('\\', '/');
+            // The first hop, then each address after an A port.
+            var hops = new List<string> { parts[1] };
+            for (var i = 2; i + 1 < parts.Length; i += 2)
+                if (string.Equals(parts[i], "A", StringComparison.OrdinalIgnoreCase)) hops.Add(parts[i + 1]);
+            foreach (var hop in hops)
+                if (Address(hop) is not { } a || !saved.Contains(a))
+                    return $"{hop} is not an address FactoryTalk Linx has saved; with no LOGIXD_COMM_ALLOW the agent " +
+                           "asks only through those";
+        }
+        if (Route(path) is null)
+            return $"'{CommGuard.Normalize(path)}' is not a routed path the agent reads: after the first hop it takes " +
+                   $"1 to {MaxHops} hops, each Backplane\\<slot> or A\\<IPv4 address>";
+        return null;
+    }
+
+    /// <summary>
+    /// The one request route-identity sends, inside SendRRData: Unconnected
+    /// Send to the Connection Manager, embedding Get_Attributes_All on
+    /// Identity instance 1, routed by <paramref name="route"/> (Route's output).
+    /// </summary>
+    public static byte[] RouteRequest(byte[] route)
+    {
+        byte[] embedded = [0x01, 0x02, 0x20, 0x01, 0x24, 0x01]; // Get_Attributes_All, class 1, instance 1
+        var mr = new List<byte>
+        {
+            0x52, 0x02, 0x20, 0x06, 0x24, 0x01, // Unconnected Send, class 6 (Connection Manager), instance 1
+            // priority/tick 128 ms x 8 ticks: a hop gives up on the route in
+            // ~1 s, inside the agent's Timeout, so a bridge's "route failed"
+            // (0xD2 and its status) arrives before the agent stops listening.
+            0x07, 0x08,
+            (byte)embedded.Length, 0x00,
+        };
+        mr.AddRange(embedded); // even length: no pad
+        mr.Add((byte)(route.Length / 2));
+        mr.Add(0x00);
+        mr.AddRange(route);
+
+        var body = new List<byte>
+        {
+            0, 0, 0, 0, // interface handle: CIP
+            0, 0,       // timeout
+            2, 0,       // two items
+            0, 0, 0, 0, // null address item
+            0xB2, 0x00, (byte)mr.Count, (byte)(mr.Count >> 8), // unconnected data item
+        };
+        body.AddRange(mr);
+        return [.. body];
+    }
+
+    /// <summary>
+    /// Asks the controller at the end of <paramref name="route"/>, through
+    /// the first hop <paramref name="ip"/>, for its identity: RegisterSession,
+    /// the one RouteRequest, UnRegisterSession. Returns the whole SendRRData
+    /// reply as read, or null with why there was none. Within Timeout, under
+    /// the same cap on probes in flight as ListIdentity.
+    /// </summary>
+    public static Task<(byte[]? Reply, string? Why)> RouteAsync(IPAddress ip, int port, byte[] route, CancellationToken ct) =>
+        ExchangeAsync(ip, port, async (stream, token) =>
+        {
+            var reg = new byte[4];
+            reg[0] = 1; // protocol version 1, options 0
+            byte[] register = [.. Header(0x0065, reg.Length, 0), .. reg];
+            await stream.WriteAsync(register, token);
+            var regReply = await ReadReplyAsync(stream, token);
+            var session = BinaryPrimitives.ReadUInt32LittleEndian(regReply.AsSpan(4));
+            var status = BinaryPrimitives.ReadUInt32LittleEndian(regReply.AsSpan(8));
+            if (BinaryPrimitives.ReadUInt16LittleEndian(regReply) != 0x0065 || status != 0 || session == 0)
+                throw new RefusedException($"RegisterSession was refused (encapsulation status {status:x})");
+
+            var req = RouteRequest(route);
+            byte[] send = [.. Header(0x006F, req.Length, session), .. req];
+            await stream.WriteAsync(send, token);
+            var reply = await ReadReplyAsync(stream, token);
+            // Polite, not needed: closing the connection ends the session too.
+            // The reply is in hand, so a failure here (the budget running
+            // out included) never turns it into "no answer".
+            try { await stream.WriteAsync(Header(0x0066, 0, session), token); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
+            return reply;
+        }, ct);
+
+    /// <summary>An encapsulation header: command, body length, session; status, context and options 0.</summary>
+    static byte[] Header(ushort command, int length, uint session)
+    {
+        var h = new byte[24];
+        BinaryPrimitives.WriteUInt16LittleEndian(h, command);
+        BinaryPrimitives.WriteUInt16LittleEndian(h.AsSpan(2), (ushort)length);
+        BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(4), session);
+        return h;
+    }
+
+    /// <summary>One encapsulation reply: its header and at most MaxBody bytes of its body.</summary>
+    static async Task<byte[]> ReadReplyAsync(Stream stream, CancellationToken ct)
+    {
+        var head = new byte[24];
+        await stream.ReadExactlyAsync(head, ct);
+        int len = BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(2));
+        var body = new byte[Math.Min(len, MaxBody)];
+        await stream.ReadExactlyAsync(body, ct);
+        return [.. head, .. body];
+    }
+
+    sealed class RefusedException(string why) : Exception(why);
+
+    /// <summary>
+    /// One TCP conversation with <paramref name="ip"/>: a slot among
+    /// MaxConcurrent, then connect and <paramref name="talk"/>, all within
+    /// Timeout. Its reply, or null with why there was none.
+    /// </summary>
+    static async Task<(byte[]? Reply, string? Why)> ExchangeAsync(
+        IPAddress ip, int port, Func<Stream, CancellationToken, Task<byte[]>> talk, CancellationToken ct)
     {
         // One budget for the whole probe, waiting for a slot included: a
         // queue of requests behind MaxConcurrent slow devices cannot grow
@@ -129,23 +325,15 @@ public static class IdentityProbe
             try
             {
                 await tcp.ConnectAsync(ip, port, cts.Token);
-                var stream = tcp.GetStream();
-                // Encapsulation header: command 0x0063, length 0, session 0,
-                // status 0, sender context 0, options 0.
-                var req = new byte[24];
-                BinaryPrimitives.WriteUInt16LittleEndian(req, 0x0063);
-                await stream.WriteAsync(req, cts.Token);
-
-                var head = new byte[24];
-                await stream.ReadExactlyAsync(head, cts.Token);
-                int len = BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(2));
-                var body = new byte[Math.Min(len, MaxBody)];
-                await stream.ReadExactlyAsync(body, cts.Token);
-                return ([.. head, .. body], null);
+                return (await talk(tcp.GetStream(), cts.Token), null);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 return (null, $"no answer within {Timeout.TotalSeconds:0} s");
+            }
+            catch (RefusedException ex)
+            {
+                return (null, ex.Message);
             }
             catch (SocketException ex)
             {

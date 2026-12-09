@@ -601,9 +601,14 @@ Before anything is sent, a download is also refused when:
   Program-mode state its configuration gives;
 - `target.logix.serial` pins the controller's serial number and the one
   at the comm path is another unit, or its serial cannot be read.
-  ListIdentity answers for the first hop of the comm path only, so the
-  pin works for a controller the path reaches directly (a CompactLogix
-  5380, an Echo emulator), not behind an EtherNet/IP bridge;
+  A path that ends at the controller's address (a CompactLogix 5380, an
+  Echo emulator) is read with ListIdentity. A path through a bridge
+  (`AB_ETH-1\10.0.0.5\Backplane\2`, hops `Backplane\<slot>` and
+  `A\<address>`) is read from the controller at its end, through the
+  bridge; that needs a `logixd` with `POST /v1/route-identity` and, when
+  the agent has a `LOGIXD_COMM_ALLOW`, the whole path in it. (Proven on
+  an Echo controller's own backplane slot so far; a separate bridge module
+  and `A\<address>` hops are not yet proven on hardware);
 - the confirmation is not the controller's name, or a controller in Run
   (or one whose mode cannot be read) has none.
 
@@ -623,8 +628,9 @@ controller's change counters before its upload and again just before it
 changes the controller: an online edit or a download made in between
 refuses it, nothing sent, since the download would replace that change.
 The counters count only when the controller answering at the host has the
-serial the comm path reaches (so not behind a bridge yet), and every
-counter answers. Otherwise the plan says
+vendor and serial of the controller the comm path reaches (read through a
+bridge too, as for `target.logix.serial` above), and every counter
+answers. Otherwise the plan says
 `NOT CHECKED for edits since the upload`, and why, before you type the
 name. A plan that said they are checked never confirms a download that
 cannot read them.

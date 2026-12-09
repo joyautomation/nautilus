@@ -42,7 +42,7 @@ func withCounters(t *testing.T, f *fakeLogixd) {
 				b = le.AppendUint16(b, []uint16{1, 2, 3, 4, 10}[i])
 				b = append(le.AppendUint16(b, 0), v...)
 			}
-			return deploy.Signal{Serial: serial, Counters: hex.EncodeToString(b)}, nil
+			return deploy.Signal{Vendor: 1, Serial: serial, Counters: hex.EncodeToString(b)}, nil
 		}
 	}
 }

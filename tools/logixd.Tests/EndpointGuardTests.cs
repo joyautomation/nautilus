@@ -32,6 +32,9 @@ public class EndpointGuardTests
         // Not the SDK, but it sends a packet to a device: the ListIdentity
         // probe (Identity.cs). Its endpoint must check the target first.
         "ProbeAsync",
+        // The routed identity read (Identity.cs, #1762): one fixed request
+        // through the first hop to the controller at the end of the path.
+        "RouteAsync",
     };
 
     // The socket calls the probe itself makes. They may appear in
@@ -79,6 +82,7 @@ public class EndpointGuardTests
         "POST /v1/sessions/{id}/tag/get",
         "POST /v1/sessions/{id}/tag/set",
         "POST /v1/list-identity",
+        "POST /v1/route-identity",
     };
 
     // The reviewed guard statements, each a whole line. Group "access" is
@@ -96,6 +100,9 @@ public class EndpointGuardTests
         // The ListIdentity target rule (Identity.cs): a read of the device's
         // identity, never of a controller's project.
         new(@"^\s*if \(IdentityProbe\.Refusal\(req\.Address, commGuard\.Allowlist, LinxXml\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
+        // The route-identity rule (Identity.cs): the whole path allowlisted
+        // (or its first hop saved by FT Linx), and encodable.
+        new(@"^\s*if \(IdentityProbe\.RouteRefusal\(req\.CommPath, commGuard\.Allowlist, LinxXml\) is \{ \} why\) return Forbidden\(why\);\s*$", RegexOptions.Multiline),
     };
 
     static string Dir([CallerFilePath] string here = "") =>
@@ -276,6 +283,19 @@ public class EndpointGuardTests
         Assert.Contains("IdentityProbe.ProbeAsync(ip, IdentityProbe.Port, ct)", body);
         Assert.Contains("var ip = IdentityProbe.Address(req.Address)!;", body);
         Assert.Matches(new Regex(@"record ListIdentityReq\(string\? Address\);"), Src("Program.cs"));
+    }
+
+    // route-identity: the request names a comm path and nothing else. The
+    // first hop, the route and the port come from that path and constants,
+    // never a service byte or a class from the caller (the request bytes
+    // themselves are pinned in IdentityTests).
+    [Fact]
+    public void TheRouteProbeTakesOnlyACommPathFromTheRequest()
+    {
+        var (_, body) = Split().Endpoints.Single(e => e.Route == "POST /v1/route-identity");
+        Assert.Contains("var ip = IdentityProbe.FirstHop(req.CommPath)!;", body);
+        Assert.Contains("IdentityProbe.RouteAsync(ip, IdentityProbe.Port, IdentityProbe.Route(req.CommPath)!, ct)", body);
+        Assert.Matches(new Regex(@"record RouteIdentityReq\(string\? CommPath\);"), Src("Program.cs"));
     }
 
     [Fact]

@@ -79,15 +79,34 @@ func parseChangeSignature(b []byte) (string, error) {
 // the same connected route as ChangeSignature: the controller in the
 // slot, not the Ethernet module ListIdentity answers for.
 func (c *Controller) IdentitySerial(ctx context.Context) (uint32, error) {
-	resp, err := c.sendConnected(ctx, cip.ServiceGetAttributeSingle, cip.BuildPath(uint32(cip.ClassIdentity), 1, 6), nil)
+	b, err := c.identityAttr(ctx, 6, 4, "serial")
 	if err != nil {
 		return 0, err
 	}
+	return binary.LittleEndian.Uint32(b), nil
+}
+
+// IdentityVendor reads the vendor ID of the same device (attribute 1):
+// a serial number is unique within one vendor only (#1762).
+func (c *Controller) IdentityVendor(ctx context.Context) (uint16, error) {
+	b, err := c.identityAttr(ctx, 1, 2, "vendor")
+	if err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(b), nil
+}
+
+// identityAttr reads one Identity attribute of a fixed size.
+func (c *Controller) identityAttr(ctx context.Context, attr uint16, size int, what string) ([]byte, error) {
+	resp, err := c.sendConnected(ctx, cip.ServiceGetAttributeSingle, cip.BuildPath(uint32(cip.ClassIdentity), 1, attr), nil)
+	if err != nil {
+		return nil, err
+	}
 	if resp.GeneralStatus != 0 {
-		return 0, fmt.Errorf("logix: identity serial: CIP status 0x%02x", resp.GeneralStatus)
+		return nil, fmt.Errorf("logix: identity %s: CIP status 0x%02x", what, resp.GeneralStatus)
 	}
-	if len(resp.Data) != 4 {
-		return 0, fmt.Errorf("logix: identity serial: a %d-byte answer", len(resp.Data))
+	if len(resp.Data) != size {
+		return nil, fmt.Errorf("logix: identity %s: a %d-byte answer", what, len(resp.Data))
 	}
-	return binary.LittleEndian.Uint32(resp.Data), nil
+	return resp.Data, nil
 }

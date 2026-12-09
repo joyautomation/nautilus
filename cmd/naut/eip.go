@@ -78,9 +78,10 @@ func eipDial(host string, slot, port int) (*logix.Controller, error) {
 // logixChangeSignal reads a Logix controller's change counters at
 // target.logix.host, with the serial of the controller that answers
 // them (deploy.Options.ChangeSignal): nil without a host, and the
-// download plan then says it is not checked. The serial is the Identity
-// object's over the same connection as the counters, so it is the
-// controller in the slot, which the deploy matches with the comm path's.
+// download plan then says it is not checked. The vendor and serial are
+// the Identity object's over the same connection as the counters, so
+// they are the controller in the slot's, which the deploy matches with
+// the comm path's.
 func logixChangeSignal(p *logixProject) func(context.Context) (deploy.Signal, error) {
 	if p.host == "" {
 		return nil
@@ -96,16 +97,34 @@ func logixChangeSignal(p *logixProject) func(context.Context) (deploy.Signal, er
 			return deploy.Signal{}, err
 		}
 		defer c.Close()
-		serial, err := c.IdentitySerial(ctx)
-		if err != nil {
-			return deploy.Signal{}, err
-		}
-		counters, err := c.ChangeSignature(ctx)
-		if err != nil {
-			return deploy.Signal{}, err
-		}
-		return deploy.Signal{Serial: serial, Counters: counters}, nil
+		return readChangeSignal(ctx, c)
 	}
+}
+
+// changeReader is what readChangeSignal needs of a connected controller
+// (eip/logix Controller).
+type changeReader interface {
+	IdentityVendor(context.Context) (uint16, error)
+	IdentitySerial(context.Context) (uint32, error)
+	ChangeSignature(context.Context) (string, error)
+}
+
+// readChangeSignal reads one change signal: the vendor and serial the
+// deploy binds on (#1762), then the counters.
+func readChangeSignal(ctx context.Context, c changeReader) (deploy.Signal, error) {
+	vendor, err := c.IdentityVendor(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	serial, err := c.IdentitySerial(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	counters, err := c.ChangeSignature(ctx)
+	if err != nil {
+		return deploy.Signal{}, err
+	}
+	return deploy.Signal{Vendor: vendor, Serial: serial, Counters: counters}, nil
 }
 
 func splitPatterns(s string) []string {

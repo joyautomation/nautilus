@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,16 @@ type fakeAgent struct {
 	keyswitchRun bool
 	// identity, when set, is what ListIdentity answers.
 	identity *logixd.Identity
+	// route is what route-identity answers: the controller at the end of
+	// a routed path (routeReply), a raw reply (raw), no answer (why) or a
+	// refusal (forbid). Unset, the agent predates the route (404).
+	route struct {
+		id        *logixd.Identity
+		raw       []byte
+		why       string
+		forbid    string
+		commPaths []string
+	}
 	// hook, when set, sees each request before it is answered (#1404:
 	// a caller that goes away mid-call).
 	hook func(r *http.Request)
@@ -232,6 +243,23 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"mode": f.mode})
 	case strings.HasSuffix(r.URL.Path, "/mode"):
 		ok(map[string]any{"mode": f.mode})
+	case r.URL.Path == "/v1/route-identity":
+		f.callsMu.Lock()
+		f.route.commPaths = append(f.route.commPaths, fmt.Sprint(body["commPath"]))
+		f.callsMu.Unlock()
+		switch {
+		case f.route.forbid != "":
+			w.WriteHeader(403)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"kind": "forbidden", "message": f.route.forbid}})
+		case f.route.why != "":
+			ok(map[string]any{"commPath": body["commPath"], "answered": false, "why": f.route.why})
+		case f.route.raw != nil:
+			ok(map[string]any{"commPath": body["commPath"], "answered": true, "reply": base64.StdEncoding.EncodeToString(f.route.raw)})
+		case f.route.id != nil:
+			ok(map[string]any{"commPath": body["commPath"], "answered": true, "reply": base64.StdEncoding.EncodeToString(routeReply(*f.route.id))})
+		default:
+			w.WriteHeader(404)
+		}
 	case r.URL.Path == "/v1/list-identity":
 		if f.identity == nil {
 			ok(map[string]any{"address": body["address"], "answered": false, "why": "no answer"})

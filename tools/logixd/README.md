@@ -269,6 +269,7 @@ a new `LdSdkServer` since it started.
 | GET | `/v1/probe` | the licensing gates |
 | GET | `/v1/linx-config` | the raw FactoryTalk Linx configuration — parsed into comm paths in Go (`logix/logixd/linx.go`), because the agent runs on the machine hardest to test on |
 | POST | `/v1/list-identity` | `{"address":"10.0.0.5"}`: one unicast ListIdentity (TCP 44818, 2 s, reply capped at 512 bytes, 4 in flight) and the raw reply, parsed in Go (`logix/logixd/identity.go`). Only an address that is the first hop of a `LOGIXD_COMM_ALLOW` path or, with no list, one FT Linx saved; anything else is 403 (`Identity.cs`) |
+| POST | `/v1/route-identity` | `{"commPath":"AB_ETH-1\\10.0.0.5\\Backplane\\2"}`: the identity of the controller at the END of a routed path (#1762): RegisterSession at the first hop, one Unconnected Send carrying Get_Attributes_All on Identity 1 (nothing else, whatever the request), UnRegisterSession; same timeout, cap and slots as list-identity. Raw SendRRData reply, parsed in Go. With a `LOGIXD_COMM_ALLOW` the whole path must be in it; with none, its first hop and every `A\<ip>` hop must be addresses FT Linx saved. Hops: `Backplane\<slot>` and `A\<IPv4>`, 1 to 4; anything else is 403 |
 | GET/PUT/DELETE | `/v1/files/{path}` | the work-directory sandbox |
 | GET | `/v1/files`, `/v1/workdir` | listing, root |
 | POST/GET/DELETE | `/v1/sessions[/{id}]` | open, list, close a project |

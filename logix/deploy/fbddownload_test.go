@@ -338,7 +338,7 @@ func echoSignal(f *fakeAgent, o *Options, fail bool) {
 		if fail {
 			return Signal{}, errors.New("no answer")
 		}
-		return Signal{Serial: 0xC0FFEE, Counters: "a"}, nil
+		return Signal{Vendor: 1, Serial: 0xC0FFEE, Counters: "a"}, nil
 	}
 }
 
@@ -652,7 +652,7 @@ func TestChangeSignalGuardsTheDownload(t *testing.T) {
 					if r == "ERR" {
 						return Signal{}, errors.New("no answer")
 					}
-					return Signal{Serial: serial, Counters: r}, nil
+					return Signal{Vendor: 1, Serial: serial, Counters: r}, nil
 				}
 				rep, err := Run(context.Background(), src, o)
 				var ce *ControllerChangedError
