@@ -71,6 +71,9 @@ func aoiData(a *aoiDef, init map[string]string) ([]aoiMember, error) {
 			return nil, fmt.Errorf("%s parameter %s is an %s %s, which an Add-On Instruction instance cannot hold; make it VAR_IN_OUT", a.Name, p.Name, strings.ToLower(p.Usage), p.DataType)
 		}
 		val, ok := paramLiteral(p, text)
+		if why := timeWhy(text); !ok && why != "" && strings.EqualFold(p.IEC, "TIME") {
+			return nil, fmt.Errorf("%s parameter %s: %s: %s", a.Name, p.Name, from, why)
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s parameter %s: %s %q is not a %s literal", a.Name, p.Name, from, text, p.iecType())
 		}
@@ -110,9 +113,9 @@ func paramLiteral(p aoiParam, text string) (string, bool) {
 		if text == "" {
 			return "0", true
 		}
-		ms, ok := parseTime(text)
-		if !ok || ms < math.MinInt32 || ms > math.MaxInt32 {
-			return "", false // a DINT of milliseconds: about ±24.8 days
+		ms, ok := parseTime(text) // a DINT of milliseconds, 0 to about 24.8 days
+		if !ok {
+			return "", false
 		}
 		return strconv.FormatInt(ms, 10), true
 	}

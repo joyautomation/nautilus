@@ -117,8 +117,10 @@ func TestAOIData(t *testing.T) {
 		{map[string]string{"Cnt": "300"}, `Blk parameter Cnt: initial value "300" is not a SINT literal`},
 		{map[string]string{"Dly": "5"}, `Blk parameter Dly: initial value "5" is not a TIME literal`},
 		{map[string]string{"Go": "2"}, `Blk parameter Go: initial value "2" is not a BOOL literal`},
-		{map[string]string{"Dly": "T#30d"}, `Blk parameter Dly: initial value "T#30d" is not a TIME literal`}, // past a DINT of ms
-		{map[string]string{"SP": "1e40"}, `Blk parameter SP: initial value "1e40" is not a REAL literal`},     // past a REAL
+		{map[string]string{"Dly": "T#30d"}, `Blk parameter Dly: initial value: the time literal T#30d is beyond the DINT of milliseconds`},                // past a DINT of ms
+		{map[string]string{"Dly": "T#-5s"}, `Blk parameter Dly: initial value: the time literal T#-5s is negative, which a Logix timer preset cannot be`}, // #1812 B1
+		{map[string]string{"Dly": "T#1.5ms"}, `Blk parameter Dly: initial value: the time literal T#1.5ms is finer than the millisecond`},
+		{map[string]string{"SP": "1e40"}, `Blk parameter SP: initial value "1e40" is not a REAL literal`}, // past a REAL
 		{map[string]string{"SP": "NaN"}, `Blk parameter SP: initial value "NaN" is not a REAL literal`},
 		{map[string]string{"SP": "-Inf"}, `Blk parameter SP: initial value "-Inf" is not a REAL literal`},
 	} {

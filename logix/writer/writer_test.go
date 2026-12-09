@@ -246,6 +246,8 @@ func TestParseTime(t *testing.T) {
 		"T#106751991168d":     "is longer than a TIME holds",
 		"T#500":               "the time literal T#500 is without a unit: write T#500ms",
 		"T#1500us":            "finer than the millisecond",
+		"T#-5s":               "the time literal T#-5s is negative, which a Logix timer preset cannot be",
+		"T#T#5s":              "the time literal T#T#5s is not a duration",
 	} {
 		if ms, ok := parseTime(bad); ok {
 			t.Errorf("parseTime(%q) = %d, want it refused", bad, ms)

@@ -371,8 +371,12 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		return
 	}
 	inputs := map[string]string{}
+	negPT := false
 	for _, a := range c.NamedArgs {
 		inputs[strings.ToUpper(a.Name)] = w.expr(a.Value)
+		if strings.EqualFold(a.Name, "PT") {
+			negPT = negativeDuration(a.Value)
+		}
 	}
 	inst := c.Name
 	switch typ {
@@ -387,6 +391,10 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 			}
 		}
 		if pt, ok := inputs["PT"]; ok {
+			if negPT {
+				w.diag(rulePreset, w.line, "%s:%s: PT is negative, which a Logix timer preset cannot be", inst, typ)
+				return
+			}
 			w.emitf(depth, "%s.PRE := %s;", inst, pt)
 		}
 		in := inputs["IN"]
@@ -692,4 +700,25 @@ func (w *stWriter) aoiArg(e st.Expression) (string, bool) {
 	}
 	s := w.expr(e)
 	return s, aoiOperand.MatchString(s)
+}
+
+// negativeDuration reports whether e is a negated time literal (-T#5s,
+// -TIME#5s): a constant preset no Logix timer can hold.
+func negativeDuration(e st.Expression) bool {
+	u, ok := e.(*st.UnaryExpr)
+	if !ok || u.Op != "-" {
+		return false
+	}
+	x := u.Operand
+	for {
+		switch v := x.(type) {
+		case *st.TypedLit:
+			x = v.Inner
+			continue
+		case *st.TimeLit:
+			ms, _ := ir.ParseDurationWhole(v.Raw)
+			return ms > 0
+		}
+		return false
+	}
 }

@@ -911,8 +911,8 @@ var (
 // (ir.ParseDurationWhole, #1811). isTime is whether s has a time prefix
 // at all; why says why one is refused, as a phrase ("finer than the
 // millisecond a TIME holds"): finer than a millisecond, not a duration,
-// or beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8
-// days either way).
+// negative (Logix keeps a TIME as a timer preset, which cannot be), or
+// beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days).
 func timeLiteral(s string) (ms int64, isTime bool, why string) {
 	s = strings.TrimSpace(s)
 	pre, payload, ok := strings.Cut(s, "#")
@@ -921,8 +921,8 @@ func timeLiteral(s string) (ms int64, isTime bool, why string) {
 	default:
 		return 0, false, ""
 	}
-	if !ok || payload == "" {
-		return 0, true, "not a duration"
+	if !ok || payload == "" || strings.Contains(payload, "#") {
+		return 0, true, "not a duration" // T#, T#T#5s
 	}
 	if strings.Trim(strings.ReplaceAll(payload, "_", ""), "0123456789") == "" {
 		return 0, true, "without a unit: write T#" + payload + "ms"
@@ -931,8 +931,11 @@ func timeLiteral(s string) (ms int64, isTime bool, why string) {
 	if err != nil {
 		return 0, true, err.Error()
 	}
-	if ms < math.MinInt32 || ms > math.MaxInt32 {
-		return 0, true, "beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days either way)"
+	if ms < 0 {
+		return 0, true, "negative, which a Logix timer preset cannot be"
+	}
+	if ms > math.MaxInt32 {
+		return 0, true, "beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days)"
 	}
 	return ms, true, ""
 }
@@ -961,7 +964,11 @@ func literal(typ, init string) (string, bool) {
 		return "", true
 	}
 	if i := strings.Index(init, "#"); i > 0 && !strings.ContainsAny(init[:i], "0123456789") {
-		// a typed literal: INT#5, REAL#1.5, BOOL#TRUE
+		// a typed literal: INT#5, REAL#1.5, BOOL#TRUE; a time literal is
+		// not one (T#500 is no DINT 500).
+		if _, isTime, _ := timeLiteral(init); isTime {
+			return "", false
+		}
 		init = init[i+1:]
 	}
 	switch typ {

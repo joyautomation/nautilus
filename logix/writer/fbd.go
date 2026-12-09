@@ -1372,7 +1372,11 @@ func (w *fbdWriter) operand(label string, n *fbd.Node) string {
 		case "FALSE":
 			return "0"
 		}
-		if ms, ok := parseTime(label); ok {
+		if ms, isTime, why := timeLiteral(label); isTime {
+			if why != "" {
+				w.diag(n.Line, "%s", timeWhy(label))
+				return ""
+			}
 			return strconv.FormatInt(ms, 10)
 		}
 		return label
