@@ -13,4 +13,5 @@
 #  - Checked by flaky.test.sh: the name is a test in the named package, no
 #    other package has a test of the same name (-skip applies to every
 #    package), no duplicates.
+TestPairStandbyProxiesToTheLeadersOwnAPIPort | cmd/naut | 5 s wait for the write to reach the leader's store; 4 sightings, rig shards; still 2/100 locally after #1788 (a 2xx write, no 503, never in the store; likely #1801) (#1569)
 TestBrokerDropThenHostOfflineDisconnect | sparkplug | 2 sightings, Go and race jobs on one run (#1569)
