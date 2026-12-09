@@ -630,6 +630,8 @@ target:
     controller: DemoLine
     comm-path: AB_ETH-1\10.0.0.5\Backplane\0
     downloads: allowed          # default: refused
+audit:
+  path: /var/lib/nautilus/line-audit   # where its audit entries go
 ```
 
 Without it (or with `downloads: refused`), the download prints its plan
@@ -660,6 +662,42 @@ the manifest's path, through the manifest's logixd by default, and, with
 `target.logix.serial` set, it reads the controller's serial first and
 refuses another unit or a serial it cannot read (exit status 1).
 
+#### Its audit entry
+
+A download confirmed by flags leaves an entry in the project's audit
+journal, the same chained files `naut run` writes and `naut audit verify`
+checks. The command writes it itself, so it needs no runtime: a pipeline
+or a workstation is enough. The journal is the manifest's `audit.path`,
+and a relative path is the working directory's, as it is for `naut run`.
+Set an absolute path that outlives the run, never one inside a pipeline's
+checkout, which is thrown away.
+
+- With no `audit.path`, or a journal it cannot open (not writable, or held
+  by a `naut run` in the same place), the download is refused with nothing
+  sent, exit status 4.
+- Right before anything changes the controller, the command writes a
+  `logix.download` entry whose result is `unknown`. It is on disk before the
+  controller is changed, and a journal that will not take it refuses the
+  download with nothing sent. The loud line ends with
+  `; audit entry <id> -> <journal directory>`.
+- When the download ends, a `logix.download.resolved` entry names that
+  entry (`detail.resolves`) and says how it ended: `verified` (`naut logix
+  deploy`), `downloaded, not verified` (`naut logix download`, which does
+  not read the controller back), `refused` (the SDK refused it before it
+  began) or `outcome unknown` (it may have changed the controller). An
+  intent that no entry resolves is a command killed while the download
+  ran: its outcome is unknown, and the controller should be checked first.
+- A download a check refuses before anything is sent leaves one
+  `logix.download` entry, result `refused`, with the reason.
+
+Each entry names the controller, its comm path, its serial when it was
+read, the plan token (`plan`, the one confirmed with `--plan`, and
+`planNow`, this run's), the options, the logixd's URL and the command.
+Who ran it is `os:<user>`, plus the pipeline's own variables
+(`detail.pipeline`) under GitHub Actions, GitLab CI, Jenkins or Azure
+Pipelines. Both are what the machine says, and `detail.identity` says so:
+`self-asserted`. The logixd token is never in an entry.
+
 A download from the editor (`naut logix serve`), where you type the
 controller's name, does not read the setting. The opt-in guards against a
 download made by accident, not against one made on purpose: anyone who can
@@ -672,6 +710,8 @@ says `target.logix.downloads: allowed`. A download confirmed by flags
 also needs `--confirm` now, even for a controller already in Program mode,
 and, when the manifest sets `target.logix.agent`, goes through that logixd
 only: an `--agent` or `$NAUTILUS_LOGIXD_URL` naming another is refused.
+It also needs `audit.path` in the manifest, where it records its audit
+entry (#1784).
 
 `--program-mode` puts the controller in Program mode as a step of its
 own, and reads the mode back. A controller that stays in Run (its

@@ -121,7 +121,8 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        STOPS it and resets tags; needs --yes --confirm <name>
                                        and --project <dir> whose target.logix names the
                                        controller and says downloads: allowed
-                                       (its agent and serial, when set, must match).
+                                       (its agent and serial, when set, must match);
+                                       records an audit entry in its audit.path.
   naut logix mode [--yes run|program] (<project-dir> | --comm-path <p>)
                                        Read the controller's mode, or
                                        change it (--yes: Program stops the

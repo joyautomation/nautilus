@@ -1314,3 +1314,32 @@ claims:
     partial: true
     note: >-
       In CI against a fake agent. Not yet run on an Echo controller.
+
+  - id: LGA-062
+    claim: >-
+      A download confirmed by flags to a target that allows it leaves an
+      audit entry in the project's journal (audit.path; a relative path is
+      the working directory's), written by the command with no runtime
+      around, in the chain `naut audit verify` checks. No audit.path, a
+      journal it cannot open, or an intent the journal will not take
+      refuses the download with nothing sent. The intent (logix.download,
+      result unknown) is durable before anything changes the controller,
+      the Program-mode step included, and the loud line names it and the
+      journal. An entry resolving it says verified (deploy), downloaded,
+      not verified (naut logix download), refused or outcome unknown; a
+      refusal before the intent is one refused entry. Who ran it is the OS
+      user and the pipeline's variables, marked self-asserted, and the
+      logixd token is never in an entry.
+    source: "#its-audit-entry"
+    tests:
+      - go ./cmd/naut TestLogixDeployFlagDownloadAuditVerified
+      - go ./cmd/naut TestLogixDeployFlagDownloadAuditOutcomeUnknown
+      - go ./cmd/naut TestLogixDeployFlagDownloadAuditRefused
+      - go ./cmd/naut TestLogixFlagDownloadRefusedWithoutItsJournal
+      - go ./cmd/naut TestLogixDownloadAuditOutcomes
+      - go ./cmd/naut TestLogixFlagDownloadAuditPathIsTheWorkingDirectorys
+      - go ./cmd/naut TestLogixDownloadAuditFields
+      - go ./logix/deploy TestBeforeDownloadIsTheRecordBeforeTheWrite
+    partial: true
+    note: >-
+      In CI against a fake agent. Not yet run on an Echo controller.
