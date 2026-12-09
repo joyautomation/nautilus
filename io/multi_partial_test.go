@@ -154,3 +154,48 @@ func TestMultiChildPartialWrite(t *testing.T) {
 		t.Errorf("the error does not name both failing children: %v", err)
 	}
 }
+
+// exceptOut is a child that owns the given outputs and refuses only those
+// in refused, in the "all but these" shape a master's ports use (#1497).
+type exceptOut struct {
+	failing
+	outs    []string
+	refused []string
+}
+
+func (f exceptOut) WriteOutputs(Values) error {
+	return NewPartialWriteErrorExcept(errSocket, f.refused...)
+}
+func (f exceptOut) OutputNames() []string { return f.outs }
+
+// The "all but these" shape: every key but the refused is taken, alone and
+// as a child of a Multi, where it answers only for its own share (a
+// sibling's key its Taken would call taken stays the sibling's to say).
+func TestPartialWriteExcept(t *testing.T) {
+	e := NewPartialWriteErrorExcept(errSocket, "Prefused")
+	if !e.Taken("Ptook") || e.Taken("Prefused") || !errors.Is(e, errSocket) {
+		t.Errorf("Taken(Ptook) = %v, Taken(Prefused) = %v, cause %v", e.Taken("Ptook"), e.Taken("Prefused"), errors.Unwrap(e))
+	}
+	if none := NewPartialWriteErrorExcept(errSocket); !none.Taken("Any") {
+		t.Error("refusing nothing took nothing; want every key taken")
+	}
+	a := named{Memory: NewMemory(), outs: []string{"Acmd"}}
+	m, err := NewMulti(
+		NamedDriver{Name: "a", Driver: a},
+		NamedDriver{Name: "p", Driver: exceptOut{outs: []string{"Ptook", "Prefused"}, refused: []string{"Prefused"}}},
+		NamedDriver{Name: "b", Driver: failingOut{outs: []string{"Bcmd"}}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.WriteOutputs(Values{"Acmd": int64(1), "Ptook": int64(2), "Prefused": int64(3), "Bcmd": int64(4), "Nobody": int64(5)})
+	var p *PartialWriteError
+	if !errors.As(err, &p) {
+		t.Fatalf("WriteOutputs = %v (%T), want a *PartialWriteError", err, err)
+	}
+	for k, want := range map[string]bool{"Acmd": true, "Ptook": true, "Prefused": false, "Bcmd": false, "Nobody": false} {
+		if got := p.Taken(k); got != want {
+			t.Errorf("Taken(%s) = %v, want %v", k, got, want)
+		}
+	}
+}

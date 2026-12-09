@@ -4,6 +4,7 @@ package project
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -83,9 +84,21 @@ func (m *askingMaster) count() int { m.mu.Lock(); defer m.mu.Unlock(); return le
 // out of its 3 bits) and a re-arm (LEVEL1.Cmd.Rearm, no device checked
 // yet). The master's driver took the push, so after its ask the held TRUE
 // is not handed again (a driver that forgot would send it late), while the
-// refused keys, by the instance member paths the runtime pushes, are not
-// counted as handed: the refused re-arm is handed again.
+// refused value, by the instance member path the runtime pushes, is not
+// counted as handed. The refused re-arm is taken: the gate acted on it by
+// refusing it, and handing the held TRUE again later (after any number of
+// scans, or to a port a driver swap made fresh) would be a late press.
 func TestPortRefusalCountsTheRestOfThePushAsHanded(t *testing.T) {
+	// The master asks on the scan after the refusal, or after scans that
+	// retried the push while the refusal of Mode stood. (A retry before an
+	// ask hands the master the same values again, which its driver sends
+	// only once.)
+	for _, retries := range []int{0, 2} {
+		t.Run(fmt.Sprintf("ask after %d retries", retries), func(t *testing.T) { portRefusalThenAsk(t, retries) })
+	}
+}
+
+func portRefusalThenAsk(t *testing.T, retries int) {
 	fsys := portsFS(t, true)
 	prof := string(fsys["profiles/pepperl-fuchs-ice3.yaml"].Data)
 	prof = strings.Replace(prof, "points:\n", "points:\n  - { name: Reset, type: BOOL, writable: true, event: true, node-id: \"ns=1;s=IOLM/Reset\", path: \"IOLM/Reset\", desc: \"a test trigger\", unverified: true }\n", 1)
@@ -150,13 +163,16 @@ func TestPortRefusalCountsTheRestOfThePushAsHanded(t *testing.T) {
 	if !errors.As(master.last, &partial) {
 		t.Errorf("the port's refusal: %v (%T), want a PartialWriteError", master.last, master.last)
 	} else {
-		for k, want := range map[string]bool{"PF1.Cmd.Reset": true, "LEVEL1.Cmd.Mode": false, "LEVEL1.Cmd.Rearm": false} {
+		for k, want := range map[string]bool{"PF1.Cmd.Reset": true, "LEVEL1.Cmd.Mode": false, "LEVEL1.Cmd.Rearm": true} {
 			if partial.Taken(k) != want {
 				t.Errorf("Taken(%s) = %v, want %v", k, partial.Taken(k), want)
 			}
 		}
 	}
 
+	for range retries {
+		rt.Scan()
+	}
 	n = master.count()
 	master.ask() // the master's gate reopened: it forgot what it wrote
 	rt.Scan()
@@ -164,7 +180,10 @@ func TestPortRefusalCountsTheRestOfThePushAsHanded(t *testing.T) {
 	if got := master.handed(n, "PF1.Cmd.Reset"); len(got) != 0 {
 		t.Errorf("the press the master took was handed again after its ask: %v", got)
 	}
-	if got := master.handed(n, "LEVEL1.Cmd.Rearm"); len(got) == 0 || got[0] != true {
-		t.Errorf("the re-arm the port refused was not handed again: %v", got)
+	if got := master.handed(n, "LEVEL1.Cmd.Rearm"); len(got) != 0 {
+		t.Errorf("the re-arm the port refused was handed again after its ask (a late press): %v", got)
+	}
+	if got := master.handed(n, "LEVEL1.Cmd.Mode"); len(got) == 0 || got[len(got)-1] != int64(9) {
+		t.Errorf("the refused Mode was not handed again: %v", got)
 	}
 }

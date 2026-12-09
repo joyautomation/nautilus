@@ -472,14 +472,17 @@ func (m *Multi) WriteOutputs(vals Values) error {
 // PartialWriteError is the error of a push that some of a composite
 // driver's children failed while the others took their share
 // (Multi.WriteOutputs), or that one driver took all but some keys of (an
-// IO-Link master whose port refused a value). The runtime counts what was taken as handed over
-// (#1497), so an event: command a healthy child took is not handed to it
-// again, and only the failing children's commands are retried.
+// IO-Link master whose port refused a value). The runtime counts what was
+// taken as handed over (#1497), so an event: command a healthy child took
+// is not handed to it again, and only the failing children's commands are
+// retried.
 //
 // Experimental: the shape may change while struct wiring (#1458) settles.
 type PartialWriteError struct {
 	err   error
 	taken map[string]bool
+	// except, when set, is the other shape: every key but these was taken.
+	except map[string]bool
 }
 
 // NewPartialWriteError is a PartialWriteError for err, whose taken keys
@@ -488,6 +491,19 @@ type PartialWriteError struct {
 // are retried.
 func NewPartialWriteError(err error, taken map[string]bool) *PartialWriteError {
 	return &PartialWriteError{err: err, taken: taken}
+}
+
+// NewPartialWriteErrorExcept is a PartialWriteError for err from a driver
+// that took every key of its push but refused: the shape for a push one
+// driver took nearly all of, which costs only the refused keys however
+// large the push. Its Taken answers for the keys of that push only: a key
+// the push did not hold counts as taken too.
+func NewPartialWriteErrorExcept(err error, refused ...string) *PartialWriteError {
+	except := make(map[string]bool, len(refused))
+	for _, k := range refused {
+		except[k] = true
+	}
+	return &PartialWriteError{err: err, except: except}
 }
 
 func (e *PartialWriteError) Error() string {
@@ -500,8 +516,14 @@ func (e *PartialWriteError) Error() string {
 func (e *PartialWriteError) Unwrap() error { return e.err }
 
 // Taken says whether key was in the share of a child that took its write.
-// An unknown key, and every key of the zero value, is not taken.
-func (e *PartialWriteError) Taken(key string) bool { return e.taken[key] }
+// An unknown key, and every key of the zero value, is not taken, except in
+// the NewPartialWriteErrorExcept shape, where only a refused key is not.
+func (e *PartialWriteError) Taken(key string) bool {
+	if e.except != nil {
+		return !e.except[key]
+	}
+	return e.taken[key]
+}
 
 // noteUnclaimed logs key the first time a write holds it and no child
 // claims it.

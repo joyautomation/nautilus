@@ -4,6 +4,7 @@ package devbind
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	nio "github.com/joyautomation/nautilus/io"
@@ -49,8 +50,10 @@ func TestPortRefusalIsAPartialWrite(t *testing.T) {
 	}
 }
 
-// A refused re-arm is not taken; the port's other keys are.
-func TestPortRefusedRearmIsNotTaken(t *testing.T) {
+// A refused re-arm is reported and taken, like the port's other keys: the
+// gate acted on it by refusing it, and handing it again would be a late
+// press.
+func TestPortRefusedRearmIsTaken(t *testing.T) {
 	ps := portsOf(t, pfMaster(t, nil))
 	drv := &fakeDriver{}
 	vals := func(rearm bool) nio.Values {
@@ -65,8 +68,11 @@ func TestPortRefusedRearmIsNotTaken(t *testing.T) {
 	if !errors.As(err, &partial) {
 		t.Fatalf("a refused re-arm: %v (%T), want a PartialWriteError", err, err)
 	}
-	if partial.Taken("LEVEL1__Rearm") || !partial.Taken("LEVEL1_Teach") {
-		t.Errorf("Taken: __Rearm %v (want false), Teach %v (want true)", partial.Taken("LEVEL1__Rearm"), partial.Taken("LEVEL1_Teach"))
+	if !strings.Contains(err.Error(), "LEVEL1__Rearm") {
+		t.Errorf("the refusal %q does not name the re-arm", err)
+	}
+	if !partial.Taken("LEVEL1__Rearm") || !partial.Taken("LEVEL1_Teach") {
+		t.Errorf("Taken: __Rearm %v, Teach %v, want both true", partial.Taken("LEVEL1__Rearm"), partial.Taken("LEVEL1_Teach"))
 	}
 }
 
