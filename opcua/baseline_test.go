@@ -251,3 +251,23 @@ func TestAnUnchangingOutputIsStillDecidedAtTheLivePush(t *testing.T) {
 		t.Fatalf("writes = %d, server holds %v, want one write of 7", w, ts.get(t, "Setpoint"))
 	}
 }
+
+// #1568: a reopen bumps its counter and clears the queue under one hold of
+// mu, as a flush reads the counter and takes its queue under one hold: a
+// flush can never hold the post-reopen counter with the pre-reopen queue
+// (it would send, after the reopen, what was queued before it).
+func TestReopenBumpsItsCounterWithTheClear(t *testing.T) {
+	d := &Driver{written: map[string]any{}, pending: map[string]any{"x": 1.0}, undecided: map[string]any{}}
+	d.mu.Lock()
+	done := make(chan struct{})
+	go func() { d.forgetWritten(); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	if d.reopens.Load() != 0 {
+		t.Error("forgetWritten bumped the counter while a flush held mu: gen and queue can disagree")
+	}
+	d.mu.Unlock()
+	<-done
+	if d.reopens.Load() != 1 || len(d.pending) != 0 {
+		t.Errorf("reopens %d, pending %v after forgetWritten", d.reopens.Load(), d.pending)
+	}
+}
