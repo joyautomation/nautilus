@@ -213,7 +213,13 @@ func TestDriverOverShm(t *testing.T) {
 	if h.Shim.PID != 4242 || h.Shim.PeriodUs != 1000 || h.Shim.Cycles == 0 || !h.Shim.RunKnown {
 		t.Errorf("shim health %+v", *h.Shim)
 	}
-	if wd := binary.LittleEndian.Uint32(shim.mem[shmOffWatchdogMs:]); wd != 250 {
+	// A scan reads the inputs, then writes the outputs, and the watchdog
+	// field rides on that write: the inputs can be visible a moment before
+	// the first write has stamped the page, so wait for it, not for a fixed
+	// time (#1569).
+	wdInPage := func() uint32 { return binary.LittleEndian.Uint32(shim.mem[shmOffWatchdogMs:]) }
+	eventually(t, "the watchdog never reached the page (want 250 ms)", func() bool { return wdInPage() == 250 })
+	if wd := wdInPage(); wd != 250 {
 		t.Errorf("watchdog in the page %d ms, want 250", wd)
 	}
 
