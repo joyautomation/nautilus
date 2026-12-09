@@ -851,6 +851,11 @@ var Mutations = []string{
 	"preview_journalled",           // server: a dry run of an online edit or an activation is journalled (#1661)
 	"retain_records_half_group",    // runtime: a retain save or an image may record half of a group of online edits (#1661)
 	"group_expr_binding_unchecked", // runtime: a group ignores the expr: members that read a global instance by their program's block (#1661)
+	"write_before_takeover",        // runtime: a pair's new leader takes client writes and forces before its takeover, whose retained load undoes them (#1788)
+	"write_gate_ignores_term",      // runtime: the write gate takes a takeover of the last term for this one, so a lease lost and regained between scans takes writes its takeover undoes (#1788)
+	"write_gate_ignores_lease",     // runtime: the write gate does not ask the coordinator, so a lease lost with no scan since leaves it open (#1788)
+	"write_gate_per_op",            // runtime: the write gate is asked per item of a request, so a request can be half refused (#1788)
+	"takeover_term_resampled",      // runtime: a takeover records the term after its load, so a term that moved during it opens the write gate untaken-over (#1788)
 }
 
 var mutOn = os.Getenv("QUORUM_MUT")

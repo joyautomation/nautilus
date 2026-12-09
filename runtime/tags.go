@@ -63,6 +63,14 @@ type Tags struct {
 	// forces and substitutes from outside the programs are refused
 	// (ErrSwitching). Set under mu, read under it.
 	switching atomic.Bool
+	// takenOver is a pair's write gate (#1788, Runtime.takenOver): it
+	// answers nil once this runtime's takeover has run for the
+	// coordinator's current term and the lease is still held, else
+	// ErrTakeoverPending. Nil without a coordinator (no gate). Set once by
+	// New. It reads an atomic snapshot and asks the coordinator, whose
+	// answers take at most a short read lock with no I/O under it
+	// (leader.Elector's e.mu), never leadMu, so it is safe under mu.
+	takenOver func() error
 	mu        sync.RWMutex
 	vals      map[string]*tagVal
 	// fold maps ir.NameKey(name) to the spelling a tag was created under.

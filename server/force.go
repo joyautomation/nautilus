@@ -209,6 +209,9 @@ func (s *Server) sfcCommand(w http.ResponseWriter, r *http.Request, step bool) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	if refuseSwitching(w, s.rt.TakenOver()) {
+		return // a pair's takeover still to run: it resets the frames (#1788)
+	}
 	var did string
 	if step {
 		did, err = p.SetStep(req.Step)

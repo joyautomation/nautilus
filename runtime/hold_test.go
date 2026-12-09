@@ -471,6 +471,8 @@ func TestTakeoverHoldReleasesAtMaxWhenOptedIn(t *testing.T) {
 func TestTakeoverHoldReleaseTagIsTheProgramsOnly(t *testing.T) {
 	cfg := holdCfg
 	r := newHoldRig(t, &cfg)
+	r.stream(t, nil)
+	r.takeOver(t) // a standby refuses every write first (#1788)
 	tags := r.stby.Tags()
 	if err := tags.Write([]WriteOp{{Path: "Go", Value: true}})[0]; !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("an external write of the release tag: %v, want ErrReadOnly", err)

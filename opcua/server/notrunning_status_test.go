@@ -17,3 +17,11 @@ func TestFrontDoorStatusNotRunningIsInvalidState(t *testing.T) {
 		t.Fatalf("status = %v, want BadInvalidState", got)
 	}
 }
+
+// A write to a pair's new leader before its takeover (#1788) is the same
+// retryable state.
+func TestFrontDoorStatusTakeoverPendingIsInvalidState(t *testing.T) {
+	if got := frontDoorStatus(runtime.ErrTakeoverPending); got != ua.StatusBadInvalidState {
+		t.Fatalf("status = %v, want BadInvalidState", got)
+	}
+}

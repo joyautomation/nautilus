@@ -97,6 +97,8 @@ var ErrNotDelivered = fmt.Errorf("not read from the peer yet")
 // leadership has shown it. That scan takes the member's first value as its
 // baseline, so a press made now would be absorbed as the baseline and never
 // sent; the write is refused instead, and the press can be made again.
+// ErrTakeoverPending (write.go) wraps it: any write to a pair's new leader
+// before its takeover, refused and answered the same way (#1788).
 var ErrNotRunning = fmt.Errorf("not running yet, try again")
 
 // pushLeaf is one to: or both: leaf and its push state.

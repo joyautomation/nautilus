@@ -88,6 +88,11 @@ import "os"
 //   - hot_replay_unchecked: a hot takeover's precheck does not check the image's online edits together (#1661 PR3);
 //   - retain_records_half_group: a retain save or an image may record half of a group of online edits (#1661 PR3);
 //   - group_expr_binding_unchecked: a group ignores the expr: members that read a global instance by their program's block (#1661 PR3).
+//   - write_before_takeover: a pair's new leader takes client writes and forces before its takeover, whose retained load undoes them (#1788, write.go).
+//   - write_gate_ignores_term: the write gate takes a takeover of the last term for this one (a lease lost and regained between two scans) (#1788).
+//   - write_gate_ignores_lease: the write gate does not ask the coordinator, so a lease lost with no scan since leaves it open (#1788, Fable N1).
+//   - write_gate_per_op: the write gate is asked per item of a request, so a request can be half refused (#1788, Fable N4).
+//   - takeover_term_resampled: a takeover records the coordinator's term after its load, not the one it sampled before, so a term that moved during the load opens the write gate with no takeover for it (#1788, Fable N7).
 //   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
 //   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - inout_block_reported: a watch or Locals reports an in-out block pin (the caller's instance for a call, a placeholder between calls) as the callee's own state.

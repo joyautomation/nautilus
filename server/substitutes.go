@@ -119,6 +119,8 @@ func substituteStartRefusal(err error) (int, string) {
 		return http.StatusServiceUnavailable, err.Error()
 	case errors.Is(err, runtime.ErrSubstituteSuperseded):
 		return http.StatusConflict, err.Error() + ": re-read GET /api/substitutes and decide again"
+	case errors.Is(err, runtime.ErrNotRunning):
+		return http.StatusServiceUnavailable, err.Error() // a pair's takeover still to run (#1788)
 	}
 	return http.StatusBadRequest, err.Error()
 }
@@ -185,10 +187,12 @@ func (s *Server) refuseSubstitute(w http.ResponseWriter) bool {
 // saver to take its save; the store bounds the save itself.
 const substituteSaveWait = 10 * time.Second
 
-// refuseNotLeading answers 503 when this replica does not lead: a start,
-// stop or acknowledgement it took would be undone at its next takeover
-// (the shared store's set replaces its table). The request reaches a
-// standby only when no leader is known to forward it to.
+// refuseNotLeading answers 503 with Retry-After when this replica does not
+// lead, or leads but has not taken over in this term yet (a lease lost and
+// regained between two scans leaves Leading set, #1788): a start, stop or
+// acknowledgement it took would be undone at its takeover (the shared
+// store's set replaces its table). The request reaches a standby only when
+// no leader is known to forward it to.
 func (s *Server) refuseNotLeading(w http.ResponseWriter) bool {
 	if s.rt.Leading() {
 		if s.rt.Switching() != 0 {
@@ -196,8 +200,9 @@ func (s *Server) refuseNotLeading(w http.ResponseWriter) bool {
 			refuse(w, runtime.ErrSwitching.Error(), http.StatusServiceUnavailable)
 			return true
 		}
-		return false
+		return refuseSwitching(w, s.rt.TakenOver())
 	}
+	w.Header().Set("Retry-After", "1")
 	refuse(w, "no leader: this replica is standing by; retry once a leader is elected", http.StatusServiceUnavailable)
 	return true
 }
@@ -275,6 +280,9 @@ func (s *Server) handleSubstituteStart(w http.ResponseWriter, r *http.Request) {
 	e, err := s.rt.SubstituteSaved(ctx, rule.Tag, runtime.SubstituteRequest{Value: value, For: d, By: s.principal(r), AckOnStart: rule.AckOnStart, RequestID: req.RequestID})
 	if err != nil {
 		code, msg := substituteStartRefusal(err)
+		if errors.Is(err, runtime.ErrNotRunning) {
+			w.Header().Set("Retry-After", "1")
+		}
 		refuse(w, msg, code)
 		return
 	}
@@ -328,7 +336,12 @@ func (s *Server) handleSubstituteStop(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	e, ok, kept, serr := s.rt.RestoreSaved(ctx, id, s.principal(r))
 	if !ok {
-		refuse(w, noSubstitute(id), http.StatusNotFound)
+		// The runtime refuses a stop while the takeover is still to run
+		// (#1788): the gate may have closed since refuseNotLeading asked,
+		// and the substitute is still active, so not "it ended".
+		if !s.refuseNotLeading(w) {
+			refuse(w, noSubstitute(id), http.StatusNotFound)
+		}
 		return
 	}
 	logAction(r, "substitute: ended", "tag", e.Name, "id", e.ID, "kept", kept, "saveError", serr)
@@ -374,6 +387,9 @@ func (s *Server) handleSubstituteAck(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	acked, kept, serr := s.rt.AckSubstitutesSaved(ctx, req.IDs, s.principal(r))
 	if len(acked) == 0 {
+		if s.refuseNotLeading(w) {
+			return // the takeover still to run, as for a stop (#1788)
+		}
 		refuse(w, "nothing to acknowledge: those substitutes ended, were replaced, do not wait for an acknowledgement, or already have one", http.StatusConflict)
 		return
 	}

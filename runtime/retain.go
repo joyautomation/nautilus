@@ -137,6 +137,16 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 	r.leadMu.Lock()
 	defer r.leadMu.Unlock()
 	termed, _ := r.coord.(Termed)
+	// The term this tick decides on, sampled once: the edge's waits check
+	// it is still the coordinator's before taking over, and the takeover
+	// records it as the term it ran for (#1788). A term that moves during
+	// the takeover's own load then differs from what was recorded, and the
+	// next tick takes over again, so the write gate (write.go) never opens
+	// on a load done for an earlier leadership.
+	var term uint64
+	if termed != nil {
+		term = termed.Term()
+	}
 	// Every edge below that takes over or resumes (from standby, the same
 	// term resumed, or a new term this replica never saw the gate close
 	// for) waits for live inputs first (#626): the loop keeps ticking, and
@@ -149,22 +159,18 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		r.resetIntentSync()
 		r.flushReset()
 		r.handBackReset()
-	} else if !r.leading || termed != nil && termed.Term() != r.ledTerm {
+	} else if !r.leading || termed != nil && term != r.ledTerm {
 		// A takeover (not the same leadership resumed) first re-applies
 		// the kept I/O configuration (#706), so the inputs it then waits
 		// for come from the applied addresses and the first output goes
 		// to them (ioReady). The operator-intent log's catch-up
 		// (substitute_intent.go) runs alongside both, asked every tick, so
 		// the edge waits for the longer, not the sum.
-		resume := !r.leading && termed != nil && r.ledTerm != 0 && termed.Term() == r.ledTerm
+		resume := !r.leading && termed != nil && r.ledTerm != 0 && term == r.ledTerm
 		r.edge.saw(time.Now())
 		// A pair's takeover first flushes the newest state image into the
 		// retain store (#710 S1b), before anything below reads the store:
 		// ioReady keeps the store it reads for takeover's own load.
-		var term uint64
-		if termed != nil {
-			term = termed.Term()
-		}
 		if mutRuntime("stream_flush_after_io_read") {
 			// the store read for this edge first, the flush after it
 			if !resume && !r.ioReady() {
@@ -204,7 +210,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		}
 	}
 	switch {
-	case lead && !r.leading && termed != nil && r.ledTerm != 0 && termed.Term() == r.ledTerm:
+	case lead && !r.leading && termed != nil && r.ledTerm != 0 && term == r.ledTerm:
 		// The same leadership, resumed: this replica closed its gate (its
 		// scans stalled) and opens it again on a lease nobody else held in
 		// between. Nothing to reload and nothing stale to discard, so no
@@ -219,7 +225,7 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		// before it cannot set fresh either.
 		r.leading = true
 		r.publishLead()
-	case lead && (!r.leading || termed != nil && termed.Term() != r.ledTerm):
+	case lead && (!r.leading || termed != nil && term != r.ledTerm):
 		// Leadership from standby, or a new term this replica never saw
 		// the gate close for (lost and regained between two scans): another
 		// replica may have led meanwhile.
@@ -239,7 +245,13 @@ func (r *Runtime) gateEdge() (bool, uint64) {
 		r.handBackReset()
 		r.leading = true
 		if termed != nil {
-			r.ledTerm = termed.Term()
+			// The term sampled before the waits, not the coordinator's now:
+			// one that moved during the load above is a leadership this
+			// takeover did not run for.
+			r.ledTerm = term
+			if mutRuntime("takeover_term_resampled") {
+				r.ledTerm = termed.Term()
+			}
 		}
 		r.publishLead()
 	case !lead:
