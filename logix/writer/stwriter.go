@@ -478,6 +478,10 @@ func (w *stWriter) expr(e st.Expression) string {
 		return "0"
 	case *st.TimeLit:
 		ms, ok := parseTime("T#" + v.Raw)
+		if why := timeWhy("T#" + v.Raw); why != "" {
+			w.diag(ruleInit, w.line, "%s", why)
+			return "0"
+		}
 		if !ok {
 			w.diag(ruleInit, w.line, "T#%s is not a TIME literal the writer reads; write T#10S, T#1h30m or T#500ms", v.Raw)
 			return "0"

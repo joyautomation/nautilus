@@ -777,6 +777,10 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 	if st == "COUNTER" {
 		want = "an integer literal or a SINT/INT/DINT variable"
 	}
+	if why := timeWhy(val); st == "TIMER" && why != "" {
+		c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset: %s", e.Inst, e.Type, why)
+		return false
+	}
 	c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %q must be %s", e.Inst, e.Type, val, want)
 	return false
 }

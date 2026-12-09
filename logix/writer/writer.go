@@ -47,6 +47,7 @@ package writer
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -718,6 +719,10 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		if v.Init != "" {
 			var ok bool
 			if ms, ok = parseTime(v.Init); !ok {
+				if why := timeWhy(v.Init); why != "" {
+					lw.diag(ruleInit, v.Line, "", "%s: %s", v.Name, why)
+					return
+				}
 				lw.diag(ruleInit, v.Line, "", "%s: initial value %q is not a TIME literal (T#10S, T#1h30m, T#500ms)", v.Name, v.Init)
 				return
 			}
@@ -897,49 +902,55 @@ func (lw *lowered) genTag(name string, line int, rung string) {
 // ── literals ────────────────────────────────────────────────────────────────
 
 var (
-	timeUnitRe = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(ms|s|m|h|d)`)
-	numRe      = regexp.MustCompile(`^-?\d+(\.\d+)?([eE][-+]?\d+)?$`)
+	numRe = regexp.MustCompile(`^-?\d+(\.\d+)?([eE][-+]?\d+)?$`)
 )
 
-// parseTime reads an IEC TIME literal (T#10S, TIME#1h30m, T#500ms, T#1.5s)
-// as whole milliseconds.
-func parseTime(s string) (int64, bool) {
+// timeLiteral reads an IEC TIME literal (T#10S, TIME#1h30m, T#500ms,
+// T#1.5s; LT# and LTIME# alike, as nautilus holds an LTIME as a TIME) as
+// whole milliseconds, exactly, with nautilus's own reader
+// (ir.ParseDurationWhole, #1811). isTime is whether s has a time prefix
+// at all; why says why one is refused, as a phrase ("finer than the
+// millisecond a TIME holds"): finer than a millisecond, not a duration,
+// or beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8
+// days either way).
+func timeLiteral(s string) (ms int64, isTime bool, why string) {
 	s = strings.TrimSpace(s)
-	u := strings.ToUpper(s)
-	switch {
-	case strings.HasPrefix(u, "TIME#"):
-		s = s[5:]
-	case strings.HasPrefix(u, "T#"):
-		s = s[2:]
+	pre, payload, ok := strings.Cut(s, "#")
+	switch strings.ToUpper(pre) {
+	case "T", "TIME", "LT", "LTIME":
 	default:
-		return 0, false
+		return 0, false, ""
 	}
-	s = strings.ReplaceAll(s, "_", "")
-	if s == "" {
-		return 0, false
+	if !ok || payload == "" {
+		return 0, true, "not a duration"
 	}
-	var ms float64
-	for s != "" {
-		m := timeUnitRe.FindStringSubmatch(s)
-		if m == nil {
-			return 0, false
-		}
-		n, _ := strconv.ParseFloat(m[1], 64)
-		switch strings.ToLower(m[2]) {
-		case "ms":
-			ms += n
-		case "s":
-			ms += n * 1000
-		case "m":
-			ms += n * 60000
-		case "h":
-			ms += n * 3600000
-		case "d":
-			ms += n * 86400000
-		}
-		s = s[len(m[0]):]
+	if strings.Trim(strings.ReplaceAll(payload, "_", ""), "0123456789") == "" {
+		return 0, true, "without a unit: write T#" + payload + "ms"
 	}
-	return int64(ms + 0.5), true
+	ms, err := ir.ParseDurationWhole(payload)
+	if err != nil {
+		return 0, true, err.Error()
+	}
+	if ms < math.MinInt32 || ms > math.MaxInt32 {
+		return 0, true, "beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days either way)"
+	}
+	return ms, true, ""
+}
+
+// parseTime is timeLiteral for a caller that refuses what it does not
+// read: ok only for a time literal Logix holds exactly.
+func parseTime(s string) (int64, bool) {
+	ms, isTime, why := timeLiteral(s)
+	return ms, isTime && why == ""
+}
+
+// timeWhy says why a time literal is refused, as a sentence, or ""
+// (not one, or one Logix holds).
+func timeWhy(s string) string {
+	if _, _, why := timeLiteral(s); why != "" {
+		return "the time literal " + strings.TrimSpace(s) + " is " + why
+	}
+	return ""
 }
 
 // literal renders a nautilus initializer in the spelling the Logix tag's

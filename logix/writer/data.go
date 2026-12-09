@@ -47,6 +47,9 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 			if ms, ok := parseTime(t); ok {
 				return msText(ms), "" // TIME is DINT milliseconds
 			}
+			if _, _, why := timeLiteral(t); why != "" {
+				return "", "the literal " + t + " (" + why + ")"
+			}
 			i := strings.Index(t, "#")
 			switch strings.ToUpper(t[:i]) {
 			case "16", "2", "8":
