@@ -149,6 +149,9 @@ func (p *Program) SFC() (SFCInfo, error) {
 func (p *Program) SetStep(step string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.notTakenOver(); err != nil {
+		return "", err // the takeover resets the frames (#1788)
+	}
 	if err := p.switchingLocked(); err != nil {
 		return "", err
 	}
@@ -178,6 +181,9 @@ func (p *Program) SetStep(step string) (string, error) {
 func (p *Program) FireTransition(id string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.notTakenOver(); err != nil {
+		return "", err // the takeover resets the frames (#1788)
+	}
 	if err := p.switchingLocked(); err != nil {
 		return "", err
 	}

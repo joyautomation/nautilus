@@ -45,6 +45,11 @@ type Program struct {
 	// runtime runs): an online edit is refused while a planned switchover
 	// is under way (ErrSwitching), read under mu.
 	switching *atomic.Bool
+	// takenOver is its runtime's pair write gate (Tags.takenOver, #1788):
+	// an online edit, a rollback or an SFC command before the takeover of
+	// this term would be undone by it (it replays the store's programs and
+	// resets the frames). Nil without a coordinator.
+	takenOver func() error
 
 	// bootSource is what Compile was first given — the program the deployed
 	// binary embeds. A running source that differs is an online edit in
@@ -276,6 +281,16 @@ func (p *Program) compileExprs(src string, opts st.LowerOpts) (*exprStage, error
 	return s, nil
 }
 
+// notTakenOver is the pair's write gate (takenOver): ErrTakeoverPending
+// before this runtime's takeover for the current term, nil without a
+// coordinator. It reads atomics only; any lock may be held.
+func (p *Program) notTakenOver() error {
+	if p.takenOver == nil {
+		return nil
+	}
+	return p.takenOver()
+}
+
 // switchingLocked is ErrSwitching while its runtime switches over (an
 // online edit then would miss the final image), else nil. Under p.mu.
 func (p *Program) switchingLocked() error {
@@ -290,6 +305,9 @@ func (p *Program) switchingLocked() error {
 // runtime it is a group of one (Runtime.SwapWarmGroup): the global block
 // instance rules are checked against the other programs as they run.
 func (p *Program) Swap(src string) error {
+	if err := p.notTakenOver(); err != nil {
+		return err
+	}
 	if p.group != nil {
 		_, err := p.group(src, false, false)
 		return err
@@ -458,6 +476,9 @@ type SwapReport struct {
 // when no other program binds that instance, and the report names the
 // instance in InstanceResets.
 func (p *Program) SwapWarm(src string) (SwapReport, error) {
+	if err := p.notTakenOver(); err != nil {
+		return SwapReport{}, err
+	}
 	if p.group != nil {
 		return p.group(src, true, false)
 	}
@@ -509,6 +530,9 @@ func (p *Program) PreviewWarm(src string) (SwapReport, error) {
 // last SwapWarm — a one-step, stateful undo. It errors when there is
 // nothing to roll back to.
 func (p *Program) Rollback() (SwapReport, error) {
+	if err := p.notTakenOver(); err != nil {
+		return SwapReport{}, err
+	}
 	unlock := p.lockSwaps()
 	defer unlock()
 	p.mu.Lock()

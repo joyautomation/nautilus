@@ -852,6 +852,7 @@ func New(o Options) (*Runtime, error) {
 	}
 	for _, np := range r.namedPrograms() {
 		np.prog.switching = &tags.switching // online edits refused while switching (switch.go)
+		np.prog.takenOver = tags.takenOver  // and before a pair's takeover (#1788)
 	}
 	r.mono = monoFor(o.Clock)
 	if a, ok := o.Driver.(nio.OutputsRequester); ok {

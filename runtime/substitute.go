@@ -417,7 +417,12 @@ func (r *Runtime) substitute(addr string, req SubstituteRequest) (Substitution, 
 	var replaced *subEntry
 	var err error
 	if req.ID == 0 {
-		err = r.tags.switchingLocked() // under the store's lock, as BeginSwitch sets it (Fable S5)
+		// A start before this leadership's takeover (a lease lost and
+		// regained between two scans leaves fresh set) would be replaced
+		// by the table the takeover loads (#1788).
+		if err = r.tags.notTakenOverLocked(); err == nil {
+			err = r.tags.switchingLocked() // under the store's lock, as BeginSwitch sets it (Fable S5)
+		}
 	}
 	if err == nil {
 		s, replaced, err = r.tags.substituteLocked(addr, req.Value, e)
@@ -454,9 +459,9 @@ func (r *Runtime) Restore(id uint64, by string) (Substitution, bool) {
 	r.subMu.Lock()
 	defer r.subMu.Unlock()
 	r.tags.mu.Lock()
-	if r.tags.switchingLocked() != nil {
+	if r.tags.switchingLocked() != nil || r.tags.notTakenOverLocked() != nil {
 		r.tags.mu.Unlock()
-		return Substitution{}, false // a planned switchover is under way (ErrSwitching)
+		return Substitution{}, false // a planned switchover (ErrSwitching), or the takeover still to run (#1788)
 	}
 	s, ok := r.tags.unsubstituteLocked(id)
 	r.tags.mu.Unlock()

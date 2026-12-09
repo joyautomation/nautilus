@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/retain"
@@ -32,6 +33,21 @@ func TestAWriteBeforeTheTakeoverIsRefusedNotUndone(t *testing.T) {
 	}
 	if out := rt.Tags().WriteSet([]WriteOp{{Path: "SP", Value: 44.0}}, "test", false); !errors.Is(out[0].Err, ErrNotRunning) {
 		t.Errorf("a parameter set before the takeover: %+v, want ErrNotRunning", out[0])
+	}
+	// An online edit too: the takeover replays the store's programs and
+	// resets the frames.
+	edited := strings.Replace(counterProgram, "n := n + 1;", "n := n + 10;", 1)
+	if _, err := rt.Program().SwapWarm(edited); !errors.Is(err, ErrTakeoverPending) {
+		t.Errorf("an online edit before the takeover: %v, want ErrTakeoverPending", err)
+	}
+	if _, err := rt.SwapWarmGroup(map[string]string{MainTaskName: edited}); !errors.Is(err, ErrTakeoverPending) {
+		t.Errorf("an activation before the takeover: %v, want ErrTakeoverPending", err)
+	}
+	if _, err := rt.Program().Rollback(); !errors.Is(err, ErrTakeoverPending) {
+		t.Errorf("a rollback before the takeover: %v, want ErrTakeoverPending", err)
+	}
+	if _, err := rt.Program().PreviewWarm(edited); err != nil {
+		t.Errorf("a preview (it changes nothing) before the takeover: %v", err)
 	}
 
 	rt.Scan() // the takeover: SP is the store's

@@ -119,6 +119,8 @@ func substituteStartRefusal(err error) (int, string) {
 		return http.StatusServiceUnavailable, err.Error()
 	case errors.Is(err, runtime.ErrSubstituteSuperseded):
 		return http.StatusConflict, err.Error() + ": re-read GET /api/substitutes and decide again"
+	case errors.Is(err, runtime.ErrNotRunning):
+		return http.StatusServiceUnavailable, err.Error() // a pair's takeover still to run (#1788)
 	}
 	return http.StatusBadRequest, err.Error()
 }
@@ -275,6 +277,9 @@ func (s *Server) handleSubstituteStart(w http.ResponseWriter, r *http.Request) {
 	e, err := s.rt.SubstituteSaved(ctx, rule.Tag, runtime.SubstituteRequest{Value: value, For: d, By: s.principal(r), AckOnStart: rule.AckOnStart, RequestID: req.RequestID})
 	if err != nil {
 		code, msg := substituteStartRefusal(err)
+		if errors.Is(err, runtime.ErrNotRunning) {
+			w.Header().Set("Retry-After", "1")
+		}
 		refuse(w, msg, code)
 		return
 	}

@@ -46,6 +46,7 @@ func clientDo(t *testing.T, newReq func() (*http.Request, error)) (int, string) 
 		if res.StatusCode != http.StatusServiceUnavailable || herr != nil || time.Now().After(deadline) {
 			return res.StatusCode, string(b)
 		}
+		t.Logf("%s %s: 503 Retry-After %d (%s): trying again", req.Method, req.URL.Path, after, strings.TrimSpace(string(b)))
 		time.Sleep(time.Duration(after) * time.Second) // as the server asked
 	}
 }
