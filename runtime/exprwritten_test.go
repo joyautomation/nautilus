@@ -279,6 +279,7 @@ func TestWrittenAllocatesNothing(t *testing.T) {
 		p := newDriveRig(t, def)
 		p.d.set("D1.Speed", 1.0)
 		p.d.set("D1.PowerOn", true)
+		p.r.Scan() // the takeover: a pair takes no write before it (#1788)
 		write(t, p.r, "Go", true)
 		p.r.Scan()
 		p.r.Scan()
