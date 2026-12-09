@@ -118,7 +118,9 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        what is running, edits that, and with
                                        --finalize sends it back and assembles.
   naut logix download <proj.ACD>   Download a project to a controller.
-                                       STOPS it and resets tags; needs --yes --confirm <name>.
+                                       STOPS it and resets tags; needs --yes --confirm <name>
+                                       and --project <dir> whose target.logix names the
+                                       controller and says downloads: allowed.
   naut logix mode [--yes run|program] (<project-dir> | --comm-path <p>)
                                        Read the controller's mode, or
                                        change it (--yes: Program stops the

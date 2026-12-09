@@ -435,7 +435,7 @@ func TestDeployStreamStartStateRefusal(t *testing.T) {
 // An FBD refusal a download would not clear does not.
 func TestDeployErrorFBDNeedsDownloadOffersADownload(t *testing.T) {
 	code, msg := deployError(&deploy.NeedsDownloadError{FBD: true, RoutineMissing: true})
-	if code != 422 || !strings.Contains(msg, "--download --yes") || strings.Contains(msg, "not in the Logix subset") {
+	if code != 422 || !strings.Contains(msg, "Download Project to Logix Controller") || strings.Contains(msg, "not in the Logix subset") {
 		t.Errorf("FBD: %d %q", code, msg)
 	}
 	if code, msg := deployError(&deploy.FBDRefusedError{Reasons: []string{"x"}}); code != 422 || strings.Contains(msg, "download") {

@@ -189,6 +189,35 @@ func TestFBDDownloadKeepsValuesAndChangesTheStatedSetting(t *testing.T) {
 	}
 }
 
+// An FBD download confirmed by flags passes the same gate as a ladder
+// one (#1758): refused, nothing written, unless target.logix.downloads
+// allows it; allowed, the loud line goes out just before the download.
+func TestFBDDownloadConfirmedByFlags(t *testing.T) {
+	for _, by := range []FlagDownloads{ByFlagsRefused, ByFlagsAllowed} {
+		f, c := newFakeAgent(t, fbdLive(t, fbdSrc))
+		f.fbdOverwrite = true
+		var lines []string
+		rep, err := Run(context.Background(), fbdPT2to5, Options{Client: c, Target: fbdTarget(), Mode: Download, ProgramMode: true, Confirm: "Plant", ByFlags: by,
+			Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }})
+		all := strings.Join(lines, "\n")
+		loud := strings.Contains(all, "DOWNLOAD CONFIRMED BY FLAGS of Plant at ")
+		var fr *FlagDownloadsRefusedError
+		switch by {
+		case ByFlagsRefused:
+			if !errors.As(err, &fr) || loud || len(writes(f)) > 0 {
+				t.Errorf("refused: err %v, loud %v, writes %v", err, loud, writes(f))
+			}
+		case ByFlagsAllowed:
+			if err != nil || !rep.Verified || !loud {
+				t.Errorf("allowed: err %v, loud %v\n%s", err, loud, all)
+			}
+		}
+		if !strings.Contains(all, "downloads confirmed by flags: ") {
+			t.Errorf("%v: the plan does not say which way the setting is:\n%s", by, all)
+		}
+	}
+}
+
 func l5kOfTag(t *testing.T, doc []byte, scope, name string) string {
 	t.Helper()
 	m, err := l5kOf(doc)

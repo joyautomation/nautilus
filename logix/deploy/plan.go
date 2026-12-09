@@ -102,6 +102,11 @@ type DownloadPlan struct {
 	// signal, or its first read failed): the person reads it before
 	// typing the name.
 	Unchecked string `json:"unchecked,omitempty"`
+	// ByFlags is Options.ByFlags: the plan of a download confirmed by
+	// flags says what target.logix.downloads allows. Not in the token: it
+	// is the caller's, never the controller's, and the download reads it
+	// again (confirm).
+	ByFlags FlagDownloads `json:"-"`
 	// checkedToken is the token this plan would have with its change
 	// counters checked, when they are not: a confirmed token that matches
 	// it was made checked, and confirm says so.
@@ -202,6 +207,12 @@ func (p *DownloadPlan) Lines() []string {
 			add("    %s", d)
 		}
 	}
+	switch p.ByFlags {
+	case ByFlagsAllowed:
+		add("  downloads confirmed by flags: allowed (target.logix.downloads)")
+	case ByFlagsRefused:
+		add("  downloads confirmed by flags: refused (target.logix.downloads)")
+	}
 	switch {
 	case p.Empty:
 	case p.Unchecked != "":
@@ -242,14 +253,58 @@ func (e *ModulesRemovedError) Error() string {
 	return fmt.Sprintf("the download would REMOVE %d I/O module(s) the controller has, because the project does not list them: %s. Nothing sent: list them in target.logix.hardware, or pass --remove-modules when you mean it", len(e.Modules), strings.Join(e.Modules, "; "))
 }
 
+// FlagDownloads is Options.ByFlags: whether a download is confirmed by
+// flags, and if so what target.logix.downloads says.
+type FlagDownloads int
+
+const (
+	// Typed: the confirmation is a name a person typed at a prompt (the
+	// editor). The zero value.
+	Typed FlagDownloads = iota
+	// ByFlagsRefused: confirmed by flags, and target.logix.downloads is
+	// refused or absent.
+	ByFlagsRefused
+	// ByFlagsAllowed: confirmed by flags, and target.logix.downloads is
+	// allowed.
+	ByFlagsAllowed
+)
+
+// FlagDownloadsRefusedError refuses a download confirmed by flags to a
+// target whose target.logix.downloads is not allowed. The plan was
+// printed; nothing was sent.
+type FlagDownloadsRefusedError struct{ Controller, CommPath string }
+
+func (e *FlagDownloadsRefusedError) Error() string {
+	return fmt.Sprintf("refusing a download confirmed by flags of %s at %s: target.logix.downloads is not allowed (the default is refused); nothing sent. "+
+		"To let a script or pipeline download to this controller, set target.logix.downloads: allowed in the project's manifest; every other check still applies", e.Controller, e.CommPath)
+}
+
+// confirmed is confirm, and the loud line a download confirmed by flags
+// goes with once it is: the last thing before anything is sent.
+func (p *DownloadPlan) confirmed(o Options, logf func(string, ...any)) error {
+	if err := p.confirm(o); err != nil {
+		return err
+	}
+	if o.ByFlags == ByFlagsAllowed {
+		logf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s (target.logix.downloads: allowed)", p.Confirmation(), p.CommPath)
+	}
+	return nil
+}
+
 // ConfirmError refuses a download whose typed confirmation is missing or
 // is not the controller's name.
 type ConfirmError struct {
 	Want, Got string
 	Mode      string
+	// ByFlags: the download is confirmed by flags, which always need the
+	// name, whatever the controller's mode.
+	ByFlags bool
 }
 
 func (e *ConfirmError) Error() string {
+	if e.Got == "" && e.ByFlags {
+		return fmt.Sprintf("a download confirmed by flags needs the controller's name typed: --confirm %s; nothing sent", e.Want)
+	}
 	if e.Got == "" {
 		return fmt.Sprintf("the controller is in %s mode, and a download stops it: type its name to confirm (--confirm %s); nothing sent", e.Mode, e.Want)
 	}
@@ -367,7 +422,7 @@ func makePlan(in planInput) *DownloadPlan {
 		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
 		Serial: in.serial, SerialNote: in.note,
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, RunAfter: in.o.RunAfter,
-		Values: in.values,
+		Values: in.values, ByFlags: in.o.ByFlags,
 	}
 	if g := in.gen.Controller; g != nil {
 		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType
@@ -577,7 +632,14 @@ func (p *DownloadPlan) check(o Options) error {
 // does not match.
 func (p *DownloadPlan) confirm(o Options) error {
 	want := p.Confirmation()
+	switch o.ByFlags {
+	case Typed, ByFlagsAllowed:
+	default: // ByFlagsRefused, and any value this switch does not know
+		return &FlagDownloadsRefusedError{Controller: want, CommPath: p.CommPath}
+	}
 	switch {
+	case o.Confirm == "" && o.ByFlags == ByFlagsAllowed:
+		return &ConfirmError{Want: want, ByFlags: true}
 	case o.Confirm != "" && o.Confirm != want:
 		return &ConfirmError{Want: want, Got: o.Confirm}
 	case o.Confirm == "" && o.ProgramMode && (inRun(p.Mode) || p.Mode == "") && !p.Empty:

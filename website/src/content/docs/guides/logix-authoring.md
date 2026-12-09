@@ -495,6 +495,7 @@ naut logix deploy --online    # ...and online-edit the running program
 naut logix deploy --download  # ...the download's plan: nothing sent
 naut logix deploy --download --yes --program-mode --confirm <controller> --plan <token>
                               # ...and download it: stops the controller
+                              #    (needs target.logix.downloads: allowed)
 naut test --target logix      # the same scenarios on the controller, real time
 naut logix serve --project .  # live values, set-value, online edit and download in VS Code
 ```
@@ -545,10 +546,10 @@ and build it, and then:
   once and fire what it drives.
 - with `--download` alone, prints the download's **plan** and sends
   nothing (below);
-- with `--download --yes`, downloads the project. **That stops the
-  controller.** The controller must be in Program mode already, or pass
-  `--program-mode`; a controller in Run also needs its name typed,
-  `--confirm <controller>`. Tag values are kept (below); `--reset-values`
+- with `--download --yes --confirm <controller>`, downloads the project,
+  if the manifest allows a download confirmed by flags (below). **That
+  stops the controller.** The controller must be in Program mode already,
+  or pass `--program-mode`. Tag values are kept (below); `--reset-values`
   starts every tag at the project's value instead.
 
 ### The download's plan and confirmation
@@ -566,6 +567,7 @@ DOWNLOAD to DemoLine at AB_ETH-1\192.0.2.21 (plan 2ba33c647617e1b0)
   I/O modules: none besides the controller's own
   tag values: 1 kept from the controller
   logic: 78 difference(s) from what the controller runs
+  downloads confirmed by flags: refused (target.logix.downloads)
   checked again when the download starts, not after its build: an online edit made on the controller in that minute or so is replaced by the download
 ```
 
@@ -609,8 +611,45 @@ Before anything is sent, a download is also refused when:
   the agent has a `LOGIXD_COMM_ALLOW`, the whole path in it. (Proven on
   an Echo controller's own backplane slot so far; a separate bridge module
   and `A\<address>` hops are not yet proven on hardware);
-- the confirmation is not the controller's name, or a controller in Run
-  (or one whose mode cannot be read) has none.
+- the confirmation is not the controller's name, or there is none: a
+  download confirmed by flags always needs it (in the editor, where you
+  type the name, a controller already stopped needs none).
+
+### Downloads confirmed by flags
+
+`--yes --confirm <controller>` is a download confirmed by flags: a
+script, a pipeline or a recalled shell command can type it, and nobody
+has to read the plan first. So it goes only to a controller whose
+project allows it, in a line someone reviews:
+
+```yaml
+target:
+  logix:
+    controller: DemoLine
+    comm-path: AB_ETH-1\10.0.0.5\Backplane\0
+    downloads: allowed          # default: refused
+```
+
+Without it (or with `downloads: refused`), the download prints its plan
+and is refused, with nothing sent and exit status 4. Allowed changes
+nothing else: the name is still needed, and every check above still
+applies. A `--comm-path` that is not `target.logix.comm-path` is refused
+too, also with exit status 4, because the opt-in covers the controller
+the manifest names and no other. Just before anything is sent, the
+download prints
+
+```text
+DOWNLOAD CONFIRMED BY FLAGS of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0 (target.logix.downloads: allowed)
+```
+
+and the plan always says which way the setting is. `naut check` refuses
+any other value. A download from the editor (`naut logix serve`), where
+you type the controller's name, does not read the setting.
+
+**Breaking (#1758):** a scripted `naut logix deploy --download --yes` or
+`naut logix download` that ran before is now refused until its project
+says `target.logix.downloads: allowed`. A download confirmed by flags
+also needs `--confirm` now, even for a controller already in Program mode.
 
 `--program-mode` puts the controller in Program mode as a step of its
 own, and reads the mode back. A controller that stays in Run (its
@@ -663,9 +702,14 @@ place in the tag's packed data is not known (a `BOOL` pin's, an Add-On
 Instruction's parameter: keep the controller's value in the source).
 
 `naut logix download <project.ACD>`, which sends a Logix Designer project
-as it is, needs `--yes --confirm <controller>` too: the name is checked
-against the controller (uploaded first) and the project before anything
-is sent, and a project for another controller or processor is refused.
+as it is, needs `--yes --confirm <controller>` too, and
+`--project <dir>`: a project whose `target.logix` names the controller
+(`controller:` is the ACD's name, `comm-path:` is where it goes; a
+`--comm-path` is refused when it is not the target's) and says
+`downloads: allowed`. Without one it is refused, nothing sent, exit
+status 4. The name is checked against the controller (uploaded first) and
+the project before anything is sent, and a project for another controller
+or processor is refused.
 A download call that fails is **OUTCOME UNKNOWN**: the controller may hold
 part of the project and be stopped in Program mode, so check what it runs
 before anything else. Only the SDK's refusal of a plain download to a

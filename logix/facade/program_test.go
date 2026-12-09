@@ -111,7 +111,7 @@ func TestProgramPlaneRefusals(t *testing.T) {
 		code int
 		want string
 	}{
-		{"needs download", &deploy.NeedsDownloadError{Diffs: []string{"tag X: only on the second side"}}, 422, "naut logix deploy --download --yes"},
+		{"needs download", &deploy.NeedsDownloadError{Diffs: []string{"tag X: only on the second side"}}, 422, "`naut logix deploy --download` for its plan"},
 		{"outside subset", &deploy.DiagError{Diags: []lw.Diag{{Rule: "logix/fb", Line: 4, Message: "tp:TP: not in the Logix v1 subset"}}}, 422, "tp:TP"},
 		{"verify failed", &deploy.VerifyError{Diffs: []string{"routine MainProgram/MainRoutine rung 0:"}}, 502, "verification failed"},
 		{"agent down", errors.New("logixd: unreachable"), 502, "unreachable"},

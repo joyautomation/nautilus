@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -285,6 +286,58 @@ func TestDownloadNeedsTheControllersNameTyped(t *testing.T) {
 		}
 		if w := writes(f); len(w) > 0 {
 			t.Errorf("%s: wrote %v", tc.name, w)
+		}
+	}
+}
+
+// A download confirmed by flags (#1758): refused, nothing written, once
+// the plan is logged, unless target.logix.downloads allows it; allowed, it
+// always needs the name, whatever the mode, and goes with a loud line
+// just before anything is sent. A typed confirmation (the editor) is as
+// it was: TestDownloadNeedsTheControllersNameTyped.
+func TestDownloadConfirmedByFlags(t *testing.T) {
+	src := keepSource(t)
+	for _, tc := range []struct {
+		name, mode, confirm string
+		by                  FlagDownloads
+		programMode         bool
+		want                string // "" goes
+	}{
+		{"refused, named", "Program", "DemoLine", ByFlagsRefused, false, "target.logix.downloads is not allowed"},
+		{"refused, in Run", "Run", "DemoLine", ByFlagsRefused, true, "target.logix.downloads is not allowed"},
+		{"a value the gate does not know", "Program", "DemoLine", FlagDownloads(7), false, "target.logix.downloads is not allowed"},
+		{"allowed, program, no name", "Program", "", ByFlagsAllowed, false, "needs the controller's name typed: --confirm DemoLine"},
+		{"allowed, wrong name", "Program", "demoline", ByFlagsAllowed, false, "is not the controller's name"},
+		{"allowed, program, named", "Program", "DemoLine", ByFlagsAllowed, false, ""},
+		{"allowed, run, named", "Run", "DemoLine", ByFlagsAllowed, true, ""},
+	} {
+		f, c := newFakeAgent(t, running(t))
+		f.mode = tc.mode
+		var log []string
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ProgramMode: tc.programMode, Confirm: tc.confirm, ByFlags: tc.by,
+			Log: func(format string, a ...any) { log = append(log, fmt.Sprintf(format, a...)) }})
+		all := strings.Join(log, "\n")
+		loud := strings.Contains(all, "DOWNLOAD CONFIRMED BY FLAGS of DemoLine at ")
+		if !strings.Contains(all, "DOWNLOAD to DemoLine at ") {
+			t.Errorf("%s: the plan was not logged:\n%s", tc.name, all)
+		}
+		if tc.want == "" {
+			if err != nil || !rep.Verified {
+				t.Errorf("%s: err = %v", tc.name, err)
+			}
+			if !loud || !strings.Contains(all, "downloads confirmed by flags: allowed (target.logix.downloads)") {
+				t.Errorf("%s: no loud line or plan line:\n%s", tc.name, all)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+		if w := writes(f); len(w) > 0 {
+			t.Errorf("%s: wrote %v", tc.name, w)
+		}
+		if loud {
+			t.Errorf("%s: the loud line went out for a refused download:\n%s", tc.name, all)
 		}
 	}
 }

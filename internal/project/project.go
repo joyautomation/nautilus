@@ -375,6 +375,25 @@ type LogixTarget struct {
 	// program of its own: testing, verification and metrics logic that
 	// never touches the user's routine.
 	Side *LogixSide `yaml:"side"`
+	// Downloads says whether a download confirmed by flags (`naut logix
+	// deploy --download --yes --confirm NAME`, a script or a pipeline, not
+	// a name a person types at a prompt) may go to this controller:
+	// "allowed", or "refused", the default. Allowed never weakens the
+	// download's own checks. Read it with DownloadsAllowed.
+	Downloads string `yaml:"downloads"`
+}
+
+// DownloadsAllowed says whether target.logix.downloads lets a download
+// confirmed by flags go to this controller. Only "allowed" does; absent
+// and "refused" do not, and any other value is an error, never allowed.
+func (t *LogixTarget) DownloadsAllowed() (bool, error) {
+	switch t.Downloads {
+	case "allowed":
+		return true, nil
+	case "", "refused":
+		return false, nil
+	}
+	return false, fmt.Errorf("target.logix.downloads: %q is neither allowed nor refused (the default)", t.Downloads)
 }
 
 // LogixScoped is one target.logix.controller-scoped entry: a program

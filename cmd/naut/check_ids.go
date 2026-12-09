@@ -49,6 +49,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"logix/check-disable-unknown", ""},
 	{"logix/check-failed", ""},
 	{"logix/controller-scoped-undeclared", ""},
+	{"logix/downloads", "set target.logix.downloads to allowed or refused (the default)"},
 	{"logix/language-unsupported", "write the program in ST, ladder or FBD"},
 	{"manifest/first-task-name", "drop the name: key on the first task"},
 	{"manifest/load", ""},
