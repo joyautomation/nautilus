@@ -231,6 +231,7 @@ func TestNestedCallsRefused(t *testing.T) {
 		{"MAX of INT and UINT (DINT in nautilus)", "d := " + nestF(7, "MAX", "MAX(l, ui)", ", l") + ";", mixed},
 		{"MIN of UINT and INT", "d := " + nestF(7, "MIN", "MIN(ui, l)", ", ui") + ";", mixed},
 		{"MAX of an INT and a literal past it", "d := " + nestF(8, "MAX", "l", ", 40000") + ";", mixed},
+		{"MAX of an INT and a literal one past it (32767 is written)", "d := " + nestF(8, "MAX", "l", ", 32768") + ";", mixed},
 		{"SEL of INT and UINT", "d := MAX(l, " + nestF(6, "MAX", "SEL(Go, l, ui)", ", l") + ");", mixed},
 		{"LIMIT of INT and UINT", "d := MAX(l, " + nestF(6, "MAX", "LIMIT(l, ui, l)", ", l") + ");", mixed},
 		{"MAX of REAL and DINT (LREAL in nautilus)", "lx := " + nestF(8, "MAX", "MAX(x, d)", ", x") + ";", mixed},

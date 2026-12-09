@@ -501,24 +501,23 @@ func TestWarningsPointAtTheDiagramLine(t *testing.T) {
 	}
 }
 
-// TestReviewFixes: a long bitwise chain types in linear time (and is
-// refused: each AND of INTs is two conversions deeper, past TIA's 7 from
-// the fourth, #1374); a REAL division's INT operand inside a wide
-// comparison converts once; a bit string compared with an integer
-// compares 64-bit values, as nautilus does; MIN/MAX/LIMIT of bit strings
-// are a gap.
+// TestReviewFixes: a long bitwise chain types in linear time, and is
+// written converted once each way, so it stays inside TIA's 7 nested
+// calls at any length (#1374), with its grouping kept; a REAL division's
+// INT operand inside a wide comparison converts once; a bit string
+// compared with an integer compares 64-bit values, as nautilus does;
+// MIN/MAX/LIMIT of bit strings are a gap.
 func TestReviewFixes(t *testing.T) {
 	chain := "a" + strings.Repeat(" AND b", 40)
 	start := time.Now()
-	_, diags, _ := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR a, b : INT; END_VAR\na := " + chain + ";\nEND_PROGRAM\n"}}})
+	scl, _ := write(t, "PROGRAM P\nVAR a, b : INT; END_VAR\na := "+chain+";\nEND_PROGRAM\n")
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("a chain of 41 ANDs took %s", d)
 	}
-	if len(diags) != 1 || diags[0].Line != 3 || !strings.Contains(diags[0].Message, "nested more than 7 deep") {
-		t.Errorf("a chain of 41 ANDs: %v", diags)
-	}
-	scl, _ := write(t, "PROGRAM P\nVAR a, b : INT; END_VAR\na := a AND b AND b AND b;\nEND_PROGRAM\n")
-	wantLines(t, scl, "#a := WORD_TO_INT(INT_TO_WORD(WORD_TO_INT(INT_TO_WORD(WORD_TO_INT(INT_TO_WORD(#a) AND INT_TO_WORD(#b))) AND INT_TO_WORD(#b))) AND INT_TO_WORD(#b));")
+	wantLines(t, scl, "#a := WORD_TO_INT(INT_TO_WORD(#a)"+strings.Repeat(" AND INT_TO_WORD(#b)", 40)+");")
+	scl, _ = write(t, "PROGRAM P\nVAR a, b : INT; END_VAR\na := (a OR b) AND (b XOR a);\nb := a AND 255 OR b XOR a;\nEND_PROGRAM\n")
+	wantLines(t, scl, "#a := WORD_TO_INT((INT_TO_WORD(#a) OR INT_TO_WORD(#b)) AND (INT_TO_WORD(#b) XOR INT_TO_WORD(#a)));",
+		"#b := WORD_TO_INT(INT_TO_WORD(#a) AND WORD#16#FF OR INT_TO_WORD(#b) XOR INT_TO_WORD(#a));")
 
 	scl, _ = write(t, "PROGRAM P\nVAR a, b : INT; r : REAL; w : WORD; q : BOOL; END_VAR\nq := (a + b) > r / a;\nq := a = w;\nEND_PROGRAM\n")
 	wantLines(t, scl, `B := INT_TO_REAL(#a))`, "#q := INT_TO_LINT(#a) = UINT_TO_LINT(WORD_TO_UINT(#w));")
@@ -526,7 +525,7 @@ func TestReviewFixes(t *testing.T) {
 		t.Errorf("a REAL division operand converted twice:\n%s", scl)
 	}
 
-	_, diags, _ = Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR w, v : WORD; END_VAR\nw := MAX(w, v);\nEND_PROGRAM\n"}}})
+	_, diags, _ := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR w, v : WORD; END_VAR\nw := MAX(w, v);\nEND_PROGRAM\n"}}})
 	if len(diags) != 1 || !strings.Contains(diags[0].Message, "MAX of bit strings yet (#1305)") {
 		t.Errorf("MAX of WORDs: %v", diags)
 	}
