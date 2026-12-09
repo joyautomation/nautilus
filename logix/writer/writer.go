@@ -982,14 +982,17 @@ func literal(typ, init string) (string, bool) {
 		return "", false
 	case "REAL", "LREAL":
 		f, err := strconv.ParseFloat(init, 64)
-		if err != nil {
-			return "", false
+		if err != nil || realWhy(f, typ) != "" {
+			return "", false // NaN, Inf, past a REAL: no Logix value
 		}
 		return formatReal(f), true
 	default:
 		n, ok := parseInt(init)
 		if !ok {
 			return "", false
+		}
+		if lo, hi, ok := ir.IntRange(typ); ok && (n < lo || n > hi) {
+			return "", false // past the tag's SINT/INT/DINT
 		}
 		return strconv.FormatInt(n, 10), true
 	}

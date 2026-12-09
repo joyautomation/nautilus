@@ -359,27 +359,7 @@ func populateFBSignature(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer)
 // VAR_INPUT ‖ VAR_OUTPUT ‖ VAR_IN_OUT ‖ VAR so the resulting Slots match
 // FBInstance.Slots (FBDef.AllSlots) index-for-index.
 func lowerFBBody(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer) error {
-	var inputBlocks, outputBlocks, inoutBlocks, internalBlocks, globalBlocks []VarBlock
-	for _, vb := range fbDecl.VarBlocks {
-		switch vb.Kind {
-		case "VAR_INPUT":
-			inputBlocks = append(inputBlocks, vb)
-		case "VAR_OUTPUT":
-			outputBlocks = append(outputBlocks, vb)
-		case "VAR_IN_OUT":
-			inoutBlocks = append(inoutBlocks, vb)
-		case "VAR_GLOBAL", "VAR_EXTERNAL":
-			globalBlocks = append(globalBlocks, vb)
-		default:
-			internalBlocks = append(internalBlocks, vb)
-		}
-	}
-	var blocks []VarBlock
-	blocks = append(blocks, inputBlocks...)
-	blocks = append(blocks, outputBlocks...)
-	blocks = append(blocks, inoutBlocks...)
-	blocks = append(blocks, internalBlocks...)
-	blocks = append(blocks, globalBlocks...)
+	blocks := FBVarBlocks(fbDecl)
 
 	bodyProg := &Program{Name: fbDecl.Name, VarBlocks: blocks, Statements: fbDecl.Statements}
 	sub := env.child(bodyProg)

@@ -2,11 +2,12 @@ package writer
 
 import (
 	"fmt"
-	"github.com/joyautomation/nautilus/lang/ir"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
@@ -111,11 +112,15 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	opts = opts.withDefaults(prog.Name)
 	allows, _ := logixAllows(src)
 	m := &ld.Model{Name: prog.Name}
+	var unfolded []Diag
+	libs := parsedLibs(opts.Libs, src)
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
-			init := ""
-			if v.Initial != nil {
-				init = exprText(v.Initial)
+			init, why := declInit(prog, prog.VarBlocks, v, libs)
+			if why != "" {
+				// Refused below; still declared, so the body's uses of
+				// it say nothing more.
+				unfolded = append(unfolded, Diag{Line: v.Pos.Line, Message: v.Name + ": " + why})
 			}
 			m.Vars = append(m.Vars, ld.VarDecl{Name: v.Name, Type: v.Datatype, Init: init, Section: vb.Kind, Line: v.Pos.Line})
 		}
@@ -127,6 +132,9 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		// Blocks and types declared beside an ST program are its own
 		// library.
 		lw.opts.Libs = append([]string{src}, lw.opts.Libs...)
+	}
+	for _, d := range unfolded {
+		lw.diag(ruleInit, d.Line, "", "%s", d.Message)
 	}
 	lw.loadTypes()
 	for _, vb := range prog.VarBlocks {
@@ -163,6 +171,94 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.stLines = w.lines
 	lw.side()
 	return lw, nil
+}
+
+// declInit is the initial value a declaration carries to declare(): the
+// value nautilus folds it to (st.ConstInit), as literal text, so the tag
+// starts where nautilus starts it (#1816; an expression read as text was
+// "", and the tag started at 0) and a literal nautilus refuses (INT :=
+// 40000) is refused here too. A structured initializer keeps its text
+// (aoidata.go reads its fields). why says why an initializer has no value
+// the writer can carry: nautilus refuses it, or it folds to a value no
+// Logix tag holds (a negative TIME, a REAL that is not finite).
+func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.Program) (init, why string) {
+	e := v.Initial
+	if e == nil {
+		return "", ""
+	}
+	if _, ok := e.(*st.StructInit); ok {
+		return exprText(e), ""
+	}
+	val, err := st.ConstInit(file, blocks, v, libs...)
+	if err != nil {
+		if le, ok := st.AsLowerError(err); ok {
+			err = le.Err
+		}
+		why := err.Error()
+		if !strings.HasPrefix(why, "initial value") {
+			why = "initial value: " + why
+		}
+		return "", why
+	}
+	switch val.Kind {
+	case ir.TypeBool:
+		if val.B {
+			return "TRUE", ""
+		}
+		return "FALSE", ""
+	case ir.TypeInt:
+		if val.S != "" {
+			return val.S, "" // an enumeration member (enum.go)
+		}
+		return strconv.FormatInt(val.I, 10), ""
+	case ir.TypeReal:
+		if why := realWhy(val.F, v.Datatype); why != "" {
+			return "", "initial value folds to " + why
+		}
+		return strconv.FormatFloat(val.F, 'g', -1, 64), ""
+	case ir.TypeTime:
+		if val.I < 0 {
+			return "", fmt.Sprintf("initial value folds to %d ms, a negative TIME, which a Logix timer preset cannot be", val.I)
+		}
+		if val.I > math.MaxInt32 {
+			return "", fmt.Sprintf("initial value folds to %d ms, beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days)", val.I)
+		}
+		return "T#" + strconv.FormatInt(val.I, 10) + "ms", ""
+	case ir.TypeString:
+		return st.QuoteString(val.S), ""
+	}
+	return "", fmt.Sprintf("initial value folds to a %v, which the Logix writer does not carry (#1816)", val.Kind)
+}
+
+// realWhy says why f is no value a Logix tag of IEC type typ (REAL or
+// LREAL) holds, or "": not a number, infinite, or past a REAL's float32.
+func realWhy(f float64, typ string) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN, which a Logix " + strings.ToUpper(typ) + " tag does not start at"
+	case math.IsInf(f, 0):
+		return strconv.FormatFloat(f, 'g', -1, 64) + ", which a Logix " + strings.ToUpper(typ) + " tag does not start at"
+	case strings.EqualFold(strings.TrimSpace(typ), "REAL") && math.Abs(f) > math.MaxFloat32:
+		return strconv.FormatFloat(f, 'g', -1, 64) + ", beyond a REAL (about ±3.4e38)"
+	}
+	return ""
+}
+
+// parsedLibs parses the library sources an initializer may name a
+// constant or TYPE of, all but skip (the source being written, when the
+// library list carries it too); one that does not parse is left out
+// (the writer reports it where it reads it).
+func parsedLibs(srcs []string, skip string) []*st.Program {
+	var out []*st.Program
+	for _, src := range srcs {
+		if src == skip {
+			continue
+		}
+		if p, err := st.Parse(src); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // exprText renders an initializer the way the declaration carries it.
