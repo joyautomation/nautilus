@@ -1182,6 +1182,7 @@ func (s *Server) proxyStandby(routes *http.ServeMux, mux http.Handler) http.Hand
 				return
 			}
 			auditedAnswer(routes, w, r, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "1") // a client tries again: an election, a gate reopening
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 					"error": "no leader: this controller is standing by and no leader is known (an election is under way, or the pair cannot elect); try again shortly",
 				})
@@ -1208,6 +1209,7 @@ func (s *Server) proxyStandby(routes *http.ServeMux, mux http.Handler) http.Hand
 				return
 			}
 			auditedAnswer(routes, w, r, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "1") // a client tries again: an election, a gate reopening
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 					"error": "this replica holds the lease but its write gate is closed (its scans are not completing); try again shortly",
 				})

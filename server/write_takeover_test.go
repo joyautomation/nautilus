@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	nio "github.com/joyautomation/nautilus/io"
+	"github.com/joyautomation/nautilus/leader"
 	"github.com/joyautomation/nautilus/retain"
 	"github.com/joyautomation/nautilus/runtime"
 )
@@ -91,5 +92,20 @@ func TestASingleControllersWriteBeforeTheFirstScanIs204(t *testing.T) {
 	rt.Scan()
 	if got := rt.Tags().Real("SP"); got != 22.0 {
 		t.Fatalf("SP = %v after the first scans, want the write's 22", got)
+	}
+}
+
+// A standby that knows no leader, and a lease holder whose gate is closed,
+// refuse a write with 503 and Retry-After, so a client of a pair tries
+// again as it does for a leader whose takeover has not run (#1788).
+func TestAPairsOtherWriteRefusalsSayRetryAfter(t *testing.T) {
+	held := leader.Status{Mode: "quorum", Pod: "a", Leader: "a", LeaderAddr: "10.0.0.7:8086"}
+	for name, st := range map[string]leader.Status{"no leader known": electing, "lease held, gate closed": held} {
+		srv := New(newTestRuntime(t))
+		srv.cluster = fakeCluster{status: st}
+		rec := postTag(t, srv, `{"name":"SP","value":22}`)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: %d %s (Retry-After %q), want 503 with Retry-After", name, rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		}
 	}
 }
