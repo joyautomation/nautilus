@@ -157,6 +157,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	implicit := lw.implicitFrom(prog, func(n int) int { return n })
 	for _, v := range implicit {
 		lw.vars[strings.ToLower(v.Name)] = v
+		lw.cs.tags = append(lw.cs.tags, v.Name)
 	}
 	for _, fn := range prog.FuncDecls {
 		lw.diag(ruleFunctionBlock, fn.Pos.Line, "", "FUNCTION %s: user functions are not in the Logix v1 subset; inline it", fn.Name)

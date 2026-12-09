@@ -28,6 +28,11 @@ type constScope struct {
 	// opaque: the POU's declarations are not in blocks, so an expression
 	// naming one of them is the run time's, never a library constant.
 	opaque bool
+	// tags are the manifest tags an ST PROGRAM names undeclared: implicit
+	// globals that win over a library constant of the name, as in
+	// nautilus, so an expression naming one is the run time's. (A ladder
+	// POU's are among its declarations, declBlocks.)
+	tags []string
 }
 
 // scope is the POU's constScope. An ST POU's is set where it is parsed;
@@ -133,10 +138,13 @@ func (lw *lowered) presetConst(e st.Expression, kind string) (text, why string) 
 	if kind == "COUNTER" {
 		hint = "LINT"
 	}
-	if cs.opaque {
-		for _, r := range st.ExprRefs(e) {
-			if _, declared := lw.vars[strings.ToLower(r.Root)]; declared {
-				return "", ""
+	for _, r := range st.ExprRefs(e) {
+		if _, declared := lw.vars[strings.ToLower(r.Root)]; declared && cs.opaque {
+			return "", ""
+		}
+		for _, tag := range cs.tags {
+			if strings.EqualFold(tag, r.Root) {
+				return "", "" // a manifest tag, not a library constant
 			}
 		}
 	}

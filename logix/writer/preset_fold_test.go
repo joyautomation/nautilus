@@ -257,3 +257,30 @@ func TestPresetFoldMoreShapes(t *testing.T) {
 		t.Errorf("block: no t.PRE := 3000; in\n%s", doc)
 	}
 }
+
+// TestPresetManifestTagShadows (#1822 re-check): a manifest tag a
+// PROGRAM names undeclared is an implicit global that wins over a
+// library constant of its name, as in nautilus: a preset that reads it is
+// the run time's, in ST and in ladder.
+func TestPresetManifestTagShadows(t *testing.T) {
+	lib := "VAR_GLOBAL CONSTANT Delay : DINT := 1; Step : DINT := 2; END_VAR\n"
+	opts := Options{Controller: "C", Libs: []string{lib}, Tags: map[string]string{"Delay": "DINT"}}
+	doc, diags, err := WriteST("PROGRAM P\nVAR c : CTU; d : CTU; g : BOOL; END_VAR\nc(CU := g, PV := Delay + 1);\nd(CU := g, PV := Step + 1);\nEND_PROGRAM\n", opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	for _, want := range []string{"c.PRE := (Delay + 1);", "d.PRE := 3;"} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("ST: no %q in\n%s", want, doc)
+		}
+	}
+	doc, diags, err = Write("PROGRAM P\nVAR c : CTU; d : CTU; END_VAR\nLD\n  RUNG a { c.PV := Delay + 1; d.PV := Step + 1; }\nEND_LD\nEND_PROGRAM", opts)
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	for _, want := range []string{"ADD(Delay,1,c.PRE)", "MOVE(3,d.PRE)"} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("LD: no %s in\n%s", want, doc)
+		}
+	}
+}
