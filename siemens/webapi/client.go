@@ -74,7 +74,7 @@ type Client struct {
 	url  string
 	opt  Options
 	http *http.Client
-	// loginMu makes login single-flight: concurrent first calls share one
+	// loginSem makes login single-flight: concurrent first calls share one
 	// login, so they take one of the CPU's few session slots, not many.
 	// A channel (capacity 1) rather than a mutex so that a caller waiting
 	// for another's login gives up when its own context ends.
@@ -389,6 +389,9 @@ func (c *Client) Do(ctx context.Context, calls ...Call) ([]Reply, error) {
 				return c.retry(ctx, calls, cur)
 			}
 		}
+		return out, nil
+	}
+	if c.isClosed() { // a Logout landed during the expiry check
 		return out, nil
 	}
 	c.dropToken(token)
