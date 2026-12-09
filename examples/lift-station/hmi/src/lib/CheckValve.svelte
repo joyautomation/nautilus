@@ -31,7 +31,7 @@
 		<path d="M {pad} {along - 0.5} L {w / 2} {1.25} L {pad + body} {along - 0.5} Z" fill="var(--ink-2, #c3c2b7)" stroke="var(--ink-2, #c3c2b7)" stroke-linejoin="round" />
 		<line x1={pad} y1="1.25" x2={pad + body} y2="1.25" stroke="var(--ink-2, #c3c2b7)" stroke-width="2.5" />
 		{#if label}
-			<text x={w - pad + 5} y={h / 2 + 4} font-size="11" font-weight="600" fill="var(--ink-2, #c3c2b7)">{label}</text>
+			<text x={w - pad + 5} y={h / 2 + 4} font-size="12" font-weight="600" fill="var(--ink-2, #c3c2b7)">{label}</text>
 		{/if}
 	{:else}
 		<!-- over the pipes' rounded ends, which reach a little inside the box -->
@@ -41,7 +41,7 @@
 		<line x1={bar} y1={pad} x2={bar} y2={pad + body} stroke="var(--ink-2, #c3c2b7)" stroke-width="2.5" />
 		{#if label}
 			<!-- wider than the symbol: it may run past the box's sides -->
-			<text x={width / 2} y={h - 2} text-anchor="middle" font-size="11" font-weight="600" fill="var(--ink-2, #c3c2b7)">{label}</text>
+			<text x={width / 2} y={h - 2} text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink-2, #c3c2b7)">{label}</text>
 		{/if}
 	{/if}
 </svg>
