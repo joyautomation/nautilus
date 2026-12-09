@@ -300,6 +300,9 @@ func runLogixDeploy(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
 		return 2
 	}
+	if code := checkBeforeLogixWrite("naut logix deploy", dir); code != 0 {
+		return code
+	}
 	// --yes is a download confirmed by flags: nothing reads a name a
 	// person types here, so the manifest's opt-in decides (#1758), and no
 	// flag widens it to a controller the manifest does not name.
