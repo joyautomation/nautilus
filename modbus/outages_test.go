@@ -421,7 +421,12 @@ func TestOnlineIdleTimeoutIsNotAnOutage(t *testing.T) {
 	// runner sent the command first, got 0x0B, and the 3 s resend outlasted
 	// that wait.
 	srv.Unit(1)
-	ic := newIdleCloser(t, srv.Addr(), 200*time.Millisecond)
+	// The device's idle timeout is several times quietCloseAfter: a close is
+	// told from a crash-looping device only if an idle check has seen the
+	// connection held that long, and the check is due at quietCloseAfter. A
+	// 200 ms timeout left a stalled runner (race job) 100 ms to run it.
+	const deviceIdle = 5 * quietCloseAfter
+	ic := newIdleCloser(t, srv.Addr(), deviceIdle)
 	src := fastSource("DEV", ic.addr())
 	src.RetryMin, src.RetryMax = 3*time.Second, 3*time.Second // a backoff wait would show
 	m := Manifest{
@@ -448,11 +453,11 @@ func TestOnlineIdleTimeoutIsNotAnOutage(t *testing.T) {
 		t.Fatalf("idle closes counted as failures: state %q, retries %d, error %q", h.State, h.Retries, h.LastError)
 	}
 	// Send a command on a connection the device has closed but the next
-	// idle check has not looked at yet: 400 ms after a reconnect (closed at
-	// 200 ms, next check near 1 s). It goes out on a fresh connection.
+	// idle check has not looked at yet: 700 ms after a reconnect (closed at
+	// 500 ms, next check near 1.1 s). It goes out on a fresh connection.
 	before, _ := ic.counts()
 	waitFor(t, "a reconnect", func() bool { a, _ := ic.counts(); return a > before })
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(deviceIdle + 200*time.Millisecond)
 	if err := d.WriteOutputs(nio.Values{"CMD": int64(5)}); err != nil {
 		t.Fatal(err)
 	}
