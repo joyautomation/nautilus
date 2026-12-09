@@ -2,6 +2,7 @@ package sfc
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -258,7 +259,9 @@ func (g *gen) assignTimedStems() {
 	}
 }
 
-var timeLitRe = regexp.MustCompile(`(?i)T#[0-9][0-9a-z_.]*`)
+// timeLitRe finds a TIME literal under any of its prefixes: T#, TIME#,
+// LT#, LTIME# (nautilus holds an LTIME as a TIME).
+var timeLitRe = regexp.MustCompile(`(?i)\b(?:L?T|L?TIME)#[0-9][0-9a-z_.]*`)
 
 // scanTimerRefs marks which steps have their .T referenced anywhere (so only
 // those get a hidden TON — §2.6, steps whose .T is never read cost nothing).
@@ -313,11 +316,12 @@ func (g *gen) scanEdgeNeeds() {
 // greater than the largest TIME literal the chart compares against, so the
 // TON's ET-clamp-at-PT never truncates a real .T comparison. Rule: 2× the
 // largest TIME literal in the chart, floored at 24h; 24h when none is found.
-func (g *gen) ptCapMs() int {
-	max := 0
+func (g *gen) ptCapMs() int64 {
+	var max int64
 	scan := func(text string) {
 		for _, lit := range timeLitRe.FindAllString(text, -1) {
-			ms := st.ParseTimeMs(strings.TrimPrefix(strings.ToUpper(lit), "T#"))
+			_, payload, _ := strings.Cut(lit, "#")
+			ms := st.ParseTimeMs(payload)
 			if ms > max {
 				max = ms
 			}
@@ -333,6 +337,9 @@ func (g *gen) ptCapMs() int {
 		scan(s.MaxTime())
 	}
 	cap := max * 2
+	if max > math.MaxInt64/2 {
+		cap = max // twice would not fit: as long as the literal itself
+	}
 	const day = 24 * 3600 * 1000
 	if cap < day {
 		cap = day

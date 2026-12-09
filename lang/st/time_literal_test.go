@@ -85,7 +85,7 @@ func TestTimeLiteralsFinerThanAMillisecond(t *testing.T) {
 				t.Errorf("T#%s ran; want it refused (%s)", raw, want)
 				continue
 			}
-			if !strings.Contains(err.Error(), "T#"+raw) || !strings.Contains(err.Error(), want) {
+			if !strings.Contains(err.Error(), "the time literal "+raw) || !strings.Contains(err.Error(), want) {
 				t.Errorf("T#%s: %v; want it named, with %q", raw, err, want)
 			}
 			if le, ok := AsLowerError(err); !ok || le.Pos.Line != 4 {
@@ -116,4 +116,53 @@ func TestTimeLiteralRefusedInEveryStartValue(t *testing.T) {
 			t.Errorf("%s: %v; want T#1500us refused", name, err)
 		}
 	}
+}
+
+// TestTimeLiteralsInEveryPlace (#1807): a time literal reads exactly
+// wherever nautilus takes one: negated, a struct initialiser, an FB
+// instance's initialiser, an FB call's PT, a CASE label. ParseTimeMs is an
+// int64 on every platform (an int wraps T#25d on the 32-bit ARM build).
+func TestTimeLiteralsInEveryPlace(t *testing.T) {
+	var ms int64 = ParseTimeMs("50d")
+	if ms != 4_320_000_000 {
+		t.Errorf("ParseTimeMs(50d) = %d", ms)
+	}
+	src := `TYPE S : STRUCT d : TIME; END_STRUCT; END_TYPE
+PROGRAM P
+VAR_EXTERNAL neg : TIME; st : TIME; inst : TIME; call : TIME; lbl : INT; END_VAR
+VAR s : S := (d := T#1.5s); a : TON := (PT := T#2.5s); b : TON; x : TIME := T#1_500ms; END_VAR
+neg := -T#1.5s;
+st := s.d;
+inst := a.PT;
+b(IN := FALSE, PT := T#3.5s);
+call := b.PT;
+CASE x OF
+  T#1.5s: lbl := 1;
+  T#2s: lbl := 2;
+ELSE
+  lbl := 3;
+END_CASE;
+END_PROGRAM
+`
+	ast, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lower(ast); err != nil {
+		t.Fatal(err)
+	}
+	h, _, _ := scanN(t, src, 1, nil)
+	for name, want := range map[string]int64{"neg": -1500, "st": 1500, "inst": 2500, "call": 3500, "lbl": 1} {
+		if got := h.globals[name].I; got != want {
+			t.Errorf("%s = %d, want %d", name, got, want)
+		}
+	}
+}
+
+// TestTimeCaseLabelsCompareExactly (#1807): T#1.5s and T#1500ms are one
+// CASE label, as they are one value; the old reader ran them as 5001 and
+// 1500 ms, two labels.
+func TestTimeCaseLabelsCompareExactly(t *testing.T) {
+	lowerExpectErr(t, "PROGRAM P\nVAR x : TIME; n : INT; END_VAR\nCASE x OF\n  T#1.5s: n := 1;\n  T#1500ms: n := 2;\nEND_CASE;\nEND_PROGRAM\n",
+		"duplicate CASE label: T#1500ms has the same value as T#1.5s")
 }

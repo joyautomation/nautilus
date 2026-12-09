@@ -18,22 +18,24 @@ import (
 func ParseTime(raw string) (int64, error) {
 	if n := strings.ReplaceAll(raw, "_", ""); n != "" && strings.Trim(n, "0123456789") == "" {
 		// A bare number: the old reader ran it as milliseconds.
-		return 0, fmt.Errorf("T#%s: a duration needs a unit; write T#%sms", raw, raw)
+		return 0, fmt.Errorf("the time literal %s: a duration needs a unit; write T#%sms", raw, raw)
 	}
 	ms, err := ir.ParseDurationWhole(raw)
 	if err != nil {
-		return 0, fmt.Errorf("T#%s: %w", raw, err)
+		return 0, fmt.Errorf("the time literal %s: %w", raw, err)
 	}
 	return ms, nil
 }
 
 // ParseTimeMs is ParseTime for a reader with no way to report an error
 // (an SFC's PT cap): a literal ParseTime refuses reads as 0, and the ST
-// lowering refuses it where the program uses it.
-func ParseTimeMs(raw string) int {
+// lowering refuses it where the program uses it. It is an int64 on every
+// platform: an int is 32 bits on the 32-bit ARM build, where T#25d would
+// wrap negative.
+func ParseTimeMs(raw string) int64 {
 	ms, err := ParseTime(raw)
 	if err != nil {
 		return 0
 	}
-	return int(ms)
+	return ms
 }
