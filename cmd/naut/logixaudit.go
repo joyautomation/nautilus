@@ -36,16 +36,31 @@ import (
 // Who ran it is what the machine says: the OS user and, in a pipeline,
 // the pipeline's own variables. Both are self-asserted, and the entry
 // says so. The logixd token is never in it.
+//
+// A mode change by `naut logix mode <project-dir>` and a download from
+// the editor through `naut logix serve --project` leave the same pair
+// (#1795), logix.mode / logix.mode.resolved for a mode change, when the
+// manifest sets audit.path; without one they record nothing and go as
+// before.
 const (
 	actionLogixDownload         = "logix.download"
 	actionLogixDownloadResolved = "logix.download.resolved"
+	actionLogixMode             = "logix.mode"
+	actionLogixModeResolved     = "logix.mode.resolved"
 
 	outcomeVerified     = "verified"
 	outcomeNotVerified  = "downloaded, not verified"
 	outcomeRefused      = "refused"
 	outcomeUnknown      = "outcome unknown"
 	outcomeNothingToSay = "nothing sent"
+	outcomeModeChanged  = "mode changed"
 )
+
+// resolvedAction is the action of the entry that resolves an intent.
+var resolvedAction = map[string]string{
+	actionLogixDownload: actionLogixDownloadResolved,
+	actionLogixMode:     actionLogixModeResolved,
+}
 
 // downloadAudit is one command's journal and the fields its entries
 // share. Nil records nothing (a download that is not confirmed by flags).
@@ -58,6 +73,9 @@ const (
 type downloadAudit struct {
 	// record writes an entry durably (recordIn; a test makes it fail).
 	record func(audit.Entry) (audit.Entry, error)
+	// action is the intent's action (actionLogixDownload, or
+	// actionLogixMode); its resolution's is resolvedAction[action].
+	action string
 	// secrets are values never written (the logixd token).
 	secrets []string
 	dir     string // the journal's directory, absolute
@@ -79,6 +97,24 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 		return nil, fmt.Errorf("%s sets no audit.path, and a download confirmed by flags records an audit entry somewhere that outlives this run (#1784); nothing sent. "+
 			"Set audit.path: <a durable directory> in the manifest (absolute, outside a pipeline's checkout, which is thrown away)", manifest)
 	}
+	return openWriteAudit(cfg, command, actionLogixDownload, "a download confirmed by flags", getenv, stderr)
+}
+
+// openOptionalAudit opens the journal a write the manifest does not opt
+// into still records in when it can (#1795): a mode change by naut logix
+// mode, a download from the editor. No audit.path records nothing (nil,
+// and the write goes as before). A journal the manifest names that cannot
+// be opened refuses the write: what refuses it (what) and the fix.
+func openOptionalAudit(cfg *project.AuditConfig, command, action, what string, getenv func(string) string, stderr io.Writer) (*downloadAudit, error) {
+	if cfg == nil || strings.TrimSpace(cfg.Path) == "" {
+		return nil, nil
+	}
+	return openWriteAudit(cfg, command, action, what, getenv, stderr)
+}
+
+// openWriteAudit opens the journal at cfg's audit.path for command's entries,
+// action the intent's. what names the write in a refusal.
+func openWriteAudit(cfg *project.AuditConfig, command, action, what string, getenv func(string) string, stderr io.Writer) (*downloadAudit, error) {
 	dir, _ := (&project.Project{Audit: cfg}).AuditJournal()
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -87,8 +123,8 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 	// Opened once now, to refuse before anything is asked of the agent.
 	j, err := audit.OpenFile(abs, audit.FileOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("the audit journal at %s (audit.path) cannot be opened, and a download confirmed by flags is not sent without its audit entry: %v; nothing sent. "+
-			"Set audit.path to a writable directory that no running naut run holds", abs, err)
+		return nil, fmt.Errorf("the audit journal at %s (audit.path) cannot be opened, and %s is not sent without its audit entry: %v; nothing sent. "+
+			"Set audit.path to a writable directory that no running naut run holds", abs, what, err)
 	}
 	_ = j.Close()
 	who := processUser()
@@ -99,7 +135,7 @@ func openDownloadAudit(cfg *project.AuditConfig, manifest, command string, geten
 	if p := pipelineIdentity(getenv); p != "" {
 		fields["pipeline"] = p
 	}
-	a := &downloadAudit{record: func(e audit.Entry) (audit.Entry, error) { return recordIn(abs, e) }, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
+	a := &downloadAudit{record: func(e audit.Entry) (audit.Entry, error) { return recordIn(abs, e) }, action: action, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
 	if downloadAuditOpened != nil {
 		downloadAuditOpened(a)
 	}
@@ -270,7 +306,7 @@ func (a *downloadAudit) Intent() (string, error) {
 	if a == nil {
 		return "", nil
 	}
-	e, err := a.record(a.entry(actionLogixDownload, audit.ResultUnknown, map[string]any{"outcome": "sending"}))
+	e, err := a.record(a.entry(a.action, audit.ResultUnknown, map[string]any{"outcome": "sending"}))
 	if err != nil {
 		return "", err
 	}
@@ -299,13 +335,13 @@ func (a *downloadAudit) resolve(result, outcome string, extra map[string]any) {
 	for k, v := range extra {
 		d[k] = v
 	}
-	action := actionLogixDownload
+	action := a.action
 	if a.intent != "" {
-		action = actionLogixDownloadResolved
+		action = resolvedAction[a.action]
 		d["resolves"] = a.intent
 	}
 	if _, err := a.record(a.entry(action, result, d)); err != nil {
-		fmt.Fprintf(a.stderr, "audit: WARNING: the download's %s could not be journalled in %s: %v\n", outcome, a.dir, err)
+		fmt.Fprintf(a.stderr, "audit: WARNING: the %s's %s could not be journalled in %s: %v\n", a.action, outcome, a.dir, err)
 	}
 }
 

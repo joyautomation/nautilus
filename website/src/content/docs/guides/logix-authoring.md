@@ -712,6 +712,18 @@ download made by accident, not against one made on purpose: anyone who can
 reach a running `naut logix serve` can also script its plan-and-download
 requests (#1795).
 
+A download from the editor still leaves the same pair of entries when the
+manifest sets `audit.path` (new in v0.24): without one it records nothing
+and goes as before. Its `command` is `naut logix serve (editor download)`,
+and besides the OS user serve runs as, each entry names the request's
+caller (`detail.caller`: `anonymous`, `token` or `token:<name>`, the
+service token it presented) and address (`detail.from`).
+`detail.confirmedIn` says the name was typed in the editor, as the request
+says: nothing on the wire proves a person typed it. A journal the manifest
+names that serve cannot open refuses the download, nothing sent, and the
+editor's progress shows `audit entry <id> -> <journal directory>` before
+anything is sent.
+
 **Breaking (#1758):** a scripted `naut logix deploy --download --yes` or
 `naut logix download` that ran before is now refused until its project
 says `target.logix.downloads: allowed`. A download confirmed by flags
@@ -820,7 +832,14 @@ project's value must win. A ladder timer becoming an ST one changes its
 type (`TIMER` → `FBD_TIMER`), so it starts fresh.
 
 `naut logix mode [--yes run|program] <project-dir>` reads or changes the
-controller's mode. `naut logix write program.ld` writes the L5X without
+controller's mode. With a project directory whose manifest sets
+`audit.path`, a change leaves a `logix.mode` entry (result `unknown`)
+before the controller is asked, then a `logix.mode.resolved` entry:
+`mode changed`, `refused` (the SDK said no) or `outcome unknown` (#1795,
+new in v0.24). Each names the controller, its comm path, the mode before
+and the mode asked for. A journal it cannot write refuses the change,
+nothing sent. Without `audit.path`, or with `--comm-path`, nothing is
+recorded. Reading the mode records nothing. `naut logix write program.ld` writes the L5X without
 logixd, for inspection: for a project's task program it is what deploy
 would send, and its flags override the manifest.
 

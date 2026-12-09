@@ -1,0 +1,266 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/audit"
+	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/facade"
+	"github.com/joyautomation/nautilus/logix/logixd"
+)
+
+// #1795: a mode change by `naut logix mode <project-dir>` leaves #1784's
+// pair in the project's journal when the manifest sets audit.path: an
+// intent before the controller is asked, then how it ended. No opt-in is
+// needed, and without audit.path it records nothing and goes as before.
+
+// modeProject is a Logix project at agent whose manifest has the given
+// extra lines (an audit: section, or none).
+func modeProject(t *testing.T, agent string, extra func(dir string) string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFiles2(t, dir, map[string]string{
+		"nautilus.yaml": fillManifest(agent, "    comm-path: "+flagPath+"\n"+extra(dir)),
+		"Fill.ld":       fillLadder,
+	})
+	return dir
+}
+
+// runMode runs `naut logix mode args...` and returns stdout, stderr and
+// the exit code.
+func runMode(t *testing.T, args ...string) (out, errOut string, code int) {
+	t.Helper()
+	out = captureStdout(t, func() int {
+		errOut, code = captureStderr(t, func() int { return runLogixMode(args) })
+		return code
+	})
+	return out, errOut, code
+}
+
+// modeSet says whether the fake agent was asked to change the mode.
+func modeSet(f *fakeLogixd) bool {
+	for _, s := range f.seen {
+		if strings.HasPrefix(s, "POST") && strings.HasSuffix(s, "/mode") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLogixModeChangeIsAudited(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, agent, stop := newFakeLogixd(t)
+	defer stop()
+	f.mode = "Run"
+	dir := modeProject(t, agent, auditPathLine)
+	journal := filepath.Join(dir, "journal")
+	// The intent is on disk before the controller is asked.
+	var atSet []audit.Entry
+	f.hook = func(r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/mode") {
+			atSet = journalOf(t, journal)
+		}
+	}
+	out, errOut, code := runMode(t, "--agent", agent, "--token", auditToken, "--yes", "program", dir)
+	if code != 0 || f.mode != "Program" {
+		t.Fatalf("exit %d, mode %q\nstdout: %s\nstderr: %s", code, f.mode, out, errOut)
+	}
+	if len(atSet) != 1 || atSet[0].Action != actionLogixMode || atSet[0].Result != audit.ResultUnknown || atSet[0].Detail["outcome"] != "sending" {
+		t.Fatalf("the journal as the mode was set: %+v, want the intent alone", atSet)
+	}
+	es := journalOf(t, journal)
+	if len(es) != 2 {
+		t.Fatalf("want an intent and its outcome, got %+v", es)
+	}
+	intent, resolved := es[0], es[1]
+	if resolved.Action != actionLogixModeResolved || resolved.Result != audit.ResultOK || resolved.Detail["outcome"] != outcomeModeChanged ||
+		resolved.Detail["resolves"] != intent.ID || resolved.Detail["modeAfter"] != "Program" {
+		t.Errorf("outcome = %+v", resolved)
+	}
+	for _, e := range es {
+		wantWho(t, e, "naut logix mode")
+		if e.Target != "Line" || e.Detail["commPath"] != flagPath || e.Detail["modeWanted"] != "Program" ||
+			e.Detail["modeBefore"] != "Run" || e.Detail["agent"] != agent {
+			t.Errorf("controller fields: target %q detail %v", e.Target, e.Detail)
+		}
+	}
+	abs, _ := filepath.Abs(journal)
+	if want := "audit entry " + intent.ID + " -> " + abs; !strings.Contains(errOut, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, errOut)
+	}
+	if bytes.Contains(journalBytes(t, journal), []byte(auditToken)) {
+		t.Error("the logixd token is in the journal")
+	}
+	verifies(t, journal)
+}
+
+// How a change the agent answered with an error ended: refused when the
+// SDK said no, unknown when the call never settled (#1759).
+func TestLogixModeChangeAuditOutcomes(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	for _, c := range []struct {
+		name            string
+		answer          map[string]any
+		result, outcome string
+	}{
+		{"refused", map[string]any{"kind": "operation_failed", "fatal": false, "message": "the keyswitch is in RUN"}, audit.ResultRefused, outcomeRefused},
+		{"unsettled", map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "LdSdkService is not running"}, audit.ResultUnknown, outcomeUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, agent, stop := newFakeLogixd(t)
+			defer stop()
+			f.mode, f.modeSetFails = "Run", c.answer
+			dir := modeProject(t, agent, auditPathLine)
+			out, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir)
+			if code != 1 {
+				t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
+			}
+			es := journalOf(t, filepath.Join(dir, "journal"))
+			if len(es) != 2 || es[0].Action != actionLogixMode || es[1].Action != actionLogixModeResolved ||
+				es[1].Result != c.result || es[1].Detail["outcome"] != c.outcome || es[1].Detail["resolves"] != es[0].ID {
+				t.Fatalf("journal = %+v, want intent then %s/%s", es, c.result, c.outcome)
+			}
+		})
+	}
+}
+
+// Without audit.path a change goes as before and nothing is written; a
+// journal the manifest names that cannot take the entry refuses it,
+// nothing sent; a read writes nothing.
+func TestLogixModeAuditOptional(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	t.Run("no audit.path", func(t *testing.T) {
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, func(string) string { return "" })
+		if out, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir); code != 0 || f.mode != "Program" {
+			t.Fatalf("exit %d, mode %q\nstdout: %s\nstderr: %s", code, f.mode, out, errOut)
+		}
+	})
+	t.Run("a file where the journal goes", func(t *testing.T) {
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, func(dir string) string {
+			return "audit:\n  path: " + filepath.ToSlash(filepath.Join(dir, "afile")) + "\n"
+		})
+		if err := os.WriteFile(filepath.Join(dir, "afile"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir)
+		if code != 4 || modeSet(f) || !strings.Contains(errOut, "a mode change is not sent without its audit entry") {
+			t.Fatalf("exit %d, mode set %v:\n%s", code, modeSet(f), errOut)
+		}
+	})
+	t.Run("an intent the journal will not take", func(t *testing.T) {
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, auditPathLine)
+		downloadAuditOpened = func(a *downloadAudit) {
+			a.record = func(audit.Entry) (audit.Entry, error) { return audit.Entry{}, errors.New("disk full") }
+		}
+		defer func() { downloadAuditOpened = nil }()
+		_, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir)
+		if code != 4 || modeSet(f) || !strings.Contains(errOut, "could not be written before it (disk full): nothing sent") {
+			t.Fatalf("exit %d, mode set %v:\n%s", code, modeSet(f), errOut)
+		}
+	})
+	t.Run("a read", func(t *testing.T) {
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, auditPathLine)
+		if _, errOut, code := runMode(t, "--agent", agent, dir); code != 0 {
+			t.Fatalf("exit %d:\n%s", code, errOut)
+		}
+		if es, err := filepath.Glob(filepath.Join(dir, "journal", "audit-*.jsonl")); err != nil || len(es) != 0 {
+			t.Errorf("a read wrote a journal: %v", es)
+		}
+	})
+}
+
+// #1795: a download from the editor (naut logix serve --project) leaves
+// the same intent and outcome in the project's journal when the manifest
+// sets audit.path, naming the request's caller and address; a journal it
+// names that cannot be opened refuses the download, nothing sent.
+func TestLogixServeDownloadIsAudited(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X, f.mode = emptyLine, "Run"
+	dir := modeProject(t, url, auditPathLine)
+	journal := filepath.Join(dir, "journal")
+	var atSend []audit.Entry
+	takesTheDownload(f, func() { atSend = journalOf(t, journal) })
+	p, err := loadLogixProject(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	captureStderr(t, func() int {
+		plane, release := logixProgramPlane(dir, p, logixd.New(url, auditToken))
+		defer release()
+		rep, err := plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line",
+			Caller: "token:editor", From: "192.0.2.7:51234"}, func(s string) { lines = append(lines, s) })
+		if err != nil || rep.Applied != deploy.Download {
+			t.Fatalf("download: %v %+v", err, rep)
+		}
+		return 0
+	})
+	if len(atSend) != 1 || atSend[0].Action != actionLogixDownload || atSend[0].Result != audit.ResultUnknown {
+		t.Fatalf("the journal as the download was sent: %+v, want the intent alone", atSend)
+	}
+	intent, _ := wantIntentAndOutcome(t, journalOf(t, journal), audit.ResultOK, outcomeVerified)
+	for _, e := range journalOf(t, journal) {
+		wantWho(t, e, "naut logix serve (editor download)")
+		if e.Target != "Line" || e.Detail["caller"] != "token:editor" || e.Detail["from"] != "192.0.2.7:51234" ||
+			e.Detail["confirm"] != "Line" || e.Detail["agent"] != url || !strings.HasPrefix(e.Detail["confirmedIn"].(string), "editor") {
+			t.Errorf("entry fields: target %q detail %v", e.Target, e.Detail)
+		}
+	}
+	abs, _ := filepath.Abs(journal)
+	if !hasLine(lines, "audit entry "+intent.ID+" -> "+abs) {
+		t.Errorf("progress does not name the entry:\n%s", strings.Join(lines, "\n"))
+	}
+	if bytes.Contains(journalBytes(t, journal), []byte(auditToken)) {
+		t.Error("the logixd token is in the journal")
+	}
+	verifies(t, journal)
+
+	t.Run("a journal that cannot be opened", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.controllerL5X, f.mode = emptyLine, "Run"
+		dir := modeProject(t, url, func(dir string) string {
+			return "audit:\n  path: " + filepath.ToSlash(filepath.Join(dir, "afile")) + "\n"
+		})
+		if err := os.WriteFile(filepath.Join(dir, "afile"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p, err := loadLogixProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		captureStderr(t, func() int {
+			plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+			defer release()
+			_, err := plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
+			if err == nil || !strings.Contains(err.Error(), "a download is not sent without its audit entry") {
+				t.Errorf("err = %v", err)
+			}
+			return 0
+		})
+		if sent(f) {
+			t.Errorf("the controller was asked to change: %v", f.seen)
+		}
+	})
+}

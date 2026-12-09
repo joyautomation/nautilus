@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -416,7 +417,23 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if w := writer.LocalModuleWarning(fresh.target.Processor); w != "" && !fresh.target.Quiet[writer.LocalModuleRule] {
 				logf("warning: %s [%s]", w, writer.LocalModuleRule)
 			}
-			rep, err := deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.Download, do))
+			o := downloadOptions(dopts, fresh, deploy.Download, do)
+			// With audit.path in the manifest, the download leaves an
+			// intent in the project's journal right before anything
+			// changes the controller, then how it ended (#1795).
+			rec, err := serveDownloadAudit(dir, fresh, client, do)
+			if err != nil {
+				return &deploy.Report{}, err
+			}
+			if rec != nil {
+				o.BeforeDownload = func(rep *deploy.Report) (string, error) {
+					rec.fromReport(rep)
+					return rec.Intent()
+				}
+			}
+			rep, err := deploy.Run(ctx, src, o)
+			rec.deployOutcome(rep, err)
+			rec.Close(exitOf(err))
 			if err != nil {
 				return rep, err
 			}
@@ -472,6 +489,38 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 		},
 	}, release
+}
+
+// serveDownloadAudit opens the journal a download from the editor
+// records in (#1795): the manifest's audit.path (nil, and the download
+// goes as before, without one). Its entries name the request's caller
+// and address beside the OS user serve runs as, and say the name was
+// typed in the editor: nothing on the wire proves a person typed it.
+func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, do facade.DownloadOptions) (*downloadAudit, error) {
+	rec, err := openOptionalAudit(fresh.audit, "naut logix serve (editor download)", actionLogixDownload, "a download", os.Getenv, os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	rec.keepSecret(client.Token)
+	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+	rec.keepSecret(os.Getenv("NAUTILUS_TOKEN"))
+	rec.setTarget(fresh.target.Controller)
+	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": do.Confirm, "plan": do.Plan,
+		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
+		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
+		"agent": agentURL(client.BaseURL)})
+	return rec, nil
+}
+
+// exitOf is a command's exit status for err: 0 without one.
+func exitOf(err error) int {
+	if err != nil {
+		return 1
+	}
+	return 0
 }
 
 // sessionOptions are the online session's options for project p. The

@@ -127,7 +127,9 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        Read the controller's mode, or
                                        change it (--yes: Program stops the
                                        logic, Run starts it). The project's
-                                       target: logix names the controller.
+                                       target: logix names the controller;
+                                       with its audit.path, a change is
+                                       recorded there (intent, outcome).
   naut logix drift <repo.L5X>      Does the controller still match the
                                        repo? --comm-path names the controller;
                                        --logic compares logic only, never

@@ -73,6 +73,10 @@ type DownloadOptions struct {
 	// Confirm is the controller's name as the person typed it, and Plan
 	// the token of the plan they read (deploy.Options).
 	Confirm, Plan string
+	// Caller is who the request acts as, in the journal's words
+	// ("anonymous", "token", "token:<name>"; server.PrincipalOf), and
+	// From its remote address: for the download's audit entry (#1795).
+	Caller, From string
 }
 
 // ProgramPlane is the deployable program behind the program endpoints.
@@ -116,6 +120,8 @@ type programPlane struct {
 	// auth is the server's authorization for perm (server.Authorize):
 	// an online edit needs edit, a download deploy (#708).
 	auth func(r *http.Request, perm string) (int, string)
+	// principal names who r acts as (server.PrincipalOf); nil: unnamed.
+	principal func(r *http.Request) string
 	// deployed, when set, is told of each deploy that may have changed
 	// the controller: one that worked, or one whose outcome is in doubt.
 	deployed func()
@@ -501,7 +507,10 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var rep *deploy.Report
 	var err error
-	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, Confirm: req.Confirm, Plan: req.Plan}
+	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, Confirm: req.Confirm, Plan: req.Plan, From: r.RemoteAddr}
+	if p.principal != nil {
+		do.Caller = p.principal(r)
+	}
 	if req.Mode == "plan" {
 		progress("working out what a download to " + p.where() + " would do (nothing is sent)")
 		rep, err = p.cfg.Plan(ctx, req.Source, do, progress)
