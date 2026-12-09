@@ -58,6 +58,47 @@ func (r *Runtime) soleWriterStore() bool {
 	return r.strm.flush.Load() != nil && r.retainStore != nil && r.retainStore.Kind() == "file"
 }
 
+// ownSaveLanded is a save of the store that succeeded, made by a saver
+// that passed its guard leading in term, with the stream mark it wrote:
+// the store holds this process's own save. The mark is recorded always
+// (it is what the file holds now). The flag is set only while this
+// runtime still leads in term (Fable N1): a save in flight across a
+// takeover that loaded the store holds a memory that takeover replaced,
+// older than memory now, so it is not this process's own last save. Left
+// as it is then: a takeover in between that went on from memory kept the
+// flag, and memory is newer than the save. Not while an edge waits for
+// its flush either: that edge holds leadMu, and its carry runs in this
+// saver goroutine (saveRetainedErr's own check); a takeover is under way,
+// and it decides the flag.
+func (r *Runtime) ownSaveLanded(term uint64, mark *retain.StreamPos) {
+	if mark != nil {
+		m := *mark
+		mark = &m
+	}
+	r.strm.ownMark.Store(mark)
+	if mutRuntime("own_saved_after_lapse") {
+		r.strm.ownSaved.Store(r.soleWriterStore())
+		return
+	}
+	if r.flushWait.Load() {
+		return
+	}
+	r.leadMu.Lock()
+	defer r.leadMu.Unlock()
+	if r.leading && r.ledTerm == term {
+		r.strm.ownSaved.Store(r.soleWriterStore())
+	}
+}
+
+// sameMark reports whether two stream marks are the same position: a
+// pair leader's own save writes {Term} alone, a carry {Term, Seq, At}.
+func sameMark(a, b *retain.StreamPos) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Term == b.Term && a.Seq == b.Seq && a.At.Equal(b.At)
+}
+
 // ownSavedFailed is a save of the store that failed: what the store holds
 // is not known now, so a later takeover loads it.
 func (r *Runtime) ownSavedFailed() {
@@ -82,10 +123,14 @@ func (r *Runtime) loadTakeover() error {
 		r.strm.selfLoaded = true
 		if !mutRuntime("self_load_unreported") {
 			// The values the takeover goes on from are memory's, newer than
-			// the file: only in memory until the saver's next write. That is
-			// its next tick: a pair's save marks the file with the term it
-			// leads in (st.Stream), new since this takeover.
+			// the file: only in memory until the saver's next write. A
+			// pair's save marks the file with the term it leads in
+			// (st.Stream), new since this takeover, so that write is the
+			// saver's next pass: nudged below, not left to its tick.
 			r.strm.memOnly.Store(true)
+		}
+		if !mutRuntime("self_load_no_kick") {
+			r.kickSaver()
 		}
 		slog.Info("runtime: took over from this controller's own memory: its retain file holds its own last save, written by nothing since, so writes acknowledged after that save are kept")
 		if mutRuntime("self_load_bare_skip") {
@@ -107,7 +152,19 @@ func (r *Runtime) loadTakeover() error {
 // edge's read's, which the edge has re-applied (ioReady). An encode or
 // decode that fails falls back to the store. Under leadMu.
 func (r *Runtime) selfState(read retain.State) (retain.State, bool) {
-	if mutRuntime("self_load_never") || !r.soleWriterStore() || !r.strm.ownSaved.Load() || r.strm.loadFailed.Load() {
+	// loadFailed: a read of the store failed since the last takeover
+	// (StreamPosition, a hand-back's read, the edge's I/O read retried):
+	// an unreadable file stays the cold start it was (a follow-up).
+	failed := r.strm.loadFailed.Load() && !mutRuntime("self_load_ignores_load_failed")
+	if mutRuntime("self_load_never") || !r.soleWriterStore() || !r.strm.ownSaved.Load() || failed {
+		return retain.State{}, false
+	}
+	// The edge's read must carry this process's own last save's mark
+	// (Fable N4): a leader's save writes {Term} alone, a carry {Term, Seq,
+	// At}. The flag already says nothing else wrote the file; a file that
+	// says otherwise is loaded, not overridden.
+	if own := r.strm.ownMark.Load(); !sameMark(read.Stream, own) && !mutRuntime("self_load_ignores_mark") {
+		slog.Info("runtime: this controller's retain file does not carry its own last save's stream mark; loading it rather than going on from memory", "file", read.Stream, "own", own)
 		return retain.State{}, false
 	}
 	if mutRuntime("self_load_rereads_store") {

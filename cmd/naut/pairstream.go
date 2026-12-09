@@ -647,9 +647,9 @@ func (s *pairStream) takeoverConditions() (cold, mem string) {
 	if s.rt.RetainOnlyInMemory() {
 		mem = "this leader's retain store could not be read at its takeover, and no save has succeeded since: its retained values (the state image's) are only in memory, and a power cycle or restart loses them. Check the disk the retain file is on"
 		if s.rt.LastTakeover().RetainFromSelf {
-			// #1801: its own re-takeover went on from memory; the saver's
-			// next tick writes it, so this clears within a save period
-			// unless the save fails.
+			// #1801: its own re-takeover went on from memory; the takeover
+			// nudges the saver to write it at once, so this clears as soon
+			// as that save lands, unless it fails.
 			mem = "this leader took over again from its own memory (its retain file held its own last save, so writes acknowledged after that save were kept), and no save has succeeded since: they are only in memory, and a power cycle or restart loses them. If this stays, check the disk the retain file is on"
 		}
 	}

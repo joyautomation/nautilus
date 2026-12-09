@@ -1052,6 +1052,11 @@ var table = []mutation{
 	{"self_snapshot_keeps_pending", []string{"TestASelfLoadLeavesOutAStartStillBeingSaved"}},
 	{"self_load_unreported", []string{"TestASelfLoadIsReportedAndSavedAtTheNextTick"}},
 	{"carry_keeps_own_saved", []string{"TestACarryMakesTheNextTakeoverLoadTheStore"}},
+	{"carry_clears_own_saved_late", []string{"TestACarryMakesTheNextTakeoverLoadTheStore"}},
+	{"own_saved_after_lapse", []string{"TestASaveInFlightAcrossALoadingTakeoverDoesNotMarkTheFileOwn"}},
+	{"self_load_ignores_load_failed", []string{"TestAFailedReadWhileStandingByMakesTheNextTakeoverLoadTheStore"}},
+	{"self_load_ignores_mark", []string{"TestAFileWithoutTheOwnSavesMarkIsLoaded"}},
+	{"self_load_no_kick", []string{"TestASelfLoadIsSavedPromptly"}},
 	{"own_saved_kept_on_failure", []string{"TestAFailedSaveMakesTheNextTakeoverLoadTheStore", "TestAFailedLoadMakesTheNextTakeoverLoadTheStore"}},
 	{"saver_ignores_term", []string{"TestTheSaverWaitsForTheTakeoverOfItsTerm", "TestTheSaversConflictRetryWaitsForTheTakeoverOfItsTerm"}},
 }
@@ -1648,6 +1653,11 @@ var rowPkgs = map[string][]string{
 	"self_snapshot_keeps_pending":        {"./runtime"},
 	"self_load_unreported":               {"./runtime"},
 	"carry_keeps_own_saved":              {"./runtime"},
+	"carry_clears_own_saved_late":        {"./runtime"},
+	"own_saved_after_lapse":              {"./runtime"},
+	"self_load_ignores_load_failed":      {"./runtime"},
+	"self_load_ignores_mark":             {"./runtime"},
+	"self_load_no_kick":                  {"./runtime"},
 	"own_saved_kept_on_failure":          {"./runtime"},
 	"saver_ignores_term":                 {"./runtime"},
 }

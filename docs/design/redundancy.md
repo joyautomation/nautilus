@@ -1794,13 +1794,19 @@ and the program's own retained progress since, were lost. Now:
 
 - **The flag.** A pair member's retain file has one writer, this process's retain saver: its
   saves as leader and its carries of the peer's images. The runtime keeps, in memory only,
-  whether the file still holds this process's own last save (`ownSaved`). A save that
-  succeeds sets it. Any carry clears it (even one refused), as do a save that fails, a load
-  that fails, and any load that is not a self-load (a takeover that loaded the file, a hot
-  takeover that installed the image's retain section over an unreadable file). A save the
-  saver refuses (not leading, or the guard below) is not a failed save and leaves it.
-- **The self-load.** A takeover with the flag set, on a file the edge read without error,
-  goes on from memory: it applies what a save of memory followed by a load would give
+  whether the file still holds this process's own last save (`ownSaved`), and the stream
+  mark that save wrote. A save that succeeds sets it, if the leadership that passed the
+  saver's guard still leads when the save lands: a save in flight across a takeover that
+  loaded the file holds a memory that takeover replaced, so it leaves the flag as it is.
+  Any carry clears it (even one refused, or one whose save fails), as do a save that fails,
+  a load that fails, and any load that is not a self-load (a takeover that loaded the file,
+  a hot takeover that installed the image's retain section over an unreadable file). A save
+  the saver refuses (not leading, or the guard below) is not a failed save and leaves it.
+- **The self-load.** A takeover with the flag set, on a file the edge read without error
+  (and no read of it failed since the last takeover: a standby's `StreamPosition`, a
+  hand-back's read), whose stream mark is the one this process's last save wrote (a
+  leader's own save writes `{term}` alone, a carry adds `seq` and `at`), goes on from
+  memory: it applies what a save of memory followed by a load would give
   (`retainState()` encoded and decoded), without the substitute starts still being saved
   (they are not in the table, so a start refused once the takeover gate closed, #1800, stays
   refused), through the same load path as the file. Everything else in the takeover is as
@@ -1809,8 +1815,8 @@ and the program's own retained progress since, were lost. Now:
   file once, for the live I/O restore, and the state applied names that read's I/O
   configuration. An encode or decode error falls back to loading the file. The takeover
   report says `retainFromSelf` (journal entry `redundancy.takeover`), and
-  `stream.retainInMemory` warns until the saver's next tick writes, which it does: the file
-  is marked with the new term.
+  `stream.retainInMemory` warns until the saver writes, which the takeover nudges it to do
+  at once (the file is marked with the new term, so it always writes).
 - **Only a pair member's own file.** The runtime self-loads only with a takeover flush
   registered (a quorum pair) and a `file` store. A Kubernetes Lease's ConfigMap keeps
   loading the store: there a moved term almost always means another replica held the
@@ -1834,8 +1840,9 @@ file since (a carry), and nothing writes the file between a lease and its takeov
   already be in the ConfigMap, and its cleanup save is refused once the replica no longer
   leads, so the next takeover can make it active (#1800's residual, on #1801).
 - **A save in flight at the lapse.** One that passed the guard before the lease lapsed still
-  lands. On a pair's own file it is this process's own state. On a ConfigMap only the
-  resourceVersion fences it.
+  lands. On a pair's own file it is this process's own state; if a takeover loaded the file
+  before it landed, it does not set the flag, and the next takeover loads the file it
+  wrote. On a ConfigMap only the resourceVersion fences it.
 - **A file replaced from outside the process** (restored from a backup, edited by hand, a
   path two boxes share) while it runs is not seen: the next own re-takeover goes on from
   memory. Stop the controller before restoring its file.

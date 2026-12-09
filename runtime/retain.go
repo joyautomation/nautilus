@@ -814,6 +814,10 @@ func (r *Runtime) retainSaver(ctx context.Context) []byte {
 			return lastSaved
 		case <-t.C:
 			lastSaved = r.saveRetained(lastSaved)
+		case <-r.saverKicks():
+			// A takeover went on from memory (#1801): its values are
+			// written now, not at the next tick.
+			lastSaved = r.saveRetained(lastSaved)
 		case req := <-r.carryRequests():
 			err := r.carry(req)
 			if err == nil {
@@ -902,8 +906,9 @@ func (r *Runtime) saveRetainedErr(lastSaved []byte) ([]byte, error) {
 		return lastSaved, err
 	}
 	// The store holds this process's own save, written by nothing since
-	// (#1801): a pair member's own re-takeover may go on from memory.
-	r.strm.ownSaved.Store(r.soleWriterStore())
+	// (#1801): a pair member's own re-takeover may go on from memory, if
+	// the leadership that saved still leads (selfload.go).
+	r.ownSaveLanded(term, st.Stream)
 	if !mutRuntime("retain_memory_only_forgotten") {
 		r.strm.memOnly.Store(false) // the store holds this leadership's values now
 	}

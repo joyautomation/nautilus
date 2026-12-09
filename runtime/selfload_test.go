@@ -311,31 +311,229 @@ END_PROGRAM`
 	}
 }
 
+// saveFailFile is an ownFile whose saves fail while failSave is set; its
+// loads still read.
+type saveFailFile struct {
+	ownFile
+	failSave atomic.Bool
+}
+
+func (f *saveFailFile) Save(s retain.State) error {
+	if f.failSave.Load() {
+		return errors.New("disk full")
+	}
+	return f.ownFile.Save(s)
+}
+
 // A carry (an image of the peer's leadership, persisted into this box's
 // file) means the file is no longer this box's own last save: the next
 // takeover loads it, and the peer's values win over this box's memory.
-// carry_keeps_own_saved turns it red.
+// Any carry clears the flag, one whose save fails included (Fable N3):
+// what the file holds is not known then. carry_keeps_own_saved turns both
+// red; carry_clears_own_saved_late (the clear after the carry's save
+// succeeded) the failed one.
 func TestACarryMakesTheNextTakeoverLoadTheStore(t *testing.T) {
-	rt, coord, _ := newPairMember(t)
+	t.Run("a carry that saved", func(t *testing.T) {
+		rt, coord, _ := newPairMember(t)
+		writeSP(t, rt, 5)
+		rt.saveRetained(nil)
+		writeSP(t, rt, 7)
+		coord.lead.Store(false)
+		rt.Scan() // standing by
+		req := &carryReq{lead: []byte(`{"tags":{"SP":9}}`), term: 2, seq: 1, reply: make(chan error, 1)}
+		if err := rt.carry(req); err != nil {
+			t.Fatalf("carry: %v", err)
+		}
+		coord.term.Store(3)
+		coord.lead.Store(true)
+		rt.Scan()
+		wantLeads(t, rt, 3)
+		if got := rt.Tags().Real("SP"); got != 9 {
+			t.Fatalf("SP = %v after a takeover over a carried image, want the image's 9", got)
+		}
+		if rep := rt.LastTakeover(); rep.RetainFromSelf {
+			t.Errorf("the takeover over a carried image reports RetainFromSelf")
+		}
+	})
+	t.Run("a carry whose save failed", func(t *testing.T) {
+		store := &saveFailFile{ownFile: ownFile{&fakeStore{}}}
+		rt, coord := pairMemberOver(t, store)
+		writeSP(t, rt, 5)
+		rt.saveRetained(nil)
+		writeSP(t, rt, 7)
+		coord.lead.Store(false)
+		rt.Scan() // standing by
+		store.failSave.Store(true)
+		req := &carryReq{lead: []byte(`{"tags":{"SP":9}}`), term: 2, seq: 1, reply: make(chan error, 1)}
+		if err := rt.carry(req); err == nil {
+			t.Fatal("a carry over a store whose saves fail succeeded")
+		}
+		store.failSave.Store(false)
+		coord.term.Store(3)
+		coord.lead.Store(true)
+		rt.Scan()
+		wantLeads(t, rt, 3)
+		if got := rt.Tags().Real("SP"); got != 5 {
+			t.Fatalf("SP = %v after a takeover that followed a failed carry, want the file's 5 (memory's 7 is not what the file was left holding)", got)
+		}
+		if rep := rt.LastTakeover(); rep.RetainFromSelf {
+			t.Errorf("the takeover after a failed carry reports RetainFromSelf")
+		}
+	})
+}
+
+// blockFile is an ownFile whose next save, once armed, blocks before it
+// writes until released: a slow fsync. Loads still read the file as it
+// was.
+type blockFile struct {
+	ownFile
+	armed   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (f *blockFile) Save(s retain.State) error {
+	if f.armed.CompareAndSwap(true, false) {
+		close(f.entered)
+		<-f.release
+	}
+	return f.ownFile.Save(s)
+}
+
+// A save in flight across a takeover that loaded the file (Fable N1):
+// term 1 loaded the file (SP 5) and took 7; the saver passed its guard
+// and sits in a slow save of 7; the lease lapses, and term 2's takeover
+// reads the file before that save lands, so memory is 5 again. The save
+// lands (the file 7), but it is not this process's own last save: memory
+// is older than it. Term 3's takeover loads the file. own_saved_after_lapse
+// (the flag set however the leadership moved) turns it red: term 3 goes
+// on from memory's 5.
+func TestASaveInFlightAcrossALoadingTakeoverDoesNotMarkTheFileOwn(t *testing.T) {
+	store := &blockFile{
+		ownFile: ownFile{&fakeStore{state: retain.State{Tags: map[string]any{"SP": 5.0}}}},
+		entered: make(chan struct{}), release: make(chan struct{}),
+	}
+	rt, coord := pairMemberOver(t, store) // term 1 loads the file: 5
+	writeSP(t, rt, 7)
+	store.armed.Store(true)
+	saved := make(chan error, 1)
+	go func() {
+		_, err := rt.saveRetainedErr(nil)
+		saved <- err
+	}()
+	<-store.entered // past the guard, in the save
+	retakeover(t, rt, coord, 2, true)
+	if got := rt.Tags().Real("SP"); got != 5 {
+		t.Fatalf("SP = %v after term 2's takeover, want the file's 5 (the save of 7 has not landed)", got)
+	}
+	close(store.release)
+	if err := <-saved; err != nil {
+		t.Fatalf("the save in flight: %v", err)
+	}
+	if st, _ := store.snapshot(); st.Tags["SP"] != 7.0 {
+		t.Fatalf("the file holds SP=%v after the save landed, want 7", st.Tags["SP"])
+	}
+	retakeover(t, rt, coord, 3, true)
+	if got := rt.Tags().Real("SP"); got != 7 {
+		t.Fatalf("SP = %v after term 3's takeover, want the file's 7: memory (5) is older than the save that landed", got)
+	}
+	if rt.LastTakeover().RetainFromSelf {
+		t.Error("term 3's takeover went on from memory over a newer file")
+	}
+}
+
+// A read of the store that failed while standing by (the stream's
+// StreamPosition, here) latches the store as bad: the next takeover is
+// the cold start it was on an unreadable file, not a self-load, even once
+// the file reads again (Fable N2). self_load_ignores_load_failed turns it
+// red.
+func TestAFailedReadWhileStandingByMakesTheNextTakeoverLoadTheStore(t *testing.T) {
+	rt, coord, store := newPairMember(t)
 	writeSP(t, rt, 5)
 	rt.saveRetained(nil)
 	writeSP(t, rt, 7)
 	coord.lead.Store(false)
 	rt.Scan() // standing by
-	req := &carryReq{lead: []byte(`{"tags":{"SP":9}}`), term: 2, seq: 1, reply: make(chan error, 1)}
-	if err := rt.carry(req); err != nil {
-		t.Fatalf("carry: %v", err)
+	setFail(store.fakeStore, true)
+	if _, err := rt.StreamPosition(); err == nil {
+		t.Fatal("StreamPosition over a failing store succeeded")
 	}
-	coord.term.Store(3)
+	setFail(store.fakeStore, false)
+	coord.term.Store(2)
 	coord.lead.Store(true)
 	rt.Scan()
-	wantLeads(t, rt, 3)
-	if got := rt.Tags().Real("SP"); got != 9 {
-		t.Fatalf("SP = %v after a takeover over a carried image, want the image's 9", got)
+	wantLeads(t, rt, 2)
+	if rt.LastTakeover().RetainFromSelf {
+		t.Fatal("the takeover after a failed read of the store went on from memory")
 	}
-	if rep := rt.LastTakeover(); rep.RetainFromSelf {
-		t.Errorf("the takeover over a carried image reports RetainFromSelf")
+	if got := rt.Tags().Real("SP"); got != 5 {
+		t.Fatalf("SP = %v, want the file's 5: a takeover after a failed read is no self-load", got)
 	}
+}
+
+// The edge's read must carry this process's own last save's mark (Fable
+// N4): a file whose stream mark is a carry's (Seq and At set), however it
+// came to be, is loaded, even with the flag set. self_load_ignores_mark
+// turns it red.
+func TestAFileWithoutTheOwnSavesMarkIsLoaded(t *testing.T) {
+	rt, coord, store := newPairMember(t)
+	writeSP(t, rt, 5)
+	rt.saveRetained(nil)
+	writeSP(t, rt, 7)
+	// Not through the saver, so the flag stays set: the file now says a
+	// carry wrote it.
+	store.mu.Lock()
+	store.state = retain.State{
+		Tags:   map[string]any{"SP": 6.0},
+		Stream: &retain.StreamPos{Term: 1, Seq: 3, At: time.Unix(1_700_000_000, 0).UTC()},
+	}
+	store.mu.Unlock()
+	retakeover(t, rt, coord, 2, true)
+	if rt.LastTakeover().RetainFromSelf {
+		t.Fatal("a takeover went on from memory over a file with a carry's mark")
+	}
+	if got := rt.Tags().Real("SP"); got != 6 {
+		t.Fatalf("SP = %v, want the file's 6", got)
+	}
+}
+
+// A takeover from memory nudges the saver: the term-marked write that
+// ends RetainOnlyInMemory lands at once, not at the saver's next tick
+// (up to saveInterval). self_load_no_kick turns it red: nothing is saved
+// until the tick, saveInterval after the saver started.
+func TestASelfLoadIsSavedPromptly(t *testing.T) {
+	rt, coord, store := newPairMember(t)
+	writeSP(t, rt, 5)
+	rt.saveRetained(nil)
+	writeSP(t, rt, 7)
+	_, saves := store.snapshot()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	start := time.Now()
+	go func() {
+		defer close(stopped)
+		rt.retainSaver(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+	retakeover(t, rt, coord, 2, true)
+	if !rt.LastTakeover().RetainFromSelf {
+		t.Fatal("the takeover did not go on from memory")
+	}
+	// Strictly before the saver's first tick.
+	for time.Since(start) < saveInterval-200*time.Millisecond {
+		st, n := store.snapshot()
+		if n > saves && !rt.RetainOnlyInMemory() {
+			if st.Tags["SP"] != 7.0 || st.Stream == nil || st.Stream.Term != 2 {
+				t.Fatalf("the prompt save holds SP=%v, mark %+v; want 7 marked with term 2", st.Tags["SP"], st.Stream)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no save within %v of a takeover from memory (before the saver's tick)", time.Since(start).Round(time.Millisecond))
 }
 
 // A save that fails leaves what the file holds unknown, so the next
