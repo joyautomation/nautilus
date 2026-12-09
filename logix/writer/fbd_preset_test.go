@@ -53,3 +53,16 @@ func TestFBDPresetInitializerIsRefused(t *testing.T) {
 		t.Errorf("%v %v", err, diags)
 	}
 }
+
+// A manifest tag a library constant shares its name with is the run
+// time's, as in ST: not folded, so not refused.
+func TestFBDPresetManifestTagShadowsLibraryConstant(t *testing.T) {
+	opts := writer.Options{Controller: "C", Program: "P", Routine: "R", Libs: []string{"VAR_GLOBAL CONSTANT GNeg : DINT := -7; END_VAR\n"}}
+	if _, _, d, _ := writer.WriteFBDOnline(fbdPresetSrc("TO_TIME(GNeg)", ""), opts); len(d) != 1 {
+		t.Fatalf("without the tag: %v", d)
+	}
+	opts.Tags = map[string]string{"GNeg": "DINT"}
+	if _, _, d, err := writer.WriteFBDOnline(fbdPresetSrc("TO_TIME(GNeg)", ""), opts); err != nil || len(d) != 0 {
+		t.Errorf("with the tag: %v %v", err, d)
+	}
+}

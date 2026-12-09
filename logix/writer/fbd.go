@@ -136,6 +136,7 @@ var convRe = regexp.MustCompile(`^(?:[A-Z]+_)?TO_[A-Z]+$`)
 
 // fbdWriter holds one program's lowering.
 type fbdWriter struct {
+	cs       *constScope // presetScope, built once
 	src      string
 	m        *fbd.Model
 	opts     Options
@@ -1814,6 +1815,9 @@ func (w *fbdWriter) declared(name string) bool {
 // the run time's. When the declarations do not parse, every declared name
 // is the run time's.
 func (w *fbdWriter) presetScope() constScope {
+	if w.cs != nil {
+		return *w.cs
+	}
 	cs := constScope{file: &st.Program{}, libs: parsedLibs(w.opts.Libs, ""), opaque: true}
 	var decl []string
 	for _, l := range strings.Split(w.src, "\n") {
@@ -1826,5 +1830,10 @@ func (w *fbdWriter) presetScope() constScope {
 		}
 		decl = append(decl, l)
 	}
+	// The manifest tags win over a library constant of the name, as in ST.
+	for name := range w.opts.Tags {
+		cs.tags = append(cs.tags, name)
+	}
+	w.cs = &cs
 	return cs
 }
