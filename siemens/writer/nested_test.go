@@ -25,12 +25,14 @@ func nestF(n int, f, inner, rest string) string {
 }
 
 // nestedLib holds what the cases below call: a FUNCTION that writes a tag
-// (W), one that reads a STRING (P) and an FB with two STRING inputs (H).
+// (W), one that reads a STRING (P), an FB with two STRING inputs (H) and
+// one with an in-out (H2).
 const nestedLib = "FUNCTION W : INT\nVAR_EXTERNAL N : DINT; END_VAR\nN := N + 1;\nW := 1;\nEND_FUNCTION\n" +
 	"FUNCTION P : INT\nVAR_INPUT a : STRING; END_VAR\nP := LEN(a);\nEND_FUNCTION\n" +
-	"FUNCTION_BLOCK H\nVAR_INPUT a : STRING; c : STRING; END_VAR\nVAR_OUTPUT y : STRING; END_VAR\ny := CONCAT(a, c);\nEND_FUNCTION_BLOCK\n"
+	"FUNCTION_BLOCK H\nVAR_INPUT a : STRING; c : STRING; END_VAR\nVAR_OUTPUT y : STRING; END_VAR\ny := CONCAT(a, c);\nEND_FUNCTION_BLOCK\n" +
+	"FUNCTION_BLOCK H2\nVAR_IN_OUT io : INT; END_VAR\nio := io + 1;\nEND_FUNCTION_BLOCK\n"
 
-const nestedVars = "s : STRING; l : INT; ui : UINT; d : DINT; x : REAL; lx : LREAL; h : H; ct : CTU;"
+const nestedVars = "s : STRING; l : INT; ui : UINT; d : DINT; x : REAL; lx : LREAL; h : H; ct : CTU; h2 : H2; rt : R_TRIG; arr : ARRAY[0..300] OF INT; ba : ARRAY[0..300] OF BOOL;"
 
 // writeNested writes one statement in a program over nestedVars (and
 // extra), and returns its block from VAR_TEMP (or BEGIN when it has none)
@@ -189,6 +191,10 @@ func TestNestedCallsGolden(t *testing.T) {
 			"VAR_TEMP\nnaut_nc1 : UINT;\n#naut_nc1 := " + maxD(7, "#ui", "0") + ";\n#ui := MAX(IN1 := #naut_nc1, IN2 := 0);"},
 		{"INT with a literal it holds", "", "l := " + nestF(8, "MAX", "l", ", 32767") + ";",
 			"VAR_TEMP\nnaut_nc1 : INT;\n#naut_nc1 := " + maxD(7, "#l", "32767") + ";\n#l := MAX(IN1 := #naut_nc1, IN2 := 32767);"},
+		{"LREAL with a literal", "", "lx := " + nestF(8, "MAX", "lx", ", 0.1") + ";",
+			"VAR_TEMP\nnaut_nc1 : LREAL;\n#naut_nc1 := MAX(IN1 := "},
+		{"SEL's values, its selector aside", "", "l := MAX(l, " + nestF(6, "MAX", "SEL(Go, l, l)", ", l") + ");",
+			"VAR_TEMP\nnaut_nc1 : INT;\n#naut_nc1 := MAX(IN1 := "},
 		{"STRING, the deepest argument only", "", "Msg := CONCAT(LEFT(IN := Msg, L := 1), " + nestLEFT(7, "Msg") + ");",
 			"VAR_TEMP\nnaut_nc1 : String;\n#naut_nc1 := " + sclLEFT(7, tagMsg) + ";\n" + tagMsg + " := CONCAT(IN1 := LEFT(IN := " + tagMsg + ", L := 1), IN2 := #naut_nc1);"},
 		{"a variable named naut_nc1", " naut_nc1 : INT;", "Msg := " + nestLEFT(8, "Msg") + ";",
@@ -228,6 +234,8 @@ func TestNestedCallsRefused(t *testing.T) {
 		{"SEL of INT and UINT", "d := MAX(l, " + nestF(6, "MAX", "SEL(Go, l, ui)", ", l") + ");", mixed},
 		{"LIMIT of INT and UINT", "d := MAX(l, " + nestF(6, "MAX", "LIMIT(l, ui, l)", ", l") + ");", mixed},
 		{"MAX of REAL and DINT (LREAL in nautilus)", "lx := " + nestF(8, "MAX", "MAX(x, d)", ", x") + ";", mixed},
+		{"MAX of a REAL and a literal (not a REAL's value in nautilus)", "x := " + nestF(8, "MAX", "x", ", 0.1") + ";", mixed},
+		{"SHL of MAX of INT and UINT", "d := MAX(l, SHL(MAX(l, " + nestF(3, "MAX", "ui", ", ui") + "), 1));", mixed},
 		{"REAL times DINT (LREAL in nautilus)", "lx := " + nestF(8, "MAX", "x * d", ", x") + ";", mixed},
 		{"after a FUNCTION that writes a tag", "Msg := CONCAT(INT_TO_STRING(W()), " + nestLEFT(8, "Msg") + ");", "after a FUNCTION that writes a tag"},
 		{"around a FUNCTION that writes a tag", "Msg := " + nestLEFT(8, "INT_TO_STRING(W())") + ";", "after a FUNCTION that writes a tag"},
@@ -235,6 +243,8 @@ func TestNestedCallsRefused(t *testing.T) {
 		{"right of OR", "Go := Go OR LEN(" + nestLEFT(8, "Msg") + ") > 1;", "right of AND"},
 		{"right of XOR", "Go := Go XOR LEN(" + nestLEFT(8, "Msg") + ") > 1;", "right of AND"},
 		{"REPEAT's UNTIL", "REPEAT Msg := 'a'; UNTIL LEN(" + nestLEFT(8, "Msg") + ") > 1 END_REPEAT;", "nested more than 7 deep in a REPEAT's UNTIL"},
+		{"an in-out bound to an element", "h2(io := arr[LEN(" + nestLEFT(8, "Msg") + ")]);", "nested more than 7 deep in what is bound to the in-out io of"},
+		{"an output bound with =>", "rt(CLK := Go, Q => ba[LEN(" + nestLEFT(8, "Msg") + ")]);", "nested more than 7 deep in an output bound with => to rt"},
 		{"a CTU's input after its first", "ct(CU := Go, PV := LEN(" + nestLEFT(8, "Msg") + "));", "nested more than 7 deep in an input of ct after its first"},
 	} {
 		got, diags := writeNested(t, "", c.st)

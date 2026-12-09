@@ -222,6 +222,12 @@ func (pw *progWriter) exactType(e st.Expression) string {
 			return ""
 		}
 		switch strings.ToUpper(x.Name) {
+		case "SHL", "SHR", "ROL", "ROR":
+			// The type of what is shifted.
+			if len(args) == 0 || pw.exactType(args[0]) != t {
+				return ""
+			}
+			return t
 		case "MIN", "MAX", "LIMIT":
 		case "SEL", "MUX":
 			if len(args) < 2 {
@@ -270,10 +276,11 @@ func (pw *progWriter) exactType(e st.Expression) string {
 // sameType is the one type of the values MIN, MAX, LIMIT, SEL or MUX
 // choose among, as nautilus types them, or "" when they differ: then
 // nautilus's common type is one the writer does not name (INT with UINT
-// is DINT). A literal takes the others' type: any beside a REAL or an
-// LREAL, an integer one beside integers when it is a value of their type
-// (MAX(i, 0)); one outside it widens nautilus's result (MAX(i, 40000) is
-// 40000), and is refused.
+// is DINT). A literal takes the others' type: any beside an LREAL, an
+// integer one beside integers when it is a value of their type (MAX(i,
+// 0)); one outside it widens nautilus's result (MAX(i, 40000) is 40000),
+// and is refused, as is one beside a REAL (0.1 is not a REAL's value). A
+// negative literal is arithmetic to the writer (typ): refused too.
 func (pw *progWriter) sameType(vals []st.Expression) string {
 	common := ""
 	var lits []st.Expression
@@ -292,8 +299,8 @@ func (pw *progWriter) sameType(vals []st.Expression) string {
 		}
 	}
 	for _, l := range lits {
-		if isReal(common) {
-			continue // a REAL or LREAL operand: nautilus's result is that real
+		if common == "LREAL" {
+			continue // nautilus's result is the LREAL, the literal's float64
 		}
 		if n, ok := litInt(l); !ok || !intOrBits(common) || !fits(n, common) {
 			return ""

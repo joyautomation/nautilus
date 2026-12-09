@@ -1300,7 +1300,7 @@ func (pw *progWriter) liftCallStmt(b *strings.Builder, s *st.CallStmt, d int, sc
 		for _, o := range c.OutputBindings {
 			if pw.needsLift(o.Target) {
 				if pw.tooDeep(o.Target) {
-					pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in an output bound with => to "+c.Name, "assign it from the instance after the call")
+					pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in an output bound with => to "+c.Name, "compute the index into a variable first, or assign it from the instance after the call")
 					return nil
 				}
 				pw.gap("siemens/array", at, gapOther, "an array element bound with => to "+c.Name, "assign it from the instance after the call")
