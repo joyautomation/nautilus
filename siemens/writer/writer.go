@@ -578,6 +578,7 @@ func Write(in Input) (Output, []Diag, error) {
 		typeOrder = append([]string{name}, typeOrder...)
 	}
 
+	w.warnings = allowWarnings(in.Programs, w.warnings)
 	if len(w.diags) > 0 {
 		return Output{Warnings: w.warnings}, w.diags, nil
 	}

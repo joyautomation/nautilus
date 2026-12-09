@@ -533,21 +533,21 @@ func TestReviewFixes(t *testing.T) {
 
 // TestRealTimeConversionsGoThroughDINT: TIA V21 has no REAL or LREAL
 // conversion to or from TIME (lift-station's PumpSequence hit it), so the
-// writer goes through DINT, TIA's TIME being a DINT of milliseconds. A
-// REAL into TIME is warned (the CPU's TIME is 32-bit) unless it is a
-// constant that fits.
+// writer goes through DINT, TIA's TIME being a DINT of milliseconds, for
+// a constant that fits; anything else goes through LINT and is saturated
+// and warned as any TIME store (#1304), the CPU's TIME being 32-bit.
 func TestRealTimeConversionsGoThroughDINT(t *testing.T) {
 	scl, out := write(t, "PROGRAM P\nVAR r : REAL; l : LREAL; t : TIME; END_VAR\nt := REAL_TO_TIME(r * 1000.0);\nt := LREAL_TO_TIME(l);\nr := TIME_TO_REAL(t);\nl := TIME_TO_LREAL(t);\nt := TO_TIME(r);\nt := REAL_TO_TIME(1500.0);\nEND_PROGRAM\n")
 	wantLines(t, scl,
-		"#t := DINT_TO_TIME(REAL_TO_DINT(#r * 1000.0));",
-		"#t := DINT_TO_TIME(LREAL_TO_DINT(#l));",
+		"#t := LINT_TO_TIME(LIMIT(MN := LINT#-2147483648, IN := REAL_TO_LINT(#r * 1000.0), MX := LINT#2147483647));",
+		"#t := LINT_TO_TIME(LIMIT(MN := LINT#-2147483648, IN := LREAL_TO_LINT(#l), MX := LINT#2147483647));",
 		"#r := DINT_TO_REAL(TIME_TO_DINT(#t));",
 		"#l := DINT_TO_LREAL(TIME_TO_DINT(#t));",
-		"#t := DINT_TO_TIME(REAL_TO_DINT(#r));",
+		"#t := LINT_TO_TIME(LIMIT(MN := LINT#-2147483648, IN := REAL_TO_LINT(#r), MX := LINT#2147483647));",
 		"#t := DINT_TO_TIME(REAL_TO_DINT(1500.0));")
 	var lines []int
 	for _, w := range out.Warnings {
-		if w.Rule == ConversionRangeRule && strings.Contains(w.Message, "32-bit milliseconds") {
+		if w.Rule == TimeRangeRule && strings.Contains(w.Message, "32-bit milliseconds") {
 			lines = append(lines, w.Line)
 		}
 	}

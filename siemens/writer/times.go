@@ -72,16 +72,69 @@ func (pw *progWriter) timeStore(v st.Expression, tt string, line int) string {
 	case vt == "TIME" && tt == "LTIME":
 		// Every TIME is an LTIME's value: no saturation.
 		return "LINT_TO_LTIME(TIME_TO_LINT(" + pw.expr(v, 0) + ") * LINT#1000000)"
+	case tt == "TIME" && (isInt(vt) || isBits(vt) || vt == tAnyInt):
+		// An integer as milliseconds (an FB's PT := 5000, which nautilus
+		// warns about): native where every value of its type is a DINT
+		// (#1802), else limited as any other store.
+		if n, ok := pw.fold(v); ok {
+			if n > maxTimeMs || n < -maxTimeMs-1 {
+				pw.diag("siemens/time", line, fmt.Sprintf("%d milliseconds is beyond the CPU's TIME (32-bit milliseconds, about 24.8 days either way; an LTIME holds it)", n))
+				return ""
+			}
+			return pw.expr(v, 0)
+		}
+		if vt == tAnyInt || dintMs(vt) {
+			return pw.expr(v, 0)
+		}
+		if unsigned64(vt) {
+			pw.gap("siemens/int-width", line, gapOther, "a "+vt+" stored into a TIME", "")
+			return ""
+		}
+		return pw.saturate(toLINT(vt, pw.expr(v, 0)), "TIME", line)
 	case vt == tWide, vt == "LTIME", tt == "LTIME" && (isIntish(vt) || vt == tAnyInt):
 		s := pw.wideExpr(v)
 		if s == "" {
 			return ""
 		}
+		if tt == "LTIME" && (hasMul(v) || intWidth[vt].bits == 64) {
+			pw.ltimeWarned(line)
+		}
 		return pw.saturate(s, tt, line)
 	}
-	// An integer stored into a TIME (an FB's PT := 5000, which nautilus
-	// reads as milliseconds and warns about): as before (#1802).
 	return pw.expr(v, 0)
+}
+
+// hasMul reports a multiplication anywhere in e: a product of durations
+// passes even an LTIME's range quickly (51 min times 51 min).
+func hasMul(e st.Expression) bool {
+	switch x := e.(type) {
+	case *st.BinaryExpr:
+		return x.Op == "*" || hasMul(x.Left) || hasMul(x.Right)
+	case *st.UnaryExpr:
+		return hasMul(x.Operand)
+	case *st.TypedLit:
+		return hasMul(x.Inner)
+	case *st.CallExpr:
+		for _, a := range x.Args {
+			if hasMul(a) {
+				return true
+			}
+		}
+		for _, a := range x.NamedArgs {
+			if hasMul(a.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ltimeWarned warns a store into an LTIME that can pass the CPU's range:
+// one that multiplies, or converts a 64-bit integer or a REAL (a
+// microsecond timestamp read as milliseconds passes it).
+func (pw *progWriter) ltimeWarned(line int) {
+	pw.w.warnings = append(pw.w.warnings, Diag{Rule: TimeRangeRule, Path: pw.path, Line: line,
+		Message: "an LTIME stored here can differ if the value is beyond the CPU's LTIME (64-bit nanoseconds, about 106751 days either way): nautilus keeps counting (64-bit milliseconds); the CPU saturates at LT#106751d23h47m16s854ms (or its negative)"})
 }
 
 // saturate stores the LINT milliseconds s into a TIME or an LTIME,
@@ -113,6 +166,21 @@ func (pw *progWriter) timeAsReal(e st.Expression) string {
 // and LTIME: through the milliseconds, as nautilus converts. ok is false
 // for one it leaves to the caller (TIME with anything else).
 func (pw *progWriter) timeConversion(name, from, to string, arg st.Expression, args []string, line int) (string, bool) {
+	if to == "TIME" && (isInt(from) || isBits(from)) && !dintMs(from) && len(args) == 1 {
+		// More than a DINT of milliseconds: limited as a store is.
+		if unsigned64(from) {
+			pw.gap("siemens/int-width", line, gapOther, name, "")
+			return "", true
+		}
+		if n, ok := pw.fold(arg); ok {
+			if n > maxTimeMs || n < -maxTimeMs-1 {
+				pw.diag("siemens/time", line, fmt.Sprintf("%s of %d milliseconds, beyond the CPU's TIME (32-bit milliseconds, about 24.8 days either way; an LTIME holds it)", name, n))
+				return "", true
+			}
+			return "", false
+		}
+		return pw.saturate(toLINT(from, args[0]), "TIME", line), true
+	}
 	if from != "LTIME" && to != "LTIME" {
 		return "", false
 	}
@@ -132,7 +200,9 @@ func (pw *progWriter) timeConversion(name, from, to string, arg st.Expression, a
 	case to == "TIME":
 		return pw.saturate(lintMs(a), "TIME", line), true
 	case from == "LTIME" && to == "BOOL":
-		return "(LTIME_TO_LINT(" + a + ") <> 0)", true
+		// The milliseconds, as nautilus reads them: an LTIME of 0.5 ms
+		// written from outside is FALSE in both.
+		return "(" + lintMs(a) + " <> 0)", true
 	case from == "LTIME" && to == "LINT":
 		return lintMs(a), true
 	case from == "LTIME" && (isInt(to) || isBits(to) || isReal(to)):
@@ -146,6 +216,7 @@ func (pw *progWriter) timeConversion(name, from, to string, arg st.Expression, a
 			return "", true
 		}
 		if intWidth[from].bits == 64 {
+			pw.ltimeWarned(line)
 			return pw.saturate(toLINT(from, a), "LTIME", line), true
 		}
 		// At most 32 bits of milliseconds: every one is an LTIME's value.
@@ -156,6 +227,9 @@ func (pw *progWriter) timeConversion(name, from, to string, arg st.Expression, a
 		// the same way (TIA's documentation) and sets ENO FALSE.
 		if !realConstFits(arg, "LINT", math.RoundToEven) {
 			pw.divergesAs(ConversionRangeRule, line, name, "the value is beyond the 64-bit range of milliseconds (or is NaN)", from+"_TO_LINT sets ENO FALSE")
+		}
+		if !isNumberConst(arg) {
+			pw.ltimeWarned(line)
 		}
 		return pw.saturate(from+"_TO_LINT("+a+")", "LTIME", line), true
 	}
@@ -172,4 +246,36 @@ func (pw *progWriter) beyondTime(e st.Expression) bool {
 	}
 	ms, why := timeMs(strings.TrimPrefix(lit, "LT#"))
 	return why == "" && (ms > maxTimeMs || ms < -maxTimeMs-1)
+}
+
+// timeScaleDiffers reports whether a and b are TIME and LTIME, or arrays
+// whose elements are: one TIA copies (or passes by reference) bit for bit,
+// milliseconds into nanoseconds or back. (nautilus refuses a STRUCT
+// assigned to another STRUCT type.)
+func timeScaleDiffers(a, b string) bool {
+	a, b = strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b))
+	if isTime(a) && isTime(b) {
+		return a != b
+	}
+	if isArrayType(a) && isArrayType(b) {
+		ea, eb := a[strings.LastIndex(a, " OF ")+4:], b[strings.LastIndex(b, " OF ")+4:]
+		return isTime(ea) && isTime(eb) && ea != eb
+	}
+	return false
+}
+
+// timeArrayRefused refuses a whole array copied between TIME and LTIME
+// elements (an assignment, a by-value input): TIA copies the bits, a
+// millisecond count into a nanosecond one.
+func (pw *progWriter) timeArrayRefused(from, to string, line int) {
+	pw.diag("siemens/time", line, fmt.Sprintf("an %s is copied into an %s: TIA copies an array as it is, and its TIME counts milliseconds where its LTIME counts nanoseconds; copy it element by element", from, to))
+}
+
+// dintMs reports whether every value of integer or bit-string type t is a
+// DINT: as milliseconds, a TIME the CPU holds.
+func dintMs(t string) bool {
+	if isBits(t) {
+		t = unsignedOf(t)
+	}
+	return holds("DINT", t)
 }

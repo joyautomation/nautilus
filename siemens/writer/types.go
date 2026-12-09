@@ -431,44 +431,20 @@ func durationLit(raw, prefix, typ string, max int64, holds string) (string, stri
 	if err != nil {
 		return "", err.Error()
 	}
-	if ms > max {
-		return "", fmt.Sprintf("the time literal %s is beyond the CPU's %s (%s)", raw, typ, holds)
-	}
 	if strings.HasPrefix(r, "-") {
 		ms = -ms
 	}
-	if tiaSpelled(body) {
-		return prefix + r, "" // as written
+	min := -max // LTIME: whole milliseconds of nanoseconds, either way
+	if typ == "TIME" {
+		min = -max - 1 // a DINT's least value
 	}
-	// Respelled in whole d, h, m, s and ms, which TIA reads exactly:
-	// T#1.5s is T#1s500ms, T#1_000ms is T#1s, T#2000us is T#2ms.
+	if ms > max || ms < min {
+		return "", fmt.Sprintf("the time literal %s is beyond the CPU's %s (%s)", raw, typ, holds)
+	}
+	// Written in whole d, h, m, s and ms, each below the next unit, which
+	// TIA reads exactly: T#1.5s is T#1s500ms, T#1h90m is T#2h30m,
+	// T#2000ms is T#2s, T#2000us is T#2ms.
 	return prefix + strings.TrimPrefix(ir.FormatDuration(ms), "T#"), ""
-}
-
-// tiaSpelled reports whether a duration is written in whole d, h, m, s
-// and ms only (no fraction, no underscore, no us or ns), a spelling TIA
-// takes as it stands.
-func tiaSpelled(body string) bool {
-	for i := 0; i < len(body); {
-		j := i
-		for j < len(body) && body[j] >= '0' && body[j] <= '9' {
-			j++
-		}
-		k := j
-		for k < len(body) && (body[k] < '0' || body[k] > '9') {
-			k++
-		}
-		switch strings.ToLower(body[j:k]) {
-		case "d", "h", "m", "s", "ms":
-		default:
-			return false
-		}
-		if j == i {
-			return false
-		}
-		i = k
-	}
-	return body != ""
 }
 
 // durationConst prints a constant duration (a time literal, or a negated

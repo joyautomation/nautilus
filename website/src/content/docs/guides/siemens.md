@@ -558,12 +558,28 @@ grows past the 254 bytes the CPU holds. These are not refused. `naut check
   summary line per program too, `[siemens/string-length]`: TIA keeps the
   first 254 bytes, nautilus keeps them all.
 - A `STRING_TO_` number is warned at its line with `[siemens/string-parse]`.
-- A TIME computed by arithmetic or converted from a 64-bit number is in the
-  `[siemens/conversion-range]` summary too: nautilus counts TIME in 64-bit
-  milliseconds, while TIA's TIME is 32-bit milliseconds, about 24.8 days
-  either way. See [TIME and LTIME](#time-and-ltime).
+- A TIME computed by arithmetic or converted from a 64-bit number, and an
+  LTIME computed by multiplying or converted from a 64-bit integer or a
+  REAL, is one summary line per program, `[siemens/time-range]`: the CPU
+  holds the end of its range where nautilus keeps counting. See
+  [TIME and LTIME](#time-and-ltime).
 
 A constant that is provably in range never warns.
+
+Every one of these warnings can be switched off where you have checked
+the values stay in range. An `@allow` pragma with a reason switches one
+off over its scope: the file (before the POU), the POU it sits in, or
+an LD rung (in the rung's header):
+
+```
+(* @allow siemens/time-range: the dwell sums stay under a day *)
+```
+
+`check: disable: [siemens/time-range]` in `nautilus.yaml` switches it off
+for the whole project. The rules are `siemens/conversion-range`,
+`siemens/divergence`, `siemens/pair-state`, `siemens/string-length`,
+`siemens/string-parse` and `siemens/time-range`. An error, a construct
+the writer cannot write, cannot be switched off.
 
 | Construct | No warning when | nautilus | S7-1500 |
 |---|---|---|---|
@@ -588,20 +604,33 @@ years). The writer uses both and writes them as follows:
 
 - A TIME stays a TIME and an LTIME stays an LTIME. Every value the
   writer puts in an LTIME is a whole number of milliseconds.
-- Arithmetic on durations (`+ - * / MOD`, unary `-`, and MIN, MAX, SEL or
-  LIMIT mixing TIME with LTIME) is computed as nautilus computes it: in
-  LINT milliseconds. `x / T#0s` is 0, as in nautilus.
+- Arithmetic on durations (`+ - * / MOD`, unary `-`, and MIN, MAX, SEL,
+  MUX or LIMIT mixing TIME with LTIME) is computed as nautilus computes it:
+  in LINT milliseconds. `x / T#0s` is 0, as in nautilus.
 - When a result is stored into a TIME beyond the CPU's range, it is held
   at the end of the range (`T#24d20h31m23s647ms`, or the negative end), and
   the store is warned. nautilus keeps counting, so a 25-day sum still
-  compares greater than `T#24d` on both. An LTIME is held the same way
-  past about 292 years, which no plant duration reaches; that is not
-  warned.
-- A literal the CPU's TIME cannot hold, such as `T#30d` in a TIME, is
-  refused. Write it in an LTIME. A literal TIA would read another way is
-  written in whole units: `T#1.5s` becomes `T#1s500ms`.
+  compares greater than `T#24d` on both. The same goes for an integer
+  wider than a DINT (a LINT, a UDINT, a DWORD) stored into a TIME,
+  `PT := li` included, and for a REAL converted to a TIME.
+- An LTIME is held the same way at the end of its range, about 106,751
+  days. A sum of durations does not get there, but a product does quickly
+  (51 minutes times 51 minutes), and so can a 64-bit integer or a REAL
+  converted to an LTIME (a timestamp in microseconds, read as
+  milliseconds). Those stores are warned too.
+- A literal or constant the CPU's TIME cannot hold, such as `T#30d` in a
+  TIME or `PT := 3000000000`, is refused. Write it in an LTIME. Literals
+  are written in whole units, each below the next: `T#1.5s` becomes
+  `T#1s500ms`, and `T#90s` becomes `T#1m30s`.
 - A function block's in-out that binds a TIME to an LTIME is refused: TIA
   passes an in-out by reference, and one variable cannot hold both scales.
+  For the same reason, copying a whole array of TIME into an array of
+  LTIME (or back), or passing it as an input, is refused. Copy it element
+  by element.
+- nautilus reads an LTIME in whole milliseconds. An LTIME tag that
+  something outside nautilus writes on the CPU should hold whole
+  milliseconds too: the program ignores anything finer (`LTIME_TO_BOOL` of
+  half a millisecond is FALSE).
 
 ## When a deploy stops
 

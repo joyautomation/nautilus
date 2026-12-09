@@ -458,21 +458,25 @@ func TestImplicitNarrowingIsRefusedByNautilus(t *testing.T) {
 
 func TestTimeLiterals(t *testing.T) {
 	for raw, want := range map[string]string{"5s": "T#5s", "1h30m": "T#1h30m", "250ms": "T#250ms", "-2s": "T#-2s", "24d": "T#24d",
-		"2000ms": "T#2000ms", // as written: TIA reads it exactly
-		// #1304: what TIA does not read as written is respelled exactly.
-		"1.5s": "T#1s500ms", "-1.5s": "T#-1s500ms", "1_000ms": "T#1s", "2000us": "T#2ms", "1d_2h": "T#1d2h", "0.5m": "T#30s",
+		// #1304: written in whole units, each below the next (#1815 N4:
+		// T#1h90m, which TIA might not read, is T#2h30m).
+		"2000ms": "T#2s", "1h90m": "T#2h30m", "90s": "T#1m30s",
+		// N3: the sign before the range: a DINT's least value fits.
+		"-24d20h31m23s648ms": "T#-24d20h31m23s648ms",
+		"1.5s":               "T#1s500ms", "-1.5s": "T#-1s500ms", "1_000ms": "T#1s", "2000us": "T#2ms", "1d_2h": "T#1d2h", "0.5m": "T#30s",
 		"24d20h31m23s647ms": "T#24d20h31m23s647ms"} {
 		if got, why := timeLit(raw); why != "" || got != want {
 			t.Errorf("timeLit(%q) = %q %q, want %q", raw, got, why, want)
 		}
 	}
 	for raw, want := range map[string]string{
-		"1500us":            "finer than the millisecond",
-		"3ns":               "finer than the millisecond",
-		"25d":               "beyond the CPU's TIME",
-		"24d20h31m23s648ms": "beyond the CPU's TIME",
-		"500":               "write T#500ms",
-		"x":                 "the time literal x",
+		"1500us":             "finer than the millisecond",
+		"3ns":                "finer than the millisecond",
+		"25d":                "beyond the CPU's TIME",
+		"24d20h31m23s648ms":  "beyond the CPU's TIME",
+		"-24d20h31m23s649ms": "beyond the CPU's TIME",
+		"500":                "write T#500ms",
+		"x":                  "the time literal x",
 	} {
 		if _, why := timeLit(raw); !strings.Contains(why, want) || strings.Contains(why, "#1304") {
 			t.Errorf("timeLit(%q) = %q, want %q (a CPU limit or a nautilus refusal, not a gap)", raw, why, want)

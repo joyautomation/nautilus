@@ -59,4 +59,11 @@ dwell(IN := Run, PT := l1);
 dwell(IN := Run, PT := t1 + t2);
 h(Want := t1, Got => t3);
 t3 := MAX(t1, l1);
+(* MUX mixing TIME and LTIME; 64-bit milliseconds into a TIME; an LTIME product *)
+t3 := MUX(1, t1, l1);
+l2 := MUX(1, t1, l1);
+t3 := LINT_TO_TIME(li);
+dwell(IN := Run, PT := li);
+l2 := l1 * l2;
+t3 := REAL_TO_TIME(r);
 END_PROGRAM

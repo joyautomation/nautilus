@@ -637,7 +637,9 @@ func (pw *progWriter) stmt(b *strings.Builder, s st.Statement, d int) {
 		}
 		restore := pw.hint(pw.rawTyp(te))
 		defer restore()
-		if pw.w.structOf(tt) != nil || isArrayType(tt) {
+		if vt := pw.typ(s.Value); isArrayType(tt) && timeScaleDiffers(vt, tt) {
+			pw.timeArrayRefused(vt, tt, s.Pos.Line)
+		} else if pw.w.structOf(tt) != nil || isArrayType(tt) {
 			pw.assignStruct(b, target, s.Value, in, at)
 		} else {
 			pw.emit(b, at, "%s%s := %s;\n", in, target, pw.store(s.Value, tt, s.Pos.Line))
@@ -878,6 +880,10 @@ func (pw *progWriter) store(v st.Expression, tt string, line int) string {
 		return pw.timeStore(v, tt, line)
 	}
 	vt := pw.typ(v)
+	if isArrayType(tt) && timeScaleDiffers(vt, tt) {
+		pw.timeArrayRefused(vt, tt, line) // a by-value array input
+		return ""
+	}
 	switch {
 	case vt == tWide:
 		if s, ok := pw.narrowNot(v, tt); ok {

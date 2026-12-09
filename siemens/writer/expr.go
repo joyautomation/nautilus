@@ -483,6 +483,14 @@ func (pw *progWriter) call(c *st.CallExpr, stmt bool) string {
 	}
 	args := make([]string, len(argExprs))
 	for i, a := range argExprs {
+		if i == 0 && name == "MUX" && pw.wide {
+			// MUX's selector K keeps its own type; only the values
+			// are computed at 64 bits (TIME and LTIME as milliseconds).
+			pw.wide = false
+			args[i] = pw.expr(a, 0)
+			pw.wide = true
+			continue
+		}
 		args[i] = pw.inLREAL(argCtx, func() string { return pw.expr(a, 0) })
 	}
 	switch {
@@ -623,13 +631,13 @@ func (pw *progWriter) call(c *st.CallExpr, stmt bool) string {
 
 // wideGeneric are the functions whose integer arithmetic argument a
 // 64-bit caller may pass through.
-var wideGeneric = map[string]bool{"SEL": true, "MIN": true, "MAX": true, "LIMIT": true, "ABS": true}
+var wideGeneric = map[string]bool{"SEL": true, "MUX": true, "MIN": true, "MAX": true, "LIMIT": true, "ABS": true}
 
 // intValueArgs reports whether every value argument of the call (SEL's
 // selector aside) is an integer or integer arithmetic.
 func (pw *progWriter) intValueArgs(name string, args []st.Expression) bool {
-	if name == "SEL" && len(args) == 3 {
-		args = args[1:]
+	if name == "SEL" && len(args) == 3 || name == "MUX" && len(args) > 1 {
+		args = args[1:] // the selector is not a value
 	}
 	for _, a := range args {
 		if t := pw.typ(a); t != tWide && (!isInt(t) || t == "ULINT") && t != tAnyInt && !isTime(t) {
@@ -738,11 +746,12 @@ func (pw *progWriter) conversion(name, from, to string, arg st.Expression, args 
 				pw.diag("siemens/time", line, fmt.Sprintf("%s of a value beyond the CPU's TIME (32-bit milliseconds, about 24.8 days either way)", name))
 				return ""
 			}
-		} else {
-			pw.w.warnings = append(pw.w.warnings, Diag{Rule: ConversionRangeRule, Path: pw.path, Line: line,
-				Message: fmt.Sprintf("%s can differ if the value is beyond the CPU's TIME (32-bit milliseconds, about 24.8 days either way): nautilus stores up to 64-bit milliseconds (and faults the scan on NaN or beyond); on Siemens %s_TO_DINT sets ENO FALSE, the scan carries on, and what it stores is not measured", name, from)})
+			return "DINT_TO_TIME(" + from + "_TO_DINT(" + args[0] + "))"
 		}
-		return "DINT_TO_TIME(" + from + "_TO_DINT(" + args[0] + "))"
+		// Through LINT, saturated as any TIME store (times.go): the CPU
+		// holds the end of its range where nautilus keeps counting.
+		pw.divergesAs(ConversionRangeRule, line, name, "the value is beyond the 64-bit range of milliseconds (or is NaN)", from+"_TO_LINT sets ENO FALSE")
+		return pw.saturate(from+"_TO_LINT("+args[0]+")", "TIME", line)
 	}
 	if from == "TIME" && isReal(to) {
 		return "DINT_TO_" + to + "(TIME_TO_DINT(" + args[0] + "))"

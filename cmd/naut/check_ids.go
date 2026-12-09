@@ -68,6 +68,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"sfc/check", ""},
 	{"sfc/parse", ""},
 	{"sfc/transpile", ""},
+	{"siemens/check-disable-unknown", ""},
 	{"siemens/input", ""},
 	{"siemens/output-warning", ""},
 	{"siemens/write", ""},

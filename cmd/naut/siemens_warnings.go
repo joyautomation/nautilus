@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strings"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	swriter "github.com/joyautomation/nautilus/siemens/writer"
 )
 
@@ -66,10 +68,8 @@ var summarized = map[string]func(n int) string{
 		return fmt.Sprintf("%d REAL → integer %s can differ on Siemens if a value exceeds its range (nautilus faults the scan; Siemens sets ENO FALSE and continues)", n, map[bool]string{true: "conversion", false: "conversions"}[n == 1])
 	},
 	swriter.TimeRangeRule: func(n int) string {
-		if n == 1 {
-			return "1 TIME store can differ on Siemens if the value passes the CPU's 32-bit TIME, about 24.8 days either way (nautilus keeps counting; the CPU holds it at the end of its range)"
-		}
-		return fmt.Sprintf("%d TIME stores can differ on Siemens if the value passes the CPU's 32-bit TIME, about 24.8 days either way (nautilus keeps counting; the CPU holds it at the end of its range)", n)
+		what := map[bool]string{true: "1 TIME or LTIME store", false: fmt.Sprintf("%d TIME or LTIME stores", n)}[n == 1]
+		return what + " can differ on Siemens if the value passes the CPU's range (TIME: 32-bit milliseconds, about 24.8 days either way) (nautilus keeps counting; the CPU holds it at the end of its range)"
 	},
 	swriter.StringLengthRule: func(n int) string {
 		if n == 1 {
@@ -77,4 +77,33 @@ var summarized = map[string]func(n int) string{
 		}
 		return fmt.Sprintf("%d string results can differ on Siemens if they grow past 254 bytes (TIA keeps the first 254 bytes; nautilus keeps them all)", n)
 	},
+}
+
+// siemensQuiet is the Siemens warnings check: disable: switches off, and
+// why each other siemens/ ID it names switches nothing off (an error of
+// the target, or no rule of it).
+func siemensQuiet(c *project.CheckConfig) (quiet map[string]bool, bad []string) {
+	quiet = c.TargetDisabled("siemens")
+	ids := make([]string, 0, len(quiet))
+	for id := range quiet {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if !swriter.IsWarningRule(id) {
+			bad = append(bad, fmt.Sprintf("check.disable: %s is not a Siemens target warning, so it switches nothing off (an error cannot be: the writer cannot write what it reports); the warnings it can switch off are %s", id, strings.Join(swriter.WarningRules(), ", ")))
+		}
+	}
+	return quiet, bad
+}
+
+// withoutQuiet drops the warnings check: disable: switches off.
+func withoutQuiet(ws []swriter.Diag, quiet map[string]bool) []swriter.Diag {
+	var out []swriter.Diag
+	for _, w := range ws {
+		if !quiet[w.Rule] {
+			out = append(out, w)
+		}
+	}
+	return out
 }
