@@ -102,3 +102,29 @@ func TestBlockPresetFolds(t *testing.T) {
 	}
 	wantDiag(t, "block PT := K - T#5s", diags, 6, "PT is -3000 ms, negative")
 }
+
+// TestSTArrayElementMembers (#1819): a member of an element of an array
+// of timers or counters is renamed as a single instance's is (PT → PRE,
+// Q → DN, ET and CV → ACC), never written with its IEC name, which the
+// Logix structure does not have; an unknown one is refused by line.
+func TestSTArrayElementMembers(t *testing.T) {
+	const decls = "PROGRAM P\nVAR ts : ARRAY [0..1] OF TON; cs : ARRAY [0..1] OF CTU; i : DINT; x : BOOL; y : TIME; z : DINT; END_VAR\n"
+	for _, c := range []struct{ body, want string }{
+		{"ts[1].PT := T#2s;", "ts[1].PRE := 2000;"},
+		{"ts[i].PT := T#2s;", "ts[i].PRE := 2000;"},
+		{"x := ts[1].Q;", "x := ts[1].DN;"},
+		{"y := ts[1].ET;", "y := ts[1].ACC;"},
+		{"z := cs[0].CV;", "z := cs[0].ACC;"},
+	} {
+		doc, diags, err := WriteST(decls+c.body+"\nEND_PROGRAM\n", Options{Controller: "C"})
+		if err != nil || len(diags) > 0 {
+			t.Errorf("%s: %v %v", c.body, err, diags)
+			continue
+		}
+		if !strings.Contains(string(doc), c.want) {
+			t.Errorf("%s: no %q in\n%s", c.body, c.want, doc)
+		}
+	}
+	_, diags, _ := WriteST(decls+"x := ts[1].XYZ;\nEND_PROGRAM\n", Options{Controller: "C"})
+	wantDiag(t, "ts[1].XYZ", diags, 3, "TON has no XYZ member")
+}

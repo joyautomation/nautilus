@@ -682,6 +682,24 @@ func (w *stWriter) expr(e st.Expression) string {
 
 // member renders a dotted path, renaming timer and counter members.
 func (w *stWriter) member(m *st.MemberExpr) string {
+	if ix, ok := m.Object.(*st.IndexExpr); ok {
+		// An element of an array of timers or counters (ts[1].PT): its
+		// members are renamed as a single instance's are (#1819).
+		if base, ok := ix.Array.(*st.IdentExpr); ok {
+			if v, declared := w.lw.vars[strings.ToLower(base.Name)]; declared {
+				typ := strings.ToUpper(strings.TrimSpace(v.Type))
+				if j := strings.LastIndex(typ, " OF "); strings.HasPrefix(typ, "ARRAY") && j >= 0 {
+					if structType := stBlockTypes[strings.TrimSpace(typ[j+4:])]; structType != "" {
+						if to, ok := stMemberRewrite[structType][strings.ToUpper(m.Member)]; ok {
+							return w.expr(m.Object) + "." + to
+						}
+						w.diag(ruleMember, w.line, "%s[…].%s: %s has no %s member the Logix %s carries; the readable members are %s", base.Name, m.Member, strings.TrimSpace(typ[j+4:]), m.Member, structType, stMembersOf(structType))
+						return w.expr(m.Object) + "." + m.Member
+					}
+				}
+			}
+		}
+	}
 	base, ok := m.Object.(*st.IdentExpr)
 	if ok {
 		if v, declared := w.lw.vars[strings.ToLower(base.Name)]; declared {
