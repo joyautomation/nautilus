@@ -168,7 +168,7 @@ func TestHTMLIsPrintReady(t *testing.T) {
 	}
 	for _, want := range []string{
 		"tr{break-inside:avoid", "@page{", "@media print{", "h2.page{break-before:page",
-		"td.w{height:11mm}", `<div class="runhead"><span>FAT procedure</span><span>Plant A</span></div>`,
+		"td.w{height:11mm}", `<td class="runhead"><span>FAT procedure</span><span>Plant A</span></td>`,
 		`<td>set L to 65</td><td>Run is true</td><td class="w"></td><td class="w"></td><td class="w"></td>`,
 		`<h2 class="page">Sign-off</h2>`, "<td>Tested by</td>", "NOT COVERED",
 	} {

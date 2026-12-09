@@ -34,7 +34,10 @@ type block struct {
 
 type page struct {
 	Title, Project string
-	Blocks         []block
+	// Landscape prints the whole document sideways (the I/O list and a FAT
+	// with an I/O checkout sheet have wide tables).
+	Landscape bool
+	Blocks    []block
 }
 
 func (d *page) h(level int, text string) {
@@ -65,7 +68,7 @@ func cells(cs ...string) []string { return cs }
 
 // IOListHTML is IOList as a printable page.
 func IOListHTML(p Project) (string, error) {
-	d := &page{Title: "I/O list", Project: p.Name}
+	d := &page{Title: "I/O list", Project: p.Name, Landscape: true}
 	f := p.IOList
 	if f == nil || (len(f.Modules) == 0 && len(f.Signals) == 0) {
 		d.none()
@@ -239,7 +242,7 @@ func specReqHTML(d *page, f *reqs.File, r *reqs.Req, tags map[string]Tag, alarms
 // FATHTML is FAT as a printable page. The Result, Initials and Date columns
 // are blank and wide, and the sign-off starts a new page.
 func FATHTML(p Project) (string, error) {
-	d := &page{Title: "FAT procedure", Project: p.Name}
+	d := &page{Title: "FAT procedure", Project: p.Name, Landscape: len(p.Checkout) > 0}
 	d.p("In the test steps, the Do column sets inputs by simulation or by force on the test bench.", "")
 	cites := map[string][]Test{}
 	for _, t := range p.Tests {
@@ -354,9 +357,9 @@ p.test{font-weight:700;margin-bottom:1mm;break-after:avoid;page-break-after:avoi
 p.notcovered{font-weight:700}
 ul{margin:0 0 3mm;padding-left:6mm}
 table{border-collapse:collapse;width:100%;margin:0 0 4mm;font-size:9.5pt}
-table.wide{font-size:8.5pt}
+table.wide{font-size:9pt}
 th,td{border:1px solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-th{background:#fff;font-weight:700;border-bottom:2px solid #000}
+th{background:#fff;font-weight:700;border-bottom:2px solid #000;overflow-wrap:normal}
 thead{display:table-header-group}
 tr{break-inside:avoid;page-break-inside:avoid}
 td.w{height:11mm}
@@ -368,12 +371,17 @@ table.wide th:nth-last-child(2),table.wide td.w:nth-last-child(2){width:16mm}
 table.wide th:nth-last-child(1),table.wide td.w:nth-last-child(1){width:20mm}
 table.result td.w{height:16mm}
 table.sign td{height:22mm}
-.runhead{display:none}
-@page{margin:20mm 12mm 16mm}
+table.steps th:first-child,table.steps td:first-child{width:14mm}
+table.wide th:first-child{min-width:16mm}
+table.frame{font-size:inherit;margin:0}
+table.frame>thead>tr>td,table.frame>tbody>tr>td{border:0;padding:0;white-space:normal;overflow-wrap:normal}
+table.frame>tbody>tr>td{padding-top:4mm}
+table.frame>tbody>tr{break-inside:auto;page-break-inside:auto}
+table.frame td.runhead{font-size:9pt;padding-bottom:1mm;margin-bottom:4mm;border-bottom:1px solid #000}
+.runhead span+span{float:right}
+@page{margin:16mm 12mm 16mm}
 @media print{
 body{max-width:none;padding:0;font-size:10.5pt}
-.runhead{display:block;position:fixed;top:-14mm;left:0;right:0;font-size:9pt;border-bottom:1px solid #000;padding-bottom:1mm}
-.runhead span+span{float:right}
 }
 `
 
@@ -384,8 +392,8 @@ var pageTmpl = template.Must(template.New("doc").Funcs(template.FuncMap{
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}: {{.Project}}</title>
-<style>{{css}}</style></head><body>
-<div class="runhead"><span>{{.Title}}</span><span>{{.Project}}</span></div>
+<style>{{css}}</style>{{if .Landscape}}<style>@page{size:landscape}</style>{{end}}</head><body>
+<table class="frame"><thead><tr><td class="runhead"><span>{{.Title}}</span><span>{{.Project}}</span></td></tr></thead><tbody><tr><td>
 <h1>{{.Title}}: {{.Project}}</h1>
 {{range .Blocks}}{{if eq .Kind "h"}}{{if eq .Level 2}}<h2{{if .Page}} class="page"{{end}}>{{.Text}}</h2>{{else if eq .Level 3}}<h3>{{.Text}}</h3>{{else}}<h4>{{.Text}}</h4>{{end}}
 {{else if eq .Kind "p"}}<p{{if .Class}} class="{{.Class}}"{{end}}>{{.Text}}</p>
@@ -393,5 +401,5 @@ var pageTmpl = template.Must(template.New("doc").Funcs(template.FuncMap{
 {{else}}{{$w := .Write}}{{$n := len .Head}}<table{{if .Class}} class="{{.Class}}"{{end}}><thead><tr>{{range .Head}}<th>{{.}}</th>{{end}}</tr></thead><tbody>
 {{range .Rows}}<tr>{{range $i, $c := .}}<td{{if ge $i (sub $n $w)}} class="w"{{end}}>{{$c}}</td>{{end}}</tr>
 {{end}}</tbody></table>
-{{end}}{{end}}</body></html>
+{{end}}{{end}}</td></tr></tbody></table></body></html>
 `))
