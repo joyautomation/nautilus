@@ -201,8 +201,8 @@ func TestNestedCallsGolden(t *testing.T) {
 			"VAR_TEMP\nnaut_nc1 : String;\n#naut_nc1 := " + sclLEFT(7, tagMsg) + ";\nCASE LEN(LEFT(IN := #naut_nc1, L := 5)) OF\n1:\n" + tagMsg + " := 'a';\nEND_CASE;"},
 		{"an FB's input", "", "h(a := Msg, c := " + nestLEFT(8, "Msg") + ");",
 			"VAR_TEMP\nnaut_nc1 : String;\n#h.a := " + tagMsg + ";\n#naut_nc1 := " + sclLEFT(7, tagMsg) + ";\n#h.c := LEFT(IN := #naut_nc1, L := 5);\n#h();"},
-		{"a FUNCTION's argument", "", "l := P(" + nestLEFT(8, "Msg") + ");",
-			"VAR_TEMP\nnaut_nc1 : String;\n#naut_nc1 := " + sclLEFT(7, tagMsg) + ";\n#l := \"naut_P\"(a := LEFT(IN := #naut_nc1, L := 5));"},
+		{"a FUNCTION's argument: the FUNCTION is the eighth call", "", "l := P(" + nestLEFT(7, "Msg") + ");",
+			"VAR_TEMP\nnaut_nc1 : String;\n#naut_nc1 := " + sclLEFT(7, tagMsg) + ";\n#l := \"naut_P\"(a := #naut_nc1);"},
 	} {
 		got, diags := writeNested(t, c.extra, c.st)
 		if len(diags) > 0 {
