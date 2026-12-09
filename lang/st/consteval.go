@@ -53,6 +53,39 @@ func ConstInit(file *Program, blocks []VarBlock, vd VarDecl, libs ...*Program) (
 	return l.constValue(vd.Initial, t)
 }
 
+// ConstExpr folds e, an expression a POU's body reads where a typeName is
+// expected (a timer's PT: TIME), as lowering folds it: folded is whether e
+// is a constant (T#1s - T#5s, TO_TIME(-5000), N * 2), and v its value.
+// An expression that reads a variable is no constant (folded false, no
+// error): its value is the run time's. err is set when e neither lowers
+// nor reads anything but constants, which no run time gives a value.
+// file, blocks and libs are as for ConstInit; every block is declared, as
+// for a statement after the declarations.
+func ConstExpr(file *Program, blocks []VarBlock, e Expression, typeName string, libs ...*Program) (v ir.Value, folded bool, err error) {
+	l, _, err := constLowerer(composeDecls(file, libs), blocks, nil)
+	if err != nil {
+		return ir.Value{}, false, err
+	}
+	t, err := l.resolveType(&ScalarType{Name: typeName})
+	if err != nil {
+		return ir.Value{}, false, err
+	}
+	x, err := l.lowerExprHint(e, t)
+	if err != nil {
+		for _, r := range ExprRefs(e) {
+			if _, isConst := l.consts[ir.NameKey(r.Root)]; !isConst {
+				// A name the folder does not know as a constant: a
+				// variable it could not type, a manifest tag. Its value
+				// is the run time's.
+				return ir.Value{}, false, nil
+			}
+		}
+		return ir.Value{}, false, err
+	}
+	v, folded = ir.ConstValue(x)
+	return v, folded, nil
+}
+
 // FBVarBlocks are fb's VAR blocks in the order lowering declares them
 // (lowerFBBody): VAR_INPUT, VAR_OUTPUT, VAR_IN_OUT, the block's own VARs
 // (VAR CONSTANT among them), then VAR_GLOBAL and VAR_EXTERNAL, each group

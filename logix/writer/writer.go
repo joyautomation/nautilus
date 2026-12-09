@@ -374,6 +374,8 @@ func Write(src string, opts Options) ([]byte, []Diag, error) {
 // lowered is the Logix-shaped program: tags by scope and rungs of neutral
 // text, in order, plus every diagnostic the lowering raised.
 type lowered struct {
+	// cs is what the POU's constant expressions may name (presetconst.go).
+	cs    *constScope
 	model *ld.Model
 	opts  Options
 	diags []Diag

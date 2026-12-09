@@ -176,3 +176,38 @@ func TestConstInitExternal(t *testing.T) {
 		t.Fatalf("want both refused: fold=%v %v, lower=%v", got, foldErr, lowerErr)
 	}
 }
+
+// TestConstExpr (#1817): an expression a body reads folds to lowering's
+// value when it is a constant; one that reads a variable is the run
+// time's (not folded, no error); one that is all constants but does not
+// lower is refused with lowering's reason.
+func TestConstExpr(t *testing.T) {
+	prog, err := Parse("PROGRAM P\nVAR CONSTANT N : TIME := T#3s; END_VAR\nVAR d : TIME; END_VAR\nd := d;\nEND_PROGRAM\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		src     string
+		want    ir.Value
+		folded  bool
+		refused bool
+	}{
+		{"T#1s - T#5s", ir.TimeVal(-4000), true, false},
+		{"TO_TIME(-5000)", ir.TimeVal(-5000), true, false},
+		{"-T#5s", ir.TimeVal(-5000), true, false},
+		{"N + T#1s", ir.TimeVal(4000), true, false},
+		{"(T#20d + T#20d) - T#30d", ir.TimeVal(864000000), true, false},
+		{"d - T#1s", ir.Value{}, false, false},
+		{"tag_from_manifest + T#1s", ir.Value{}, false, false},
+		{"T#5s * -1", ir.Value{}, false, true},
+	} {
+		e, err := ParseExpr(c.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, folded, err := ConstExpr(prog, prog.VarBlocks, e, "TIME")
+		if (err != nil) != c.refused || folded != c.folded || folded && !reflect.DeepEqual(v, c.want) {
+			t.Errorf("%s: %+v folded=%v err=%v", c.src, v, folded, err)
+		}
+	}
+}

@@ -231,6 +231,19 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 		if inner, ok := c.storeConversion(a); ok {
 			a.Value = inner
 		}
+		if kind := c.lw.presetKind(a.Target); kind != "" {
+			if e := parseSTExpr(a.Value.IEC()); e != nil {
+				text, why := c.lw.presetConst(e, kind)
+				if why != "" {
+					c.lw.diag(rulePreset, c.r.Line, c.r.Name, "{ %s := %s }: %s", a.Target, a.Value.IEC(), why)
+					return nil, false
+				}
+				if text != "" {
+					out = append(out, "MOVE("+text+","+target+")") // nautilus's value
+					continue
+				}
+			}
+		}
 		if c.realQuotient(a.Target, a.Value.IEC()) {
 			c.lw.diag(ruleConversion, c.r.Line, c.r.Name, "{ %s := %s }: %s", a.Target, a.Value.IEC(), realQuotientMsg)
 			return nil, false

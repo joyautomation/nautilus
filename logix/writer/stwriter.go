@@ -136,6 +136,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	for _, d := range unfolded {
 		lw.diag(ruleInit, d.Line, "", "%s", d.Message)
 	}
+	lw.cs = &constScope{file: prog, blocks: prog.VarBlocks, libs: libs}
 	lw.loadTypes()
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
@@ -365,6 +366,25 @@ func (w *stWriter) stmt(s st.Statement, depth int) {
 		if w.boolAssign(lhs, v.Value, depth) {
 			break
 		}
+		if m, ok := target.(*st.MemberExpr); ok {
+			obj := m.Object
+			if ix, ok := obj.(*st.IndexExpr); ok {
+				obj = ix.Array // ts[1].PT: an element of an array of timers
+			}
+			if base, ok := obj.(*st.IdentExpr); ok {
+				if kind := w.lw.presetKind(base.Name + "." + m.Member); kind != "" {
+					text, why := w.lw.presetConst(v.Value, kind)
+					if why != "" {
+						w.diag(rulePreset, w.line, "%s.%s: %s", base.Name, m.Member, why)
+						break
+					}
+					if text != "" {
+						w.emitf(depth, "%s := %s;", lhs, text)
+						break
+					}
+				}
+			}
+		}
 		w.rhs, w.dest = v.Value, w.typeOf(target)
 		rhs := w.expr(v.Value)
 		w.rhs, w.dest = nil, ""
@@ -467,12 +487,20 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 		return
 	}
 	inputs := map[string]string{}
-	negPT := false
 	for _, a := range c.NamedArgs {
-		inputs[strings.ToUpper(a.Name)] = w.expr(a.Value)
-		if strings.EqualFold(a.Name, "PT") {
-			negPT = negativeDuration(a.Value)
+		pin := strings.ToUpper(a.Name)
+		if kind := w.lw.presetKind(c.Name + "." + pin); kind != "" {
+			text, why := w.lw.presetConst(a.Value, kind)
+			if why != "" {
+				w.diag(rulePreset, w.line, "%s:%s: %s", c.Name, typ, why)
+				return
+			}
+			if text != "" {
+				inputs[pin] = text // nautilus's value, not Logix's DINT arithmetic
+				continue
+			}
 		}
+		inputs[pin] = w.expr(a.Value)
 	}
 	inst := c.Name
 	switch typ {
@@ -487,10 +515,6 @@ func (w *stWriter) call(c *st.CallExpr, depth int) {
 			}
 		}
 		if pt, ok := inputs["PT"]; ok {
-			if negPT {
-				w.diag(rulePreset, w.line, "%s:%s: PT is negative, which a Logix timer preset cannot be", inst, typ)
-				return
-			}
 			w.emitf(depth, "%s.PRE := %s;", inst, pt)
 		}
 		in := inputs["IN"]
@@ -796,25 +820,4 @@ func (w *stWriter) aoiArg(e st.Expression) (string, bool) {
 	}
 	s := w.expr(e)
 	return s, aoiOperand.MatchString(s)
-}
-
-// negativeDuration reports whether e is a negated time literal (-T#5s,
-// -TIME#5s): a constant preset no Logix timer can hold.
-func negativeDuration(e st.Expression) bool {
-	u, ok := e.(*st.UnaryExpr)
-	if !ok || u.Op != "-" {
-		return false
-	}
-	x := u.Operand
-	for {
-		switch v := x.(type) {
-		case *st.TypedLit:
-			x = v.Inner
-			continue
-		case *st.TimeLit:
-			ms, _ := ir.ParseDurationWhole(v.Raw)
-			return ms > 0
-		}
-		return false
-	}
 }
