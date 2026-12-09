@@ -3,6 +3,7 @@ package writer
 import (
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/st"
 )
 
@@ -18,52 +19,117 @@ import (
 // right side of AND, OR or XOR, TIA may or may not short-circuit, and a
 // string function evaluated when it was not before can set ENO. That is
 // refused by line. So is a call that reads or follows a FUNCTION that
-// writes a tag (the order cannot be kept).
+// writes a tag (the order cannot be kept), and a value whose type nautilus
+// names differently from the writer (exactType): the temp is a new store.
+//
+// The measure ahead of writing can fall short (the conversions integer
+// arithmetic adds, an FB's inputs): the written body is measured again,
+// line by line (gateDepth), and a statement still past 7 is refused, so
+// none reaches TIA.
 
 // maxCallNest is the most calls TIA takes nested in one statement.
 const maxCallNest = 7
 
 // textCallDepth is how deep calls nest in written text: a "(" straight
-// after a name is a call, any other is grouping. STRING literals are
-// skipped.
+// after a name (#inst, LEFT, "naut_STR_LINT") is a call, any other is
+// grouping, and so is one after a keyword (NOT, AND, …). STRING literals
+// ($' and $$ inside them included) and // comments are skipped.
 func textCallDepth(s string) int {
-	depth, max := 0, 0
-	var stack []bool
-	inStr := false
+	var c callScan
+	for _, l := range strings.SplitAfter(s, "\n") {
+		c.line(l)
+	}
+	return c.max
+}
+
+// callScan measures call depth line by line, its state carried from one
+// line to the next: a statement written over several lines is measured
+// whole.
+type callScan struct {
+	depth, max int
+	stack      []bool
+}
+
+// line scans one line and answers the deepest the calls open in it
+// reach.
+func (c *callScan) line(s string) int {
+	deepest := c.depth
+	called := false // the byte before is the end of a name
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inStr {
-			if c == '\'' {
-				inStr = false
+		b := s[i]
+		switch {
+		case b == '\'':
+			// A literal: $ escapes the byte after it.
+			for i++; i < len(s) && s[i] != '\''; i++ {
+				if s[i] == '$' {
+					i++
+				}
 			}
+			called = false
+			continue
+		case b == '"':
+			for i++; i < len(s) && s[i] != '"'; i++ {
+			}
+			called = true
+			continue
+		case b == '/' && i+1 < len(s) && s[i+1] == '/':
+			return deepest
+		case b == '(':
+			call := called && !keywordBefore(s[:i])
+			c.stack = append(c.stack, call)
+			if call {
+				c.depth++
+				deepest = max(deepest, c.depth)
+				c.max = max(c.max, c.depth)
+			}
+		case b == ')':
+			if n := len(c.stack); n > 0 {
+				if c.stack[n-1] {
+					c.depth--
+				}
+				c.stack = c.stack[:n-1]
+			}
+		}
+		called = isNameByte(b)
+	}
+	return deepest
+}
+
+// gateDepth refuses, at its source line, each written line whose calls
+// nest past TIA's limit: whatever the hoist did not bring under it
+// (calls it measures short, FB inputs, user FUNCTIONs that fault) never
+// reaches TIA. lines is the body's line map (emit).
+func (pw *progWriter) gateDepth(body string, lines []int) {
+	var c callScan
+	seen := map[int]bool{}
+	for i, l := range strings.SplitAfter(body, "\n") {
+		if c.line(l) <= maxCallNest || i >= len(lines) || seen[lines[i]] {
 			continue
 		}
-		switch c {
-		case '\'':
-			inStr = true
-		case '(':
-			call := i > 0 && (isNameByte(s[i-1]))
-			stack = append(stack, call)
-			if call {
-				depth++
-				if depth > max {
-					max = depth
-				}
-			}
-		case ')':
-			if n := len(stack); n > 0 {
-				if stack[n-1] {
-					depth--
-				}
-				stack = stack[:n-1]
-			}
-		}
+		seen[lines[i]] = true
+		pw.gap("siemens/call", lines[i], gapOther, "calls nested more than 7 deep, which TIA refuses", "compute the inner call into a variable first")
 	}
-	return max
 }
+
+// callKeywords are the words a "(" may follow with no space that are not
+// calls.
+var callKeywords = map[string]bool{"NOT": true, "AND": true, "OR": true, "XOR": true, "MOD": true,
+	"IF": true, "ELSIF": true, "THEN": true, "WHILE": true, "DO": true, "UNTIL": true, "CASE": true, "OF": true, "TO": true, "BY": true, "RETURN": true}
 
 func isNameByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// keywordBefore reports whether s ends in a keyword (not a #local).
+func keywordBefore(s string) bool {
+	i := len(s)
+	for i > 0 && isNameByte(s[i-1]) {
+		i--
+	}
+	if i > 0 && (s[i-1] == '#' || s[i-1] == '.') {
+		return false
+	}
+	return callKeywords[strings.ToUpper(s[i:])]
 }
 
 // depthOf is the call depth of e as the writer would write it. Printing
@@ -120,9 +186,9 @@ func (pw *progWriter) hoistNested(b *strings.Builder, call *st.CallExpr, in stri
 			return nil, false
 		}
 		a := *args[best]
-		t := pw.typ(a)
-		if t == "" || t == tWide || t == tAnyInt {
-			pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep, with an inner call whose type the writer cannot name", "compute the inner call into a variable first")
+		t := pw.exactType(a)
+		if t == "" || t == tWide || t == tAnyInt || t == tAnyReal {
+			pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep, with an inner value whose type the writer cannot name as nautilus types it (mixed types, or a literal outside them)", "compute the inner call into a variable of the type you want first")
 			return nil, false
 		}
 		v := pw.store(a, t, at)
@@ -134,4 +200,104 @@ func (pw *progWriter) hoistNested(b *strings.Builder, call *st.CallExpr, in stri
 		*args[best] = &st.IdentExpr{Name: tmp, Pos: call.Pos}
 	}
 	return call, true
+}
+
+// exactType is the type nautilus gives e, for a temp that holds e: the
+// temp is a new store, so it must hold every value nautilus computes.
+// The writer's typ names MIN, MAX, LIMIT, SEL and MUX by the widest
+// operand, and real arithmetic as REAL; nautilus's is the common type
+// (lang/ir: CommonInt, never cut to a width, and RealResult, LREAL with a
+// DINT). Where the two could differ the answer is "" (refused): nothing
+// here is measured on TIA, so the writer does not convert operands to a
+// wider type of its own.
+func (pw *progWriter) exactType(e st.Expression) string {
+	t := pw.typ(e)
+	switch x := e.(type) {
+	case *st.CallExpr:
+		if pw.w.userFC(x.Name) != nil {
+			return t
+		}
+		args, ok := pw.positional(x)
+		if !ok {
+			return ""
+		}
+		switch strings.ToUpper(x.Name) {
+		case "MIN", "MAX", "LIMIT":
+		case "SEL", "MUX":
+			if len(args) < 2 {
+				return ""
+			}
+			args = args[1:]
+		default:
+			return t
+		}
+		if pw.sameType(args) != t {
+			return ""
+		}
+	case *st.BinaryExpr:
+		if t != "REAL" && t != "LREAL" {
+			return t
+		}
+		var ts []*ir.Type
+		for _, s := range []st.Expression{x.Left, x.Right} {
+			switch u := pw.exactType(s); {
+			case u == "REAL" || u == tAnyReal:
+				ts = append(ts, ir.RealT)
+			case u == "LREAL":
+				ts = append(ts, &ir.Type{Kind: ir.TypeReal, Name: "LREAL"})
+			case u == tAnyInt:
+				ts = append(ts, ir.IntT)
+			case intOrBits(u):
+				ts = append(ts, &ir.Type{Kind: ir.TypeInt, Name: u})
+			default:
+				return ""
+			}
+		}
+		r, err := ir.RealResult(ts)
+		if err != nil || (r.Name == "LREAL") != (t == "LREAL") {
+			return ""
+		}
+	case *st.UnaryExpr:
+		if isReal(t) {
+			if pw.exactType(x.Operand) != t {
+				return ""
+			}
+		}
+	}
+	return t
+}
+
+// sameType is the one type of the values MIN, MAX, LIMIT, SEL or MUX
+// choose among, as nautilus types them, or "" when they differ: then
+// nautilus's common type is one the writer does not name (INT with UINT
+// is DINT). A literal takes the others' type: any beside a REAL or an
+// LREAL, an integer one beside integers when it is a value of their type
+// (MAX(i, 0)); one outside it widens nautilus's result (MAX(i, 40000) is
+// 40000), and is refused.
+func (pw *progWriter) sameType(vals []st.Expression) string {
+	common := ""
+	var lits []st.Expression
+	for _, v := range vals {
+		t := pw.exactType(v)
+		switch {
+		case t == tAnyInt || t == tAnyReal:
+			lits = append(lits, v)
+			continue
+		case t == "" || t == tWide:
+			return ""
+		case common == "":
+			common = t
+		case t != common:
+			return ""
+		}
+	}
+	for _, l := range lits {
+		if isReal(common) {
+			continue // a REAL or LREAL operand: nautilus's result is that real
+		}
+		if n, ok := litInt(l); !ok || !intOrBits(common) || !fits(n, common) {
+			return ""
+		}
+	}
+	return common
 }
