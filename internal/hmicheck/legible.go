@@ -33,6 +33,9 @@ type textItem struct {
 	H    float64 `json:"h"`
 	FG   string  `json:"fg"`
 	Bold bool    `json:"bold"`
+	// Halo: the colour of a solid text-shadow rim round the text, which is
+	// what it sits on when it floats over a picture (text.js).
+	Halo string  `json:"halo"`
 	O    float64 `json:"o"`
 	PX   float64 `json:"px"`
 	// Field: what's in an input or a select, counted only for what
@@ -354,6 +357,9 @@ func (ts *textShot) contrast() string {
 			continue
 		}
 		bg, ok := background(ts.img, it)
+		if h, ha, hok := parseColor(it.Halo); hok && ha == 1 {
+			bg, ok = h, true
+		}
 		if !ok {
 			continue
 		}
