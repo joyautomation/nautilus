@@ -726,6 +726,12 @@ names that serve cannot open refuses the download, nothing sent, and the
 editor's progress shows `audit entry <id> -> <journal directory>` before
 anything is sent.
 
+The editor's second confirmation, which puts the controller back in Run
+after a verified download (`POST /api/logix/run`), leaves the `logix.mode`
+pair `naut logix mode` writes, with the same caller fields and source
+`ide`: `mode changed`, `refused` (still in its mode before) or `outcome
+unknown` (#1837, new in v0.24).
+
 **Breaking (#1758):** a scripted `naut logix deploy --download --yes` or
 `naut logix download` that ran before is now refused until its project
 says `target.logix.downloads: allowed`. A download confirmed by flags

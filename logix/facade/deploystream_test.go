@@ -515,6 +515,7 @@ func TestDeployStreamPlan(t *testing.T) {
 // Program mode, or a failed one.
 func TestRunAfterAVerifiedDownload(t *testing.T) {
 	runs := 0
+	var gotWho Requester
 	modeBefore, verified := "Run", true
 	var inDoubt bool
 	plane := &ProgramPlane{Source: ladderA,
@@ -531,7 +532,11 @@ func TestRunAfterAVerifiedDownload(t *testing.T) {
 			}
 			return rep, nil
 		},
-		RunAfter: func(context.Context) (string, error) { runs++; return "Run", nil },
+		RunAfter: func(_ context.Context, who Requester) (string, error) {
+			runs++
+			gotWho = who
+			return "Run", nil
+		},
 	}
 	url := startPlaneWith(t, plane)
 	run := func() (int, map[string]any) {
@@ -551,6 +556,10 @@ func TestRunAfterAVerifiedDownload(t *testing.T) {
 	postDeploy(t, url, dl)
 	if code, body := run(); code != 200 || body["mode"] != "Run" || runs != 1 {
 		t.Errorf("after a verified download from Run: %d %v", code, body)
+	}
+	// Who asked, for its audit entry (#1837).
+	if gotWho.Caller != "anonymous" || !strings.HasPrefix(gotWho.From, "127.0.0.1:") {
+		t.Errorf("run-after requester = %+v, want anonymous from 127.0.0.1", gotWho)
 	}
 	if code, _ := run(); code != 409 || runs != 1 {
 		t.Errorf("a second time: %d (runs %d)", code, runs)
@@ -667,5 +676,22 @@ func TestDeployStreamDownloadNamesTheCaller(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 200 || gotCaller != "token" {
 		t.Fatalf("status %d, caller %q, want token:\n%s", res.StatusCode, gotCaller, body)
+	}
+	// The same server, a request with a token it does not know: named
+	// anonymous (and refused), never the word a valid one got.
+	gotCaller = ""
+	req, _ = http.NewRequest(http.MethodPost, api.URL+"/api/logix/deploy", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer not-the-token")
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if gotCaller == "token" {
+		t.Errorf("a request with an unknown token was named %q", gotCaller)
+	}
+	if f.prog.requester(req).Caller != "anonymous" {
+		t.Errorf("an unknown token is named %q, want anonymous", f.prog.requester(req).Caller)
 	}
 }

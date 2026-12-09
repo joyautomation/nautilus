@@ -73,11 +73,25 @@ type DownloadOptions struct {
 	// Confirm is the controller's name as the person typed it, and Plan
 	// the token of the plan they read (deploy.Options).
 	Confirm, Plan string
+	Requester
+}
+
+// Requester names who asked for a write, for its audit entry (#1795).
+type Requester struct {
 	// Caller is who the request acts as, in the journal's words
 	// (server.PrincipalOf: "anonymous", "token", "token:<name>",
-	// "user:<name>" or "oidc:<name>"), and From its remote address: for
-	// the download's audit entry (#1795). Both name; neither authorizes.
+	// "user:<name>" or "oidc:<name>"), and From its remote address. Both
+	// name; neither authorizes.
 	Caller, From string
+}
+
+// requester names r.
+func (p *programPlane) requester(r *http.Request) Requester {
+	who := Requester{From: r.RemoteAddr}
+	if p.principal != nil {
+		who.Caller = p.principal(r)
+	}
+	return who
 }
 
 // ProgramPlane is the deployable program behind the program endpoints.
@@ -99,8 +113,9 @@ type ProgramPlane struct {
 	// refused: the person must see the plan first.
 	Plan func(ctx context.Context, src string, o DownloadOptions, progress func(string)) (*deploy.Report, error)
 	// RunAfter, when set, puts the controller back in Run and answers its
-	// mode (POST /api/logix/run).
-	RunAfter func(ctx context.Context) (string, error)
+	// mode (POST /api/logix/run). who names the request, for its audit
+	// entry (#1837): Caller and From as a download's.
+	RunAfter func(ctx context.Context, who Requester) (string, error)
 	// Warm, when set, runs after a download's report is sent, on the
 	// same stream: what the next online edit needs ready (the serve opens
 	// its online session here). The plane is free while it runs, so a
@@ -508,10 +523,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var rep *deploy.Report
 	var err error
-	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, Confirm: req.Confirm, Plan: req.Plan, From: r.RemoteAddr}
-	if p.principal != nil {
-		do.Caller = p.principal(r)
-	}
+	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, Confirm: req.Confirm, Plan: req.Plan, Requester: p.requester(r)}
 	if req.Mode == "plan" {
 		progress("working out what a download to " + p.where() + " would do (nothing is sent)")
 		rep, err = p.cfg.Plan(ctx, req.Source, do, progress)
@@ -586,7 +598,7 @@ func (p *programPlane) runAfter(w http.ResponseWriter, r *http.Request) {
 	defer p.end()
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
-	mode, err := p.cfg.RunAfter(ctx)
+	mode, err := p.cfg.RunAfter(ctx, p.requester(r))
 	if p.deployed != nil {
 		p.deployed()
 	}
