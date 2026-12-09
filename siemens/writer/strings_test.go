@@ -83,7 +83,6 @@ func TestStringFunctionsAsTIATakesThem(t *testing.T) {
 		{"r := INT_TO_STRING(l);", `#r := "naut_STR_LINT"(A := INT_TO_LINT(#l));`},
 		{"r := LINT_TO_STRING(li);", `#r := "naut_STR_LINT"(A := #li);`},
 		{"r := ULINT_TO_STRING(ul);", `#r := "naut_STR_ULINT"(A := #ul);`},
-		{"r := TO_STRING(d);", `#r := "naut_STR_LINT"(A := DINT_TO_LINT(#d));`},
 		{"l := STRING_TO_INT(s);", "#l := STRING_TO_INT(#s);"},
 		{"l := TO_INT(s);", "#l := STRING_TO_INT(#s);"},
 		{"r := 'it$'s $$5$N';", "#r := 'it$'s $$5$N';"},
@@ -163,8 +162,6 @@ func TestStringRefusals(t *testing.T) {
 		{"r := LREAL_TO_STRING(lx);", "LREAL_TO_STRING yet (#1375)"},
 		{"r := TO_STRING(x);", "REAL_TO_STRING yet (#1375)"},
 		{"b := STRING_TO_BOOL(s);", "STRING_TO_BOOL yet (#1375): TIA has no such conversion in SCL"},
-		{"r := TIME_TO_STRING(T#1s);", "TIME_TO_STRING yet (#1375)"},
-		{"r := WORD_TO_STRING(16#FF);", "WORD_TO_STRING yet (#1375)"},
 	} {
 		_, diags, _ := writeMain(t, c.st)
 		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), c.want) {
@@ -221,5 +218,68 @@ func TestIntegerInitLiteralIsExact(t *testing.T) {
 		if got, err := InitLiteral(c.v, c.typ); err != nil || got != c.want {
 			t.Errorf("InitLiteral(%v, %s) = %q, %v; want %q", c.v, c.typ, got, err, c.want)
 		}
+	}
+}
+
+// #1375: a bit string is written as nautilus does, an unsigned decimal
+// (the helper that drops TIA's '+'), a TIME as T#<ms>ms with a minus sign
+// for a negative one and T#0ms for 0 (STR_LINT writes the sign and no '+').
+// Offline only: this shape is not measured on a CPU.
+func TestStringOfBitsAndTime(t *testing.T) {
+	src := `PROGRAM main
+VAR_EXTERNAL Msg : STRING; END_VAR
+VAR bt : BYTE; w : WORD; dw : DWORD; lw : LWORD; tm : TIME; END_VAR
+Msg := BYTE_TO_STRING(bt);
+Msg := WORD_TO_STRING(w);
+Msg := DWORD_TO_STRING(dw);
+Msg := LWORD_TO_STRING(NOT LWORD#0);
+Msg := LWORD_TO_STRING(lw);
+Msg := TIME_TO_STRING(tm);
+Msg := TIME_TO_STRING(T#0ms);
+Msg := TIME_TO_STRING(-T#5ms);
+END_PROGRAM
+`
+	out, diags, err := Write(stringsInput(src))
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	var got string
+	for _, f := range out.Files {
+		if f.Path == "naut_main.scl" {
+			got = string(f.Data)
+		}
+	}
+	for _, want := range []string{
+		`"naut_STR_ULINT"(A := USINT_TO_ULINT(BYTE_TO_USINT(#bt)))`,
+		`"naut_STR_ULINT"(A := UINT_TO_ULINT(WORD_TO_UINT(#w)))`,
+		`"naut_STR_ULINT"(A := UDINT_TO_ULINT(DWORD_TO_UDINT(#dw)))`,
+		`"naut_STR_ULINT"(A := LWORD_TO_ULINT(#lw))`,
+		`"naut_STR_ULINT"(A := LWORD_TO_ULINT(`,
+		`CONCAT(IN1 := 'T#', IN2 := "naut_STR_LINT"(A := DINT_TO_LINT(TIME_TO_DINT(#tm))), IN3 := 'ms')`,
+		`TIME_TO_DINT(T#0ms)`,
+		`TIME_TO_DINT(`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in\n%s", want, got)
+		}
+	}
+	if !strings.Contains(string(out.Files[0].Data)+got, "naut_STR_ULINT") {
+		t.Error("helper missing")
+	}
+	// The other direction of a TIME, and the REAL ones, stay refused.
+	for _, c := range []string{"tm := STRING_TO_TIME(Msg);", "Msg := REAL_TO_STRING(x);"} {
+		_, diags, _ = Write(stringsInput("PROGRAM main\nVAR_EXTERNAL Msg : STRING; END_VAR\nVAR tm : TIME; x : REAL; END_VAR\n" + c + "\nEND_PROGRAM\n"))
+		if len(diags) == 0 || !strings.Contains(fmt.Sprint(diags), "#1375") {
+			t.Errorf("%s: %v", c, diags)
+		}
+	}
+	// STRING_TO_BOOL stays refused: nautilus also takes any case and BOOL#TRUE.
+	_, diags, _ = Write(stringsInput(`PROGRAM main
+VAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR
+Go := STRING_TO_BOOL(Msg);
+END_PROGRAM
+`))
+	if len(diags) == 0 {
+		t.Error("STRING_TO_BOOL must stay refused")
 	}
 }

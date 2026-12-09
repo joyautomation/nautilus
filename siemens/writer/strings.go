@@ -24,6 +24,8 @@ import (
 //     all of them in nautilus: a warning (StringLengthRule).
 //   - The integer conversions to STRING write a '+' before a value >= 0
 //     on the CPU: a helper function drops it (naut_STR_LINT).
+//   - (#1375: BYTE..LWORD_TO_STRING go through the ULINT helper, TIME_TO_STRING is T#<ms>ms;
+//     REAL_TO_STRING, STRING_TO_TIME, STRING_TO_BOOL and the bit-string parses are still refused.)
 //   - STRING_TO_<number> of text that is not a number: a warning
 //     (StringParseRule).
 //
@@ -256,6 +258,22 @@ func (pw *progWriter) stringConversion(name, from, to string, args []string, lin
 			return quote(pw.w.prefix+fn) + "(A := " + arg + ")"
 		case from == "BOOL":
 			return "SEL(G := " + args[0] + ", IN0 := 'FALSE', IN1 := 'TRUE')"
+		case isBits(from):
+			// nautilus writes a bit string as an unsigned decimal.
+			u := unsignedOf(from)
+			arg := from + "_TO_" + u + "(" + args[0] + ")"
+			if u == "ULINT" {
+				arg = "LWORD_TO_ULINT(" + args[0] + ")"
+			} else {
+				arg = u + "_TO_ULINT(" + arg + ")"
+			}
+			pw.w.useGuarded("STR_ULINT", pw.path)
+			return quote(pw.w.prefix+"STR_ULINT") + "(A := " + arg + ")"
+		case from == "TIME":
+			// nautilus: T#<milliseconds>ms, a minus sign for a negative one.
+			pw.w.useGuarded("STR_LINT", pw.path)
+			ms := quote(pw.w.prefix+"STR_LINT") + "(A := DINT_TO_LINT(TIME_TO_DINT(" + args[0] + ")))"
+			return concatOf([]string{"'T#'", ms, "'ms'"})
 		}
 		pw.gap("siemens/string-conversion", line, gapStringConv, name, stringConvWhy(from))
 		return ""
