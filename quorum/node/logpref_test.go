@@ -154,7 +154,25 @@ func TestLoopbackUnsyncedStandbyDefersTwoLeasesAtMost(t *testing.T) {
 	c.mute = map[quorum.NodeID]bool{l: true}
 	c.mu.Unlock()
 	c.waitFor("the leader's lease to lapse", leases(10), func() bool { return c.leader() == "" })
-	gone := time.Now()
+	// The deferring starts when the standby's own voter has seen the
+	// leader's lease run out, never before. Read that instant off the
+	// voter, not off this goroutine's poll: a poll that comes late on a
+	// loaded runner (the gate closes a fence before the voter's end) would
+	// shorten the measured deferral by the delay, with the product right
+	// (#1569).
+	var gone time.Time
+	c.waitFor("the standby's voter to see the leader's lease run out", leases(10), func() bool {
+		e := c.elector(o)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		from, until := e.v.LeaderSeen()
+		now := e.now()
+		if from != l || now < until {
+			return false
+		}
+		gone = time.Now().Add(-time.Duration(now - until))
+		return true
+	})
 	c.waitFor("the unsynced standby to lead in the end", leases(20), func() bool { return c.leader() == o })
 	if d := time.Since(gone); d < leases(2) {
 		t.Fatalf("the unsynced standby led %v after the synced leader's lease lapsed, want two leases of deferring at least", d)
@@ -184,7 +202,7 @@ func TestWitnessLogSeams(t *testing.T) {
 		t.Fatal("Grant for a cluster with no voter")
 	}
 	w.SetLogInfo(func(cluster string) (uint64, uint64, bool) { return 7, 5, cluster == c.pair })
-	if ps := w.Pairs(); len(ps) != 1 || !ps[0].HasLog || ps[0].LogLast != 7 || ps[0].LogCommit != 5 {
+	if ps := c.ownPairs(); len(ps) != 1 || !ps[0].HasLog || ps[0].LogLast != 7 || ps[0].LogCommit != 5 {
 		t.Fatalf("Pairs = %+v", ps)
 	}
 }
