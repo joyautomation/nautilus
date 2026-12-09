@@ -113,7 +113,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	allows, _ := logixAllows(src)
 	m := &ld.Model{Name: prog.Name}
 	var unfolded []Diag
-	libs := parsedLibs(opts.Libs)
+	libs := parsedLibs(opts.Libs, src)
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
 			init, why := declInit(prog, prog.VarBlocks, v, libs)
@@ -173,25 +173,24 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	return lw, nil
 }
 
-// declInit is the initial value a declaration carries to declare(): a
-// literal as written, or the constant nautilus folds an expression to
-// (st.ConstInit), so the tag starts where nautilus starts it (#1816; an
-// expression read as text was "", and the tag started at 0). why says
-// why an initializer has no value the writer can carry: it is no
-// constant nautilus folds, or it folds to a negative TIME.
+// declInit is the initial value a declaration carries to declare(): the
+// value nautilus folds it to (st.ConstInit), as literal text, so the tag
+// starts where nautilus starts it (#1816; an expression read as text was
+// "", and the tag started at 0) and a literal nautilus refuses (INT :=
+// 40000) is refused here too. A structured initializer keeps its text
+// (aoidata.go reads its fields). why says why an initializer has no value
+// the writer can carry: nautilus refuses it, or it folds to a value no
+// Logix tag holds (a negative TIME, a REAL that is not finite).
 func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.Program) (init, why string) {
 	e := v.Initial
-	switch {
-	case e == nil:
+	if e == nil {
 		return "", ""
-	case plainLiteral(e):
+	}
+	if _, ok := e.(*st.StructInit); ok {
 		return exprText(e), ""
 	}
 	val, err := st.ConstInit(file, blocks, v, libs...)
 	if err != nil {
-		if _, ok := e.(*st.IdentExpr); ok {
-			return exprText(e), "" // an enumeration member (enum.go)
-		}
 		if le, ok := st.AsLowerError(err); ok {
 			err = le.Err
 		}
@@ -208,8 +207,14 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.P
 		}
 		return "FALSE", ""
 	case ir.TypeInt:
+		if val.S != "" {
+			return val.S, "" // an enumeration member (enum.go)
+		}
 		return strconv.FormatInt(val.I, 10), ""
 	case ir.TypeReal:
+		if why := realWhy(val.F, v.Datatype); why != "" {
+			return "", "initial value folds to " + why
+		}
 		return strconv.FormatFloat(val.F, 'g', -1, 64), ""
 	case ir.TypeTime:
 		if val.I < 0 {
@@ -225,44 +230,35 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.P
 	return "", fmt.Sprintf("initial value folds to a %v, which the Logix writer does not carry (#1816)", val.Kind)
 }
 
+// realWhy says why f is no value a Logix tag of IEC type typ (REAL or
+// LREAL) holds, or "": not a number, infinite, or past a REAL's float32.
+func realWhy(f float64, typ string) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN, which a Logix " + strings.ToUpper(typ) + " tag does not start at"
+	case math.IsInf(f, 0):
+		return strconv.FormatFloat(f, 'g', -1, 64) + ", which a Logix " + strings.ToUpper(typ) + " tag does not start at"
+	case strings.EqualFold(strings.TrimSpace(typ), "REAL") && math.Abs(f) > math.MaxFloat32:
+		return strconv.FormatFloat(f, 'g', -1, 64) + ", beyond a REAL (about ±3.4e38)"
+	}
+	return ""
+}
+
 // parsedLibs parses the library sources an initializer may name a
-// constant or TYPE of; one that does not parse is left out (the writer
-// reports it where it reads it).
-func parsedLibs(srcs []string) []*st.Program {
+// constant or TYPE of, all but skip (the source being written, when the
+// library list carries it too); one that does not parse is left out
+// (the writer reports it where it reads it).
+func parsedLibs(srcs []string, skip string) []*st.Program {
 	var out []*st.Program
 	for _, src := range srcs {
+		if src == skip {
+			continue
+		}
 		if p, err := st.Parse(src); err == nil {
 			out = append(out, p)
 		}
 	}
 	return out
-}
-
-// plainLiteral reports whether e is an initializer declare() reads as
-// written: a literal, a negative number, a typed literal (INT#5,
-// Mode#Run) or a structured initializer (aoidata.go reads its fields).
-func plainLiteral(e st.Expression) bool {
-	switch v := e.(type) {
-	case *st.NumberLit, *st.BoolLit, *st.TimeLit, *st.StringLit, *st.StructInit:
-		return true
-	case *st.TypedLit:
-		if _, ok := v.Inner.(*st.IdentExpr); ok {
-			return true
-		}
-		return plainLiteral(v.Inner)
-	case *st.UnaryExpr:
-		if v.Op != "-" {
-			return false
-		}
-		switch x := v.Operand.(type) {
-		case *st.NumberLit:
-			return true
-		case *st.TypedLit:
-			_, ok := x.Inner.(*st.NumberLit)
-			return ok
-		}
-	}
-	return false
 }
 
 // exprText renders an initializer the way the declaration carries it.

@@ -118,8 +118,9 @@ END_PROGRAM`, opts)
 // parse; an instance's T#-5s is aoidata_test's.)
 func TestAOITimeDefaultsSayWhy(t *testing.T) {
 	for _, c := range []struct{ lit, want string }{
-		{"T#30d", "block Blk: parameter Hold: the time literal T#30d is beyond the DINT"},
-		{"T#1.5ms", "block Blk: parameter Hold: the time literal T#1.5ms is finer than the millisecond"},
+		// (#1816: a declaration's value is nautilus's, folded first.)
+		{"T#30d", "block Blk: Hold: initial value folds to 2592000000 ms, beyond the DINT"},
+		{"T#1.5ms", "block Blk: Hold: initial value: the time literal 1.5ms: finer than the millisecond"},
 	} {
 		lib := "FUNCTION_BLOCK Blk\nVAR_INPUT Hold : TIME := " + c.lit + "; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nQ := TRUE;\nEND_FUNCTION_BLOCK\n"
 		_, diags, _ := WriteST("PROGRAM Main\nVAR b : Blk; END_VAR\nb();\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{lib}})

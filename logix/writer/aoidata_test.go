@@ -236,10 +236,11 @@ func TestAOIParameterDefaults(t *testing.T) {
 	if !strings.Contains(doc, "<![CDATA[2.76480000e+004]]>") {
 		t.Errorf("RawMax's L5K default is not 27648")
 	}
-	// A declared value with no literal of the type is refused by name.
+	// A declared value that is no constant is refused by name, with
+	// nautilus's reason (#1816).
 	bad := strings.Replace(scalerLib, "RawMax : REAL := 27648.0;", "RawMax : REAL := Limit;", 1)
 	_, diags, _ = WriteProgram("p.st", scalerST, Options{Controller: "C", Libs: []string{bad}})
-	if !hasDiag(diags, ruleInit, `block Scaler: parameter RawMax: initial value "Limit"`) {
+	if !hasDiag(diags, ruleInit, `block Scaler: RawMax: initial value: undeclared identifier "Limit"`) {
 		t.Errorf("diags = %v", diags)
 	}
 }
