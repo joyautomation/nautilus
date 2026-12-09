@@ -697,6 +697,21 @@ func (c *cluster) leader() quorum.NodeID {
 	return ""
 }
 
+// ownPairs is the witness's pairs that are this cluster's. Other tests'
+// controllers share the peer token and the machine's ports: one of them
+// still dialing the address its own witness had can land on this witness
+// once the OS hands the port on, and the witness then holds its pair as
+// well (CI run 47850708077, #1569). A test reads its own pair only.
+func (c *cluster) ownPairs() []PairStatus {
+	var own []PairStatus
+	for _, p := range c.wit.w.Pairs() {
+		if p.Cluster == c.pair {
+			own = append(own, p)
+		}
+	}
+	return own
+}
+
 // settledLeader waits for a leader whose lease the witness backs too.
 // Right after commissioning the witness may still be in its restart wait,
 // so the first lease rests on the two controllers alone: a test that cuts
@@ -707,7 +722,7 @@ func (c *cluster) settledLeader(d time.Duration) quorum.NodeID {
 	who := c.waitLeader(d)
 	end := time.Now().Add(d)
 	for {
-		ps := c.wit.w.Pairs()
+		ps := c.ownPairs()
 		lead := c.leader()
 		// The witness's grant must also count at the leader: for a lease
 		// after an adoption it does not (the quiet period, quorum.Adoption),
@@ -913,7 +928,7 @@ func TestLoopbackNewPairCommissionsAndElects(t *testing.T) {
 	if s := c.status(who); s.Leader != string(who) || s.LeaderAddr != apiAddr(who) {
 		t.Fatalf("the leader's status %+v", s)
 	}
-	if ps := c.wit.w.Pairs(); len(ps) != 1 || ps[0].Cluster != c.pair || ps[0].Members != "a,b" || ps[0].Incarnation != c.status("a").Incarnation {
+	if ps := c.ownPairs(); len(ps) != 1 || ps[0].Members != "a,b" || ps[0].Incarnation != c.status("a").Incarnation {
 		t.Fatalf("witness pairs %+v", ps)
 	}
 }
@@ -1050,7 +1065,7 @@ func TestLoopbackWitnessRestartAndRebuild(t *testing.T) {
 		a, b := c.status("a"), c.status("b")
 		return a.Incarnation != inc && a.Incarnation == b.Incarnation && a.Commissioned && b.Commissioned
 	})
-	if ps := c.wit.w.Pairs(); len(ps) != 1 || ps[0].Incarnation != c.status("a").Incarnation {
+	if ps := c.ownPairs(); len(ps) != 1 || ps[0].Incarnation != c.status("a").Incarnation {
 		t.Fatalf("witness %+v, pair at %d", ps, c.status("a").Incarnation)
 	}
 	c.waitLeader(leases(20))
