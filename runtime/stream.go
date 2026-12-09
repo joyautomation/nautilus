@@ -73,6 +73,21 @@ type streamSide struct {
 	memOnly    atomic.Bool
 	onTakeover atomic.Pointer[func(TakeoverReport)]
 
+	// ownSaved (#1801, selfload.go): the retain store holds this
+	// process's own last save, written by nothing since. Set by a save
+	// that succeeded on a store this saver alone writes, while the
+	// leadership that saved still leads (ownSaveLanded); cleared by any
+	// carry, a failed save, and any load but a self-load. selfLoaded:
+	// this takeover went on from memory (its report), under leadMu.
+	ownSaved   atomic.Bool
+	selfLoaded bool
+	// ownMark is the stream mark this process's last successful save
+	// wrote (nil for none): a self-load needs the edge's read to carry
+	// it. kick nudges the saver after a self-load (buffered, one).
+	ownMark  atomic.Pointer[retain.StreamPos]
+	kickOnce sync.Once
+	kick     chan struct{}
+
 	// loadFailed: this leadership's takeover could not read the retain
 	// store, so it runs on initial values (RetainLoadFailed). storeBad: a
 	// read of the store failed since (a corrupt file is moved aside by
@@ -315,6 +330,21 @@ func (r *Runtime) StreamPosition() (*retain.StreamPos, error) {
 	return st.Stream, nil
 }
 
+// saverKicks is the channel that nudges the retain saver to save now.
+func (r *Runtime) saverKicks() chan struct{} {
+	r.strm.kickOnce.Do(func() { r.strm.kick = make(chan struct{}, 1) })
+	return r.strm.kick
+}
+
+// kickSaver nudges the retain saver to save at once, never waiting: a
+// nudge already pending is the same nudge.
+func (r *Runtime) kickSaver() {
+	select {
+	case r.saverKicks() <- struct{}{}:
+	default:
+	}
+}
+
 func (r *Runtime) carryRequests() chan *carryReq {
 	if p := r.strm.carryOnce.Load(); p != nil {
 		return *p
@@ -352,6 +382,12 @@ func (r *Runtime) CarryRetained(ctx context.Context, lead []byte, term, seq uint
 // carry is CarryRetained in the saver goroutine: its answer, and how long
 // the store's save took in req.took.
 func (r *Runtime) carry(req *carryReq) error {
+	// An image of the peer's leadership: the store is not this process's
+	// own last save from here, whatever this carry does (#1801), a carry
+	// whose save fails included (Fable N3).
+	if !mutRuntime("carry_keeps_own_saved") && !mutRuntime("carry_clears_own_saved_late") {
+		r.strm.ownSaved.Store(false)
+	}
 	var leading bool
 	wait := r.flushWait.Load()
 	if mutRuntime("carry_snapshot_any_wait") {
@@ -396,6 +432,9 @@ func (r *Runtime) carry(req *carryReq) error {
 		r.noteRetainError(err)
 	} else {
 		r.strm.storeBad.Store(false) // the file holds an image now
+		if mutRuntime("carry_clears_own_saved_late") {
+			r.strm.ownSaved.Store(false)
+		}
 	}
 	return err
 }

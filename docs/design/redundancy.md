@@ -1787,6 +1787,95 @@ its voter state (a future time is ignored).
 This reverses the guide's "process state is deliberately not replicated", **for the pair
 only**. The guide gains a section for the pair, and the Kubernetes text stays.
 
+**A box's own re-takeover (#1801).** A box that loses its lease and wins it again in a new
+term, the peer having led nothing that reached this box's file, used to load its own file:
+its last save, up to the saver's 2 s plus the lapse old. Writes it had acknowledged since,
+and the program's own retained progress since, were lost. Now:
+
+- **The flag.** A pair member's retain file has one writer, this process's retain saver: its
+  saves as leader and its carries of the peer's images. The runtime keeps, in memory only,
+  whether the file still holds this process's own last save (`ownSaved`), and the stream
+  mark that save wrote. A save that succeeds sets it, if the leadership that passed the
+  saver's guard still leads when the save lands: a save in flight across a takeover that
+  loaded the file holds a memory that takeover replaced, so it leaves the flag as it is.
+  Any carry clears it (even one refused, or one whose save fails), as do a save that fails,
+  a load that fails, and any load that is not a self-load (a takeover that loaded the file,
+  a hot takeover that installed the image's retain section over an unreadable file). A save
+  the saver refuses (not leading, or the guard below) is not a failed save and leaves it.
+- **The self-load.** A takeover with the flag set, on a file the edge read without error
+  (and no read of it failed since the last takeover: a standby's `StreamPosition`, a
+  hand-back's read), whose stream mark is the one this process's last save wrote (a
+  leader's own save writes `{term}` alone, a carry adds `seq` and `at`), goes on from
+  memory: it applies what a save of memory followed by a load would give
+  (`retainState()` encoded and decoded), without the substitute starts still being saved
+  (they are not in the table, so a start refused once the takeover gate closed, #1800, stays
+  refused), through the same load path as the file. Everything else in the takeover is as
+  before: forces dropped, frames reset, `VAR RETAIN` locals and retained global instances
+  restored, hot or cold, the log-owned alarm and substitute steps. The edge still reads the
+  file once, for the live I/O restore, and the state applied names that read's I/O
+  configuration. An encode or decode error falls back to loading the file. The takeover
+  report says `retainFromSelf` (journal entry `redundancy.takeover`), and
+  `stream.retainInMemory` warns until the saver writes, which the takeover nudges it to do
+  at once (the file is marked with the new term, so it always writes).
+- **Only a pair member's own file.** The runtime self-loads only with a takeover flush
+  registered (a quorum pair) and a `file` store. A Kubernetes Lease's ConfigMap keeps
+  loading the store: there a moved term almost always means another replica held the
+  lease, and the store can stay unchanged while it led (a save skips equal content and
+  carries no term), so "unchanged since my save" is not "nobody else led".
+- **The saver waits for the takeover of its term (both stores).** The saver (its tick,
+  `SaveRetained` and its retry over a conflict, `Run`'s last save at an orderly stop) writes
+  only while the runtime leads in the coordinator's current term. Between a lease regained
+  in a new term and the takeover for it nothing is saved, an orderly stop in that window
+  included. A lone controller, and a coordinator with no term, save as before.
+
+**Invariant.** On a pair member's own file, a takeover never applies a retained state older
+than this process's memory unless something other than this process's own save wrote the
+file since (a carry), and nothing writes the file between a lease and its takeover.
+
+**Residuals.**
+
+- **Kubernetes Lease.** Unchanged: a takeover after another replica's term loads the
+  ConfigMap, so a write acknowledged after the last save is lost then (a lapse the same
+  replica renews is a resume and keeps it). A substitute start refused at `finishStart` may
+  already be in the ConfigMap, and its cleanup save is refused once the replica no longer
+  leads, so the next takeover can make it active (#1800's residual, on #1801).
+- **A save in flight at the lapse.** One that passed the guard before the lease lapsed still
+  lands. On a pair's own file it is this process's own state; if a takeover loaded the file
+  before it landed, it does not set the flag, and the next takeover loads the file it
+  wrote. On a ConfigMap only the resourceVersion fences it.
+- **A file replaced from outside the process** (restored from a backup, edited by hand, a
+  path two boxes share) while it runs is not seen: the next own re-takeover goes on from
+  memory. Stop the controller before restoring its file.
+- **The first save period of a leadership that loaded the file.** The flag is down until
+  that leadership's first save, so a write in that window (up to 2 s) is lost at a self
+  re-takeover, as before (`TestAWriteBeforeTheFirstSaveOfALoadedLeadershipIsNotKept`).
+- **An unreadable file** at a self re-takeover stays the cold start (and the hand-back) it
+  was; a restart loads the file (the flag is per process); a hard kill or a power cut loses
+  what was not saved, as before. This is not write-through.
+
+**Writers of retained memory while not leading.** A self-load carries what memory holds, so
+anything that changes it while the runtime does not lead would ride along. Each is gated:
+
+- client writes (tag API, OPC UA, Sparkplug commands, forces, parameter import and
+  `WriteSet`) and, at the server, online edits, activations, rollbacks and SFC commands:
+  the takeover gate (#1788);
+- driver inputs and deliveries to instance members (`Tags.setMany`, the only path a
+  driver's values take into the store), `READ`/`WRITE` channels, and program logic (tags,
+  members, `VAR RETAIN`): only a scan past the gate, which a standby's, and a leader's
+  before its takeover, never are; a delivered member is never a retained one;
+- substitutes: the API refuses on a standby and before the takeover. Substitutes and alarm
+  acks/shelves on a pair: the operator-intent log applies them on the standby too, and the
+  takeover restores them from the log, the retained copy only filling what an unsynced
+  catch-up could not deliver, as it did from the file;
+- live I/O applies: kept only by a save, which a standby's is refused, so the apply is put
+  back;
+- Web Push: subscribe, the sweep, confirm and sending need `Leading()`; an unsubscribe on a
+  standby removes the row, its save is refused, and the row is restored;
+- failback suspend/resume: leader only, saved before it answers;
+- the parameter write-back's "committed" mark: its step starts only while leading; a commit
+  that ends after a lapse marks what git now holds, which is true on any leader;
+- the carry itself: clears the flag.
+
 ### 4.4 Standby field I/O, per driver
 
 | Driver | Standby default | Why |
@@ -2573,9 +2662,12 @@ returns.
   command) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
   Retry-After, OPC UA `BadInvalidState`. A request is refused or taken whole: the gate is
   asked once for all its items. A client tries again, so no write taken between the lease
-  and the takeover is answered "done" and then undone by that takeover. This does not cover a
-  write taken before a lease lapse that the same box's next takeover reloads over (up to the
-  retain saver's 2 s, #1801). A single controller has no such gate.
+  and the takeover is answered "done" and then undone by that takeover. A write taken before
+  a lease lapse survives the same box's next takeover on a pair: that takeover goes on from
+  memory while the box's own file holds its own last save (§4.3, #1801), and nothing is
+  saved between the lease and the takeover. On a Kubernetes Lease a takeover after another
+  replica's term loads the ConfigMap, so a write not yet saved (up to the saver's 2 s) is
+  lost then. A single controller has no such gate.
 - **OPC UA server.** Non-transparent redundancy: ServerUriArray, RedundancySupport and
   ServiceLevel. The leader reports 200 or more. The standby reports less when it is in sync,
   and 1 when it is not.

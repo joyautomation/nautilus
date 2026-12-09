@@ -27,6 +27,7 @@ import (
 // reset: false means takeover resets them (cold).
 func (r *Runtime) hotTakeover(h *HotImage, why string, had bool) bool {
 	rep := TakeoverReport{At: time.Now(), ImageAge: -1, OldestFrameAge: -1, Term: r.strm.doneTerm}
+	rep.RetainFromSelf = r.strm.selfLoaded && !mutRuntime("self_load_unreported")
 	if t, ok := r.coord.(Termed); ok && rep.Term == 0 {
 		rep.Term = t.Term()
 	}

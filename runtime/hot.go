@@ -86,6 +86,12 @@ type TakeoverReport struct {
 	// read, so its retained values are the image's, held only in memory
 	// until a save succeeds (RetainOnlyInMemory).
 	RetainFromImage bool
+	// RetainFromSelf: this controller took over again after its own
+	// leadership with its retain file holding its own last save, written
+	// by nothing since, so its retained values are its own memory's, not
+	// the file's older copy (#1801): only in memory until the saver's next
+	// write (RetainOnlyInMemory).
+	RetainFromSelf bool
 	// InstancesReset names, on a hot takeover, each global block instance
 	// the image held no copy of (it gained a caller while the image was
 	// taken), and what it went back to: its declaration, or its retained
@@ -132,8 +138,9 @@ func (r *Runtime) SetTakeoverReport(f func(TakeoverReport)) {
 
 // RetainOnlyInMemory reports whether this controller's retained values
 // are held only in memory: its takeover went hot over a retain store it
-// could not read, and no save has succeeded since. A power cycle now
-// loses them.
+// could not read (RetainFromImage), or went on from its own memory
+// (RetainFromSelf, #1801), and no save has succeeded since. A power cycle
+// now loses them.
 func (r *Runtime) RetainOnlyInMemory() bool { return r.strm.memOnly.Load() }
 
 // reportTakeover notes the report hotTakeover left, stamped LedAt: the

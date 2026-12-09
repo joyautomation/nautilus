@@ -93,6 +93,20 @@ import "os"
 //   - write_gate_ignores_lease: the write gate does not ask the coordinator, so a lease lost with no scan since leaves it open (#1788, Fable N1).
 //   - write_gate_per_op: the write gate is asked per item of a request, so a request can be half refused (#1788, Fable N4).
 //   - takeover_term_resampled: a takeover records the coordinator's term after its load, not the one it sampled before, so a term that moved during the load opens the write gate with no takeover for it (#1788, Fable N7).
+//   - self_load_never: a pair member's own re-takeover always loads its retain file, losing the writes it acknowledged after its last save (#1801).
+//   - self_load_bare_skip: a self-load applies nothing and leaves memory as it is, so the frame reset drops the VAR RETAIN locals (#1801).
+//   - self_load_any_store: any store self-loads, a shared ConfigMap and a runtime with no takeover flush included (#1801).
+//   - self_load_rereads_store: a self-load reads the store again instead of using the edge's read (#1801, Fable test 9).
+//   - self_snapshot_keeps_pending: a self-load's state keeps the substitute starts still being saved, so a refused one becomes active (#1801).
+//   - self_load_unreported: a self-load sets neither its report's RetainFromSelf nor RetainOnlyInMemory (#1801).
+//   - carry_keeps_own_saved: a carry leaves the own-save flag set, so the next takeover goes on from memory over the peer's carried image (#1801).
+//   - own_saved_kept_on_failure: a failed save or load leaves the own-save flag set (#1801).
+//   - saver_ignores_term: the saver writes while leading in an earlier term, before this term's takeover (#1801).
+//   - own_saved_after_lapse: a save in flight across a takeover that loaded the store sets the own-save flag when it lands, though memory is older than the file (#1801, Fable N1).
+//   - self_load_ignores_load_failed: a takeover goes on from memory after a read of the store failed since the last takeover (StreamPosition, a hand-back read) (#1801, Fable N2).
+//   - carry_clears_own_saved_late: a carry clears the own-save flag only once its save succeeded, so a carry whose save failed leaves it set (#1801, Fable N3).
+//   - self_load_ignores_mark: a self-load does not check the edge's read carries this process's own last save's stream mark (#1801, Fable N4).
+//   - self_load_no_kick: a self-load does not nudge the saver, so its values are written only at the next tick (#1801, Fable).
 //   - hot_instance_reset_unreported: a hot takeover's report does not name a global instance it reset because the image lacked it (#1661).
 //   - takeover_led_at_start: a takeover report's LedAt is the takeover's start, not when it was done, so a pair's time to leading leaves the takeover out.
 //   - inout_block_reported: a watch or Locals reports an in-out block pin (the caller's instance for a call, a placeholder between calls) as the callee's own state.
