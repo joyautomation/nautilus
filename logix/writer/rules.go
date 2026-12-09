@@ -34,6 +34,12 @@ const (
 	// RestartRule: members nautilus starts over on a restart keep their
 	// values on Logix (naut check).
 	RestartRule = "logix/restart"
+	// DownloadsNoAgentRule / DownloadsNoSerialRule: downloads: allowed with
+	// no target.logix.agent (--agent or NAUTILUS_LOGIXD_URL then pick the
+	// logixd) or no target.logix.serial (any controller of that name at
+	// that path takes the download), as naut check reports them (#1795).
+	DownloadsNoAgentRule  = "logix/downloads-no-agent"
+	DownloadsNoSerialRule = "logix/downloads-no-serial"
 	// AliasSharedInputRule: two tags alias one rack input point, which
 	// Logix allows and existing controllers have (AliasProblems).
 	AliasSharedInputRule = "logix/alias-shared-input"
@@ -75,6 +81,8 @@ var Rules = []struct{ ID, Description string }{
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
+	{DownloadsNoAgentRule, "a warning: target.logix.downloads is allowed but target.logix.agent is not set, so a download confirmed by flags goes to whichever logixd --agent or NAUTILUS_LOGIXD_URL names"},
+	{DownloadsNoSerialRule, "a warning: target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at the path takes the download"},
 	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},

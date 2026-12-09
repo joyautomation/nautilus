@@ -210,7 +210,7 @@ type Manifest struct {
 //	check:
 //	  disable: [LD005]      # rules not reported in this project
 //	  # a deploy target's warnings too: logix/local-module, logix/pair-state,
-//	  # logix/restart (its writer refuses to switch off one of its errors)
+//	  # logix/restart, logix/downloads-no-agent, logix/downloads-no-serial (its writer refuses to switch off one of its errors)
 //	  max-series: 6         # LD003: elements in series on one rung
 //	  max-branch-depth: 1   # LD002: how deep ladder branches nest
 //	  max-nesting: 2        # FBD001: how deep FBD calls nest
