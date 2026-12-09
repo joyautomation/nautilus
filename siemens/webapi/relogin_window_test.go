@@ -11,23 +11,37 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/nautilus/siemens/webapi"
 )
 
-// reloginWindow is a fake CPU whose first read is denied (its token is
-// revoked), with hooks that force when a re-login happens relative to the
-// denied call.
-func reloginWindow(t *testing.T, onRead, onFirstPing func(c *webapi.Client)) *webapi.Client {
-	t.Helper()
-	var (
-		mu     sync.Mutex
-		tokens = map[string]bool{}
-		next   int
-		c      *webapi.Client
-		reads  int
-		pinged bool
-	)
+// windowCPU is a fake CPU for the re-login windows of Client.Do. The
+// first write on a token is answered PermissionDenied because the CPU
+// has forgotten that token (unless denyAll, a user without rights, in
+// which case every write is denied). Hooks run inside the CPU's handler,
+// so a test places another caller's Logout/Login at an exact point of
+// the denied call.
+type windowCPU struct {
+	mu       sync.Mutex
+	tokens   map[string]bool
+	next     int
+	writes   int // writes received
+	applied  int // writes the CPU executed
+	logins   int
+	pings    int
+	denyAll  bool
+	failNext bool // the next Api.Login is refused
+	c        *webapi.Client
+	// onWrite runs on the first write, onPing on the first Api.Ping
+	// after it (the client's expiry check).
+	onWrite func()
+	onPing  func()
+	pinged  bool
+}
+
+func newWindowCPU(t *testing.T) *windowCPU {
+	f := &windowCPU{tokens: map[string]bool{}}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q map[string]any
 		body, _ := io.ReadAll(r.Body)
@@ -44,93 +58,197 @@ func reloginWindow(t *testing.T, onRead, onFirstPing func(c *webapi.Client)) *we
 		}
 		switch q["method"] {
 		case "Api.Login":
-			mu.Lock()
-			next++
-			nt := fmt.Sprintf("tok%d", next)
-			tokens[nt] = true
-			mu.Unlock()
+			f.mu.Lock()
+			if f.failNext {
+				f.failNext = false
+				f.mu.Unlock()
+				reply(nil, 3)
+				return
+			}
+			f.next++
+			f.logins++
+			nt := fmt.Sprintf("tok%d", f.next)
+			f.tokens[nt] = true
+			f.mu.Unlock()
 			reply(map[string]string{"token": nt}, 0)
 		case "Api.Logout":
-			mu.Lock()
-			delete(tokens, tok)
-			mu.Unlock()
+			f.mu.Lock()
+			delete(f.tokens, tok)
+			f.mu.Unlock()
 			reply(true, 0)
 		case "Api.Ping":
-			mu.Lock()
-			first := reads > 0 && !pinged
+			f.mu.Lock()
+			first := f.writes > 0 && !f.pinged
+			f.pings++
 			if first {
-				pinged = true
+				f.pinged = true
 			}
-			mu.Unlock()
-			if first && onFirstPing != nil {
-				onFirstPing(c)
+			f.mu.Unlock()
+			if first && f.onPing != nil {
+				f.onPing()
 			}
 			reply("same-boot", 0)
-		case "PlcProgram.Read":
-			mu.Lock()
-			reads++
-			first := reads == 1
-			mu.Unlock()
+		case "PlcProgram.Write":
+			f.mu.Lock()
+			f.writes++
+			first := f.writes == 1
+			f.mu.Unlock()
 			if first {
-				onRead(c)
-				mu.Lock()
-				delete(tokens, tok) // the CPU no longer knows the old token
-				mu.Unlock()
+				if f.onWrite != nil {
+					f.onWrite()
+				}
+				f.mu.Lock()
+				delete(f.tokens, tok) // the CPU no longer knows this token
+				f.mu.Unlock()
 			}
-			mu.Lock()
-			valid := tokens[tok]
-			mu.Unlock()
+			f.mu.Lock()
+			valid := f.tokens[tok] && !f.denyAll
+			if valid {
+				f.applied++
+			}
+			f.mu.Unlock()
 			if !valid {
 				reply(nil, webapi.CodePermissionDenied)
 				return
 			}
-			reply(42, 0)
+			reply(true, 0)
 		}
 	}))
 	t.Cleanup(srv.Close)
 	sum := sha256.Sum256(srv.Certificate().Raw)
-	var err error
-	c, err = webapi.New(srv.URL, webapi.Options{User: "naut", Password: "pw", CertSHA256: hex.EncodeToString(sum[:])})
+	c, err := webapi.New(srv.URL, webapi.Options{User: "naut", Password: "pw", CertSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c
+	f.c = c
+	return f
 }
 
-// TestDenialWhileTheTokenIsBeingReplacedRetries: a read in flight on token
-// A is denied while another caller has dropped A and not yet logged in
-// again (no current token). The read must wait for the new token and
-// retry on it, not report the old token's denial. This is the window the
-// CI flake on #1569 hit.
-func TestDenialWhileTheTokenIsBeingReplacedRetries(t *testing.T) {
-	ctx := context.Background()
-	c := reloginWindow(t, func(c *webapi.Client) {
-		if err := c.Logout(ctx); err != nil { // token dropped, no login yet
-			t.Error(err)
+// window names a way another caller changes the token around a denied call.
+type window struct {
+	name string
+	// set installs the hooks on f.
+	set func(f *windowCPU)
+}
+
+var windows = []window{
+	// Another caller dropped the token and has not logged in yet.
+	{"token dropped before the denial", func(f *windowCPU) {
+		f.onWrite = func() { webapi.DropCurrentToken(f.c) }
+	}},
+	// Another caller finishes a re-login while the denied call asks the
+	// CPU whether the token is dead (its Api.Ping).
+	{"re-login finishes during the expiry check", func(f *windowCPU) {
+		ctx := context.Background()
+		f.onPing = func() {
+			f.c.Logout(ctx)
+			f.c.Login(ctx)
 		}
-	}, nil)
-	v, err := c.Read(ctx, `"Tags".A`)
-	if err != nil || string(v) != "42" {
-		t.Fatalf("read while the token is replaced: %s %v", v, err)
+	}},
+}
+
+// A write denied on a token another caller replaced is retried on the new
+// token and executed exactly once, in every window.
+func TestWriteAcrossReloginWindowsAppliesOnce(t *testing.T) {
+	for _, w := range windows {
+		t.Run(w.name, func(t *testing.T) {
+			f := newWindowCPU(t)
+			w.set(f)
+			if err := f.c.Write(context.Background(), `"Tags".A`, 1); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.applied != 1 || f.writes != 2 {
+				t.Fatalf("applied %d times from %d writes, want 1 from 2", f.applied, f.writes)
+			}
+		})
 	}
 }
 
-// TestDenialRetriesWhenAReloginFinishesDuringTheExpiryCheck: the denied
-// read sees the old token still current, then, while it asks the CPU
-// whether the token is dead (Api.Ping), another caller finishes a
-// re-login. The denial belongs to the old token: retry on the new one.
-func TestDenialRetriesWhenAReloginFinishesDuringTheExpiryCheck(t *testing.T) {
+// A user without rights, with the token changing around the denial, gets
+// code 2 after exactly two attempts: the retry is bounded.
+func TestGenuineDenialAcrossReloginWindowsIsBounded(t *testing.T) {
+	for _, w := range windows {
+		t.Run(w.name, func(t *testing.T) {
+			f := newWindowCPU(t)
+			f.denyAll = true
+			w.set(f)
+			err := f.c.Write(context.Background(), `"Tags".A`, 1)
+			if webapi.Code(err) != webapi.CodePermissionDenied {
+				t.Fatalf("err = %v, want permission denied", err)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.writes != 2 || f.applied != 0 {
+				t.Fatalf("%d writes, %d applied; want 2 attempts, none applied", f.writes, f.applied)
+			}
+		})
+	}
+}
+
+// When the login that replaces the token fails, that failure is returned,
+// not the old token's permission denial.
+func TestFailedReloginIsNotReportedAsPermissionDenied(t *testing.T) {
+	f := newWindowCPU(t)
+	f.onWrite = func() {
+		webapi.DropCurrentToken(f.c)
+		f.mu.Lock()
+		f.failNext = true
+		f.mu.Unlock()
+	}
+	err := f.c.Write(context.Background(), `"Tags".A`, 1)
+	if err == nil || webapi.Code(err) == webapi.CodePermissionDenied {
+		t.Fatalf("err = %v, want the login's failure", err)
+	}
+	if webapi.Code(err) != 3 {
+		t.Fatalf("err = %v, want code 3 from the refused login", err)
+	}
+}
+
+// A caller waiting for another caller's login stops when its own context
+// ends, instead of waiting out the other login.
+func TestCallWaitingForALoginHonoursItsContext(t *testing.T) {
+	f := newWindowCPU(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	var release func()
+	f.onWrite = func() {
+		webapi.DropCurrentToken(f.c)
+		release = webapi.HoldLogin(f.c) // another caller's login is under way
+	}
+	// The expiry check's Ping runs with the call's context: cancel there,
+	// so the call reaches the login wait with a dead context.
+	f.onPing = func() { cancel() }
+	done := make(chan error, 1)
+	go func() { done <- f.c.Write(ctx, `"Tags".A`, 1) }()
+	select {
+	case err := <-done:
+		if err == nil || ctx.Err() == nil {
+			t.Fatalf("err = %v, want the context's error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call is still waiting for the other login after its context ended")
+	}
+	release()
+}
+
+// An explicit Logout while a call is in flight is not undone: the call
+// reports its denial, sends nothing again and leaves no session behind.
+func TestLogoutDuringACallIsNotUndone(t *testing.T) {
 	ctx := context.Background()
-	c := reloginWindow(t, func(*webapi.Client) {}, func(c *webapi.Client) {
-		if err := c.Logout(ctx); err != nil {
-			t.Error(err)
-		}
-		if err := c.Login(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	v, err := c.Read(ctx, `"Tags".A`)
-	if err != nil || string(v) != "42" {
-		t.Fatalf("read across a re-login during the expiry check: %s %v", v, err)
+	f := newWindowCPU(t)
+	f.onWrite = func() { f.c.Logout(ctx) }
+	err := f.c.Write(ctx, `"Tags".A`, 1)
+	if webapi.Code(err) != webapi.CodePermissionDenied {
+		t.Fatalf("err = %v, want the denial", err)
+	}
+	f.mu.Lock()
+	if f.writes != 1 || f.applied != 0 || f.logins != 1 || len(f.tokens) != 0 {
+		t.Fatalf("writes %d applied %d logins %d live sessions %d; want 1, 0, 1, 0", f.writes, f.applied, f.logins, len(f.tokens))
+	}
+	f.mu.Unlock()
+	// A later call logs in again as usual.
+	if err := f.c.Write(ctx, `"Tags".A`, 1); err != nil {
+		t.Fatalf("write after Logout: %v", err)
 	}
 }
