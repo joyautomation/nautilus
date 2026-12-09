@@ -373,7 +373,7 @@ func TestEveryGapNamesItsIssue(t *testing.T) {
 		"PROGRAM P\nVAR s : WSTRING; t : LTIME; x : ARRAY[1..2] OF TON; d : DT; END_VAR\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR a : ARRAY[1..2] OF INT; i : INT; END_VAR\nREPEAT i := i + 1; UNTIL a[i] > 0 END_REPEAT;\nEND_PROGRAM\n",
 		"PROGRAM P\nFUNCTION_BLOCK H\nVAR RETAIN n : INT; END_VAR\nEND_FUNCTION_BLOCK\nVAR h : H; END_VAR\nh();\nEND_PROGRAM\n",
-		"PROGRAM P\nVAR a, b : TIME; r, q : REAL; u : ULINT; END_VAR\na := a + b;\nr := r MOD q;\nu := u + 1;\na := T#1500us;\nEND_PROGRAM\n",
+		"PROGRAM P\nVAR a, b : TIME; r, q : REAL; u : ULINT; END_VAR\na := a + b;\nr := r MOD q;\nu := u + 1;\na := T#30d;\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR t : ARRAY[0..1] OF TON; END_VAR\nt[0](IN := TRUE, PT := T#1s);\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR a : INT; c : CTU; END_VAR\nc(CU := TRUE, PV := a + 1);\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR a : LTIME; END_VAR\nEND_PROGRAM\n",

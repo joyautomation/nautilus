@@ -1346,7 +1346,11 @@ func evalConstValue(e Expression, t *ir.Type) (ir.Value, error) {
 	case *StringLit:
 		return ir.StringVal(n.Value), nil
 	case *TimeLit:
-		return ir.TimeVal(int64(ParseTimeMs(n.Raw))), nil
+		ms, err := ParseTime(n.Raw)
+		if err != nil {
+			return ir.Value{}, errNode(n, err)
+		}
+		return ir.TimeVal(ms), nil
 	case *TypedLit:
 		return evalConstValue(n.Inner, t)
 	case *UnaryExpr:
@@ -2440,7 +2444,11 @@ func (l *lowerer) lowerExpr(e Expression) (ir.Expr, error) {
 	case *StringLit:
 		return &ir.Lit{V: ir.StringVal(n.Value), T: ir.StringT}, nil
 	case *TimeLit:
-		return &ir.Lit{V: ir.TimeVal(int64(ParseTimeMs(n.Raw))), T: ir.TimeT}, nil
+		ms, err := ParseTime(n.Raw)
+		if err != nil {
+			return nil, errNode(n, err)
+		}
+		return &ir.Lit{V: ir.TimeVal(ms), T: ir.TimeT}, nil
 	case *TypedLit:
 		if id, ok := n.Inner.(*IdentExpr); ok {
 			return l.lowerEnumLiteral(n, id)

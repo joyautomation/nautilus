@@ -469,12 +469,12 @@ func TestTimeLiterals(t *testing.T) {
 		}
 	}
 	// TIME#5s is a typed literal around a time literal: written once.
-	out, diags, err := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR d : TIME; END_VAR\nd := TIME#5s;\nd := LT#1500us;\nEND_PROGRAM\n"}}})
+	out, diags, err := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR d : TIME; END_VAR\nd := TIME#5s;\nd := T#30d;\nEND_PROGRAM\n"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(diags) != 1 || diags[0].Rule != "siemens/time" || diags[0].Line != 4 {
-		t.Fatalf("want one siemens/time on line 4 (LT#1500us), got %v %v", diags, out.Files)
+		t.Fatalf("want one siemens/time on line 4 (T#30d), got %v %v", diags, out.Files)
 	}
 	ok, _, err := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR d : TIME; END_VAR\nd := TIME#5s;\nEND_PROGRAM\n"}}})
 	if err != nil {

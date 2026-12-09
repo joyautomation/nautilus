@@ -114,7 +114,7 @@ func TestParseTimePrefixAliasesToTimeLit(t *testing.T) {
 func TestParseTimeLiterals(t *testing.T) {
 	cases := []struct {
 		raw string
-		ms  int
+		ms  int64
 	}{
 		{"5s", 5000},
 		{"100ms", 100},

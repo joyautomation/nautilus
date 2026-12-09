@@ -571,3 +571,97 @@ END_PROGRAM
 `
 	wantDiag(t, Check(mustParse(t, src)), SeverityError, `references unknown step "Typo"`)
 }
+
+// #1807: MAXTIME := T#1.5s supervises 1.5 s. The old literal reader ran it
+// as 5001 ms, so the flag came 3.5 s late.
+func TestStepOverrunFractionalMaxTime(t *testing.T) {
+	src := `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Ovr : BOOL; END_VAR
+SFC
+  INITIAL_STEP Idle:
+  END_STEP
+  STEP Fill (MAXTIME := T#1.5s, ERROR := Ovr):
+  END_STEP
+  TRANSITION FROM Idle TO Fill := Go;
+  END_TRANSITION
+END_SFC
+END_PROGRAM`
+	_, _, h, run := atScanner(t, src)
+	run(1000, nil)
+	run(2000, map[string]ir.Value{"Go": b(true)})
+	run(3400, map[string]ir.Value{"Go": b(false)})
+	if h.vals["Ovr"].B {
+		t.Fatal("1.4 s in Fill, MAXTIME is 1.5 s: no overrun yet")
+	}
+	run(4000, nil)
+	if !h.vals["Ovr"].B {
+		t.Fatal("2 s in Fill, MAXTIME is 1.5 s: the flag must be set")
+	}
+}
+
+// #1807: MAXTIME and a step's .T read every prefix of a TIME literal:
+// TIME#2d, LTIME#2d and LT#2d supervise two days, and Fill.T >= TIME#2d
+// fires after two days. The old scan saw T# only, so the hidden timer's PT
+// stayed at its 24 h floor and neither ever came.
+func TestStepTimesReadEveryPrefix(t *testing.T) {
+	const day = int64(24 * 3600 * 1000)
+	for _, lit := range []string{"TIME#2d", "LTIME#2d", "LT#2d", "time#2d", "T#2d"} {
+		chart := func(step, exit string) string {
+			return `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Ovr : BOOL; END_VAR
+SFC
+  INITIAL_STEP Idle:
+  END_STEP
+  STEP Fill` + step + `:
+  END_STEP
+  STEP After:
+  END_STEP
+  TRANSITION FROM Idle TO Fill := Go;
+  END_TRANSITION
+  TRANSITION FROM Fill TO After := ` + exit + `;
+  END_TRANSITION
+END_SFC
+END_PROGRAM`
+		}
+		// MAXTIME: the flag comes after two days, not before.
+		_, _, h, run := atScanner(t, chart(" (MAXTIME := "+lit+", ERROR := Ovr)", "FALSE"))
+		run(1000, nil)
+		run(2000, map[string]ir.Value{"Go": b(true)})
+		run(2000+2*day-1000, map[string]ir.Value{"Go": b(false)})
+		if h.vals["Ovr"].B {
+			t.Errorf("MAXTIME := %s: Ovr set a second before two days", lit)
+		}
+		run(2000+2*day+1000, nil)
+		if !h.vals["Ovr"].B {
+			t.Errorf("MAXTIME := %s: Ovr not set a second after two days", lit)
+		}
+		// Fill.T >= lit: the step is left after two days.
+		prog, frame, _, run := atScanner(t, chart("", "Fill.T >= "+lit))
+		run(1000, nil)
+		run(2000, map[string]ir.Value{"Go": b(true)})
+		run(2000+2*day-1000, map[string]ir.Value{"Go": b(false)})
+		if !stepActive(t, prog, frame, "Fill") {
+			t.Errorf("Fill.T >= %s: Fill left before two days", lit)
+		}
+		run(2000+2*day+1000, nil)
+		run(2000+2*day+2000, nil)
+		if !stepActive(t, prog, frame, "After") {
+			t.Errorf("Fill.T >= %s: Fill not left after two days", lit)
+		}
+	}
+}
+
+// #1807: MAXTIME refuses a literal finer than a millisecond and one with
+// no unit, saying why, and takes LT# and LTIME#.
+func TestCheckMaxTimeLiterals(t *testing.T) {
+	src := func(lit string) string {
+		return "PROGRAM P\nVAR_EXTERNAL Ovr : BOOL; END_VAR\nSFC\nINITIAL_STEP A (MAXTIME := " + lit + ", ERROR := Ovr):\nEND_STEP\nTRANSITION FROM A TO A := TRUE;\nEND_TRANSITION\nEND_SFC\nEND_PROGRAM\n"
+	}
+	wantDiag(t, Check(mustParse(t, src("T#1500us"))), SeverityError, "MAXTIME: the time literal 1500us: finer than the millisecond a TIME holds")
+	wantDiag(t, Check(mustParse(t, src("T#500"))), SeverityError, "MAXTIME: the time literal 500: a duration needs a unit; write T#500ms")
+	for _, lit := range []string{"LT#5s", "LTIME#5s", "TIME#1.5s"} {
+		if d := Check(mustParse(t, src(lit))); len(d) != 0 {
+			t.Errorf("MAXTIME := %s: %v", lit, d)
+		}
+	}
+}

@@ -59,7 +59,7 @@ const qualifierHelp = "supported qualifiers are N, S, R, P, P0, P1 and the timed
 // literal (T#3S, TIME#1m30s, t#250ms) or, for a timed association only, a
 // variable or constant name holding a TIME.
 var (
-	timeLiteralRe = regexp.MustCompile(`(?i)^(T|TIME)#-?[0-9][0-9a-z_.]*$`)
+	timeLiteralRe = regexp.MustCompile(`(?i)^(L?T|L?TIME)#-?[0-9][0-9a-z_.]*$`)
 	durationIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
@@ -228,7 +228,11 @@ func CheckWith(prog *Program, globals []string) []Diagnostic {
 			seen[at.Name] = true
 			switch at.Name {
 			case "MAXTIME":
-				if !timeLiteralRe.MatchString(at.Value) || st.ParseTimeMs(strings.SplitN(strings.ToUpper(at.Value), "#", 2)[1]) <= 0 {
+				if !timeLiteralRe.MatchString(at.Value) {
+					add(at.Pos, SeverityError, "step %s: MAXTIME takes a positive TIME literal, e.g. (MAXTIME := T#30S); got %q", s.Name, at.Value)
+				} else if ms, err := st.ParseTime(strings.SplitN(at.Value, "#", 2)[1]); err != nil {
+					add(at.Pos, SeverityError, "step %s: MAXTIME: %v", s.Name, err)
+				} else if ms <= 0 {
 					add(at.Pos, SeverityError, "step %s: MAXTIME takes a positive TIME literal, e.g. (MAXTIME := T#30S); got %q", s.Name, at.Value)
 				}
 			case "ERROR":
