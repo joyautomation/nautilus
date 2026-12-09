@@ -131,6 +131,7 @@ namespace Tiad.Test
                 T("KeptDevicesCollide", KeptDevicesCollide),
                 T("KeptNoteAndChanges", KeptNoteAndChanges),
                 T("FoundSaysWhatTheFirstApplyChanges", FoundSaysWhatTheFirstApplyChanges),
+                T("BraceNamesAreRefusedNotThrown", BraceNamesAreRefusedNotThrown),
                 T("OwnershipReadsEveryHeader", OwnershipReadsEveryHeader),
                 T("OwnershipRefusesABlockOutsideTheGroup", OwnershipRefusesABlockOutsideTheGroup),
                 T("OwnershipSeesAChangeOutsideTheGroup", OwnershipSeesAChangeOutsideTheGroup),
