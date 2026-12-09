@@ -24,6 +24,9 @@ func TestSTPresetFolds(t *testing.T) {
 		{"t(IN := g, PT := d);", "t.PRE := d;"},
 		{"t(IN := g, PT := d - T#1s);", "t.PRE := (d - 1000);"},
 		{"c(CU := g, PV := i);", "c.PRE := i;"},
+		{"t(IN := g, PT := T#0s);", "t.PRE := 0;"},                       // the lower bound
+		{"t(IN := g, PT := TIME#2147483647ms);", "t.PRE := 2147483647;"}, // the DINT bound
+		{"c(CU := g, PV := 2147483647);", "c.PRE := 2147483647;"},
 	} {
 		doc, diags, err := WriteST(decls+c.body+"\nEND_PROGRAM\n", Options{Controller: "C"})
 		if err != nil || len(diags) > 0 {
@@ -43,6 +46,8 @@ func TestSTPresetFolds(t *testing.T) {
 		{"f(IN := g, PT := -T#5s);", "f:TOF: PT is -5000 ms, " + neg},
 		{"t.PT := -T#5s;", "t.PT: PT is -5000 ms, " + neg},
 		{"ts[1].PT := T#1s - T#5s;", "ts.PT: PT is -4000 ms, " + neg},
+		{"t(IN := g, PT := T#0s - T#1ms);", "t:TON: PT is -1 ms, " + neg},
+		{"t(IN := g, PT := TIME#2147483647ms + T#1ms);", "t:TON: PT is 2147483648 ms, beyond the DINT of milliseconds"},
 		{"t(IN := g, PT := T#20d + T#20d);", "t:TON: PT is 3456000000 ms, beyond the DINT of milliseconds"},
 		{"t(IN := g, PT := T#5s * -1);", "t:TON: operator * on TIME and INT"}, // nautilus refuses it too
 		{"c(CU := g, PV := 3000000000);", "c:CTU: PV is 3000000000, beyond the DINT a Logix counter preset holds"},
