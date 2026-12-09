@@ -2217,7 +2217,8 @@ func (l *lowerer) lowerAssign(a *AssignStmt) (ir.Stmt, error) {
 	}
 	value = coerce(value, target.ExprType())
 	if !assignable(target.ExprType(), value.ExprType()) {
-		return nil, fmt.Errorf("cannot assign %s to %s", value.ExprType(), target.ExprType())
+		return nil, fmt.Errorf("cannot assign %s to %s%s", value.ExprType(), target.ExprType(),
+			l.inferredTagHint(a.Value, value.ExprType(), target.ExprType()))
 	}
 	wrap, err := storeRule(target.ExprType(), value, a.Value)
 	if err != nil {
@@ -2995,7 +2996,11 @@ func (l *lowerer) inferredTagHint(src Expression, got, want *ir.Type) string {
 	if _, _, stated := ir.Lookup(l.tagTypes, sym.global); stated {
 		return ""
 	}
-	return fmt.Sprintf("; tag %s has no type:, so it is %s; give it type: %s", sym.global, got, want)
+	or := ""
+	if want.Name == "INT" {
+		or = " (or DINT)"
+	}
+	return fmt.Sprintf("; tag %s has no type:, so it is %s; give it type: %s%s", sym.global, got, want, or)
 }
 
 // intAsTime reports an integer bound to a TIME input: read as milliseconds,
