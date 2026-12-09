@@ -77,14 +77,22 @@ namespace Tiad
             Fatal = fatal;
         }
 
+        // Fmt formats only when there are arguments: a message built by
+        // concatenation may hold a { or } of a name, which string.Format
+        // would throw on (#1568).
+        static string Fmt(string format, object[] args)
+        {
+            return args == null || args.Length == 0 ? format : string.Format(format, args);
+        }
+
         public static TiadException BadRequest(string format, params object[] args)
         {
-            return new TiadException(400, Kinds.BadRequest, string.Format(format, args));
+            return new TiadException(400, Kinds.BadRequest, Fmt(format, args));
         }
 
         public static TiadException NotFound(string format, params object[] args)
         {
-            return new TiadException(404, Kinds.NotFound, string.Format(format, args));
+            return new TiadException(404, Kinds.NotFound, Fmt(format, args));
         }
     }
 

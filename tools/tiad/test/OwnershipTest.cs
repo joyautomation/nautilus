@@ -23,6 +23,22 @@ namespace Tiad.Test
             return string.Join(",", l.ToArray());
         }
 
+        // BraceNamesAreRefusedNotThrown (#1568): a refusal built by
+        // concatenation keeps the { and } of a name in its text, as the 400
+        // it is, instead of a FormatException; an arguments call still formats.
+        static void BraceNamesAreRefusedNotThrown()
+        {
+            TiadException e = Ownership.GroupRefused("a{b}/c");
+            True(e != null, "a group with a separator is refused");
+            if (e != null)
+            {
+                Eq(e.Status, 400, "status");
+                Contains(e.Message, "a{b}/c", "the name in the refusal");
+            }
+            Eq(TiadException.BadRequest("name {0} is bad", "x{y}").Message, "name x{y} is bad", "formatted argument");
+            Eq(TiadException.NotFound("no block {1}-{0}").Message, "no block {1}-{0}", "no args, no format");
+        }
+
         // OwnershipReadsEveryHeader: quoted and bare names, any case, several
         // blocks per file and per line, any line break or white space
         // between keyword and name (the name on the next line too); a
