@@ -38,3 +38,4 @@ audit-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*.jsonl
 *.exe
 .env
 tools/agents-eval/agents-eval
+/cmd/naut/naut
