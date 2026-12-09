@@ -23,6 +23,12 @@ import (
 //     write, and answering "done" for it would be a lie.
 //   - It refuses a tag only the runtime sets (ErrReadOnly): a substitute
 //     companion follows the substitute table, nothing else.
+//   - In a pair, it refuses everything until this runtime's takeover has
+//     run for the coordinator's current term (ErrTakeoverPending, an
+//     ErrNotRunning): the takeover loads the retain store over the tags, so
+//     a write taken between the lease and the takeover would be answered
+//     "done" and then undone (#1788). Checked first, before the lookup, so
+//     a refusal is never an ErrUndefined a caller falls back from.
 //
 // A request's items apply in order under one store lock, so a scan's
 // snapshot sees all of a request's accepted items or none: a Hi/Lo limit
@@ -55,6 +61,46 @@ var (
 	// is the whole state.
 	ErrSwitching = errors.New("switching: the lead is moving to the peer controller (a planned switchover); write on the new leader")
 )
+
+// ErrTakeoverPending: a pair's controller holds the lease but its runtime
+// has not taken over in this term yet (#1788). The takeover, at its next
+// scan, loads the retain store over the tags and drops the forces, so a
+// write or force taken now would be answered "done" and then undone; it is
+// refused instead, and lands when made again a moment later. It is an
+// ErrNotRunning, so the servers answer it as one: 503 with Retry-After over
+// HTTP, BadInvalidState over OPC UA. A standby's runtime (not leading)
+// refuses the same way; its API forwards writes to the leader instead.
+var ErrTakeoverPending = fmt.Errorf("this controller holds the lead but has not taken over yet (its takeover loads the retained state, which would undo a write made now): %w", ErrNotRunning)
+
+// takenOver is a pair's write gate (Tags.takenOver): nil once this
+// runtime's takeover has run for the coordinator's current term and it
+// leads in it, else ErrTakeoverPending. It reads the lock-free snapshot
+// (LeadingTerm) and the coordinator's atomics, never leadMu, which a
+// takeover holds through its retain-store load.
+func (r *Runtime) takenOver() error {
+	if mutRuntime("write_before_takeover") {
+		return nil
+	}
+	term, leading := r.LeadingTerm()
+	if !leading {
+		return ErrTakeoverPending
+	}
+	// A lease lost and regained between two scans leaves leading set on the
+	// last term: the takeover for this one is still to run.
+	if termed, ok := r.coord.(Termed); ok && termed.Term() != term && !mutRuntime("write_gate_ignores_term") {
+		return ErrTakeoverPending
+	}
+	return nil
+}
+
+// notTakenOverLocked is the pair's write gate (takenOver): nil without a
+// coordinator. Caller holds t.mu.
+func (t *Tags) notTakenOverLocked() error {
+	if t.takenOver == nil {
+		return nil
+	}
+	return t.takenOver()
+}
 
 // switchingLocked is ErrSwitching while a switchover is under way, else
 // nil. Caller holds t.mu (BeginSwitch sets the flag under it, so a write
@@ -125,6 +171,10 @@ func (t *Tags) WriteAs(ops []WriteOp, by string) []error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for i, op := range ops {
+		if err := t.notTakenOverLocked(); err != nil {
+			errs[i] = err
+			continue
+		}
 		if err := t.switchingLocked(); err != nil {
 			errs[i] = err
 			continue
@@ -237,7 +287,9 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		} else if isMember {
 			out[i].From, _ = leaf(mem, mem.base)
 		}
-		if err := t.switchingLocked(); err != nil {
+		if err := t.notTakenOverLocked(); err != nil {
+			out[i].Err = err
+		} else if err := t.switchingLocked(); err != nil {
 			out[i].Err = err
 		} else if want, guarded := expect[ir.NameKey(op.Path)]; guarded && !paramEq(out[i].From, want) {
 			out[i].Err = &MovedError{Path: op.Path, Expected: want, Actual: out[i].From}

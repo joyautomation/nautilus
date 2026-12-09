@@ -1037,6 +1037,9 @@ var table = []mutation{
 	{"preview_journalled", []string{"TestDryRunsAreNotJournalled"}},
 	{"retain_records_half_group", []string{"TestRetainRecordsAWholeGroup"}},
 	{"group_expr_binding_unchecked", []string{"TestGroupCountsTheExprMembersThatReadAnInstance"}},
+	// #1788: client writes wait for the new leader's takeover.
+	{"write_before_takeover", []string{"TestAWriteBeforeTheTakeoverIsRefusedNotUndone", "TestAWriteBeforeTheTakeoverAnswers503AndTheRetrySticks"}},
+	{"write_gate_ignores_term", []string{"TestAWriteBeforeTheTakeoverIsRefusedNotUndone"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1619,6 +1622,8 @@ var rowPkgs = map[string][]string{
 	"preview_journalled":                 {"./server"},
 	"retain_records_half_group":          {"./runtime"},
 	"group_expr_binding_unchecked":       {"./runtime"},
+	"write_before_takeover":              {"./runtime", "./server"},
+	"write_gate_ignores_term":            {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.

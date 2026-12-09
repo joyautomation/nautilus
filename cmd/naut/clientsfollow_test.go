@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,19 +13,41 @@ import (
 // apiDo is one request to member's tag API with the rig's token.
 func (r *boxRig) apiDo(t *testing.T, member, method, path, body string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, r.apiURL[member]+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
+	return clientDo(t, func() (*http.Request, error) {
+		req, err := http.NewRequest(method, r.apiURL[member]+path, strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer api-secret")
+		req.Header.Set("Content-Type", "application/json")
+		return req, nil
+	})
+}
+
+// clientDo makes a request as a client of a pair should: a 503 that
+// carries Retry-After (a new leader whose takeover has not run yet, #1788,
+// or a switchover under way) is made again after the delay it names, for
+// up to 10 s. Any other answer is returned.
+func clientDo(t *testing.T, newReq func() (*http.Request, error)) (int, string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		req, err := newReq()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", req.Method, req.URL, err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		after, herr := strconv.Atoi(res.Header.Get("Retry-After"))
+		if res.StatusCode != http.StatusServiceUnavailable || herr != nil || time.Now().After(deadline) {
+			return res.StatusCode, string(b)
+		}
+		time.Sleep(time.Duration(after) * time.Second) // as the server asked
 	}
-	req.Header.Set("Authorization", "Bearer api-secret")
-	req.Header.Set("Content-Type", "application/json")
-	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		t.Fatalf("%s %s on %s: %v", method, path, member, err)
-	}
-	defer res.Body.Close()
-	b, _ := io.ReadAll(res.Body)
-	return res.StatusCode, string(b)
 }
 
 type clusterView struct {

@@ -824,6 +824,9 @@ func New(o Options) (*Runtime, error) {
 		retainStore: o.Retain, retainTags: retainTags, coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
 	}
+	if o.Coordinator != nil {
+		tags.takenOver = r.takenOver // a pair's write gate (write.go, #1788)
+	}
 	r.swapMu = &sync.Mutex{}
 	for _, np := range r.namedPrograms() {
 		np.prog.swapCheck = r.instanceSwapCheck(np.prog)

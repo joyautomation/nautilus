@@ -569,14 +569,17 @@ func TestPairStandbyProxiesToTheLeadersOwnAPIPort(t *testing.T) {
 	pairWait(t, "the standby to name the leader's tag API, on the leader's port", 5*time.Second, func() bool {
 		return s.m.q.Status().LeaderAddr == host[lead]+":"+apiPort[lead]
 	})
-	resp, err := http.Post("http://"+host[stand]+":"+apiPort[stand]+"/api/tags", "application/json", strings.NewReader(`{"name":"SP","value":7.5}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		t.Fatalf("a write to the standby (API port %s, the leader's %s): %d %s", apiPort[stand], apiPort[lead], resp.StatusCode, body)
+	// The leader's lease can come before its takeover: the client retries
+	// the 503 it answers until then (#1788).
+	code, body := clientDo(t, func() (*http.Request, error) {
+		req, err := http.NewRequest("POST", "http://"+host[stand]+":"+apiPort[stand]+"/api/tags", strings.NewReader(`{"name":"SP","value":7.5}`))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, err
+	})
+	if code/100 != 2 {
+		t.Fatalf("a write to the standby (API port %s, the leader's %s): %d %s", apiPort[stand], apiPort[lead], code, body)
 	}
 	pairWait(t, "the write to reach the leader's store", 5*time.Second, func() bool {
 		v, _ := l.rt.Tags().ReadPath("SP")

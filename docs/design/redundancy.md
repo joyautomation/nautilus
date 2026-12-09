@@ -2564,6 +2564,13 @@ returns.
 
 - **HMI.** `/api/cluster` lists every peer, and the HMI kit follows the leader. The standby
   serves a read-only view.
+- **Writes before the takeover (#1788).** A new leader holds the lease a moment before its
+  runtime takes over (the next scan tick, after the edge's waits), and the takeover loads the
+  retain store over the tags and drops the forces. Until it has run for the current term,
+  every write from outside the programs (tag API, OPC UA, Sparkplug commands, forces, a
+  parameter import) is refused with `ErrTakeoverPending`, an `ErrNotRunning`: HTTP 503 with
+  Retry-After, OPC UA `BadInvalidState`. A client tries again; nothing is answered "done"
+  and then undone. A single controller has no such gate.
 - **OPC UA server.** Non-transparent redundancy: ServerUriArray, RedundancySupport and
   ServiceLevel. The leader reports 200 or more. The standby reports less when it is in sync,
   and 1 when it is not.

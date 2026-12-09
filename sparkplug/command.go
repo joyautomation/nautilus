@@ -238,6 +238,8 @@ func writeRefusal(err error) string {
 		return "the value does not fit the tag's type"
 	case errors.Is(err, ir.ErrOutOfRange):
 		return "the value is out of the tag's range"
+	case errors.Is(err, runtime.ErrTakeoverPending):
+		return "the controller has not taken over yet: send the command again"
 	}
 	return "the write failed"
 }

@@ -280,6 +280,11 @@ func (t *Tags) UnforceIf(addr string, gen uint64) bool {
 func (t *Tags) forceGen(addr string, v any, strict, ifFree bool) (uint64, string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := t.notTakenOverLocked(); err != nil {
+		// The takeover drops the forces (retain.go): one taken now would
+		// be answered "done" and then dropped (#1788).
+		return 0, "", fmt.Errorf("force %s: %w", addr, err)
+	}
 	if err := t.switchingLocked(); err != nil {
 		return 0, "", fmt.Errorf("force %s: %w", addr, err)
 	}
