@@ -100,19 +100,24 @@ func TestSTInitRefusedByLine(t *testing.T) {
 // way nautilus lowers the block: the controller's instance member and the
 // block's local start at the folded value, a library constant included.
 // One nautilus refuses refuses the block by line: a non-constant default,
-// a VAR_INPUT naming the block's own VAR CONSTANT (lowering declares the
-// inputs first, #1820), a REAL no Logix tag holds.
+// a VAR_INPUT naming a VAR CONSTANT declared after it (#1820), a REAL no Logix tag holds.
 func TestBlockInitFolds(t *testing.T) {
 	gvl := "VAR_GLOBAL CONSTANT LC : DINT := 3; END_VAR\n"
-	lib := "FUNCTION_BLOCK Blk\nVAR CONSTANT K : DINT := 3; END_VAR\nVAR_INPUT p : DINT := LC * 2; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nVAR x : DINT := K * 3; END_VAR\nQ := p > x;\nEND_FUNCTION_BLOCK\n"
+	lib := "FUNCTION_BLOCK Blk\nVAR CONSTANT K : DINT := 3; END_VAR\nVAR_INPUT p : DINT := LC * 2; pk : DINT := K * 2; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nVAR x : DINT := K * 3; END_VAR\nQ := p > x;\nEND_FUNCTION_BLOCK\n"
 	doc, diags, err := WriteST("PROGRAM Main\nVAR b : Blk; END_VAR\nb();\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{gvl, lib}})
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("%v %v", err, diags)
 	}
+	// The emitted parameter order is the slot order (inputs, outputs, then
+	// locals), not source order: K's block-constant position moved nothing.
+	if !regexp.MustCompile(`(?s)Name="p".*Name="pk".*Name="Q".*Name="K".*Name="x"`).Match(doc) {
+		t.Errorf("parameter/local order changed:\n%s", doc)
+	}
 	for what, re := range map[string]string{
-		"parameter p's default": `(?s)<Parameter Name="p".*?DefaultData Format="Decorated">\s*<DataValue [^>]*Value="6"`,
-		"instance b's p":        `(?s)<Tag Name="b".*?<DataValueMember Name="p" [^>]*Value="6"`,
-		"local x":               `(?s)<LocalTag Name="x".*?DefaultData Format="Decorated">\s*<DataValue [^>]*Value="9"`,
+		"parameter p's default":                   `(?s)<Parameter Name="p".*?DefaultData Format="Decorated">\s*<DataValue [^>]*Value="6"`,
+		"instance b's p":                          `(?s)<Tag Name="b".*?<DataValueMember Name="p" [^>]*Value="6"`,
+		"parameter pk's default (block constant)": `(?s)<Parameter Name="pk".*?DefaultData Format="Decorated">\s*<DataValue [^>]*Value="6"`,
+		"local x": `(?s)<LocalTag Name="x".*?DefaultData Format="Decorated">\s*<DataValue [^>]*Value="9"`,
 	} {
 		if !regexp.MustCompile(re).Match(doc) {
 			t.Errorf("%s is not the folded value:\n%s", what, doc)
@@ -121,7 +126,7 @@ func TestBlockInitFolds(t *testing.T) {
 
 	for _, c := range []struct{ decls, want string }{
 		{"VAR_INPUT j : DINT; k : DINT := j + 1; END_VAR", "block Blk: k: initial value must be a constant"},
-		{"VAR CONSTANT K : DINT := 3; END_VAR VAR_INPUT p2 : DINT := K * 2; END_VAR", `block Blk: p2: initial value: undeclared identifier "K"`},
+		{"VAR_INPUT p2 : DINT := K * 2; END_VAR VAR CONSTANT K : DINT := 3; END_VAR", `block Blk: p2: initial value: undeclared identifier "K"`},
 		{"VAR lr : REAL := LN(0.0); END_VAR", "block Blk: lr: initial value folds to -Inf"},
 	} {
 		bad := "FUNCTION_BLOCK Blk\n" + c.decls + "\nVAR_OUTPUT Q : BOOL; END_VAR\nQ := TRUE;\nEND_FUNCTION_BLOCK\n"

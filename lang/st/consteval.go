@@ -15,8 +15,8 @@ import (
 // project lowers them, libraries ahead of the file: their TYPEs and
 // VAR_GLOBAL CONSTANT blocks are in scope, and one declared twice is
 // refused as lowering refuses it. blocks are the POU's VAR blocks in the
-// order lowering declares them: a PROGRAM's as written, a
-// FUNCTION_BLOCK's as FBVarBlocks gives them. A VAR CONSTANT declared
+// order lowering declares them: as written (a FUNCTION_BLOCK's slots lie
+// in FBVarBlocks' order, but its declarations fold in source order). A VAR CONSTANT declared
 // ahead of vd in that order is in scope; the other variables ahead of vd
 // are in scope as variables, so an initializer that reads one is refused
 // as lowering refuses it (no constant).
@@ -86,8 +86,9 @@ func ConstExpr(file *Program, blocks []VarBlock, e Expression, typeName string, 
 	return v, folded, nil
 }
 
-// FBVarBlocks are fb's VAR blocks in the order lowering declares them
-// (lowerFBBody): VAR_INPUT, VAR_OUTPUT, VAR_IN_OUT, the block's own VARs
+// FBVarBlocks are fb's VAR blocks in the order its slots lie
+// (FBDef.AllSlots; lowerFBBody declares them in source order): VAR_INPUT,
+// VAR_OUTPUT, VAR_IN_OUT, the block's own VARs
 // (VAR CONSTANT among them), then VAR_GLOBAL and VAR_EXTERNAL, each group
 // as written.
 func FBVarBlocks(fb *FunctionBlockDecl) []VarBlock {

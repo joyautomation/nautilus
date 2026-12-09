@@ -30,7 +30,7 @@ func foldVsLower(t *testing.T, lib, src, pou, name string) (got ir.Value, foldEr
 	if pou != "" {
 		for _, fb := range prog.FBDecls {
 			if fb.Name == pou {
-				blocks = FBVarBlocks(fb)
+				blocks = fb.VarBlocks
 			}
 		}
 	}
@@ -132,10 +132,7 @@ func TestConstInitIsLowering(t *testing.T) {
 }
 
 // TestConstInitBlock (#1816): a FUNCTION_BLOCK's declaration folds as
-// lowering declares the block (FBVarBlocks: inputs and outputs ahead of
-// the block's own VARs), checked against the lowered FBDef's slot. A
-// VAR_INPUT that names a VAR CONSTANT is refused, as lowering refuses it
-// today wherever the constant is written; a VAR after it folds.
+// lowering declares the block (source order, #1820), checked against the lowered FBDef's slot.
 func TestConstInitBlock(t *testing.T) {
 	const gvl = "VAR_GLOBAL CONSTANT LC : DINT := 7; END_VAR\n"
 	const head = "FUNCTION_BLOCK B\nVAR CONSTANT K : DINT := 3; END_VAR\n"
@@ -146,7 +143,7 @@ func TestConstInitBlock(t *testing.T) {
 		{"local after constant", "", "VAR x : DINT := K * 3; END_VAR", "x", false},
 		{"input names library constant", gvl, "VAR_INPUT p : DINT := LC * 2; END_VAR", "p", false},
 		{"input literal", "", "VAR_INPUT p : REAL := 2.5; END_VAR", "p", false},
-		{"input names block constant", "", "VAR_INPUT p : DINT := K * 2; END_VAR", "p", true},
+		{"input names block constant", "", "VAR_INPUT p : DINT := K * 2; END_VAR", "p", false},
 		{"in_out", "", "VAR_IN_OUT io : DINT := 1; END_VAR", "io", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

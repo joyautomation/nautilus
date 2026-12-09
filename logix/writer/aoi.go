@@ -383,7 +383,9 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	var vars []ld.VarDecl
 	unfolded := false
 	libs := parsedLibs(lw.opts.Libs, src)
-	blocks := st.FBVarBlocks(decl)
+	// Source order, as lowering declares the block: a constant folds for
+	// every declaration after it. Emitted order below stays as it was.
+	blocks := decl.VarBlocks
 	for _, vb := range decl.VarBlocks {
 		for _, v := range vb.Variables {
 			if _, ok := v.Initial.(*st.StructInit); ok && !lw.blockSourceExists(v.Datatype) {
