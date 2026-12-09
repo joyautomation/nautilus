@@ -364,20 +364,27 @@ func (c *Client) Do(ctx context.Context, calls ...Call) ([]Reply, error) {
 		c.touch(token)
 		return out, nil
 	}
-	// Another call re-logged in while this one was in flight on the old
-	// token: the denial belongs to the old token, so try once more with
-	// the current one.
-	c.mu.Lock()
-	current := c.token
-	c.mu.Unlock()
-	if current != "" && current != token {
-		out, err = c.batch(ctx, calls, current)
-		if err == nil && !allDenied(out) {
-			c.touch(current)
+	// Another call may have replaced the token while this one was in
+	// flight on the old one: the denial then belongs to the old token, so
+	// try once more with the current one. A replacement in progress (the
+	// token dropped, the login not finished) counts too: wait for it. Each
+	// path below retries at most once.
+	if c.replaced(token) {
+		cur, err := c.ensureToken(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return out, err
+		if cur != token {
+			return c.retry(ctx, calls, cur)
+		}
 	}
 	if !c.expired(ctx) {
+		// expired asks the CPU, and a re-login may have finished meanwhile.
+		if c.replaced(token) {
+			if cur, err := c.ensureToken(ctx); err == nil && cur != token {
+				return c.retry(ctx, calls, cur)
+			}
+		}
 		return out, nil
 	}
 	c.dropToken(token)
@@ -386,6 +393,23 @@ func (c *Client) Do(ctx context.Context, calls ...Call) ([]Reply, error) {
 		return nil, err
 	}
 	out, err = c.batch(ctx, calls, token)
+	if err == nil && !allDenied(out) {
+		c.touch(token)
+	}
+	return out, err
+}
+
+// replaced reports whether the client's current token is no longer tok
+// (a re-login replaced it, or it was dropped and the login is pending).
+func (c *Client) replaced(tok string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token != tok
+}
+
+// retry repeats calls once on token and records the outcome.
+func (c *Client) retry(ctx context.Context, calls []Call, token string) ([]Reply, error) {
+	out, err := c.batch(ctx, calls, token)
 	if err == nil && !allDenied(out) {
 		c.touch(token)
 	}
