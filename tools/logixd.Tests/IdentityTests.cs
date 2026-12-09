@@ -7,6 +7,7 @@ using Xunit;
 // The ListIdentity probe (Identity.cs): what it may target, and what it
 // returns for an answer, silence, a refusal and a reply that is not one.
 // Addresses are documentation ranges; no real device is reached.
+[Collection(IdentityProbes.Name)]
 public class IdentityTests
 {
     const string Linx = """
