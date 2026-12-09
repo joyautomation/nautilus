@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAT procedure: lift-station</title>
+<style>
+*{box-sizing:border-box}
+body{font:11pt/1.4 Georgia,"Times New Roman",serif;color:#000;background:#fff;margin:0 auto;max-width:190mm;padding:12mm 8mm}
+h1{font-size:18pt;margin:0 0 4mm}
+h2{font-size:14pt;margin:8mm 0 3mm;border-bottom:1px solid #000}
+h3{font-size:12pt;margin:6mm 0 2mm}
+h4{font-size:11pt;margin:5mm 0 2mm}
+h2,h3,h4{break-after:avoid;page-break-after:avoid}
+h2.page{break-before:page;page-break-before:always}
+p{margin:0 0 3mm}
+p.text,td,th{white-space:pre-line}
+p.meta{font-style:italic}
+p.test{font-weight:700;margin-bottom:1mm;break-after:avoid;page-break-after:avoid}
+p.notcovered{font-weight:700}
+ul{margin:0 0 3mm;padding-left:6mm}
+table{border-collapse:collapse;width:100%;margin:0 0 4mm;font-size:9.5pt}
+table.wide{font-size:9pt}
+th,td{border:1px solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#fff;font-weight:700;border-bottom:2px solid #000;overflow-wrap:normal}
+thead{display:table-header-group}
+tr{break-inside:avoid;page-break-inside:avoid}
+td.w{height:11mm}
+table.steps th:nth-last-child(3),table.steps td.w:nth-last-child(3){width:30mm}
+table.steps th:nth-last-child(2),table.steps td.w:nth-last-child(2){width:18mm}
+table.steps th:nth-last-child(1),table.steps td.w:nth-last-child(1){width:22mm}
+table.wide th:nth-last-child(3),table.wide td.w:nth-last-child(3){width:26mm}
+table.wide th:nth-last-child(2),table.wide td.w:nth-last-child(2){width:16mm}
+table.wide th:nth-last-child(1),table.wide td.w:nth-last-child(1){width:20mm}
+table.result td.w{height:16mm}
+table.sign td{height:22mm}
+table.steps th:first-child,table.steps td:first-child{width:14mm}
+table.wide th:first-child{min-width:16mm}
+table.frame{font-size:inherit;margin:0}
+table.frame>thead>tr>td,table.frame>tbody>tr>td{border:0;padding:0;white-space:normal;overflow-wrap:normal}
+table.frame>tbody>tr>td{padding-top:4mm}
+table.frame>tbody>tr{break-inside:auto;page-break-inside:auto}
+table.frame td.runhead{font-size:9pt;padding-bottom:1mm;margin-bottom:4mm;border-bottom:1px solid #000}
+.runhead span+span{float:right}
+@page{margin:16mm 12mm 16mm}
+@media print{
+body{max-width:none;padding:0;font-size:10.5pt}
+}
+</style></head><body>
+<table class="frame"><thead><tr><td class="runhead"><span>FAT procedure</span><span>lift-station</span></td></tr></thead><tbody><tr><td>
+<h1>FAT procedure: lift-station</h1>
+<p>In the test steps, the Do column sets inputs by simulation or by force on the test bench.</p>
+<h2>Requirements</h2>
+<h3>Trace</h3>
+<table><thead><tr><th>Requirement</th><th>Title</th><th>Verified by</th><th>Tests</th></tr></thead><tbody>
+<tr><td>R1.1</td><td>Lead pump</td><td>test</td><td>1</td></tr>
+<tr><td>R1.2</td><td>Lag pump</td><td>test</td><td>1</td></tr>
+<tr><td>R1.3</td><td>Alternation</td><td>test</td><td>2</td></tr>
+<tr><td>R1.4</td><td>Lead selection</td><td>test</td><td>1</td></tr>
+<tr><td>R1.5</td><td>Never lead with a pump that cannot run</td><td>test</td><td>3</td></tr>
+<tr><td>R2.1</td><td>Fail-to-run failover</td><td>test</td><td>1</td></tr>
+<tr><td>R2.2</td><td>Lockout after three trips</td><td>test</td><td>1</td></tr>
+<tr><td>R3.1</td><td>High-high float</td><td>test</td><td>1</td></tr>
+<tr><td>R3.2</td><td>Permissive</td><td>test</td><td>3</td></tr>
+<tr><td>R3.3</td><td>Dry-run hold</td><td>test</td><td>1</td></tr>
+<tr><td>R4.1</td><td>Hand</td><td>test</td><td>1</td></tr>
+<tr><td>R5.1</td><td>Level loop</td><td>test</td><td>1</td></tr>
+<tr><td>R5.2</td><td>Storm inflow</td><td>test</td><td>1</td></tr>
+<tr><td>R6.1</td><td>High level</td><td>test</td><td>1</td></tr>
+<tr><td>R6.2</td><td>Shelving</td><td>test</td><td>1</td></tr>
+<tr><td>R7.1</td><td>Runtime, starts and flow</td><td>test</td><td>1</td></tr>
+</tbody></table>
+<h3>R1 Duty and standby sequencing</h3>
+<h4>R1.1 Lead pump</h4>
+<p class="text">When the level reaches `LeadOnLevel` the lead pump starts. When it falls
+to `LeadOffLevel` the pump keeps running for `PostRunSec`, then stops.</p>
+<p class="test">Test: R1.1 lead pump starts at LeadOn and post-runs after LeadOff</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>LeadIsP101 is true; P101_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 25; wait 1s</td><td>P101_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>wait 21s</td><td>LeadIsP101 is false; P101_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R1.2 Lag pump</h4>
+<p class="text">When the level reaches `LagOnLevel` the standby pump joins the lead. It
+drops out again at `LagOffLevel`, while the lead keeps running.</p>
+<p class="test">Test: R1.2 lag joins at LagOn and drops at LagOff</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_Running to true; set P102_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>P101_RunCmd is true; P102_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 85; wait 1s</td><td>P101_RunCmd is true; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>set LIT101_Level to 50; wait 1s</td><td>P101_RunCmd is true; P102_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R1.3 Alternation</h4>
+<p class="text">After each completed cycle the duty passes to the other pump.</p>
+<p class="test">Test: R1.3 duty alternates every completed cycle</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_Running to true; wait 1s</td><td>LeadIsP101 is true; P101_RunCmd is true; P102_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>set LIT101_Level to 25; wait 22s</td><td>CycleCount is 1; LeadIsP101 is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 65; set P102_Running to true; wait 1s</td><td>CycleCount is 2; P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<p class="test">Test: R1.3 LeadSelect alternate swaps the lead after each pump-down</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set LeadIsP101 to true; set LeadSelect to 0; set P101_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>P101_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 25; wait 23s</td><td>LeadIsP101 is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R1.4 Lead selection</h4>
+<p class="text">`LeadSelect` lets the operator hold P-101 or P-102 as lead, or leave it
+to alternate. A held pump keeps the lead across a pump-down.</p>
+<p class="test">Test: R1.4 LeadSelect holds P-102 as lead across a pump-down</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set LeadSelect to 2; set P102_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>LeadIsP101 is false; P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 25; wait 22s</td><td>P102_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>wait 1s</td><td>LeadIsP101 is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R1.5 Never lead with a pump that cannot run</h4>
+<p class="text">A pump that is in Off, or whose permissive is false, is not fit to lead.
+The sequence gives the lead to the other pump before the call, and fails
+over to it if the call came first.</p>
+<p class="test">Test: R1.5 R3.2 a seal fail on the lead hands the call to the standby at once</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_SealFail to true; set P102_Running to true; wait 1s</td><td>LeadIsP101 is false; P101_Permissive is false; P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<p class="test">Test: R1.5 a lead in Off hands the lead over while idle, whatever LeadSelect says</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 40; set LeadSelect to 1; set P101_Mode to 0</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>LeadIsP101 is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 65; set P102_Running to true; wait 1s</td><td>P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>set LIT101_Level to 25; set P101_Mode to 2; set P102_Running to false; wait 23s</td><td>LeadIsP101 is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<p class="test">Test: R1.5 a lead switched to Off mid-cycle fails over to the other pump</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set LeadIsP101 to true; set P101_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>LeadIsP101 is true; P101_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set P101_Mode to 0; set P101_Running to false; set P102_Running to true; wait 1s</td><td>LeadIsP101 is false; P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R2 Failover and lockout</h3>
+<h4>R2.1 Fail-to-run failover</h4>
+<p class="text">A pump called to run that does not confirm it is running within its fail-to-run delay
+raises its fail-to-run alarm, and the standby pump takes the call.</p>
+<p class="test">Test: R2.1 failover on fail-to-run — the standby takes the call and the fault latches an alarm</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 5.5s</td><td>P101_FailToRun is true; P102_RunCmd is true; alarms {active: [P101_FailToRun]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set ResetFaults to true; wait 200ms</td><td>P101_FailToRun is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R2.2 Lockout after three trips</h4>
+<p class="text">The third fail-to-run trip locks the pump out, so it is not available.
+Only a reset clears the lockout and the trip count.</p>
+<p class="test">Test: R2.2 three fail-to-run trips lock the pump out, and a reset clears it</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set LeadIsP101 to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 5.7s</td><td>P101_FailToRun is true; P101_LockedOut is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>wait 300ms</td><td>alarms {active: [P101_FailToRun]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>set LeadIsP101 to true; set ResetFaults to true; wait 200ms</td><td>P101_FailToRun is false; P101_LockedOut is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>5</td><td>set LeadIsP101 to true; set ResetFaults to false; wait 5.7s</td><td>P101_FailToRun is true; P101_LockedOut is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>6</td><td>set LeadIsP101 to true; set ResetFaults to true; wait 200ms</td><td>P101_FailToRun is false; P101_LockedOut is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>7</td><td>set LeadIsP101 to true; set ResetFaults to false; wait 5.7s</td><td>P101_Avail is false; P101_FailToRun is true; P101_LockedOut is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>8</td><td>wait 300ms</td><td>alarms {active: [P101_FailToRun, P101_LockedOut]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>9</td><td>set ResetFaults to true; wait 200ms</td><td>P101_FailToRun is false; P101_LockedOut is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R3 Interlocks and overrides</h3>
+<h4>R3.1 High-high float</h4>
+<p class="text">The high-high float runs both pumps whatever the sequence says, unless
+a pump&#39;s selector is Off, and raises a critical alarm.</p>
+<p class="test">Test: R3.1 the high-high float runs both pumps unless HOA is Off, and alarms critical</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LSHH101 to true; set P101_Mode to 0; set P102_Running to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 2.5s</td><td>P101_RunCmd is false; P102_RunCmd is true; alarms {active: [LSHH101]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>acknowledge {by: test, ids: [LSHH101]}; run 1 scans</td><td>alarms {state: {LSHH101: ack-active}}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>set LSHH101 to false; wait 2.5s</td><td>alarms {active: [], state: {LSHH101: normal}}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R3.2 Permissive</h4>
+<p class="text">A pump&#39;s permissive is false, and it does not start, while its seal-leak
+probe or VFD fault is active, or while the low-low float shows a dry
+well. The low-low float blocks both pumps.</p>
+<p class="test">Test: R1.5 R3.2 a seal fail on the lead hands the call to the standby at once</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_SealFail to true; set P102_Running to true; wait 1s</td><td>LeadIsP101 is false; P101_Permissive is false; P101_RunCmd is false; P102_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<p class="test">Test: R3.2 a low-low float blocks the lead&#39;s permissive, same as a seal fail</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set LSLL101 to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>P101_Permissive is false; P101_RunCmd is false; P102_Permissive is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<p class="test">Test: R3.2 a VFD fault blocks the lead&#39;s permissive, same as a seal fail</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 65; set P101_VfdFault to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>P101_Permissive is false; P101_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>wait 500ms</td><td>alarms {active: [P101_VfdFault]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R3.3 Dry-run hold</h4>
+<p class="text">A pump in Hand that pumps the well down to the low-low float is stopped
+and both pumps are held off until the level has refilled to
+`LeadOffLevel`, so the pump does not chatter on the float&#39;s reset.</p>
+<p class="test">Test: R3.3 a pump in Hand pumps the well to low-low once, then is held off until it refills</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set InflowGpm to 60; set LIT101_Level to 20; set P101_Mode to 1</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait up to 180s for the expected result</td><td>LSLL101 is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>wait 1s</td><td>DryRunHold is true; P101_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>wait up to 180s for the expected result</td><td>LSLL101 is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>5</td><td>wait 1s</td><td>DryRunHold is true; P101_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>6</td><td>wait up to 600s for the expected result</td><td>DryRunHold is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>7</td><td>wait 2s</td><td>P101_RunCmd is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R4 Modes</h3>
+<h4>R4.1 Hand</h4>
+<p class="text">A pump in Hand runs at its own `HandSpeedHz`, whatever the level.</p>
+<p class="test">Test: R4.1 hand mode runs each pump at its own hand speed regardless of level</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 10; set P101_HandSpeedHz to 40; set P101_Mode to 1; set P102_HandSpeedHz to 52; set P102_Mode to 1; wait 1s</td><td>[{P101_RunCmd: true}, {P101_SpeedCmd: {near: 40, tol: 0.5}}, {P102_RunCmd: true}, {P102_SpeedCmd: {near: 52, tol: 0.5}}] holds</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R5 Level control</h3>
+<h4>R5.1 Level loop</h4>
+<p class="text">One PID on wet-well level, setpoint `LevelSP`, sets the speed reference.
+Above the setpoint the speed rises. Below it, the speed backs down to
+`MinSpeedHz`.</p>
+<p class="test">Test: R5.1 the level PID raises speed above setpoint and lowers it below</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LeadReq to true</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>set LIT101_Level to 55; wait 25s</td><td>SpeedRef is {gt: 40}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 35; wait 60s</td><td>SpeedRef is {near: 30, tol: 2}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R5.2 Storm inflow</h4>
+<p class="text">Under a storm inflow the level stays below the high-level alarm, and when
+the storm passes the pumps settle and stop.</p>
+<p class="test">Test: R5.2 closed loop rides out a storm inflow and settles once it passes</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set InflowGpm to 640; set LIT101_Level to 45</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 300s</td><td>CycleCount is {ge: 1}; LIT101_Level is {lt: 90}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set InflowGpm to 30; wait up to 900s for the expected result</td><td>P101_RunCmd is false; P102_RunCmd is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R6 Alarms</h3>
+<h4>R6.1 High level</h4>
+<p class="text">The high-level alarm latches when the level reaches `HighLevelAlmSP` and
+clears only at 5 points below it.</p>
+<p class="test">Test: R6.1 the high-level alarm latches at 90% and clears only at or below 85%</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 60</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 1s</td><td>HighLevelAlm is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>set LIT101_Level to 90; wait 1s</td><td>HighLevelAlm is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>set LIT101_Level to 87; wait 1s</td><td>HighLevelAlm is true</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>5</td><td>set LIT101_Level to 85; wait 1s</td><td>HighLevelAlm is false</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h4>R6.2 Shelving</h4>
+<p class="text">A shelved alarm is silent while shelved, and always comes back when the shelf expires.</p>
+<p class="test">Test: R6.2 a shelved high-level alarm is silent and always expires</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set LIT101_Level to 95</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>wait 11s</td><td>alarms {active: [HighLevel]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>shelve {by: test, for: 15m, id: HighLevel}; run 1 scans</td><td>alarms {active: [], shelved: [HighLevel]}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>4</td><td>wait 16m</td><td>alarms {active: [HighLevel], shelved: []}</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h3>R7 Statistics</h3>
+<h4>R7.1 Runtime, starts and flow</h4>
+<p class="text">Each pump accumulates its run hours and its start count, and the station totalizes discharge flow.</p>
+<p class="test">Test: R7.1 stats.st accumulates runtime, starts, and station flow</p>
+<table class="steps"><thead><tr><th>Step</th><th>Do</th><th>Expected</th><th>Result</th><th>Initials</th><th>Date</th></tr></thead><tbody>
+<tr><td>1</td><td>set FIT101_Flow to 160; set P101_Running to false</td><td></td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>2</td><td>set P101_Running to true; wait 1s</td><td>P101_Stats.Starts is 1</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>3</td><td>wait 3600s</td><td>[{P101_Stats.Starts: 1}, {P101_Stats.Hours: {near: 1, tol: 0.05}}, {StationFlowGal: {near: 9600, tol: 500}}] holds</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+<h2>I/O checkout</h2>
+<p>None in this project.</p>
+<h2 class="page">Sign-off</h2>
+<table class="sign"><thead><tr><th>Role</th><th>Name</th><th>Signature</th><th>Date</th></tr></thead><tbody>
+<tr><td>Tested by</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>Witnessed by</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+<tr><td>Accepted by</td><td class="w"></td><td class="w"></td><td class="w"></td></tr>
+</tbody></table>
+</td></tr></tbody></table></body></html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functional specification: lift-station</title>
+<style>
+*{box-sizing:border-box}
+body{font:11pt/1.4 Georgia,"Times New Roman",serif;color:#000;background:#fff;margin:0 auto;max-width:190mm;padding:12mm 8mm}
+h1{font-size:18pt;margin:0 0 4mm}
+h2{font-size:14pt;margin:8mm 0 3mm;border-bottom:1px solid #000}
+h3{font-size:12pt;margin:6mm 0 2mm}
+h4{font-size:11pt;margin:5mm 0 2mm}
+h2,h3,h4{break-after:avoid;page-break-after:avoid}
+h2.page{break-before:page;page-break-before:always}
+p{margin:0 0 3mm}
+p.text,td,th{white-space:pre-line}
+p.meta{font-style:italic}
+p.test{font-weight:700;margin-bottom:1mm;break-after:avoid;page-break-after:avoid}
+p.notcovered{font-weight:700}
+ul{margin:0 0 3mm;padding-left:6mm}
+table{border-collapse:collapse;width:100%;margin:0 0 4mm;font-size:9.5pt}
+table.wide{font-size:9pt}
+th,td{border:1px solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#fff;font-weight:700;border-bottom:2px solid #000;overflow-wrap:normal}
+thead{display:table-header-group}
+tr{break-inside:avoid;page-break-inside:avoid}
+td.w{height:11mm}
+table.steps th:nth-last-child(3),table.steps td.w:nth-last-child(3){width:30mm}
+table.steps th:nth-last-child(2),table.steps td.w:nth-last-child(2){width:18mm}
+table.steps th:nth-last-child(1),table.steps td.w:nth-last-child(1){width:22mm}
+table.wide th:nth-last-child(3),table.wide td.w:nth-last-child(3){width:26mm}
+table.wide th:nth-last-child(2),table.wide td.w:nth-last-child(2){width:16mm}
+table.wide th:nth-last-child(1),table.wide td.w:nth-last-child(1){width:20mm}
+table.result td.w{height:16mm}
+table.sign td{height:22mm}
+table.steps th:first-child,table.steps td:first-child{width:14mm}
+table.wide th:first-child{min-width:16mm}
+table.frame{font-size:inherit;margin:0}
+table.frame>thead>tr>td,table.frame>tbody>tr>td{border:0;padding:0;white-space:normal;overflow-wrap:normal}
+table.frame>tbody>tr>td{padding-top:4mm}
+table.frame>tbody>tr{break-inside:auto;page-break-inside:auto}
+table.frame td.runhead{font-size:9pt;padding-bottom:1mm;margin-bottom:4mm;border-bottom:1px solid #000}
+.runhead span+span{float:right}
+@page{margin:16mm 12mm 16mm}
+@media print{
+body{max-width:none;padding:0;font-size:10.5pt}
+}
+</style></head><body>
+<table class="frame"><thead><tr><td class="runhead"><span>Functional specification</span><span>lift-station</span></td></tr></thead><tbody><tr><td>
+<h1>Functional specification: lift-station</h1>
+<h2>Plant</h2>
+<table><thead><tr><th>Equipment</th><th>Name</th><th>Class</th><th>Area</th></tr></thead><tbody>
+<tr><td>WetWell</td><td>Wet well</td><td>Tank</td><td>Lift station</td></tr>
+<tr><td>P101</td><td>P-101</td><td>CentrifugalPump</td><td>Lift station</td></tr>
+<tr><td>P102</td><td>P-102</td><td>CentrifugalPump</td><td>Lift station</td></tr>
+</tbody></table>
+<p>Flows:</p>
+<ul><li>WetWell to P101 (sewage)</li><li>WetWell to P102 (sewage)</li></ul>
+<h2>Requirements</h2>
+<h3>R1 Duty and standby sequencing</h3>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">The station calls its pumps by wet-well level and shares the duty between them.</p>
+<h4>R1.1 Lead pump</h4>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">When the level reaches `LeadOnLevel` the lead pump starts. When it falls
+to `LeadOffLevel` the pump keeps running for `PostRunSec`, then stops.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LeadOnLevel</td><td>setpoint</td><td>60</td><td>%</td><td>Lead pump call</td></tr>
+<tr><td>LeadOffLevel</td><td>setpoint</td><td>30</td><td>%</td><td>Lead pump drop-out (starts post-run)</td></tr>
+<tr><td>PostRunSec</td><td>setpoint</td><td>20</td><td>s</td><td>Pump-down time after LeadOff</td></tr>
+<tr><td>LeadIsP101</td><td>state</td><td>true</td><td></td><td>Duty pointer: true while P-101 is lead</td></tr>
+</tbody></table>
+<h4>R1.2 Lag pump</h4>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">When the level reaches `LagOnLevel` the standby pump joins the lead. It
+drops out again at `LagOffLevel`, while the lead keeps running.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LagOnLevel</td><td>setpoint</td><td>80</td><td>%</td><td>Lag pump call</td></tr>
+<tr><td>LagOffLevel</td><td>setpoint</td><td>55</td><td>%</td><td>Lag pump drop-out</td></tr>
+</tbody></table>
+<h4>R1.3 Alternation</h4>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">After each completed cycle the duty passes to the other pump.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>CycleCount</td><td>state</td><td>0</td><td></td><td>Lead-call cycle count</td></tr>
+<tr><td>LeadIsP101</td><td>state</td><td>true</td><td></td><td>Duty pointer: true while P-101 is lead</td></tr>
+</tbody></table>
+<h4>R1.4 Lead selection</h4>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">`LeadSelect` lets the operator hold P-101 or P-102 as lead, or leave it
+to alternate. A held pump keeps the lead across a pump-down.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LeadSelect</td><td>setpoint</td><td>0</td><td></td><td>Lead pump: 0 alternate each cycle, 1 P-101, 2 P-102</td></tr>
+<tr><td>LeadIsP101</td><td>state</td><td>true</td><td></td><td>Duty pointer: true while P-101 is lead</td></tr>
+</tbody></table>
+<h4>R1.5 Never lead with a pump that cannot run</h4>
+<p class="meta">Kind: sequence. Area: Station. Equipment: P101, P102.</p>
+<p class="text">A pump that is in Off, or whose permissive is false, is not fit to lead.
+The sequence gives the lead to the other pump before the call, and fails
+over to it if the call came first.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_DutyOk</td><td>state</td><td>false</td><td></td><td>P-101 fit to be lead: in Auto and available</td></tr>
+<tr><td>P102_DutyOk</td><td>state</td><td>false</td><td></td><td>P-102 fit to be lead: in Auto and available</td></tr>
+<tr><td>LeadIsP101</td><td>state</td><td>true</td><td></td><td>Duty pointer: true while P-101 is lead</td></tr>
+</tbody></table>
+<h3>R2 Failover and lockout</h3>
+<p class="meta">Kind: sequence. Area: Station.</p>
+<p class="text">A pump that does not run when called is replaced, and a pump that keeps failing is locked out.</p>
+<h4>R2.1 Fail-to-run failover</h4>
+<p class="meta">Kind: sequence. Area: Station. Equipment: P101, P102.</p>
+<p class="text">A pump called to run that does not confirm it is running within its fail-to-run delay
+raises its fail-to-run alarm, and the standby pump takes the call.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_FailToRun</td><td>state</td><td>false</td><td></td><td>P-101 commanded but never confirmed running</td></tr>
+<tr><td>P102_FailToRun</td><td>state</td><td>false</td><td></td><td>P-102 commanded but never confirmed running</td></tr>
+<tr><td>ResetFaults</td><td>setpoint</td><td>false</td><td></td><td>Pulse: clear fail-to-run latches</td></tr>
+</tbody></table>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>P101_FailToRun</td><td>P-101 failed to run</td><td>high</td><td></td></tr>
+<tr><td>P102_FailToRun</td><td>P-102 failed to run</td><td>high</td><td></td></tr>
+</tbody></table>
+<h4>R2.2 Lockout after three trips</h4>
+<p class="meta">Kind: sequence. Area: Station. Equipment: P101, P102.</p>
+<p class="text">The third fail-to-run trip locks the pump out, so it is not available.
+Only a reset clears the lockout and the trip count.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_LockedOut</td><td>state</td><td>false</td><td></td><td>P-101 locked out after three fail-to-run trips</td></tr>
+<tr><td>P102_LockedOut</td><td>state</td><td>false</td><td></td><td>P-102 locked out after three fail-to-run trips</td></tr>
+<tr><td>P101_Avail</td><td>state</td><td>false</td><td></td><td>P-101 available (not failed, not locked out, permissive, not Off)</td></tr>
+<tr><td>P102_Avail</td><td>state</td><td>false</td><td></td><td>P-102 available (not failed, not locked out, permissive, not Off)</td></tr>
+<tr><td>ResetFaults</td><td>setpoint</td><td>false</td><td></td><td>Pulse: clear fail-to-run latches</td></tr>
+</tbody></table>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>P101_LockedOut</td><td>P-101 locked out (3 fail-to-run trips)</td><td>high</td><td></td></tr>
+<tr><td>P102_LockedOut</td><td>P-102 locked out (3 fail-to-run trips)</td><td>high</td><td></td></tr>
+</tbody></table>
+<h3>R3 Interlocks and overrides</h3>
+<p class="meta">Kind: interlock. Area: Station.</p>
+<p class="text">Wet-well floats and pump faults override or block the sequence.</p>
+<h4>R3.1 High-high float</h4>
+<p class="meta">Kind: interlock. Area: Station. Equipment: WetWell, P101, P102.</p>
+<p class="text">The high-high float runs both pumps whatever the sequence says, unless
+a pump&#39;s selector is Off, and raises a critical alarm.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LSHH101</td><td>state</td><td>false</td><td></td><td>High-high float (LSHH-101)</td></tr>
+<tr><td>P101_Mode</td><td>setpoint</td><td>2</td><td></td><td>P-101 HOA: 0 Off, 1 Hand, 2 Auto</td></tr>
+<tr><td>P102_Mode</td><td>setpoint</td><td>2</td><td></td><td>P-102 HOA: 0 Off, 1 Hand, 2 Auto</td></tr>
+</tbody></table>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>LSHH101</td><td>Wet-well high-high (LSHH-101)</td><td>critical</td><td>2s</td></tr>
+</tbody></table>
+<h4>R3.2 Permissive</h4>
+<p class="meta">Kind: interlock. Area: Station. Equipment: P101, P102, WetWell.</p>
+<p class="text">A pump&#39;s permissive is false, and it does not start, while its seal-leak
+probe or VFD fault is active, or while the low-low float shows a dry
+well. The low-low float blocks both pumps.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_Permissive</td><td>state</td><td>false</td><td></td><td>P-101 permissive to run</td></tr>
+<tr><td>P102_Permissive</td><td>state</td><td>false</td><td></td><td>P-102 permissive to run</td></tr>
+<tr><td>LSLL101</td><td>state</td><td>false</td><td></td><td>Low-low float (LSLL-101)</td></tr>
+<tr><td>P101_SealFail</td><td>state</td><td>false</td><td></td><td>P-101 seal-leak probe</td></tr>
+<tr><td>P101_VfdFault</td><td>state</td><td>false</td><td></td><td>P-101 VFD fault</td></tr>
+</tbody></table>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>P101_VfdFault</td><td>P-101 VFD fault</td><td>high</td><td>1s</td></tr>
+<tr><td>P101_SealFail</td><td>P-101 seal-leak probe</td><td>medium</td><td>5s</td></tr>
+</tbody></table>
+<h4>R3.3 Dry-run hold</h4>
+<p class="meta">Kind: interlock. Area: Station. Equipment: WetWell, P101, P102.</p>
+<p class="text">A pump in Hand that pumps the well down to the low-low float is stopped
+and both pumps are held off until the level has refilled to
+`LeadOffLevel`, so the pump does not chatter on the float&#39;s reset.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>DryRunHold</td><td>state</td><td>false</td><td></td><td>Dry-run protection: low-low tripped, pumps held off until the well refills to Lead off</td></tr>
+<tr><td>LSLL101</td><td>state</td><td>false</td><td></td><td>Low-low float (LSLL-101)</td></tr>
+<tr><td>LeadOffLevel</td><td>setpoint</td><td>30</td><td>%</td><td>Lead pump drop-out (starts post-run)</td></tr>
+</tbody></table>
+<h3>R4 Modes</h3>
+<p class="meta">Kind: mode. Area: Station.</p>
+<p class="text">Each pump&#39;s selector decides how it is run.</p>
+<h4>R4.1 Hand</h4>
+<p class="meta">Kind: mode. Area: Station. Equipment: P101, P102.</p>
+<p class="text">A pump in Hand runs at its own `HandSpeedHz`, whatever the level.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_Mode</td><td>setpoint</td><td>2</td><td></td><td>P-101 HOA: 0 Off, 1 Hand, 2 Auto</td></tr>
+<tr><td>P102_Mode</td><td>setpoint</td><td>2</td><td></td><td>P-102 HOA: 0 Off, 1 Hand, 2 Auto</td></tr>
+<tr><td>P101_HandSpeedHz</td><td>setpoint</td><td>45</td><td>Hz</td><td>P-101 speed commanded in Hand</td></tr>
+<tr><td>P102_HandSpeedHz</td><td>setpoint</td><td>45</td><td>Hz</td><td>P-102 speed commanded in Hand</td></tr>
+</tbody></table>
+<h3>R5 Level control</h3>
+<p class="meta">Kind: control. Area: Station.</p>
+<p class="text">The pumps&#39; speed follows the wet-well level.</p>
+<h4>R5.1 Level loop</h4>
+<p class="meta">Kind: control. Area: Station. Equipment: WetWell.</p>
+<p class="text">One PID on wet-well level, setpoint `LevelSP`, sets the speed reference.
+Above the setpoint the speed rises. Below it, the speed backs down to
+`MinSpeedHz`.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LevelSP</td><td>setpoint</td><td>45</td><td>%</td><td>Level PID setpoint (pump speed loop)</td></tr>
+<tr><td>SpeedRef</td><td>state</td><td>0</td><td>Hz</td><td>Level PID output</td></tr>
+<tr><td>MinSpeedHz</td><td>setpoint</td><td>30</td><td>Hz</td><td>Speed command floor</td></tr>
+<tr><td>MaxSpeedHz</td><td>setpoint</td><td>60</td><td>Hz</td><td>Speed command ceiling</td></tr>
+</tbody></table>
+<h4>R5.2 Storm inflow</h4>
+<p class="meta">Kind: control. Area: Station. Equipment: WetWell.</p>
+<p class="text">Under a storm inflow the level stays below the high-level alarm, and when
+the storm passes the pumps settle and stop.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>LIT101_Level</td><td>state</td><td>0</td><td>%</td><td>Wet-well level (LIT-101)</td></tr>
+<tr><td>InflowGpm</td><td>setpoint</td><td>190</td><td>gpm</td><td>Bench only: base inflow (a storm is 950)</td></tr>
+</tbody></table>
+<h3>R6 Alarms</h3>
+<p class="meta">Kind: alarm. Area: Station.</p>
+<p class="text">Wet-well level alarms.</p>
+<h4>R6.1 High level</h4>
+<p class="meta">Kind: alarm. Area: Station. Equipment: WetWell.</p>
+<p class="text">The high-level alarm latches when the level reaches `HighLevelAlmSP` and
+clears only at 5 points below it.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>HighLevelAlmSP</td><td>setpoint</td><td>90</td><td>%</td><td>High level alarm setpoint (LIT-101)</td></tr>
+<tr><td>HighLevelAlm</td><td>state</td><td>false</td><td></td><td>High level alarm (LIT-101, latched with hysteresis)</td></tr>
+</tbody></table>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>HighLevel</td><td>Wet-well high level (LIT-101)</td><td>high</td><td>10s</td></tr>
+</tbody></table>
+<h4>R6.2 Shelving</h4>
+<p class="meta">Kind: alarm. Area: Station.</p>
+<p class="text">A shelved alarm is silent while shelved, and always comes back when the shelf expires.</p>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Priority</th><th>On delay</th></tr></thead><tbody>
+<tr><td>HighLevel</td><td>Wet-well high level (LIT-101)</td><td>high</td><td>10s</td></tr>
+</tbody></table>
+<h3>R7 Statistics</h3>
+<p class="meta">Area: Station.</p>
+<p class="text">The station keeps running totals.</p>
+<h4>R7.1 Runtime, starts and flow</h4>
+<p class="meta">Area: Station. Equipment: P101, P102.</p>
+<p class="text">Each pump accumulates its run hours and its start count, and the station totalizes discharge flow.</p>
+<table><thead><tr><th>Tag</th><th>Role</th><th>Initial value</th><th>Unit</th><th>Description</th></tr></thead><tbody>
+<tr><td>P101_Stats</td><td>state</td><td>map[Hours:0 LastRunSec:0 Starts:0]</td><td></td><td>P-101 runtime stats</td></tr>
+<tr><td>P102_Stats</td><td>state</td><td>map[Hours:0 LastRunSec:0 Starts:0]</td><td></td><td>P-102 runtime stats</td></tr>
+<tr><td>StationFlowGal</td><td>state</td><td>0</td><td>gal</td><td>Totalized discharge volume, today</td></tr>
+</tbody></table>
+<h2>Alarms</h2>
+<table><thead><tr><th>Alarm</th><th>Name</th><th>Tag</th><th>Priority</th><th>Class</th><th>Equipment</th><th>On delay</th></tr></thead><tbody>
+<tr><td>BothUnavail</td><td>Both pumps unavailable</td><td>BothUnavail</td><td>critical</td><td>equipment</td><td>WetWell</td><td>5s</td></tr>
+<tr><td>HighLevel</td><td>Wet-well high level (LIT-101)</td><td>HighLevelAlm</td><td>high</td><td>process</td><td>WetWell</td><td>10s</td></tr>
+<tr><td>LSHH101</td><td>Wet-well high-high (LSHH-101)</td><td>LSHH101</td><td>critical</td><td>process</td><td>WetWell</td><td>2s</td></tr>
+<tr><td>LSLL101</td><td>Wet-well low-low (LSLL-101)</td><td>LSLL101</td><td>medium</td><td>process</td><td>WetWell</td><td>5s</td></tr>
+<tr><td>P101_FailToRun</td><td>P-101 failed to run</td><td>P101_FailToRun</td><td>high</td><td>equipment</td><td>P101</td><td></td></tr>
+<tr><td>P101_LockedOut</td><td>P-101 locked out (3 fail-to-run trips)</td><td>P101_LockedOut</td><td>high</td><td>equipment</td><td>P101</td><td></td></tr>
+<tr><td>P101_OverTemp</td><td>P-101 motor over-temperature</td><td>P101_OverTemp</td><td>high</td><td>equipment</td><td>P101</td><td>2s</td></tr>
+<tr><td>P101_SealFail</td><td>P-101 seal-leak probe</td><td>P101_SealFail</td><td>medium</td><td>equipment</td><td>P101</td><td>5s</td></tr>
+<tr><td>P101_VfdFault</td><td>P-101 VFD fault</td><td>P101_VfdFault</td><td>high</td><td>equipment</td><td>P101</td><td>1s</td></tr>
+<tr><td>P102_FailToRun</td><td>P-102 failed to run</td><td>P102_FailToRun</td><td>high</td><td>equipment</td><td>P102</td><td></td></tr>
+<tr><td>P102_LockedOut</td><td>P-102 locked out (3 fail-to-run trips)</td><td>P102_LockedOut</td><td>high</td><td>equipment</td><td>P102</td><td></td></tr>
+<tr><td>P102_OverTemp</td><td>P-102 motor over-temperature</td><td>P102_OverTemp</td><td>high</td><td>equipment</td><td>P102</td><td>2s</td></tr>
+<tr><td>P102_SealFail</td><td>P-102 seal-leak probe</td><td>P102_SealFail</td><td>medium</td><td>equipment</td><td>P102</td><td>5s</td></tr>
+<tr><td>P102_VfdFault</td><td>P-102 VFD fault</td><td>P102_VfdFault</td><td>high</td><td>equipment</td><td>P102</td><td>1s</td></tr>
+</tbody></table>
+</td></tr></tbody></table></body></html>

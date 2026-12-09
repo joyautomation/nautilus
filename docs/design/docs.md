@@ -36,6 +36,16 @@ format packages (context map), is CLI-only, and the playground never links it.
   (`set X to v`, `wait 2s`, `X is true`); the package only lays them out.
   A suite that does not load is an error, since a procedure missing its tests
   would read as requirements nothing checks.
-- **Next:** HTML and the document header (slice 3). Until then the title is
-  the project's name only. Signing a FAT run on the controller (a sealed
-  record like the I/O checkout's) is not here; print and sign first.
+- **HTML (`--format html`):** each document also renders as one self-contained
+  printable page (`io-list.html`, `functional-spec.html`, `fat-procedure.html`
+  with `-o`), from the same `Project`, through html/template (every value from
+  a project file is escaped). Inline CSS only: no script, no external load, no
+  font. Black on white; `@page` margins leave the paper size to the printer
+  (A4 or Letter); table rows never split across pages; the FAT's Result,
+  Initials and Date columns are blank and wide enough to write in; the sign-off
+  starts a new page; a running head names the document and project. Print it
+  from a browser to get the PDF.
+- **Next:** the document header (a `docs:` key in the manifest, slice 3b, waits
+  on a product decision). Until then the title is the project's name only.
+  Signing a FAT run on the controller (a sealed record like the I/O checkout's)
+  is not here; print and sign first.
