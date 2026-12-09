@@ -44,7 +44,7 @@ func (f *fakeAgent) signal(context.Context) (Signal, error) {
 	attr(3, le.AppendUint32(nil, 0x5b39ffc1+f.downloads))
 	attr(4, le.AppendUint32(nil, 0x43e03dd4))
 	attr(10, le.AppendUint32(nil, 0x43e03bea))
-	return Signal{Serial: 0xC0FFEE, Counters: hex.EncodeToString(b)}, nil
+	return Signal{Vendor: 1, Serial: 0xC0FFEE, Counters: hex.EncodeToString(b)}, nil
 }
 
 // changeElsewhere is an online edit made from another workstation: the
@@ -334,7 +334,7 @@ func TestSessionWithoutCountersReadsEveryEdit(t *testing.T) {
 // 2026-12-08, the readings below).
 func TestOneOnlineEdit(t *testing.T) {
 	const at = "050001000000%s02000000010003000000cc10e35e04000000d43de0430a000000ea3be043"
-	sig := func(a1 string) Signal { return Signal{Serial: 0x601fb3aa, Counters: fmt.Sprintf(at, a1)} }
+	sig := func(a1 string) Signal { return Signal{Vendor: 1, Serial: 0x601fb3aa, Counters: fmt.Sprintf(at, a1)} }
 	for _, tc := range []struct {
 		before, now Signal
 		want        bool
@@ -346,9 +346,9 @@ func TestOneOnlineEdit(t *testing.T) {
 		{sig("0000"), sig("0400"), false}, // two edits
 		{sig("0000"), sig("0100"), false},
 		{sig("0200"), sig("0000"), false}, // a download resets it
-		{sig("0000"), Signal{Serial: 0x601fb3aa, Counters: strings.Replace(sig("0200").Counters, "cc10e35e", "c1ff395b", 1)}, false},
-		{sig("0000"), Signal{Serial: 1, Counters: sig("0200").Counters}, false},
-		{sig("0000"), Signal{Serial: 0x601fb3aa, Counters: "zz"}, false},
+		{sig("0000"), Signal{Vendor: 1, Serial: 0x601fb3aa, Counters: strings.Replace(sig("0200").Counters, "cc10e35e", "c1ff395b", 1)}, false},
+		{sig("0000"), Signal{Vendor: 1, Serial: 1, Counters: sig("0200").Counters}, false},
+		{sig("0000"), Signal{Vendor: 1, Serial: 0x601fb3aa, Counters: "zz"}, false},
 	} {
 		if got := oneOnlineEdit(tc.before, tc.now); got != tc.want {
 			t.Errorf("%s -> %s: %v, want %v", tc.before.Counters[12:16], tc.now.Counters, got, tc.want)

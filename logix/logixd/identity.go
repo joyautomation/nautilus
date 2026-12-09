@@ -204,3 +204,132 @@ func NoIdentityRoute(err error) bool {
 	var e *Error
 	return asError(err, &e) && e.Kind == "bad_reply" && e.Status == http.StatusNotFound
 }
+
+// RouteIdentity asks the agent for the identity of the controller at the
+// END of a routed comm path (`AB_ETH-1\10.0.0.5\Backplane\2`): one
+// Unconnected Send through the first hop carrying Get_Attributes_All on
+// the Identity object (POST /v1/route-identity, #1762;
+// tools/logixd/Identity.cs decides which paths it may take). Unlike
+// ListIdentity this is the controller's own answer, not the bridge's.
+// No answer, a failed route or a CIP error is not an error: Answer.Why
+// says so, and Answer.Address is the comm path.
+//
+// An agent older than the route answers 404: NoIdentityRoute(err) is true.
+func (c *Client) RouteIdentity(ctx context.Context, commPath string) (Answer, error) {
+	var r struct {
+		Answered bool    `json:"answered"`
+		Reply    *string `json:"reply"`
+		Why      *string `json:"why"`
+	}
+	a := Answer{Address: commPath}
+	if _, err := c.do(ctx, http.MethodPost, "/v1/route-identity", map[string]string{"commPath": commPath}, &r); err != nil {
+		return a, err
+	}
+	if r.Why != nil {
+		a.Why = *r.Why
+	}
+	if !r.Answered || r.Reply == nil {
+		if a.Why == "" {
+			a.Why = "no answer"
+		}
+		return a, nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(*r.Reply)
+	if err != nil {
+		return a, fmt.Errorf("logixd: route-identity reply: %w", err)
+	}
+	id, err := ParseRouteIdentity(raw)
+	if err != nil {
+		a.Why = err.Error()
+		return a, nil
+	}
+	a.Identity = &id
+	return a, nil
+}
+
+// ParseRouteIdentity reads the SendRRData reply to route-identity's one
+// request: the 24-byte encapsulation header, the common packet format,
+// its unconnected data item (0x00B2), and in it the Get_Attributes_All
+// reply of the Identity object (Vol 1, 5A-2.2: vendor, device type,
+// product code, revision, status, serial, product name). A failed route
+// comes back as the Unconnected Send's own reply (service 0xD2); a
+// refused read as 0x81 with a nonzero status. Both are errors here.
+func ParseRouteIdentity(reply []byte) (Identity, error) {
+	le := binary.LittleEndian
+	if len(reply) < 24 {
+		return Identity{}, fmt.Errorf("route-identity reply is %d bytes, shorter than its header", len(reply))
+	}
+	if cmd := le.Uint16(reply[0:]); cmd != 0x006F {
+		return Identity{}, fmt.Errorf("reply is command %#04x, not SendRRData", cmd)
+	}
+	if st := le.Uint32(reply[8:]); st != 0 {
+		return Identity{}, fmt.Errorf("SendRRData refused: encapsulation status %#x", st)
+	}
+	body := reply[24:]
+	if n := int(le.Uint16(reply[2:])); n != len(body) {
+		return Identity{}, fmt.Errorf("SendRRData reply says %d bytes and carries %d", n, len(body))
+	}
+	// Interface handle (4), timeout (2), item count (2), then the items.
+	if len(body) < 8 {
+		return Identity{}, fmt.Errorf("SendRRData reply is truncated")
+	}
+	count := int(le.Uint16(body[6:]))
+	items := body[8:]
+	var mr []byte
+	for i := 0; i < count; i++ {
+		if len(items) < 4 {
+			return Identity{}, fmt.Errorf("SendRRData item %d is truncated", i)
+		}
+		typ, n := le.Uint16(items[0:]), int(le.Uint16(items[2:]))
+		if n > len(items)-4 {
+			return Identity{}, fmt.Errorf("SendRRData item %d says %d bytes and carries %d", i, n, len(items)-4)
+		}
+		if typ == 0x00B2 {
+			mr = items[4 : 4+n]
+		}
+		items = items[4+n:]
+	}
+	if mr == nil {
+		return Identity{}, fmt.Errorf("SendRRData reply has no unconnected data item")
+	}
+	if len(mr) < 4 {
+		return Identity{}, fmt.Errorf("the controller's reply is %d bytes, shorter than a CIP reply", len(mr))
+	}
+	service, status, ext := mr[0], mr[2], int(mr[3])*2
+	if 4+ext > len(mr) {
+		return Identity{}, fmt.Errorf("the controller's reply is truncated")
+	}
+	switch {
+	case service == 0xD2:
+		return Identity{}, fmt.Errorf("the route through the first hop failed: CIP status %#02x%s", status, extStatus(mr[4:4+ext]))
+	case service != 0x81:
+		return Identity{}, fmt.Errorf("the reply is to service %#02x, not Get_Attributes_All", service&0x7F)
+	case status != 0:
+		return Identity{}, fmt.Errorf("the device at the end of the path refused to give its identity: CIP status %#02x%s", status, extStatus(mr[4:4+ext]))
+	}
+	d := mr[4+ext:]
+	const fixed = 2 + 2 + 2 + 2 + 2 + 4 + 1
+	if len(d) < fixed {
+		return Identity{}, fmt.Errorf("the identity is %d bytes, too short", len(d))
+	}
+	id := Identity{
+		Vendor:      le.Uint16(d[0:]),
+		DeviceType:  le.Uint16(d[2:]),
+		ProductCode: le.Uint16(d[4:]),
+		Revision:    fmt.Sprintf("%d.%d", d[6], d[7]),
+		Serial:      le.Uint32(d[10:]),
+	}
+	nameLen := int(d[14])
+	if 15+nameLen > len(d) {
+		return Identity{}, fmt.Errorf("the identity's product name runs past the reply")
+	}
+	id.ProductName = string(d[15 : 15+nameLen])
+	return id, nil
+}
+
+func extStatus(b []byte) string {
+	if len(b) < 2 {
+		return ""
+	}
+	return fmt.Sprintf(" (extended %#04x)", binary.LittleEndian.Uint16(b))
+}

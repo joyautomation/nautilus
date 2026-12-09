@@ -105,7 +105,7 @@ const onlineEditStep = 2
 // count, then id, status and value per attribute) up by onlineEditStep,
 // every other byte the same.
 func oneOnlineEdit(before, now Signal) bool {
-	if before.Serial != now.Serial {
+	if before.Serial != now.Serial || before.Vendor != now.Vendor {
 		return false
 	}
 	b, err1 := hex.DecodeString(before.Counters)
@@ -334,8 +334,8 @@ func (s *Session) open(ctx context.Context) error {
 	}
 	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
 	if s.unchecked == "" {
-		serial, note := readSerial(ctx, s.c, s.t.CommPath)
-		if why := signalUnbound(pre, serial, note); why != "" {
+		id, note := readIdentity(ctx, s.c, s.t.CommPath)
+		if why := signalUnbound(pre, id, note); why != "" {
 			s.unchecked = why
 		} else {
 			s.base, s.checked = pre, true

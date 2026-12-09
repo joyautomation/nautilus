@@ -39,6 +39,36 @@ func (f *fakeAgent) identityReply() string {
 	return base64.StdEncoding.EncodeToString(append(h, body...))
 }
 
+// routeReply is a route-identity reply from the controller at the end
+// of the path: SendRRData carrying the Get_Attributes_All reply of its
+// Identity object.
+func routeReply(id logixd.Identity) []byte {
+	le := binary.LittleEndian
+	d := le.AppendUint16(nil, id.Vendor)
+	d = le.AppendUint16(d, id.DeviceType)
+	d = le.AppendUint16(d, id.ProductCode)
+	d = append(d, 33, 11)
+	d = le.AppendUint16(d, 0x3060)
+	d = le.AppendUint32(d, id.Serial)
+	d = append(d, byte(len(id.ProductName)))
+	d = append(d, id.ProductName...)
+	return rrReply(append([]byte{0x81, 0, 0, 0}, d...))
+}
+
+// rrReply wraps a CIP reply (mr) as SendRRData's unconnected data item.
+func rrReply(mr []byte) []byte {
+	le := binary.LittleEndian
+	body := make([]byte, 6, 16+len(mr))
+	body = le.AppendUint16(body, 2)
+	body = append(body, 0, 0, 0, 0, 0xB2, 0)
+	body = le.AppendUint16(body, uint16(len(mr)))
+	body = append(body, mr...)
+	h := make([]byte, 24)
+	le.PutUint16(h, 0x006F)
+	le.PutUint16(h[2:], uint16(len(body)))
+	return append(h, body...)
+}
+
 // withModules puts I/O modules into a controller's upload, after its
 // Local module.
 func withModules(t *testing.T, doc []byte, modules ...string) []byte {

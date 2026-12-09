@@ -145,7 +145,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 });
 builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
 
-// FactoryTalk Linx's saved topology (GET /v1/linx-config, POST /v1/list-identity).
+// FactoryTalk Linx's saved topology (GET /v1/linx-config, POST /v1/list-identity,
+// POST /v1/route-identity).
 const string LinxDir = @"C:\ProgramData\Rockwell\RSLinx Enterprise";
 
 var addr = Environment.GetEnvironmentVariable("LOGIXD_ADDR") ?? "http://127.0.0.1:8188";
@@ -457,6 +458,28 @@ app.MapPost("/v1/list-identity", async (ListIdentityReq req, CancellationToken c
     return Ok(new
     {
         address = ip.ToString(),
+        answered = reply is not null,
+        reply = reply is null ? null : Convert.ToBase64String(reply),
+        why = none,
+    }, null);
+});
+
+// ---------------------------------------------------------- route-identity
+//
+// The identity of the controller at the END of a routed comm path (#1762):
+// one Unconnected Send through the first hop, carrying Get_Attributes_All on
+// Identity and nothing else (tools/logixd/Identity.cs says why and what may
+// be asked). The reply goes back raw; logix/logixd/identity.go parses it.
+// No answer is an answer too: 200 with answered=false and why.
+
+app.MapPost("/v1/route-identity", async (RouteIdentityReq req, CancellationToken ct) =>
+{
+    if (IdentityProbe.RouteRefusal(req.CommPath, commGuard.Allowlist, LinxXml) is { } why) return Forbidden(why);
+    var ip = IdentityProbe.FirstHop(req.CommPath)!;
+    var (reply, none) = await IdentityProbe.RouteAsync(ip, IdentityProbe.Port, IdentityProbe.Route(req.CommPath)!, ct);
+    return Ok(new
+    {
+        commPath = CommGuard.Normalize(req.CommPath),
         answered = reply is not null,
         reply = reply is null ? null : Convert.ToBase64String(reply),
         why = none,
@@ -856,6 +879,7 @@ static TEnum ParseEnum<TEnum>(string? s, TEnum fallback) where TEnum : struct, E
 // ------------------------------------------------------------- request DTOs
 
 record ListIdentityReq(string? Address);
+record RouteIdentityReq(string? CommPath);
 record OpenReq(string Project);
 record CreateReq(string Project, uint MajorRevision, string ProcessorType, string ControllerName);
 record ConvertReq(string Input, string Output, bool Force = true, bool DetailedL5x = false);
