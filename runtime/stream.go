@@ -73,6 +73,14 @@ type streamSide struct {
 	memOnly    atomic.Bool
 	onTakeover atomic.Pointer[func(TakeoverReport)]
 
+	// ownSaved (#1801, selfload.go): the retain store holds this
+	// process's own last save, written by nothing since. Set by a save
+	// that succeeded on a store this saver alone writes; cleared by any
+	// carry, a failed save, and any load but a self-load. selfLoaded:
+	// this takeover went on from memory (its report), under leadMu.
+	ownSaved   atomic.Bool
+	selfLoaded bool
+
 	// loadFailed: this leadership's takeover could not read the retain
 	// store, so it runs on initial values (RetainLoadFailed). storeBad: a
 	// read of the store failed since (a corrupt file is moved aside by
@@ -352,6 +360,11 @@ func (r *Runtime) CarryRetained(ctx context.Context, lead []byte, term, seq uint
 // carry is CarryRetained in the saver goroutine: its answer, and how long
 // the store's save took in req.took.
 func (r *Runtime) carry(req *carryReq) error {
+	// An image of the peer's leadership: the store is not this process's
+	// own last save from here, whatever this carry does (#1801).
+	if !mutRuntime("carry_keeps_own_saved") {
+		r.strm.ownSaved.Store(false)
+	}
 	var leading bool
 	wait := r.flushWait.Load()
 	if mutRuntime("carry_snapshot_any_wait") {

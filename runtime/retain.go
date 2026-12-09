@@ -434,7 +434,9 @@ func (r *Runtime) takeover() {
 	if r.retainPreloaded {
 		r.retainPreloaded = false
 	} else if r.retainStore != nil {
-		if err := r.loadRetained(); err != nil {
+		// From the store, or on a pair member's own re-takeover from its
+		// own memory (#1801, selfload.go).
+		if err := r.loadTakeover(); err != nil {
 			r.retainLoadFailed(err)
 			// The store failed, but a pair's log still holds the alarm
 			// state: restore it, or the engine stays frozen at an earlier
@@ -537,16 +539,27 @@ func (r *Runtime) restorePairAlarms() {
 func (r *Runtime) loadRetained() error {
 	st, err := r.loadStore()
 	if err != nil {
-		// Unreadable, not merely a value that no longer fits: this
-		// leadership runs on initial values (RetainLoadFailed).
-		r.strm.loadFailed.Store(!mutRuntime("stream_failed_load_streams"))
-		// The failback state is unknown, not "never set": the keeper must
-		// not read it as enabled (#710 d2). A hot takeover that carries the
-		// image's retain section hands it over again, known.
-		r.failbackLoaded(nil, mutRuntime("failback_unknown_as_known"))
-		return err
+		return r.loadRetainedFailed(err)
 	}
+	// Memory is the store's now, not this process's own last save (#1801,
+	// selfload.go).
+	r.strm.ownSaved.Store(false)
 	return r.applyRetained(st)
+}
+
+// loadRetainedFailed is a load of the store that failed: it returns err.
+func (r *Runtime) loadRetainedFailed(err error) error {
+	// What the store holds is not known now (#1801): a later takeover
+	// loads it rather than go on from memory.
+	r.ownSavedFailed()
+	// Unreadable, not merely a value that no longer fits: this
+	// leadership runs on initial values (RetainLoadFailed).
+	r.strm.loadFailed.Store(!mutRuntime("stream_failed_load_streams"))
+	// The failback state is unknown, not "never set": the keeper must
+	// not read it as enabled (#710 d2). A hot takeover that carries the
+	// image's retain section hands it over again, known.
+	r.failbackLoaded(nil, mutRuntime("failback_unknown_as_known"))
+	return err
 }
 
 // applyRetained is loadRetained's application of a state: the store's,
@@ -558,7 +571,10 @@ func (r *Runtime) applyRetained(st retain.State) error { return r.applyRetainedF
 // not the alarm and substitute steps, which the pair's log owns and the
 // takeover already ran (a nil section would clear the substitute load
 // fault the failed store read raised).
-func (r *Runtime) applyRetainedCarried(st retain.State) error { return r.applyRetainedFrom(st, false) }
+func (r *Runtime) applyRetainedCarried(st retain.State) error {
+	r.strm.ownSaved.Store(false) // memory is the image's (#1801)
+	return r.applyRetainedFrom(st, false)
+}
 
 func (r *Runtime) applyRetainedFrom(st retain.State, full bool) error {
 	allowed := make(map[string]bool, len(r.retainTags))
@@ -854,6 +870,18 @@ func (r *Runtime) saveRetainedErr(lastSaved []byte) ([]byte, error) {
 	if !leading {
 		return lastSaved, ErrNotLeading
 	}
+	// Nor is leading in an earlier term (#1801): a lease lost and regained
+	// between two scans leaves leading set on the last term, and this
+	// term's takeover is still to run. Until it has, memory is the last
+	// leadership's, and the store is what the takeover decides on: a save
+	// now (a tick, SaveRetained and its retry over a conflict, Run's last
+	// save at an orderly stop) would write that leadership's memory over
+	// it, a ConfigMap save another replica made in between included. The
+	// in-flight case stays: a save that passed this check as the lease
+	// lapsed lands after it, fenced only by a ConfigMap's version.
+	if termed, ok := r.coord.(Termed); ok && termed.Term() != term && !mutRuntime("saver_ignores_term") {
+		return lastSaved, ErrNotLeading
+	}
 	st := r.retainState()
 	if r.strm.flush.Load() != nil && term != 0 && !mutRuntime("stream_leader_saves_unmarked") {
 		// A pair's leader marks its file with its term (#710 S1b): as a
@@ -862,15 +890,20 @@ func (r *Runtime) saveRetainedErr(lastSaved []byte) ([]byte, error) {
 	}
 	enc, err := json.Marshal(st)
 	if err != nil {
+		r.ownSavedFailed()
 		return lastSaved, err
 	}
 	if string(enc) == string(lastSaved) {
 		return lastSaved, nil
 	}
 	if err := r.retainStore.Save(st); err != nil {
+		r.ownSavedFailed()
 		r.noteRetainError(err)
 		return lastSaved, err
 	}
+	// The store holds this process's own save, written by nothing since
+	// (#1801): a pair member's own re-takeover may go on from memory.
+	r.strm.ownSaved.Store(r.soleWriterStore())
 	if !mutRuntime("retain_memory_only_forgotten") {
 		r.strm.memOnly.Store(false) // the store holds this leadership's values now
 	}
@@ -907,7 +940,11 @@ func (r *Runtime) saveRetainedErr(lastSaved []byte) ([]byte, error) {
 // written by this version and read by an older one hands the old
 // loadRetained a []any, which its setAny ignores (irValue has no case for
 // one): the array keeps its seed there too, and nothing fails.
-func (r *Runtime) retainState() retain.State {
+func (r *Runtime) retainState() retain.State { return r.retainStateFor(true) }
+
+// retainStateFor is retainState, with the substitute starts still being
+// saved (pending) or without them (a self-load, selfload.go).
+func (r *Runtime) retainStateFor(pending bool) retain.State {
 	st := retain.State{}
 	for _, name := range r.retainTags {
 		// The ACTUAL value, not a forced one: forces are not retained
@@ -1028,7 +1065,7 @@ func (r *Runtime) retainState() retain.State {
 	}
 	st.Failback = r.failbackHeld() // a pair's failback state (#710 d2)
 	// Substitutes (substitute_retain.go): their own block, last.
-	st.Substitutes = r.retainedSubstitutes()
+	st.Substitutes = r.retainedSubstitutesFor(pending)
 	return st
 }
 

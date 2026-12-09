@@ -66,9 +66,11 @@ import (
 // lastSeenStep is the granularity of retain.SubstituteState.LastSeenMs.
 const lastSeenStep = SubstituteSkew
 
-// retainedSubstitutes is the substitute section of what the controller
-// retains: nil until the first substitute.
-func (r *Runtime) retainedSubstitutes() *retain.SubstituteState {
+// retainedSubstitutesFor is the substitute section of what the controller
+// retains: nil until the first substitute. pending includes the starts
+// still being saved (a save writes them before they apply); a self-load
+// leaves them out (selfload.go): they are not in the table.
+func (r *Runtime) retainedSubstitutesFor(pending bool) *retain.SubstituteState {
 	r.subMu.Lock()
 	defer r.subMu.Unlock()
 	t := r.tags
@@ -92,8 +94,10 @@ func (r *Runtime) retainedSubstitutes() *retain.SubstituteState {
 		}
 	}
 	t.mu.RUnlock()
-	es = append(es, r.subPending...)        // still waiting for their input: kept
-	es = r.pendingInSnapshot(es, wall, now) // starts being saved (substitute_durable.go)
+	es = append(es, r.subPending...) // still waiting for their input: kept
+	if pending {
+		es = r.pendingInSnapshot(es, wall, now) // starts being saved (substitute_durable.go)
+	}
 	if len(es) == 0 && r.subSeq == 0 {
 		return nil
 	}

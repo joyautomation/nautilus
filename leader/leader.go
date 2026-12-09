@@ -185,8 +185,9 @@ type StreamStatus struct {
 	// declaration, or its retained value), in words (#1661).
 	TakeoverInstancesReset []string `json:"takeoverInstancesReset,omitempty"`
 	// RetainInMemory: this leader took over hot over a retain store it
-	// could not read, and holds its retained values only in memory until
-	// a save succeeds (a power cycle now loses them).
+	// could not read, or took over again from its own memory (#1801), and
+	// holds its retained values only in memory until a save succeeds (a
+	// power cycle now loses them).
 	RetainInMemory bool `json:"retainInMemory,omitempty"`
 	// TakeoverHold is the leader's takeover hold (#710 (b2)), nil when the
 	// manifest sets none, and on a standby.

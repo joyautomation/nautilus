@@ -1042,7 +1042,18 @@ var table = []mutation{
 	{"write_gate_ignores_term", []string{"TestAWriteBeforeTheTakeoverIsRefusedNotUndone"}},
 	{"write_gate_ignores_lease", []string{"TestTheWriteGateClosesWhenTheLeaseIsLostBeforeAScan"}},
 	{"write_gate_per_op", []string{"TestTheWriteGateAnswersAWholeRequestOnce"}},
-	{"takeover_term_resampled", []string{"TestATermThatMovesDuringTheTakeoversLoadTakesOverAgain"}},
+	{"takeover_term_resampled", []string{"TestATermThatMovesDuringTheTakeoversLoadTakesOverAgain", "TestATermThatMovesDuringASelfLoadTakesOverFromMemoryAgain"}},
+	// #1801: a quorum box's own re-takeover goes on from memory; the saver
+	// waits for the takeover of its term.
+	{"self_load_never", []string{"TestAQuorumBoxsOwnReTakeoverKeepsItsAcknowledgedWrites", "TestASelfLoadRoundTripsEverySection"}},
+	{"self_load_bare_skip", []string{"TestASelfLoadIsATakeoverWithMemorysRetainedState", "TestASelfLoadRoundTripsEverySection"}},
+	{"self_load_any_store", []string{"TestOnlyAPairMembersOwnFileSelfLoads"}},
+	{"self_load_rereads_store", []string{"TestASelfLoadUsesTheEdgesReadOfTheStore"}},
+	{"self_snapshot_keeps_pending", []string{"TestASelfLoadLeavesOutAStartStillBeingSaved"}},
+	{"self_load_unreported", []string{"TestASelfLoadIsReportedAndSavedAtTheNextTick"}},
+	{"carry_keeps_own_saved", []string{"TestACarryMakesTheNextTakeoverLoadTheStore"}},
+	{"own_saved_kept_on_failure", []string{"TestAFailedSaveMakesTheNextTakeoverLoadTheStore"}},
+	{"saver_ignores_term", []string{"TestTheSaverWaitsForTheTakeoverOfItsTerm"}},
 }
 
 // rowPkgs are the packages a row runs instead of ./quorum/..., filtered
@@ -1630,6 +1641,15 @@ var rowPkgs = map[string][]string{
 	"write_gate_ignores_lease":           {"./runtime"},
 	"write_gate_per_op":                  {"./runtime"},
 	"takeover_term_resampled":            {"./runtime"},
+	"self_load_never":                    {"./runtime"},
+	"self_load_bare_skip":                {"./runtime"},
+	"self_load_any_store":                {"./runtime"},
+	"self_load_rereads_store":            {"./runtime"},
+	"self_snapshot_keeps_pending":        {"./runtime"},
+	"self_load_unreported":               {"./runtime"},
+	"carry_keeps_own_saved":              {"./runtime"},
+	"own_saved_kept_on_failure":          {"./runtime"},
+	"saver_ignores_term":                 {"./runtime"},
 }
 
 // pkgs are the packages m's tests are in.
