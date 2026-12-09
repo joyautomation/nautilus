@@ -121,6 +121,11 @@ func TestCheckWarnsOnAnAliasInputNoDriverDelivers(t *testing.T) {
 	if !strings.Contains(out, `input "StartPB" is an alias (Local:1:I.Data.3) the programs read, and no driver delivers it`) {
 		t.Errorf("no warning:\n%s", out)
 	}
+	quiet := files("  - { name: StartPB, role: input, type: BOOL, alias: \"Local:1:I.Data.3\" }\n  - { name: Run, role: state, type: BOOL }\n")
+	quiet["nautilus.yaml"] = "check:\n  disable: [tags/alias-undelivered]\n" + quiet["nautilus.yaml"]
+	if out, _ = checkIn(t, quiet); strings.Contains(out, "no driver delivers it") {
+		t.Errorf("check: disable did not silence it:\n%s", out)
+	}
 	out, _ = checkIn(t, files("  - { name: StartPB, role: input, type: BOOL }\n  - { name: Run, role: state, type: BOOL }\n"))
 	if strings.Contains(out, "no driver delivers it") {
 		t.Errorf("a non-alias input warned:\n%s", out)
