@@ -1212,6 +1212,11 @@ func siemensDeploy(ctx context.Context, o siemensDeployOptions) int {
 		d.fail("%v", err)
 		return 2
 	}
+	// naut check --target siemens first (#1826): an error refuses before
+	// any file is read for the writer or any tiad or CPU contact.
+	if code := checkBeforeWrite("naut siemens deploy", o.dir, "siemens", "nothing written or downloaded"); code != 0 {
+		return code
+	}
 
 	// 1. The project, through naut check's Siemens rules.
 	m, err := project.ReadManifest(os.DirFS(o.dir), "")

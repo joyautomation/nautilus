@@ -300,7 +300,7 @@ func runLogixDeploy(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
 		return 2
 	}
-	if code := checkBeforeLogixWrite("naut logix deploy", dir); code != 0 {
+	if code := checkBeforeWrite("naut logix deploy", dir, "logix", "nothing written or downloaded"); code != 0 {
 		return code
 	}
 	// --yes is a download confirmed by flags: nothing reads a name a
