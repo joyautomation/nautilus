@@ -125,6 +125,13 @@ func (r *Runtime) reserveStart(addr string, req SubstituteRequest) (*pendingStar
 	defer r.subMu.Unlock()
 	t := r.tags
 	t.mu.RLock()
+	// A pair's takeover still to run (#1788): the table it loads would
+	// replace this start. Asked again in finishStart, under the lock the
+	// start is applied under.
+	if err := t.notTakenOverLocked(); err != nil {
+		t.mu.RUnlock()
+		return nil, fmt.Errorf("substitute %s: %w", addr, err)
+	}
 	root, path, tv, err := t.resolveForceAddr(addr)
 	var sv ir.Value
 	if err == nil {
@@ -183,6 +190,9 @@ func (r *Runtime) finishStart(p *pendingStart, serr error) (Substitution, error)
 		return Substitution{}, ErrSubstituteSuperseded
 	case r.standby():
 		return Substitution{}, fmt.Errorf("%w: this replica lost the lease during the save", ErrSubstituteNotSaved)
+	}
+	if err := t.notTakenOverLocked(); err != nil {
+		return Substitution{}, err // a new term began during the save; its takeover is still to run (#1788)
 	}
 	e := subEntry{
 		Substitution: Substitution{

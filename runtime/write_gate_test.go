@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -170,6 +171,10 @@ func TestSubstitutesWaitForTheTakeoverOfANewTerm(t *testing.T) {
 	}
 	if _, err := rt.Substitute("StartPB", SubstituteRequest{Value: true, For: time.Hour, By: "test"}); !errors.Is(err, ErrTakeoverPending) {
 		t.Errorf("a substitute start before the new term's takeover: %v, want ErrTakeoverPending", err)
+	}
+	// The saved start the API makes (reserve, save, apply).
+	if _, err := rt.SubstituteSaved(context.Background(), "StartPB", SubstituteRequest{Value: true, For: time.Hour, By: "test"}); !errors.Is(err, ErrTakeoverPending) {
+		t.Errorf("a saved substitute start before the new term's takeover: %v, want ErrTakeoverPending", err)
 	}
 	if _, ok := rt.Restore(s.ID, "test"); ok {
 		t.Errorf("a substitute stop before the new term's takeover was taken; want it refused")
