@@ -303,6 +303,11 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			}
 		}
 		if p.Init != "" && p.Usage != "InOut" {
+			if why := timeWhy(p.Init); why != "" && strings.EqualFold(p.IEC, "TIME") {
+				c.diag(ruleInit, v.Line, "", "block %s: parameter %s: %s", block, v.Name, why)
+				good = false
+				continue
+			}
 			if _, ok := paramLiteral(p, p.Init); !ok {
 				c.diag(ruleInit, v.Line, "", "block %s: parameter %s: initial value %q is not a %s literal the Add-On Instruction's default can carry", block, v.Name, p.Init, p.IEC)
 				good = false

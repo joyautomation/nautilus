@@ -4,6 +4,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/dialect"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,6 +221,9 @@ func TestTimerPresetLandsInTheTag(t *testing.T) {
 func TestParseTime(t *testing.T) {
 	cases := map[string]int64{
 		"T#10S": 10000, "t#500ms": 500, "T#1h30m": 5400000, "TIME#1.5s": 1500, "T#2d": 172800000, "T#1_000ms": 1000,
+		// #1811: exact, LT# and LTIME# alike, to a DINT's last millisecond.
+		"LT#5s": 5000, "LTIME#1.5s": 1500, "T#2000us": 2, "T#1d_2h": 93600000,
+		"T#24d20h31m23s647ms": 2147483647,
 	}
 	for in, want := range cases {
 		got, ok := parseTime(in)
@@ -231,6 +235,123 @@ func TestParseTime(t *testing.T) {
 		if _, ok := parseTime(bad); ok {
 			t.Errorf("parseTime(%q) accepted", bad)
 		}
+	}
+	// #1811: the old reader wrote these as 2, 1001, 2592000000, MinInt64
+	// and 500.
+	for bad, why := range map[string]string{
+		"T#1.5ms":             "the time literal T#1.5ms is finer than the millisecond a TIME holds",
+		"T#1.0005s":           "is finer than the millisecond a TIME holds",
+		"T#30d":               "the time literal T#30d is beyond the DINT of milliseconds Logix keeps a TIME in",
+		"T#24d20h31m23s648ms": "beyond the DINT",
+		"T#106751991168d":     "is longer than a TIME holds",
+		"T#500":               "the time literal T#500 is without a unit: write T#500ms",
+		"T#1500us":            "finer than the millisecond",
+		"T#-5s":               "the time literal T#-5s is negative, which a Logix timer preset cannot be",
+		"T#T#5s":              "the time literal T#T#5s is not a duration",
+	} {
+		if ms, ok := parseTime(bad); ok {
+			t.Errorf("parseTime(%q) = %d, want it refused", bad, ms)
+		}
+		if got := timeWhy(bad); !strings.Contains(got, why) {
+			t.Errorf("timeWhy(%q) = %q, want %q", bad, got, why)
+		}
+	}
+}
+
+// TestTimeLiteralsRefusedByLine (#1811): a time literal Logix cannot hold
+// exactly is refused where it is written, with the reason, on every path:
+// a TIME start value, a timer preset in a rung, an ST assignment and an
+// FBD instance's PT. None is written as another value.
+func TestTimeLiteralsRefusedByLine(t *testing.T) {
+	ld := `PROGRAM P
+VAR
+  Go : BOOL; Done : BOOL; t : TON; u : TON; v : TON;
+  d : TIME := T#1.5ms;
+  e : TIME := T#30d;
+END_VAR
+LD
+  RUNG a  Go t:TON(PT := T#30d) ( Done )
+  RUNG b  Go u:TON(PT := d) v:TON(PT := e) ( Done )
+END_LD
+END_PROGRAM`
+	_, diags, err := Write(ld, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"d: the time literal T#1.5ms is finer than the millisecond a TIME holds",
+		"e: the time literal T#30d is beyond the DINT",
+		"t:TON: preset: the time literal T#30d is beyond the DINT",
+	}
+	for _, w := range want {
+		if !slices.ContainsFunc(diags, func(d Diag) bool { return strings.Contains(d.Message, w) }) {
+			t.Errorf("no diagnostic %q in %v", w, diags)
+		}
+	}
+	_, diags, _ = WriteProgram("p.st", "PROGRAM P\nVAR x : TIME; END_VAR\nx := T#30d;\nEND_PROGRAM\n", Options{Controller: "C"})
+	if !slices.ContainsFunc(diags, func(d Diag) bool { return strings.Contains(d.Message, "T#30d is beyond the DINT") && d.Line == 3 }) {
+		t.Errorf("ST x := T#30d: %v", diags)
+	}
+	_, diags, err = WriteRoutine("P.fbd", `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Done : BOOL; END_VAR
+VAR
+    t : TON := (PT := T#30d);
+END_VAR
+FBD
+  t(IN := Go)
+  Done := t.Q
+END_FBD
+END_PROGRAM`, Options{Controller: "C", Program: "P", Routine: "Main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(diags, func(d Diag) bool {
+		return strings.Contains(d.Message, "t.PT: the time literal T#30d is beyond the DINT") && d.Line == 4
+	}) {
+		t.Errorf("FBD PT := T#30d: %v", diags)
+	}
+	_, diags, err = WriteRoutine("P.fbd", `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Done : BOOL; END_VAR
+VAR
+    t : TON;
+END_VAR
+FBD
+  t(IN := Go, PT := T#1.5ms)
+  Done := t.Q
+END_FBD
+END_PROGRAM`, Options{Controller: "C", Program: "P", Routine: "Main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(diags, func(d Diag) bool {
+		return strings.Contains(d.Message, "the time literal T#1.5ms is finer than the millisecond") && d.Line == 7
+	}) {
+		t.Errorf("FBD call PT := T#1.5ms: %v", diags)
+	}
+	_, diags, err = WriteRoutine("P.fbd", `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Done : BOOL; END_VAR
+VAR
+    d : TIME := T#30d;
+    t : TON;
+END_VAR
+FBD
+  t(IN := Go, PT := d)
+  Done := t.Q
+END_FBD
+END_PROGRAM`, Options{Controller: "C", Program: "P", Routine: "Main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(diags, func(d Diag) bool {
+		return strings.Contains(d.Message, "d: the time literal T#30d is beyond the DINT") && d.Line == 4
+	}) {
+		t.Errorf("FBD d : TIME := T#30d: %v", diags)
+	}
+	_, diags, _ = Write("PROGRAM P\nVAR x : DINT; END_VAR\nLD\n  RUNG a { x := T#30d + x; }\nEND_LD\nEND_PROGRAM\n", Options{})
+	if !slices.ContainsFunc(diags, func(d Diag) bool {
+		return strings.Contains(d.Message, "the literal T#30d (beyond the DINT") && d.Line == 4
+	}) {
+		t.Errorf("LD x := T#30d + x: %v", diags)
 	}
 }
 

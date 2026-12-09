@@ -391,6 +391,10 @@ func (w *fbdWriter) declare() {
 			t := w.addTag(v.Name, "DINT", scope)
 			if init != "" {
 				ms, ok := parseTime(init)
+				if why := timeWhy(init); !ok && why != "" {
+					w.diagRule(ruleInit, v.Line, "%s: %s", v.Name, why)
+					continue
+				}
 				if !ok {
 					w.diagRule(ruleInit, v.Line, "%s: initial value %q is not a TIME literal (T#10S, T#1h30m, T#500ms)", v.Name, init)
 					continue
@@ -523,6 +527,10 @@ func (w *fbdWriter) instanceData(v fbd.VarDecl, logix string, d fbdmap.Instr) ([
 		}
 		lit, ok := w.dataLiteral(d.TypeOf(pin), val)
 		if !ok {
+			if why := timeWhy(val); why != "" {
+				w.diag(v.Line, "%s.%s: %s", v.Name, k, why)
+				continue
+			}
 			w.diag(v.Line, "%s.%s: %q is not a value the %s backing tag can carry", v.Name, k, val, logix)
 			continue
 		}
@@ -724,6 +732,10 @@ func (w *fbdWriter) connect() {
 					// A literal the drawing gives no place: the import's
 					// stored setting, kept in the backing tag.
 					v, ok := w.dataLiteral(pinType, lit.Label)
+					if why := timeWhy(lit.Label); !ok && why != "" {
+						w.diag(lit.Line, "%s: %s.%s: %s", n.ID, to.operand, pin, why)
+						continue
+					}
 					if !ok {
 						w.diag(lit.Line, "%s: %s is not a value %s.%s can hold", n.ID, lit.Label, to.operand, pin)
 						continue
@@ -1360,7 +1372,11 @@ func (w *fbdWriter) operand(label string, n *fbd.Node) string {
 		case "FALSE":
 			return "0"
 		}
-		if ms, ok := parseTime(label); ok {
+		if ms, isTime, why := timeLiteral(label); isTime {
+			if why != "" {
+				w.diag(n.Line, "%s", timeWhy(label))
+				return ""
+			}
 			return strconv.FormatInt(ms, 10)
 		}
 		return label
