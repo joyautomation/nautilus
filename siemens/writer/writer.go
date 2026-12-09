@@ -872,6 +872,11 @@ func constValueOf(lib *library, e st.Expression, typ string) (string, string) {
 			return "-" + number(n), ""
 		}
 	}
+	if tt := strings.ToUpper(strings.TrimSpace(typ)); isTime(tt) {
+		if lit, why, ok := durationConst(e, tt); ok {
+			return lit, why
+		}
+	}
 	switch e.(type) {
 	case *st.NumberLit, *st.BoolLit, *st.StringLit, *st.TimeLit, *st.TypedLit:
 	default:

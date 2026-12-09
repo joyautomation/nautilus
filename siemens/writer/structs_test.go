@@ -282,7 +282,7 @@ func TestStartValueEdges(t *testing.T) {
 	}
 	// A literal TIA's TIME cannot hold is refused, not written empty.
 	_, diags = writeStructs(strings.Replace(src, "m : M", "m : Q", 1), []Global{{Name: "k", Type: "INT"}, {Name: "m", Type: "Q"}}, "TYPE Q : STRUCT d : TIME := T#30d; END_STRUCT; END_TYPE\n")
-	if len(diags) != 1 || !strings.Contains(diags[0].Message, "member d: its initial value: the Siemens writer doesn't translate the time literal 30d yet (#1304): it is beyond TIA") {
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "member d: its initial value: the time literal 30d is beyond the CPU's TIME") {
 		t.Errorf("TIME beyond range: %v", diags)
 	}
 }

@@ -247,7 +247,7 @@ func (w *writer) memberInit(f st.VarDecl) (string, string) {
 	if v, ok := w.enumValue(f.Datatype, f.Initial); ok {
 		return v, ""
 	}
-	return constValue(w.lib, f.Initial)
+	return constValueOf(w.lib, f.Initial, f.Datatype)
 }
 
 // hint makes t the type an unqualified member is resolved against, as

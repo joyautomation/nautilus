@@ -62,12 +62,27 @@ func (pw *progWriter) expr(e st.Expression, parent int) string {
 	case *st.StringLit:
 		return pw.stringLit(e.Value, e.Pos.Line)
 	case *st.TimeLit:
+		if pw.wide { // its milliseconds, in LINT arithmetic (times.go)
+			ms, why := timeMs(e.Raw)
+			if why != "" {
+				pw.diag("siemens/time", e.Pos.Line, why)
+				return ""
+			}
+			return "LINT#" + strconv.FormatInt(ms, 10)
+		}
 		return pw.timeLit(e.Raw, e.Pos.Line)
 	case *st.TypedLit:
 		u := strings.ToUpper(e.TypeName)
-		if u == "LTIME" {
-			pw.gap("siemens/ltime", e.Pos.Line, gapTime, "LTIME", "nautilus's LTIME is milliseconds, TIA's nanoseconds")
-			return ""
+		if isTime(u) {
+			if _, ok := e.Inner.(*st.TimeLit); ok && pw.wide {
+				return pw.expr(e.Inner, parent)
+			}
+			lit, why, ok := durationConst(e, u)
+			if !ok || why != "" {
+				pw.diag("siemens/time", e.Pos.Line, why)
+				return ""
+			}
+			return lit
 		}
 		if !elementary[u] {
 			if id, ok := e.Inner.(*st.IdentExpr); ok && pw.w.enumOf(e.TypeName) != nil {
@@ -164,8 +179,14 @@ func (pw *progWriter) timeLit(raw string, line int) string {
 // widen wraps a narrow integer operand in a conversion to LINT, in wide
 // mode only.
 func (pw *progWriter) widen(t, s string) string {
-	if pw.wide && narrow(t) {
+	switch {
+	case !pw.wide:
+	case narrow(t):
 		return toLINT(t, s)
+	case t == "TIME": // a duration is its milliseconds (times.go)
+		return "TIME_TO_LINT(" + s + ")"
+	case t == "LTIME":
+		return lintMs(s)
 	}
 	return s
 }
@@ -190,7 +211,10 @@ func (pw *progWriter) unary(e *st.UnaryExpr, parent int) string {
 		}
 		return s
 	}
-	if isIntish(t) && !pw.wide {
+	if _, _, lit := durationConst(e, "TIME"); lit && !pw.wide {
+		t = "" // a negative time literal: written as one (T#-5s would do too)
+	}
+	if (isIntish(t) || isTime(t)) && !pw.wide {
 		pw.wideRefused(e.Pos.Line)
 		return ""
 	}
@@ -238,7 +262,10 @@ func (pw *progWriter) binary(e *st.BinaryExpr, parent int) string {
 			pw.gap("siemens/int-width", e.Pos.Line, gapOther, fmt.Sprintf("comparing %s with %s", lt, rt), "")
 			return ""
 		}
-		if lt == tWide || rt == tWide || mixed {
+		// An LTIME beside anything but an LTIME, or a TIME literal the
+		// CPU's TIME cannot hold, compares the milliseconds (times.go).
+		ltime := (lt == "LTIME") != (rt == "LTIME") && (isTime(lt) || isTime(rt))
+		if lt == tWide || rt == tWide || mixed || ltime || pw.beyondTime(e.Left) || pw.beyondTime(e.Right) {
 			wide := pw.wide
 			pw.wide = true
 			s := pw.expr(e.Left, p) + " " + op + " " + pw.expr(e.Right, p+1)
@@ -246,15 +273,24 @@ func (pw *progWriter) binary(e *st.BinaryExpr, parent int) string {
 			return paren(s, p, parent)
 		}
 	default: // arithmetic
-		if lt == "TIME" || rt == "TIME" || lt == "LTIME" || rt == "LTIME" {
-			pw.gap("siemens/time", e.Pos.Line, gapTime, "TIME arithmetic", "nautilus's TIME is 64-bit milliseconds, TIA's 32-bit")
-			return ""
+		if (isTime(lt) || isTime(rt)) && isReal(pw.typ(e)) {
+			// nautilus reads the duration as its milliseconds, a REAL.
+			if (op == "/" || op == "MOD") && !nonZeroConstant(e.Right) {
+				return pw.guardedDivision(e, op)
+			}
+			operand := func(x st.Expression, t string, q int) string {
+				if isTime(t) {
+					return pw.timeAsReal(x)
+				}
+				return pw.expr(x, q)
+			}
+			return paren(operand(e.Left, lt, p)+" "+op+" "+operand(e.Right, rt, p+1), p, parent)
 		}
 		if unsigned64(lt) || unsigned64(rt) {
 			pw.gap("siemens/int-width", e.Pos.Line, gapOther, "ULINT and LWORD arithmetic", "")
 			return ""
 		}
-		if num := func(t string) bool { return isIntish(t) || isReal(t) }; !num(lt) || !num(rt) {
+		if num := func(t string) bool { return isIntish(t) || isReal(t) || isTime(t) }; !num(lt) || !num(rt) {
 			pw.gap("siemens/operator", e.Pos.Line, gapOther, fmt.Sprintf("%s on %s and %s", op, orUnknown(lt), orUnknown(rt)), "")
 			return ""
 		}
@@ -348,6 +384,15 @@ func (pw *progWriter) call(c *st.CallExpr, stmt bool) string {
 		var parts []string
 		for _, a := range c.NamedArgs {
 			pin := strings.ToUpper(a.Name)
+			if members[pin] == "TIME" {
+				// A duration: stored as nautilus stores it (times.go).
+				v := pw.timeStore(a.Value, "TIME", a.Pos.Line)
+				if v == "" {
+					return ""
+				}
+				parts = append(parts, pin+" := "+v)
+				continue
+			}
 			if pw.typ(a.Value) == tWide {
 				pw.wideRefused(a.Pos.Line)
 				return ""
@@ -587,7 +632,7 @@ func (pw *progWriter) intValueArgs(name string, args []st.Expression) bool {
 		args = args[1:]
 	}
 	for _, a := range args {
-		if t := pw.typ(a); t != tWide && (!isInt(t) || t == "ULINT") && t != tAnyInt {
+		if t := pw.typ(a); t != tWide && (!isInt(t) || t == "ULINT") && t != tAnyInt && !isTime(t) {
 			return false // ULINT: refused at 64 bits everywhere else too
 		}
 	}
@@ -614,9 +659,8 @@ func (pw *progWriter) wideConversion(name string, arg st.Expression, line int) (
 			pw.wide = wide
 			return "(" + v + ") <> 0", true
 		}
-		if to == "TIME" || to == "LTIME" || strings.HasPrefix(to, "DATE") || to == "TOD" || to == "DT" || strings.HasPrefix(to, "TIME_OF") {
-			pw.gap("siemens/time", line, gapTime, name+" of integer arithmetic", "nautilus's TIME is 64-bit milliseconds, TIA's 32-bit")
-			return "", true
+		if isTime(to) {
+			return pw.timeStore(arg, to, line), true
 		}
 		wide := pw.wide
 		pw.wide = true
@@ -627,15 +671,29 @@ func (pw *progWriter) wideConversion(name string, arg st.Expression, line int) (
 	if from, to, ok := strings.Cut(name, "_TO_"); ok && from != "" && (isInt(from) || isBits(from)) {
 		return pw.conversion(name, from, to, arg, []string{pw.store(arg, from, line)}, line), true
 	}
+	if from, to, ok := strings.Cut(name, "_TO_"); ok && isTime(from) {
+		// Duration arithmetic: its 64-bit milliseconds, converted as a
+		// LINT is (times.go).
+		switch {
+		case isTime(to):
+			return pw.timeStore(arg, to, line), true
+		case isInt(to) || isBits(to):
+			return pw.store(arg, to, line), true
+		case isReal(to):
+			return "LINT_TO_" + to + "(" + pw.wideExpr(arg) + ")", true
+		case to == "BOOL":
+			return "(" + pw.wideExpr(arg) + ") <> 0", true
+		}
+		return "", false
+	}
 	return "", false
 }
 
 // conversion writes the explicit conversion name, from one elementary
 // type to another.
 func (pw *progWriter) conversion(name, from, to string, arg st.Expression, args []string, line int) string {
-	if from == "LTIME" || to == "LTIME" {
-		pw.gap("siemens/ltime", line, gapTime, "LTIME conversions", "nautilus's LTIME is milliseconds, TIA's nanoseconds")
-		return ""
+	if s, ok := pw.timeConversion(name, from, to, arg, args, line); ok {
+		return s
 	}
 	if (from == "STRING" || to == "STRING") && (elementary[from] || elementary[to] || from == to) {
 		if len(args) != 1 {
@@ -677,7 +735,7 @@ func (pw *progWriter) conversion(name, from, to string, arg st.Expression, args 
 	if isReal(from) && to == "TIME" {
 		if isNumberConst(arg) {
 			if !realConstFits(arg, "DINT", math.RoundToEven) {
-				pw.gap("siemens/time", line, gapTime, name+" of a value beyond the CPU's TIME", "TIA's TIME holds 32-bit milliseconds, about 24.8 days either way")
+				pw.diag("siemens/time", line, fmt.Sprintf("%s of a value beyond the CPU's TIME (32-bit milliseconds, about 24.8 days either way)", name))
 				return ""
 			}
 		} else {
@@ -750,9 +808,6 @@ func functionGap(name string) gap {
 	switch name {
 	case "LEN", "LEFT", "RIGHT", "MID", "CONCAT", "INSERT", "DELETE", "REPLACE", "FIND":
 		return gapString
-	}
-	if strings.Contains(name, "TIME") || strings.Contains(name, "DATE") || strings.HasPrefix(name, "DT_") || strings.HasSuffix(name, "_DT") || strings.HasPrefix(name, "TOD") || strings.HasSuffix(name, "_TOD") {
-		return gapTime
 	}
 	return gapOther
 }

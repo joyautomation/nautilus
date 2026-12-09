@@ -51,17 +51,19 @@ tm := INT_TO_TIME(i + 1);`)
 }
 
 // TestConversionsToBoolAndTime: TO_BOOL of integer arithmetic is "not
-// zero" at 64 bits (nautilus); TO_TIME of it stays refused (#1304: TIA's
-// TIME is 32-bit).
+// zero" at 64 bits (nautilus); TO_TIME of it is the 64-bit milliseconds,
+// saturated at the CPU's 32-bit TIME and warned (times.go, #1304).
 func TestConversionsToBoolAndTime(t *testing.T) {
 	scl, diags := writeP(t, "n : INT; b : BOOL;", "b := TO_BOOL(n + 1);")
 	if diags != nil {
 		t.Fatal(diags)
 	}
 	wantLines(t, scl, "#b := (INT_TO_LINT(#n) + 1) <> 0;")
-	if _, diags := writeP(t, "n : INT; tm : TIME;", "tm := TO_TIME(n + 1);"); !hasDiag(diags, "TO_TIME of integer arithmetic") {
-		t.Fatalf("TO_TIME of integer arithmetic: %v", diags)
+	scl, diags = writeP(t, "n : INT; tm : TIME;", "tm := TO_TIME(n + 1);")
+	if diags != nil {
+		t.Fatal(diags)
 	}
+	wantLines(t, scl, "#tm := LINT_TO_TIME(LIMIT(MN := LINT#-2147483648, IN := INT_TO_LINT(#n) + 1, MX := LINT#2147483647));")
 	if _, diags := writeP(t, "u : ULINT; n : INT; l : LINT;", "l := MAX(u, n + 1);"); !hasDiag(diags, "integer arithmetic") {
 		t.Fatalf("MAX of a ULINT and integer arithmetic: %v", diags)
 	}

@@ -80,6 +80,11 @@ func unsigned64(t string) bool { return t == "ULINT" || t == "LWORD" }
 
 func isReal(t string) bool { return t == "REAL" || t == "LREAL" || t == tAnyReal }
 
+// isTime is a duration type. nautilus holds TIME and LTIME alike, as a
+// 64-bit count of milliseconds; TIA's TIME is a 32-bit count of
+// milliseconds and its LTIME a 64-bit count of nanoseconds (times.go).
+func isTime(t string) bool { return t == "TIME" || t == "LTIME" }
+
 // narrow is an integer type that must be widened to LINT inside wide
 // arithmetic.
 func narrow(t string) bool { return isInt(t) && t != "LINT" || isBits(t) && t != "LWORD" }
@@ -197,7 +202,10 @@ func (pw *progWriter) typ0(e st.Expression) string {
 			// store cuts back to a width (lang/st lowerUnary).
 			return tWide
 		}
-		if isIntish(t) {
+		if _, _, lit := durationConst(e, "TIME"); lit {
+			return "TIME" // a negative literal: a constant, not arithmetic
+		}
+		if isIntish(t) || isTime(t) {
 			return tWide
 		}
 		return t
@@ -224,6 +232,11 @@ func (pw *progWriter) typ0(e st.Expression) string {
 		}
 		if isReal(l) || isReal(r) {
 			return "REAL"
+		}
+		if isTime(l) || isTime(r) {
+			// TIME arithmetic is nautilus's 64-bit milliseconds: written
+			// as LINT arithmetic on them (times.go).
+			return tWide
 		}
 		if isIntish(l) && isIntish(r) {
 			if l == tAnyInt && r == tAnyInt {
@@ -312,10 +325,16 @@ func (pw *progWriter) typ0(e st.Expression) string {
 // widest integer or real among them.
 func commonType(pw *progWriter, args []st.Expression) string {
 	best := ""
+	times := map[string]bool{}
 	for _, a := range args {
 		t := pw.typ(a)
+		if isTime(t) {
+			times[t] = true
+		}
 		switch {
-		case t == tWide:
+		case t == tWide, len(times) == 2:
+			// TIME beside LTIME: the two scales meet only as nautilus's
+			// milliseconds (times.go).
 			return tWide
 		case t == "LREAL":
 			best = "LREAL"
@@ -362,6 +381,8 @@ func zero(t string) (string, bool) {
 		return "0.0", true
 	case t == "TIME":
 		return "T#0ms", true
+	case t == "LTIME":
+		return "LT#0ms", true
 	}
 	return "", false
 }
@@ -379,13 +400,55 @@ func inRange(n int64, t string) bool {
 	return n >= 0 && n < int64(1)<<w.bits
 }
 
+// The CPU's duration ranges, in milliseconds: TIA's TIME is a 32-bit count
+// of milliseconds, its LTIME a 64-bit count of nanoseconds.
+const (
+	maxTimeMs  = 2147483647
+	maxLTimeMs = 9223372036854 // 9223372036854775807 ns, whole milliseconds
+)
+
 // timeLit prints a time literal for TIA's TIME, which is a 32-bit count of
-// milliseconds, or says why it cannot be written exactly: a sub-millisecond
-// unit (an LTIME literal such as LT#1500us lexes the same as a TIME one,
-// so this is also what refuses it) or a value beyond the 32-bit range.
+// milliseconds, or says why it cannot be written exactly: a spelling the
+// writer does not read exactly yet (a sub-millisecond unit, a fraction)
+// or a value beyond the CPU's TIME, which is a limit of the CPU.
 func timeLit(raw string) (string, string) {
+	return durationLit(raw, "T#", "TIME", maxTimeMs, "32-bit milliseconds, about 24.8 days either way; an LTIME holds it")
+}
+
+// ltimeLit prints a time literal for TIA's LTIME. nautilus's LTIME counts
+// milliseconds like its TIME, and TIA's LT# literal reads the same
+// spelling as the same duration, nanoseconds underneath.
+func ltimeLit(raw string) (string, string) {
+	return durationLit(raw, "LT#", "LTIME", maxLTimeMs, "64-bit nanoseconds, about 292 years either way")
+}
+
+// durationLit is timeLit and ltimeLit: raw (a leading - allowed) as a
+// literal with prefix, or why not.
+func durationLit(raw, prefix, typ string, max int64, holds string) (string, string) {
 	r := strings.TrimSpace(raw)
 	body := strings.TrimPrefix(r, "-")
+	ms, err := st.ParseTime(body)
+	if err != nil {
+		return "", err.Error()
+	}
+	if ms > max {
+		return "", fmt.Sprintf("the time literal %s is beyond the CPU's %s (%s)", raw, typ, holds)
+	}
+	if strings.HasPrefix(r, "-") {
+		ms = -ms
+	}
+	if tiaSpelled(body) {
+		return prefix + r, "" // as written
+	}
+	// Respelled in whole d, h, m, s and ms, which TIA reads exactly:
+	// T#1.5s is T#1s500ms, T#1_000ms is T#1s, T#2000us is T#2ms.
+	return prefix + strings.TrimPrefix(ir.FormatDuration(ms), "T#"), ""
+}
+
+// tiaSpelled reports whether a duration is written in whole d, h, m, s
+// and ms only (no fraction, no underscore, no us or ns), a spelling TIA
+// takes as it stands.
+func tiaSpelled(body string) bool {
 	for i := 0; i < len(body); {
 		j := i
 		for j < len(body) && body[j] >= '0' && body[j] <= '9' {
@@ -395,20 +458,58 @@ func timeLit(raw string) (string, string) {
 		for k < len(body) && (body[k] < '0' || body[k] > '9') {
 			k++
 		}
-		unit := strings.ToLower(strings.TrimRight(body[j:k], "_"))
-		switch {
-		case j == i:
-			return "", gapMessage(gapTime, "the time literal "+raw, "only whole d, h, m, s and ms are exact in TIA's TIME")
-		case unit == "d" || unit == "h" || unit == "m" || unit == "s" || unit == "ms":
+		switch strings.ToLower(body[j:k]) {
+		case "d", "h", "m", "s", "ms":
 		default:
-			return "", gapMessage(gapTime, "the time literal "+raw, "only whole d, h, m, s and ms are exact in TIA's TIME, which counts milliseconds (an LTIME literal reads the same)")
+			return false
+		}
+		if j == i {
+			return false
 		}
 		i = k
 	}
-	if ms := int64(st.ParseTimeMs(body)); ms > 2147483647 {
-		return "", gapMessage(gapTime, "the time literal "+raw, "it is beyond TIA's TIME range (about 24.8 days)")
+	return body != ""
+}
+
+// durationConst prints a constant duration (a time literal, or a negated
+// one) for a TIME or an LTIME, or says why the CPU cannot hold it; ok is
+// false when e is not one.
+func durationConst(e st.Expression, tt string) (lit, why string, ok bool) {
+	neg := false
+	if u, isU := e.(*st.UnaryExpr); isU && u.Op == "-" {
+		neg, e = true, u.Operand
 	}
-	return "T#" + r, ""
+	if tl, isTL := e.(*st.TypedLit); isTL && isTime(strings.ToUpper(tl.TypeName)) {
+		e = tl.Inner
+	}
+	tl, isT := e.(*st.TimeLit)
+	if !isT {
+		return "", "", false
+	}
+	raw := tl.Raw
+	if neg {
+		raw = "-" + raw
+	}
+	if tt == "LTIME" {
+		lit, why = ltimeLit(raw)
+	} else {
+		lit, why = timeLit(raw)
+	}
+	return lit, why, true
+}
+
+// timeMs is a time literal's milliseconds, or why the writer does not
+// read the spelling exactly yet.
+func timeMs(raw string) (int64, string) {
+	if _, why := ltimeLit(raw); why != "" {
+		return 0, why
+	}
+	r := strings.TrimSpace(raw)
+	ms := st.ParseTimeMs(strings.TrimPrefix(r, "-"))
+	if strings.HasPrefix(r, "-") {
+		ms = -ms
+	}
+	return ms, ""
 }
 
 // holds reports whether every value of integer type from is a value of

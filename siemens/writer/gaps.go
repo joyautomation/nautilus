@@ -12,7 +12,6 @@ type gap int
 const (
 	gapString     gap = iota // STRING and the string functions
 	gapStringConv            // conversions to and from STRING
-	gapTime                  // TIME arithmetic, LTIME, dates
 	gapOther                 // the rest
 	gapRetain                // a tag mixing retained and initial members
 )
@@ -21,7 +20,6 @@ const (
 var gapIssue = map[gap]int{
 	gapString:     1303,
 	gapStringConv: 1375,
-	gapTime:       1304,
 	gapOther:      1305,
 	gapRetain:     1560,
 }

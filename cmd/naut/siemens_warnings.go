@@ -10,7 +10,8 @@ import (
 // siemensWarningLines prints the writer's warnings (Output.Warnings) the
 // way check and the deploy show them. A MUX or shift that can differ on
 // the CPU is a warning at its line: rare, and surprising where it bites.
-// REAL → integer conversions (siemens/conversion-range) and string results
+// REAL → integer conversions (siemens/conversion-range), TIME stores the
+// CPU saturates (siemens/time-range) and string results
 // that may pass TIA's 254 bytes (siemens/string-length) are everywhere and
 // seldom provably in range, so each program gets ONE summary line per rule
 // instead, and verbose (-v) lists the sites under it. where names a
@@ -63,6 +64,12 @@ func siemensWarningLines(ws []swriter.Diag, where func(string) string, verbose b
 var summarized = map[string]func(n int) string{
 	swriter.ConversionRangeRule: func(n int) string {
 		return fmt.Sprintf("%d REAL → integer %s can differ on Siemens if a value exceeds its range (nautilus faults the scan; Siemens sets ENO FALSE and continues)", n, map[bool]string{true: "conversion", false: "conversions"}[n == 1])
+	},
+	swriter.TimeRangeRule: func(n int) string {
+		if n == 1 {
+			return "1 TIME store can differ on Siemens if the value passes the CPU's 32-bit TIME, about 24.8 days either way (nautilus keeps counting; the CPU holds it at the end of its range)"
+		}
+		return fmt.Sprintf("%d TIME stores can differ on Siemens if the value passes the CPU's 32-bit TIME, about 24.8 days either way (nautilus keeps counting; the CPU holds it at the end of its range)", n)
 	},
 	swriter.StringLengthRule: func(n int) string {
 		if n == 1 {

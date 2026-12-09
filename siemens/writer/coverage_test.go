@@ -365,18 +365,18 @@ func TestLibraryNamesAreWritten(t *testing.T) {
 // collision, a task TIA cannot run) keep their wording.
 func TestEveryGapNamesItsIssue(t *testing.T) {
 	// The writer-coverage issues filed for #789, B to G and the rest.
-	issues := map[string]bool{"#1299": true, "#1300": true, "#1301": true, "#1303": true, "#1304": true, "#1305": true, "#1375": true}
+	issues := map[string]bool{"#1299": true, "#1300": true, "#1301": true, "#1303": true, "#1305": true, "#1375": true}
 	ref := regexp.MustCompile(`yet \((#\d+)(?:, (#\d+))?\)`)
 	notGaps := map[string]bool{"siemens/nautilus": true, "siemens/name": true, "siemens/program": true}
 	var diags []Diag
 	for _, src := range []string{
-		"PROGRAM P\nVAR s : WSTRING; t : LTIME; x : ARRAY[1..2] OF TON; d : DT; END_VAR\nEND_PROGRAM\n",
+		"PROGRAM P\nVAR s : WSTRING; t : LTIME; x : ARRAY[1..2] OF TON; END_VAR\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR a : ARRAY[1..2] OF INT; i : INT; END_VAR\nREPEAT i := i + 1; UNTIL a[i] > 0 END_REPEAT;\nEND_PROGRAM\n",
 		"PROGRAM P\nFUNCTION_BLOCK H\nVAR RETAIN n : INT; END_VAR\nEND_FUNCTION_BLOCK\nVAR h : H; END_VAR\nh();\nEND_PROGRAM\n",
-		"PROGRAM P\nVAR a, b : TIME; r, q : REAL; u : ULINT; END_VAR\na := a + b;\nr := r MOD q;\nu := u + 1;\na := T#30d;\nEND_PROGRAM\n",
+		"PROGRAM P\nVAR a, b : TIME; r, q : REAL; u : ULINT; END_VAR\na := a + b;\nr := r MOD q;\nu := u + 1;\na := ABS(a);\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR t : ARRAY[0..1] OF TON; END_VAR\nt[0](IN := TRUE, PT := T#1s);\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR a : INT; c : CTU; END_VAR\nc(CU := TRUE, PV := a + 1);\nEND_PROGRAM\n",
-		"PROGRAM P\nVAR a : LTIME; END_VAR\nEND_PROGRAM\n",
+		"PROGRAM P\nVAR w : WSTRING; END_VAR\nEND_PROGRAM\n",
 		"TYPE Mode : (Run, Stop); END_TYPE\nPROGRAM P\nVAR a : Mode; s : STRING; END_VAR\ns := TO_STRING(a);\nEND_PROGRAM\n",
 		"FUNCTION F : INT\nF := 1;\nEND_FUNCTION\nPROGRAM P\nVAR a : INT; END_VAR\na := F();\nEND_PROGRAM\n",
 		"PROGRAM P\nVAR r : REAL; s : STRING; END_VAR\ns := REAL_TO_STRING(r);\nEND_PROGRAM\n",
@@ -558,7 +558,7 @@ func TestRealTimeConversionsGoThroughDINT(t *testing.T) {
 	// nautilus has the right TIME and the CPU cannot hold it.
 	for _, c := range []string{"3.0E9", "-2147483649.0"} {
 		_, diags, err := Write(Input{Programs: []Program{{Path: "p.st", Source: "PROGRAM P\nVAR t : TIME; END_VAR\nt := REAL_TO_TIME(" + c + ");\nEND_PROGRAM\n"}}, BlockPrefix: "naut_"})
-		if err != nil || len(diags) == 0 || diags[0].Rule != "siemens/time" || !strings.Contains(diags[0].Message, "(#1304)") {
+		if err != nil || len(diags) == 0 || diags[0].Rule != "siemens/time" || !strings.Contains(diags[0].Message, "beyond the CPU's TIME (32-bit") || strings.Contains(diags[0].Message, "#1304") {
 			t.Errorf("REAL_TO_TIME(%s): %v %v", c, diags, err)
 		}
 	}

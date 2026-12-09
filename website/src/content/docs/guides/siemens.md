@@ -537,7 +537,6 @@ that closes it.
 |---|---|
 | #1303 | WSTRING, and a STRING literal with characters outside ASCII |
 | #1375 | the conversions to and from STRING TIA has no match for: REAL and LREAL to STRING (TIA writes `+2.150000E+1` where nautilus writes `21.5`), TIME, BYTE, WORD, DWORD, LWORD, and STRING_TO_BOOL |
-| #1304 | TIME arithmetic, LTIME, dates |
 | #1305 | the rest: an array of function block instances, an array temp (a function's local array included), an index inside a REPEAT's UNTIL, a function writing its own STRUCT or ARRAY input (TIA hands a function such an input by reference, so the write would reach the caller's variable), writing an element of a tag several tasks share, type aliases, converting an enumeration to anything but an integer (such as `TO_STRING`), ULINT and LWORD arithmetic, `VAR RETAIN` inside a block, an instance of your own block in a program's `VAR RETAIN`, reading or writing an instance's in-out from outside it, a manifest tag named inside a block when the project has several tasks, and more |
 
 Real limits keep their own words, such as a task interval over 60 s or a
@@ -559,6 +558,10 @@ grows past the 254 bytes the CPU holds. These are not refused. `naut check
   summary line per program too, `[siemens/string-length]`: TIA keeps the
   first 254 bytes, nautilus keeps them all.
 - A `STRING_TO_` number is warned at its line with `[siemens/string-parse]`.
+- A TIME computed by arithmetic or converted from a 64-bit number is in the
+  `[siemens/conversion-range]` summary too: nautilus counts TIME in 64-bit
+  milliseconds, while TIA's TIME is 32-bit milliseconds, about 24.8 days
+  either way. See [TIME and LTIME](#time-and-ltime).
 
 A constant that is provably in range never warns.
 
@@ -575,6 +578,30 @@ For the conversions, only the out-of-range case differs. The rounding matches: a
 to an integer half to even, and TRUNC goes toward zero, both as TIA's
 documentation describes. This comes from the documentation and has not
 been measured on a CPU yet.
+
+### TIME and LTIME
+
+nautilus keeps TIME and LTIME alike, as 64-bit milliseconds, and they
+assign freely to each other. On the CPU, TIME is 32-bit milliseconds
+(about 24.8 days either way) and LTIME is 64-bit nanoseconds (about 292
+years). The writer uses both and writes them as follows:
+
+- A TIME stays a TIME and an LTIME stays an LTIME. Every value the
+  writer puts in an LTIME is a whole number of milliseconds.
+- Arithmetic on durations (`+ - * / MOD`, unary `-`, and MIN, MAX, SEL or
+  LIMIT mixing TIME with LTIME) is computed as nautilus computes it: in
+  LINT milliseconds. `x / T#0s` is 0, as in nautilus.
+- When a result is stored into a TIME beyond the CPU's range, it is held
+  at the end of the range (`T#24d20h31m23s647ms`, or the negative end), and
+  the store is warned. nautilus keeps counting, so a 25-day sum still
+  compares greater than `T#24d` on both. An LTIME is held the same way
+  past about 292 years, which no plant duration reaches; that is not
+  warned.
+- A literal the CPU's TIME cannot hold, such as `T#30d` in a TIME, is
+  refused. Write it in an LTIME. A literal TIA would read another way is
+  written in whole units: `T#1.5s` becomes `T#1s500ms`.
+- A function block's in-out that binds a TIME to an LTIME is refused: TIA
+  passes an in-out by reference, and one variable cannot hold both scales.
 
 ## When a deploy stops
 

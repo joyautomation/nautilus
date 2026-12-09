@@ -67,7 +67,7 @@ func TestSFCGolden(t *testing.T) {
 func TestSFCNamesItsLines(t *testing.T) {
 	src := "PROGRAM Seq\nVAR_EXTERNAL Go : BOOL; Acc : TIME; END_VAR\nSFC\n  INITIAL_STEP Idle:\n  END_STEP\n  STEP Run:\n    N Say;\n  END_STEP\n" +
 		"  TRANSITION FROM Idle TO Run := Go;\n  END_TRANSITION\n  TRANSITION FROM Run TO Idle := NOT Go;\n  END_TRANSITION\n" +
-		"  ACTION Say: Acc := Acc + T#1s; END_ACTION\nEND_SFC\nEND_PROGRAM\n"
+		"  ACTION Say: Acc := T#30d; END_ACTION\nEND_SFC\nEND_PROGRAM\n"
 	p := Program{Path: "seq.sfc", Source: src}
 	if name, err := ProgramName(p); err != nil || name != "Seq" {
 		t.Fatalf("ProgramName = %q, %v", name, err)
@@ -96,7 +96,7 @@ func TestSFCNamesItsLines(t *testing.T) {
 	}
 	for _, l := range lines {
 		if l != 13 {
-			t.Errorf("diagnostic on line %d, want 13 (the ACTION's TIME arithmetic): %v", l, diags)
+			t.Errorf("diagnostic on line %d, want 13 (the ACTION's T#30d, beyond the CPU's TIME): %v", l, diags)
 		}
 	}
 }

@@ -423,6 +423,22 @@ func TestCheckSiemensTargetSummarizesConversions(t *testing.T) {
 	}
 }
 
+// TestCheckSiemensTargetSummarizesTimeStores (#1304): TIME stores the CPU
+// saturates at its 32-bit range are one summary line per program, worded
+// for what differs (nautilus keeps counting), not as REAL conversions.
+func TestCheckSiemensTargetSummarizesTimeStores(t *testing.T) {
+	prog := "PROGRAM main\nVAR a, b : TIME; n : INT; END_VAR\na := a + b;\nb := TO_TIME(n + 1);\na := b;\nEND_PROGRAM\n"
+	files := map[string]string{"nautilus.yaml": goodSiemensManifest, "main.st": prog}
+	out, code := checkIn(t, files)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	want := "main.st: warning: siemens target: 2 TIME stores can differ on Siemens if the value passes the CPU's 32-bit TIME, about 24.8 days either way (nautilus keeps counting; the CPU holds it at the end of its range): see the Siemens target guide; -v lists them [siemens/time-range]"
+	if !strings.Contains(out, want) || strings.Contains(out, "REAL → integer") {
+		t.Errorf("want %q (and no REAL conversion line) in\n%s", want, out)
+	}
+}
+
 // TestCheckSiemensTargetSummarizesStringGrowth: string results that may
 // pass TIA's 254 bytes are one summary line per program too (#1303), and
 // a STRING_TO_ number of bad text keeps its own line.
