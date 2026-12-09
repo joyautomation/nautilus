@@ -571,3 +571,30 @@ END_PROGRAM
 `
 	wantDiag(t, Check(mustParse(t, src)), SeverityError, `references unknown step "Typo"`)
 }
+
+// #1807: MAXTIME := T#1.5s supervises 1.5 s. The old literal reader ran it
+// as 5001 ms, so the flag came 3.5 s late.
+func TestStepOverrunFractionalMaxTime(t *testing.T) {
+	src := `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Ovr : BOOL; END_VAR
+SFC
+  INITIAL_STEP Idle:
+  END_STEP
+  STEP Fill (MAXTIME := T#1.5s, ERROR := Ovr):
+  END_STEP
+  TRANSITION FROM Idle TO Fill := Go;
+  END_TRANSITION
+END_SFC
+END_PROGRAM`
+	_, _, h, run := atScanner(t, src)
+	run(1000, nil)
+	run(2000, map[string]ir.Value{"Go": b(true)})
+	run(3400, map[string]ir.Value{"Go": b(false)})
+	if h.vals["Ovr"].B {
+		t.Fatal("1.4 s in Fill, MAXTIME is 1.5 s: no overrun yet")
+	}
+	run(4000, nil)
+	if !h.vals["Ovr"].B {
+		t.Fatal("2 s in Fill, MAXTIME is 1.5 s: the flag must be set")
+	}
+}

@@ -198,7 +198,9 @@ or whole, and each field write reaches the tag store as a member write.
 
 Literals cover decimals and exponents (`1.5e3`), based integers (`16#FF`,
 `2#1010`, `8#777`), typed forms (`INT#42`, `BOOL#TRUE`, `STRING#'hi'`), and
-durations (`T#5s`, `T#500ms`, `T#1h30m`). A string is `'…'` (`STRING`) or
+durations (`T#5s`, `T#500ms`, `T#1h30m`, also `T#1.5s`, `T#1_000ms` and
+`T#2000us`). A TIME counts whole milliseconds, so `naut check` refuses a
+duration finer than that (`T#1500us`, `T#1.5ms`) rather than rounding it. A string is `'…'` (`STRING`) or
 `"…"` (`WSTRING`, held as `STRING`), closed on its own line, and `$` starts
 the IEC escapes: `$'` and `$"` for quotes, `$$` for a dollar sign, `$N` (or
 `$L`) a line feed, `$R`, `$T`, `$P`, and a character code, `$hh` in `'…'` and

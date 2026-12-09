@@ -1,45 +1,33 @@
 package st
 
 import (
-	"strconv"
-	"strings"
+	"fmt"
+
+	"github.com/joyautomation/nautilus/lang/ir"
 )
 
-// ParseTimeMs converts a time literal like "5s", "100ms", "1h30m", "2d4h"
-// to milliseconds. Units scanned left-to-right; unknown units count as ms.
-// Exported so peer packages (LAD) can parse the same IEC time literal form.
-func ParseTimeMs(raw string) int {
-	raw = strings.TrimSpace(raw)
-	total := 0
-	i := 0
-	for i < len(raw) {
-		j := i
-		for j < len(raw) && (raw[j] >= '0' && raw[j] <= '9') {
-			j++
-		}
-		if j == i {
-			break
-		}
-		num, _ := strconv.Atoi(raw[i:j])
-		k := j
-		for k < len(raw) && !(raw[k] >= '0' && raw[k] <= '9') {
-			k++
-		}
-		switch strings.ToLower(raw[j:k]) {
-		case "ms":
-			total += num
-		case "s":
-			total += num * 1000
-		case "m":
-			total += num * 60000
-		case "h":
-			total += num * 3600000
-		case "d":
-			total += num * 86400000
-		default:
-			total += num
-		}
-		i = k
+// ParseTime reads a time literal's payload (what follows T#, TIME#, LT#
+// or LTIME#: "5s", "1h30m", "1.5s", "1_000ms", "2000us") into
+// milliseconds, exactly, with the reader the manifest uses
+// (ir.ParseDurationWhole, #1807). A literal finer than the millisecond a
+// TIME holds (1500us, 1.5ms) is refused, not rounded: nautilus would run a
+// different value from the one written. So is one that is not a duration
+// (5sec) or is past a TIME's range.
+func ParseTime(raw string) (int64, error) {
+	ms, err := ir.ParseDurationWhole(raw)
+	if err != nil {
+		return 0, fmt.Errorf("T#%s: %w", raw, err)
 	}
-	return total
+	return ms, nil
+}
+
+// ParseTimeMs is ParseTime for a reader with no way to report an error
+// (an SFC's PT cap): a literal ParseTime refuses reads as 0, and the ST
+// lowering refuses it where the program uses it.
+func ParseTimeMs(raw string) int {
+	ms, err := ParseTime(raw)
+	if err != nil {
+		return 0
+	}
+	return int(ms)
 }
