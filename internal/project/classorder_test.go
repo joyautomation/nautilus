@@ -1,10 +1,12 @@
 package project
 
 import (
-	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/joyautomation/nautilus/modbus"
 	"github.com/joyautomation/nautilus/opcua"
 )
 
@@ -13,12 +15,47 @@ import (
 // later assignment overrides an earlier one). Ranging the map directly
 // gave a random class per start.
 func TestTagClassesReachADriverInSortedOrder(t *testing.T) {
-	src, err := os.ReadFile("project_full.go")
-	if err != nil {
-		t.Fatal(err)
+	files := fstest.MapFS{
+		"nautilus.yaml": &fstest.MapFile{Data: []byte(`
+name: order
+tasks:
+  - program: program.st
+    scan: 50ms
+tags:
+  - { name: Temp, role: input }
+  - { name: Src__Online, role: input }
+driver:
+  type: modbus
+  manifest: modbus_manifest.yaml
+  scan-rate: 500ms
+  scan-classes: { a: 1s, b: 2s, c: 3s, d: 4s }
+  tag-classes: { a: ["Temp"], b: ["Temp"], c: ["Temp"], d: ["Temp"] }
+`)},
+		"program.st": &fstest.MapFile{Data: []byte(`PROGRAM Main
+VAR_EXTERNAL Temp : REAL; Src__Online : BOOL; END_VAR
+END_PROGRAM`)},
+		"modbus_manifest.yaml": &fstest.MapFile{Data: []byte(`sources:
+  - id: Src
+    host: 127.0.0.1
+tags:
+  - {name: Temp, source: Src, table: holding, address: 1, format: float32}
+`)},
 	}
-	if strings.Contains(string(src), "range d.TagClasses") {
-		t.Error("project_full.go ranges the tag-classes map directly: use sortedClassNames, so the order is the same every start")
+	// Temp matches all four classes' patterns; the last assignment wins, so
+	// the class it lands in is the last in sorted order, every load.
+	// (Ranging the map directly picked a random one per start.)
+	for i := 0; i < 40; i++ {
+		p, err := Load(files, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		drv, ok := p.Runtime.Driver.(*modbus.Driver)
+		if !ok {
+			t.Fatalf("driver = %T", p.Runtime.Driver)
+		}
+		if got := drv.ScanClasses()["d"]; !reflect.DeepEqual(got, []string{"Temp"}) {
+			t.Fatalf("load %d: Temp landed outside class d: %v", i, drv.ScanClasses())
+		}
 	}
 }
 
