@@ -1422,6 +1422,11 @@ func TestMqttMemberBaselineAdoptsLiveValue(t *testing.T) {
 		s, ok := v.(ir.Value)
 		return ok && s.Kind == ir.TypeStruct && fieldByName(s, "Speed").F == 1450
 	})
+	// The parent tag turns visible under d.mu, a moment before the birth's
+	// adoption (flushAdopts) lands in the writer's baseline: a write inside
+	// that gap is a real, harmless NCMD, but not what this test is about.
+	// Wait for the adoption itself, not for a fixed time (#1569).
+	waitAdopted(t, d, "W6_Pump1_Speed")
 	baselineScan(t, d)
 
 	cmd := isCommandFor("spBv1.0/G/NCMD/W6")
@@ -1447,6 +1452,23 @@ func TestMqttMemberBaselineAdoptsLiveValue(t *testing.T) {
 	if sp := memberOf(t, tm, "Speed"); sp.Value != 61.5 {
 		t.Errorf("Speed = %v, want 61.5", sp.Value)
 	}
+}
+
+// waitAdopted waits until the birth's baseline for a member output has landed
+// in the writer's view of what the site holds (Driver.remote).
+func waitAdopted(t *testing.T, d *Driver, name string) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		d.wmu.Lock()
+		_, ok := d.remote[name]
+		d.wmu.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("the birth never adopted a baseline for %q", name)
 }
 
 // fieldByName reads one field of a struct ir.Value by name.
