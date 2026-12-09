@@ -199,6 +199,12 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 			return nil, err
 		}
 	}
+	// A block that holds itself, directly or through other blocks (A holds
+	// B, B holds A), has no finite instance: refuse it by name here, not
+	// overflow the stack building one (#1568).
+	if err := fbHoldCycle(prog.FBDecls, inFile); err != nil {
+		return nil, err
+	}
 	// The FBs' structured initializers go before the FUNCTION signatures:
 	// a FUNCTION local of an FB type starts as a copy of the instance its
 	// declaration builds, which needs the FB's own initializers applied.
@@ -3050,4 +3056,56 @@ func isBitMember(name string) bool {
 		}
 	}
 	return true
+}
+
+// fbHoldCycle finds a FUNCTION_BLOCK of this file that holds an instance of
+// itself, directly or through the blocks it holds (an array of blocks
+// counts), and names the loop: "FUNCTION_BLOCK A holds itself: A -> B -> A".
+func fbHoldCycle(decls []*FunctionBlockDecl, defs map[string]*ir.FBDef) error {
+	const (
+		visiting = 1
+		done     = 2
+	)
+	state := map[*ir.FBDef]int{}
+	var path []string
+	var walk func(d *ir.FBDef) []string
+	walk = func(d *ir.FBDef) []string {
+		switch state[d] {
+		case visiting:
+			for i, n := range path {
+				if n == d.Name {
+					return append(append([]string{}, path[i:]...), d.Name)
+				}
+			}
+			return []string{d.Name, d.Name}
+		case done:
+			return nil
+		}
+		state[d] = visiting
+		path = append(path, d.Name)
+		for _, slot := range d.AllSlots() {
+			t := slot.Type
+			for t != nil && t.Kind == ir.TypeArray {
+				t = t.Elem
+			}
+			if t != nil && t.Kind == ir.TypeFB && t.FB != nil {
+				if c := walk(t.FB); c != nil {
+					return c
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		state[d] = done
+		return nil
+	}
+	for _, fd := range decls {
+		d := defs[fd.Name]
+		if d == nil {
+			continue
+		}
+		if c := walk(d); c != nil {
+			return errAt(fd.Pos, fmt.Errorf("FUNCTION_BLOCK %s holds itself (%s), so it has no finite size: hold a reference, or take the inner block out", fd.Name, strings.Join(c, " -> ")))
+		}
+	}
+	return nil
 }
