@@ -630,6 +630,9 @@ func plural(n int, word string) string {
 	if n == 1 {
 		return word
 	}
+	if strings.HasSuffix(word, "s") {
+		return word + "es" // scan class → scan classes
+	}
 	return word + "s"
 }
 
