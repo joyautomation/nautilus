@@ -250,6 +250,14 @@ func planFBDDownload(src string, wopts writer.Options, upload *l5x.File, uploadR
 	}
 	refused = append(refused, sharedBackingTags(upload, prog, rout, genR)...)
 
+	// A setting on a parameter the Add-On Instruction's own logic writes
+	// cannot hold, and would leave the plan unconfirmable (#1762 b).
+	tagTypes := map[string]string{}
+	for _, t := range scopedTags(gen) {
+		tagTypes[t.key] = t.tag.DataType
+	}
+	refused = append(refused, aoiSettingRefusals(settings, tagTypes, upload)...)
+
 	// Data: the upload's, each setting the source states over it.
 	partial, why, err := d.withData(full, upload, uploadRaw, settings)
 	if err != nil {
@@ -614,9 +622,9 @@ func fbdReadBack(before *l5x.File, beforeRaw, built []byte, d *fbdDownload) erro
 		case b == nil:
 			if _, planned := d.newTags[logicKey(a)]; !planned {
 				diffs = append(diffs, "tag "+tagName(a)+": new, not in the plan")
-			} else if st := sentTags[k]; st != nil && st.Value != nil && !valueCovers(st.Value, a.Value) {
+			} else if st := sentTags[k]; st != nil && st.Value != nil && !valueCovers(st.Value, a.Value, a.DataType, types) {
 				// A new tag starts at the partial's data, every member it states.
-				diffs = append(diffs, fmt.Sprintf("new tag %s: does not read back as the project states it (%s)", tagName(a), coverDiff(st.Value, a.Value)))
+				diffs = append(diffs, fmt.Sprintf("new tag %s: does not read back as the project states it (%s)", tagName(a), coverDiff(st.Value, a.Value, a.DataType, types)))
 			}
 			continue
 		}
@@ -1232,8 +1240,10 @@ func shellDiff(label string, a, b tagShell) []string {
 	return out
 }
 
-// valueCovers says every member want states is in got, the same.
-func valueCovers(want, got any) bool {
+// valueCovers says every member want states is in got, the same, for a
+// value of the declared type typ (as sameValueT: an LREAL compares as the
+// 64-bit float it is, a member by the type r finds for it).
+func valueCovers(want, got any, typ string, r *typeRes) bool {
 	switch x := want.(type) {
 	case map[string]any:
 		y, ok := got.(map[string]any)
@@ -1249,7 +1259,7 @@ func valueCovers(want, got any) bool {
 					}
 				}
 			}
-			if !ok || !valueCovers(v, w) {
+			if !ok || !valueCovers(v, w, r.member(typ, k), r) {
 				return false
 			}
 		}
@@ -1260,18 +1270,18 @@ func valueCovers(want, got any) bool {
 			return false
 		}
 		for i := range x {
-			if !valueCovers(x[i], y[i]) {
+			if !valueCovers(x[i], y[i], typ, r) {
 				return false
 			}
 		}
 		return true
 	}
-	return sameValue(want, got)
+	return sameValueT(want, got, typ, r)
 }
 
 // coverDiff names the members of want got does not hold: "PRE 5000 →
 // 0", the project's value first.
-func coverDiff(want, got any) string {
+func coverDiff(want, got any, typ string, r *typeRes) string {
 	x, xok := want.(map[string]any)
 	y, yok := got.(map[string]any)
 	if !xok || !yok {
@@ -1285,7 +1295,7 @@ func coverDiff(want, got any) string {
 				w = gv
 			}
 		}
-		if !valueCovers(x[k], w) {
+		if !valueCovers(x[k], w, r.member(typ, k), r) {
 			out = append(out, fmt.Sprintf("%s %s → %s", k, scalarText(x[k]), scalarText(w)))
 		}
 	}

@@ -728,6 +728,37 @@ func TestSameValueComparesAnLREALAsFloat64(t *testing.T) {
 	}
 }
 
+// A new tag's read-back (valueCovers, coverDiff) compares by the
+// declared type too: an LREAL member differing beyond float32 is not
+// covered, a REAL one is (#1762).
+func TestValueCoversComparesAnLREALAsFloat64(t *testing.T) {
+	r := newTypeRes(&l5x.File{Controller: &l5x.Controller{DataTypes: []*l5x.DataType{
+		{Name: "Pair", Members: []l5x.Member{{Name: "D", DataType: "LREAL"}, {Name: "F", DataType: "REAL"}}},
+	}}})
+	a, b := 1.0, 1.0+1e-12
+	if valueCovers(a, b, "LREAL", r) {
+		t.Error("LREAL: a difference beyond float32 is not covered")
+	}
+	if !valueCovers(a, b, "REAL", r) {
+		t.Error("REAL: a difference only beyond float32 is covered")
+	}
+	// A structure member (named in any case, the got holding more) and an
+	// array element take the declared type.
+	want := map[string]any{"d": a, "F": a}
+	if valueCovers(want, map[string]any{"D": b, "F": a, "X": int64(1)}, "Pair", r) {
+		t.Error("Pair.D (LREAL) differs beyond float32: not covered")
+	}
+	if !valueCovers(want, map[string]any{"D": a, "F": b, "X": int64(1)}, "Pair", r) {
+		t.Error("Pair.F (REAL) differs only beyond float32: covered")
+	}
+	if valueCovers([]any{a}, []any{b}, "LREAL", r) {
+		t.Error("an LREAL array element compares as float64")
+	}
+	if d := coverDiff(want, map[string]any{"D": b, "F": a}, "Pair", r); !strings.Contains(d, "d ") || strings.Contains(d, "F ") {
+		t.Errorf("coverDiff = %q, want D named and F not", d)
+	}
+}
+
 // The post-download settings check reads a member's type from the
 // declared data type: an LREAL setting differing beyond float32 is
 // reported, a REAL one is not.
