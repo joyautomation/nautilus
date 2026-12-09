@@ -19,6 +19,7 @@ const (
 	ruleArrayShape    = "logix/array-shape"    // lower bound, dimensions, BOOL×32
 	ruleArrayInit     = "logix/array-init"     // array initializer
 	ruleInit          = "logix/init"           // unreadable initial value
+	// ruleSystemTag is declared in uses.go.
 )
 
 // The Logix target's warning rules a project or a POU can switch off
@@ -72,6 +73,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
 	{ruleArrayInit, "array initializers are not in the v1 subset"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
+	{ruleSystemTag, "a program reads a nautilus runtime system tag (__SubstitutesUnacked, __Substitute_Expired, __Substitute_Fault, <input>__Substituted); a controller has none of them yet (#1808)"},
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},

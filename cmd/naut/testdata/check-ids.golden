@@ -101,6 +101,7 @@ logix/preset
 logix/reset
 logix/restart
 logix/st
+logix/system-tag
 logix/time
 logix/type
 logix/var-section

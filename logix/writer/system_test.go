@@ -158,3 +158,18 @@ func TestPairStateWarningInCheck(t *testing.T) {
 		t.Errorf("with @allow: %v", warns)
 	}
 }
+
+// A read of a runtime system tag is refused by name, at its line, in ST
+// (#1808): left alone it is a controller tag that does not exist.
+func TestRuntimeSystemTagReadIsRefusedByName(t *testing.T) {
+	for _, tag := range []string{"__SubstitutesUnacked", "__Substitute_Expired", "__Substitute_Fault", "LS_1__Substituted"} {
+		src := "PROGRAM P\nVAR\n  a : BOOL;\nEND_VAR\na := NOT " + tag + ";\nEND_PROGRAM\n"
+		diags, _, err := CheckProgramWarnings("P.st", src)
+		if err != nil || len(diags) != 1 || diags[0].Rule != ruleSystemTag || diags[0].Line != 5 ||
+			!strings.Contains(diags[0].Message, tag+" is a nautilus runtime system tag") ||
+			!strings.Contains(diags[0].Message, "Logix target does not provide it yet (#1808)") {
+			t.Errorf("%s: %v %v", tag, err, diags)
+		}
+	}
+
+}
