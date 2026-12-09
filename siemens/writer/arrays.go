@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -495,6 +496,10 @@ func (pw *progWriter) inBounds(ix st.Expression, d arrayDim) bool {
 // called a FUNCTION that writes a tag, left in place.
 type liftScope struct {
 	read, impure bool
+	// cond: the expression being lifted is evaluated only on some runs of
+	// the statement (the right side of AND, OR, XOR): nothing is hoisted
+	// out of it (nested.go).
+	cond bool
 }
 
 // needsLift reports whether lift would write anything ahead of e: an
@@ -520,7 +525,7 @@ func (pw *progWriter) needsLift(e st.Expression) bool {
 			}
 		}
 	})
-	return found
+	return found || pw.tooDeep(e)
 }
 
 // lift writes, ahead of the statement being written, what e needs done
@@ -566,7 +571,13 @@ func (pw *progWriter) lift(b *strings.Builder, e st.Expression, in string, at in
 		if !ok {
 			return nil, false
 		}
+		wasCond := sc.cond
+		switch strings.ToUpper(x.Op) {
+		case "AND", "OR", "XOR", "&":
+			sc.cond = true
+		}
 		r, ok := pw.lift(b, x.Right, in, at, sc)
+		sc.cond = wasCond
 		if !ok {
 			return nil, false
 		}
@@ -705,7 +716,12 @@ func (pw *progWriter) liftCall(b *strings.Builder, x *st.CallExpr, in string, at
 		}
 	}
 	if p == nil {
-		return &out, true
+		return pw.hoistNested(b, &out, in, at, sc)
+	}
+	// Its arguments too deep for TIA go ahead of it into temps (what
+	// they read and call is checked as for any call's).
+	if _, ok := pw.hoistNested(b, &out, in, at, sc); !ok {
+		return nil, false
 	}
 	impure := pw.w.fcImpure(p)
 	if !pw.w.canFault(p) {
@@ -1232,6 +1248,10 @@ func (pw *progWriter) liftStmt(b *strings.Builder, s st.Statement, d int) st.Sta
 		return &st.WhileStmt{Condition: &st.BoolLit{Value: true, Pos: s.Pos}, Body: body, Pos: s.Pos}
 	case *st.RepeatStmt:
 		if pw.needsLift(s.Condition) {
+			if pw.tooDeep(s.Condition) {
+				pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in a REPEAT's UNTIL", "compute the condition into a variable at the end of the body")
+				return nil
+			}
 			pw.gap("siemens/array", at, gapOther, "an array index or a FUNCTION that can fault in a REPEAT's UNTIL", "compute the condition into a variable at the end of the body")
 			return nil
 		}
@@ -1279,6 +1299,10 @@ func (pw *progWriter) liftCallStmt(b *strings.Builder, s *st.CallStmt, d int, sc
 	if p == nil && !timerOrCounter {
 		for _, o := range c.OutputBindings {
 			if pw.needsLift(o.Target) {
+				if pw.tooDeep(o.Target) {
+					pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in an output bound with => to "+c.Name, "compute the index into a variable first, or assign it from the instance after the call")
+					return nil
+				}
 				pw.gap("siemens/array", at, gapOther, "an array element bound with => to "+c.Name, "assign it from the instance after the call")
 				return nil
 			}
@@ -1299,6 +1323,10 @@ func (pw *progWriter) liftCallStmt(b *strings.Builder, s *st.CallStmt, d int, sc
 		pins := p.pins()
 		for _, a := range c.NamedArgs {
 			if pn, ok := pins[strings.ToUpper(a.Name)]; ok && pn.kind == "VAR_IN_OUT" && pw.needsLift(a.Value) {
+				if pw.tooDeep(a.Value) {
+					pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in what is bound to the in-out "+pn.name+" of "+p.what(), "compute the index into a variable first and bind the element by it")
+					return nil
+				}
 				pw.gap("siemens/array", at, gapOther, "an array element bound to the in-out "+pn.name+" of "+p.what(), "nautilus reads the index before and after the call; bind a variable")
 				return nil
 			}
@@ -1316,6 +1344,10 @@ func (pw *progWriter) liftCallStmt(b *strings.Builder, s *st.CallStmt, d int, sc
 		return &st.CallStmt{Call: &out, Pos: s.Pos}
 	}
 	if p == nil {
+		if slices.ContainsFunc(c.NamedArgs[1:], func(a st.NamedArg) bool { return pw.tooDeep(a.Value) }) {
+			pw.gap("siemens/call", at, gapOther, "calls nested more than 7 deep in an input of "+c.Name+" after its first", "nautilus copies the inputs before it into the instance first; compute the inner call into a variable before the call")
+			return nil
+		}
 		pw.gap("siemens/array", at, gapOther, "an array index or a FUNCTION that can fault in an input of "+c.Name+" after its first", "nautilus copies the inputs before it into the instance first; compute it into a variable before the call")
 		return nil
 	}

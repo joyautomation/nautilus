@@ -501,10 +501,12 @@ func TestWarningsPointAtTheDiagramLine(t *testing.T) {
 	}
 }
 
-// TestReviewFixes: a long bitwise chain types in linear time; a REAL
-// division's INT operand inside a wide comparison converts once; a bit
-// string compared with an integer compares 64-bit values, as nautilus
-// does; MIN/MAX/LIMIT of bit strings are a gap.
+// TestReviewFixes: a long bitwise chain types in linear time, and is
+// written converted once each way, so it stays inside TIA's 7 nested
+// calls at any length (#1374), with its grouping kept; a REAL division's
+// INT operand inside a wide comparison converts once; a bit string
+// compared with an integer compares 64-bit values, as nautilus does;
+// MIN/MAX/LIMIT of bit strings are a gap.
 func TestReviewFixes(t *testing.T) {
 	chain := "a" + strings.Repeat(" AND b", 40)
 	start := time.Now()
@@ -512,7 +514,10 @@ func TestReviewFixes(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("a chain of 41 ANDs took %s", d)
 	}
-	wantLines(t, scl, "WORD_TO_INT(INT_TO_WORD(WORD_TO_INT(")
+	wantLines(t, scl, "#a := WORD_TO_INT(INT_TO_WORD(#a)"+strings.Repeat(" AND INT_TO_WORD(#b)", 40)+");")
+	scl, _ = write(t, "PROGRAM P\nVAR a, b : INT; END_VAR\na := (a OR b) AND (b XOR a);\nb := a AND 255 OR b XOR a;\nEND_PROGRAM\n")
+	wantLines(t, scl, "#a := WORD_TO_INT((INT_TO_WORD(#a) OR INT_TO_WORD(#b)) AND (INT_TO_WORD(#b) XOR INT_TO_WORD(#a)));",
+		"#b := WORD_TO_INT(INT_TO_WORD(#a) AND WORD#16#FF OR INT_TO_WORD(#b) XOR INT_TO_WORD(#a));")
 
 	scl, _ = write(t, "PROGRAM P\nVAR a, b : INT; r : REAL; w : WORD; q : BOOL; END_VAR\nq := (a + b) > r / a;\nq := a = w;\nEND_PROGRAM\n")
 	wantLines(t, scl, `B := INT_TO_REAL(#a))`, "#q := INT_TO_LINT(#a) = UINT_TO_LINT(WORD_TO_UINT(#w));")

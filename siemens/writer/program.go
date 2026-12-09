@@ -229,6 +229,7 @@ func (pw *progWriter) block(header, footer string, vbs []st.VarBlock, stmts []st
 	if pw.kind == kindFC {
 		pw.emit(&body, 0, "\t%s;\n", pw.fcReturn())
 	}
+	pw.gateDepth(body.String(), pw.lines)
 	consts := append(append(pw.consts, pw.globalConsts()...), pw.enumConsts()...)
 	if len(w.diags) > before {
 		return false

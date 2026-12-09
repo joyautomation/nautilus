@@ -91,7 +91,8 @@ func (pw *progWriter) bitwise(e *st.BinaryExpr, op string, parent int) string {
 		wide := pw.wide
 		pw.wide = false
 		bits := bitsFor(t)
-		s := pw.asBits(e.Left, t, bits) + " " + op + " " + pw.asBits(e.Right, t, bits)
+		p := precedence[op]
+		s := pw.asBits(e.Left, t, bits, p) + " " + op + " " + pw.asBits(e.Right, t, bits, p+1)
 		pw.wide = wide
 		if t != bits {
 			return pw.widen(t, bits+"_TO_"+t+"("+s+")")
@@ -118,10 +119,23 @@ func (pw *progWriter) bitwise(e *st.BinaryExpr, op string, parent int) string {
 }
 
 // asBits prints an operand of type t (or an integer literal t holds) as
-// the bit string bits of t's width.
-func (pw *progWriter) asBits(e st.Expression, t, bits string) string {
+// the bit string bits of t's width. An operand that is itself AND, OR or
+// XOR at t's width stays in bits (#1374): a chain is converted once each
+// way, two calls deep at any length, not two calls per operator (TIA
+// takes 7). The bits are the same: each operator acts on t's width.
+func (pw *progWriter) asBits(e st.Expression, t, bits string, parent int) string {
 	if n, ok := litInt(e); ok {
 		return bitsLit(n, bits)
+	}
+	if b, ok := e.(*st.BinaryExpr); ok && t != bits {
+		op := strings.ToUpper(b.Op)
+		if op == "&" {
+			op = "AND"
+		}
+		if bt, ok := pw.sameWidth(b); ok && bt == t && (op == "AND" || op == "OR" || op == "XOR") {
+			p := precedence[op]
+			return paren(pw.asBits(b.Left, t, bits, p)+" "+op+" "+pw.asBits(b.Right, t, bits, p+1), p, parent)
+		}
 	}
 	s := pw.expr(e, precedence["AND"]+1)
 	if t == bits {
