@@ -585,3 +585,14 @@ func TestRuntimeSystemTagReadIsRefusedByName(t *testing.T) {
 		t.Errorf("declared: %v", diags)
 	}
 }
+
+// A manifest tag a user named with the suffix is theirs, not the runtime's.
+func TestManifestTagWithSystemSuffixIsNotRefused(t *testing.T) {
+	src := "PROGRAM P\nVAR a : BOOL; END_VAR\na := Pump__Substituted;\nEND_PROGRAM\n"
+	in := Input{Globals: []Global{{Name: "Pump__Substituted", Type: "BOOL"}}, Programs: []Program{{Path: "p.st", Source: src}}}
+	for _, d := range func() []Diag { _, d, _ := Write(in); return d }() {
+		if strings.Contains(d.Message, "system tag") {
+			t.Errorf("refused a user tag: %v", d)
+		}
+	}
+}
