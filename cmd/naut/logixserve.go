@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -402,6 +403,18 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
+			// With audit.path in the manifest, the download leaves an
+			// intent in the project's journal right before anything
+			// changes the controller, then how it ended (#1795). Opened
+			// first, so a journal that refuses it costs nothing.
+			rec, err := serveDownloadAudit(dir, fresh, client, do)
+			if err != nil {
+				return &deploy.Report{}, err
+			}
+			// Whatever happens below, the intent is resolved (unknown
+			// when nothing else said how it ended).
+			code := 1
+			defer func() { rec.Close(code) }()
 			// The held session is online with the project the download
 			// replaces: let go of it first.
 			if sess != nil {
@@ -418,13 +431,6 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				logf("warning: %s [%s]", w, writer.LocalModuleRule)
 			}
 			o := downloadOptions(dopts, fresh, deploy.Download, do)
-			// With audit.path in the manifest, the download leaves an
-			// intent in the project's journal right before anything
-			// changes the controller, then how it ended (#1795).
-			rec, err := serveDownloadAudit(dir, fresh, client, do)
-			if err != nil {
-				return &deploy.Report{}, err
-			}
 			if rec != nil {
 				o.BeforeDownload = func(rep *deploy.Report) (string, error) {
 					rec.fromReport(rep)
@@ -433,7 +439,7 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			rep, err := deploy.Run(ctx, src, o)
 			rec.deployOutcome(rep, err)
-			rec.Close(exitOf(err))
+			code = exitOf(err)
 			if err != nil {
 				return rep, err
 			}
@@ -507,8 +513,10 @@ func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, 
 	rec.keepSecret(client.Token)
 	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
 	rec.keepSecret(os.Getenv("NAUTILUS_TOKEN"))
+	rec.source = audit.SourceIDE
 	rec.setTarget(fresh.target.Controller)
-	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": do.Confirm, "plan": do.Plan,
+	// confirm and plan are the request's own words: capped.
+	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": capText(do.Confirm, 200), "plan": capText(do.Plan, 200),
 		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
 		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
 		"agent": agentURL(client.BaseURL)})

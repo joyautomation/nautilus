@@ -76,6 +76,9 @@ type downloadAudit struct {
 	// action is the intent's action (actionLogixDownload, or
 	// actionLogixMode); its resolution's is resolvedAction[action].
 	action string
+	// source is the entries' audit source: audit.SourceCLI, or
+	// audit.SourceIDE for a download from the editor through serve.
+	source string
 	// secrets are values never written (the logixd token).
 	secrets []string
 	dir     string // the journal's directory, absolute
@@ -135,7 +138,7 @@ func openWriteAudit(cfg *project.AuditConfig, command, action, what string, gete
 	if p := pipelineIdentity(getenv); p != "" {
 		fields["pipeline"] = p
 	}
-	a := &downloadAudit{record: func(e audit.Entry) (audit.Entry, error) { return recordIn(abs, e) }, action: action, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
+	a := &downloadAudit{record: func(e audit.Entry) (audit.Entry, error) { return recordIn(abs, e) }, action: action, source: audit.SourceCLI, dir: abs, user: "os:" + who, fields: fields, stderr: stderr}
 	if downloadAuditOpened != nil {
 		downloadAuditOpened(a)
 	}
@@ -296,7 +299,7 @@ func (a *downloadAudit) entry(action, result string, extra map[string]any) audit
 		d[k] = v
 	}
 	d = a.scrubAll(d).(map[string]any)
-	return audit.Entry{User: a.user, Source: audit.SourceCLI, Action: action, Target: a.scrub(a.target), Result: result, Detail: d}
+	return audit.Entry{User: a.user, Source: a.source, Action: action, Target: a.scrub(a.target), Result: result, Detail: d}
 }
 
 // Intent records the download about to be sent, durable before it is:
@@ -355,7 +358,7 @@ func (a *downloadAudit) Close(code int) {
 	}
 	if !a.done {
 		if a.intent != "" {
-			a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": fmt.Sprintf("the command ended (exit %d) without saying how the download ended", code)})
+			a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": fmt.Sprintf("the command ended (exit %d) without saying how the %s ended", code, a.action)})
 		} else {
 			a.Refused(fmt.Sprintf("the command ended (exit %d) before anything was sent", code))
 		}

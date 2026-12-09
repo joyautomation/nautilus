@@ -74,8 +74,9 @@ type DownloadOptions struct {
 	// the token of the plan they read (deploy.Options).
 	Confirm, Plan string
 	// Caller is who the request acts as, in the journal's words
-	// ("anonymous", "token", "token:<name>"; server.PrincipalOf), and
-	// From its remote address: for the download's audit entry (#1795).
+	// (server.PrincipalOf: "anonymous", "token", "token:<name>",
+	// "user:<name>" or "oidc:<name>"), and From its remote address: for
+	// the download's audit entry (#1795). Both name; neither authorizes.
 	Caller, From string
 }
 

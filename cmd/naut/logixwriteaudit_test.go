@@ -105,18 +105,30 @@ func TestLogixModeChangeIsAudited(t *testing.T) {
 // SDK said no, unknown when the call never settled (#1759).
 func TestLogixModeChangeAuditOutcomes(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	refused := map[string]any{"kind": "operation_failed", "fatal": false, "message": "the keyswitch is in RUN"}
 	for _, c := range []struct {
 		name            string
 		answer          map[string]any
+		moves           bool // the controller changes mode before the agent answers the error
 		result, outcome string
 	}{
-		{"refused", map[string]any{"kind": "operation_failed", "fatal": false, "message": "the keyswitch is in RUN"}, audit.ResultRefused, outcomeRefused},
-		{"unsettled", map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "LdSdkService is not running"}, audit.ResultUnknown, outcomeUnknown},
+		{"refused", refused, false, audit.ResultRefused, outcomeRefused},
+		{"unsettled", map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "LdSdkService is not running"}, false, audit.ResultUnknown, outcomeUnknown},
+		// logixd changes the mode, then reads it back: a read-back that
+		// fails is a settled error after a change (Fable on #1795).
+		{"changed, then an error", refused, true, audit.ResultUnknown, outcomeUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, agent, stop := newFakeLogixd(t)
 			defer stop()
 			f.mode, f.modeSetFails = "Run", c.answer
+			if c.moves {
+				f.hook = func(r *http.Request) {
+					if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/mode") {
+						f.mode = "Program"
+					}
+				}
+			}
 			dir := modeProject(t, agent, auditPathLine)
 			out, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir)
 			if code != 1 {
@@ -221,7 +233,9 @@ func TestLogixServeDownloadIsAudited(t *testing.T) {
 	}
 	intent, _ := wantIntentAndOutcome(t, journalOf(t, journal), audit.ResultOK, outcomeVerified)
 	for _, e := range journalOf(t, journal) {
-		wantWho(t, e, "naut logix serve (editor download)")
+		if !strings.HasPrefix(e.User, "os:") || e.Source != audit.SourceIDE || e.Detail["command"] != "naut logix serve (editor download)" {
+			t.Errorf("who: user %q source %q detail %v", e.User, e.Source, e.Detail)
+		}
 		if e.Target != "Line" || e.Detail["caller"] != "token:editor" || e.Detail["from"] != "192.0.2.7:51234" ||
 			e.Detail["confirm"] != "Line" || e.Detail["agent"] != url || !strings.HasPrefix(e.Detail["confirmedIn"].(string), "editor") {
 			t.Errorf("entry fields: target %q detail %v", e.Target, e.Detail)
@@ -236,6 +250,34 @@ func TestLogixServeDownloadIsAudited(t *testing.T) {
 	}
 	verifies(t, journal)
 
+	t.Run("a request's own words are capped", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.controllerL5X, f.mode = emptyLine, "Run"
+		dir := modeProject(t, url, auditPathLine)
+		p, err := loadLogixProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		long := strings.Repeat("x", 5000)
+		captureStderr(t, func() int {
+			plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+			defer release()
+			_, _ = plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: long, Plan: long}, func(string) {})
+			return 0
+		})
+		es := journalOf(t, filepath.Join(dir, "journal"))
+		if len(es) == 0 {
+			t.Fatal("no entry for a refused download")
+		}
+		for _, e := range es {
+			for _, k := range []string{"confirm", "plan"} {
+				if v, _ := e.Detail[k].(string); len(v) > 210 {
+					t.Errorf("%s is %d bytes in the journal", k, len(v))
+				}
+			}
+		}
+	})
 	t.Run("a journal that cannot be opened", func(t *testing.T) {
 		f, url, stop := newFakeLogixd(t)
 		defer stop()

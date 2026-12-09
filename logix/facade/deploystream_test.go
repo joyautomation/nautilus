@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/server"
 )
 
 // postDeploy sends POST /api/logix/deploy and returns the status and every
@@ -628,5 +629,43 @@ func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
 		if code, msg := deployError(c.err); code != c.code || msg == "" {
 			t.Errorf("%T: %d %q, want %d", c.err, code, msg, c.code)
 		}
+	}
+}
+
+// The caller a download names for its audit entry is the server's
+// principal for the credential presented, not a fixed word (#1795).
+func TestDeployStreamDownloadNamesTheCaller(t *testing.T) {
+	var gotCaller string
+	plane := &ProgramPlane{
+		Source: ladderA, CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Plan: testPlan,
+		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, nil },
+		Download: func(_ context.Context, _ string, o DownloadOptions, _ func(string)) (*deploy.Report, error) {
+			gotCaller = o.Caller
+			return &deploy.Report{Applied: deploy.Download, Verified: true}, nil
+		},
+	}
+	port, _ := startController(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, Program: plane, Server: server.Options{AuthToken: "s3cret-1795-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go f.Run(ctx)
+	api := httptest.NewServer(f.Handler())
+	t.Cleanup(api.Close)
+	raw, _ := json.Marshal(map[string]any{"mode": "download", "source": ladderB, "confirm": "DemoLine", "plan": "0123456789abcdef"})
+	req, _ := http.NewRequest(http.MethodPost, api.URL+"/api/logix/deploy", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer s3cret-1795-token")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := new(bytes.Buffer)
+	_, _ = body.ReadFrom(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || gotCaller != "token" {
+		t.Fatalf("status %d, caller %q, want token:\n%s", res.StatusCode, gotCaller, body)
 	}
 }

@@ -1201,9 +1201,17 @@ func runLogixMode(args []string) (code int) {
 			rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000)})
 			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the controller at %s may have changed to %s, or be changing.\n"+
 				"Read its mode before anything else: `naut logix mode --comm-path ...` changes nothing.\n", *commPath, want)
-		} else {
-			// The agent answered: the SDK refused the change.
+		} else if now, rerr := s.Mode(ctx); rerr == nil && now == mode {
+			// The agent answered, and the controller is still in the
+			// mode it was in: the SDK refused the change.
 			rec.Refused(err.Error())
+		} else {
+			// logixd changes the mode and then reads it back in one
+			// call: an error from the read-back may follow a change.
+			// Still in doubt unless the controller says it did not move.
+			rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000), "modeNow": string(now)})
+			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the agent answered with an error, but the controller at %s is no longer in %s (or its mode cannot be read).\n"+
+				"Read its mode before anything else: `naut logix mode --comm-path ...` changes nothing.\n", *commPath, mode)
 		}
 		return code
 	}
