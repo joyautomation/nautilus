@@ -17,7 +17,7 @@ import (
 const docsUsage = `naut docs — documents rendered from the project's files (#1705 part 5)
 
 Usage:
-  naut docs [--project dir] [-m manifest] [-o dir] io|spec|all
+  naut docs [--project dir] [-m manifest] [-o dir] [--format md|html] io|spec|fat|all
 
   io     the I/O list: modules and signals (io.yaml, plant.yaml)
   spec   the functional specification: the plant, then each requirement
@@ -27,8 +27,12 @@ Usage:
          a sign-off page
   all    all three
 
-Markdown, to stdout, or with -o one file per document in that directory
-(io-list.md, functional-spec.md, fat-procedure.md). The output holds no date or run
+Markdown (the default), to stdout, or with -o one file per document in that
+directory (io-list.md, functional-spec.md, fat-procedure.md). --format html
+makes one self-contained printable page per document instead (io-list.html,
+functional-spec.html, fat-procedure.html): no script, no external file. Open
+it in a browser and print to PDF; paper size and margins come from the
+printer dialog. The output holds no date or run
 state: the same files give the same bytes. A source the project does not
 have (no io-list:, no requirements:) leaves its section saying so. Nothing
 here is a source: edit the project's files and render again, and do not
@@ -47,7 +51,12 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 	dir := fs_.String("project", ".", "the project directory")
 	manifest := fs_.String("m", "", manifestFlagUsage)
 	out := fs_.String("o", "", "write one file per document into this directory (default: stdout)")
+	format := fs_.String("format", "md", "md or html")
 	if err := fs_.Parse(args); err != nil {
+		return 2
+	}
+	if *format != "md" && *format != "html" {
+		fmt.Fprintf(stderr, "naut docs: unknown format %q (md or html)\n", *format)
 		return 2
 	}
 	if fs_.NArg() != 1 {
@@ -66,14 +75,33 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 	}
 	type doc struct{ file, text string }
 	var ds []doc
+	add := func(base string, md func(docs.Project) string, html func(docs.Project) (string, error)) bool {
+		if *format == "md" {
+			ds = append(ds, doc{base + ".md", md(p)})
+			return true
+		}
+		text, err := html(p)
+		if err != nil {
+			fmt.Fprintf(stderr, "naut docs: %v\n", err)
+			return false
+		}
+		ds = append(ds, doc{base + ".html", text})
+		return true
+	}
 	if which == "io" || which == "all" {
-		ds = append(ds, doc{"io-list.md", docs.IOList(p)})
+		if !add("io-list", docs.IOList, docs.IOListHTML) {
+			return 1
+		}
 	}
 	if which == "spec" || which == "all" {
-		ds = append(ds, doc{"functional-spec.md", docs.Spec(p)})
+		if !add("functional-spec", docs.Spec, docs.SpecHTML) {
+			return 1
+		}
 	}
 	if which == "fat" || which == "all" {
-		ds = append(ds, doc{"fat-procedure.md", docs.FAT(p)})
+		if !add("fat-procedure", docs.FAT, docs.FATHTML) {
+			return 1
+		}
 	}
 	for i, d := range ds {
 		if *out == "" {

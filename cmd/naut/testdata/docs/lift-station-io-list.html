@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I/O list: lift-station</title>
+<style>
+*{box-sizing:border-box}
+body{font:11pt/1.4 Georgia,"Times New Roman",serif;color:#000;background:#fff;margin:0 auto;max-width:190mm;padding:12mm 8mm}
+h1{font-size:18pt;margin:0 0 4mm}
+h2{font-size:14pt;margin:8mm 0 3mm;border-bottom:1px solid #000}
+h3{font-size:12pt;margin:6mm 0 2mm}
+h4{font-size:11pt;margin:5mm 0 2mm}
+h2,h3,h4{break-after:avoid;page-break-after:avoid}
+h2.page{break-before:page;page-break-before:always}
+p{margin:0 0 3mm}
+p.text,td,th{white-space:pre-line}
+p.meta{font-style:italic}
+p.test{font-weight:700;margin-bottom:1mm;break-after:avoid;page-break-after:avoid}
+p.notcovered{font-weight:700}
+ul{margin:0 0 3mm;padding-left:6mm}
+table{border-collapse:collapse;width:100%;margin:0 0 4mm;font-size:9.5pt}
+table.wide{font-size:8.5pt}
+th,td{border:1px solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#fff;font-weight:700;border-bottom:2px solid #000}
+thead{display:table-header-group}
+tr{break-inside:avoid;page-break-inside:avoid}
+td.w{height:11mm}
+table.steps th:nth-last-child(3),table.steps td.w:nth-last-child(3){width:30mm}
+table.steps th:nth-last-child(2),table.steps td.w:nth-last-child(2){width:18mm}
+table.steps th:nth-last-child(1),table.steps td.w:nth-last-child(1){width:22mm}
+table.wide th:nth-last-child(3),table.wide td.w:nth-last-child(3){width:26mm}
+table.wide th:nth-last-child(2),table.wide td.w:nth-last-child(2){width:16mm}
+table.wide th:nth-last-child(1),table.wide td.w:nth-last-child(1){width:20mm}
+table.result td.w{height:16mm}
+table.sign td{height:22mm}
+.runhead{display:none}
+@page{margin:20mm 12mm 16mm}
+@media print{
+body{max-width:none;padding:0;font-size:10.5pt}
+.runhead{display:block;position:fixed;top:-14mm;left:0;right:0;font-size:9pt;border-bottom:1px solid #000;padding-bottom:1mm}
+.runhead span+span{float:right}
+}
+</style></head><body>
+<div class="runhead"><span>I/O list</span><span>lift-station</span></div>
+<h1>I/O list: lift-station</h1>
+<h2>Modules</h2>
+<table><thead><tr><th>Module</th><th>Driver</th><th>Connection</th><th>Channels</th><th>Description</th></tr></thead><tbody>
+<tr><td>RIO</td><td>modbus</td><td>endpoint 192.168.20.20, unit-id 3</td><td>8 DI, 2 AI</td><td>Wet-well remote I/O</td></tr>
+<tr><td>P101</td><td>modbus</td><td>endpoint 192.168.20.11, unit-id 1</td><td></td><td>P-101 VFD</td></tr>
+<tr><td>P102</td><td>modbus</td><td>endpoint 192.168.20.12, unit-id 2</td><td></td><td>P-102 VFD</td></tr>
+</tbody></table>
+<h2>Signals</h2>
+<table class="wide"><thead><tr><th>Signal</th><th>Tag</th><th>Area</th><th>Address</th><th>Kind</th><th>Type</th><th>Range</th><th>Unit</th><th>Fail state</th><th>Instrument</th><th>Description</th></tr></thead><tbody>
+<tr><td>WetWell.Level</td><td>LIT101_Level</td><td>Station</td><td>RIO.AI0</td><td>AI</td><td></td><td>0 to 100</td><td>%</td><td></td><td>LIT-101</td><td>Wet-well level (LIT-101)</td></tr>
+<tr><td>WetWell.Flow</td><td>FIT101_Flow</td><td>Station</td><td>RIO.AI1</td><td>AI</td><td></td><td>0 to 1000</td><td>gpm</td><td></td><td>FIT-101</td><td>Discharge flow (FIT-101)</td></tr>
+<tr><td>WetWell.HiHi</td><td>LSHH101</td><td>Station</td><td>RIO.DI0</td><td>DI</td><td></td><td></td><td></td><td></td><td>LSHH-101</td><td>High-high float (LSHH-101)</td></tr>
+<tr><td>WetWell.LoLo</td><td>LSLL101</td><td>Station</td><td>RIO.DI1</td><td>DI</td><td></td><td></td><td></td><td></td><td>LSLL-101</td><td>Low-low float (LSLL-101)</td></tr>
+<tr><td>P101.SealFail</td><td>P101_SealFail</td><td>Station</td><td>RIO.DI2</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-101 seal-leak probe</td></tr>
+<tr><td>P101.OverTemp</td><td>P101_OverTemp</td><td>Station</td><td>RIO.DI3</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-101 motor over-temperature</td></tr>
+<tr><td>P102.SealFail</td><td>P102_SealFail</td><td>Station</td><td>RIO.DI4</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-102 seal-leak probe</td></tr>
+<tr><td>P102.OverTemp</td><td>P102_OverTemp</td><td>Station</td><td>RIO.DI5</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-102 motor over-temperature</td></tr>
+<tr><td>(spare)</td><td></td><td></td><td>RIO.DI6</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>(spare)</td><td></td><td></td><td>RIO.DI7</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>P101.Running</td><td>P101_Running</td><td>Station</td><td>P101</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-101 VFD running feedback</td></tr>
+<tr><td>P101.VfdFault</td><td>P101_VfdFault</td><td>Station</td><td>P101</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-101 VFD fault</td></tr>
+<tr><td>P101.SpeedHz</td><td>P101_SpeedHz</td><td>Station</td><td>P101</td><td>AI</td><td></td><td></td><td>Hz</td><td></td><td></td><td>P-101 VFD speed feedback</td></tr>
+<tr><td>P101.Amps</td><td>P101_Amps</td><td>Station</td><td>P101</td><td>AI</td><td></td><td></td><td>A</td><td></td><td></td><td>P-101 motor current</td></tr>
+<tr><td>P101.RunCmd</td><td>P101_RunCmd</td><td>Station</td><td>P101</td><td>DO</td><td></td><td></td><td></td><td></td><td></td><td>P-101 run command</td></tr>
+<tr><td>P101.SpeedCmd</td><td>P101_SpeedCmd</td><td>Station</td><td>P101</td><td>AO</td><td></td><td></td><td>Hz</td><td></td><td></td><td>P-101 speed command</td></tr>
+<tr><td>P102.Running</td><td>P102_Running</td><td>Station</td><td>P102</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-102 VFD running feedback</td></tr>
+<tr><td>P102.VfdFault</td><td>P102_VfdFault</td><td>Station</td><td>P102</td><td>DI</td><td></td><td></td><td></td><td></td><td></td><td>P-102 VFD fault</td></tr>
+<tr><td>P102.SpeedHz</td><td>P102_SpeedHz</td><td>Station</td><td>P102</td><td>AI</td><td></td><td></td><td>Hz</td><td></td><td></td><td>P-102 VFD speed feedback</td></tr>
+<tr><td>P102.Amps</td><td>P102_Amps</td><td>Station</td><td>P102</td><td>AI</td><td></td><td></td><td>A</td><td></td><td></td><td>P-102 motor current</td></tr>
+<tr><td>P102.RunCmd</td><td>P102_RunCmd</td><td>Station</td><td>P102</td><td>DO</td><td></td><td></td><td></td><td></td><td></td><td>P-102 run command</td></tr>
+<tr><td>P102.SpeedCmd</td><td>P102_SpeedCmd</td><td>Station</td><td>P102</td><td>AO</td><td></td><td></td><td>Hz</td><td></td><td></td><td>P-102 speed command</td></tr>
+</tbody></table>
+<p>22 signals, 2 of them spare.</p>
+</body></html>

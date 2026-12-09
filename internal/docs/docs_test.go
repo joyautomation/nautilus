@@ -131,3 +131,57 @@ func TestFATWithNothing(t *testing.T) {
 		t.Error("no sign-off page")
 	}
 }
+
+// Every value in a page is project-file text: markup in it prints as text.
+func TestHTMLEscapesEveryValue(t *testing.T) {
+	const evil = `<script>alert("x")</script>`
+	p := Project{Name: evil, Reqs: fatReqs(t),
+		IOList:        &iolist.File{Signals: []iolist.Signal{{Signal: "A.B", Tag: evil, At: evil, Desc: evil, Module: -1, Channel: -1}}},
+		Tags:          []Tag{{Name: "L", Desc: evil}},
+		Tests:         []Test{{Name: "R1.1 " + evil, Steps: []Step{{Do: []string{evil}, Expect: []string{evil}}}}},
+		Checkout:      []Point{{ID: evil, Tag: evil}},
+		CheckoutTitle: evil}
+	for name, f := range map[string]func(Project) (string, error){"io": IOListHTML, "spec": SpecHTML, "fat": FATHTML} {
+		got, err := f(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got, "<script") {
+			t.Errorf("%s: unescaped markup:\n%s", name, got)
+		}
+		if !strings.Contains(got, "&lt;script&gt;") {
+			t.Errorf("%s: the value is not shown as text", name)
+		}
+	}
+}
+
+// The page is for paper: rows keep together, the write-in columns are wide
+// and blank, the sign-off starts a page, the running head names document and
+// project, and nothing is fetched or run.
+func TestHTMLIsPrintReady(t *testing.T) {
+	p := Project{Name: "Plant A", Reqs: fatReqs(t),
+		Tests:    []Test{{Name: "R1.1 starts", Steps: []Step{{Do: []string{"set L to 65"}, Expect: []string{"Run is true"}}}}},
+		Checkout: []Point{{ID: "DI1", Tag: "Lsh"}}}
+	got, err := FATHTML(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"tr{break-inside:avoid", "@page{", "@media print{", "h2.page{break-before:page",
+		"td.w{height:11mm}", `<div class="runhead"><span>FAT procedure</span><span>Plant A</span></div>`,
+		`<td>set L to 65</td><td>Run is true</td><td class="w"></td><td class="w"></td><td class="w"></td>`,
+		`<h2 class="page">Sign-off</h2>`, "<td>Tested by</td>", "NOT COVERED",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, bad := range []string{"<script", "http://", "https://", "@import", "url(", "<link", "<img"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("page loads or runs something: %q", bad)
+		}
+	}
+	if again, _ := FATHTML(p); again != got {
+		t.Error("two renders differ")
+	}
+}

@@ -269,3 +269,35 @@ func TestDocsFATWordsPlantAndSubstitutes(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
+
+// The printable pages are goldens too, and hold nothing external or active.
+func TestDocsHTMLLiftStationGolden(t *testing.T) {
+	for name, args := range map[string][]string{
+		"lift-station-io-list.html":         {"--project", "../../examples/lift-station", "-m", "field.yaml", "--format", "html", "io"},
+		"lift-station-functional-spec.html": {"--project", "../../examples/lift-station", "--format", "html", "spec"},
+		"lift-station-fat-procedure.html":   {"--project", "../../examples/lift-station", "--format", "html", "fat"},
+	} {
+		got := renderDocs(t, args...)
+		golden(t, name, got)
+		for _, bad := range []string{"<script", "http://", "https://", "@import", "url(", "<link", "<img"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s loads or runs something: %q", name, bad)
+			}
+		}
+	}
+}
+
+// -o writes the three .html files, and a bad format is refused.
+func TestDocsHTMLWritesFilesAndRefusesUnknownFormat(t *testing.T) {
+	dir := t.TempDir()
+	renderDocs(t, "--project", "../../examples/lift-station", "--format", "html", "-o", dir, "all")
+	for _, f := range []string{"io-list.html", "functional-spec.html", "fat-procedure.html"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s not written: %v", f, err)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := docsMain([]string{"--format", "pdf", "io"}, &out, &errb); code != 2 {
+		t.Errorf("--format pdf: exit %d, want 2", code)
+	}
+}
