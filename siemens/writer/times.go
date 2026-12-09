@@ -96,7 +96,7 @@ func (pw *progWriter) timeStore(v st.Expression, tt string, line int) string {
 		if s == "" {
 			return ""
 		}
-		if tt == "LTIME" && (hasMul(v) || intWidth[vt].bits == 64) {
+		if tt == "LTIME" && (hasMul(v) || pw.has64(v)) {
 			pw.ltimeWarned(line)
 		}
 		return pw.saturate(s, tt, line)
@@ -122,6 +122,32 @@ func hasMul(e st.Expression) bool {
 		}
 		for _, a := range x.NamedArgs {
 			if hasMul(a.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// has64 reports a 64-bit integer or a REAL anywhere in e: TO_LTIME(li - 1)
+// reads a LINT as milliseconds as LINT_TO_LTIME(li) does.
+func (pw *progWriter) has64(e st.Expression) bool {
+	if t := pw.typ(e); intWidth[t].bits == 64 || isReal(t) {
+		return true
+	}
+	switch x := e.(type) {
+	case *st.BinaryExpr:
+		return pw.has64(x.Left) || pw.has64(x.Right)
+	case *st.UnaryExpr:
+		return pw.has64(x.Operand)
+	case *st.CallExpr:
+		for _, a := range x.Args {
+			if pw.has64(a) {
+				return true
+			}
+		}
+		for _, a := range x.NamedArgs {
+			if pw.has64(a.Value) {
 				return true
 			}
 		}

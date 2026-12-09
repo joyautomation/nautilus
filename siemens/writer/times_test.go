@@ -168,6 +168,7 @@ func TestTimeReviewCases(t *testing.T) {
 		warn bool
 	}{
 		{"l := l1 * l2;", true}, {"l := LINT_TO_LTIME(li);", true}, {"l := REAL_TO_LTIME(r);", true},
+		{"l := TO_LTIME(li - 1);", true}, {"l := TO_LTIME(-li);", true}, {"l := TO_LTIME(d - 1);", false},
 		{"l := l1 + l2;", false}, {"l := TIME_TO_LTIME(t1);", false}, {"l := DINT_TO_LTIME(d);", false},
 	} {
 		out := writeOut(t, "l, l1, l2 : LTIME; li : LINT; r : REAL; t1 : TIME; d : DINT;", c.body)
