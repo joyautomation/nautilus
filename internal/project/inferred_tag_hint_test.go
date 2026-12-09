@@ -32,3 +32,22 @@ func TestInferredTagIntoAnIntInputNamesTheFix(t *testing.T) {
 		t.Errorf("INT tag: %v", err)
 	}
 }
+
+// #1771: the same hint when the untyped tag is assigned into an INT variable.
+func TestInferredTagAssignedToAnIntNamesTheFix(t *testing.T) {
+	files := func(tag string) map[string]string {
+		return map[string]string{
+			"nautilus.yaml": "tasks:\n  - program: main.st\ntags:\n  - " + tag + "\n",
+			"main.st":       "PROGRAM Main\nVAR n : INT; END_VAR\nn := In;\nEND_PROGRAM\n",
+		}
+	}
+	err := newRuntimeErr(t, files("{ name: In, role: state, init: 0 }"))
+	want := "tag In has no type:, so it is REAL; give it type: INT (or DINT)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("untyped tag: err = %v, want %q", err, want)
+	}
+	err = newRuntimeErr(t, files("{ name: In, role: state, type: REAL, init: 0 }"))
+	if err == nil || strings.Contains(err.Error(), "has no type:") {
+		t.Errorf("typed REAL tag: err = %v, want a refusal with no missing-type hint", err)
+	}
+}
