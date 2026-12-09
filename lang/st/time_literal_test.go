@@ -68,7 +68,7 @@ func TestTimeLiteralsFinerThanAMillisecond(t *testing.T) {
 		"5sec":                  "not a duration",
 		"5x":                    "not a duration",
 		"1s2":                   "not a duration",
-		"500":                   "not a duration", // the old reader ran a bare number as ms
+		"500":                   "a duration needs a unit; write T#500ms", // the old reader ran it as 500 ms
 		"106751991168d":         "longer than a TIME holds",
 		"9223372036854775808ms": "longer than a TIME holds",
 	} {

@@ -2,6 +2,7 @@ package st
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ir"
 )
@@ -12,8 +13,13 @@ import (
 // (ir.ParseDurationWhole, #1807). A literal finer than the millisecond a
 // TIME holds (1500us, 1.5ms) is refused, not rounded: nautilus would run a
 // different value from the one written. So is one that is not a duration
-// (5sec) or is past a TIME's range.
+// (5sec, or a bare 500, which needs its unit: T#500ms) or is past a
+// TIME's range.
 func ParseTime(raw string) (int64, error) {
+	if n := strings.ReplaceAll(raw, "_", ""); n != "" && strings.Trim(n, "0123456789") == "" {
+		// A bare number: the old reader ran it as milliseconds.
+		return 0, fmt.Errorf("T#%s: a duration needs a unit; write T#%sms", raw, raw)
+	}
 	ms, err := ir.ParseDurationWhole(raw)
 	if err != nil {
 		return 0, fmt.Errorf("T#%s: %w", raw, err)
