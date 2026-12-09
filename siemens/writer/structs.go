@@ -655,6 +655,15 @@ func (pw *progWriter) lower(src string) bool {
 			line -= shift
 		}
 		msg := err.Error()
+		var undeclared string
+		if le, ok := st.AsLowerError(err); ok {
+			if _, e := fmt.Sscanf(le.Err.Error(), "undeclared identifier %q", &undeclared); e == nil {
+				if why, ok := st.RuntimeSystemTagRefusal(undeclared, "Siemens"); ok {
+					pw.diag("siemens/nautilus", line, "nautilus refuses this program: line "+fmt.Sprint(line)+": "+why)
+					return false
+				}
+			}
+		}
 		if le, ok := st.AsLowerError(err); ok && shift > 0 {
 			msg = le.Err.Error()
 			if line > 0 {

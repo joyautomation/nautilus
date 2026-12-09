@@ -565,3 +565,34 @@ func TestRealTimeConversionsGoThroughDINT(t *testing.T) {
 	scl, _ = write(t, "PROGRAM P\nVAR t : TIME; END_VAR\nt := REAL_TO_TIME(-2147483648.0);\nEND_PROGRAM\n")
 	wantLines(t, scl, "#t := DINT_TO_TIME(REAL_TO_DINT(-2147483648.0));")
 }
+
+// A read of a runtime system tag is refused by name, at its line, not as
+// a generic undeclared identifier (#1808).
+func TestRuntimeSystemTagReadIsRefusedByName(t *testing.T) {
+	for _, tag := range []string{"__SubstitutesUnacked", "__Substitute_Expired", "__Substitute_Fault", "LS_1__Substituted"} {
+		src := "PROGRAM P\nVAR a : BOOL; END_VAR\na := NOT " + tag + ";\nEND_PROGRAM\n"
+		_, diags, _ := Write(Input{Programs: []Program{{Path: "p.st", Source: src}}})
+		if len(diags) != 1 || diags[0].Rule != "siemens/nautilus" || diags[0].Line != 3 ||
+			!strings.Contains(diags[0].Message, tag+" is a nautilus runtime system tag") ||
+			!strings.Contains(diags[0].Message, "Siemens target does not provide it yet (#1808)") ||
+			strings.Contains(diags[0].Message, "undeclared") {
+			t.Errorf("%s: %v", tag, diags)
+		}
+	}
+	// A variable the program declares itself under such a name is its own.
+	src := "PROGRAM P\nVAR a : BOOL; __Substitute_Fault : BOOL; END_VAR\na := __Substitute_Fault;\nEND_PROGRAM\n"
+	if _, diags, _ := Write(Input{Programs: []Program{{Path: "p.st", Source: src}}}); len(diags) != 0 {
+		t.Errorf("declared: %v", diags)
+	}
+}
+
+// A manifest tag a user named with the suffix is theirs, not the runtime's.
+func TestManifestTagWithSystemSuffixIsNotRefused(t *testing.T) {
+	src := "PROGRAM P\nVAR a : BOOL; END_VAR\na := Pump__Substituted;\nEND_PROGRAM\n"
+	in := Input{Globals: []Global{{Name: "Pump__Substituted", Type: "BOOL"}}, Programs: []Program{{Path: "p.st", Source: src}}}
+	for _, d := range func() []Diag { _, d, _ := Write(in); return d }() {
+		if strings.Contains(d.Message, "system tag") {
+			t.Errorf("refused a user tag: %v", d)
+		}
+	}
+}

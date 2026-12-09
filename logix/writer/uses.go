@@ -34,7 +34,11 @@ import (
 // with the manifest's spelling and type. line maps a position in prog to a
 // line of the user's source (ladder: through the transpilation).
 func (lw *lowered) implicitFrom(prog *st.Program, line func(int) int) []ld.VarDecl {
-	if len(lw.opts.Tags) == 0 || prog == nil {
+	if prog == nil {
+		return nil
+	}
+	lw.refuseSystemTags(prog, line)
+	if len(lw.opts.Tags) == 0 {
 		return nil
 	}
 	declared := map[string]bool{}
@@ -302,4 +306,37 @@ func hasRule(ds []Diag, rule string) bool {
 		}
 	}
 	return false
+}
+
+// ruleSystemTag: a program reads a tag only the nautilus runtime declares.
+const ruleSystemTag = "logix/system-tag"
+
+// refuseSystemTags refuses a read of a runtime system tag (__SubstitutesUnacked
+// and the like) by name: left alone it is written as a controller tag that
+// does not exist, and the Studio 5000 build fails on it (#1808).
+func (lw *lowered) refuseSystemTags(prog *st.Program, line func(int) int) {
+	declared := map[string]bool{}
+	for _, vb := range prog.VarBlocks {
+		for _, v := range vb.Variables {
+			declared[ir.NameKey(v.Name)] = true
+		}
+	}
+	for _, v := range lw.vars {
+		declared[ir.NameKey(v.Name)] = true
+	}
+	seen := map[string]bool{}
+	u := &useWalker{note: func(name string, pos st.Pos) {
+		k := ir.NameKey(name)
+		if declared[k] || seen[k] {
+			return
+		}
+		if _, _, ok := ir.Lookup(lw.opts.Tags, name); ok {
+			return
+		}
+		if why, ok := st.RuntimeSystemTagRefusal(name, "Logix"); ok {
+			seen[k] = true
+			lw.diag(ruleSystemTag, line(pos.Line), "", "%s", why)
+		}
+	}}
+	u.stmts(prog.Statements)
 }
