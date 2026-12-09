@@ -16,9 +16,10 @@
 	import type { ViewState } from './view.js';
 
 	/** The title's font size in scene metres: 12 px across a 7.5 m wide
-	 * drawing on a 1400 px desktop view, 10 px (the floor) on a phone. */
+	 * drawing on a 1400 px desktop view, and never under 12 px (the floor: what
+	 * `naut check`'s render check holds small text to). */
 	const LABEL_M = 0.065;
-	const MIN_PX = 10;
+	const MIN_PX = 12;
 	const MAX_PX = 14;
 
 	let {
@@ -141,9 +142,9 @@
 		line-height: 1.3;
 		white-space: nowrap;
 	}
-	/* The value is the quieter half: a step smaller, a shade lighter. */
+	/* The value is the quieter half: a shade lighter, the same size (the
+	   title already sits at the 12 px floor). */
 	.lbl span {
-		font-size: 0.92em;
 		opacity: 0.8;
 	}
 	/* `center` on the HTML centres the box on the point; shift it by half

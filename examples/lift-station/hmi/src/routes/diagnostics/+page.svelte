@@ -18,6 +18,11 @@
 		</section>
 
 		<section class="card">
+			<h2>Field drivers</h2>
+			<DriverStatusPanel drivers={rt.frame?.drivers ?? []} />
+		</section>
+
+		<section class="card wide">
 			<h2>Scan diagnostics</h2>
 			{#if rt.frame}
 				<ScanDiagnostics scan={rt.frame.scan} />
@@ -26,13 +31,8 @@
 			{/if}
 		</section>
 
-		<section class="card">
-			<h2>Field drivers</h2>
-			<DriverStatusPanel drivers={rt.frame?.drivers ?? []} />
-		</section>
-
 		{#if currentAuth()?.me?.auth}
-			<section class="card">
+			<section class="card wide">
 				<h2>Audit journal</h2>
 				<AuditTable />
 			</section>
@@ -55,6 +55,18 @@
 		   card instead of widening the column past the window. */
 		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
+	}
+	/* A wide window gets two columns, so the whole page fits the window and
+	   an operator doesn't scroll to read it: the trend beside the drivers,
+	   the scan timing and the journal across both. */
+	@media (min-width: 1200px) {
+		.page {
+			max-width: 1800px;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.wide {
+			grid-column: 1 / -1;
+		}
 	}
 	@media (max-width: 600px) {
 		.page {

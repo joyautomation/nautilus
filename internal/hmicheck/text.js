@@ -32,9 +32,25 @@
 			const m = el.getScreenCTM && el.getScreenCTM();
 			if (m) px *= Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
 		} else if (el.offsetWidth > 0) {
-			px *= el.getBoundingClientRect().width / el.offsetWidth;
+			// offsetWidth is rounded to a whole pixel: a gap under one is that
+			// rounding (a 12 px face on a 40.4 px box is not a 11.9 px one),
+			// a transform's scale is far more
+			const w = el.getBoundingClientRect().width;
+			if (Math.abs(w - el.offsetWidth) >= 1) px *= w / el.offsetWidth;
+		}
+		// a solid halo (opaque text-shadow copies, no blur, a pixel out in four
+		// or more directions) is what the text sits on: lettering over a
+		// picture, as the 3D view's labels are
+		let halo = '';
+		if (!svg && cs.textShadow && cs.textShadow !== 'none') {
+			const seen = {};
+			for (const m of cs.textShadow.matchAll(/(rgba?\([^)]*\)|color\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px/g)) {
+				if (+m[4] === 0 && Math.abs(+m[2]) <= 1.5 && Math.abs(+m[3]) <= 1.5) seen[m[1]] = (seen[m[1]] || 0) + 1;
+			}
+			for (const c in seen) if (seen[c] >= 4) halo = c;
 		}
 		for (const b of lines) out.push({
+			halo,
 			t: t.length > 28 ? t.slice(0, 27) + '…' : t,
 			x: b.left,
 			y: b.top,
