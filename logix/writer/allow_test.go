@@ -38,7 +38,7 @@ func TestAllowOnALogixErrorDoesNothingAndSaysSo(t *testing.T) {
 	notes := ruled(warns, "@allow")
 	if len(notes) != 2 || notes[0].Line != 2 ||
 		!strings.Contains(notes[0].Message, "logix/init is an error, not a warning, so this pragma does not switch it off") ||
-		!strings.Contains(notes[1].Message, "logix/nope is not a Logix target rule") || !strings.Contains(notes[1].Message, "the warnings it can switch off are logix/alias-shared-input, logix/local-module, logix/pair-state, logix/restart") {
+		!strings.Contains(notes[1].Message, "logix/nope is not a Logix target rule") || !strings.Contains(notes[1].Message, "the warnings it can switch off are logix/alias-shared-input, logix/downloads-no-agent, logix/downloads-no-serial, logix/local-module, logix/pair-state, logix/restart") {
 		t.Errorf("pragma notes %v", notes)
 	}
 	// The write refuses as before, and says the same about the pragma.

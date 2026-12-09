@@ -205,6 +205,8 @@ program but not as nautilus runs it:
 | `logix/pair-state` | `TAKEOVER_SCAN`, `HOT_TAKEOVER`, `PEER_READY`, `TAKEOVERS` and `TAKEOVER_HOLD` read a nautilus pair, and are constants (`FALSE`, `0`) on Logix, so logic gated on them never runs there |
 | `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve) |
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
+| `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
+| `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 
 Each is printed with its rule, and switched off like a structure warning.
@@ -221,7 +223,7 @@ project, not one program, are switched off only here):
 
 ```yaml
 check:
-  disable: [logix/local-module, logix/restart]
+  disable: [logix/local-module, logix/restart, logix/downloads-no-serial]
 ```
 
 That holds wherever the warning is printed: `naut check`, the editor,

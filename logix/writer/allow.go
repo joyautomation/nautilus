@@ -16,6 +16,9 @@ var warningRules = map[string]bool{
 	PairStateRule:   true,
 	LocalModuleRule: true,
 	RestartRule:     true,
+	// Project-level, naut check (#1795): check.disable only.
+	DownloadsNoAgentRule:  true,
+	DownloadsNoSerialRule: true,
 	// Two aliases of one input point: legal on Logix, and in imported
 	// controllers; two of one output point is logix/alias-shared, an error.
 	AliasSharedInputRule: true,

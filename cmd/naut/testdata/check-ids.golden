@@ -80,6 +80,8 @@ logix/controller-scoped-undeclared
 logix/conversion
 logix/data-op
 logix/downloads
+logix/downloads-no-agent
+logix/downloads-no-serial
 logix/fb
 logix/fb-no-output
 logix/fb-pin

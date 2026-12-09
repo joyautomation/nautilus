@@ -772,9 +772,17 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				de(loc.file, "target/wired-unsupported", err.Error())
 			}
 			if m.Target != nil && m.Target.Logix != nil {
-				if _, err := m.Target.Logix.DownloadsAllowed(); err != nil {
+				if ok, err := m.Target.Logix.DownloadsAllowed(); err != nil {
 					errs++
 					de(loc.file, "logix/downloads", err.Error())
+				} else if ok {
+					for _, w := range logixDownloadPinWarnings(m.Target.Logix) {
+						if quiet[w.rule] {
+							continue
+						}
+						warns++
+						emit(Diag{File: loc.file, Sev: sevWarning, ID: w.rule, Msg: w.msg, ShowID: true})
+					}
 				}
 			}
 			for _, name := range undeclaredControllerScoped(dir, m) {
@@ -2083,6 +2091,25 @@ func undeliveredAliasInputs(tags []runtime.TagDef, aliases map[string]string, d 
 		if readKey[ir.NameKey(t.Name)] && !delivered[ir.NameKey(t.Name)] {
 			out = append(out, t.Name)
 		}
+	}
+	return out
+}
+
+// logixDownloadPinWarnings is what a project that allows downloads
+// confirmed by flags leaves unpinned (#1795): without target.logix.agent
+// the logixd is whichever --agent or NAUTILUS_LOGIXD_URL names, and
+// without target.logix.serial any controller with the right name at the
+// path takes the download. One warning per missing key.
+func logixDownloadPinWarnings(t *project.LogixTarget) []struct{ rule, msg string } {
+	var out []struct{ rule, msg string }
+	add := func(rule, msg string) {
+		out = append(out, struct{ rule, msg string }{rule, msg})
+	}
+	if strings.TrimSpace(t.Agent) == "" {
+		add(writer.DownloadsNoAgentRule, "target.logix.downloads is allowed but target.logix.agent is not set, so a download confirmed by flags goes to whichever logixd --agent or NAUTILUS_LOGIXD_URL names: set target.logix.agent to the logixd's URL")
+	}
+	if strings.TrimSpace(t.Serial) == "" {
+		add(writer.DownloadsNoSerialRule, "target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at that path takes the download: set target.logix.serial to the controller's serial number")
 	}
 	return out
 }
