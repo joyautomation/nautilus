@@ -382,6 +382,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	}
 	var vars []ld.VarDecl
 	unfolded := false
+	libs := parsedLibs(lw.opts.Libs)
 	for _, vb := range decl.VarBlocks {
 		for _, v := range vb.Variables {
 			if _, ok := v.Initial.(*st.StructInit); ok && !lw.blockSourceExists(v.Datatype) {
@@ -390,7 +391,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 				// A nested instance's is its data (aoidata.go).
 				lw.diag(ruleInit, v.Pos.Line, "", "block %s: %s: a structured initial value (Name := ...) has no Logix form yet; set the members in code", name, v.Name)
 			}
-			init, why := declInit(prog, decl.VarBlocks, v)
+			init, why := declInit(prog, decl.VarBlocks, v, libs)
 			if why != "" {
 				lw.diag(ruleInit, v.Pos.Line, "", "block %s: %s: %s", name, v.Name, why)
 				unfolded = true

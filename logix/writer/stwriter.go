@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -112,9 +113,10 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	allows, _ := logixAllows(src)
 	m := &ld.Model{Name: prog.Name}
 	var unfolded []Diag
+	libs := parsedLibs(opts.Libs)
 	for _, vb := range prog.VarBlocks {
 		for _, v := range vb.Variables {
-			init, why := declInit(prog, prog.VarBlocks, v)
+			init, why := declInit(prog, prog.VarBlocks, v, libs)
 			if why != "" {
 				// Refused below; still declared, so the body's uses of
 				// it say nothing more.
@@ -177,7 +179,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 // expression read as text was "", and the tag started at 0). why says
 // why an initializer has no value the writer can carry: it is no
 // constant nautilus folds, or it folds to a negative TIME.
-func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl) (init, why string) {
+func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl, libs []*st.Program) (init, why string) {
 	e := v.Initial
 	switch {
 	case e == nil:
@@ -185,7 +187,7 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl) (init, why s
 	case plainLiteral(e):
 		return exprText(e), ""
 	}
-	val, err := st.ConstInit(file, blocks, v)
+	val, err := st.ConstInit(file, blocks, v, libs...)
 	if err != nil {
 		if _, ok := e.(*st.IdentExpr); ok {
 			return exprText(e), "" // an enumeration member (enum.go)
@@ -213,11 +215,27 @@ func declInit(file *st.Program, blocks []st.VarBlock, v st.VarDecl) (init, why s
 		if val.I < 0 {
 			return "", fmt.Sprintf("initial value folds to %d ms, a negative TIME, which a Logix timer preset cannot be", val.I)
 		}
+		if val.I > math.MaxInt32 {
+			return "", fmt.Sprintf("initial value folds to %d ms, beyond the DINT of milliseconds Logix keeps a TIME in (about 24.8 days)", val.I)
+		}
 		return "T#" + strconv.FormatInt(val.I, 10) + "ms", ""
 	case ir.TypeString:
 		return st.QuoteString(val.S), ""
 	}
 	return "", fmt.Sprintf("initial value folds to a %v, which the Logix writer does not carry (#1816)", val.Kind)
+}
+
+// parsedLibs parses the library sources an initializer may name a
+// constant or TYPE of; one that does not parse is left out (the writer
+// reports it where it reads it).
+func parsedLibs(srcs []string) []*st.Program {
+	var out []*st.Program
+	for _, src := range srcs {
+		if p, err := st.Parse(src); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // plainLiteral reports whether e is an initializer declare() reads as
