@@ -358,8 +358,11 @@ func (a *cameraAPI) stream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), maxLiveView)
 	defer cancel()
 	var revoked atomic.Bool
+	// Read here, not in the goroutine: it may start after the handler has
+	// returned, and a test that sets streamRecheck would race it (#1614).
+	recheck := streamRecheck
 	go func() {
-		t := time.NewTicker(streamRecheck)
+		t := time.NewTicker(recheck)
 		defer t.Stop()
 		changed := a.s.grantsWake.C()
 		for {
