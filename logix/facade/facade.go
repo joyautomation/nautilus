@@ -163,6 +163,7 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	}
 	if o.Program != nil {
 		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }}
+		f.prog.principal = f.srv.PrincipalOf
 		f.prog.deployed = f.deployed
 	}
 	return f, nil

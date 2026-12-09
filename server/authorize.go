@@ -620,6 +620,12 @@ func (s *Server) principalOf(r *http.Request) string {
 	return s.actorOf(r).pr.String()
 }
 
+// PrincipalOf is the journal's name for who r acts as (principalOf), for
+// a write a caller journals itself: "anonymous", "token", "token:<name>",
+// "user:<name>" or "oidc:<name>". It names and never authorizes: a
+// credential it does not know reads as "anonymous" (use Authorize).
+func (s *Server) PrincipalOf(r *http.Request) string { return s.principalOf(r) }
+
 // sessionOfEntry is the journal's "session" for r: the hash of the
 // sign-in it acts by, or "" for a bearer credential or none.
 func (s *Server) sessionOfEntry(r *http.Request) string {

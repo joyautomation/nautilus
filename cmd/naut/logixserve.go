@@ -7,12 +7,14 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/deploy"
@@ -401,6 +403,18 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
+			// With audit.path in the manifest, the download leaves an
+			// intent in the project's journal right before anything
+			// changes the controller, then how it ended (#1795). Opened
+			// first, so a journal that refuses it costs nothing.
+			rec, err := serveDownloadAudit(dir, fresh, client, do)
+			if err != nil {
+				return &deploy.Report{}, err
+			}
+			// Whatever happens below, the intent is resolved (unknown
+			// when nothing else said how it ended).
+			code := 1
+			defer func() { rec.Close(code) }()
 			// The held session is online with the project the download
 			// replaces: let go of it first.
 			if sess != nil {
@@ -416,7 +430,16 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if w := writer.LocalModuleWarning(fresh.target.Processor); w != "" && !fresh.target.Quiet[writer.LocalModuleRule] {
 				logf("warning: %s [%s]", w, writer.LocalModuleRule)
 			}
-			rep, err := deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.Download, do))
+			o := downloadOptions(dopts, fresh, deploy.Download, do)
+			if rec != nil {
+				o.BeforeDownload = func(rep *deploy.Report) (string, error) {
+					rec.fromReport(rep)
+					return rec.Intent()
+				}
+			}
+			rep, err := deploy.Run(ctx, src, o)
+			rec.deployOutcome(rep, err)
+			code = exitOf(err)
 			if err != nil {
 				return rep, err
 			}
@@ -472,6 +495,40 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 		},
 	}, release
+}
+
+// serveDownloadAudit opens the journal a download from the editor
+// records in (#1795): the manifest's audit.path (nil, and the download
+// goes as before, without one). Its entries name the request's caller
+// and address beside the OS user serve runs as, and say the name was
+// typed in the editor: nothing on the wire proves a person typed it.
+func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, do facade.DownloadOptions) (*downloadAudit, error) {
+	rec, err := openOptionalAudit(fresh.audit, "naut logix serve (editor download)", actionLogixDownload, "a download", os.Getenv, os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	rec.keepSecret(client.Token)
+	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+	rec.keepSecret(os.Getenv("NAUTILUS_TOKEN"))
+	rec.source = audit.SourceIDE
+	rec.setTarget(fresh.target.Controller)
+	// confirm and plan are the request's own words: capped.
+	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": capText(do.Confirm, 200), "plan": capText(do.Plan, 200),
+		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
+		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
+		"agent": agentURL(client.BaseURL)})
+	return rec, nil
+}
+
+// exitOf is a command's exit status for err: 0 without one.
+func exitOf(err error) int {
+	if err != nil {
+		return 1
+	}
+	return 0
 }
 
 // sessionOptions are the online session's options for project p. The

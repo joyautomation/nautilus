@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/server"
 )
 
 // postDeploy sends POST /api/logix/deploy and returns the status and every
@@ -95,7 +96,7 @@ func TestDeployStreamOnlineEdit(t *testing.T) {
 func TestDeployStreamDownload(t *testing.T) {
 	var calls int
 	var gotMode, gotReset bool
-	var gotConfirm, gotPlan string
+	var gotConfirm, gotPlan, gotCaller, gotFrom string
 	plane := &ProgramPlane{
 		Source: ladderA, CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`,
 		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
@@ -107,6 +108,7 @@ func TestDeployStreamDownload(t *testing.T) {
 			calls++
 			gotMode, gotReset = o.ProgramMode, o.ResetValues
 			gotConfirm, gotPlan = o.Confirm, o.Plan
+			gotCaller, gotFrom = o.Caller, o.From
 			progress("imported and built")
 			rep := &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}
 			if !o.ResetValues {
@@ -136,6 +138,11 @@ func TestDeployStreamDownload(t *testing.T) {
 	code, lines := postDeploy(t, url, map[string]any{"mode": "download", "source": ladderB, "confirm": "DemoLine", "plan": "0123456789abcdef", "programMode": true})
 	if code != 200 || calls != 1 || !gotMode || gotConfirm != "DemoLine" || gotPlan != "0123456789abcdef" {
 		t.Fatalf("download: %d %v (calls %d, programMode %v)", code, lines, calls, gotMode)
+	}
+	// Who asked, for the download's audit entry (#1795): the server's
+	// principal (no credential: anonymous) and the remote address.
+	if gotCaller != "anonymous" || !strings.HasPrefix(gotFrom, "127.0.0.1:") {
+		t.Errorf("caller %q from %q, want anonymous from 127.0.0.1", gotCaller, gotFrom)
 	}
 	if p := events(lines, "progress"); len(p) < 2 || !strings.Contains(p[0]["message"].(string), "download to AB_ETH-1\\10.0.0.5") {
 		t.Errorf("progress = %v", p)
@@ -622,5 +629,43 @@ func TestDeployErrorFBDDownloadRefusals(t *testing.T) {
 		if code, msg := deployError(c.err); code != c.code || msg == "" {
 			t.Errorf("%T: %d %q, want %d", c.err, code, msg, c.code)
 		}
+	}
+}
+
+// The caller a download names for its audit entry is the server's
+// principal for the credential presented, not a fixed word (#1795).
+func TestDeployStreamDownloadNamesTheCaller(t *testing.T) {
+	var gotCaller string
+	plane := &ProgramPlane{
+		Source: ladderA, CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Plan: testPlan,
+		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, nil },
+		Download: func(_ context.Context, _ string, o DownloadOptions, _ func(string)) (*deploy.Report, error) {
+			gotCaller = o.Caller
+			return &deploy.Report{Applied: deploy.Download, Verified: true}, nil
+		},
+	}
+	port, _ := startController(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, Program: plane, Server: server.Options{AuthToken: "s3cret-1795-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go f.Run(ctx)
+	api := httptest.NewServer(f.Handler())
+	t.Cleanup(api.Close)
+	raw, _ := json.Marshal(map[string]any{"mode": "download", "source": ladderB, "confirm": "DemoLine", "plan": "0123456789abcdef"})
+	req, _ := http.NewRequest(http.MethodPost, api.URL+"/api/logix/deploy", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer s3cret-1795-token")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := new(bytes.Buffer)
+	_, _ = body.ReadFrom(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || gotCaller != "token" {
+		t.Fatalf("status %d, caller %q, want token:\n%s", res.StatusCode, gotCaller, body)
 	}
 }

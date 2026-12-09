@@ -1095,7 +1095,10 @@ func wrapIndent(text string, width int, indent string) []string {
 // runLogixMode reads or changes a controller's mode. A change is a
 // consequential act — Program stops the logic, Run starts it against
 // whatever the outputs are wired to — so it needs --yes, like download.
-func runLogixMode(args []string) int {
+// Given a project directory whose manifest sets audit.path, a change
+// leaves an intent in its journal before it is asked of the controller,
+// then how it ended (#1795): a journal it cannot write refuses it.
+func runLogixMode(args []string) (code int) {
 	fs := flag.NewFlagSet("logix mode", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
 	commPath := fs.String("comm-path", "", "controller (required)")
@@ -1107,9 +1110,12 @@ func runLogixMode(args []string) int {
 	// the controller — the form with no quoting at all, which is what a
 	// shell permission rule can match.
 	args = fs.Args()
+	var proj *logixProject
+	var projDir string
 	if *commPath == "" && len(args) > 0 {
 		if p, err := loadLogixProject(args[len(args)-1]); err == nil {
 			*commPath = p.target.CommPath
+			proj, projDir = p, args[len(args)-1]
 			args = args[:len(args)-1]
 		}
 	}
@@ -1137,6 +1143,22 @@ func runLogixMode(args []string) int {
 	}
 
 	c := logixd.New(*agent, *token)
+	// A change to a project's controller leaves its entries in the
+	// project's journal, when the manifest names one.
+	var rec *downloadAudit
+	if want != "" && proj != nil {
+		var err error
+		rec, err = openOptionalAudit(proj.audit, "naut logix mode", actionLogixMode, "a mode change", os.Getenv, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "naut logix mode: %s: %v\n", filepath.Join(projDir, project.ManifestName), err)
+			return 4
+		}
+		defer func() { rec.Close(code) }()
+		rec.keepSecret(*token)
+		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+		rec.setTarget(proj.target.Controller)
+		rec.set(map[string]any{"commPath": *commPath, "modeWanted": string(want), "agent": agentURL(c.BaseURL)})
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	// The SDK changes a controller's mode through a project that is
@@ -1162,15 +1184,38 @@ func runLogixMode(args []string) int {
 		fmt.Printf("%s is %s\n", *commPath, mode)
 		return 0
 	}
+	rec.set(map[string]any{"modeBefore": string(mode)})
+	note, err := rec.Intent()
+	if err != nil {
+		rec.Refused(fmt.Sprintf("the intent could not be journalled: %v", err))
+		fmt.Fprintf(os.Stderr, "naut logix mode: the mode change's audit entry could not be written before it (%v): nothing sent\n", err)
+		return 4
+	}
+	if note != "" {
+		fmt.Fprintln(os.Stderr, strings.TrimPrefix(note, "; "))
+	}
 	after, err := s.SetMode(ctx, want)
 	if err != nil {
 		code := reportErr("mode", err)
 		if deploy.Unsettled(err) { // #1759
+			rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000)})
 			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the controller at %s may have changed to %s, or be changing.\n"+
 				"Read its mode before anything else: `naut logix mode --comm-path ...` changes nothing.\n", *commPath, want)
+		} else if now, rerr := s.Mode(ctx); rerr == nil && now == mode {
+			// The agent answered, and the controller is still in the
+			// mode it was in: the SDK refused the change.
+			rec.Refused(err.Error())
+		} else {
+			// logixd changes the mode and then reads it back in one
+			// call: an error from the read-back may follow a change.
+			// Still in doubt unless the controller says it did not move.
+			rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000), "modeNow": string(now)})
+			fmt.Fprintf(os.Stderr, "\nOUTCOME UNKNOWN: the agent answered with an error, but the controller at %s is no longer in %s (or its mode cannot be read).\n"+
+				"Read its mode before anything else: `naut logix mode --comm-path ...` changes nothing.\n", *commPath, mode)
 		}
 		return code
 	}
+	rec.Outcome(audit.ResultOK, outcomeModeChanged, map[string]any{"modeAfter": string(after)})
 	fmt.Printf("%s: %s → %s\n", *commPath, mode, after)
 	return 0
 }
