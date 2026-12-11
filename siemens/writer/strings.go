@@ -25,7 +25,9 @@ import (
 //   - The integer conversions to STRING write a '+' before a value >= 0
 //     on the CPU: a helper function drops it (naut_STR_LINT).
 //   - (#1375: BYTE..LWORD_TO_STRING go through the ULINT helper, TIME_TO_STRING is T#<ms>ms;
-//     REAL_TO_STRING, STRING_TO_TIME, STRING_TO_BOOL and the bit-string parses are still refused.)
+//     STRING_TO_BOOL and STRING_TO_BYTE..LWORD are helper functions that read the text as nautilus
+//     does and fault the scan on text it refuses (strparse.go); REAL_TO_STRING and STRING_TO_TIME
+//     are still refused.)
 //   - STRING_TO_<number> of text that is not a number: a warning
 //     (StringParseRule).
 //
