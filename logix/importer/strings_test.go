@@ -287,7 +287,8 @@ func TestStringInstructionRefusals(t *testing.T) {
 		{"CONCAT(Prefix, Buf);", "CONCAT takes 3 operands, not 2"},
 		{"SIZE(Box.slots, 1, Slots);", "only dimension 0"},
 		{"SIZE(Box.count, 0, Slots);", "Box.count is not an array"},
-		{"CONCAT(Buf, Prefix, buf);", "the destination buf is also an operand"},
+		{"CONCAT(Prefix, Buf, buf);", "the destination buf is also an operand other than CONCAT's first"},
+		{"CONCAT(Buf, buf, Buf);", "the destination Buf is also an operand other than CONCAT's first"},
 		{"DTOS(5, Buf);", "DTOS(5, Buf): the operand 5 is not a DINT"},
 		{"Buf.LEN := 0;", "Buf.LEN := …: a string's length is written by the instruction"},
 		{"Parsed := Buf.DATA[0];", "Buf.DATA: a string's characters as SINTs have no nautilus form"},
@@ -538,5 +539,60 @@ func TestSizeOfAnArrayParameterRefused(t *testing.T) {
 	}
 	if !hit || !strings.Contains(string(p.Files["lib/Reporter.st"]), "NOT deployable") {
 		t.Errorf("SIZE of Vals not refused:\n%v", p.Notes)
+	}
+}
+
+// CONCAT's append form, the destination its first operand, imports and
+// writes back as the instruction the controller runs, noted and warned:
+// what is not measured is only whether nautilus's compute-then-store
+// matches the controller's handling of the overlap (#1842).
+func TestConcatAppendFormRoundTrip(t *testing.T) {
+	s := stringsWithBody(t, "CONCAT(Buf,Prefix,Buf);", "CONCAT(buf, Sep, Buf);")
+	orig, err := l5x.Parse([]byte(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustImport(t, []byte(s))
+	fb := string(p.Files["lib/Reporter.st"])
+	for _, want := range []string{"Buf := CONCAT(Buf, Prefix);", "Buf := CONCAT(buf, Sep);"} {
+		if !strings.Contains(fb, want) {
+			t.Errorf("Reporter lacks %q:\n%s", want, fb)
+		}
+	}
+	var noted int
+	for _, n := range p.Notes {
+		if strings.Contains(n.String(), "st-string-refused") {
+			t.Errorf("refused: %s", n)
+		}
+		if strings.Contains(n.String(), "CONCAT's append form is written as") && strings.Contains(n.String(), "not measured on a controller") {
+			noted++
+		}
+	}
+	if noted != 1 {
+		t.Errorf("%d append-form notes, want 1: %v", noted, p.Notes)
+	}
+	var warns []string
+	out, diags, err := writer.Write(string(p.Files["Report.ld"]), writer.Options{
+		Controller: orig.Controller.Name, Routine: "Main", Libs: libsOf(p),
+		Warn: func(s string) { warns = append(warns, s) },
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("writer refused: %v %v", err, diags)
+	}
+	back, err := l5x.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := strings.Join(stLogic(t, orig, "Reporter"), "\n"), strings.Join(stLogic(t, back, "Reporter"), "\n"); a != b {
+		t.Errorf("logic differs:\n%s\n---\n%s", a, b)
+	}
+	var warned int
+	for _, w := range warns {
+		if strings.Contains(w, "CONCAT's append form: on a destination that is also its first operand") && strings.HasSuffix(w, "[logix/string-unmeasured]") {
+			warned++
+		}
+	}
+	if warned != 1 {
+		t.Errorf("warnings %q, want one for the append form", warns)
 	}
 }

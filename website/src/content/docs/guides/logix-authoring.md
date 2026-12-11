@@ -166,6 +166,7 @@ written as the Logix instructions, and only in the form those take:
 | nautilus | Logix |
 |---|---|
 | `d := CONCAT(a, b);` | `CONCAT(a, b, d);` |
+| `d := CONCAT(d, b);` (append) | `CONCAT(d, b, d);` |
 | `d := DINT_TO_STRING(n);` | `DTOS(n, d);` |
 | `n := STRING_TO_DINT(s);` (`STRING_TO_INT` into an `INT`) | `STOD(s, n);` |
 | `r := STRING_TO_REAL(s);` | `STOR(s, r);` |
@@ -180,7 +181,9 @@ because the writer makes no temporary tag for it (#1846). `MID`,
 on a controller, and so are string literals, a copy from one string
 type into another (a `COP` copies the destination's size), an ordering
 compare of strings (`<`, `>`, `<=`, `>=`) or a compare across string
-types, and a `CONCAT` whose destination is one of its operands. On a rung, a
+types, and a `CONCAT` whose destination is its second operand or both
+(its first, the append form, is written and warned: written back, it is
+the instruction the controller already runs). On a rung, a
 string is copied as a structure is, and a string's `LEN` or `DATA` is not
 in the subset. What the controller does with text that is not a number,
 or a result longer than its destination, has not been measured on a
@@ -417,7 +420,8 @@ stored into a BOOL `TRUE` or `FALSE`. A string type of the project's own
 length is a `STRING` alias with its length (`naut` does not bound a
 string to it). `MID`, `INSERT`, `DELETE`, `FIND`, `RTOS`, `UPPER` and
 `LOWER`, an instruction that is not a statement of its own, a literal
-operand, a `CONCAT` into one of its operands, `SIZE` of an array
+operand, a `CONCAT` into its second operand (into its first, the
+append form, comes in as `d := CONCAT(d, b)`), `SIZE` of an array
 parameter (its size is the caller's), a `.LEN` write and a `.DATA`
 access are refused by name, and the
 routine is reported incomplete; so is a rung that reads a string's `LEN`

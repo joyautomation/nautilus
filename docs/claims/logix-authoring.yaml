@@ -1370,7 +1370,8 @@ claims:
       written as CONCAT, DTOS, STOD and STOR, LEN(s) as s.LEN, an = or <>
       of one string type as written (warned) and a copy of one string type
       as a COP of 1; a nested call, a literal operand, a CONCAT into one of
-      its operands, a string literal, a copy or compare between string
+      its operands other than the first (the append form, written and
+      warned), a string literal, a copy or compare between string
       types, an ordering compare, MID/INSERT/DELETE/FIND and
       LEFT/RIGHT/REPLACE are refused by name. An online edit lists the
       string types its tags use in the StringFamily. A pragma in a block's
@@ -1390,6 +1391,7 @@ claims:
       - go ./logix/writer TestBlockPragmaThatSwitchesNothingOff
       - go ./logix/writer TestAllTagsStrings
       - go ./logix/stmap TestTableInvertsBothWays
+      - go ./logix/stmap TestAppendsIsCONCATsFirstOperandOnly
     partial: true
     note: >-
       Offline only (#1842). What the controller does on text that is not a
@@ -1422,6 +1424,7 @@ claims:
       - go ./logix/importer TestStringValuesCarriedAndRefusedBack
       - go ./logix/importer TestStringsOnRungs
       - go ./logix/importer TestSizeOfAnArrayParameterRefused
+      - go ./logix/importer TestConcatAppendFormRoundTrip
       - go ./lang/l5x TestStringValuesDecode
     partial: true
     note: >-

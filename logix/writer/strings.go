@@ -196,11 +196,18 @@ func (w *stWriter) stringAssign(lhs string, target, value st.Expression, depth i
 			w.diag(rule, w.line, "%s(%s): each operand of Logix's %s is a %s tag, member or element; give this one a tag of its own (#1842: no temporary tag is made for it)", c.Name, exprText(a), p.Name, p.Source)
 			return true
 		}
-		if strings.EqualFold(strings.Join(strings.Fields(w.expr(a)), ""), strings.Join(strings.Fields(lhs), "")) {
-			w.diag(rule, w.line, "%s := %s(): %s is both the destination and an operand; what Logix does when they overlap is not measured on a controller (#1842); give the result a tag of its own", lhs, c.Name, lhs)
-			return true
-		}
 		args = append(args, w.expr(a))
+	}
+	same := func(a, b string) bool {
+		return strings.EqualFold(strings.Join(strings.Fields(a), ""), strings.Join(strings.Fields(b), ""))
+	}
+	appends, ok := stmap.Appends(p.Name, args, lhs, same)
+	if !ok {
+		w.diag(rule, w.line, "%s := %s(): %s is both the destination and an operand other than CONCAT's first (the append form, %s := CONCAT(%s, x), is the one mapped); what Logix does when they overlap that way is not measured on a controller (#1842); give the result a tag of its own", lhs, c.Name, lhs, lhs, lhs)
+		return true
+	}
+	if appends {
+		w.stringWarnOn("CONCAT's append form", stmap.AppendUnmeasured)
 	}
 	args = append(args, lhs)
 	w.stringWarn(p)

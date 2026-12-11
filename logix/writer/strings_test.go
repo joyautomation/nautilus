@@ -31,7 +31,8 @@ n := STRING_TO_DINT(sl.tag);
 i := STRING_TO_INT(s);
 r := STRING_TO_REAL(u);
 IF LEN(s) > 0 AND s = sl.tag THEN b := s <> t; END_IF;
-t := sl.tag;`)
+t := sl.tag;
+s := CONCAT(S, t);`)
 	var warns []string
 	doc, diags, err := WriteST(src, Options{Controller: "C", Libs: []string{strLib}, Warn: func(s string) { warns = append(warns, s) }})
 	if err != nil || len(diags) > 0 {
@@ -44,7 +45,7 @@ t := sl.tag;`)
 	text := f.Controller.Programs[0].Routines[0].Text
 	for _, want := range []string{
 		"CONCAT(t, u, s);", "DTOS(n, u);", "STOD(sl.tag, n);", "STOD(s, i);", "STOR(u, r);",
-		"IF ((s.LEN > 0) AND (s = sl.tag)) THEN", "b := (s <> t);", "COP(sl.tag, t, 1);",
+		"IF ((s.LEN > 0) AND (s = sl.tag)) THEN", "b := (s <> t);", "COP(sl.tag, t, 1);", "CONCAT(s, t, s);",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("routine lacks %q:\n%s", want, text)
@@ -72,8 +73,8 @@ t := sl.tag;`)
 			t.Errorf("string tag %s has a radix %q (a structure takes none)", tg.Name, tg.Radix)
 		}
 	}
-	if len(warns) != 5 || !strings.HasPrefix(warns[4], "a string = or <>: on texts that differ") {
-		t.Errorf("warnings %q, want one each for CONCAT, DTOS, STOD, STOR and the compare", warns)
+	if len(warns) != 6 || !strings.HasPrefix(warns[4], "a string = or <>: on texts that differ") || !strings.HasPrefix(warns[5], "CONCAT's append form: on a destination that is also its first operand") {
+		t.Errorf("warnings %q, want one each for CONCAT, DTOS, STOD, STOR, the compare and the append form", warns)
 	}
 }
 
@@ -109,7 +110,8 @@ func TestStringsRefused(t *testing.T) {
 		{"ordering compare", "", "b := s < t;", ruleST, "an ordering compare of strings is not mapped until measured"},
 		{"compare across types", "", "b := s = u;", ruleST, "= of a STRING and a STRING12: a compare across string types"},
 		{"CONCAT of three", "", "s := CONCAT(t, u, t);", ruleST, "takes 2 operands"},
-		{"CONCAT into an operand", "", "s := CONCAT(t, S);", ruleST, "s is both the destination and an operand"},
+		{"CONCAT into its second operand", "", "s := CONCAT(t, S);", ruleST, "s is both the destination and an operand other than CONCAT's first"},
+		{"CONCAT into both operands", "", "s := CONCAT(s, s);", ruleST, "s is both the destination and an operand other than CONCAT's first"},
 		{"CONCAT into a DINT", "", "n := CONCAT(t, u);", ruleST, "n is not one"},
 		{"conversion nested", "", "n := STRING_TO_DINT(s) + 1;", ruleConversion, "DTOS, STOD, STOR"},
 		{"STOD into a REAL", "", "r := STRING_TO_DINT(s);", ruleConversion, "only into a DINT tag"},
