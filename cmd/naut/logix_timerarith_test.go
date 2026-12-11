@@ -223,6 +223,26 @@ func TestLogixImportTimerMembersInArithmetic(t *testing.T) {
 		t.Fatalf("naut test: exit %d\n%s\n%s", code, out, ld)
 	}
 	back := filepath.Join(dir, "back.L5X")
+	// Main.ld keeps a rung as a comment: a write is refused (#1844)
+	// until the rung is fixed or deleted and the header says so.
+	if out, code := capture(t, func() int {
+		return runLogix([]string{"write", "-o", back, filepath.Join(proj, "Main.ld")})
+	}); code != 2 {
+		t.Fatalf("write of an incomplete import: exit %d\n%s", code, out)
+	}
+	// Every program and library carries a refused rung here; drop them all.
+	lds, _ := filepath.Glob(filepath.Join(proj, "*.ld"))
+	libs, _ := filepath.Glob(filepath.Join(proj, "lib", "*.ld"))
+	for _, f := range append(lds, libs...) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixed := strings.NewReplacer("NOT deployable", "deployable", "// not imported", "// dropped").Replace(string(raw))
+		if err := os.WriteFile(f, []byte(fixed), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if out, code := capture(t, func() int {
 		return runLogix([]string{"write", "-o", back, filepath.Join(proj, "Main.ld")})
 	}); code != 0 {

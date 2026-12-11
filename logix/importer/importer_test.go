@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
 	"github.com/joyautomation/nautilus/internal/dialect"
 	"os"
@@ -613,8 +614,15 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 	if !strings.Contains(src, "n.3 ( m.12 )") {
 		t.Errorf("bit access:\n%s", src)
 	}
-	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); err != nil {
-		t.Errorf("the partial program must still write: %v\n%s", err, src)
+	// The partial program is valid source (it checks), but no write of it
+	// goes to a controller: the rungs it kept as comments would be left out
+	// (#1844).
+	if _, err := writer.Check(src); err != nil {
+		t.Errorf("the partial program must still check: %v\n%s", err, src)
+	}
+	var inc *writer.IncompleteImportError
+	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); !errors.As(err, &inc) || strings.Join(inc.Omitted, ",") != "rung 0 COP,rung 7 RES,rung 8 JSR" {
+		t.Errorf("the partial program must not write: %v", err)
 	}
 	// XIC(a)OTE(b)XIC(b): the trailing contact drives nothing in Logix
 	// either, so the rung imports as a ( b ).

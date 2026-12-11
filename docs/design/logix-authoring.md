@@ -945,7 +945,13 @@ documents.
 the program, its text kept as a `// not imported (<reason>)` comment
 where it stood, the file's header says the program is not deployable
 until those are rewritten, and the report counts them by reason. A
-routine with a rung left out is never silently "imported".
+routine with a rung left out is never silently "imported". Nothing
+that goes to a controller takes such a routine: `naut logix write`, a
+download, an online edit, `serve` and `push` all refuse it (and a download
+refuses a library that is incomplete), naming each omitted rung by number
+and instruction (#1844). There is no override: fix or delete the rungs, and
+the header's NOT deployable lines with them. The refusal reads the comment
+form itself, so deleting only the header does not get past it.
 
 **Measured on the development corpus** (52 real exports, 30,397 ladder
 rungs, 964 ladder routines of which 831 are AOI logic; the corpus stays
