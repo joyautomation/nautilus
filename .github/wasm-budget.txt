@@ -49,7 +49,11 @@
 # modbus stays out). naut-wasm 4,973,959 in CI, +20,498 over the old limit;
 # the size is the rules' call sites and messages (agent-facing, kept). Set to
 # CI + 1% (naut-lead OK on keeping the growth, budget-only commit).
+# multi-error lowering (#1843, #1845): the error sink, st.AllLowerErrors and the
+# per-POU recover, which the playground's diagnostics use; deps = main:
+# naut-wasm 5,024,228 in CI, +530 over the old limit; set to CI + 1% (naut-lead OK,
+# budget-only commit).
 #
 # One line per module: <target under ./cmd> <bytes>.
-naut-wasm 5023698
+naut-wasm 5074470
 naut-wasm-hmi 3863413
