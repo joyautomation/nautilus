@@ -283,11 +283,12 @@ func (rw *stRewrite) proc(line int, p stmap.Proc, args []string) (string, bool) 
 	}
 	dest := args[len(args)-1]
 	srcs := args[:len(args)-1]
+	appends, ok := stmap.Appends(p.Name, srcs, dest, sameRef)
+	if !ok {
+		rw.refuse("line %d: %s(%s): the destination %s is also an operand other than CONCAT's first (the append form, the one mapped); what Logix does when they overlap that way is not measured", line, p.Name, strings.Join(args, ", "), dest)
+		return "", false
+	}
 	for _, s := range srcs {
-		if sameRef(s, dest) {
-			rw.refuse("line %d: %s(%s): the destination %s is also an operand; what Logix does when they overlap is not measured", line, p.Name, strings.Join(args, ", "), dest)
-			return "", false
-		}
 		if !rw.hasType(s, p.Source) {
 			rw.refuse("line %d: %s(%s): the operand %s is not a %s, which is the only %s this import maps", line, p.Name, strings.Join(args, ", "), s, p.Source, p.Name)
 			return "", false
@@ -304,6 +305,9 @@ func (rw *stRewrite) proc(line int, p stmap.Proc, args []string) (string, bool) 
 		return "", false
 	}
 	rw.used[p.Name] = true
+	if appends {
+		rw.used["append"] = true
+	}
 	return fmt.Sprintf("%s := %s(%s);", dest, p.FnFor(to), strings.Join(srcs, ", ")), true
 }
 
@@ -572,6 +576,10 @@ func (rw *stRewrite) notes(owner string) (complete bool) {
 	for _, n := range names {
 		if n == "SIZE" {
 			rw.im.proj.note(owner, -1, "st-size", "SIZE of a fixed array is written as its length, a literal; a write-back writes the literal, not SIZE (#1842)")
+			continue
+		}
+		if n == "append" {
+			rw.im.proj.note(owner, -1, "st-string", fmt.Sprintf("CONCAT's append form is written as Buf := CONCAT(Buf, x). On %s; %s", stmap.AppendUnmeasured, stmap.NotMeasured))
 			continue
 		}
 		p := stmap.Procs[n]

@@ -92,6 +92,30 @@ const StringUnmeasured = "a value longer than the type's length: nautilus's STRI
 // written as it is, a Logix string compare whose rules are not measured.
 const CompareUnmeasured = "texts that differ in case or in length: nautilus compares the two texts byte for byte"
 
+// AppendUnmeasured is what CONCAT's append form carries: the destination
+// is also its first operand (Logix CONCAT(Buf, x, Buf), nautilus
+// Buf := CONCAT(Buf, x)). Imported, the write-back is the instruction the
+// controller already runs; what is not measured is whether nautilus's
+// compute-then-store matches the controller's handling of the overlap.
+// The destination as any other operand is refused until measured.
+const AppendUnmeasured = "a destination that is also its first operand (Buf := CONCAT(Buf, x)): nautilus computes the whole result, then stores it"
+
+// Appends reports CONCAT's append form, the one overlap mapped: the
+// destination is the first source and no other. ok is false for any
+// other overlap of destination and sources, which stays refused.
+func Appends(name string, sources []string, dest string, same func(a, b string) bool) (appends, ok bool) {
+	for i, s := range sources {
+		if !same(s, dest) {
+			continue
+		}
+		if name != "CONCAT" || i != 0 {
+			return false, false
+		}
+		appends = true
+	}
+	return appends, true
+}
+
 // NotMeasured is the sentence every note and warning about one of these
 // ends with.
 const NotMeasured = "what Logix does there is not measured on a controller and not checked against Rockwell's published reference (#1842)"
