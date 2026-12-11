@@ -200,7 +200,8 @@ func TestImportTypesEveryControllerTag(t *testing.T) {
 		"- { name: Hist, role: input, type: \"ARRAY [0..9] OF INT\", init: [] }",
 		"- { name: Grid, role: input }",
 		"- { name: Msg, role: input }",
-		"- { name: Spare, role: input }",
+		// A timer no program declares is a global TON, with its values.
+		"- { name: Spare, role: state, type: TON, init: { PT: 500 } }",
 		"- { name: Big, role: input, type: LINT, init: 0 }",
 	} {
 		if !strings.Contains(tags, want+"\n") {
@@ -228,7 +229,6 @@ func TestImportTypesEveryControllerTag(t *testing.T) {
 		"tag: Big (LINT): the Logix target's subset has no LINT, so a write-back does not create it",
 		"tag: Grid (DINT[2 3]): no nautilus type, so the tag file documents it untyped and a write-back does not create it",
 		"tag: Msg (MESSAGE): no nautilus type, so the tag file documents it untyped and a write-back does not create it",
-		"tag: Spare (TIMER): no nautilus type, so the tag file documents it untyped and a write-back does not create it",
 	}
 	if strings.Join(notes, "\n") != strings.Join(want, "\n") {
 		t.Errorf("notes:\n  %s\nwant\n  %s", strings.Join(notes, "\n  "), strings.Join(want, "\n  "))

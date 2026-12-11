@@ -147,10 +147,13 @@ func TestLogixImportSeedsArraysFromTheExport(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("import: exit %d\n%s", code, out)
 	}
-	// What still starts at zero says so: an array of structures, and a
-	// program's own array (a local, so it exists, but not at its values).
+	// What still starts at zero says so: a program's own array (a local,
+	// so it exists, but not at its values). An array of structures is
+	// carried now (#1844).
+	if strings.Contains(out, "HA: starts at zero") {
+		t.Errorf("the import notes the array of structures as lost:\n%s", out)
+	}
 	for _, want := range []string{
-		"HA: starts at zero in nautilus; the export's values for it (Hist[2]) are not carried",
 		"Loc: a program's array starts at zero in nautilus; the export's values for it are not carried",
 	} {
 		if !strings.Contains(out, want) {
@@ -168,6 +171,8 @@ func TestLogixImportSeedsArraysFromTheExport(t *testing.T) {
 		`- { name: Flags, role: input, type: "ARRAY [0..31] OF BOOL", init: [false, false, false, true] }`,
 		// A structure's member arrays are carried.
 		`- { name: H, role: input, type: Hist, init: { Lvls: [0.0, 2.5], Vals: [11] } }`,
+		// An array of structures is too, element by element.
+		`- { name: HA, role: input, type: "ARRAY [0..1] OF Hist", init: [{ Vals: [4] }] }`,
 	} {
 		if !strings.Contains(string(tags), want) {
 			t.Errorf("tag file lacks %s:\n%s", want, tags)
@@ -207,6 +212,10 @@ func TestLogixImportSeedsArraysFromTheExport(t *testing.T) {
 		"Tbl":   []any{int64(0), int64(5), int64(7), int64(0)},
 		"Zeros": []any{0.0, 0.0, 0.0},
 		"Flags": flags,
+	}
+	want["HA"] = []any{
+		map[string]any{"Lvls": []any{0.0, 0.0}, "Vals": []any{int64(4), int64(0), int64(0)}},
+		map[string]any{"Lvls": []any{0.0, 0.0}, "Vals": []any{int64(0), int64(0), int64(0)}},
 	}
 	for _, tg := range doc.Controller.Tags {
 		if w, ok := want[tg.Name]; ok {

@@ -206,12 +206,34 @@ func StructListInit(list []any) ([]any, bool) {
 		if !ok {
 			return nil, false
 		}
-		if v := structInit(m); v != nil {
+		if v := structInit(m); v != nil && !seedsNothing(v) {
 			out[i] = v
 			last = i
 		}
 	}
 	return out[:last+1], true
+}
+
+// seedsNothing is true for a seed that is only empty lists (all-zero
+// member arrays, nested however deep): the element starts at zero anyway.
+func seedsNothing(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, m := range x {
+			if !seedsNothing(m) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, e := range x {
+			if e != nil && !seedsNothing(e) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // memberList is a member array's seed: its elements, trimmed after the
