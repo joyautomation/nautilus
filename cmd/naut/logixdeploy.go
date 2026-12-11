@@ -526,6 +526,16 @@ func otherAgent(effective, want string) string {
 	return fmt.Sprintf("refusing a download confirmed by flags through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
 }
 
+// otherModeAgent is why naut logix mode on a project is refused when
+// --agent or $NAUTILUS_LOGIXD_URL names another logixd than the
+// manifest's target.logix.agent (#1835); "" lets it go.
+func otherModeAgent(effective, want string) string {
+	if strings.TrimSpace(want) == "" || sameAgentURL(effective, want) {
+		return ""
+	}
+	return fmt.Sprintf("refusing to reach the controller through the logixd at %s: target.logix.agent is %s, and the controller named by the project is behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
+}
+
 // sameAgentURL says two logixd base URLs name the same agent: trailing
 // slashes, surrounding space and the case of the scheme and host aside.
 func sameAgentURL(a, b string) bool {

@@ -1142,6 +1142,18 @@ func runLogixMode(args []string) (code int) {
 		}
 	}
 
+	// A project that names its logixd (target.logix.agent) is read and
+	// changed through that one: --agent or the environment may only
+	// repeat it (#1835).
+	if proj != nil {
+		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			*agent = proj.agent
+		}
+		if msg := otherModeAgent(logixd.New(*agent, "").BaseURL, proj.agent); msg != "" {
+			fmt.Fprintln(os.Stderr, "naut logix mode: "+msg)
+			return 4
+		}
+	}
 	c := logixd.New(*agent, *token)
 	// A change to a project's controller leaves its entries in the
 	// project's journal, when the manifest names one.
