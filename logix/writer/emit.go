@@ -314,10 +314,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		case t.DataType == "TIMER":
 			w(`<Structure DataType="TIMER">`)
 			w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
-			w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
-			for _, m := range []string{"EN", "TT", "DN"} {
-				w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
-			}
+			timerMembers(t, w)
 			w(`</Structure>`)
 		case t.DataType == "COUNTER":
 			w(`<Structure DataType="COUNTER">`)
@@ -394,6 +391,9 @@ func l5kValue(t tagDef) string {
 				elems[i] = fmt.Sprintf("[0,%d,0]", t.Presets[i])
 			}
 			return "[" + strings.Join(elems, ",") + "]"
+		}
+		if t.DataType == "TIMER" && t.Timer != nil {
+			return fmt.Sprintf("[%d,%d,%d]", t.Timer.word(), t.Preset, t.Timer.Acc)
 		}
 		return fmt.Sprintf("[0,%d,0]", t.Preset)
 	}
@@ -858,10 +858,7 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	case t.DataType == "TIMER":
 		w(`<Structure DataType="TIMER">`)
 		w(`<DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="%d"/>`, t.Preset)
-		w(`<DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/>`)
-		for _, m := range []string{"EN", "TT", "DN"} {
-			w(`<DataValueMember Name="%s" DataType="BOOL" Value="0"/>`, m)
-		}
+		timerMembers(t, w)
 		w(`</Structure>`)
 	case t.DataType == "COUNTER":
 		w(`<Structure DataType="COUNTER">`)
