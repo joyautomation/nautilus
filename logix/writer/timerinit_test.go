@@ -50,4 +50,33 @@ func TestGlobalTimerInit(t *testing.T) {
 	if len(diags) != 1 || !strings.Contains(diags[0].Message, "takes no init:") {
 		t.Errorf("counter init: %v", diags)
 	}
+
+	// A rung that sets the preset too: equal is fine, a different literal
+	// or a variable is refused by name (#1844).
+	ld := func(pt string) string {
+		decl := ""
+		if pt == "V" {
+			decl = "V : TIME;"
+		}
+		return "PROGRAM Main\nVAR_EXTERNAL T1 : TON; Go : BOOL; Done : BOOL; " + decl + " END_VAR\nLD\n  RUNG r0\n    Go T1:TON(PT := " + pt + ") ( Done )\nEND_LD\nEND_PROGRAM\n"
+	}
+	inits := map[string]any{"T1": map[string]any{"PT": 3000, "ET": 100}}
+	out, diags, err = WriteProgram("main.ld", ld("T#3S"), Options{Controller: "C", Inits: inits})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("equal preset: %v %v", err, diags)
+	}
+	if got := tagXML(string(out), "T1"); !strings.Contains(got, `Name="PRE" DataType="DINT" Radix="Decimal" Value="3000"`) || !strings.Contains(got, `Name="ACC" DataType="DINT" Radix="Decimal" Value="100"`) {
+		t.Errorf("equal preset:\n%s", got)
+	}
+	for _, pt := range []string{"T#5S", "V"} {
+		_, diags, _ = WriteProgram("main.ld", ld(pt), Options{Controller: "C", Inits: inits})
+		if len(diags) != 1 || diags[0].Rule != rulePreset || !strings.Contains(diags[0].Message, "differs from the init: PT of T1 (3000 ms)") {
+			t.Errorf("PT := %s: %v", pt, diags)
+		}
+	}
+	// No PT in the init: the rung's preset stands.
+	out, diags, _ = WriteProgram("main.ld", ld("T#5S"), Options{Controller: "C", Inits: map[string]any{"T1": map[string]any{"ET": 100}}})
+	if len(diags) > 0 || !strings.Contains(tagXML(string(out), "T1"), `Name="PRE" DataType="DINT" Radix="Decimal" Value="5000"`) {
+		t.Errorf("rung preset with a partial init: %v", diags)
+	}
 }

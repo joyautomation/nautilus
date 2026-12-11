@@ -23,6 +23,9 @@ import (
 type timerState struct {
 	Acc        int64
 	EN, TT, DN bool
+	// PT is the init's preset, when it gave one.
+	PT    int64
+	HasPT bool
 }
 
 // word is the TIMER's first L5K word: EN is bit 31, TT bit 30, DN bit 29,
@@ -54,6 +57,9 @@ func timerFromInit(iv any) (*timerState, int64, error) {
 	sort.Strings(keys)
 	st := &timerState{}
 	var pre int64
+	// A pin the init leaves out starts at nautilus's TON default, which is
+	// zero for every pin (PT T#0s, ET 0, IN and Q FALSE); PRE, ACC and the
+	// bits are written as zero then.
 	for _, k := range keys {
 		v := m[k]
 		switch strings.ToUpper(k) {
@@ -63,7 +69,7 @@ func timerFromInit(iv any) (*timerState, int64, error) {
 				return nil, 0, fmt.Errorf("init: %s %v", k, err)
 			}
 			if strings.EqualFold(k, "PT") {
-				pre = ms
+				pre, st.PT, st.HasPT = ms, ms, true
 			} else {
 				st.Acc = ms
 			}
