@@ -167,3 +167,37 @@ func TestTimerTagTypedAndRoundTrips(t *testing.T) {
 		t.Errorf("the imported project does not load: %v", err)
 	}
 }
+
+// #1844: SIZE of a fixed array is its length, a literal; an SSV and a
+// COP the import cannot carry say what they would have done.
+func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
+	doc := strings.Replace(string(miniL5X([]string{"a:BOOL", "n:DINT", "r:Rec", "f:REAL", "b:SINT[8]", "d:DINT[2]", "s:DINT[3]"},
+		"XIC(a)SIZE(r.Vals,0,n);",
+		"XIC(a)SIZE(r.Vals,1,n);",
+		"XIC(a)SIZE(r.Vals,0,f);",
+		"XIC(a)SSV(WallClockTime,,LocalDateTime,d[0]);",
+		"XIC(a)COP(n,d[0],3);",
+		"XIC(a)SIZE(s,0,n);",
+	)), "<DataTypes/>", recType, 1)
+	p := mustImport(t, []byte(doc))
+	ld := string(p.Files["Main.ld"])
+	for _, want := range []string{
+		"RUNG r0\n    a { n := 3 }", // SIZE of a UDT's member array
+		"RUNG r5\n    a { n := 3 }", // SIZE of a controller array
+		"// not imported (SIZE: dimension 1 of r.Vals: only dimension 0",
+		"// not imported (SIZE: the destination f is not a DINT)",
+		"// not imported (SSV: no nautilus form: sets attribute LocalDateTime of the controller object WallClockTime (instance none) from d[0]",
+		"// not imported (COP: COP(n, d[0], 3): a length of 3 from or into a single DINT",
+	} {
+		if !strings.Contains(ld, want) {
+			t.Errorf("Main.ld lacks %q:\n%s", want, ld)
+		}
+	}
+	noted := false
+	for _, n := range p.Notes {
+		noted = noted || strings.Contains(n.String(), "SIZE of a fixed array is written as its length")
+	}
+	if !noted {
+		t.Errorf("no SIZE note: %v", p.Notes)
+	}
+}

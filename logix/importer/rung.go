@@ -897,7 +897,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 		case dataOp[m]:
 			return nil, refuse(m, "a data operation with no assignment form")
 		default:
-			return nil, refuse(m, "no nautilus form")
+			return nil, noForm(in)
 		}
 	}
 	if dirty {
@@ -1020,7 +1020,7 @@ func boxDest(in *l5x.Instr) string {
 }
 
 // assignInstr are the data instructions with an assignment form.
-var assignInstr = map[string]bool{"MOVE": true, "MOV": true, "ADD": true, "SUB": true, "MUL": true, "DIV": true, "MOD": true, "NEG": true, "ABS": true, "SQR": true, "XPY": true, "CPT": true, "CLR": true}
+var assignInstr = map[string]bool{"MOVE": true, "MOV": true, "ADD": true, "SUB": true, "MUL": true, "DIV": true, "MOD": true, "NEG": true, "ABS": true, "SQR": true, "XPY": true, "CPT": true, "CLR": true, "SIZE": true}
 
 var dataOp = map[string]bool{"COP": true, "CPS": true, "FLL": true, "BTD": true, "LIMIT": true, "AND": true, "OR": true, "XOR": true, "NOT": true, "TRN": true, "SWPB": true, "DTOS": true, "STOD": true, "RTOS": true, "STOR": true, "CONCAT": true, "SIZE": true, "FAL": true, "FSC": true, "AVE": true, "SRT": true, "STD": true}
 
@@ -1152,7 +1152,7 @@ func (rt *routine) series(legs [][]l5x.Term, branch, atHead bool) ([]string, *re
 			case dataOp[m]:
 				return nil, refuse(m, "a data operation with no assignment form")
 			default:
-				return nil, refuse(m, "no nautilus form")
+				return nil, noForm(in)
 			}
 		}
 		legTexts = append(legTexts, strings.Join(parts, " "))
@@ -1909,4 +1909,19 @@ func (rt *routine) clockInstance() string {
 	}
 	rt.p.declare(decl{Name: name, Type: "LOCAL_TIME", Section: "VAR", Comment: "the controller's calendar (Logix GSV WallClockTime LocalDateTime)"})
 	return name
+}
+
+// noForm is the refusal for an instruction nautilus has no form for, naming
+// what it would have done where that is knowable: an SSV writes a
+// controller object's attribute, which no nautilus program does.
+func noForm(in *l5x.Instr) *refusal {
+	m := strings.ToUpper(in.Mnemonic)
+	if m == "SSV" && len(in.Args) == 4 {
+		inst := strings.TrimSpace(in.Args[1])
+		if inst == "" {
+			inst = "none"
+		}
+		return refuse(m, "no nautilus form: sets attribute %s of the controller object %s (instance %s) from %s, and a nautilus program does not write controller objects", strings.TrimSpace(in.Args[2]), strings.TrimSpace(in.Args[0]), inst, strings.TrimSpace(in.Args[3]))
+	}
+	return refuse(m, "no nautilus form")
 }

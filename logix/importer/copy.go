@@ -92,7 +92,7 @@ func (rt *routine) copyInstr(in *l5x.Instr) (string, *refusal) {
 	// An array on the other side is its first element, as Logix reads it.
 	if src.array == "" || dst.array == "" {
 		if n != 1 {
-			return "", refuse(m, "a length of %d from or into a single %s runs into the memory after it", n, dst.elem)
+			return "", refuse(m, "%s(%s, %s, %d): a length of %d from or into a single %s runs into the memory after it", m, in.Args[0], in.Args[1], n, n, dst.elem)
 		}
 		s, bad := rt.ref(src.one(), "")
 		if bad != nil {

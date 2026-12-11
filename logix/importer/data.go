@@ -78,6 +78,30 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 		fn := map[string]string{"ABS": "ABS", "SQR": "SQRT"}[m]
 		target, value = args[1], fn+"("+a+")"
+	case "SIZE":
+		// SIZE(Source, 0, Dest): Dest := the array's length. The array is
+		// a fixed size in nautilus, so it folds to a literal, as in ST.
+		if err := need(3); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(args[1]) != "0" {
+			return "", refuse(m, "dimension %s of %s: only dimension 0 of a one-dimensional array maps", args[1], args[0])
+		}
+		op, bad := rt.copyOperand(m, args[0])
+		if bad != nil {
+			return "", bad
+		}
+		if op.array == "" || !op.whole {
+			return "", refuse(m, "%s is not a whole array of a size the export declares", args[0])
+		}
+		if f := rt.sc.lookup(baseOf(args[0])); f != nil && f.param != nil && strings.EqualFold(op.array, baseOf(args[0])) {
+			return "", refuse(m, "%s is an array parameter, whose size is the caller's array's, not the definition's", args[0])
+		}
+		if !strings.EqualFold(rt.operandType(args[2]), "DINT") {
+			return "", refuse(m, "the destination %s is not a DINT", args[2])
+		}
+		rt.sizeNote()
+		target, value = args[2], strconv.Itoa(op.count)
 	case "CLR":
 		if err := need(1); err != nil {
 			return "", err
@@ -250,6 +274,14 @@ func (rt *routine) storeConversion(m string, args []string, target, rendered str
 // realStoreNote says, once per import, where a REAL stored into an
 // integer still differs: out of the integer's range, the controller keeps
 // the low bits of the rounded value, and nautilus faults the scan.
+func (rt *routine) sizeNote() {
+	if rt.im.sizeNoted {
+		return
+	}
+	rt.im.sizeNoted = true
+	rt.im.proj.note("", -1, "size", "SIZE of a fixed array is written as its length, a literal; a write-back writes the literal, not SIZE (#1844)")
+}
+
 func (rt *routine) realStoreNote() {
 	if rt.im.realNoted {
 		return
