@@ -22,6 +22,7 @@ package importer
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -244,6 +245,18 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 					t.Init = init
 				}
 			}
+			if t.Type == "TON" {
+				// A timer no program declares: a global TON, starting
+				// as the export holds it.
+				init, why := timerInit(src.Value)
+				if why != "" {
+					t.Type = ""
+					p.note("", -1, "tag", t.Name+" (TIMER): "+why+", so the tag file documents it untyped and a write-back does not create it")
+				} else {
+					t.Role = "state"
+					t.Init = init
+				}
+			}
 			if t.Init == nil && strings.HasPrefix(t.Type, "ARRAY") {
 				var lost bool
 				t.Init, lost = arrayInit(src.Value, src.DataType)
@@ -407,6 +420,11 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 		}
 		return l5x.Ident(a.Name)
 	}
+	if strings.EqualFold(dtype, "TIMER") && dims == "" && t.AliasFor == "" {
+		// The block the ladder import declares a TIMER as (declareFound's
+		// default, and TONR only where a RES rung asks for it).
+		return "TON"
+	}
 	typ, ok := im.typeText(dtype, dims)
 	if !ok {
 		return ""
@@ -428,6 +446,61 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 	return typ
 }
 
+// timerInit is the init: of a global TON tag from a TIMER's export value:
+// PT := PRE, ET := ACC, IN := EN, Q := DN, each only when not zero. why is
+// non-empty when the timer's state has no TON form: a PRE or ACC no TIME
+// holds, or status bits a TON never shows (TT is EN and not DN).
+func timerInit(v any) (init map[string]any, why string) {
+	m, _ := v.(map[string]any)
+	get := func(k string) any {
+		for n, x := range m {
+			if strings.EqualFold(n, k) {
+				return x
+			}
+		}
+		return nil
+	}
+	flag := func(k string) bool {
+		switch x := get(k).(type) {
+		case bool:
+			return x
+		case int64:
+			return x != 0
+		}
+		return false
+	}
+	ms := func(k string) (int64, bool) {
+		if get(k) == nil {
+			return 0, true
+		}
+		n, ok := get(k).(int64)
+		return n, ok && n >= 0 && n <= math.MaxInt32
+	}
+	pre, ok1 := ms("PRE")
+	acc, ok2 := ms("ACC")
+	if !ok1 || !ok2 {
+		return nil, "its PRE or ACC is outside the 0 to 2147483647 ms a TIME holds"
+	}
+	en, tt, dn := flag("EN"), flag("TT"), flag("DN")
+	if tt != (en && !dn) {
+		return nil, fmt.Sprintf("its bits EN=%t TT=%t DN=%t are not a TON's (TT is EN and not DN)", en, tt, dn)
+	}
+	init = map[string]any{}
+	if pre != 0 {
+		init["PT"] = pre
+	}
+	if acc != 0 {
+		init["ET"] = acc
+	}
+	if en {
+		init["IN"] = true
+	}
+	if dn {
+		init["Q"] = true
+	}
+	return init, ""
+}
+
 // arrayInit is an array tag's init: its elements as the export holds
 // them, trimmed after the last non-zero one (the loader pads a short list
 // with zeros, so an all-zero array is the one-word []). Each element must
@@ -436,6 +509,13 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 // starts at zero, and lost reports that the export had values for it.
 func arrayInit(v any, dtype string) (init []any, lost bool) {
 	list, _ := v.([]any)
+	if _, elementary := elemValue(int64(0), strings.ToUpper(dtype)); !elementary && len(list) > 0 {
+		// An array of structures: each element's members, as a single
+		// structure tag's are.
+		if out, ok := l5x.StructListInit(list); ok {
+			return out, false
+		}
+	}
 	out := make([]any, len(list))
 	last := -1
 	for i, e := range list {

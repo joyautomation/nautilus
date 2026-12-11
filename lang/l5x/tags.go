@@ -180,8 +180,10 @@ func structInit(v any) any {
 		case []any:
 			// A member array: its elements, trimmed after the last
 			// non-zero one (the loader pads with zeros). An array of
-			// structures is left out, and starts at zero.
+			// structures seeds each element the same way.
 			if list, ok := memberList(x); ok {
+				out[k] = list
+			} else if list, ok := StructListInit(x); ok {
 				out[k] = list
 			}
 		}
@@ -190,6 +192,48 @@ func structInit(v any) any {
 		return nil
 	}
 	return out
+}
+
+// StructListInit is the seed of an array of structures: each element's
+// structInit (nil for an element with nothing to seed, which starts at
+// the type's zero), trimmed after the last element that seeds anything.
+// False when an element is not a structure.
+func StructListInit(list []any) ([]any, bool) {
+	out := make([]any, len(list))
+	last := -1
+	for i, e := range list {
+		m, ok := e.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if v := structInit(m); v != nil && !seedsNothing(v) {
+			out[i] = v
+			last = i
+		}
+	}
+	return out[:last+1], true
+}
+
+// seedsNothing is true for a seed that is only empty lists (all-zero
+// member arrays, nested however deep): the element starts at zero anyway.
+func seedsNothing(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, m := range x {
+			if !seedsNothing(m) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, e := range x {
+			if e != nil && !seedsNothing(e) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // memberList is a member array's seed: its elements, trimmed after the

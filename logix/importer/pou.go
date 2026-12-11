@@ -486,6 +486,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	// touches it: a caller binds by name.
 	for i := range a.Parameters {
 		pr := &a.Parameters[i]
+		// An array parameter (Dimension > 0) is nothing to carry: Logix
+		// holds it as an InOut reference to the caller's array, so the
+		// instance has no values of its own for it (#1844).
 		if strings.EqualFold(pr.Name, "EnableIn") || strings.EqualFold(pr.Name, "EnableOut") {
 			continue
 		}

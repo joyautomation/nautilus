@@ -737,6 +737,13 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			return false
 		}
 	}
+	if tag.Timer != nil && tag.Timer.HasPT && !(isLit && instIdx == "" && lit == tag.Timer.PT) {
+		// The manifest's init: gave this timer a PT, and the rung sets the
+		// preset to something else (or from a variable): two presets for
+		// one timer. Refuse rather than let the later one win silently.
+		c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %q differs from the init: PT of %s (%d ms); drop one of them", e.Inst, e.Type, val, instBase, tag.Timer.PT)
+		return false
+	}
 	if isLit {
 		switch {
 		case instIdx == "":

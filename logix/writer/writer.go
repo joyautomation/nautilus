@@ -495,6 +495,9 @@ type tagDef struct {
 	// lives only in the tag's data: a value the program decides
 	// (CodeValues). A preset a MOVE sets is in the logic instead.
 	PresetLit bool
+	// Timer is a global timer's starting state from the manifest's init:
+	// (timerinit.go): ACC and the EN, TT and DN bits. nil starts them at 0.
+	Timer *timerState
 	// Presets holds per-element presets for an array of timers or counters
 	// (Dim > 0), keyed by index; elements not present preset to 0.
 	Presets map[int]int64
@@ -793,13 +796,22 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			lw.diag(ruleInit, v.Line, "", "%s: a %s instance takes no initializer; the preset comes from the rung (PT := / PV :=)", v.Name, u)
 			return
 		}
+		td := tagDef{Name: v.Name, DataType: lw.blockType(u), Dim: dim, Scope: scope, Line: v.Line}
 		if external {
 			if iv, _, ok := ir.Lookup(lw.opts.Inits, v.Name); ok && iv != nil {
-				lw.diag(ruleInit, v.Line, "", "%s: a %s instance takes no init:; the preset comes from the rung (PT := / PV :=)", v.Name, u)
-				return
+				if td.DataType != "TIMER" || dim > 0 || lw.st {
+					lw.diag(ruleInit, v.Line, "", "%s: a %s instance takes no init:; the preset comes from the rung (PT := / PV :=)", v.Name, u)
+					return
+				}
+				ts, pre, err := timerFromInit(iv)
+				if err != nil {
+					lw.diag(ruleInit, v.Line, "", "%s: %v", v.Name, err)
+					return
+				}
+				td.Timer, td.Preset = ts, pre
 			}
 		}
-		lw.addTag(tagDef{Name: v.Name, DataType: lw.blockType(u), Dim: dim, Scope: scope, Line: v.Line})
+		lw.addTag(td)
 	case lw.enumOf(typ) != nil:
 		val, ok := lw.enumInit(lw.enumOf(typ), init)
 		if !ok {
