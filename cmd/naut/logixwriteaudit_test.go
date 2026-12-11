@@ -415,3 +415,75 @@ func TestLogixServeRunAfterIsAudited(t *testing.T) {
 		}
 	})
 }
+
+// #1835: naut logix mode <project-dir> goes through the logixd the
+// manifest names (target.logix.agent), as deploy and download do.
+func TestLogixModeBindsTheManifestAgent(t *testing.T) {
+	none := func(string) string { return "" }
+	t.Run("manifest agent used", func(t *testing.T) {
+		t.Setenv("NAUTILUS_LOGIXD_URL", "")
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, none)
+		out, errOut, code := runMode(t, "--yes", "program", dir)
+		if code != 0 || f.mode != "Program" {
+			t.Fatalf("exit %d, mode %q\n%s\n%s", code, f.mode, out, errOut)
+		}
+	})
+	t.Run("same agent repeated is fine", func(t *testing.T) {
+		t.Setenv("NAUTILUS_LOGIXD_URL", "")
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, agent, none)
+		if _, errOut, code := runMode(t, "--agent", agent+"/", "--yes", "program", dir); code != 0 {
+			t.Fatalf("exit %d\n%s", code, errOut)
+		}
+	})
+	for _, how := range []string{"flag", "env"} {
+		t.Run("conflicting "+how+" refused, nothing sent", func(t *testing.T) {
+			t.Setenv("NAUTILUS_LOGIXD_URL", "")
+			f, agent, stop := newFakeLogixd(t)
+			defer stop()
+			other, otherURL, stopOther := newFakeLogixd(t)
+			defer stopOther()
+			f.mode, other.mode = "Run", "Run"
+			dir := modeProject(t, agent, none)
+			args := []string{"--yes", "program", dir}
+			if how == "flag" {
+				args = append([]string{"--agent", otherURL}, args...)
+			} else {
+				t.Setenv("NAUTILUS_LOGIXD_URL", otherURL)
+			}
+			_, errOut, code := runMode(t, args...)
+			if code != 4 || !strings.Contains(errOut, otherURL) || !strings.Contains(errOut, agent) || !strings.Contains(errOut, "nothing sent") {
+				t.Errorf("exit %d, want 4 naming both agents:\n%s", code, errOut)
+			}
+			if len(f.seen)+len(other.seen) != 0 {
+				t.Errorf("requests reached an agent: %v %v", f.seen, other.seen)
+			}
+		})
+	}
+	t.Run("a read is refused too", func(t *testing.T) {
+		t.Setenv("NAUTILUS_LOGIXD_URL", "")
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		_, otherURL, stopOther := newFakeLogixd(t)
+		defer stopOther()
+		dir := modeProject(t, agent, none)
+		if _, _, code := runMode(t, "--agent", otherURL, dir); code != 4 || len(f.seen) != 0 {
+			t.Errorf("exit %d, seen %v", code, f.seen)
+		}
+	})
+	t.Run("no manifest agent: unchanged", func(t *testing.T) {
+		t.Setenv("NAUTILUS_LOGIXD_URL", "")
+		f, agent, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Run"
+		dir := modeProject(t, "", none)
+		if out, errOut, code := runMode(t, "--agent", agent, "--yes", "program", dir); code != 0 || f.mode != "Program" {
+			t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+		}
+	})
+}
