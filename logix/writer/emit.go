@@ -483,6 +483,9 @@ func cdata(s string) string {
 // not an online edit's to create — a program whose tag set changed needs
 // a download, which deploy decides by comparing tag sets.
 func WriteRungs(src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src); err != nil {
+		return nil, nil, err
+	}
 	if err := errUploadNotFBD(opts); err != nil {
 		return nil, nil, err
 	}
@@ -618,6 +621,9 @@ func usedTypes(lw *lowered) []string {
 // the ST routine's online-edit form; ladder uses WriteRungs, the finer
 // rung import, and this works for ladder too.
 func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src); err != nil {
+		return nil, nil, err
+	}
 	var lw *lowered
 	var err error
 	switch Language(path) {
@@ -942,6 +948,9 @@ func UsesAOIs(path, src string, opts Options) bool {
 // program as a placeholder (no tags, a NOP routine) for the partial import
 // to overwrite.
 func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src, opts.Libs...); err != nil {
+		return nil, nil, err
+	}
 	lw, err := lowerAny(path, src, opts)
 	if err != nil {
 		return nil, nil, err
@@ -958,6 +967,9 @@ func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
 // WriteProgramPartial is the program alone — its tags and its routine —
 // as a Program-target partial export, with the controller tags as context.
 func WriteProgramPartial(path, src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src, opts.Libs...); err != nil {
+		return nil, nil, err
+	}
 	lw, err := lowerAny(path, src, opts)
 	if err != nil {
 		return nil, nil, err

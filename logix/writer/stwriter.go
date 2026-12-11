@@ -83,6 +83,9 @@ var stRejected = map[string]string{
 // routine. Diagnostics are returned with a nil document when any rule
 // fires.
 func WriteST(src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src, opts.Libs...); err != nil {
+		return nil, nil, err
+	}
 	if err := errUploadNotFBD(opts); err != nil {
 		return nil, nil, err
 	}

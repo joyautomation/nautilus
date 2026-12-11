@@ -360,6 +360,9 @@ func checkLD(src string, libs ...string) (*lowered, error) {
 // returned alongside a nil document when any rule fires: the writer never
 // emits a project it knows will not build.
 func Write(src string, opts Options) ([]byte, []Diag, error) {
+	if err := refuseIncomplete(src, opts.Libs...); err != nil {
+		return nil, nil, err
+	}
 	if err := errUploadNotFBD(opts); err != nil {
 		return nil, nil, err
 	}

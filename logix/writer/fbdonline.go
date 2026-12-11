@@ -28,6 +28,9 @@ const SettingKind = "SETTING"
 // left out: the wire writes that member every scan, and its data is the
 // last value, not a setting.
 func WriteFBDOnline(src string, opts Options) ([]byte, []CodeValue, []Diag, error) {
+	if err := refuseIncomplete(src); err != nil {
+		return nil, nil, nil, err
+	}
 	w, err := lowerFBD(src, opts)
 	if err != nil {
 		return nil, nil, nil, err
