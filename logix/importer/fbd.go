@@ -1293,6 +1293,7 @@ func (im *importer) fbdSource(p *pou, fl *fbdLowering) []byte {
 		} else {
 			write("  NETWORK\n")
 		}
+		// The writer refuses a source holding this form (logix/writer/incomplete.go knows only "// not imported (NAME"): change one, change both.
 		if n.skipped != "" {
 			write(fmt.Sprintf("  // not imported (%s)\n", n.skipped))
 			continue
