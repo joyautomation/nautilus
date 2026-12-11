@@ -696,3 +696,15 @@ func TestAnalyzeSFCEmptyChartIsOneWarning(t *testing.T) {
 		}
 	}
 }
+
+// Lowering reports every error, not the first only (#1843).
+func TestAnalyzeReportsEveryLoweringError(t *testing.T) {
+	src := "PROGRAM P\nVAR x : INT; END_VAR\nx := ghost;\nx := ghost;\nx := other;\nEND_PROGRAM"
+	a := analyze(src, "", 0)
+	if len(a.Diags) != 2 {
+		t.Fatalf("want 2 diagnostics (ghost once, other once), got %d: %+v", len(a.Diags), a.Diags)
+	}
+	if a.Diags[0].Range.Start.Line != 2 || a.Diags[1].Range.Start.Line != 4 {
+		t.Fatalf("wrong lines: %+v", a.Diags)
+	}
+}

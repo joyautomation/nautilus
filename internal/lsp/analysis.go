@@ -197,52 +197,75 @@ func analyzeIn(text string, e env) analysis {
 		})
 	}
 	if _, err := st.LowerWithOpts(lowerProg, opts); err != nil {
-		pos := st.Pos{Line: 1, Col: 1}
-		var end st.Pos
-		msg := err.Error()
-		if le, ok := st.AsLowerError(err); ok && le.Pos.Line > 0 {
-			// The squiggle already marks the line; drop the "line N:"
-			// prefix LowerError.Error() adds. Pos/End are the offending
-			// name when the compiler knew it (an undeclared identifier, an
-			// unknown member), else the statement start.
-			pos, end, msg = le.Pos, le.End, le.Err.Error()
+		// Every error lowering found, in source order (#1843).
+		les, notShown := st.AllLowerErrors(err)
+		if len(les) == 0 {
+			les = []*st.LowerError{{Err: err}}
 		}
-		if pos.Line > preludeLines && e.manifest.unreadTag(undeclaredName(msg)) {
-			// The program names a tag the manifest cannot declare: the
-			// manifest's diagnostic says why, and this one would only
-			// blame the program for it. (A library sees no tags, so its
-			// undeclared names stay its own errors.)
-			return a
+		for _, le := range les {
+			a.lowerDiag(text, preludeLines, e, le, err)
 		}
-		if pos.Line > preludeLines {
-			pos.Line -= preludeLines
-			if end.Line > 0 {
-				end.Line -= preludeLines
-			}
-		} else if preludeLines > 0 {
-			// The error sits inside a library file (duplicate type, broken
-			// FB, ...). It belongs on that file's own line, once — the
-			// server publishes it there — not on every file that composes
-			// the library (#199).
-			if sg, line, ok := stproject.Locate(e.segs, pos.Line); ok {
-				d := libDiag{path: sg.Path, pos: st.Pos{Line: line, Col: pos.Col}, msg: msg, transpile: sg.Transpiled}
-				if end.Line > 0 {
-					d.end = st.Pos{Line: end.Line - pos.Line + line, Col: end.Col}
-				}
-				a.libDiags = append(a.libDiags, d)
-				return a
-			}
-			pos, end = st.Pos{Line: 1, Col: 1}, st.Pos{}
-			msg = "in project library files: " + msg
+		if notShown > 0 {
+			a.Diags = append(a.Diags, Diagnostic{
+				Range:    lineRange(text, 1),
+				Severity: SeverityError,
+				Source:   "nautilus-st",
+				Message:  strconv.Itoa(notShown) + " more errors not shown",
+			})
 		}
-		a.Diags = append(a.Diags, Diagnostic{
-			Range:    spanRange(text, pos, end),
-			Severity: SeverityError,
-			Source:   "nautilus-st",
-			Message:  msg,
-		})
 	}
 	return a
+}
+
+// lowerDiag turns one lowering error into a diagnostic in the user's file,
+// or a library diagnostic when it lies in a library.
+func (a *analysis) lowerDiag(text string, preludeLines int, e env, le *st.LowerError, whole error) {
+	pos := st.Pos{Line: 1, Col: 1}
+	var end st.Pos
+	msg := le.Err.Error()
+	if le.Pos.Line > 0 {
+		// The squiggle already marks the line; drop the "line N:"
+		// prefix LowerError.Error() adds. Pos/End are the offending
+		// name when the compiler knew it (an undeclared identifier, an
+		// unknown member), else the statement start.
+		pos, end = le.Pos, le.End
+	} else if _, multi := whole.(*st.LowerErrors); !multi {
+		msg = whole.Error()
+	}
+	if pos.Line > preludeLines && e.manifest.unreadTag(undeclaredName(msg)) {
+		// The program names a tag the manifest cannot declare: the
+		// manifest's diagnostic says why, and this one would only
+		// blame the program for it. (A library sees no tags, so its
+		// undeclared names stay its own errors.)
+		return
+	}
+	if pos.Line > preludeLines {
+		pos.Line -= preludeLines
+		if end.Line > 0 {
+			end.Line -= preludeLines
+		}
+	} else if preludeLines > 0 {
+		// The error sits inside a library file (duplicate type, broken
+		// FB, ...). It belongs on that file's own line, once — the
+		// server publishes it there — not on every file that composes
+		// the library (#199).
+		if sg, line, ok := stproject.Locate(e.segs, pos.Line); ok {
+			d := libDiag{path: sg.Path, pos: st.Pos{Line: line, Col: pos.Col}, msg: msg, transpile: sg.Transpiled}
+			if end.Line > 0 {
+				d.end = st.Pos{Line: end.Line - pos.Line + line, Col: end.Col}
+			}
+			a.libDiags = append(a.libDiags, d)
+			return
+		}
+		pos, end = st.Pos{Line: 1, Col: 1}, st.Pos{}
+		msg = "in project library files: " + msg
+	}
+	a.Diags = append(a.Diags, Diagnostic{
+		Range:    spanRange(text, pos, end),
+		Severity: SeverityError,
+		Source:   "nautilus-st",
+		Message:  msg,
+	})
 }
 
 // index fills the symbol table and the type indexes from prog (parsed from

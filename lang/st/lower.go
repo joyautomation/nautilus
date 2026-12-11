@@ -226,12 +226,15 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	if err := l.collectVars(); err != nil {
 		return nil, err
 	}
-	body, err := l.lowerStmts(prog.Statements)
-	if err != nil {
-		return nil, err
-	}
-	if err := l.checkInstUses(); err != nil {
-		return nil, err
+	before := l.sink.count()
+	var body []ir.Stmt
+	l.guard(before, func() { body, _ = l.lowerStmts(prog.Statements) })
+	if l.sink.count() == before {
+		// A body that failed to lower has uses the failed statements never
+		// registered: checking them would only add noise.
+		if err := l.checkInstUses(); err != nil {
+			l.sink.add(err)
+		}
 	}
 	l.irProg.Body = body
 
@@ -241,7 +244,8 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	for _, fbDecl := range prog.FBDecls {
 		def := inFile[fbDecl.Name]
 		if err := lowerFBBody(fbDecl, def, l); err != nil {
-			return nil, err
+			l.sink.add(err)
+			continue
 		}
 		l.irProg.UserFBs = append(l.irProg.UserFBs, def)
 	}
@@ -250,9 +254,16 @@ func LowerWithOpts(prog *Program, opts LowerOpts) (*ir.Program, error) {
 	for _, fd := range prog.FuncDecls {
 		def := inFileFuncs[fd.Name]
 		if err := lowerFuncBody(fd, def, l); err != nil {
-			return nil, err
+			l.sink.add(err)
+			continue
 		}
 		l.irProg.UserFuncs = append(l.irProg.UserFuncs, def)
+	}
+	// The safety property: any recorded error means no program at all, so
+	// nothing downstream (run, deploy, the vendor writers) can act on a
+	// half-lowered one.
+	if err := l.sink.result(); err != nil {
+		return nil, err
 	}
 	return l.irProg, nil
 }
@@ -368,9 +379,12 @@ func lowerFBBody(fbDecl *FunctionBlockDecl, def *ir.FBDef, env *lowerer) error {
 	if err := sub.collectVars(); err != nil {
 		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
 	}
-	stmts, err := sub.lowerStmts(fbDecl.Statements)
-	if err != nil {
-		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
+	sub.prefix = "FUNCTION_BLOCK " + fbDecl.Name
+	before := sub.sink.count()
+	var stmts []ir.Stmt
+	sub.guard(before, func() { stmts, _ = sub.lowerStmts(fbDecl.Statements) })
+	if sub.sink.count() != before {
+		return nil
 	}
 	if err := sub.checkInstUses(); err != nil {
 		return fmt.Errorf("FUNCTION_BLOCK %s: %w", fbDecl.Name, err)
@@ -490,9 +504,12 @@ func lowerFuncBody(decl *FunctionDecl, def *ir.FuncDef, env *lowerer) error {
 	if err := sub.collectVars(); err != nil {
 		return fmt.Errorf("FUNCTION %s: %w", decl.Name, err)
 	}
-	stmts, err := sub.lowerStmts(decl.Statements)
-	if err != nil {
-		return fmt.Errorf("FUNCTION %s: %w", decl.Name, err)
+	sub.prefix = "FUNCTION " + decl.Name
+	before := sub.sink.count()
+	var stmts []ir.Stmt
+	sub.guard(before, func() { stmts, _ = sub.lowerStmts(decl.Statements) })
+	if sub.sink.count() != before {
+		return nil
 	}
 	if err := sub.checkInstUses(); err != nil {
 		return fmt.Errorf("FUNCTION %s: %w", decl.Name, err)
@@ -625,6 +642,15 @@ type lowerer struct {
 	// selector): it settles an unqualified enumeration member that two
 	// enumerations share.
 	hint *ir.Type
+
+	// sink collects the file's lowering errors (shared by every POU's
+	// lowerer): a failing statement is recorded and lowering goes on, so one
+	// run reports them all (#1843). prefix names the POU in a recorded
+	// error's text; undeclSeen keeps an undeclared name to one report per
+	// POU. A program with any recorded error is never returned.
+	sink       *errSink
+	prefix     string
+	undeclSeen map[string]bool
 }
 
 // constSym is a named compile-time constant: a VAR CONSTANT or a
@@ -662,6 +688,7 @@ func newLowerer(prog *Program, userFBs map[string]*ir.FBDef) *lowerer {
 		returnSlot: -1,
 		fileConsts: map[string]constSym{},
 		consts:     map[string]constSym{},
+		sink:       &errSink{},
 	}
 }
 
@@ -675,6 +702,7 @@ func (l *lowerer) child(prog *Program) *lowerer {
 	c.enums = l.enums
 	c.fileConsts = l.fileConsts
 	c.warn = l.warn
+	c.sink = l.sink
 	for k, v := range l.fileConsts {
 		c.consts[k] = v
 	}
@@ -1670,7 +1698,11 @@ func (l *lowerer) lowerStmts(stmts []Statement) ([]ir.Stmt, error) {
 	for _, s := range stmts {
 		ls, err := l.lowerStmt(s)
 		if err != nil {
-			return nil, errAt(nodePos(s), err)
+			// Recorded, not returned: the next statement is still checked.
+			// The result is discarded at the end (LowerWithOpts), so the
+			// partial list never reaches a caller.
+			l.record(nodePos(s), err)
+			continue
 		}
 		if ls != nil {
 			out = append(out, ls)
@@ -1720,7 +1752,7 @@ func (l *lowerer) lowerStmt(s Statement) (ir.Stmt, error) {
 	case *ForStmt:
 		sym, ok := l.lookup(n.Variable)
 		if !ok {
-			return nil, fmt.Errorf("FOR: undeclared loop variable %q", n.Variable)
+			return nil, undeclared(n.Variable, fmt.Errorf("FOR: undeclared loop variable %q", n.Variable))
 		}
 		if sym.kind == ir.VarGlobal {
 			return nil, fmt.Errorf("FOR: loop variable %q must be local, not global", n.Variable)
@@ -1911,7 +1943,7 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 	} else {
 		sym, ok := l.lookup(n.Call.Name)
 		if !ok {
-			return nil, errName(n.Call.Pos, n.Call.Name, fmt.Errorf("call to undeclared name %q", n.Call.Name))
+			return nil, undeclared(n.Call.Name, errName(n.Call.Pos, n.Call.Name, fmt.Errorf("call to undeclared name %q", n.Call.Name)))
 		}
 		if sym.typ == nil || sym.typ.Kind != ir.TypeFB {
 			return nil, fmt.Errorf("%q is not a function-block instance (declare e.g. `t1 : TON;`)", n.Call.Name)
@@ -2730,9 +2762,9 @@ func (l *lowerer) lowerIdent(n *IdentExpr) (ir.Expr, error) {
 			return nil, errName(n.Pos, name, fmt.Errorf("%q is a project tag with no type — give %s a type: (or an init:) in the manifest, or declare it in VAR_EXTERNAL", name, tag))
 		}
 		if hint := l.peerHint(name); hint != "" {
-			return nil, errName(n.Pos, name, fmt.Errorf("undeclared identifier %q: %s", name, hint))
+			return nil, undeclared(name, errName(n.Pos, name, fmt.Errorf("undeclared identifier %q: %s", name, hint)))
 		}
-		return nil, errName(n.Pos, name, fmt.Errorf("undeclared identifier %q (declare in VAR_* or VAR_GLOBAL block)", name))
+		return nil, undeclared(name, errName(n.Pos, name, fmt.Errorf("undeclared identifier %q (declare in VAR_* or VAR_GLOBAL block)", name)))
 	}
 	if sym.kind == ir.VarGlobal {
 		if sym.implicit {

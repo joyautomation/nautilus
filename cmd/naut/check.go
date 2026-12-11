@@ -404,19 +404,27 @@ func runCheckBody(args []string) int {
 		}
 		res := compileFile(source, prelude, segs, tags, project.PeersFor(f, nil, libSources)...)
 		if res.failed {
-			if res.inLib {
-				libErrs = append(libErrs, res.lib)
-				continue
+			for _, r := range append([]checkResult{res}, res.more...) {
+				if r.inLib {
+					libErrs = append(libErrs, r.lib)
+					continue
+				}
+				markBad(f)
+				pos := r.pos
+				if lineMap != nil {
+					pos = st.Pos{Line: mapLine(pos.Line), Col: 1}
+				}
+				dbarepos(f, pos.Line, pos.Col, "st/compile", "%s", r.msg)
 			}
-			markBad(f)
-			pos := res.pos
-			if lineMap != nil {
-				pos = st.Pos{Line: mapLine(pos.Line), Col: 1}
+			if res.notShown > 0 {
+				markBad(f)
+				dbarepos(f, 1, 1, "st/compile", "%d more errors not shown (the first %d are listed)", res.notShown, st.MaxLowerErrors)
 			}
-			dbarepos(f, pos.Line, pos.Col, "st/compile", "%s", res.msg)
-			raw, _ := os.ReadFile(f) // the file as written (a rung's ST is derived)
-			for _, hint := range portOutInSource(f, string(raw), portOutRoots) {
-				de(hint.at, "devices/port-out-write", hint.text)
+			if !res.inLib || len(res.more) > 0 {
+				raw, _ := os.ReadFile(f) // the file as written (a rung's ST is derived)
+				for _, hint := range portOutInSource(f, string(raw), portOutRoots) {
+					de(hint.at, "devices/port-out-write", hint.text)
+				}
 			}
 			continue
 		}
@@ -1536,6 +1544,10 @@ type checkResult struct {
 	// warns are what the file's lowering accepted but flagged (an integer
 	// where a TIME is expected), positioned in the checked file.
 	warns []st.LowerWarning
+	// more are the lowering errors after the first, in source order, each
+	// placed like res itself; notShown counts those past st.MaxLowerErrors.
+	more     []checkResult
+	notShown int
 }
 
 // compileFile runs the same parse+lower pipeline as the LSP: the prelude
@@ -1580,30 +1592,53 @@ func compileFile(src, prelude string, segs []stproject.Segment, tags []runtime.T
 		}
 	}
 	if _, err := st.LowerWithOpts(lowerProg, opts); err != nil {
-		pos := st.Pos{Line: 1, Col: 1}
-		msg := err.Error()
-		if le, ok := st.AsLowerError(err); ok && le.Pos.Line > 0 {
-			// Print the unwrapped message: the position prefix that
-			// LowerError.Error() adds is already in the path:line:col.
-			pos, msg = le.Pos, le.Err.Error()
+		// Every error lowering found, in source order (#1843): the first
+		// leads the result, the rest follow in more.
+		les, notShown := st.AllLowerErrors(err)
+		if len(les) == 0 {
+			les = []*st.LowerError{{Err: err}}
 		}
-		switch {
-		case pos.Line > preludeLines:
-			pos.Line -= preludeLines
-		case preludeLines > 0:
-			if sg, line, ok := stproject.Locate(segs, pos.Line); ok {
-				col := pos.Col
-				if sg.Transpiled {
-					line, col = 1, 1
-				}
-				return checkResult{failed: true, inLib: true, msg: msg,
-					lib: libErr{path: sg.Path, line: line, col: col, msg: msg}}
+		var first checkResult
+		for i, le := range les {
+			pos, msg := st.Pos{Line: 1, Col: 1}, le.Err.Error()
+			if le.Pos.Line > 0 {
+				// Print the unwrapped message: the position prefix that
+				// LowerError.Error() adds is already in the path:line:col.
+				pos = le.Pos
+			} else if len(les) == 1 {
+				msg = err.Error()
 			}
-			pos, msg = st.Pos{Line: 1, Col: 1}, "in project library files: "+msg
+			r := lowerFailure(pos, msg, preludeLines, segs)
+			if i == 0 {
+				first = r
+				continue
+			}
+			first.more = append(first.more, r)
 		}
-		return checkResult{failed: true, msg: msg, pos: pos}
+		first.notShown = notShown
+		return first
 	}
 	return checkResult{prog: prog, composed: lowerProg, warns: warns, preludeLines: preludeLines, segs: segs}
+}
+
+// lowerFailure places one lowering error: in the checked file, or in the
+// library the composed source took it from.
+func lowerFailure(pos st.Pos, msg string, preludeLines int, segs []stproject.Segment) checkResult {
+	switch {
+	case pos.Line > preludeLines:
+		pos.Line -= preludeLines
+	case preludeLines > 0:
+		if sg, line, ok := stproject.Locate(segs, pos.Line); ok {
+			col := pos.Col
+			if sg.Transpiled {
+				line, col = 1, 1
+			}
+			return checkResult{failed: true, inLib: true, msg: msg,
+				lib: libErr{path: sg.Path, line: line, col: col, msg: msg}}
+		}
+		pos, msg = st.Pos{Line: 1, Col: 1}, "in project library files: "+msg
+	}
+	return checkResult{failed: true, msg: msg, pos: pos}
 }
 
 // inLibDir reports whether f lies under the lib/ directory of a manifest
