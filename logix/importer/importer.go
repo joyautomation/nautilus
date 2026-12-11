@@ -436,6 +436,13 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 // starts at zero, and lost reports that the export had values for it.
 func arrayInit(v any, dtype string) (init []any, lost bool) {
 	list, _ := v.([]any)
+	if _, elementary := elemValue(int64(0), strings.ToUpper(dtype)); !elementary && len(list) > 0 {
+		// An array of structures: each element's members, as a single
+		// structure tag's are.
+		if out, ok := l5x.StructListInit(list); ok {
+			return out, false
+		}
+	}
 	out := make([]any, len(list))
 	last := -1
 	for i, e := range list {
