@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -193,7 +194,17 @@ func TestStringParseSCL(t *testing.T) {
 			t.Errorf("STR_BOOL missing %q", want)
 		}
 	}
-	out, diags, _ := Write(stringsInput("PROGRAM main\nVAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR\nVAR w : WORD; lw : LWORD; END_VAR\nGo := STRING_TO_BOOL(Msg);\nw := STRING_TO_WORD(Msg);\nlw := TO_LWORD(Msg);\nEND_PROGRAM\n"))
+	// each pattern of STR_BOOL, as the bytes of the upper-cased text
+	for _, c := range []string{"TRUE", "1", "BOOL#TRUE", "FALSE", "0", "BOOL#FALSE"} {
+		want := fmt.Sprintf("IF #m = %d", len(c))
+		for i := 0; i < len(c); i++ {
+			want += fmt.Sprintf(" AND #u[%d] = 16#%02X", i+1, c[i])
+		}
+		if !strings.Contains(bl, want+" THEN") {
+			t.Errorf("STR_BOOL missing the pattern %q", c)
+		}
+	}
+	out, diags, _ := Write(stringsInput("PROGRAM main\nVAR_EXTERNAL Msg : STRING; Go : BOOL; END_VAR\nVAR w : WORD; lw : LWORD; b : BYTE; dw : DWORD; END_VAR\nGo := STRING_TO_BOOL(Msg);\nw := STRING_TO_WORD(Msg);\nlw := TO_LWORD(Msg);\nb := STRING_TO_BYTE(Msg);\ndw := STRING_TO_DWORD(Msg);\nEND_PROGRAM\n"))
 	if len(diags) > 0 {
 		t.Fatalf("refused: %v", diags)
 	}
@@ -206,6 +217,8 @@ func TestStringParseSCL(t *testing.T) {
 		"IF NOT #naut_sk1 THEN\n\t\t#naut_fault.faulted := TRUE;",
 		`MX := ULINT#65535, Valid =>`,
 		`MX := ULINT#18446744073709551615, Valid =>`,
+		`MX := ULINT#255, Valid =>`,
+		`MX := ULINT#4294967295, Valid =>`,
 		"#naut_sr5 := ULINT_TO_WORD(#naut_sv4);",
 		"#naut_sr8 := ULINT_TO_LWORD(#naut_sv7);",
 	} {
