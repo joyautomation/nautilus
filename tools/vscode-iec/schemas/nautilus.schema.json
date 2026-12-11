@@ -824,7 +824,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart"]
+            "enum": ["LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "FBD001", "FBD002", "FBD003", "SFC001", "SFC002", "IO010", "IO012", "REQ006", "logix/alias-shared-input", "logix/downloads-no-agent", "logix/downloads-no-serial", "logix/local-module", "logix/pair-state", "logix/restart", "logix/string-unmeasured"]
           },
           "description": "Rule IDs not reported in this project: structure rules, the I/O list's IO010 and IO012, the requirements file's REQ006, and a deploy target's warnings (logix/...). Errors are never switched off; IO020 and REQ005 are silenced on their row (allow:)."
         },

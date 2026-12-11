@@ -41,8 +41,9 @@ func emit(lw *lowered, o Options) []byte {
 	w(`<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"%s/>`, redundancy)
 	w(`<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>`)
 	w(`<SafetyInfo/>`)
-	if types := lw.usedTypesInOrder(); len(types) > 0 {
+	if types := lw.usedTypesInOrder(); len(types) > 0 || len(lw.usedStr) > 0 {
 		w(`<DataTypes>`)
+		lw.emitStringTypes(w)
 		for _, u := range types {
 			w(`<DataType Name="%s" Family="NoFamily" Class="User">`, attr(u.Name))
 			if u.Desc != "" {
@@ -53,7 +54,7 @@ func emit(lw *lowered, o Options) []byte {
 			w(`<Members>`)
 			for _, m := range u.Members {
 				radix := radixOf(m.DataType)
-				if m.Struct != nil {
+				if m.Struct != nil || m.Str {
 					radix = "NullType"
 				}
 				// A member with a description is the element form Logix
@@ -234,7 +235,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			continue
 		}
 		radix := radixOf(t.DataType)
-		if t.AOI {
+		if t.AOI || t.Str {
 			// An Add-On Instruction instance is a structure: a Radix on
 			// it makes the importer drop the tag (with a warning, not an
 			// error), and the build then fails on the undefined tag.
@@ -297,7 +298,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			w(`</Tag>`)
 			continue
 		}
-		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData {
+		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData || t.Str {
 			// No initial data: the structure's layout is the SDK's (or,
 			// online, the controller's value stands).
 			w(`</Tag>`)
@@ -510,14 +511,7 @@ func emitRungs(lw *lowered, o Options) []byte {
 	w(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="%s" TargetType="Rung" TargetCount="%d" ContainsContext="true" ExportDate="%s" ExportOptions="References NoRawData L5KData DecoratedData Context ProductDefinedTypes RoutineLabels AliasExtras IOTags NoStringData ForceProtectedEncoding AllProjDocTrans">`,
 		attr(o.SoftwareRevision), len(lw.rungs), attr(o.ExportDate))
 	w(`<Controller Use="Context" Name="%s">`, attr(o.Controller))
-	w(`<DataTypes Use="Context">`)
-	for _, dt := range usedTypes(lw) {
-		w(`<DataType Name="%s" Family="NoFamily" Class="ProductDefined"/>`, dt)
-	}
-	for _, u := range lw.usedTypesInOrder() {
-		w(`<DataType Name="%s" Family="NoFamily" Class="User"/>`, attr(u.Name))
-	}
-	w(`</DataTypes>`)
+	emitContextTypes(w, lw)
 	if len(lw.ctrlTags) > 0 {
 		emitContextTags(&b, onlineTags(lw.ctrlTags))
 	}
@@ -579,6 +573,35 @@ func emitContextTags(b *strings.Builder, tags []tagDef) {
 
 // usedTypes lists the atomic types the tags use, sorted, for the partial
 // export's DataTypes context.
+// emitContextTypes lists the data types an online edit's tags use, as
+// context: a string type in the StringFamily, the project's own (STRING12)
+// as a User type, whether a tag or a structure member uses it (#1842: an
+// online edit of a routine using one is not measured on a controller).
+func emitContextTypes(w func(string, ...any), lw *lowered) {
+	w(`<DataTypes Use="Context">`)
+	listed := map[string]bool{}
+	for _, dt := range usedTypes(lw) {
+		listed[strings.ToLower(dt)] = true
+		switch name, isStr := lw.stringType(dt); {
+		case isStr && name == "STRING":
+			w(`<DataType Name="STRING" Family="StringFamily" Class="ProductDefined"/>`)
+		case isStr:
+			w(`<DataType Name="%s" Family="StringFamily" Class="User"/>`, attr(name))
+		default:
+			w(`<DataType Name="%s" Family="NoFamily" Class="ProductDefined"/>`, dt)
+		}
+	}
+	for _, name := range sortedKeys(lw.usedStrNames()) {
+		if !listed[strings.ToLower(name)] {
+			w(`<DataType Name="%s" Family="StringFamily" Class="User"/>`, attr(name))
+		}
+	}
+	for _, u := range lw.usedTypesInOrder() {
+		w(`<DataType Name="%s" Family="NoFamily" Class="User"/>`, attr(u.Name))
+	}
+	w(`</DataTypes>`)
+}
+
 func usedTypes(lw *lowered) []string {
 	seen := map[string]bool{}
 	for _, t := range append(append([]tagDef{}, lw.ctrlTags...), lw.progTags...) {
@@ -641,14 +664,7 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 	w(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="%s" TargetName="%s" TargetType="Routine" TargetSubType="%s" ContainsContext="true" ExportDate="%s" ExportOptions="References NoRawData L5KData DecoratedData Context ProductDefinedTypes IOTags Dependencies ForceProtectedEncoding AllProjDocTrans">`,
 		attr(o.SoftwareRevision), attr(o.Routine), sub, attr(o.ExportDate))
 	w(`<Controller Use="Context" Name="%s">`, attr(o.Controller))
-	w(`<DataTypes Use="Context">`)
-	for _, dt := range usedTypes(lw) {
-		w(`<DataType Name="%s" Family="NoFamily" Class="ProductDefined"/>`, dt)
-	}
-	for _, u := range lw.usedTypesInOrder() {
-		w(`<DataType Name="%s" Family="NoFamily" Class="User"/>`, attr(u.Name))
-	}
-	w(`</DataTypes>`)
+	emitContextTypes(w, lw)
 	if len(lw.ctrlTags) > 0 {
 		emitContextTags(&b, onlineTags(lw.ctrlTags))
 	}
@@ -806,7 +822,7 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 		b.WriteByte('\n')
 	}
 	radix := radixOf(t.DataType)
-	if t.AOI {
+	if t.AOI || t.Str {
 		radix = "" // a structure; see emitTags
 	}
 	dims := ""
@@ -825,7 +841,7 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 		w(`</LocalTag>`)
 		return
 	}
-	if strings.HasPrefix(t.DataType, "FBD_") || t.AOI {
+	if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.Str {
 		w(`</LocalTag>`)
 		return
 	}

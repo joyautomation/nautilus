@@ -9,8 +9,15 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/stmap"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
+
+func init() {
+	for name, p := range stmap.Procs {
+		rllWrites[name] = []int{p.Args - 1}
+	}
+}
 
 // A stored setting on an Add-On Instruction parameter that the
 // instruction's own logic writes cannot hold: the next scan overwrites it.
@@ -43,8 +50,8 @@ var rllWrites = map[string][]int{
 	"ADD": {2}, "SUB": {2}, "MUL": {2}, "DIV": {2}, "MOD": {2},
 	"ABS": {1}, "NEG": {1}, "SQR": {1},
 	"COP": {1}, "CPS": {1}, "FLL": {1},
-	"BTD":    {2},
-	"CONCAT": {2}, "DTOS": {1}, "STOD": {1}, "STOR": {1},
+	"BTD": {2},
+	// The string instructions write their last operand (logix/stmap).
 	"GSV": {3}, "SSV": {},
 	"MSG": {0},
 }

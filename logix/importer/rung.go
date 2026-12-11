@@ -1386,6 +1386,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 	if !rt.im.declareFound(rt.sc, rt.p, f, "") {
 		return "", refuse("type", "%s: %s", f.name, typeMissing(f.dtype))
 	}
+	if m := rt.stringMember(a); m != "" {
+		return "", refuse("string", "%s: a string's %s has no form outside ST yet (#1842)", a, m)
+	}
 	out, err := rt.accessors(rest)
 	if err != nil {
 		return "", err

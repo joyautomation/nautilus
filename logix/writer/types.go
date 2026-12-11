@@ -21,8 +21,8 @@ import (
 //
 // v1 UDT members: BOOL, SINT, INT, DINT, REAL, LREAL, another UDT, and
 // one-dimensional arrays of those starting at 0 (BOOL arrays a multiple
-// of 32, as everywhere in Logix). TIME, STRING and block instances inside
-// a type are refused, with the type and member named.
+// of 32, as everywhere in Logix), and strings (strings.go). TIME and block
+// instances inside a type are refused, with the type and member named.
 
 //
 // A type's or member's description is its declaration's trailing comment,
@@ -47,6 +47,7 @@ type udtMember struct {
 	DataType string // Logix atomic, or a UDT name
 	Dim      int
 	Struct   *udt // set for a UDT member
+	Str      bool // a string member (strings.go)
 	Desc     string
 	Line     int
 }
@@ -55,6 +56,7 @@ type udtMember struct {
 // are reported only for types a tag actually uses (resolveType).
 func (lw *lowered) loadTypes() {
 	lw.types = map[string]*udt{}
+	lw.strTypes, lw.usedStr = map[string]*strType{}, map[string]*strType{}
 	lw.rawTypes = map[string]*st.TypeDecl{}
 	lw.typeSrc = map[string]*commentSrc{}
 	lw.allDecls = nil
@@ -67,6 +69,7 @@ func (lw *lowered) loadTypes() {
 		for i := range prog.TypeDecls {
 			td := &prog.TypeDecls[i]
 			lw.allDecls = append(lw.allDecls, *td)
+			lw.loadStringType(td, lib)
 			if _, ok := td.Type.(*st.StructType); ok {
 				lw.rawTypes[strings.ToLower(td.Name)] = td
 				if cs == nil {
@@ -125,6 +128,12 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 			good = false
 			continue
 		}
+		if s, isLit := f.Initial.(*st.StringLit); m.Str && f.Initial != nil && (!isLit || s.Value != "") {
+			lw.top().strInits++
+			lw.diag(ruleInit, f.Pos.Line, "", "type %s member %s: a string starts empty on this target (#1842); an initial value is not written", td.Name, f.Name)
+			good = false
+			continue
+		}
 		m.Desc = src.trailingComment(f.Pos.Line)
 		u.Members = append(u.Members, m)
 	}
@@ -156,6 +165,14 @@ func (lw *lowered) udtMember(typeName string, f st.VarDecl) (udtMember, bool) {
 		}
 		m.Dim = hi + 1
 		te = arr.Elem
+	}
+	if _, isStr := lw.stringType(te.String()); isStr {
+		dt, ok := lw.useStringType(te.String(), m.Dim, f.Pos.Line, "type "+typeName+" member "+f.Name)
+		if !ok {
+			return m, false
+		}
+		m.DataType, m.Str = dt, true
+		return m, true
 	}
 	switch t := te.(type) {
 	case *st.ScalarType:
@@ -317,6 +334,8 @@ func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 				w(`</Element>`)
 			}
 			w(`</ArrayMember>`)
+		case m.Str:
+			emptyStringValue(m.Name, m.DataType, w)
 		case m.Struct != nil:
 			w(`<StructureMember Name="%s" DataType="%s">`, attr(m.Name), m.DataType)
 			structValue(m.Struct, v, sv, w)
@@ -417,6 +436,14 @@ func (lw *lowered) checkStructInit(name string, u *udt, dim int, init any, line 
 				continue
 			}
 			p := path + "." + m.Name
+			if m.Str {
+				if s := fmt.Sprint(mv); s != "" {
+					lw.top().strInits++
+					lw.diag(ruleInit, line, "", "%s: init: %s is %q: a string starts empty on this target (#1842); an initial value is not written", name, p, s)
+					good = false
+				}
+				continue
+			}
 			if m.Dim > 0 {
 				list, isList := mv.([]any)
 				if !isList {

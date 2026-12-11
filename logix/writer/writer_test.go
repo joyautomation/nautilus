@@ -375,7 +375,7 @@ func TestRejections(t *testing.T) {
 	}{
 		{"block with an external", "FUNCTION_BLOCK Seq\nVAR_INPUT A : BOOL; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nVAR_EXTERNAL G : BOOL; END_VAR\nLD\n RUNG r A G ( Q )\nEND_LD\nEND_FUNCTION_BLOCK\n" + wrap("X : BOOL; Y : BOOL; s : Seq;", "RUNG r s:Seq(A := X, Q => Y)"), ruleFunctionBlock, "VAR_EXTERNAL G"},
 		{"var section", "PROGRAM P\nVAR_INPUT X : BOOL; END_VAR\nVAR Y : BOOL; END_VAR\nLD\n RUNG r X ( Y )\nEND_LD\nEND_PROGRAM", ruleVarSection, "VAR_INPUT X"},
-		{"type", wrap("S : STRING; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleType, "STRING"},
+		{"type", wrap("S : WSTRING; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleType, "WSTRING"},
 		{"unsigned", wrap("U : UINT; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleType, "UINT"},
 		{"time outside preset", wrap("T : TIME; X : BOOL; Y : BOOL;", "RUNG r X ( Y )"), ruleTime, "T:"},
 		{"time as operand", wrap("T : TIME; t1 : TON; X : BOOL; Y : BOOL;", "RUNG r GT(T, 5) t1:TON(PT := T) ( Y )"), ruleTime, "T:"},
@@ -807,7 +807,7 @@ func TestStructuredTextRejections(t *testing.T) {
 	}
 	cases := []struct{ name, src, rule, mention string }{
 		{"MIN", wrap("X := MIN(X, Y);"), ruleST, "MIN()"},
-		{"string", wrap("S := 'abc';"), ruleType, "STRING"},
+		{"string", wrap("S := 'abc';"), ruleType, "string literal"},
 		{"return", wrap("RETURN;"), ruleST, "RETURN"},
 		{"continue", wrap("WHILE B DO\n CONTINUE;\nEND_WHILE;"), ruleST, "CONTINUE"},
 		{"positional pin", wrap("t(B, T#1S);"), ruleST, "by name"},

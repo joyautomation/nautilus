@@ -131,9 +131,10 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 	// the ST compiler.
 	missing := map[string]bool{}
 	built := map[string]*builtType{}
+	aliases := map[string]*stgen.AliasDef{}
 	var visit func(name string)
 	visit = func(name string) {
-		if name == "" || built[name] != nil || missing[name] {
+		if name == "" || built[name] != nil || missing[name] || aliases[name] != nil {
 			return
 		}
 		if _, ok := elementary[strings.ToUpper(name)]; ok {
@@ -146,6 +147,13 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 		dt := byName[name]
 		if dt == nil {
 			missing[name] = true
+			return
+		}
+		if n, ok := StringLength(dt); ok {
+			// A string type of the project's own length (#1842): a STRING
+			// to nautilus, which bounds none, with the length the writer
+			// gives back.
+			aliases[name] = &stgen.AliasDef{Name: ident(dt.Name), Type: stgen.STRING, Comment: StringPragma(n)}
 			return
 		}
 		b := &builtType{name: ident(dt.Name), comment: dt.Description}
@@ -221,6 +229,11 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 		structs = append(structs, sd)
 	}
 	sort.Slice(structs, func(i, j int) bool { return structs[i].Name < structs[j].Name })
+	var aliasList []*stgen.AliasDef
+	for _, a := range aliases {
+		aliasList = append(aliasList, a)
+	}
+	sort.Slice(aliasList, func(i, j int) bool { return aliasList[i].Name < aliasList[j].Name })
 
 	for name := range missing {
 		if name != "" {
@@ -229,12 +242,31 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 	}
 	sort.Strings(unresolved)
 
-	src, err = stgen.Render(structs...)
+	src, err = stgen.RenderAll(nil, aliasList, structs...)
 	if err != nil {
 		return "", unresolved, err
 	}
 	return src, unresolved, nil
 }
+
+// StringLength is the length of a string type the project declares (Family
+// StringFamily: LEN, then DATA, an array of SINT of that length), and
+// whether dt is one.
+func StringLength(dt *DataType) (int, bool) {
+	if dt == nil || !strings.EqualFold(dt.Family, "StringFamily") {
+		return 0, false
+	}
+	for _, m := range dt.Members {
+		if strings.EqualFold(m.Name, "DATA") && strings.EqualFold(m.DataType, "SINT") && m.Dimension > 0 {
+			return m.Dimension, true
+		}
+	}
+	return 0, false
+}
+
+// StringPragma is the trailing comment a string type's alias carries, which
+// the Logix writer reads its length back from: `@logix STRING 10`.
+func StringPragma(n int) string { return fmt.Sprintf("@logix STRING %d", n) }
 
 // builtType is a type under construction: its rendered fields alongside,
 // per field, the named type that field depends on ("" for an elementary).

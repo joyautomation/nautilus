@@ -557,7 +557,7 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 				p := Parameter{
 					Name:      attr(se, "Name"),
 					DataType:  attr(se, "DataType"),
-					Dimension: atoi(attr(se, "Dimension")),
+					Dimension: paramDim(se),
 					Usage:     attr(se, "Usage"),
 					TagType:   attr(se, "TagType"),
 					Required:  attr(se, "Required") == "true",
@@ -675,6 +675,15 @@ func parseTags(dec *xml.Decoder, scope string) ([]*Tag, error) {
 						}
 						return skip(dec)
 					})
+				}
+				if attr(se, "Format") == "String" {
+					// A string tag's value (v38 writes it as L5K and
+					// String, not Decorated): its text, as written.
+					txt, err := text(dec, se)
+					if t.Value == nil && err == nil {
+						t.Value = decodeASCII(txt)
+					}
+					return err
 				}
 				if attr(se, "Format") != "Decorated" {
 					return skip(dec)
@@ -853,14 +862,20 @@ func decodedValue(dec *xml.Decoder, se xml.StartElement) (any, error) {
 
 // stringStructure decodes a <Structure>. It returns the decoded members as
 // a map, except for a Logix STRING — LEN plus a DATA array of SINT — which
-// decodes to the Go string it represents.
+// decodes to the Go string it represents. A string type of the project's
+// own (STRING12) is one too, as the export marks it: its DATA member is a
+// DataValueMember of the structure's own type, ASCII radix (a user type's
+// DATA member is of an element type, never the structure's).
 func stringStructure(dec *xml.Decoder, se xml.StartElement) (any, bool, error) {
-	isString := strings.EqualFold(attr(se, "DataType"), "STRING")
+	structType := attr(se, "DataType")
+	isString := strings.EqualFold(structType, "STRING")
 	members := map[string]any{}
 	var data string
+	ascii := false
 	err := walk(dec, func(se xml.StartElement) error {
 		name := attr(se, "Name")
-		if isString && name == "DATA" {
+		if name == "DATA" && (isString || se.Name.Local == "DataValueMember" && strings.EqualFold(attr(se, "Radix"), "ASCII") && strings.EqualFold(attr(se, "DataType"), structType)) {
+			ascii = true
 			// The export writes a STRING's DATA as its literal characters
 			// when the radix says ASCII, and as per-element SINTs
 			// otherwise.
@@ -880,7 +895,7 @@ func stringStructure(dec *xml.Decoder, se xml.StartElement) (any, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if isString {
+	if isString || ascii && len(members) == 1 && members["LEN"] != nil {
 		return data, true, nil
 	}
 	return members, true, nil
@@ -1167,4 +1182,14 @@ func (l *lineIndex) at(off int64) int {
 		return 0
 	}
 	return sort.SearchInts(l.nl, int(off)) + 1
+}
+
+// paramDim is a Parameter's array size. A Parameter carries it as
+// Dimensions, as a Tag does (and as the Logix writer writes it); a
+// Member as Dimension. Either is read.
+func paramDim(se xml.StartElement) int {
+	if d := attr(se, "Dimensions"); d != "" {
+		return atoi(d)
+	}
+	return atoi(attr(se, "Dimension"))
 }

@@ -54,7 +54,9 @@ import (
 //	                          only as it stores), into another type (it
 //	                          rounds to the destination's width) and from
 //	                          an LREAL (not verified)
-//	unsigned, bit strings, LINT, LTIME, STRING   refused: no Logix type
+//	unsigned, bit strings, LINT, LTIME   refused: no Logix type
+//	STRING                    DTOS / STOD / STOR as the whole right-hand
+//	                          side only (strings.go), else refused
 //	TO_<Enum>(n), TO_DINT(e)  as written: an enumeration is its DINT
 //
 // An integer / whose quotient meets a REAL (stored into a REAL, beside a
@@ -81,7 +83,7 @@ const anyInt = "ANY_INT"
 // to write instead.
 var convOutside = map[string]string{
 	"LINT": "the subset's widest integer is DINT", "LTIME": "use TIME, a DINT of milliseconds",
-	"STRING": "a Logix STRING is a fixed 82-byte structure with no nautilus equivalent in v1",
+	"STRING": "a string conversion is written only as DINT_TO_STRING, STRING_TO_DINT, STRING_TO_INT or STRING_TO_REAL, the whole right-hand side of an assignment of a tag into a tag (DTOS, STOD, STOR; #1842)",
 }
 
 func init() {

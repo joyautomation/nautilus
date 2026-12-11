@@ -90,7 +90,9 @@ manifest. A tag no program names is not written, unless `target.logix`
 sets `all-tags: true` (an imported project does): then every manifest
 tag with a type (its `type:`, or the one its `init:` implies) is a
 controller tag, named or not, except one whose type the target does not
-carry (a `STRING`), which is left out. A manifest tag with no
+carry (a `LINT`), which is left out. A string is written empty, so a
+string tag with a value, or a structure tag whose string member has one,
+is refused by name, named or not, never left out with its value lost. A manifest tag with no
 `role:` stops `naut logix deploy` and `naut logix write` with an error
 naming the tag, as it stops the runtime. A program's `VAR` become
 program tags. The task
@@ -144,12 +146,62 @@ The language features in that table are documented with the rest of the
 language: [the assignment element, bit access, arrays of instances and
 dialects](https://github.com/joyautomation/nautilus/blob/main/docs/functions.md).
 
+### Strings
+
+A `STRING` is a Logix `STRING`. A string type of the project's own
+length, which `naut logix import` writes as an alias of `STRING` with its
+length in a pragma, is written back as that type:
+
+```iec
+TYPE
+  STRING12 : STRING; (* @logix STRING 12 *)
+END_TYPE
+```
+
+A string tag, local or structure member starts empty (an initial value is
+refused), an Add-On Instruction takes one only as `VAR_IN_OUT`, and an
+array of strings is not in the subset yet. In ST, the string functions are
+written as the Logix instructions, and only in the form those take:
+
+| nautilus | Logix |
+|---|---|
+| `d := CONCAT(a, b);` | `CONCAT(a, b, d);` |
+| `d := DINT_TO_STRING(n);` | `DTOS(n, d);` |
+| `n := STRING_TO_DINT(s);` (`STRING_TO_INT` into an `INT`) | `STOD(s, n);` |
+| `r := STRING_TO_REAL(s);` | `STOR(s, r);` |
+| `LEN(s)` | `s.LEN` |
+| `a = b`, `a <> b` (one string type) | as written |
+| `a := b;` (one string type) | `COP(b, a, 1);` |
+
+Each operand is a tag, member or element (not a literal), and the call is
+the whole right-hand side; a call nested in an expression is refused,
+because the writer makes no temporary tag for it (#1846). `MID`,
+`INSERT`, `DELETE`, `FIND` and `RTOS` are refused until they are measured
+on a controller, and so are string literals, a copy from one string
+type into another (a `COP` copies the destination's size), an ordering
+compare of strings (`<`, `>`, `<=`, `>=`) or a compare across string
+types, and a `CONCAT` whose destination is one of its operands. On a rung, a
+string is copied as a structure is, and a string's `LEN` or `DATA` is not
+in the subset. What the controller does with text that is not a number,
+or a result longer than its destination, has not been measured on a
+controller (nautilus faults the scan on the first and keeps the whole
+result on the second), so each instruction warns `logix/string-unmeasured`
+once per write, in `naut check` too, naming the block and its line when
+the call is in one; an `@allow` in that block's source switches it off
+(#1842). An online edit of a routine that uses a string type is not
+measured on a controller either.
+
+Most string code an existing project has will still be refused for now:
+a string literal assigned (`s := 'text';`), a `COP` written in ST, and an
+operand that is not a tag (`DTOS(s.LEN, d)`) each need a tag of their
+own or wait on #1846.
+
 ### Rejected at check time, by name
 
 What the target cannot express is a `naut check` diagnostic that names the
 construct and, where Logix has one, the alternative, before anything is
 written, never a surprise at download. A few constructs have no Logix
-alternative to name (`STRING`, a type that contains itself), and a
+alternative to name (`WSTRING`, a type that contains itself), and a
 binding the compiler cannot read is reported as the compiler reports it:
 
 ```text
@@ -189,9 +241,9 @@ message:
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
 | `logix/coil-edge` | an edge coil is its rung's only coil |
 | `logix/member` | member access only into timers, counters, user blocks and STRUCTs |
-| `logix/st` | no `RETURN`, `CONTINUE`, `STRING`, `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`, `ATAN2`, user calls |
+| `logix/st` | no `RETURN`, `CONTINUE`, `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`, `ATAN2`, user calls; strings only as below ([Strings](#strings)) |
 | `logix/data-op` | an assignment Logix has a data instruction or a `CPT` for |
-| `logix/conversion` | a conversion the controller would compute differently: REAL to an integer inside an expression or into a tag of another type (as the whole right-hand side into a tag of its own type it is written as a store), an integer `/` whose quotient meets a REAL, in ST or on a rung (`r := a / 2`, `a / 2 > x` with `x` REAL, `{ r := a / 2 }`, `GT(a / 2, x)`: the controller divides in REAL, 3.5 where nautilus gives 3; compute it into a DINT tag first), unsigned, bit-string, `LINT`, `LTIME` and `STRING` conversions, a BOOL or `LREAL` conversion inside an expression, an integer *expression* converted to REAL |
+| `logix/conversion` | a conversion the controller would compute differently: REAL to an integer inside an expression or into a tag of another type (as the whole right-hand side into a tag of its own type it is written as a store), an integer `/` whose quotient meets a REAL, in ST or on a rung (`r := a / 2`, `a / 2 > x` with `x` REAL, `{ r := a / 2 }`, `GT(a / 2, x)`: the controller divides in REAL, 3.5 where nautilus gives 3; compute it into a DINT tag first), unsigned, bit-string, `LINT` and `LTIME` conversions, a `STRING` conversion other than `DTOS`/`STOD`/`STOR` as the whole right-hand side, a BOOL or `LREAL` conversion inside an expression, an integer *expression* converted to REAL |
 | `logix/io-module` | an alias of a rack point whose module the hardware configuration has (`naut check --target logix`, `naut logix write` and deploy; see [I/O](#io-tag-aliases)) |
 | `logix/alias-shared` | one tag on a rack output point: two aliases of it would both drive the output |
 | `logix/hardware` | a hardware configuration whose `Local` module is the target's processor at its revision (`naut logix write` and deploy only) |
@@ -208,6 +260,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
+| `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
 
 Each is printed with its rule, and switched off like a structure warning.
 In one POU, with an `@allow` pragma in its header, the reason after the
@@ -352,6 +405,26 @@ name. A rung with no nautilus form is kept
 as a comment and reported, never guessed at. `--comm-path` and `--host`
 fill in how to reach the controller.
 
+An ST routine comes in as written, but for what Logix spells otherwise
+(each a fixed mapping, on the line the export has it): a string
+instruction's procedure form becomes its IEC function's value
+(`CONCAT(a, b, d);` is `d := CONCAT(a, b);`, `DTOS`, `STOD` and `STOR` the
+conversions in [Strings](#strings)), `SIZE` of a declared fixed array its
+length, a literal, which the write-back keeps as that literal, `s.LEN`
+`LEN(s)`, a REAL stored into an integer `REAL_TO_DINT` (the store rounds
+halves to even, as the conversion does), and the literal `1` or `0`
+stored into a BOOL `TRUE` or `FALSE`. A string type of the project's own
+length is a `STRING` alias with its length (`naut` does not bound a
+string to it). `MID`, `INSERT`, `DELETE`, `FIND`, `RTOS`, `UPPER` and
+`LOWER`, an instruction that is not a statement of its own, a literal
+operand, a `CONCAT` into one of its operands, `SIZE` of an array
+parameter (its size is the caller's), a `.LEN` write and a `.DATA`
+access are refused by name, and the
+routine is reported incomplete; so is a rung that reads a string's `LEN`
+or `DATA`. A string's value comes in as its initial value, noted, and
+`naut logix write` refuses it by name, since the writer writes a string
+empty (#1842).
+
 An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
 `NETWORK` titled with the sheet's description. Each block is spelled the
 IEC way: BAND, BOR, BXOR and BNOT as AND, OR, XOR and NOT, SETD as SR, RESD
@@ -470,8 +543,10 @@ controller tag no imported routine names, such as one only an
 EtherNet/IP client writes, is written back too; the tag file types each
 tag (`type: DINT`, where `init: 0` alone would be a REAL). A tag with no
 nautilus type (a `MESSAGE`, a multi-dimensional array), or with one the
-target does not carry (a `STRING`, a `LINT`), stays in the tag file and is
-reported, because the write cannot create it.
+target does not carry (a `LINT`), stays in the tag file and is reported,
+because the write cannot create it; a string with a value, or a
+structure whose string member has one, is reported as a tag the write
+refuses by name.
 On the public yardstick, `examples/batch-skid/line/Line.L5X`, the
 comparison finds no differences.
 
@@ -983,7 +1058,8 @@ one deploy runs at a time. The server needs
 - **One task, one program.** Multi-task projects and SFC are not in the
   subset; an FBD program goes routine by routine, into the controller's own
   project.
-- **Not everything IEC 61131-3 has.** No `STRING`, unsigned, bit-string,
+- **Not everything IEC 61131-3 has.** Strings only as [Strings](#strings)
+  says; no unsigned, bit-string,
   `LINT` or `LTIME` types; no `TP`, `CTD`, `CTUD` or edge-trigger
   instances; no `MIN`, `MAX`, `LIMIT`, `SEL`, `MUX` or `ATAN2` in ST; no
   user FUNCTIONs; no arrays of your own function blocks (arrays of

@@ -40,7 +40,7 @@ func TestScanCompactForms(t *testing.T) {
 func TestDeleteSpan(t *testing.T) {
 	cases := []struct {
 		line, name, want string // want = line after removal ("" + whole)
-		whole                  bool
+		whole            bool
 	}{
 		{"  A : BOOL;", "A", "", true},
 		{"  A : BOOL; B : INT;", "A", "  B : INT;", false},
@@ -84,5 +84,14 @@ func TestScanConstantSection(t *testing.T) {
 	}
 	if !ds[2].Constant || ds[2].Section != "VAR_EXTERNAL" {
 		t.Errorf("k = %+v", ds[2])
+	}
+}
+
+// An IEC string escape, $', does not end the literal: the declaration
+// after it is still read, and its initializer kept whole (#1842).
+func TestScanStringEscape(t *testing.T) {
+	got := Scan("VAR\n  a : STRING := 'it$'s; ok'; (* $' *)\n  b : INT;\nEND_VAR\n")
+	if len(got) != 2 || got[0].Init != "'it$'s; ok'" || got[1].Name != "b" {
+		t.Fatalf("Scan = %+v", got)
 	}
 }

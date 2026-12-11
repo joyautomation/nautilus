@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,6 +26,20 @@ func (w *stWriter) wholeCopy(dst, src st.Expression) (n int, ok bool, bad string
 		return 0, false, ""
 	}
 	dt, sti := strings.TrimSpace(w.rawType(dst)), strings.TrimSpace(w.rawType(src))
+	// A string is a structure on Logix (LEN and DATA), copied whole by a
+	// COP of 1. Between string types of different lengths a COP copies
+	// the destination's size, LEN and all, which nautilus does not
+	// (#1842: not measured).
+	if dn, ok := w.lw.stringType(dt); ok {
+		sn, sok := w.lw.stringType(sti)
+		if !sok {
+			return 0, false, ""
+		}
+		if dn != sn {
+			return 0, false, fmt.Sprintf("a copy of a %s into a %s (a COP copies the destination's size, LEN and all; not measured, #1842)", sn, dn)
+		}
+		return 1, true, ""
+	}
 	if dt == "" || sti == "" || w.elementary(dt) != "" {
 		return 0, false, ""
 	}
@@ -174,7 +189,12 @@ func (c *rungCtx) copyText(as []ld.Assignment, i int, run *copyRun) (text string
 		n := run.end - i + 1
 		if run.end == i {
 			// One assignment: an element, a scalar or a whole value.
-			if wn, whole, _ := w.wholeCopy(parseSTExpr(last.Target), parseSTExpr(refText(last.Value))); whole {
+			wn, whole, bad := w.wholeCopy(parseSTExpr(last.Target), parseSTExpr(refText(last.Value)))
+			if bad != "" {
+				c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s }: %s has no Logix copy", marked, bad)
+				return "", run.end + 1, false
+			}
+			if whole {
 				n = wn
 			}
 		}

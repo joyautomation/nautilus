@@ -269,6 +269,11 @@ func TestCorpusStructDataMatchesTheSimulatorsStart(t *testing.T) {
 				seen[key] = true
 				rel, _ := filepath.Rel(root, dir)
 				got := tagData(t, out, "zTag")
+				for k := range got {
+					if strings.HasSuffix(k, ".DATA") {
+						delete(got, k)
+					}
+				}
 				want := map[string]float64{}
 				startOf(ir.Zero(typ), "", want)
 				if len(got) != len(want) {
@@ -325,6 +330,10 @@ func startOf(v ir.Value, path string, out map[string]float64) {
 		out[path] = float64(v.I)
 	case ir.TypeReal:
 		out[path] = v.F
+	case ir.TypeString:
+		// A string member is LEN and DATA on Logix (#1842); its length is
+		// the number, DATA the text (compared as LEN here).
+		out[path+".LEN"] = float64(len(v.S))
 	}
 }
 

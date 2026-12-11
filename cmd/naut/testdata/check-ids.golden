@@ -103,6 +103,7 @@ logix/preset
 logix/reset
 logix/restart
 logix/st
+logix/string-unmeasured
 logix/system-tag
 logix/time
 logix/type

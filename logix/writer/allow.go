@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -22,6 +23,8 @@ var warningRules = map[string]bool{
 	// Two aliases of one input point: legal on Logix, and in imported
 	// controllers; two of one output point is logix/alias-shared, an error.
 	AliasSharedInputRule: true,
+	// A string instruction's edge behaviour, not measured (#1842).
+	StringUnmeasuredRule: true,
 }
 
 // IsWarningRule says whether id is one of the target's warning rules,
@@ -95,4 +98,27 @@ func warningIDs() []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// blockAllows reads a block's @allow pragmas from its own source, and
+// reports a pragma there that switches nothing off as the program's
+// pragmas are reported: as a warning, naming the block and its line.
+func (lw *lowered) blockAllows(name, src string) {
+	allows, notes := logixAllows(src)
+	lw.allows = allows
+	top := lw.top()
+	for _, n := range notes {
+		msg := fmt.Sprintf("block %s, line %d of its source: %s", name, n.Line, n.Message)
+		if top.noted == nil {
+			top.noted = map[string]bool{}
+		}
+		if top.noted[msg] {
+			continue
+		}
+		top.noted[msg] = true
+		top.warns = append(top.warns, Diag{Rule: n.Rule, Message: msg})
+		if top.opts.Warn != nil {
+			top.opts.Warn(tagged(n.Rule, msg))
+		}
+	}
 }
