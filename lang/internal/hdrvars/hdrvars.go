@@ -94,7 +94,9 @@ func splitDecls(text string) []declText {
 		c := text[i]
 		switch {
 		case inStr != 0:
-			if c == inStr {
+			if c == '$' {
+				i++ // an IEC escape: $' and $" do not end the literal
+			} else if c == inStr {
 				inStr = 0
 			}
 		case c == '\'' || c == '"':
@@ -176,7 +178,9 @@ func StripComments(src string) string {
 	for i := 0; i < len(out); {
 		switch {
 		case inString:
-			if out[i] == '\'' {
+			if out[i] == '$' {
+				i++ // an IEC escape: $' does not end the literal
+			} else if out[i] == '\'' {
 				inString = false
 			}
 			i++

@@ -218,13 +218,15 @@ func (lw *lowered) declareUnnamed() {
 			continue
 		}
 		v := ld.VarDecl{Name: name, Type: lw.opts.Tags[name], Section: "VAR_EXTERNAL"}
-		n, tags := len(lw.diags), len(lw.ctrlTags)
+		n, tags, strs := len(lw.diags), len(lw.ctrlTags), lw.strInits
 		lw.declare(v)
 		if len(lw.diags) > n {
 			// An Add-On Instruction instance whose init: it cannot carry
 			// is refused by name, never left out: the tag is the
-			// controller's, and its data would be lost (aoidata.go).
-			if lw.blockSourceExists(v.Type) && hasRule(lw.diags[n:], ruleInit) {
+			// controller's, and its data would be lost (aoidata.go). So
+			// is a string's value, or a structure's string member's
+			// (#1842).
+			if lw.blockSourceExists(v.Type) && hasRule(lw.diags[n:], ruleInit) || lw.strInits > strs {
 				continue
 			}
 			lw.diags, lw.ctrlTags = lw.diags[:n], lw.ctrlTags[:tags]

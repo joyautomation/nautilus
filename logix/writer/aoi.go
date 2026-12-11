@@ -61,6 +61,8 @@ type aoiParam struct {
 	// AOI, set for an InOut of another Add-On Instruction's type (an
 	// IEC VAR_IN_OUT of a block type): the caller's instance, by reference.
 	AOI *aoiDef
+	// Str marks a string (strings.go): a structure on Logix, so InOut.
+	Str bool
 	// IEC is the declared type (TIME for a DINT of milliseconds); Init
 	// the declared initial value's text, "" for none.
 	IEC  string
@@ -192,7 +194,8 @@ func (lw *lowered) libs() *libIndex {
 func (lw *lowered) child(name string, vars []ld.VarDecl) *lowered {
 	c := &lowered{model: &ld.Model{Name: name}, opts: lw.opts, vars: map[string]ld.VarDecl{},
 		presetVars: map[string]bool{}, genNames: map[string]bool{}, types: lw.types, rawTypes: lw.rawTypes, typeSrc: lw.typeSrc, enums: lw.enums, structTypes: lw.structTypes,
-		aois: lw.aois, inAOI: true, st: lw.st, libIx: lw.libs(), clocks: map[string]bool{}, clockUsed: map[string]bool{}}
+		aois: lw.aois, inAOI: true, st: lw.st, libIx: lw.libs(), clocks: map[string]bool{}, clockUsed: map[string]bool{},
+		strTypes: lw.strTypes, usedStr: lw.usedStr, root: lw.top()}
 	c.opts.Program = name
 	// A block's locals are its own: the program's scope choices and the
 	// manifest's unnamed tags are not the block's to declare.
@@ -242,7 +245,20 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 		}
 		u := strings.ToUpper(typ)
 		p.IEC = u
+		_, isStr := c.stringType(typ)
 		switch {
+		case isStr:
+			if sec != "VAR_IN_OUT" {
+				c.diag(ruleType, v.Line, "", "block %s: %s %s: a string is a structure on Logix, which an Add-On Instruction takes only by reference; declare it VAR_IN_OUT (#1842)", block, sec, v.Name)
+				good = false
+				continue
+			}
+			dt, ok := c.useStringType(typ, p.Dim, v.Line, "block "+block+" parameter "+v.Name)
+			if !ok {
+				good = false
+				continue
+			}
+			p.DataType, p.Str = dt, true
 		case scalarTypes[u] != "":
 			p.DataType = scalarTypes[u]
 		case u == "TIME":
@@ -296,11 +312,16 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			}
 		case "VAR_IN_OUT":
 			p.Usage = "InOut"
-			if p.Struct == nil && p.Dim == 0 && p.AOI == nil {
+			if p.Struct == nil && p.Dim == 0 && p.AOI == nil && !p.Str {
 				c.diag(ruleType, v.Line, "", "block %s: VAR_IN_OUT %s: Logix passes only structures and arrays by reference; make a scalar a VAR_INPUT or VAR_OUTPUT", block, v.Name)
 				good = false
 				continue
 			}
+		}
+		if p.Init != "" && p.Str {
+			c.diag(ruleInit, v.Line, "", "block %s: parameter %s: a string starts empty on this target (#1842); an initial value is not written", block, v.Name)
+			good = false
+			continue
 		}
 		if p.Init != "" && p.Usage != "InOut" {
 			if why := timeWhy(p.Init); why != "" && strings.EqualFold(p.IEC, "TIME") {
@@ -342,6 +363,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 	c := lw.child(name, vars)
 	c.model = m
 	c.src = src
+	c.blockAllows(name, src)
 	params, ok := c.aoiParams(name, vars, line)
 	for _, r := range m.Rungs {
 		if strings.EqualFold(r.POU, name) {
@@ -408,6 +430,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	}
 	c := lw.child(name, vars)
 	c.st = true
+	c.blockAllows(name, src)
 	c.cs = &constScope{file: prog, blocks: blocks, libs: libs}
 	params, ok := c.aoiParams(name, vars, line)
 	w := &stWriter{lw: c}

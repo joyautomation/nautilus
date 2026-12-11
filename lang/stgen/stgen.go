@@ -188,10 +188,25 @@ type EnumMember struct {
 	Value int64
 }
 
+// AliasDef is a type declared as another, elementary one: TYPE Name :
+// STRING; END_TYPE. Comment, when set, is its trailing comment.
+type AliasDef struct {
+	Name    string
+	Type    Type
+	Comment string
+}
+
 // RenderWith is Render with enumerations: they are declared first, in the
 // order given, so a struct's field may refer to one by Ref.
 func RenderWith(enums []*EnumDef, structs ...*StructDef) (string, error) {
-	if len(structs) == 0 && len(enums) == 0 {
+	return RenderAll(enums, nil, structs...)
+}
+
+// RenderAll is RenderWith with aliases, declared after the enumerations
+// and before the structs, in the order given: an alias names an elementary
+// type, so a struct's field may refer to one by Ref.
+func RenderAll(enums []*EnumDef, aliases []*AliasDef, structs ...*StructDef) (string, error) {
+	if len(structs) == 0 && len(enums) == 0 && len(aliases) == 0 {
 		return "", nil
 	}
 	ordered, err := topoSort(structs)
@@ -209,6 +224,9 @@ func RenderWith(enums []*EnumDef, structs ...*StructDef) (string, error) {
 			fmt.Fprintf(&b, "%s := %d", m.Name, m.Value)
 		}
 		b.WriteString(");\n")
+	}
+	for _, a := range aliases {
+		fmt.Fprintf(&b, "  %s : %s;%s\n", a.Name, a.Type.render(), trailingComment(a.Comment, "  "))
 	}
 	for _, s := range ordered {
 		b.WriteString(s.renderBody())

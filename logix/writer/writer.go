@@ -347,6 +347,15 @@ func Check(src string, libs ...string) ([]Diag, error) {
 	return lw.diags, nil
 }
 
+// checkLD lowers ladder source as Check does, for its warnings too.
+func checkLD(src string, libs ...string) (*lowered, error) {
+	m, err := ld.Graph(src, libs...)
+	if err != nil {
+		return nil, err
+	}
+	return lowerSrc(m, src, Options{Libs: libs, check: true}.withDefaults(m.Name)), nil
+}
+
 // Write lowers ladder source to an L5X controller export. Diagnostics are
 // returned alongside a nil document when any rule fires: the writer never
 // emits a project it knows will not build.
@@ -410,6 +419,21 @@ type lowered struct {
 	// preset from a variable, a computed index): never a code value.
 	movedPre map[string]bool
 	genNames map[string]bool
+	// strTypes are the libraries' aliases of STRING, usedStr the ones a
+	// declaration uses (their <DataType>s), strWarned the instructions
+	// that warned logix/string-unmeasured (strings.go).
+	strTypes  map[string]*strType
+	usedStr   map[string]*strType
+	strWarned map[string]bool
+	// strInits counts the string values refused (#1842): an unnamed
+	// manifest tag holding one is refused by name, not left out
+	// (declareUnnamed), since its value would be lost.
+	strInits int
+	// noted: the block pragma warnings given (blockAllows), once each.
+	noted map[string]bool
+	// root is the program's lowering for a block body's (child): where
+	// its string warnings go.
+	root *lowered
 	// types are the UDTs resolved so far (nil: known bad); rawTypes the
 	// TYPE declarations found in the libraries (types.go).
 	types    map[string]*udt
@@ -494,6 +518,8 @@ type tagDef struct {
 	// noData writes the tag without its data: an online edit's context
 	// tag (onlineTags).
 	noData bool
+	// Str marks a string (strings.go): written with no data, empty.
+	Str bool
 }
 
 // rungOut is one emitted rung.
@@ -676,14 +702,35 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	}
 	init := v.Init
 	var elems []any
+	manifest := false
 	if init == "" && external {
 		if iv, _, ok := ir.Lookup(lw.opts.Inits, v.Name); ok && iv != nil {
 			if list, isList := iv.([]any); isList && dim > 0 {
 				elems = list // an array's manifest init: its elements
 			} else {
-				init = fmt.Sprint(iv)
+				init, manifest = fmt.Sprint(iv), true
 			}
 		}
+	}
+	if _, isStr := lw.stringType(typ); isStr {
+		// Any value but the empty string, a space included: a
+		// manifest's init: is the text itself, a declaration's a
+		// literal ('' empty).
+		valued := init != ""
+		if !manifest {
+			valued = strings.TrimSpace(init) != "" && strings.TrimSpace(init) != "''"
+		}
+		if valued {
+			lw.top().strInits++
+			lw.diag(ruleInit, v.Line, "", "%s: a string starts empty on this target (#1842); an initial value is not written", v.Name)
+			return
+		}
+		dt, ok := lw.useStringType(typ, dim, v.Line, v.Name)
+		if !ok {
+			return
+		}
+		lw.addTag(tagDef{Name: v.Name, DataType: dt, Scope: scope, Line: v.Line, Str: true})
+		return
 	}
 	switch {
 	case scalarTypes[u] != "" && elems != nil:
@@ -799,8 +846,6 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			alt = "its IEC load/reset semantics differ from the Logix instruction; " + alt
 		case "R_TRIG", "F_TRIG":
 			alt = "use an edge contact (+Name / -Name) in the rung instead"
-		case "STRING":
-			alt = "a Logix STRING is a fixed 82-byte structure with no nautilus equivalent in v1"
 		case "WORD", "DWORD", "LWORD", "BYTE", "UINT", "UDINT", "USINT", "ULINT", "LINT":
 			alt = "Logix has no unsigned or bit-string atomics; declare the signed width (SINT, INT, DINT)"
 		}
@@ -1084,9 +1129,18 @@ func CheckProgramWarnings(path, src string, libs ...string) (diags, warnings []D
 		_, notes := logixAllows(src)
 		return lw.diags, append(notes, lw.warns...), nil
 	}
+	if Language(path) == "ld" {
+		// A ladder program's own rules do not warn; the blocks it calls
+		// do (strings.go). A pragma that names one of the target's
+		// errors, or no rule, still says so.
+		lw, err := checkLD(src, libs...)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, notes := logixAllows(src)
+		return lw.diags, append(notes, lw.warns...), nil
+	}
 	diags, err = CheckProgram(path, src, libs...)
-	// No ladder rule warns yet; a pragma that names one of the target's
-	// errors, or no rule, still says so.
 	_, warnings = logixAllows(src)
 	return diags, warnings, err
 }

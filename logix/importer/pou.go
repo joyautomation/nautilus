@@ -592,15 +592,18 @@ func firstLine(s string) string {
 
 var identRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)`)
 
-// lowerST declares what a verbatim ST routine refers to. The text itself
-// is not translated: Logix ST and nautilus ST share the IEC core, and the
-// dialect differences (TONR, the BOOL spellings) are `naut check`'s to
-// report rung by rung — honestly, not by a rewrite that guesses.
+// lowerST declares what an ST routine refers to. The text is carried as
+// written but for the string instructions, a string's .LEN and the REAL
+// stored into an integer, which Logix spells otherwise (strings.go, each
+// a fixed table, never a guess): Logix ST and nautilus ST share the IEC
+// core, and the other dialect differences (TONR, the BOOL spellings) are
+// `naut check`'s to report line by line.
 func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	seen := map[string]bool{}
 	renames := map[string]string{}
 	refused := false
-	for _, m := range identRe.FindAllStringSubmatch(r.Text, -1) {
+	rewritten, rw := im.rewriteST(sc, r.Text)
+	for _, m := range identRe.FindAllStringSubmatch(rewritten, -1) {
 		name := m[1]
 		k := strings.ToLower(name)
 		if seen[k] {
@@ -626,7 +629,7 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 			renames[name] = f.name
 		}
 	}
-	text := r.Text
+	text := rewritten
 	if len(renames) > 0 {
 		// A promoted program tag or an escaped keyword: the text follows
 		// the declaration, identifier by identifier.
@@ -644,8 +647,8 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	p.stText = text
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total
-	p.complete = !refused
-	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written; `naut check` reports what nautilus ST lacks")
+	p.complete = rw.notes(sc.owner) && !refused
+	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for the string instructions, .LEN and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
 }
 
 func (p *pou) stSource(text string) []byte {
@@ -654,7 +657,7 @@ func (p *pou) stSource(text string) []byte {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
-	b.WriteString("(* Imported verbatim from the Logix ST routine by `naut logix import`.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
+	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for the string instructions, .LEN and a REAL stored into an integer.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
 	if !p.complete {
 		b.WriteString("(* It names a tag the import could not carry (the import's report says\n   which and why): this program is NOT deployable until that is resolved. *)\n")
 	}
@@ -681,14 +684,22 @@ func (p *pou) stSource(text string) []byte {
 var elementary = map[string]bool{"BOOL": true, "SINT": true, "INT": true, "DINT": true, "LINT": true, "USINT": true, "UINT": true, "UDINT": true, "ULINT": true, "REAL": true, "LREAL": true}
 
 // typeText renders a Logix data type as the nautilus declaration, or
-// reports that it has none (an opaque firmware structure, a STRING, a
+// reports that it has none (an opaque firmware structure, a
 // multi-dimensional array).
 func (im *importer) typeText(dtype, dims string) (string, bool) {
 	up := strings.ToUpper(dtype)
 	base := ""
+	_, isString := l5x.StringLength(im.dataType(dtype))
 	switch {
 	case elementary[up]:
 		base = up
+	case up == "STRING":
+		// A Logix STRING, and a string type of the project's own length
+		// (an alias of STRING in the types file), are nautilus STRINGs
+		// (#1842).
+		base = "STRING"
+	case isString:
+		base = l5x.Ident(dtype)
 	case im.types[l5x.Ident(dtype)]:
 		base = l5x.Ident(dtype)
 	case im.aois[strings.ToLower(dtype)] != nil:
@@ -815,6 +826,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		d.Comment = ""
 	} else if f.tag != nil {
 		d.Init = initText(f.tag.Value, up)
+		if s, ok := f.tag.Value.(string); ok && s != "" {
+			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but the Logix target writes a string empty, so `naut logix write` refuses it by name (#1842)")
+		}
 		if list, ok := f.tag.Value.([]any); ok && !allZero(list) {
 			im.proj.note(sc.owner, -1, "init", d.Name+": a program's array starts at zero in nautilus; the export's values for it are not carried")
 		}
@@ -904,6 +918,12 @@ func descOf(f *found) string {
 // initText renders a scalar initial value, or "" for zero / none.
 func initText(v any, dtype string) string {
 	switch x := v.(type) {
+	case string:
+		// A string's value: the Logix writer refuses it (a string is
+		// written empty, #1842), by name, rather than drop it.
+		if x != "" {
+			return stQuote(x)
+		}
 	case bool:
 		if x {
 			return "TRUE"

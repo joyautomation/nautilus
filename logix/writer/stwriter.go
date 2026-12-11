@@ -39,7 +39,10 @@ import (
 //	                         right-hand side (convert.go)
 //	Run, Mode#Run            the enumeration member's value (enum.go)
 //
-// Refused by name: STRING and the string functions, MIN / MAX / LIMIT /
+// Strings are strings.go's: the string instructions as the whole
+// right-hand side, LEN(s) as s.LEN, compares as written (#1842).
+//
+// Refused by name: the other string functions, MIN / MAX / LIMIT /
 // SEL / MUX (no Logix ST function; write the IF), ATAN2, user FUNCTIONs
 // and FUNCTION_BLOCKs (Phase D step 3: AOIs), RETURN, CONTINUE, and a
 // positional FB argument.
@@ -69,10 +72,11 @@ var stFuncs = map[string]bool{"ABS": true, "SQRT": true, "LN": true, "LOG": true
 // stRejected names the functions with no Logix ST equivalent.
 var stRejected = map[string]string{
 	"MIN": "write the IF", "MAX": "write the IF", "LIMIT": "write the IFs", "SEL": "write the IF", "MUX": "write the CASE",
-	"ATAN2": "Logix ST has ATAN only", "LEN": "STRING is not in the subset", "LEFT": "STRING is not in the subset",
-	"RIGHT": "STRING is not in the subset", "MID": "STRING is not in the subset", "CONCAT": "STRING is not in the subset",
-	"INSERT": "STRING is not in the subset", "DELETE": "STRING is not in the subset", "REPLACE": "STRING is not in the subset",
-	"FIND": "STRING is not in the subset",
+	"ATAN2": "Logix ST has ATAN only", "LEFT": "no Logix string instruction is mapped to it (#1842)",
+	"RIGHT": "no Logix string instruction is mapped to it (#1842)", "MID": "not mapped until measured on a controller (#1842)",
+	"CONCAT": "CONCAT is written only as the whole right-hand side of an assignment of two string tags into a string, d := CONCAT(a, b) (#1842: no temporary tag is made for a nested call)",
+	"INSERT": "not mapped until measured on a controller (#1842)", "DELETE": "not mapped until measured on a controller (#1842)",
+	"REPLACE": "no Logix string instruction is mapped to it (#1842)", "FIND": "not mapped until measured on a controller (#1842)",
 }
 
 // WriteST lowers an ST PROGRAM to an L5X controller export with one ST
@@ -355,6 +359,9 @@ func (w *stWriter) stmt(s st.Statement, depth int) {
 		if v.TargetExpr != nil {
 			target = v.TargetExpr
 		}
+		if w.stringAssign(lhs, target, v.Value, depth) {
+			break
+		}
 		// A whole array or structure: Logix ST assigns neither; COP does
 		// (copy.go).
 		if n, ok, bad := w.wholeCopy(target, v.Value); ok {
@@ -607,7 +614,7 @@ func (w *stWriter) expr(e st.Expression) string {
 		}
 		return "0"
 	case *st.StringLit:
-		w.diag(ruleType, w.line, "'%s': STRING is not in the Logix v1 subset", v.Value)
+		w.diag(ruleType, w.line, "'%s': a string literal is not in the Logix ST subset; give the text a string tag (#1842)", v.Value)
 		return "0"
 	case *st.TimeLit:
 		ms, ok := parseTime("T#" + v.Raw)
@@ -656,6 +663,9 @@ func (w *stWriter) expr(e st.Expression) string {
 		w.realCtx, w.realKnown = saved, savedKnown
 		return arr + "[" + idx + "]"
 	case *st.BinaryExpr:
+		if isCompare(v.Op) && (w.isStringExpr(v.Left) || w.isStringExpr(v.Right)) {
+			return w.stringCompare(v)
+		}
 		saved, savedKnown := w.realCtx, w.realKnown
 		if isCompare(v.Op) {
 			// So are a comparison's operands.
@@ -728,6 +738,9 @@ func (w *stWriter) member(m *st.MemberExpr) string {
 
 func (w *stWriter) callExpr(c *st.CallExpr) string {
 	name := strings.ToUpper(c.Name)
+	if name == "LEN" && c.Callee == nil {
+		return w.lenOf(c)
+	}
 	var args []string
 	for _, a := range c.Args {
 		args = append(args, w.expr(a))

@@ -15,14 +15,18 @@ claims:
       - go ./logix/writer TestImplicitTagsBecomeControllerTags
       - go ./logix/writer TestAllTagsWritesTagsNoProgramNames
       - go ./logix/writer TestAllTagsSkipsWhatLogixCannotCarry
+      - go ./logix/writer TestAllTagsStrings
       - go ./cmd/naut TestLogixDeployAllTagsAndControllerScoped
     note: >-
       TestAllTagsWritesTagsNoProgramNames writes the same ladder and ST
       programs with all-tags off (the unnamed DINT, REAL and INT array are
       not written) and on (each is, typed, seeded and described from the
       manifest; the side code's heartbeat stays the side code's). An
-      unnamed tag the subset cannot carry (a STRING, a LINT) is not written
-      and refuses nothing, where the same tag named is refused. The CLI
+      unnamed tag the subset cannot carry (a WSTRING, a LINT) is not written
+      and refuses nothing, where the same tag named is refused; an empty
+      STRING is written, and a string with a value, a space included, or a
+      structure whose string member has one, is refused by name, named or
+      not (TestAllTagsStrings). The CLI
       test reads all-tags from nautilus.yaml through both `naut logix deploy`
       (to a fake agent) and `naut logix write`.
 
@@ -262,7 +266,7 @@ claims:
       document is written. The alternative is asserted for twelve messages
       across logix/name, fb-pin, operand, time, member and array-shape, not
       for every message. The page names the exceptions with no alternative
-      (STRING, a self-containing type, a binding the compiler cannot read).
+      (WSTRING, a self-containing type, a binding the compiler cannot read).
 
   - id: LGA-039
     claim: >-
@@ -270,7 +274,8 @@ claims:
       differently: REAL to an integer inside an expression or into a tag of
       another type, an integer `/` whose quotient meets a REAL (stored into
       a REAL, beside a REAL operand, compared with a REAL), and unsigned,
-      bit-string, LINT, LTIME and STRING conversions; an all-integer
+      bit-string, LINT and LTIME conversions and a STRING conversion other
+      than DTOS, STOD and STOR as the whole right-hand side; an all-integer
       division is written unchanged. On a rung the same integer `/` is
       refused in a DIV or CPT into a REAL, a CPT beside a REAL and a CMP
       against a REAL; into an integer it is written as DIV or CPT.
@@ -1352,3 +1357,73 @@ claims:
     partial: true
     note: >-
       In CI against a fake agent. Not yet run on an Echo controller.
+
+  - id: LGA-063
+    claim: >-
+      A STRING, and a string type of the project's own (an alias of STRING
+      with `@logix STRING n`), is written as a Logix string: tags, locals
+      and structure members start empty (an initial value is refused), an
+      Add-On Instruction takes one only as VAR_IN_OUT, an array of strings
+      is refused, and the alias goes back as a StringFamily type of its
+      length. In ST, CONCAT, DINT_TO_STRING, STRING_TO_DINT/INT and
+      STRING_TO_REAL as the whole right-hand side, with tag operands, are
+      written as CONCAT, DTOS, STOD and STOR, LEN(s) as s.LEN, an = or <>
+      of one string type as written (warned) and a copy of one string type
+      as a COP of 1; a nested call, a literal operand, a CONCAT into one of
+      its operands, a string literal, a copy or compare between string
+      types, an ordering compare, MID/INSERT/DELETE/FIND and
+      LEFT/RIGHT/REPLACE are refused by name. An online edit lists the
+      string types its tags use in the StringFamily. A pragma in a block's
+      source that switches nothing off is reported. Each written instruction warns
+      logix/string-unmeasured once per write, naming a block and its
+      source line when the call is in one; @allow in that source or
+      check.disable switches it off, and `naut check` shows it.
+    source: "#strings"
+    tests:
+      - go ./logix/writer TestStringsWritten
+      - go ./logix/writer TestStringsRefused
+      - go ./logix/writer TestStringsInBlocksAndTypes
+      - go ./logix/writer TestStringUnmeasuredSilenceable
+      - go ./logix/writer TestStringUnmeasuredInBlocks
+      - go ./logix/writer TestStringCopiesOnRungs
+      - go ./logix/writer TestOnlineEditListsStringTypes
+      - go ./logix/writer TestBlockPragmaThatSwitchesNothingOff
+      - go ./logix/writer TestAllTagsStrings
+      - go ./logix/stmap TestTableInvertsBothWays
+    partial: true
+    note: >-
+      Offline only (#1842). What the controller does on text that is not a
+      number or a result longer than its destination is not measured on a
+      controller, and the Logix Designer import of a string tag written
+      with no value is not run in CI; the checklist is on #1842.
+
+  - id: LGA-064
+    claim: >-
+      `naut logix import` carries an ST routine's string instructions in
+      their IEC form, on the line the export has them (CONCAT, DTOS, STOD
+      into a DINT or INT, STOR), SIZE of a declared fixed array as its
+      length, a .LEN read as LEN(s), a REAL stored into an integer as
+      REAL_TO_DINT and the literal 1 or 0 stored into a BOOL as TRUE or
+      FALSE, each noted (SIZE of an array parameter refused: its size is
+      the caller's); a string type as a STRING alias with its length;
+      and a string's value as its initial value, which the write-back
+      refuses by name. MID, INSERT, DELETE, FIND, RTOS, UPPER, LOWER, an
+      instruction that is not a statement, a literal operand, a .LEN write,
+      a .DATA access, and a string's LEN or DATA on a rung are refused by
+      name. The imported routine writes back to the same logic but for
+      SIZE's literal, and runs in nautilus.
+    source: "#bringing-an-existing-program-in"
+    tests:
+      - go ./logix/importer TestStringInstructionsImport
+      - go ./logix/importer TestStringInstructionsRoundTrip
+      - go ./logix/importer TestStringInstructionsRunInNautilus
+      - go ./logix/importer TestStringInstructionRefusals
+      - go ./logix/importer TestBoolLiteralStoreOnlyZeroAndOne
+      - go ./logix/importer TestStringValuesCarriedAndRefusedBack
+      - go ./logix/importer TestStringsOnRungs
+      - go ./logix/importer TestSizeOfAnArrayParameterRefused
+      - go ./lang/l5x TestStringValuesDecode
+    partial: true
+    note: >-
+      On a synthetic export (testdata/strings.L5X). The Logix side of each
+      instruction is not measured on a controller (#1842).

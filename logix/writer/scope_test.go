@@ -82,7 +82,7 @@ func TestAllTagsWritesTagsNoProgramNames(t *testing.T) {
 // each such tag). Named, the same tag is still refused by name.
 func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Run )\nEND_LD\nEND_PROGRAM\n"
-	opts := Options{AllTags: true, Tags: map[string]string{"Run": "BOOL", "Label": "STRING", "Big": "LINT", "N": "DINT"}}
+	opts := Options{AllTags: true, Tags: map[string]string{"Run": "BOOL", "Label": "WSTRING", "Big": "LINT", "N": "DINT"}}
 	f := mustWrite(t, src, opts)
 	var got []string
 	for _, tg := range f.Controller.Tags {
@@ -92,9 +92,45 @@ func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	if strings.Join(got, " ") != "N Run" {
 		t.Errorf("controller tags %v, want N and Run", got)
 	}
-	named := strings.Replace(src, "Run : BOOL;", "Run : BOOL;\n  Label : STRING;", 1)
+	named := strings.Replace(src, "Run : BOOL;", "Run : BOOL;\n  Label : WSTRING;", 1)
 	if _, diags, _ := Write(named, opts); len(diags) != 1 || diags[0].Rule != ruleType || !strings.Contains(diags[0].Message, "Label") {
-		t.Errorf("named STRING: diags %v, want one %s naming Label", diags, ruleType)
+		t.Errorf("named WSTRING: diags %v, want one %s naming Label", diags, ruleType)
+	}
+}
+
+// A STRING manifest tag is a Logix STRING (#1842), written empty. One
+// with a value, a space included, or a structure whose string member has
+// one, is refused by name whether a program names it or not: left out,
+// its value would be lost without a word.
+func TestAllTagsStrings(t *testing.T) {
+	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Run )\nEND_LD\nEND_PROGRAM\n"
+	lib := "TYPE Slot : STRUCT tag : STRING; value : DINT; END_STRUCT; END_TYPE\n"
+	f := mustWrite(t, src, Options{AllTags: true, Libs: []string{lib},
+		Tags: map[string]string{"Run": "BOOL", "Empty": "STRING", "Box": "Slot"}, Inits: map[string]any{"Empty": "", "Box": map[string]any{"value": 3}}})
+	var got []string
+	for _, tg := range f.Controller.Tags {
+		got = append(got, tg.Name+":"+tg.DataType)
+	}
+	sort.Strings(got)
+	if strings.Join(got, " ") != "Box:Slot Empty:STRING Run:BOOL" {
+		t.Errorf("controller tags %v, want Box, Empty (STRING) and Run", got)
+	}
+	for name, c := range map[string]struct {
+		typ  string
+		init any
+		want string
+	}{
+		"Text":  {"STRING", "hello", "Text: a string starts empty"},
+		"Sep":   {"STRING", " ", "Sep: a string starts empty"},
+		"GBox":  {"Slot", map[string]any{"tag": "hi"}, `GBox: init: GBox.tag is "hi": a string starts empty`},
+		"GBox2": {"Slot", map[string]any{"tag": " ", "value": 1}, `GBox2: init: GBox2.tag is " ": a string starts empty`},
+	} {
+		opts := Options{AllTags: true, Libs: []string{lib}, Tags: map[string]string{"Run": "BOOL", name: c.typ}, Inits: map[string]any{name: c.init}}
+		for _, prog := range []string{src, strings.Replace(src, "Run : BOOL;", "Run : BOOL;\n  "+name+" : "+c.typ+";", 1)} {
+			if _, diags, _ := Write(prog, opts); len(diags) != 1 || diags[0].Rule != ruleInit || !strings.Contains(diags[0].Message, c.want) {
+				t.Errorf("%s (named: %v): diags %v, want one %s: %s", name, prog != src, diags, ruleInit, c.want)
+			}
+		}
 	}
 }
 
