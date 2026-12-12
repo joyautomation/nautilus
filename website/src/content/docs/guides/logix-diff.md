@@ -84,7 +84,28 @@ writer's own reason, and the rest are still compared.
 Function block diagrams are compared by what is in them, not where it sits:
 blocks and Add-On Instruction instances, the operands they name, the wires
 between them, and each instance's InOut arguments. Positions, element
-numbers, sheet numbers, and which pins are drawn are ignored. The order of
-the blocks, instances and routine calls in the file is compared, because
-it is the order they run in. A diagram holding an element or attribute the
-comparison does not know is `REFUSED`.
+numbers, sheet numbers, which pins are drawn, and the order the file lists
+the elements in are ignored: Studio sorts them on import, so file order is
+not run order. What a wire states (one block feeding another) is compared
+as part of the wires.
+
+- Two blocks or instances that no wire orders, and that name a common tag,
+  may run in either order. That is `REFUSED` ("order not provable"), on
+  either side, until the controller's rule for such ties is measured.
+- A diagram holding an element or attribute the comparison does not know is
+  `REFUSED`. Today that includes off-sheet connectors (`OCon`/`ICon`) and
+  feedback wires, which nautilus writes but this comparison does not read
+  yet: a routine that uses them is `REFUSED`, never `SAME`.
+- A routine with more than one body is `REFUSED`.
+- Offline, an FBD program is rendered as its routine only. Its tags, data
+  types and Add-On Instructions are not rendered, so they are `REFUSED`
+  with that reason.
+
+## Values kept only in L5K
+
+A tag's L5K data is dropped from the comparison only when the Decorated
+data beside it is a single plain value (a number or a bool). For anything
+with parts (a structure, an array, a string, an Add-On Instruction instance
+with local members) the L5K carries what Decorated does not, so it is
+compared exactly. A tag whose value is in L5K on one side only is
+`REFUSED` ("value only in L5K on one side"), not `SAME`.

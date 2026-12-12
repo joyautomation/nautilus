@@ -89,7 +89,10 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 			return rep, cause, err
 		}
 		prog, rout := uploadRoutine(uf, p.target.Program, p.target.Routine)
-		pieces, why := logixRender(p, p.target.Program, p.target.Routine)
+		if p.target.Language == "fbd" {
+			opts.Partial = "an FBD program renders as its routine only offline; its declarations are not rendered"
+		}
+		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf)
 		if why != "" {
 			cause = why
 			if prog == "" {
@@ -120,7 +123,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 			opts.Refuse["routine "+prog+"/"+rout] = err.Error()
 			continue
 		}
-		pieces, why := logixRender(p, prog, rout)
+		pieces, why := logixRender(p, prog, rout, uf)
 		if why != "" {
 			opts.Refuse["routine "+prog+"/"+rout] = why
 			continue
@@ -186,7 +189,7 @@ func logixNotCarried(kind, name string) string {
 // logixRender runs the writer on one task's program, under the upload's
 // program and routine names, and returns what it wrote (the XML). why is the
 // reason it wrote nothing, "" when it did.
-func logixRender(p *logixProject, program, routine string) ([]diff.Piece, string) {
+func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff.Piece, string) {
 	t := p.target
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	wopts := writer.Options{
@@ -218,17 +221,15 @@ func logixRender(p *logixProject, program, routine string) ([]diff.Piece, string
 		raw, why := one(writer.WriteST(p.source, wopts))
 		return []diff.Piece{{XML: raw}}, why
 	case "fbd":
-		// No whole-project document for FBD: the pieces deploy sends, the
-		// skeleton (declarations) and the program partial (its tags and routine).
-		sk, why := one(writer.WriteSkeleton("program.fbd", p.source, wopts))
-		if why != "" {
-			return nil, why
-		}
-		pp, why := one(writer.WriteProgramPartial("program.fbd", p.source, wopts))
-		if why != "" {
-			return nil, why
-		}
-		return []diff.Piece{{XML: sk, Part: diff.PartDecls}, {XML: pp, Part: diff.PartProgram}}, ""
+		// There is no whole-project document for FBD offline: the routine
+		// partial deploy sends. Only its routine is compared; its tags are
+		// context stubs, and the declarations are not rendered (the caller
+		// marks them REFUSED).
+		// The import named a program's own tags <Program>_<Tag>; the upload says
+		// which they were, as deploy does.
+		wopts.Upload = writer.UploadTagsOf(up)
+		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
+		return []diff.Piece{{XML: raw, Part: diff.PartRoutine}}, why
 	}
 	raw, why := one(writer.Write(p.source, wopts))
 	return []diff.Piece{{XML: raw}}, why
