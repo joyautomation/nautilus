@@ -175,7 +175,7 @@ func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
 		"XIC(a)SIZE(r.Vals,0,n);",
 		"XIC(a)SIZE(r.Vals,1,n);",
 		"XIC(a)SIZE(r.Vals,0,f);",
-		"XIC(a)SSV(WallClockTime,,LocalDateTime,d[0]);",
+		"XIC(a)SSV(WallClockTime,,CSTOffset,d[0]);",
 		"XIC(a)COP(n,d[0],3);",
 		"XIC(a)SIZE(s,0,n);",
 	)), "<DataTypes/>", recType, 1)
@@ -186,7 +186,7 @@ func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
 		"RUNG r5\n    a { n := 3 (* @logix SIZE s *) }",      // SIZE of a controller array
 		"// not imported (SIZE: dimension 1 of r.Vals: only dimension 0",
 		"// not imported (SIZE: the destination f is not a DINT)",
-		"// not imported (SSV: no nautilus form: sets attribute LocalDateTime of the controller object WallClockTime (instance none) from d[0]",
+		"// not imported (SSV: no nautilus form: sets attribute CSTOffset of the controller object WallClockTime (instance none) from d[0]",
 		"// not imported (COP: COP(n, d[0], 3): a length of 3 from or into a single DINT",
 	} {
 		if !strings.Contains(ld, want) {
