@@ -595,6 +595,62 @@ func b2op(b *ld.Binary) string {
 	return b.Op
 }
 
+// litValue is a numeric literal's value, read as numLit spells it: a
+// decimal or REAL, with a sign, an exponent, or base#digits with
+// underscores.
+func litValue(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	neg := false
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		neg = s[0] == '-'
+		s = s[1:]
+	}
+	var v float64
+	if strings.Contains(s, "#") {
+		n, ok := parseIntLit(s)
+		if !ok {
+			return 0, false
+		}
+		v = float64(n)
+	} else {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		v = f
+	}
+	if neg {
+		v = -v
+	}
+	return v, true
+}
+
+// cmpLit is a numeric literal as a compare operand: a negative one is a
+// typed literal (DINT#-1), since a bare minus is no LD operator; the type
+// is the other operand's when it is a number type, else DINT (REAL for a
+// literal with a point or exponent). Other literals pass as written.
+func cmpLit(lit, otherType string) string {
+	lit = strings.TrimSpace(lit)
+	if !strings.HasPrefix(lit, "-") {
+		return lit
+	}
+	v, ok := litValue(lit)
+	if !ok {
+		return lit
+	}
+	typ := strings.ToUpper(otherType)
+	if _, isInt := intWidth[typ]; !isInt && typ != "REAL" && typ != "LREAL" {
+		typ = "DINT"
+		if strings.ContainsAny(lit, ".eE") && !strings.Contains(lit, "#") {
+			typ = "REAL"
+		}
+	}
+	if typ == "REAL" || typ == "LREAL" {
+		return typ + "#" + iecReal(v)
+	}
+	return typ + "#" + strconv.FormatInt(int64(v), 10)
+}
+
 // limitInstr lowers LIMIT(low, test, high). With literal bounds in order it
 // is the two compares it is. Otherwise (a variable bound, or low above
 // high) Logix tests the band when low <= high and OUTSIDE it when low >
@@ -613,12 +669,15 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if err != nil {
 		return nil, err
 	}
+	tt := rt.operandType(test)
 	if numLit.MatchString(lo) && numLit.MatchString(hi) {
-		var loV, hiV float64
-		fmt.Sscan(lo, &loV)
-		fmt.Sscan(hi, &hiV)
+		loV, ok1 := litValue(lo)
+		hiV, ok2 := litValue(hi)
+		if !ok1 || !ok2 {
+			return nil, refuse("LIMIT", "a bound this import cannot read as a number (%s, %s)", lo, hi)
+		}
 		if loV <= hiV {
-			return []string{"GE(" + t + ", " + lo + ")", "LE(" + t + ", " + hi + ")"}, nil
+			return []string{"GE(" + t + ", " + cmpLit(lo, tt) + ")", "LE(" + t + ", " + cmpLit(hi, tt) + ")"}, nil
 		}
 	}
 	l, err := rt.exprOperand(lo)
@@ -629,5 +688,6 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if err != nil {
 		return nil, err
 	}
+	l, h = cmpLit(l, tt), cmpLit(h, tt)
 	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }

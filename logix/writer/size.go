@@ -14,17 +14,23 @@ import (
 func (c *rungCtx) sizeOf(a ld.Assignment) (string, bool) {
 	f := strings.Fields(a.Comment)
 	arr := ""
-	for i := 0; i+2 < len(f); i++ {
-		if strings.EqualFold(f[i], "@logix") && strings.EqualFold(f[i+1], "SIZE") {
-			arr = strings.TrimSuffix(f[i+2], "*)")
-			break
+	if len(f) == 3 && strings.EqualFold(f[0], "@logix") && strings.EqualFold(f[1], "SIZE") {
+		arr = f[2]
+	}
+	// The marked name must be a one-dimensional array of the declared
+	// length; a structure or a scalar is not one.
+	n, isArray := 0, false
+	if arr != "" && isRef(arr) {
+		w := &stWriter{lw: c.lw}
+		if m := arrayRe.FindStringSubmatch(strings.TrimSpace(w.rawType(parseSTExpr(arr)))); m != nil && m[3] == "" {
+			lo, _ := strconv.Atoi(m[1])
+			hi, _ := strconv.Atoi(m[2])
+			n, isArray = hi-lo+1, true
 		}
 	}
-	w := &stWriter{lw: c.lw}
-	n, whole, _ := w.wholeCopy(parseSTExpr(arr), parseSTExpr(arr))
 	lit, ok := a.Value.(*ld.Lit)
-	if arr == "" || !whole || !ok || strings.TrimSpace(lit.Text) != strconv.Itoa(n) || strings.ContainsAny(arr, "[") && !isRef(arr) {
-		c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s := %s }: the @logix SIZE pragma marks the length of an array %q; the value must be that array's length (%d); fix it or delete the pragma", a.Target, a.Value.IEC(), arr, n)
+	if !isArray || !ok || strings.TrimSpace(lit.Text) != strconv.Itoa(n) {
+		c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s := %s }: the @logix SIZE pragma marks the length of a one-dimensional array (%q); the value must be that array's length (%d); fix it or delete the pragma", a.Target, a.Value.IEC(), arr, n)
 		return "", false
 	}
 	src, ok1 := c.ref(arr)

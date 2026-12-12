@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -16,6 +17,12 @@ import (
 // exactly Logix's LIMIT (it tests outside the band when low > high). The
 // writer gives it back as one LIMIT(L,T,H). Any other branch is written as
 // the branch it is.
+// limitLit is the literal set the importer takes as a LIMIT bound
+// (logix/importer/rung.go numLit); the writer gives each back as spelled.
+var limitLit = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?([eE][+-]?\d+)?|\d+#[0-9A-Fa-f_]+)$`)
+
+var limitNumeric = map[string]bool{"SINT": true, "INT": true, "DINT": true, "LINT": true, "REAL": true, "LREAL": true}
+
 func (c *rungCtx) limitFold(e ld.Element) (string, bool) {
 	if len(e.Legs) != 3 {
 		return "", false
@@ -57,7 +64,18 @@ func (c *rungCtx) limitFold(e ld.Element) (string, bool) {
 	}
 	var out [3]string
 	for i, a := range ops {
-		if !numRe.MatchString(a) && !isRef(a) {
+		if limitLit.MatchString(a) {
+			out[i] = a
+			continue
+		}
+		if m := typedNumRe.FindStringSubmatch(a); m != nil {
+			out[i] = m[1] // the importer's DINT#-1 for a negative bound
+			continue
+		}
+		// Only a tag of a known number type: a branch over strings or
+		// anything else is a branch.
+		w := &stWriter{lw: c.lw}
+		if !isRef(a) || !limitNumeric[strings.ToUpper(strings.TrimSpace(w.rawType(parseSTExpr(a))))] {
 			return "", false
 		}
 		o, ok := c.operand(a, e.Legs[0][0])

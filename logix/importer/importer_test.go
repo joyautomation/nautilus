@@ -1031,7 +1031,7 @@ func TestLimitVariableBoundRoundTrips(t *testing.T) {
 		}
 	}
 	src := string(p.Files["Main.ld"])
-	if !strings.Contains(src, "[ LE(lo, -1) GE(n, lo) LE(n, -1) | GT(lo, -1) GE(n, lo) | GT(lo, -1) LE(n, -1) ]") {
+	if !strings.Contains(src, "[ LE(lo, DINT#-1) GE(n, lo) LE(n, DINT#-1) | GT(lo, DINT#-1) GE(n, lo) | GT(lo, DINT#-1) LE(n, DINT#-1) ]") {
 		t.Errorf("wrap form missing in\n%s", src)
 	}
 	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})

@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -382,7 +383,7 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 	var ops []string
 	for _, a := range args {
 		a = strings.TrimSpace(a)
-		if !numRe.MatchString(a) && !isRef(a) {
+		if !numRe.MatchString(a) && !typedNumRe.MatchString(a) && !isRef(a) {
 			// An expression operand: the whole compare is a CMP.
 			return c.cmpExpr(fn, args, e)
 		}
@@ -404,6 +405,9 @@ func (c *rungCtx) operand(a string, e ld.Element) (string, bool) {
 	if numRe.MatchString(a) {
 		return a, true
 	}
+	if m := typedNumRe.FindStringSubmatch(a); m != nil {
+		return m[1], true // DINT#-1: the importer's spelling of a negative bound
+	}
 	if n, ok := c.lw.enumLiteral(a); ok {
 		return strconv.FormatInt(n, 10), true // Mode#Run
 	}
@@ -419,6 +423,9 @@ func (c *rungCtx) operand(a string, e ld.Element) (string, bool) {
 	c.lw.diag(ruleOperand, c.r.Line, c.r.Name, "%s(%s): operand %q is an expression; Logix v1 compares take a tag or a numeric literal — compute it into a tag first", e.Fn, e.Args, a)
 	return "", false
 }
+
+// typedNumRe is a number-typed literal, DINT#-1 or REAL#-1.5.
+var typedNumRe = regexp.MustCompile(`^(?i:(?:S|L)?INT|DINT|REAL|LREAL)#([+-]?\d+(\.\d*)?([eE][+-]?\d+)?)$`)
 
 func isRef(s string) bool {
 	if s == "" || !(s[0] == '_' || s[0] >= 'A' && s[0] <= 'Z' || s[0] >= 'a' && s[0] <= 'z') {
