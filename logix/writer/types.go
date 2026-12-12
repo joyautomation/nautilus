@@ -141,7 +141,7 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 		m.Desc = src.trailingComment(f.Pos.Line)
 		if src != nil {
 			if pf, has := lw.pragmaAt(src.src, f.Pos.Line); has {
-				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, false, "external-access", "radix", "hidden") {
+				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, true, "external-access", "radix", "hidden") {
 					good = false
 					continue
 				}
@@ -333,9 +333,10 @@ func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 		list, _ := v.([]any)
 		switch {
 		case m.Dim > 0 && m.Struct == nil:
-			w(`<ArrayMember Name="%s" DataType="%s" Dimensions="%d" Radix="%s">`, attr(m.Name), m.DataType, m.Dim, radixOf(m.DataType))
+			rx := m.radix()
+			w(`<ArrayMember Name="%s" DataType="%s" Dimensions="%d" Radix="%s">`, attr(m.Name), m.DataType, m.Dim, attr(rx))
 			for i := 0; i < m.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, memberValue(m.DataType, listAt(list, i), elemStart(sv, i)))
+				w(`<Element Index="[%d]" Value="%s"/>`, i, spellInRadix(m.DataType, rx, memberValue(m.DataType, listAt(list, i), elemStart(sv, i))))
 			}
 			w(`</ArrayMember>`)
 		case m.Dim > 0:
@@ -357,9 +358,20 @@ func structValue(u *udt, init any, start ir.Value, w func(string, ...any)) {
 		case m.DataType == "BOOL":
 			w(`<DataValueMember Name="%s" DataType="BOOL" Value="%s"/>`, attr(m.Name), memberValue(m.DataType, v, sv))
 		default:
-			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, radixOf(m.DataType), memberValue(m.DataType, v, sv))
+			rx := m.radix()
+			w(`<DataValueMember Name="%s" DataType="%s" Radix="%s" Value="%s"/>`, attr(m.Name), m.DataType, attr(rx), spellInRadix(m.DataType, rx, memberValue(m.DataType, v, sv)))
 		}
 	}
+}
+
+// radix is the radix the member is shown in: its @logix pragma's, else the
+// type's usual. The member's values in a tag's data are spelled in it, as
+// Studio exports them.
+func (m udtMember) radix() string {
+	if m.radixOv != "" {
+		return m.radixOv
+	}
+	return radixOf(m.DataType)
 }
 
 func memberInit(vals map[string]any, name string) any {

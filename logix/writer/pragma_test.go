@@ -91,3 +91,46 @@ func TestPragmaOnALadderBlock(t *testing.T) {
 		}
 	}
 }
+
+// A member's radix reaches the data of every tag of its type, spelled the
+// way a Studio export spells it (the expected strings are the Studio
+// forms, written by hand: 16#0000_00ff, 2#..., 1.50000000e+000), or
+// `naut logix diff` reads each such tag CHANGED against a real upload.
+func TestMemberRadixReachesTagData(t *testing.T) {
+	lib := "TYPE Limits : STRUCT\n  Hi : REAL; (* @logix radix: Exponential *)\n  Mask : DINT; (* @logix radix: Hex *)\n  Bits : INT; (* @logix radix: Binary *)\n  Oct : SINT; (* @logix radix: Octal *)\n  Arr : ARRAY[0..1] OF DINT; (* @logix radix: Hex *)\n  Plain : DINT;\nEND_STRUCT\nEND_TYPE\n"
+	prog := "PROGRAM P\nVAR_EXTERNAL L : Limits; END_VAR\nEND_PROGRAM\n"
+	init := map[string]any{"L": map[string]any{"Hi": 1.5, "Mask": 255, "Bits": 5, "Oct": 8, "Arr": []any{16, 17}, "Plain": 12}}
+	out, diags, err := WriteProgram("p.st", prog, Options{Controller: "C", Libs: []string{lib}, Inits: init})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	got := tagXML(string(out), "L")
+	for _, want := range []string{
+		`<DataValueMember Name="Hi" DataType="REAL" Radix="Exponential" Value="1.50000000e+000"/>`,
+		`<DataValueMember Name="Mask" DataType="DINT" Radix="Hex" Value="16#0000_00ff"/>`,
+		`<DataValueMember Name="Bits" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0101"/>`,
+		`<DataValueMember Name="Oct" DataType="SINT" Radix="Octal" Value="8#010"/>`,
+		`<ArrayMember Name="Arr" DataType="DINT" Dimensions="2" Radix="Hex">`,
+		`<Element Index="[0]" Value="16#0000_0010"/>`,
+		`<Element Index="[1]" Value="16#0000_0011"/>`,
+		`<DataValueMember Name="Plain" DataType="DINT" Radix="Decimal" Value="12"/>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("tag L lacks %s:\n%s", want, got)
+		}
+	}
+}
+
+// A member radix whose value this writer cannot spell (ASCII, Date/Time) is
+// refused when a tag of the type needs its data: our gap, not a wrong value.
+func TestMemberAsciiRadixIsRefusedInTagData(t *testing.T) {
+	lib := "TYPE T : STRUCT\n  C : SINT; (* @logix radix: ASCII *)\nEND_STRUCT\nEND_TYPE\n"
+	_, diags, _ := WriteProgram("p.st", "PROGRAM P\nVAR_EXTERNAL X : T; END_VAR\nEND_PROGRAM\n", Options{Controller: "C", Libs: []string{lib}})
+	found := false
+	for _, d := range diags {
+		found = found || (d.Rule == rulePragma && strings.Contains(d.Message, "ASCII"))
+	}
+	if !found {
+		t.Errorf("want a logix/pragma refusal naming ASCII, got %v", diags)
+	}
+}

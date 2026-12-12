@@ -59,7 +59,7 @@ func pragmaRadixOK(dataType, radix string) bool {
 // take; what holds returns true. what names the declaration for the message.
 //
 // valued says the declaration is written with a value (a local tag, a
-// parameter's default), which this writer spells only in decimal, float and
+// parameter's default, a UDT member in the data of a tag of that type), which this writer spells only in decimal, float and
 // exponential, hex, octal and binary: an ASCII or Date/Time radix on one is
 // our gap, refused rather than written with a value Studio would not read
 // the same. dataType may be an ARRAY type text: the radix is the element's.
