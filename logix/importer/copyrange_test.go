@@ -35,6 +35,15 @@ const rangeTypes = `<DataTypes>
 <Member Name="qos" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
 <Member Name="big" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
 </Members></DataType>
+<DataType Name="Gap" Family="NoFamily" Class="User"><Members>
+<Member Name="x" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="ZZZZZZZZZZGap0" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="true" ExternalAccess="Read/Write"/>
+<Member Name="y" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+</Members></DataType>
+<DataType Name="Tight" Family="NoFamily" Class="User"><Members>
+<Member Name="x" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="y" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+</Members></DataType>
 </DataTypes>`
 
 func rangeImporter(t *testing.T) *importer {
@@ -72,7 +81,7 @@ func TestLayoutOffsets(t *testing.T) {
 }
 
 func rangeDoc(rungs ...string) []byte {
-	doc := miniL5X([]string{"a:BOOL", "index:DINT", "arr:Msg[3]", "par:Msg", "hndl:Hdl", "hndl2:Hdl", "odd:Odd", "dd:DINT[4]"}, rungs...)
+	doc := miniL5X([]string{"a:BOOL", "index:DINT", "arr:Msg[3]", "par:Msg", "hndl:Hdl", "hndl2:Hdl", "odd:Odd", "gap:Gap", "tight:Tight", "dd:DINT[4]"}, rungs...)
 	return []byte(strings.Replace(string(doc), "<DataTypes/>", rangeTypes, 1))
 }
 
@@ -125,6 +134,7 @@ func TestByteRangeCopyRefusals(t *testing.T) {
 		{"XIC(a)COP(par.id,hndl.id,3);", "ends inside the member"},
 		{"XIC(a)COP(par.id,hndl.Cmd,2);", "reinterprets bytes"},
 		{"XIC(a)COP(par.qos,odd.qos,4);", "hold different members"},
+		{"XIC(a)COP(gap.x,tight.x,3);", "do not line up byte for byte"},
 		{"XIC(a)COP(par.qos,hndl.qos,5);", "ends inside the member"},
 	}
 	for _, c := range cases {
