@@ -163,3 +163,26 @@ func TestSetClockWriterNeedsDintAndOnePerPin(t *testing.T) {
 		t.Errorf("duplicate pin: got %v", diags)
 	}
 }
+
+// The fold needs the seven elements to exist: a scalar or a short array is
+// refused, not written as an SSV that reads past it.
+func TestSetClockWriterNeedsSevenElements(t *testing.T) {
+	good := "YEAR := x[0], MONTH := x[1], DAY := x[2], HOUR := x[3], MINUTE := x[4], SECOND := x[5], MICROSECOND := x[6]"
+	for _, decl := range []string{"x : DINT;", "x : ARRAY [0..3] OF DINT;"} {
+		src := "PROGRAM Main\nVAR_EXTERNAL\n  " + decl + "\nEND_VAR\nVAR\n  sc : SET_CLOCK;\nEND_VAR\nLD\nRUNG r0\nsc:SET_CLOCK(" + good + ")\nEND_LD\nEND_PROGRAM\n"
+		_, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
+		if err == nil && !strings.Contains(fmt.Sprint(diags), "is not inside") && !strings.Contains(fmt.Sprint(diags), "seven DINTs") {
+			t.Errorf("%s: want a refusal, got %v", decl, diags)
+		}
+	}
+}
+
+// An OSR or OSF in a last-branch leg writes its output bit, so the leg is
+// imported (or refuses the rung), not dropped.
+func TestLastBranchOneShotLegKeepsItsOutput(t *testing.T) {
+	p := mustImport(t, miniL5X([]string{"a:BOOL", "b:BOOL", "c:BOOL", "s:BOOL", "d:BOOL"}, "XIC(a)[XIC(c)OSR(s,d),OTE(b)];"))
+	src := string(p.Files["Main.ld"])
+	if !strings.Contains(src, "( P d )") || !strings.Contains(src, "( b )") {
+		t.Errorf("the OSR leg's output d was dropped:\n%s", src)
+	}
+}

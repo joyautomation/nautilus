@@ -1805,14 +1805,15 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 }
 
 // legPassive reports whether a leg with no coil only tests: contacts,
-// compares, a LIMIT, a one-shot, an AFI or a NOP. Anything else in it does
+// compares, a LIMIT, an ONS, an AFI or a NOP. (OSR and OSF write an output
+// bit, so they go through split.) Anything else in it does
 // something, or is something nautilus has no form for, and a leg ending the
 // rung must then be imported (or refuse the rung) rather than be dropped.
 func (rt *routine) legPassive(leg []l5x.Term) bool {
 	passive := true
 	walkTerms(leg, func(in *l5x.Instr) {
 		switch m := strings.ToUpper(in.Mnemonic); {
-		case m == "XIC", m == "XIO", m == "ONS", m == "OSR", m == "OSF", m == "NOP", m == "AFI", m == "LIMIT", compareFn[m] != "":
+		case m == "XIC", m == "XIO", m == "ONS", m == "NOP", m == "AFI", m == "LIMIT", compareFn[m] != "":
 		default:
 			passive = false
 		}
