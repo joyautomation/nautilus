@@ -135,6 +135,15 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --logic compares logic only, never
                                        the tag values a running controller
                                        keeps changing.
+  naut logix diff [--project dir] [-v] <upload.L5X>
+                                       Would the L5X the writer sends for the
+                                       project change anything in this
+                                       upload? Per item: SAME,
+                                       EQUIVALENT-TEXT (comments, case,
+                                       16#FF vs 255: listed, exit 0),
+                                       CHANGED (exit 1), REFUSED or
+                                       NOT-CARRIED (exit 3), usage or a
+                                       file that does not parse (exit 2).
   naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X]
                                        What is really in the controller,
                                        as L5X (stdout by default; --detailed
@@ -223,6 +232,8 @@ func runLogix(args []string) int {
 		return runLogixDownload(args[1:])
 	case "drift":
 		return runLogixDrift(args[1:])
+	case "diff":
+		return runLogixDiff(args[1:])
 	case "upload":
 		return runLogixUpload(args[1:])
 	default:
