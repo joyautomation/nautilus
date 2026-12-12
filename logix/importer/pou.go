@@ -111,6 +111,9 @@ type pou struct {
 	rungs    []outRung
 	stText   string // an ST routine's text, identifiers mapped
 	complete bool
+	// gap says why an Add-On Instruction is not carried whole (a scan hook
+	// the import drops), "" when nothing is lost that way.
+	gap      string
 	total    int
 	imported int
 	// latchReads counts an FBD routine's reads a nautilus run sees
@@ -479,7 +482,10 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		im.proj.note(owner, -1, "routine", "no Logic routine")
 		return
 	}
-	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name)}
+	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a)}
+	if p.gap != "" {
+		im.proj.note(owner, -1, "aoi-scan", p.gap)
+	}
 	if a.Description != "" {
 		p.header = strings.Split(safeComment(a.Description), "\n")
 	}
@@ -514,11 +520,16 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
+		p.markGap()
 		im.proj.Files["lib/"+im.fileName(p.name, ".st")] = p.stSource(logic.Text)
 		return
 	}
 	if logic.Type == "FBD" {
 		fl := im.lowerFBD(sc, logic, p)
+		if p.gap != "" {
+			fl.refused = append(fl.refused, p.gap)
+		}
+		p.markGap()
 		file := "lib/" + im.fileName(p.name, ".fbd")
 		im.proj.Files[file] = im.fbdSource(p, fl)
 		// An AOI's body is a routine too: its completeness is reported
@@ -530,6 +541,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		return
 	}
 	im.lowerRoutine(sc, logic, p)
+	p.markGap()
 	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
 }
 
@@ -655,6 +667,41 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 	im.proj.note(sc.owner, -1, "st-verbatim", "the ST routine is carried as written but for the string instructions, .LEN and a REAL stored into an integer (#1842); `naut check` reports what nautilus ST lacks")
 }
 
+// aoiScanGap says what the import would drop from an Add-On Instruction's
+// scan hooks: a definition that turns Prescan, Postscan or EnableInFalse
+// on, or any routine but Logic. Writing it back would leave that logic off
+// the controller, so the import marks the program NOT deployable.
+func aoiScanGap(a *l5x.AddOnInstruction) string {
+	var why []string
+	for _, h := range []struct {
+		on   bool
+		name string
+	}{{a.ExecutePrescan, "Prescan"}, {a.ExecutePostscan, "Postscan"}, {a.ExecuteEnableInFalse, "EnableInFalse"}} {
+		if h.on {
+			why = append(why, h.name+" is turned on")
+		}
+	}
+	for _, r := range a.Routines {
+		if !strings.EqualFold(r.Name, "Logic") {
+			why = append(why, "routine "+r.Name+" is not imported")
+		}
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return a.Name + ": " + strings.Join(why, ", ") + ", and the controller would run it"
+}
+
+// markGap makes an Add-On Instruction with a gap incomplete: the header
+// says so and the writer refuses it.
+func (p *pou) markGap() {
+	if p.gap == "" {
+		return
+	}
+	p.complete = false
+	p.header = append(p.header, "Not carried: "+p.gap+".", "This program is NOT deployable until that logic is rewritten in nautilus.")
+}
+
 func (p *pou) stSource(text string) []byte {
 	if p.stText != "" {
 		text = p.stText
@@ -662,7 +709,9 @@ func (p *pou) stSource(text string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
 	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for the string instructions, .LEN and a REAL stored into an integer.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
-	if !p.complete {
+	if p.gap != "" {
+		fmt.Fprintf(&b, "(* Not carried: %s.\n   This program is NOT deployable until that logic is rewritten in nautilus. *)\n", safeComment(p.gap))
+	} else if !p.complete {
 		b.WriteString("(* It names a tag the import could not carry (the import's report says\n   which and why): this program is NOT deployable until that is resolved. *)\n")
 	}
 	for _, g := range p.sections() {
