@@ -343,7 +343,7 @@ func (e *ParseError) Error() string {
 // the leading form: IDENT '=' | IDENT ':=' | IDENT ':' | IDENT '(').
 func (p *netParser) item(nl *netlist) error {
 	// `RETURN := cond` is the one coil whose target is a keyword: it ends
-	// the scan of the program when cond is true (an LD `( RETURN )`).
+	// the rest of the program or block when cond is true (an LD `( RETURN )`).
 	isReturn := p.at(st.TokenReturn) && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Type == st.TokenAssign
 	if !p.at(st.TokenIdent) && !isReturn {
 		return p.posErr(fmt.Sprintf("expected a wire, coil, or block, got %q", p.peek().Literal))

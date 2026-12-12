@@ -41,8 +41,7 @@ func TestTNDImportsAsReturnAndWritesBack(t *testing.T) {
 	}
 }
 
-// Logic after a TND in one rung has no reading, and a TND in an Add-On
-// Instruction would end only the instruction: both stay refused.
+// Logic after a TND in one rung has no reading, so it stays refused.
 func TestTNDRefusedWhereItMeansSomethingElse(t *testing.T) {
 	tags := []string{"go:BOOL", "a:BOOL", "b:BOOL"}
 	p := mustImport(t, miniL5X(tags, "XIC(go)TND()OTE(a);"))

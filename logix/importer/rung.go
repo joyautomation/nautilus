@@ -1219,12 +1219,12 @@ func (rt *routine) contact(in *l5x.Instr) ([]string, *refusal) {
 
 func (rt *routine) coil(in *l5x.Instr) (string, *refusal) {
 	if strings.EqualFold(in.Mnemonic, "TND") {
-		// TND ends the scan: nautilus's ( RETURN ) ends the program's.
+		// TND ends the routine it is in (an Add-On Instruction's logic, a JSR'd
+		// routine, a main routine: checked on an Echo controller, #1844); each
+		// of those is its own program or block in nautilus, where ( RETURN )
+		// ends exactly that.
 		if len(in.Args) != 0 {
 			return "", refuse("TND", "%d operands", len(in.Args))
-		}
-		if rt.p != nil && rt.p.kind == "FUNCTION_BLOCK" {
-			return "", refuse("TND", "in an Add-On Instruction it would end only the instruction in nautilus, not the scan")
 		}
 		return "( RETURN )", nil
 	}
