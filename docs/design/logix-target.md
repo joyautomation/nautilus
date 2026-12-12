@@ -314,8 +314,7 @@ END_VAR
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
 | `revision` | `FUNCTION_BLOCK` | `major.minor` | `1.0` | the Add-On Instruction's revision |
-| `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
-| `no-vendor` | `FUNCTION_BLOCK` | `true` | not stated | the upload had no Vendor attribute; none is written |
+| `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
 
 Binding is strict. A pragma binds to the declaration on its own line when

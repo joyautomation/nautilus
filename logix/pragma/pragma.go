@@ -33,9 +33,6 @@ type Attrs struct {
 	Revision, Vendor, Class string
 	// VendorSet says an empty vendor was stated (vendor: "").
 	VendorSet bool
-	// NoVendor says the definition has no Vendor attribute at all
-	// (no-vendor: true), which is not the same as an empty one.
-	NoVendor bool
 }
 
 // Found is one pragma, bound.
@@ -185,8 +182,19 @@ func isAttrPragma(body string) bool {
 	return !olderMarkers[strings.ToUpper(first)]
 }
 
+// keyNames is every key the parser takes, for its messages: the keys
+// each declaration kind accepts (allowedKeys) plus constant, which no
+// consumer reads until PR2.
+var keyNames = func() []string {
+	var out []string
+	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "constant", "revision", "vendor", "class"} {
+		out = append(out, k)
+	}
+	return out
+}()
+
 var allowedKeys = map[string][]string{
-	"fb":     {"revision", "vendor", "no-vendor", "class"},
+	"fb":     {"revision", "vendor", "class"},
 	"member": {"external-access", "radix", "hidden"},
 	"param":  {"external-access", "radix", "required", "visible"},
 	"local":  {"external-access", "radix"},
@@ -199,7 +207,7 @@ var (
 	endVarRe  = regexp.MustCompile(`(?i)^\s*END_VAR\b`)
 	endFBRe   = regexp.MustCompile(`(?i)^\s*END_FUNCTION_BLOCK\b`)
 	structRe  = regexp.MustCompile(`(?i)\bSTRUCT\b`)
-	endStruct = regexp.MustCompile(`(?i)^\s*END_STRUCT\b`)
+	endStruct = regexp.MustCompile(`(?i)\bEND_STRUCT\b`)
 	strLitRe  = regexp.MustCompile(`'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"`)
 )
 
@@ -228,6 +236,9 @@ func contexts(code []string) []string {
 				out[i] = "local"
 			}
 		}
+		// STRUCT and END_STRUCT tokens on the line, outside string literals.
+		bare := strLitRe.ReplaceAllString(ln, "''")
+		structs = max(0, structs+len(structRe.FindAllString(bare, -1))-len(endStruct.FindAllString(bare, -1)))
 		switch {
 		case fbRe.MatchString(ln):
 			inFB, section = true, ""
@@ -235,14 +246,8 @@ func contexts(code []string) []string {
 			inFB, section = false, ""
 		case endVarRe.MatchString(ln):
 			section = ""
-		case endStruct.MatchString(ln):
-			structs = max(0, structs-1)
 		case sectionRe.MatchString(ln):
 			section = sectionRe.FindStringSubmatch(ln)[1]
-		default:
-			if structRe.MatchString(ln) {
-				structs++
-			}
 		}
 	}
 	return out
@@ -252,7 +257,7 @@ func contexts(code []string) []string {
 // "quoted string".
 func parseBody(body string, f *Found) string {
 	if body == "" {
-		return "needs at least one key (external-access, radix, required, visible, hidden, constant, revision, vendor, class)"
+		return "needs at least one key (" + strings.Join(keyNames, ", ") + ")"
 	}
 	seen := map[string]bool{}
 	for _, part := range splitTop(body) {
@@ -306,19 +311,13 @@ func parseBody(body string, f *Found) string {
 			f.Revision = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
-		case "no-vendor":
-			b, ok := parseBool(v)
-			if !ok || !b {
-				return fmt.Sprintf("no-vendor %q: use true (to state no Vendor, say nothing otherwise)", v)
-			}
-			f.NoVendor = true
 		case "class":
 			if v != "Standard" && v != "Safety" {
 				return fmt.Sprintf("class %q: use Standard or Safety", v)
 			}
 			f.Class = v
 		default:
-			return fmt.Sprintf("unknown key %q (known: external-access, radix, required, visible, hidden, constant, revision, vendor, class)", k)
+			return fmt.Sprintf("unknown key %q (known: %s)", k, strings.Join(keyNames, ", "))
 		}
 	}
 	return ""
@@ -423,12 +422,22 @@ func comments(src string) ([]comment, []string) {
 				tb.WriteByte(src[j])
 				j++
 			}
+			// Code after it on its last line: other comments after it do
+			// not count, whatever follows them does.
 			after := false
 			for k := j; k < len(src) && src[k] != '\n'; k++ {
 				if src[k] == ' ' || src[k] == '\t' || src[k] == '\r' {
 					continue
 				}
-				after = !strings.HasPrefix(src[k:], "//") && !strings.HasPrefix(src[k:], "(*")
+				if strings.HasPrefix(src[k:], "(*") {
+					end := strings.Index(src[k:], "*)")
+					if nl := strings.IndexByte(src[k:], '\n'); end < 0 || (nl >= 0 && nl < end) {
+						break // runs past the line: nothing on this line after it
+					}
+					k += end + 1
+					continue
+				}
+				after = !strings.HasPrefix(src[k:], "//")
 				break
 			}
 			cs = append(cs, comment{text: tb.String(), line: startLine, col: startCol, endLine: line, codeBefore: before, codeAfter: after})
@@ -479,9 +488,6 @@ func (a Attrs) Text() string {
 	}
 	if a.Vendor != "" || a.VendorSet {
 		parts = append(parts, "vendor: "+q(a.Vendor))
-	}
-	if a.NoVendor {
-		parts = append(parts, "no-vendor: true")
 	}
 	if a.Class != "" {
 		parts = append(parts, "class: "+q(a.Class))

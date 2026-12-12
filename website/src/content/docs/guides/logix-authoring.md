@@ -379,8 +379,7 @@ END_TYPE
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
-| `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
-| `no-vendor` | `FUNCTION_BLOCK` | `true` | not stated | the definition has no Vendor attribute at all (an upload without one) |
+| `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
 
 `naut logix import` writes the pragma wherever the upload is not at the

@@ -756,12 +756,9 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 	}
 	w(`<AddOnInstructionDefinitions>`)
 	for _, a := range lw.aoiOrder {
-		class, rev, vendor := orDefault(a.class, "Standard"), orDefault(a.revision, "1.0"), orDefault(a.vendor, "nautilus")
-		if a.vendorSet {
-			vendor = a.vendor
-		}
+		class, rev, vendor := orDefault(a.class, "Standard"), orDefault(a.revision, "1.0"), a.vendor
 		vendorAttr := fmt.Sprintf(` Vendor="%s"`, attr(vendor))
-		if a.noVendor {
+		if !a.vendorSet && a.vendor == "" { // no @logix vendor: the attribute is not written
 			vendorAttr = ""
 		}
 		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), vendorAttr, attr(o.SoftwareRevision))

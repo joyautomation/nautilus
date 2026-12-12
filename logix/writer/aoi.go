@@ -51,11 +51,10 @@ type aoiDef struct {
 	// first BOOL output); the power-in pin is chosen per call.
 	powerOut string
 	// revision, vendor and class are the definition's @logix pragma
-	// ("" is the writer's own: 1.0, nautilus, Standard); vendorSet says an
-	// empty vendor was asked for.
+	// ("" is the writer's own: 1.0, Standard, and no Vendor attribute);
+	// vendorSet says an empty vendor was asked for.
 	revision, vendor, class string
 	vendorSet               bool
-	noVendor                bool // the definition has no Vendor attribute
 }
 
 type aoiParam struct {
@@ -137,10 +136,10 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
-		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "no-vendor", "class") {
+		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class") {
 			return nil, false
 		}
-		a.revision, a.vendor, a.class, a.noVendor = pf.Revision, pf.Vendor, pf.Class, pf.NoVendor
+		a.revision, a.vendor, a.class = pf.Revision, pf.Vendor, pf.Class
 		for _, k := range pf.Keys {
 			a.vendorSet = a.vendorSet || k == "vendor"
 		}

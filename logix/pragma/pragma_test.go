@@ -112,3 +112,54 @@ func TestScanRefusesWhatItCannotBindOrNobodyReads(t *testing.T) {
 		t.Errorf("a leading pragma with code after it binds to that line, got %+v", fs)
 	}
 }
+
+// A comment after the pragma does not hide the declaration after both of
+// them: the pragma binds to that line, not the next.
+func TestScanSkipsCommentsAfterThePragma(t *testing.T) {
+	src := "FUNCTION_BLOCK F\nVAR_INPUT\n  (* @logix radix: Hex *) (* note *) A : DINT;\n  B : DINT;\nEND_VAR\nEND_FUNCTION_BLOCK\n"
+	fs, errs := Scan(src)
+	if len(errs) != 0 || len(fs) != 1 || fs[0].Bind != 3 {
+		t.Errorf("want one pragma bound to line 3, got %+v %v", fs, errs)
+	}
+}
+
+// A one-line STRUCT, or STRUCT inside a string literal, does not leave the
+// scanner inside a UDT.
+func TestScanStructStateDoesNotStick(t *testing.T) {
+	for name, head := range map[string]string{
+		"one-line struct": "TYPE T : STRUCT A : DINT; END_STRUCT END_TYPE\n",
+		"string literal":  "PROGRAM P\nVAR s : STRING := 'STRUCT'; END_VAR\nEND_PROGRAM\n",
+		"struct then end": "TYPE T : STRUCT\n A : DINT;\nEND_STRUCT END_TYPE\n",
+	} {
+		_, errs := Scan(head + "PROGRAM Q\nVAR\n  N : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n")
+		if len(errs) != 1 || !strings.Contains(errs[0].Msg, "does not carry") {
+			t.Errorf("%s: a program VAR pragma must still error as unread, got %v", name, errs)
+		}
+		fs, errs := Scan(head + "FUNCTION_BLOCK F\nVAR_INPUT\n  A : BOOL; (* @logix required: false *)\nEND_VAR\nEND_FUNCTION_BLOCK\n")
+		if len(errs) != 0 || len(fs) != 1 {
+			t.Errorf("%s: a block parameter pragma must be accepted, got %v %v", name, fs, errs)
+		}
+	}
+}
+
+// The unknown-key message lists the keys the parser takes.
+func TestScanUnknownKeyListsEveryKey(t *testing.T) {
+	_, errs := Scan("TYPE T : STRUCT\n  A : DINT; (* @logix nope: 1 *)\nEND_STRUCT\nEND_TYPE\n")
+	if len(errs) != 1 {
+		t.Fatal(errs)
+	}
+	for _, k := range keyNames {
+		if !strings.Contains(errs[0].Msg, k) {
+			t.Errorf("message lacks key %s: %s", k, errs[0].Msg)
+		}
+	}
+	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "revision", "vendor", "class"} {
+		found := false
+		for _, n := range keyNames {
+			found = found || n == k
+		}
+		if !found {
+			t.Errorf("keyNames lacks %s", k)
+		}
+	}
+}

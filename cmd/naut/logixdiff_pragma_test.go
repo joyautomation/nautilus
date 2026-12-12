@@ -192,7 +192,8 @@ func TestLogixPragmaLostKeyIsChanged(t *testing.T) {
 }
 
 // An Add-On Instruction exported without a Vendor attribute comes back
-// without one (no-vendor), not as Vendor="nautilus".
+// without one, with no pragma at all: the writer writes a Vendor only when
+// a `vendor:` pragma gives one.
 func TestLogixPragmaNoVendorRoundTrips(t *testing.T) {
 	_, up := pragmaProject(t)
 	raw, _ := os.ReadFile(up)
@@ -202,6 +203,17 @@ func TestLogixPragmaNoVendorRoundTrips(t *testing.T) {
 	}
 	os.WriteFile(up, []byte(stripped), 0o644)
 	proj := importOf(t, up)
+	var blk string
+	filepath.WalkDir(filepath.Join(proj, "lib"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && strings.Contains(strings.ToLower(filepath.Base(p)), "valve") {
+			b, _ := os.ReadFile(p)
+			blk = string(b)
+		}
+		return nil
+	})
+	if strings.Contains(blk, "vendor") {
+		t.Errorf("an upload without a Vendor imports with a vendor pragma:\n%s", blk)
+	}
 	if out, _, code := diffRun(t, proj, up); code != 0 {
 		t.Errorf("an upload without a Vendor reads different from its import (exit %d):\n%s", code, out)
 	}

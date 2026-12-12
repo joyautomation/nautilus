@@ -1069,15 +1069,13 @@ func localPragma(sc *scope, f *found) string {
 
 // aoiPragmaText is the pragma on a block's FUNCTION_BLOCK line: its
 // definition's revision, vendor and class where they differ from the
-// writer's own (1.0, nautilus, Standard).
+// writer's own (1.0, Standard; no Vendor attribute).
 func aoiPragmaText(a *l5x.AddOnInstruction) string {
 	var at pragma.Attrs
 	if a.Revision != "" && a.Revision != "1.0" {
 		at.Revision = a.Revision
 	}
-	if !a.HasVendor {
-		at.NoVendor = true
-	} else if a.Vendor != "nautilus" {
+	if a.HasVendor {
 		at.Vendor, at.VendorSet = a.Vendor, true
 	}
 	if a.Class != "" && a.Class != "Standard" {
