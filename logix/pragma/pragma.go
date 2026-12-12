@@ -75,10 +75,13 @@ func Scan(src string) ([]Found, []Error) {
 	var errs []Error
 	for _, c := range cs {
 		t := strings.TrimSpace(c.text)
-		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && isWord(t[6])) {
+		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && t[6] != ' ' && t[6] != '\t' && t[6] != '\n' && t[6] != '\r') {
 			continue
 		}
 		body := strings.TrimSpace(t[len("@logix"):])
+		if !isAttrPragma(body) {
+			continue // @logix STRING 20, COPRANGE, MSG.Flags: the importer's other markers
+		}
 		f := Found{Line: c.line, Col: c.col}
 		if err := parseBody(body, &f); err != "" {
 			errs = append(errs, Error{c.line, c.col, "@logix: " + err})
@@ -132,9 +135,23 @@ func ByLine(fs []Found) map[int]Found {
 	return m
 }
 
-func isWord(b byte) bool {
-	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+var attrStartRe = regexp.MustCompile(`^[a-z][a-z-]*(\s*:|\s*$)`)
+
+// isAttrPragma tells this pragma (lower-case key first: `radix: Hex`) from
+// the importer's older @logix markers (STRING 20, COPRANGE 0 4, MSG.Flags),
+// which the writer reads elsewhere.
+func isAttrPragma(body string) bool {
+	if attrStartRe.MatchString(body) {
+		return true
+	}
+	first := body
+	if i := strings.IndexAny(body, " \t"); i > 0 {
+		first = body[:i]
+	}
+	return knownKeys[first]
 }
+
+var knownKeys = map[string]bool{"external-access": true, "radix": true, "required": true, "visible": true, "hidden": true, "constant": true, "revision": true, "vendor": true, "class": true}
 
 // parseBody reads `key: value, key: value`. A value is a bare word or a
 // "quoted string".

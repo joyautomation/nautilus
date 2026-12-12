@@ -62,3 +62,14 @@ func TestScanIgnoresOtherComments(t *testing.T) {
 		t.Errorf("found %v %v", fs, errs)
 	}
 }
+
+func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
+	fs, errs := Scan("VAR\n  S : STRING; (* @logix STRING 20 *)\n  M : DINT; (* @logix MSG.Flags *)\n  (* @logix-merged *)\n  x : INT; (* @logix COPRANGE 0 4 *)\nEND_VAR\n")
+	if len(fs) != 0 || len(errs) != 0 {
+		t.Errorf("found %v %v", fs, errs)
+	}
+	_, errs = Scan("VAR\n  x : INT; (* @logix radix Hex *)\nEND_VAR\n")
+	if len(errs) != 1 {
+		t.Errorf("a key without a colon is a typo to report: %v", errs)
+	}
+}

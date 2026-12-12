@@ -63,7 +63,14 @@ func emit(lw *lowered, o Options) []byte {
 				if m.Desc != "" {
 					end = ">"
 				}
-				w(`<Member Name="%s" DataType="%s" Dimension="%d" Radix="%s" Hidden="false" ExternalAccess="Read/Write"%s`, attr(m.Name), m.DataType, m.Dim, radix, end)
+				if m.radixOv != "" {
+					radix = attr(m.radixOv)
+				}
+				ext := "Read/Write"
+				if m.ext != "" {
+					ext = attr(m.ext)
+				}
+				w(`<Member Name="%s" DataType="%s" Dimension="%d" Radix="%s" Hidden="%t" ExternalAccess="%s"%s`, attr(m.Name), m.DataType, m.Dim, radix, m.hidden, ext, end)
 				if m.Desc != "" {
 					w(`<Description>`)
 					w(`%s`, cdata(m.Desc))
@@ -749,7 +756,11 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 	}
 	w(`<AddOnInstructionDefinitions>`)
 	for _, a := range lw.aoiOrder {
-		w(`<AddOnInstructionDefinition Name="%s" Class="Standard" Revision="1.0" Vendor="nautilus" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(o.SoftwareRevision))
+		class, rev, vendor := orDefault(a.class, "Standard"), orDefault(a.revision, "1.0"), orDefault(a.vendor, "nautilus")
+		if a.vendorSet {
+			vendor = a.vendor
+		}
+		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s" Vendor="%s" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), attr(vendor), attr(o.SoftwareRevision))
 		w(`<Description>`)
 		w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
 		w(`</Description>`)
@@ -771,29 +782,39 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 			if p.Dim > 0 {
 				dims = fmt.Sprintf(` Dimensions="%d"`, p.Dim)
 			}
+			prx := radixOf(p.DataType)
+			if p.radixOv != "" {
+				prx = attr(p.radixOv)
+			}
+			pext := func(def string) string {
+				if p.ext != "" {
+					return attr(p.ext)
+				}
+				return def
+			}
+			pflag := func(v *bool, def bool) bool {
+				if v != nil {
+					return *v
+				}
+				return def
+			}
 			switch p.Usage {
-			case "Input":
-				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="Input" Radix="%s" Required="true" Visible="true" ExternalAccess="Read/Write">`, attr(p.Name), p.DataType, dims, radixOf(p.DataType))
+			case "Input", "Output":
+				req, ext := true, "Read/Write"
+				if p.Usage == "Output" {
+					req, ext = false, "Read Only"
+				}
+				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="%s" Radix="%s" Required="%t" Visible="%t" ExternalAccess="%s">`, attr(p.Name), p.DataType, dims, p.Usage, prx, pflag(p.required, req), pflag(p.visible, true), pext(ext))
 				def := paramDefault(p)
 				w(`<DefaultData Format="L5K">`)
 				w(`%s`, cdata(l5kScalar(p.DataType, def)))
 				w(`</DefaultData>`)
 				w(`<DefaultData Format="Decorated">`)
-				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), def)
-				w(`</DefaultData>`)
-				w(`</Parameter>`)
-			case "Output":
-				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="Output" Radix="%s" Required="false" Visible="true" ExternalAccess="Read Only">`, attr(p.Name), p.DataType, dims, radixOf(p.DataType))
-				def := paramDefault(p)
-				w(`<DefaultData Format="L5K">`)
-				w(`%s`, cdata(l5kScalar(p.DataType, def)))
-				w(`</DefaultData>`)
-				w(`<DefaultData Format="Decorated">`)
-				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, radixOf(p.DataType), def)
+				w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, p.DataType, prx, spellInRadix(p.DataType, p.radixOv, def))
 				w(`</DefaultData>`)
 				w(`</Parameter>`)
 			case "InOut":
-				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="InOut" Required="true" Visible="true"/>`, attr(p.Name), p.DataType, dims)
+				w(`<Parameter Name="%s" TagType="Base" DataType="%s"%s Usage="InOut" Required="%t" Visible="%t"%s/>`, attr(p.Name), p.DataType, dims, pflag(p.required, true), pflag(p.visible, true), inOutExt(p))
 			}
 		}
 		w(`</Parameters>`)
@@ -850,14 +871,23 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	if t.AOI || t.Str {
 		radix = "" // a structure; see emitTags
 	}
+	ext := "None" // a local is private to the block unless its pragma says otherwise
+	if t.ext != "" {
+		ext = attr(t.ext)
+	}
+	dv := t
+	if radix != "" && t.radixOv != "" {
+		radix = t.radixOv
+		dv.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
+	}
 	dims := ""
 	if t.Dim > 0 {
 		dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
 	}
 	if radix != "" {
-		w(`<LocalTag Name="%s" DataType="%s"%s Radix="%s" ExternalAccess="None">`, attr(t.Name), t.DataType, dims, radix)
+		w(`<LocalTag Name="%s" DataType="%s"%s Radix="%s" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), ext)
 	} else {
-		w(`<LocalTag Name="%s" DataType="%s"%s ExternalAccess="None">`, attr(t.Name), t.DataType, dims)
+		w(`<LocalTag Name="%s" DataType="%s"%s ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, ext)
 	}
 	if t.AOI && t.AOIData != nil {
 		w(`<DefaultData Format="Decorated">`)
@@ -900,11 +930,11 @@ func emitLocalTag(b *strings.Builder, t tagDef) {
 	case t.Dim > 0:
 		w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
 		for i := 0; i < t.Dim; i++ {
-			w(`<Element Index="[%d]" Value="%s"/>`, i, zeroOf(t.DataType))
+			w(`<Element Index="[%d]" Value="%s"/>`, i, spellInRadix(t.DataType, radix, zeroOf(t.DataType)))
 		}
 		w(`</Array>`)
 	default:
-		w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(t))
+		w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(dv))
 	}
 	w(`</DefaultData>`)
 	w(`</LocalTag>`)
@@ -1136,4 +1166,20 @@ func spellInRadix(dt, radix, v string) string {
 	}
 	parts = append([]string{digits}, parts...)
 	return fmt.Sprintf("%d#%s", base, strings.Join(parts, "_"))
+}
+
+// inOutExt is an InOut parameter's ExternalAccess attribute: absent unless its
+// pragma states one.
+func inOutExt(p aoiParam) string {
+	if p.ext == "" {
+		return ""
+	}
+	return ` ExternalAccess="` + attr(p.ext) + `"`
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }

@@ -19,6 +19,7 @@ const (
 	ruleArrayShape    = "logix/array-shape"    // lower bound, dimensions, BOOL×32
 	ruleArrayInit     = "logix/array-init"     // array initializer
 	ruleInit          = "logix/init"           // unreadable initial value
+	rulePragma        = "logix/pragma"         // a (* @logix key: value *) pragma that cannot be used
 	// ruleSystemTag is declared in uses.go.
 )
 
@@ -79,6 +80,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
 	{ruleArrayInit, "array initializers are not in the v1 subset"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
+	{rulePragma, "a (* @logix key: value *) pragma gives a member, parameter or block the Logix attributes the language does not model (external-access, radix, required, visible, hidden, revision, vendor, class); it binds to the declaration on its line or the line below, and a bad key, value or binding is an error"},
 	{ruleSystemTag, "a program reads a nautilus runtime system tag (__SubstitutesUnacked, __Substitute_Expired, __Substitute_Fault, <input>__Substituted); a controller has none of them yet (#1808)"},
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
