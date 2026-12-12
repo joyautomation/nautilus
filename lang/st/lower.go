@@ -2502,6 +2502,13 @@ func (l *lowerer) lowerExpr(e Expression) (ir.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		// REAL#7 is a REAL, 7.0: a whole number under a real prefix
+		// divides as a real (REAL#7 / REAL#2 is 3.5, not 3).
+		if lit, ok := x.(*ir.Lit); ok && lit.V.Kind == ir.TypeInt {
+			if tn := strings.ToUpper(n.TypeName); tn == "REAL" || tn == "LREAL" {
+				return &ir.Lit{V: ir.RealVal(float64(lit.V.I)), T: ir.RealT}, nil
+			}
+		}
 		// BYTE#1 is a BYTE: an integer literal takes its prefix's type
 		// (#782), so a shift of it acts on 8 bits and its store follows
 		// the IEC table.

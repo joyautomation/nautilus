@@ -63,8 +63,8 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 	}
 	m := &fbdModel{}
 	type endpoint struct{ key string }
-	keyOf := map[string]string{}  // ID -> element key
-	exec := map[string]bool{}     // ID -> it executes (block, instance, JSR)
+	keyOf := map[string]string{}    // ID -> element key
+	exec := map[string]bool{}       // ID -> it executes (block, instance, JSR)
 	refTag := map[string][]string{} // ID -> the base tags an IRef/ORef names
 	isIn := map[string]bool{}
 	tags := map[string]map[string]bool{} // ID -> tags an executing element names
@@ -233,8 +233,12 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			if reach[a][b] || reach[b][a] {
 				continue
 			}
+			if tags[a]["*"] || tags[b]["*"] { // a routine call may touch any tag
+				m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (a routine call beside it)", keyOf[a], keyOf[b]))
+				continue
+			}
 			for tg := range tags[a] {
-				if tags[b][tg] || tags[a]["*"] || tags[b]["*"] {
+				if tags[b][tg] {
 					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (both name %s)", keyOf[a], keyOf[b], tg))
 					break
 				}

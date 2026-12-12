@@ -905,6 +905,11 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 		if from.Kind == "coil" {
 			n = nil
 		}
+		if e.Negated && from.Kind == "input" && from.Src != nil && strings.EqualFold(from.Label, "FALSE") && !w.m.LiteralRefs[from.ID] {
+			// The import's spelling of a BNOT whose In has no wire (the
+			// pin's stored zero): written back unwired, not as an IRef 0.
+			return w.bnot(e, src{}, p), true
+		}
 		if wi, isWire := w.wires[e.Wire]; isWire && e.Negated && wi.Negated && p.bnots["w:"+wi.Name] != nil {
 			// The NOT wire is one BNOT, its In wired already from the read
 			// another block drew first: a chip made for this read would
@@ -1267,8 +1272,10 @@ func (w *fbdWriter) bnot(e *fbd.Edge, s src, p *fbdPage) src {
 	name, key := "", ""
 	if wi, ok := w.wires[e.Wire]; ok && wi.Negated {
 		name, key = wi.Name, "w:"+wi.Name
-	} else {
+	} else if s.el != nil {
 		key = fmt.Sprintf("s:%p.%s", s.el, s.param)
+	} else {
+		key = fmt.Sprintf("u:%d", len(p.bnots)) // an unfed In: one BNOT per read, never shared
 	}
 	if el, ok := p.bnots[key]; ok {
 		return src{el: el, param: "Out"}
@@ -1280,14 +1287,18 @@ func (w *fbdWriter) bnot(e *fbd.Edge, s src, p *fbdPage) src {
 	if xy, ok := w.m.Placed["b:w."+name]; ok {
 		el.x, el.y, el.placed = xy[0], xy[1], true
 	}
-	el.layer = s.el.layer + 1
+	if s.el != nil {
+		el.layer = s.el.layer + 1
+	}
 	w.add(p, el)
 	p.bnots[key] = el
 	t := w.addTag(name, "FBD_BOOLEAN_NOT", w.opts.Program)
 	if t.data == nil {
 		t.data = members(t.dataType)
 	}
-	w.line(p, s, el, "In", false)
+	if s.el != nil {
+		w.line(p, s, el, "In", false)
+	}
 	return src{el: el, param: "Out"}
 }
 
@@ -1392,6 +1403,9 @@ func (w *fbdWriter) operand(label string, n *fbd.Node) string {
 			return "1"
 		case "FALSE":
 			return "0"
+		}
+		if t, ok := typedReal(label); ok {
+			return t // REAL#7: the type is nautilus's, Logix has the digits
 		}
 		if ms, isTime, why := timeLiteral(label); isTime {
 			if why != "" {
@@ -1836,4 +1850,15 @@ func (w *fbdWriter) presetScope() constScope {
 	}
 	w.cs = &cs
 	return cs
+}
+
+// typedReal strips the REAL#/LREAL# the import puts on a whole number that
+// meets a REAL pin: Logix spells the literal with the digits alone.
+func typedReal(label string) (string, bool) {
+	for _, p := range []string{"REAL#", "LREAL#"} {
+		if len(label) > len(p) && strings.EqualFold(label[:len(p)], p) {
+			return label[len(p):], true
+		}
+	}
+	return "", false
 }

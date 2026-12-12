@@ -639,7 +639,13 @@ func (w *stWriter) expr(e st.Expression) string {
 			}
 			return strconv.FormatInt(n, 10)
 		}
-		return w.expr(v.Inner)
+		out := w.expr(v.Inner)
+		if tn := strings.ToUpper(v.TypeName); (tn == "REAL" || tn == "LREAL") && wholeNumberRe.MatchString(out) {
+			// REAL#7 is a real: keep it one in Logix ST (7.0), or 7 / 2
+			// there is an integer division where nautilus computes 3.5.
+			return out + ".0"
+		}
+		return out
 	case *st.IdentExpr:
 		if _, declared := w.lw.vars[strings.ToLower(v.Name)]; !declared {
 			// Not a variable: an enumeration member is its value (enum.go).
@@ -860,3 +866,6 @@ func (w *stWriter) aoiArg(e st.Expression) (string, bool) {
 	s := w.expr(e)
 	return s, aoiOperand.MatchString(s)
 }
+
+// wholeNumberRe is an integer's text, signed or not.
+var wholeNumberRe = regexp.MustCompile(`^-?[0-9]+$`)
