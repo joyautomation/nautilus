@@ -76,3 +76,18 @@ func TestPragmaErrorsNameTheirLine(t *testing.T) {
 		}
 	}
 }
+
+// A ladder block reads its pragmas the same way.
+func TestPragmaOnALadderBlock(t *testing.T) {
+	lib := "(* @logix class: Safety *)\nFUNCTION_BLOCK Valve\nVAR_INPUT\n  (* @logix required: false *)\n  Cmd : BOOL;\n  Gain : DINT; (* @logix radix: Octal *)\nEND_VAR\nVAR_OUTPUT\n  Open : BOOL;\nEND_VAR\nLD\n  RUNG r (* open *)\n    Cmd ( Open )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	prog := "PROGRAM P\nVAR_EXTERNAL Run : BOOL; END_VAR\nVAR v : Valve; END_VAR\nLD\n  RUNG r (* run *)\n    Run v:Valve(Gain := 3)\nEND_LD\nEND_PROGRAM\n"
+	out, diags, err := WriteProgram("p.ld", prog, Options{Controller: "C", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	for _, want := range []string{`Class="Safety"`, `Name="Cmd" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false"`, `Name="Gain" TagType="Base" DataType="DINT" Usage="Input" Radix="Octal"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("lacks %s", want)
+		}
+	}
+}
