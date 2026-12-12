@@ -167,8 +167,8 @@ func TestSetClockWriterNeedsDintAndOnePerPin(t *testing.T) {
 // The fold needs the seven elements to exist: a scalar or a short array is
 // refused, not written as an SSV that reads past it.
 func TestSetClockWriterNeedsSevenElements(t *testing.T) {
-	good := "YEAR := x[0], MONTH := x[1], DAY := x[2], HOUR := x[3], MINUTE := x[4], SECOND := x[5], MICROSECOND := x[6]"
-	for _, decl := range []string{"x : DINT;", "x : ARRAY [0..3] OF DINT;"} {
+	good := "YEAR := x[1], MONTH := x[2], DAY := x[3], HOUR := x[4], MINUTE := x[5], SECOND := x[6], MICROSECOND := x[7]"
+	for _, decl := range []string{"x : DINT;", "x : ARRAY [0..3] OF DINT;", "x : ARRAY [1..8] OF DINT;"} {
 		src := "PROGRAM Main\nVAR_EXTERNAL\n  " + decl + "\nEND_VAR\nVAR\n  sc : SET_CLOCK;\nEND_VAR\nLD\nRUNG r0\nsc:SET_CLOCK(" + good + ")\nEND_LD\nEND_PROGRAM\n"
 		_, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
 		if err == nil && !strings.Contains(fmt.Sprint(diags), "is not inside") && !strings.Contains(fmt.Sprint(diags), "seven DINTs") {
