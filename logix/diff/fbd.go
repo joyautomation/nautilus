@@ -65,7 +65,7 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 	type endpoint struct{ key string }
 	keyOf := map[string]string{}  // ID -> element key
 	exec := map[string]bool{}     // ID -> it executes (block, instance, JSR)
-	refTag := map[string]string{} // ID -> an IRef/ORef's tag ("" for a literal)
+	refTag := map[string][]string{} // ID -> the base tags an IRef/ORef names
 	isIn := map[string]bool{}
 	tags := map[string]map[string]bool{} // ID -> tags an executing element names
 	var sheets []*xnode
@@ -163,20 +163,21 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			if e.name == "IRef" || e.name == "ORef" {
 				m.refs = append(m.refs, key)
 				isIn[id] = e.name == "IRef"
-				if k := operandKey(e.attr("Operand")); !strings.HasPrefix(k, "int ") && !strings.HasPrefix(k, "real ") {
-					refTag[id] = k
-				}
+				refTag[id] = baseTags(e.attr("Operand"))
 			} else {
 				m.nodes = append(m.nodes, key)
 				exec[id] = true
 				tags[id] = map[string]bool{}
-				if op := e.attr("Operand"); op != "" {
-					tags[id][operandKey(op)] = true
+				for _, t := range baseTags(e.attr("Operand")) {
+					tags[id][t] = true
 				}
 				for _, k := range inouts {
-					if a := operandKey(k.attr("Argument")); !strings.HasPrefix(a, "int ") && !strings.HasPrefix(a, "real ") {
-						tags[id][a] = true
+					for _, t := range baseTags(k.attr("Argument")) {
+						tags[id][t] = true
 					}
+				}
+				if e.name == "JSR" {
+					tags[id]["*"] = true // a routine call may touch any tag
 				}
 			}
 		}
@@ -199,11 +200,15 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 		if exec[f] && exec[t] {
 			reach[f][t] = true
 		}
-		if tag := refTag[f]; tag != "" && isIn[f] && exec[t] {
-			tags[t][tag] = true
+		if isIn[f] && exec[t] {
+			for _, tag := range refTag[f] {
+				tags[t][tag] = true
+			}
 		}
-		if tag := refTag[t]; tag != "" && !isIn[t] && exec[f] {
-			tags[f][tag] = true
+		if !isIn[t] && exec[f] {
+			for _, tag := range refTag[t] {
+				tags[f][tag] = true
+			}
 		}
 	}
 	for k := range exec { // transitive closure
@@ -229,7 +234,7 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 				continue
 			}
 			for tg := range tags[a] {
-				if tags[b][tg] {
+				if tags[b][tg] || tags[a]["*"] || tags[b]["*"] {
 					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (both name %s)", keyOf[a], keyOf[b], tg))
 					break
 				}
@@ -317,4 +322,48 @@ func operandKey(s string) string {
 		return "int " + new(big.Int).Set(l.i).String()
 	}
 	return normOperand(s)
+}
+
+// baseTags names the tags an operand touches, by BASE tag: members, bits
+// and indices stripped, and every tag an index reads counted too. A literal
+// names none.
+func baseTags(s string) []string {
+	k := operandKey(s)
+	if k == "" || strings.HasPrefix(k, "int ") || strings.HasPrefix(k, "real ") {
+		return nil
+	}
+	var out []string
+	var walk func(string)
+	walk = func(x string) {
+		i := strings.IndexAny(x, ".[")
+		base := x
+		if i >= 0 {
+			base = x[:i]
+		}
+		if base != "" {
+			out = append(out, strings.ToLower(strings.TrimSpace(base)))
+		}
+		// every identifier inside brackets is read by the index
+		depth, start := 0, 0
+		for j := 0; j < len(x); j++ {
+			switch x[j] {
+			case '[':
+				if depth == 0 {
+					start = j + 1
+				}
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					for _, part := range strings.FieldsFunc(x[start:j], func(r rune) bool { return r == ',' || r == '+' || r == '-' || r == '*' || r == '/' || r == ' ' }) {
+						if c := part[0]; c == '_' || (c|0x20) >= 'a' && (c|0x20) <= 'z' {
+							walk(part)
+						}
+					}
+				}
+			}
+		}
+	}
+	walk(k)
+	return out
 }

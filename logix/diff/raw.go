@@ -155,7 +155,7 @@ func collapseText(s string) string {
 
 // redundantL5K: a tag's L5K data is dropped from the canonical form only
 // when the Decorated data beside it provably covers it: one atomic
-// DataValue (a number, a bool), the same value in another spelling. Any
+// DataValue of the tag's own type (a number, a bool), the same value in another spelling. Any
 // structure, array or string (an Add-On Instruction instance's local
 // members, the bytes of a STRING past its LEN) has parts only L5K carries,
 // so there it is compared exactly, and an L5K one side has and the other
@@ -166,7 +166,9 @@ func redundantL5K(parent, k *xnode) bool {
 	}
 	for _, o := range parent.kids {
 		if o.name == "Data" && o.attr("Format") == "Decorated" {
-			return len(o.kids) == 1 && o.kids[0].name == "DataValue" && len(o.kids[0].kids) == 0
+			dv := o.kids
+			return len(dv) == 1 && dv[0].name == "DataValue" && len(dv[0].kids) == 0 &&
+				strings.EqualFold(dv[0].attr("DataType"), parent.attr("DataType"))
 		}
 	}
 	return false

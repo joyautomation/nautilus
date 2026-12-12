@@ -394,3 +394,41 @@ func TestRadixDifferenceIsEquivalentText(t *testing.T) {
 	want(t, verdictOf(t, r, "udt-member", "U.m"), EquivalentText)
 	want(t, verdictOf(t, r, "udt", "U"), Same)
 }
+
+// Shared-tag detection is by BASE tag: members, bits, indices stripped, and
+// a tag an index reads counts. Each pair below has no wire between them and
+// an order no one proves: REFUSED.
+func TestFBDSharedTagByBase(t *testing.T) {
+	blk := func(id, op string) string {
+		return `<Block Type="ADD" ID="` + id + `" Operand="` + op + `"/>`
+	}
+	ref := func(kind, id, op string) string { return `<` + kind + ` ID="` + id + `" Operand="` + op + `"/>` }
+	wireIn := `<Wire FromID="9" ToID="1" ToParam="Source_A"/>` // IRef 9 feeds block 1
+	wireOut := `<Wire FromID="0" FromParam="Dest" ToID="8"/>`  // block 0 feeds ORef 8
+	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
+	cases := map[string]string{
+		"ORef t.x vs IRef t":     sheet(blk("0", "p") + ref("ORef", "8", "t.x") + wireOut + blk("1", "q") + ref("IRef", "9", "t") + wireIn),
+		"TONR t1 vs IRef t1.DN":  sheet(blk("0", "t1") + blk("1", "q") + ref("IRef", "9", "t1.DN") + wireIn),
+		"a[0] vs a[i]":           sheet(blk("0", "a[0]") + blk("1", "a[i]")),
+		"i vs a[i]":              sheet(blk("0", "i") + blk("1", "a[i]")),
+		"InOut tagA.m vs ORef A": sheet(`<AddOnInstruction Name="P" ID="0" Operand="p"><InOutParameter Name="io" Argument="tagA.m"/></AddOnInstruction>` + blk("1", "q") + ref("ORef", "8", "tagA") + `<Wire FromID="1" FromParam="Dest" ToID="8"/>`),
+		"unwired JSR vs block":   sheet(`<JSR ID="0" Routine="Other"/>` + blk("1", "x")),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, body), Refused) })
+	}
+	// Different base tags stay fine.
+	ok := sheet(blk("0", "a[0]") + blk("1", "b[1]"))
+	want(t, fbdVerdict(t, ok, ok), Same)
+}
+
+// A single DataValue covers the tag's L5K only when it has the tag's own
+// type: a DINT tag whose DataValue says REAL hides nothing.
+func TestL5KRedundantNeedsTheTagsOwnType(t *testing.T) {
+	tag := func(dv, l5k string) string {
+		return `<Tag Name="X" TagType="Base" DataType="DINT"><Data Format="L5K"><![CDATA[` + l5k + `]]></Data>` +
+			`<Data Format="Decorated"><DataValue DataType="` + dv + `" Value="5"/></Data></Tag>`
+	}
+	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("DINT", "5")}, sections{tags: tag("DINT", "05")}), "tag", "X"), Same)
+	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("REAL", "5")}, sections{tags: tag("REAL", "6")}), "tag", "X"), Changed)
+}
