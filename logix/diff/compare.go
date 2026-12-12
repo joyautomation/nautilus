@@ -500,7 +500,7 @@ func (c *cmp) udts(u, p *l5x.Controller) {
 			if fold(m.Target) != fold(y.Target) || m.BitNumber != y.BitNumber {
 				ma.add(Changed, "bit overlay: upload %s.%d, project %s.%d", m.Target, m.BitNumber, y.Target, y.BitNumber)
 			}
-			ma.field("radix", m.Radix, y.Radix)
+			ma.radix(m.Radix, y.Radix)
 			ma.text("description", m.Description, y.Description)
 			ma.nameCase("name", m.Name, y.Name)
 			c.emit("udt-member", full, ma)
@@ -597,7 +597,7 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
 			a.add(Changed, "message parameters differ")
 		}
-		a.field("radix", t.Radix, q.Radix)
+		a.radix(t.Radix, q.Radix)
 		a.text("description", t.Description, q.Description)
 		if !reflect.DeepEqual(nilEmpty(t.Comments), nilEmpty(q.Comments)) {
 			a.add(EquivalentText, "operand comments differ")
