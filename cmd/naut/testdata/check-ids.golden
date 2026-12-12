@@ -99,6 +99,8 @@ logix/message
 logix/name
 logix/operand
 logix/pair-state
+logix/pragma
+logix/pragma
 logix/preset
 logix/reset
 logix/restart
