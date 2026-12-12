@@ -241,6 +241,19 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			// error), and the build then fails on the undefined tag.
 			radix = ""
 		}
+		if radix != "" && t.radixOv != "" {
+			// The tag shows its values in the carried radix, so its data
+			// does too (a Hex DINT reads 16#0000_00ff, as Studio exports it).
+			radix = t.radixOv
+			t.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
+			if t.Dim > 0 {
+				el := make([]string, t.Dim)
+				for i := range el {
+					el[i] = spellInRadix(t.DataType, radix, t.elem(i))
+				}
+				t.Elems = el
+			}
+		}
 		dims := ""
 		if t.Dim > 0 {
 			dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
@@ -1051,4 +1064,67 @@ func orRadix(t tagDef, def string) string {
 		return attr(t.radixOv)
 	}
 	return def
+}
+
+// spellInRadix writes a scalar's value the way Studio exports a tag shown in
+// that radix: 16#0000_00ff, 8#000_007, 2#0000_0101 (two's complement at the
+// type's width, grouped from the right), and 1.50000000e+000 for Exponential.
+// A value it cannot read, or a radix that spells like decimal, is returned
+// as it is.
+func spellInRadix(dt, radix, v string) string {
+	if v == "" {
+		return v
+	}
+	if radix == "Exponential" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return v
+		}
+		return l5kReal(f)
+	}
+	var base, group int
+	switch radix {
+	case "Hex":
+		base, group = 16, 4
+	case "Octal":
+		base, group = 8, 3
+	case "Binary":
+		base, group = 2, 4
+	default:
+		return v
+	}
+	bits := 0
+	switch strings.ToUpper(dt) {
+	case "SINT":
+		bits = 8
+	case "INT":
+		bits = 16
+	case "DINT":
+		bits = 32
+	case "LINT":
+		bits = 64
+	default:
+		return v
+	}
+	n, ok := parseInt(v)
+	if !ok {
+		return v
+	}
+	u := uint64(n)
+	if bits < 64 {
+		u &= 1<<uint(bits) - 1
+	}
+	digits := strconv.FormatUint(u, base)
+	per := map[int]int{16: 4, 8: 3, 2: 1}[base] // bits per digit
+	width := (bits + per - 1) / per
+	for len(digits) < width {
+		digits = "0" + digits
+	}
+	var parts []string
+	for len(digits) > group {
+		parts = append([]string{digits[len(digits)-group:]}, parts...)
+		digits = digits[:len(digits)-group]
+	}
+	parts = append([]string{digits}, parts...)
+	return fmt.Sprintf("%d#%s", base, strings.Join(parts, "_"))
 }

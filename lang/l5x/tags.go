@@ -291,3 +291,7 @@ func DefaultRadix(dataType string) string {
 	}
 	return "Decimal"
 }
+
+// LogixAttrsOf is the tag's attributes that differ from Logix's default, nil
+// when none does: what a tag file's logix: key carries.
+func LogixAttrsOf(t *Tag) *tagfile.LogixAttrs { return logixAttrs(t) }

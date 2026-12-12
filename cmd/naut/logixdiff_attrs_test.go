@@ -14,6 +14,14 @@ import (
 func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 	doc := string(miniUploadForAttrs())
 	for _, c := range []struct{ name, from, to string }{
+		// The data is spelled in the tag's radix, as Studio exports it:
+		// 16#0000_00ff under Hex, never a Hex tag with a Decimal value.
+		{"Mask value", `<DataValue DataType="DINT" Radix="Decimal" Value="0"/></Data>
+</Tag>
+<Tag Name="Hidden"`, `<DataValue DataType="DINT" Radix="Hex" Value="16#0000_00ff"/></Data>
+</Tag>
+<Tag Name="Hidden"`},
+		{"Level value", `<DataValue DataType="REAL" Radix="Float" Value="0.0"/>`, `<DataValue DataType="REAL" Radix="Exponential" Value="1.50000000e+000"/>`},
 		{"Mask", `<Tag Name="Mask" TagType="Base" DataType="DINT" Constant="false" ExternalAccess="Read/Write">`, `<Tag Name="Mask" TagType="Base" DataType="DINT" Radix="Hex" Constant="false" ExternalAccess="Read Only">`},
 		{"Hidden", `<Tag Name="Hidden" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write">`, `<Tag Name="Hidden" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="None">`},
 		{"Level", `<Tag Name="Level" TagType="Base" DataType="REAL" Constant="false" ExternalAccess="Read/Write">`, `<Tag Name="Level" TagType="Base" DataType="REAL" Radix="Exponential" Constant="false" ExternalAccess="Read/Write">`},
@@ -85,4 +93,31 @@ func miniUploadForAttrs() []byte {
 </Controller>
 </RSLogix5000Content>
 `)
+}
+
+// A timer a program runs is a block instance in the project, not a tag in the
+// tag file: its ExternalAccess still comes back (it rides on the manifest's
+// controller-scoped entry), and the diff of the import against its upload
+// finds the tag unchanged.
+func TestLogixImportCarriesAMovedTimersExternalAccess(t *testing.T) {
+	doc := string(miniUploadForAttrs())
+	doc = strings.Replace(doc, "</Tags>\n<Programs>", `<Tag Name="T1" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read Only">
+<Data Format="L5K"><![CDATA[[0,1000,0]]]></Data>
+<Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="1000"/><DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/><DataValueMember Name="EN" DataType="BOOL" Value="0"/><DataValueMember Name="TT" DataType="BOOL" Value="0"/><DataValueMember Name="DN" DataType="BOOL" Value="0"/></Structure></Data>
+</Tag>
+</Tags>
+<Programs>`, 1)
+	doc = strings.Replace(doc, "XIC(Hidden)MOVE(Mask,Mask);]]></Text></Rung>", "XIC(Hidden)MOVE(Mask,Mask);]]></Text></Rung>\n<Rung Number=\"1\" Type=\"N\"><Text><![CDATA[XIC(Hidden)TON(T1,?,?);]]></Text></Rung>", 1)
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	os.WriteFile(up, []byte(doc), 0o644)
+	dir := filepath.Join(t.TempDir(), "proj")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, up}) })
+	m, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+	if !strings.Contains(string(m), `name: T1, logix: { external-access: "Read Only" }`) {
+		t.Fatalf("the moved timer's ExternalAccess is not carried:\n%s", m)
+	}
+	stdout, _, _ := diffRun(t, dir, up)
+	if strings.Contains(stdout, "external access") {
+		t.Errorf("an external access differs after the round trip:\n%s", stdout)
+	}
 }

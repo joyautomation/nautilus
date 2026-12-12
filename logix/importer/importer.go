@@ -853,6 +853,18 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 			if d := strings.TrimSpace(t.Description); d != "" {
 				fmt.Fprintf(&b, ", desc: %s", yamlQuote(d))
 			}
+			// The tag file does not carry a moved tag, so its attributes
+			// ride here (ExternalAccess of a timer a program runs).
+			if a := l5x.LogixAttrsOf(t); a != nil {
+				var parts []string
+				if a.ExternalAccess != "" {
+					parts = append(parts, "external-access: "+yamlQuote(a.ExternalAccess))
+				}
+				if a.Radix != "" {
+					parts = append(parts, "radix: "+yamlQuote(a.Radix))
+				}
+				fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
+			}
 			b.WriteString(" }\n")
 		}
 	}

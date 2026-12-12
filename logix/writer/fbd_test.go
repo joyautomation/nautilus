@@ -636,3 +636,42 @@ END_PROGRAM`, writer.Options{Controller: "Plant", Program: "Line", Routine: "Mai
 		}
 	}
 }
+
+// A controller-scope context tag of an FBD routine keeps the ExternalAccess
+// and Radix its tag file carries (the logix: key), not Read/Write.
+func TestFBDContextTagsKeepTheirLogixAttrs(t *testing.T) {
+	doc, diags, err := writer.WriteRoutine("P.fbd", `PROGRAM P
+VAR_EXTERNAL Go : BOOL; Done : BOOL; END_VAR
+VAR
+    t : TON := (PT := T#5S);
+END_VAR
+FBD
+  t(IN := Go)
+  Done := t.Q
+END_FBD
+END_PROGRAM`, writer.Options{Controller: "C", Program: "P", Routine: "Main",
+		LogixAttrs: map[string]writer.TagAttrs{"Go": {ExternalAccess: "Read Only"}, "Done": {ExternalAccess: "None"}}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	for _, want := range []string{
+		`<Tag Name="Go" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read Only"`,
+		`<Tag Name="Done" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="None"`,
+	} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("the routine lacks %s\n%s", want, grepLines(string(doc), "Name=\"Go\"", "Name=\"Done\""))
+		}
+	}
+}
+
+func grepLines(doc string, subs ...string) string {
+	var out []string
+	for _, l := range strings.Split(doc, "\n") {
+		for _, s := range subs {
+			if strings.Contains(l, s) {
+				out = append(out, l)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
