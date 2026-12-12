@@ -361,6 +361,10 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	c := lw.child(name, vars)
+	// The block body is ladder even when the caller is ST: child() copies
+	// the caller's st flag, which would make the body's own ladder folds
+	// (SET_CLOCK) refuse as if they were ST.
+	c.st = false
 	c.model = m
 	c.src = src
 	c.blockAllows(name, src)
