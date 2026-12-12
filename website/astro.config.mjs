@@ -152,7 +152,7 @@ export default defineConfig({
         },
         {
           label: 'Working with an AI agent',
-          items: [{ slug: 'guides/ai-assistants' }],
+          items: [{ slug: 'guides/ai-assistants' }, { slug: 'guides/machine-output' }],
         },
         {
           label: 'Coming from…',

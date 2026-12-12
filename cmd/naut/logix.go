@@ -135,7 +135,7 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --logic compares logic only, never
                                        the tag values a running controller
                                        keeps changing.
-  naut logix diff [--project dir] [-v] <upload.L5X>
+  naut logix diff [--project dir] [-v] [--json] <upload.L5X>
                                        Would the L5X the writer sends for the
                                        project change anything in this
                                        upload? Per item: SAME,
