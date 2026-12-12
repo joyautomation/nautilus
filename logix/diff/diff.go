@@ -82,6 +82,17 @@ type Options struct {
 	// upload and not in the project, makes that item NOT-CARRIED rather
 	// than CHANGED (the writer has no way to carry it).
 	NotCarried func(kind, name string) string
+	// Partial is set when the project was rendered in pieces (one render
+	// per task) or not at all, so that an upload item no piece carries is
+	// not "one-sided": it is REFUSED with this project-wide cause, named
+	// per item. Task and program scheduling are REFUSED with it too and
+	// never built from the pieces.
+	Partial string
+	// Extra items are added as they are (the caller's own findings: a task
+	// file no upload routine matches).
+	Extra []Item
+
+	disagree map[string]bool // "kind name" (folded): pieces that carry it differently
 }
 
 // Exit codes, the CLI's: 2 (usage or parse error) is the caller's.
@@ -172,6 +183,14 @@ func (a *acc) nameCase(what, up, pr string) {
 func (a *acc) text(what, up, pr string) {
 	if up != pr {
 		a.add(EquivalentText, "%s differs: upload %q, project %q", what, clip(up), clip(pr))
+	}
+}
+
+// radix compares how a value is displayed: it never changes the value, so a
+// difference (including none stated vs Decimal) is EQUIVALENT-TEXT.
+func (a *acc) radix(up, pr string) {
+	if up != pr {
+		a.add(EquivalentText, "radix (display only): upload %q, project %q", up, pr)
 	}
 }
 

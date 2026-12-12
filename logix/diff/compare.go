@@ -44,9 +44,202 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 	return compare(uf, pf, o, ur, pr), nil
 }
 
+// CompareRenders compares the upload with a project the writer rendered in
+// pieces, one document per task. Controller-scope declarations (tags, UDTs,
+// Add-On Instructions, modules) are judged once, against the union of the
+// pieces: an item missing from one piece is one-sided only if it is missing
+// from all of them. Whatever no piece carries is REFUSED with o.Partial,
+// never CHANGED.
+func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) {
+	uf, err := l5x.Parse(upload)
+	if err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
+	}
+	ur, err := rawOf(upload)
+	if err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
+	}
+	var files []*l5x.File
+	var raws []*rawItems
+	var parts []string
+	for i, r := range renders {
+		f, err := l5x.Parse(r.XML)
+		if err != nil {
+			return nil, fmt.Errorf("render %d: %w", i+1, err)
+		}
+		ri, err := rawOf(r.XML)
+		if err != nil {
+			return nil, fmt.Errorf("render %d: %w", i+1, err)
+		}
+		files = append(files, f)
+		raws = append(raws, ri.only(r.Part))
+		parts = append(parts, r.Part)
+	}
+	pf, pr, disagree := mergeRenders(files, raws, parts, o.Partial != "")
+	o.disagree = map[string]bool{}
+	for _, k := range disagree {
+		if !strings.HasPrefix(k, "program ") { // a program's attributes are refused anyway
+			o.disagree[k] = true
+		}
+	}
+	return compare(uf, pf, o, ur, pr), nil
+}
+
+// Piece is one document the writer rendered, and which part of the project
+// it speaks for: PartAll, the controller-scope declarations (PartDecls: the
+// skeleton, whose program is a placeholder), or the programs alone
+// (PartProgram: a program partial, whose controller tags are context).
+type Piece struct {
+	XML  []byte
+	Part string
+}
+
+const (
+	PartAll     = ""
+	PartDecls   = "decls"
+	PartProgram = "program"
+	// PartRoutine is a routine partial: only its routines count (its tags
+	// are context stubs and its controller is a placeholder).
+	PartRoutine = "routine"
+)
+
+// mergeRenders is the union of the pieces by folded name, first piece
+// first. A name two pieces carry differently is returned as "kind name".
+func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial bool) (*l5x.File, *rawItems, []string) {
+	out := &l5x.File{Controller: &l5x.Controller{}}
+	pr := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
+	var disagree []string
+	seenBad := map[string]bool{}
+	for i, f := range files {
+		for k, v := range raws[i].canon {
+			if old, ok := pr.canon[k]; ok && old != v && !seenBad[k] {
+				seenBad[k] = true
+				disagree = append(disagree, k)
+			} else if !ok {
+				pr.canon[k] = v
+				pr.cos[k] = raws[i].cos[k]
+				if raws[i].l5k[k] {
+					pr.l5k[k] = true
+				}
+			}
+		}
+		pr.refuse = append(pr.refuse, raws[i].refuse...)
+		if f == nil || f.Controller == nil {
+			continue
+		}
+		c := f.Controller
+		o := out.Controller
+		if parts[i] == PartProgram || parts[i] == PartRoutine {
+			cc := *c
+			cc.Modules, cc.DataTypes, cc.Tags, cc.AOIs = nil, nil, nil, nil
+			c = &cc
+		} else if o.Name == "" {
+			cp := *c
+			cp.Modules, cp.DataTypes, cp.Tags, cp.AOIs, cp.Programs, cp.Tasks = nil, nil, nil, nil, nil, nil
+			cp.Programs = o.Programs // a program piece may have come first
+			*o = cp
+			out.Controller = o
+		}
+		if parts[i] == PartDecls {
+			cc := *c
+			cc.Programs = nil
+			c = &cc
+		}
+		if !partial && parts[i] != PartProgram && parts[i] != PartRoutine {
+			for _, t := range c.Tasks {
+				if !hasName(len(o.Tasks), func(j int) string { return o.Tasks[j].Name }, t.Name) {
+					o.Tasks = append(o.Tasks, t)
+				}
+			}
+		}
+		for _, m := range c.Modules {
+			if !hasName(len(o.Modules), func(j int) string { return o.Modules[j].Name }, m.Name) {
+				o.Modules = append(o.Modules, m)
+			}
+		}
+		for _, d := range c.DataTypes {
+			if !hasName(len(o.DataTypes), func(j int) string { return o.DataTypes[j].Name }, d.Name) {
+				o.DataTypes = append(o.DataTypes, d)
+			}
+		}
+		for _, t := range c.Tags {
+			if !hasName(len(o.Tags), func(j int) string { return o.Tags[j].Name }, t.Name) {
+				o.Tags = append(o.Tags, t)
+			}
+		}
+		for _, a := range c.AOIs {
+			if !hasName(len(o.AOIs), func(j int) string { return o.AOIs[j].Name }, a.Name) {
+				o.AOIs = append(o.AOIs, a)
+			}
+		}
+		for _, p := range c.Programs {
+			var dst *l5x.Program
+			for _, q := range o.Programs {
+				if fold(q.Name) == fold(p.Name) {
+					dst = q
+				}
+			}
+			if dst == nil {
+				cp := *p
+				cp.Tags, cp.Routines = nil, nil
+				dst = &cp
+				o.Programs = append(o.Programs, dst)
+			}
+			for _, t := range p.Tags {
+				if parts[i] == PartRoutine {
+					break
+				}
+				if !hasName(len(dst.Tags), func(j int) string { return dst.Tags[j].Name }, t.Name) {
+					dst.Tags = append(dst.Tags, t)
+				}
+			}
+			for _, r := range p.Routines {
+				if !hasName(len(dst.Routines), func(j int) string { return dst.Routines[j].Name }, r.Name) {
+					dst.Routines = append(dst.Routines, r)
+				} else {
+					// Two pieces carry the routine: the code must be the same
+					// in both, read as the structured pass reads it (the
+					// canonical XML leaves the code out).
+					for _, q := range dst.Routines {
+						if fold(q.Name) == fold(r.Name) && !sameCode(q, r) && !seenBad["routine "+fold(p.Name+"/"+r.Name)] {
+							seenBad["routine "+fold(p.Name+"/"+r.Name)] = true
+							disagree = append(disagree, "routine "+fold(p.Name+"/"+r.Name))
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, pr, disagree
+}
+
+// sameCode: two renderings of one routine say the same code.
+func sameCode(a, b *l5x.Routine) bool {
+	if a.Type != b.Type || a.Text != b.Text || !bytes.Equal(a.Raw, b.Raw) || len(a.Rungs) != len(b.Rungs) {
+		return false
+	}
+	for i := range a.Rungs {
+		x, y := a.Rungs[i], b.Rungs[i]
+		if x.Type != y.Type || x.Text != y.Text || x.Comment != y.Comment {
+			return false
+		}
+	}
+	return true
+}
+
+func hasName(n int, at func(int) string, name string) bool {
+	for i := 0; i < n; i++ {
+		if fold(at(i)) == fold(name) {
+			return true
+		}
+	}
+	return false
+}
+
 func compare(upload, project *l5x.File, o Options, ur, pr *rawItems) *Report {
 	c := &cmp{o: o, uf: upload, pf: project}
 	c.run()
+	c.items = append(c.items, o.Extra...)
 	if ur != nil {
 		c.backstop(ur, pr)
 	}
@@ -79,11 +272,15 @@ func (c *cmp) onlyUpload(kind, name string) {
 		c.items = append(c.items, Item{kind, name, Refused, []string{reasonOr(why)}})
 		return
 	}
-	if c.o.NotCarried != nil {
+	if c.o.NotCarried != nil && c.o.Partial == "" {
 		if why := c.o.NotCarried(kind, name); why != "" {
 			c.items = append(c.items, Item{kind, name, NotCarried, []string{why}})
 			return
 		}
+	}
+	if c.o.Partial != "" {
+		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.Partial}})
+		return
 	}
 	c.items = append(c.items, Item{kind, name, Changed, []string{"in the upload, not in the project"}})
 }
@@ -104,6 +301,8 @@ func (c *cmp) refused(kind, name string) bool {
 	why, refusedAll := c.o.RefuseAll, c.o.RefuseAll != ""
 	if w, ok := c.o.Refuse[kind+" "+name]; ok {
 		why, refusedAll = w, true
+	} else if c.o.disagree[kind+" "+fold(name)] {
+		why, refusedAll = "the pieces the writer rendered disagree on it, so nothing is claimed", true
 	}
 	if !refusedAll {
 		return false
@@ -127,6 +326,10 @@ func (c *cmp) run() {
 
 func (c *cmp) controller(u, p *l5x.Controller) {
 	if c.refused("controller", u.Name) {
+		return
+	}
+	if c.o.Partial != "" && p.Name == "" {
+		c.items = append(c.items, Item{"controller", u.Name, Refused, []string{c.o.Partial}})
 		return
 	}
 	a := &acc{}
@@ -179,6 +382,15 @@ func (c *cmp) modules(u, p *l5x.Controller) {
 }
 
 func (c *cmp) tasks(u, p *l5x.Controller) {
+	if c.o.Partial != "" {
+		// Scheduling is never built from separate pieces.
+		for _, t := range u.Tasks {
+			if !c.refused("task", t.Name) {
+				c.items = append(c.items, Item{"task", t.Name, Refused, []string{c.o.Partial}})
+			}
+		}
+		return
+	}
 	pt := map[string]*l5x.Task{}
 	for _, t := range p.Tasks {
 		pt[fold(t.Name)] = t
@@ -288,7 +500,7 @@ func (c *cmp) udts(u, p *l5x.Controller) {
 			if fold(m.Target) != fold(y.Target) || m.BitNumber != y.BitNumber {
 				ma.add(Changed, "bit overlay: upload %s.%d, project %s.%d", m.Target, m.BitNumber, y.Target, y.BitNumber)
 			}
-			ma.field("radix", m.Radix, y.Radix)
+			ma.radix(m.Radix, y.Radix)
 			ma.text("description", m.Description, y.Description)
 			ma.nameCase("name", m.Name, y.Name)
 			c.emit("udt-member", full, ma)
@@ -385,7 +597,7 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
 			a.add(Changed, "message parameters differ")
 		}
-		a.field("radix", t.Radix, q.Radix)
+		a.radix(t.Radix, q.Radix)
 		a.text("description", t.Description, q.Description)
 		if !reflect.DeepEqual(nilEmpty(t.Comments), nilEmpty(q.Comments)) {
 			a.add(EquivalentText, "operand comments differ")
@@ -511,6 +723,14 @@ func (c *cmp) programs(u, p *l5x.Controller) {
 			c.onlyUploadInside(x)
 			continue
 		}
+		if c.o.Partial != "" {
+			// The program's own attributes (main routine, disabled) are
+			// scheduling; its tags and routines are still compared.
+			c.items = append(c.items, Item{"program", x.Name, Refused, []string{c.o.Partial}})
+			c.tags(x.Name, x.Tags, y.Tags)
+			c.routines(x.Name, x.Routines, y.Routines, "routine")
+			continue
+		}
 		a := &acc{}
 		if fold(x.MainRoutineName) != fold(y.MainRoutineName) {
 			a.add(Changed, "main routine: upload %q, project %q", x.MainRoutineName, y.MainRoutineName)
@@ -591,11 +811,7 @@ func (c *cmp) routine(owner string, u, p *l5x.Routine, a *acc) {
 	case "ST":
 		compareST(u.Text, p.Text, a)
 	case "FBD":
-		// Blocks and wires are compared in PR2; until then any difference,
-		// layout included, is CHANGED rather than guessed at.
-		if !bytes.Equal(u.Raw, p.Raw) {
-			a.add(Changed, "FBD body differs (blocks and wires are not compared yet)")
-		}
+		compareFBD(u.Raw, p.Raw, a)
 	default:
 		if !bytes.Equal(u.Raw, p.Raw) {
 			a.add(Changed, "%s routine body differs", u.Type)

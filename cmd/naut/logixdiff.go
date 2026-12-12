@@ -51,69 +51,186 @@ func runLogixDiff(args []string) int {
 		fmt.Fprintf(os.Stderr, "naut logix diff: %s has no %s: %v\n", *dir, project.ManifestName, err)
 		return 2
 	}
-	prRaw, refusal := logixDiffProjectFile(*dir)
-	opts := diff.Options{RefuseAll: refusal, NotCarried: logixNotCarried}
-	rep, err := diff.CompareXML(upRaw, prRaw, opts)
+	rep, cause, err := logixDiffReport(*dir, upRaw)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix diff:", err)
 		return 2
 	}
-	if refusal != "" {
-		fmt.Fprintf(os.Stderr, "naut logix diff: nothing the writer would send, so every item of the upload is REFUSED: %s\n", refusal)
+	if cause != "" {
+		fmt.Fprintf(os.Stderr, "naut logix diff: not everything could be rendered, so what could not is REFUSED (%s)\n", cause)
 	}
 	rep.Write(os.Stdout, *all)
 	return rep.ExitCode()
 }
 
-// logixNotCarried names what the writer has no way to send, whatever the
-// project says. Today that is Add-On Instructions (deploy sends them); an
-// FBD routine is not named here, because it is a routine and the callback
-// does not know a routine's type: it reads CHANGED until PR2 compares FBD.
+// logixDiffReport renders the project the way the writer would send it and
+// compares that with the upload. A project with one task is one render; one
+// with several is rendered task by task (each task's program file is the
+// routine of the upload it was imported from), and what no render carries
+// is REFUSED with the project-wide cause, named by the caller once.
+func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
+	uf, err := l5x.Parse(upRaw)
+	if err != nil {
+		return nil, "", fmt.Errorf("upload: %w", err)
+	}
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	if err != nil {
+		return nil, "", err
+	}
+	opts := diff.Options{NotCarried: logixNotCarried, Refuse: map[string]string{}}
+	var renders []diff.Piece
+	cause := ""
+	if len(m.Tasks) == 1 {
+		p, err := loadLogixProjectTask(dir, 0, true)
+		if err != nil {
+			opts.RefuseAll = err.Error()
+			cause = err.Error()
+			rep, err := diff.CompareXML(upRaw, nil, opts)
+			return rep, cause, err
+		}
+		prog, rout := uploadRoutine(uf, p.target.Program, p.target.Routine)
+		if p.target.Language == "fbd" {
+			opts.Partial = "an FBD program renders as its routine only offline; its declarations are not rendered"
+		}
+		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf)
+		if why != "" {
+			cause = why
+			if prog == "" {
+				opts.RefuseAll = why
+				rep, err := diff.CompareXML(upRaw, nil, opts)
+				return rep, cause, err
+			}
+			opts.Refuse["routine "+prog+"/"+rout] = why
+			opts.Partial = "not rendered: the writer refused the project's routine (" + clip80(why) + ")"
+			rep, err := diff.CompareRenders(upRaw, nil, opts)
+			return rep, cause, err
+		}
+		rep, err := diff.CompareRenders(upRaw, pieces, opts)
+		return rep, cause, err
+	}
+	cause = fmt.Sprintf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
+	opts.Partial = "project-wide: " + cause
+	for i, t := range m.Tasks {
+		p, err := loadLogixProjectTask(dir, i, false)
+		base := strings.TrimSuffix(filepath.Base(t.Program), filepath.Ext(t.Program))
+		prog, rout := uploadRoutineByFile(uf, base)
+		if prog == "" {
+			opts.Extra = append(opts.Extra, diff.Item{Kind: "task-file", Name: t.Program, Verdict: diff.Refused,
+				Details: []string{"no routine of the upload is named for this file, so there is nothing to compare it with"}})
+			continue
+		}
+		if err != nil {
+			opts.Refuse["routine "+prog+"/"+rout] = err.Error()
+			continue
+		}
+		pieces, why := logixRender(p, prog, rout, uf)
+		if why != "" {
+			opts.Refuse["routine "+prog+"/"+rout] = why
+			continue
+		}
+		renders = append(renders, pieces...)
+	}
+	rep, err := diff.CompareRenders(upRaw, renders, opts)
+	return rep, cause, err
+}
+
+func clip80(s string) string {
+	if len(s) > 80 {
+		return s[:77] + "..."
+	}
+	return s
+}
+
+// uploadRoutine finds the upload's program and routine by folded name;
+// empty when the target names none that exist.
+func uploadRoutine(f *l5x.File, program, routine string) (string, string) {
+	if f.Controller == nil || program == "" || routine == "" {
+		return "", ""
+	}
+	for _, p := range f.Controller.Programs {
+		if strings.EqualFold(p.Name, program) {
+			for _, r := range p.Routines {
+				if strings.EqualFold(r.Name, routine) {
+					return p.Name, r.Name
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
+// uploadRoutineByFile finds the routine an imported program file stands
+// for: the importer names it <Program>_<Routine>.
+func uploadRoutineByFile(f *l5x.File, base string) (string, string) {
+	if f.Controller == nil {
+		return "", ""
+	}
+	for _, p := range f.Controller.Programs {
+		for _, r := range p.Routines {
+			if strings.EqualFold(l5x.Ident(p.Name)+"_"+l5x.Ident(r.Name), base) {
+				return p.Name, r.Name
+			}
+		}
+	}
+	return "", ""
+}
+
+// logixNotCarried names what the writer has no way to send for an upload
+// item the render lacks. The writer does send an Add-On Instruction, logic
+// and all, when a program of the project uses it (that one is compared, not
+// listed here); one the project never uses is not in what it would send.
 func logixNotCarried(kind, name string) string {
 	if kind == "aoi" || kind == "aoi-param" {
-		return "the offline writer does not write Add-On Instructions (deploy does)"
+		return "the writer sends an Add-On Instruction only when the project's program uses it; this one is not in what it would send"
 	}
 	return ""
 }
 
-// logixDiffProjectFile runs the writer on the project and returns what it
-// wrote (the XML). refusal is the reason it wrote nothing, "" when it did.
-func logixDiffProjectFile(dir string) ([]byte, string) {
-	p, err := loadLogixProject(dir)
-	if err != nil {
-		return nil, err.Error()
-	}
+// logixRender runs the writer on one task's program, under the upload's
+// program and routine names, and returns what it wrote (the XML). why is the
+// reason it wrote nothing, "" when it did.
+func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff.Piece, string) {
 	t := p.target
-	if t.Language == "fbd" {
-		return nil, "an FBD program is written online only; the offline writer sends no L5X for it"
-	}
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	wopts := writer.Options{
-		Controller: t.Controller, Program: t.Program, Routine: t.Routine, Task: t.Task,
+		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 	}
-	var raw []byte
-	var diags []writer.Diag
-	if t.Language == "st" {
-		raw, diags, err = writer.WriteST(p.source, wopts)
-	} else {
-		raw, diags, err = writer.Write(p.source, wopts)
-	}
-	if err != nil {
-		return nil, err.Error()
-	}
-	if len(diags) > 0 {
-		var parts []string
-		for _, d := range diags {
-			parts = append(parts, d.String())
+	// one writes one document and returns its XML, or the reason it did not.
+	one := func(raw []byte, diags []writer.Diag, err error) ([]byte, string) {
+		if err != nil {
+			return nil, err.Error()
 		}
-		return nil, fmt.Sprintf("%d construct(s) outside the Logix subset: %s", len(diags), strings.Join(parts, "; "))
+		if len(diags) > 0 {
+			var parts []string
+			for _, d := range diags {
+				parts = append(parts, d.String())
+			}
+			return nil, fmt.Sprintf("%d construct(s) outside the Logix subset: %s", len(diags), strings.Join(parts, "; "))
+		}
+		if _, err := l5x.Parse(raw); err != nil {
+			return nil, "the writer's own L5X does not parse: " + err.Error()
+		}
+		return raw, ""
 	}
-	if _, err := l5x.Parse(raw); err != nil {
-		return nil, "the writer's own L5X does not parse: " + err.Error()
+	switch t.Language {
+	case "st":
+		raw, why := one(writer.WriteST(p.source, wopts))
+		return []diff.Piece{{XML: raw}}, why
+	case "fbd":
+		// There is no whole-project document for FBD offline: the routine
+		// partial deploy sends. Only its routine is compared; its tags are
+		// context stubs, and the declarations are not rendered (the caller
+		// marks them REFUSED).
+		// The import named a program's own tags <Program>_<Tag>; the upload says
+		// which they were, as deploy does.
+		wopts.Upload = writer.UploadTagsOf(up)
+		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
+		return []diff.Piece{{XML: raw, Part: diff.PartRoutine}}, why
 	}
-	return raw, ""
+	raw, why := one(writer.Write(p.source, wopts))
+	return []diff.Piece{{XML: raw}}, why
 }

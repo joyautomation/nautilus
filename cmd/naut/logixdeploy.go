@@ -160,6 +160,13 @@ func (e *projectError) Unwrap() error { return e.err }
 // loadLogixProject reads nautilus.yaml and the one task program the v1
 // target takes.
 func loadLogixProject(dir string) (*logixProject, error) {
+	return loadLogixProjectTask(dir, 0, true)
+}
+
+// loadLogixProjectTask is loadLogixProject for the idx-th task's program;
+// onlyOne false lets a project with several tasks be read one task at a
+// time (naut logix diff renders each on its own).
+func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, error) {
 	m, err := project.ReadManifest(os.DirFS(dir), "")
 	if err != nil {
 		return nil, err
@@ -168,10 +175,13 @@ func loadLogixProject(dir string) (*logixProject, error) {
 		return nil, fmt.Errorf("%s declares no target: logix section", filepath.Join(dir, project.ManifestName))
 	}
 	tgt := m.Target.Logix
-	if len(m.Tasks) != 1 {
+	if onlyOne && len(m.Tasks) != 1 {
 		return nil, fmt.Errorf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
 	}
-	task := m.Tasks[0]
+	if idx < 0 || idx >= len(m.Tasks) {
+		return nil, fmt.Errorf("%s declares no task %d", project.ManifestName, idx+1)
+	}
+	task := m.Tasks[idx]
 	progPath := filepath.Join(dir, filepath.FromSlash(task.Program))
 	if writer.Language(progPath) == "" {
 		return nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset", progPath)
