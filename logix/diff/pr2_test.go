@@ -413,6 +413,7 @@ func TestFBDSharedTagByBase(t *testing.T) {
 		"i vs a[i]":              sheet(blk("0", "i") + blk("1", "a[i]")),
 		"InOut tagA.m vs ORef A": sheet(`<AddOnInstruction Name="P" ID="0" Operand="p"><InOutParameter Name="io" Argument="tagA.m"/></AddOnInstruction>` + blk("1", "q") + ref("ORef", "8", "tagA") + `<Wire FromID="1" FromParam="Dest" ToID="8"/>`),
 		"unwired JSR vs block":   sheet(`<JSR ID="0" Routine="Other"/>` + blk("1", "x")),
+		"tagless block vs JSR":   sheet(`<Block Type="ADD" ID="0" Operand=""/><JSR ID="1" Routine="Other"/>`),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, body), Refused) })
