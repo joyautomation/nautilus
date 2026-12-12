@@ -147,6 +147,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 		return nil, err
 	}
 	r := &rawItems{canon: map[string]string{}}
+	handled := map[*xnode]bool{}
 	ctrl := root.child("Controller")
 	if ctrl == nil {
 		return r, nil
@@ -164,7 +165,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 			return
 		}
 		for _, t := range list.kids {
-			if t.name == "Tag" {
+			if t.name == "Tag" || t.name == "LocalTag" {
 				put("tag", scopeName(scope, t.attr("Name")), t)
 			}
 		}
@@ -182,6 +183,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 					r.refuse = append(r.refuse, Item{Kind: "routine", Name: name, Verdict: Refused, Details: []string{why}})
 				}
 			case "EncodedData":
+				handled[rt] = true
 				r.refuse = append(r.refuse, Item{Kind: "routine", Name: name, Verdict: Refused,
 					Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
 			}
@@ -227,11 +229,31 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 				tags(p.attr("Name"), p.child("Tags"))
 				routines(p.attr("Name"), p.child("Routines"))
 			case "EncodedData":
+				handled[p] = true
 				r.refuse = append(r.refuse, Item{Kind: "program", Name: p.attr("Name"), Verdict: Refused,
 					Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
 			}
 		}
 	}
+	// Source-protected code anywhere else (an AOI, a data type...) is just as
+	// unreadable: refuse it as its kind, not skip it.
+	kinds := map[string]string{"DataTypes": "udt", "AddOnInstructionDefinitions": "aoi", "Modules": "module",
+		"Tasks": "task", "Tags": "tag", "Programs": "program", "Routines": "routine"}
+	var walk func(parent, n *xnode)
+	walk = func(parent, n *xnode) {
+		if n.name == "EncodedData" && parent != nil && !handled[n] {
+			kind := kinds[parent.name]
+			if kind == "" {
+				kind = "encoded"
+			}
+			r.refuse = append(r.refuse, Item{Kind: kind, Name: n.attr("Name"), Verdict: Refused,
+				Details: []string{"source-protected (EncodedData): its code cannot be read, so nothing is claimed about it"}})
+		}
+		for _, k := range n.kids {
+			walk(n, k)
+		}
+	}
+	walk(nil, ctrl)
 	return r, nil
 }
 
@@ -287,10 +309,19 @@ func (c *cmp) backstop(up, pr *rawItems) {
 		if it.Verdict >= Changed {
 			continue
 		}
+		if it.Kind == "udt-member" || it.Kind == "aoi-param" {
+			continue // examined inside its udt / aoi
+		}
 		key := it.Kind + " " + fold(it.Name)
 		u, uok := up.canon[key]
 		p, pok := pr.canon[key]
-		if !uok || !pok || u == p {
+		if !uok || !pok {
+			// A kind the raw pass forgot would otherwise fail open.
+			c.items[i].Verdict = Changed
+			c.items[i].Details = append(c.items[i].Details, "not examined: no canonical form for it on one side, so it cannot be called the same")
+			continue
+		}
+		if u == p {
 			continue
 		}
 		c.items[i].Verdict = Changed

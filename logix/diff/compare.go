@@ -9,17 +9,17 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
-// Compare judges the project's document against the upload's. upload is
+// compareFiles judges the project's document against the upload's. upload is
 // what the controller (or the file in hand) has; project is what the
 // writer would send in its place. An item on one side only is CHANGED
 // (NOT-CARRIED where Options.NotCarried says the writer cannot carry it);
 // an upload item the writer refused is REFUSED.
-func Compare(upload, project *l5x.File, o Options) *Report {
+func compareFiles(upload, project *l5x.File, o Options) *Report {
 	return compare(upload, project, o, nil, nil)
 }
 
-// CompareXML is Compare from the two documents' XML, with the raw
-// backstop (raw.go): nothing the structured comparison does not examine
+// CompareXML is the entry point: it compares two L5X documents' XML, with
+// the raw backstop (raw.go): nothing the structured comparison does not examine
 // reads SAME. project may be nil when the writer sent nothing (Options says
 // why). An error is an upload or project that does not parse.
 func CompareXML(upload, project []byte, o Options) (*Report, error) {

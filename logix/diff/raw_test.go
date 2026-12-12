@@ -166,12 +166,12 @@ func TestFBDDifferenceIsNeverSame(t *testing.T) {
 	want(t, verdictOf(t, cmpXML(t, sections{programs: fbd("tagA")}, sections{programs: fbd("tagB")}), "routine", "P/R"), Changed)
 	uf, _ := l5x.Parse(sections{programs: fbd("tagA")}.xml())
 	pf, _ := l5x.Parse(sections{programs: fbd("tagB")}.xml())
-	want(t, verdictOf(t, Compare(uf, pf, Options{}), "routine", "P/R"), Changed) // structured pass alone
+	want(t, verdictOf(t, compareFiles(uf, pf, Options{}), "routine", "P/R"), Changed) // structured pass alone
 	want(t, verdictOf(t, cmpXML(t, sections{programs: fbd("tagA")}, sections{programs: fbd("tagA")}), "routine", "P/R"), Same)
 }
 
 func TestEmptyRefuseReasonStillRefuses(t *testing.T) {
-	r := Compare(file(prog(rll("XIC(a)OTE(b);"))), file(prog(rll("XIC(a)OTE(b);"))),
+	r := compareFiles(file(prog(rll("XIC(a)OTE(b);"))), file(prog(rll("XIC(a)OTE(b);"))),
 		Options{Refuse: map[string]string{"routine Main/R": ""}})
 	it := verdictOf(t, r, "routine", "Main/R")
 	want(t, it, Refused)
@@ -226,7 +226,7 @@ func TestDeclarationFieldsAreCompared(t *testing.T) {
 			// what makes this red.
 			uf, _ := l5x.Parse(c.up.xml())
 			pf, _ := l5x.Parse(c.pr.xml())
-			want(t, verdictOf(t, Compare(uf, pf, Options{}), c.kind, c.item), Changed)
+			want(t, verdictOf(t, compareFiles(uf, pf, Options{}), c.kind, c.item), Changed)
 		})
 	}
 }
@@ -237,4 +237,41 @@ func aoiP(attrs string) string {
 
 func aoiD(v string) string {
 	return `<AddOnInstructionDefinition Name="A" Revision="1.0"><Parameters><Parameter Name="p" TagType="Base" DataType="DINT" Usage="Input"><DefaultData Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="` + v + `"/></DefaultData></Parameter></Parameters></AddOnInstructionDefinition>`
+}
+
+// A source-protected AOI is as unreadable as a routine: REFUSED, whether
+// the upload only has it or both sides do with different bytes.
+func TestSourceProtectedAOIIsRefused(t *testing.T) {
+	enc := func(b string) string {
+		return `<EncodedData Name="A" EncodedType="AddOnInstructionDefinition">` + b + `</EncodedData>`
+	}
+	for _, pr := range []sections{{}, {aois: enc("BBBB")}} {
+		r := cmpXML(t, sections{aois: enc("AAAA")}, pr)
+		want(t, verdictOf(t, r, "aoi", "A"), Refused)
+		if r.ExitCode() != ExitRefused {
+			t.Fatalf("exit %d", r.ExitCode())
+		}
+	}
+}
+
+// An AOI's local tag is an item like any tag: an unread difference in it is CHANGED.
+func TestAOILocalTagIsBackstopped(t *testing.T) {
+	aoi := func(v string) string {
+		return `<AddOnInstructionDefinition Name="A" Revision="1.0"><LocalTags><LocalTag Name="L" DataType="DINT"><Data Format="L5K"><![CDATA[` + v + `]]></Data></LocalTag></LocalTags></AddOnInstructionDefinition>`
+	}
+	r := cmpXML(t, sections{aois: aoi("5")}, sections{aois: aoi("6")})
+	it := verdictOf(t, r, "tag", "AOI:A.L")
+	want(t, it, Changed)
+	want(t, verdictOf(t, cmpXML(t, sections{aois: aoi("5")}, sections{aois: aoi("5")}), "tag", "AOI:A.L"), Same)
+}
+
+// An item the raw pass has no canonical form for must not read SAME.
+func TestMissingCanonicalFormFailsClosed(t *testing.T) {
+	up, pr := &rawItems{canon: map[string]string{}}, &rawItems{canon: map[string]string{}}
+	c := &cmp{items: []Item{{Kind: "gizmo", Name: "G", Verdict: Same}}}
+	c.backstop(up, pr)
+	want(t, c.items[0], Changed)
+	if !strings.Contains(strings.Join(c.items[0].Details, " "), "not examined") {
+		t.Fatalf("%v", c.items[0].Details)
+	}
 }

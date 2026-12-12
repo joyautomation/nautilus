@@ -43,7 +43,7 @@ func verdictOf(t *testing.T, r *Report, kind, name string) Item {
 
 func routineVerdict(t *testing.T, up, pr *l5x.Routine) Item {
 	t.Helper()
-	r := Compare(file(prog(up)), file(prog(pr)), Options{})
+	r := compareFiles(file(prog(up)), file(prog(pr)), Options{})
 	return verdictOf(t, r, "routine", "Main/R")
 }
 
@@ -56,7 +56,7 @@ func want(t *testing.T, it Item, v Verdict) {
 
 func TestIdenticalIsSame(t *testing.T) {
 	s := func() *l5x.Routine { r := st("x := 1;"); r.Name = "S"; return r }
-	r := Compare(file(prog(rll("XIC(a)OTE(b);"), s())), file(prog(rll("XIC(a)OTE(b);"), s())), Options{})
+	r := compareFiles(file(prog(rll("XIC(a)OTE(b);"), s())), file(prog(rll("XIC(a)OTE(b);"), s())), Options{})
 	if r.ExitCode() != 0 {
 		t.Fatalf("exit %d: %+v", r.ExitCode(), r.Items)
 	}
@@ -83,7 +83,7 @@ func TestMutationsAreChanged(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			want(t, routineVerdict(t, c.up, c.pr), Changed)
-			if Compare(file(prog(c.up)), file(prog(c.pr)), Options{}).ExitCode() != ExitChanged {
+			if compareFiles(file(prog(c.up)), file(prog(c.pr)), Options{}).ExitCode() != ExitChanged {
 				t.Fatal("exit code is not 1")
 			}
 		})
@@ -96,9 +96,9 @@ func TestChangedInitialValue(t *testing.T) {
 		f.Controller.Tags = []*l5x.Tag{{Name: "Speed", TagType: "Base", DataType: "DINT", Value: v}}
 		return f
 	}
-	r := Compare(tag(int64(5)), tag(int64(6)), Options{})
+	r := compareFiles(tag(int64(5)), tag(int64(6)), Options{})
 	want(t, verdictOf(t, r, "tag", "Speed"), Changed)
-	r = Compare(tag(int64(5)), tag(int64(5)), Options{})
+	r = compareFiles(tag(int64(5)), tag(int64(5)), Options{})
 	want(t, verdictOf(t, r, "tag", "Speed"), Same)
 }
 
@@ -121,7 +121,7 @@ func TestEquivalentText(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			want(t, routineVerdict(t, c.up, c.pr), EquivalentText)
-			if code := Compare(file(prog(c.up)), file(prog(c.pr)), Options{}).ExitCode(); code != 0 {
+			if code := compareFiles(file(prog(c.up)), file(prog(c.pr)), Options{}).ExitCode(); code != 0 {
 				t.Fatalf("exit %d, want 0", code)
 			}
 		})
@@ -152,9 +152,9 @@ func TestPassThroughOutputsAtTheEnd(t *testing.T) {
 func TestOneSidedItemsAreChanged(t *testing.T) {
 	up := file(prog(rll("XIC(a)OTE(b);")))
 	pr := file(prog())
-	r := Compare(up, pr, Options{})
+	r := compareFiles(up, pr, Options{})
 	want(t, verdictOf(t, r, "routine", "Main/R"), Changed)
-	r = Compare(pr, up, Options{})
+	r = compareFiles(pr, up, Options{})
 	want(t, verdictOf(t, r, "routine", "Main/R"), Changed)
 
 	// A tag, a UDT member, an AOI parameter and a task, each on one side.
@@ -165,7 +165,7 @@ func TestOneSidedItemsAreChanged(t *testing.T) {
 	a.Controller.AOIs = []*l5x.AddOnInstruction{{Name: "A", Parameters: []l5x.Parameter{{Name: "p", DataType: "BOOL"}}}}
 	b.Controller.AOIs = []*l5x.AddOnInstruction{{Name: "A"}}
 	a.Controller.Tasks = []*l5x.Task{{Name: "Fast", Type: "CONTINUOUS"}}
-	r = Compare(a, b, Options{})
+	r = compareFiles(a, b, Options{})
 	for _, k := range [][2]string{{"tag", "T"}, {"udt-member", "U.m"}, {"aoi-param", "A.p"}, {"task", "Fast"}} {
 		want(t, verdictOf(t, r, k[0], k[1]), Changed)
 	}
@@ -173,7 +173,7 @@ func TestOneSidedItemsAreChanged(t *testing.T) {
 
 func TestRefusedAndNotCarriedExit3(t *testing.T) {
 	up := file(prog(rll("XIC(a)OTE(b);")))
-	r := Compare(up, file(), Options{RefuseAll: "the Logix v1 target takes exactly one task"})
+	r := compareFiles(up, file(), Options{RefuseAll: "the Logix v1 target takes exactly one task"})
 	it := verdictOf(t, r, "routine", "Main/R")
 	want(t, it, Refused)
 	if !strings.Contains(strings.Join(it.Details, " "), "one task") {
@@ -187,7 +187,7 @@ func TestRefusedAndNotCarriedExit3(t *testing.T) {
 	up2 := file(prog())
 	up2.Controller.AOIs = []*l5x.AddOnInstruction{{Name: "A"}}
 	up2.Controller.Tags = []*l5x.Tag{{Name: "T", DataType: "DINT"}}
-	r = Compare(up2, file(prog()), Options{NotCarried: func(kind, name string) string {
+	r = compareFiles(up2, file(prog()), Options{NotCarried: func(kind, name string) string {
 		if kind == "aoi" {
 			return "AOIs are written by deploy"
 		}
@@ -204,7 +204,7 @@ func TestRefusedAndNotCarriedExit3(t *testing.T) {
 	two.Controller.Programs[0].Routines = append(two.Controller.Programs[0].Routines,
 		&l5x.Routine{Name: "Q", Type: "RLL", Rungs: []l5x.Rung{{Type: "N", Text: "XIC(c)OTE(d);"}}})
 	pr := file(prog(rll("XIC(a)OTE(b);")))
-	r = Compare(two, pr, Options{Refuse: map[string]string{"routine Main/Q": "no writer for it"}})
+	r = compareFiles(two, pr, Options{Refuse: map[string]string{"routine Main/Q": "no writer for it"}})
 	want(t, verdictOf(t, r, "routine", "Main/R"), Same)
 	want(t, verdictOf(t, r, "routine", "Main/Q"), Refused)
 }
@@ -220,7 +220,7 @@ func TestUnparseableRungIsRefusedNotGuessed(t *testing.T) {
 }
 
 func TestReportListsEveryDriftAndCounts(t *testing.T) {
-	r := Compare(file(prog(st("a := 1; // x"))), file(prog(st("a := 1; // y"))), Options{})
+	r := compareFiles(file(prog(st("a := 1; // x"))), file(prog(st("a := 1; // y"))), Options{})
 	var b strings.Builder
 	r.Write(&b, false)
 	for _, w := range []string{"EQUIVALENT-TEXT", "routine Main/R", "comments differ", "EQUIVALENT-TEXT"} {
