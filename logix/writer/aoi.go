@@ -50,6 +50,11 @@ type aoiDef struct {
 	// powerOut is the pin a ladder rung's power leaves on (ENO, else the
 	// first BOOL output); the power-in pin is chosen per call.
 	powerOut string
+	// revision, vendor and class are the definition's @logix pragma
+	// ("" is the writer's own: 1.0, Standard, and no Vendor attribute);
+	// vendorSet says an empty vendor was asked for.
+	revision, vendor, class string
+	vendorSet               bool
 }
 
 type aoiParam struct {
@@ -67,6 +72,10 @@ type aoiParam struct {
 	// the declared initial value's text, "" for none.
 	IEC  string
 	Init string
+	// ext, radixOv, required and visible are the parameter's @logix pragma
+	// (nil / "" are Logix's defaults for its usage).
+	ext, radixOv      string
+	required, visible *bool
 }
 
 // paramNames lists the block's parameters of one usage (Input, Output,
@@ -125,6 +134,15 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 	}
 	if !ok {
 		return nil, false
+	}
+	if pf, has := lw.aoiPragma(src, name); has {
+		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class") {
+			return nil, false
+		}
+		a.revision, a.vendor, a.class = pf.Revision, pf.Vendor, pf.Class
+		for _, k := range pf.Keys {
+			a.vendorSet = a.vendorSet || k == "vendor"
+		}
 	}
 	lw.aois[key] = a
 	lw.aoiOrder = append(lw.aoiOrder, a)
@@ -211,12 +229,22 @@ func (lw *lowered) child(name string, vars []ld.VarDecl) *lowered {
 func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiParam, bool) {
 	var params []aoiParam
 	good := true
+	blockSrc, _ := c.blockSource(block)
 	for _, v := range vars {
 		sec := strings.ToUpper(v.Section)
 		switch sec {
 		case "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT":
 		case "VAR", "VAR_TEMP":
-			c.declare(v) // a local tag
+			// A local tag, with the attributes its pragma gives.
+			if pf, has := c.pragmaAt(blockSrc, v.Line); has {
+				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix") {
+					good = false
+					continue
+				}
+				c.declAttrs = &pf
+			}
+			c.declare(v)
+			c.declAttrs = nil
 			continue
 		case "VAR_EXTERNAL":
 			c.diag(ruleFunctionBlock, v.Line, "", "block %s: VAR_EXTERNAL %s has no Logix equivalent (an Add-On Instruction cannot reach a controller tag); promote it to a VAR_INPUT or VAR_IN_OUT", block, v.Name)
@@ -317,6 +345,13 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 				good = false
 				continue
 			}
+		}
+		if pf, has := c.pragmaAt(blockSrc, v.Line); has {
+			if !c.checkPragmaFor(pf, p.DataType, "block "+block+" parameter "+v.Name, p.Struct != nil || p.Str || p.AOI != nil, true, "external-access", "radix", "required", "visible") {
+				good = false
+				continue
+			}
+			p.ext, p.radixOv, p.required, p.visible = pf.ExternalAccess, pf.Radix, pf.Required, pf.Visible
 		}
 		if p.Init != "" && p.Str {
 			c.diag(ruleInit, v.Line, "", "block %s: parameter %s: a string starts empty on this target (#1842); an initial value is not written", block, v.Name)

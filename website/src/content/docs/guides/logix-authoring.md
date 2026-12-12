@@ -356,6 +356,44 @@ tags, and the context tags of an FBD routine. Tags declared inside a program
 (program scope) are written with Logix's defaults for now; the
 `naut logix diff` shows such a tag as changed.
 
+## Attributes on members, parameters and blocks: `@logix`
+
+A UDT member, an Add-On Instruction parameter or local, and the block itself
+take the same attributes as a tag, plus a few of their own, in a
+`(* @logix key: value, ... *)` comment on the declaration's line or the line
+above it:
+
+```
+TYPE Limits : STRUCT
+  (* @logix external-access: "Read Only", radix: Exponential *)
+  Hi : REAL;
+END_STRUCT
+END_TYPE
+```
+
+| Key | On | Values | Default | What it is |
+| --- | --- | --- | --- | --- |
+| `external-access` | UDT member, block parameter, block local | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
+| `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
+| `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
+| `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
+| `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
+| `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
+| `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
+
+`naut logix import` writes the pragma wherever the upload is not at the
+default, and `naut logix diff` reads a lost or changed one as CHANGED, a radix included. On any other target
+and in the runtime it is a comment. A bad key or value, a blank line between
+the pragma and its declaration, a pragma beside `a, b : INT;` or beside a line
+with two declarations, two pragmas for one declaration, a mistyped key
+(`Radix:`, `external_access:`), and a pragma on a declaration the Logix writer
+does not read yet (a program's own `VAR`, a `VAR_EXTERNAL`) are errors on every
+`naut check`, naming the line. A pragma binds to the declaration on its own
+line, or, written alone, to the line directly below; code on both sides of it
+is an error. The radix `ASCII` and `Date/Time` are refused on a block local or
+parameter (nautilus does not write a value in them yet).
+
 ## I/O: tag aliases
 
 A Logix program names a rack point through an alias tag. In nautilus that

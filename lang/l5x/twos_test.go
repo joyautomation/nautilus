@@ -17,6 +17,8 @@ func TestScalarValueIsTwosComplementAtTheWidth(t *testing.T) {
 		{"DINT", "Hex", "16#0000_00ff", 255},
 		{"SINT", "Hex", "16#7f", 127},
 		{"USINT", "Hex", "16#fe", 254},
+		{"LINT", "Hex", "16#ffff_ffff_ffff_fffe", -2},
+		{"LINT", "Hex", "16#7fff_ffff_ffff_ffff", 9223372036854775807},
 		{"DINT", "Decimal", "-2", -2},
 	} {
 		if got := scalarValue(c.dt, c.radix, c.raw); got != c.want {

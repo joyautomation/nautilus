@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/lint"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // scope is where a routine's operands resolve: the program's own tags
@@ -98,6 +99,8 @@ type decl struct {
 	Name, Type, Init string
 	Section          string // VAR_EXTERNAL | VAR | VAR_INPUT | VAR_OUTPUT | VAR_IN_OUT
 	Comment          string
+	// Pragma is the (* @logix ... *) text written on the line above, "" for none.
+	Pragma string
 }
 
 // pou is one emitted POU: a PROGRAM per routine, a FUNCTION_BLOCK per
@@ -106,6 +109,7 @@ type pou struct {
 	kind     string // "PROGRAM" | "FUNCTION_BLOCK"
 	name     string
 	header   []string // comment lines under the POU line
+	pragma   string   // the (* @logix ... *) text on the line above the POU line
 	decls    []*decl
 	declIdx  map[string]*decl
 	rungs    []outRung
@@ -213,6 +217,9 @@ func (im *importer) ldPragma() string {
 // writeHeader writes the POU line, its header comment and its VAR
 // sections: everything ahead of the body.
 func (p *pou) writeHeader(b *strings.Builder) {
+	if p.pragma != "" {
+		fmt.Fprintf(b, "(* %s *)\n", p.pragma)
+	}
 	fmt.Fprintf(b, "%s %s\n", p.kind, p.name)
 	if len(p.header) > 0 {
 		b.WriteString("(* ")
@@ -240,6 +247,9 @@ func (p *pou) writeHeader(b *strings.Builder) {
 			}
 		}
 		for _, d := range ds {
+			if d.Pragma != "" {
+				fmt.Fprintf(b, "    (* %s *)\n", d.Pragma)
+			}
 			fmt.Fprintf(b, "    %-*s : %s", width, d.Name, d.Type)
 			if d.Init != "" {
 				fmt.Fprintf(b, " := %s", d.Init)
@@ -482,7 +492,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		im.proj.note(owner, -1, "routine", "no Logic routine")
 		return
 	}
-	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a)}
+	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a)}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
 	}
@@ -516,7 +526,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description)})
+		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr)})
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
@@ -707,6 +717,9 @@ func (p *pou) stSource(text string) []byte {
 		text = p.stText
 	}
 	var b strings.Builder
+	if p.pragma != "" {
+		fmt.Fprintf(&b, "(* %s *)\n", p.pragma)
+	}
 	fmt.Fprintf(&b, "%s %s\n", p.kind, p.name)
 	b.WriteString("(* Imported from the Logix ST routine by `naut logix import`: as written,\n   but for the string instructions, .LEN and a REAL stored into an integer.\n   Logix dialect — TONR, 1/0 for BOOL — is reported by `naut check`. *)\n")
 	if p.gap != "" {
@@ -717,6 +730,9 @@ func (p *pou) stSource(text string) []byte {
 	for _, g := range p.sections() {
 		fmt.Fprintf(&b, "%s\n", g.sec)
 		for _, d := range g.decls {
+			if d.Pragma != "" {
+				fmt.Fprintf(&b, "    (* %s *)\n", d.Pragma)
+			}
 			fmt.Fprintf(&b, "    %s : %s", d.Name, d.Type)
 			if d.Init != "" {
 				fmt.Fprintf(&b, " := %s", d.Init)
@@ -804,6 +820,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
+		d.Pragma = localPragma(sc, f)
 		p.declare(d)
 		return true
 	}
@@ -843,6 +860,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
+		d.Pragma = localPragma(sc, f)
 		p.declare(d)
 		return true
 	}
@@ -868,6 +886,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		if f.tag != nil && sc.routine != nil && sc.routine.Type != "FBD" {
 			d.Init = aoiInstanceInit(a, f.tag.Value, im, sc.routine.Type == "RLL")
 		}
+		d.Pragma = localPragma(sc, f)
 		p.declare(d)
 		return true
 	}
@@ -886,6 +905,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			im.proj.note(sc.owner, -1, "init", d.Name+": a program's array starts at zero in nautilus; the export's values for it are not carried")
 		}
 	}
+	d.Pragma = localPragma(sc, f)
 	p.declare(d)
 	return true
 }
@@ -992,4 +1012,74 @@ func initText(v any, dtype string) string {
 		}
 	}
 	return ""
+}
+
+// The attributes Logix gives a thing when the export says nothing: a
+// parameter's, by usage; a local tag's; the Add-On Instruction's own.
+func boolPtr(b bool) *bool { return &b }
+
+// paramPragma is the @logix pragma a parameter needs to be written back as
+// it was: whatever differs from the writer's defaults for its usage.
+func paramPragma(pr *l5x.Parameter) string {
+	var a pragma.Attrs
+	defExt, defReq := "Read/Write", true
+	switch pr.Usage {
+	case "Output":
+		defExt, defReq = "Read Only", false
+	case "InOut":
+		defExt = ""
+	}
+	if pr.ExternalAccess != defExt && !(pr.ExternalAccess == "" && defExt != "") {
+		a.ExternalAccess = pr.ExternalAccess
+	}
+	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.Radix) {
+		a.Radix = pr.Radix
+	}
+	if pr.Required != defReq {
+		a.Required = boolPtr(pr.Required)
+	}
+	if !pr.Visible {
+		a.Visible = boolPtr(false)
+	}
+	return a.Text()
+}
+
+// writerSpellsRadix is false for the radixes the writer cannot write a value
+// in (ASCII, Date/Time): a pragma for one would be refused on the way back,
+// so none is written, and `naut logix diff` reads the radix as CHANGED.
+func writerSpellsRadix(r string) bool {
+	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
+}
+
+// localPragma is the pragma an Add-On Instruction's local tag needs
+// (ExternalAccess other than None, a non-default radix); "" outside a block.
+func localPragma(sc *scope, f *found) string {
+	if sc == nil || !strings.HasPrefix(sc.owner, "AOI:") || f == nil || f.tag == nil {
+		return ""
+	}
+	var a pragma.Attrs
+	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != "None" {
+		a.ExternalAccess = f.tag.ExternalAccess
+	}
+	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) && writerSpellsRadix(f.tag.Radix) {
+		a.Radix = f.tag.Radix
+	}
+	return a.Text()
+}
+
+// aoiPragmaText is the pragma on a block's FUNCTION_BLOCK line: its
+// definition's revision, vendor and class where they differ from the
+// writer's own (1.0, Standard; no Vendor attribute).
+func aoiPragmaText(a *l5x.AddOnInstruction) string {
+	var at pragma.Attrs
+	if a.Revision != "" && a.Revision != "1.0" {
+		at.Revision = a.Revision
+	}
+	if a.HasVendor {
+		at.Vendor, at.VendorSet = a.Vendor, true
+	}
+	if a.Class != "" && a.Class != "Standard" {
+		at.Class = a.Class
+	}
+	return at.Text()
 }

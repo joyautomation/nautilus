@@ -20,6 +20,9 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 <Data Format="L5K"><![CDATA[[-1,16]]]></Data>
 <Data Format="Decorated"><Array DataType="INT" Dimensions="2" Radix="Hex"><Element Index="[0]" Value="16#ffff"/><Element Index="[1]" Value="16#0010"/></Array></Data>
 </Tag>
+<Tag Name="S1" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="0"><![CDATA['']]></Data>
+</Tag>
 <Tag Name="Neg" TagType="Base" DataType="DINT" Radix="Hex" Constant="false" ExternalAccess="Read/Write">
 <Data Format="L5K"><![CDATA[-2]]></Data>
 <Data Format="Decorated"><DataValue DataType="DINT" Radix="Hex" Value="16#ffff_fffe"/></Data>
@@ -72,7 +75,14 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 	if strings.Contains(stderr, "logix.radix") {
 		t.Errorf("the import wrote a tag file its own loader refuses:\n%s", stderr)
 	}
-	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag"} {
+	// A USINT is outside the Logix subset: the diff says it is not carried,
+	// not that the project lacks it.
+	for _, l := range strings.Split(stdout, "\n") {
+		if strings.HasSuffix(l, "tag Small") && !strings.HasPrefix(l, "NOT-CARRIED") {
+			t.Errorf("a USINT tag reads %q, want NOT-CARRIED", l)
+		}
+	}
+	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag", "S1"} {
 		if i := strings.Index(stdout, "tag "+name+"\n"); i >= 0 {
 			t.Errorf("tag %s differs after the round trip:\n%s", name, stdout)
 		}

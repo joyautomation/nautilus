@@ -13,6 +13,7 @@ func TestSpellInRadix(t *testing.T) {
 		{"DINT", "Binary", "5", "2#0000_0000_0000_0000_0000_0000_0000_0101"},
 		{"SINT", "Binary", "5", "2#0000_0101"},
 		{"REAL", "Exponential", "1.5", "1.50000000e+000"},
+		{"LREAL", "Exponential", "0.1", "1.0000000000000001e-001"},
 		{"DINT", "Decimal", "255", "255"},
 		{"DINT", "Hex", "16#00ff", "16#0000_00ff"},
 		{"DINT", "Hex", "", ""},

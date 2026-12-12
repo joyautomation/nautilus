@@ -158,12 +158,18 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 		}
 		b := &builtType{name: ident(dt.Name), comment: dt.Description}
 		built[name] = b // before recursing, so a self-reference cannot loop
+		hosts := map[string]bool{}
+		for _, m := range dt.Members {
+			if m.Target != "" {
+				hosts[strings.ToLower(m.Target)] = true
+			}
+		}
 		for _, m := range dt.Members {
 			// Hidden members are the byte hosts Logix generates to carry
 			// a UDT's BOOLs. The authored type has no such member, and
 			// emitting one would both misname the type and double-count
 			// the bits that overlay it.
-			if m.Hidden {
+			if m.Hidden && hosts[strings.ToLower(m.Name)] {
 				continue
 			}
 			t, ref := memberType(m)
@@ -178,6 +184,7 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			// comment, where the Logix writer reads it back (#373).
 			f := stgen.Field(ident(m.Name), t)
 			f.Comment = m.Description
+			f.Pragma = memberPragma(m)
 			b.fields = append(b.fields, f)
 			b.refs = append(b.refs, ref)
 		}
@@ -339,4 +346,33 @@ func ident(name string) string {
 		return "_"
 	}
 	return st.EscapeKeyword(b.String())
+}
+
+// memberPragma is the @logix pragma a UDT member needs to be written back as
+// it was: its ExternalAccess and Radix where they are not Logix's default.
+// "" for a member with neither. The text is logix/pragma's format (that
+// package is the Logix target's, which the language kernel may not import).
+func memberPragma(m Member) string {
+	var parts []string
+	if m.ExternalAccess != "" && m.ExternalAccess != "Read/Write" {
+		v := m.ExternalAccess
+		if strings.ContainsAny(v, " /") {
+			v = `"` + v + `"`
+		}
+		parts = append(parts, "external-access: "+v)
+	}
+	if m.Radix != "" && m.Radix != "NullType" && m.Radix != DefaultRadix(m.DataType) {
+		v := m.Radix
+		if strings.ContainsAny(v, " /") {
+			v = `"` + v + `"`
+		}
+		parts = append(parts, "radix: "+v)
+	}
+	if m.Hidden {
+		parts = append(parts, "hidden: true")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "@logix " + strings.Join(parts, ", ")
 }

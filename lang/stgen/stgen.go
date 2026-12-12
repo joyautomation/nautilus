@@ -89,6 +89,9 @@ type FieldDef struct {
 	Type    Type
 	Init    string
 	Comment string
+	// Pragma, when set, is a pragma comment on the line above the member
+	// (`(* Pragma *)`), for a target that reads attributes there.
+	Pragma string
 }
 
 // Field builds a struct member.
@@ -144,7 +147,11 @@ func (f FieldDef) render(indent string) string {
 	if f.Init != "" {
 		init = " := " + f.Init
 	}
-	return fmt.Sprintf("%s%s : %s%s;%s\n", indent, f.Name, f.Type.render(), init, trailingComment(f.Comment, indent))
+	lead := ""
+	if f.Pragma != "" {
+		lead = indent + "(* " + f.Pragma + " *)\n"
+	}
+	return fmt.Sprintf("%s%s%s : %s%s;%s\n", lead, indent, f.Name, f.Type.render(), init, trailingComment(f.Comment, indent))
 }
 
 // trailingComment renders free text as a trailing " (* … *)" comment, ""

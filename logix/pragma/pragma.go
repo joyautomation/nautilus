@@ -1,0 +1,499 @@
+// Package pragma reads the (* @logix key: value, ... *) pragma: the Logix
+// attributes a declaration has that the language does not model. It sits in
+// the Logix target (the context map): the writer reads it, the importer
+// writes it, `naut check` validates it. Every other writer and the runtime
+// treat it as the comment it is.
+//
+//	Mode : DINT; (* @logix external-access: "Read Only", radix: Hex *)
+//
+// A pragma binds to one declaration line: the line it ends on when code
+// comes before it, else the very next line. A blank line, or a line with no
+// declaration, means it binds to nothing, which is an error: nothing is
+// guessed. A pragma next to a multi-name declaration is an error too.
+package pragma
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Attrs are the attributes one pragma states. A nil bool or empty string is
+// unstated (Logix's own default).
+type Attrs struct {
+	ExternalAccess string // Read/Write, Read Only, None
+	Radix          string
+	Required       *bool
+	Visible        *bool
+	Hidden         *bool
+	Constant       *bool
+	// FUNCTION_BLOCK only: an Add-On Instruction's definition fields.
+	Revision, Vendor, Class string
+	// VendorSet says an empty vendor was stated (vendor: "").
+	VendorSet bool
+}
+
+// Found is one pragma, bound.
+type Found struct {
+	Attrs
+	Line int // the pragma's own line (1-based)
+	Col  int
+	Bind int // the declaration line it binds to
+	// FB is true when it binds to a FUNCTION_BLOCK line.
+	FB bool
+	// Keys are the keys it states, in order.
+	Keys []string
+}
+
+// Error is a pragma that cannot be used, with where it is.
+type Error struct {
+	Line, Col int
+	Msg       string
+}
+
+func (e Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
+
+var (
+	revisionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+	declRe     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
+	fbRe       = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
+	radixes    = []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"}
+)
+
+type comment struct {
+	text       string
+	line, col  int
+	endLine    int
+	codeBefore bool // code on the pragma's own line, before it
+	codeAfter  bool // code on the line the comment ends on, after it
+}
+
+// Scan reads every @logix pragma in src. Pragmas that are well formed and
+// bound come back in Found; the rest are errors.
+func Scan(src string) ([]Found, []Error) {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	cs, code := comments(src)
+	ctxs := contexts(code)
+	bound := map[int]int{}
+	var out []Found
+	var errs []Error
+	for _, c := range cs {
+		t := strings.TrimSpace(c.text)
+		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && t[6] != ' ' && t[6] != '\t' && t[6] != '\n' && t[6] != '\r') {
+			continue
+		}
+		body := strings.TrimSpace(t[len("@logix"):])
+		if !isAttrPragma(body) {
+			continue // @logix STRING 20, COPRANGE, MSG.Flags: the importer's other markers
+		}
+		f := Found{Line: c.line, Col: c.col}
+		if err := parseBody(body, &f); err != "" {
+			errs = append(errs, Error{c.line, c.col, "@logix: " + err})
+			continue
+		}
+		// Binding: the line the declaration is on. Code before the comment
+		// on its first line binds there; code after it on its last line
+		// binds there; else the very next line. Both is ambiguous.
+		var bind int
+		switch {
+		case c.codeBefore && c.codeAfter:
+			errs = append(errs, Error{c.line, c.col, "@logix has code on both sides of it: put it after the declaration, or alone on the line above it"})
+			continue
+		case c.codeBefore:
+			bind = c.line
+		case c.codeAfter:
+			bind = c.endLine
+		default:
+			bind = c.endLine + 1
+		}
+		if bind-1 >= len(lines) || strings.TrimSpace(code[bind-1]) == "" {
+			errs = append(errs, Error{c.line, c.col, "@logix binds to nothing: put it after a declaration on the same line, or on the line directly above it (no blank line between)"})
+			continue
+		}
+		decl := code[bind-1]
+		if semicolons(decl) > 1 {
+			errs = append(errs, Error{c.line, c.col, "@logix next to a line with more than one declaration: declare one name per line to give each its own attributes"})
+			continue
+		}
+		var kind string // "fb", "member", "param", "local"
+		switch {
+		case fbRe.MatchString(decl):
+			f.FB = true
+			kind = "fb"
+		case declRe.MatchString(decl):
+			if m := declRe.FindStringSubmatch(decl); strings.Contains(m[1], ",") {
+				errs = append(errs, Error{c.line, c.col, "@logix next to a declaration of several names (" + strings.TrimSpace(m[1]) + "): declare one name per line to give each its own attributes"})
+				continue
+			}
+			kind = ctxs[bind-1]
+		default:
+			errs = append(errs, Error{c.line, c.col, "@logix binds to nothing: line " + fmt.Sprint(bind) + " is not a declaration (a member or variable, or FUNCTION_BLOCK)"})
+			continue
+		}
+		if prev, dup := bound[bind]; dup {
+			errs = append(errs, Error{c.line, c.col, fmt.Sprintf("a second @logix for the declaration on line %d (the first is on line %d): state every key in one pragma", bind, prev)})
+			continue
+		}
+		f.Bind = bind
+		if kind == "" {
+			errs = append(errs, Error{c.line, c.col, "the Logix writer does not carry @logix on this declaration yet (it reads it on a UDT member, a function block's line, parameters and locals); remove it"})
+			continue
+		}
+		allowed := allowedKeys[kind]
+		bad := ""
+		for _, k := range f.Keys {
+			if !slices.Contains(allowed, k) {
+				bad = k
+				break
+			}
+		}
+		if bad != "" {
+			errs = append(errs, Error{c.line, c.col, fmt.Sprintf("@logix %s does not apply to %s (it takes %s)", bad, kindName[kind], strings.Join(allowed, ", "))})
+			continue
+		}
+		bound[bind] = c.line
+		out = append(out, f)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
+	return out, errs
+}
+
+// ByLine maps a declaration line to the pragma bound to it.
+func ByLine(fs []Found) map[int]Found {
+	m := map[int]Found{}
+	for _, f := range fs {
+		m[f.Bind] = f
+	}
+	return m
+}
+
+// olderMarkers are the importer's other @logix comments (STRING 20,
+// COPRANGE 0 4, MSG.Flags, SIZE arr), which the writer reads elsewhere.
+// Anything else after @logix is this pragma, and must parse.
+var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true}
+
+func isAttrPragma(body string) bool {
+	first := body
+	if i := strings.IndexAny(body, " \t\r\n"); i > 0 {
+		first = body[:i]
+	}
+	return !olderMarkers[strings.ToUpper(first)]
+}
+
+// keyNames is every key the parser takes, for its messages: the keys
+// each declaration kind accepts (allowedKeys) plus constant, which no
+// consumer reads until PR2.
+var keyNames = func() []string {
+	var out []string
+	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "constant", "revision", "vendor", "class"} {
+		out = append(out, k)
+	}
+	return out
+}()
+
+var allowedKeys = map[string][]string{
+	"fb":     {"revision", "vendor", "class"},
+	"member": {"external-access", "radix", "hidden"},
+	"param":  {"external-access", "radix", "required", "visible"},
+	"local":  {"external-access", "radix"},
+}
+
+var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local"}
+
+var (
+	sectionRe = regexp.MustCompile(`(?i)^\s*(VAR(?:_[A-Z_]+)?)\b`)
+	endVarRe  = regexp.MustCompile(`(?i)^\s*END_VAR\b`)
+	endFBRe   = regexp.MustCompile(`(?i)^\s*END_FUNCTION_BLOCK\b`)
+	structRe  = regexp.MustCompile(`(?i)\bSTRUCT\b`)
+	endStruct = regexp.MustCompile(`(?i)\bEND_STRUCT\b`)
+	strLitRe  = regexp.MustCompile(`'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"`)
+)
+
+// semicolons counts the ; outside string literals.
+func semicolons(line string) int {
+	return strings.Count(strLitRe.ReplaceAllString(line, "''"), ";")
+}
+
+// contexts says, per line, what kind of declaration a line would be where
+// the writer reads a pragma: "member" (in a STRUCT), "param", "local" (in a
+// function block), or "" (nowhere it is read: a program's VAR, VAR_EXTERNAL,
+// a statement).
+func contexts(code []string) []string {
+	out := make([]string, len(code))
+	inFB, structs := false, 0
+	section := ""
+	for i, ln := range code {
+		switch {
+		case structs > 0:
+			out[i] = "member"
+		case inFB:
+			switch strings.ToUpper(section) {
+			case "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT":
+				out[i] = "param"
+			case "VAR", "VAR_TEMP":
+				out[i] = "local"
+			}
+		}
+		// STRUCT and END_STRUCT tokens on the line, outside string literals.
+		bare := strLitRe.ReplaceAllString(ln, "''")
+		structs = max(0, structs+len(structRe.FindAllString(bare, -1))-len(endStruct.FindAllString(bare, -1)))
+		switch {
+		case fbRe.MatchString(ln):
+			inFB, section = true, ""
+		case endFBRe.MatchString(ln):
+			inFB, section = false, ""
+		case endVarRe.MatchString(ln):
+			section = ""
+		case sectionRe.MatchString(ln):
+			section = sectionRe.FindStringSubmatch(ln)[1]
+		}
+	}
+	return out
+}
+
+// parseBody reads `key: value, key: value`. A value is a bare word or a
+// "quoted string".
+func parseBody(body string, f *Found) string {
+	if body == "" {
+		return "needs at least one key (" + strings.Join(keyNames, ", ") + ")"
+	}
+	seen := map[string]bool{}
+	for _, part := range splitTop(body) {
+		k, v, ok := strings.Cut(part, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return fmt.Sprintf("%q is not key: value", strings.TrimSpace(part))
+		}
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = v[1 : len(v)-1]
+		}
+		if seen[k] {
+			return "the key " + k + " is given twice"
+		}
+		seen[k] = true
+		f.Keys = append(f.Keys, k)
+		switch k {
+		case "external-access":
+			if v != "Read/Write" && v != "Read Only" && v != "None" {
+				return fmt.Sprintf("external-access %q: use Read/Write, Read Only or None", v)
+			}
+			f.ExternalAccess = v
+		case "radix":
+			good := false
+			for _, r := range radixes {
+				good = good || r == v
+			}
+			if !good {
+				return fmt.Sprintf("radix %q: use %s", v, strings.Join(radixes, ", "))
+			}
+			f.Radix = v
+		case "required", "visible", "hidden", "constant":
+			b, ok := parseBool(v)
+			if !ok {
+				return fmt.Sprintf("%s %q: use true or false", k, v)
+			}
+			switch k {
+			case "required":
+				f.Required = &b
+			case "visible":
+				f.Visible = &b
+			case "hidden":
+				f.Hidden = &b
+			case "constant":
+				f.Constant = &b
+			}
+		case "revision":
+			if !revisionRe.MatchString(v) {
+				return fmt.Sprintf("revision %q: use major.minor, like 1.0", v)
+			}
+			f.Revision = v
+		case "vendor":
+			f.Vendor, f.VendorSet = v, true
+		case "class":
+			if v != "Standard" && v != "Safety" {
+				return fmt.Sprintf("class %q: use Standard or Safety", v)
+			}
+			f.Class = v
+		default:
+			return fmt.Sprintf("unknown key %q (known: %s)", k, strings.Join(keyNames, ", "))
+		}
+	}
+	return ""
+}
+
+func parseBool(v string) (bool, bool) {
+	switch strings.ToLower(v) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
+
+// splitTop splits on commas outside double quotes.
+func splitTop(s string) []string {
+	var out []string
+	in := false
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '"':
+			in = !in
+		case s[i] == ',' && !in:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
+
+// comments returns every comment in src with its position, and the source
+// per line with comments and string contents blanked (code[i] is line i+1).
+func comments(src string) ([]comment, []string) {
+	var cs []comment
+	var code []string
+	var cur strings.Builder
+	line, col := 1, 0
+	flush := func() { code = append(code, cur.String()); cur.Reset() }
+	hasCode := false
+	i := 0
+	for i < len(src) {
+		ch := src[i]
+		switch {
+		case ch == '\n':
+			flush()
+			line++
+			col = 0
+			hasCode = false
+			i++
+		case ch == '\'' || ch == '"':
+			// A string literal (STRING or WSTRING) is code; skip to its end.
+			j := i + 1
+			for j < len(src) && src[j] != ch && src[j] != '\n' {
+				if src[j] == '$' && j+1 < len(src) {
+					j++
+				}
+				j++
+			}
+			if j < len(src) && src[j] == ch {
+				j++
+			}
+			cur.WriteString(src[i:j])
+			col += j - i
+			hasCode = true
+			i = j
+		case strings.HasPrefix(src[i:], "//"):
+			j := i
+			for j < len(src) && src[j] != '\n' {
+				j++
+			}
+			cs = append(cs, comment{text: src[i+2 : j], line: line, col: col + 1, endLine: line, codeBefore: hasCode})
+			cur.WriteString(strings.Repeat(" ", j-i))
+			col += j - i
+			i = j
+		case strings.HasPrefix(src[i:], "(*"):
+			depth, j := 1, i+2
+			startLine, startCol, before := line, col+1, hasCode
+			var tb strings.Builder
+			for j < len(src) && depth > 0 {
+				switch {
+				case strings.HasPrefix(src[j:], "(*"):
+					depth++
+					tb.WriteString("(*")
+					j += 2
+					continue
+				case strings.HasPrefix(src[j:], "*)"):
+					depth--
+					if depth > 0 {
+						tb.WriteString("*)")
+					}
+					j += 2
+					continue
+				}
+				if src[j] == '\n' {
+					flush()
+					line++
+					col = 0
+					hasCode = false
+				}
+				tb.WriteByte(src[j])
+				j++
+			}
+			// Code after it on its last line: other comments after it do
+			// not count, whatever follows them does.
+			after := false
+			for k := j; k < len(src) && src[k] != '\n'; k++ {
+				if src[k] == ' ' || src[k] == '\t' || src[k] == '\r' {
+					continue
+				}
+				if strings.HasPrefix(src[k:], "(*") {
+					end := strings.Index(src[k:], "*)")
+					if nl := strings.IndexByte(src[k:], '\n'); end < 0 || (nl >= 0 && nl < end) {
+						break // runs past the line: nothing on this line after it
+					}
+					k += end + 1
+					continue
+				}
+				after = !strings.HasPrefix(src[k:], "//")
+				break
+			}
+			cs = append(cs, comment{text: tb.String(), line: startLine, col: startCol, endLine: line, codeBefore: before, codeAfter: after})
+			if line == startLine {
+				cur.WriteString(strings.Repeat(" ", j-i))
+				col += j - i
+			}
+			i = j
+		default:
+			cur.WriteByte(ch)
+			col++
+			if ch != ' ' && ch != '\t' && ch != '\r' {
+				hasCode = true
+			}
+			i++
+		}
+	}
+	flush()
+	return cs, code
+}
+
+// Text is the pragma's text (inside the comment) for the attributes stated,
+// "" when none is. Keys come in a fixed order, so a re-import is identical.
+func (a Attrs) Text() string {
+	var parts []string
+	q := func(s string) string {
+		if s == "" || strings.ContainsAny(s, " ,:\"/") {
+			return `"` + s + `"`
+		}
+		return s
+	}
+	if a.ExternalAccess != "" {
+		parts = append(parts, "external-access: "+q(a.ExternalAccess))
+	}
+	if a.Radix != "" {
+		parts = append(parts, "radix: "+q(a.Radix))
+	}
+	for _, b := range []struct {
+		k string
+		v *bool
+	}{{"required", a.Required}, {"visible", a.Visible}, {"hidden", a.Hidden}, {"constant", a.Constant}} {
+		if b.v != nil {
+			parts = append(parts, fmt.Sprintf("%s: %t", b.k, *b.v))
+		}
+	}
+	if a.Revision != "" {
+		parts = append(parts, "revision: "+q(a.Revision))
+	}
+	if a.Vendor != "" || a.VendorSet {
+		parts = append(parts, "vendor: "+q(a.Vendor))
+	}
+	if a.Class != "" {
+		parts = append(parts, "class: "+q(a.Class))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "@logix " + strings.Join(parts, ", ")
+}

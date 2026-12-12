@@ -500,7 +500,7 @@ func (c *cmp) udts(u, p *l5x.Controller) {
 			if fold(m.Target) != fold(y.Target) || m.BitNumber != y.BitNumber {
 				ma.add(Changed, "bit overlay: upload %s.%d, project %s.%d", m.Target, m.BitNumber, y.Target, y.BitNumber)
 			}
-			ma.radix(m.Radix, y.Radix)
+			ma.radix(m.DataType, m.Radix, y.Radix)
 			ma.text("description", m.Description, y.Description)
 			ma.nameCase("name", m.Name, y.Name)
 			c.emit("udt-member", full, ma)
@@ -591,13 +591,14 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 			a.add(Changed, "constant: upload %v, project %v", t.Constant, q.Constant)
 		}
 		a.field("external access", t.ExternalAccess, q.ExternalAccess)
-		if !reflect.DeepEqual(t.Value, q.Value) {
+		// An empty string and no value are one (#1842).
+		if !reflect.DeepEqual(emptyStringIsNone(t.Value), emptyStringIsNone(q.Value)) {
 			a.add(Changed, "initial value differs: upload %s, project %s", clip(fmt.Sprint(t.Value)), clip(fmt.Sprint(q.Value)))
 		}
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
 			a.add(Changed, "message parameters differ")
 		}
-		a.radix(t.Radix, q.Radix)
+		a.radix(t.DataType, t.Radix, q.Radix)
 		a.text("description", t.Description, q.Description)
 		if !reflect.DeepEqual(nilEmpty(t.Comments), nilEmpty(q.Comments)) {
 			a.add(EquivalentText, "operand comments differ")
@@ -610,6 +611,14 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 			c.onlyProject("tag", scopeName(scope, t.Name))
 		}
 	}
+}
+
+// emptyStringIsNone reads an empty string value as no value.
+func emptyStringIsNone(v any) any {
+	if s, ok := v.(string); ok && s == "" {
+		return nil
+	}
+	return v
 }
 
 func nilEmpty(m map[string]string) map[string]string {

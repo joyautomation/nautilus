@@ -58,6 +58,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // Options shape the project around the program. Every field has a default
@@ -441,6 +442,11 @@ type lowered struct {
 	// root is the program's lowering for a block body's (child): where
 	// its string warnings go.
 	root *lowered
+	// declAttrs are the @logix attributes of the declaration being lowered,
+	// for addTag to put on the tag it makes.
+	declAttrs *pragma.Found
+	// pragmas caches each source's @logix pragmas by declaration line (on the root).
+	pragmas map[string]map[int]pragma.Found
 	// types are the UDTs resolved so far (nil: known bad); rawTypes the
 	// TYPE declarations found in the libraries (types.go).
 	types    map[string]*udt
@@ -909,9 +915,12 @@ func (lw *lowered) addTag(t tagDef) {
 	if t.Desc == "" {
 		t.Desc, _, _ = ir.Lookup(lw.opts.Descs, t.Name)
 	}
+	if lw.declAttrs != nil {
+		t.ext, t.radixOv = lw.declAttrs.ExternalAccess, lw.declAttrs.Radix
+	}
 	if t.Scope == "" {
 		t.Alias, _, _ = ir.Lookup(lw.opts.Aliases, t.Name)
-		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok {
+		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok && lw.declAttrs == nil && !lw.inAOI {
 			t.ext, t.radixOv = a.ExternalAccess, a.Radix
 		}
 		lw.ctrlTags = append(lw.ctrlTags, t)

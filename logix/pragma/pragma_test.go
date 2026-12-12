@@ -1,0 +1,165 @@
+package pragma
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestScanBindsStrictly(t *testing.T) {
+	src := `FUNCTION_BLOCK Valve (* @logix revision: "2.1", vendor: Acme, class: Safety *)
+VAR_INPUT
+  Cmd : BOOL; (* @logix required: false, visible: false, external-access: "Read Only" *)
+  (* @logix radix: Hex *)
+  Mask : DINT;
+  A, B : INT; (* @logix radix: Hex *)
+  Gap : INT;
+
+  (* @logix radix: Hex *)
+
+  After : INT;
+END_VAR
+Name : STRING; (* @logix bogus: 1 *)
+Bad : INT; (* @logix radix: Nope *)
+Flag : BOOL; (* just a description *)
+x := 1; (* @logix radix: Hex *)
+END_FUNCTION_BLOCK
+`
+	fs, errs := Scan(src)
+	by := ByLine(fs)
+	if f := by[1]; !f.FB || f.Revision != "2.1" || f.Vendor != "Acme" || f.Class != "Safety" {
+		t.Errorf("FUNCTION_BLOCK pragma = %+v", f)
+	}
+	if f := by[3]; f.Required == nil || *f.Required || f.Visible == nil || *f.Visible || f.ExternalAccess != "Read Only" {
+		t.Errorf("Cmd pragma = %+v", f)
+	}
+	if f, ok := by[5]; !ok || f.Radix != "Hex" || f.Line != 4 {
+		t.Errorf("a pragma on the line above binds to the declaration: %+v %v", f, ok)
+	}
+	want := map[int]string{
+		6:  "several names",
+		9:  "binds to nothing",
+		13: "unknown key",
+		14: "radix \"Nope\"",
+		16: "not a declaration",
+	}
+	got := map[int]string{}
+	for _, e := range errs {
+		got[e.Line] = e.Msg
+	}
+	for line, sub := range want {
+		if !strings.Contains(got[line], sub) {
+			t.Errorf("line %d error = %q, want it to mention %q (all: %v)", line, got[line], sub, errs)
+		}
+	}
+	if len(errs) != len(want) {
+		t.Errorf("%d errors, want %d: %v", len(errs), len(want), errs)
+	}
+}
+
+func TestScanIgnoresOtherComments(t *testing.T) {
+	fs, errs := Scan("VAR\n  x : INT; (* @allow LD001 *)\n  y : INT; // @logixy\nEND_VAR\n")
+	if len(fs) != 0 || len(errs) != 0 {
+		t.Errorf("found %v %v", fs, errs)
+	}
+}
+
+func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
+	fs, errs := Scan("VAR\n  S : STRING; (* @logix STRING 20 *)\n  M : DINT; (* @logix MSG.Flags *)\n  (* @logix-merged *)\n  x : INT; (* @logix COPRANGE 0 4 *)\nEND_VAR\n")
+	if len(fs) != 0 || len(errs) != 0 {
+		t.Errorf("found %v %v", fs, errs)
+	}
+	_, errs = Scan("VAR\n  x : INT; (* @logix radix Hex *)\nEND_VAR\n")
+	if len(errs) != 1 {
+		t.Errorf("a key without a colon is a typo to report: %v", errs)
+	}
+}
+
+func TestScanRefusesWhatItCannotBindOrNobodyReads(t *testing.T) {
+	fb := func(body string) string {
+		return "FUNCTION_BLOCK F\nVAR_INPUT\n" + body + "\nEND_VAR\nEND_FUNCTION_BLOCK\n"
+	}
+	cases := []struct{ name, src, want string }{
+		{"two declarations on a line", fb("  A : DINT; B : DINT; (* @logix radix: Hex *)"), "more than one declaration"},
+		{"code after a leading pragma", fb("  (* @logix radix: Hex *) A : DINT;\n  B : DINT;"), ""}, // binds to A, fine
+		{"code on both sides", fb("  A : DINT; (* @logix radix: Hex *) B : DINT;"), "both sides"},
+		{"two pragmas, one declaration", fb("  (* @logix radix: Hex *)\n  A : DINT; (* @logix hidden: true *)"), "second @logix"},
+		{"program var", "PROGRAM P\nVAR\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n", "does not carry"},
+		{"var external in a block", "FUNCTION_BLOCK F\nVAR_EXTERNAL\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not carry"},
+		{"case label", "PROGRAM P\nCASE s OF\n  Idle: x := 1; (* @logix radix: Hex *)\nEND_CASE\nEND_PROGRAM\n", "does not carry"},
+		{"mistyped key case", fb("  A : DINT; (* @logix Radix: Hex *)"), "unknown key"},
+		{"mistyped key underscore", fb("  A : DINT; (* @logix external_access: None *)"), "unknown key"},
+		{"mistyped key x1", fb("  A : DINT; (* @logix x1: 2 *)"), "unknown key"},
+		{"bad revision", "FUNCTION_BLOCK F (* @logix revision: abc *)\nEND_FUNCTION_BLOCK\n", "major.minor"},
+		{"key not for a local", "FUNCTION_BLOCK F\nVAR\n  A : DINT; (* @logix required: true *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not apply"},
+		{"member", "TYPE T : STRUCT\n  A : DINT; (* @logix radix: Hex, hidden: true *)\nEND_STRUCT END_TYPE\n", ""},
+		{"wstring literal is not a pragma", "FUNCTION_BLOCK F\nVAR\n  A : WSTRING := \"(* @logix radix: Nope *)\";\nEND_VAR\nEND_FUNCTION_BLOCK\n", ""},
+		{"multi-line pragma ending on the declaration", fb("  (* @logix\n  radix: Hex *) A : DINT;"), ""},
+	}
+	for _, c := range cases {
+		_, errs := Scan(c.src)
+		if c.want == "" {
+			if len(errs) != 0 {
+				t.Errorf("%s: unexpected errors %v", c.name, errs)
+			}
+			continue
+		}
+		if len(errs) != 1 || !strings.Contains(errs[0].Msg, c.want) {
+			t.Errorf("%s: errors = %v, want one mentioning %q", c.name, errs, c.want)
+		}
+	}
+	fs, _ := Scan(fb("  (* @logix radix: Hex *) A : DINT;\n  B : DINT;"))
+	if len(fs) != 1 || fs[0].Bind != 3 {
+		t.Errorf("a leading pragma with code after it binds to that line, got %+v", fs)
+	}
+}
+
+// A comment after the pragma does not hide the declaration after both of
+// them: the pragma binds to that line, not the next.
+func TestScanSkipsCommentsAfterThePragma(t *testing.T) {
+	src := "FUNCTION_BLOCK F\nVAR_INPUT\n  (* @logix radix: Hex *) (* note *) A : DINT;\n  B : DINT;\nEND_VAR\nEND_FUNCTION_BLOCK\n"
+	fs, errs := Scan(src)
+	if len(errs) != 0 || len(fs) != 1 || fs[0].Bind != 3 {
+		t.Errorf("want one pragma bound to line 3, got %+v %v", fs, errs)
+	}
+}
+
+// A one-line STRUCT, or STRUCT inside a string literal, does not leave the
+// scanner inside a UDT.
+func TestScanStructStateDoesNotStick(t *testing.T) {
+	for name, head := range map[string]string{
+		"one-line struct": "TYPE T : STRUCT A : DINT; END_STRUCT END_TYPE\n",
+		"string literal":  "PROGRAM P\nVAR s : STRING := 'STRUCT'; END_VAR\nEND_PROGRAM\n",
+		"struct then end": "TYPE T : STRUCT\n A : DINT;\nEND_STRUCT END_TYPE\n",
+	} {
+		_, errs := Scan(head + "PROGRAM Q\nVAR\n  N : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n")
+		if len(errs) != 1 || !strings.Contains(errs[0].Msg, "does not carry") {
+			t.Errorf("%s: a program VAR pragma must still error as unread, got %v", name, errs)
+		}
+		fs, errs := Scan(head + "FUNCTION_BLOCK F\nVAR_INPUT\n  A : BOOL; (* @logix required: false *)\nEND_VAR\nEND_FUNCTION_BLOCK\n")
+		if len(errs) != 0 || len(fs) != 1 {
+			t.Errorf("%s: a block parameter pragma must be accepted, got %v %v", name, fs, errs)
+		}
+	}
+}
+
+// The unknown-key message lists the keys the parser takes.
+func TestScanUnknownKeyListsEveryKey(t *testing.T) {
+	_, errs := Scan("TYPE T : STRUCT\n  A : DINT; (* @logix nope: 1 *)\nEND_STRUCT\nEND_TYPE\n")
+	if len(errs) != 1 {
+		t.Fatal(errs)
+	}
+	for _, k := range keyNames {
+		if !strings.Contains(errs[0].Msg, k) {
+			t.Errorf("message lacks key %s: %s", k, errs[0].Msg)
+		}
+	}
+	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "revision", "vendor", "class"} {
+		found := false
+		for _, n := range keyNames {
+			found = found || n == k
+		}
+		if !found {
+			t.Errorf("keyNames lacks %s", k)
+		}
+	}
+}

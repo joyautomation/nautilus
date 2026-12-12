@@ -50,6 +50,10 @@ type udtMember struct {
 	Str      bool // a string member (strings.go)
 	Desc     string
 	Line     int
+	// ext, radixOv and hidden are the member's @logix pragma ("" and false
+	// are Logix's defaults: Read/Write, the type's usual radix, shown).
+	ext, radixOv string
+	hidden       bool
 }
 
 // loadTypes parses every library source for TYPE declarations. Problems
@@ -135,6 +139,16 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 			continue
 		}
 		m.Desc = src.trailingComment(f.Pos.Line)
+		if src != nil {
+			if pf, has := lw.pragmaAt(src.src, f.Pos.Line); has {
+				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, false, "external-access", "radix", "hidden") {
+					good = false
+					continue
+				}
+				m.ext, m.radixOv = pf.ExternalAccess, pf.Radix
+				m.hidden = pf.Hidden != nil && *pf.Hidden
+			}
+		}
 		u.Members = append(u.Members, m)
 	}
 	if !good || len(u.Members) == 0 {

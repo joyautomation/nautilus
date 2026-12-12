@@ -74,6 +74,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"siemens/write", ""},
 	{"sparkplug/writable", ""},
 	{"sparkplug/write-grant-missing", "set `sparkplug: operator` under auth:"},
+	{"logix/pragma", "fix the key or value, or put the pragma on the declaration's line or the line directly above it"},
 	{"st/compile", ""},
 	{"st/external-write", ""},
 	{"st/instance-shadows-function", ""},
