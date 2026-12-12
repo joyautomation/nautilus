@@ -146,13 +146,13 @@ func constDiags(t *testing.T, path, src string, opts Options) []Diag {
 func TestConstantWritesAreRefusedEverywhere(t *testing.T) {
 	ldHead := "PROGRAM P\nVAR\n  K : DINT; (* @logix constant: true *)\n  KA : ARRAY [0..3] OF DINT; (* @logix constant: true *)\n  T : TON; (* @logix constant: true *)\n  X : DINT;\n  B : BOOL;\n  C : BOOL; (* @logix constant: true *)\nEND_VAR\nVAR_EXTERNAL Run : BOOL; END_VAR\nLD\n  RUNG r (* run *)\n"
 	for name, c := range map[string]struct{ path, src string }{
-		"nested st":     {"p.st", "PROGRAM P\nVAR\n  K : DINT; (* @logix constant: true *)\n  X : DINT;\nEND_VAR\nIF X > 1 THEN\n  CASE X OF\n    2: K := 1;\n  END_CASE;\nEND_IF;\nEND_PROGRAM\n"},
-		"st instance":   {"p.st", "PROGRAM P\nVAR\n  T : TON; (* @logix constant: true *)\n  B : BOOL;\nEND_VAR\nT(IN := B, PT := T#1S);\nEND_PROGRAM\n"},
-		"ld coil bit":   {"p.ld", ldHead + "    Run ( K.3 )\nEND_LD\nEND_PROGRAM\n"},
-		"ld coil elem":  {"p.ld", ldHead + "    Run ( KA[1] )\nEND_LD\nEND_PROGRAM\n"},
-		"ld assign":     {"p.ld", ldHead + "    Run { K := 1 }\nEND_LD\nEND_PROGRAM\n"},
-		"ld output":     {"p.ld", ldHead + "    Run T2:TON(PT := T#1S, Q => C)\nEND_LD\nEND_PROGRAM\n"},
-		"ld call con": {"p.ld", ldHead + "    Run T:TON(PT := T#1S, Q => B)\nEND_LD\nEND_PROGRAM\n"},
+		"nested st":    {"p.st", "PROGRAM P\nVAR\n  K : DINT; (* @logix constant: true *)\n  X : DINT;\nEND_VAR\nIF X > 1 THEN\n  CASE X OF\n    2: K := 1;\n  END_CASE;\nEND_IF;\nEND_PROGRAM\n"},
+		"st instance":  {"p.st", "PROGRAM P\nVAR\n  T : TON; (* @logix constant: true *)\n  B : BOOL;\nEND_VAR\nT(IN := B, PT := T#1S);\nEND_PROGRAM\n"},
+		"ld coil bit":  {"p.ld", ldHead + "    Run ( K.3 )\nEND_LD\nEND_PROGRAM\n"},
+		"ld coil elem": {"p.ld", ldHead + "    Run ( KA[1] )\nEND_LD\nEND_PROGRAM\n"},
+		"ld assign":    {"p.ld", ldHead + "    Run { K := 1 }\nEND_LD\nEND_PROGRAM\n"},
+		"ld output":    {"p.ld", ldHead + "    Run T2:TON(PT := T#1S, Q => C)\nEND_LD\nEND_PROGRAM\n"},
+		"ld call con":  {"p.ld", ldHead + "    Run T:TON(PT := T#1S, Q => B)\nEND_LD\nEND_PROGRAM\n"},
 	} {
 		ds := constDiags(t, c.path, c.src, Options{})
 		if len(ds) == 0 {

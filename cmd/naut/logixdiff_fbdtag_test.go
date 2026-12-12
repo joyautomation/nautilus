@@ -24,7 +24,12 @@ func TestLogixFBDProgramTagAttrsRoundTrip(t *testing.T) {
 	file := string(p.Files["Line.fbd"])
 	const pragma = `@logix external-access: "Read Only", constant: true`
 	if !strings.Contains(file, pragma) {
-		t.Fatalf("the imported routine lacks the pragma; files %v:\n%s", func() (n []string) { for k := range p.Files { n = append(n, k) }; return }(), file)
+		t.Fatalf("the imported routine lacks the pragma; files %v:\n%s", func() (n []string) {
+			for k := range p.Files {
+				n = append(n, k)
+			}
+			return
+		}(), file)
 	}
 	opts := writer.Options{Controller: "Mini", Program: "Line", Routine: "Logic"}
 	out, diags, err := writer.WriteRoutine("Line.fbd", file, opts)
@@ -37,6 +42,13 @@ func TestLogixFBDProgramTagAttrsRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `<Tag Name="Alarm" TagType="Base" DataType="BOOL" Constant="false" ExternalAccess="Read/Write"/>`) {
 		t.Errorf("a plain tag changed:\n%s", out)
+	}
+	// A controller tag's Constant (the tag file's logix: key) is written too.
+	copts := opts
+	copts.LogixAttrs = map[string]writer.TagAttrs{"LevelHi": {Constant: true, ExternalAccess: "Read Only"}}
+	cout, _, _ := writer.WriteRoutine("Line.fbd", file, copts)
+	if !strings.Contains(string(cout), `<Tag Name="LevelHi" TagType="Base" DataType="REAL" Constant="true" ExternalAccess="Read Only"/>`) {
+		t.Errorf("a controller Constant is not written:\n%s", cout)
 	}
 	// A pragma on a VAR the project moves to controller scope is an error:
 	// one source per tag.
@@ -100,3 +112,27 @@ const oneTaskFBD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </Controller>
 </RSLogix5000Content>
 `
+
+// A radix the writer cannot spell a value in (ASCII, a BOOL in Hex) is not
+// carried on a program tag, and the import says so.
+func TestLogixImportNotesAProgramTagRadixItDrops(t *testing.T) {
+	doc := strings.Replace(oneTaskFBD, `DataType="REAL" Radix="Float" Constant="true" ExternalAccess="Read Only">
+<Data Format="L5K"><![CDATA[1.5]]></Data>
+<Data Format="Decorated"><DataValue DataType="REAL" Radix="Float" Value="1.5"/></Data>`, `DataType="DINT" Radix="ASCII" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K"><![CDATA[65]]></Data>
+<Data Format="Decorated"><DataValue DataType="DINT" Radix="ASCII" Value="&apos;A&apos;"/></Data>`, 1)
+	f, err := l5x.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := importer.Import(f, importer.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range p.Notes {
+		if n.Reason == "radix" && strings.Contains(n.Text, "Level") && strings.Contains(n.Text, "ASCII") {
+			return
+		}
+	}
+	t.Errorf("no radix note; notes: %+v", p.Notes)
+}
