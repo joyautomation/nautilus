@@ -70,19 +70,37 @@ func registerLocalTime() {
 var setClockInputs = []string{"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND"}
 
 // ValidClockFields builds the instant seven calendar fields name, in loc,
-// or reports that they are not a date. Measured on a Logix controller
-// (SSV, 2026-12): month 0 or 13, day 0, Feb 30, hour 24, minute or second
-// 60, microsecond 1e6, negative fields and the years 1969 and 2200 are all
-// ignored (the clock is unchanged, no fault). The edge years of the
-// 1970-2106 range are NOT measured; they are this runtime's bound.
+// or reports that they are not a date. Measured on the Echo Logix
+// controller (SSV, 2026-12, one SSV per scan, 40 s apart, bracketed by
+// controls that landed): month 0 or 13, day 0 or 32, Feb 30, Apr 31, hour
+// 24, minute or second 60, microsecond 1e6, a negative value in any field,
+// and the years 1969, 1901 and 1900 are all ignored (clock unchanged, the
+// controller stays in Run). 1970-03-04 through 2068-12-23 land; 2068-12-24
+// to 2068-12-30 were not tried, 2068-12-31 and later are ignored. This
+// runtime stops at the last day measured to land (2068-12-23) and starts at
+// 1970-01-01 (1970-01-01 itself unmeasured).
+//
+// Echo applies no DST shift (a local time that does not exist in the zone
+// reads back as set). A nautilus host does have a zone, so a local time
+// that does not exist there is ignored, not shifted, and an ambiguous one
+// (the clock repeats an hour) takes its first occurrence.
 func ValidClockFields(loc *time.Location, f [7]int64) (time.Time, bool) {
 	y, mo, d, h, mi, s, us := f[0], f[1], f[2], f[3], f[4], f[5], f[6]
-	if y < 1970 || y > 2106 || mo < 1 || mo > 12 || d < 1 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 || us < 0 || us > 999999 {
+	if y < 1970 || y > 2068 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 || us < 0 || us > 999999 {
 		return time.Time{}, false
 	}
 	t := time.Date(int(y), time.Month(mo), int(d), int(h), int(mi), int(s), int(us)*1000, loc)
-	if t.Day() != int(d) || int(t.Month()) != int(mo) {
-		return time.Time{}, false // Feb 30
+	same := func(t time.Time) bool {
+		return int64(t.Year()) == y && int64(t.Month()) == mo && int64(t.Day()) == d && int64(t.Hour()) == h && int64(t.Minute()) == mi && int64(t.Second()) == s
+	}
+	if !same(t) {
+		return time.Time{}, false // Feb 30, or a local time the zone skips
+	}
+	if e := t.Add(-time.Hour); same(e) {
+		t = e // the clock repeats this time: the first occurrence
+	}
+	if t.After(time.Date(2068, 12, 23, 23, 59, 59, 999999000, loc)) {
+		return time.Time{}, false
 	}
 	return t, true
 }

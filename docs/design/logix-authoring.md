@@ -1383,7 +1383,7 @@ level-enabled block (`LEVEL` is the rung, there is no edge) with the seven
 local fields `YEAR` to `MICROSECOND` and an `ERR` output; it sets an offset
 on the runtime's wall clock only (`ir.WallClockSetter`), never the
 monotonic timers or the host clock, and the offset dies with the process.
-Echo measurement: every invalid field is ignored with no fault. The
+Echo measurement (one SSV per scan, 40 s apart; closer together Echo ignored valid sets too, an emulator artefact not copied): every invalid field is ignored with no fault, years 1970 to 2068-12-23 land, and Echo applies no DST shift. A nonexistent local time in the host's zone is ignored with ERR, not shifted. The
 importer accepts `x[k]` where `x` is a DINT array with room for seven;
 every other class or attribute stays refused. The writer folds the call
 back to exactly the SSV, and refuses when `ERR` is bound or read or the
