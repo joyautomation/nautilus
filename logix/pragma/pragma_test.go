@@ -73,3 +73,42 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 		t.Errorf("a key without a colon is a typo to report: %v", errs)
 	}
 }
+
+func TestScanRefusesWhatItCannotBindOrNobodyReads(t *testing.T) {
+	fb := func(body string) string {
+		return "FUNCTION_BLOCK F\nVAR_INPUT\n" + body + "\nEND_VAR\nEND_FUNCTION_BLOCK\n"
+	}
+	cases := []struct{ name, src, want string }{
+		{"two declarations on a line", fb("  A : DINT; B : DINT; (* @logix radix: Hex *)"), "more than one declaration"},
+		{"code after a leading pragma", fb("  (* @logix radix: Hex *) A : DINT;\n  B : DINT;"), ""}, // binds to A, fine
+		{"code on both sides", fb("  A : DINT; (* @logix radix: Hex *) B : DINT;"), "both sides"},
+		{"two pragmas, one declaration", fb("  (* @logix radix: Hex *)\n  A : DINT; (* @logix hidden: true *)"), "second @logix"},
+		{"program var", "PROGRAM P\nVAR\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n", "does not carry"},
+		{"var external in a block", "FUNCTION_BLOCK F\nVAR_EXTERNAL\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not carry"},
+		{"case label", "PROGRAM P\nCASE s OF\n  Idle: x := 1; (* @logix radix: Hex *)\nEND_CASE\nEND_PROGRAM\n", "does not carry"},
+		{"mistyped key case", fb("  A : DINT; (* @logix Radix: Hex *)"), "unknown key"},
+		{"mistyped key underscore", fb("  A : DINT; (* @logix external_access: None *)"), "unknown key"},
+		{"mistyped key x1", fb("  A : DINT; (* @logix x1: 2 *)"), "unknown key"},
+		{"bad revision", "FUNCTION_BLOCK F (* @logix revision: abc *)\nEND_FUNCTION_BLOCK\n", "major.minor"},
+		{"key not for a local", "FUNCTION_BLOCK F\nVAR\n  A : DINT; (* @logix required: true *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not apply"},
+		{"member", "TYPE T : STRUCT\n  A : DINT; (* @logix radix: Hex, hidden: true *)\nEND_STRUCT END_TYPE\n", ""},
+		{"wstring literal is not a pragma", "FUNCTION_BLOCK F\nVAR\n  A : WSTRING := \"(* @logix radix: Nope *)\";\nEND_VAR\nEND_FUNCTION_BLOCK\n", ""},
+		{"multi-line pragma ending on the declaration", fb("  (* @logix\n  radix: Hex *) A : DINT;"), ""},
+	}
+	for _, c := range cases {
+		_, errs := Scan(c.src)
+		if c.want == "" {
+			if len(errs) != 0 {
+				t.Errorf("%s: unexpected errors %v", c.name, errs)
+			}
+			continue
+		}
+		if len(errs) != 1 || !strings.Contains(errs[0].Msg, c.want) {
+			t.Errorf("%s: errors = %v, want one mentioning %q", c.name, errs, c.want)
+		}
+	}
+	fs, _ := Scan(fb("  (* @logix radix: Hex *) A : DINT;\n  B : DINT;"))
+	if len(fs) != 1 || fs[0].Bind != 3 {
+		t.Errorf("a leading pragma with code after it binds to that line, got %+v", fs)
+	}
+}

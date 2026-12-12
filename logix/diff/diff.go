@@ -26,6 +26,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
 // Verdict is the outcome for one item, ordered from best to worst only
@@ -186,11 +188,20 @@ func (a *acc) text(what, up, pr string) {
 	}
 }
 
-// radix compares how a value is displayed: it never changes the value, so a
-// difference (including none stated vs Decimal) is EQUIVALENT-TEXT.
-func (a *acc) radix(up, pr string) {
-	if up != pr {
-		a.add(EquivalentText, "radix (display only): upload %q, project %q", up, pr)
+// radix compares how a value is displayed. It never changes the value, but it
+// is how Logix shows a value, but it is an attribute the project
+// carries (the @logix radix key, the tag's logix: radix), so a lost or
+// changed one is CHANGED, like any other carried attribute. An unstated radix
+// and the type's own default are one.
+func (a *acc) radix(dataType, up, pr string) {
+	norm := func(r string) string {
+		if r == "" || r == "NullType" {
+			return l5x.DefaultRadix(dataType)
+		}
+		return r
+	}
+	if norm(up) != norm(pr) {
+		a.add(Changed, "radix: upload %q, project %q", up, pr)
 	}
 }
 

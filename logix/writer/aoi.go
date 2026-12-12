@@ -55,6 +55,7 @@ type aoiDef struct {
 	// empty vendor was asked for.
 	revision, vendor, class string
 	vendorSet               bool
+	noVendor                bool // the definition has no Vendor attribute
 }
 
 type aoiParam struct {
@@ -136,10 +137,10 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
-		if !lw.checkPragmaFor(pf, "", "block "+name, true, "revision", "vendor", "class") {
+		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "no-vendor", "class") {
 			return nil, false
 		}
-		a.revision, a.vendor, a.class = pf.Revision, pf.Vendor, pf.Class
+		a.revision, a.vendor, a.class, a.noVendor = pf.Revision, pf.Vendor, pf.Class, pf.NoVendor
 		for _, k := range pf.Keys {
 			a.vendorSet = a.vendorSet || k == "vendor"
 		}
@@ -237,7 +238,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 		case "VAR", "VAR_TEMP":
 			// A local tag, with the attributes its pragma gives.
 			if pf, has := c.pragmaAt(blockSrc, v.Line); has {
-				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, "external-access", "radix") {
+				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix") {
 					good = false
 					continue
 				}
@@ -347,7 +348,7 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			}
 		}
 		if pf, has := c.pragmaAt(blockSrc, v.Line); has {
-			if !c.checkPragmaFor(pf, p.DataType, "block "+block+" parameter "+v.Name, p.Struct != nil || p.Str || p.AOI != nil, "external-access", "radix", "required", "visible") {
+			if !c.checkPragmaFor(pf, p.DataType, "block "+block+" parameter "+v.Name, p.Struct != nil || p.Str || p.AOI != nil, true, "external-access", "radix", "required", "visible") {
 				good = false
 				continue
 			}

@@ -760,7 +760,11 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 		if a.vendorSet {
 			vendor = a.vendor
 		}
-		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s" Vendor="%s" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), attr(vendor), attr(o.SoftwareRevision))
+		vendorAttr := fmt.Sprintf(` Vendor="%s"`, attr(vendor))
+		if a.noVendor {
+			vendorAttr = ""
+		}
+		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), vendorAttr, attr(o.SoftwareRevision))
 		w(`<Description>`)
 		w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
 		w(`</Description>`)

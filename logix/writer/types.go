@@ -141,7 +141,7 @@ func (lw *lowered) resolveType(name string, line int, use string) (*udt, bool) {
 		m.Desc = src.trailingComment(f.Pos.Line)
 		if src != nil {
 			if pf, has := lw.pragmaAt(src.src, f.Pos.Line); has {
-				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, "external-access", "radix", "hidden") {
+				if !lw.checkPragmaFor(pf, m.DataType, "type "+td.Name+" member "+f.Name, m.Struct != nil || m.Str, false, "external-access", "radix", "hidden") {
 					good = false
 					continue
 				}

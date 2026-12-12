@@ -374,25 +374,25 @@ func TestRoutinePartialCarriesOnlyItsRoutine(t *testing.T) {
 	want(t, verdictOf(t, r, "tag", "A"), Refused)
 }
 
-// A radix is how a value is shown, never what it is: EQUIVALENT-TEXT, also
-// for none stated against Decimal, on a tag and on a UDT member.
-func TestRadixDifferenceIsEquivalentText(t *testing.T) {
+// A radix is an attribute the project carries (@logix radix, the tag's
+// logix: radix), so a lost or changed one is CHANGED, on a tag and on a UDT
+// member; an unstated radix and the type's default are one.
+func TestRadixDifferenceIsChanged(t *testing.T) {
 	tag := func(radix string) string {
 		return `<Tag Name="X" TagType="Base" DataType="DINT" ` + radix + `><Data Format="Decorated"><DataValue DataType="DINT" Value="5"/></Data></Tag>`
 	}
 	r := cmpXML(t, sections{tags: tag("")}, sections{tags: tag(`Radix="Decimal"`)})
-	want(t, verdictOf(t, r, "tag", "X"), EquivalentText)
-	if r.ExitCode() != 0 {
+	want(t, verdictOf(t, r, "tag", "X"), Same)
+	r = cmpXML(t, sections{tags: tag(`Radix="Hex"`)}, sections{tags: tag(`Radix="Decimal"`)})
+	want(t, verdictOf(t, r, "tag", "X"), Changed)
+	if r.ExitCode() != 1 {
 		t.Fatalf("exit %d", r.ExitCode())
 	}
-	r = cmpXML(t, sections{tags: tag(`Radix="Hex"`)}, sections{tags: tag(`Radix="Decimal"`)})
-	want(t, verdictOf(t, r, "tag", "X"), EquivalentText)
 	udt := func(radix string) string {
 		return `<DataType Name="U" Family="NoFamily" Class="User"><Members><Member Name="m" DataType="DINT" Dimension="0" Radix="` + radix + `" Hidden="false"/></Members></DataType>`
 	}
 	r = cmpXML(t, sections{udts: udt("Hex")}, sections{udts: udt("Decimal")})
-	want(t, verdictOf(t, r, "udt-member", "U.m"), EquivalentText)
-	want(t, verdictOf(t, r, "udt", "U"), Same)
+	want(t, verdictOf(t, r, "udt-member", "U.m"), Changed)
 }
 
 // Shared-tag detection is by BASE tag: members, bits, indices stripped, and

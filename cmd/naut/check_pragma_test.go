@@ -22,8 +22,20 @@ func TestCheckReportsABadLogixPragma(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "binds to nothing") {
 		t.Errorf("a gap: exit %d\n%s", code, out)
 	}
-	out, code = checkIn(t, prog("  (* @logix radix: Hex *)\n  a : DINT;\n  s : STRING; (* @logix STRING 20 *)\n"))
-	if strings.Contains(out, "@logix:") || strings.Contains(out, "binds to nothing") {
-		t.Errorf("a good pragma, or an older marker, was reported (exit %d):\n%s", code, out)
+	// A program's own VARs are not read yet: a pragma there is an error
+	// (a gap of ours, until the Logix writer carries it), not silence.
+	out, code = checkIn(t, prog("  a : DINT; (* @logix radix: Hex *)\n"))
+	if code != 1 || !strings.Contains(out, "does not carry @logix") {
+		t.Errorf("a pragma nothing reads: exit %d\n%s", code, out)
+	}
+	out, code = checkIn(t, prog("  s : STRING; (* @logix STRING 20 *)\n"))
+	if strings.Contains(out, "@logix:") || strings.Contains(out, "binds to nothing") || strings.Contains(out, "does not carry") {
+		t.Errorf("an older marker was reported (exit %d):\n%s", code, out)
+	}
+	files := prog("  a : DINT;\n")
+	files["main.st"] = "TYPE T : STRUCT\n  (* @logix radix: Hex *)\n  M : DINT;\nEND_STRUCT\nEND_TYPE\n" + files["main.st"]
+	out, code = checkIn(t, files)
+	if strings.Contains(out, "does not carry") || strings.Contains(out, "binds to nothing") {
+		t.Errorf("a pragma on a UDT member was reported (exit %d):\n%s", code, out)
 	}
 }

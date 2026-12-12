@@ -29,6 +29,13 @@ func (lw *lowered) pragmaAt(src string, line int) (pragma.Found, bool) {
 	return f, ok
 }
 
+var pragArrayRe = regexp.MustCompile(`(?i)^\s*ARRAY\s*\[[^\]]*\]\s*OF\s+`)
+
+// pragElemType is the element type of an ARRAY type text, else the text.
+func pragElemType(t string) string {
+	return strings.TrimSpace(pragArrayRe.ReplaceAllString(t, ""))
+}
+
 // pragmaRadixOK reports whether Logix lets a tag of this type show the radix.
 func pragmaRadixOK(dataType, radix string) bool {
 	switch strings.ToUpper(dataType) {
@@ -50,15 +57,22 @@ func pragmaRadixOK(dataType, radix string) bool {
 
 // checkPragmaFor refuses an attribute the declaration's type or kind cannot
 // take; what holds returns true. what names the declaration for the message.
-func (lw *lowered) checkPragmaFor(f pragma.Found, dataType, what string, structured bool, allowed ...string) bool {
+//
+// valued says the declaration is written with a value (a local tag, a
+// parameter's default), which this writer spells only in decimal, float and
+// exponential, hex, octal and binary: an ASCII or Date/Time radix on one is
+// our gap, refused rather than written with a value Studio would not read
+// the same. dataType may be an ARRAY type text: the radix is the element's.
+func (lw *lowered) checkPragmaFor(f pragma.Found, dataType, what string, structured, valued bool, allowed ...string) bool {
 	ok := true
+	dataType = pragElemType(dataType)
 	for _, k := range f.Keys {
 		has := false
 		for _, a := range allowed {
 			has = has || a == k
 		}
 		if !has {
-			lw.diag(rulePragma, f.Line, "", "%s: @logix %s does not apply here (it takes %s)", what, k, strings.Join(allowed, ", "))
+			lw.diag(rulePragma, f.Line, "", "%s: @logix %s does not apply here (it takes %s; line %d of the file that declares it)", what, k, strings.Join(allowed, ", "), f.Line)
 			ok = false
 		}
 	}
@@ -67,7 +81,10 @@ func (lw *lowered) checkPragmaFor(f pragma.Found, dataType, what string, structu
 			lw.diag(rulePragma, f.Line, "", "%s: a structure, timer or string has no display radix; remove radix", what)
 			ok = false
 		} else if !pragmaRadixOK(dataType, f.Radix) {
-			lw.diag(rulePragma, f.Line, "", "%s: radix %s is not one Logix lets a %s show", what, f.Radix, dataType)
+			lw.diag(rulePragma, f.Line, "", "%s: radix %s is not one Logix lets a %s show (@logix on line %d of the file that declares it)", what, f.Radix, dataType, f.Line)
+			ok = false
+		} else if valued && (f.Radix == "ASCII" || strings.HasPrefix(f.Radix, "Date/Time")) {
+			lw.diag(rulePragma, f.Line, "", "%s: nautilus does not write a value in the %s radix yet (our gap); the @logix on line %d of the file that declares it cannot be carried here: remove radix, or set it on the tag in Studio after download", what, f.Radix, f.Line)
 			ok = false
 		}
 	}

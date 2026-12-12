@@ -1032,7 +1032,7 @@ func paramPragma(pr *l5x.Parameter) string {
 	if pr.ExternalAccess != defExt && !(pr.ExternalAccess == "" && defExt != "") {
 		a.ExternalAccess = pr.ExternalAccess
 	}
-	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" {
+	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.Radix) {
 		a.Radix = pr.Radix
 	}
 	if pr.Required != defReq {
@@ -1042,6 +1042,13 @@ func paramPragma(pr *l5x.Parameter) string {
 		a.Visible = boolPtr(false)
 	}
 	return a.Text()
+}
+
+// writerSpellsRadix is false for the radixes the writer cannot write a value
+// in (ASCII, Date/Time): a pragma for one would be refused on the way back,
+// so none is written, and `naut logix diff` reads the radix as CHANGED.
+func writerSpellsRadix(r string) bool {
+	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
 }
 
 // localPragma is the pragma an Add-On Instruction's local tag needs
@@ -1054,7 +1061,7 @@ func localPragma(sc *scope, f *found) string {
 	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != "None" {
 		a.ExternalAccess = f.tag.ExternalAccess
 	}
-	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) {
+	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) && writerSpellsRadix(f.tag.Radix) {
 		a.Radix = f.tag.Radix
 	}
 	return a.Text()
@@ -1068,7 +1075,9 @@ func aoiPragmaText(a *l5x.AddOnInstruction) string {
 	if a.Revision != "" && a.Revision != "1.0" {
 		at.Revision = a.Revision
 	}
-	if a.HasVendor && a.Vendor != "nautilus" {
+	if !a.HasVendor {
+		at.NoVendor = true
+	} else if a.Vendor != "nautilus" {
 		at.Vendor, at.VendorSet = a.Vendor, true
 	}
 	if a.Class != "" && a.Class != "Standard" {

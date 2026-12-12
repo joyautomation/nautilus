@@ -15,6 +15,7 @@ package pragma
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -32,6 +33,9 @@ type Attrs struct {
 	Revision, Vendor, Class string
 	// VendorSet says an empty vendor was stated (vendor: "").
 	VendorSet bool
+	// NoVendor says the definition has no Vendor attribute at all
+	// (no-vendor: true), which is not the same as an empty one.
+	NoVendor bool
 }
 
 // Found is one pragma, bound.
@@ -55,17 +59,18 @@ type Error struct {
 func (e Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
 
 var (
-	declRe  = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
-	fbRe    = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
-	radixes = []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"}
+	revisionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+	declRe     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
+	fbRe       = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
+	radixes    = []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"}
 )
 
 type comment struct {
-	text          string
-	line, col     int
-	endLine       int
-	codeBefore    bool // code on the pragma's own line, before it
-	codeBeforeTxt string
+	text       string
+	line, col  int
+	endLine    int
+	codeBefore bool // code on the pragma's own line, before it
+	codeAfter  bool // code on the line the comment ends on, after it
 }
 
 // Scan reads every @logix pragma in src. Pragmas that are well formed and
@@ -73,6 +78,8 @@ type comment struct {
 func Scan(src string) ([]Found, []Error) {
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	cs, code := comments(src)
+	ctxs := contexts(code)
+	bound := map[int]int{}
 	var out []Found
 	var errs []Error
 	for _, c := range cs {
@@ -89,10 +96,19 @@ func Scan(src string) ([]Found, []Error) {
 			errs = append(errs, Error{c.line, c.col, "@logix: " + err})
 			continue
 		}
-		// Binding: the line the comment ends on, when code comes before it,
-		// else the very next line.
-		bind := c.endLine
-		if !c.codeBefore {
+		// Binding: the line the declaration is on. Code before the comment
+		// on its first line binds there; code after it on its last line
+		// binds there; else the very next line. Both is ambiguous.
+		var bind int
+		switch {
+		case c.codeBefore && c.codeAfter:
+			errs = append(errs, Error{c.line, c.col, "@logix has code on both sides of it: put it after the declaration, or alone on the line above it"})
+			continue
+		case c.codeBefore:
+			bind = c.line
+		case c.codeAfter:
+			bind = c.endLine
+		default:
 			bind = c.endLine + 1
 		}
 		if bind-1 >= len(lines) || strings.TrimSpace(code[bind-1]) == "" {
@@ -100,28 +116,47 @@ func Scan(src string) ([]Found, []Error) {
 			continue
 		}
 		decl := code[bind-1]
+		if semicolons(decl) > 1 {
+			errs = append(errs, Error{c.line, c.col, "@logix next to a line with more than one declaration: declare one name per line to give each its own attributes"})
+			continue
+		}
+		var kind string // "fb", "member", "param", "local"
 		switch {
 		case fbRe.MatchString(decl):
 			f.FB = true
+			kind = "fb"
 		case declRe.MatchString(decl):
 			if m := declRe.FindStringSubmatch(decl); strings.Contains(m[1], ",") {
 				errs = append(errs, Error{c.line, c.col, "@logix next to a declaration of several names (" + strings.TrimSpace(m[1]) + "): declare one name per line to give each its own attributes"})
 				continue
 			}
+			kind = ctxs[bind-1]
 		default:
 			errs = append(errs, Error{c.line, c.col, "@logix binds to nothing: line " + fmt.Sprint(bind) + " is not a declaration (a member or variable, or FUNCTION_BLOCK)"})
 			continue
 		}
-		f.Bind = bind
-		if f.FB {
-			if f.ExternalAccess != "" || f.Radix != "" || f.Required != nil || f.Visible != nil || f.Hidden != nil || f.Constant != nil {
-				errs = append(errs, Error{c.line, c.col, "@logix on a FUNCTION_BLOCK takes revision, vendor and class only"})
-				continue
-			}
-		} else if f.Revision != "" || f.Vendor != "" || f.Class != "" {
-			errs = append(errs, Error{c.line, c.col, "@logix revision, vendor and class go on the FUNCTION_BLOCK line"})
+		if prev, dup := bound[bind]; dup {
+			errs = append(errs, Error{c.line, c.col, fmt.Sprintf("a second @logix for the declaration on line %d (the first is on line %d): state every key in one pragma", bind, prev)})
 			continue
 		}
+		f.Bind = bind
+		if kind == "" {
+			errs = append(errs, Error{c.line, c.col, "the Logix writer does not carry @logix on this declaration yet (it reads it on a UDT member, a function block's line, parameters and locals); remove it"})
+			continue
+		}
+		allowed := allowedKeys[kind]
+		bad := ""
+		for _, k := range f.Keys {
+			if !slices.Contains(allowed, k) {
+				bad = k
+				break
+			}
+		}
+		if bad != "" {
+			errs = append(errs, Error{c.line, c.col, fmt.Sprintf("@logix %s does not apply to %s (it takes %s)", bad, kindName[kind], strings.Join(allowed, ", "))})
+			continue
+		}
+		bound[bind] = c.line
 		out = append(out, f)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
@@ -137,23 +172,81 @@ func ByLine(fs []Found) map[int]Found {
 	return m
 }
 
-var attrStartRe = regexp.MustCompile(`^[a-z][a-z-]*(\s*:|\s*$)`)
+// olderMarkers are the importer's other @logix comments (STRING 20,
+// COPRANGE 0 4, MSG.Flags, SIZE arr), which the writer reads elsewhere.
+// Anything else after @logix is this pragma, and must parse.
+var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true}
 
-// isAttrPragma tells this pragma (lower-case key first: `radix: Hex`) from
-// the importer's older @logix markers (STRING 20, COPRANGE 0 4, MSG.Flags),
-// which the writer reads elsewhere.
 func isAttrPragma(body string) bool {
-	if attrStartRe.MatchString(body) {
-		return true
-	}
 	first := body
-	if i := strings.IndexAny(body, " \t"); i > 0 {
+	if i := strings.IndexAny(body, " \t\r\n"); i > 0 {
 		first = body[:i]
 	}
-	return knownKeys[first]
+	return !olderMarkers[strings.ToUpper(first)]
 }
 
-var knownKeys = map[string]bool{"external-access": true, "radix": true, "required": true, "visible": true, "hidden": true, "constant": true, "revision": true, "vendor": true, "class": true}
+var allowedKeys = map[string][]string{
+	"fb":     {"revision", "vendor", "no-vendor", "class"},
+	"member": {"external-access", "radix", "hidden"},
+	"param":  {"external-access", "radix", "required", "visible"},
+	"local":  {"external-access", "radix"},
+}
+
+var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local"}
+
+var (
+	sectionRe = regexp.MustCompile(`(?i)^\s*(VAR(?:_[A-Z_]+)?)\b`)
+	endVarRe  = regexp.MustCompile(`(?i)^\s*END_VAR\b`)
+	endFBRe   = regexp.MustCompile(`(?i)^\s*END_FUNCTION_BLOCK\b`)
+	structRe  = regexp.MustCompile(`(?i)\bSTRUCT\b`)
+	endStruct = regexp.MustCompile(`(?i)^\s*END_STRUCT\b`)
+	strLitRe  = regexp.MustCompile(`'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"`)
+)
+
+// semicolons counts the ; outside string literals.
+func semicolons(line string) int {
+	return strings.Count(strLitRe.ReplaceAllString(line, "''"), ";")
+}
+
+// contexts says, per line, what kind of declaration a line would be where
+// the writer reads a pragma: "member" (in a STRUCT), "param", "local" (in a
+// function block), or "" (nowhere it is read: a program's VAR, VAR_EXTERNAL,
+// a statement).
+func contexts(code []string) []string {
+	out := make([]string, len(code))
+	inFB, structs := false, 0
+	section := ""
+	for i, ln := range code {
+		switch {
+		case structs > 0:
+			out[i] = "member"
+		case inFB:
+			switch strings.ToUpper(section) {
+			case "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT":
+				out[i] = "param"
+			case "VAR", "VAR_TEMP":
+				out[i] = "local"
+			}
+		}
+		switch {
+		case fbRe.MatchString(ln):
+			inFB, section = true, ""
+		case endFBRe.MatchString(ln):
+			inFB, section = false, ""
+		case endVarRe.MatchString(ln):
+			section = ""
+		case endStruct.MatchString(ln):
+			structs = max(0, structs-1)
+		case sectionRe.MatchString(ln):
+			section = sectionRe.FindStringSubmatch(ln)[1]
+		default:
+			if structRe.MatchString(ln) {
+				structs++
+			}
+		}
+	}
+	return out
+}
 
 // parseBody reads `key: value, key: value`. A value is a bare word or a
 // "quoted string".
@@ -207,9 +300,18 @@ func parseBody(body string, f *Found) string {
 				f.Constant = &b
 			}
 		case "revision":
+			if !revisionRe.MatchString(v) {
+				return fmt.Sprintf("revision %q: use major.minor, like 1.0", v)
+			}
 			f.Revision = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
+		case "no-vendor":
+			b, ok := parseBool(v)
+			if !ok || !b {
+				return fmt.Sprintf("no-vendor %q: use true (to state no Vendor, say nothing otherwise)", v)
+			}
+			f.NoVendor = true
 		case "class":
 			if v != "Standard" && v != "Safety" {
 				return fmt.Sprintf("class %q: use Standard or Safety", v)
@@ -268,16 +370,16 @@ func comments(src string) ([]comment, []string) {
 			col = 0
 			hasCode = false
 			i++
-		case ch == '\'':
-			// A string literal is code; skip to its end.
+		case ch == '\'' || ch == '"':
+			// A string literal (STRING or WSTRING) is code; skip to its end.
 			j := i + 1
-			for j < len(src) && src[j] != '\'' && src[j] != '\n' {
+			for j < len(src) && src[j] != ch && src[j] != '\n' {
 				if src[j] == '$' && j+1 < len(src) {
 					j++
 				}
 				j++
 			}
-			if j < len(src) && src[j] == '\'' {
+			if j < len(src) && src[j] == ch {
 				j++
 			}
 			cur.WriteString(src[i:j])
@@ -321,7 +423,15 @@ func comments(src string) ([]comment, []string) {
 				tb.WriteByte(src[j])
 				j++
 			}
-			cs = append(cs, comment{text: tb.String(), line: startLine, col: startCol, endLine: line, codeBefore: before})
+			after := false
+			for k := j; k < len(src) && src[k] != '\n'; k++ {
+				if src[k] == ' ' || src[k] == '\t' || src[k] == '\r' {
+					continue
+				}
+				after = !strings.HasPrefix(src[k:], "//") && !strings.HasPrefix(src[k:], "(*")
+				break
+			}
+			cs = append(cs, comment{text: tb.String(), line: startLine, col: startCol, endLine: line, codeBefore: before, codeAfter: after})
 			if line == startLine {
 				cur.WriteString(strings.Repeat(" ", j-i))
 				col += j - i
@@ -369,6 +479,9 @@ func (a Attrs) Text() string {
 	}
 	if a.Vendor != "" || a.VendorSet {
 		parts = append(parts, "vendor: "+q(a.Vendor))
+	}
+	if a.NoVendor {
+		parts = append(parts, "no-vendor: true")
 	}
 	if a.Class != "" {
 		parts = append(parts, "class: "+q(a.Class))

@@ -158,12 +158,18 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 		}
 		b := &builtType{name: ident(dt.Name), comment: dt.Description}
 		built[name] = b // before recursing, so a self-reference cannot loop
+		hosts := map[string]bool{}
+		for _, m := range dt.Members {
+			if m.Target != "" {
+				hosts[strings.ToLower(m.Target)] = true
+			}
+		}
 		for _, m := range dt.Members {
 			// Hidden members are the byte hosts Logix generates to carry
 			// a UDT's BOOLs. The authored type has no such member, and
 			// emitting one would both misname the type and double-count
 			// the bits that overlay it.
-			if m.Hidden {
+			if m.Hidden && hosts[strings.ToLower(m.Name)] {
 				continue
 			}
 			t, ref := memberType(m)
@@ -361,6 +367,9 @@ func memberPragma(m Member) string {
 			v = `"` + v + `"`
 		}
 		parts = append(parts, "radix: "+v)
+	}
+	if m.Hidden {
+		parts = append(parts, "hidden: true")
 	}
 	if len(parts) == 0 {
 		return ""

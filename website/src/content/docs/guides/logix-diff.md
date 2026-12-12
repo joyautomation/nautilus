@@ -26,7 +26,7 @@ left out of the list; they are still counted.
 | Verdict | Meaning |
 |---|---|
 | `SAME` | Identical in everything the comparison reads, and in the XML underneath it. |
-| `EQUIVALENT-TEXT` | The same behaviour, written differently: a comment or description, whitespace, the letter case of a name, `16#FF` for `255`, a different radix (how a value is displayed, never what it is), a different layout of an FBD diagram. Listed, never hidden. |
+| `EQUIVALENT-TEXT` | The same behaviour, written differently: a comment or description, whitespace, the letter case of a name, `16#FF` for `255`, a different layout of an FBD diagram. Listed, never hidden. |
 | `CHANGED` | Behaviour differs, or the item is on one side only. The detail says what and where. |
 | `REFUSED` | The comparison cannot judge it, so it claims nothing: nautilus would not write the item (its reason is given), the export is source-protected, a routine carries online-edit markers, a ladder rung's text is not understood, or an FBD holds something this tool does not know. |
 | `NOT-CARRIED` | nautilus has no way to send this kind of item at all (an Add-On Instruction the project never uses, for example). |

@@ -211,7 +211,7 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 		b.WriteString("<" + n.name)
 		for _, a := range n.attrs {
 			if a[0] == "Radix" && (n.name == "Tag" || n.name == "LocalTag" || n.name == "Member") {
-				continue // display only; the structured pass reports it as EQUIVALENT-TEXT
+				continue // the structured pass compares it (an unstated radix is the type's default)
 			}
 			if (root && a[0] == "Name") || a[0] == "Use" { // Use: Context/Target, a property of the export
 				continue

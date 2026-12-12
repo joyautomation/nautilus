@@ -62,7 +62,7 @@ func TestPragmaReachesTheWrittenDefinitions(t *testing.T) {
 func TestPragmaErrorsNameTheirLine(t *testing.T) {
 	for _, c := range []struct{ lib, want string }{
 		{"TYPE T : STRUCT\n  A : REAL; (* @logix radix: Hex *)\nEND_STRUCT\nEND_TYPE\n", "radix Hex is not one Logix lets a REAL show"},
-		{"TYPE T : STRUCT\n  A : DINT; (* @logix required: false *)\nEND_STRUCT\nEND_TYPE\n", "does not apply here"},
+		{"TYPE T : STRUCT\n  A : DINT; (* @logix required: false *)\nEND_STRUCT\nEND_TYPE\n", "does not apply to a UDT member"},
 		{"TYPE T : STRUCT\n  A : DINT; (* @logix bogus: 1 *)\nEND_STRUCT\nEND_TYPE\n", "unknown key"},
 		{"TYPE T : STRUCT\n  A : DINT;\n\n  (* @logix radix: Hex *)\n\n  B : DINT;\nEND_STRUCT\nEND_TYPE\n", "binds to nothing"},
 	} {
