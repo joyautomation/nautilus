@@ -77,6 +77,10 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 			// is itself at the head: the one-shot sees that contact alone.
 			parts = append(parts, c.edge(e, top && i == 0 && len(c.segments) == 0 || !top && c.legHead && i == 0))
 		case "branch":
+			if t, ok := c.limitFold(e); ok {
+				parts = append(parts, t)
+				continue
+			}
 			inherited := c.legHead
 			c.legHead = top && i == 0 && len(c.segments) == 0 || !top && inherited && i == 0
 			var legs []string

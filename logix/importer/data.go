@@ -596,26 +596,39 @@ func b2op(b *ld.Binary) string {
 	return b.Op
 }
 
-// limitInstr lowers LIMIT(low, test, high) with literal bounds to the two
-// compares it is. With a variable bound Logix wraps when low > high
-// (test >= low OR test <= high), which is not a clamp check; refused.
+// limitInstr lowers LIMIT(low, test, high). With literal bounds in order it
+// is the two compares it is. Otherwise (a variable bound, or low above
+// high) Logix tests the band when low <= high and OUTSIDE it when low >
+// high (test >= low OR test <= high), so the general exact form is
+//
+//	(L <= H AND L <= T AND T <= H) OR (L > H AND (T >= L OR T <= H))
+//
+// written as a three-leg branch the Logix writer folds back to LIMIT
+// (logix/writer/limit.go keeps the two shapes in step).
 func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if len(in.Args) != 3 {
 		return nil, refuse("LIMIT", "%d operands", len(in.Args))
 	}
 	lo, test, hi := in.Args[0], in.Args[1], in.Args[2]
-	if !numLit.MatchString(lo) || !numLit.MatchString(hi) {
-		return nil, refuse("LIMIT", "a variable bound: Logix LIMIT wraps when low > high")
-	}
-	var loV, hiV float64
-	fmt.Sscan(lo, &loV)
-	fmt.Sscan(hi, &hiV)
-	if loV > hiV {
-		return nil, refuse("LIMIT", "low %s above high %s: Logix tests outside the band", lo, hi)
-	}
 	t, err := rt.exprOperand(test)
 	if err != nil {
 		return nil, err
 	}
-	return []string{"GE(" + t + ", " + lo + ")", "LE(" + t + ", " + hi + ")"}, nil
+	if numLit.MatchString(lo) && numLit.MatchString(hi) {
+		var loV, hiV float64
+		fmt.Sscan(lo, &loV)
+		fmt.Sscan(hi, &hiV)
+		if loV <= hiV {
+			return []string{"GE(" + t + ", " + lo + ")", "LE(" + t + ", " + hi + ")"}, nil
+		}
+	}
+	l, err := rt.exprOperand(lo)
+	if err != nil {
+		return nil, err
+	}
+	h, err := rt.exprOperand(hi)
+	if err != nil {
+		return nil, err
+	}
+	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }
