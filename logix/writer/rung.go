@@ -164,7 +164,12 @@ func join(parts []string, top bool) string {
 
 func (c *rungCtx) coils(coils []ld.Element) string {
 	var out []string
+	var ends bool // a ( RETURN ): TND, written last so no output leg after it is cut off
 	for _, e := range coils {
+		if e.Mode == "RETURN" {
+			ends = true
+			continue
+		}
 		ref, ok := c.ref(e.Ref)
 		if !ok {
 			continue
@@ -197,6 +202,9 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 				out = append(out, "OSF("+st+","+ref+")")
 			}
 		}
+	}
+	if ends {
+		out = append(out, "TND()")
 	}
 	switch len(out) {
 	case 0:

@@ -742,3 +742,23 @@ func TestMapLineNeverGuesses(t *testing.T) {
 		t.Error("ST has no map: its line is its own")
 	}
 }
+
+// A ladder's ( RETURN ) coil reaches TIA as SCL's RETURN, guarded by the
+// rung's condition: SCL has the same early exit, so there is no refusal and
+// no RET box to write (#1844).
+func TestLadderReturnWritesScl(t *testing.T) {
+	src := "PROGRAM L\nVAR\n    Stop : BOOL;\n    Out : BOOL;\n    Late : BOOL;\nEND_VAR\nLD\n  RUNG first\n    TRUE ( Out )\n\n  RUNG halt\n    Stop ( RETURN )\n\n  RUNG last\n    TRUE ( Late )\nEND_LD\nEND_PROGRAM\n"
+	out, diags, err := Write(Input{Programs: []Program{{Path: "l.ld", Source: src}}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	var all strings.Builder
+	for _, f := range out.Files {
+		all.Write(f.Data)
+	}
+	got := all.String()
+	i, j, k := strings.Index(got, "Out :="), strings.Index(got, "RETURN;"), strings.Index(got, "Late :=")
+	if !(i >= 0 && i < j && j < k) {
+		t.Errorf("want Out, RETURN, Late in order (%d %d %d):\n%s", i, j, k, got)
+	}
+}

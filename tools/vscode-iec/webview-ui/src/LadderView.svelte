@@ -233,7 +233,8 @@
 		{ label: '[ | ]', title: 'parallel branch (two open legs)', accept: 'series', op: (rung, series, index) => ({ type: 'insert', rung, kind: 'branch', path: series, index }) },
 		{ label: '( )', title: 'output coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', index }) },
 		{ label: '(S)', title: 'set (latch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'S', index }) },
-		{ label: '(R)', title: 'reset (unlatch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'R', index }) }
+		{ label: '(R)', title: 'reset (unlatch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'R', index }) },
+		{ label: '(↵)', title: 'RETURN: when the rung is true, ends this scan of the program; later rungs do not run and their outputs keep their last values. Keep it the rung\'s last coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'RETURN', index }) }
 	];
 
 	function paletteClick(item: PalItem) {
@@ -906,7 +907,7 @@
 			const next = ({ NO: 'P', P: 'N', N: 'NC', NC: 'NO' } as Record<string, string>)[form];
 			post({ type: 'setContactForm', ...selAddr(), mode: next });
 			acted = true;
-		} else if (!ctrl && (ev.key === 'm' || ev.key === 'M') && node?.el.kind === 'coil') {
+		} else if (!ctrl && (ev.key === 'm' || ev.key === 'M') && node?.el.kind === 'coil' && node.el.mode !== 'RETURN') {
 			const next = !node.el.mode ? 'S' : node.el.mode === 'S' ? 'R' : '';
 			post({ type: 'setCoilMode', ...selAddr(), mode: next });
 			acted = true;
@@ -1039,10 +1040,12 @@
 			<line x1={n.w / 2 + 12} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.val)}" />
 			<path d="M {n.w / 2 - 8} 2 Q {n.w / 2 - 16} {n.h / 2} {n.w / 2 - 8} {n.h - 2}" fill="none" class="post" />
 			<path d="M {n.w / 2 + 8} 2 Q {n.w / 2 + 16} {n.h / 2} {n.w / 2 + 8} {n.h - 2}" fill="none" class="post" />
-			{#if n.ann.el.mode}
+			{#if n.ann.el.mode === 'RETURN'}
+				<text x={n.w / 2} y={n.h / 2 + 4} text-anchor="middle" class="mark">↵</text>
+			{:else if n.ann.el.mode}
 				<text x={n.w / 2} y={n.h / 2 + 4} text-anchor="middle" class="mark">{n.ann.el.mode}</text>
 			{/if}
-			<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="operand">{trunc(n.ann.el.ref)}</text>
+			<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="operand">{n.ann.el.mode === 'RETURN' ? 'RETURN' : trunc(n.ann.el.ref)}</text>
 			{#if !n.ann.el._diff && descLine(n.ann.el.ref, n.w)}<text x={n.w / 2} y={n.h + (valText(r, n.ann.el.ref) ? 35 : 23)} text-anchor="middle" class="nx-desc">{descLine(n.ann.el.ref, n.w)}</text>{/if}
 			{#if valText(r, n.ann.el.ref)}
 				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>

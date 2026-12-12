@@ -415,6 +415,11 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 		}
 		break
 	}
+	for i, c := range coils {
+		if c.mode == "RETURN" && i != len(coils)-1 {
+			return nil, "", fmt.Errorf("ld: rung %s (line %d): ( RETURN ) must be the rung's last coil: a coil after it would never run", r.name, r.line)
+		}
+	}
 	for _, e := range elems[:condEnd] {
 		if _, ok := e.(coilEl); ok {
 			return nil, "", fmt.Errorf("ld: rung %s (line %d): coils must sit at the rung's right end", r.name, r.line)
@@ -473,6 +478,8 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 			inst := ec.name("ft", c.ref)
 			stmts = append(stmts, fmt.Sprintf("%s : F_TRIG(CLK := %s)", inst, cond))
 			stmts = append(stmts, fmt.Sprintf("%s := %s.Q", c.ref, inst))
+		case "RETURN":
+			stmts = append(stmts, fmt.Sprintf("RETURN := %s", cond))
 		default:
 			stmts = append(stmts, fmt.Sprintf("%s := %s", c.ref, cond))
 		}
@@ -852,6 +859,17 @@ func (t *rungTok) series(inBranch bool) ([]any, error) {
 			t.pos++
 			t.ws()
 			mode := ""
+			if t.pos+6 <= len(t.src) && strings.EqualFold(t.src[t.pos:t.pos+6], "RETURN") && (t.pos+6 == len(t.src) || !isIdentPart(t.src[t.pos+6])) {
+				// ( RETURN ): ends the scan when the rung is true.
+				t.pos += 6
+				t.ws()
+				if t.peek() != ")" {
+					return nil, t.errf("expected ')' to close ( RETURN )")
+				}
+				t.pos++
+				out = append(out, coilEl{mode: "RETURN"})
+				continue
+			}
 			ref, err := t.ident()
 			if err != nil {
 				return nil, err

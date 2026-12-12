@@ -194,6 +194,9 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 				setContactForm(el, form)
 			}
 		case "coil":
+			if el.Mode == "RETURN" {
+				return nil, fmt.Errorf("ld edit: ( RETURN ) names no tag to retag")
+			}
 			if form != "" {
 				return nil, fmt.Errorf("ld edit: %q: a coil takes a plain reference (M sets its mode)", op.Ref)
 			}
@@ -232,6 +235,9 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 		}
 		if el.Kind != "coil" {
 			return nil, fmt.Errorf("ld edit: %s is not a coil", el.Kind)
+		}
+		if el.Mode == "RETURN" {
+			return nil, fmt.Errorf("ld edit: ( RETURN ) has no coil mode")
 		}
 		if op.Mode != "" && op.Mode != "S" && op.Mode != "R" && op.Mode != "P" && op.Mode != "N" {
 			return nil, fmt.Errorf("ld edit: coil mode must be \"\", S, R, P, or N")
@@ -607,6 +613,9 @@ func newElement(op EditOp, res *resolver) (Element, error) {
 		}
 		return Element{Kind: "contact", Ref: ref, Neg: op.Neg}, nil
 	case "coil":
+		if strings.EqualFold(op.Mode, "RETURN") {
+			return Element{Kind: "coil", Mode: "RETURN"}, nil // ends the scan; names nothing
+		}
 		ref := op.Ref
 		if ref == "" {
 			ref = "_"
@@ -1397,6 +1406,9 @@ func printElement(e *Element) string {
 		}
 		return "[ " + strings.Join(legs, " | ") + " ]"
 	case "coil":
+		if e.Mode == "RETURN" {
+			return "( RETURN )"
+		}
 		if e.Mode != "" {
 			return "( " + e.Mode + " " + e.Ref + " )"
 		}

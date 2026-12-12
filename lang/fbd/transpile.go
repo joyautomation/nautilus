@@ -165,6 +165,13 @@ func (nl *netlist) execTop(e expr) (callExpr, string, bool) {
 //
 //	IF en THEN [eno := TRUE;] target := F(...); ELSE [eno := FALSE;] END_IF;
 func (nl *netlist) emitCoil(n node, enoDone map[string]bool) (string, error) {
+	if strings.EqualFold(n.target, "RETURN") {
+		e, err := nl.emit(n.source, nil)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("IF %s THEN RETURN; END_IF;", e), nil
+	}
 	c, wire, gated := nl.execTop(n.source)
 	if !gated {
 		e, err := nl.emit(n.source, nil)

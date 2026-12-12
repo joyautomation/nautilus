@@ -11,7 +11,7 @@ export type LdElement = {
 	/** assign: the element's body, `y := a + b; z := 0`. */
 	text?: string;
 	neg?: boolean;
-	mode?: string; // coil: "" | "S" | "R" | "P" | "N"; edge: "P" | "N"
+	mode?: string; // coil: "" | "S" | "R" | "P" | "N" | "RETURN" (no ref); edge: "P" | "N"
 	/** edge: the implicit R_TRIG / F_TRIG instance (`rt_<rung>_<ref>`),
 	 * whose .Q is the contact's one-scan state. */
 	trig?: string;
@@ -272,7 +272,8 @@ export function annotate(elems: LdElement[], inPower: boolean | undefined, resol
 				break;
 			}
 			case 'coil': {
-				ann.val = truthy(resolve(el.ref ?? ''));
+				// ( RETURN ) names no tag: it is lit when power reaches it.
+				ann.val = el.mode === 'RETURN' ? power : truthy(resolve(el.ref ?? ''));
 				ann.out = power;
 				break;
 			}
@@ -301,7 +302,7 @@ function elText(e: LdElement): string {
 		case 'edge':
 			return (e.mode === 'N' ? '-' : '+') + (e.ref ?? '');
 		case 'coil':
-			return `( ${e.mode ? e.mode + ' ' : ''}${e.ref ?? ''} )`;
+			return e.mode === 'RETURN' ? '( RETURN )' : `( ${e.mode ? e.mode + ' ' : ''}${e.ref ?? ''} )`;
 		case 'fn':
 			return `${e.fn}(${e.args ?? ''})`;
 		case 'fb':

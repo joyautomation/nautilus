@@ -56,7 +56,7 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 	for i := range m.Rungs {
 		r := &m.Rungs[i]
 		for _, c := range r.Coils {
-			if c.Kind != "coil" {
+			if c.Kind != "coil" || c.Mode == "RETURN" {
 				continue
 			}
 			k := r.POU + "\x00" + ir.NameKey(c.Ref)
@@ -158,6 +158,9 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 func plainCoil(mode string) bool { return mode != "S" && mode != "R" }
 
 func coilText(mode, ref string) string {
+	if mode == "RETURN" {
+		return "( RETURN )"
+	}
 	if mode == "" {
 		return "( " + ref + " )"
 	}

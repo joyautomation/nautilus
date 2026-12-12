@@ -68,3 +68,11 @@ test('annotate: an edge contact is its one-shot Q when that streams, else ruled 
 	assert.equal(annotate([N], true, vals({ Btn: true }))[0].out, false, 'a falling edge cannot fire on TRUE');
 	assert.equal(annotate([P], false, vals({ 'rt_r_Btn.Q': true }))[0].out, false, 'no power in, none out');
 });
+
+test('( RETURN ) coil: lit with the rung power, prints as ( RETURN ), names no tag', () => {
+	const r = rung([{ kind: 'contact', ref: 'Stop' }], [{ kind: 'coil', mode: 'RETURN' }]);
+	const lit = annotate([...r.elements, ...r.coils], true, (n) => (n === 'Stop' ? true : undefined));
+	assert.equal(lit[1].val, true);
+	const dark = annotate([...r.elements, ...r.coils], true, (n) => (n === 'Stop' ? false : undefined));
+	assert.notEqual(dark[1].val, true);
+});
