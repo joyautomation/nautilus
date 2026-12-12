@@ -899,6 +899,18 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 				emit(parts)
 				return out, nil
 			}
+		case m == "SSV":
+			// SSV(WallClockTime,,LocalDateTime,x): SET_CLOCK, powered by
+			// the rung-in; power passes on (ssv.go).
+			text, err := rt.ssvClock(in)
+			if err != nil {
+				return nil, err
+			}
+			add(text)
+			if last {
+				emit(parts)
+				return out, nil
+			}
 		case dataOp[m]:
 			return nil, refuse(m, "a data operation with no assignment form")
 		default:

@@ -112,6 +112,12 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, gsvLocalTime(e.Inst+"[0]"))
 				continue
 			}
+			if strings.EqualFold(e.Type, setClockType) {
+				if t, ok := c.setClock(e); ok {
+					parts = append(parts, t)
+				}
+				continue
+			}
 			if c.lw.blockType(e.Type) == "" && c.lw.blockSourceExists(e.Type) {
 				// A user block: an Add-On Instruction at the head of its
 				// rung, the condition so far on a helper rung (aoi.go).
@@ -258,6 +264,10 @@ func (c *rungCtx) ref(ref string) (string, bool) {
 	typ := strings.ToUpper(strings.TrimSpace(v.Type))
 	if strings.EqualFold(typ, "TIME") {
 		c.lw.diag(ruleTime, c.r.Line, c.r.Name, "%s: a TIME variable can only feed a timer preset in the Logix target; compare or compute with a DINT of milliseconds", ref)
+		return "", false
+	}
+	if strings.EqualFold(typ, setClockType) && strings.HasPrefix(rest, ".") {
+		c.lw.diag(ruleMember, c.r.Line, c.r.Name, "%s: Logix's SSV has no error output; a program that reads SET_CLOCK's ERR cannot be written as an SSV", ref)
 		return "", false
 	}
 	if isLocalTime(typ) && strings.HasPrefix(rest, ".") {

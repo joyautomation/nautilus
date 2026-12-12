@@ -783,6 +783,11 @@ func (lw *lowered) declare(v ld.VarDecl) {
 			}
 		}
 		lw.addTag(tagDef{Name: v.Name, DataType: "DINT", Value: strconv.FormatInt(ms, 10), Scope: scope, Line: v.Line})
+	case u == setClockType:
+		// Not a tag: every call folds into an SSV (setclock.go).
+		if dim > 0 || v.Init != "" || lw.st {
+			lw.diag(ruleFB, v.Line, "", "%s: SET_CLOCK is one instance, called on a ladder rung, where it is written as an SSV", v.Name)
+		}
 	case u == localTimeType:
 		if dim > 0 {
 			lw.diag(ruleArrayShape, v.Line, "", "%s: an array of LOCAL_TIME is not in the subset; one instance reads the clock for every use", v.Name)

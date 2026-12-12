@@ -70,7 +70,11 @@ func registerLocalTime() {
 var setClockInputs = []string{"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND"}
 
 // ValidClockFields builds the instant seven calendar fields name, in loc,
-// or reports that they are not a date.
+// or reports that they are not a date. Measured on a Logix controller
+// (SSV, 2026-12): month 0 or 13, day 0, Feb 30, hour 24, minute or second
+// 60, microsecond 1e6, negative fields and the years 1969 and 2200 are all
+// ignored (the clock is unchanged, no fault). The edge years of the
+// 1970-2106 range are NOT measured; they are this runtime's bound.
 func ValidClockFields(loc *time.Location, f [7]int64) (time.Time, bool) {
 	y, mo, d, h, mi, s, us := f[0], f[1], f[2], f[3], f[4], f[5], f[6]
 	if y < 1970 || y > 2106 || mo < 1 || mo > 12 || d < 1 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 || us < 0 || us > 999999 {
