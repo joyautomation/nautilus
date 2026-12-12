@@ -395,6 +395,14 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				return
 			}
 			typ := strings.ToUpper(e.Type)
+			if typ == setClockType {
+				if src, why := setClockSource(e.Args); why != "" {
+					c.problemf(r.Name, "SET_CLOCK %s: %s", e.Inst, why)
+				} else if want := "WallClockTime, , LocalDateTime, " + src; g.Kind != "fn" || g.Fn != "SSV" || g.Args != want {
+					c.problemf(r.Name, "element %+v, want SSV(%s)", g, want)
+				}
+				continue
+			}
 			if typ == localTimeType {
 				dest, copyTo := e.Inst+"[0]", ""
 				if i+1 < len(elems) && elems[i+1].Kind == "assign" {
@@ -487,6 +495,12 @@ func (c *cmp) tags() {
 		}
 		expected[scope+"/"+v.Name] = true
 		t := byScope[scope][v.Name]
+		if strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {
+			if t != nil {
+				c.problemf("", "SET_CLOCK %s has a tag; every call is an SSV", v.Name)
+			}
+			continue
+		}
 		if isLocalTime(v.Type) {
 			switch {
 			case t == nil && c.clockTag[strings.ToLower(v.Name)]:

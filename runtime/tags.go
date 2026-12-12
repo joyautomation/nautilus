@@ -53,6 +53,8 @@ import (
 // StructDef, and a function-block instance is never equal to anything,
 // because an FB is identity (its retained frame), not a value.
 type Tags struct {
+	// wallOff is SET_CLOCK's offset on the wall clock (ns); see SetWallClock.
+	wallOff atomic.Int64
 	// comm serves the programs' READ and WRITE blocks (channels.go); nil
 	// when the runtime has no channels.
 	comm *commHub
@@ -677,10 +679,26 @@ func (t *Tags) NowMs() int64 {
 // LOCAL_TIME): the injected clock as it reports itself (the acceptance
 // harness's is UTC), otherwise the machine's local time.
 func (t *Tags) Now() time.Time {
+	off := time.Duration(t.wallOff.Load())
 	if t.clock != nil {
-		return t.clock.Now()
+		return t.clock.Now().Add(off)
 	}
-	return time.Now()
+	return time.Now().Add(off)
+}
+
+// SetWallClock sets the calendar Now reports (ir.WallClockSetter, SET_CLOCK):
+// an offset on the wall clock only. The millisecond base the timers count
+// from (NowMs) is untouched, so a timer never jumps, and the offset is not
+// kept past the process.
+func (t *Tags) SetWallClock(at time.Time) error {
+	var base time.Time
+	if t.clock != nil {
+		base = t.clock.Now()
+	} else {
+		base = time.Now()
+	}
+	t.wallOff.Store(int64(at.Sub(base)))
+	return nil
 }
 
 // UndefinedTagError is returned when a program reads a tag that was never set.

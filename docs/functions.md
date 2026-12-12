@@ -729,6 +729,7 @@ that declares the instance; another task reads one through a tag (see
 | `READ` | `REQ: BOOL, ID: STRING, VAR_1: STRING`; in-out `RD_1: ANY` | `NDR, ERROR, BUSY: BOOL, STATUS: INT` | read a variable on another device through a channel; see [below](#read-and-write-another-device) |
 | `WRITE` | `REQ, ID, VAR_1, SD_1: ANY` | `DONE, ERROR, BUSY, STATUS` | write a variable on another device; see below |
 | `LOCAL_TIME` | — | `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `MILLISECOND`: DINT | the calendar, now: each call reads the runtime's clock once, so the seven outputs are one instant. The names are IEC 61131-3's `SPLIT_DT` outputs. In production the clock is the machine's local time; under `naut test` it is the test's virtual clock, read in UTC (it starts at 2000-01-01 00:00:00), so a test that reads the calendar gives the same answer on every machine |
+| `SET_CLOCK` | `LEVEL: BOOL`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `MICROSECOND`: DINT | `ERR: BOOL` | sets the calendar `LOCAL_TIME` reads, from seven local fields (the same year-to-microsecond order as `LOCAL_TIME`'s array on Logix), every scan `LEVEL` is TRUE; there is no built-in edge, so a one-time set takes a `+` contact or an `R_TRIG`. Fields that are not a date (month 0 or 13, day 0 or 32, Feb 30, Apr 31, hour 24, minute or second 60, microsecond 1000000, any negative field, a year before 1970 or after 2068-12-23) are **ignored, as on Logix**: the clock is unchanged and nothing faults; `ERR` is TRUE for that scan so a program can tell. (An Echo, the ControlLogix emulator, was measured to ignore the same list and to stop accepting dates in the last week of 2068; the days 2068-12-24 to 12-30 were not tried, so the runtime stops at the last day that landed.) The fields are the local time in the runtime host's zone, which a Logix controller has no DST rule for; a local time that does not exist in the host's zone (the spring-forward hour) is ignored with `ERR`, not shifted, and a repeated one (the fall-back hour) takes its first occurrence. The set moves only the calendar the programs read, as an offset on the wall clock: timers and scan times keep counting, the offset is **not kept across a runtime restart** and is **not replicated to a redundancy standby** (a takeover reverts to the host's clock), and the host operating system's clock is never touched. While `LEVEL` stays TRUE the runtime holds the set time: the calendar keeps ticking from it, and it is set again every scan (Echo ignored a valid set within about 40 s of a landed one; that is an emulator artefact and is not copied). A runtime that cannot set the clock faults the scan with an error instead of ignoring the call |
 
 ## EN/ENO: execution control
 
@@ -787,6 +788,7 @@ parentheses:
 | `SR` | `S1` | `Q1` |
 | `RS` | `S` | `Q1` |
 | `LOCAL_TIME` | none: it sits on the rail | none: power passes through |
+| `SET_CLOCK` | `LEVEL` | none: power passes through (`ERR` is a plain output) |
 | `READ`, `WRITE` | `REQ` | none: power passes through, as past a Logix `MSG` |
 | user FUNCTION_BLOCK | `EN`, else the first **BOOL** `VAR_INPUT` the call doesn't bind by name | `ENO`, else the first **BOOL** `VAR_OUTPUT` |
 
@@ -997,7 +999,8 @@ The `logix` dialect today:
 A vendor idiom with a standard equivalent is not a dialect block. The
 first-scan flag and the controller's calendar are `FIRST_SCAN()` and
 `LOCAL_TIME`, standard in every project; the Logix writer spells them
-`S:FS` and `GSV(WallClockTime,,LocalDateTime,…)`.
+`S:FS` and `GSV(WallClockTime,,LocalDateTime,…)`; `SET_CLOCK` is
+`SSV(WallClockTime,,LocalDateTime,x[k])`.
 
 **Tag aliases.** A manifest tag may carry `alias:`, the vendor-side
 binding of the tag — on Logix the alias tag's target, which is how a Logix
