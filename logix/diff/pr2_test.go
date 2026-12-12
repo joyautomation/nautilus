@@ -336,6 +336,8 @@ func TestRendersCarryTextAndBodyChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, verdictOf(t, r, "task", "T"), EquivalentText)
+	r, _ = CompareRenders(pr, []Piece{{XML: up}}, Options{}) // the description on the project side only
+	want(t, verdictOf(t, r, "task", "T"), EquivalentText)
 	bad := progWith(`<Routine Name="R" Type="ST"><RLLContent><Rung Number="0" Type="N"><Text>XIC(a)OTE(b);</Text></Rung></RLLContent></Routine>`)
 	r, _ = CompareRenders(sections{programs: bad}.xml(), []Piece{{XML: sections{programs: bad}.xml()}}, Options{})
 	want(t, verdictOf(t, r, "routine", "P/R"), Refused)
@@ -356,4 +358,18 @@ func TestPiecesDisagreeOnCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, verdictOf(t, r, "routine", "P/R"), Refused)
+}
+
+// A routine partial (FBD) speaks for its routine only: its context tags
+// are stubs, and declarations are REFUSED (Partial), never CHANGED.
+func TestRoutinePartialCarriesOnlyItsRoutine(t *testing.T) {
+	up := sections{tags: tagX("A"), programs: prog2(routineIn("R", "XIC(A)OTE(A);"))}.xml()
+	stub := strings.Replace(tagX("A"), `Value="0"`, `Value="9"`, 1)
+	piece := Piece{XML: pieceDoc(stub, prog2(routineIn("R", "XIC(A)OTE(A);"))), Part: PartRoutine}
+	r, err := CompareRenders(up, []Piece{piece}, Options{Partial: "fbd offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, verdictOf(t, r, "routine", "P/R"), Same)
+	want(t, verdictOf(t, r, "tag", "A"), Refused)
 }

@@ -259,7 +259,7 @@ func (r *rawItems) only(part string) *rawItems {
 		kind, name, _ := strings.Cut(k, " ")
 		keep := inProgramPart(kind, name) == (part == PartProgram)
 		if part == PartRoutine {
-			keep = kind == "routine" && !strings.HasPrefix(name, "aoi:")
+			keep = kind == "routine"
 		}
 		if keep {
 			out.canon[k] = v
