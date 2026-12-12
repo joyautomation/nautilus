@@ -26,6 +26,7 @@ func runLogixDiff(args []string) int {
 	fs := flag.NewFlagSet("logix diff", flag.ContinueOnError)
 	dir := fs.String("project", ".", "the nautilus project whose Logix output is compared")
 	all := fs.Bool("v", false, "also list the items that are the SAME")
+	asJSON := fs.Bool("json", false, "print one JSON object (every item, SAME included) instead of text")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -39,7 +40,7 @@ func runLogixDiff(args []string) int {
 		args = nil
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: naut logix diff [--project dir] [-v] <upload.L5X>")
+		fmt.Fprintln(os.Stderr, "usage: naut logix diff [--project dir] [-v] [--json] <upload.L5X>")
 		return 2
 	}
 	upRaw, err := os.ReadFile(args[0])
@@ -55,6 +56,13 @@ func runLogixDiff(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix diff:", err)
 		return 2
+	}
+	if *asJSON {
+		if err := rep.WriteJSON(os.Stdout, cause); err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix diff:", err)
+			return 2
+		}
+		return rep.ExitCode()
 	}
 	if cause != "" {
 		fmt.Fprintf(os.Stderr, "naut logix diff: not everything could be rendered, so what could not is REFUSED (%s)\n", cause)

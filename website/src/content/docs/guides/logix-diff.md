@@ -18,6 +18,9 @@ data types, Add-On Instructions (with their logic), modules, tasks, and
 every routine. Ladder is compared rung by rung, structured text by its
 tokens, function block diagrams by their blocks and wires.
 
+`--json` prints the whole comparison as one JSON object for scripts and CI;
+see [Machine-readable output](/guides/machine-output/).
+
 ## Verdicts
 
 Every item gets one verdict. Without `-v` the items that are `SAME` are
