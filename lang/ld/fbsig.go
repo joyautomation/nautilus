@@ -92,6 +92,10 @@ func builtinPowerPins(typ string) (in, out string, ok bool) {
 		// IEC 61131-5: power is the request; like an output instruction,
 		// power passes through to whatever follows on the rung.
 		return "REQ", "", true
+	case "SET_CLOCK":
+		// The rung power is LEVEL; the block has no power-out, so power
+		// passes through (ERR is a plain output).
+		return "LEVEL", "", true
 	case "LOCAL_TIME":
 		// No BOOL pins: it sits on the rail, and power passes through.
 		return "", "", true

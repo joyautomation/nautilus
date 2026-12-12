@@ -727,6 +727,10 @@ func (w *stWriter) member(m *st.MemberExpr) string {
 	base, ok := m.Object.(*st.IdentExpr)
 	if ok {
 		if v, declared := w.lw.vars[strings.ToLower(base.Name)]; declared {
+			if strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {
+				w.diag(ruleMember, w.line, "%s.%s: SET_CLOCK is written as an SSV, which has no outputs", base.Name, m.Member)
+				return "0"
+			}
 			if isLocalTime(v.Type) {
 				if s, ok := w.lw.localTimeMember(base.Name, m.Member, w.line, ""); ok {
 					return s

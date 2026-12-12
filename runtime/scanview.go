@@ -292,6 +292,9 @@ func (v *scanView) DivZero() { v.store.DivZero() }
 // Now forwards the VM's optional ir.WallClock: LOCAL_TIME.
 func (v *scanView) Now() time.Time { return v.store.Now() }
 
+// SetWallClock forwards the optional ir.WallClockSetter: SET_CLOCK.
+func (v *scanView) SetWallClock(t time.Time) error { return v.store.SetWallClock(t) }
+
 // PostRead, PostWrite and Poll forward the VM's optional ir.Channels: the
 // READ and WRITE blocks. A store without channels refuses every post with
 // ir.CommNoChannel.
