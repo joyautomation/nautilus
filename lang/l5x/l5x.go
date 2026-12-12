@@ -167,14 +167,16 @@ func (d *DataType) User() bool { return d.Class == "User" || d.Class == "" }
 // Targets it at a BitNumber. Rendering the authored type back means
 // dropping the hosts and treating the BIT members as BOOL — see Types.
 type Member struct {
-	Name        string
-	DataType    string
-	Dimension   int // 0 = scalar, n = ARRAY [0..n-1]
-	Radix       string
-	Hidden      bool
-	Target      string // the host member a BIT overlays
-	BitNumber   int
-	Description string
+	Name      string
+	DataType  string
+	Dimension int // 0 = scalar, n = ARRAY [0..n-1]
+	Radix     string
+	Hidden    bool
+	// ExternalAccess is "Read/Write" (the default), "Read Only" or "None".
+	ExternalAccess string
+	Target         string // the host member a BIT overlays
+	BitNumber      int
+	Description    string
 }
 
 // AddOnInstruction is one <AddOnInstructionDefinition>. The reader carries
@@ -183,6 +185,8 @@ type Member struct {
 type AddOnInstruction struct {
 	Name        string
 	Revision    string
+	Vendor      string
+	Class       string
 	Description string
 	Parameters  []Parameter
 	LocalTags   []*Tag
@@ -194,14 +198,18 @@ type AddOnInstruction struct {
 
 // Parameter is one AOI parameter.
 type Parameter struct {
-	Name        string
-	DataType    string
-	Dimension   int
-	Usage       string // "Input" | "Output" | "InOut"
-	TagType     string // "Base" | "Alias" (an alias of a local tag)
-	Required    bool
-	Visible     bool
-	Description string
+	Name      string
+	DataType  string
+	Dimension int
+	Usage     string // "Input" | "Output" | "InOut"
+	TagType   string // "Base" | "Alias" (an alias of a local tag)
+	Required  bool
+	Visible   bool
+	Radix     string
+	// ExternalAccess is "Read/Write", "Read Only" or "None" ("" when the
+	// export does not state it).
+	ExternalAccess string
+	Description    string
 	// Default is the parameter's <DefaultData Format="Decorated"> as
 	// parseDecorated gives it (nil when the export carries none). A new
 	// instance starts at it, so an instance whose stored value differs
@@ -515,13 +523,14 @@ func parseDataType(dec *xml.Decoder, se xml.StartElement) (*DataType, error) {
 					return skip(dec)
 				}
 				m := Member{
-					Name:      attr(se, "Name"),
-					DataType:  attr(se, "DataType"),
-					Dimension: atoi(attr(se, "Dimension")),
-					Radix:     attr(se, "Radix"),
-					Hidden:    attr(se, "Hidden") == "true",
-					Target:    attr(se, "Target"),
-					BitNumber: atoi(attr(se, "BitNumber")),
+					Name:           attr(se, "Name"),
+					DataType:       attr(se, "DataType"),
+					Dimension:      atoi(attr(se, "Dimension")),
+					Radix:          attr(se, "Radix"),
+					Hidden:         attr(se, "Hidden") == "true",
+					ExternalAccess: attr(se, "ExternalAccess"),
+					Target:         attr(se, "Target"),
+					BitNumber:      atoi(attr(se, "BitNumber")),
 				}
 				err := walk(dec, func(se xml.StartElement) error {
 					if se.Name.Local != "Description" {
@@ -545,6 +554,8 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 	aoi := &AddOnInstruction{
 		Name:     attr(se, "Name"),
 		Revision: attr(se, "Revision"),
+		Vendor:   attr(se, "Vendor"),
+		Class:    attr(se, "Class"),
 
 		ExecutePrescan:       attr(se, "ExecutePrescan") == "true",
 		ExecutePostscan:      attr(se, "ExecutePostscan") == "true",
@@ -562,13 +573,15 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 					return skip(dec)
 				}
 				p := Parameter{
-					Name:      attr(se, "Name"),
-					DataType:  attr(se, "DataType"),
-					Dimension: paramDim(se),
-					Usage:     attr(se, "Usage"),
-					TagType:   attr(se, "TagType"),
-					Required:  attr(se, "Required") == "true",
-					Visible:   attr(se, "Visible") == "true",
+					Name:           attr(se, "Name"),
+					DataType:       attr(se, "DataType"),
+					Dimension:      paramDim(se),
+					Usage:          attr(se, "Usage"),
+					TagType:        attr(se, "TagType"),
+					Required:       attr(se, "Required") == "true",
+					Visible:        attr(se, "Visible") == "true",
+					Radix:          attr(se, "Radix"),
+					ExternalAccess: attr(se, "ExternalAccess"),
 				}
 				err := walk(dec, func(se xml.StartElement) error {
 					switch se.Name.Local {
