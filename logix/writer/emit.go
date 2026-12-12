@@ -469,8 +469,12 @@ func l5kZero(dt string) string {
 
 // l5kReal is the exporter's float spelling: 8 decimals and a three-digit
 // signed exponent (8.50000000e+001).
-func l5kReal(f float64) string {
-	s := strconv.FormatFloat(f, 'e', 8, 64)
+func l5kReal(f float64) string { return expReal(f, 8) }
+
+// expReal is l5kReal at a digit count: Studio writes 8 decimals for a REAL
+// and 16 for an LREAL, so an LREAL keeps its precision.
+func expReal(f float64, digits int) string {
+	s := strconv.FormatFloat(f, 'e', digits, 64)
 	i := strings.LastIndexAny(s, "+-")
 	exp := s[i+1:]
 	for len(exp) < 3 {
@@ -1081,6 +1085,9 @@ func spellInRadix(dt, radix, v string) string {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
 			return v
+		}
+		if strings.EqualFold(dt, "LREAL") {
+			return expReal(f, 16)
 		}
 		return l5kReal(f)
 	}
