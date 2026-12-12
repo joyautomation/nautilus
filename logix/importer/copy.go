@@ -67,6 +67,11 @@ func (rt *routine) copyInstr(in *l5x.Instr) (string, *refusal) {
 	if bad != nil {
 		return "", bad
 	}
+	// A length from a member through the members after it, between two
+	// structures whose memory lines up: member by member (copyrange.go).
+	if n != 1 && src.array == "" && dst.array == "" && strings.EqualFold(src.elem, dst.elem) && strings.Contains(src.arg, ".") && strings.Contains(dst.arg, ".") {
+		return rt.rangeCopy(m, in, src, dst, n)
+	}
 	if !strings.EqualFold(src.elem, dst.elem) {
 		return "", refuse(m, "a copy from %s to %s reinterprets bytes; nautilus copies like for like", src.elem, dst.elem)
 	}

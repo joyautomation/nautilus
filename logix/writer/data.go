@@ -190,6 +190,7 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 	}
 	var out []string
 	runs := copyRuns(as)
+	ranges := rangeRuns(as)
 	for i := 0; i < len(as); i++ {
 		a := as[i]
 		// A whole array or structure, or a run the import marked
@@ -201,6 +202,15 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 				return nil, false
 			}
 			out = append(out, text)
+			continue
+		}
+		if rr, ok := ranges[i]; ok {
+			text, ok := c.rangeText(as, i, rr)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, text)
+			i = rr.end
 			continue
 		}
 		if a.Pragma("logix SIZE") {

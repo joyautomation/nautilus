@@ -305,7 +305,11 @@ func (c *rungCtx) ref(ref string) (string, bool) {
 		c.lw.diag(ruleMember, c.r.Line, c.r.Name, "%s: %s has no %s member the Logix %s carries; the readable members are %s", ref, v.Type, member, st, membersOf(st))
 		return "", false
 	}
-	if u, ok := c.lw.types[strings.ToLower(typ)]; ok && u != nil {
+	utyp := typ
+	if strings.HasPrefix(typ, "ARRAY") && strings.HasPrefix(rest, "[") {
+		utyp = strings.ToUpper(strings.TrimSpace(elemType(v.Type))) // Tags[i].Member
+	}
+	if u, ok := c.lw.types[strings.ToLower(utyp)]; ok && u != nil {
 		path := strings.TrimPrefix(rest, ".")
 		if strings.HasPrefix(rest, "[") {
 			// an element of an array of structures: Tags[2].Member
