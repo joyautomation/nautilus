@@ -187,6 +187,9 @@ type AddOnInstruction struct {
 	Parameters  []Parameter
 	LocalTags   []*Tag
 	Routines    []*Routine
+	// The scan hooks the definition turns on: the controller runs the
+	// Prescan, Postscan and EnableInFalse routines only when these are set.
+	ExecutePrescan, ExecutePostscan, ExecuteEnableInFalse bool
 }
 
 // Parameter is one AOI parameter.
@@ -542,6 +545,10 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 	aoi := &AddOnInstruction{
 		Name:     attr(se, "Name"),
 		Revision: attr(se, "Revision"),
+
+		ExecutePrescan:       attr(se, "ExecutePrescan") == "true",
+		ExecutePostscan:      attr(se, "ExecutePostscan") == "true",
+		ExecuteEnableInFalse: attr(se, "ExecuteEnableInFalse") == "true",
 	}
 	err := walk(dec, func(se xml.StartElement) error {
 		switch se.Name.Local {
