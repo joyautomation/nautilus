@@ -84,17 +84,15 @@ func (c *rungCtx) setClock(e ld.Element) (string, bool) {
 		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is not declared in this program; declare it (VAR_EXTERNAL x : ARRAY [0..6] OF DINT) so the SSV can be checked", e.Inst, arr)
 		return "", false
 	}
-	{
-		if !strings.EqualFold(elemType(v.Type), "DINT") {
-			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is %s; an SSV's LocalDateTime is seven DINTs", e.Inst, arr, v.Type)
-			return "", false
-		}
-		_, idx := splitRef(src)
-		k, _ := strconv.Atoi(strings.Trim(idx, "[]"))
-		if n := arrayLen(v.Type); arrayLo(v.Type) != 0 || n < k+7 {
-			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s[%d..%d] is not inside %s (an array of %d from 0); the SSV reads seven DINTs from %s", e.Inst, arr, k, k+6, v.Type, n, src)
-			return "", false
-		}
+	if !strings.EqualFold(elemType(v.Type), "DINT") {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is %s; an SSV's LocalDateTime is seven DINTs", e.Inst, arr, v.Type)
+		return "", false
+	}
+	_, idx := splitRef(src)
+	k, _ := strconv.Atoi(strings.Trim(idx, "[]"))
+	if n := arrayLen(v.Type); arrayLo(v.Type) != 0 || n < k+7 {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s[%d..%d] is not inside %s (an array of %d from 0); the SSV reads seven DINTs from %s", e.Inst, arr, k, k+6, v.Type, n, src)
+		return "", false
 	}
 	if v, declared := c.lw.vars[strings.ToLower(e.Inst)]; !declared || !strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {
 		return "", false

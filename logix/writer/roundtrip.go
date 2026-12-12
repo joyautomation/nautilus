@@ -283,16 +283,6 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			if g.Kind != "contact" || g.Ref != c.logixRef(e.Ref) || g.Neg != e.Neg {
 				c.problemf(r.Name, "element %+v, want contact %q neg=%v", g, c.logixRef(e.Ref), e.Neg)
 			}
-		case "coil":
-			// A coil ahead of a block: its output instruction in series.
-			g, ok := c.next(r)
-			if !ok {
-				return
-			}
-			want := map[string]string{"": "OTE", "S": "OTL", "R": "OTU"}[e.Mode]
-			if g.Kind != "fn" || g.Fn != want || g.Args != c.logixRef(e.Ref) {
-				c.problemf(r.Name, "element %+v, want %s(%s)", g, want, c.logixRef(e.Ref))
-			}
 		case "fn":
 			g, ok := c.next(r)
 			if !ok {

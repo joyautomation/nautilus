@@ -59,6 +59,7 @@ const (
 	ruleFn             = "logix/fn"              // a function contact that is not a compare
 	ruleOperand        = "logix/operand"         // a compare operand that is an expression
 	ruleCoilEdge       = "logix/coil-edge"       // ( P X ) / ( N X )
+	ruleCoilPosition   = "logix/coil-position"   // a coil ahead of another element
 	ruleMember         = "logix/member"          // an accessor into a type with no Logix shape
 	ruleST             = "logix/st"              // an ST statement or function with no Logix form
 	ruleDataOp         = "logix/data-op"         // an assignment with no Logix data instruction or expression
@@ -97,6 +98,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleFn, "function contacts are the compares GT GE LT LE EQ NE, and FIRST_SCAN() (S:FS)"},
 	{ruleOperand, "a compare operand must be a reference, a literal, or an expression Logix can spell (CMP)"},
 	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) must be its rung's only coil"},
+	{ruleCoilPosition, "coils must sit at the rung's right end (a coil ahead of a block is not nautilus LD)"},
 	{ruleMember, "member access is only into timer, counter and user-block instances and declared STRUCT types"},
 	{ruleST, "ST: RETURN, CONTINUE, MIN/MAX/LIMIT/SEL/MUX, ATAN2 and user calls have no Logix form; strings only as CONCAT, DINT_TO_STRING, STRING_TO_DINT/INT/REAL as the whole right-hand side, LEN and compares (#1842)"},
 	{StringUnmeasuredRule, "a warning: a string instruction's behaviour at an edge (text that is not a number, a result longer than the destination) is not measured on a controller (#1842)"},
