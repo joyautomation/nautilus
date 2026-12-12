@@ -234,7 +234,7 @@
 		{ label: '( )', title: 'output coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', index }) },
 		{ label: '(S)', title: 'set (latch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'S', index }) },
 		{ label: '(R)', title: 'reset (unlatch) coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'R', index }) },
-		{ label: '(↵)', title: 'RETURN: when the rung is true, ends this program's (or block's) logic for the scan; later rungs do not run and their outputs keep their last values. Keep it the rung\'s last coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'RETURN', index }) }
+		{ label: '(↵)', title: 'RETURN: when the rung is true, ends the rest of this program or block for the scan; later rungs do not run and their outputs keep their last values. Keep it the rung\'s last coil', accept: 'coil', op: (rung, _s, index) => ({ type: 'insert', rung, kind: 'coil', mode: 'RETURN', index }) }
 	];
 
 	function paletteClick(item: PalItem) {
