@@ -117,3 +117,49 @@ func TestSetClockWriterRefusals(t *testing.T) {
 		t.Errorf("control: %v %v", err, diags)
 	}
 }
+
+// A leg that ends the rung and does something is a rung of its own; it used
+// to vanish, with no note (#1859). An SSV leg imports and writes back as its
+// own SSV rung; an instruction with no form refuses the rung.
+func TestLastBranchLegIsNeverDropped(t *testing.T) {
+	tags := []string{"v:DINT[7]", "a:BOOL", "b:BOOL", "c:BOOL"}
+	for _, r := range []string{
+		"XIC(a)[SSV(WallClockTime,,LocalDateTime,v[0]),OTE(b)];",
+		"[XIC(a)SSV(WallClockTime,,LocalDateTime,v[0]),XIC(b)OTE(c)];",
+	} {
+		p := mustImport(t, miniL5X(tags, r))
+		if src := string(p.Files["Main.ld"]); !strings.Contains(src, "SET_CLOCK(") {
+			t.Errorf("%s: the SSV leg was dropped:\n%s", r, src)
+		}
+		if len(p.Notes) != 0 {
+			t.Errorf("%s: notes %v", r, p.Notes)
+		}
+	}
+	for _, r := range []string{
+		"XIC(a)[GSV(WallClockTime,,LocalDateTime,v[0]),OTE(b)];",
+		"XIC(a)[FOO(a),OTE(b)];",
+	} {
+		p := mustImport(t, miniL5X(tags, r))
+		if len(p.Notes) == 0 || strings.Contains(string(p.Files["Main.ld"]), "( b )") {
+			t.Errorf("%s: want the rung refused, got notes %v\n%s", r, p.Notes, p.Files["Main.ld"])
+		}
+	}
+}
+
+// The fold needs DINT elements, and each pin once.
+func TestSetClockWriterNeedsDintAndOnePerPin(t *testing.T) {
+	good := "YEAR := x[0], MONTH := x[1], DAY := x[2], HOUR := x[3], MINUTE := x[4], SECOND := x[5], MICROSECOND := x[6]"
+	prog := func(typ, call string) string {
+		return "PROGRAM Main\nVAR_EXTERNAL\n  x : ARRAY [0..6] OF " + typ + ";\nEND_VAR\nVAR\n  sc : SET_CLOCK;\nEND_VAR\nLD\nRUNG r0\n" + call + "\nEND_LD\nEND_PROGRAM\n"
+	}
+	for _, typ := range []string{"INT", "REAL", "LINT"} {
+		_, diags, err := writer.Write(prog(typ, "sc:SET_CLOCK("+good+")"), writer.Options{Controller: "Mini"})
+		if err == nil && !strings.Contains(fmt.Sprint(diags), "seven DINTs") {
+			t.Errorf("%s array: want a refusal, got %v", typ, diags)
+		}
+	}
+	_, diags, err := writer.Write(prog("DINT", "sc:SET_CLOCK("+good+", DAY := x[2])"), writer.Options{Controller: "Mini"})
+	if err == nil && !strings.Contains(fmt.Sprint(diags), "bound twice") {
+		t.Errorf("duplicate pin: got %v", diags)
+	}
+}

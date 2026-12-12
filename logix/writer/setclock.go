@@ -45,6 +45,9 @@ func setClockSource(args string) (src, why string) {
 		if !known {
 			return "", "pin " + pin + " has no SSV equivalent"
 		}
+		if _, dup := vals[up]; dup {
+			return "", "pin " + pin + " is bound twice"
+		}
 		vals[up] = strings.Join(strings.Fields(val), "")
 	}
 	var arr string
@@ -73,6 +76,11 @@ func (c *rungCtx) setClock(e ld.Element) (string, bool) {
 	src, why := setClockSource(e.Args)
 	if why != "" {
 		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s", e.Inst, why)
+		return "", false
+	}
+	arr, _ := splitRef(src)
+	if v, declared := c.lw.vars[strings.ToLower(arr)]; declared && !strings.EqualFold(elemType(v.Type), "DINT") {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is %s; an SSV's LocalDateTime is seven DINTs", e.Inst, arr, v.Type)
 		return "", false
 	}
 	if v, declared := c.lw.vars[strings.ToLower(e.Inst)]; !declared || !strings.EqualFold(strings.TrimSpace(v.Type), setClockType) {

@@ -591,11 +591,12 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 						}
 						out = append(out, legOut...)
 						condLegs = append(condLegs, leg[:k])
-					} else if last && rt.legActs(leg) {
+					} else if last && !rt.legPassive(leg) {
 						// The branch ends the rung, so nothing reads its
 						// condition after it; a leg that does something
-						// (a timer, a message, a data box) is a rung of its
-						// own, in its place. It used to be dropped.
+						// (a timer, a message, a data box, an SSV) is a rung of
+						// its own, in its place; one nautilus has no form for
+						// refuses the rung there. It used to be dropped.
 						legOut, err := rt.split(leg, parts)
 						if err != nil {
 							return nil, err
@@ -1803,18 +1804,20 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 	return outLegs, hoisted, nil
 }
 
-// legActs reports whether a leg does something a rung of its own carries:
-// a block (timer, counter, message), a data box, a copy, an Add-On
-// Instruction. A one-shot, an AFI or a NOP leaves it a condition, as before.
-func (rt *routine) legActs(leg []l5x.Term) bool {
-	acts := false
+// legPassive reports whether a leg with no coil only tests: contacts,
+// compares, a LIMIT, a one-shot, an AFI or a NOP. Anything else in it does
+// something, or is something nautilus has no form for, and a leg ending the
+// rung must then be imported (or refuse the rung) rather than be dropped.
+func (rt *routine) legPassive(leg []l5x.Term) bool {
+	passive := true
 	walkTerms(leg, func(in *l5x.Instr) {
-		m := strings.ToUpper(in.Mnemonic)
-		if blockInstr[m] || assignInstr[m] || m == "COP" || m == "CPS" || rt.im.aois[strings.ToLower(in.Mnemonic)] != nil {
-			acts = true
+		switch m := strings.ToUpper(in.Mnemonic); {
+		case m == "XIC", m == "XIO", m == "ONS", m == "OSR", m == "OSF", m == "NOP", m == "AFI", m == "LIMIT", compareFn[m] != "":
+		default:
+			passive = false
 		}
 	})
-	return acts
+	return passive
 }
 
 // firstCoil is the index of the first coil in a leg, or -1.
