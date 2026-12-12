@@ -175,6 +175,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.declareUnnamed()
 	lw.checkControllerScoped()
 	lw.checkHardware()
+	lw.checkConstantWritesST(prog)
 	w := &stWriter{lw: lw}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines

@@ -1,0 +1,147 @@
+package writer
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/ld"
+	"github.com/joyautomation/nautilus/lang/st"
+)
+
+// ruleConstantWrite: logic writes a tag the declaration gives Constant.
+// Studio refuses it on verify, so it is refused here first, by line.
+const ruleConstantWrite = "logix/constant-write"
+
+// constantNames are the program's Constant tags, lower-cased.
+func (lw *lowered) constantNames() map[string]bool {
+	out := map[string]bool{}
+	for _, ts := range [][]tagDef{lw.ctrlTags, lw.progTags} {
+		for _, t := range ts {
+			if t.Constant {
+				out[strings.ToLower(t.Name)] = true
+			}
+		}
+	}
+	return out
+}
+
+func (lw *lowered) constWrite(name string, line int, rung, how string) {
+	lw.diag(ruleConstantWrite, line, rung, "%s is Constant (@logix constant: true) and %s writes it; Studio refuses a write to a Constant tag on verify, so drop constant or write another tag", name, how)
+}
+
+// checkConstantWritesST refuses an assignment, an output binding or a loop
+// variable that names a Constant tag. A tag passed to a VAR_IN_OUT is not
+// followed (Studio's verify still catches it).
+func (lw *lowered) checkConstantWritesST(prog *st.Program) {
+	cn := lw.constantNames()
+	if len(cn) == 0 {
+		return
+	}
+	var root func(e st.Expression) string
+	root = func(e st.Expression) string {
+		switch v := e.(type) {
+		case *st.IdentExpr:
+			return v.Name
+		case *st.MemberExpr:
+			return root(v.Object)
+		case *st.IndexExpr:
+			return root(v.Array)
+		}
+		return ""
+	}
+	var calls func(e st.Expression)
+	calls = func(e st.Expression) {
+		if c, ok := e.(*st.CallExpr); ok {
+			for _, b := range c.OutputBindings {
+				if n := root(b.Target); n != "" && cn[strings.ToLower(n)] {
+					lw.constWrite(n, b.Pos.Line, "", "an output binding")
+				}
+			}
+		}
+	}
+	var walk func(ss []st.Statement)
+	walk = func(ss []st.Statement) {
+		for _, s := range ss {
+			switch v := s.(type) {
+			case *st.AssignStmt:
+				n := v.Target
+				if v.TargetExpr != nil {
+					n = root(v.TargetExpr)
+				}
+				if cn[strings.ToLower(n)] {
+					lw.constWrite(n, v.Pos.Line, "", "an assignment")
+				}
+				calls(v.Value)
+			case *st.IfStmt:
+				walk(v.Then)
+				for _, e := range v.ElsIfs {
+					walk(e.Body)
+				}
+				walk(v.Else)
+			case *st.CaseStmt:
+				for _, c := range v.Cases {
+					walk(c.Body)
+				}
+				walk(v.Else)
+			case *st.ForStmt:
+				if cn[strings.ToLower(v.Variable)] {
+					lw.constWrite(v.Variable, v.Pos.Line, "", "a FOR loop")
+				}
+				walk(v.Body)
+			case *st.WhileStmt:
+				walk(v.Body)
+			case *st.RepeatStmt:
+				walk(v.Body)
+			case *st.CallStmt:
+				calls(v.Call)
+			}
+		}
+	}
+	walk(prog.Statements)
+}
+
+var (
+	ldAssignRe = regexp.MustCompile(`(?:^|;)\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]))*\s*:=`)
+	ldOutRe    = regexp.MustCompile(`=>\s*([A-Za-z_][A-Za-z0-9_]*)`)
+)
+
+// checkConstantWritesLD is the same for a ladder program: a coil, an
+// assignment element, an output binding of a block call.
+func (lw *lowered) checkConstantWritesLD(m *ld.Model) {
+	cn := lw.constantNames()
+	if len(cn) == 0 {
+		return
+	}
+	var walk func(r ld.Rung, es []ld.Element)
+	walk = func(r ld.Rung, es []ld.Element) {
+		for _, e := range es {
+			var names []string
+			switch e.Kind {
+			case "coil":
+				names = append(names, e.Ref)
+			case "assign":
+				for _, m := range ldAssignRe.FindAllStringSubmatch(e.Text, -1) {
+					names = append(names, m[1])
+				}
+			}
+			for _, m := range ldOutRe.FindAllStringSubmatch(e.Args+" "+e.Text, -1) {
+				names = append(names, m[1])
+			}
+			for _, n := range names {
+				if cn[strings.ToLower(n)] {
+					lw.constWrite(n, r.Line, r.Name, "a rung")
+				}
+			}
+			for _, leg := range e.Legs {
+				walk(r, leg)
+			}
+		}
+	}
+	for _, r := range m.Rungs {
+		if r.POU != "" {
+			continue
+		}
+		walk(r, r.Elements)
+		walk(r, r.Coils)
+	}
+}

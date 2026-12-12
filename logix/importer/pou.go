@@ -1051,18 +1051,33 @@ func writerSpellsRadix(r string) bool {
 	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
 }
 
-// localPragma is the pragma an Add-On Instruction's local tag needs
-// (ExternalAccess other than None, a non-default radix); "" outside a block.
+// localPragma is the pragma a local tag needs. An Add-On Instruction's local
+// (ExternalAccess other than None, a non-default radix); a program's own tag
+// (ExternalAccess other than Read/Write, a non-default radix, Constant). A
+// tag the program shares at controller scope has it in the tag file instead.
+// "" where nothing differs.
 func localPragma(sc *scope, f *found) string {
-	if sc == nil || !strings.HasPrefix(sc.owner, "AOI:") || f == nil || f.tag == nil {
+	if sc == nil || f == nil || f.tag == nil {
+		return ""
+	}
+	aoi := strings.HasPrefix(sc.owner, "AOI:")
+	if !aoi && f.ext {
 		return ""
 	}
 	var a pragma.Attrs
-	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != "None" {
+	def := "Read/Write"
+	if aoi {
+		def = "None"
+	}
+	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != def {
 		a.ExternalAccess = f.tag.ExternalAccess
 	}
 	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) && writerSpellsRadix(f.tag.Radix) {
 		a.Radix = f.tag.Radix
+	}
+	if !aoi && f.tag.Constant {
+		t := true
+		a.Constant = &t
 	}
 	return a.Text()
 }

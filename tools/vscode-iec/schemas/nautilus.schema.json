@@ -1693,6 +1693,10 @@
             "radix": {
               "enum": ["Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"],
               "description": "How Studio displays the value; never the value itself. By type: BOOL Decimal; SINT/INT/DINT Decimal, Hex, Binary, Octal, ASCII; LINT those plus Date/Time and Date/Time (ns); REAL Float, Exponential. A structure, timer or string takes none."
+            },
+            "constant": {
+              "type": "boolean",
+              "description": "A Logix Constant tag: the controller will not let logic write it, and the Logix writer refuses a program that does. Default false."
             }
           }
         },

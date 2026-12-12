@@ -534,6 +534,9 @@ type tagDef struct {
 	// ext and radixOv are the tag's carried ExternalAccess and Radix ("" is
 	// Logix's default: Read/Write, the type's usual radix).
 	ext, radixOv string
+	// Constant is the tag's Constant="true" (a @logix constant: true on a
+	// program tag, or the tag file's logix: constant).
+	Constant bool
 	// noData writes the tag without its data: an online edit's context
 	// tag (onlineTags).
 	noData bool
@@ -583,6 +586,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.declareUnnamed()
 	lw.checkControllerScoped()
 	lw.checkHardware()
+	lw.checkConstantWritesLD(m)
 	notes := lw.notesByLine()
 	lw.planClocks(m.Rungs)
 	for _, r := range m.Rungs {
@@ -686,6 +690,16 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		return
 	}
 	typ := strings.TrimSpace(v.Type)
+	if !external && !lw.inAOI && v.POU == "" && lw.src != "" {
+		// A program tag's @logix pragma (ExternalAccess, Radix, Constant).
+		if pf, has := lw.pragmaAt(lw.src, v.Line); has {
+			if !lw.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant") {
+				return
+			}
+			lw.declAttrs = &pf
+			defer func() { lw.declAttrs = nil }()
+		}
+	}
 	if external && lw.blockType(strings.ToUpper(typ)) == "MESSAGE" {
 		// A global block instance (a tag holding a block, called by one
 		// program, #1661) is a controller-scoped tag of the block's
@@ -917,11 +931,12 @@ func (lw *lowered) addTag(t tagDef) {
 	}
 	if lw.declAttrs != nil {
 		t.ext, t.radixOv = lw.declAttrs.ExternalAccess, lw.declAttrs.Radix
+		t.Constant = lw.declAttrs.Constant != nil && *lw.declAttrs.Constant
 	}
 	if t.Scope == "" {
 		t.Alias, _, _ = ir.Lookup(lw.opts.Aliases, t.Name)
 		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok && lw.declAttrs == nil && !lw.inAOI {
-			t.ext, t.radixOv = a.ExternalAccess, a.Radix
+			t.ext, t.radixOv, t.Constant = a.ExternalAccess, a.Radix, a.Constant
 		}
 		lw.ctrlTags = append(lw.ctrlTags, t)
 	} else {
@@ -1211,4 +1226,5 @@ func (lw *lowered) blockSourceExists(name string) bool {
 type TagAttrs struct {
 	ExternalAccess string // "Read/Write" (default), "Read Only", "None"
 	Radix          string // display radix; "" is the type's usual one
+	Constant       bool   // Constant="true": logic may not write the tag
 }

@@ -197,7 +197,7 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 
 	// Controller tags: the generated tag file, with roles refined by what
 	// the imported logic writes.
-	tags, err := l5x.Tags(f, l5x.TagsOptions{Scope: "", KnownTypes: im.types})
+	tags, err := l5x.Tags(f, l5x.TagsOptions{Scope: "", KnownTypes: im.types, Constants: true})
 	if err != nil {
 		return nil, err
 	}
@@ -862,6 +862,9 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 				}
 				if a.Radix != "" {
 					parts = append(parts, "radix: "+yamlQuote(a.Radix))
+				}
+				if a.Constant {
+					parts = append(parts, "constant: true")
 				}
 				fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
 			}
