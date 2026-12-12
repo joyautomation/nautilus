@@ -182,23 +182,30 @@ func isAttrPragma(body string) bool {
 	return !olderMarkers[strings.ToUpper(first)]
 }
 
-// keyNames is every key the parser takes, for its messages: the keys
-// each declaration kind accepts (allowedKeys) plus constant, which no
-// consumer reads until PR2.
-var keyNames = func() []string {
-	var out []string
-	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "constant", "revision", "vendor", "class"} {
-		out = append(out, k)
-	}
-	return out
-}()
-
 var allowedKeys = map[string][]string{
 	"fb":     {"revision", "vendor", "class"},
 	"member": {"external-access", "radix", "hidden"},
 	"param":  {"external-access", "radix", "required", "visible"},
 	"local":  {"external-access", "radix"},
 }
+
+// keyNames is every key the parser takes, for its messages: the union of
+// what each declaration kind accepts (allowedKeys), plus constant, which no
+// consumer reads until the program-scope work. Sorted, derived, never typed.
+var keyNames = func() []string {
+	seen := map[string]bool{"constant": true}
+	for _, ks := range allowedKeys {
+		for _, k := range ks {
+			seen[k] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}()
 
 var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local"}
 
