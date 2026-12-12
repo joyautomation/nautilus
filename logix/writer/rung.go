@@ -158,7 +158,11 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, texts...)
 			}
 		case "coil":
-			// Unreachable: lang/ld keeps coils in Rung.Coils.
+			// nautilus LD keeps coils at the rung's right end (lang/ld
+			// refuses the rest); a coil here would otherwise vanish from
+			// the written rung. The editor download and the online session
+			// do not run the pre-write check, so this is their guard.
+			c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) ahead of other elements: coils must sit at the rung's right end", strings.TrimSpace(e.Mode+" "+e.Ref))
 		}
 	}
 	return join(parts, top)
