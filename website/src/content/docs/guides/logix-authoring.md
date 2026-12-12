@@ -378,15 +378,22 @@ END_TYPE
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
-| `revision` | `FUNCTION_BLOCK` | text | `1.0` | the Add-On Instruction's revision |
+| `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
+| `no-vendor` | `FUNCTION_BLOCK` | `true` | not stated | the definition has no Vendor attribute at all (an upload without one) |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
 
 `naut logix import` writes the pragma wherever the upload is not at the
-default, and `naut logix diff` reads a lost one as CHANGED. On any other target
+default, and `naut logix diff` reads a lost or changed one as CHANGED, a radix included. On any other target
 and in the runtime it is a comment. A bad key or value, a blank line between
-the pragma and its declaration, or a pragma beside `a, b : INT;` is an error
-on every `naut check`, naming the line.
+the pragma and its declaration, a pragma beside `a, b : INT;` or beside a line
+with two declarations, two pragmas for one declaration, a mistyped key
+(`Radix:`, `external_access:`), and a pragma on a declaration the Logix writer
+does not read yet (a program's own `VAR`, a `VAR_EXTERNAL`) are errors on every
+`naut check`, naming the line. A pragma binds to the declaration on its own
+line, or, written alone, to the line directly below; code on both sides of it
+is an error. The radix `ASCII` and `Date/Time` are refused on a block local or
+parameter (nautilus does not write a value in them yet).
 
 ## I/O: tag aliases
 

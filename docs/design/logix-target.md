@@ -313,14 +313,19 @@ END_VAR
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
-| `revision` | `FUNCTION_BLOCK` | text | `1.0` | the Add-On Instruction's revision |
+| `revision` | `FUNCTION_BLOCK` | `major.minor` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
+| `no-vendor` | `FUNCTION_BLOCK` | `true` | not stated | the upload had no Vendor attribute; none is written |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
 
 Binding is strict. A pragma binds to the declaration on its own line when
 code comes before it, else to the line directly below. A blank line between
-them, a line that is not a declaration, and a declaration of several names
-(`a, b : INT;`) are errors with the pragma's line: nothing is guessed. A bad
+them, a line that is not a declaration, a declaration of several names
+(`a, b : INT;`) or a line with two declarations, code on both sides of the
+pragma, two pragmas for one declaration, a mistyped key and a pragma on a
+declaration no consumer reads yet (a program's own `VAR`, `VAR_EXTERNAL`; until
+PR2 of #1864's series) are errors with the pragma's line: nothing is guessed.
+A lost or changed attribute, a radix included, is CHANGED in `naut logix diff`. A bad
 key or value is an error on every `naut check`, not only with `--target logix`.
 A key that does not fit the declaration (`required` on a UDT member) or a
 radix the type cannot show is a `logix/pragma` error from the writer.
