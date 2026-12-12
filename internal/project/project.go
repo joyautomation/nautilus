@@ -402,6 +402,9 @@ func (t *LogixTarget) DownloadsAllowed() (bool, error) {
 type LogixScoped struct {
 	Name string `yaml:"name"`
 	Desc string `yaml:"desc"`
+	// Logix is the tag's ExternalAccess (a block instance has no radix): the
+	// tag file does not carry a tag a program declares, so it rides here.
+	Logix *LogixTagConfig `yaml:"logix"`
 }
 
 // LogixMessage is one target.logix.messages entry: MessageParameters
@@ -1196,6 +1199,10 @@ type TagConfig struct {
 	// owns, such as run hours or a start count. Needs a retain: section.
 	// An input or an output cannot be retained.
 	Retain bool `yaml:"retain"`
+	// Logix is what a Logix tag has that the language does not: the Logix
+	// writer emits it, nothing else reads it. Unset is Logix's own default
+	// (Read/Write, the type's usual radix).
+	Logix *LogixTagConfig `yaml:"logix"`
 	// Min and Max bound what an external write may set on a setpoint (an
 	// HMI, the API, Sparkplug, OPC UA): a value outside is refused. A
 	// program's own writes are never refused. A setpoint only; its init
@@ -1206,6 +1213,99 @@ type TagConfig struct {
 	// instance makes the tag an instance of a wired type (composeWiring):
 	// its members' kinds. Not a manifest key; a tags: row cannot set it.
 	instance *runtime.InstanceDef `yaml:"-"`
+}
+
+// LogixTagConfig is a tag's Logix-only attributes (tags: and tag files).
+type LogixTagConfig struct {
+	// ExternalAccess is "Read/Write", "Read Only" or "None": what an HMI or
+	// another controller may do with the tag on the Logix controller.
+	ExternalAccess string `yaml:"external-access"`
+	// Radix is the display radix Studio shows (Decimal, Hex, Binary, Octal,
+	// ASCII, ...), never the value.
+	Radix string `yaml:"radix"`
+}
+
+// check refuses a value Logix has no such setting for, or one the tag's
+// type cannot take. src is where the tag was declared (a tag file or the
+// manifest), so the error names the file to edit.
+func (l *LogixTagConfig) check(t TagConfig, src string) error {
+	if l == nil {
+		return nil
+	}
+	switch l.ExternalAccess {
+	case "", "Read/Write", "Read Only", "None":
+	default:
+		return fmt.Errorf("%s: tag %s: logix.external-access %q: use Read/Write, Read Only or None", src, t.Name, l.ExternalAccess)
+	}
+	if l.Radix == "" {
+		return nil
+	}
+	if t.Type == "" && t.Init == nil {
+		// Nothing says what the tag is, so nothing can be checked against it.
+		return nil
+	}
+	ok := logixRadixes(t)
+	if len(ok) == 0 {
+		return fmt.Errorf("%s: tag %s: logix.radix is for a number tag (BOOL, SINT, INT, DINT, LINT, REAL or an array of one); a %s tag has no display radix: remove it", src, t.Name, logixTypeName(t))
+	}
+	for _, r := range ok {
+		if l.Radix == r {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: tag %s: logix.radix %q: a %s tag takes %s", src, t.Name, l.Radix, logixTypeName(t), strings.Join(ok, ", "))
+}
+
+// logixElemType is the scalar type a tag's value has, upper case: its type:
+// (an array's element type), else the type its init implies. "" when it is
+// not a plain scalar (a structure, a block instance, text) or unknown.
+func logixElemType(t TagConfig) string {
+	ty := strings.ToUpper(strings.TrimSpace(t.Type))
+	if i := strings.LastIndex(ty, " OF "); i >= 0 && strings.HasPrefix(ty, "ARRAY") {
+		ty = strings.TrimSpace(ty[i+4:])
+	}
+	if ty == "" {
+		var v any = t.Init
+		if l, isList := v.([]any); isList && len(l) > 0 {
+			v = l[0]
+		}
+		switch v.(type) {
+		case bool:
+			return "BOOL"
+		case float32, float64:
+			return "REAL"
+		case int, int64, uint64:
+			return "DINT"
+		}
+		return ""
+	}
+	return ty
+}
+
+func logixTypeName(t TagConfig) string {
+	if ty := logixElemType(t); ty != "" {
+		return ty
+	}
+	if t.Type != "" {
+		return t.Type
+	}
+	return "this"
+}
+
+// logixRadixes are the radixes Logix lets a tag of this type show: none for
+// a structure, timer, string or alias of one.
+func logixRadixes(t TagConfig) []string {
+	switch logixElemType(t) {
+	case "BOOL", "SINT", "INT", "DINT", "USINT", "UINT", "UDINT":
+		// BOOL too: an export can carry a radix on one, and the import must
+		// never write a tag file its own loader refuses.
+		return []string{"Decimal", "Hex", "Binary", "Octal", "ASCII"}
+	case "LINT", "ULINT":
+		return []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Date/Time", "Date/Time (ns)"}
+	case "REAL", "LREAL":
+		return []string{"Float", "Exponential"}
+	}
+	return nil
 }
 
 // MetaConfig is HMI documentation for a tag, kept separate from the tag's
@@ -1968,6 +2068,13 @@ func HMIBuildHint(hmiDir string) string {
 // or stops applying, with no diff to show for it. The remedies stay legible —
 // fix the generator, or narrow its scope so the tag is never generated.
 func composeTags(fsys fs.FS, m *Manifest, manifestName string) error {
+	if m.Target != nil && m.Target.Logix != nil {
+		for _, cs := range m.Target.Logix.ControllerScoped {
+			if err := cs.Logix.check(TagConfig{Name: cs.Name, Type: "BLOCK"}, manifestName+" target.logix.controller-scoped"); err != nil {
+				return err
+			}
+		}
+	}
 	// Keyed by ir.NameKey: tag names are IEC identifiers, so Level and
 	// LEVEL are one tag declared twice (#197).
 	type decl struct{ name, src string }
@@ -1979,6 +2086,9 @@ func composeTags(fsys fs.FS, m *Manifest, manifestName string) error {
 			// wording; skipping it here keeps one message per problem.
 			if t.Name == "" {
 				continue
+			}
+			if err := t.Logix.check(t, src); err != nil {
+				return err
 			}
 			if ir.IsSystemFunction(t.Name) {
 				return fmt.Errorf("tag %q (%s) has the name of a nautilus system function (%s()): rename the tag", t.Name, src, ir.NameKey(t.Name))

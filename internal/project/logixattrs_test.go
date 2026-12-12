@@ -1,0 +1,70 @@
+package project
+
+import (
+	"strings"
+	"testing"
+)
+
+// A tag's logix: key is checked against the tag's type, and a bad value is
+// reported against the file that holds it.
+func TestLogixTagAttrsAreCheckedAgainstTheType(t *testing.T) {
+	for _, tc := range []struct {
+		what, tag string
+		wantErr   string // "" loads cleanly
+	}{
+		{"hex on a DINT", `{ name: M, role: input, type: DINT, logix: { radix: "Hex" } }`, ""},
+		{"exponential on an inferred REAL", `{ name: L, role: input, init: 1.5, logix: { radix: "Exponential" } }`, ""},
+		{"binary on an array of DINT", `{ name: B, role: input, type: "ARRAY [0..1] OF DINT", init: [1], logix: { radix: "Binary" } }`, ""},
+		{"date/time (ns) on a LINT", `{ name: D, role: input, type: LINT, logix: { radix: "Date/Time (ns)" } }`, ""},
+		{"read only on a timer", `{ name: T, role: state, type: TON, logix: { external-access: "Read Only" } }`, ""},
+		{"hex on a REAL", `{ name: L, role: input, type: REAL, logix: { radix: "Hex" } }`, "takes Float, Exponential"},
+		{"float on a DINT", `{ name: M, role: input, type: DINT, logix: { radix: "Float" } }`, "takes Decimal, Hex"},
+		{"date/time on a DINT", `{ name: M, role: input, type: DINT, logix: { radix: "Date/Time" } }`, "takes Decimal, Hex"},
+		{"a radix on a structure", `{ name: P, role: output, type: Pair, logix: { radix: "Hex" } }`, "no display radix"},
+		{"a radix on a timer", `{ name: T, role: state, type: TON, logix: { radix: "Hex" } }`, "no display radix"},
+		{"a radix on a string", `{ name: S, role: input, init: "", logix: { radix: "ASCII" } }`, "no display radix"},
+		{"a bad external-access", `{ name: M, role: input, type: DINT, logix: { external-access: "Write Only" } }`, "use Read/Write, Read Only or None"},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			_, err := ReadManifest(tagProject(map[string]string{
+				"nautilus.yaml":   oneTask + "tag-files: [tags/logix.yaml]\n",
+				"tags/logix.yaml": "- " + tc.tag + "\n",
+			}), "")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("loaded cleanly; want %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error %q lacks %q", err, tc.wantErr)
+			}
+			// The file that holds the value, not the manifest.
+			if !strings.HasPrefix(err.Error(), "tags/logix.yaml:") {
+				t.Errorf("error %q does not name tags/logix.yaml", err)
+			}
+		})
+	}
+	// Date/Time (ns) is a spelling the message offers.
+	_, err := ReadManifest(tagProject(map[string]string{
+		"nautilus.yaml":   oneTask + "tag-files: [tags/logix.yaml]\n",
+		"tags/logix.yaml": "- { name: M, role: input, type: LINT, logix: { radix: \"Bogus\" } }\n",
+	}), "")
+	if err == nil || !strings.Contains(err.Error(), "Date/Time (ns)") {
+		t.Errorf("a LINT's choices omit Date/Time (ns): %v", err)
+	}
+}
+
+// A moved tag's entry under target.logix.controller-scoped carries its
+// ExternalAccess, and a bad one is refused there.
+func TestLogixControllerScopedAttrs(t *testing.T) {
+	_, err := ReadManifest(tagProject(map[string]string{
+		"nautilus.yaml": oneTask + "target:\n  logix:\n    controller: C\n    controller-scoped:\n      - { name: T1, logix: { external-access: \"Nope\" } }\n",
+	}), "")
+	if err == nil || !strings.Contains(err.Error(), "controller-scoped") {
+		t.Fatalf("a bad external-access on a controller-scoped entry loaded: %v", err)
+	}
+}

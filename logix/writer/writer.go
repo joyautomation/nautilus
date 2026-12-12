@@ -108,6 +108,10 @@ type Options struct {
 	// a Logix alias of an I/O point or another tag ("Local:1:I.Data.3").
 	Aliases map[string]string
 	Descs   map[string]string
+	// LogixAttrs are the manifest's Logix-only tag attributes by tag name
+	// (a tag's logix: key): the ExternalAccess and Radix the upload had,
+	// written back as they were. Absent is Logix's default.
+	LogixAttrs map[string]TagAttrs
 	// Tags are the manifest's tags by name, with the IEC type each one has
 	// in scope (its type:, else the type its init: implies). A program
 	// names a tag without declaring it (#177/#210); a program — ladder or
@@ -521,6 +525,9 @@ type tagDef struct {
 	// Alias makes the tag a Logix alias tag of this operand (an I/O point,
 	// another tag); it carries no data of its own.
 	Alias string
+	// ext and radixOv are the tag's carried ExternalAccess and Radix ("" is
+	// Logix's default: Read/Write, the type's usual radix).
+	ext, radixOv string
 	// noData writes the tag without its data: an online edit's context
 	// tag (onlineTags).
 	noData bool
@@ -899,6 +906,9 @@ func (lw *lowered) addTag(t tagDef) {
 	}
 	if t.Scope == "" {
 		t.Alias, _, _ = ir.Lookup(lw.opts.Aliases, t.Name)
+		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok {
+			t.ext, t.radixOv = a.ExternalAccess, a.Radix
+		}
 		lw.ctrlTags = append(lw.ctrlTags, t)
 	} else {
 		lw.progTags = append(lw.progTags, t)
@@ -1181,4 +1191,10 @@ func CheckProgram(path, src string, libs ...string) ([]Diag, error) {
 func (lw *lowered) blockSourceExists(name string) bool {
 	src, _ := lw.blockSource(name)
 	return src != ""
+}
+
+// TagAttrs are a tag's Logix-only attributes, as the manifest carries them.
+type TagAttrs struct {
+	ExternalAccess string // "Read/Write" (default), "Read Only", "None"
+	Radix          string // display radix; "" is the type's usual one
 }

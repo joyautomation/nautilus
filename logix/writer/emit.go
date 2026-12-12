@@ -204,7 +204,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		if t.Alias != "" {
 			// A Logix alias tag: the manifest's hardware binding. No data of
 			// its own; its value is the aliased operand's.
-			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="Read/Write">`, attr(t.Name), radixOrDecimal(t.DataType), attr(t.Alias))
+			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s">`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -215,7 +215,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		}
 		if t.DataType == "MESSAGE" {
 			// A READ or WRITE instance (msg.go): its parameters, no value.
-			w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">`, attr(t.Name))
+			w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="%s">`, attr(t.Name), extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -241,12 +241,27 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			// error), and the build then fails on the undefined tag.
 			radix = ""
 		}
+		// dv is the tag as its Decorated data shows it: in the carried radix
+		// (a Hex DINT reads 16#0000_00ff, as Studio exports it). The L5K data
+		// beside it stays decimal, as Studio writes it.
+		dv := t
+		if radix != "" && t.radixOv != "" {
+			radix = t.radixOv
+			dv.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
+			if t.Dim > 0 {
+				el := make([]string, t.Dim)
+				for i := range el {
+					el[i] = spellInRadix(t.DataType, radix, t.elem(i))
+				}
+				dv.Elems = el
+			}
+		}
 		dims := ""
 		if t.Dim > 0 {
 			dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
 		}
 		if t.Struct != nil {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -280,9 +295,9 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			continue
 		}
 		if radix != "" {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims, radix)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), extOf(t))
 		} else {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
 		}
 		if t.Desc != "" {
 			w(`<Description>`)
@@ -327,11 +342,11 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		case t.Dim > 0:
 			w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
 			for i := 0; i < t.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, t.elem(i))
+				w(`<Element Index="[%d]" Value="%s"/>`, i, dv.elem(i))
 			}
 			w(`</Array>`)
 		default:
-			w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(t))
+			w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(dv))
 		}
 		w(`</Data>`)
 		w(`</Tag>`)
@@ -1034,4 +1049,84 @@ func radixOrDecimal(dt string) string {
 		return r
 	}
 	return "Decimal"
+}
+
+// extOf is the tag's ExternalAccess: the one the manifest carried, else
+// Logix's default.
+func extOf(t tagDef) string {
+	if t.ext != "" {
+		return attr(t.ext)
+	}
+	return "Read/Write"
+}
+
+// orRadix is the tag's carried Radix where it has one to show, else def.
+func orRadix(t tagDef, def string) string {
+	if t.radixOv != "" {
+		return attr(t.radixOv)
+	}
+	return def
+}
+
+// spellInRadix writes a scalar's value the way Studio exports a tag shown in
+// that radix: 16#0000_00ff, 8#000_007, 2#0000_0101 (two's complement at the
+// type's width, grouped from the right), and 1.50000000e+000 for Exponential.
+// A value it cannot read, or a radix that spells like decimal, is returned
+// as it is.
+func spellInRadix(dt, radix, v string) string {
+	if v == "" {
+		return v
+	}
+	if radix == "Exponential" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return v
+		}
+		return l5kReal(f)
+	}
+	var base, group int
+	switch radix {
+	case "Hex":
+		base, group = 16, 4
+	case "Octal":
+		base, group = 8, 3
+	case "Binary":
+		base, group = 2, 4
+	default:
+		return v
+	}
+	bits := 0
+	switch strings.ToUpper(dt) {
+	case "SINT", "USINT":
+		bits = 8
+	case "INT", "UINT":
+		bits = 16
+	case "DINT", "UDINT":
+		bits = 32
+	case "LINT", "ULINT":
+		bits = 64
+	default:
+		return v
+	}
+	n, ok := parseInt(v)
+	if !ok {
+		return v
+	}
+	u := uint64(n)
+	if bits < 64 {
+		u &= 1<<uint(bits) - 1
+	}
+	digits := strconv.FormatUint(u, base)
+	per := map[int]int{16: 4, 8: 3, 2: 1}[base] // bits per digit
+	width := (bits + per - 1) / per
+	for len(digits) < width {
+		digits = "0" + digits
+	}
+	var parts []string
+	for len(digits) > group {
+		parts = append([]string{digits[len(digits)-group:]}, parts...)
+		digits = digits[:len(digits)-group]
+	}
+	parts = append([]string{digits}, parts...)
+	return fmt.Sprintf("%d#%s", base, strings.Join(parts, "_"))
 }

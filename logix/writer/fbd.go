@@ -1644,6 +1644,11 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 	}
 	wr(`<Tags Use="Context">`)
 	for _, t := range list {
+		ext, rx := w.tagAttrs(t)
+		rdx := radixOrDecimal(t.dataType)
+		if rx != "" {
+			rdx = rx
+		}
 		if online {
 			// An online edit never writes a value (logix/deploy): each
 			// tag as a name and a shape, which Studio takes for a tag it
@@ -1653,16 +1658,16 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 				dims = fmt.Sprintf(` Dimensions="%d"`, t.dim)
 			}
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
-				radix = fmt.Sprintf(` Radix="%s"`, radixOrDecimal(t.dataType))
+				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s"%s%s Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), dims, radix)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s"%s%s Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), dims, radix, ext)
 			continue
 		}
 		if t.value != "" {
-			radix := radixOrDecimal(t.dataType)
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType), radix)
+			radix := rdx
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), radix, ext)
 			wr(`<Data Format="Decorated">`)
-			wr(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, attr(t.dataType), radix, attr(t.value))
+			wr(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, attr(t.dataType), radix, attr(spellInRadix(t.dataType, radix, t.value)))
 			wr(`</Data>`)
 			wr(`</Tag>`)
 			continue
@@ -1670,13 +1675,13 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 		if t.dim > 0 {
 			radix := ""
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
-				radix = fmt.Sprintf(` Radix="%s"`, radixOrDecimal(t.dataType))
+				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType), t.dim, radix)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), t.dim, radix, ext)
 			continue
 		}
 		if t.aoi != nil {
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType))
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), ext)
 			wr(`<Data Format="Decorated">`)
 			writeAOIStructure(wr, t.dataType, t.aoi)
 			wr(`</Data>`)
@@ -1684,10 +1689,10 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			continue
 		}
 		if t.data == nil {
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write"/>`, attr(t.name), attr(t.dataType))
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), ext)
 			continue
 		}
-		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.name), attr(t.dataType))
+		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), ext)
 		if l5k, full, ok := fbdTimerData(t.dataType, t.data); ok {
 			// Studio ignores an FBD_TIMER's Decorated data without its
 			// hidden members, and a new timer starts with PRE 0 (measured
@@ -1850,6 +1855,23 @@ func (w *fbdWriter) presetScope() constScope {
 	}
 	w.cs = &cs
 	return cs
+}
+
+// tagAttrs are a context tag's carried ExternalAccess and Radix: a
+// controller-scope tag keeps what its tag file's logix: key says; Logix's own
+// default otherwise.
+func (w *fbdWriter) tagAttrs(t *fbdTag) (ext, radix string) {
+	ext = "Read/Write"
+	if t.scope != "" {
+		return ext, ""
+	}
+	if a, _, ok := ir.Lookup(w.opts.LogixAttrs, t.name); ok {
+		if a.ExternalAccess != "" {
+			ext = attr(a.ExternalAccess)
+		}
+		radix = attr(a.Radix)
+	}
+	return ext, radix
 }
 
 // typedReal strips the REAL#/LREAL# the import puts on a whole number that

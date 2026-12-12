@@ -976,12 +976,34 @@ func scalarValue(dataType, radix, raw string) any {
 		}
 	}
 	if v, ok := parseRadix(raw); ok {
+		// A negative value in Hex, Octal or Binary is its two's-complement
+		// pattern at the type's width: 16#ffff_fffe is -2 in a DINT.
+		if strings.Contains(raw, "#") {
+			if bits := signedBits(dataType); bits > 0 && bits < 64 && v >= 1<<uint(bits-1) && v < 1<<uint(bits) {
+				v -= 1 << uint(bits)
+			}
+		}
 		return v
 	}
 	if v, err := strconv.ParseFloat(raw, 64); err == nil {
 		return v
 	}
 	return raw
+}
+
+// signedBits is a signed integer type's width, 0 for any other type.
+func signedBits(dataType string) int {
+	switch strings.ToUpper(dataType) {
+	case "SINT":
+		return 8
+	case "INT":
+		return 16
+	case "DINT":
+		return 32
+	case "LINT":
+		return 64
+	}
+	return 0
 }
 
 // parseRadix reads a Logix integer literal: plain decimal, or base#digits

@@ -251,7 +251,7 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 			Controller: tgt.Controller, Processor: tgt.Processor, Revision: tgt.Revision,
 			Program: tgt.Program, Routine: tgt.Routine, Task: tgt.Task,
 			PeriodMs: period,
-			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, Tags: tags, Side: side,
+			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), Tags: tags, Side: side,
 			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
 			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
@@ -618,6 +618,27 @@ func manifestAliases(m *project.Manifest) map[string]string {
 	for _, tg := range m.Tags {
 		if tg.Alias != "" {
 			out[tg.Name] = tg.Alias
+		}
+	}
+	return out
+}
+
+// manifestLogixAttrs are the tags' logix: attributes (ExternalAccess, Radix)
+// by tag name, for writer.Options.LogixAttrs.
+func manifestLogixAttrs(m *project.Manifest) map[string]writer.TagAttrs {
+	out := map[string]writer.TagAttrs{}
+	for _, tg := range m.Tags {
+		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
+			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix}
+		}
+	}
+	// A tag a program declares is not in the tag file: its attributes ride
+	// on its controller-scoped entry.
+	if m.Target != nil && m.Target.Logix != nil {
+		for _, cs := range m.Target.Logix.ControllerScoped {
+			if l := cs.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
+				out[cs.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix}
+			}
 		}
 	}
 	return out

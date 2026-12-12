@@ -311,6 +311,46 @@ LocalDateTime,…)`, is the `LOCAL_TIME` block, both standard in every
 project. `LOCAL_TIME`'s millisecond is Logix's microsecond element divided
 by 1000, so a ladder program reads it in an ST routine.
 
+## Tag access and display: `logix:`
+
+A Logix tag has two attributes the language does not model: who may read or
+write it from outside (**External Access**) and how Studio shows its value
+(**Radix**). A tag carries them under a `logix:` key, and only the Logix
+writer reads it:
+
+```yaml
+tags:
+  - { name: Mask,   role: state, type: DINT, logix: { radix: Hex } }
+  - { name: Secret, role: state, type: BOOL, logix: { external-access: None } }
+```
+
+`external-access` is `Read/Write` (the default), `Read Only` or `None`; it
+decides whether an HMI or another controller can touch the tag, so an import
+keeps the upload's value. `radix` changes the display, never the value, and
+the type decides which are legal:
+
+| Tag type | `radix` |
+| --- | --- |
+| BOOL | `Decimal` |
+| SINT, INT, DINT | `Decimal`, `Hex`, `Binary`, `Octal`, `ASCII` |
+| LINT | the above, plus `Date/Time` and `Date/Time (ns)` |
+| REAL | `Float`, `Exponential` |
+| a structure, TIMER or COUNTER, STRING | none: a `radix` is refused |
+
+The tag's data is written in that radix too (`16#0000_00ff` for a Hex DINT,
+as Studio exports it), so the written file reads the same as the upload.
+`ASCII` and `Date/Time` change only the attribute: their data stays decimal.
+Leave the key out for Logix's own defaults (the import writes it only where
+the upload differs). A value Logix has no such setting for is an error that
+names the file holding it (`tags/logix.yaml`, say).
+
+Where it reaches today: tags at controller scope, including the controller
+tags a program runs as a block instance (a timer a program declares keeps its
+`external-access` on its `target.logix.controller-scoped` entry), their alias
+tags, and the context tags of an FBD routine. Tags declared inside a program
+(program scope) are written with Logix's defaults for now; the
+`naut logix diff` shows such a tag as changed.
+
 ## I/O: tag aliases
 
 A Logix program names a rack point through an alias tag. In nautilus that

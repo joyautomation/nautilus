@@ -937,6 +937,17 @@
                   "desc": {
                     "type": "string",
                     "description": "The Logix tag's description."
+                  },
+                  "logix": {
+                    "type": "object",
+                    "description": "The tag's Logix-only attributes. A block instance has no radix, so only external-access is read.",
+                    "additionalProperties": false,
+                    "properties": {
+                      "external-access": {
+                        "enum": ["Read/Write", "Read Only", "None"],
+                        "description": "Who may read or write the tag from outside the controller. Default Read/Write."
+                      }
+                    }
                   }
                 }
               }
@@ -1669,6 +1680,21 @@
         "retain": {
           "type": "boolean",
           "description": "Keep this tag's value across a restart in the retain store, as CODESYS VAR RETAIN does: for state the logic owns, such as run hours or a start count. Setpoints are always kept. Needs a retain: section. Not for an input or an output."
+        },
+        "logix": {
+          "type": "object",
+          "description": "Logix-only attributes of this tag; only the Logix writer reads them. Leave out for Logix's own defaults.",
+          "additionalProperties": false,
+          "properties": {
+            "external-access": {
+              "enum": ["Read/Write", "Read Only", "None"],
+              "description": "Who may read or write the tag from outside the controller (an HMI, another controller). Default Read/Write."
+            },
+            "radix": {
+              "enum": ["Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"],
+              "description": "How Studio displays the value; never the value itself. By type: BOOL Decimal; SINT/INT/DINT Decimal, Hex, Binary, Octal, ASCII; LINT those plus Date/Time and Date/Time (ns); REAL Float, Exponential. A structure, timer or string takes none."
+            }
+          }
         },
         "min": {
           "type": "number",
