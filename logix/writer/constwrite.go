@@ -29,6 +29,27 @@ func (lw *lowered) constWrite(name string, line int, rung, how string) {
 	lw.diag(ruleConstantWrite, line, rung, "%s is Constant (@logix constant: true) and %s writes it; Studio refuses a write to a Constant tag on verify, so drop constant or write another tag", name, how)
 }
 
+// constInOut refuses a Constant tag passed to a VAR_IN_OUT: the block may
+// write it, and the callee is not followed. (Whether Studio accepts a
+// Constant on an InOut is NOT MEASURED.)
+func (lw *lowered) constInOut(e st.Expression, param, inst string, line int, rung string) {
+	for {
+		switch v := e.(type) {
+		case *st.MemberExpr:
+			e = v.Object
+			continue
+		case *st.IndexExpr:
+			e = v.Array
+			continue
+		case *st.IdentExpr:
+			if lw.constantNames()[strings.ToLower(v.Name)] {
+				lw.constWrite(v.Name, line, rung, "the VAR_IN_OUT "+param+" of "+inst+" (a block may write it)")
+			}
+		}
+		return
+	}
+}
+
 // checkConstantWritesST refuses an assignment, an output binding or a loop
 // variable that names a Constant tag. A tag passed to a VAR_IN_OUT is not
 // followed (Studio's verify still catches it).
@@ -102,6 +123,7 @@ func (lw *lowered) checkConstantWritesST(prog *st.Program) {
 
 var (
 	ldAssignRe = regexp.MustCompile(`(?:^|;)\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]))*\s*:=`)
+	ldArgRe    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|$|\))`)
 	ldOutRe    = regexp.MustCompile(`=>\s*([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
@@ -122,6 +144,15 @@ func (lw *lowered) checkConstantWritesLD(m *ld.Model) {
 			case "assign":
 				for _, m := range ldAssignRe.FindAllStringSubmatch(e.Text, -1) {
 					names = append(names, m[1])
+				}
+			}
+			if e.Kind == "fb" && e.Type != "" && lw.blockSourceExists(e.Type) {
+				if a, ok := lw.resolveAOI(e.Type, r.Line); ok {
+					for _, m := range ldArgRe.FindAllStringSubmatch(e.Args, -1) {
+						if p := a.param(m[1]); p != nil && p.Usage == "InOut" && cn[strings.ToLower(m[2])] {
+							lw.constWrite(m[2], r.Line, r.Name, "the VAR_IN_OUT "+p.Name+" of "+e.Inst+" (a block may write it)")
+						}
+					}
 				}
 			}
 			for _, m := range ldOutRe.FindAllStringSubmatch(e.Args+" "+e.Text, -1) {

@@ -43,6 +43,9 @@ type Found struct {
 	Bind int // the declaration line it binds to
 	// FB is true when it binds to a FUNCTION_BLOCK line.
 	FB bool
+	// Kind is what the declaration is: "fb", "member", "param", "local" or
+	// "tag" (a program's own VAR).
+	Kind string
 	// Keys are the keys it states, in order.
 	Keys []string
 }
@@ -137,6 +140,7 @@ func Scan(src string) ([]Found, []Error) {
 			continue
 		}
 		f.Bind = bind
+		f.Kind = kind
 		if kind == "" {
 			errs = append(errs, Error{c.line, c.col, "the Logix writer does not carry @logix on this declaration (it reads it on a UDT member, a function block's line, its parameters and locals, and a program's VAR); a VAR_EXTERNAL is a controller tag: set its attributes in the tag file's logix: key; remove it"})
 			continue

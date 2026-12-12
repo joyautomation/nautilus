@@ -818,6 +818,9 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 			return
 		}
 		bound[strings.ToLower(p.Name)] = arg
+		if p.Usage == "InOut" {
+			w.lw.constInOut(na.Value, p.Name, c.Name, w.line, "")
+		}
 	}
 	operands := []string{c.Name}
 	for _, p := range a.Params {

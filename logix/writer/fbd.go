@@ -14,6 +14,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/logix/fbdmap"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // The FBD writer: a nautilus .fbd program as a Logix FBD routine. Each
@@ -206,6 +207,15 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 		w.warns = append(w.warns, d)
 		if w.opts.Warn != nil {
 			w.opts.Warn(tagged(d.Rule, d.Message))
+		}
+	}
+	// The FBD writer does not read @logix on the program's own tags: say so
+	// rather than drop it.
+	if fs, _ := pragma.Scan(src); len(fs) > 0 {
+		for _, f := range fs {
+			if f.Kind == "tag" {
+				w.diag(f.Line, "the Logix writer doesn't read @logix on FBD program tags yet (our gap); remove the pragma, or set the attribute on the tag in Studio after download")
+			}
 		}
 	}
 	for _, n := range m.Nodes {
