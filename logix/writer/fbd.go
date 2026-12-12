@@ -137,28 +137,30 @@ var convRe = regexp.MustCompile(`^(?:[A-Z]+_)?TO_[A-Z]+$`)
 
 // fbdWriter holds one program's lowering.
 type fbdWriter struct {
-	cs       *constScope // presetScope, built once
-	src      string
-	m        *fbd.Model
-	opts     Options
-	nodes    map[string]*fbd.Node
-	in       map[string][]*fbd.Edge // edges into a node
-	vars     map[string]fbd.VarDecl // by lower-case name
-	wires    map[string]fbd.Wire    // by name
-	pages    []*fbdPage
-	pageOf   map[int]*fbdPage // network number -> page
-	els      map[string]*fbdEl
-	tags     map[string]*fbdTag // by lower-case name
-	tagOrder []string
-	names    map[string]bool // lower-case names taken, for generated tags
-	diags    []Diag
-	warns    []Diag                    // written on purpose, not as nautilus would (Options.Warn)
-	icons    map[string]bool           // wires read in another network
-	fbTypes  map[string]fbcatalog.Type // the blocks in scope, by upper-case name
-	ownUsed  map[string]bool           // the (* @own-boxes *) entries a read was drawn from
-	ownNot   map[string]string         // entries whose read rides a NOT wire another block drew first
-	allows   []lint.TargetAllow        // the @allow pragmas that switch a Logix warning off
-	promoted map[string]string         // lower-case promoted name → program tag (promoted.go)
+	prag      map[int]pragma.Found    // @logix pragmas by declaration line
+	progAttrs map[string]pragma.Found // a program tag's pragma, by lower-case name
+	cs        *constScope             // presetScope, built once
+	src       string
+	m         *fbd.Model
+	opts      Options
+	nodes     map[string]*fbd.Node
+	in        map[string][]*fbd.Edge // edges into a node
+	vars      map[string]fbd.VarDecl // by lower-case name
+	wires     map[string]fbd.Wire    // by name
+	pages     []*fbdPage
+	pageOf    map[int]*fbdPage // network number -> page
+	els       map[string]*fbdEl
+	tags      map[string]*fbdTag // by lower-case name
+	tagOrder  []string
+	names     map[string]bool // lower-case names taken, for generated tags
+	diags     []Diag
+	warns     []Diag                    // written on purpose, not as nautilus would (Options.Warn)
+	icons     map[string]bool           // wires read in another network
+	fbTypes   map[string]fbcatalog.Type // the blocks in scope, by upper-case name
+	ownUsed   map[string]bool           // the (* @own-boxes *) entries a read was drawn from
+	ownNot    map[string]string         // entries whose read rides a NOT wire another block drew first
+	allows    []lint.TargetAllow        // the @allow pragmas that switch a Logix warning off
+	promoted  map[string]string         // lower-case promoted name → program tag (promoted.go)
 }
 
 func (w *fbdWriter) diag(line int, format string, a ...any) {
@@ -209,15 +211,12 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 			w.opts.Warn(tagged(d.Rule, d.Message))
 		}
 	}
-	// The FBD writer does not read @logix on the program's own tags: say so
-	// rather than drop it.
-	if fs, _ := pragma.Scan(src); len(fs) > 0 {
-		for _, f := range fs {
-			if f.Kind == "tag" {
-				w.diag(f.Line, "the Logix writer doesn't read @logix on FBD program tags yet (our gap); remove the pragma, or set the attribute on the tag in Studio after download")
-			}
-		}
+	// @logix on the program's own VARs: read in declare().
+	fs, perrs := pragma.Scan(src)
+	for _, e := range perrs {
+		w.diagRule(rulePragma, e.Line, "%s", e.Msg)
 	}
+	w.prag = pragma.ByLine(fs)
 	for _, n := range m.Nodes {
 		w.nodes[n.ID] = n
 	}
@@ -364,6 +363,22 @@ func (w *fbdWriter) declare() {
 	for _, v := range w.m.Vars {
 		typ := strings.ToUpper(strings.TrimSpace(v.Type))
 		scope := w.opts.Program
+		if pf, has := w.prag[v.Line]; has && pf.Kind == "tag" {
+			if strings.EqualFold(v.Section, "VAR") && controller[strings.ToLower(v.Name)] {
+				w.diagRule(rulePragma, pf.Line, "%s: a controller-scoped tag takes its Logix attributes from the tag file's logix: key, not from a @logix pragma on a VAR (one source per tag); move the attributes there", v.Name)
+			} else {
+				chk := &lowered{}
+				if chk.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant") {
+					if w.progAttrs == nil {
+						w.progAttrs = map[string]pragma.Found{}
+					}
+					w.progAttrs[strings.ToLower(v.Name)] = pf
+				}
+				for _, d := range chk.diags {
+					w.diagRule(d.Rule, d.Line, "%s", d.Message)
+				}
+			}
+		}
 		switch strings.ToUpper(v.Section) {
 		case "VAR_EXTERNAL":
 			scope = ""
@@ -1654,7 +1669,7 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 	}
 	wr(`<Tags Use="Context">`)
 	for _, t := range list {
-		ext, rx := w.tagAttrs(t)
+		ext, rx, cst := w.tagAttrs(t)
 		rdx := radixOrDecimal(t.dataType)
 		if rx != "" {
 			rdx = rx
@@ -1670,12 +1685,12 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
 				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s"%s%s Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), dims, radix, ext)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s"%s%s Constant="%t" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), dims, radix, cst, ext)
 			continue
 		}
 		if t.value != "" {
 			radix := rdx
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), radix, ext)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), radix, cst, ext)
 			wr(`<Data Format="Decorated">`)
 			wr(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, attr(t.dataType), radix, attr(spellInRadix(t.dataType, radix, t.value)))
 			wr(`</Data>`)
@@ -1687,11 +1702,11 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
 				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), t.dim, radix, ext)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="%t" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), t.dim, radix, cst, ext)
 			continue
 		}
 		if t.aoi != nil {
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), ext)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
 			wr(`<Data Format="Decorated">`)
 			writeAOIStructure(wr, t.dataType, t.aoi)
 			wr(`</Data>`)
@@ -1699,10 +1714,10 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			continue
 		}
 		if t.data == nil {
-			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), ext)
+			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), cst, ext)
 			continue
 		}
-		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="false" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), ext)
+		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
 		if l5k, full, ok := fbdTimerData(t.dataType, t.data); ok {
 			// Studio ignores an FBD_TIMER's Decorated data without its
 			// hidden members, and a new timer starts with PRE 0 (measured
@@ -1867,21 +1882,28 @@ func (w *fbdWriter) presetScope() constScope {
 	return cs
 }
 
-// tagAttrs are a context tag's carried ExternalAccess and Radix: a
+// tagAttrs are a context tag's carried ExternalAccess, Radix and Constant: a
 // controller-scope tag keeps what its tag file's logix: key says; Logix's own
 // default otherwise.
-func (w *fbdWriter) tagAttrs(t *fbdTag) (ext, radix string) {
+func (w *fbdWriter) tagAttrs(t *fbdTag) (ext, radix string, constant bool) {
 	ext = "Read/Write"
 	if t.scope != "" {
-		return ext, ""
+		if pf, ok := w.progAttrs[strings.ToLower(t.name)]; ok {
+			if pf.ExternalAccess != "" {
+				ext = attr(pf.ExternalAccess)
+			}
+			return ext, attr(pf.Radix), pf.Constant != nil && *pf.Constant
+		}
+		return ext, "", false
 	}
 	if a, _, ok := ir.Lookup(w.opts.LogixAttrs, t.name); ok {
 		if a.ExternalAccess != "" {
 			ext = attr(a.ExternalAccess)
 		}
 		radix = attr(a.Radix)
+		constant = a.Constant
 	}
-	return ext, radix
+	return ext, radix, constant
 }
 
 // typedReal strips the REAL#/LREAL# the import puts on a whole number that

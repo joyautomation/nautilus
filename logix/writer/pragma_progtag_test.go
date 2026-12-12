@@ -109,18 +109,103 @@ func TestConstantTagWithAnInitIsWritten(t *testing.T) {
 	}
 }
 
-// A pragma on an FBD program's own tag is an error naming our gap, not
-// silence.
-func TestFBDProgramTagPragmaIsAGap(t *testing.T) {
-	src := "PROGRAM P\nVAR\n  Q : REAL; (* @logix radix: Exponential *)\nEND_VAR\nVAR_EXTERNAL L : REAL; END_VAR\nFBD\n  Q := ABS(L)\nEND_FBD\nEND_PROGRAM"
+// The FBD writer reads a program tag's pragma as the others do: a bad one
+// is an error naming its line.
+func TestFBDProgramTagPragmaIsChecked(t *testing.T) {
+	src := "PROGRAM P\nVAR\n  Q : REAL; (* @logix radix: Hex *)\nEND_VAR\nVAR_EXTERNAL L : REAL; END_VAR\nFBD\n  Q := L\nEND_FBD\nEND_PROGRAM"
 	diags, err := CheckProgram("p.fbd", src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range diags {
-		if strings.Contains(d.Message, "doesn't read @logix on FBD program tags") && d.Line == 3 {
+		if strings.Contains(d.Message, "radix Hex is not one Logix lets a REAL show") && d.Line == 3 {
 			return
 		}
 	}
-	t.Errorf("want the FBD gap on line 3, got %v", diags)
+	t.Errorf("want the radix error on line 3, got %v", diags)
+}
+
+func constDiags(t *testing.T, path, src string, opts Options) []Diag {
+	t.Helper()
+	opts.Controller = "C"
+	_, diags, err := WriteProgram(path, src, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Diag
+	for _, d := range diags {
+		if d.Rule == ruleConstantWrite {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Every way logic writes a Constant is refused, with the line and where the
+// Constant came from; the same program reading it is not.
+func TestConstantWritesAreRefusedEverywhere(t *testing.T) {
+	ldHead := "PROGRAM P\nVAR\n  K : DINT; (* @logix constant: true *)\n  KA : ARRAY [0..3] OF DINT; (* @logix constant: true *)\n  T : TON; (* @logix constant: true *)\n  X : DINT;\n  B : BOOL;\n  C : BOOL; (* @logix constant: true *)\nEND_VAR\nVAR_EXTERNAL Run : BOOL; END_VAR\nLD\n  RUNG r (* run *)\n"
+	for name, c := range map[string]struct{ path, src string }{
+		"nested st":     {"p.st", "PROGRAM P\nVAR\n  K : DINT; (* @logix constant: true *)\n  X : DINT;\nEND_VAR\nIF X > 1 THEN\n  CASE X OF\n    2: K := 1;\n  END_CASE;\nEND_IF;\nEND_PROGRAM\n"},
+		"st instance":   {"p.st", "PROGRAM P\nVAR\n  T : TON; (* @logix constant: true *)\n  B : BOOL;\nEND_VAR\nT(IN := B, PT := T#1S);\nEND_PROGRAM\n"},
+		"ld coil bit":   {"p.ld", ldHead + "    Run ( K.3 )\nEND_LD\nEND_PROGRAM\n"},
+		"ld coil elem":  {"p.ld", ldHead + "    Run ( KA[1] )\nEND_LD\nEND_PROGRAM\n"},
+		"ld assign":     {"p.ld", ldHead + "    Run { K := 1 }\nEND_LD\nEND_PROGRAM\n"},
+		"ld output":     {"p.ld", ldHead + "    Run T2:TON(PT := T#1S, Q => C)\nEND_LD\nEND_PROGRAM\n"},
+		"ld call con": {"p.ld", ldHead + "    Run T:TON(PT := T#1S, Q => B)\nEND_LD\nEND_PROGRAM\n"},
+	} {
+		ds := constDiags(t, c.path, c.src, Options{})
+		if len(ds) == 0 {
+			t.Errorf("%s: not refused", name)
+			continue
+		}
+		if !strings.Contains(ds[0].Message, "@logix constant: true on line") || ds[0].Line == 0 {
+			t.Errorf("%s: want a line and the Constant's source, got %v", name, ds[0])
+		}
+	}
+	// A Constant from the tag file, written at controller scope.
+	ds := constDiags(t, "p.st", "PROGRAM P\nVAR_EXTERNAL K : DINT; END_VAR\nK := 1;\nEND_PROGRAM\n",
+		Options{LogixAttrs: map[string]TagAttrs{"K": {Constant: true}}, Tags: map[string]string{"K": "DINT"}})
+	if len(ds) != 1 || !strings.Contains(ds[0].Message, "tag file logix: key") {
+		t.Errorf("a controller Constant written: %v", ds)
+	}
+}
+
+func TestConstantReadsAreNotRefused(t *testing.T) {
+	st := "PROGRAM P\nVAR\n  K : DINT := 3; (* @logix constant: true *)\n  A : ARRAY [0..9] OF DINT;\n  X : DINT;\n  B : BOOL;\nEND_VAR\nB := K >= 1;\nX := K;\nA[K] := K;\nFOR X := 0 TO K DO B := NOT B; END_FOR;\nEND_PROGRAM\n"
+	if ds := constDiags(t, "p.st", st, Options{}); len(ds) > 0 {
+		t.Errorf("reads refused in ST: %v", ds)
+	}
+	ld := "PROGRAM P\nVAR\n  K : DINT := 3; (* @logix constant: true *)\n  X : DINT;\n  B : BOOL;\nEND_VAR\nVAR_EXTERNAL Run : BOOL; END_VAR\nLD\n  RUNG r (* run *)\n    Run GE(K, 1) ( B )\n  RUNG q (* two *)\n    Run { X := K }\nEND_LD\nEND_PROGRAM\n"
+	if ds := constDiags(t, "p.ld", ld, Options{}); len(ds) > 0 {
+		t.Errorf("reads refused in LD: %v", ds)
+	}
+}
+
+// One source per tag: a pragma on a VAR the project moves to controller
+// scope is an error pointing at the tag file.
+func TestPragmaOnAControllerScopedVarIsRefused(t *testing.T) {
+	_, diags, _ := WriteProgram("p.st", "PROGRAM P\nVAR\n  K : DINT := 3; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n",
+		Options{Controller: "C", ControllerScoped: []string{"K"}, LogixAttrs: map[string]TagAttrs{"K": {Constant: true, ExternalAccess: "Read Only"}}})
+	for _, d := range diags {
+		if d.Rule == rulePragma && strings.Contains(d.Message, "tag file's logix: key") && d.Line == 3 {
+			return
+		}
+	}
+	t.Errorf("want the one-source error on line 3, got %v", diags)
+}
+
+// A BOOL shown in Hex or Binary: how Studio spells its value is not
+// measured, so it is refused, not written as 1.
+func TestBoolRadixPragmaIsRefused(t *testing.T) {
+	for _, r := range []string{"Hex", "Binary", "Octal"} {
+		_, diags, _ := WriteProgram("p.st", "PROGRAM P\nVAR\n  B : BOOL; (* @logix radix: "+r+" *)\nEND_VAR\nEND_PROGRAM\n", Options{Controller: "C"})
+		found := false
+		for _, d := range diags {
+			found = found || (d.Rule == rulePragma && strings.Contains(d.Message, "our gap"))
+		}
+		if !found {
+			t.Errorf("BOOL %s: want the gap refusal, got %v", r, diags)
+		}
+	}
 }

@@ -537,6 +537,8 @@ type tagDef struct {
 	// Constant is the tag's Constant="true" (a @logix constant: true on a
 	// program tag, or the tag file's logix: constant).
 	Constant bool
+	// constSrc says where Constant came from (a pragma line, the tag file).
+	constSrc string
 	// noData writes the tag without its data: an online edit's context
 	// tag (onlineTags).
 	noData bool
@@ -694,6 +696,10 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		// A program tag's @logix pragma (ExternalAccess, Radix, Constant).
 		if pf, has := lw.pragmaAt(lw.src, v.Line); has {
 			if !lw.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant") {
+				return
+			}
+			if scope == "" {
+				lw.diag(rulePragma, pf.Line, "", "%s: a controller-scoped tag takes its Logix attributes from the tag file's logix: key, not from a @logix pragma on a VAR (one source per tag); move the attributes there", v.Name)
 				return
 			}
 			lw.declAttrs = &pf
@@ -931,12 +937,17 @@ func (lw *lowered) addTag(t tagDef) {
 	}
 	if lw.declAttrs != nil {
 		t.ext, t.radixOv = lw.declAttrs.ExternalAccess, lw.declAttrs.Radix
-		t.Constant = lw.declAttrs.Constant != nil && *lw.declAttrs.Constant
+		if t.Constant = lw.declAttrs.Constant != nil && *lw.declAttrs.Constant; t.Constant {
+			t.constSrc = fmt.Sprintf("@logix constant: true on line %d", lw.declAttrs.Line)
+		}
 	}
 	if t.Scope == "" {
 		t.Alias, _, _ = ir.Lookup(lw.opts.Aliases, t.Name)
 		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok && lw.declAttrs == nil && !lw.inAOI {
 			t.ext, t.radixOv, t.Constant = a.ExternalAccess, a.Radix, a.Constant
+			if a.Constant {
+				t.constSrc = "tag file logix: key"
+			}
 		}
 		lw.ctrlTags = append(lw.ctrlTags, t)
 	} else {

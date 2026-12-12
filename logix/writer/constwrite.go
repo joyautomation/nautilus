@@ -12,13 +12,14 @@ import (
 // Studio refuses it on verify, so it is refused here first, by line.
 const ruleConstantWrite = "logix/constant-write"
 
-// constantNames are the program's Constant tags, lower-cased.
-func (lw *lowered) constantNames() map[string]bool {
-	out := map[string]bool{}
+// constantNames are the program's Constant tags, lower-cased, with where
+// each Constant came from.
+func (lw *lowered) constantNames() map[string]string {
+	out := map[string]string{}
 	for _, ts := range [][]tagDef{lw.ctrlTags, lw.progTags} {
 		for _, t := range ts {
 			if t.Constant {
-				out[strings.ToLower(t.Name)] = true
+				out[strings.ToLower(t.Name)] = t.constSrc
 			}
 		}
 	}
@@ -26,7 +27,7 @@ func (lw *lowered) constantNames() map[string]bool {
 }
 
 func (lw *lowered) constWrite(name string, line int, rung, how string) {
-	lw.diag(ruleConstantWrite, line, rung, "%s is Constant (@logix constant: true) and %s writes it; Studio refuses a write to a Constant tag on verify, so drop constant or write another tag", name, how)
+	lw.diag(ruleConstantWrite, line, rung, "%s is a Constant tag (%s); Logix doesn't let logic write a Constant tag, and %s does", name, lw.constantNames()[rootName(name)], how)
 }
 
 // constInOut refuses a Constant tag passed to a VAR_IN_OUT: the block may
@@ -42,7 +43,7 @@ func (lw *lowered) constInOut(e st.Expression, param, inst string, line int, run
 			e = v.Array
 			continue
 		case *st.IdentExpr:
-			if lw.constantNames()[strings.ToLower(v.Name)] {
+			if lw.constantNames()[strings.ToLower(v.Name)] != "" {
 				lw.constWrite(v.Name, line, rung, "the VAR_IN_OUT "+param+" of "+inst+" (a block may write it)")
 			}
 		}
@@ -73,8 +74,16 @@ func (lw *lowered) checkConstantWritesST(prog *st.Program) {
 	var calls func(e st.Expression)
 	calls = func(e st.Expression) {
 		if c, ok := e.(*st.CallExpr); ok {
+			// Calling a Constant instance writes its members.
+			head := c.Name
+			if c.Callee != nil {
+				head = root(c.Callee)
+			}
+			if cn[rootName(head)] != "" {
+				lw.constWrite(head, c.Pos.Line, "", "calling it")
+			}
 			for _, b := range c.OutputBindings {
-				if n := root(b.Target); n != "" && cn[strings.ToLower(n)] {
+				if n := root(b.Target); n != "" && cn[rootName(n)] != "" {
 					lw.constWrite(n, b.Pos.Line, "", "an output binding")
 				}
 			}
@@ -89,7 +98,7 @@ func (lw *lowered) checkConstantWritesST(prog *st.Program) {
 				if v.TargetExpr != nil {
 					n = root(v.TargetExpr)
 				}
-				if cn[strings.ToLower(n)] {
+				if cn[rootName(n)] != "" {
 					lw.constWrite(n, v.Pos.Line, "", "an assignment")
 				}
 				calls(v.Value)
@@ -105,7 +114,7 @@ func (lw *lowered) checkConstantWritesST(prog *st.Program) {
 				}
 				walk(v.Else)
 			case *st.ForStmt:
-				if cn[strings.ToLower(v.Variable)] {
+				if cn[rootName(v.Variable)] != "" {
 					lw.constWrite(v.Variable, v.Pos.Line, "", "a FOR loop")
 				}
 				walk(v.Body)
@@ -119,6 +128,13 @@ func (lw *lowered) checkConstantWritesST(prog *st.Program) {
 		}
 	}
 	walk(prog.Statements)
+}
+
+var rootRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
+
+// rootName is the lower-cased tag a reference names: K for K.3, KA[1], K.Q.
+func rootName(ref string) string {
+	return strings.ToLower(rootRe.FindString(strings.TrimSpace(ref)))
 }
 
 var (
@@ -146,10 +162,13 @@ func (lw *lowered) checkConstantWritesLD(m *ld.Model) {
 					names = append(names, m[1])
 				}
 			}
+			if e.Kind == "fb" && cn[rootName(e.Inst)] != "" {
+				lw.constWrite(e.Inst, r.Line, r.Name, "calling it")
+			}
 			if e.Kind == "fb" && e.Type != "" && lw.blockSourceExists(e.Type) {
 				if a, ok := lw.resolveAOI(e.Type, r.Line); ok {
 					for _, m := range ldArgRe.FindAllStringSubmatch(e.Args, -1) {
-						if p := a.param(m[1]); p != nil && p.Usage == "InOut" && cn[strings.ToLower(m[2])] {
+						if p := a.param(m[1]); p != nil && p.Usage == "InOut" && cn[rootName(m[2])] != "" {
 							lw.constWrite(m[2], r.Line, r.Name, "the VAR_IN_OUT "+p.Name+" of "+e.Inst+" (a block may write it)")
 						}
 					}
@@ -159,7 +178,7 @@ func (lw *lowered) checkConstantWritesLD(m *ld.Model) {
 				names = append(names, m[1])
 			}
 			for _, n := range names {
-				if cn[strings.ToLower(n)] {
+				if cn[rootName(n)] != "" {
 					lw.constWrite(n, r.Line, r.Name, "a rung")
 				}
 			}

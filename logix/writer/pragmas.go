@@ -83,7 +83,7 @@ func (lw *lowered) checkPragmaFor(f pragma.Found, dataType, what string, structu
 		} else if !pragmaRadixOK(dataType, f.Radix) {
 			lw.diag(rulePragma, f.Line, "", "%s: radix %s is not one Logix lets a %s show (@logix on line %d of the file that declares it)", what, f.Radix, dataType, f.Line)
 			ok = false
-		} else if valued && (f.Radix == "ASCII" || strings.HasPrefix(f.Radix, "Date/Time")) {
+		} else if valued && (f.Radix == "ASCII" || strings.HasPrefix(f.Radix, "Date/Time") || (strings.EqualFold(dataType, "BOOL") && f.Radix != "Decimal")) {
 			lw.diag(rulePragma, f.Line, "", "%s: nautilus does not write a value in the %s radix yet (our gap); the @logix on line %d of the file that declares it cannot be carried here: remove radix, or set it on the tag in Studio after download", what, f.Radix, f.Line)
 			ok = false
 		}

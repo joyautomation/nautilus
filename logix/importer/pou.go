@@ -1032,7 +1032,7 @@ func paramPragma(pr *l5x.Parameter) string {
 	if pr.ExternalAccess != defExt && !(pr.ExternalAccess == "" && defExt != "") {
 		a.ExternalAccess = pr.ExternalAccess
 	}
-	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.Radix) {
+	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.DataType, pr.Radix) {
 		a.Radix = pr.Radix
 	}
 	if pr.Required != defReq {
@@ -1047,7 +1047,10 @@ func paramPragma(pr *l5x.Parameter) string {
 // writerSpellsRadix is false for the radixes the writer cannot write a value
 // in (ASCII, Date/Time): a pragma for one would be refused on the way back,
 // so none is written, and `naut logix diff` reads the radix as CHANGED.
-func writerSpellsRadix(r string) bool {
+func writerSpellsRadix(dataType, r string) bool {
+	if strings.EqualFold(dataType, "BOOL") && r != "Decimal" {
+		return false // a BOOL in Hex or Binary: how Studio spells its value is not measured
+	}
 	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
 }
 
@@ -1072,8 +1075,12 @@ func localPragma(sc *scope, f *found) string {
 	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != def {
 		a.ExternalAccess = f.tag.ExternalAccess
 	}
-	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) && writerSpellsRadix(f.tag.Radix) {
-		a.Radix = f.tag.Radix
+	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) {
+		if writerSpellsRadix(f.tag.DataType, f.tag.Radix) {
+			a.Radix = f.tag.Radix
+		} else if sc.im != nil {
+			sc.im.proj.note(sc.owner, -1, "radix", f.tag.Name+": the "+f.tag.Radix+" radix of a "+f.tag.DataType+" tag is not carried (nautilus does not write a value in it yet); `naut logix diff` reads it CHANGED")
+		}
 	}
 	if !aoi && f.tag.Constant {
 		t := true
