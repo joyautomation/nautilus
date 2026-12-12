@@ -676,10 +676,6 @@ func convert(v fbdValue, to string) fbdValue {
 			if v.expr == "1" {
 				return fbdValue{expr: "TRUE", typ: to}
 			}
-		case "REAL", "LREAL":
-			if v.typ == "LIT_DINT" && numLit.MatchString(v.expr) && !strings.Contains(v.expr, "#") {
-				return fbdValue{expr: v.expr + ".0", typ: to}
-			}
 		}
 		return fbdValue{expr: v.expr, typ: to, reads: v.reads}
 	}

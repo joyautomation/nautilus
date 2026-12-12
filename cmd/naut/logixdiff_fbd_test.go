@@ -70,3 +70,19 @@ func TestLogixDiffFBDConnectorIsRefused(t *testing.T) {
 		t.Fatalf("lacks the connector refusal:\n%s", stdout)
 	}
 }
+
+// Writer drift the importer's own fixture showed: a literal the upload
+// spelled `3` (into a compare against a converted DINT) was written back as
+// `3.0`, and a BNOT whose In had no wire got an IRef 0 wired to it. Neither
+// is a difference now: the diff names no operand and no wire.
+func TestLogixDiffFBDLiteralSpellingAndUnwiredBNOTRoundTrip(t *testing.T) {
+	up := fbdUpload(t)
+	dir := filepath.Join(t.TempDir(), "proj")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, up}) })
+	stdout, _, _ := diffRun(t, dir, up)
+	for _, bad := range []string{"FBD operand reference", "FBD wire in"} {
+		if strings.Contains(stdout, bad) {
+			t.Fatalf("round trip drifted (%q):\n%s", bad, stdout)
+		}
+	}
+}

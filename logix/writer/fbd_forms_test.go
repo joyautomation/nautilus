@@ -55,7 +55,7 @@ func TestFBDNoLayoutOpChangesALiteralsForm(t *testing.T) {
 	if !ok {
 		t.Fatal("the imported routine does not write")
 	}
-	if base["band_02.in1"] != "data 0" || base["eq_01.sourceb"] != "iref 3.0" {
+	if base["band_02.in1"] != "data 0" || base["eq_01.sourceb"] != "iref 3" {
 		t.Fatalf("fixture changed: BAND_02.In1 %q, EQ_01.SourceB %q", base["band_02.in1"], base["eq_01.sourceb"])
 	}
 	m, err := fbd.Graph(src)
