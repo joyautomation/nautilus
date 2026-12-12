@@ -84,3 +84,36 @@ END_PROGRAM
 		t.Errorf("the block's SSV is missing from\n%s", doc)
 	}
 }
+
+// A ladder block from a library, called from an ST program: the block body
+// is still ladder, so its SET_CLOCK still folds (it was refused at the
+// declaration because the ST caller's flag leaked into the block's scope).
+func TestSetClockInALadderBlockCalledFromST(t *testing.T) {
+	lib := `FUNCTION_BLOCK Clk
+VAR_INPUT Go : BOOL; END_VAR
+VAR
+  settime : ARRAY [0..6] OF DINT;
+  setClock : SET_CLOCK;
+END_VAR
+LD
+  RUNG r0
+    Go setClock:SET_CLOCK(YEAR := settime[0], MONTH := settime[1], DAY := settime[2], HOUR := settime[3], MINUTE := settime[4], SECOND := settime[5], MICROSECOND := settime[6])
+END_LD
+END_FUNCTION_BLOCK
+`
+	src := `PROGRAM Main
+VAR_EXTERNAL
+  g : BOOL;
+END_VAR
+VAR c : Clk; END_VAR
+c(Go := g);
+END_PROGRAM
+`
+	doc, diags, err := WriteProgram("p.st", src, Options{Controller: "C", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "SSV(WallClockTime,,LocalDateTime,settime[0])") {
+		t.Errorf("the block's SSV is missing from\n%s", doc)
+	}
+}
