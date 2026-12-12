@@ -192,10 +192,13 @@ func compareOperand(instr string, n int, u, p, here string, a *acc) {
 	a.add(Changed, "%s %s operand %d: %q vs %q", here, instr, n, clip(u), clip(p))
 }
 
-// normOperand drops whitespace and folds case outside quotes.
+// normOperand folds case outside quotes and collapses whitespace, dropping
+// it only next to punctuation: "NOT a" and "NOTa" (a tag) are different
+// operands, "a + b" and "a+b" are not.
 func normOperand(s string) string {
 	var b strings.Builder
-	inStr := false
+	inStr, space := false, false
+	word := func(c byte) bool { return isAlnum(c) }
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if inStr {
@@ -208,16 +211,24 @@ func normOperand(s string) string {
 			}
 			continue
 		}
-		switch {
-		case c == '\'':
-			inStr = true
-			b.WriteByte(c)
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-		case c >= 'A' && c <= 'Z':
-			b.WriteByte(c + 32)
-		default:
-			b.WriteByte(c)
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			space = true
+			continue
 		}
+		if space {
+			out := b.String()
+			if len(out) > 0 && word(out[len(out)-1]) && word(c) {
+				b.WriteByte(' ')
+			}
+			space = false
+		}
+		if c == '\'' {
+			inStr = true
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+		b.WriteByte(c)
 	}
 	return b.String()
 }

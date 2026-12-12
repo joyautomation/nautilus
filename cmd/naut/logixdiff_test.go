@@ -95,3 +95,25 @@ func TestLogixDiffUsageAndParseErrorsExit2(t *testing.T) {
 		t.Fatalf("no args: exit %d, want 2", code)
 	}
 }
+
+// An Add-On Instruction in the upload is one the offline writer cannot send:
+// NOT-CARRIED, exit 3 (not CHANGED).
+func TestLogixDiffAOIIsNotCarried(t *testing.T) {
+	dir := writeDiffProject(t, oneTask)
+	out := filepath.Join(t.TempDir(), "up.L5X")
+	if code := runLogixWrite([]string{filepath.Join(dir, "Fill.ld"), "-o", out}); code != 0 {
+		t.Fatalf("write: %d", code)
+	}
+	raw, _ := os.ReadFile(out)
+	aoi := `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="Pump" Revision="1.0"><Parameters/></AddOnInstructionDefinition></AddOnInstructionDefinitions><Tags`
+	with := strings.Replace(string(raw), "<Tags", aoi, 1)
+	if with == string(raw) {
+		t.Fatal("fixture has no <Tags to put the AOI before")
+	}
+	up := filepath.Join(t.TempDir(), "aoi.L5X")
+	os.WriteFile(up, []byte(with), 0o644)
+	stdout, _, code := diffRun(t, dir, up)
+	if code != 3 || !strings.Contains(stdout, "NOT-CARRIED") || !strings.Contains(stdout, "aoi Pump") {
+		t.Fatalf("exit %d, want 3 with NOT-CARRIED aoi Pump:\n%s", code, stdout)
+	}
+}

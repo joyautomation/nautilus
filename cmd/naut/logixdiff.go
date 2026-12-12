@@ -42,7 +42,7 @@ func runLogixDiff(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: naut logix diff [--project dir] [-v] <upload.L5X>")
 		return 2
 	}
-	up, err := l5x.ParseFile(args[0])
+	upRaw, err := os.ReadFile(args[0])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix diff:", err)
 		return 2
@@ -51,9 +51,13 @@ func runLogixDiff(args []string) int {
 		fmt.Fprintf(os.Stderr, "naut logix diff: %s has no %s: %v\n", *dir, project.ManifestName, err)
 		return 2
 	}
-	pr, refusal := logixDiffProjectFile(*dir)
+	prRaw, refusal := logixDiffProjectFile(*dir)
 	opts := diff.Options{RefuseAll: refusal, NotCarried: logixNotCarried}
-	rep := diff.Compare(up, pr, opts)
+	rep, err := diff.CompareXML(upRaw, prRaw, opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "naut logix diff:", err)
+		return 2
+	}
 	if refusal != "" {
 		fmt.Fprintf(os.Stderr, "naut logix diff: nothing the writer would send, so every item of the upload is REFUSED: %s\n", refusal)
 	}
@@ -62,7 +66,9 @@ func runLogixDiff(args []string) int {
 }
 
 // logixNotCarried names what the writer has no way to send, whatever the
-// project says: Add-On Instructions and FBD routines go only by deploy.
+// project says. Today that is Add-On Instructions (deploy sends them); an
+// FBD routine is not named here, because it is a routine and the callback
+// does not know a routine's type: it reads CHANGED until PR2 compares FBD.
 func logixNotCarried(kind, name string) string {
 	if kind == "aoi" || kind == "aoi-param" {
 		return "the offline writer does not write Add-On Instructions (deploy does)"
@@ -70,9 +76,9 @@ func logixNotCarried(kind, name string) string {
 	return ""
 }
 
-// logixDiffProjectFile runs the writer on the project and parses what it
-// wrote. refusal is the reason it wrote nothing, "" when it did.
-func logixDiffProjectFile(dir string) (*l5x.File, string) {
+// logixDiffProjectFile runs the writer on the project and returns what it
+// wrote (the XML). refusal is the reason it wrote nothing, "" when it did.
+func logixDiffProjectFile(dir string) ([]byte, string) {
 	p, err := loadLogixProject(dir)
 	if err != nil {
 		return nil, err.Error()
@@ -106,9 +112,8 @@ func logixDiffProjectFile(dir string) (*l5x.File, string) {
 		}
 		return nil, fmt.Sprintf("%d construct(s) outside the Logix subset: %s", len(diags), strings.Join(parts, "; "))
 	}
-	f, err := l5x.Parse(raw)
-	if err != nil {
+	if _, err := l5x.Parse(raw); err != nil {
 		return nil, "the writer's own L5X does not parse: " + err.Error()
 	}
-	return f, ""
+	return raw, ""
 }

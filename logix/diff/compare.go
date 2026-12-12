@@ -15,14 +15,41 @@ import (
 // (NOT-CARRIED where Options.NotCarried says the writer cannot carry it);
 // an upload item the writer refused is REFUSED.
 func Compare(upload, project *l5x.File, o Options) *Report {
-	c := &cmp{o: o, uf: upload, pf: project}
-	if upload != nil {
-		c.ul = l5x.LogicOf(upload)
+	return compare(upload, project, o, nil, nil)
+}
+
+// CompareXML is Compare from the two documents' XML, with the raw
+// backstop (raw.go): nothing the structured comparison does not examine
+// reads SAME. project may be nil when the writer sent nothing (Options says
+// why). An error is an upload or project that does not parse.
+func CompareXML(upload, project []byte, o Options) (*Report, error) {
+	uf, err := l5x.Parse(upload)
+	if err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
 	}
+	ur, err := rawOf(upload)
+	if err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
+	}
+	var pf *l5x.File
+	var pr *rawItems
 	if project != nil {
-		c.pl = l5x.LogicOf(project)
+		if pf, err = l5x.Parse(project); err != nil {
+			return nil, fmt.Errorf("project: %w", err)
+		}
+		if pr, err = rawOf(project); err != nil {
+			return nil, fmt.Errorf("project: %w", err)
+		}
 	}
+	return compare(uf, pf, o, ur, pr), nil
+}
+
+func compare(upload, project *l5x.File, o Options, ur, pr *rawItems) *Report {
+	c := &cmp{o: o, uf: upload, pf: project}
 	c.run()
+	if ur != nil {
+		c.backstop(ur, pr)
+	}
 	sortItems(c.items)
 	return &Report{Items: c.items}
 }
@@ -30,7 +57,6 @@ func Compare(upload, project *l5x.File, o Options) *Report {
 type cmp struct {
 	o      Options
 	uf, pf *l5x.File
-	ul, pl *l5x.Logic
 	items  []Item
 }
 
@@ -50,7 +76,7 @@ func (c *cmp) emit(kind, name string, a *acc) {
 func (c *cmp) onlyUpload(kind, name string) {
 	key := kind + " " + name
 	if why, ok := c.o.Refuse[key]; ok {
-		c.items = append(c.items, Item{kind, name, Refused, []string{why}})
+		c.items = append(c.items, Item{kind, name, Refused, []string{reasonOr(why)}})
 		return
 	}
 	if c.o.NotCarried != nil {
@@ -62,19 +88,27 @@ func (c *cmp) onlyUpload(kind, name string) {
 	c.items = append(c.items, Item{kind, name, Changed, []string{"in the upload, not in the project"}})
 }
 
+func reasonOr(why string) string {
+	if why == "" {
+		return "refused by the writer (no reason given)"
+	}
+	return why
+}
+
 func (c *cmp) onlyProject(kind, name string) {
 	c.items = append(c.items, Item{kind, name, Changed, []string{"in the project, not in the upload"}})
 }
 
 // refused reports whether the writer refused this upload item, and says so.
 func (c *cmp) refused(kind, name string) bool {
-	why := c.o.RefuseAll
+	why, refusedAll := c.o.RefuseAll, c.o.RefuseAll != ""
 	if w, ok := c.o.Refuse[kind+" "+name]; ok {
-		why = w
+		why, refusedAll = w, true
 	}
-	if why == "" {
+	if !refusedAll {
 		return false
 	}
+	why = reasonOr(why)
 	c.items = append(c.items, Item{kind, name, Refused, []string{why}})
 	return true
 }
@@ -557,29 +591,16 @@ func (c *cmp) routine(owner string, u, p *l5x.Routine, a *acc) {
 	case "ST":
 		compareST(u.Text, p.Text, a)
 	case "FBD":
-		uf, pf := c.fbd(owner, u, c.ul), c.fbd(owner, p, c.pl)
-		switch {
-		case uf != pf:
-			a.add(Changed, "FBD sheets, blocks or wires differ")
-		case !bytes.Equal(u.Raw, p.Raw):
-			a.add(EquivalentText, "FBD differs only in layout or ids")
+		// Blocks and wires are compared in PR2; until then any difference,
+		// layout included, is CHANGED rather than guessed at.
+		if !bytes.Equal(u.Raw, p.Raw) {
+			a.add(Changed, "FBD body differs (blocks and wires are not compared yet)")
 		}
 	default:
 		if !bytes.Equal(u.Raw, p.Raw) {
 			a.add(Changed, "%s routine body differs", u.Type)
 		}
 	}
-}
-
-func (c *cmp) fbd(owner string, r *l5x.Routine, l *l5x.Logic) string {
-	if l == nil {
-		return ""
-	}
-	key := owner + "/" + r.Name
-	if rl := l.Routines[key]; rl != nil {
-		return rl.FBD
-	}
-	return ""
 }
 
 func (c *cmp) rungs(u, p *l5x.Routine, a *acc) {
