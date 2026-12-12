@@ -186,6 +186,14 @@ func (a *acc) text(what, up, pr string) {
 	}
 }
 
+// radix compares how a value is displayed: it never changes the value, so a
+// difference (including none stated vs Decimal) is EQUIVALENT-TEXT.
+func (a *acc) radix(up, pr string) {
+	if up != pr {
+		a.add(EquivalentText, "radix (display only): upload %q, project %q", up, pr)
+	}
+}
+
 // field compares a behaviour-bearing string: different is CHANGED.
 func (a *acc) field(what, up, pr string) {
 	if up != pr {

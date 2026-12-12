@@ -211,7 +211,6 @@ func TestDeclarationFieldsAreCompared(t *testing.T) {
 		{"tag dimensions", "tag", "X", sections{tags: tagA(`Dimensions="3"`)}, sections{tags: tagA(`Dimensions="4"`)}},
 		{"tag constant", "tag", "X", sections{tags: tagA(`Constant="false"`)}, sections{tags: tagA(`Constant="true"`)}},
 		{"tag external access", "tag", "X", sections{tags: tagA(`ExternalAccess="Read/Write"`)}, sections{tags: tagA(`ExternalAccess="None"`)}},
-		{"tag radix", "tag", "X", sections{tags: tagA(`Radix="Decimal"`)}, sections{tags: tagA(`Radix="Hex"`)}},
 		{"udt member type", "udt-member", "U.m", sections{udts: udt(mem(""))}, sections{udts: udt(strings.Replace(mem(""), "DINT", "INT", 1))}},
 		{"udt member dimension", "udt-member", "U.m", sections{udts: udt(mem(""))}, sections{udts: udt(strings.Replace(mem(""), `Dimension="0"`, `Dimension="2"`, 1))}},
 		{"udt member order", "udt", "U", sections{udts: udt(mem("") + strings.Replace(mem(""), `Name="m"`, `Name="n"`, 1))}, sections{udts: udt(strings.Replace(mem(""), `Name="m"`, `Name="n"`, 1) + mem(""))}},
