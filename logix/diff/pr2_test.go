@@ -421,3 +421,14 @@ func TestFBDSharedTagByBase(t *testing.T) {
 	ok := sheet(blk("0", "a[0]") + blk("1", "b[1]"))
 	want(t, fbdVerdict(t, ok, ok), Same)
 }
+
+// A single DataValue covers the tag's L5K only when it has the tag's own
+// type: a DINT tag whose DataValue says REAL hides nothing.
+func TestL5KRedundantNeedsTheTagsOwnType(t *testing.T) {
+	tag := func(dv, l5k string) string {
+		return `<Tag Name="X" TagType="Base" DataType="DINT"><Data Format="L5K"><![CDATA[` + l5k + `]]></Data>` +
+			`<Data Format="Decorated"><DataValue DataType="` + dv + `" Value="5"/></Data></Tag>`
+	}
+	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("DINT", "5")}, sections{tags: tag("DINT", "05")}), "tag", "X"), Same)
+	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("REAL", "5")}, sections{tags: tag("REAL", "6")}), "tag", "X"), Changed)
+}
