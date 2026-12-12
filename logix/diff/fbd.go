@@ -63,8 +63,8 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 	}
 	m := &fbdModel{}
 	type endpoint struct{ key string }
-	keyOf := map[string]string{}  // ID -> element key
-	exec := map[string]bool{}     // ID -> it executes (block, instance, JSR)
+	keyOf := map[string]string{}    // ID -> element key
+	exec := map[string]bool{}       // ID -> it executes (block, instance, JSR)
 	refTag := map[string][]string{} // ID -> the base tags an IRef/ORef names
 	isIn := map[string]bool{}
 	tags := map[string]map[string]bool{} // ID -> tags an executing element names

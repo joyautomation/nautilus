@@ -73,6 +73,8 @@ type Target struct {
 	Inits   map[string]any
 	Descs   map[string]string
 	Aliases map[string]string
+	// LogixAttrs are the manifest tags' logix: attributes (writer.Options.LogixAttrs).
+	LogixAttrs map[string]writer.TagAttrs
 	// Tags are the manifest's tags and their IEC types (writer.Options.Tags):
 	// a rung naming one without VAR_EXTERNAL still gets its controller tag.
 	Tags map[string]string
@@ -466,7 +468,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	wopts := writer.Options{
 		Controller: t.Controller, Program: t.Program, Routine: t.Routine, Task: t.Task,
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
-		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, Tags: t.Tags, Side: t.Side,
+		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 		Warn: func(w string) { // once each: the partial writes below warn again

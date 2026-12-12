@@ -195,7 +195,7 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff
 	wopts := writer.Options{
 		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
-		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, Tags: t.Tags, Side: t.Side,
+		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 	}

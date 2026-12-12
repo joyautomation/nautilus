@@ -1196,6 +1196,10 @@ type TagConfig struct {
 	// owns, such as run hours or a start count. Needs a retain: section.
 	// An input or an output cannot be retained.
 	Retain bool `yaml:"retain"`
+	// Logix is what a Logix tag has that the language does not: the Logix
+	// writer emits it, nothing else reads it. Unset is Logix's own default
+	// (Read/Write, the type's usual radix).
+	Logix *LogixTagConfig `yaml:"logix"`
 	// Min and Max bound what an external write may set on a setpoint (an
 	// HMI, the API, Sparkplug, OPC UA): a value outside is refused. A
 	// program's own writes are never refused. A setpoint only; its init
@@ -1206,6 +1210,34 @@ type TagConfig struct {
 	// instance makes the tag an instance of a wired type (composeWiring):
 	// its members' kinds. Not a manifest key; a tags: row cannot set it.
 	instance *runtime.InstanceDef `yaml:"-"`
+}
+
+// LogixTagConfig is a tag's Logix-only attributes (tags: and tag files).
+type LogixTagConfig struct {
+	// ExternalAccess is "Read/Write", "Read Only" or "None": what an HMI or
+	// another controller may do with the tag on the Logix controller.
+	ExternalAccess string `yaml:"external-access"`
+	// Radix is the display radix Studio shows (Decimal, Hex, Binary, Octal,
+	// ASCII, ...), never the value.
+	Radix string `yaml:"radix"`
+}
+
+// check refuses a value Logix has no such setting for.
+func (l *LogixTagConfig) check(tag string) error {
+	if l == nil {
+		return nil
+	}
+	switch l.ExternalAccess {
+	case "", "Read/Write", "Read Only", "None":
+	default:
+		return fmt.Errorf("tag %s: logix.external-access %q: use Read/Write, Read Only or None", tag, l.ExternalAccess)
+	}
+	switch l.Radix {
+	case "", "Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)":
+	default:
+		return fmt.Errorf("tag %s: logix.radix %q: use Decimal, Hex, Binary, Octal, ASCII, Float, Exponential or Date/Time", tag, l.Radix)
+	}
+	return nil
 }
 
 // MetaConfig is HMI documentation for a tag, kept separate from the tag's
@@ -2659,6 +2691,9 @@ func tagDefs(tags []TagConfig) ([]runtime.TagDef, error) {
 	for _, t := range tags {
 		if t.Name == "" {
 			return nil, fmt.Errorf("%s: a tag needs a name", ManifestName)
+		}
+		if err := t.Logix.check(t.Name); err != nil {
+			return nil, err
 		}
 		var meta []runtime.TagOpt
 		if t.Unit != "" {

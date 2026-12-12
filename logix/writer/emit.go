@@ -204,7 +204,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		if t.Alias != "" {
 			// A Logix alias tag: the manifest's hardware binding. No data of
 			// its own; its value is the aliased operand's.
-			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="Read/Write">`, attr(t.Name), radixOrDecimal(t.DataType), attr(t.Alias))
+			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s">`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -215,7 +215,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		}
 		if t.DataType == "MESSAGE" {
 			// A READ or WRITE instance (msg.go): its parameters, no value.
-			w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">`, attr(t.Name))
+			w(`<Tag Name="%s" TagType="Base" DataType="MESSAGE" ExternalAccess="%s">`, attr(t.Name), extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -246,7 +246,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
 		}
 		if t.Struct != nil {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -280,9 +280,9 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			continue
 		}
 		if radix != "" {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims, radix)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), extOf(t))
 		} else {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="Read/Write">`, attr(t.Name), t.DataType, dims)
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
 		}
 		if t.Desc != "" {
 			w(`<Description>`)
@@ -1034,4 +1034,21 @@ func radixOrDecimal(dt string) string {
 		return r
 	}
 	return "Decimal"
+}
+
+// extOf is the tag's ExternalAccess: the one the manifest carried, else
+// Logix's default.
+func extOf(t tagDef) string {
+	if t.ext != "" {
+		return attr(t.ext)
+	}
+	return "Read/Write"
+}
+
+// orRadix is the tag's carried Radix where it has one to show, else def.
+func orRadix(t tagDef, def string) string {
+	if t.radixOv != "" {
+		return attr(t.radixOv)
+	}
+	return def
 }

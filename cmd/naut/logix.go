@@ -760,6 +760,7 @@ func runLogixWrite(args []string) int {
 			// rack rows), for every program of it, not only the task's: a
 			// program written without them would carry each as a plain tag.
 			opts.Aliases = manifestAliases(m)
+			opts.LogixAttrs = manifestLogixAttrs(m)
 		}
 		// The project's deployed program: write what `naut logix deploy`
 		// would send — the target: logix envelope, the task's rate and the
@@ -784,6 +785,7 @@ func runLogixWrite(args []string) int {
 				opts.PeriodMs = t.PeriodMs
 			}
 			opts.Inits, opts.Descs, opts.Aliases, opts.Side = t.Inits, t.Descs, t.Aliases, t.Side
+			opts.LogixAttrs = t.LogixAttrs
 			opts.AllTags, opts.ControllerScoped, opts.Hardware = t.AllTags, t.ControllerScoped, t.Hardware
 		} else if he, pe := (*hardwareError)(nil), (*projectError)(nil); errors.As(err, &he) || errors.As(err, &pe) {
 			// A hardware configuration, or an instance's set:, that cannot

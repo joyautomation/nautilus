@@ -36,6 +36,20 @@ type Tag struct {
 	// Retain keeps the tag across a restart (a state tag only; needs the
 	// manifest's retain: section).
 	Retain bool
+	// Logix carries what a Logix tag has that the language does not: set
+	// only where the upload differs from Logix's own default. nil omits it.
+	Logix *LogixAttrs
+}
+
+// LogixAttrs are a Logix tag's display and access attributes, carried so a
+// write-back leaves them as they were. Empty means Logix's default.
+type LogixAttrs struct {
+	// ExternalAccess is "Read/Write" (the default), "Read Only" or "None":
+	// what an HMI or another controller may do with the tag.
+	ExternalAccess string
+	// Radix is how Studio displays the value (Hex, Binary, Octal, ...): never
+	// what it is.
+	Radix string
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -85,6 +99,16 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		}
 		if t.Retain {
 			b.WriteString(", retain: true")
+		}
+		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
+			var parts []string
+			if l.ExternalAccess != "" {
+				parts = append(parts, "external-access: "+quote(l.ExternalAccess))
+			}
+			if l.Radix != "" {
+				parts = append(parts, "radix: "+quote(l.Radix))
+			}
+			fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
 		}
 		if t.Desc != "" {
 			fmt.Fprintf(&b, ", desc: %s", quote(t.Desc))

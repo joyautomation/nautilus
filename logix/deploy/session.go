@@ -473,7 +473,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	wopts := writer.Options{
 		Controller: s.t.Controller, Program: s.t.Program, Routine: s.t.Routine, Task: s.t.Task,
 		PeriodMs: s.t.PeriodMs, ProcessorType: s.t.Processor, MajorRev: major, MinorRev: minor, Libs: s.t.Libs,
-		Inits: s.t.Inits, Descs: s.t.Descs, Aliases: s.t.Aliases, Tags: s.t.Tags, Side: s.t.Side,
+		Inits: s.t.Inits, Descs: s.t.Descs, Aliases: s.t.Aliases, LogixAttrs: s.t.LogixAttrs, Tags: s.t.Tags, Side: s.t.Side,
 		AllTags: s.t.AllTags, ControllerScoped: s.t.ControllerScoped, Hardware: s.t.Hardware,
 		Channels: s.t.Channels, Messages: s.t.Messages, Quiet: s.t.Quiet,
 		Warn: func(w string) { // once each: the partial writes below warn again

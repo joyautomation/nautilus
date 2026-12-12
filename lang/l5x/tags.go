@@ -80,6 +80,7 @@ func Tags(f *File, opts TagsOptions) ([]tagfile.Tag, error) {
 				tag.Init = scalarInit(t.Value)
 			}
 		}
+		tag.Logix = logixAttrs(t)
 		out = append(out, tag)
 	}
 
@@ -259,4 +260,34 @@ func memberList(list []any) ([]any, bool) {
 		}
 	}
 	return append([]any{}, list[:last+1]...), true
+}
+
+// logixAttrs are the tag attributes that differ from Logix's own default,
+// nil when none does: ExternalAccess other than Read/Write, a Radix other
+// than the type's usual one. A tag with neither (or an export that states
+// neither) carries nothing.
+func logixAttrs(t *Tag) *tagfile.LogixAttrs {
+	a := &tagfile.LogixAttrs{}
+	if t.ExternalAccess != "" && t.ExternalAccess != "Read/Write" {
+		a.ExternalAccess = t.ExternalAccess
+	}
+	if t.Radix != "" && t.Radix != DefaultRadix(t.DataType) {
+		a.Radix = t.Radix
+	}
+	if *a == (tagfile.LogixAttrs{}) {
+		return nil
+	}
+	return a
+}
+
+// DefaultRadix is the radix Studio gives a tag of this type when nothing
+// says otherwise: Float for a real, none for a timer or counter, else Decimal.
+func DefaultRadix(dataType string) string {
+	switch strings.ToUpper(dataType) {
+	case "REAL", "LREAL":
+		return "Float"
+	case "TIMER", "COUNTER", "FBD_TIMER", "FBD_COUNTER", "CONTROL", "MESSAGE":
+		return ""
+	}
+	return "Decimal"
 }
