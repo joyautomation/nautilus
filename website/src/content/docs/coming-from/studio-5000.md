@@ -80,7 +80,7 @@ Two semantic differences are worth knowing before you port logic:
 | `LIM Low Test High` | `GE(Test, Low) LE(Test, High)` | two contacts in series. The IEC `LIMIT(MN, IN, MX)` clamps a value, it does not test one, so it is the wrong spelling for this |
 | `MOV Src Dest` | `{ Dest := Src }` | made while the rung has power; power passes through |
 | `CPT Dest Expr` | `{ Dest := Expr }` | any IEC expression, evaluated every scan |
-| `COP Src Dest Len` / `CPS` | `{ Dest := Src }` for a whole array or structure; element by element for a slice | like for like only. Every nautilus scan reads its tags as one snapshot and commits them as one unit, so each copy is already as uninterruptible as a `CPS`. A write back to Logix restores the instruction: the import marks a slice, or any CPS, with `(* @logix COP *)` / `(* @logix CPS *)` |
+| `COP Src Dest Len` / `CPS` | `{ Dest := Src }` for a whole array or structure; element by element for a slice | like for like only. Every nautilus scan reads its tags as one snapshot and commits them as one unit, so each copy is already as uninterruptible as a `CPS`. A write back to Logix restores the instruction: the import marks a slice, or any CPS, with `(* @logix COP *)` / `(* @logix CPS *)`. A COP of a length through the members of a structure, into another structure whose memory lines up byte for byte, imports member by member and writes back as the same COP |
 | `ADD`, `SUB`, `MUL`, `DIV`, `MOD`, `NEG`, `ABS` | `{ Sum := A + B }` and the matching operators | inside an assignment, or as a function in a comparison |
 | bit of a `DINT` (`Status.3`) | `Status.3` | a BOOL, readable and assignable; bit 0 is least significant |
 

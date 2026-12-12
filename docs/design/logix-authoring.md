@@ -1403,7 +1403,14 @@ length, left out for 1), and any CPS carries `(* @logix CPS n *)`
 (James's call, over "always COP" and "always CPS"); the writer folds
 exactly the n marked assignments back into the one instruction, checks
 they still step through the same two arrays, and never folds unmarked
-code. A comment inside an assignment box is new for
+code. A byte-range COP (`COP(a.qos, b.qos, 610)`, a length of the operand's own type from one
+member through the members after it) is spelled member by member with `(* @logix COPRANGE k n *)`
+(`CPSRANGE`) on the last of the k assignments, and only when the Logix memory layout of both
+ranges lines up byte for byte (logix/importer/copyrange.go: same members at the same offsets,
+sizes and types, each range ending on a member's end or its padding and inside its structure);
+the writer folds the k assignments back into `COP(first source, first target, n)`. A STRING is
+copied whole by the controller, DATA bytes past LEN included; the member form is refused when the
+export reads `.DATA` anywhere, the one way a program sees those bytes. A comment inside an assignment box is new for
 this: it is ignored by the compiler and kept on the assignment. On
 nautilus every copy already has CPS's guarantee: a scan snapshots its
 tags in and commits them as one unit (runtime/program.go). Refused, each
