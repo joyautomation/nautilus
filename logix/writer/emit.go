@@ -241,17 +241,19 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			// error), and the build then fails on the undefined tag.
 			radix = ""
 		}
+		// dv is the tag as its Decorated data shows it: in the carried radix
+		// (a Hex DINT reads 16#0000_00ff, as Studio exports it). The L5K data
+		// beside it stays decimal, as Studio writes it.
+		dv := t
 		if radix != "" && t.radixOv != "" {
-			// The tag shows its values in the carried radix, so its data
-			// does too (a Hex DINT reads 16#0000_00ff, as Studio exports it).
 			radix = t.radixOv
-			t.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
+			dv.Value = spellInRadix(t.DataType, radix, decoratedValue(t))
 			if t.Dim > 0 {
 				el := make([]string, t.Dim)
 				for i := range el {
 					el[i] = spellInRadix(t.DataType, radix, t.elem(i))
 				}
-				t.Elems = el
+				dv.Elems = el
 			}
 		}
 		dims := ""
@@ -340,11 +342,11 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		case t.Dim > 0:
 			w(`<Array DataType="%s" Dimensions="%d" Radix="%s">`, t.DataType, t.Dim, radix)
 			for i := 0; i < t.Dim; i++ {
-				w(`<Element Index="[%d]" Value="%s"/>`, i, t.elem(i))
+				w(`<Element Index="[%d]" Value="%s"/>`, i, dv.elem(i))
 			}
 			w(`</Array>`)
 		default:
-			w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(t))
+			w(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, t.DataType, radix, decoratedValue(dv))
 		}
 		w(`</Data>`)
 		w(`</Tag>`)
@@ -1095,13 +1097,13 @@ func spellInRadix(dt, radix, v string) string {
 	}
 	bits := 0
 	switch strings.ToUpper(dt) {
-	case "SINT":
+	case "SINT", "USINT":
 		bits = 8
-	case "INT":
+	case "INT", "UINT":
 		bits = 16
-	case "DINT":
+	case "DINT", "UDINT":
 		bits = 32
-	case "LINT":
+	case "LINT", "ULINT":
 		bits = 64
 	default:
 		return v

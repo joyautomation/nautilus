@@ -1296,11 +1296,11 @@ func logixTypeName(t TagConfig) string {
 // a structure, timer, string or alias of one.
 func logixRadixes(t TagConfig) []string {
 	switch logixElemType(t) {
-	case "BOOL":
-		return []string{"Decimal"}
-	case "SINT", "INT", "DINT":
+	case "BOOL", "SINT", "INT", "DINT", "USINT", "UINT", "UDINT":
+		// BOOL too: an export can carry a radix on one, and the import must
+		// never write a tag file its own loader refuses.
 		return []string{"Decimal", "Hex", "Binary", "Octal", "ASCII"}
-	case "LINT":
+	case "LINT", "ULINT":
 		return []string{"Decimal", "Hex", "Binary", "Octal", "ASCII", "Date/Time", "Date/Time (ns)"}
 	case "REAL", "LREAL":
 		return []string{"Float", "Exponential"}

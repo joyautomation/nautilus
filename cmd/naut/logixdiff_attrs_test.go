@@ -13,6 +13,27 @@ import (
 // carry the diff of the import against its own upload reads CHANGED on each.
 func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 	doc := string(miniUploadForAttrs())
+	// More tags, as Studio exports them: an INT array in Hex (L5K stays
+	// decimal beside the radix-spelled Decorated data), a negative Hex mask,
+	// and radixes on types the importer must still be able to load back.
+	doc = strings.Replace(doc, "</Tags>\n<Programs>", `<Tag Name="Arr" TagType="Base" DataType="INT" Dimensions="2" Radix="Hex" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K"><![CDATA[[-1,16]]]></Data>
+<Data Format="Decorated"><Array DataType="INT" Dimensions="2" Radix="Hex"><Element Index="[0]" Value="16#ffff"/><Element Index="[1]" Value="16#0010"/></Array></Data>
+</Tag>
+<Tag Name="Neg" TagType="Base" DataType="DINT" Radix="Hex" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K"><![CDATA[-2]]></Data>
+<Data Format="Decorated"><DataValue DataType="DINT" Radix="Hex" Value="16#ffff_fffe"/></Data>
+</Tag>
+<Tag Name="Flag" TagType="Base" DataType="BOOL" Radix="Binary" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K"><![CDATA[0]]></Data>
+<Data Format="Decorated"><DataValue DataType="BOOL" Radix="Binary" Value="0"/></Data>
+</Tag>
+<Tag Name="Small" TagType="Base" DataType="USINT" Radix="Hex" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K"><![CDATA[200]]></Data>
+<Data Format="Decorated"><DataValue DataType="USINT" Radix="Hex" Value="16#c8"/></Data>
+</Tag>
+</Tags>
+<Programs>`, 1)
 	for _, c := range []struct{ name, from, to string }{
 		// The data is spelled in the tag's radix, as Studio exports it:
 		// 16#0000_00ff under Hex, never a Hex tag with a Decimal value.
@@ -45,8 +66,13 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 	if strings.Contains(string(tags), `"Read/Write"`) || strings.Contains(string(tags), `radix: "Decimal"`) {
 		t.Errorf("a default was carried:\n%s", tags)
 	}
-	stdout, _, _ := diffRun(t, dir, up)
-	for _, name := range []string{"Mask", "Hidden", "Level"} {
+	stdout, stderr, _ := diffRun(t, dir, up)
+	// What the import wrote loads back whole: a radix on a USINT or a BOOL,
+	// which a real export carries, must not make the project unreadable.
+	if strings.Contains(stderr, "logix.radix") {
+		t.Errorf("the import wrote a tag file its own loader refuses:\n%s", stderr)
+	}
+	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag"} {
 		if i := strings.Index(stdout, "tag "+name+"\n"); i >= 0 {
 			t.Errorf("tag %s differs after the round trip:\n%s", name, stdout)
 		}
