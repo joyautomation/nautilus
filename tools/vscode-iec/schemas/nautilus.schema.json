@@ -1670,6 +1670,21 @@
           "type": "boolean",
           "description": "Keep this tag's value across a restart in the retain store, as CODESYS VAR RETAIN does: for state the logic owns, such as run hours or a start count. Setpoints are always kept. Needs a retain: section. Not for an input or an output."
         },
+        "logix": {
+          "type": "object",
+          "description": "Logix-only attributes of this tag; only the Logix writer reads them. Leave out for Logix's own defaults.",
+          "additionalProperties": false,
+          "properties": {
+            "external-access": {
+              "enum": ["Read/Write", "Read Only", "None"],
+              "description": "Who may read or write the tag from outside the controller (an HMI, another controller). Default Read/Write."
+            },
+            "radix": {
+              "enum": ["Decimal", "Hex", "Binary", "Octal", "ASCII", "Float", "Exponential", "Date/Time", "Date/Time (ns)"],
+              "description": "How Studio displays the value; never the value itself."
+            }
+          }
+        },
         "min": {
           "type": "number",
           "description": "Lowest value an external write (HMI, API, Sparkplug, OPC UA) may set on this setpoint; a lower one is refused. The program's own writes are never refused. Setpoints only; init must not be below it."
