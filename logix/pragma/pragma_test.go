@@ -153,13 +153,12 @@ func TestScanUnknownKeyListsEveryKey(t *testing.T) {
 			t.Errorf("message lacks key %s: %s", k, errs[0].Msg)
 		}
 	}
-	for _, k := range []string{"external-access", "radix", "required", "visible", "hidden", "revision", "vendor", "class"} {
-		found := false
-		for _, n := range keyNames {
-			found = found || n == k
-		}
-		if !found {
-			t.Errorf("keyNames lacks %s", k)
+	// Every key the parser takes is in the list: parse each one.
+	for _, k := range keyNames {
+		var f Found
+		msg := parseBody(k+": x", &f)
+		if strings.Contains(msg, "unknown key") {
+			t.Errorf("keyNames lists %s but the parser does not know it", k)
 		}
 	}
 }
