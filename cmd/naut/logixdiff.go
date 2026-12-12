@@ -98,7 +98,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 		}
 		prog, rout := uploadRoutine(uf, p.target.Program, p.target.Routine)
 		if p.target.Language == "fbd" {
-			opts.Partial = "an FBD program renders as its routine only offline; its declarations are not rendered"
+			opts.Partial = "an FBD program renders as its routine and its own tags offline; the controller-scope declarations are not rendered"
 		}
 		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf)
 		if why != "" {
@@ -256,14 +256,15 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff
 		return []diff.Piece{{XML: raw}}, why
 	case "fbd":
 		// There is no whole-project document for FBD offline: the routine
-		// partial deploy sends. Only its routine is compared; its tags are
-		// context stubs, and the declarations are not rendered (the caller
-		// marks them REFUSED).
+		// partial deploy sends. It holds the program's own tags in full and
+		// the routine, so both are compared (PartProgram); the controller
+		// tags in it are context stubs, and the controller-scope
+		// declarations are not rendered (the caller marks them REFUSED).
 		// The import named a program's own tags <Program>_<Tag>; the upload says
 		// which they were, as deploy does.
 		wopts.Upload = writer.UploadTagsOf(up)
 		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
-		return []diff.Piece{{XML: raw, Part: diff.PartRoutine}}, why
+		return []diff.Piece{{XML: raw, Part: diff.PartProgram}}, why
 	}
 	raw, why := one(writer.Write(p.source, wopts))
 	return []diff.Piece{{XML: raw}}, why
