@@ -48,3 +48,39 @@ func TestSetClockFoldRefusesAnUndeclaredArray(t *testing.T) {
 		t.Errorf("want the fold's refusal, got %v", diags)
 	}
 }
+
+// A SET_CLOCK inside a ladder Add-On Instruction, over the block's own local
+// array (the shape an imported library block has), still folds to its SSV:
+// the undeclared-array refusal must see the block's locals.
+func TestSetClockInALadderBlockFoldsOverItsLocalArray(t *testing.T) {
+	src := `FUNCTION_BLOCK Clk
+VAR_INPUT Go : BOOL; END_VAR
+VAR_OUTPUT Q : BOOL; END_VAR
+VAR
+  settime : ARRAY [0..6] OF DINT;
+  setClock : SET_CLOCK;
+END_VAR
+LD
+  RUNG r0
+    Go setClock:SET_CLOCK(YEAR := settime[0], MONTH := settime[1], DAY := settime[2], HOUR := settime[3], MINUTE := settime[4], SECOND := settime[5], MICROSECOND := settime[6])
+END_LD
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR_EXTERNAL
+  g : BOOL;
+END_VAR
+VAR c : Clk; END_VAR
+LD
+  RUNG r0
+    g c:Clk()
+END_LD
+END_PROGRAM
+`
+	doc, diags, err := Write(src, Options{Controller: "C"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "SSV(WallClockTime,,LocalDateTime,settime[0])") {
+		t.Errorf("the block's SSV is missing from\n%s", doc)
+	}
+}
