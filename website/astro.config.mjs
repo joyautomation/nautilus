@@ -163,6 +163,7 @@ export default defineConfig({
             { slug: 'coming-from/codesys' },
             { slug: 'guides/logix' },
             { slug: 'guides/logix-authoring' },
+            { slug: 'guides/logix-diff' },
           ],
         },
         {

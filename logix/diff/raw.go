@@ -86,58 +86,177 @@ func (n *xnode) child(name string) *xnode {
 	return nil
 }
 
-// cosmetic parts: dropped from the canonical form (compared by the
-// structured pass as text).
+// cosmetic says whether child n of parent is dropped from the canonical
+// form. Only the Description or Comment element itself, and only where it
+// is the documentation of an item (never a Description nested elsewhere,
+// which could be data), is dropped; its text goes to the cosmetic form,
+// so a difference is still reported as EQUIVALENT-TEXT.
 func cosmetic(parent, n *xnode) bool {
+	if parent == nil {
+		return false
+	}
 	switch n.name {
-	case "Description", "Comment", "Comments":
-		return true
+	case "Description":
+		return documented[parent.name]
+	case "Comment":
+		return parent.name == "Rung" || parent.name == "Comments"
+	case "Comments":
+		return parent.name == "Tag" || parent.name == "LocalTag" || parent.name == "Parameter"
 	case "Text":
-		return parent != nil && parent.name == "Rung"
+		return parent.name == "Rung"
 	case "Line":
-		return parent != nil && parent.name == "STContent"
+		return parent.name == "STContent"
+	case "FBDContent":
+		return parent.name == "Routine" // read by the structured FBD comparison
 	}
 	return false
 }
 
-// canon is the canonical text of n, one element per line, minus the
-// children named in skip and the cosmetic parts. root's own Name is left
-// out (the item is keyed by it).
-func canon(n *xnode, skip map[string]bool) string {
+// documented are the elements whose Description child is documentation.
+var documented = map[string]bool{
+	"Controller": true, "Module": true, "Task": true, "Program": true, "Routine": true,
+	"Tag": true, "LocalTag": true, "DataType": true, "Member": true, "Parameter": true,
+	"AddOnInstructionDefinition": true, "Rung": true, "Sheet": true,
+}
+
+// text collapses whitespace outside single-quoted string data and keeps
+// it exactly inside: two spaces in an L5K string are two characters.
+func collapseText(s string) string {
 	var b strings.Builder
+	inStr, space := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			b.WriteByte(c)
+			if c == '$' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+			} else if c == '\'' {
+				inStr = false
+			}
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			space = true
+			continue
+		}
+		// A space survives only between two word characters ("NOT a").
+		if space && b.Len() > 0 && isAlnum(c) && isAlnum(b.String()[b.Len()-1]) {
+			b.WriteByte(' ')
+		}
+		space = false
+		if c == '\'' {
+			inStr = true
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// redundantL5K: a tag's L5K data is the same value as its Decorated data
+// in another spelling, and the structured pass reads the Decorated one.
+// With no Decorated sibling the L5K data is all there is, and is kept.
+func redundantL5K(parent, k *xnode) bool {
+	if k.name != "Data" || k.attr("Format") != "L5K" || (parent.name != "Tag" && parent.name != "LocalTag") {
+		return false
+	}
+	for _, o := range parent.kids {
+		if o.name == "Data" && o.attr("Format") == "Decorated" {
+			return true
+		}
+	}
+	return false
+}
+
+// subtreeText is all the text under n, for the cosmetic form.
+func subtreeText(n *xnode) string {
+	t := strings.Join(strings.Fields(n.text), " ")
+	for _, a := range n.attrs {
+		t += " " + a[0] + "=" + a[1]
+	}
+	for _, k := range n.kids {
+		t += " " + subtreeText(k)
+	}
+	return strings.TrimSpace(t)
+}
+
+// canon is the canonical text of n, one element per line, minus the
+// children named in skip and the cosmetic parts, and the cosmetic parts
+// themselves as a second string. root's own Name is left out (the item is
+// keyed by it).
+func canon(n *xnode, skip map[string]bool) (string, string) {
+	var b, cos strings.Builder
 	var walk func(parent, n *xnode, depth int, root bool)
 	walk = func(parent, n *xnode, depth int, root bool) {
 		b.WriteString(strings.Repeat(" ", depth))
 		b.WriteString("<" + n.name)
 		for _, a := range n.attrs {
-			if root && a[0] == "Name" {
+			if (root && a[0] == "Name") || a[0] == "Use" { // Use: Context/Target, a property of the export
 				continue
 			}
 			fmt.Fprintf(&b, " %s=%q", a[0], a[1])
 		}
 		b.WriteString(">")
-		if t := strings.Join(strings.Fields(n.text), " "); t != "" {
+		if t := collapseText(strings.TrimSpace(n.text)); t != "" {
 			b.WriteString(" " + t)
 		}
 		b.WriteString("\n")
 		for _, k := range n.kids {
-			if cosmetic(n, k) || (root && skip[k.name]) {
+			if root && skip[k.name] {
+				continue
+			}
+			if redundantL5K(n, k) {
+				continue
+			}
+			if cosmetic(n, k) {
+				if k.name == "Description" || k.name == "Comment" || k.name == "Comments" {
+					cos.WriteString(k.name + ": " + subtreeText(k) + "\n")
+				}
 				continue
 			}
 			walk(n, k, depth+1, false)
 		}
 	}
 	walk(nil, n, 0, true)
-	return b.String()
+	return b.String(), cos.String()
 }
 
 // rawItems is what an export holds, item by item.
 type rawItems struct {
 	canon map[string]string // "kind name" (folded) -> canonical text
+	cos   map[string]string // the same, the documentation text only
 	// refuse lists items the diff cannot judge, with the reason: an
 	// online-edit marker, or source-protected code. Items are
 	// {kind, name, reason}.
 	refuse []Item
+}
+
+// only keeps the items one part of a split render speaks for.
+func (r *rawItems) only(part string) *rawItems {
+	if part == PartAll {
+		return r
+	}
+	out := &rawItems{canon: map[string]string{}, cos: map[string]string{}, refuse: r.refuse}
+	for k, v := range r.canon {
+		kind, name, _ := strings.Cut(k, " ")
+		if inProgramPart(kind, name) == (part == PartProgram) {
+			out.canon[k] = v
+			out.cos[k] = r.cos[k]
+		}
+	}
+	return out
+}
+
+// inProgramPart: programs, their routines and their tags (scoped
+// "Program.Tag"; an Add-On Instruction's own are "AOI:Name...").
+func inProgramPart(kind, name string) bool {
+	switch kind {
+	case "program":
+		return true
+	case "routine", "tag":
+		return !strings.HasPrefix(name, "aoi:") && (kind == "routine" || strings.Contains(name, "."))
+	}
+	return false
 }
 
 func rawOf(xmlSrc []byte) (*rawItems, error) {
@@ -146,7 +265,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &rawItems{canon: map[string]string{}}
+	r := &rawItems{canon: map[string]string{}, cos: map[string]string{}}
 	handled := map[*xnode]bool{}
 	ctrl := root.child("Controller")
 	if ctrl == nil {
@@ -157,7 +276,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 		for _, s := range skip {
 			sk[s] = true
 		}
-		r.canon[kind+" "+fold(name)] = canon(n, sk)
+		r.canon[kind+" "+fold(name)], r.cos[kind+" "+fold(name)] = canon(n, sk)
 	}
 	put("controller", ctrl.attr("Name"), ctrl, "Tasks", "Programs", "Tags", "DataTypes", "AddOnInstructionDefinitions", "Modules")
 	tags := func(scope string, list *xnode) {
@@ -179,6 +298,9 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 			switch rt.name {
 			case "Routine":
 				put("routine", name, rt)
+				if why := bodyMismatch(rt); why != "" {
+					r.refuse = append(r.refuse, Item{Kind: "routine", Name: name, Verdict: Refused, Details: []string{why}})
+				}
 				if why := editMarker(rt); why != "" {
 					r.refuse = append(r.refuse, Item{Kind: "routine", Name: name, Verdict: Refused, Details: []string{why}})
 				}
@@ -257,6 +379,32 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	return r, nil
 }
 
+// bodyMismatch says why a routine's declared Type does not match its body
+// (Type="ST" with an RLLContent): which is the routine, the name or the
+// body, cannot be told, so nothing is claimed about it.
+func bodyMismatch(rt *xnode) string {
+	want := map[string]string{"RLL": "RLLContent", "ST": "STContent", "FBD": "FBDContent", "SFC": "SFCContent"}[rt.attr("Type")]
+	var bodies []string
+	for _, k := range rt.kids {
+		switch k.name {
+		case "RLLContent", "STContent", "FBDContent", "SFCContent":
+			bodies = append(bodies, k.name)
+		}
+	}
+	if want == "" {
+		return fmt.Sprintf("routine Type %q is not one this comparison knows: nothing is claimed about it", rt.attr("Type"))
+	}
+	if len(bodies) == 0 {
+		return fmt.Sprintf("routine Type %q has no %s body: nothing is claimed about it", rt.attr("Type"), want)
+	}
+	for _, b := range bodies {
+		if b != want {
+			return fmt.Sprintf("routine Type %q does not match its body %s: nothing is claimed about it", rt.attr("Type"), b)
+		}
+	}
+	return ""
+}
+
 // editMarker says why a routine is an online-edit in progress: its body
 // carries OnlineEditType (pending or test edits next to the original, so
 // "the running body" is not what the file says), or a rung is in an edit
@@ -305,6 +453,14 @@ func (c *cmp) backstop(up, pr *rawItems) {
 	if pr == nil {
 		return
 	}
+	for _, r := range pr.refuse {
+		for i, it := range c.items {
+			if it.Kind == r.Kind && fold(it.Name) == fold(r.Name) && it.Verdict != Refused {
+				r.Details = []string{"project side: " + r.Details[0]}
+				c.items[i] = r
+			}
+		}
+	}
 	for i, it := range c.items {
 		if it.Verdict >= Changed {
 			continue
@@ -322,6 +478,13 @@ func (c *cmp) backstop(up, pr *rawItems) {
 			continue
 		}
 		if u == p {
+			// Same structure: documentation text the structured pass does not
+			// read (a task's or module's description) is still reported.
+			if uc, pc := up.cos[key], pr.cos[key]; uc != pc && it.Verdict == Same {
+				c.items[i].Verdict = EquivalentText
+				c.items[i].Details = append(c.items[i].Details,
+					fmt.Sprintf("documentation text differs: upload %q, project %q", clip(uc), clip(pc)))
+			}
 			continue
 		}
 		c.items[i].Verdict = Changed
