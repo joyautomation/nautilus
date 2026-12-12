@@ -1,6 +1,9 @@
 package ir
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // WallClock is an optional Host extension: the runtime's clock as a
 // calendar instant, in the zone it should be read in. The production
@@ -12,7 +15,15 @@ type WallClock interface {
 	Now() time.Time
 }
 
-func init() { registerLocalTime() }
+// WallClockSetter is the optional Host extension SET_CLOCK needs: set the
+// calendar LOCAL_TIME reads. It moves the wall clock the programs see, not
+// the monotonic one the timers count from, and it does not outlive the
+// process. A host without it cannot set the clock, and SET_CLOCK says so.
+type WallClockSetter interface {
+	SetWallClock(t time.Time) error
+}
+
+func init() { registerLocalTime(); registerSetClock() }
 
 // ─── LOCAL_TIME: the calendar, now ─────────────────────────────────
 //
@@ -45,6 +56,65 @@ func registerLocalTime() {
 			inst.Slots[5] = IntVal(int64(now.Second()))
 			inst.Slots[6] = IntVal(int64(now.Nanosecond() / int(time.Millisecond)))
 			return nil
+		},
+	})
+}
+
+// ─── SET_CLOCK: set the calendar ───────────────────────────────────
+//
+// While LEVEL is true, each scan sets the wall clock to the local calendar
+// time named by the seven inputs, as Logix SSV(WallClockTime,,
+// LocalDateTime,…) does every scan its rung is true. ERR is true while the
+// inputs are not a date (the clock is then left alone).
+
+var setClockInputs = []string{"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MICROSECOND"}
+
+// ValidClockFields builds the instant seven calendar fields name, in loc,
+// or reports that they are not a date.
+func ValidClockFields(loc *time.Location, f [7]int64) (time.Time, bool) {
+	y, mo, d, h, mi, s, us := f[0], f[1], f[2], f[3], f[4], f[5], f[6]
+	if y < 1970 || y > 2106 || mo < 1 || mo > 12 || d < 1 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59 || us < 0 || us > 999999 {
+		return time.Time{}, false
+	}
+	t := time.Date(int(y), time.Month(mo), int(d), int(h), int(mi), int(s), int(us)*1000, loc)
+	if t.Day() != int(d) || int(t.Month()) != int(mo) {
+		return time.Time{}, false // Feb 30
+	}
+	return t, true
+}
+
+func registerSetClock() {
+	ins := []FBSlot{{Name: "LEVEL", Type: BoolT}}
+	for _, n := range setClockInputs {
+		ins = append(ins, FBSlot{Name: n, Type: IntT})
+	}
+	RegisterFB(&FBDef{
+		Name:    "SET_CLOCK",
+		Inputs:  ins,
+		Outputs: []FBSlot{{Name: "ERR", Type: BoolT}},
+		Step: func(inst *FBInstance, ctx FBStepCtx) error {
+			if !inst.Slots[0].B {
+				inst.Slots[8] = BoolVal(false)
+				return nil
+			}
+			ws, ok := ctx.Host.(WallClockSetter)
+			if !ok {
+				return fmt.Errorf("SET_CLOCK: this runtime cannot set the clock")
+			}
+			loc := time.Local
+			if wc, ok := ctx.Host.(WallClock); ok {
+				loc = wc.Now().Location()
+			}
+			var f [7]int64
+			for i := range f {
+				f[i] = inst.Slots[1+i].I
+			}
+			t, valid := ValidClockFields(loc, f)
+			inst.Slots[8] = BoolVal(!valid)
+			if !valid {
+				return nil
+			}
+			return ws.SetWallClock(t)
 		},
 	})
 }
