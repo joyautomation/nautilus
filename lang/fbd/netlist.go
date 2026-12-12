@@ -342,10 +342,13 @@ func (e *ParseError) Error() string {
 // ';' but newlines also delimit (the lexer discards newlines, so we key off
 // the leading form: IDENT '=' | IDENT ':=' | IDENT ':' | IDENT '(').
 func (p *netParser) item(nl *netlist) error {
-	if !p.at(st.TokenIdent) {
+	// `RETURN := cond` is the one coil whose target is a keyword: it ends
+	// the rest of the program or block when cond is true (an LD `( RETURN )`).
+	isReturn := p.at(st.TokenReturn) && p.pos+1 < len(p.toks) && p.toks[p.pos+1].Type == st.TokenAssign
+	if !p.at(st.TokenIdent) && !isReturn {
 		return p.posErr(fmt.Sprintf("expected a wire, coil, or block, got %q", p.peek().Literal))
 	}
-	if p.atNetworkHeader() {
+	if !isReturn && p.atNetworkHeader() {
 		return p.networkHeader(nl)
 	}
 	lhsAt := p.here()

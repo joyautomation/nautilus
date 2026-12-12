@@ -525,7 +525,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	rt.p.imported++
 }
 
-var coilMode = map[string]string{"OTE": "", "OTL": "S", "OTU": "R"}
+var coilMode = map[string]string{"OTE": "", "OTL": "S", "OTU": "R", "TND": "RETURN"}
 
 // split walks the rung's top-level series, emitting a nautilus rung per
 // output leg: a coil mid-rung, a block whose rung-in passes through, a
@@ -820,6 +820,11 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 					return nil, err
 				}
 				coils = append(coils, cc)
+			}
+			for k, nx := range terms[i:j] {
+				if nx.Instr != nil && strings.EqualFold(nx.Instr.Mnemonic, "TND") && (k != j-i-1 || j != len(terms)) {
+					return nil, refuse("TND", "an output or logic after a TND in the same rung; nautilus's ( RETURN ) is the rung's last element")
+				}
 			}
 			if j == len(terms) {
 				emit(append(parts, coils...))
@@ -1213,6 +1218,16 @@ func (rt *routine) contact(in *l5x.Instr) ([]string, *refusal) {
 }
 
 func (rt *routine) coil(in *l5x.Instr) (string, *refusal) {
+	if strings.EqualFold(in.Mnemonic, "TND") {
+		// TND ends the routine it is in (an Add-On Instruction's logic, a JSR'd
+		// routine, a main routine: checked on an Echo controller, #1844); each
+		// of those is its own program or block in nautilus, where ( RETURN )
+		// ends exactly that.
+		if len(in.Args) != 0 {
+			return "", refuse("TND", "%d operands", len(in.Args))
+		}
+		return "( RETURN )", nil
+	}
 	if len(in.Args) != 1 {
 		return "", refuse(strings.ToUpper(in.Mnemonic), "%d operands", len(in.Args))
 	}

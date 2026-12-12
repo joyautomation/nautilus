@@ -408,6 +408,10 @@ name. A rung with no nautilus form is kept
 as a comment and reported, never guessed at. `--comm-path` and `--host`
 fill in how to reach the controller.
 
+A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
+both end only the routine they are in (a main routine, a called routine or an
+Add-On Instruction's logic). It must be the last element of its rung.
+
 An ST routine comes in as written, but for what Logix spells otherwise
 (each a fixed mapping, on the line the export has it): a string
 instruction's procedure form becomes its IEC function's value

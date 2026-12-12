@@ -98,7 +98,7 @@ type Element struct {
 	Kind string `json:"kind"` // "contact" | "edge" | "branch" | "fn" | "fb" | "coil" | "assign"
 	Ref  string `json:"ref,omitempty"`
 	Neg  bool   `json:"neg,omitempty"`  // contact / fn: negated
-	Mode string `json:"mode,omitempty"` // coil: "" | "S" | "R" | "P" | "N"; edge: "P" | "N"
+	Mode string `json:"mode,omitempty"` // coil: "" | "S" | "R" | "P" | "N" | "RETURN" (no Ref); edge: "P" | "N"
 	Fn   string `json:"fn,omitempty"`
 	Args string `json:"args,omitempty"`
 	Inst string `json:"inst,omitempty"`

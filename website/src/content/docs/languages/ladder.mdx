@@ -87,6 +87,20 @@ Every element the grammar accepts:
 | Reset coil | `( R Tag )` | unlatch: `Tag := Tag AND NOT condition` |
 | Rising-edge coil | `( P Tag )` | `Tag` is TRUE for one scan when the rung condition rises |
 | Falling-edge coil | `( N Tag )` | `Tag` is TRUE for one scan when the rung condition falls |
+| Return coil | `( RETURN )` | when the rung condition is TRUE, ends the rest of this program's (or block's) logic for the scan; takes no tag |
+
+### Ending a scan early
+
+`Stop ( RETURN )` is `IF Stop THEN RETURN; END_IF` in ladder: every rung
+above it has already run, no rung below it runs this scan, in this
+program or function block. The outputs of
+the skipped rungs are not cleared; they keep the value they last had. It
+must be the last coil of its rung (a coil after it could never run), and
+it ends only the program or block it sits in, never the caller's
+rungs or the next program. A Logix `TND` ends its routine the same way
+(checked on a controller, in a main routine, a called routine and an
+Add-On Instruction), so it imports as this coil and is written back as `TND`; on a Siemens target it is SCL's
+`RETURN`.
 
 Contacts and coils take the same accessor references FBD takes, so array
 elements and struct members address directly: `Levels[2]`, `PIT_001.VALUE`.

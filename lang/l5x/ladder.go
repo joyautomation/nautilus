@@ -32,9 +32,10 @@ import (
 
 // coilMode maps the three output-bit instructions to a ladder coil mode.
 var coilMode = map[string]string{
-	"OTE": "",  // energize
-	"OTL": "S", // latch
-	"OTU": "R", // unlatch
+	"OTE": "",       // energize
+	"OTL": "S",      // latch
+	"OTU": "R",      // unlatch
+	"TND": "RETURN", // ends the scan: nautilus's ( RETURN ), no operand
 }
 
 // blockInstr are the instructions whose first operand is a structure the
