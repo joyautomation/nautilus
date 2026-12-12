@@ -76,6 +76,7 @@ logix/block-position
 logix/check-disable-unknown
 logix/check-failed
 logix/coil-edge
+logix/coil-position
 logix/controller-scoped-undeclared
 logix/conversion
 logix/data-op
