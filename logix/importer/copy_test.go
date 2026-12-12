@@ -22,6 +22,9 @@ func TestCopiesImportAndWriteBack(t *testing.T) {
 		"XIC(go)CPS(A[0],C[0],1);",
 		"COP(A,m,1);",
 		"COP(n,A,1);",
+		"XIC(go)COP(A[n],C[2],1);",
+		"COP(A[0],C[m],1);",
+		"CPS(A[n],B,1);",
 	}
 	p := mustImport(t, miniL5X(tags, rungs...))
 	for _, n := range p.Notes {
@@ -39,6 +42,10 @@ func TestCopiesImportAndWriteBack(t *testing.T) {
 		// An array against a single value is its first element.
 		"{ m := A[0] (* @logix COP *) }",
 		"{ A[0] := n (* @logix COP *) }",
+		// An element chosen by a tag copies that one element.
+		"go { C[2] := A[n] (* @logix COP *) }",
+		"{ C[m] := A[0] (* @logix COP *) }",
+		"{ B[0] := A[n] (* @logix CPS *) }",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("missing %q in\n%s", want, src)
@@ -56,6 +63,7 @@ func TestCopiesImportAndWriteBack(t *testing.T) {
 	// single-value copies come back naming it.
 	want := append([]string(nil), rungs...)
 	want[5], want[6] = "COP(A[0],m,1);", "COP(n,A[0],1);"
+	want[9] = "CPS(A[n],B[0],1);"
 	if got := rungTexts(back, "Main", "MainRoutine"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("written back:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
@@ -71,12 +79,13 @@ func TestCopiesImportAndWriteBack(t *testing.T) {
 func TestCopiesRefusedByReason(t *testing.T) {
 	tags := []string{"go:BOOL", "A:DINT[4]", "C:DINT[8]", "n:DINT", "bytes:SINT[4]", "s1:STRING", "s2:STRING"}
 	cases := map[string]string{
-		"COP(A,C,8);":        "runs past the end of A",
-		"COP(C[0],C[1],3);":  "overlap in C",
-		"COP(A[0],C[0],n);":  "a length that is not a constant",
-		"CPS(n,bytes[0],4);": "reinterprets bytes",
-		"COP(A[n],C[0],1);":  "an element index that is not a constant",
-		"COP(n,A[0],2);":     "from or into a single DINT",
+		"COP(A,C,8);":         "runs past the end of A",
+		"COP(C[0],C[1],3);":   "overlap in C",
+		"COP(A[0],C[0],n);":   "a length that is not a constant",
+		"CPS(n,bytes[0],4);":  "reinterprets bytes",
+		"COP(A[n],C[0],2);":   "an element chosen at run time",
+		"COP(A[n+1],C[0],1);": "index tag n+1 is not in scope",
+		"COP(n,A[0],2);":      "from or into a single DINT",
 	}
 	for rung, want := range cases {
 		p := mustImport(t, miniL5X(tags, "XIC(go)OTE(a);", rung))

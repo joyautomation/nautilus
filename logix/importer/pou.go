@@ -265,6 +265,7 @@ func (p *pou) source(pragma string) []byte {
 		for _, line := range r.Lines {
 			fmt.Fprintf(&b, "  // %s\n", line)
 		}
+		// The writer refuses a source holding this form (logix/writer/incomplete.go knows only "// not imported (NAME"): change one, change both.
 		if r.Skipped != "" {
 			fmt.Fprintf(&b, "  // not imported (%s): %s\n", r.Skipped, r.Body)
 			continue

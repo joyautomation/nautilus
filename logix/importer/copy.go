@@ -44,6 +44,7 @@ type copyOp struct {
 	count int    // the array's element count
 	elem  string // element type (the value's own type when array is "")
 	whole bool   // the operand names the whole value or array, no trailing index
+	idx   string // the array's element index when it is a tag, not a constant (start is then 0 and unused)
 }
 
 func (rt *routine) copyInstr(in *l5x.Instr) (string, *refusal) {
@@ -90,7 +91,10 @@ func (rt *routine) copyInstr(in *l5x.Instr) (string, *refusal) {
 
 	// A single value (a structure, a scalar, one member): one assignment.
 	// An array on the other side is its first element, as Logix reads it.
-	if src.array == "" || dst.array == "" {
+	if src.array == "" || dst.array == "" || src.idx != "" || dst.idx != "" {
+		if n != 1 && (src.idx != "" || dst.idx != "") {
+			return "", refuse(m, "%s(%s, %s, %d): a length of %d from an element chosen at run time; nautilus copies one such element", m, in.Args[0], in.Args[1], n, n)
+		}
 		if n != 1 {
 			return "", refuse(m, "%s(%s, %s, %d): a length of %d from or into a single %s runs into the memory after it", m, in.Args[0], in.Args[1], n, n, dst.elem)
 		}
@@ -158,11 +162,17 @@ func (o copyOp) one() string {
 	if o.array == "" {
 		return o.arg
 	}
+	if o.idx != "" {
+		return o.array + "[" + o.idx + "]"
+	}
 	return o.array + "[" + strconv.Itoa(o.start) + "]"
 }
 
 // copyOperand resolves a COP/CPS operand: a tag, a member path, or an
-// element of a one-dimensional array at a constant index. A whole array
+// element of a one-dimensional array at a constant index or at the value of
+// a tag (one element only: copyInstr refuses a longer run from a runtime
+// index). An index past the array's end is a runtime error in nautilus, as
+// it is a major fault (type 4, code 20) in Logix; the import adds no check. A whole array
 // starts at element 0, as Logix reads it.
 func (rt *routine) copyOperand(m, a string) (copyOp, *refusal) {
 	a = strings.TrimSpace(a)
@@ -197,8 +207,12 @@ func (rt *routine) copyOperand(m, a string) (copyOp, *refusal) {
 				return copyOp{}, refuse(m, "a copy in a multi-dimensional array (%s)", a)
 			}
 			idx, err := strconv.Atoi(inner)
+			runtimeIdx := ""
 			if err != nil {
-				return copyOp{}, refuse(m, "an element index that is not a constant (%s)", a)
+				if !isPlainRef(inner) {
+					return copyOp{}, refuse(m, "an element index that is neither a constant nor a tag (%s)", a)
+				}
+				runtimeIdx = inner
 			}
 			count, err := strconv.Atoi(strings.TrimSpace(dims))
 			if err != nil {
@@ -206,7 +220,7 @@ func (rt *routine) copyOperand(m, a string) (copyOp, *refusal) {
 			}
 			rest = rest[j+1:]
 			if rest == "" {
-				return copyOp{arg: a, array: path, start: idx, count: count, elem: dtype}, nil
+				return copyOp{arg: a, array: path, start: idx, count: count, elem: dtype, idx: runtimeIdx}, nil
 			}
 			path += "[" + inner + "]"
 			dims = ""
