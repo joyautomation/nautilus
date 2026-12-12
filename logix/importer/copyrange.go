@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
 
@@ -31,7 +32,7 @@ import (
 // otherwise the writer's fold gives the controller the very COP it had.
 //
 // The layout follows Logix's data table, checked against a controller
-// (testdata/copyrange): a scalar is aligned to its own size, a BOOL is a
+// (a 5580 emulator; only SINT, INT, DINT, BOOL bits and the built-in STRING are measured, others are refused): a scalar is aligned to its own size, a BOOL is a
 // bit of its hidden host member, a STRING is a DINT LEN and its DATA,
 // aligned to 4, and every structure is padded to a multiple of 4.
 
@@ -43,6 +44,7 @@ type lfield struct {
 	size int
 	typ  string // the member's type; "BOOL" for a bit
 	bit  int    // the bit's number, -1 for any other
+	meas bool   // the layout of this member is checked on a controller (SINT, INT, DINT, a BOOL bit, the built-in STRING)
 }
 
 // maxLayoutFields caps a type's leaves; a COP into a type this wide is
@@ -72,10 +74,10 @@ func (im *importer) layoutOf(dtype string, depth int) (*layout, error) {
 	}
 	up := strings.ToUpper(dtype)
 	if n, ok := scalarSize[up]; ok {
-		return &layout{fields: []lfield{{off: 0, size: n, typ: up, bit: -1}}, size: n, align: n}, nil
+		return &layout{fields: []lfield{{off: 0, size: n, typ: up, bit: -1, meas: up == "SINT" || up == "INT" || up == "DINT"}}, size: n, align: n}, nil
 	}
 	if up == "STRING" {
-		return &layout{fields: []lfield{{off: 0, size: 88, typ: "STRING", bit: -1}}, size: 88, align: 4}, nil
+		return &layout{fields: []lfield{{off: 0, size: 88, typ: "STRING", bit: -1, meas: true}}, size: 88, align: 4}, nil
 	}
 	dt := im.dataType(dtype)
 	if dt == nil {
@@ -95,7 +97,7 @@ func (im *importer) layoutOf(dtype string, depth int) (*layout, error) {
 			if !ok {
 				return nil, fmt.Errorf("bit %s has no host %s", m.Name, m.Target)
 			}
-			l.fields = append(l.fields, lfield{path: "." + m.Name, off: h, size: hostSz[strings.ToLower(m.Target)], typ: "BOOL", bit: m.BitNumber})
+			l.fields = append(l.fields, lfield{path: "." + m.Name, off: h, size: hostSz[strings.ToLower(m.Target)], typ: "BOOL", bit: m.BitNumber, meas: true})
 			continue
 		}
 		ml, err := im.layoutOf(m.DataType, depth+1)
@@ -118,6 +120,11 @@ func (im *importer) layoutOf(dtype string, depth int) (*layout, error) {
 		}
 		for k := 0; k < count; k++ {
 			for _, f := range ml.fields {
+				// A scalar member is measured; an array of them, a
+				// nested structure or a custom string type is not.
+				if m.Dimension > 0 || ml.fields[0].path != "" || len(ml.fields) > 1 || strings.EqualFold(m.DataType, "BOOL") {
+					f.meas = false
+				}
 				p := "." + m.Name
 				if m.Dimension > 0 {
 					p += "[" + strconv.Itoa(k) + "]"
@@ -188,6 +195,11 @@ func (rt *routine) rangeFields(m string, o copyOp, n int) (*span, *refusal) {
 	if hi > lay.size {
 		return nil, refuse(m, "%s: a length of %d runs past the end of %s (%d bytes)", a, n, ptype, lay.size)
 	}
+	for _, f := range lay.fields {
+		if f.off < hi && !f.meas {
+			return nil, refuse(m, "%s: the memory layout of %s%s (%s) is not measured on a controller yet; only SINT, INT, DINT, BOOL bits and STRING members are carried", a, ptype, f.path, f.typ)
+		}
+	}
 	sp := &span{parent: parent, typ: ptype, elem: o.elem}
 	for _, f := range lay.fields {
 		if f.off+f.size <= lo || f.off >= hi {
@@ -212,6 +224,9 @@ func (rt *routine) rangeCopy(m string, in *l5x.Instr, src, dst copyOp, n int) (s
 	ds, bad := rt.rangeFields(m, dst, n)
 	if bad != nil {
 		return "", bad
+	}
+	if strings.EqualFold(baseOf(ss.parent), baseOf(ds.parent)) {
+		return "", refuse(m, "%s(%s, %s, %d): source and destination share %s; the result depends on the direction Logix copies in", m, in.Args[0], in.Args[1], n, baseOf(ss.parent))
 	}
 	if len(ss.fields) != len(ds.fields) || len(ss.fields) == 0 {
 		return "", refuse(m, "%s(%s, %s, %d): %s and %s hold different members in those %d elements", m, in.Args[0], in.Args[1], n, ss.typ, ds.typ, n)
@@ -242,12 +257,56 @@ func (rt *routine) rangeCopy(m string, in *l5x.Instr, src, dst copyOp, n int) (s
 		return "", refuse(m, "%s(%s, %s, %d): the copy moves STRINGs whole, DATA bytes past LEN included, and this export reads .DATA, so nautilus's assignment (which copies only up to LEN) would differ", m, in.Args[0], in.Args[1], n)
 	}
 	rt.markWritten(in.Args[1])
-	return "{ " + strings.Join(stmts, "; ") + " (* @logix " + m + "RANGE " + strconv.Itoa(len(stmts)) + " " + strconv.Itoa(n) + " *) }", nil
+	// The signature binds the pragma to these assignments, this length and
+	// these two types' members, so the writer folds nothing an edit (or a
+	// member added to a type) has changed.
+	sig := RangeSig(n, rt.memberNames(ss.parent, ss.typ), rt.memberNames(ds.parent, ds.typ), stmts)
+	return "{ " + strings.Join(stmts, "; ") + " (* @logix " + m + "RANGE " + strconv.Itoa(len(stmts)) + " " + strconv.Itoa(n) + " " + sig + " *) }", nil
+}
+
+// memberNames is the nautilus-side names of a structure's visible members,
+// in order.
+func (rt *routine) memberNames(parent, typ string) []string {
+	var out []string
+	dt := rt.im.dataType(typ)
+	if dt == nil {
+		return nil
+	}
+	for _, m := range dt.Members {
+		if m.Hidden {
+			continue
+		}
+		r, bad := rt.ref(parent+"."+m.Name, "")
+		if bad != nil {
+			r = m.Name
+		}
+		out = append(out, r[strings.LastIndexByte(r, '.')+1:])
+	}
+	return out
+}
+
+// RangeSig is the pragma's signature: a hash of the copy's length, both
+// structures' member lists and the member assignments. The writer
+// (logix/writer/copyrange.go) computes the same from what it reads.
+func RangeSig(n int, src, dst []string, stmts []string) string {
+	h := fnv.New32a()
+	norm := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "")) }
+	fmt.Fprintf(h, "%d|%s|%s|%s", n, norm(strings.Join(src, ",")), norm(strings.Join(dst, ",")), norm(strings.Join(stmts, ";")))
+	return fmt.Sprintf("%08x", h.Sum32())
 }
 
 // readsStringData reports an export whose logic names a string's .DATA
 // anywhere, the one way a program sees the bytes past LEN.
 func (im *importer) readsStringData() bool {
+	tags := append([]*l5x.Tag{}, im.file.Controller.Tags...)
+	for _, p := range im.file.Controller.Programs {
+		tags = append(tags, p.Tags...)
+	}
+	for _, t := range tags {
+		if strings.Contains(strings.ToLower(t.AliasFor), ".data") {
+			return true // an alias reaches a string's bytes
+		}
+	}
 	for _, r := range im.allRoutines() {
 		if strings.Contains(im.textOf(r), ".data") {
 			return true

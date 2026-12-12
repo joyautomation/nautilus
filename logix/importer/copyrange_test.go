@@ -44,6 +44,10 @@ const rangeTypes = `<DataTypes>
 <Member Name="x" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
 <Member Name="y" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
 </Members></DataType>
+<DataType Name="Wide" Family="NoFamily" Class="User"><Members>
+<Member Name="qos" DataType="SINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/>
+<Member Name="f" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"/>
+</Members></DataType>
 </DataTypes>`
 
 func rangeImporter(t *testing.T) *importer {
@@ -65,8 +69,8 @@ func rangeImporter(t *testing.T) *importer {
 // (before the range) never changed. COP(arr[1].qos, par2.qos, 4) copied
 // exactly qos, the flag byte and id. That is the layout below: qos@0, the
 // flag byte@1, id@2, topic@4, payload@92, 180 bytes. The layout is a
-// per-data-type rule, not per-family (Echo emulates a 5580, RTU47 is a
-// 5370).
+// layout of those members; REAL, LINT, arrays and nested types are not
+// measured and are refused.
 func TestLayoutOffsets(t *testing.T) {
 	im := rangeImporter(t)
 	want := map[string][2]int{
@@ -90,7 +94,7 @@ func TestLayoutOffsets(t *testing.T) {
 }
 
 func rangeDoc(rungs ...string) []byte {
-	doc := miniL5X([]string{"a:BOOL", "index:DINT", "arr:Msg[3]", "par:Msg", "hndl:Hdl", "hndl2:Hdl", "odd:Odd", "gap:Gap", "tight:Tight", "dd:DINT[4]"}, rungs...)
+	doc := miniL5X([]string{"a:BOOL", "index:DINT", "arr:Msg[3]", "par:Msg", "hndl:Hdl", "hndl2:Hdl", "odd:Odd", "gap:Gap", "w1:Wide", "w2:Wide", "tight:Tight", "dd:DINT[4]"}, rungs...)
 	return []byte(strings.Replace(string(doc), "<DataTypes/>", rangeTypes, 1))
 }
 
@@ -144,6 +148,9 @@ func TestByteRangeCopyRefusals(t *testing.T) {
 		{"XIC(a)COP(par.id,hndl.Cmd,2);", "reinterprets bytes"},
 		{"XIC(a)COP(par.qos,odd.qos,4);", "hold different members"},
 		{"XIC(a)COP(gap.x,tight.x,3);", "do not line up byte for byte"},
+		{"XIC(a)COP(par.qos,par.qos,4);", "share par"},
+		{"XIC(a)COP(arr[0].qos,arr[1].qos,4);", "share arr"},
+		{"XIC(a)COP(w1.qos,w2.qos,8);", "not measured"},
 		{"XIC(a)COP(par.qos,hndl.qos,5);", "ends inside the member"},
 	}
 	for _, c := range cases {
@@ -187,5 +194,19 @@ func TestByteRangeEchoLadder(t *testing.T) {
 		if refused == ok {
 			t.Errorf("N=%d: imported=%v, want %v: %v", n, !refused, ok, p.Notes)
 		}
+	}
+}
+
+// An alias of a string's bytes counts as reading .DATA.
+func TestByteRangeCopyRefusedWhenAnAliasReachesData(t *testing.T) {
+	doc := string(rangeDoc("XIC(a)COP(par.qos,hndl.qos,180);"))
+	doc = strings.Replace(doc, "<Tags>\n", "<Tags>\n<Tag Name=\"al\" TagType=\"Alias\" AliasFor=\"par.topic.DATA[40]\" Radix=\"Decimal\" ExternalAccess=\"Read/Write\"/>\n", 1)
+	p := mustImport(t, []byte(doc))
+	found := false
+	for _, nt := range p.Notes {
+		found = found || strings.Contains(nt.String(), "reads .DATA")
+	}
+	if !found {
+		t.Errorf("no .DATA refusal for an alias: %v", p.Notes)
 	}
 }
