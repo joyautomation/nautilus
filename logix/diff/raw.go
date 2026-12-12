@@ -230,6 +230,9 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if redundantL5K(n, k) {
 				continue
 			}
+			if emptyStringData(k) {
+				continue
+			}
 			if cosmetic(n, k) {
 				if k.name == "Description" || k.name == "Comment" || k.name == "Comments" {
 					cos.WriteString(k.name + ": " + subtreeText(k) + "\n")
@@ -241,6 +244,21 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 	}
 	walk(nil, n, 0, true)
 	return b.String(), cos.String()
+}
+
+// emptyStringData is a STRING tag's data when the string is empty: the
+// writer sends such a tag without data (#1842), which Logix reads as empty,
+// so the two are one.
+func emptyStringData(n *xnode) bool {
+	if n.name != "Data" || len(n.kids) > 0 || collapseText(strings.TrimSpace(n.text)) != "''" {
+		return false
+	}
+	for _, a := range n.attrs {
+		if a[0] == "Format" && a[1] == "String" {
+			return true
+		}
+	}
+	return false
 }
 
 // rawItems is what an export holds, item by item.

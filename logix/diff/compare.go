@@ -591,7 +591,8 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 			a.add(Changed, "constant: upload %v, project %v", t.Constant, q.Constant)
 		}
 		a.field("external access", t.ExternalAccess, q.ExternalAccess)
-		if !reflect.DeepEqual(t.Value, q.Value) {
+		// An empty string and no value are one (#1842).
+		if !reflect.DeepEqual(emptyStringIsNone(t.Value), emptyStringIsNone(q.Value)) {
 			a.add(Changed, "initial value differs: upload %s, project %s", clip(fmt.Sprint(t.Value)), clip(fmt.Sprint(q.Value)))
 		}
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
@@ -610,6 +611,14 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 			c.onlyProject("tag", scopeName(scope, t.Name))
 		}
 	}
+}
+
+// emptyStringIsNone reads an empty string value as no value.
+func emptyStringIsNone(v any) any {
+	if s, ok := v.(string); ok && s == "" {
+		return nil
+	}
+	return v
 }
 
 func nilEmpty(m map[string]string) map[string]string {

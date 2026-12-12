@@ -20,6 +20,9 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 <Data Format="L5K"><![CDATA[[-1,16]]]></Data>
 <Data Format="Decorated"><Array DataType="INT" Dimensions="2" Radix="Hex"><Element Index="[0]" Value="16#ffff"/><Element Index="[1]" Value="16#0010"/></Array></Data>
 </Tag>
+<Tag Name="S1" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="0"><![CDATA['']]></Data>
+</Tag>
 <Tag Name="Neg" TagType="Base" DataType="DINT" Radix="Hex" Constant="false" ExternalAccess="Read/Write">
 <Data Format="L5K"><![CDATA[-2]]></Data>
 <Data Format="Decorated"><DataValue DataType="DINT" Radix="Hex" Value="16#ffff_fffe"/></Data>
@@ -79,7 +82,7 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 			t.Errorf("a USINT tag reads %q, want NOT-CARRIED", l)
 		}
 	}
-	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag"} {
+	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag", "S1"} {
 		if i := strings.Index(stdout, "tag "+name+"\n"); i >= 0 {
 			t.Errorf("tag %s differs after the round trip:\n%s", name, stdout)
 		}
