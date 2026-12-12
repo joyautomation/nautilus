@@ -526,7 +526,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr)})
+		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })})
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
@@ -1020,7 +1020,7 @@ func boolPtr(b bool) *bool { return &b }
 
 // paramPragma is the @logix pragma a parameter needs to be written back as
 // it was: whatever differs from the writer's defaults for its usage.
-func paramPragma(pr *l5x.Parameter) string {
+func paramPragma(pr *l5x.Parameter, note func(string)) string {
 	var a pragma.Attrs
 	defExt, defReq := "Read/Write", true
 	switch pr.Usage {
@@ -1032,8 +1032,12 @@ func paramPragma(pr *l5x.Parameter) string {
 	if pr.ExternalAccess != defExt && !(pr.ExternalAccess == "" && defExt != "") {
 		a.ExternalAccess = pr.ExternalAccess
 	}
-	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.DataType, pr.Radix) {
-		a.Radix = pr.Radix
+	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" {
+		if writerSpellsRadix(pr.DataType, pr.Radix) {
+			a.Radix = pr.Radix
+		} else {
+			note("the " + pr.Radix + " radix of parameter " + pr.Name + " is not carried (nautilus does not write a value in it yet); `naut logix diff` reads it CHANGED")
+		}
 	}
 	if pr.Required != defReq {
 		a.Required = boolPtr(pr.Required)
@@ -1047,10 +1051,7 @@ func paramPragma(pr *l5x.Parameter) string {
 // writerSpellsRadix is false for the radixes the writer cannot write a value
 // in (ASCII, Date/Time): a pragma for one would be refused on the way back,
 // so none is written, and `naut logix diff` reads the radix as CHANGED.
-func writerSpellsRadix(dataType, r string) bool {
-	if strings.EqualFold(dataType, "BOOL") && r != "Decimal" {
-		return false // a BOOL in Hex or Binary: how Studio spells its value is not measured
-	}
+func writerSpellsRadix(_, r string) bool {
 	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
 }
 

@@ -10,8 +10,9 @@ import (
 )
 
 // An FBD program's own tag keeps ExternalAccess and Constant across the
-// import and the write: the import is SAME as its upload, and losing the
-// pragma reads CHANGED.
+// import and the write: the imported routine carries the pragma and the
+// written routine has the upload's tag attributes. (The diff does not
+// compare FBD programs yet, so this reads the written XML directly.)
 func TestLogixFBDProgramTagAttrsRoundTrip(t *testing.T) {
 	f, err := l5x.Parse([]byte(oneTaskFBD))
 	if err != nil {

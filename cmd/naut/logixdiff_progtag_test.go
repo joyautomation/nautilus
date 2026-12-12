@@ -153,3 +153,46 @@ func TestLogixProgramTagLostKeyIsChanged(t *testing.T) {
 		os.WriteFile(c.file, b, 0o644)
 	}
 }
+
+// A BOOL carrying a radix (a UDT member, a program tag) comes back as the
+// same pragma and the import reads SAME as its upload; the data stays 0/1
+// (the Studio spelling of a BOOL's value in Binary is NOT MEASURED).
+func TestLogixBoolRadixRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
+	for name, body := range map[string]string{
+		"nautilus.yaml": "name: p\ntasks:\n  - program: Main.ld\n    scan: 100ms\ntags:\n  - { name: Run, role: input, init: false }\n  - { name: F, role: state, type: Flags }\ntarget:\n  logix:\n    controller: Mini\n    processor: 1756-L85E\n    revision: \"38.11\"\n    task: MainTask\n",
+		"Main.ld":       "PROGRAM Main\nVAR_EXTERNAL Run : BOOL; F : Flags; END_VAR\nVAR\n  Out : BOOL;\n  Bit : BOOL; (* @logix radix: Binary *)\nEND_VAR\nLD\n  RUNG r1\n    Run Bit F.On ( Out )\nEND_LD\nEND_PROGRAM\n",
+		"lib/flags.st":  "TYPE Flags : STRUCT\n  (* @logix radix: Binary *)\n  On : BOOL;\n  Off : BOOL;\nEND_STRUCT\nEND_TYPE\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	var c int
+	e, _ := captureStderr(t, func() int {
+		captureStdout(t, func() int {
+			c = runLogixWrite([]string{filepath.Join(dir, "Main.ld"), "-o", up, "--controller", "Mini"})
+			return c
+		})
+		return c
+	})
+	if c != 0 {
+		t.Fatalf("write: %d %s", c, e)
+	}
+	raw, _ := os.ReadFile(up)
+	if !strings.Contains(string(raw), `Name="On" DataType="BOOL" Dimension="0" Radix="Binary"`) || !strings.Contains(string(raw), `<Tag Name="Bit" TagType="Base" DataType="BOOL" Radix="Binary"`) {
+		t.Fatalf("the BOOL radix is not written:\n%s", raw)
+	}
+	proj := importOf(t, up)
+	out, _, code := diffRun(t, proj, up)
+	if code != 0 {
+		t.Errorf("the import differs from its upload (exit %d):\n%s", code, out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "CHANGED") || strings.HasPrefix(l, "REFUSED") {
+			t.Errorf("the import differs from its upload: %s", l)
+		}
+	}
+}

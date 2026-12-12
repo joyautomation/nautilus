@@ -1,9 +1,11 @@
 package writer
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
 )
@@ -139,7 +141,7 @@ func rootName(ref string) string {
 
 var (
 	ldAssignRe = regexp.MustCompile(`(?:^|;)\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]))*\s*:=`)
-	ldArgRe    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,|$|\))`)
+	ldArgRe    = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[[^\]]*\])*)\s*(?:,|$|\))`)
 	ldOutRe    = regexp.MustCompile(`=>\s*([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
@@ -195,3 +197,36 @@ func (lw *lowered) checkConstantWritesLD(m *ld.Model) {
 		walk(r, r.Coils)
 	}
 }
+
+// checkConstantWrites refuses an FBD output (a coil, an output binding) or
+// a call that names a Constant tag, by line.
+func (w *fbdWriter) checkConstantWrites() {
+	src := func(name string) string {
+		k := strings.ToLower(name)
+		if pf, ok := w.progAttrs[k]; ok && pf.Constant != nil && *pf.Constant {
+			return fmt.Sprintf("@logix constant: true on line %d", pf.Line)
+		}
+		if a, _, ok := ir.Lookup(w.opts.LogixAttrs, name); ok && a.Constant {
+			return "tag file logix: key"
+		}
+		return ""
+	}
+	refuse := func(ref string, line int, how string) {
+		if s := src(rootRef(ref)); s != "" {
+			w.diagRule(ruleConstantWrite, line, "%s is a Constant tag (%s); Logix doesn't let logic write a Constant tag, and %s does", ref, s, how)
+		}
+	}
+	for _, n := range w.m.Nodes {
+		switch n.Kind {
+		case "coil":
+			refuse(n.Label, n.Line, "an FBD output")
+		case "fb":
+			refuse(n.Label, n.Line, "calling it")
+		}
+	}
+	for _, b := range w.m.Binds {
+		refuse(b.Target, b.Line, "an output binding")
+	}
+}
+
+func rootRef(ref string) string { return rootRe.FindString(strings.TrimSpace(ref)) }

@@ -195,17 +195,52 @@ func TestPragmaOnAControllerScopedVarIsRefused(t *testing.T) {
 	t.Errorf("want the one-source error on line 3, got %v", diags)
 }
 
-// A BOOL shown in Hex or Binary: how Studio spells its value is not
-// measured, so it is refused, not written as 1.
-func TestBoolRadixPragmaIsRefused(t *testing.T) {
+// A BOOL shown in Hex, Binary or Octal keeps the attribute; its data stays
+// 0/1 (the Studio spelling of the value is NOT MEASURED).
+func TestBoolRadixPragmaIsCarried(t *testing.T) {
 	for _, r := range []string{"Hex", "Binary", "Octal"} {
-		_, diags, _ := WriteProgram("p.st", "PROGRAM P\nVAR\n  B : BOOL; (* @logix radix: "+r+" *)\nEND_VAR\nEND_PROGRAM\n", Options{Controller: "C"})
+		out, diags, err := WriteProgram("p.st", "PROGRAM P\nVAR\n  B : BOOL; (* @logix radix: "+r+" *)\nEND_VAR\nEND_PROGRAM\n", Options{Controller: "C"})
+		if err != nil || len(diags) > 0 {
+			t.Fatal(err, diags)
+		}
+		if !strings.Contains(string(out), `<Tag Name="B" TagType="Base" DataType="BOOL" Radix="`+r+`" Constant="false"`) {
+			t.Errorf("BOOL %s: radix not written:\n%s", r, out)
+		}
+	}
+}
+
+func TestFBDConstantWriteIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		vars string
+		opts Options
+		line int
+	}{
+		"pragma":   {"VAR\n  X : BOOL; (* @logix constant: true *)\nEND_VAR\nVAR_EXTERNAL A : BOOL; END_VAR\n", Options{}, 7},
+		"tag file": {"VAR_EXTERNAL X : BOOL; A : BOOL; END_VAR\n", Options{LogixAttrs: map[string]TagAttrs{"X": {Constant: true}}}, 0},
+	} {
+		opts := c.opts
+		opts.Controller = "C"
+		diags, err := CheckProgram("p.fbd", "PROGRAM P\n"+c.vars+"FBD\n  X := AND(A, A)\nEND_FBD\nEND_PROGRAM")
+		if name == "tag file" {
+			_, diags, err = WriteRoutine("p.fbd", "PROGRAM P\n"+c.vars+"FBD\n  X := AND(A, A)\nEND_FBD\nEND_PROGRAM", Options{Controller: "C", Program: "P", Routine: "Main", LogixAttrs: c.opts.LogixAttrs})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 		found := false
 		for _, d := range diags {
-			found = found || (d.Rule == rulePragma && strings.Contains(d.Message, "our gap"))
+			found = found || (d.Rule == ruleConstantWrite && d.Line > 0)
 		}
 		if !found {
-			t.Errorf("BOOL %s: want the gap refusal, got %v", r, diags)
+			t.Errorf("%s: want a constant-write refusal, got %v", name, diags)
 		}
+	}
+}
+
+func TestConstantMemberOnAnInOutIsRefusedInLD(t *testing.T) {
+	lib := "TYPE Box : STRUCT\n  V : DINT;\nEND_STRUCT\nEND_TYPE\nTYPE Pack : STRUCT\n  K : Box;\nEND_STRUCT\nEND_TYPE\n\nFUNCTION_BLOCK Bump\nVAR_IN_OUT\n  N : Box;\nEND_VAR\nN.V := N.V + 1;\nEND_FUNCTION_BLOCK\n"
+	prog := "PROGRAM P\nVAR\n  KS : Pack; (* @logix constant: true *)\n  B : Bump;\nEND_VAR\nVAR_EXTERNAL Run : BOOL; END_VAR\nLD\n  RUNG r (* run *)\n    Run B:Bump(N := KS.K)\nEND_LD\nEND_PROGRAM\n"
+	if ds := constDiags(t, "p.ld", prog, Options{Libs: []string{lib}}); len(ds) == 0 {
+		t.Errorf("a member of a Constant on an IN_OUT was not refused")
 	}
 }

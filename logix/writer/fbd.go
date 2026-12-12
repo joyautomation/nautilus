@@ -245,6 +245,7 @@ func lowerFBD(src string, opts Options) (*fbdWriter, error) {
 	w.refuseUnwritable()
 	w.pagesFromNetworks()
 	w.declare()
+	w.checkConstantWrites()
 	if err := w.mapPromoted(); err != nil {
 		return nil, err
 	}
