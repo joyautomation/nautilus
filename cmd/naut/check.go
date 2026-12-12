@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/joyautomation/nautilus/logix/pragma"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -493,6 +494,15 @@ func runCheckBody(args []string) int {
 		for _, rf := range lint.ReasonFindings(original) {
 			blankWarns++
 			emit(Diag{File: f, Line: rf.Line, Col: rf.Col, Sev: sevWarning, ID: rf.Rule, Msg: rf.Message, ShowID: true})
+		}
+		// A (* @logix ... *) pragma with a bad key, value or binding is an
+		// error on every check, not only with --target logix: a typo must
+		// not sit there unread. Other targets and the runtime ignore it.
+		if _, perrs := pragma.Scan(original); len(perrs) > 0 {
+			for _, pe := range perrs {
+				dposf(f, pe.Line, pe.Col, sevError, "logix/pragma", "%s", pe.Msg)
+			}
+			markBad(f)
 		}
 		// The target's rules run on a file that compiles: the same
 		// lowering `naut logix write` uses, so what passes here writes.
