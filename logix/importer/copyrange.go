@@ -260,7 +260,7 @@ func (rt *routine) rangeCopy(m string, in *l5x.Instr, src, dst copyOp, n int) (s
 	// The signature binds the pragma to these assignments, this length and
 	// these two types' members, so the writer folds nothing an edit (or a
 	// member added to a type) has changed.
-	sig := RangeSig(n, rt.memberNames(ss.parent, ss.typ), rt.memberNames(ds.parent, ds.typ), stmts)
+	sig := RangeSig(m, n, rt.memberNames(ss.parent, ss.typ), rt.memberNames(ds.parent, ds.typ), stmts)
 	return "{ " + strings.Join(stmts, "; ") + " (* @logix " + m + "RANGE " + strconv.Itoa(len(stmts)) + " " + strconv.Itoa(n) + " " + sig + " *) }", nil
 }
 
@@ -280,16 +280,48 @@ func (rt *routine) memberNames(parent, typ string) []string {
 		if bad != nil {
 			r = m.Name
 		}
-		out = append(out, r[strings.LastIndexByte(r, '.')+1:])
+		out = append(out, r[strings.LastIndexByte(r, '.')+1:]+":"+rt.im.memberClass(&m, 0))
 	}
 	return out
 }
 
+// memberClass is what the memory layout of a member depends on, spelled the
+// way the writer spells it from the nautilus types (logix/writer/copyrange.go):
+// the scalar type, STRING, or a nested structure's own member classes, and
+// the dimension. A retyped member changes it, so the signature does.
+func (im *importer) memberClass(m *l5x.Member, depth int) string {
+	dim := ""
+	if m.Dimension > 0 {
+		dim = "[" + strconv.Itoa(m.Dimension) + "]"
+	}
+	up := strings.ToUpper(m.DataType)
+	switch {
+	case up == "BIT" || up == "BOOL":
+		return "BOOL" + dim
+	case scalarSize[up] != 0:
+		return up + dim
+	case up == "STRING" || im.isStringType(m.DataType):
+		return "STRING" + dim
+	}
+	dt := im.dataType(m.DataType)
+	if dt == nil || depth > 8 {
+		return strings.ToLower(m.DataType) + dim
+	}
+	var parts []string
+	for i := range dt.Members {
+		if !dt.Members[i].Hidden {
+			parts = append(parts, im.memberClass(&dt.Members[i], depth+1))
+		}
+	}
+	return "{" + strings.Join(parts, ",") + "}" + dim
+}
+
 // RangeSig is the pragma's signature: a hash of the copy's length, both
-// structures' member lists and the member assignments. The writer
+// structures' member names and types and the member assignments. The writer
 // (logix/writer/copyrange.go) computes the same from what it reads.
-func RangeSig(n int, src, dst []string, stmts []string) string {
+func RangeSig(instr string, n int, src, dst []string, stmts []string) string {
 	h := fnv.New32a()
+	fmt.Fprintf(h, "%s|", strings.ToUpper(instr))
 	norm := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "")) }
 	fmt.Fprintf(h, "%d|%s|%s|%s", n, norm(strings.Join(src, ",")), norm(strings.Join(dst, ",")), norm(strings.Join(stmts, ";")))
 	return fmt.Sprintf("%08x", h.Sum32())

@@ -57,8 +57,9 @@ VAR_EXTERNAL
 END_VAR
 LD
 `
-	sig := rangeSig(8, []string{"x", "y"}, []string{"x", "y"}, []string{"b.x := a.x", "b.y := a.y"})
-	sigC := rangeSig(8, []string{"x", "y"}, []string{"x", "y"}, []string{"c.x := a.x", "c.y := a.y"})
+	cls := []string{"x:DINT", "y:REAL"}
+	sig := rangeSig("COP", 8, cls, cls, []string{"b.x := a.x", "b.y := a.y"})
+	sigC := rangeSig("CPS", 8, cls, cls, []string{"c.x := a.x", "c.y := a.y"})
 	good := head + "  RUNG r1\n    Go { b.x := a.x; b.y := a.y (* @logix COPRANGE 2 8 " + sig + " *) }\n" +
 		"  RUNG r2\n    Go { c.x := a.x; c.y := a.y (* @logix CPSRANGE 2 8 " + sigC + " *) }\nEND_LD\nEND_PROGRAM\n"
 	f := mustWrite(t, good, Options{Controller: "C", Libs: []string{rangeLibTypes}})
@@ -79,6 +80,7 @@ LD
 		"two different sources":           "Go { b.x := a.x; b.y := c.y (* @logix COPRANGE 2 8 " + sig + " *) }",
 		"array elements mixed":            "Go { arr[1].x := a.x; arr[2].y := a.y (* @logix COPRANGE 2 8 " + sig + " *) }",
 		"a length edited past the type":   "Go { b.x := a.x; b.y := a.y (* @logix COPRANGE 2 800 " + sig + " *) }",
+		"the mnemonic swapped":            "Go { b.x := a.x; b.y := a.y (* @logix CPSRANGE 2 8 " + sig + " *) }",
 		"no signature":                    "Go { b.x := a.x; b.y := a.y (* @logix COPRANGE 2 8 *) }",
 	} {
 		src := head + "  RUNG r1\n    " + body + "\nEND_LD\nEND_PROGRAM\n"
@@ -96,5 +98,17 @@ LD
 	grown := "TYPE Pt : STRUCT x : DINT; y : REAL; z : DINT; END_STRUCT; END_TYPE\n"
 	if _, diags, _ := Write(good, Options{Controller: "C", Libs: []string{grown}}); len(diags) == 0 {
 		t.Errorf("a member added to the type after the import was folded")
+	}
+	// The same names with other types: the 8 bytes no longer match the two
+	// assignments, so a retyped structure or a tag retyped to a look-alike
+	// is refused too.
+	retyped := "TYPE Pt : STRUCT x : INT; y : LREAL; END_STRUCT; END_TYPE\n"
+	if _, diags, _ := Write(good, Options{Controller: "C", Libs: []string{retyped}}); len(diags) == 0 {
+		t.Errorf("members retyped after the import were folded")
+	}
+	look := "TYPE Pt : STRUCT x : DINT; y : REAL; END_STRUCT; END_TYPE\nTYPE Qt : STRUCT x : SINT; y : SINT; END_STRUCT; END_TYPE\n"
+	other := strings.Replace(good, "    b : Pt;", "    b : Qt;", 1)
+	if _, diags, _ := Write(other, Options{Controller: "C", Libs: []string{look}}); len(diags) == 0 {
+		t.Errorf("a tag retyped to a same-named all-SINT structure was folded")
 	}
 }

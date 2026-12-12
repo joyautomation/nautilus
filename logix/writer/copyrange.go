@@ -36,8 +36,9 @@ func rangePragma(a ld.Assignment) (instr string, k, n int, sig string) {
 
 // rangeSig is importer.RangeSig: a hash of the length, both structures'
 // member lists and the member assignments.
-func rangeSig(n int, src, dst, stmts []string) string {
+func rangeSig(instr string, n int, src, dst, stmts []string) string {
 	h := fnv.New32a()
+	fmt.Fprintf(h, "%s|", strings.ToUpper(instr))
 	norm := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "")) }
 	fmt.Fprintf(h, "%d|%s|%s|%s", n, norm(strings.Join(src, ",")), norm(strings.Join(dst, ",")), norm(strings.Join(stmts, ";")))
 	return fmt.Sprintf("%08x", h.Sum32())
@@ -57,9 +58,29 @@ func (c *rungCtx) memberNamesOf(ref string) []string {
 	}
 	var out []string
 	for _, m := range u.Members {
-		out = append(out, m.Name)
+		out = append(out, m.Name+":"+memberClass(m, 0))
 	}
 	return out
+}
+
+// memberClass is importer.memberClass from the nautilus types: what the
+// member's memory layout depends on.
+func memberClass(m udtMember, depth int) string {
+	dim := ""
+	if m.Dim > 0 {
+		dim = "[" + strconv.Itoa(m.Dim) + "]"
+	}
+	switch {
+	case m.Str:
+		return "STRING" + dim
+	case m.Struct != nil && depth <= 8:
+		var parts []string
+		for _, sm := range m.Struct.Members {
+			parts = append(parts, memberClass(sm, depth+1))
+		}
+		return "{" + strings.Join(parts, ",") + "}" + dim
+	}
+	return strings.ToUpper(m.DataType) + dim
 }
 
 // rangeRuns finds the byte-range copies a box's pragmas mark, keyed by the
@@ -119,7 +140,7 @@ func (c *rungCtx) rangeText(as []ld.Assignment, i int, run rangeRun) (string, bo
 	for _, a := range as[i : run.end+1] {
 		stmts = append(stmts, a.Target+" := "+refText(a.Value))
 	}
-	if rangeSig(run.n, c.memberNamesOf(refText(as[i].Value)), c.memberNamesOf(as[i].Target), stmts) != run.sig {
+	if rangeSig(run.instr, run.n, c.memberNamesOf(refText(as[i].Value)), c.memberNamesOf(as[i].Target), stmts) != run.sig {
 		c.lw.diag(ruleDataOp, c.r.Line, c.r.Name, "{ %s }: the @logix %sRANGE pragma no longer matches what the import wrote (an assignment, the length or a structure's members changed); restore it or write the copy as a COP of your own", marked, run.instr)
 		return "", false
 	}
