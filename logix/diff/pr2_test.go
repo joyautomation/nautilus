@@ -179,7 +179,7 @@ func TestFBDExecutionOrder(t *testing.T) {
 		`<Block Type="ADD" ID="1" Operand="t"/></Sheet>`
 	want(t, fbdVerdict(t, opReader, renumbered(opReader)), Refused)
 	// The same with the reader listed first (pair order is by ID).
-	opReader2 := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="t"/><Block Type="ADD" ID="1" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="1" FromParam="Dest" ToID="2"/></Sheet>`
+	opReader2 := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="0" ToParam="Source_A"/><Block Type="ADD" ID="1" Operand="t"/></Sheet>`
 	want(t, fbdVerdict(t, opReader2, renumbered(opReader2)), Refused)
 	// Two writers of one tag.
 	twoW := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
