@@ -729,6 +729,7 @@ that declares the instance; another task reads one through a tag (see
 | `READ` | `REQ: BOOL, ID: STRING, VAR_1: STRING`; in-out `RD_1: ANY` | `NDR, ERROR, BUSY: BOOL, STATUS: INT` | read a variable on another device through a channel; see [below](#read-and-write-another-device) |
 | `WRITE` | `REQ, ID, VAR_1, SD_1: ANY` | `DONE, ERROR, BUSY, STATUS` | write a variable on another device; see below |
 | `LOCAL_TIME` | — | `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `MILLISECOND`: DINT | the calendar, now: each call reads the runtime's clock once, so the seven outputs are one instant. The names are IEC 61131-3's `SPLIT_DT` outputs. In production the clock is the machine's local time; under `naut test` it is the test's virtual clock, read in UTC (it starts at 2000-01-01 00:00:00), so a test that reads the calendar gives the same answer on every machine |
+| `SET_CLOCK` | `LEVEL: BOOL`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `MICROSECOND`: DINT | `ERR: BOOL` | sets the calendar `LOCAL_TIME` reads, from seven local fields (the same year-to-microsecond order as `LOCAL_TIME`'s array on Logix), every scan `LEVEL` is TRUE; there is no built-in edge, so a one-time set takes a `+` contact or an `R_TRIG`. Fields that are not a date (month 0 or 13, day 0, Feb 30, hour 24, minute or second 60, microsecond 1000000, negatives) are **ignored, as on Logix**: the clock is unchanged and nothing faults; `ERR` is TRUE for that scan so a program can tell. The set moves only the calendar the programs read, as an offset on the wall clock: timers and scan times keep counting, the offset is **not kept across a runtime restart**, and the host operating system's clock is never touched. A runtime that cannot set the clock faults the scan with an error instead of ignoring the call |
 
 ## EN/ENO: execution control
 
@@ -787,6 +788,7 @@ parentheses:
 | `SR` | `S1` | `Q1` |
 | `RS` | `S` | `Q1` |
 | `LOCAL_TIME` | none: it sits on the rail | none: power passes through |
+| `SET_CLOCK` | `LEVEL` | none: power passes through (`ERR` is a plain output) |
 | `READ`, `WRITE` | `REQ` | none: power passes through, as past a Logix `MSG` |
 | user FUNCTION_BLOCK | `EN`, else the first **BOOL** `VAR_INPUT` the call doesn't bind by name | `ENO`, else the first **BOOL** `VAR_OUTPUT` |
 
@@ -997,7 +999,8 @@ The `logix` dialect today:
 A vendor idiom with a standard equivalent is not a dialect block. The
 first-scan flag and the controller's calendar are `FIRST_SCAN()` and
 `LOCAL_TIME`, standard in every project; the Logix writer spells them
-`S:FS` and `GSV(WallClockTime,,LocalDateTime,…)`.
+`S:FS` and `GSV(WallClockTime,,LocalDateTime,…)`; `SET_CLOCK` is
+`SSV(WallClockTime,,LocalDateTime,x[k])`.
 
 **Tag aliases.** A manifest tag may carry `alias:`, the vendor-side
 binding of the tag — on Logix the alias tag's target, which is how a Logix

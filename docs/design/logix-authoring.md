@@ -1378,6 +1378,17 @@ nothing else reads the instance, and otherwise fills the instance and
 copies element by element. GSV of anything else (`Task`, `LastScanTime`:
 none in the corpus) stays refused.
 
+**Built: `SET_CLOCK`.** `SSV(WallClockTime,,LocalDateTime,x[k])` is a
+level-enabled block (`LEVEL` is the rung, there is no edge) with the seven
+local fields `YEAR` to `MICROSECOND` and an `ERR` output; it sets an offset
+on the runtime's wall clock only (`ir.WallClockSetter`), never the
+monotonic timers or the host clock, and the offset dies with the process.
+Echo measurement: every invalid field is ignored with no fault. The
+importer accepts `x[k]` where `x` is a DINT array with room for seven;
+every other class or attribute stays refused. The writer folds the call
+back to exactly the SSV, and refuses when `ERR` is bound or read or the
+seven inputs are not the run `x[k..k+6]`.
+
 **Not built: `COP`.** Classified by operand type, the corpus's COPs are
 byte serialization: DINT and INT into SINT byte buffers, socket
 structures into bytes and back, for `MSG`/socket payloads. Five are

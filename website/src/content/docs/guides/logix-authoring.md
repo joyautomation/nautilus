@@ -128,6 +128,7 @@ below). SFC is not in the subset yet.
 | `t:TONR` (with `dialect: logix`) | ladder: a `TON` with a `RES(t)` rung ahead of it; ST: `TONR(t);` on an `FBD_TIMER` |
 | `FIRST_SCAN()`, `/FIRST_SCAN()` | `XIC(S:FS)`, `XIO(S:FS)`; `S:FS` in ST |
 | `clk:LOCAL_TIME()`, `clk.SECOND` | `GSV(WallClockTime,,LocalDateTime,clk[0])` into a `DINT[7]`, `clk[5]` |
+| `sc:SET_CLOCK(YEAR := x[0], … MICROSECOND := x[6])` | `SSV(WallClockTime,,LocalDateTime,x[0])`, the rung's condition as the SSV's; refused when the program binds or reads `sc.ERR` (an SSV has no error output) or the seven are not one run `x[k..k+6]` |
 | `Word.3` | bit 3 of the word, as Logix spells it |
 | `Timers : ARRAY [0..3] OF TON` | one `TIMER[4]` tag |
 | BOOL, SINT, INT, DINT, REAL, LREAL | the same types |
@@ -309,7 +310,11 @@ standard equivalent needs no dialect: the first-scan flag `S:FS` is
 `FIRST_SCAN()` and the controller's calendar, `GSV(WallClockTime,,
 LocalDateTime,…)`, is the `LOCAL_TIME` block, both standard in every
 project. `LOCAL_TIME`'s millisecond is Logix's microsecond element divided
-by 1000, so a ladder program reads it in an ST routine.
+by 1000, so a ladder program reads it in an ST routine. The matching
+SSV, `SSV(WallClockTime,,LocalDateTime,x[k])`, is the `SET_CLOCK` block
+fed from `x[k..k+6]`; invalid dates are ignored as on Logix, and the set
+does not survive a runtime restart or reach the host's clock. Any other
+SSV class or attribute stays refused.
 
 ## I/O: tag aliases
 
