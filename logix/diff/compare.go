@@ -613,10 +613,27 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 	}
 }
 
-// emptyStringIsNone reads an empty string value as no value.
+// emptyStringIsNone reads an empty string value as no value, and so does a
+// scalar's zero: a tag with no Data imports as zero, and the FBD routine
+// partial leaves the Data off a tag whose value is the default.
 func emptyStringIsNone(v any) any {
-	if s, ok := v.(string); ok && s == "" {
-		return nil
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return nil
+		}
+	case bool:
+		if !x {
+			return nil
+		}
+	case int64:
+		if x == 0 {
+			return nil
+		}
+	case float64:
+		if x == 0 {
+			return nil
+		}
 	}
 	return v
 }
