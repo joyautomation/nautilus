@@ -1,6 +1,8 @@
 package diff
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -98,6 +100,16 @@ const fbdBase = `<Sheet Number="1"><Description><![CDATA[main]]></Description>
 <Wire FromID="2" FromParam="Dest" ToID="4"/>
 </Sheet>`
 
+// renumbered gives every element a new ID, as the writer does: the same
+// routine, placed differently, so the identical-placement allowance is off.
+func renumbered(body string) string {
+	return regexp.MustCompile(`\b(From|To)?ID="(\d+)"`).ReplaceAllStringFunc(body, func(m string) string {
+		i := strings.Index(m, `"`)
+		n, _ := strconv.Atoi(m[i+1 : len(m)-1])
+		return m[:i+1] + strconv.Itoa(n+50) + `"`
+	})
+}
+
 func fbdVerdict(t *testing.T, up, pr string) Item {
 	t.Helper()
 	return verdictOf(t, cmpXML(t, sections{programs: fbdRoutine(up)}, sections{programs: fbdRoutine(pr)}), "routine", "P/R")
@@ -147,14 +159,34 @@ func TestFBDExecutionOrder(t *testing.T) {
 		return `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="` + a + `"/><Block Type="ADD" ID="1" Operand="` + b + `"/></Sheet>`
 	}
 	want(t, fbdVerdict(t, two("x", "y"), two("y", "x")), Same)
-	want(t, fbdVerdict(t, two("x", "x"), two("x", "x")), Refused)
+	want(t, fbdVerdict(t, two("x", "x"), renumbered(two("x", "x"))), Refused)
+	// The same tied pair placed identically on both sides runs the same way.
+	want(t, fbdVerdict(t, two("x", "x"), two("x", "x")), Same)
+	// ...but not when X or Y differ for one of them.
+	moved := strings.Replace(two("x", "x"), `ID="1"`, `ID="1" X="5"`, 1)
+	want(t, fbdVerdict(t, two("x", "x"), moved), Refused)
 	// A wire between them states the order: no refusal.
 	wired := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="x"/><Block Type="ADD" ID="1" Operand="x"/><Wire FromID="0" FromParam="Dest" ToID="1" ToParam="Source_A"/></Sheet>`
 	want(t, fbdVerdict(t, wired, wired), Same)
 	// Through a shared tag read by one and written by the other.
 	viaTag := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
 		`<Block Type="ADD" ID="1" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="1" ToParam="Source_A"/></Sheet>`
-	want(t, fbdVerdict(t, viaTag, viaTag), Refused)
+	// An IRef is latched at the start of the routine, so a reader through an
+	// IRef and a writer through an ORef run in either order to one effect.
+	want(t, fbdVerdict(t, viaTag, renumbered(viaTag)), Same)
+	// Reader as a wired block operand instead of an IRef: not latched.
+	opReader := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="t"/></Sheet>`
+	want(t, fbdVerdict(t, opReader, renumbered(opReader)), Refused)
+	// Two writers of one tag.
+	twoW := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="q"/><ORef ID="3" Operand="t"/><Wire FromID="1" FromParam="Dest" ToID="3"/></Sheet>`
+	want(t, fbdVerdict(t, twoW, renumbered(twoW)), Refused)
+	// A reader that is also wired as a writer of the same tag is not a pure reader.
+	both := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="1" ToParam="Source_A"/>` +
+		`<ORef ID="4" Operand="t"/><Wire FromID="1" FromParam="Dest" ToID="4"/></Sheet>`
+	want(t, fbdVerdict(t, both, renumbered(both)), Refused)
 	// An instance listed before a block, in the other file order: not a difference.
 	ab := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><AddOnInstruction Name="Pump" ID="1" Operand="q"/></Sheet>`
 	ba := `<Sheet Number="1"><AddOnInstruction Name="Pump" ID="1" Operand="q"/><Block Type="ADD" ID="0" Operand="p"/></Sheet>`
@@ -407,7 +439,6 @@ func TestFBDSharedTagByBase(t *testing.T) {
 	wireOut := `<Wire FromID="0" FromParam="Dest" ToID="8"/>`  // block 0 feeds ORef 8
 	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
 	cases := map[string]string{
-		"ORef t.x vs IRef t":     sheet(blk("0", "p") + ref("ORef", "8", "t.x") + wireOut + blk("1", "q") + ref("IRef", "9", "t") + wireIn),
 		"TONR t1 vs IRef t1.DN":  sheet(blk("0", "t1") + blk("1", "q") + ref("IRef", "9", "t1.DN") + wireIn),
 		"a[0] vs a[i]":           sheet(blk("0", "a[0]") + blk("1", "a[i]")),
 		"i vs a[i]":              sheet(blk("0", "i") + blk("1", "a[i]")),
@@ -416,8 +447,11 @@ func TestFBDSharedTagByBase(t *testing.T) {
 		"tagless block vs JSR":   sheet(`<Block Type="ADD" ID="0" Operand=""/><JSR ID="1" Routine="Other"/>`),
 	}
 	for name, body := range cases {
-		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, body), Refused) })
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Refused) })
 	}
+	// A member write against a whole-tag IRef read is a latched read.
+	lat := sheet(blk("0", "p") + ref("ORef", "8", "t.x") + wireOut + blk("1", "q") + ref("IRef", "9", "t") + wireIn)
+	want(t, fbdVerdict(t, lat, renumbered(lat)), Same)
 	// Different base tags stay fine.
 	ok := sheet(blk("0", "a[0]") + blk("1", "b[1]"))
 	want(t, fbdVerdict(t, ok, ok), Same)
