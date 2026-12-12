@@ -26,6 +26,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 	}
 	args := in.Args
+	pragma := "" // a comment the writer reads back (SIZE)
 	need := func(n int) *refusal {
 		if len(args) != n {
 			return refuse(m, "%d operands", len(args))
@@ -100,7 +101,13 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		if !strings.EqualFold(rt.operandType(args[2]), "DINT") {
 			return "", refuse(m, "the destination %s is not a DINT", args[2])
 		}
-		rt.sizeNote()
+		// The pragma names the array, so the writer gives SIZE back
+		// (logix/writer/size.go) when the literal is still its length.
+		arr, err := rt.ref(args[0], "")
+		if err != nil {
+			return "", err
+		}
+		pragma = " (* @logix SIZE " + arr + " *)"
 		target, value = args[2], strconv.Itoa(op.count)
 	case "CLR":
 		if err := need(1); err != nil {
@@ -158,7 +165,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 	}
 	rt.markWritten(target)
-	return "{ " + t + " := " + value + " }", nil
+	return "{ " + t + " := " + value + pragma + " }", nil
 }
 
 // storeConversion is the IEC conversion a data box's store makes, or ""
@@ -274,14 +281,6 @@ func (rt *routine) storeConversion(m string, args []string, target, rendered str
 // realStoreNote says, once per import, where a REAL stored into an
 // integer still differs: out of the integer's range, the controller keeps
 // the low bits of the rounded value, and nautilus faults the scan.
-func (rt *routine) sizeNote() {
-	if rt.im.sizeNoted {
-		return
-	}
-	rt.im.sizeNoted = true
-	rt.im.proj.note("", -1, "size", "SIZE of a fixed array is written as its length, a literal; a write-back writes the literal, not SIZE (#1844)")
-}
-
 func (rt *routine) realStoreNote() {
 	if rt.im.realNoted {
 		return

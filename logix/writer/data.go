@@ -203,6 +203,14 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 			out = append(out, text)
 			continue
 		}
+		if a.Pragma("logix SIZE") {
+			text, ok := c.sizeOf(a)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, text)
+			continue
+		}
 		var run *copyRun
 		if r, ok := runs[i]; ok {
 			run = &r

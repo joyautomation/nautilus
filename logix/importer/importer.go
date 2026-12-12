@@ -699,8 +699,6 @@ type importer struct {
 	texts map[*l5x.Routine]string
 	// realNoted: the REAL-to-integer store note is given (once).
 	realNoted bool
-	// sizeNoted: the SIZE-as-a-literal note is given (once).
-	sizeNoted bool
 	// timerRun names every timer a TON, TOF or RTO runs anywhere in the
 	// export, lower-cased (#793): a write to its ACC or PRE has no
 	// nautilus form.
