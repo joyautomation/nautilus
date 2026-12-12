@@ -83,7 +83,10 @@ func TestScanRefusesWhatItCannotBindOrNobodyReads(t *testing.T) {
 		{"code after a leading pragma", fb("  (* @logix radix: Hex *) A : DINT;\n  B : DINT;"), ""}, // binds to A, fine
 		{"code on both sides", fb("  A : DINT; (* @logix radix: Hex *) B : DINT;"), "both sides"},
 		{"two pragmas, one declaration", fb("  (* @logix radix: Hex *)\n  A : DINT; (* @logix hidden: true *)"), "second @logix"},
-		{"program var", "PROGRAM P\nVAR\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n", "does not carry"},
+		{"program var", "PROGRAM P\nVAR\n  A : DINT; (* @logix radix: Hex, constant: true *)\nEND_VAR\nEND_PROGRAM\n", ""},
+		{"program var, key it does not take", "PROGRAM P\nVAR\n  A : DINT; (* @logix hidden: true *)\nEND_VAR\nEND_PROGRAM\n", "does not apply"},
+		{"program var external", "PROGRAM P\nVAR_EXTERNAL\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n", "tag file's logix: key"},
+		{"constant on a block local", "FUNCTION_BLOCK F\nVAR\n  A : DINT; (* @logix constant: true *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not apply"},
 		{"var external in a block", "FUNCTION_BLOCK F\nVAR_EXTERNAL\n  A : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not carry"},
 		{"case label", "PROGRAM P\nCASE s OF\n  Idle: x := 1; (* @logix radix: Hex *)\nEND_CASE\nEND_PROGRAM\n", "does not carry"},
 		{"mistyped key case", fb("  A : DINT; (* @logix Radix: Hex *)"), "unknown key"},
@@ -131,9 +134,12 @@ func TestScanStructStateDoesNotStick(t *testing.T) {
 		"string literal":  "PROGRAM P\nVAR s : STRING := 'STRUCT'; END_VAR\nEND_PROGRAM\n",
 		"struct then end": "TYPE T : STRUCT\n A : DINT;\nEND_STRUCT END_TYPE\n",
 	} {
-		_, errs := Scan(head + "PROGRAM Q\nVAR\n  N : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n")
+		_, errs := Scan(head + "PROGRAM Q\nVAR_EXTERNAL\n  N : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n")
 		if len(errs) != 1 || !strings.Contains(errs[0].Msg, "does not carry") {
-			t.Errorf("%s: a program VAR pragma must still error as unread, got %v", name, errs)
+			t.Errorf("%s: a VAR_EXTERNAL pragma must still error as unread, got %v", name, errs)
+		}
+		if pf, perrs := Scan(head + "PROGRAM Q\nVAR\n  N : DINT; (* @logix radix: Hex *)\nEND_VAR\nEND_PROGRAM\n"); len(perrs) != 0 || len(pf) != 1 {
+			t.Errorf("%s: a program VAR pragma must be read, got %v %v", name, pf, perrs)
 		}
 		fs, errs := Scan(head + "FUNCTION_BLOCK F\nVAR_INPUT\n  A : BOOL; (* @logix required: false *)\nEND_VAR\nEND_FUNCTION_BLOCK\n")
 		if len(errs) != 0 || len(fs) != 1 {

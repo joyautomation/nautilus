@@ -1223,6 +1223,9 @@ type LogixTagConfig struct {
 	// Radix is the display radix Studio shows (Decimal, Hex, Binary, Octal,
 	// ASCII, ...), never the value.
 	Radix string `yaml:"radix"`
+	// Constant is the tag's Logix Constant flag: the controller will not
+	// let logic write it. The Logix writer refuses a program that does.
+	Constant bool `yaml:"constant"`
 }
 
 // check refuses a value Logix has no such setting for, or one the tag's

@@ -50,6 +50,8 @@ type LogixAttrs struct {
 	// Radix is how Studio displays the value (Hex, Binary, Octal, ...): never
 	// what it is.
 	Radix string
+	// Constant is a Logix Constant tag: logic cannot write it.
+	Constant bool
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -100,13 +102,16 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		if t.Retain {
 			b.WriteString(", retain: true")
 		}
-		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
+		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
 			var parts []string
 			if l.ExternalAccess != "" {
 				parts = append(parts, "external-access: "+quote(l.ExternalAccess))
 			}
 			if l.Radix != "" {
 				parts = append(parts, "radix: "+quote(l.Radix))
+			}
+			if l.Constant {
+				parts = append(parts, "constant: true")
 			}
 			fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
 		}

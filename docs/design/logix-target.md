@@ -284,7 +284,8 @@ finding.
 
 ## 5a. Attributes the language does not model: the `@logix` pragma
 
-A UDT member, an Add-On Instruction parameter or local, and the Add-On
+A UDT member, an Add-On Instruction parameter or local, a program's own tag
+(a `VAR` of the program: ExternalAccess, Radix, Constant), and the Add-On
 Instruction itself carry attributes Logix has and the language does not.
 They are written as `(* @logix key: value, ... *)` and only the Logix writer
 reads them; every other writer and the runtime see a comment. The import
@@ -309,6 +310,7 @@ END_VAR
 | Key | On | Values | Default | What it is |
 | --- | --- | --- | --- | --- |
 | `external-access` | UDT member, block parameter, block local | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
+| `constant` | program tag | `true`, `false` | `false` | a Constant tag; logic that writes it is refused (`logix/constant-write`). A controller tag takes `constant: true` in the tag file's `logix:` key |
 | `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
@@ -322,8 +324,8 @@ code comes before it, else to the line directly below. A blank line between
 them, a line that is not a declaration, a declaration of several names
 (`a, b : INT;`) or a line with two declarations, code on both sides of the
 pragma, two pragmas for one declaration, a mistyped key and a pragma on a
-declaration no consumer reads yet (a program's own `VAR`, `VAR_EXTERNAL`; until
-PR2 of #1864's series) are errors with the pragma's line: nothing is guessed.
+declaration no consumer reads (a `VAR_EXTERNAL`, a controller tag whose
+attributes are the tag file's `logix:` key) are errors with the pragma's line: nothing is guessed.
 A lost or changed attribute, a radix included, is CHANGED in `naut logix diff`. A bad
 key or value is an error on every `naut check`, not only with `--target logix`.
 A key that does not fit the declaration (`required` on a UDT member) or a

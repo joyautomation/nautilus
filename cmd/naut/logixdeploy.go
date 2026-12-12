@@ -628,16 +628,16 @@ func manifestAliases(m *project.Manifest) map[string]string {
 func manifestLogixAttrs(m *project.Manifest) map[string]writer.TagAttrs {
 	out := map[string]writer.TagAttrs{}
 	for _, tg := range m.Tags {
-		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
-			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix}
+		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
+			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant}
 		}
 	}
 	// A tag a program declares is not in the tag file: its attributes ride
 	// on its controller-scoped entry.
 	if m.Target != nil && m.Target.Logix != nil {
 		for _, cs := range m.Target.Logix.ControllerScoped {
-			if l := cs.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "") {
-				out[cs.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix}
+			if l := cs.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
+				out[cs.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant}
 			}
 		}
 	}

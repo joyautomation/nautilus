@@ -20,6 +20,7 @@ const (
 	ruleArrayInit     = "logix/array-init"     // array initializer
 	ruleInit          = "logix/init"           // unreadable initial value
 	rulePragma        = "logix/pragma"         // a (* @logix key: value *) pragma that cannot be used
+	// ruleConstantWrite is declared in constwrite.go.
 	// ruleSystemTag is declared in uses.go.
 )
 
@@ -81,7 +82,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleArrayShape, "arrays start at 0, are one-dimensional, and BOOL arrays are a multiple of 32"},
 	{ruleArrayInit, "array initializers are not in the v1 subset"},
 	{ruleInit, "an initial value must be a literal the tag can carry"},
-	{rulePragma, "a (* @logix key: value *) pragma gives a member, parameter or block the Logix attributes the language does not model (external-access, radix, required, visible, hidden, revision, vendor, class); it binds to the declaration on its line or the line below, and a bad key, value or binding is an error"},
+	{rulePragma, "a (* @logix key: value *) pragma gives a member, parameter or block the Logix attributes the language does not model (external-access, radix, constant, required, visible, hidden, revision, vendor, class); it binds to the declaration on its line or the line below, and a bad key, value or binding is an error"},
 	{ruleSystemTag, "a program reads a nautilus runtime system tag (__SubstitutesUnacked, __Substitute_Expired, __Substitute_Fault, <input>__Substituted); a controller has none of them yet (#1808)"},
 	{PairStateRule, "a warning: TAKEOVER_SCAN, HOT_TAKEOVER, PEER_READY, TAKEOVERS and TAKEOVER_HOLD read a nautilus pair, and are constants (FALSE, 0) on this target, so logic gated on them never runs there"},
 	{LocalModuleRule, "a warning: the writer does not know the processor's own Local module, so it writes the 1756-L85E's with only the catalog number changed; give target.logix.hardware the processor's"},
@@ -108,6 +109,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleIOModule, "an alias of a rack point (Local:1:I.Data.3, Remote1:1:I.Data.0, Drive1:I.Speed) needs that module in the hardware configuration (target.logix.hardware)"},
 	{ruleAliasShared, "two tags alias one rack output point: two tags would drive one output"},
 	{AliasSharedInputRule, "two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (a warning)"},
+	{ruleConstantWrite, "logic writes a tag marked @logix constant: true (an assignment, a coil, an output binding); Studio refuses that on verify"},
 	{ruleHardware, "the hardware configuration's Local module is the target's processor, at the target's revision"},
 	{ruleConversion, "ST conversions are written so Logix computes nautilus's result: REAL → integer only as the whole right-hand side of an assignment to a tag of that integer type (the store rounds), TRUNC_<int> only as the whole right-hand side of an integer assignment, no integer / whose quotient meets a REAL, in ST or on a rung (DIV, CPT, CMP), since Logix divides it in REAL, no unsigned, bit-string, LINT or LTIME conversions, STRING ones only as DTOS/STOD/STOR, BOOL → number and int → LREAL only as a whole right-hand side, int → REAL of a tag or literal"},
 }

@@ -526,7 +526,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		if sec == "" {
 			continue
 		}
-		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr)})
+		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })})
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
@@ -1020,7 +1020,7 @@ func boolPtr(b bool) *bool { return &b }
 
 // paramPragma is the @logix pragma a parameter needs to be written back as
 // it was: whatever differs from the writer's defaults for its usage.
-func paramPragma(pr *l5x.Parameter) string {
+func paramPragma(pr *l5x.Parameter, note func(string)) string {
 	var a pragma.Attrs
 	defExt, defReq := "Read/Write", true
 	switch pr.Usage {
@@ -1032,8 +1032,12 @@ func paramPragma(pr *l5x.Parameter) string {
 	if pr.ExternalAccess != defExt && !(pr.ExternalAccess == "" && defExt != "") {
 		a.ExternalAccess = pr.ExternalAccess
 	}
-	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" && writerSpellsRadix(pr.Radix) {
-		a.Radix = pr.Radix
+	if pr.Radix != "" && pr.Radix != l5x.DefaultRadix(pr.DataType) && pr.Usage != "InOut" {
+		if writerSpellsRadix(pr.DataType, pr.Radix) {
+			a.Radix = pr.Radix
+		} else {
+			note("the " + pr.Radix + " radix of parameter " + pr.Name + " is not carried (nautilus does not write a value in it yet); `naut logix diff` reads it CHANGED")
+		}
 	}
 	if pr.Required != defReq {
 		a.Required = boolPtr(pr.Required)
@@ -1047,22 +1051,41 @@ func paramPragma(pr *l5x.Parameter) string {
 // writerSpellsRadix is false for the radixes the writer cannot write a value
 // in (ASCII, Date/Time): a pragma for one would be refused on the way back,
 // so none is written, and `naut logix diff` reads the radix as CHANGED.
-func writerSpellsRadix(r string) bool {
+func writerSpellsRadix(_, r string) bool {
 	return r != "ASCII" && !strings.HasPrefix(r, "Date/Time")
 }
 
-// localPragma is the pragma an Add-On Instruction's local tag needs
-// (ExternalAccess other than None, a non-default radix); "" outside a block.
+// localPragma is the pragma a local tag needs. An Add-On Instruction's local
+// (ExternalAccess other than None, a non-default radix); a program's own tag
+// (ExternalAccess other than Read/Write, a non-default radix, Constant). A
+// tag the program shares at controller scope has it in the tag file instead.
+// "" where nothing differs.
 func localPragma(sc *scope, f *found) string {
-	if sc == nil || !strings.HasPrefix(sc.owner, "AOI:") || f == nil || f.tag == nil {
+	if sc == nil || f == nil || f.tag == nil {
+		return ""
+	}
+	aoi := strings.HasPrefix(sc.owner, "AOI:")
+	if !aoi && f.ext {
 		return ""
 	}
 	var a pragma.Attrs
-	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != "None" {
+	def := "Read/Write"
+	if aoi {
+		def = "None"
+	}
+	if f.tag.ExternalAccess != "" && f.tag.ExternalAccess != def {
 		a.ExternalAccess = f.tag.ExternalAccess
 	}
-	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) && writerSpellsRadix(f.tag.Radix) {
-		a.Radix = f.tag.Radix
+	if f.tag.Radix != "" && f.tag.Radix != l5x.DefaultRadix(f.tag.DataType) {
+		if writerSpellsRadix(f.tag.DataType, f.tag.Radix) {
+			a.Radix = f.tag.Radix
+		} else if sc.im != nil {
+			sc.im.proj.note(sc.owner, -1, "radix", f.tag.Name+": the "+f.tag.Radix+" radix of a "+f.tag.DataType+" tag is not carried (nautilus does not write a value in it yet); `naut logix diff` reads it CHANGED")
+		}
+	}
+	if !aoi && f.tag.Constant {
+		t := true
+		a.Constant = &t
 	}
 	return a.Text()
 }

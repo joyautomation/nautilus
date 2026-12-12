@@ -43,6 +43,9 @@ type Found struct {
 	Bind int // the declaration line it binds to
 	// FB is true when it binds to a FUNCTION_BLOCK line.
 	FB bool
+	// Kind is what the declaration is: "fb", "member", "param", "local" or
+	// "tag" (a program's own VAR).
+	Kind string
 	// Keys are the keys it states, in order.
 	Keys []string
 }
@@ -137,8 +140,9 @@ func Scan(src string) ([]Found, []Error) {
 			continue
 		}
 		f.Bind = bind
+		f.Kind = kind
 		if kind == "" {
-			errs = append(errs, Error{c.line, c.col, "the Logix writer does not carry @logix on this declaration yet (it reads it on a UDT member, a function block's line, parameters and locals); remove it"})
+			errs = append(errs, Error{c.line, c.col, "the Logix writer does not carry @logix on this declaration (it reads it on a UDT member, a function block's line, its parameters and locals, and a program's VAR); a VAR_EXTERNAL is a controller tag: set its attributes in the tag file's logix: key; remove it"})
 			continue
 		}
 		allowed := allowedKeys[kind]
@@ -187,13 +191,14 @@ var allowedKeys = map[string][]string{
 	"member": {"external-access", "radix", "hidden"},
 	"param":  {"external-access", "radix", "required", "visible"},
 	"local":  {"external-access", "radix"},
+	"tag":    {"external-access", "radix", "constant"},
 }
 
 // keyNames is every key the parser takes, for its messages: the union of
-// what each declaration kind accepts (allowedKeys), plus constant, which no
-// consumer reads until the program-scope work. Sorted, derived, never typed.
+// what each declaration kind accepts (allowedKeys). Sorted, derived, never
+// typed.
 var keyNames = func() []string {
-	seen := map[string]bool{"constant": true}
+	seen := map[string]bool{}
 	for _, ks := range allowedKeys {
 		for _, k := range ks {
 			seen[k] = true
@@ -207,7 +212,7 @@ var keyNames = func() []string {
 	return out
 }()
 
-var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local"}
+var kindName = map[string]string{"fb": "a FUNCTION_BLOCK", "member": "a UDT member", "param": "a block parameter", "local": "a block local", "tag": "a program tag"}
 
 var (
 	sectionRe = regexp.MustCompile(`(?i)^\s*(VAR(?:_[A-Z_]+)?)\b`)
@@ -225,8 +230,8 @@ func semicolons(line string) int {
 
 // contexts says, per line, what kind of declaration a line would be where
 // the writer reads a pragma: "member" (in a STRUCT), "param", "local" (in a
-// function block), or "" (nowhere it is read: a program's VAR, VAR_EXTERNAL,
-// a statement).
+// function block), "tag" (a program's VAR), or "" (nowhere it is read:
+// VAR_EXTERNAL, a statement).
 func contexts(code []string) []string {
 	out := make([]string, len(code))
 	inFB, structs := false, 0
@@ -242,6 +247,8 @@ func contexts(code []string) []string {
 			case "VAR", "VAR_TEMP":
 				out[i] = "local"
 			}
+		case strings.EqualFold(section, "VAR"):
+			out[i] = "tag"
 		}
 		// STRUCT and END_STRUCT tokens on the line, outside string literals.
 		bare := strLitRe.ReplaceAllString(ln, "''")

@@ -274,6 +274,7 @@ func logixAttrs(t *Tag) *tagfile.LogixAttrs {
 	if t.Radix != "" && t.Radix != DefaultRadix(t.DataType) {
 		a.Radix = t.Radix
 	}
+	a.Constant = t.Constant
 	if *a == (tagfile.LogixAttrs{}) {
 		return nil
 	}

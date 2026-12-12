@@ -175,6 +175,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.declareUnnamed()
 	lw.checkControllerScoped()
 	lw.checkHardware()
+	lw.checkConstantWritesST(prog)
 	w := &stWriter{lw: lw}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines
@@ -817,6 +818,9 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 			return
 		}
 		bound[strings.ToLower(p.Name)] = arg
+		if p.Usage == "InOut" {
+			w.lw.constInOut(na.Value, p.Name, c.Name, w.line, "")
+		}
 	}
 	operands := []string{c.Name}
 	for _, p := range a.Params {

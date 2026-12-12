@@ -268,7 +268,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			dims = fmt.Sprintf(` Dimensions="%d"`, t.Dim)
 		}
 		if t.Struct != nil {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -302,9 +302,9 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			continue
 		}
 		if radix != "" {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), extOf(t))
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Radix="%s" Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, orRadix(t, radix), t.Constant, extOf(t))
 		} else {
-			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="false" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, extOf(t))
+			w(`<Tag Name="%s" TagType="Base" DataType="%s"%s Constant="%t" ExternalAccess="%s">`, attr(t.Name), t.DataType, dims, t.Constant, extOf(t))
 		}
 		if t.Desc != "" {
 			w(`<Description>`)

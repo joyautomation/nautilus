@@ -349,17 +349,26 @@ Leave the key out for Logix's own defaults (the import writes it only where
 the upload differs). A value Logix has no such setting for is an error that
 names the file holding it (`tags/logix.yaml`, say).
 
-Where it reaches today: tags at controller scope, including the controller
-tags a program runs as a block instance (a timer a program declares keeps its
+A third key, `constant: true`, marks a Logix **Constant** tag: the controller
+will not let logic write it. `naut logix import --project` keeps Constant tags
+and writes the key, and the Logix writer refuses a program that writes one (an
+assignment, a coil, an output binding, a `FOR` variable), naming the line,
+because Studio refuses it on verify. A tag passed to a `VAR_IN_OUT` is not
+followed.
+
+Where it reaches: tags at controller scope, including the controller tags a
+program runs as a block instance (a timer a program declares keeps its
 `external-access` on its `target.logix.controller-scoped` entry), their alias
-tags, and the context tags of an FBD routine. Tags declared inside a program
-(program scope) are written with Logix's defaults for now; the
-`naut logix diff` shows such a tag as changed.
+tags, and the context tags of an FBD routine. A tag declared inside a program
+takes the same three attributes as a `@logix` pragma on its `VAR` line (next
+section). Program tags of an FBD program are written with Logix's defaults for
+now.
 
 ## Attributes on members, parameters and blocks: `@logix`
 
 A UDT member, an Add-On Instruction parameter or local, and the block itself
-take the same attributes as a tag, plus a few of their own, in a
+take the same attributes as a tag (so does a program's own `VAR`, which is a
+program-scope tag; its default `external-access` is `Read/Write`), plus a few of their own, in a
 `(* @logix key: value, ... *)` comment on the declaration's line or the line
 above it:
 
@@ -373,11 +382,12 @@ END_TYPE
 
 | Key | On | Values | Default | What it is |
 | --- | --- | --- | --- | --- |
-| `external-access` | UDT member, block parameter, block local | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
+| `external-access` | UDT member, block parameter, block local, program tag | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
 | `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
@@ -388,7 +398,8 @@ and in the runtime it is a comment. A bad key or value, a blank line between
 the pragma and its declaration, a pragma beside `a, b : INT;` or beside a line
 with two declarations, two pragmas for one declaration, a mistyped key
 (`Radix:`, `external_access:`), and a pragma on a declaration the Logix writer
-does not read yet (a program's own `VAR`, a `VAR_EXTERNAL`) are errors on every
+does not read (a `VAR_EXTERNAL`: a controller tag, which takes the tag file's
+`logix:` key) are errors on every
 `naut check`, naming the line. A pragma binds to the declaration on its own
 line, or, written alone, to the line directly below; code on both sides of it
 is an error. The radix `ASCII` and `Date/Time` are refused on a block local or
