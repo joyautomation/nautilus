@@ -79,7 +79,12 @@ func (c *rungCtx) setClock(e ld.Element) (string, bool) {
 		return "", false
 	}
 	arr, _ := splitRef(src)
-	if v, declared := c.lw.vars[strings.ToLower(arr)]; declared {
+	v, declared := c.lw.vars[strings.ToLower(arr)]
+	if !declared {
+		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is not declared in this program; declare it (VAR_EXTERNAL x : ARRAY [0..6] OF DINT) so the SSV can be checked", e.Inst, arr)
+		return "", false
+	}
+	{
 		if !strings.EqualFold(elemType(v.Type), "DINT") {
 			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:SET_CLOCK: %s is %s; an SSV's LocalDateTime is seven DINTs", e.Inst, arr, v.Type)
 			return "", false

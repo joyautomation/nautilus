@@ -158,7 +158,18 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, texts...)
 			}
 		case "coil":
-			// Unreachable: lang/ld keeps coils in Rung.Coils.
+			// A coil ahead of a block in the same series passes its
+			// rung-in on, as an output instruction does in Logix:
+			// OTE(x) then the block. It used to be dropped, with no
+			// diagnostic. Edge coils and RETURN end or split a rung and
+			// have no mid-series spelling.
+			if e.Mode != "" && e.Mode != "S" && e.Mode != "R" {
+				c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ) ahead of other elements: only a plain, set or reset coil can sit mid-rung; put it last or on a rung of its own", e.Mode, e.Ref)
+				continue
+			}
+			if t := c.coils([]ld.Element{e}); t != "" {
+				parts = append(parts, t)
+			}
 		}
 	}
 	return join(parts, top)
