@@ -53,7 +53,7 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 		// explicitly, and back where an integer tag takes the result.
 		"MUL_01 = MUL(DINT_TO_REAL(Count), 2.5)",
 		"Scaled := REAL_TO_DINT(MUL_01)",
-		"EQ_01 = EQ(DINT_TO_REAL(Mode), 3)",
+		"EQ_01 = EQ(DINT_TO_REAL(Mode), REAL#3)",
 		// An OCon: a wire, read by a later network.
 		"HighLevel = GT_01",
 		"BNOT_01 = NOT(HighLevel)",

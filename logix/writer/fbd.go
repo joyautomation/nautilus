@@ -905,7 +905,7 @@ func (w *fbdWriter) source(e *fbd.Edge, p *fbdPage, pinType string) (src, bool) 
 		if from.Kind == "coil" {
 			n = nil
 		}
-		if e.Negated && from.Kind == "input" && from.Src != nil && strings.EqualFold(from.Label, "FALSE") {
+		if e.Negated && from.Kind == "input" && from.Src != nil && strings.EqualFold(from.Label, "FALSE") && !w.m.LiteralRefs[from.ID] {
 			// The import's spelling of a BNOT whose In has no wire (the
 			// pin's stored zero): written back unwired, not as an IRef 0.
 			return w.bnot(e, src{}, p), true
@@ -1404,6 +1404,9 @@ func (w *fbdWriter) operand(label string, n *fbd.Node) string {
 		case "FALSE":
 			return "0"
 		}
+		if t, ok := typedReal(label); ok {
+			return t // REAL#7: the type is nautilus's, Logix has the digits
+		}
 		if ms, isTime, why := timeLiteral(label); isTime {
 			if why != "" {
 				w.diag(n.Line, "%s", timeWhy(label))
@@ -1847,4 +1850,15 @@ func (w *fbdWriter) presetScope() constScope {
 	}
 	w.cs = &cs
 	return cs
+}
+
+// typedReal strips the REAL#/LREAL# the import puts on a whole number that
+// meets a REAL pin: Logix spells the literal with the digits alone.
+func typedReal(label string) (string, bool) {
+	for _, p := range []string{"REAL#", "LREAL#"} {
+		if len(label) > len(p) && strings.EqualFold(label[:len(p)], p) {
+			return label[len(p):], true
+		}
+	}
+	return "", false
 }

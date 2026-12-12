@@ -86,3 +86,26 @@ func TestLogixDiffFBDLiteralSpellingAndUnwiredBNOTRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// A BNOT whose In IS wired from a literal 0 (an IRef the upload drew) keeps
+// that wire; only an In with no wire at all writes back unwired.
+func TestLogixDiffFBDBNOTWiredFromLiteralZeroKeepsItsWire(t *testing.T) {
+	up := fbdUpload(t)
+	raw, _ := os.ReadFile(up)
+	s := string(raw)
+	at := strings.Index(s, `<Block Type="BNOT" ID="70"`)
+	if at < 0 {
+		t.Fatal("no BNOT 70 in the fixture")
+	}
+	s = s[:at] + `<IRef ID="900" X="60" Y="100" Operand="0" HideDesc="false"/>` + "\n" + `<Wire FromID="900" ToID="70" ToParam="In"/>` + "\n" + s[at:]
+	wired := filepath.Join(t.TempDir(), "wired.L5X")
+	os.WriteFile(wired, []byte(s), 0o644)
+	dir := filepath.Join(t.TempDir(), "proj")
+	captureStdout(t, func() int { return runLogixImport([]string{"--project", dir, wired}) })
+	stdout, _, _ := diffRun(t, dir, wired)
+	for _, bad := range []string{"FBD operand reference", "FBD wire in"} {
+		if strings.Contains(stdout, bad) {
+			t.Fatalf("the wired literal 0 was dropped or moved (%q):\n%s", bad, stdout)
+		}
+	}
+}

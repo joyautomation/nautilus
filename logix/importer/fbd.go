@@ -676,6 +676,13 @@ func convert(v fbdValue, to string) fbdValue {
 			if v.expr == "1" {
 				return fbdValue{expr: "TRUE", typ: to}
 			}
+		case "REAL", "LREAL":
+			// Logix FBD math is REAL. A whole number into a REAL pin keeps its
+			// digits but is typed, so nautilus computes DIV(7,2) as 3.5, not 3;
+			// the writer strips the type and writes the digits as spelled.
+			if v.typ == "LIT_DINT" && numLit.MatchString(v.expr) && !strings.Contains(v.expr, "#") {
+				return fbdValue{expr: to + "#" + v.expr, typ: to, reads: v.reads}
+			}
 		}
 		return fbdValue{expr: v.expr, typ: to, reads: v.reads}
 	}
