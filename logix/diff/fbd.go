@@ -18,7 +18,7 @@ import (
 // sorts them on import), so it is not compared. Two elements no wire orders
 // and that name a common tag may run in either order: that is REFUSED
 // ("order not provable"), unless every one is a latched read against a write
-// (see latched) or both sides place the elements identically.
+// (see latched) or both sides are the same graph by ID, position and file order.
 //
 // Fail closed: only the elements and attributes below are known. Anything
 // else in the body (a connector, a sequencer, an attachment, an attribute
@@ -74,7 +74,7 @@ func set(s ...string) map[string]bool {
 type fbdModel struct {
 	nodes     []string // element keys of the elements that execute, sorted
 	unordered []string // pairs no wire orders that share a tag
-	layout    string   // the executing elements as filed: id, sheet, X, Y, key, in file order
+	layout    string   // the whole graph as filed: every element (id, sheet, X, Y, kind, operand) in file order, then every wire by ID
 	refs      []string // operand references, sorted
 	wires     []string // sorted
 	args      []string // an instance's InOut arguments, "<instance> .<param> = <operand>", sorted
@@ -84,7 +84,7 @@ type fbdModel struct {
 
 // fbdOf reads the FBDContent element's XML. why is non-empty for a body it
 // does not understand.
-func fbdOf(raw []byte) (*fbdModel, string) {
+func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 	root, err := parseTree(raw)
 	if err != nil {
 		return nil, "the FBD body does not parse: " + err.Error()
@@ -189,6 +189,11 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 				return nil, "two FBD elements share ID " + id
 			}
 			keyOf[id] = key
+			line := fmt.Sprintf("%s|%s|%s|%s|%s", id, sh.attr("Number"), e.attr("X"), e.attr("Y"), e.name+" "+key)
+			for _, k := range inouts {
+				line += fmt.Sprintf("|%s=%s", k.attr("Name"), k.attr("Argument"))
+			}
+			layout = append(layout, line)
 			for _, k := range inouts {
 				m.args = append(m.args, fmt.Sprintf("%s .%s = %s", key, fold(k.attr("Name")), operandKey(k.attr("Argument"))))
 			}
@@ -199,7 +204,6 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			} else {
 				m.nodes = append(m.nodes, key)
 				exec[id] = true
-				layout = append(layout, fmt.Sprintf("%s|%s|%s|%s|%s", id, sh.attr("Number"), e.attr("X"), e.attr("Y"), key))
 				tags[id] = map[string]int{}
 				for _, t := range baseTags(e.attr("Operand")) {
 					tags[id][t] |= tagOther
@@ -272,14 +276,19 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			}
 			for _, tg := range sortedKeys(tags[a]) {
 				kb := tags[b][tg]
-				if kb != 0 && !latched(tags[a][tg], kb) {
+				if kb != 0 && !(latch && latched(tags[a][tg], kb)) {
 					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (both name %s)", keyOf[a], keyOf[b], tg))
 					break
 				}
 			}
 		}
 	}
-	m.layout = strings.Join(layout, "\n")
+	var wl []string
+	for _, w := range wires {
+		wl = append(wl, fmt.Sprintf("wire %s.%s->%s.%s", w.attr("FromID"), w.attr("FromParam"), w.attr("ToID"), w.attr("ToParam")))
+	}
+	sort.Strings(wl)
+	m.layout = strings.Join(append(layout, wl...), "\n")
 	sort.Strings(m.unordered)
 	sort.Strings(m.nodes)
 	sort.Strings(m.refs)
@@ -291,13 +300,13 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 }
 
 // compareFBD compares two FBD bodies (their FBDContent XML).
-func compareFBD(u, p []byte, a *acc) {
-	um, why := fbdOf(u)
+func compareFBD(u, p []byte, a *acc, latch bool) {
+	um, why := fbdOf(u, latch)
 	if why != "" {
 		a.add(Refused, "upload FBD: %s", why)
 		return
 	}
-	pm, why := fbdOf(p)
+	pm, why := fbdOf(p, latch)
 	if why != "" {
 		a.add(Refused, "project FBD: %s", why)
 		return
@@ -310,7 +319,7 @@ func compareFBD(u, p []byte, a *acc) {
 		// controller picks by a rule not known. The same inputs give the same
 		// order, so identical placement on both sides is not a difference; the
 		// writer renumbers IDs, so a rewritten routine fails closed.
-		if len(side.m.unordered) > 0 && !(um.layout == pm.layout && equalStrings(um.unordered, pm.unordered)) {
+		if len(side.m.unordered) > 0 && !(um.layout == pm.layout) {
 			a.add(Refused, "%s FBD: order not provable: no wire orders %s, so which runs first is not known", side.who, side.m.unordered[0])
 		}
 	}

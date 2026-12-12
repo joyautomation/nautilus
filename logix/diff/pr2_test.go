@@ -470,3 +470,59 @@ func TestL5KRedundantNeedsTheTagsOwnType(t *testing.T) {
 	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("DINT", "5")}, sections{tags: tag("DINT", "05")}), "tag", "X"), Same)
 	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("REAL", "5")}, sections{tags: tag("REAL", "6")}), "tag", "X"), Changed)
 }
+
+// The latch rule (an IRef read against a write is order-independent) and the
+// identical-graph allowance, each pinned by a case that goes red without it.
+func TestFBDLatchAndIdenticalGraph(t *testing.T) {
+	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
+	blk := func(id, op string) string {
+		return `<Block Type="ADD" ID="` + id + `" X="1" Y="` + id + `" Operand="` + op + `"/>`
+	}
+	iref := func(id, op string) string { return `<IRef ID="` + id + `" Operand="` + op + `"/>` }
+	oref := func(id, op string) string { return `<ORef ID="` + id + `" Operand="` + op + `"/>` }
+	in := func(from, to string) string {
+		return `<Wire FromID="` + from + `" ToID="` + to + `" ToParam="Source_A"/>`
+	}
+	out := func(from, to string) string {
+		return `<Wire FromID="` + from + `" FromParam="Dest" ToID="` + to + `"/>`
+	}
+
+	// Reader (IRef) and writer (ORef), the reader at the lower and at the higher ID.
+	lowReader := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + blk("1", "q") + oref("4", "t") + out("1", "4"))
+	highReader := sheet(blk("0", "q") + oref("4", "t") + out("0", "4") + blk("1", "p") + iref("3", "t") + in("3", "1"))
+	twoReaders := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + blk("1", "q") + iref("4", "t") + in("4", "1"))
+	for name, body := range map[string]string{"reader low": lowReader, "reader high": highReader, "two readers": twoReaders} {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Same) })
+	}
+	// A block that both reads (IRef) and writes (ORef) the tag is not a pure
+	// reader, against another writer of it.
+	rw := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + oref("4", "t") + out("0", "4") + blk("1", "q") + oref("5", "t") + out("1", "5"))
+	want(t, fbdVerdict(t, rw, renumbered(rw)), Refused)
+	// The same tie inside an AOI's FBD logic is not latched: not measured there.
+	aoi := func(body string) string {
+		return `<AddOnInstructionDefinition Name="A" Revision="1.0"><Routines><Routine Name="Logic" Type="FBD"><FBDContent SheetSize="A4">` + body + `</FBDContent></Routine></Routines></AddOnInstructionDefinition>`
+	}
+	r := cmpXML(t, sections{aois: aoi(lowReader)}, sections{aois: aoi(renumbered(lowReader))})
+	want(t, verdictOf(t, r, "routine", "AOI:A/Logic"), Refused)
+
+	// Identical graph: a tied pair, the same on both sides, is not a difference...
+	tie := sheet(blk("0", "x") + blk("1", "x"))
+	want(t, fbdVerdict(t, tie, tie), Same)
+	// ...but any change of ID, position, file order or wiring is.
+	for name, mod := range map[string]string{
+		"Y moved":     strings.Replace(tie, `Y="1" Operand="x"/></Sheet>`, `Y="9" Operand="x"/></Sheet>`, 1),
+		"file order":  sheet(blk("1", "x") + blk("0", "x")),
+		"other sheet": strings.Replace(tie, `Sheet Number="1"`, `Sheet Number="2"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, tie, mod), Refused) })
+	}
+	// Two same-key blocks with their wires swapped: same elements, same wires
+	// by key, a different graph by ID.
+	w1 := sheet(blk("0", "x") + blk("1", "x") + iref("3", "a") + oref("2", "o") + out("0", "2") + in("3", "1"))
+	w2 := sheet(blk("0", "x") + blk("1", "x") + iref("3", "a") + oref("2", "o") + out("1", "2") + in("3", "0"))
+	want(t, fbdVerdict(t, w1, w2), Refused)
+	// An IRef moved: part of the graph.
+	ir1 := sheet(blk("0", "x") + blk("1", "x") + `<IRef ID="3" X="1" Operand="a"/>` + in("3", "0"))
+	ir2 := strings.Replace(ir1, `X="1" Operand="a"`, `X="7" Operand="a"`, 1)
+	want(t, fbdVerdict(t, ir1, ir2), Refused)
+}
