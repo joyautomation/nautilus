@@ -56,8 +56,17 @@ func rangeImporter(t *testing.T) *importer {
 	return &importer{file: f}
 }
 
-// The layout is Logix's data table: what the controller showed for these
-// shapes is pinned here (testdata/copyrange_echo.md records the check).
+// The layout is Logix's data table. Checked on an Echo controller
+// (ControlLogix 5580 emulator, 2026-12-12): COP(par.qos, h.qos, N) into a
+// zeroed Hdl (the destination is a SINT, so N is bytes) changed, for
+// N = 1: qos; 2: qos and the flag byte; 3: those and the id's LOW byte
+// only; 4: the whole id; 5: those and topic.LEN's low byte; 92: everything
+// through the topic, DATA bytes past LEN included; 180: all of Msg. Cmd
+// (before the range) never changed. COP(arr[1].qos, par2.qos, 4) copied
+// exactly qos, the flag byte and id. That is the layout below: qos@0, the
+// flag byte@1, id@2, topic@4, payload@92, 180 bytes. The layout is a
+// per-data-type rule, not per-family (Echo emulates a 5580, RTU47 is a
+// 5370).
 func TestLayoutOffsets(t *testing.T) {
 	im := rangeImporter(t)
 	want := map[string][2]int{
@@ -161,5 +170,22 @@ func TestByteRangeCopyRefusedWhenDataIsRead(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no .DATA refusal: %v", p.Notes)
+	}
+}
+
+// The ranges the Echo ladder ran: those ending on a member's end import,
+// those ending inside a member (3 bytes into the INT, 5 into topic.LEN)
+// are refused, as the controller's partial copies are not member copies.
+func TestByteRangeEchoLadder(t *testing.T) {
+	for n, ok := range map[int]bool{1: true, 2: true, 3: false, 4: true, 5: false, 92: true, 180: true} {
+		rung := "XIC(a)COP(par.qos,hndl.qos," + strconv.Itoa(n) + ");"
+		p := mustImport(t, rangeDoc(rung))
+		refused := false
+		for _, nt := range p.Notes {
+			refused = refused || nt.Rung >= 0
+		}
+		if refused == ok {
+			t.Errorf("N=%d: imported=%v, want %v: %v", n, !refused, ok, p.Notes)
+		}
 	}
 }
