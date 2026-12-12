@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -230,7 +231,7 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if redundantL5K(n, k) {
 				continue
 			}
-			if emptyStringData(k) {
+			if emptyStringData(k) || zeroScalarData(n, k) {
 				continue
 			}
 			if cosmetic(n, k) {
@@ -576,4 +577,28 @@ func clipN(s string, n int) string {
 		return s[:n-3] + "..."
 	}
 	return s
+}
+
+// zeroScalarData is a scalar tag's Decorated data when its one value is
+// zero: the FBD routine partial sends such a tag without data, which Logix
+// reads as zero, so the two are one. A value in another radix (16#0, 2#0) is
+// not read, and stays compared.
+func zeroScalarData(parent, n *xnode) bool {
+	if (parent.name != "Tag" && parent.name != "LocalTag") || n.name != "Data" || n.attr("Format") != "Decorated" ||
+		len(n.kids) != 1 || n.kids[0].name != "DataValue" || len(n.kids[0].kids) != 0 {
+		return false
+	}
+	dv := n.kids[0]
+	if !strings.EqualFold(dv.attr("DataType"), parent.attr("DataType")) {
+		return false
+	}
+	switch strings.ToUpper(parent.attr("DataType")) {
+	case "BOOL", "SINT", "INT", "DINT", "REAL":
+	default:
+		return false
+	}
+	if f, err := strconv.ParseFloat(strings.TrimSpace(dv.attr("Value")), 64); err == nil {
+		return f == 0
+	}
+	return false
 }
