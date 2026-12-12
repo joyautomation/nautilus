@@ -26,6 +26,9 @@ func TestCoilAheadOfABlockIsWritten(t *testing.T) {
 			t.Errorf("%s: %v %v", rung, err, diags)
 			continue
 		}
+		if _, problems, err := RoundTrip(coilBlockProg(rung), Options{Controller: "Mini"}); err != nil || len(problems) > 0 {
+			t.Errorf("%s: round trip: %v %v", rung, err, problems)
+		}
 		if !strings.Contains(string(out), want) {
 			t.Errorf("%s: want %s in\n%s", rung, want, out)
 		}
