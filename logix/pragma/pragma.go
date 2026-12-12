@@ -30,6 +30,8 @@ type Attrs struct {
 	Constant       *bool
 	// FUNCTION_BLOCK only: an Add-On Instruction's definition fields.
 	Revision, Vendor, Class string
+	// VendorSet says an empty vendor was stated (vendor: "").
+	VendorSet bool
 }
 
 // Found is one pragma, bound.
@@ -207,7 +209,7 @@ func parseBody(body string, f *Found) string {
 		case "revision":
 			f.Revision = v
 		case "vendor":
-			f.Vendor = v
+			f.Vendor, f.VendorSet = v, true
 		case "class":
 			if v != "Standard" && v != "Safety" {
 				return fmt.Sprintf("class %q: use Standard or Safety", v)
@@ -336,4 +338,43 @@ func comments(src string) ([]comment, []string) {
 	}
 	flush()
 	return cs, code
+}
+
+// Text is the pragma's text (inside the comment) for the attributes stated,
+// "" when none is. Keys come in a fixed order, so a re-import is identical.
+func (a Attrs) Text() string {
+	var parts []string
+	q := func(s string) string {
+		if s == "" || strings.ContainsAny(s, " ,:\"/") {
+			return `"` + s + `"`
+		}
+		return s
+	}
+	if a.ExternalAccess != "" {
+		parts = append(parts, "external-access: "+q(a.ExternalAccess))
+	}
+	if a.Radix != "" {
+		parts = append(parts, "radix: "+q(a.Radix))
+	}
+	for _, b := range []struct {
+		k string
+		v *bool
+	}{{"required", a.Required}, {"visible", a.Visible}, {"hidden", a.Hidden}, {"constant", a.Constant}} {
+		if b.v != nil {
+			parts = append(parts, fmt.Sprintf("%s: %t", b.k, *b.v))
+		}
+	}
+	if a.Revision != "" {
+		parts = append(parts, "revision: "+q(a.Revision))
+	}
+	if a.Vendor != "" || a.VendorSet {
+		parts = append(parts, "vendor: "+q(a.Vendor))
+	}
+	if a.Class != "" {
+		parts = append(parts, "class: "+q(a.Class))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "@logix " + strings.Join(parts, ", ")
 }

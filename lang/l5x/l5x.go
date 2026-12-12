@@ -183,9 +183,11 @@ type Member struct {
 // its identity, parameters and routines so an AOI call in a rung can be
 // explained; it does not attempt to inline the AOI's logic.
 type AddOnInstruction struct {
-	Name        string
-	Revision    string
-	Vendor      string
+	Name     string
+	Revision string
+	Vendor   string
+	// HasVendor says the export states a Vendor (possibly empty).
+	HasVendor   bool
 	Class       string
 	Description string
 	Parameters  []Parameter
@@ -552,10 +554,11 @@ func parseDataType(dec *xml.Decoder, se xml.StartElement) (*DataType, error) {
 
 func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnInstruction, error) {
 	aoi := &AddOnInstruction{
-		Name:     attr(se, "Name"),
-		Revision: attr(se, "Revision"),
-		Vendor:   attr(se, "Vendor"),
-		Class:    attr(se, "Class"),
+		Name:      attr(se, "Name"),
+		Revision:  attr(se, "Revision"),
+		Vendor:    attr(se, "Vendor"),
+		HasVendor: hasAttr(se, "Vendor"),
+		Class:     attr(se, "Class"),
 
 		ExecutePrescan:       attr(se, "ExecutePrescan") == "true",
 		ExecutePostscan:      attr(se, "ExecutePostscan") == "true",
@@ -1186,6 +1189,15 @@ func rawElement(dec *xml.Decoder, se xml.StartElement) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func hasAttr(se xml.StartElement, name string) bool {
+	for _, a := range se.Attr {
+		if a.Name.Local == name {
+			return true
+		}
+	}
+	return false
 }
 
 func attr(se xml.StartElement, name string) string {

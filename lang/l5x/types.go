@@ -7,6 +7,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/lang/stgen"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // Logix elementary types and the IEC type each maps to. The two families
@@ -178,6 +179,7 @@ func Types(f *File, opts TypesOptions) (src string, unresolved []string, err err
 			// comment, where the Logix writer reads it back (#373).
 			f := stgen.Field(ident(m.Name), t)
 			f.Comment = m.Description
+			f.Pragma = memberPragma(m)
 			b.fields = append(b.fields, f)
 			b.refs = append(b.refs, ref)
 		}
@@ -339,4 +341,18 @@ func ident(name string) string {
 		return "_"
 	}
 	return st.EscapeKeyword(b.String())
+}
+
+// memberPragma is the @logix pragma a UDT member needs to be written back as
+// it was: its ExternalAccess and Radix where they are not Logix's default.
+// "" for a member with neither.
+func memberPragma(m Member) string {
+	var a pragma.Attrs
+	if m.ExternalAccess != "" && m.ExternalAccess != "Read/Write" {
+		a.ExternalAccess = m.ExternalAccess
+	}
+	if m.Radix != "" && m.Radix != "NullType" && m.Radix != DefaultRadix(m.DataType) {
+		a.Radix = m.Radix
+	}
+	return a.Text()
 }
