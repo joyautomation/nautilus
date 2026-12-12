@@ -26,6 +26,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 	}
 	args := in.Args
+	pragma := "" // a comment the writer reads back (SIZE)
 	need := func(n int) *refusal {
 		if len(args) != n {
 			return refuse(m, "%d operands", len(args))
@@ -100,7 +101,13 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		if !strings.EqualFold(rt.operandType(args[2]), "DINT") {
 			return "", refuse(m, "the destination %s is not a DINT", args[2])
 		}
-		rt.sizeNote()
+		// The pragma names the array, so the writer gives SIZE back
+		// (logix/writer/size.go) when the literal is still its length.
+		arr, err := rt.ref(args[0], "")
+		if err != nil {
+			return "", err
+		}
+		pragma = " (* @logix SIZE " + arr + " *)"
 		target, value = args[2], strconv.Itoa(op.count)
 	case "CLR":
 		if err := need(1); err != nil {
@@ -158,7 +165,7 @@ func (rt *routine) dataInstr(in *l5x.Instr) (string, *refusal) {
 		}
 	}
 	rt.markWritten(target)
-	return "{ " + t + " := " + value + " }", nil
+	return "{ " + t + " := " + value + pragma + " }", nil
 }
 
 // storeConversion is the IEC conversion a data box's store makes, or ""
@@ -274,14 +281,6 @@ func (rt *routine) storeConversion(m string, args []string, target, rendered str
 // realStoreNote says, once per import, where a REAL stored into an
 // integer still differs: out of the integer's range, the controller keeps
 // the low bits of the rounded value, and nautilus faults the scan.
-func (rt *routine) sizeNote() {
-	if rt.im.sizeNoted {
-		return
-	}
-	rt.im.sizeNoted = true
-	rt.im.proj.note("", -1, "size", "SIZE of a fixed array is written as its length, a literal; a write-back writes the literal, not SIZE (#1844)")
-}
-
 func (rt *routine) realStoreNote() {
 	if rt.im.realNoted {
 		return
@@ -596,26 +595,119 @@ func b2op(b *ld.Binary) string {
 	return b.Op
 }
 
-// limitInstr lowers LIMIT(low, test, high) with literal bounds to the two
-// compares it is. With a variable bound Logix wraps when low > high
-// (test >= low OR test <= high), which is not a clamp check; refused.
+// litValue is a numeric literal's value, read as numLit spells it: a
+// decimal or REAL, with a sign, an exponent, or base#digits with
+// underscores.
+func litValue(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	neg := false
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		neg = s[0] == '-'
+		s = s[1:]
+	}
+	var v float64
+	if strings.Contains(s, "#") {
+		n, ok := parseIntLit(s)
+		if !ok {
+			return 0, false
+		}
+		v = float64(n)
+	} else {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		v = f
+	}
+	if neg {
+		v = -v
+	}
+	return v, true
+}
+
+// cmpLit is a numeric literal as a compare operand: a negative one is a
+// typed literal (DINT#-1), since a bare minus is no LD operator. A literal
+// with a point or exponent is a REAL whatever the other operand is; an
+// integer takes the other operand's integer type when it fits it, else
+// DINT, and one past a DINT (or a negative one with a radix, whose
+// spelling a decimal would change) is refused. The literal's own digits
+// are kept, so the writer gives back what the export had.
+func cmpLit(lit, otherType string) (string, *refusal) {
+	lit = strings.TrimSpace(lit)
+	if !strings.HasPrefix(lit, "-") {
+		return lit, nil
+	}
+	if strings.Contains(lit, "#") {
+		return "", refuse("literal", "%s: a negative literal with a radix has no typed form that keeps its spelling", lit)
+	}
+	if strings.ContainsAny(lit, ".eE") {
+		return "REAL#" + lit, nil
+	}
+	v, ok := litValue(lit)
+	if !ok || v < -2147483648 {
+		return "", refuse("literal", "%s: past a DINT", lit)
+	}
+	typ := strings.ToUpper(otherType)
+	switch typ {
+	case "REAL", "LREAL":
+		return typ + "#" + lit, nil
+	}
+	if w, isInt := intWidth[typ]; !isInt || w > 32 || v < -float64(int64(1)<<(w-1)) {
+		typ = "DINT"
+	}
+	return typ + "#" + lit, nil
+}
+
+// limitInstr lowers LIMIT(low, test, high). With literal bounds in order it
+// is the two compares it is. Otherwise (a variable bound, or low above
+// high) Logix tests the band when low <= high and OUTSIDE it when low >
+// high (test >= low OR test <= high), so the general exact form is
+//
+//	(L <= H AND L <= T AND T <= H) OR (L > H AND (T >= L OR T <= H))
+//
+// written as a three-leg branch the Logix writer folds back to LIMIT
+// (logix/writer/limit.go keeps the two shapes in step).
 func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if len(in.Args) != 3 {
 		return nil, refuse("LIMIT", "%d operands", len(in.Args))
 	}
 	lo, test, hi := in.Args[0], in.Args[1], in.Args[2]
-	if !numLit.MatchString(lo) || !numLit.MatchString(hi) {
-		return nil, refuse("LIMIT", "a variable bound: Logix LIMIT wraps when low > high")
-	}
-	var loV, hiV float64
-	fmt.Sscan(lo, &loV)
-	fmt.Sscan(hi, &hiV)
-	if loV > hiV {
-		return nil, refuse("LIMIT", "low %s above high %s: Logix tests outside the band", lo, hi)
-	}
 	t, err := rt.exprOperand(test)
 	if err != nil {
 		return nil, err
 	}
-	return []string{"GE(" + t + ", " + lo + ")", "LE(" + t + ", " + hi + ")"}, nil
+	tt := rt.operandType(test)
+	if numLit.MatchString(lo) && numLit.MatchString(hi) {
+		loV, ok1 := litValue(lo)
+		hiV, ok2 := litValue(hi)
+		if !ok1 || !ok2 {
+			return nil, refuse("LIMIT", "a bound this import cannot read as a number (%s, %s)", lo, hi)
+		}
+		if loV <= hiV {
+			cl, err := cmpLit(lo, tt)
+			if err != nil {
+				return nil, err
+			}
+			ch, err := cmpLit(hi, tt)
+			if err != nil {
+				return nil, err
+			}
+			return []string{"GE(" + t + ", " + cl + ")", "LE(" + t + ", " + ch + ")"}, nil
+		}
+	}
+	l, err := rt.exprOperand(lo)
+	if err != nil {
+		return nil, err
+	}
+	h, err := rt.exprOperand(hi)
+	if err != nil {
+		return nil, err
+	}
+	if l, err = cmpLit(l, tt); err != nil {
+		return nil, err
+	}
+	if h, err = cmpLit(h, tt); err != nil {
+		return nil, err
+	}
+	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }

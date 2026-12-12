@@ -1010,3 +1010,46 @@ func TestWallClockImport(t *testing.T) {
 		t.Errorf("GSV Task LastScanTime should be refused: %v", p.Notes)
 	}
 }
+
+// LIMIT with a variable bound, or low above high, is Logix's wrap: it
+// tests OUTSIDE the band when low > high. The import carries the general
+// exact form and the writer folds it back to the same LIMIT (#1844).
+func TestLimitVariableBoundRoundTrips(t *testing.T) {
+	tags := []string{"b:BOOL", "idx:DINT", "lo:DINT", "hi:DINT", "n:DINT"}
+	rungs := []string{
+		"ADD(idx,1,idx)LIMIT(lo,n,-1)CLR(idx);",
+		"LIMIT(lo,n,100)OTE(b);",
+		"LIMIT(0,n,hi)OTE(b);",
+		"LIMIT(10,n,2)OTE(b);",
+		"LIMIT(0,n,100)OTE(b);",
+	}
+	doc := miniL5X(tags, rungs...)
+	p := mustImport(t, doc)
+	for _, nt := range p.Notes {
+		if nt.Rung >= 0 {
+			t.Errorf("note: %s", nt)
+		}
+	}
+	src := string(p.Files["Main.ld"])
+	if !strings.Contains(src, "[ LE(lo, DINT#-1) GE(n, lo) LE(n, DINT#-1) | GT(lo, DINT#-1) GE(n, lo) | GT(lo, DINT#-1) LE(n, DINT#-1) ]") {
+		t.Errorf("wrap form missing in\n%s", src)
+	}
+	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("writer: %v %v\n%s", err, diags, src)
+	}
+	back, _ := l5x.Parse(out)
+	got := rungTexts(back, "Main", "MainRoutine")
+	if g := got[1]; g != "LIMIT(lo,n,100)OTE(b);" {
+		t.Errorf("one variable bound: %s", g)
+	}
+	if g := got[2]; g != "LIMIT(0,n,hi)OTE(b);" {
+		t.Errorf("variable high: %s", g)
+	}
+	if g := got[3]; g != "LIMIT(10,n,2)OTE(b);" {
+		t.Errorf("literal wrap: %s", g)
+	}
+	if g := got[0]; !strings.Contains(g, "LIMIT(lo,n,-1)") {
+		t.Errorf("wrap rung: %s", g)
+	}
+}

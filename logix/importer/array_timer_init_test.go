@@ -182,8 +182,8 @@ func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
 	p := mustImport(t, []byte(doc))
 	ld := string(p.Files["Main.ld"])
 	for _, want := range []string{
-		"RUNG r0\n    a { n := 3 }", // SIZE of a UDT's member array
-		"RUNG r5\n    a { n := 3 }", // SIZE of a controller array
+		"RUNG r0\n    a { n := 3 (* @logix SIZE r.Vals *) }", // SIZE of a UDT's member array
+		"RUNG r5\n    a { n := 3 (* @logix SIZE s *) }",      // SIZE of a controller array
 		"// not imported (SIZE: dimension 1 of r.Vals: only dimension 0",
 		"// not imported (SIZE: the destination f is not a DINT)",
 		"// not imported (SSV: no nautilus form: sets attribute LocalDateTime of the controller object WallClockTime (instance none) from d[0]",
@@ -193,11 +193,31 @@ func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
 			t.Errorf("Main.ld lacks %q:\n%s", want, ld)
 		}
 	}
-	noted := false
-	for _, n := range p.Notes {
-		noted = noted || strings.Contains(n.String(), "SIZE of a fixed array is written as its length")
+	// Written back, the two imported SIZEs are SIZE again; an edited
+	// length is refused, not written.
+	sdoc := strings.Replace(string(miniL5X([]string{"a:BOOL", "n:DINT", "r:Rec", "s:DINT[3]"},
+		"XIC(a)SIZE(r.Vals,0,n);",
+		"XIC(a)SIZE(s,0,n);",
+	)), "<DataTypes/>", recType, 1)
+	sp := mustImport(t, []byte(sdoc))
+	ld = string(sp.Files["Main.ld"])
+	out, diags, err := writer.Write(ld, writer.Options{Controller: "Mini", Libs: libsOf(sp)})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("writer: %v %v", err, diags)
 	}
-	if !noted {
-		t.Errorf("no SIZE note: %v", p.Notes)
+	back, _ := l5x.Parse(out)
+	got := strings.Join(rungTexts(back, "Main", "MainRoutine"), "\n")
+	for _, want := range []string{"XIC(a)SIZE(r.Vals,0,n);", "XIC(a)SIZE(s,0,n);"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("written back lacks %q:\n%s", want, got)
+		}
+	}
+	_, edited, _ := writer.Write(strings.Replace(ld, "n := 3 (* @logix SIZE s *)", "n := 4 (* @logix SIZE s *)", 1), writer.Options{Controller: "Mini", Libs: libsOf(sp)})
+	found := false
+	for _, d := range edited {
+		found = found || strings.Contains(d.Message, "@logix SIZE")
+	}
+	if !found {
+		t.Errorf("an edited SIZE length was not refused: %v", edited)
 	}
 }

@@ -1272,9 +1272,13 @@ func (rt *routine) compare(in *l5x.Instr) (string, *refusal) {
 		return "", refuse(strings.ToUpper(in.Mnemonic), "%d operands", len(in.Args))
 	}
 	var ops []string
-	for _, a := range in.Args {
+	for i, a := range in.Args {
 		if numLit.MatchString(a) {
-			ops = append(ops, a)
+			lit, err := cmpLit(a, rt.operandType(in.Args[1-i]))
+			if err != nil {
+				return "", err
+			}
+			ops = append(ops, lit)
 			continue
 		}
 		ref, err := rt.ref(a, "")
