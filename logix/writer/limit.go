@@ -21,7 +21,9 @@ import (
 // (logix/importer/rung.go numLit); the writer gives each back as spelled.
 var limitLit = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?([eE][+-]?\d+)?|\d+#[0-9A-Fa-f_]+)$`)
 
-var limitNumeric = map[string]bool{"SINT": true, "INT": true, "DINT": true, "LINT": true, "REAL": true, "LREAL": true}
+var limitNumeric = map[string]bool{"SINT": true, "INT": true, "DINT": true, "LINT": true, "REAL": true, "LREAL": true,
+	// a timer's ET/PT (its ACC/PRE) and a counter's CV/PV read as the DINT they are
+	"TIME": true, anyInt: true}
 
 func (c *rungCtx) limitFold(e ld.Element) (string, bool) {
 	if len(e.Legs) != 3 {

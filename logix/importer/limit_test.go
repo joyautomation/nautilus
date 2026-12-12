@@ -166,3 +166,72 @@ func TestSizePragmaRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A negative literal in a compare is typed so the LD compiles, and typed
+// to keep its value and its spelling: a fraction is a REAL whatever the
+// other operand is, an integer takes the other operand's type when it
+// fits and DINT when it does not (#1844).
+func TestNegativeCompareLiterals(t *testing.T) {
+	tags := []string{"n:DINT", "s:SINT", "i:INT", "r:REAL", "lo:DINT", "b:BOOL"}
+	for rung, want := range map[string]string{
+		"LEQ(n,-1.5)OTE(b);":       "LE(n, REAL#-1.5)",
+		"EQU(n,-1.5)OTE(b);":       "EQ(n, REAL#-1.5)",
+		"GEQ(-1.5,n)OTE(b);":       "GE(REAL#-1.5, n)",
+		"GEQ(s,-200)OTE(b);":       "GE(s, DINT#-200)",
+		"GEQ(i,-40000)OTE(b);":     "GE(i, DINT#-40000)",
+		"GEQ(s,-100)OTE(b);":       "GE(s, SINT#-100)",
+		"GEQ(r,-1)OTE(b);":         "GE(r, REAL#-1)",
+		"LIMIT(lo,n,-1.50)OTE(b);": "REAL#-1.50",
+	} {
+		p := mustImport(t, miniL5X(tags, rung))
+		if src := string(p.Files["Main.ld"]); !strings.Contains(src, want) {
+			t.Errorf("%s: want %q in\n%s", rung, want, src)
+		}
+	}
+	for _, rung := range []string{"GEQ(n,-3000000000)OTE(b);", "GEQ(n,-16#10)OTE(b);"} {
+		p := mustImport(t, miniL5X(tags, rung))
+		found := false
+		for _, nt := range p.Notes {
+			found = found || strings.Contains(nt.String(), "literal")
+		}
+		if !found {
+			t.Errorf("%s: not refused: %v", rung, p.Notes)
+		}
+	}
+}
+
+// Each of those loads and runs, and the literals write back as spelled.
+func TestNegativeCompareLiteralsLoadAndWriteBack(t *testing.T) {
+	rungs := []string{"GEQ(s,-200)OTE(b);", "GEQ(i,-40000)OTE(b);", "LEQ(n,-1.5)OTE(b);", "LIMIT(lo,r,-1)OTE(b);", "LIMIT(lo,n,-1.50)OTE(b);"}
+	p := mustImport(t, miniL5X([]string{"n:DINT", "s:SINT", "i:INT", "r:REAL", "lo:DINT", "b:BOOL"}, rungs...))
+	fsys := fstest.MapFS{}
+	for name, raw := range p.Files {
+		fsys[name] = &fstest.MapFile{Data: raw}
+	}
+	proj, err := project.Load(fsys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.New(proj.Runtime); err != nil {
+		t.Fatalf("does not load: %v", err)
+	}
+	got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine")
+	want := []string{"GE(s,-200)OTE(b);", "GE(i,-40000)OTE(b);", "LE(n,-1.5)OTE(b);", "LIMIT(lo,r,-1)OTE(b);", "LIMIT(lo,n,-1.50)OTE(b);"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("rung %d written back as %s, want %s", i, got[i], want[i])
+		}
+	}
+}
+
+// LIMIT over a timer's ACC or a counter's ACC still folds back.
+func TestLimitOverTimerAndCounterMembers(t *testing.T) {
+	rungs := []string{"LIMIT(lo,t1.ACC,hi)OTE(b);", "LIMIT(lo,c1.ACC,hi)OTE(b);", "LIMIT(lo,t1.PRE,hi)OTE(b);"}
+	p := mustImport(t, miniL5X([]string{"lo:DINT", "hi:DINT", "t1:TIMER=1000", "c1:COUNTER=3", "b:BOOL"}, rungs...))
+	got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine")
+	for i := range rungs {
+		if got[i] != rungs[i] {
+			t.Errorf("rung %d written back as %s, want %s", i, got[i], rungs[i])
+		}
+	}
+}

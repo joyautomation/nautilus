@@ -626,29 +626,36 @@ func litValue(s string) (float64, bool) {
 }
 
 // cmpLit is a numeric literal as a compare operand: a negative one is a
-// typed literal (DINT#-1), since a bare minus is no LD operator; the type
-// is the other operand's when it is a number type, else DINT (REAL for a
-// literal with a point or exponent). Other literals pass as written.
-func cmpLit(lit, otherType string) string {
+// typed literal (DINT#-1), since a bare minus is no LD operator. A literal
+// with a point or exponent is a REAL whatever the other operand is; an
+// integer takes the other operand's integer type when it fits it, else
+// DINT, and one past a DINT (or a negative one with a radix, whose
+// spelling a decimal would change) is refused. The literal's own digits
+// are kept, so the writer gives back what the export had.
+func cmpLit(lit, otherType string) (string, *refusal) {
 	lit = strings.TrimSpace(lit)
 	if !strings.HasPrefix(lit, "-") {
-		return lit
+		return lit, nil
+	}
+	if strings.Contains(lit, "#") {
+		return "", refuse("literal", "%s: a negative literal with a radix has no typed form that keeps its spelling", lit)
+	}
+	if strings.ContainsAny(lit, ".eE") {
+		return "REAL#" + lit, nil
 	}
 	v, ok := litValue(lit)
-	if !ok {
-		return lit
+	if !ok || v < -2147483648 {
+		return "", refuse("literal", "%s: past a DINT", lit)
 	}
 	typ := strings.ToUpper(otherType)
-	if _, isInt := intWidth[typ]; !isInt && typ != "REAL" && typ != "LREAL" {
+	switch typ {
+	case "REAL", "LREAL":
+		return typ + "#" + lit, nil
+	}
+	if w, isInt := intWidth[typ]; !isInt || w > 32 || v < -float64(int64(1)<<(w-1)) {
 		typ = "DINT"
-		if strings.ContainsAny(lit, ".eE") && !strings.Contains(lit, "#") {
-			typ = "REAL"
-		}
 	}
-	if typ == "REAL" || typ == "LREAL" {
-		return typ + "#" + iecReal(v)
-	}
-	return typ + "#" + strconv.FormatInt(int64(v), 10)
+	return typ + "#" + lit, nil
 }
 
 // limitInstr lowers LIMIT(low, test, high). With literal bounds in order it
@@ -677,7 +684,15 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 			return nil, refuse("LIMIT", "a bound this import cannot read as a number (%s, %s)", lo, hi)
 		}
 		if loV <= hiV {
-			return []string{"GE(" + t + ", " + cmpLit(lo, tt) + ")", "LE(" + t + ", " + cmpLit(hi, tt) + ")"}, nil
+			cl, err := cmpLit(lo, tt)
+			if err != nil {
+				return nil, err
+			}
+			ch, err := cmpLit(hi, tt)
+			if err != nil {
+				return nil, err
+			}
+			return []string{"GE(" + t + ", " + cl + ")", "LE(" + t + ", " + ch + ")"}, nil
 		}
 	}
 	l, err := rt.exprOperand(lo)
@@ -688,6 +703,11 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if err != nil {
 		return nil, err
 	}
-	l, h = cmpLit(l, tt), cmpLit(h, tt)
+	if l, err = cmpLit(l, tt); err != nil {
+		return nil, err
+	}
+	if h, err = cmpLit(h, tt); err != nil {
+		return nil, err
+	}
 	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }

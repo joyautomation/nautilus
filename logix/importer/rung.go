@@ -1274,7 +1274,11 @@ func (rt *routine) compare(in *l5x.Instr) (string, *refusal) {
 	var ops []string
 	for i, a := range in.Args {
 		if numLit.MatchString(a) {
-			ops = append(ops, cmpLit(a, rt.operandType(in.Args[1-i])))
+			lit, err := cmpLit(a, rt.operandType(in.Args[1-i]))
+			if err != nil {
+				return "", err
+			}
+			ops = append(ops, lit)
 			continue
 		}
 		ref, err := rt.ref(a, "")
