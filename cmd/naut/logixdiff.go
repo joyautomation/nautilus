@@ -77,7 +77,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	opts := diff.Options{NotCarried: logixNotCarried, Refuse: map[string]string{}}
+	opts := diff.Options{NotCarried: logixNotCarriedIn(uf), Refuse: map[string]string{}}
 	var renders []diff.Piece
 	cause := ""
 	if len(m.Tasks) == 1 {
@@ -184,6 +184,32 @@ func logixNotCarried(kind, name string) string {
 		return "the writer sends an Add-On Instruction only when the project's program uses it; this one is not in what it would send"
 	}
 	return ""
+}
+
+// logixNotCarriedIn is logixNotCarried that also knows the upload: a tag of a
+// type the Logix target's subset has no atomic for (LINT, USINT, UINT, UDINT,
+// ULINT) is one the import said it does not carry, so the diff says the same.
+func logixNotCarriedIn(up *l5x.File) func(kind, name string) string {
+	types := map[string]string{} // tag key (Scope.Name or Name) -> upper-case data type
+	if c := up.Controller; c != nil {
+		for _, t := range c.Tags {
+			types[strings.ToLower(t.Name)] = strings.ToUpper(t.DataType)
+		}
+		for _, p := range c.Programs {
+			for _, t := range p.Tags {
+				types[strings.ToLower(p.Name+"."+t.Name)] = strings.ToUpper(t.DataType)
+			}
+		}
+	}
+	return func(kind, name string) string {
+		if kind == "tag" {
+			switch ty := types[strings.ToLower(name)]; ty {
+			case "LINT", "USINT", "UINT", "UDINT", "ULINT":
+				return "the Logix target's subset has no " + ty + ", so the import did not carry this tag and a write-back does not create it"
+			}
+		}
+		return logixNotCarried(kind, name)
+	}
 }
 
 // logixRender runs the writer on one task's program, under the upload's

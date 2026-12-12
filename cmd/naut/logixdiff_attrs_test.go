@@ -72,6 +72,13 @@ func TestLogixImportCarriesExternalAccessAndRadix(t *testing.T) {
 	if strings.Contains(stderr, "logix.radix") {
 		t.Errorf("the import wrote a tag file its own loader refuses:\n%s", stderr)
 	}
+	// A USINT is outside the Logix subset: the diff says it is not carried,
+	// not that the project lacks it.
+	for _, l := range strings.Split(stdout, "\n") {
+		if strings.HasSuffix(l, "tag Small") && !strings.HasPrefix(l, "NOT-CARRIED") {
+			t.Errorf("a USINT tag reads %q, want NOT-CARRIED", l)
+		}
+	}
 	for _, name := range []string{"Mask", "Hidden", "Level", "Arr", "Neg", "Flag"} {
 		if i := strings.Index(stdout, "tag "+name+"\n"); i >= 0 {
 			t.Errorf("tag %s differs after the round trip:\n%s", name, stdout)
