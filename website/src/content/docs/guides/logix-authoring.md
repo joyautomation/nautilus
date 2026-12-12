@@ -326,10 +326,30 @@ tags:
 
 `external-access` is `Read/Write` (the default), `Read Only` or `None`; it
 decides whether an HMI or another controller can touch the tag, so an import
-keeps the upload's value. `radix` is `Decimal`, `Hex`, `Binary`, `Octal`,
-`ASCII`, `Float`, `Exponential` or `Date/Time`; it changes the display, never
-the value. Leave the key out for Logix's own defaults (the import writes it
-only where the upload differs). Any other value is an error.
+keeps the upload's value. `radix` changes the display, never the value, and
+the type decides which are legal:
+
+| Tag type | `radix` |
+| --- | --- |
+| BOOL | `Decimal` |
+| SINT, INT, DINT | `Decimal`, `Hex`, `Binary`, `Octal`, `ASCII` |
+| LINT | the above, plus `Date/Time` and `Date/Time (ns)` |
+| REAL | `Float`, `Exponential` |
+| a structure, TIMER or COUNTER, STRING | none: a `radix` is refused |
+
+The tag's data is written in that radix too (`16#0000_00ff` for a Hex DINT,
+as Studio exports it), so the written file reads the same as the upload.
+`ASCII` and `Date/Time` change only the attribute: their data stays decimal.
+Leave the key out for Logix's own defaults (the import writes it only where
+the upload differs). A value Logix has no such setting for is an error that
+names the file holding it (`tags/logix.yaml`, say).
+
+Where it reaches today: tags at controller scope, including the controller
+tags a program runs as a block instance (a timer a program declares keeps its
+`external-access` on its `target.logix.controller-scoped` entry), their alias
+tags, and the context tags of an FBD routine. Tags declared inside a program
+(program scope) are written with Logix's defaults for now; the
+`naut logix diff` shows such a tag as changed.
 
 ## I/O: tag aliases
 
