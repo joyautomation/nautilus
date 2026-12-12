@@ -22,10 +22,19 @@ func TestCheckReportsABadLogixPragma(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "binds to nothing") {
 		t.Errorf("a gap: exit %d\n%s", code, out)
 	}
-	// A program's own VARs are not read yet: a pragma there is an error
-	// (a gap of ours, until the Logix writer carries it), not silence.
-	out, code = checkIn(t, prog("  a : DINT; (* @logix radix: Hex *)\n"))
-	if code != 1 || !strings.Contains(out, "does not carry @logix") {
+	// A program's own VAR is read (ExternalAccess, Radix, Constant); a key
+	// it does not take is an error, and so is a pragma on a VAR_EXTERNAL
+	// (a controller tag: its attributes live in the tag file).
+	out, code = checkIn(t, prog("  a : DINT; (* @logix radix: Hex, constant: true *)\n"))
+	if code != 0 {
+		t.Errorf("a program VAR pragma: exit %d\n%s", code, out)
+	}
+	out, code = checkIn(t, prog("  a : DINT; (* @logix hidden: true *)\n"))
+	if code != 1 || !strings.Contains(out, "does not apply to a program tag") {
+		t.Errorf("a key a program tag does not take: exit %d\n%s", code, out)
+	}
+	out, code = checkIn(t, prog("  a : DINT; (* @logix radix: Hex *)\nEND_VAR\nVAR_EXTERNAL\n  b : DINT; (* @logix radix: Hex *)\n"))
+	if code != 1 || !strings.Contains(out, "tag file's logix: key") {
 		t.Errorf("a pragma nothing reads: exit %d\n%s", code, out)
 	}
 	out, code = checkIn(t, prog("  s : STRING; (* @logix STRING 20 *)\n"))
