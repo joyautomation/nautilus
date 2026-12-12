@@ -53,7 +53,7 @@ func TestFBDRoutineImportsAsANetlist(t *testing.T) {
 		// explicitly, and back where an integer tag takes the result.
 		"MUL_01 = MUL(DINT_TO_REAL(Count), 2.5)",
 		"Scaled := REAL_TO_DINT(MUL_01)",
-		"EQ_01 = EQ(DINT_TO_REAL(Mode), 3.0)",
+		"EQ_01 = EQ(DINT_TO_REAL(Mode), REAL#3)",
 		// An OCon: a wire, read by a later network.
 		"HighLevel = GT_01",
 		"BNOT_01 = NOT(HighLevel)",
@@ -660,6 +660,11 @@ func TestFBDImportRunsLikeLogix(t *testing.T) {
 // sheet is refused, and its file says so.
 func TestFBDAddOnInstructionBody(t *testing.T) {
 	doc := string(fbdFixture(t))
+	// The fixture's Prescan routine is not carried and marks the AOI NOT
+	// deployable (aoi_scan_test.go); this test is about the FBD body alone.
+	if k := strings.Index(doc, `<Routine Name="Prescan" Type="ST">`); k >= 0 {
+		doc = doc[:k] + doc[k+strings.Index(doc[k:], "</Routine>")+len("</Routine>"):]
+	}
 	i := strings.Index(doc, `<Routine Name="Logic" Type="RLL">`)
 	j := strings.Index(doc[i:], "</Routine>") + i + len("</Routine>")
 	body := func(typ string) string {
