@@ -282,6 +282,55 @@ finding.
 
 ---
 
+## 5a. Attributes the language does not model: the `@logix` pragma
+
+A UDT member, an Add-On Instruction parameter or local, and the Add-On
+Instruction itself carry attributes Logix has and the language does not.
+They are written as `(* @logix key: value, ... *)` and only the Logix writer
+reads them; every other writer and the runtime see a comment. The import
+writes one only where the upload differs from the default, so an import that
+had nothing to say adds no noise. `naut logix diff` compares every key
+below, so losing one reads CHANGED.
+
+```
+TYPE Limits : STRUCT
+  (* @logix external-access: "Read Only", radix: Exponential *)
+  Hi : REAL;
+END_STRUCT
+END_TYPE
+
+(* @logix revision: 2.1, vendor: Acme, class: Safety *)
+FUNCTION_BLOCK Valve
+VAR_INPUT
+  Cmd : BOOL; (* @logix required: false, visible: false *)
+END_VAR
+```
+
+| Key | On | Values | Default | What it is |
+| --- | --- | --- | --- | --- |
+| `external-access` | UDT member, block parameter, block local | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
+| `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
+| `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
+| `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
+| `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `revision` | `FUNCTION_BLOCK` | text | `1.0` | the Add-On Instruction's revision |
+| `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
+| `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
+
+Binding is strict. A pragma binds to the declaration on its own line when
+code comes before it, else to the line directly below. A blank line between
+them, a line that is not a declaration, and a declaration of several names
+(`a, b : INT;`) are errors with the pragma's line: nothing is guessed. A bad
+key or value is an error on every `naut check`, not only with `--target logix`.
+A key that does not fit the declaration (`required` on a UDT member) or a
+radix the type cannot show is a `logix/pragma` error from the writer.
+The importer's older markers (`@logix STRING n`, `COPRANGE`, `MSG.Flags`,
+`@logix-merged`) are a different thing and unchanged.
+
+The Add-On Instruction's `Execute*` flags stay false (an AOI that uses a scan
+hook is refused, #1861), and the `EnableIn`/`EnableOut` parameters are fixed.
+A DataType `Family` is not a key: a string type's family is derived.
+
 ## 6. What does not map — the honest part
 
 ### 6.1 Byte-exact source round-trip

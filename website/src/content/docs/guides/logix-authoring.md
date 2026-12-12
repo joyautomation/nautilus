@@ -351,6 +351,38 @@ tags, and the context tags of an FBD routine. Tags declared inside a program
 (program scope) are written with Logix's defaults for now; the
 `naut logix diff` shows such a tag as changed.
 
+## Attributes on members, parameters and blocks: `@logix`
+
+A UDT member, an Add-On Instruction parameter or local, and the block itself
+take the same attributes as a tag, plus a few of their own, in a
+`(* @logix key: value, ... *)` comment on the declaration's line or the line
+above it:
+
+```
+TYPE Limits : STRUCT
+  (* @logix external-access: "Read Only", radix: Exponential *)
+  Hi : REAL;
+END_STRUCT
+END_TYPE
+```
+
+| Key | On | Values | Default | What it is |
+| --- | --- | --- | --- | --- |
+| `external-access` | UDT member, block parameter, block local | `Read/Write`, `Read Only`, `None` | member `Read/Write`; Input `Read/Write`; Output `Read Only`; local `None`; InOut none stated | who may read or write it from outside |
+| `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
+| `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
+| `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
+| `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
+| `revision` | `FUNCTION_BLOCK` | text | `1.0` | the Add-On Instruction's revision |
+| `vendor` | `FUNCTION_BLOCK` | text, `""` for none | `nautilus` | its vendor |
+| `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
+
+`naut logix import` writes the pragma wherever the upload is not at the
+default, and `naut logix diff` reads a lost one as CHANGED. On any other target
+and in the runtime it is a comment. A bad key or value, a blank line between
+the pragma and its declaration, or a pragma beside `a, b : INT;` is an error
+on every `naut check`, naming the line.
+
 ## I/O: tag aliases
 
 A Logix program names a rack point through an alias tag. In nautilus that

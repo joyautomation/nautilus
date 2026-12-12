@@ -7,7 +7,6 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/lang/stgen"
-	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // Logix elementary types and the IEC type each maps to. The two families
@@ -345,14 +344,26 @@ func ident(name string) string {
 
 // memberPragma is the @logix pragma a UDT member needs to be written back as
 // it was: its ExternalAccess and Radix where they are not Logix's default.
-// "" for a member with neither.
+// "" for a member with neither. The text is logix/pragma's format (that
+// package is the Logix target's, which the language kernel may not import).
 func memberPragma(m Member) string {
-	var a pragma.Attrs
+	var parts []string
 	if m.ExternalAccess != "" && m.ExternalAccess != "Read/Write" {
-		a.ExternalAccess = m.ExternalAccess
+		v := m.ExternalAccess
+		if strings.ContainsAny(v, " /") {
+			v = `"` + v + `"`
+		}
+		parts = append(parts, "external-access: "+v)
 	}
 	if m.Radix != "" && m.Radix != "NullType" && m.Radix != DefaultRadix(m.DataType) {
-		a.Radix = m.Radix
+		v := m.Radix
+		if strings.ContainsAny(v, " /") {
+			v = `"` + v + `"`
+		}
+		parts = append(parts, "radix: "+v)
 	}
-	return a.Text()
+	if len(parts) == 0 {
+		return ""
+	}
+	return "@logix " + strings.Join(parts, ", ")
 }
