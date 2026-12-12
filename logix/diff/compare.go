@@ -98,13 +98,16 @@ const (
 	PartAll     = ""
 	PartDecls   = "decls"
 	PartProgram = "program"
+	// PartRoutine is a routine partial: only its routines count (its tags
+	// are context stubs and its controller is a placeholder).
+	PartRoutine = "routine"
 )
 
 // mergeRenders is the union of the pieces by folded name, first piece
 // first. A name two pieces carry differently is returned as "kind name".
 func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial bool) (*l5x.File, *rawItems, []string) {
 	out := &l5x.File{Controller: &l5x.Controller{}}
-	pr := &rawItems{canon: map[string]string{}}
+	pr := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
 	var disagree []string
 	seenBad := map[string]bool{}
 	for i, f := range files {
@@ -114,14 +117,19 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 				disagree = append(disagree, k)
 			} else if !ok {
 				pr.canon[k] = v
+				pr.cos[k] = raws[i].cos[k]
+				if raws[i].l5k[k] {
+					pr.l5k[k] = true
+				}
 			}
 		}
+		pr.refuse = append(pr.refuse, raws[i].refuse...)
 		if f == nil || f.Controller == nil {
 			continue
 		}
 		c := f.Controller
 		o := out.Controller
-		if parts[i] == PartProgram {
+		if parts[i] == PartProgram || parts[i] == PartRoutine {
 			cc := *c
 			cc.Modules, cc.DataTypes, cc.Tags, cc.AOIs = nil, nil, nil, nil
 			c = &cc
@@ -137,7 +145,7 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 			cc.Programs = nil
 			c = &cc
 		}
-		if !partial && parts[i] != PartProgram {
+		if !partial && parts[i] != PartProgram && parts[i] != PartRoutine {
 			for _, t := range c.Tasks {
 				if !hasName(len(o.Tasks), func(j int) string { return o.Tasks[j].Name }, t.Name) {
 					o.Tasks = append(o.Tasks, t)
@@ -178,6 +186,9 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 				o.Programs = append(o.Programs, dst)
 			}
 			for _, t := range p.Tags {
+				if parts[i] == PartRoutine {
+					break
+				}
 				if !hasName(len(dst.Tags), func(j int) string { return dst.Tags[j].Name }, t.Name) {
 					dst.Tags = append(dst.Tags, t)
 				}
@@ -185,11 +196,35 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 			for _, r := range p.Routines {
 				if !hasName(len(dst.Routines), func(j int) string { return dst.Routines[j].Name }, r.Name) {
 					dst.Routines = append(dst.Routines, r)
+				} else {
+					// Two pieces carry the routine: the code must be the same
+					// in both, read as the structured pass reads it (the
+					// canonical XML leaves the code out).
+					for _, q := range dst.Routines {
+						if fold(q.Name) == fold(r.Name) && !sameCode(q, r) && !seenBad["routine "+fold(p.Name+"/"+r.Name)] {
+							seenBad["routine "+fold(p.Name+"/"+r.Name)] = true
+							disagree = append(disagree, "routine "+fold(p.Name+"/"+r.Name))
+						}
+					}
 				}
 			}
 		}
 	}
 	return out, pr, disagree
+}
+
+// sameCode: two renderings of one routine say the same code.
+func sameCode(a, b *l5x.Routine) bool {
+	if a.Type != b.Type || a.Text != b.Text || !bytes.Equal(a.Raw, b.Raw) || len(a.Rungs) != len(b.Rungs) {
+		return false
+	}
+	for i := range a.Rungs {
+		x, y := a.Rungs[i], b.Rungs[i]
+		if x.Type != y.Type || x.Text != y.Text || x.Comment != y.Comment {
+			return false
+		}
+	}
+	return true
 }
 
 func hasName(n int, at func(int) string, name string) bool {

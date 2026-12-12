@@ -13,8 +13,11 @@ import (
 // numbering (ID), the sheet they are on, and how many pins are drawn are
 // layout: not compared. Behaviour is the elements, what each names, the
 // wires between them (by the element's meaning, not its ID), and the order
-// of the elements that execute (blocks, instances, JSRs), because a diagram
-// without a stated order runs them in the order the file lists them.
+// of the elements that execute (blocks, instances, JSRs) is the dataflow the
+// wires state; the order the file lists them in is not run order (Studio
+// sorts them on import), so it is not compared. Two elements no wire orders
+// and that name a common tag may run in either order: that is REFUSED
+// ("order not provable") until the controller's tie rule is measured.
 //
 // Fail closed: only the elements and attributes below are known. Anything
 // else in the body (a connector, a sequencer, an attachment, an attribute
@@ -39,12 +42,13 @@ func set(s ...string) map[string]bool {
 }
 
 type fbdModel struct {
-	nodes []string // element keys of the elements that execute, in file order
-	refs  []string // operand references, sorted
-	wires []string // sorted
-	args  []string // an instance's InOut arguments, "<instance> .<param> = <operand>", sorted
-	spell []string // every operand, argument and type as written, sorted
-	texts []string // descriptions and text boxes, sorted (cosmetic)
+	nodes     []string // element keys of the elements that execute, sorted
+	unordered []string // pairs no wire orders that share a tag
+	refs      []string // operand references, sorted
+	wires     []string // sorted
+	args      []string // an instance's InOut arguments, "<instance> .<param> = <operand>", sorted
+	spell     []string // every operand, argument and type as written, sorted
+	texts     []string // descriptions and text boxes, sorted (cosmetic)
 }
 
 // fbdOf reads the FBDContent element's XML. why is non-empty for a body it
@@ -59,7 +63,11 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 	}
 	m := &fbdModel{}
 	type endpoint struct{ key string }
-	keyOf := map[string]string{} // ID -> element key
+	keyOf := map[string]string{}  // ID -> element key
+	exec := map[string]bool{}     // ID -> it executes (block, instance, JSR)
+	refTag := map[string]string{} // ID -> an IRef/ORef's tag ("" for a literal)
+	isIn := map[string]bool{}
+	tags := map[string]map[string]bool{} // ID -> tags an executing element names
 	var sheets []*xnode
 	for _, k := range root.kids {
 		if k.name != "Sheet" {
@@ -104,6 +112,9 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 					m.texts = append(m.texts, "textbox: "+strings.TrimSpace(k.text))
 				}
 				continue
+			}
+			if strings.TrimSpace(e.text) != "" {
+				return nil, fmt.Sprintf("%s holds text, which is not compared", e.name)
 			}
 			var inouts []*xnode
 			for _, k := range e.kids {
@@ -151,8 +162,22 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			}
 			if e.name == "IRef" || e.name == "ORef" {
 				m.refs = append(m.refs, key)
+				isIn[id] = e.name == "IRef"
+				if k := operandKey(e.attr("Operand")); !strings.HasPrefix(k, "int ") && !strings.HasPrefix(k, "real ") {
+					refTag[id] = k
+				}
 			} else {
 				m.nodes = append(m.nodes, key)
+				exec[id] = true
+				tags[id] = map[string]bool{}
+				if op := e.attr("Operand"); op != "" {
+					tags[id][operandKey(op)] = true
+				}
+				for _, k := range inouts {
+					if a := operandKey(k.attr("Argument")); !strings.HasPrefix(a, "int ") && !strings.HasPrefix(a, "real ") {
+						tags[id][a] = true
+					}
+				}
 			}
 		}
 	}
@@ -164,6 +189,55 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 		}
 		m.wires = append(m.wires, fmt.Sprintf("%s.%s -> %s.%s", f, fold(w.attr("FromParam")), t, fold(w.attr("ToParam"))))
 	}
+	// Dataflow among the executing elements, and the tags each names.
+	reach := map[string]map[string]bool{}
+	for id := range exec {
+		reach[id] = map[string]bool{}
+	}
+	for _, w := range wires {
+		f, t := w.attr("FromID"), w.attr("ToID")
+		if exec[f] && exec[t] {
+			reach[f][t] = true
+		}
+		if tag := refTag[f]; tag != "" && isIn[f] && exec[t] {
+			tags[t][tag] = true
+		}
+		if tag := refTag[t]; tag != "" && !isIn[t] && exec[f] {
+			tags[f][tag] = true
+		}
+	}
+	for k := range exec { // transitive closure
+		for i := range exec {
+			if reach[i][k] {
+				for j := range exec {
+					if reach[k][j] {
+						reach[i][j] = true
+					}
+				}
+			}
+		}
+	}
+	var ids []string
+	for id := range exec {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for x := 0; x < len(ids); x++ {
+		for y := x + 1; y < len(ids); y++ {
+			a, b := ids[x], ids[y]
+			if reach[a][b] || reach[b][a] {
+				continue
+			}
+			for tg := range tags[a] {
+				if tags[b][tg] {
+					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (both name %s)", keyOf[a], keyOf[b], tg))
+					break
+				}
+			}
+		}
+	}
+	sort.Strings(m.unordered)
+	sort.Strings(m.nodes)
 	sort.Strings(m.refs)
 	sort.Strings(m.wires)
 	sort.Strings(m.args)
@@ -184,7 +258,15 @@ func compareFBD(u, p []byte, a *acc) {
 		a.add(Refused, "project FBD: %s", why)
 		return
 	}
-	multisetDiff(a, "FBD element", um.nodes, pm.nodes, true)
+	for _, side := range []struct {
+		who string
+		m   *fbdModel
+	}{{"upload", um}, {"project", pm}} {
+		if len(side.m.unordered) > 0 {
+			a.add(Refused, "%s FBD: order not provable: no wire orders %s, so which runs first is not known", side.who, side.m.unordered[0])
+		}
+	}
+	multisetDiff(a, "FBD element", um.nodes, pm.nodes, false)
 	multisetDiff(a, "FBD operand reference", um.refs, pm.refs, false)
 	multisetDiff(a, "FBD wire", um.wires, pm.wires, false)
 	multisetDiff(a, "FBD InOut argument", um.args, pm.args, false)

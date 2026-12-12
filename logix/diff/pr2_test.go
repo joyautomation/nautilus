@@ -139,13 +139,34 @@ func TestFBDSpellingAndTextAreEquivalentText(t *testing.T) {
 	want(t, fbdVerdict(t, fbdBase, strings.Replace(fbdBase, `main`, `other`, 1)), EquivalentText)
 }
 
-// Two blocks swap places in the file: the order they execute in changed.
-func TestFBDExecutionOrderIsCompared(t *testing.T) {
+// File order is not run order (Studio sorts on import): two blocks that no
+// wire orders and that share no tag read the same either way round; the
+// same two sharing a tag have an order no wire proves: REFUSED.
+func TestFBDExecutionOrder(t *testing.T) {
 	two := func(a, b string) string {
 		return `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="` + a + `"/><Block Type="ADD" ID="1" Operand="` + b + `"/></Sheet>`
 	}
-	want(t, fbdVerdict(t, two("x", "y"), two("y", "x")), Changed)
-	want(t, fbdVerdict(t, two("x", "y"), two("x", "y")), Same)
+	want(t, fbdVerdict(t, two("x", "y"), two("y", "x")), Same)
+	want(t, fbdVerdict(t, two("x", "x"), two("x", "x")), Refused)
+	// A wire between them states the order: no refusal.
+	wired := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="x"/><Block Type="ADD" ID="1" Operand="x"/><Wire FromID="0" FromParam="Dest" ToID="1" ToParam="Source_A"/></Sheet>`
+	want(t, fbdVerdict(t, wired, wired), Same)
+	// Through a shared tag read by one and written by the other.
+	viaTag := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="1" ToParam="Source_A"/></Sheet>`
+	want(t, fbdVerdict(t, viaTag, viaTag), Refused)
+	// An instance listed before a block, in the other file order: not a difference.
+	ab := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><AddOnInstruction Name="Pump" ID="1" Operand="q"/></Sheet>`
+	ba := `<Sheet Number="1"><AddOnInstruction Name="Pump" ID="1" Operand="q"/><Block Type="ADD" ID="0" Operand="p"/></Sheet>`
+	want(t, fbdVerdict(t, ab, ba), Same)
+}
+
+// A routine with two FBD bodies, or text inside a block, is not read whole.
+func TestFBDHiddenBodiesAreRefused(t *testing.T) {
+	two := progWith(`<Routine Name="R" Type="FBD"><FBDContent><Sheet Number="1"><IRef ID="0" Operand="a"/></Sheet></FBDContent><FBDContent><Sheet Number="1"><IRef ID="0" Operand="b"/></Sheet></FBDContent></Routine>`)
+	want(t, verdictOf(t, cmpXML(t, sections{programs: two}, sections{programs: two}), "routine", "P/R"), Refused)
+	txt := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="x">hidden</Block></Sheet>`
+	want(t, fbdVerdict(t, txt, txt), Refused)
 }
 
 // What the comparison does not know is never SAME.
@@ -271,4 +292,68 @@ func TestL5KDataBesideDecoratedIsRedundant(t *testing.T) {
 		return `<Tag Name="A" TagType="Base" DataType="DINT"><Data Format="L5K"><![CDATA[` + v + `]]></Data></Tag>`
 	}
 	want(t, verdictOf(t, cmpXML(t, sections{tags: l5k("1")}, sections{tags: l5k("2")}), "tag", "A"), Changed)
+}
+
+// --- review findings ---
+
+// An Add-On Instruction instance's L5K carries what Decorated does not (its
+// local members): identical Decorated with different L5K is never SAME.
+func TestL5KIsNeverRedundantForAStructure(t *testing.T) {
+	inst := func(l5k string) string {
+		return `<Tag Name="dly" TagType="Base" DataType="Delay"><Data Format="L5K"><![CDATA[` + l5k + `]]></Data>` +
+			`<Data Format="Decorated"><Structure DataType="Delay"><DataValueMember Name="Lim" DataType="DINT" Radix="Decimal" Value="7"/></Structure></Data></Tag>`
+	}
+	want(t, verdictOf(t, cmpXML(t, sections{tags: inst("[3,7,[0,5000,0]]")}, sections{tags: inst("[3,7,[0,9999,0]]")}), "tag", "dly"), Changed)
+	want(t, verdictOf(t, cmpXML(t, sections{tags: inst("[3,7,[0,5000,0]]")}, sections{tags: inst("[3,7,[0,5000,0]]")}), "tag", "dly"), Same)
+	// The STRING tail: bytes past LEN only in L5K.
+	str := func(l5k string) string {
+		return `<Tag Name="S" TagType="Base" DataType="STRING"><Data Format="L5K"><![CDATA[` + l5k + `]]></Data>` +
+			`<Data Format="Decorated"><Structure DataType="STRING"><DataValueMember Name="LEN" DataType="DINT" Value="2"/><DataValueMember Name="DATA" DataType="STRING" Value="ab"/></Structure></Data></Tag>`
+	}
+	want(t, verdictOf(t, cmpXML(t, sections{tags: str("[2,'ab$00$00xx']")}, sections{tags: str("[2,'ab$00$00yy']")}), "tag", "S"), Changed)
+	// Empty Decorated on both sides hides nothing.
+	empty := func(l5k string) string {
+		return `<Tag Name="E" TagType="Base" DataType="T"><Data Format="L5K"><![CDATA[` + l5k + `]]></Data><Data Format="Decorated"/></Tag>`
+	}
+	want(t, verdictOf(t, cmpXML(t, sections{tags: empty("[1]")}, sections{tags: empty("[2]")}), "tag", "E"), Changed)
+	// L5K on one side only, the other's Decorated not covering it: REFUSED.
+	bare := `<Tag Name="dly" TagType="Base" DataType="Delay"><Data Format="Decorated"><Structure DataType="Delay"><DataValueMember Name="Lim" DataType="DINT" Radix="Decimal" Value="7"/></Structure></Data></Tag>`
+	r := cmpXML(t, sections{tags: inst("[3,7,[0,5000,0]]")}, sections{tags: bare})
+	want(t, verdictOf(t, r, "tag", "dly"), Refused)
+	if r.ExitCode() != ExitRefused {
+		t.Fatalf("exit %d", r.ExitCode())
+	}
+}
+
+// Items 5 and 6 and the documentation text reach the report through
+// CompareRenders too (the CLI always uses it).
+func TestRendersCarryTextAndBodyChecks(t *testing.T) {
+	d := func(s string) string { return `<Description><![CDATA[` + s + `]]></Description>` }
+	up := sections{tasks: taskWith(d("fast"))}.xml()
+	pr := sections{tasks: taskWith("")}.xml()
+	r, err := CompareRenders(up, []Piece{{XML: pr}}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, verdictOf(t, r, "task", "T"), EquivalentText)
+	bad := progWith(`<Routine Name="R" Type="ST"><RLLContent><Rung Number="0" Type="N"><Text>XIC(a)OTE(b);</Text></Rung></RLLContent></Routine>`)
+	r, _ = CompareRenders(sections{programs: bad}.xml(), []Piece{{XML: sections{programs: bad}.xml()}}, Options{})
+	want(t, verdictOf(t, r, "routine", "P/R"), Refused)
+	// The project side of a piece too.
+	ok := progWith(`<Routine Name="R" Type="ST"><STContent><Line Number="0"><![CDATA[x := 1;]]></Line></STContent></Routine>`)
+	r, _ = CompareRenders(sections{programs: ok}.xml(), []Piece{{XML: sections{programs: bad}.xml()}}, Options{})
+	want(t, verdictOf(t, r, "routine", "P/R"), Refused)
+}
+
+// Two pieces that carry a routine with different code disagree, though the
+// canonical XML leaves the code out.
+func TestPiecesDisagreeOnCode(t *testing.T) {
+	up := sections{programs: prog2(routineIn("R", "XIC(a)OTE(b);"))}.xml()
+	a := Piece{XML: sections{programs: prog2(routineIn("R", "XIC(a)OTE(b);"))}.xml()}
+	b := Piece{XML: sections{programs: prog2(routineIn("r", "XIC(a)OTL(b);"))}.xml()}
+	r, err := CompareRenders(up, []Piece{a, b}, Options{Partial: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, verdictOf(t, r, "routine", "P/R"), Refused)
 }

@@ -153,15 +153,32 @@ func collapseText(s string) string {
 	return b.String()
 }
 
-// redundantL5K: a tag's L5K data is the same value as its Decorated data
-// in another spelling, and the structured pass reads the Decorated one.
-// With no Decorated sibling the L5K data is all there is, and is kept.
+// redundantL5K: a tag's L5K data is dropped from the canonical form only
+// when the Decorated data beside it provably covers it: one atomic
+// DataValue (a number, a bool), the same value in another spelling. Any
+// structure, array or string (an Add-On Instruction instance's local
+// members, the bytes of a STRING past its LEN) has parts only L5K carries,
+// so there it is compared exactly, and an L5K one side has and the other
+// has not is REFUSED (backstop).
 func redundantL5K(parent, k *xnode) bool {
 	if k.name != "Data" || k.attr("Format") != "L5K" || (parent.name != "Tag" && parent.name != "LocalTag") {
 		return false
 	}
 	for _, o := range parent.kids {
 		if o.name == "Data" && o.attr("Format") == "Decorated" {
+			return len(o.kids) == 1 && o.kids[0].name == "DataValue" && len(o.kids[0].kids) == 0
+		}
+	}
+	return false
+}
+
+// keptL5K says whether a tag-like node keeps L5K data in its canonical form.
+func keptL5K(n *xnode) bool {
+	if n.name != "Tag" && n.name != "LocalTag" {
+		return false
+	}
+	for _, k := range n.kids {
+		if k.name == "Data" && k.attr("Format") == "L5K" && !redundantL5K(n, k) {
 			return true
 		}
 	}
@@ -225,6 +242,7 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 type rawItems struct {
 	canon map[string]string // "kind name" (folded) -> canonical text
 	cos   map[string]string // the same, the documentation text only
+	l5k   map[string]bool   // tags whose canonical form holds L5K data (not covered by atomic Decorated)
 	// refuse lists items the diff cannot judge, with the reason: an
 	// online-edit marker, or source-protected code. Items are
 	// {kind, name, reason}.
@@ -236,10 +254,14 @@ func (r *rawItems) only(part string) *rawItems {
 	if part == PartAll {
 		return r
 	}
-	out := &rawItems{canon: map[string]string{}, cos: map[string]string{}, refuse: r.refuse}
+	out := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: r.l5k, refuse: r.refuse}
 	for k, v := range r.canon {
 		kind, name, _ := strings.Cut(k, " ")
-		if inProgramPart(kind, name) == (part == PartProgram) {
+		keep := inProgramPart(kind, name) == (part == PartProgram)
+		if part == PartRoutine {
+			keep = kind == "routine" && !strings.HasPrefix(name, "aoi:")
+		}
+		if keep {
 			out.canon[k] = v
 			out.cos[k] = r.cos[k]
 		}
@@ -265,7 +287,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &rawItems{canon: map[string]string{}, cos: map[string]string{}}
+	r := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
 	handled := map[*xnode]bool{}
 	ctrl := root.child("Controller")
 	if ctrl == nil {
@@ -277,6 +299,9 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 			sk[s] = true
 		}
 		r.canon[kind+" "+fold(name)], r.cos[kind+" "+fold(name)] = canon(n, sk)
+		if keptL5K(n) {
+			r.l5k[kind+" "+fold(name)] = true
+		}
 	}
 	put("controller", ctrl.attr("Name"), ctrl, "Tasks", "Programs", "Tags", "DataTypes", "AddOnInstructionDefinitions", "Modules")
 	tags := func(scope string, list *xnode) {
@@ -397,6 +422,9 @@ func bodyMismatch(rt *xnode) string {
 	if len(bodies) == 0 {
 		return fmt.Sprintf("routine Type %q has no %s body: nothing is claimed about it", rt.attr("Type"), want)
 	}
+	if len(bodies) > 1 {
+		return fmt.Sprintf("routine has %d bodies: the parser keeps one, so nothing is claimed about it", len(bodies))
+	}
 	for _, b := range bodies {
 		if b != want {
 			return fmt.Sprintf("routine Type %q does not match its body %s: nothing is claimed about it", rt.attr("Type"), b)
@@ -475,6 +503,12 @@ func (c *cmp) backstop(up, pr *rawItems) {
 			// A kind the raw pass forgot would otherwise fail open.
 			c.items[i].Verdict = Changed
 			c.items[i].Details = append(c.items[i].Details, "not examined: no canonical form for it on one side, so it cannot be called the same")
+			continue
+		}
+		if up.l5k[key] != pr.l5k[key] {
+			c.items[i].Verdict = Refused
+			c.items[i].Details = append(c.items[i].Details,
+				"value only in L5K on one side: the Decorated data does not cover it, so nothing is claimed")
 			continue
 		}
 		if u == p {
