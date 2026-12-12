@@ -106,6 +106,7 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 			return nil, fmt.Sprintf("FBDContent holds a %s element, which is not compared", k.name)
 		}
 		sheets = append(sheets, k)
+		layout = append(layout, "sheet "+k.attr("Number")) // sheets as filed, before the sort below
 	}
 	sort.SliceStable(sheets, func(i, j int) bool {
 		x, ex := strconv.Atoi(sheets[i].attr("Number"))
@@ -287,7 +288,6 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 	for _, w := range wires {
 		wl = append(wl, fmt.Sprintf("wire %s.%s->%s.%s", w.attr("FromID"), w.attr("FromParam"), w.attr("ToID"), w.attr("ToParam")))
 	}
-	sort.Strings(wl)
 	m.layout = strings.Join(append(layout, wl...), "\n")
 	sort.Strings(m.unordered)
 	sort.Strings(m.nodes)

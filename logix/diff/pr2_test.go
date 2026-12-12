@@ -526,3 +526,19 @@ func TestFBDLatchAndIdenticalGraph(t *testing.T) {
 	ir2 := strings.Replace(ir1, `X="1" Operand="a"`, `X="7" Operand="a"`, 1)
 	want(t, fbdVerdict(t, ir1, ir2), Refused)
 }
+
+// Wire and sheet file order are part of the identical graph.
+func TestFBDIdenticalGraphKeepsWireAndSheetOrder(t *testing.T) {
+	blk := func(id string) string { return `<Block Type="ADD" ID="` + id + `" X="1" Y="` + id + `" Operand="x"/>` }
+	w1 := `<Wire FromID="0" FromParam="Dest" ToID="2" ToParam="Source_A"/>`
+	w2 := `<Wire FromID="1" FromParam="Dest" ToID="3" ToParam="Source_A"/>`
+	body := func(a, b string) string {
+		return `<Sheet Number="1">` + blk("0") + blk("1") + blk("2") + blk("3") + a + b + `</Sheet>`
+	}
+	want(t, fbdVerdict(t, body(w1, w2), body(w1, w2)), Same)
+	want(t, fbdVerdict(t, body(w1, w2), body(w2, w1)), Refused)
+	s1 := `<Sheet Number="1">` + blk("0") + blk("1") + `</Sheet>`
+	s2 := `<Sheet Number="2">` + blk("2") + blk("3") + `</Sheet>`
+	want(t, fbdVerdict(t, s1+s2, s1+s2), Same)
+	want(t, fbdVerdict(t, s1+s2, s2+s1), Refused)
+}
