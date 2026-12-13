@@ -43,11 +43,20 @@ func TestClientErrorsPrintNoCredentials(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer unauth.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere?token=secretq", http.StatusFound)
+	}))
+	defer redirect.Close()
+	withUser := func(base string) string { return strings.Replace(base, "http://", "http://secrettok@", 1) }
 	withCreds := func(base string) string {
 		return strings.Replace(base, "http://", "http://me:secretpw@", 1) + "/?token=secretq"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	var cases []struct {
+		name string
+		run  func() error
+	}
 	for _, c := range []struct {
 		name string
 		run  func() error
@@ -61,7 +70,28 @@ func TestClientErrorsPrintNoCredentials(t *testing.T) {
 		{"get file", func() error { _, err := New(withCreds("http://127.0.0.1:1"), "t").GetFile(ctx, "a.L5X"); return err }},
 		{"put file, unparsable", func() error { return New("http://me:secret%zz@127.0.0.1:1", "t").PutFile(ctx, "a.L5X", nil) }},
 		{"get file, unparsable", func() error { _, err := New("http://me:secret%zz@127.0.0.1:1", "t").GetFile(ctx, "a.L5X"); return err }},
+		{"redirect", func() error { _, err := New(withUser(redirect.URL), "t").Health(ctx); return err }},
+		{"put file, redirect", func() error { return New(withUser(redirect.URL), "t").PutFile(ctx, "a.L5X", nil) }},
 	} {
+		cases = append(cases, c)
+	}
+	for _, sep := range []string{"/", "?", "#"} {
+		base := "http://me:secret" + sep + "x@127.0.0.1:1"
+		cases = append(cases,
+			struct {
+				name string
+				run  func() error
+			}{"password with " + sep, func() error { _, err := New(base, "t").Health(ctx); return err }},
+			struct {
+				name string
+				run  func() error
+			}{"put file, password with " + sep, func() error { return New(base, "t").PutFile(ctx, "a.L5X", nil) }},
+			struct {
+				name string
+				run  func() error
+			}{"get file, password with " + sep, func() error { _, err := New(base, "t").GetFile(ctx, "a.L5X"); return err }})
+	}
+	for _, c := range cases {
 		err := c.run()
 		if err == nil {
 			t.Fatalf("%s: no error", c.name)

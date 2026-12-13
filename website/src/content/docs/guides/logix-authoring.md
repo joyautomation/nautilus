@@ -1064,7 +1064,10 @@ The setting covers:
 It is independent of `target.logix.downloads`: a download, its
 Program-mode step and the editor's Run button after it are that
 setting's. Reading the controller (its mode, `drift`, `upload`, the
-editor's online view) needs neither.
+editor's online view) needs neither. Tag-value writes are not covered
+either: a set-value from the editor's live view (`naut logix serve`) and
+a scenario's `given` writes under `naut test --target logix` still go to
+the running controller without it (#1894).
 
 Without it (or with `writes: refused`), the write is refused before
 anything is asked of the controller, with exit status 4 (409 in the

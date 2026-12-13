@@ -235,7 +235,7 @@ func runLogixAgent(args []string) int {
 	if err != nil {
 		return reportErr("agent", err)
 	}
-	fmt.Printf("%s %s at %s\n", h.Service, h.Version, c.BaseURL)
+	fmt.Printf("%s %s at %s\n", h.Service, h.Version, logixd.BareURL(c.BaseURL))
 	fmt.Printf("SDK client %s, %d open session(s)\n", h.SDKClient, h.Sessions)
 	switch h.SDKService {
 	case "": // a logixd older than #1759 does not say

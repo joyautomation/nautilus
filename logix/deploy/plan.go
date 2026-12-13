@@ -332,7 +332,7 @@ func (e *UnconfirmedError) Error() string {
 // controller is changed: which controller, where, and through which
 // logixd.
 func LoudLine(controller, commPath, agent string) string {
-	return fmt.Sprintf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s via %s (target.logix.downloads: allowed)", controller, commPath, agent)
+	return fmt.Sprintf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s via %s (target.logix.downloads: allowed)", controller, commPath, logixd.BareURL(agent))
 }
 
 // ConfirmError refuses a download whose typed confirmation is missing or

@@ -1478,4 +1478,5 @@ claims:
     partial: true
     note: >-
       In CI against a fake agent. The lab script's mode change (project
-      form, writes: allowed) was run against the rockwell-int Echo.
+      form, writes: allowed) was run against the lab Logix VM's Echo
+      controller.

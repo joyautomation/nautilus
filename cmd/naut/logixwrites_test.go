@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,9 @@ func TestLogixDeployOnlineNeedsWritesAllowed(t *testing.T) {
 		{"absent", "", func(url, _ string) []string { return []string{"--agent", url} },
 			"refusing an online edit of Line at " + flagPath + ": target.logix.writes is not allowed (the default is refused); nothing sent. To let nautilus change the program this controller runs, set target.logix.writes: allowed"},
 		{"refused", "refused", func(url, _ string) []string { return []string{"--agent", url} }, "target.logix.writes is not allowed"},
-		{"another comm path", "allowed", func(url, _ string) []string { return []string{"--agent", url, "--comm-path", `AB_ETH-1\10.0.0.9\Backplane\0`} },
+		{"another comm path", "allowed", func(url, _ string) []string {
+			return []string{"--agent", url, "--comm-path", `AB_ETH-1\10.0.0.9\Backplane\0`}
+		},
 			`refusing an online edit at --comm-path AB_ETH-1\10.0.0.9\Backplane\0: target.logix.comm-path is`},
 		{"another logixd", "allowed", func(_, other string) []string { return []string{"--agent", other} }, "target.logix.writes covers the controller behind that logixd only"},
 		{"allowed", "allowed", func(url, _ string) []string { return []string{"--agent", url} }, ""},
@@ -203,7 +206,9 @@ func TestLogixModeChangeNeedsWritesAllowed(t *testing.T) {
 		want                string
 		code                int
 	}{
-		{"comm path only", "allowed", "", func(url, _ string) []string { return []string{"--agent", url, "--comm-path", flagPath, "--yes", "program"} },
+		{"comm path only", "allowed", "", func(url, _ string) []string {
+			return []string{"--agent", url, "--comm-path", flagPath, "--yes", "program"}
+		},
 			"a mode change needs --project <dir> (or the project directory), whose nautilus.yaml names this controller and says target.logix.writes: allowed; nothing sent", 4},
 		{"absent", "", "", func(url, proj string) []string { return []string{"--agent", url, "--yes", "program", proj} },
 			"refusing to put Line at " + flagPath + " in Program: target.logix.writes is not allowed (the default is refused); nothing sent. Set target.logix.writes: allowed in the project's nautilus.yaml", 4},
@@ -259,16 +264,20 @@ func TestLogixServeOnlineEditNeedsWritesAllowed(t *testing.T) {
 		}
 		return logixProgramPlane(dir, p, logixd.New(url, ""))
 	}
+	// Read again at each edit: serve started where writes were allowed,
+	// and the manifest now refuses them. The refusal is serve's own (the
+	// editor's words, the journal entry), not deploy's backstop.
 	t.Run("refused", func(t *testing.T) {
 		f, url, stop := newFakeLogixd(t)
 		defer stop()
-		dir := writesFillProject(t, url, "", auditPathLine)
+		dir := writesFillProject(t, url, "allowed", noExtra)
 		captureStderr(t, func() int {
 			pl, release := plane(t, dir, url)
 			defer release()
+			writeFiles2(t, dir, map[string]string{"nautilus.yaml": fillManifest(url, "    comm-path: "+flagPath+"\n"+auditPathLine(dir))})
 			_, err := pl.Deploy(context.Background(), fillLadder, func(string) {})
 			want := "refusing an online edit from the editor of Line at " + flagPath + ": target.logix.writes is not allowed (the default is refused); nothing sent."
-			if !errors.As(err, new(*deploy.WritesRefusedError)) || !strings.HasPrefix(err.Error(), want) {
+			if !errors.As(err, new(*deploy.WritesRefusedError)) || !strings.HasPrefix(fmt.Sprint(err), want) {
 				t.Errorf("err = %v, want %q", err, want)
 			}
 			return 0
@@ -279,6 +288,29 @@ func TestLogixServeOnlineEditNeedsWritesAllowed(t *testing.T) {
 		refusedIn(t, dir, actionLogixEdit)
 		if es := journalOf(t, filepath.Join(dir, "journal")); len(es) == 1 && es[0].Source != audit.SourceIDE {
 			t.Errorf("the refusal's source is %q, want %q", es[0].Source, audit.SourceIDE)
+		}
+	})
+	// And the other way: serve started where writes were refused, the
+	// manifest now allows them, and the next edit goes.
+	t.Run("refused, then allowed", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.controllerL5X, f.mode = emptyLine, "Program"
+		dir := writesFillProject(t, url, "", noExtra)
+		captureStderr(t, func() int {
+			pl, release := plane(t, dir, url)
+			defer release()
+			if _, err := pl.Deploy(context.Background(), fillLadder, func(string) {}); !errors.As(err, new(*deploy.WritesRefusedError)) {
+				t.Errorf("refused: err = %v", err)
+			}
+			writeFiles2(t, dir, map[string]string{"nautilus.yaml": fillManifest(url, "    comm-path: "+flagPath+"\n    writes: allowed\n")})
+			if _, err := pl.Deploy(context.Background(), fillLadder, func(string) {}); errors.As(err, new(*deploy.WritesRefusedError)) || errors.As(err, new(*deploy.WritesUnsetError)) {
+				t.Errorf("allowed now: err = %v", err)
+			}
+			return 0
+		})
+		if indexOf(f.seen, "/online") < 0 {
+			t.Errorf("the edit once allowed opened no session: %v", f.seen)
 		}
 	})
 	t.Run("another logixd", func(t *testing.T) {

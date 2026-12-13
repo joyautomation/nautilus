@@ -2,6 +2,7 @@ package logixd
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 )
@@ -37,4 +38,11 @@ func bareErr(err error) error {
 		ue.URL = BareURL(ue.URL)
 	}
 	return err
+}
+
+// badURL is the error for a base URL no request can be built on. Its
+// text is fixed: net/url's own names the part it could not read, which
+// can be a piece of a password with a '/', '?' or '#' in it.
+func (c *Client) badURL() error {
+	return fmt.Errorf("logixd: %s is not a URL a request can be sent to (check --agent, $NAUTILUS_LOGIXD_URL or target.logix.agent; a password with '/', '?' or '#' in it must be percent-encoded)", BareURL(c.BaseURL))
 }

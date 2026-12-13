@@ -31,7 +31,7 @@ func TestOnlineEditRefusedUnlessWritesAllowed(t *testing.T) {
 	}))
 	defer agent.Close()
 	c := logixd.New(agent.URL, "t")
-	tgt := Target{Controller: "Line", Revision: "38.11", CommPath: `AB_ETH-1\1.2.3.4\Backplane\0`}
+	tgt := Target{Controller: "Line", Revision: "38.11", CommPath: `AB_ETH-1\192.0.2.4\Backplane\0`}
 	fbd := tgt
 	fbd.Language, fbd.Program, fbd.Routine = "fbd", "P", "R"
 	for _, c2 := range []struct {
@@ -94,5 +94,14 @@ func TestWritesRefusedErrorTexts(t *testing.T) {
 		if got := c.e.Error(); !strings.HasPrefix(got, c.want) || strings.Contains(got, "secret") {
 			t.Errorf("Error() = %q, want it to start %q, with no credential", got, c.want)
 		}
+	}
+}
+
+// The loud line before a download confirmed by flags names the logixd
+// bare: no credentials, query or fragment.
+func TestLoudLinePrintsTheAgentBare(t *testing.T) {
+	got := LoudLine("Line", "P1", "http://me:secretpw@192.0.2.7:8188/?token=secretq")
+	if strings.Contains(got, "secret") || !strings.Contains(got, "via http://192.0.2.7:8188/ ") {
+		t.Errorf("LoudLine = %q", got)
 	}
 }

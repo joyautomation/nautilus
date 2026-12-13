@@ -82,7 +82,7 @@ func direct() *http.Transport {
 // a logixd the URL comparison never saw (#1795).
 func refuseRedirect(req *http.Request, _ []*http.Request) error {
 	return fmt.Errorf("logixd is reached directly, and it answered with a redirect to %s: following it would hide where the request goes, so it is refused, nothing sent there. "+
-		"Point --agent or $NAUTILUS_LOGIXD_URL (or target.logix.agent) at the logixd itself", req.URL.Redacted())
+		"Point --agent or $NAUTILUS_LOGIXD_URL (or target.logix.agent) at the logixd itself", BareURL(req.URL.String()))
 }
 
 // Event is one entry from the SDK's own operation-event stream.
@@ -182,7 +182,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) ([]
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, rdr)
 	if err != nil {
-		return nil, fmt.Errorf("logixd: %w", bareErr(err))
+		return nil, c.badURL()
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -730,7 +730,7 @@ func (c *Client) PutFile(ctx context.Context, relPath string, content []byte) er
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut,
 		c.BaseURL+"/v1/files/"+escapePath(relPath), bytes.NewReader(content))
 	if err != nil {
-		return fmt.Errorf("logixd: %w", bareErr(err))
+		return c.badURL()
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if c.Token != "" {
@@ -761,7 +761,7 @@ func (c *Client) GetFile(ctx context.Context, relPath string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.BaseURL+"/v1/files/"+escapePath(relPath), nil)
 	if err != nil {
-		return nil, fmt.Errorf("logixd: %w", bareErr(err))
+		return nil, c.badURL()
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
