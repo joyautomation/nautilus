@@ -207,14 +207,14 @@ func TestOnlineEditRefusesACodeValueChange(t *testing.T) {
 		}
 
 		f, cl := newFakeAgent(t, running)
-		rep, err := Run(context.Background(), c.src, Options{Client: cl, Target: tgt, Mode: Online})
+		rep, err := Run(context.Background(), c.src, Options{Client: cl, Target: tgt, Mode: Online, Writes: WritesAllowed})
 		check("Run online", f, err)
 		if c.refuse != "" && (rep == nil || rep.Same || len(rep.CodeDiffs) != 1) {
 			t.Errorf("%s, Run online: report %+v, want one code difference and not Same", c.name, rep)
 		}
 
 		f, cl = newFakeAgent(t, running)
-		s, err := Connect(context.Background(), f.checked(Options{Client: cl, Target: tgt}))
+		s, err := connect(context.Background(), f.checked(Options{Client: cl, Target: tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestOnlineEditReadsTheImportLog(t *testing.T) {
 	f, c := newFakeAgent(t, same)
 	f.importLog = map[string][]any{"import": droppedEvents("Spare")}
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var ou *OutcomeUnknownError
 	var le *ImportLogError
 	if !errors.As(err, &ou) || !errors.As(err, &le) {
@@ -286,7 +286,7 @@ func TestSessionRereadsAPresetItsOwnEditMoved(t *testing.T) {
 	v1, v2 := dlySrc("T#2S", "/Go"), dlySrc("Dly", "/Go")
 	running, _, _ := writer.Write(v1, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, running)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestSessionRereadsAPresetItsOwnEditMoved(t *testing.T) {
 func TestSessionRereadsBeforeRefusing(t *testing.T) {
 	running, _, _ := writer.Write(dlySrc("T#2S", "/Go"), writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, running)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,13 +357,13 @@ func TestOnlineEditRefusesABlockBodyPreset(t *testing.T) {
 	edited := strings.Replace(blockLD, "%s", "T#2S", 1)
 	want := "Delay's local t1.PRE: 5000 in the controller's definition, 2000 in the project. An Add-On Instruction's definition cannot change online; download."
 	f, c := newFakeAgent(t, running)
-	_, err = Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	_, err = Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !strings.Contains(err.Error(), strings.TrimSuffix(want, ".")) || len(f.imports)+len(f.routineImports) > 0 {
 		t.Errorf("Run online: err = %v, imports %d", err, len(f.imports))
 	}
 	f, c = newFakeAgent(t, running)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

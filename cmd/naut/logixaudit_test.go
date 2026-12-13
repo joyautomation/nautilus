@@ -456,6 +456,20 @@ func TestLogixDownloadAuditFields(t *testing.T) {
 	if got := agentURL("http://user:" + auditToken + "@10.0.0.2:8080/x?token=" + auditToken); strings.Contains(got, auditToken) || got != "http://10.0.0.2:8080/x" {
 		t.Errorf("agentURL = %q", got)
 	}
+	// No scheme: url.Parse reads "user" as the scheme and keeps the rest.
+	if got := agentURL("user:" + auditToken + "@10.0.0.2:8080/?token=" + auditToken); got != "10.0.0.2:8080/" {
+		t.Errorf("agentURL, no scheme = %q", got)
+	}
+	// The refusals of a logixd other than the manifest's print both URLs
+	// bare: otherAgent's goes to the journal too.
+	for _, msg := range []string{
+		otherAgent("user:"+auditToken+"@10.0.0.3:8080", "http://me:"+auditToken+"@10.0.0.2:8080/?token="+auditToken),
+		otherModeAgent("user:"+auditToken+"@10.0.0.3:8080", "http://me:"+auditToken+"@10.0.0.2:8080/?token="+auditToken),
+	} {
+		if msg == "" || strings.Contains(msg, auditToken) {
+			t.Errorf("other-agent refusal = %q: want one, with no credential", msg)
+		}
+	}
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	for _, c := range []struct {
 		env  map[string]string

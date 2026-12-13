@@ -1446,3 +1446,41 @@ claims:
     note: >-
       On a synthetic export (testdata/strings.L5X). The Logix side of each
       instruction is not measured on a controller (#1842).
+  - id: LGA-065
+    claim: >-
+      A change to the program or the mode of a running controller goes
+      only to a controller whose project says target.logix.writes:
+      allowed (default refused): the editor's online edit (naut logix
+      serve, read again at each save), `naut logix deploy --online`, an
+      online `naut logix push --comm-path` (finalized or not, which needs
+      --project), and a `naut logix mode` change (which needs the
+      project). Refused, nothing is asked of the controller, exit status
+      4 (409 in the editor), and the refusal is journalled when audit.path
+      is set. A --comm-path that is not target.logix.comm-path, and a
+      logixd that is not target.logix.agent when the manifest sets one,
+      are refused too. Reading the mode needs no setting. deploy.Run's
+      online edit and deploy.Connect refuse a caller that does not say
+      what the setting allows. With writes refused, serve opens no
+      session ahead of an edit, and a session held from before is closed
+      (offline and released, no edit sent). naut check refuses any other
+      value, and a logixd URL is printed without credentials, query or
+      fragment.
+    source: "#writes-to-a-running-controller"
+    tests:
+      - go ./logix/deploy TestOnlineEditRefusedUnlessWritesAllowed
+      - go ./logix/deploy TestWritesRefusedErrorTexts
+      - go ./logix/facade TestEditorOnlineEditWritesRefusalIsAConflict
+      - go ./cmd/naut TestLogixDeployOnlineNeedsWritesAllowed
+      - go ./cmd/naut TestLogixDeployBuildSaysWhetherOnlineEditsGo
+      - go ./cmd/naut TestLogixPushOnlineNeedsWritesAllowed
+      - go ./cmd/naut TestLogixModeChangeNeedsWritesAllowed
+      - go ./cmd/naut TestLogixServeOnlineEditNeedsWritesAllowed
+      - go ./cmd/naut TestCheckLogixWritesValue
+      - go ./internal/project TestLogixTargetWritesAllowed
+      - go ./logix/logixd TestBareURL
+      - go ./logix/logixd TestClientErrorsPrintNoCredentials
+    partial: true
+    note: >-
+      In CI against a fake agent. The lab script's mode change (project
+      form, writes: allowed) was run against the lab Logix VM's Echo
+      controller.

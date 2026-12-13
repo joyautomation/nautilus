@@ -400,11 +400,15 @@ func deployError(err error) (int, string) {
 		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.EmbeddedModuleResetError)),
 		errors.As(err, new(*deploy.RunAfterError)),
 		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)),
-		errors.As(err, new(*deploy.FlagDownloadsRefusedError)):
+		errors.As(err, new(*deploy.FlagDownloadsRefusedError)), errors.As(err, new(*deploy.WritesRefusedError)):
 		// Refused before anything was sent (a keyswitch: before the
 		// download, the controller still running; target.logix.downloads
-		// not allowed, #1795).
+		// not allowed, #1795; target.logix.writes not allowed, an online
+		// edit).
 		return http.StatusConflict, err.Error()
+	case errors.As(err, new(*deploy.WritesUnsetError)):
+		// The server's bug, not the request's: nothing was sent.
+		return http.StatusInternalServerError, err.Error()
 	case errors.As(err, &de):
 		var lines []string
 		for _, d := range de.Diags {

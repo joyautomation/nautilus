@@ -270,6 +270,12 @@ func Connect(ctx context.Context, o Options) (*Session, error) {
 	if o.Client == nil {
 		return nil, errors.New("deploy: no logixd client")
 	}
+	// A session is opened to edit online: only where target.logix.writes
+	// allows it, whatever o.Mode says, before anything is asked of the
+	// agent.
+	if err := o.writesGate(); err != nil {
+		return nil, err
+	}
 	if o.Target.CommPath == "" {
 		return nil, errors.New("deploy: a session needs a comm path")
 	}

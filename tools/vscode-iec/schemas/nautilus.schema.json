@@ -978,7 +978,16 @@
                 "refused"
               ],
               "default": "refused",
-              "description": "Whether a download confirmed by flags (`naut logix deploy --download --yes --confirm NAME`, `naut logix download --project`: what a script or pipeline can type) may go to this controller. Default refused: the plan is printed and the download refused, nothing sent. Allowed never weakens the download's own checks; a download from the editor, where the name is typed, does not read it."
+              "description": "Whether a download confirmed by flags (`naut logix deploy --download --yes --confirm NAME`, `naut logix download --project`: what a script or pipeline can type) may go to this controller. Default refused: the plan is printed and the download refused, nothing sent. Allowed never weakens the download's own checks. The editor's download and its Run button (naut logix serve) need it too."
+            },
+            "writes": {
+              "type": "string",
+              "enum": [
+                "allowed",
+                "refused"
+              ],
+              "default": "refused",
+              "description": "Whether nautilus may change the program or the mode of this controller while it runs: an online edit (the editor's, `naut logix deploy --online`, `naut logix push --comm-path --project`) or a mode change (`naut logix mode --yes run|program|test <project-dir>`). Default refused: nothing sent (exit 4; 409 in the editor). Independent of downloads; reading the controller needs neither. Goes only to target.logix.comm-path and, when set, through target.logix.agent."
             },
             "side": {
               "type": [

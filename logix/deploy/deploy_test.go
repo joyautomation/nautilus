@@ -447,7 +447,7 @@ func TestOnlineEditReplacesTheRungsAndVerifies(t *testing.T) {
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-	rep, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	rep, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestOnlineEditRefusesATagChange(t *testing.T) {
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
 	edited := strings.Replace(src, "    HiLevelAlm : BOOL;", "    HiLevelAlm : BOOL;\n    Extra : DINT;", 1)
-	rep, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	rep, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !rep.TagsChanged {
 		t.Fatalf("err = %v, report = %+v", err, rep)
@@ -500,7 +500,7 @@ func TestDownloadVerifies(t *testing.T) {
 func TestSubsetDiagnosticsStopEverything(t *testing.T) {
 	f, c := newFakeAgent(t, nil)
 	src := "PROGRAM P\nVAR X : BOOL; Y : BOOL; tp : TP; END_VAR\nLD\n  RUNG r X tp:TP(PT := T#1S) ( Y )\nEND_LD\nEND_PROGRAM\n"
-	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Online})
+	_, err := Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var de *DiagError
 	if !errors.As(err, &de) {
 		t.Fatalf("err = %v", err)
@@ -529,7 +529,7 @@ func TestEmptyControllerNeedsADownload(t *testing.T) {
 	if err != nil || !rep.RoutineMissing || rep.Same {
 		t.Fatalf("err = %v, report = %+v", err, rep)
 	}
-	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Online})
+	_, err = Run(context.Background(), src, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !nd.RoutineMissing {
 		t.Fatalf("online on an empty controller: err = %v", err)
@@ -585,7 +585,7 @@ func TestSessionEditsWithoutReopening(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestSessionRefusesATagChange(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,7 +648,7 @@ func TestSessionRefusesATagChange(t *testing.T) {
 
 func TestSessionOnAnEmptyControllerNeedsADownload(t *testing.T) {
 	_, c := newFakeAgent(t, nil)
-	_, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	_, err := connect(context.Background(), Options{Client: c, Target: target()})
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !nd.RoutineMissing {
 		t.Fatalf("err = %v", err)
@@ -663,7 +663,7 @@ func TestSessionEditsAnSTRoutine(t *testing.T) {
 	f, c := newFakeAgent(t, same)
 	tgt := target()
 	tgt.Language = "st"
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -738,7 +738,7 @@ func TestSessionEditsTheProgramNotTheSideProgram(t *testing.T) {
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
 	for i := 0; i < 12; i++ {
 		f, c := newFakeAgent(t, same)
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}

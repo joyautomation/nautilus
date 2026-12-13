@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -332,7 +331,7 @@ func (e *FlagDownloadsRefusedError) Error() string {
 	switch {
 	case e.WantAgent != "":
 		return fmt.Sprintf("refusing %s through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only "+
-			"(naut logix serve's --agent or $NAUTILUS_LOGIXD_URL name another); nothing sent", what, bareURL(e.Agent), bareURL(e.WantAgent))
+			"(naut logix serve's --agent or $NAUTILUS_LOGIXD_URL name another); nothing sent", what, logixd.BareURL(e.Agent), logixd.BareURL(e.WantAgent))
 	case e.Run && e.NowCommPath != "":
 		return fmt.Sprintf("refusing to put %s at %s in Run from the editor: target.logix.comm-path is %s now, and the Run button only follows the download it was offered after; nothing sent. "+
 			"Use naut logix mode to change the mode of the controller the manifest names", e.Controller, e.CommPath, e.NowCommPath)
@@ -345,17 +344,6 @@ func (e *FlagDownloadsRefusedError) Error() string {
 	}
 	return fmt.Sprintf("refusing a download confirmed by flags of %s at %s: target.logix.downloads is not allowed (the default is refused); nothing sent. "+
 		"To let a script or pipeline download to this controller, set target.logix.downloads: allowed in the project's manifest; every other check still applies", e.Controller, e.CommPath)
-}
-
-// bareURL is a URL as an error may print it: no credentials, query or
-// fragment.
-func bareURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "(unparsable)"
-	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return u.String()
 }
 
 // UnconfirmedError refuses a download whose caller did not say how it
@@ -371,7 +359,7 @@ func (e *UnconfirmedError) Error() string {
 // controller is changed: which controller, where, and through which
 // logixd.
 func LoudLine(controller, commPath, agent string) string {
-	return fmt.Sprintf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s via %s (target.logix.downloads: allowed)", controller, commPath, agent)
+	return fmt.Sprintf("DOWNLOAD CONFIRMED BY FLAGS of %s at %s via %s (target.logix.downloads: allowed)", controller, commPath, logixd.BareURL(agent))
 }
 
 // ConfirmError refuses a download whose typed confirmation is missing or

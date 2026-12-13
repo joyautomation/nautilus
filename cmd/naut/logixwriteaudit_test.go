@@ -27,7 +27,7 @@ func modeProject(t *testing.T, agent string, extra func(dir string) string) stri
 	t.Helper()
 	dir := t.TempDir()
 	writeFiles2(t, dir, map[string]string{
-		"nautilus.yaml": fillManifest(agent, "    comm-path: "+flagPath+"\n"+extra(dir)),
+		"nautilus.yaml": fillManifest(agent, "    comm-path: "+flagPath+"\n    writes: allowed\n"+extra(dir)),
 		"Fill.ld":       fillLadder,
 	})
 	return dir

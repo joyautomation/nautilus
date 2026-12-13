@@ -82,7 +82,7 @@ func direct() *http.Transport {
 // a logixd the URL comparison never saw (#1795).
 func refuseRedirect(req *http.Request, _ []*http.Request) error {
 	return fmt.Errorf("logixd is reached directly, and it answered with a redirect to %s: following it would hide where the request goes, so it is refused, nothing sent there. "+
-		"Point --agent or $NAUTILUS_LOGIXD_URL (or target.logix.agent) at the logixd itself", req.URL.Redacted())
+		"Point --agent or $NAUTILUS_LOGIXD_URL (or target.logix.agent) at the logixd itself", BareURL(req.URL.String()))
 }
 
 // Event is one entry from the SDK's own operation-event stream.
@@ -182,7 +182,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) ([]
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, rdr)
 	if err != nil {
-		return nil, fmt.Errorf("logixd: %w", err)
+		return nil, c.badURL()
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -196,7 +196,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) ([]
 		// where nautilus was looking — a wrong URL is the usual cause.
 		return nil, &Error{
 			Kind:    "unreachable",
-			Message: fmt.Sprintf("%s: %v", c.BaseURL, err),
+			Message: fmt.Sprintf("%s: %v", BareURL(c.BaseURL), bareErr(err)),
 			Fatal:   true,
 		}
 	}
@@ -242,9 +242,9 @@ const TokenFile = `%ProgramData%\logixd\logixd.token`
 // where the token it wants comes from. The agent's own reply body
 // ({"error":"unauthorized"}) says none of that.
 func (c *Client) unauthorized() *Error {
-	msg := fmt.Sprintf("%s refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against %s on the agent's machine", c.BaseURL, TokenFile)
+	msg := fmt.Sprintf("%s refused the token; check --token-file (or NAUTILUS_LOGIXD_TOKEN) against %s on the agent's machine", BareURL(c.BaseURL), TokenFile)
 	if c.Token == "" {
-		msg = fmt.Sprintf("%s wants a token and none was sent; set --token-file (or NAUTILUS_LOGIXD_TOKEN) from %s on the agent's machine", c.BaseURL, TokenFile)
+		msg = fmt.Sprintf("%s wants a token and none was sent; set --token-file (or NAUTILUS_LOGIXD_TOKEN) from %s on the agent's machine", BareURL(c.BaseURL), TokenFile)
 	}
 	return &Error{Kind: "unauthorized", Message: msg, Status: http.StatusUnauthorized, Fatal: true}
 }
@@ -730,7 +730,7 @@ func (c *Client) PutFile(ctx context.Context, relPath string, content []byte) er
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut,
 		c.BaseURL+"/v1/files/"+escapePath(relPath), bytes.NewReader(content))
 	if err != nil {
-		return fmt.Errorf("logixd: %w", err)
+		return c.badURL()
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if c.Token != "" {
@@ -738,7 +738,7 @@ func (c *Client) PutFile(ctx context.Context, relPath string, content []byte) er
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return &Error{Kind: "unreachable", Message: err.Error(), Fatal: true}
+		return &Error{Kind: "unreachable", Message: bareErr(err).Error(), Fatal: true}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -761,14 +761,14 @@ func (c *Client) GetFile(ctx context.Context, relPath string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.BaseURL+"/v1/files/"+escapePath(relPath), nil)
 	if err != nil {
-		return nil, fmt.Errorf("logixd: %w", err)
+		return nil, c.badURL()
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, &Error{Kind: "unreachable", Message: err.Error(), Fatal: true}
+		return nil, &Error{Kind: "unreachable", Message: bareErr(err).Error(), Fatal: true}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {

@@ -40,6 +40,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   the name, and both are refused with nothing sent; the message names the
   setting. The naut server decides this, from v0.24: the extension itself
   did not change.
+- **Breaking:** an online edit of a Logix controller from the editor
+  needs `target.logix.writes: allowed` in the project's `nautilus.yaml`.
+  Without it the edit is refused with nothing sent, and the message names
+  the setting. The naut server decides this, from v0.24: the extension
+  itself did not change.
 
 ### Fixed
 

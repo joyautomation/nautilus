@@ -55,11 +55,11 @@ END_PROGRAM
 			}
 		}
 		f, cl := newFakeAgent(t, running)
-		_, err := Run(context.Background(), c.src, Options{Client: cl, Target: c.tgt, Mode: Online})
+		_, err := Run(context.Background(), c.src, Options{Client: cl, Target: c.tgt, Mode: Online, Writes: WritesAllowed})
 		check("Run online", f, err)
 
 		f, cl = newFakeAgent(t, running)
-		s, err := Connect(context.Background(), f.checked(Options{Client: cl, Target: c.tgt}))
+		s, err := connect(context.Background(), f.checked(Options{Client: cl, Target: c.tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -764,3 +764,35 @@ func TestRunRefusedBySettingKeepsTheOffer(t *testing.T) {
 		t.Errorf("a second run after it went: %d", code)
 	}
 }
+
+// An online edit target.logix.writes does not allow, by PUT /api/program
+// or the deploy stream's online mode, is a refusal before anything was
+// sent: a conflict, its words (naming the setting) the editor's message,
+// and never a deploy that may have changed the controller. A caller
+// that forgot to say is the server's bug, a 500.
+func TestEditorOnlineEditWritesRefusalIsAConflict(t *testing.T) {
+	refused := &deploy.WritesRefusedError{Controller: "DemoLine", CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Editor: true}
+	if code, msg := deployError(refused); code != 409 || msg != refused.Error() || !strings.Contains(msg, "target.logix.writes: allowed") {
+		t.Errorf("deployError: %d %q", code, msg)
+	}
+	if code, _ := deployError(&deploy.WritesUnsetError{}); code != 500 {
+		t.Errorf("unset: %d, want 500", code)
+	}
+	url := startPlaneWith(t, &ProgramPlane{Source: ladderA,
+		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, refused },
+		Plan:   testPlan,
+	})
+	base := getProgram(t, url)["hash"].(string)
+	if code, m := putProgram(t, url, ladderB, base); code != 409 || m["error"] != refused.Error() {
+		t.Errorf("PUT: %d %v", code, m)
+	}
+	_, lines := postDeploy(t, url, map[string]any{"mode": "online", "source": ladderB, "baseHash": base})
+	errs := events(lines, "error")
+	if len(errs) != 1 || errs[0]["status"] != float64(409) || errs[0]["error"] != refused.Error() {
+		t.Errorf("stream: %v", lines)
+	}
+	// Nothing was sent: the program the editor reads is still the one it had.
+	if got := getProgram(t, url)["source"]; got != ladderA {
+		t.Errorf("after a refused edit the plane's source is %q", got)
+	}
+}

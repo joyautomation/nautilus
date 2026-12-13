@@ -75,7 +75,7 @@ func fbdWopts() writer.Options {
 func TestFBDOnlineEditSendsNoDataAndVerifies(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
 	f.studioShape = true
-	o := Options{Client: c, Target: fbdTarget(), Mode: Online}
+	o := Options{Client: c, Target: fbdTarget(), Mode: Online, Writes: WritesAllowed}
 	rep, err := Run(context.Background(), fbdSrc, o)
 	if err != nil || !rep.Same {
 		t.Fatalf("unchanged: err=%v report=%+v", err, rep)
@@ -115,11 +115,11 @@ func TestFBDOnlineEditThatDoesNotVerifyIsInDoubt(t *testing.T) {
 	edited := strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)
 	paths := map[string]func(c *logixd.Client) error{
 		"deploy --online": func(c *logixd.Client) error {
-			_, err := Run(context.Background(), edited, Options{Client: c, Target: fbdTarget(), Mode: Online})
+			_, err := Run(context.Background(), edited, Options{Client: c, Target: fbdTarget(), Mode: Online, Writes: WritesAllowed})
 			return err
 		},
 		"session": func(c *logixd.Client) error {
-			s, err := Connect(context.Background(), Options{Client: c, Target: fbdTarget()})
+			s, err := connect(context.Background(), Options{Client: c, Target: fbdTarget()})
 			if err != nil {
 				return err
 			}
@@ -155,7 +155,7 @@ func TestFBDOnlineEditThatDoesNotVerifyIsInDoubt(t *testing.T) {
 func TestSessionEditsAnFBDRoutine(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
 	f.studioShape = true
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestSessionEditsAnFBDRoutine(t *testing.T) {
 
 func TestSessionRefusesAnFBDTagTheControllerLacks(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 	t.Run("deploy --online", func(t *testing.T) {
 		_, c := newFakeAgent(t, staleRunning(t, staleSrc, "1", "17400"))
 		var lines []string
-		rep, err := Run(context.Background(), staleEdit, Options{Client: c, Target: fbdTarget(), Mode: Online, Log: logged(&lines)})
+		rep, err := Run(context.Background(), staleEdit, Options{Client: c, Target: fbdTarget(), Mode: Online, Writes: WritesAllowed, Log: logged(&lines)})
 		if err != nil || rep.Applied != Online {
 			t.Fatalf("err=%v report=%+v", err, rep)
 		}
@@ -388,7 +388,7 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 	t.Run("session", func(t *testing.T) {
 		f, c := newFakeAgent(t, staleRunning(t, staleSrc, "1", "17400"))
 		var lines []string
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +406,7 @@ func TestFBDEditWarnsOfATimerWiredBackInMidTiming(t *testing.T) {
 	t.Run("session: removed by one edit, wired back by the next", func(t *testing.T) {
 		f, c := newFakeAgent(t, staleRunning(t, staleEdit, "1", "17400"))
 		var lines []string
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget(), Log: logged(&lines)}))
 		if err != nil {
 			t.Fatal(err)
 		}

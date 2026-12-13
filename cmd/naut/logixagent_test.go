@@ -319,7 +319,7 @@ func TestLogixPushSendsTheChosenOnlineOption(t *testing.T) {
 			"--at", "3", "--replace", "2"}
 		online := tc.flag != ""
 		if online {
-			args = append(args, tc.flag, "--comm-path", "backplane\\0")
+			args = append(args, tc.flag, "--comm-path", "backplane\\0", "--project", writesProject(t, "backplane\\0", "allowed", ""))
 		}
 		// An online edit edits the RUNNING program, so it takes no
 		// project file; an offline import edits a project on disk.
@@ -590,7 +590,7 @@ func TestLogixPushAndModeUnsettledAreInDoubt(t *testing.T) {
 			captureStdout(t, func() int {
 				out, code = captureStderr(t, func() int {
 					return runLogixPush([]string{"--agent", url, "--program", "MainProgram", "--routine", "MainRoutine",
-						"--finalize", "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, rungs})
+						"--finalize", "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, "--project", writesProject(t, `AB_ETH-1\192.0.2.1\Backplane\0`, "allowed", ""), rungs})
 				})
 				return code
 			})
@@ -609,7 +609,7 @@ func TestLogixPushAndModeUnsettledAreInDoubt(t *testing.T) {
 			out := ""
 			captureStdout(t, func() int {
 				out, code = captureStderr(t, func() int {
-					return runLogixMode([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, "--yes", "program"})
+					return runLogixMode([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.1\Backplane\0`, "--project", writesProject(t, `AB_ETH-1\192.0.2.1\Backplane\0`, "allowed", ""), "--yes", "program"})
 				})
 				return code
 			})

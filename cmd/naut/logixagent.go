@@ -235,7 +235,7 @@ func runLogixAgent(args []string) int {
 	if err != nil {
 		return reportErr("agent", err)
 	}
-	fmt.Printf("%s %s at %s\n", h.Service, h.Version, c.BaseURL)
+	fmt.Printf("%s %s at %s\n", h.Service, h.Version, logixd.BareURL(c.BaseURL))
 	fmt.Printf("SDK client %s, %d open session(s)\n", h.SDKClient, h.Sessions)
 	switch h.SDKService {
 	case "": // a logixd older than #1759 does not say
@@ -475,6 +475,7 @@ func runLogixPush(args []string) int {
 	accept := fs.Bool("accept", false, "REFUSED (#1645): use --finalize")
 	finalize := fs.Bool("finalize", false, "online: accept, send, and assemble if the controller is in Run")
 	outPath := fs.String("o", "", "write the modified project back to this path")
+	projDir := fs.String("project", "", "online: the project directory whose nautilus.yaml names the controller and says target.logix.writes: allowed")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -488,10 +489,12 @@ func runLogixPush(args []string) int {
 	if fs.NArg() != wantArgs || *program == "" || *routine == "" {
 		fmt.Fprintln(os.Stderr,
 			"usage: naut logix push [flags] <project.ACD> <rungs.L5X>   (offline)\n"+
-				"       naut logix push --comm-path <path> [flags] <rungs.L5X>   (online)\n"+
+				"       naut logix push --comm-path <path> --project <dir> [flags] <rungs.L5X>   (online)\n"+
 				"       --program and --routine are required\n\n"+
 				"An online edit takes no project file: it edits the program the\n"+
-				"controller is running. Use -o to keep a copy of the result.")
+				"controller is running, so it needs --project, whose nautilus.yaml names\n"+
+				"the controller and says target.logix.writes: allowed. Use -o to keep a\n"+
+				"copy of the result.")
 		return 2
 	}
 	var projArg, rungArg string
@@ -526,6 +529,35 @@ func runLogixPush(args []string) int {
 				"--comm-path is required. Without it the import is offline and the option\n"+
 				"would be silently ignored.")
 		return 2
+	}
+	if !online && *projDir != "" {
+		fmt.Fprintln(os.Stderr, "naut logix push: --project is for an online push (--comm-path); an offline import edits the project file it is given")
+		return 2
+	}
+	// An online push changes the program the controller runs: only where
+	// target.logix.writes allows it, at the comm path and through the
+	// logixd the manifest names. Refused, and journalled when the manifest
+	// sets audit.path, before anything is asked of the controller.
+	if online {
+		if *projDir == "" {
+			fmt.Fprintln(os.Stderr, "naut logix push: an online push needs --project <dir>, whose nautilus.yaml names this controller and says target.logix.writes: allowed; nothing sent")
+			return 4
+		}
+		w, err := readWriteTarget(*projDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix push:", err)
+			return 2
+		}
+		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			*agent = w.agent
+		}
+		effective := logixd.New(*agent, "").BaseURL
+		if gate := w.gate(*commPath, effective, false, ""); gate != nil {
+			fmt.Fprintln(os.Stderr, "naut logix push: "+gate.Error())
+			journalWriteRefusal(w, "naut logix push", actionLogixEdit, "",
+				map[string]any{"commPath": w.commPath, "askedCommPath": *commPath, "program": *program, "routine": *routine, "agent": agentURL(effective)}, gate.Error(), *token)
+			return 4
+		}
 	}
 
 	c := logixd.New(*agent, *token)
@@ -1096,14 +1128,18 @@ func wrapIndent(text string, width int, indent string) []string {
 
 // runLogixMode reads or changes a controller's mode. A change is a
 // consequential act — Program stops the logic, Run starts it against
-// whatever the outputs are wired to — so it needs --yes, like download.
-// Given a project directory whose manifest sets audit.path, a change
-// leaves an intent in its journal before it is asked of the controller,
-// then how it ended (#1795): a journal it cannot write refuses it.
+// whatever the outputs are wired to — so it needs --yes, like download,
+// and a project whose manifest names the controller and says
+// target.logix.writes: allowed: the project form, or --project beside
+// --comm-path, which must then be the manifest's. Given a manifest that
+// sets audit.path, a change leaves an intent in its journal before it is
+// asked of the controller, then how it ended (#1795): a journal it cannot
+// write refuses it. Reading the mode needs no project.
 func runLogixMode(args []string) (code int) {
 	fs := flag.NewFlagSet("logix mode", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
 	commPath := fs.String("comm-path", "", "controller (required)")
+	projFlag := fs.String("project", "", "project directory whose nautilus.yaml names the controller (a mode change needs one)")
 	yes := fs.Bool("yes", false, "confirm a mode change")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1112,17 +1148,27 @@ func runLogixMode(args []string) (code int) {
 	// the controller — the form with no quoting at all, which is what a
 	// shell permission rule can match.
 	args = fs.Args()
-	var proj *logixProject
-	var projDir string
-	if *commPath == "" && len(args) > 0 {
-		if p, err := loadLogixProject(args[len(args)-1]); err == nil {
-			*commPath = p.target.CommPath
-			proj, projDir = p, args[len(args)-1]
-			args = args[:len(args)-1]
+	projDir := *projFlag
+	if projDir == "" && *commPath == "" && len(args) > 0 {
+		if st, err := os.Stat(args[len(args)-1]); err == nil && st.IsDir() {
+			projDir, args = args[len(args)-1], args[:len(args)-1]
 		}
 	}
+	var proj *writeTarget
+	if projDir != "" {
+		w, err := readWriteTarget(projDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix mode:", err)
+			return 2
+		}
+		proj = &w
+	}
+	asked := *commPath
+	if *commPath == "" && proj != nil {
+		*commPath = proj.commPath
+	}
 	if len(args) > 1 || *commPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: naut logix mode [--yes run|program|test] (--comm-path <path> | <project-dir>)")
+		fmt.Fprintln(os.Stderr, "usage: naut logix mode [--yes run|program|test] (<project-dir> | --comm-path <path> [--project <dir>])")
 		return 2
 	}
 	var want logixd.RequestedMode
@@ -1142,6 +1188,10 @@ func runLogixMode(args []string) (code int) {
 			fmt.Fprintf(os.Stderr, "naut logix mode: refusing to put %s in %s without --yes\n", *commPath, want)
 			return 2
 		}
+		if proj == nil {
+			fmt.Fprintln(os.Stderr, "naut logix mode: a mode change needs --project <dir> (or the project directory), whose nautilus.yaml names this controller and says target.logix.writes: allowed; nothing sent")
+			return 4
+		}
 	}
 
 	// A project that names its logixd (target.logix.agent) is read and
@@ -1151,16 +1201,30 @@ func runLogixMode(args []string) (code int) {
 		if *agent == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
 			*agent = proj.agent
 		}
-		if msg := otherModeAgent(logixd.New(*agent, "").BaseURL, proj.agent); msg != "" {
-			fmt.Fprintln(os.Stderr, "naut logix mode: "+msg)
-			return 4
+		if want == "" {
+			if msg := otherModeAgent(logixd.New(*agent, "").BaseURL, proj.agent); msg != "" {
+				fmt.Fprintln(os.Stderr, "naut logix mode: "+msg)
+				return 4
+			}
 		}
 	}
 	c := logixd.New(*agent, *token)
+	// A change goes only where target.logix.writes allows it, at the comm
+	// path and through the logixd the manifest names: refused, and
+	// journalled when the manifest sets audit.path, before anything is
+	// asked of the controller.
+	if want != "" {
+		if gate := proj.gate(asked, c.BaseURL, false, string(want)); gate != nil {
+			fmt.Fprintln(os.Stderr, "naut logix mode: "+gate.Error())
+			journalWriteRefusal(*proj, "naut logix mode", actionLogixMode, "",
+				map[string]any{"commPath": proj.commPath, "askedCommPath": asked, "modeWanted": string(want), "agent": agentURL(c.BaseURL)}, gate.Error(), *token)
+			return 4
+		}
+	}
 	// A change to a project's controller leaves its entries in the
 	// project's journal, when the manifest names one.
 	var rec *downloadAudit
-	if want != "" && proj != nil {
+	if want != "" {
 		var err error
 		rec, err = openOptionalAudit(proj.audit, "naut logix mode", actionLogixMode, "a mode change", os.Getenv, os.Stderr)
 		if err != nil {
@@ -1170,7 +1234,7 @@ func runLogixMode(args []string) (code int) {
 		defer func() { rec.Close(code) }()
 		rec.keepSecret(*token)
 		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
-		rec.setTarget(proj.target.Controller)
+		rec.setTarget(proj.controller)
 		rec.set(map[string]any{"commPath": *commPath, "modeWanted": string(want), "agent": agentURL(c.BaseURL)})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)

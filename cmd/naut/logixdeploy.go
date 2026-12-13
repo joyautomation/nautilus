@@ -39,7 +39,11 @@ through logixd, and then — on request — puts it on the controller:
                refused when it names a tag the controller lacks (a block
                the edit adds included), when a stored setting it states
                differs from the controller's, or when it is an import
-               that did not carry every sheet.
+               that did not carry every sheet. Needs
+               target.logix.writes: allowed in the manifest (the default
+               is refused: exit 4, nothing sent), at the target's
+               comm-path and, when it sets target.logix.agent, through
+               that logixd.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Without --yes it prints the PLAN and sends nothing: the
                controller's mode and what happens to it (Run → Program,
@@ -139,6 +143,8 @@ type logixProject struct {
 	stateDir, name string
 	// downloads is target.logix.downloads: allowed (DownloadsAllowed).
 	downloads bool
+	// writes is target.logix.writes: allowed (WritesAllowed).
+	writes bool
 	// audit is the manifest's audit: section, where a download confirmed
 	// by flags records its entry (#1784); nil without one.
 	audit *project.AuditConfig
@@ -266,6 +272,10 @@ func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan pro
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
 	}
+	writes, err := tgt.WritesAllowed()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
 	period := int(time.Duration(scan) / time.Millisecond)
 	if tgt.Continuous {
 		period = 0
@@ -285,6 +295,7 @@ func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan pro
 		auth: m.AuthPolicy(),
 		tls:  m.Server.TLS, stateDir: m.AuthStateDir(), name: m.Name,
 		downloads: downloads,
+		writes:    writes,
 		audit:     m.Audit,
 	}, nil
 }
@@ -373,6 +384,22 @@ func runLogixDeploy(args []string) (code int) {
 		rec.Refused("naut check found errors in the project")
 		return code
 	}
+	// An online edit changes the program the controller runs: only one
+	// target.logix.writes allows, at the comm path and through the logixd
+	// the manifest names. Refused before the controller is read.
+	if *online {
+		eff := *agent
+		if eff == "" && os.Getenv("NAUTILUS_LOGIXD_URL") == "" {
+			eff = p.agent
+		}
+		effective := logixd.New(eff, "").BaseURL
+		if gate := p.writeTarget().gate(*commPath, effective, false, ""); gate != nil {
+			fmt.Fprintln(os.Stderr, "naut logix deploy: "+gate.Error())
+			journalWriteRefusal(p.writeTarget(), "naut logix deploy --online", actionLogixEdit, "",
+				map[string]any{"commPath": p.target.CommPath, "askedCommPath": *commPath, "agent": agentURL(effective)}, gate.Error(), *token)
+			return 4
+		}
+	}
 	if byFlags && *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
 		return refuse(4, "refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent", *commPath, p.target.CommPath)
 	}
@@ -411,6 +438,7 @@ func runLogixDeploy(args []string) (code int) {
 		Client: logixd.New(*agent, *token), Target: p.target, Mode: mode, ProgramMode: *programMode, ResetValues: *resetValues,
 		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, RunAfter: *runAfter,
 		ByFlags:      flagDownloads(*download, p.downloads),
+		Writes:       writesOf(p.writes),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
 		ChangeSignal: logixChangeSignal(p),
 	}
@@ -473,7 +501,7 @@ func runLogixDeploy(args []string) (code int) {
 	}
 	if err != nil {
 		var fr *deploy.FlagDownloadsRefusedError
-		if errors.As(err, &fr) {
+		if errors.As(err, &fr) || errors.As(err, new(*deploy.WritesRefusedError)) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v\n", err)
 			return 4
 		}
@@ -526,7 +554,19 @@ func runLogixDeploy(args []string) (code int) {
 	} else if p.target.CommPath == "" {
 		fmt.Println("no comm path: built only")
 	}
+	if rep.Applied == deploy.BuildOnly {
+		// Whether --online would go, before anyone tries it.
+		fmt.Printf("online edits: %s (target.logix.writes)\n", allowedWord(p.writes))
+	}
 	return 0
+}
+
+// allowedWord is a manifest opt-in as its value reads.
+func allowedWord(allowed bool) string {
+	if allowed {
+		return "allowed"
+	}
+	return "refused"
 }
 
 // flagDownloads is deploy.Options.ByFlags for the CLI: every download it
@@ -558,7 +598,7 @@ func otherAgent(effective, want string) string {
 	if strings.TrimSpace(want) == "" || sameAgentURL(effective, want) {
 		return ""
 	}
-	return fmt.Sprintf("refusing a download confirmed by flags through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
+	return fmt.Sprintf("refusing a download confirmed by flags through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", agentURL(effective), agentURL(want))
 }
 
 // otherModeAgent is why naut logix mode on a project is refused when
@@ -568,7 +608,7 @@ func otherModeAgent(effective, want string) string {
 	if strings.TrimSpace(want) == "" || sameAgentURL(effective, want) {
 		return ""
 	}
-	return fmt.Sprintf("refusing to reach the controller through the logixd at %s: target.logix.agent is %s, and the controller named by the project is behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", effective, want)
+	return fmt.Sprintf("refusing to reach the controller through the logixd at %s: target.logix.agent is %s, and the controller named by the project is behind that logixd only (--agent and $NAUTILUS_LOGIXD_URL name another); nothing sent", agentURL(effective), agentURL(want))
 }
 
 // sameAgentURL says two logixd base URLs name the same agent: trailing
