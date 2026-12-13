@@ -209,7 +209,7 @@ func TestLogixServeDownloadIsAudited(t *testing.T) {
 	f, url, stop := newFakeLogixd(t)
 	defer stop()
 	f.controllerL5X, f.mode = emptyLine, "Run"
-	dir := modeProject(t, url, auditPathLine)
+	dir := modeProject(t, url, withDownloads(auditPathLine))
 	journal := filepath.Join(dir, "journal")
 	var atSend []audit.Entry
 	takesTheDownload(f, func() { atSend = journalOf(t, journal) })
@@ -254,7 +254,7 @@ func TestLogixServeDownloadIsAudited(t *testing.T) {
 		f, url, stop := newFakeLogixd(t)
 		defer stop()
 		f.controllerL5X, f.mode = emptyLine, "Run"
-		dir := modeProject(t, url, auditPathLine)
+		dir := modeProject(t, url, withDownloads(auditPathLine))
 		p, err := loadLogixProject(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -282,9 +282,9 @@ func TestLogixServeDownloadIsAudited(t *testing.T) {
 		f, url, stop := newFakeLogixd(t)
 		defer stop()
 		f.controllerL5X, f.mode = emptyLine, "Run"
-		dir := modeProject(t, url, func(dir string) string {
+		dir := modeProject(t, url, withDownloads(func(dir string) string {
 			return "audit:\n  path: " + filepath.ToSlash(filepath.Join(dir, "afile")) + "\n"
-		})
+		}))
 		if err := os.WriteFile(filepath.Join(dir, "afile"), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +320,7 @@ func TestLogixServeRunAfterIsAudited(t *testing.T) {
 		f, url, stop := newFakeLogixd(t)
 		t.Cleanup(stop)
 		f.mode = "Program"
-		dir = modeProject(t, url, extra)
+		dir = modeProject(t, url, withDownloads(extra))
 		if setup != nil {
 			setup(f, dir)
 		}

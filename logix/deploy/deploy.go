@@ -139,8 +139,9 @@ type Options struct {
 	// ByFlagsRefused refuses the download once the plan is printed, nothing
 	// sent (FlagDownloadsRefusedError); ByFlagsAllowed lets it go with a
 	// loud line, and a download confirmed by flags always needs Confirm,
-	// whatever the controller's mode. Typed: a name a person typed. The
-	// zero value (Unconfirmed) refuses a download: every caller says which.
+	// whatever the controller's mode. Typed: a name a person typed in the
+	// editor, whose target allows downloads; TypedRefused: one whose
+	// target does not (#1795), refused. The zero value (Unconfirmed) refuses a download: every caller says which.
 	ByFlags FlagDownloads
 	// Plan is the token of the plan the person reviewed, "" for none: a
 	// download whose plan no longer matches the controller is refused.

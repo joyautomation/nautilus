@@ -28,7 +28,7 @@ func TestLogixServeDownloadOutlivesAHangUp(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
 	t.Setenv("NAUTILUS_TOKEN", "")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n")), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
@@ -173,7 +173,7 @@ func TestLogixServeStopWaitsForADeployUnderWay(t *testing.T) {
 	defer stop()
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n")), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(agent, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {

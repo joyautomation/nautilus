@@ -307,6 +307,11 @@ func TestDownloadConfirmedByFlags(t *testing.T) {
 		{"refused, named", "Program", "DemoLine", ByFlagsRefused, false, "target.logix.downloads is not allowed"},
 		{"refused, in Run", "Run", "DemoLine", ByFlagsRefused, true, "target.logix.downloads is not allowed"},
 		{"a value the gate does not know", "Program", "DemoLine", FlagDownloads(7), false, "target.logix.downloads is not allowed"},
+		// The editor's download to a target that does not allow it
+		// (#1795): naut logix serve refuses it first; this is the backstop,
+		// in the editor's words.
+		{"typed in the editor, not allowed", "Program", "DemoLine", TypedRefused, false, "refusing a download from the editor of DemoLine at "},
+		{"typed in the editor, not allowed, in Run", "Run", "DemoLine", TypedRefused, true, "target.logix.downloads is not allowed"},
 		// Fail closed: a caller that never says how its download was
 		// confirmed is refused, never read as typed.
 		{"the zero value: no confirmation source", "Program", "DemoLine", Unconfirmed, false, "does not say how it was confirmed"},
@@ -714,5 +719,21 @@ func TestBeforeDownloadIsTheRecordBeforeTheWrite(t *testing.T) {
 		if err != nil || !(buildAt < recordAt && recordAt < loudAt && loudAt < writeAt) {
 			t.Errorf("%s: err = %v; build at %d, record at %d, loud line at %d, first write at %d:\n%s", tc.name, err, buildAt, recordAt, loudAt, writeAt, strings.Join(ev, "\n"))
 		}
+	}
+}
+
+// The editor's other-logixd refusal never prints a URL's credentials,
+// query or fragment, whatever its caller passes (#1889).
+func TestFlagDownloadsRefusedErrorBareURLs(t *testing.T) {
+	e := &FlagDownloadsRefusedError{Controller: "DemoLine", Editor: true,
+		Agent: "http://me:servepw@127.0.0.1:1/?token=q2#f", WantAgent: "https://ops:manifestpw@192.0.2.1:8188/x?token=q1"}
+	msg := e.Error()
+	for _, secret := range []string{"servepw", "manifestpw", "me:", "ops:", "q1", "q2", "#f"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("the refusal carries %q: %s", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "through the logixd at http://127.0.0.1:1/: target.logix.agent is https://192.0.2.1:8188/x,") {
+		t.Errorf("msg = %s", msg)
 	}
 }

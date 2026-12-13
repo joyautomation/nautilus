@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -271,16 +272,63 @@ const (
 	// ByFlagsAllowed: confirmed by flags, and target.logix.downloads is
 	// allowed.
 	ByFlagsAllowed
+	// TypedRefused: a name a person typed in the editor, and
+	// target.logix.downloads is refused or absent (#1795). naut logix
+	// serve refuses such a download before it starts; this is the
+	// backstop.
+	TypedRefused
 )
 
 // FlagDownloadsRefusedError refuses a download confirmed by flags to a
 // target whose target.logix.downloads is not allowed. The plan was
-// printed; nothing was sent.
-type FlagDownloadsRefusedError struct{ Controller, CommPath string }
+// printed; nothing was sent. The editor's download and its Run button
+// (naut logix serve) are refused by the same setting (#1795): Editor
+// says the download came from the editor, Run that it is the Run button.
+// From the editor, Agent and WantAgent say the setting does allow it but
+// the editor reaches the controller through another logixd (Agent) than
+// the manifest's target.logix.agent (WantAgent), which the opt-in covers;
+// both are printed without credentials, query or fragment. With Run,
+// NowCommPath says the manifest names another controller now than the
+// download the Run button follows (CommPath).
+type FlagDownloadsRefusedError struct {
+	Controller, CommPath string
+	Editor, Run          bool
+	Agent, WantAgent     string
+	NowCommPath          string
+}
 
 func (e *FlagDownloadsRefusedError) Error() string {
+	what := "a download from the editor"
+	if e.Run {
+		what = "a mode change from the editor"
+	}
+	switch {
+	case e.WantAgent != "":
+		return fmt.Sprintf("refusing %s through the logixd at %s: target.logix.agent is %s, and target.logix.downloads covers the controller behind that logixd only "+
+			"(naut logix serve's --agent or $NAUTILUS_LOGIXD_URL name another); nothing sent", what, bareURL(e.Agent), bareURL(e.WantAgent))
+	case e.Run && e.NowCommPath != "":
+		return fmt.Sprintf("refusing to put %s at %s in Run from the editor: target.logix.comm-path is %s now, and the Run button only follows the download it was offered after; nothing sent. "+
+			"Use naut logix mode to change the mode of the controller the manifest names", e.Controller, e.CommPath, e.NowCommPath)
+	case e.Run:
+		return fmt.Sprintf("refusing to put %s at %s in Run from the editor: target.logix.downloads is not allowed (the default is refused); nothing sent. "+
+			"Set target.logix.downloads: allowed in the project's nautilus.yaml to let the editor change the controller's mode", e.Controller, e.CommPath)
+	case e.Editor:
+		return fmt.Sprintf("refusing a download from the editor of %s at %s: target.logix.downloads is not allowed (the default is refused); nothing sent. "+
+			"To let the editor download to this controller, set target.logix.downloads: allowed in the project's nautilus.yaml; every other check still applies", e.Controller, e.CommPath)
+	}
 	return fmt.Sprintf("refusing a download confirmed by flags of %s at %s: target.logix.downloads is not allowed (the default is refused); nothing sent. "+
 		"To let a script or pipeline download to this controller, set target.logix.downloads: allowed in the project's manifest; every other check still applies", e.Controller, e.CommPath)
+}
+
+// bareURL is a URL as an error may print it: no credentials, query or
+// fragment.
+func bareURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparsable)"
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 
 // UnconfirmedError refuses a download whose caller did not say how it
@@ -635,6 +683,8 @@ func (p *DownloadPlan) confirm(o Options) error {
 	case Typed, ByFlagsAllowed:
 	case Unconfirmed:
 		return &UnconfirmedError{}
+	case TypedRefused:
+		return &FlagDownloadsRefusedError{Controller: want, CommPath: p.CommPath, Editor: true}
 	default: // ByFlagsRefused, and any value this switch does not know
 		return &FlagDownloadsRefusedError{Controller: want, CommPath: p.CommPath}
 	}

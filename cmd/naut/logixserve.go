@@ -416,6 +416,13 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			// when nothing else said how it ended).
 			code := 1
 			defer func() { rec.Close(code) }()
+			// A download from the editor needs target.logix.downloads:
+			// allowed, as one confirmed by flags does (#1795): refused here,
+			// before the held session is let go or the controller is read.
+			if err := editorGate(fresh, client, fresh.target, false); err != nil {
+				rec.Refused(err.Error())
+				return &deploy.Report{}, err
+			}
 			// The held session is online with the project the download
 			// replaces: let go of it first.
 			if sess != nil {
@@ -462,7 +469,17 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
-			return deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.BuildOnly, do))
+			rep, err := deploy.Run(ctx, src, downloadOptions(dopts, fresh, deploy.BuildOnly, do))
+			// A plan for a target that does not allow downloads from the
+			// editor says so first (#1795), before anyone types the name.
+			if gate := editorGate(fresh, client, fresh.target, false); gate != nil && err == nil && rep != nil && rep.Plan != nil {
+				if rep.Plan.Refused != "" {
+					rep.Plan.Refused = gate.Error() + "; also: " + rep.Plan.Refused
+				} else {
+					rep.Plan.Refused = gate.Error()
+				}
+			}
+			return rep, err
 		},
 		// Back in Run after a verified download that found it running
 		// (the plane checks that): the editor's second confirmation.
@@ -482,6 +499,25 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			}
 			code := 1
 			defer func() { rec.Close(code) }()
+			// The Run button changes the controller's mode: it needs
+			// target.logix.downloads: allowed as the editor's download
+			// does (#1795), read again here.
+			if err := editorGate(fresh, client, dopts.Target, true); err != nil {
+				rec.Refused(err.Error())
+				return "", err
+			}
+			// Run goes to the controller of the download it follows
+			// (dopts.Target): refused when the manifest names another
+			// now, which the setting just read is about.
+			now := fresh.target.CommPath
+			if now == "" {
+				now = p.target.CommPath
+			}
+			if !sameCommPath(now, dopts.Target.CommPath) {
+				err := &deploy.FlagDownloadsRefusedError{Controller: dopts.Target.Controller, CommPath: dopts.Target.CommPath, Run: true, NowCommPath: now}
+				rec.Refused(err.Error())
+				return "", err
+			}
 			var before func(string) error
 			if rec != nil {
 				before = func(modeBefore string) error {
@@ -622,8 +658,34 @@ func downloadOptions(base deploy.Options, fresh *logixProject, mode deploy.Mode,
 	o.ChangeSignal = logixChangeSignal(fresh)
 	if mode == deploy.Download {
 		// A person typed the name in the editor: Typed, said explicitly,
-		// because a download whose confirmation is unset is refused.
+		// because a download whose confirmation is unset is refused; and
+		// TypedRefused for a target whose target.logix.downloads does not
+		// allow it (#1795), deploy.Run's backstop to editorGate.
 		o.Confirm, o.Plan, o.ByFlags = do.Confirm, do.Plan, deploy.Typed
+		if !fresh.downloads {
+			o.ByFlags = deploy.TypedRefused
+		}
 	}
 	return o
+}
+
+// editorGate refuses a write to the controller from the editor (a
+// download, or with run the Run button) unless the project's manifest,
+// as it is now (fresh), sets target.logix.downloads: allowed (#1795):
+// the opt-in a download confirmed by flags needs, since the editor's
+// HTTP API can be scripted as flags can. As for one confirmed by flags,
+// the opt-in covers the controller behind the manifest's logixd only:
+// when target.logix.agent is set, a serve whose --agent or
+// $NAUTILUS_LOGIXD_URL names another is refused too. target names the
+// controller in the refusal. Nil lets it go.
+func editorGate(fresh *logixProject, client *logixd.Client, target deploy.Target, run bool) *deploy.FlagDownloadsRefusedError {
+	refused := &deploy.FlagDownloadsRefusedError{Controller: target.Controller, CommPath: target.CommPath, Editor: !run, Run: run}
+	if !fresh.downloads {
+		return refused
+	}
+	if strings.TrimSpace(fresh.agent) != "" && !sameAgentURL(client.BaseURL, fresh.agent) {
+		refused.Agent, refused.WantAgent = agentURL(client.BaseURL), agentURL(fresh.agent)
+		return refused
+	}
+	return nil
 }

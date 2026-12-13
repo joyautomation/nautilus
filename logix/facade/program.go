@@ -49,7 +49,9 @@ import (
 //
 // POST /api/logix/run puts the controller back in Run after a verified
 // download from this plane, and only when it was in Run before it: the
-// editor's second confirmation.
+// editor's second confirmation. naut logix serve refuses both the
+// download and Run unless target.logix.downloads allows them (#1795): a
+// deploy.FlagDownloadsRefusedError, answered 409.
 //
 // The headers go out at once, and the report goes out the moment the
 // deploy has verified. A download's stream may go on after its report:
@@ -396,9 +398,11 @@ func deployError(err error) (int, string) {
 	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanChangedError)),
 		errors.As(err, new(*deploy.ConfirmError)), errors.As(err, new(*deploy.MismatchError)),
 		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.RunAfterError)),
-		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)):
+		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)),
+		errors.As(err, new(*deploy.FlagDownloadsRefusedError)):
 		// Refused before anything was sent (a keyswitch: before the
-		// download, the controller still running).
+		// download, the controller still running; target.logix.downloads
+		// not allowed, #1795).
 		return http.StatusConflict, err.Error()
 	case errors.As(err, &de):
 		var lines []string
@@ -599,6 +603,15 @@ func (p *programPlane) runAfter(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
 	mode, err := p.cfg.RunAfter(ctx, p.requester(r))
+	if fr := new(deploy.FlagDownloadsRefusedError); errors.As(err, &fr) {
+		// target.logix.downloads does not allow it (#1795): nothing sent,
+		// so the offer stands, to take up once the setting allows it.
+		p.mu.Lock()
+		p.runnable = true
+		p.mu.Unlock()
+		writeAny(w, http.StatusConflict, map[string]string{"error": fr.Error(), "mode": mode})
+		return
+	}
 	if p.deployed != nil {
 		p.deployed()
 	}

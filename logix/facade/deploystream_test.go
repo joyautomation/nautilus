@@ -695,3 +695,69 @@ func TestDeployStreamDownloadNamesTheCaller(t *testing.T) {
 		t.Errorf("an unknown token is named %q, want anonymous", f.prog.requester(req).Caller)
 	}
 }
+
+// #1795: a download or a Run from the editor that target.logix.downloads
+// does not allow is a refusal before anything was sent, a conflict, its
+// words (naming the setting) the editor's message; never a 502 that reads
+// as the controller failing.
+func TestEditorDownloadsRefusalIsAConflict(t *testing.T) {
+	refused := &deploy.FlagDownloadsRefusedError{Controller: "DemoLine", CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Editor: true}
+	if code, msg := deployError(refused); code != 409 || msg != refused.Error() || !strings.Contains(msg, "target.logix.downloads: allowed") {
+		t.Errorf("download: %d %q", code, msg)
+	}
+	runRefused := &deploy.FlagDownloadsRefusedError{Controller: "DemoLine", CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Run: true}
+	url := startPlaneWith(t, &ProgramPlane{Source: ladderA,
+		Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) { return &deploy.Report{}, nil },
+		Plan:   testPlan,
+		Download: func(context.Context, string, DownloadOptions, func(string)) (*deploy.Report, error) {
+			return &deploy.Report{Applied: deploy.Download, Verified: true, ModeBefore: "Run", ModeAfter: "Program"}, nil
+		},
+		RunAfter: func(context.Context, Requester) (string, error) { return "Program", runRefused },
+	})
+	postDeploy(t, url, map[string]any{"mode": "download", "source": ladderB, "confirm": "DemoLine", "plan": "0123456789abcdef", "programMode": true})
+	res, err := http.Post(url+"/api/logix/run", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if res.StatusCode != 409 || body["error"] != runRefused.Error() || body["mode"] != "Program" {
+		t.Errorf("run: %d %v", res.StatusCode, body)
+	}
+}
+
+// A Run the setting refuses sent nothing (#1795): the offer stands, so
+// once the manifest allows it the same button goes, and the refusal is
+// not a deploy that may have changed the controller.
+func TestRunRefusedBySettingKeepsTheOffer(t *testing.T) {
+	refuse, runs, deployed := true, 0, 0
+	p := &programPlane{
+		cfg: ProgramPlane{RunAfter: func(context.Context, Requester) (string, error) {
+			if refuse {
+				return "", &deploy.FlagDownloadsRefusedError{Controller: "DemoLine", CommPath: `AB_ETH-1\10.0.0.5\Backplane\0`, Run: true}
+			}
+			runs++
+			return "Run", nil
+		}},
+		auth:          func(*http.Request, string) (int, string) { return 0, "" },
+		deployed:      func() { deployed++ },
+		runnable:      true,
+		runnableUntil: time.Now().Add(time.Minute),
+	}
+	post := func() int {
+		w := httptest.NewRecorder()
+		p.runAfter(w, httptest.NewRequest("POST", "/api/logix/run", strings.NewReader("{}")))
+		return w.Code
+	}
+	if code := post(); code != 409 || deployed != 0 {
+		t.Fatalf("refused run: %d (deployed told %d times)", code, deployed)
+	}
+	refuse = false
+	if code := post(); code != 200 || runs != 1 || deployed != 1 {
+		t.Errorf("the run once allowed: %d (runs %d, deployed %d)", code, runs, deployed)
+	}
+	if code := post(); code != 409 || runs != 1 {
+		t.Errorf("a second run after it went: %d", code)
+	}
+}

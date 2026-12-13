@@ -31,6 +31,16 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   answer) shows that the resets could not be previewed. Needs a naut newer
   than 0.23.
 
+### Changed
+
+- **Breaking:** Download Project to Logix Controller and Put Controller in
+  Run need `target.logix.downloads: allowed` in the project's
+  `nautilus.yaml`, as a download confirmed by flags does (#1795).
+  Without it, the plan says the download would be refused before you type
+  the name, and both are refused with nothing sent; the message names the
+  setting. The naut server decides this, from v0.24: the extension itself
+  did not change.
+
 ### Fixed
 
 - Structured Text highlights `/* ... */` block comments (IEC 61131-3 3rd
