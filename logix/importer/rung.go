@@ -2,6 +2,7 @@ package importer
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -471,14 +472,20 @@ func (rt *routine) boolCond(terms []l5x.Term) (string, bool) {
 func (rt *routine) lower(i int, pr *parsed) {
 	rt.curName = fmt.Sprintf("r%d", pr.rg.Number)
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
+	// The en_ helper rung's conditions ran ahead of this rung.
+	en := termInstrs(rt.enableTerms[i])
+	for _, in := range en {
+		rt.instrIdx[in] = -1
+	}
+	rt.noteElems(rt.enable[i], en)
 	rt.indexInstrs(pr.terms)
-	rt.noteElems(rt.enable[i], termInstrs(rt.enableTerms[i]))
-	all := termInstrs(pr.terms)
+	undo := rt.mark()
 	bodies, err := rt.split(pr.terms, rt.enable[i])
 	if err == nil {
-		err = rt.splitSafe(bodies, all)
+		err = rt.splitSafe(bodies)
 	}
 	if err != nil {
+		undo()
 		rt.skipWhy(pr, err.reason, err.text, pr.rg.Text)
 		return
 	}
@@ -515,11 +522,13 @@ func (rt *routine) lower(i int, pr *parsed) {
 			}
 		}
 		rt.indexInstrs(next.terms)
+		undo := rt.mark()
 		more, err := rt.split(next.terms[1:], bodies[0])
 		if err == nil {
-			err = rt.splitSafe(more, append(append([]*l5x.Instr(nil), all...), termInstrs(next.terms)...))
+			err = rt.splitSafe(more)
 		}
 		if err != nil {
+			undo()
 			rt.skipWhy(next, err.reason, err.text, next.rg.Text)
 			next.drop = true
 			break
@@ -650,6 +659,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 				if err != nil {
 					return nil, err
 				}
+				cur = legInstrs(legs) // the condition legs alone: the output legs are rungs now
 				add(s...)
 				continue
 			}
@@ -699,6 +709,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 			if err != nil {
 				return nil, err
 			}
+			cur = legInstrs(legs) // what stays in the legs: the blocks are rungs now
 			add(s...)
 			continue
 		}
@@ -752,6 +763,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 						return nil, err
 					}
 					rt.markWritten(ote.Args[0])
+					cur = termInstrs(terms[i : i+2]) // the one-shot and the OTE it drives
 					emit(append(parts, "( P "+ref+" )"))
 					return out, nil
 				}
@@ -763,7 +775,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 			emit(append(append([]string(nil), parts...), "( P "+pulse+" )"))
 			// The rungs after read the pulse tag, which only the pulse
 			// rung writes: the edge is taken once.
-			rt.noteElem(pulse, elemSrc{idx: rt.instrIdx[in], pure: true, reads: []string{strings.ToLower(pulse)}})
+			rt.noteElems([]string{pulse}, []*l5x.Instr{rt.synthRead(pulse, in)})
 			rest, err := rt.split(terms[i+1:], []string{pulse})
 			if err != nil {
 				return nil, err
@@ -1743,12 +1755,36 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	return f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")", powerOut, nil
 }
 
+// mark notes what lowering a rung changes beyond its own text, and
+// returns what undoes it for a rung that is then refused: the one-shot
+// tags it declared (and their numbering) and the tags it marked written
+// (an output role). A refused rung is a comment, and its lowering leaves
+// neither behind.
+func (rt *routine) mark() (undo func()) {
+	pulses, n := rt.pulses, len(rt.p.decls)
+	written := maps.Clone(rt.im.written)
+	return func() {
+		decls := rt.p.decls[:n]
+		for _, d := range rt.p.decls[n:] {
+			if d.Comment == pulseComment {
+				delete(rt.p.declIdx, strings.ToLower(d.Section+":"+d.Name))
+				continue
+			}
+			decls = append(decls, d)
+		}
+		rt.p.decls = decls
+		rt.pulses, rt.im.written = pulses, written
+	}
+}
+
+const pulseComment = "one-shot of a rung condition (Logix ONS)"
+
 // pulseTag names the one-shot tag a compound ONS gets, declared as a
 // program-local BOOL.
 func (rt *routine) pulseTag() string {
 	rt.pulses++
 	name := fmt.Sprintf("os_%s_%d", rt.curName, rt.pulses)
-	rt.p.declare(decl{Name: name, Type: "BOOL", Section: "VAR", Comment: "one-shot of a rung condition (Logix ONS)"})
+	rt.p.declare(decl{Name: name, Type: "BOOL", Section: "VAR", Comment: pulseComment})
 	return name
 }
 
@@ -1776,6 +1812,7 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 				if err != nil {
 					return nil, nil, err
 				}
+				rt.noteElems(s, legInstrs(inner))
 				condSoFar = append(condSoFar, s...)
 				continue
 			}
@@ -1791,6 +1828,7 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 				if err != nil {
 					return nil, nil, err
 				}
+				rt.noteElems([]string{text}, []*l5x.Instr{t.Instr})
 				body := append(append(append([]string(nil), prefix...), condSoFar...), text)
 				hoisted = append(hoisted, body)
 				continue
@@ -1809,11 +1847,14 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 					rt.edges["st:"+strings.ToLower(t.Instr.Args[0])] = ""
 				}
 				pulse := rt.pulseTag()
+				rt.noteElems([]string{"( P " + pulse + " )"}, []*l5x.Instr{t.Instr})
 				body := append(append(append([]string(nil), prefix...), condSoFar...), "( P "+pulse+" )")
 				hoisted = append(hoisted, body)
 				rt.synth[strings.ToLower(pulse)] = true
-				kept = []l5x.Term{{Instr: &l5x.Instr{Mnemonic: "XIC", Args: []string{pulse}}}}
+				read := rt.synthRead(pulse, t.Instr)
+				kept = []l5x.Term{{Instr: read}}
 				condSoFar = []string{pulse}
+				rt.noteElems(condSoFar, []*l5x.Instr{read})
 				continue
 			}
 			kept = append(kept, t)
@@ -1823,12 +1864,14 @@ func (rt *routine) hoistBlocks(legs [][]l5x.Term, prefix []string) ([][]l5x.Term
 				if err != nil {
 					return nil, nil, err
 				}
+				rt.noteElems(c, []*l5x.Instr{t.Instr})
 				condSoFar = append(condSoFar, c...)
 			case compareFn[m] != "":
 				c, err := rt.compare(t.Instr)
 				if err != nil {
 					return nil, nil, err
 				}
+				rt.noteElems([]string{c}, []*l5x.Instr{t.Instr})
 				condSoFar = append(condSoFar, c)
 			default:
 				// a data box or anything else passes power; it does not
