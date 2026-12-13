@@ -195,3 +195,20 @@ with parts (a structure, an array, a string, an Add-On Instruction instance
 with local members) the L5K carries what Decorated does not, so it is
 compared exactly. A tag whose value is in L5K on one side only is
 `REFUSED` ("value only in L5K on one side"), not `SAME`.
+
+## A timer's scan state
+
+A `TIMER`'s `EN`, `TT` and `DN` bits, and the internal timing state in
+the rest of its control word (the first word of its L5K data), are not
+compared. They come from the controller's last scans, so the writer can't
+know them, and a download goes through Program mode, where the prescan
+resets a `TON` anyway. `PRE` and `ACC` are still compared, in both
+forms, and so is every other type's status: a `COUNTER`'s `CU`, `CD`,
+`DN`, `OV` and `UN`, or a `DINT[3]` that only looks like a timer.
+
+The mask finds a timer wherever its type says one is: a `TIMER` tag, an
+element of a `TIMER` array, or a member of a UDT (nested UDTs and arrays
+members included). The UDT's definition comes from the same document.
+Where the L5K data isn't the shape that definition gives (a UDT with a
+hidden host or `BIT` member, an Add-On Instruction instance), nothing is
+masked and the comparison is the exact one.
