@@ -22,9 +22,11 @@ import (
 //	(a) an instruction this rung evaluates again only reads (XIC, XIO, a
 //	    compare, LIMIT): nothing that writes or keeps state (a box, a
 //	    one-shot, a timer, a call);
-//	(b) no earlier rung wrote a tag such an instruction reads, matched by
-//	    base tag (T, T.3 and T[i] are T; an alias is its target). One
-//	    write is the same, as sealIns proves: an OTE(X) whose own rung is
+//	(b) no earlier rung wrote a tag such an instruction reads with an
+//	    instruction that came after it in Logix (one that came before it
+//	    Logix read after as well), matched by base tag (T, T.3 and T[i]
+//	    are T; an alias is its target). One write after it is the same,
+//	    as sealIns proves: an OTE(X) whose own rung is
 //	    the shared condition and the coil alone sets X to the condition's
 //	    value P, and a condition that reads X only through XIC of X
 //	    itself is monotone in X, so it reads P again (the seal-in,
@@ -215,6 +217,8 @@ func (rt *routine) splitSafe(bodies [][]string) *refusal {
 						}
 						switch {
 						case again && sealed[w][in]:
+						case again && rt.instrIdx[w] < rt.instrIdx[in]:
+							// Logix read it after this write as well.
 						case again:
 							return refuse("split-prefix", "a %s ahead of the rest of the rung writes %s, which the condition ahead of the mid-rung output reads; Logix read it once, before the write, and the next rung it becomes would read it again, after", w.Mnemonic, r)
 						case rt.instrIdx[w] > rt.instrIdx[in]:

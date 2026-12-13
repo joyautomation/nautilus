@@ -88,6 +88,9 @@ func TestSplitPrefixPureStillSplits(t *testing.T) {
 		// timer after a branch in a leg, that branch
 		"XIC(a)[XIC(b)ONS(s1)TON(t,?,?) ,XIC(Run) ]OTE(x);":        {"os_r0_1 t:TON(", "RUNG r0c\n"},
 		"XIC(a)[[XIC(b) ,XIC(Stop) ]TON(t,?,?) ,XIC(Run) ]OTE(x);": {"[ b | Stop ] t:TON(", "RUNG r0b\n"},
+		// a compare read again after a box ahead of it in Logix wrote
+		// its tag: Logix read it after that write as well
+		"XIC(a)[MOVE(5,m) ,GRT(m,3)TON(t,?,?) ];": {"RUNG r0\n    a [ { m := 5 } | GT(m, 3) ]", "RUNG r0b\n    a GT(m, 3) t:TON("},
 	} {
 		p := mustImport(t, miniL5X(tags, rung))
 		src := string(p.Files["Main.ld"])
