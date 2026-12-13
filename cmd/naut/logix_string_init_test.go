@@ -166,17 +166,20 @@ func TestLogixStringInitRoundTrip(t *testing.T) {
 
 // A string tag's init: in the tag file is text. Anything else YAML reads
 // (a number, a bool, a date, a map) is refused by name: spelled with fmt
-// it would not be the value the tag file shows (007 reads 7).
+// it would not be the value the tag file shows (007 reads 7). The tag
+// file says the tag's type, so an edit to its init: alone is caught.
 func TestLogixStringInitThatIsNotTextIsRefused(t *testing.T) {
 	proj, _ := stringRoundProject(t)
 	tf := filepath.Join(proj, "tags", "logix.yaml")
 	b, _ := os.ReadFile(tf)
-	if !strings.Contains(string(b), `init: "q'$"`) {
-		t.Fatalf("the tag file lacks CtrlQ's init:\n%s", b)
+	// The import says the type (#1877), so a hand edit to the init: alone
+	// keeps a string tag, refused by name, not a number's tag.
+	if !regexp.MustCompile(`name: CtrlQ, role: input, type: STRING, init: "q'\$"`).Match(b) {
+		t.Fatalf("the tag file lacks CtrlQ's type and init:\n%s", b)
 	}
 	for init, kind := range map[string]string{"007": "int", "1.50": "float64", "0x10": "int", "2024-01-01": "time.Time", "{LEN: 1}": "map", "true": "bool"} {
 		t.Run(init, func(t *testing.T) {
-			os.WriteFile(tf, []byte(strings.Replace(string(b), `init: "q'$"`, "type: STRING, init: "+init, 1)), 0o644)
+			os.WriteFile(tf, []byte(strings.Replace(string(b), `init: "q'$"`, "init: "+init, 1)), 0o644)
 			var c int
 			var o string
 			e, _ := captureStderr(t, func() int {

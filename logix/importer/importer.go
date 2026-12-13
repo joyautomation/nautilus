@@ -218,6 +218,13 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		im.records = append(im.records, recordTask{rec, task})
 	}
 	im.decideRecord()
+	if !im.record {
+		for _, rt := range im.records {
+			if rt.unused != nil {
+				rt.unused()
+			}
+		}
+	}
 
 	// Controller tags: the generated tag file, with roles refined by what
 	// the imported logic writes.
@@ -504,11 +511,9 @@ func (im *importer) tagType(t *l5x.Tag, init any) string {
 		if typ == "REAL" {
 			return ""
 		}
-	case string:
-		if typ == "STRING" {
-			return ""
-		}
 	}
+	// A string tag always says its type (#1877): an init: edited by hand
+	// to 007 would otherwise become a number's tag, never refused as text.
 	return typ
 }
 

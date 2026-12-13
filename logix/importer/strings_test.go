@@ -646,3 +646,28 @@ func TestStringValuesTheWriterRefusesAreNoted(t *testing.T) {
 		}
 	}
 }
+
+// A string tag always says its type in the tag file, a STRING too (#1877):
+// left to its init: to imply it, a hand edit to init: 007 would make a
+// number's tag, never refused as text.
+func TestStringTagsAreTyped(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "strings.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(raw), `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">`, `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">
+<Tags>
+<Tag Name="Plain" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="2"><![CDATA['hi']]></Data>
+</Tag>
+<Tag Name="Blank" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write"/>
+</Tags>`, 1)
+	p := mustImport(t, []byte(s))
+	tags := string(p.Files["tags/logix.yaml"])
+	for _, name := range []string{"Plain", "Blank"} {
+		line := regexp.MustCompile(`(?m)^.*name: ` + name + `\b.*$`).FindString(tags)
+		if !strings.Contains(line, "type: STRING") {
+			t.Errorf("tag %s should say type: STRING, line %q:\n%s", name, line, tags)
+		}
+	}
+}
