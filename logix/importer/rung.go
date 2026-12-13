@@ -109,12 +109,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		rt.rungs = append(rt.rungs, pr)
 	}
 	p.total = len(r.Rungs)
-	if sc.named == nil {
-		sc.named = map[string]bool{}
-	}
-	for k := range rt.refs {
-		sc.named[k] = true // a rung names it, whatever it lowers to (#1877)
-	}
+	first := len(p.rungs)
 	rt.prepass()
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
@@ -126,6 +121,7 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		}
 		rt.lower(i, pr)
 	}
+	rt.keptNames(first)
 	p.complete = p.imported == p.total
 	if !p.complete {
 		p.header = append(p.header,
@@ -141,6 +137,38 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	}
 	im.proj.Rungs += p.total
 	im.proj.Imported += p.imported
+}
+
+// keptNames sets the scope's named tags to the operands of the rungs the
+// import kept, whatever they lowered to (a one-shot's storage bit folds
+// into an edge, and no declaration names it): a tag only a refused rung
+// names is not named, so declareUnused carries it (#1877). The lookups
+// the lowering made do not count; a refused rung made some.
+func (rt *routine) keptNames(first int) {
+	n := map[string]int{}
+	for k, c := range rt.refs {
+		n[k] = c
+	}
+	for _, o := range rt.p.rungs[first:] {
+		if o.Skipped == "" {
+			continue
+		}
+		terms, err := l5x.ParseRung(o.Body)
+		if err != nil {
+			continue
+		}
+		walkTerms(terms, func(in *l5x.Instr) {
+			for _, a := range in.Args {
+				n[strings.ToLower(baseOf(a))]--
+			}
+		})
+	}
+	rt.sc.named = map[string]bool{}
+	for k, c := range n {
+		if c > 0 {
+			rt.sc.named[k] = true
+		}
+	}
 }
 
 func baseOf(ref string) string {

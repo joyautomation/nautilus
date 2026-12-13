@@ -356,7 +356,9 @@ type progRecord struct {
 	// unused declares, in a program of one ladder or ST file, the program
 	// tags no rung or statement names, and writes the file again. It runs
 	// only when the project records no programs (im.record): then the tag
-	// file carries them instead (#1877).
+	// file carries them instead (#1877). In a program of another shape
+	// (more than one routine, a dispatcher, an FBD routine) it notes
+	// them by name: declaring them there is not done yet.
 	unused func()
 }
 
@@ -441,6 +443,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		}
 	}
 	var files []progFile
+	var scopes []*scope
 	for _, r := range logic {
 		sc := &scope{owner: prog.Name + "/" + r.Name, local: local, ctrl: im.ctrl, blockOwner: owners, im: im, routine: r}
 		sc.everyScan = task != nil && (task.Type == "CONTINUOUS" || task.Type == "PERIODIC") &&
@@ -450,6 +453,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 			sc.promoted = prog.Name
 			name = l5x.Ident(prog.Name) + "_" + l5x.Ident(r.Name)
 		}
+		scopes = append(scopes, sc)
 		p := &pou{kind: "PROGRAM", name: name}
 		var file, lang string
 		var reasons, kinds []string
@@ -515,6 +519,9 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	}
 	rec.Split = multi || order != nil
 	rec.Files = files
+	if rec.unused == nil && len(logic) > 0 {
+		rec.unused = func() { im.noteUnused(prog, scopes, rec) }
+	}
 	return files, rec
 }
 
@@ -535,6 +542,14 @@ func (im *importer) declareUnused(sc *scope, prog *l5x.Program, p *pou) bool {
 			continue
 		}
 		if _, ok := p.declIdx[strings.ToLower("VAR:"+f.name)]; ok {
+			// Declared already: as itself, or as another tag whose name
+			// spells the same (Exit becomes Exit_, beside a tag Exit_).
+			for _, o := range prog.Tags {
+				if o != t && strings.EqualFold(l5x.Ident(o.Name), f.name) {
+					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no rung names it, and it is not carried: its nautilus name %s is %s's", t.Name, f.name, o.Name))
+					break
+				}
+			}
 			continue
 		}
 		if f.refused != nil {
@@ -548,6 +563,23 @@ func (im *importer) declareUnused(sc *scope, prog *l5x.Program, p *pou) bool {
 		added = true
 	}
 	return added
+}
+
+// noteUnused notes by name each tag of a program declareUnused does not
+// serve (more than one routine, a dispatcher, an FBD routine) that no
+// routine names, nor a file declares: it is not carried, and a
+// write-back leaves it out (#1877).
+func (im *importer) noteUnused(prog *l5x.Program, scopes []*scope, rec *progRecord) {
+	for _, t := range prog.Tags {
+		k := strings.ToLower(t.Name)
+		named := rec.Vars[strings.ToLower(l5x.Ident(t.Name))]
+		for _, sc := range scopes {
+			named = named || sc.named[k]
+		}
+		if !named {
+			im.proj.note(prog.Name, -1, "tag", t.Name+": no routine names it, and it is not carried: only a program of one ladder or ST routine declares such a tag yet")
+		}
+	}
 }
 
 // dispatchPlaces is where a dispatcher draws each routine's JSR, by
