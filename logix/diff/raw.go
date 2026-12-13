@@ -300,6 +300,9 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if (root && a[0] == "Name") || a[0] == "Use" { // Use: Context/Target, a property of the export
 				continue
 			}
+			if root && n.name == "Controller" && a[0] == "DataExchangeId" {
+				continue // judged on its own (ctrlIDKey)
+			}
 			fmt.Fprintf(&b, " %s=%q", a[0], a[1])
 		}
 		b.WriteString(">")
@@ -396,8 +399,20 @@ func inProgramPart(kind, name string) bool {
 	return false
 }
 
+// reProjectSN is the project serial number, pinned: the writer sends none
+// (16#0000_0000), and the controller's is its own.
+var reProjectSN = regexp.MustCompile(`(?i)(\sProjectSN=")[^"]*(")`)
+
+// ctrlIDKey holds, in rawItems.canon, the controller's DataExchangeId: not
+// part of the controller's canonical form, but judged on its own
+// (backstop), since Logix Designer gives a project one when it imports a
+// project that has none. Every other DataExchangeId (an alias tag's, a
+// module's) is compared as it is, value and all.
+const ctrlIDKey = "controller-id -"
+
 func rawOf(xmlSrc []byte) (*rawItems, error) {
-	src := l5x.Normalize(xmlSrc, l5x.NormalizeOptions{PinIDs: true})
+	// DataExchangeIds are not pinned: two of them differ when the GUIDs do.
+	src := reProjectSN.ReplaceAll(l5x.Normalize(xmlSrc, l5x.NormalizeOptions{}), []byte("${1}"+l5x.Pinned+"${2}"))
 	root, err := parseTree(src)
 	if err != nil {
 		return nil, err
@@ -419,6 +434,9 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 		}
 	}
 	put("controller", ctrl.attr("Name"), ctrl, "Tasks", "Programs", "Tags", "DataTypes", "AddOnInstructionDefinitions", "Modules")
+	if id := ctrl.attr("DataExchangeId"); id != "" {
+		r.canon[ctrlIDKey] = id
+	}
 	tags := func(scope string, list *xnode) {
 		if list == nil {
 			return
@@ -602,6 +620,29 @@ func (c *cmp) backstop(up, pr *rawItems) {
 				r.Details = []string{"project side: " + r.Details[0]}
 				c.items[i] = r
 			}
+		}
+	}
+	// The controller's DataExchangeId: the same GUID on both sides, or a
+	// change. One the upload alone has is Logix Designer's own, made when
+	// it imported a project that had none: the same project.
+	uid, uok := up.canon[ctrlIDKey]
+	pid, pok := pr.canon[ctrlIDKey]
+	for i, it := range c.items {
+		if it.Kind != "controller" || it.Verdict == Refused {
+			continue
+		}
+		switch {
+		case uok && pok && uid != pid:
+			c.items[i].Verdict = Changed
+			c.items[i].Details = append(c.items[i].Details, fmt.Sprintf("DataExchangeId: upload %s, project %s", uid, pid))
+		case uok && !pok:
+			if it.Verdict == Same {
+				c.items[i].Verdict = EquivalentText
+			}
+			c.items[i].Details = append(c.items[i].Details, "DataExchangeId only in the upload: Logix Designer gives a project one when it imports a project that has none")
+		case pok && !uok:
+			c.items[i].Verdict = Changed
+			c.items[i].Details = append(c.items[i].Details, "DataExchangeId only in the project: "+pid)
 		}
 	}
 	for i, it := range c.items {
