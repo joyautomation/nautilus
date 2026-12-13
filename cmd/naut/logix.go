@@ -111,25 +111,29 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        risk — this is CI for control code.
   naut logix push <project> <rungs.L5X>
                                        Import rungs into a routine offline.
-  naut logix push --comm-path <path> <rungs.L5X>
+  naut logix push --comm-path <path> --project <dir> <rungs.L5X>
                                        ONLINE EDIT: import rungs into the
                                        program the controller is RUNNING.
                                        Takes no project file — it uploads
                                        what is running, edits that, and with
                                        --finalize sends it back and assembles.
+                                       --project's target.logix names the
+                                       controller and says writes: allowed.
   naut logix download <proj.ACD>   Download a project to a controller.
                                        STOPS it and resets tags; needs --yes --confirm <name>
                                        and --project <dir> whose target.logix names the
                                        controller and says downloads: allowed
                                        (its agent and serial, when set, must match);
                                        records an audit entry in its audit.path.
-  naut logix mode [--yes run|program] (<project-dir> | --comm-path <p>)
+  naut logix mode [--yes run|program] (<project-dir> | --comm-path <p> [--project <dir>])
                                        Read the controller's mode, or
                                        change it (--yes: Program stops the
                                        logic, Run starts it). The project's
                                        target: logix names the controller;
-                                       with its audit.path, a change is
-                                       recorded there (intent, outcome).
+                                       a change needs the project, saying
+                                       writes: allowed; with its audit.path,
+                                       a change is recorded there (intent,
+                                       outcome).
   naut logix drift <repo.L5X>      Does the controller still match the
                                        repo? --comm-path names the controller;
                                        --logic compares logic only, never

@@ -389,6 +389,15 @@ type LogixTarget struct {
 	// be scripted. Allowed never weakens the download's own checks. Read
 	// it with DownloadsAllowed.
 	Downloads string `yaml:"downloads"`
+	// Writes says whether nautilus may change the program or the mode of
+	// this controller while it runs: an online edit (the editor's, `naut
+	// logix deploy --online`, `naut logix push --comm-path`) or a mode
+	// change (`naut logix mode run|program|test`). "allowed", or
+	// "refused", the default. Independent of Downloads: a download, its
+	// Program-mode step and the editor's Run button after it are
+	// Downloads'. Reading the controller needs neither. Read it with
+	// WritesAllowed.
+	Writes string `yaml:"writes"`
 }
 
 // DownloadsAllowed says whether target.logix.downloads lets a download
@@ -402,6 +411,20 @@ func (t *LogixTarget) DownloadsAllowed() (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("target.logix.downloads: %q is neither allowed nor refused (the default)", t.Downloads)
+}
+
+// WritesAllowed says whether target.logix.writes lets nautilus change
+// the program or the mode of the running controller. Only "allowed"
+// does; absent and "refused" do not, and any other value is an error,
+// never allowed.
+func (t *LogixTarget) WritesAllowed() (bool, error) {
+	switch t.Writes {
+	case "allowed":
+		return true, nil
+	case "", "refused":
+		return false, nil
+	}
+	return false, fmt.Errorf("target.logix.writes: %q is neither allowed nor refused (the default)", t.Writes)
 }
 
 // LogixScoped is one target.logix.controller-scoped entry: a program

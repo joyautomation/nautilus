@@ -57,7 +57,7 @@ func TestLogixServePlaneDownloadRewarmsTheSession(t *testing.T) {
 	withCounters(t, f)
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n    downloads: allowed\n")), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n    downloads: allowed\n    writes: allowed\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644); err != nil {
@@ -153,7 +153,7 @@ func TestLogixServePlaneEditWaitsForTheWarmUp(t *testing.T) {
 	defer stop()
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644)
 	p, err := loadLogixProject(dir)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestLogixServePlaneReleasesTheSessionBeforeADownload(t *testing.T) {
 	f.controllerL5X = emptyLine
 	f.mode = "Program" // a plain download to a controller in Run is refused up front (#391)
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644)
 	p, err := loadLogixProject(dir)
 	if err != nil {
@@ -239,7 +239,7 @@ func TestLogixServePlaneReleasesTheSessionBeforeADownload(t *testing.T) {
 		_, _ = plane.Deploy(context.Background(), fillLadder, func(string) {}) // opens a session
 		// The manifest changes after the server started: the download
 		// takes it as it is now.
-		edited := strings.Replace(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n"),
+		edited := strings.Replace(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n"),
 			"{ name: Speed, role: setpoint, type: INT, init: 0 }",
 			`{ name: Speed, role: setpoint, type: INT, init: 0, desc: "conveyor speed setpoint" }`, 1)
 		if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(edited), 0o644); err != nil {
@@ -273,7 +273,7 @@ func TestLogixServePlaneReleaseClosesTheSession(t *testing.T) {
 	defer stop()
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644)
 	p, err := loadLogixProject(dir)
 	if err != nil {
@@ -328,7 +328,7 @@ func TestLogixServePlaneRefusesADownloadInRunUpFront(t *testing.T) {
 	f.controllerL5X = emptyLine
 	f.mode = "Run"
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644)
 	p, err := loadLogixProject(dir)
 	if err != nil {
@@ -367,7 +367,7 @@ func TestLogixServePlaneDownloadClosesTheSessionPastACancelledRequest(t *testing
 	f.controllerL5X = emptyLine
 	f.mode = "Program"
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n")), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Fill.ld"), []byte(fillLadder), 0o644)
 	p, err := loadLogixProject(dir)
 	if err != nil {
@@ -399,7 +399,7 @@ func TestLogixServePlaneEditReadsTheManifestAgain(t *testing.T) {
 	f.controllerL5X = emptyLine
 	dir := t.TempDir()
 	manifest := func(target string) {
-		m := strings.Replace(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n    downloads: allowed\n"),
+		m := strings.Replace(fillManifest(url, "    comm-path: EmulateEthernet\\10.0.0.5\n    downloads: allowed\n    writes: allowed\n"),
 			"  - { name: Start, role: input, init: false }", `  - { name: Start, role: input, type: BOOL, alias: "`+target+`" }`, 1)
 		if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 			t.Fatal(err)

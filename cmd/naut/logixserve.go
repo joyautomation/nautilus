@@ -374,6 +374,26 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			if fresh.target.CommPath == "" {
 				fresh.target.CommPath = p.target.CommPath
 			}
+			// An online edit changes the program the controller runs: only
+			// where target.logix.writes, read again here, allows it, through
+			// the logixd the manifest names. Refused before the controller is
+			// read, and journalled when the manifest sets audit.path. A
+			// session held from before the setting changed is let go: its
+			// close goes offline and releases the project, and sends no edit
+			// (every edit was finalized when it was made).
+			if gate := fresh.writeTarget().gate("", client.BaseURL, true, ""); gate != nil {
+				journalWriteRefusal(fresh.writeTarget(), "naut logix serve (editor online edit)", actionLogixEdit, audit.SourceIDE,
+					map[string]any{"commPath": fresh.target.CommPath, "agent": agentURL(client.BaseURL)}, gate.Error(), client.Token, os.Getenv("NAUTILUS_TOKEN"))
+				dopts.Writes = deploy.WritesRefused
+				if sess != nil {
+					logf("closing the online session: target.logix.writes does not allow an online edit now")
+					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					_ = sess.Close(cctx)
+					ccancel()
+					sess = nil
+				}
+				return &deploy.Report{}, gate
+			}
 			if followManifest(&dopts, &signalAt, fresh) && sess != nil {
 				logf("nautilus.yaml changed: opening the online session again with it")
 				cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -547,7 +567,9 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			mu.Lock()
 			defer mu.Unlock()
 			defer attach(progress)()
-			if sess != nil {
+			// Nobody asked for an edit: where target.logix.writes does not
+			// allow one, no session is opened, and nothing is said.
+			if sess != nil || dopts.Writes != deploy.WritesAllowed {
 				return
 			}
 			logf("opening the online session for the next edit")
@@ -621,7 +643,7 @@ func exitOf(err error) int {
 // before each edit's import, and reads the controller again when they
 // moved (#1757); without a host, every edit reads it again first.
 func sessionOptions(client *logixd.Client, p *logixProject, logf func(string, ...any)) deploy.Options {
-	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Log: logf, ChangeSignal: sessionSignal(p)}
+	return deploy.Options{Client: client, Target: p.target, Mode: deploy.Online, Writes: writesOf(p.writes), Log: logf, ChangeSignal: sessionSignal(p)}
 }
 
 // sessionSignal is the online session's change signal for a project:
@@ -629,14 +651,15 @@ func sessionOptions(client *logixd.Client, p *logixProject, logf func(string, ..
 var sessionSignal = logixChangeSignal
 
 // followManifest brings the session's options up to the manifest as it
-// is now (fresh): its target (#1700) and the change signal at its
-// target.logix.host, read at *at (#1757). True when either changed: a
-// held session was opened with the old ones and must be opened again.
+// is now (fresh): its target (#1700), the change signal at its
+// target.logix.host, read at *at (#1757), and what target.logix.writes
+// allows. True when any changed: a held session was opened with the old
+// ones and must be opened again.
 func followManifest(o *deploy.Options, at *string, fresh *logixProject) bool {
-	if reflect.DeepEqual(fresh.target, o.Target) && signalHost(fresh) == *at {
+	if reflect.DeepEqual(fresh.target, o.Target) && signalHost(fresh) == *at && o.Writes == writesOf(fresh.writes) {
 		return false
 	}
-	o.Target = fresh.target
+	o.Target, o.Writes = fresh.target, writesOf(fresh.writes)
 	o.ChangeSignal, *at = sessionSignal(fresh), signalHost(fresh)
 	return true
 }

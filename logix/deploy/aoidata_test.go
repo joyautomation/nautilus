@@ -177,7 +177,7 @@ func TestOnlineEditRefusesTagData(t *testing.T) {
 	}
 
 	f, c := newFakeAgent(t, same)
-	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var de *OnlineDataError
 	if !errors.As(err, &de) || strings.Join(de.Tags, ",") != "StopPB" {
 		t.Errorf("Run online: err = %v, want an OnlineDataError naming StopPB", err)
@@ -187,7 +187,7 @@ func TestOnlineEditRefusesTagData(t *testing.T) {
 	}
 
 	f, c = newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ END_LD`, 1)
 	}
 
 	f, c := newFakeAgent(t, same)
-	rep, err := Run(context.Background(), edited, Options{Client: c, Target: tgt, Mode: Online})
+	rep, err := Run(context.Background(), edited, Options{Client: c, Target: tgt, Mode: Online, Writes: WritesAllowed})
 	var nd *NeedsDownloadError
 	if !errors.As(err, &nd) || !rep.TagsChanged || !strings.Contains(strings.Join(rep.Diffs, "\n"), "m103") {
 		t.Errorf("Run online: err = %v, diffs %v, want NeedsDownloadError naming m103", err, rep.Diffs)
@@ -236,7 +236,7 @@ END_LD`, 1)
 	}
 
 	f, c = newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestSessionEditDataDroppedIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

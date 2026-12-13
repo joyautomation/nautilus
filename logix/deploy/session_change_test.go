@@ -116,7 +116,7 @@ func TestSessionNeverEditsOnAStaleTagList(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, c := newFakeAgent(t, controllerOf(t, tc.atOpen))
-			s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+			s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +148,7 @@ func TestSessionNeverEditsOnAStaleTagList(t *testing.T) {
 func TestSessionChangedElsewhereSamePlanGoes(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestSessionChangedElsewhereSamePlanGoes(t *testing.T) {
 func TestSessionChangedElsewherePlanDiffersIsRefused(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestSessionChangedElsewherePlanDiffersIsRefused(t *testing.T) {
 func TestSessionCountersUnreadableRefuses(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestSessionCountersUnreadableRefuses(t *testing.T) {
 func TestSessionChangedTwiceIsRefused(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestSessionRebasesOnlyOnItsOwnEdit(t *testing.T) {
 	for _, elsewhere := range []bool{false, true} {
 		src := demoSource(t)
 		f, c := newFakeAgent(t, controllerOf(t, src))
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +301,7 @@ func TestSessionWithoutCountersReadsEveryEdit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, c := newFakeAgent(t, controllerOf(t, demoWith(t, "BOOL", "")))
 			var lines []string
-			s, err := Connect(context.Background(), tc.opts(f, Options{Client: c, Target: target(), Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }}))
+			s, err := connect(context.Background(), tc.opts(f, Options{Client: c, Target: target(), Log: func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -367,7 +367,7 @@ func TestSessionFBDNeverEditsOnAStaleTagList(t *testing.T) {
 	}
 	withExtra := bytes.Replace(running, []byte(stop), []byte(stop+"\n"+strings.ReplaceAll(stop, `"Stop"`, `"Extra"`)), 1)
 	f, c := newFakeAgent(t, withExtra)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestSessionSameRoutineEditedElsewhereIsRefused(t *testing.T) {
 		f, c := newFakeAgent(t, write(src))
 		tgt := target()
 		tgt.Language = "st"
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: tgt}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -421,7 +421,7 @@ func TestSessionSameRoutineEditedElsewhereIsRefused(t *testing.T) {
 	t.Run("ladder tail rung", func(t *testing.T) {
 		src := demoSource(t)
 		f, c := newFakeAgent(t, controllerOf(t, src))
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +440,7 @@ func TestSessionSameRoutineEditedElsewhereIsRefused(t *testing.T) {
 // staged is seen there, and nothing is sent.
 func TestSessionChangeDuringTheEditIsSeen(t *testing.T) {
 	f, c := newFakeAgent(t, controllerOf(t, demoWith(t, "BOOL", "StartPB ( Extra )")))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestSessionChangeDuringTheEditIsSeen(t *testing.T) {
 func TestSessionCountersLostOnTheReadAgainRefuses(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestSessionSameIsCheckedAgainstTheCounters(t *testing.T) {
 	src := demoSource(t)
 	for _, changed := range []bool{false, true} {
 		f, c := newFakeAgent(t, controllerOf(t, src))
-		s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+		s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -522,7 +522,7 @@ func TestSessionSameIsCheckedAgainstTheCounters(t *testing.T) {
 // counters too.
 func TestSessionFBDSameIsCheckedAgainstTheCounters(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestSessionFBDSameIsCheckedAgainstTheCounters(t *testing.T) {
 // the controller again.
 func TestSessionFBDRefusedButTakenReadsAgain(t *testing.T) {
 	f, c := newFakeAgent(t, fbdRunning(t, fbdSrc))
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: fbdTarget()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,7 @@ func TestSessionFBDRefusedButTakenReadsAgain(t *testing.T) {
 func TestSessionFreshShortcutIsOneShot(t *testing.T) {
 	src := demoSource(t)
 	f, c := newFakeAgent(t, controllerOf(t, src))
-	s, err := Connect(context.Background(), Options{Client: c, Target: target()})
+	s, err := connect(context.Background(), Options{Client: c, Target: target()})
 	if err != nil {
 		t.Fatal(err)
 	}

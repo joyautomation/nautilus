@@ -116,6 +116,7 @@ logix/time
 logix/type
 logix/var-section
 logix/verbatim-rung
+logix/writes
 manifest/first-task-name
 manifest/load
 mimics/error

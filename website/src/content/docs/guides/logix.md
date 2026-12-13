@@ -492,10 +492,14 @@ assembled or cancelled, and the Logix Designer SDK can do neither, so only
 Studio 5000 or a download (which stops the controller) gets the program
 back.
 
-An online edit takes **no project file**:
+An online edit takes **no project file**, but it does take a project
+directory (`--project`) whose `nautilus.yaml` names the controller and
+says `target.logix.writes: allowed`: an online edit changes what a
+running controller does, so it goes only where a reviewed file allows it
+([Writes to a running controller](/guides/logix-authoring/#writes-to-a-running-controller)).
 
 ```sh
-naut logix push --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' \
+naut logix push --comm-path 'AB_ETH-1\10.0.0.5\Backplane\0' --project ./line \
   --program MainProgram --routine MainRoutine --at 1 --replace 1 \
   --finalize rungs.L5X
 ```

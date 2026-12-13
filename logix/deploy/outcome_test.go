@@ -161,7 +161,7 @@ func TestOnlineEditFinishesWhenTheCallerGoesAway(t *testing.T) {
 	defer cancel()
 	hangUpAt(f, "/import-rungs", cancel)
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-	rep, err := Run(ctx, edited, Options{Client: c, Target: target(), Mode: Online})
+	rep, err := Run(ctx, edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	if err != nil || rep.Applied != Online || !rep.Verified || rep.ModeAfter != "Run" {
 		t.Fatalf("an online edit the caller left mid-import: err=%v report=%+v", err, rep)
 	}
@@ -173,7 +173,7 @@ func TestSessionEditFinishesWhenTheCallerGoesAway(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestSessionEditStopsWhenCancelledBeforeTheImport(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestSessionEditInDoubtReadsTheControllerBeforeTheNextEdit(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestOnlineEditImportPastTheDeadlineIsInDoubt(t *testing.T) {
 	defer cancel()
 	holdPast(t, f, "/import-rungs")
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-	_, err := Run(ctx, edited, Options{Client: c, Target: target(), Mode: Online})
+	_, err := Run(ctx, edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var ou *OutcomeUnknownError
 	if !errors.As(err, &ou) || ou.Step != "online rung import" {
 		t.Fatalf("err = %v; want OUTCOME UNKNOWN at the import", err)
@@ -275,7 +275,7 @@ func TestSessionImportPastTheDeadlineIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestSessionImportRefusedIsNotInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestSessionImportFatalAnswerIsInDoubt(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestOnlineEditFatalImportAnswerIsInDoubt(t *testing.T) {
 	f, c := newFakeAgent(t, same)
 	f.importFails = "fatal"
 	edited := strings.Replace(src, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
-	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online})
+	_, err := Run(context.Background(), edited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 	var ou *OutcomeUnknownError
 	if !errors.As(err, &ou) {
 		t.Fatalf("err = %v; want OUTCOME UNKNOWN", err)
@@ -382,7 +382,7 @@ func TestSessionImportRefusedReadsTheRoutineBack(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestModeUnreadAfterTheWriteWarns(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestSessionEditReopensAReapedSession(t *testing.T) {
 			src := demoSource(t)
 			same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 			f, c := newFakeAgent(t, same)
-			s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+			s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -476,7 +476,7 @@ func TestSessionEditReapedTwiceDoesNotLoop(t *testing.T) {
 	src := demoSource(t)
 	same, _, _ := writer.Write(src, writer.Options{Controller: "DemoLine"})
 	f, c := newFakeAgent(t, same)
-	s, err := Connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
+	s, err := connect(context.Background(), f.checked(Options{Client: c, Target: target()}))
 	if err != nil {
 		t.Fatal(err)
 	}

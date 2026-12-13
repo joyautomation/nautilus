@@ -143,6 +143,14 @@ type Options struct {
 	// editor, whose target allows downloads; TypedRefused: one whose
 	// target does not (#1795), refused. The zero value (Unconfirmed) refuses a download: every caller says which.
 	ByFlags FlagDownloads
+	// Writes says what target.logix.writes allows: an online edit (Mode
+	// Online, and every session Connect opens) goes only with
+	// WritesAllowed. WritesRefused refuses it, nothing sent
+	// (WritesRefusedError); the zero value, WritesUnset, refuses it too
+	// (WritesUnsetError): a caller that does not say is a bug, never an
+	// edit. The caller gates first, with its own words and journal; this
+	// is the backstop. A download and a build ignore it.
+	Writes Writes
 	// Plan is the token of the plan the person reviewed, "" for none: a
 	// download whose plan no longer matches the controller is refused.
 	Plan string
@@ -466,6 +474,13 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	if o.Client == nil {
 		return done(errors.New("deploy: no logixd client"))
+	}
+	// An online edit, of any language, only where target.logix.writes
+	// allows it: before the controller is read, nothing sent.
+	if o.Mode == Online {
+		if err := o.writesGate(); err != nil {
+			return done(err)
+		}
 	}
 	t := o.Target
 	major, minor, _ := strings.Cut(t.Revision, ".")

@@ -117,7 +117,7 @@ func TestSessionOnARoutedPathUsesTheCounters(t *testing.T) {
 			o := f.checked(Options{Client: c, Target: target()})
 			f.identity, f.route.id = en2t, sc.id
 			o.Target.CommPath = bridgePath
-			s, err := Connect(context.Background(), o)
+			s, err := connect(context.Background(), o)
 			if err != nil {
 				t.Fatal(err)
 			}

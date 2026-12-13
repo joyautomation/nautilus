@@ -23,7 +23,7 @@ func TestLogixDeployRefusals(t *testing.T) {
 		{"no target", []string{t.TempDir()}, 2, "no nautilus.yaml"},
 	}
 	noPath := writeFiles(t, map[string]string{
-		"nautilus.yaml":  "name: x\ntasks:\n  - program: MainProgram.ld\ntarget:\n  logix:\n    controller: X\n",
+		"nautilus.yaml":  "name: x\ntasks:\n  - program: MainProgram.ld\ntarget:\n  logix:\n    controller: X\n    writes: allowed\n",
 		"MainProgram.ld": cleanLadder,
 	})
 	cases = append(cases, struct {
@@ -157,7 +157,7 @@ func TestLogixDeployNeedsDownloadWayOut(t *testing.T) {
 			f.controllerL5X = uploadedL5X
 			dir := writeFiles(t, map[string]string{
 				"nautilus.yaml": "name: line\ntasks:\n  - program: " + c.file + "\n    scan: 100ms\ntarget:\n  logix:\n    controller: Line\n    agent: " + url +
-					"\n    comm-path: AB_ETH-1\\192.0.2.10\n    program: Fill\n    routine: Main\n",
+					"\n    comm-path: AB_ETH-1\\192.0.2.10\n    program: Fill\n    routine: Main\n    writes: allowed\n",
 				c.file: c.src,
 			})
 			var code int

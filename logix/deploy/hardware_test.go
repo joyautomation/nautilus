@@ -112,7 +112,7 @@ func TestHardwareDownloadKeepsValuesUnlessReset(t *testing.T) {
 	if edited == src {
 		t.Fatal("the edit changed nothing")
 	}
-	rep, err := Run(ctx, edited, Options{Client: c, Target: tgt, Mode: Online})
+	rep, err := Run(ctx, edited, Options{Client: c, Target: tgt, Mode: Online, Writes: WritesAllowed})
 	if err != nil {
 		t.Fatalf("online edit: %v", err)
 	}

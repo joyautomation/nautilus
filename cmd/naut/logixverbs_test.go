@@ -287,7 +287,7 @@ func TestLogixModeReadsAndChangesTheMode(t *testing.T) {
 		f.mode = "Run"
 		var code int
 		out := captureStdout(t, func() int {
-			code = runLogixMode([]string{"--agent", url, "--comm-path", path, "--yes", "program"})
+			code = runLogixMode([]string{"--agent", url, "--comm-path", path, "--project", writesProject(t, path, "allowed", ""), "--yes", "program"})
 			return code
 		})
 		if code != 0 || !strings.Contains(out, path+": Run → Program") {

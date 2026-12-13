@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/logixd"
 )
 
 // A download confirmed by flags (`naut logix deploy --download --yes
@@ -42,11 +42,18 @@ import (
 // (#1795), logix.mode / logix.mode.resolved for a mode change, when the
 // manifest sets audit.path; without one they record nothing and go as
 // before.
+//
+// A write target.logix.writes refuses (an online edit: logix.edit; a
+// mode change: logix.mode) leaves one entry, result refused, nothing
+// sent, when the manifest sets audit.path (logixwrites.go).
 const (
 	actionLogixDownload         = "logix.download"
 	actionLogixDownloadResolved = "logix.download.resolved"
 	actionLogixMode             = "logix.mode"
 	actionLogixModeResolved     = "logix.mode.resolved"
+	// actionLogixEdit is an online edit target.logix.writes refused
+	// (result refused, nothing sent).
+	actionLogixEdit = "logix.edit"
 
 	outcomeVerified     = "verified"
 	outcomeNotVerified  = "downloaded, not verified"
@@ -245,16 +252,9 @@ func capText(s string, n int) string {
 }
 
 // agentURL is a logixd URL fit for the journal: any user information
-// (a token someone put in the URL) is dropped.
-func agentURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "(unparsable)"
-	}
-	u.User = nil
-	u.RawQuery, u.Fragment = "", ""
-	return u.String()
-}
+// (a token someone put in the URL), query or fragment is dropped, with
+// or without a scheme (logixd.BareURL).
+func agentURL(raw string) string { return logixd.BareURL(raw) }
 
 // set adds fields every later entry carries. Nil-safe.
 func (a *downloadAudit) set(kv map[string]any) {

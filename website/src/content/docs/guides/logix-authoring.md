@@ -698,6 +698,7 @@ naut check                    # the target's rules, plus everything else
 naut test                     # scenarios on the nautilus runtime, virtual time
 naut logix deploy             # write, import and build through logixd
 naut logix deploy --online    # ...and online-edit the running program
+                              #    (needs target.logix.writes: allowed)
 naut logix deploy --download  # ...the download's plan: nothing sent
 naut logix deploy --download --yes --program-mode --confirm <controller> --plan <token>
                               # ...and download it: stops the controller
@@ -929,10 +930,11 @@ As for a download confirmed by flags, the setting covers the controller
 behind the manifest's logixd only. When `target.logix.agent` is set, a
 `naut logix serve` started with an `--agent` or `$NAUTILUS_LOGIXD_URL`
 naming another logixd is refused too.
-It is stricter than `naut logix mode --yes run`, which needs no setting.
+`naut logix mode --yes run` reads `target.logix.writes` instead
+([below](#writes-to-a-running-controller)).
 Serve reads `nautilus.yaml` again for every request, so a change to the
-setting takes effect without restarting it. Online edits do not read the
-setting.
+setting takes effect without restarting it. Online edits read
+`target.logix.writes`, not this setting.
 
 A download from the editor still leaves the same pair of entries when the
 manifest sets `audit.path` (new in v0.24): without one it records nothing
@@ -1035,6 +1037,66 @@ Every path ends by uploading the controller's program again and comparing
 its logic with what was sent (`naut logix drift --logic`). `--keep DIR`
 keeps the generated L5X, the built ACD and the before/after uploads.
 
+### Writes to a running controller
+
+An online edit and a mode change act on a controller that is running.
+They go only to a controller whose project says so:
+
+```yaml
+target:
+  logix:
+    controller: DemoLine
+    comm-path: AB_ETH-1\10.0.0.5\Backplane\0
+    writes: allowed             # default: refused
+```
+
+The setting covers:
+
+- the editor's online edit (`naut logix serve --project`, a save while
+  online), and `naut logix deploy --online`;
+- `naut logix push --comm-path ... --project <dir>`, with `--finalize` or
+  without: an online push needs `--project`, whose manifest names the
+  controller;
+- `naut logix mode --yes run|program|test`, which needs the project:
+  `naut logix mode --yes run <project-dir>`, or `--comm-path <path>
+  --project <dir>`.
+
+It is independent of `target.logix.downloads`: a download, its
+Program-mode step and the editor's Run button after it are that
+setting's. Reading the controller (its mode, `drift`, `upload`, the
+editor's online view) needs neither.
+
+Without it (or with `writes: refused`), the write is refused before
+anything is asked of the controller, with exit status 4 (409 in the
+editor):
+
+```text
+refusing an online edit of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0: target.logix.writes is not allowed (the default is refused); nothing sent. To let nautilus change the program this controller runs, set target.logix.writes: allowed in the project's nautilus.yaml
+```
+
+As for downloads, the setting covers the controller the manifest names:
+a `--comm-path` that is not `target.logix.comm-path` is refused, and when
+the manifest sets `target.logix.agent`, so is an `--agent` (or
+`$NAUTILUS_LOGIXD_URL`, or `naut logix serve --agent`) naming another
+logixd. When the manifest sets `audit.path`, each refusal leaves one entry
+there, result `refused`: action `logix.edit` for an online edit,
+`logix.mode` for a mode change. `naut logix deploy` with no flag ends with
+a line saying whether `--online` would go:
+`online edits: refused (target.logix.writes)`.
+
+The editor reads the setting again at each save. With it refused, serve
+opens no online session ahead of an edit; a session it holds from before
+the setting changed is closed at the next save (it goes offline and
+releases the project: every edit was finalized when it was made, so
+nothing is sent).
+
+**Breaking (#1795, v0.24):** online edits from the editor and from `naut
+logix deploy --online`, `naut logix push --comm-path` and `naut logix
+mode` changes are refused until the project says
+`target.logix.writes: allowed`; `push` and `mode` need the project to
+name the controller. The shortest working form for a mode change is
+`naut logix mode --yes run <project-dir>`.
+
 ### What a download does with tag values
 
 A download replaces the controller's whole project, its tag data with it.
@@ -1076,8 +1138,10 @@ command that fails before the intent (the agent cannot be reached, say)
 leaves one `logix.mode` entry, result `refused`. A journal it cannot write
 refuses the change, nothing sent. A relative `audit.path` is the working
 directory's, not the project directory's, as for `naut run`. Without
-`audit.path`, or with `--comm-path`, nothing is recorded. Reading the mode
-records nothing. `naut logix write program.ld` writes the L5X without
+`audit.path` nothing is recorded. Reading the mode records nothing, and
+needs no project: `--comm-path` alone reads it. A change needs the project
+and `target.logix.writes: allowed`
+([below](#writes-to-a-running-controller)). `naut logix write program.ld` writes the L5X without
 logixd, for inspection: for a project's task program it is what deploy
 would send, and its flags override the manifest.
 

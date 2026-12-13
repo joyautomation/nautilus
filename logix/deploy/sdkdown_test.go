@@ -42,7 +42,7 @@ func onlineImportPaths(t *testing.T) map[string]func(c *logixd.Client) error {
 	ldEdited := strings.Replace(ld, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
 	fbdEdited := strings.Replace(fbdSrc, "Dly(IN := Start)", "Dly(IN := Stop)", 1)
 	session := func(c *logixd.Client, tg Target, src string) error {
-		s, err := Connect(context.Background(), Options{Client: c, Target: tg})
+		s, err := connect(context.Background(), Options{Client: c, Target: tg})
 		if err != nil {
 			return fmt.Errorf("connect: %w", err)
 		}
@@ -52,11 +52,11 @@ func onlineImportPaths(t *testing.T) map[string]func(c *logixd.Client) error {
 	}
 	return map[string]func(c *logixd.Client) error{
 		"deploy --online, ladder": func(c *logixd.Client) error {
-			_, err := Run(context.Background(), ldEdited, Options{Client: c, Target: target(), Mode: Online})
+			_, err := Run(context.Background(), ldEdited, Options{Client: c, Target: target(), Mode: Online, Writes: WritesAllowed})
 			return err
 		},
 		"deploy --online, fbd": func(c *logixd.Client) error {
-			_, err := Run(context.Background(), fbdEdited, Options{Client: c, Target: fbdTarget(), Mode: Online})
+			_, err := Run(context.Background(), fbdEdited, Options{Client: c, Target: fbdTarget(), Mode: Online, Writes: WritesAllowed})
 			return err
 		},
 		"session, ladder": func(c *logixd.Client) error { return session(c, target(), ldEdited) },
