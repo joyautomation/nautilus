@@ -167,12 +167,64 @@ func redundantL5K(parent, k *xnode) bool {
 	}
 	for _, o := range parent.kids {
 		if o.name == "Data" && o.attr("Format") == "Decorated" {
+			if boolBackingL5K(parent, k, o) {
+				return true
+			}
 			dv := o.kids
 			return len(dv) == 1 && dv[0].name == "DataValue" && len(dv[0].kids) == 0 &&
 				strings.EqualFold(dv[0].attr("DataType"), parent.attr("DataType"))
 		}
 	}
 	return false
+}
+
+// boolBackingBits is, for the FBD backing types whose L5K Studio derives from
+// the Decorated members, the members in L5K bit order: the first word holds
+// the inputs (EnableIn bit 0), the second the outputs (EnableOut bit 0). The
+// third element is a constant. Measured on Echo (5580 38.11, 2026-12-13) by
+// importing Decorated-only tags with one member set at a time and exporting
+// them again. FBD_BOOLEAN_OR was not measured and is not here.
+var boolBackingBits = map[string][2][]string{
+	"FBD_BOOLEAN_XOR": {{"EnableIn", "In1", "In2"}, {"EnableOut", "Out"}},
+	"FBD_BOOLEAN_NOT": {{"EnableIn", "In"}, {"EnableOut", "Out"}},
+	"FBD_BOOLEAN_AND": {{"EnableIn", "In1", "In2", "In3", "In4", "In5", "In6", "In7", "In8"}, {"EnableOut", "Out"}},
+	"FBD_ONESHOT":     {{"EnableIn", "InputBit"}, {"EnableOut", "OutputBit"}},
+}
+
+// boolBackingL5K: the L5K of an FBD boolean backing tag is only its
+// Decorated members packed into two words, so when it says exactly what the
+// members say it is the same data in another spelling. Anything else (an
+// unlisted type, a member missing or not 0/1, an L5K that disagrees) is not
+// redundant and is compared as before.
+func boolBackingL5K(tag, l5k, dec *xnode) bool {
+	bits, ok := boolBackingBits[strings.ToUpper(tag.attr("DataType"))]
+	if !ok || len(dec.kids) != 1 || dec.kids[0].name != "Structure" ||
+		!strings.EqualFold(dec.kids[0].attr("DataType"), tag.attr("DataType")) {
+		return false
+	}
+	vals := map[string]string{}
+	for _, m := range dec.kids[0].kids {
+		if m.name != "DataValueMember" || len(m.kids) > 0 || !strings.EqualFold(m.attr("DataType"), "BOOL") {
+			return false
+		}
+		vals[m.attr("Name")] = m.attr("Value")
+	}
+	if len(vals) != len(bits[0])+len(bits[1]) || len(dec.kids[0].kids) != len(vals) {
+		return false
+	}
+	var words [2]int
+	for w := 0; w < 2; w++ {
+		for i, name := range bits[w] {
+			switch vals[name] {
+			case "1":
+				words[w] |= 1 << i
+			case "0":
+			default:
+				return false
+			}
+		}
+	}
+	return strings.Join(strings.Fields(l5k.text), "") == fmt.Sprintf("[%d,%d,5.60519386e-045]", words[0], words[1])
 }
 
 // keptL5K says whether a tag-like node keeps L5K data in its canonical form.
