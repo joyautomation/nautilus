@@ -568,6 +568,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 		clocks: map[string]bool{}, clockUsed: map[string]bool{}}
 	lw.loadTypes()
 	lw.src = src
+	lw.headerStrings(src)
 	for _, v := range m.Vars {
 		if v.POU != "" {
 			continue // a block's own; lowered with the block (aoi.go)
@@ -610,6 +611,21 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.programTagsBack()
 	lw.side()
 	return lw
+}
+
+// headerStrings refuses what the ST lexer cannot read in a ladder file:
+// a string literal left open (`'abc$'`, the $' an escaped quote), an
+// escape IEC has not got, a comment never closed. The ladder's
+// declaration scanner is forgiving, for editors: it drops such a
+// declaration, and the writer would give the controller a program with
+// the tag missing and no word said (#1879). naut check reads the file
+// through the same lexer; a well-formed ladder file lexes clean, rungs
+// and all.
+func (lw *lowered) headerStrings(src string) {
+	_, errs := st.LexErrors(src)
+	for _, e := range errs {
+		lw.diag(ruleInit, e.Pos.Line, "", "line %d:%d: %s; the declaration is not read, so nothing is written", e.Pos.Line, e.Pos.Col, e.Msg)
+	}
 }
 
 func (lw *lowered) diag(rule string, line int, rung, format string, a ...any) {

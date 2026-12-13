@@ -251,3 +251,33 @@ func TestStringInitFromST(t *testing.T) {
 		t.Errorf("manifest ' ': tag CtrlS data:\n%s", got)
 	}
 }
+
+// A string literal left open in a ladder program's declarations (`$'` is
+// an escaped quote) is refused by name, not dropped with its tag (#1879).
+func TestUnterminatedStringInADeclarationIsRefused(t *testing.T) {
+	src := "PROGRAM P\nVAR\n  v : STRING := 'abc$';\n  r : BOOL;\nEND_VAR\nLD\n  RUNG r1\n    r ( r )\nEND_LD\nEND_PROGRAM\n"
+	out, diags, err := Write(src, Options{Controller: "C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != nil || len(diags) != 1 || diags[0].Line != 3 || !strings.Contains(diags[0].Message, "line 3:17: unterminated string") {
+		t.Fatalf("want one refusal of line 3's string, got %v", diags)
+	}
+	// An unknown escape too.
+	_, diags, _ = Write(strings.Replace(src, "'abc$'", "'a$Qb'", 1), Options{Controller: "C"})
+	if len(diags) != 1 || diags[0].Line != 3 {
+		t.Fatalf("want one refusal of line 3's $Q, got %v", diags)
+	}
+	// A comment never closed swallows the declarations after it.
+	open := strings.Replace(strings.Replace(src, "'abc$'", "'abc'", 1), "  r : BOOL;", "  r : BOOL; (* spare", 1)
+	_, diags, _ = Write(open, Options{Controller: "C"})
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "line 4:13: unterminated block comment") {
+		t.Fatalf("want a refusal of line 4's open comment, got %v", diags)
+	}
+	// Strings in a rung, a comment or a closed init are no business of it.
+	ok := strings.Replace(src, "'abc$'", "'it$'s'", 1)
+	ok = strings.Replace(ok, "  r : BOOL;", "  r : BOOL; (* don't *)", 1)
+	if _, diags, err := Write(ok, Options{Controller: "C"}); err != nil || len(diags) != 0 {
+		t.Fatalf("a well-formed program: %v %v", err, diags)
+	}
+}
