@@ -104,6 +104,8 @@ logix/pair-state
 logix/pragma
 logix/pragma
 logix/preset
+logix/program-tag
+logix/programs
 logix/reset
 logix/restart
 logix/st

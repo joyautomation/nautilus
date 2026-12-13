@@ -175,14 +175,36 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 		return nil, fmt.Errorf("%s declares no target: logix section", filepath.Join(dir, project.ManifestName))
 	}
 	tgt := m.Target.Logix
+	if onlyOne && len(tgt.Programs) > 0 {
+		// Written as one task's program, the record's program would lose its
+		// main routine and its other routines: refused until the writer
+		// gives the program back whole.
+		return nil, fmt.Errorf("%s: target.logix.programs records a Logix program of several routines, which naut logix write and deploy do not give back yet (naut logix diff compares it)", project.ManifestName)
+	}
 	if onlyOne && len(m.Tasks) != 1 {
 		return nil, fmt.Errorf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
+	}
+	if probs := logixRecordProblems(dir, m); len(probs) > 0 {
+		return nil, &projectError{fmt.Errorf("%s: %s", filepath.Join(dir, project.ManifestName), probs[0])}
 	}
 	if idx < 0 || idx >= len(m.Tasks) {
 		return nil, fmt.Errorf("%s declares no task %d", project.ManifestName, idx+1)
 	}
 	task := m.Tasks[idx]
-	progPath := filepath.Join(dir, filepath.FromSlash(task.Program))
+	return loadLogixProjectFile(dir, m, task.Program, task.Scan)
+}
+
+// loadLogixProjectFile is the Logix project for one program file of the
+// manifest, scheduled at scan. A file target.logix.programs names is
+// written under its Logix program and routine names. The caller has
+// checked the record (logixRecordProblems).
+func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan project.Duration) (*logixProject, error) {
+	tgt := m.Target.Logix
+	program, routine := tgt.Program, tgt.Routine
+	if rp, rr := tgt.ProgramOf(file); rp != nil {
+		program, routine = rp.Name, rr.Name
+	}
+	progPath := filepath.Join(dir, filepath.FromSlash(file))
 	if writer.Language(progPath) == "" {
 		return nil, fmt.Errorf("%s: only ladder (.ld), structured text (.st) and FBD (.fbd) programs are in the Logix subset", progPath)
 	}
@@ -241,7 +263,7 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
 	}
-	period := int(time.Duration(task.Scan) / time.Millisecond)
+	period := int(time.Duration(scan) / time.Millisecond)
 	if tgt.Continuous {
 		period = 0
 	}
@@ -249,9 +271,9 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 		dir: dir, program: progPath, source: string(src),
 		target: deploy.Target{
 			Controller: tgt.Controller, Processor: tgt.Processor, Revision: tgt.Revision,
-			Program: tgt.Program, Routine: tgt.Routine, Task: tgt.Task,
+			Program: program, Routine: routine, Task: tgt.Task,
 			PeriodMs: period,
-			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), Tags: tags, Side: side,
+			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), ProgramTags: manifestProgramTags(m), Tags: tags, Side: side,
 			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
 			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
@@ -619,6 +641,24 @@ func manifestAliases(m *project.Manifest) map[string]string {
 		if tg.Alias != "" {
 			out[tg.Name] = tg.Alias
 		}
+	}
+	return out
+}
+
+// manifestProgramTags are the manifest tags that are a Logix program's own
+// (logix: { program: P }, named <P>_<Tag>), for writer.Options.ProgramTags.
+func manifestProgramTags(m *project.Manifest) map[string]writer.ProgramTag {
+	out := map[string]writer.ProgramTag{}
+	for _, t := range m.Tags {
+		if t.Logix == nil || t.Logix.Program == "" {
+			continue
+		}
+		if own, ok := project.ProgramTagName(t.Name, t.Logix.Program); ok {
+			out[strings.ToLower(t.Name)] = writer.ProgramTag{Program: t.Logix.Program, Name: own}
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

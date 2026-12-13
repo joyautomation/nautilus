@@ -90,11 +90,27 @@ type Options struct {
 	// per item. Task and program scheduling are REFUSED with it too and
 	// never built from the pieces.
 	Partial string
+	// Unrendered is set when some of the project could not be rendered
+	// (a piece the writer refused, or declarations no piece renders), while
+	// the schedule was (a PartSchedule piece): an upload item no piece
+	// carries is REFUSED with this cause, never CHANGED or NOT-CARRIED.
+	// Unlike Partial, the task and the programs' attributes are compared.
+	Unrendered string
+	// UnrenderedTypes is Unrendered for the data types and Add-On
+	// Instructions alone: a piece that renders a program without the
+	// types it uses (an FBD routine offline). It also covers a controller
+	// tag such a piece names only as context, which no piece declares.
+	// Other upload-only items are judged as usual.
+	UnrenderedTypes string
 	// Extra items are added as they are (the caller's own findings: a task
 	// file no upload routine matches).
 	Extra []Item
 
 	disagree map[string]bool // "kind name" (folded): pieces that carry it differently
+	// stubs are the controller tags a PartProgram piece names only as
+	// context (folded): one no piece declares reads REFUSED with
+	// UnrenderedTypes, the piece's cause, never CHANGED.
+	stubs map[string]bool
 }
 
 // Exit codes, the CLI's: 2 (usage or parse error) is the caller's.

@@ -75,11 +75,15 @@ type fbdModel struct {
 	nodes     []string // element keys of the elements that execute, sorted
 	unordered []string // pairs no wire orders that share a tag
 	layout    string   // the whole graph as filed: every element (id, sheet, X, Y, kind, operand) in file order, then every wire by ID
+	calls     []string // the unwired JSRs, in the order Logix runs them (sheet, X, then Y)
 	refs      []string // operand references, sorted
 	wires     []string // sorted
 	args      []string // an instance's InOut arguments, "<instance> .<param> = <operand>", sorted
 	spell     []string // every operand, argument and type as written, sorted
 	texts     []string // descriptions and text boxes, sorted (cosmetic)
+	// drawing is a dispatcher's (a body of unwired JSRs only): its sheet
+	// count, sheet size and each call's place. Display only.
+	drawing []string
 }
 
 // fbdOf reads the FBDContent element's XML. why is non-empty for a body it
@@ -114,7 +118,14 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 		return ex == nil && ey == nil && x < y
 	})
 	var wires []*xnode
-	for _, sh := range sheets {
+	// Unwired JSRs run sheet by sheet, each left to right by X and, at one
+	// X, top to bottom by Y. MEASURED on Echo (5580, 38.11; n=1 per
+	// variant): at one X the lower Y ran first, and neither file order nor
+	// IDs changed it. Two calls at one X and Y stay unordered.
+	type place struct{ sheet, x, y int }
+	jsrAt := map[string]place{} // JSR ID -> where it is drawn
+	var drawn []string          // each JSR's place, for a dispatcher's drawing
+	for si, sh := range sheets {
 		for _, a := range sh.attrs {
 			if a[0] != "Number" {
 				return nil, fmt.Sprintf("Sheet attribute %s is not compared", a[0])
@@ -195,6 +206,12 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 				line += fmt.Sprintf("|%s=%s", k.attr("Name"), k.attr("Argument"))
 			}
 			layout = append(layout, line)
+			if e.name == "JSR" {
+				x, _ := strconv.Atoi(e.attr("X"))
+				y, _ := strconv.Atoi(e.attr("Y"))
+				jsrAt[id] = place{si, x, y}
+				drawn = append(drawn, fmt.Sprintf("%s at sheet %s (%s, %s)", key, sh.attr("Number"), e.attr("X"), e.attr("Y")))
+			}
 			for _, k := range inouts {
 				m.args = append(m.args, fmt.Sprintf("%s .%s = %s", key, fold(k.attr("Name")), operandKey(k.attr("Argument"))))
 			}
@@ -227,6 +244,38 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 			return nil, "a wire joins an ID no element has"
 		}
 		m.wires = append(m.wires, fmt.Sprintf("%s.%s -> %s.%s", f, fold(w.attr("FromParam")), t, fold(w.attr("ToParam"))))
+	}
+	// Unwired JSRs run sheet by sheet, each sheet left to right by X
+	// (measured on Echo; logix/importer dispatchOrder): their order is
+	// compared. Two at the same X on one sheet are not ordered here: which
+	// runs first is not measured.
+	wired := map[string]bool{}
+	for _, w := range wires {
+		wired[w.attr("FromID")], wired[w.attr("ToID")] = true, true
+	}
+	var free []string
+	for id := range jsrAt {
+		if !wired[id] {
+			free = append(free, id)
+		}
+	}
+	sort.Slice(free, func(i, j int) bool {
+		p, q := jsrAt[free[i]], jsrAt[free[j]]
+		if p.sheet != q.sheet {
+			return p.sheet < q.sheet
+		}
+		if p.x != q.x {
+			return p.x < q.x
+		}
+		if p.y != q.y {
+			return p.y < q.y
+		}
+		return free[i] < free[j]
+	})
+	placed := map[string]bool{}
+	for _, id := range free {
+		placed[id] = true
+		m.calls = append(m.calls, keyOf[id])
 	}
 	// Dataflow among the executing elements, and the tags each names.
 	reach := map[string]map[string]bool{}
@@ -271,6 +320,12 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 			if reach[a][b] || reach[b][a] {
 				continue
 			}
+			if placed[a] && placed[b] {
+				if jsrAt[a] == jsrAt[b] {
+					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (two routine calls at the same X and Y: which runs first is not measured)", keyOf[a], keyOf[b]))
+				}
+				continue // ordered by where they are drawn
+			}
 			if tags[a]["*"] != 0 || tags[b]["*"] != 0 { // a routine call may touch any tag
 				m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (a routine call beside it)", keyOf[a], keyOf[b]))
 				continue
@@ -296,6 +351,15 @@ func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 	sort.Strings(m.args)
 	sort.Strings(m.texts)
 	sort.Strings(m.spell)
+	if dispatcher := len(m.nodes) > 0 && len(m.refs) == 0 && len(wires) == 0 && len(m.args) == 0; dispatcher {
+		for _, n := range m.nodes {
+			dispatcher = dispatcher && strings.HasPrefix(n, "jsr ")
+		}
+		if dispatcher {
+			sort.Strings(drawn)
+			m.drawing = append([]string{fmt.Sprintf("%d sheet(s), %s %s", len(sheets), root.attr("SheetSize"), root.attr("SheetOrientation"))}, drawn...)
+		}
+	}
 	return m, ""
 }
 
@@ -324,6 +388,9 @@ func compareFBD(u, p []byte, a *acc, latch bool) {
 		}
 	}
 	multisetDiff(a, "FBD element", um.nodes, pm.nodes, false)
+	if a.v < Refused && !equalStrings(um.calls, pm.calls) && equalStrings(sorted(um.calls), sorted(pm.calls)) {
+		a.add(Changed, "the routine calls run in another order: upload %s, project %s", strings.Join(um.calls, ", "), strings.Join(pm.calls, ", "))
+	}
 	multisetDiff(a, "FBD operand reference", um.refs, pm.refs, false)
 	multisetDiff(a, "FBD wire", um.wires, pm.wires, false)
 	multisetDiff(a, "FBD InOut argument", um.args, pm.args, false)
@@ -332,6 +399,26 @@ func compareFBD(u, p []byte, a *acc, latch bool) {
 	}
 	if !equalStrings(um.texts, pm.texts) {
 		a.add(EquivalentText, "FBD sheet descriptions or text boxes differ")
+	}
+	// A dispatcher's drawing (target.logix.programs records it): display
+	// only, so a different one is EQUIVALENT-TEXT with what differs.
+	if um.drawing != nil && pm.drawing != nil && !equalStrings(um.drawing, pm.drawing) {
+		only := func(x, y []string) []string {
+			n := map[string]int{}
+			for _, s := range y {
+				n[s]++
+			}
+			var out []string
+			for _, s := range x {
+				if n[s] > 0 {
+					n[s]--
+					continue
+				}
+				out = append(out, s)
+			}
+			return out
+		}
+		a.add(EquivalentText, "the dispatcher is drawn differently: upload %s; project %s", strings.Join(only(um.drawing, pm.drawing), ", "), strings.Join(only(pm.drawing, um.drawing), ", "))
 	}
 }
 
@@ -417,5 +504,11 @@ func baseTags(s string) []string {
 		}
 	}
 	walk(k)
+	return out
+}
+
+func sorted(s []string) []string {
+	out := append([]string(nil), s...)
+	sort.Strings(out)
 	return out
 }

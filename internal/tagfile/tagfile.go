@@ -52,6 +52,9 @@ type LogixAttrs struct {
 	Radix string
 	// Constant is a Logix Constant tag: logic cannot write it.
 	Constant bool
+	// Program names the Logix program whose own tag this is (the tag is
+	// named <Program>_<Tag>); empty for a controller tag.
+	Program string
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -102,8 +105,11 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		if t.Retain {
 			b.WriteString(", retain: true")
 		}
-		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
+		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.Program != "") {
 			var parts []string
+			if l.Program != "" {
+				parts = append(parts, "program: "+quote(l.Program))
+			}
 			if l.ExternalAccess != "" {
 				parts = append(parts, "external-access: "+quote(l.ExternalAccess))
 			}

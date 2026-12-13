@@ -179,8 +179,29 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			scheduled[strings.ToLower(n)] = t
 		}
 	}
-	var tasks []manifestTask
+	// The programs in the order their tasks run them (each task's
+	// ScheduledPrograms, tasks as the export lists them), then the
+	// unscheduled ones in export order: the manifest's tasks: order is the
+	// run order, so it follows the schedule, not <Programs>.
+	ordered := make([]*l5x.Program, 0, len(c.Programs))
+	taken := map[*l5x.Program]bool{}
+	for _, t := range c.Tasks {
+		for _, n := range t.Programs {
+			for _, prog := range c.Programs {
+				if strings.EqualFold(prog.Name, n) && !taken[prog] {
+					ordered = append(ordered, prog)
+					taken[prog] = true
+				}
+			}
+		}
+	}
 	for _, prog := range c.Programs {
+		if !taken[prog] {
+			ordered = append(ordered, prog)
+		}
+	}
+	var tasks []manifestTask
+	for _, prog := range ordered {
 		if len(selected) > 0 && !selected[strings.ToLower(prog.Name)] {
 			continue
 		}
@@ -188,12 +209,15 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		if task == nil {
 			p.note(prog.Name, -1, "unscheduled", "the program is in no task; imported with the default scan")
 		}
-		for _, pf := range im.importProgram(prog, task) {
+		files, rec := im.importProgram(prog, task)
+		for _, pf := range files {
 			if !pf.Unscheduled {
 				tasks = append(tasks, manifestTask{progFile: pf, Task: task})
 			}
 		}
+		im.records = append(im.records, recordTask{rec, task})
 	}
+	im.decideRecord()
 
 	// Controller tags: the generated tag file, with roles refined by what
 	// the imported logic writes.
@@ -204,6 +228,48 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 	byIdent := map[string]*l5x.Tag{}
 	for _, t := range c.Tags {
 		byIdent[l5x.Ident(t.Name)] = t
+	}
+	// A program that became several nautilus programs: its own tags are
+	// tags of the project named <Program>_<Tag>, as its files name them,
+	// marked with the program they go back to (target.logix.programs).
+	// One a file declares itself (a block instance, VAR) is not declared
+	// again.
+	if im.record {
+		for _, rt := range im.records {
+			prog := programNamed(c, rt.Name)
+			if prog == nil {
+				continue
+			}
+			ptags, err := l5x.Tags(f, l5x.TagsOptions{Scope: prog.Name, KnownTypes: im.types, Constants: true})
+			if err != nil {
+				return nil, err
+			}
+			for _, pt := range prog.Tags {
+				byIdent[l5x.Ident(prog.Name)+"_"+l5x.Ident(pt.Name)] = pt
+			}
+			for _, t := range ptags {
+				own, _ := strings.CutPrefix(t.Name, l5x.Ident(prog.Name)+"_")
+				if rt.Vars[strings.ToLower(own)] {
+					continue
+				}
+				if c := im.ctrl[strings.ToLower(t.Name)]; c != nil {
+					// The lookup refused every operand naming it (collision).
+					p.note(prog.Name, -1, "tag", own+": program tag "+own+" would be "+t.Name+", which the export already has as a controller tag ("+c.Name+"), so it is not carried; rename one of them in Logix and export again")
+					continue
+				}
+				if t.Alias != "" {
+					// Its target is named as the program sees it; a tag of
+					// the project would read it as a controller tag's name.
+					p.note(prog.Name, -1, "tag", own+": a program-scoped alias tag (of "+t.Alias+") is not carried; nautilus binds an alias on a controller tag")
+					continue
+				}
+				if t.Logix == nil {
+					t.Logix = &tagfile.LogixAttrs{}
+				}
+				t.Logix.Program = prog.Name
+				tags = append(tags, t)
+			}
+		}
 	}
 	kept := tags[:0]
 	var unstarted []string // alias inputs the logic reads (#1579)
@@ -693,6 +759,11 @@ func (p *Project) Reasons() []string {
 }
 
 type importer struct {
+	// records is each imported program's target.logix.programs entry and
+	// its Logix task; record is set when the manifest carries them
+	// (decideRecord).
+	records []recordTask
+	record  bool
 	// unstarted: the alias inputs the logic reads, for the manifest's driver stub (#1754).
 	unstarted []string
 	// texts caches each routine's lower-cased logic text (textOf).
@@ -895,7 +966,9 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 			b.WriteString(" }\n")
 		}
 	}
-	if len(tasks) == 1 {
+	if im.record {
+		im.writeRecord(&b)
+	} else if len(tasks) == 1 {
 		// One program: tell the writer its Logix names, so a deploy (or
 		// `naut logix write`) puts it back where it was.
 		t := tasks[0]
@@ -953,4 +1026,116 @@ func driverStub(names []string) string {
 	}
 	b.WriteString("# driver:\n#   type: <your I/O driver>\n")
 	return b.String()
+}
+
+type recordTask struct {
+	*progRecord
+	Task *l5x.Task
+}
+
+// decideRecord sets record when a program became several nautilus
+// programs (or lost its dispatcher main routine to the task order), so
+// the manifest must say which files make up which Logix program. The
+// record holds one Logix task: programs scheduled in different tasks, or
+// in none, get no record, and the Logix target refuses the project as
+// before (the note says why).
+func (im *importer) decideRecord() {
+	split := false
+	for _, r := range im.records {
+		split = split || r.Split
+	}
+	if !split {
+		return
+	}
+	var task *l5x.Task
+	for _, r := range im.records {
+		switch {
+		case r.Task == nil:
+			im.proj.note(r.Name, -1, "programs", "the program is in no task, so target.logix.programs is not written: the Logix target takes one task")
+			return
+		case task == nil:
+			task = r.Task
+		case task != r.Task:
+			im.proj.note(r.Name, -1, "programs", fmt.Sprintf("programs run in tasks %s and %s, so target.logix.programs is not written: the Logix target takes one task", task.Name, r.Task.Name))
+			return
+		}
+	}
+	im.record = true
+}
+
+// programNamed is the export's program of that name, nil when none.
+func programNamed(c *l5x.Controller, name string) *l5x.Program {
+	for _, p := range c.Programs {
+		if strings.EqualFold(p.Name, name) {
+			return p
+		}
+	}
+	return nil
+}
+
+// writeRecord writes target.logix.task, continuous and programs: which
+// files are which Logix program's routines (internal/project
+// logixprograms.go). The task order of the manifest is the call order.
+func (im *importer) writeRecord(b *strings.Builder) {
+	task := im.records[0].Task
+	fmt.Fprintf(b, "    task: %s\n", task.Name)
+	if task.Type == "CONTINUOUS" {
+		b.WriteString("    continuous: true\n")
+	}
+	b.WriteString("    # One Logix program per entry; its routines run in the order of tasks:.\n    programs:\n")
+	for _, r := range im.records {
+		fmt.Fprintf(b, "      - name: %s\n        main: %s\n", yamlName(r.Name), yamlName(r.Main))
+		if d := r.Dispatcher; d != nil {
+			fmt.Fprintf(b, "        dispatcher: { sheets: %d", d.Sheets)
+			if len(d.Descriptions) > 0 {
+				nums := make([]int, 0, len(d.Descriptions))
+				for n := range d.Descriptions {
+					nums = append(nums, n)
+				}
+				sort.Ints(nums)
+				var parts []string
+				for _, n := range nums {
+					parts = append(parts, fmt.Sprintf("{ sheet: %d, text: %s }", n, yamlQuote(d.Descriptions[n])))
+				}
+				fmt.Fprintf(b, ", sheet-descriptions: [%s]", strings.Join(parts, ", "))
+			}
+			if d.Size != "" {
+				fmt.Fprintf(b, ", sheet-size: %s", yamlQuote(d.Size))
+			}
+			if d.Orientation != "" {
+				fmt.Fprintf(b, ", sheet-orientation: %s", yamlQuote(d.Orientation))
+			}
+			if len(d.TextBoxes) > 0 {
+				var parts []string
+				for _, tb := range d.TextBoxes {
+					parts = append(parts, fmt.Sprintf("{ sheet: %d, x: %d, y: %d, text: %s }", tb.Sheet, tb.X, tb.Y, yamlQuote(tb.Text)))
+				}
+				fmt.Fprintf(b, ", text-boxes: [%s]", strings.Join(parts, ", "))
+			}
+			b.WriteString(" }\n")
+		}
+		b.WriteString("        routines:\n")
+		for _, f := range r.Files {
+			fmt.Fprintf(b, "          - { name: %s, file: %s", yamlName(f.Routine), yamlQuote(f.File))
+			if f.Unscheduled {
+				b.WriteString(", unscheduled: true")
+			} else if f.At != nil {
+				fmt.Fprintf(b, ", at: { sheet: %d, x: %d, y: %d }", f.At.Sheet, f.At.X, f.At.Y)
+			}
+			b.WriteString(" }\n")
+		}
+	}
+}
+
+// yamlName is a Logix name as a YAML scalar: plain when it is an
+// identifier, quoted otherwise.
+func yamlName(s string) string {
+	switch strings.ToLower(s) {
+	case "true", "false", "yes", "no", "on", "off", "null", "y", "n":
+		return yamlQuote(s)
+	}
+	if s != "" && s == l5x.Ident(s) {
+		return s
+	}
+	return yamlQuote(s)
 }

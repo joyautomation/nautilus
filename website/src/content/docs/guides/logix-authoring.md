@@ -475,7 +475,15 @@ writes a nautilus project from a full L5X export: the manifest (with
 export uses its idioms), the tags with their descriptions, UDTs as IEC
 types (a type's and each member's description as the declaration's
 trailing comment, `LineStatus : STRUCT (* … *)`), every ladder routine as a PROGRAM, and every Add-On Instruction as a
-FUNCTION_BLOCK in `lib/`. Alias tags, and rack points the logic names
+FUNCTION_BLOCK in `lib/`. A Logix program with several routines becomes
+one PROGRAM per routine (`<Program>_<Routine>`), and the manifest's
+`target.logix.programs` records which files are that one program, its main
+routine, and the order its routines run in (the `tasks:` order). Its own
+tags go in the tag file as `<Program>_<Tag>`, marked
+`logix: { program: <Program> }`, with their values, descriptions and
+attributes, including a tag no routine names
+([`naut logix diff`](/guides/logix-diff/#a-program-with-several-routines)
+compares them as that program's). Alias tags, and rack points the logic names
 directly, become tags with `alias:`. A rung that names an alias tag comes
 in like any other: the tag takes its target's type, whether the target is
 a tag, a member of a UDT or Add-On Instruction instance, an array element,

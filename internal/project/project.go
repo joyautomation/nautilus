@@ -340,6 +340,11 @@ type LogixTarget struct {
 	Program string `yaml:"program"`
 	Routine string `yaml:"routine"`
 	Task    string `yaml:"task"`
+	// Programs records which program files are which Logix program's
+	// routines, when one Logix program became several nautilus programs
+	// (`naut logix import` of a program with more than one routine):
+	// logixprograms.go. Exclusive with Program and Routine.
+	Programs []LogixProgram `yaml:"programs"`
 	// Continuous schedules the program in a CONTINUOUS Logix task, as
 	// the controller it was imported from did; the task's scan: is then
 	// only nautilus's own rate. Default false: a PERIODIC task at scan:.
@@ -1226,6 +1231,12 @@ type LogixTagConfig struct {
 	// Constant is the tag's Logix Constant flag: the controller will not
 	// let logic write it. The Logix writer refuses a program that does.
 	Constant bool `yaml:"constant"`
+	// Program says the tag is that Logix program's own tag, not a
+	// controller tag: `naut logix import` names a program's tags
+	// <Program>_<Tag> when the program became several nautilus programs,
+	// and the writer gives each back as the program's tag Tag
+	// (target.logix.programs).
+	Program string `yaml:"program"`
 }
 
 // check refuses a value Logix has no such setting for, or one the tag's

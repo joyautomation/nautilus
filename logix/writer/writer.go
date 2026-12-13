@@ -158,6 +158,11 @@ type Options struct {
 	// PromotedNameError (promoted.go). nil: names are written as they
 	// are. Only an FBD routine takes it; any other write refuses it.
 	Upload *UploadTags
+	// ProgramTags are the project's tags that are a Logix program's own,
+	// by lower-cased nautilus name (a tag's logix: { program: P }): a
+	// ladder or ST routine of Program gives each back as its program tag,
+	// and leaves another program's out (progtags.go).
+	ProgramTags map[string]ProgramTag
 	// Side is the side code: logic nautilus adds beside the user's
 	// program, in its own Logix program scheduled after it, for testing,
 	// verification and metrics. Nothing of it touches the user's routine.
@@ -599,6 +604,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	}
 	lw.dropUnusedClocks()
 	lw.checkMessages()
+	lw.programTagsBack()
 	lw.side()
 	return lw
 }

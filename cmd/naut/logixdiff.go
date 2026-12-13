@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -88,6 +89,9 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 	opts := diff.Options{NotCarried: logixNotCarriedIn(uf), Refuse: map[string]string{}}
 	var renders []diff.Piece
 	cause := ""
+	if m.Target != nil && m.Target.Logix != nil && len(m.Target.Logix.Programs) > 0 {
+		return logixDiffRecorded(dir, m, uf, upRaw, opts)
+	}
 	if len(m.Tasks) == 1 {
 		p, err := loadLogixProjectTask(dir, 0, true)
 		if err != nil {
@@ -229,7 +233,7 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff
 	wopts := writer.Options{
 		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
 		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
-		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, Tags: t.Tags, Side: t.Side,
+		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
 	}
@@ -260,12 +264,137 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff
 		// the routine, so both are compared (PartProgram); the controller
 		// tags in it are context stubs, and the controller-scope
 		// declarations are not rendered (the caller marks them REFUSED).
-		// The import named a program's own tags <Program>_<Tag>; the upload says
-		// which they were, as deploy does.
-		wopts.Upload = writer.UploadTagsOf(up)
+		// The import named a program's own tags <Program>_<Tag>; the
+		// project's marks (logix: { program: P }) say which they are, with
+		// their values and attributes. The upload is never an input to the
+		// rendered side: a name the project does not record is refused.
+		if wopts.ProgramTags == nil {
+			wopts.ProgramTags = map[string]writer.ProgramTag{}
+		}
 		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
 		return []diff.Piece{{XML: raw, Part: diff.PartProgram}}, why
 	}
 	raw, why := one(writer.Write(p.source, wopts))
 	return []diff.Piece{{XML: raw}}, why
+}
+
+// logixDiffRecorded renders a project whose Logix programs are made of
+// several program files (target.logix.programs): each routine under its
+// program's and its own Logix names, and the schedule (the task, the
+// programs' main routines, a generated dispatcher) as one more piece, the
+// only one that speaks for the task and the programs' attributes. What a
+// refused routine leaves out, or what an FBD routine uses at controller
+// scope (its program renders alone offline), is REFUSED with that cause
+// rather than CHANGED or NOT-CARRIED.
+func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []byte, opts diff.Options) (*diff.Report, string, error) {
+	tgt := m.Target.Logix
+	if probs := logixRecordProblems(dir, m); len(probs) > 0 {
+		opts.RefuseAll = probs[0]
+		rep, err := diff.CompareXML(upRaw, nil, opts)
+		return rep, probs[0], err
+	}
+	scan := project.Duration(0)
+	if len(m.Tasks) > 0 {
+		scan = m.Tasks[0].Scan
+	}
+	var renders []diff.Piece
+	var unrendered []string
+	decls, side := false, false
+	fbdCause := "" // after the refusals: the lesser cause
+	for _, rp := range tgt.Programs {
+		for _, rr := range rp.Routines {
+			p, err := loadLogixProjectFile(dir, m, rr.File, scan)
+			why := ""
+			var pieces []diff.Piece
+			if err != nil {
+				why = err.Error()
+			} else {
+				side = side || p.target.Side.Enabled()
+				pieces, why = logixRender(p, rp.Name, rr.Name, uf)
+			}
+			if why != "" {
+				opts.Refuse["routine "+rp.Name+"/"+rr.Name] = why
+				unrendered = append(unrendered, fmt.Sprintf("routine %s/%s was refused (%s)", rp.Name, rr.Name, clip80(why)))
+				continue
+			}
+			for _, pc := range pieces {
+				decls = decls || pc.Part == diff.PartAll
+				if pc.Part == diff.PartProgram && fbdCause == "" {
+					fbdCause = fmt.Sprintf("FBD routine %s/%s renders as its program only offline, so the Add-On Instructions and types it uses are not rendered", rp.Name, rr.Name)
+				}
+			}
+			renders = append(renders, pieces...)
+		}
+	}
+	if fbdCause != "" {
+		opts.UnrenderedTypes = "not rendered: " + fbdCause
+	}
+	if !decls {
+		unrendered = append(unrendered, "no ladder or ST routine was rendered, so the controller's declarations are not")
+	}
+	renders = append(renders, diff.Piece{XML: writer.WriteSchedule(logixSchedule(tgt, m.Tasks, side)), Part: diff.PartSchedule})
+	cause := ""
+	if len(unrendered) > 0 {
+		cause = strings.Join(unrendered, "; ")
+		opts.Unrendered = "not rendered: " + clip80(unrendered[0])
+		if len(unrendered) > 1 {
+			opts.Unrendered += fmt.Sprintf(" (and %d more)", len(unrendered)-1)
+		}
+	}
+	if fbdCause != "" {
+		cause = strings.TrimPrefix(cause+"; "+fbdCause, "; ")
+	}
+	rep, err := diff.CompareRenders(upRaw, renders, opts)
+	if err == nil && !anyRefused(rep) {
+		cause = "" // what was not rendered left nothing out
+	}
+	return rep, cause, err
+}
+
+func anyRefused(rep *diff.Report) bool {
+	for _, it := range rep.Items {
+		if it.Verdict == diff.Refused {
+			return true
+		}
+	}
+	return false
+}
+
+// logixSchedule is target.logix.programs as the writer's schedule: one
+// task, the programs in the record's order, each dispatcher calling its
+// scheduled routines in the order of the manifest's tasks.
+func logixSchedule(tgt *project.LogixTarget, tasks []project.TaskConfig, side bool) writer.Schedule {
+	s := writer.Schedule{Controller: tgt.Controller, Task: tgt.Task, Side: side}
+	if s.Task == "" {
+		s.Task = "MainTask"
+	}
+	if !tgt.Continuous && len(tasks) > 0 {
+		s.PeriodMs = int(time.Duration(tasks[0].Scan) / time.Millisecond)
+	}
+	for _, rp := range tgt.Programs {
+		sp := writer.ScheduledProgram{Name: rp.Name, Main: rp.Main}
+		if d := rp.Dispatcher; d != nil {
+			wd := &writer.Dispatcher{SheetSize: d.SheetSize, SheetOrientation: d.SheetOrientation, Sheets: d.SheetCount(), Descriptions: map[int]string{}}
+			for _, t := range d.SheetDescriptions {
+				wd.Descriptions[t.Sheet] = t.Text
+			}
+			for _, tb := range d.TextBoxes {
+				wd.TextBoxes = append(wd.TextBoxes, writer.TextBox{Sheet: tb.Sheet, X: tb.X, Y: tb.Y, Text: tb.Text})
+			}
+			for _, tk := range tasks {
+				p, r := tgt.ProgramOf(tk.Program)
+				if p == nil || !strings.EqualFold(p.Name, rp.Name) {
+					continue
+				}
+				call := writer.DispatchCall{Routine: r.Name}
+				if r.At != nil {
+					call.At = &writer.Place{Sheet: r.At.Sheet, X: r.At.X, Y: r.At.Y}
+				}
+				wd.Calls = append(wd.Calls, call)
+			}
+			sp.Dispatcher = wd
+		}
+		s.Programs = append(s.Programs, sp)
+	}
+	return s
 }

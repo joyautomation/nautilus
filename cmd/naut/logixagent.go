@@ -1027,7 +1027,9 @@ func runLogixUpload(args []string) int {
 	// Either --comm-path, or a project directory whose target: logix names
 	// the controller (and, failing --agent and the variable, the agent).
 	if fs.NArg() == 1 {
-		p, err := loadLogixProject(fs.Arg(0))
+		// An upload only reads: a project of several tasks, or a recorded
+		// Logix program (target.logix.programs), still names its controller.
+		p, err := loadLogixProjectTask(fs.Arg(0), 0, false)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
 			return 2

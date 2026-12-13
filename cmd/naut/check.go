@@ -813,6 +813,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 					}
 				}
 			}
+			if m.Target != nil && m.Target.Logix != nil {
+				for _, msg := range logixRecordProblems(dir, m) {
+					errs++
+					de(loc.file, "logix/programs", msg)
+				}
+			}
 			for _, name := range undeclaredControllerScoped(dir, m) {
 				errs++
 				de(loc.file, "logix/controller-scoped-undeclared", undeclaredScopedMessage(name))

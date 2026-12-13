@@ -338,6 +338,9 @@ func (rt *routine) msgRef(f *found, rest, blockType string) (string, *refusal) {
 	if senders := rt.im.msgSenders[f.tag]; f.ext && len(senders) > 0 && !strings.EqualFold(senders[0], rt.ownerProgram()) {
 		return "", refuse("shared-block", "%s is sent by program %s; its READ/WRITE instance belongs to that program", f.name, senders[0])
 	}
+	if rt.im.sharedInstance(rt.sc, f) {
+		return "", sharedRefusal(f)
+	}
 	if owner, ok := rt.sc.blockOwner[strings.ToLower(f.name)]; ok && rt.sc.ctrl != nil {
 		if !strings.EqualFold(rt.sc.owner, rt.ownerProgram()+"/"+owner) {
 			return "", refuse("shared-block", "%s is sent by routine %s; a block instance belongs to one nautilus program", f.name, owner)
