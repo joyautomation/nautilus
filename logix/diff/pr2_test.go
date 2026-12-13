@@ -542,3 +542,44 @@ func TestFBDIdenticalGraphKeepsWireAndSheetOrder(t *testing.T) {
 	want(t, fbdVerdict(t, s1+s2, s1+s2), Same)
 	want(t, fbdVerdict(t, s1+s2, s2+s1), Refused)
 }
+
+// An FBD boolean backing tag's L5K is its Decorated members packed into two
+// words (measured on Echo): with Studio's L5K on one side and Decorated only
+// on the other, the same members are the same data.
+func TestFBDBackingTagL5KIsItsDecoratedMembers(t *testing.T) {
+	tag := func(l5k, in2, out string) string {
+		d := ""
+		if l5k != "" {
+			d = `<Data Format="L5K"><![CDATA[` + l5k + `]]></Data>`
+		}
+		return `<Tag Name="X_1" TagType="Base" DataType="FBD_BOOLEAN_XOR">` + d +
+			`<Data Format="Decorated"><Structure DataType="FBD_BOOLEAN_XOR">` +
+			`<DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/><DataValueMember Name="In1" DataType="BOOL" Value="0"/>` +
+			`<DataValueMember Name="In2" DataType="BOOL" Value="` + in2 + `"/><DataValueMember Name="EnableOut" DataType="BOOL" Value="1"/>` +
+			`<DataValueMember Name="Out" DataType="BOOL" Value="` + out + `"/></Structure></Data></Tag>`
+	}
+	v := func(up, pr string) Verdict {
+		return verdictOf(t, cmpXML(t, sections{tags: up}, sections{tags: pr}), "tag", "X_1").Verdict
+	}
+	good := "[1,1,5.60519386e-045]"
+	if got := v(tag(good, "0", "0"), tag("", "0", "0")); got != Same {
+		t.Errorf("L5K vs Decorated only: %v, want SAME", got)
+	}
+	if got := v(tag("", "0", "0"), tag(good, "0", "0")); got != Same {
+		t.Errorf("Decorated only vs L5K: %v, want SAME", got)
+	}
+	if got := v(tag("[5,1,5.60519386e-045]", "1", "0"), tag("", "1", "0")); got != Same {
+		t.Errorf("In2 set: %v, want SAME", got)
+	}
+	// An L5K that says something else than its Decorated is never redundant.
+	if got := v(tag("[1,3,5.60519386e-045]", "0", "0"), tag("", "0", "0")); got != Refused {
+		t.Errorf("L5K disagrees with Decorated: %v, want REFUSED", got)
+	}
+	if got := v(tag(good, "0", "0"), tag("", "1", "0")); got < Changed {
+		t.Errorf("members differ: %v, want CHANGED or worse", got)
+	}
+	// A third element that is not Studio's constant is not redundant.
+	if got := v(tag("[1,1,0.0]", "0", "0"), tag("", "0", "0")); got != Refused {
+		t.Errorf("odd third element: %v, want REFUSED", got)
+	}
+}
