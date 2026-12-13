@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/lint"
 )
 
@@ -48,7 +49,10 @@ func tagged(rule, msg string) string { return msg + " [" + rule + "]" }
 func logixAllows(src string) (allows []lint.TargetAllow, notes []Diag) {
 	for _, a := range lint.TargetAllows(src) {
 		for _, id := range a.IDs {
-			if !strings.HasPrefix(id.ID, "logix/") || warningRules[id.ID] {
+			// An @allow logix/verbatim-rung switches off the LD001 findings
+			// a verbatim rung causes (lang/ld), so it is not a pragma that
+			// switches nothing off, though the writer's refusal stays.
+			if !strings.HasPrefix(id.ID, "logix/") || warningRules[id.ID] || id.ID == ld.VerbatimRule {
 				continue
 			}
 			msg := "@allow " + id.ID + ": "

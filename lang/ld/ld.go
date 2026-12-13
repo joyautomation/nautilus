@@ -161,6 +161,43 @@ func Transpile(src string, libs ...string) (string, error) {
 // TranspileWithLines also returns, for each 1-based output line, the
 // 1-based source line it came from — diagnostics map back through it.
 func TranspileWithLines(src string, libs ...string) (string, []int, error) {
+	return TranspileWithOptions(src, TranspileOptions{}, libs...)
+}
+
+// TranspileOptions are what a caller may let through that the default
+// Transpile refuses.
+type TranspileOptions struct {
+	// AllowVerbatim compiles a verbatim rung (another tool's text, kept
+	// because nautilus cannot carry it: see Verbatim) as a read and a write
+	// of each of its operands, so an analysis sees what the rung touches.
+	// That is all it does: it is never what the rung does. For analysis
+	// only, `naut check` on a Logix project and the Logix writer; nothing
+	// that runs or writes the program for another target sets it.
+	AllowVerbatim bool
+}
+
+// VerbatimError is a verbatim rung met by a consumer that cannot carry it.
+type VerbatimError struct {
+	Line   int // the RUNG header's line
+	Rung   string
+	Vendor string
+	Reason string
+}
+
+func (e *VerbatimError) Error() string {
+	return fmt.Sprintf("ld: line %d: rung %s is kept as %s text (@%s verbatim: %s): nautilus cannot run it, "+
+		"or write it for any target but %s", e.Line, e.Rung, vendorName(e.Vendor), e.Vendor, e.Reason, vendorName(e.Vendor))
+}
+
+func vendorName(v string) string {
+	if v == "logix" {
+		return "Logix"
+	}
+	return v
+}
+
+// TranspileWithOptions is TranspileWithLines with opts.
+func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (string, []int, error) {
 	if err := checkDuplicateFBs(src); err != nil {
 		return "", nil, err
 	}
@@ -180,6 +217,8 @@ func TranspileWithLines(src string, libs ...string) (string, []int, error) {
 	}
 
 	inLD, sawLD := false, false
+	pou := "" // the FUNCTION_BLOCK open, "" in the PROGRAM: a verbatim rung's constants
+	consts := constantNames(src)
 	var rung *rungParse
 	// Rung-power variables the current LD body needs (see compile), declared
 	// in a VAR block inserted just before its FBD line.
@@ -207,6 +246,13 @@ func TranspileWithLines(src string, libs ...string) (string, []int, error) {
 		raw := lines[i]
 		n := i + 1
 		stripped := strippedLines[i]
+		if !inLD {
+			if m := fbStartRe.FindStringSubmatch(stripped); m != nil {
+				pou = m[1]
+			} else if fbEndRe.MatchString(stripped) {
+				pou = ""
+			}
+		}
 		switch {
 		case !inLD && ldStartRe.MatchString(stripped):
 			inLD, sawLD = true, true
@@ -237,7 +283,8 @@ func TranspileWithLines(src string, libs ...string) (string, []int, error) {
 				if name == "" {
 					name = fmt.Sprintf("rung%d", n)
 				}
-				rung = &rungParse{name: name, line: n, text: hdr.tail}
+				rung = &rungParse{name: name, comment: hdr.comment, line: n, text: hdr.tail, pou: pou,
+					allowVerbatim: opts.AllowVerbatim, consts: consts}
 				// Each rung is an FBD network of its own, so rungs run top
 				// to bottom: within a network an FB call runs before the
 				// statements that read it, which across rungs would let a
@@ -295,6 +342,28 @@ type rungParse struct {
 	// headText is that inline text, bodyCol its 1-based column.
 	headText string
 	bodyCol  int
+	// allowVerbatim: TranspileOptions.AllowVerbatim.
+	allowVerbatim bool
+	// consts are the file's VAR CONSTANT names (constantNames), which a
+	// verbatim rung only reads: a constant cannot be written.
+	consts map[string]bool
+}
+
+// verbatim reads the rung's header as a verbatim pragma. A verbatim rung
+// is its pragma alone: elements beside it are refused.
+func (r *rungParse) verbatim() (Verbatim, bool, error) {
+	v, ok, err := ParseVerbatim(r.comment)
+	if !ok {
+		return v, false, nil
+	}
+	if err != nil {
+		return v, true, fmt.Errorf("ld: line %d: rung %s: %v", r.line, r.name, err)
+	}
+	if strings.TrimSpace(r.text) != "" {
+		return v, true, fmt.Errorf("ld: line %d: rung %s is kept verbatim, so it has no elements of its own: "+
+			"move %q to a rung of its own", r.line, r.name, strings.TrimSpace(r.text))
+	}
+	return v, true, nil
 }
 
 // element kinds
@@ -395,6 +464,18 @@ func checkDuplicateFBs(src string) error {
 // BOOL variable the rung's condition is stored in, when it needs one (the
 // caller declares it); "" otherwise.
 func (r *rungParse) compile(res *resolver) (stmts []string, power string, err error) {
+	v, isV, err := r.verbatim()
+	if err != nil {
+		return nil, "", err
+	}
+	if isV {
+		if !r.allowVerbatim {
+			return nil, "", &VerbatimError{Line: r.line, Rung: r.name, Vendor: v.Vendor, Reason: v.Reason}
+		}
+		// Each operand read and written, unconditionally: what the rung
+		// touches, for an analysis, never what it does.
+		return v.analysisStmts(r.pou, r.consts), "", nil
+	}
 	p := &rungTok{src: r.text, line: r.line}
 	elems, err := p.series(false)
 	if err != nil {

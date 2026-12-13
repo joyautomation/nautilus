@@ -50,7 +50,8 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 		rung *Rung
 		mode string
 	}
-	writers := map[string][]writer{} // POU + coil target → its coils, in source order
+	writers := map[string][]writer{}    // POU + coil target → its coils, in source order
+	verbatimOps := map[string][]*Rung{} // POU + operand → the verbatim rungs naming it
 	var order []string
 
 	for i := range m.Rungs {
@@ -64,6 +65,14 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 				order = append(order, k)
 			}
 			writers[k] = append(writers[k], writer{r, c.Mode})
+		}
+		// A verbatim rung counts as a writer of each of its operands: what
+		// it does to them is not known, so it is taken to write them all.
+		if r.Verbatim != nil {
+			for _, op := range r.Verbatim.Operands {
+				k := r.POU + "\x00" + ir.NameKey(op)
+				verbatimOps[k] = append(verbatimOps[k], r)
+			}
 		}
 
 		if d := branchDepth(r.Elements); d > cfg.MaxBranchDepth {
@@ -151,7 +160,52 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 			}
 		}
 	}
+
+	// LD001 for a verbatim rung: a coil on a tag it names (the tag itself,
+	// or a member, element or bit of it), reported once per coil target and
+	// verbatim rung, at the later of the two.
+	verbatimAllows := lint.TargetAllows(src)
+	for _, k := range order {
+		pou, ref, _ := strings.Cut(k, "\x00")
+		coil := writers[k][0]
+		name := coilRef(coil.rung, ref)
+		for _, v := range verbatimOps[pou+"\x00"+ir.NameKey(baseName(name))] {
+			if verbatimAllowed(verbatimAllows, v.Line) {
+				continue
+			}
+			add("LD001", max(coil.rung.Line, v.Line), "%s has a coil, %s on rung %s (line %d), and rung %s (line %d) "+
+				"names %s too: that rung is kept as Logix text (@logix verbatim), which nautilus takes as "+
+				"reading and writing each tag it names. Check the two do not both drive %s, or say why "+
+				"they do not with (* @allow logix/verbatim-rung: … *) on the POU",
+				name, coilText(coil.mode, name), coil.rung.Name, coil.rung.Line, v.Name, v.Line, baseName(name), name)
+		}
+	}
 	return lint.Filter(src, cfg, fs)
+}
+
+// baseName is the variable a reference starts with: M of M.Run, Arr[2]
+// and Status.3.
+func baseName(ref string) string {
+	if i := strings.IndexAny(ref, ".["); i >= 0 {
+		return strings.TrimSpace(ref[:i])
+	}
+	return strings.TrimSpace(ref)
+}
+
+// VerbatimRule is the Logix target's rule for a rung kept as Logix text.
+// Its @allow also switches off the LD001 findings the rung causes.
+const VerbatimRule = "logix/verbatim-rung"
+
+// verbatimAllowed says whether an @allow logix/verbatim-rung
+// covers the verbatim rung on line (one without a reason still does, and
+// is warned of, as every @allow is).
+func verbatimAllowed(allows []lint.TargetAllow, line int) bool {
+	for _, a := range allows {
+		if a.Covers(VerbatimRule, line) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainCoil: a coil that writes its tag every scan (( X ), ( P X ), ( N X )).

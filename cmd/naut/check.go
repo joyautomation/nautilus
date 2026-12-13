@@ -363,7 +363,22 @@ func runCheckBody(args []string) int {
 			source, lineMap = stSrc, lm
 		}
 		if strings.EqualFold(filepath.Ext(f), ".ld") {
+			// A rung kept as Logix text is an error on the rung: a hole
+			// nautilus cannot run or write for another target, and on a
+			// Logix project one the Logix writer does not send back yet
+			// (in a program or a library alike: a library that does not
+			// compose is otherwise only missing from the programs using it).
 			fbdSrc, lm, terr := ld.TranspileWithLines(source, libSources...)
+			if ve := (*ld.VerbatimError)(nil); errors.As(terr, &ve) {
+				markBad(f)
+				if *target == "logix" {
+					emit(Diag{File: f, Line: ve.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
+						Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s), and the Logix writer does not send that text back yet", ve.Rung, ve.Reason)})
+				} else {
+					dposf(f, ve.Line, 1, sevError, "ld/verbatim-rung", "%s", terr.Error())
+				}
+				continue
+			}
 			if terr != nil {
 				markBad(f)
 				dbare(f, "ld/transpile", "%s", terr.Error())

@@ -68,6 +68,7 @@ hmi/warning
 instances/no-alarms-section
 io-list/problem
 ld/transpile
+ld/verbatim-rung
 logix/alias-shared
 logix/alias-shared-input
 logix/array-init
@@ -114,6 +115,7 @@ logix/system-tag
 logix/time
 logix/type
 logix/var-section
+logix/verbatim-rung
 manifest/first-task-name
 manifest/load
 mimics/error

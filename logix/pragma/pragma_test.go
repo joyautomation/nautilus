@@ -68,6 +68,22 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 	if len(fs) != 0 || len(errs) != 0 {
 		t.Errorf("found %v %v", fs, errs)
 	}
+	// A rung kept as Logix text is lang/ld's to read, not an attribute; but
+	// only in a RUNG header's first comment, where lang/ld reads it.
+	for _, misplaced := range []string{
+		"PROGRAM p\nLD\n  RUNG keep (* note *) (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
+		"PROGRAM p\nLD\n  RUNG keep\n    (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
+		"PROGRAM p\nVAR x : INT; (* @logix verbatim text: 'A', reason: 'r' *)\nEND_VAR\nEND_PROGRAM\n",
+	} {
+		if _, errs := Scan(misplaced); len(errs) != 1 || !strings.Contains(errs[0].Msg, "read only as a rung's header comment") {
+			t.Errorf("a misplaced verbatim pragma: %v\n%s", errs, misplaced)
+		}
+	}
+	// A rung kept as Logix text is lang/ld's to read, not an attribute.
+	fs, errs = Scan("PROGRAM p\nLD\n  RUNG keep (* @logix verbatim text: 'COP(A[0],B[0],1);', reason: 'kept' *)\nEND_LD\nEND_PROGRAM\n")
+	if len(fs) != 0 || len(errs) != 0 {
+		t.Errorf("a verbatim rung: found %v %v", fs, errs)
+	}
 	_, errs = Scan("VAR\n  x : INT; (* @logix radix Hex *)\nEND_VAR\n")
 	if len(errs) != 1 {
 		t.Errorf("a key without a colon is a typo to report: %v", errs)

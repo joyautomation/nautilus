@@ -29,6 +29,12 @@ type rungCtx struct {
 }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
+	// A rung kept as Logix text is not written back yet: refused, never
+	// written as the empty rung it looks like.
+	if r.Verbatim != nil {
+		lw.diag(ruleVerbatimRung, r.Line, r.Name, "rung %s is kept as Logix text (@logix verbatim: %s), and the writer does not send that text back yet", r.Name, r.Verbatim.Reason)
+		return
+	}
 	// An empty rung is nautilus's comment rung. Logix spells it NOP():
 	// Studio imports an empty rung (`;`) but fails it at verify, so NOP()
 	// is the only form a controller takes. The rung's comment is all it

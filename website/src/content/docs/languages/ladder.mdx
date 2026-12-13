@@ -130,6 +130,25 @@ by the rail, so `( AlwaysOn )` assigns TRUE. Rungs evaluate
 top to bottom within a scan, so a coil written on one rung reads back as a
 contact on the next rung in the same scan.
 
+A rung can also hold another tool's text that nautilus cannot carry yet,
+kept so a program imported from that tool loses nothing. Its header comment is
+the pragma, and the rung has no elements of its own:
+
+```
+RUNG keep (* @logix verbatim text: 'COP(Src[0],Dst[0],10);', operands: 'Src, Dst', reason: 'COP reads past its source' *)
+```
+
+Each value is a `'…'` string with the usual `$` escapes; a star next to a
+parenthesis is written `$2A` and an `@` is written `$40`, so the text can
+never close the comment it sits in. `operands` lists the names the text uses.
+nautilus cannot run a verbatim rung, and every other target refuses it
+(`ld/verbatim-rung`). Only the Logix writer is to send it back unchanged; for
+now it refuses it too (`logix/verbatim-rung`). The structure
+rules take it to read and write each operand (a coil on one is an LD001;
+`(* @allow logix/verbatim-rung: … *)` on the POU switches that off). The editor moves, renames and deletes the rung, but does not edit
+inside it, and does not rename or delete a name its text uses. It is a
+fallback: rebuilding the rung in ladder is always the goal.
+
 Power is boolean, so anything gating it has to return BOOL. The six
 comparisons do. Numeric functions do not, and `ADD(TempC, 0.0)` as a contact
 is a compile error rather than a pass-through; numeric work goes inside a

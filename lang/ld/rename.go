@@ -29,6 +29,9 @@ func opRenameInst(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		return nil, fmt.Errorf("ld edit: only function blocks have an instance name")
 	}
 	oldName, newName := el.Inst, strings.TrimSpace(op.Name)
+	if err := verbatimNames(m, oldName, "rename"); err != nil {
+		return nil, err
+	}
 	if !identOnly.MatchString(newName) {
 		return nil, fmt.Errorf("ld edit: %q is not a valid instance name", newName)
 	}
