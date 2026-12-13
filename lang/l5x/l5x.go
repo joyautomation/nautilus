@@ -76,6 +76,9 @@ type Controller struct {
 	MajorRev      string
 	MinorRev      string
 	Description   string
+	// Attrs are every attribute of the <Controller> element, as exported
+	// (AutoDiagsEnabled, DataExchangeId, ...).
+	Attrs map[string]string
 
 	DataTypes []*DataType
 	AOIs      []*AddOnInstruction
@@ -233,6 +236,9 @@ type Tag struct {
 	AliasFor       string
 	Constant       bool
 	ExternalAccess string
+	// DataExchangeID is the tag's DataExchangeId, as the export has it
+	// ("" for none): Logix Designer keeps one on an alias tag only.
+	DataExchangeID string
 	Description    string
 	// Comments are per-operand descriptions: a comment on a member or bit
 	// of this tag, keyed by the operand suffix (".DN", "[3].MEMBER").
@@ -373,6 +379,10 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 		c.ProcessorType = attr(se, "ProcessorType")
 		c.MajorRev = attr(se, "MajorRev")
 		c.MinorRev = attr(se, "MinorRev")
+		c.Attrs = map[string]string{}
+		for _, a := range se.Attr {
+			c.Attrs[a.Name.Local] = a.Value
+		}
 		return walk(dec, func(se xml.StartElement) error {
 			switch se.Name.Local {
 			case "Description":
@@ -662,6 +672,7 @@ func parseTags(dec *xml.Decoder, scope string) ([]*Tag, error) {
 			AliasFor:       attr(se, "AliasFor"),
 			Constant:       attr(se, "Constant") == "true",
 			ExternalAccess: attr(se, "ExternalAccess"),
+			DataExchangeID: attr(se, "DataExchangeId"),
 			Scope:          scope,
 		}
 		err := walk(dec, func(se xml.StartElement) error {

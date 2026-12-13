@@ -489,7 +489,11 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		}
 		if !multi && order == nil && (lang == "ld" || lang == "st") {
 			rec.unused = func() {
-				if !im.declareUnused(sc, prog.Tags, p) {
+				unit := "rung"
+				if lang == "st" {
+					unit = "statement"
+				}
+				if !im.declareUnused(sc, prog.Tags, p, unit) {
 					return
 				}
 				if lang == "st" {
@@ -532,7 +536,9 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 // write-back must give the program every tag it had (#1877). One that
 // cannot be declared (an alias, a type nautilus lacks) is noted by name,
 // never left out without a word. It reports whether it declared any.
-func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou) bool {
+// unit is what in the logic names a tag: "rung", "statement" or "block",
+// for the notes.
+func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou, unit string) bool {
 	added := false
 	for _, t := range tags {
 		if sc.named[strings.ToLower(t.Name)] {
@@ -547,18 +553,18 @@ func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou) bool {
 			// spells the same (Exit becomes Exit_, beside a tag Exit_).
 			for _, o := range tags {
 				if o != t && strings.EqualFold(l5x.Ident(o.Name), f.name) {
-					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no rung names it, and it is not carried: its nautilus name %s is %s's", t.Name, f.name, o.Name))
+					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no %s names it, and it is not carried: its nautilus name %s is %s's", t.Name, unit, f.name, o.Name))
 					break
 				}
 			}
 			continue
 		}
 		if f.refused != nil {
-			im.proj.note(sc.owner, -1, "tag", t.Name+": no rung names it, and it is not carried: "+f.refused.text)
+			im.proj.note(sc.owner, -1, "tag", t.Name+": no "+unit+" names it, and it is not carried: "+f.refused.text)
 			continue
 		}
 		if !im.declareFound(sc, p, f, "") {
-			im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s (%s): no rung names it, and nautilus has no declaration for its type, so it is not carried", t.Name, logixTypeOf(t)))
+			im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s (%s): no %s names it, and nautilus has no declaration for its type, so it is not carried", t.Name, logixTypeOf(t), unit))
 			continue
 		}
 		added = true
@@ -700,12 +706,17 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
+		// A local tag no statement names is part of the instance's data
+		// all the same: declared, as a ladder instruction's is.
+		im.declareUnused(sc, a.LocalTags, p, "statement")
 		p.markGap()
 		im.proj.Files["lib/"+im.fileName(p.name, ".st")] = p.stSource(logic.Text)
 		return
 	}
 	if logic.Type == "FBD" {
 		fl := im.lowerFBD(sc, logic, p)
+		// The same for a local tag no block or wire names.
+		im.declareUnused(sc, a.LocalTags, p, "block")
 		if p.gap != "" {
 			fl.refused = append(fl.refused, p.gap)
 		}
@@ -723,7 +734,7 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	im.lowerRoutine(sc, logic, p)
 	// A local tag no rung names is part of the instance's data all the
 	// same: declared, as a program's is (#1877).
-	im.declareUnused(sc, a.LocalTags, p)
+	im.declareUnused(sc, a.LocalTags, p, "rung")
 	p.markGap()
 	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
 }

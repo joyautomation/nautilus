@@ -761,6 +761,7 @@ func runLogixWrite(args []string) int {
 			opts.Channels = writerChannels(m.Channels)
 			if m.Target != nil && m.Target.Logix != nil {
 				opts.Messages = writerMessages(m.Target.Logix.Messages)
+				opts.ControllerAttrs = m.Target.Logix.ControllerAttributes
 				if opts.Hardware, err = logixHardware(dir, m.Target.Logix); err != nil {
 					fmt.Fprintln(os.Stderr, "naut logix write:", err)
 					return 2

@@ -27,17 +27,24 @@ func emit(lw *lowered, o Options) []byte {
 	// export showed them, else the 1756-L85E's (LocalModuleWarning, #373).
 	lm, _ := localModuleFor(o.ProcessorType, o.MajorRev)
 	fam := lm.Family
-	// The family's <Controller> attributes, in the export's order.
-	timeSlice, tail, redundancy := "", ` AutoDiagsEnabled="true" WebServerEnabled="false"`, ""
+	// The family's <Controller> attributes, in the export's order, with
+	// target.logix.controller-attributes over the family's defaults.
+	ca := controllerAttrs(fam, o.ControllerAttrs)
+	timeSlice, tail, redundancy := "", "", ""
 	if fam.TimeSlice {
-		timeSlice, tail = ` TimeSlice="20" ShareUnusedTimeSlice="1"`, ""
+		timeSlice = ` TimeSlice="20" ShareUnusedTimeSlice="1"`
 		redundancy = ` IOMemoryPadPercentage="90" DataTablePadPercentage="50"`
 	}
 	if fam.EtherNetIPMode != "" {
-		tail = fmt.Sprintf(` EtherNetIPMode="%s"`, attr(fam.EtherNetIPMode)) + tail
+		tail = fmt.Sprintf(` EtherNetIPMode="%s"`, attr(fam.EtherNetIPMode))
 	}
-	w(`<Controller Use="Target" Name="%s" ProcessorType="%s" MajorRev="%s" MinorRev="%s"%s ProjectCreationDate="(pinned)" LastModifiedDate="(pinned)" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000" MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="0" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false"%s>`,
-		attr(o.Controller), attr(o.ProcessorType), attr(o.MajorRev), attr(o.MinorRev), timeSlice, tail)
+	for _, k := range []string{"AutoDiagsEnabled", "WebServerEnabled", "DataExchangeId"} {
+		if v, ok := ca[k]; ok {
+			tail += fmt.Sprintf(` %s="%s"`, k, attr(v))
+		}
+	}
+	w(`<Controller Use="Target" Name="%s" ProcessorType="%s" MajorRev="%s" MinorRev="%s"%s ProjectCreationDate="(pinned)" LastModifiedDate="(pinned)" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000" MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="%s" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false"%s>`,
+		attr(o.Controller), attr(o.ProcessorType), attr(o.MajorRev), attr(o.MinorRev), timeSlice, attr(ca["InhibitAutomaticFirmwareUpdate"]), tail)
 	w(`<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"%s/>`, redundancy)
 	w(`<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>`)
 	w(`<SafetyInfo/>`)
@@ -196,7 +203,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		if t.Alias != "" {
 			// A Logix alias tag: the manifest's hardware binding. No data of
 			// its own; its value is the aliased operand's.
-			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s">`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t))
+			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s"%s>`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t), dxidOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -1003,6 +1010,9 @@ func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}
+	if err := errControllerAttrs(lw.opts); err != nil {
+		return nil, nil, err
+	}
 	lw.progTags = nil
 	lw.st = false
 	lw.rungs = []rungOut{{Text: "NOP()", Comment: "placeholder: the program is imported over this"}}
@@ -1083,6 +1093,15 @@ func radixOrDecimal(dt string) string {
 
 // extOf is the tag's ExternalAccess: the one the manifest carried, else
 // Logix's default.
+// dxidOf is an alias tag's DataExchangeId attribute, where it carries one:
+// after ExternalAccess, where Logix Designer's export has it.
+func dxidOf(t tagDef) string {
+	if t.dxid == "" {
+		return ""
+	}
+	return ` DataExchangeId="` + attr(t.dxid) + `"`
+}
+
 func extOf(t tagDef) string {
 	if t.ext != "" {
 		return attr(t.ext)

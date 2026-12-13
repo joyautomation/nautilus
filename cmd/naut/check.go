@@ -882,6 +882,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 				errs++
 				de(loc.file, "logix/controller-scoped-undeclared", undeclaredScopedMessage(name))
 			}
+			if m.Target != nil && m.Target.Logix != nil {
+				t := m.Target.Logix
+				if p := writer.ControllerAttributeProblem(t.Processor, t.Revision, t.ControllerAttributes); p != "" {
+					errs++
+					de(loc.file, writer.ControllerAttributeRule, p)
+				}
+			}
 			for _, d := range logixAliasDiags(dir, loc, m) {
 				if d.Sev == sevWarning {
 					if quiet[d.ID] {

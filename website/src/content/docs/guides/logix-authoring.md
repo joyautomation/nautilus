@@ -374,6 +374,15 @@ assignment, a coil, an output binding, a `FOR` variable), naming the line,
 because Studio refuses it on verify. A tag passed to a `VAR_IN_OUT` is not
 followed.
 
+A fourth key, `data-exchange-id`, is an alias tag's **DataExchangeId**, the
+GUID Logix Designer gives it (`{8-4-4-4-12}` hex digits in braces).
+`naut logix import --project` writes the key where the upload has one, and
+the writer gives it back on that alias tag, so the tag keeps its identity.
+It's for an alias tag (one with `alias:`) only. Logix Designer drops the
+GUID from any other tag when it imports the project, so on a base tag the
+key is an error, and so is a value that isn't a GUID. `naut logix diff`
+compares only whether the GUID is there, not its value.
+
 Where it reaches: tags at controller scope, including the controller tags a
 program runs as a block instance (a timer a program declares keeps its
 `external-access` on its `target.logix.controller-scoped` entry), their alias
@@ -517,7 +526,18 @@ configuration: `hardware.L5X`, holding the export's `<Modules>` section
 unchanged, and `hardware: hardware.L5X` in the manifest, so the write-back
 carries the same modules and the alias tags land on them. (An export whose
 only module is the controller's own gets none: the writer generates that
-module from the processor.) A preset the logic writes, such as
+module from the processor.) The `<Controller>` attributes the writer can't
+know come in as `target.logix.controller-attributes`:
+`AutoDiagsEnabled` and `WebServerEnabled` (`"true"` or `"false"`),
+`InhibitAutomaticFirmwareUpdate` (`"0"` or `"1"`) and the controller's
+`DataExchangeId` (a GUID in braces), each written only where the export
+differs from what the writer gives that processor family. An absent key is
+the family's default. Logix Designer gives every project a
+`DataExchangeId`, so an import always carries one. Any other key, or a
+value Logix has no such setting for, is an error naming the manifest. So is
+`AutoDiagsEnabled` or `WebServerEnabled` for a processor whose controller
+has neither (a CompactLogix 5370, such as a 1769-L16ER-BB1B).
+A preset the logic writes, such as
 `MUL(DelaySec,1000,t.PRE)` ahead of the timer (common in Add-On
 Instructions), comes in as a DINT of its own, `t_PRE`, seeded with the
 export's `PRE`. The logic writes it, a read of `t.PRE` reads it, and the

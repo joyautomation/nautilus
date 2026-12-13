@@ -275,6 +275,12 @@ func logixAttrs(t *Tag) *tagfile.LogixAttrs {
 		a.Radix = t.Radix
 	}
 	a.Constant = t.Constant
+	// An alias tag's DataExchangeId, as uploaded. Logix Designer drops one
+	// from a base tag when it imports the project, so an export never has
+	// one there, and none is carried.
+	if strings.EqualFold(t.TagType, "Alias") {
+		a.DataExchangeID = t.DataExchangeID
+	}
 	if *a == (tagfile.LogixAttrs{}) {
 		return nil
 	}

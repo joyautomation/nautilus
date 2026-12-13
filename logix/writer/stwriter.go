@@ -96,6 +96,9 @@ func WriteST(src string, opts Options) ([]byte, []Diag, error) {
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}
+	if err := errControllerAttrs(lw.opts); err != nil {
+		return nil, nil, err
+	}
 	return emit(lw, lw.opts), nil, nil
 }
 

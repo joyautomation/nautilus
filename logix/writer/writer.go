@@ -46,6 +46,7 @@
 package writer
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -151,6 +152,11 @@ type Options struct {
 	// module in it (hardware.go). nil: the Local module only, from the
 	// processor (localModules).
 	Hardware *Hardware
+	// ControllerAttrs are target.logix.controller-attributes: <Controller>
+	// attributes as uploaded, over the processor family's defaults
+	// (ControllerAttributeDefaults). Keys other than those the defaults
+	// name and DataExchangeId are ignored; the manifest check refuses them.
+	ControllerAttrs map[string]string
 	// Upload is the controller's tag names (UploadTagsOf an upload), for
 	// an FBD routine `naut logix import` made: a controller tag it named
 	// <Program>_<Tag> is written as program Program's tag Tag when the
@@ -422,6 +428,9 @@ func Write(src string, opts Options) ([]byte, []Diag, error) {
 		return nil, nil, fmt.Errorf("logix writer: source declares no PROGRAM")
 	}
 	opts = opts.withDefaults(m.Name)
+	if err := errControllerAttrs(opts); err != nil {
+		return nil, nil, err
+	}
 	lw := lowerSrc(m, src, opts)
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
@@ -577,6 +586,8 @@ type tagDef struct {
 	// ext and radixOv are the tag's carried ExternalAccess and Radix ("" is
 	// Logix's default: Read/Write, the type's usual radix).
 	ext, radixOv string
+	// dxid is an alias tag's carried DataExchangeId ("" for none).
+	dxid string
 	// Constant is the tag's Constant="true" (a @logix constant: true on a
 	// program tag, or the tag file's logix: constant).
 	Constant bool
@@ -1027,7 +1038,7 @@ func (lw *lowered) addTag(t tagDef) {
 	if t.Scope == "" {
 		t.Alias, _, _ = ir.Lookup(lw.opts.Aliases, t.Name)
 		if a, _, ok := ir.Lookup(lw.opts.LogixAttrs, t.Name); ok && lw.declAttrs == nil && !lw.inAOI {
-			t.ext, t.radixOv, t.Constant = a.ExternalAccess, a.Radix, a.Constant
+			t.ext, t.radixOv, t.Constant, t.dxid = a.ExternalAccess, a.Radix, a.Constant, a.DataExchangeID
 			if a.Constant {
 				t.constSrc = "tag file logix: key"
 			}
@@ -1321,4 +1332,75 @@ type TagAttrs struct {
 	ExternalAccess string // "Read/Write" (default), "Read Only", "None"
 	Radix          string // display radix; "" is the type's usual one
 	Constant       bool   // Constant="true": logic may not write the tag
+	// DataExchangeID is an alias tag's DataExchangeId as uploaded, emitted
+	// on the alias tag ("" emits none; a base tag never has one).
+	DataExchangeID string
+}
+
+// ControllerAttributeDefaults are the <Controller> attributes of
+// target.logix.controller-attributes the writer emits for a processor at a
+// major revision when the manifest says nothing: AutoDiagsEnabled "true"
+// and WebServerEnabled "false" where the family's export has them (not a
+// CompactLogix 5370's), InhibitAutomaticFirmwareUpdate "0", and no
+// DataExchangeId (Logix Designer makes one on import). naut logix import
+// writes a key only where the upload differs from these.
+func ControllerAttributeDefaults(processor, major string) map[string]string {
+	lm, _ := localModuleFor(processor, major)
+	return controllerAttrs(lm.Family, nil)
+}
+
+// ControllerAttributeRule is the check's ID for a key of
+// target.logix.controller-attributes the processor's family has no
+// attribute for.
+const ControllerAttributeRule = "logix/controller-attributes"
+
+// ControllerAttributeProblem is "" when the processor's <Controller> has
+// every attribute attrs names (its family's defaults, or DataExchangeId),
+// and otherwise says which one it lacks: a CompactLogix 5370's export has
+// neither AutoDiagsEnabled nor WebServerEnabled, so neither is written to
+// one. An empty processor is the default, the 1756-L85E; revision is
+// major.minor or the major alone.
+func ControllerAttributeProblem(processor, revision string, attrs map[string]string) string {
+	major, _, _ := strings.Cut(revision, ".")
+	def := ControllerAttributeDefaults(processor, major)
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if _, ok := def[k]; ok || k == "DataExchangeId" {
+			continue
+		}
+		p := strings.TrimSpace(processor)
+		if p == "" {
+			p = "1756-L85E"
+		}
+		return fmt.Sprintf("target.logix.controller-attributes: %s: a %s's controller has no such attribute (Logix Designer's export of one carries none); remove it", k, p)
+	}
+	return ""
+}
+
+// errControllerAttrs refuses a write whose controller-attributes name one
+// the processor's family does not have (ControllerAttributeProblem).
+func errControllerAttrs(o Options) error {
+	if p := ControllerAttributeProblem(o.ProcessorType, o.MajorRev, o.ControllerAttrs); p != "" {
+		return errors.New(p)
+	}
+	return nil
+}
+
+// controllerAttrs are a family's default <Controller> attributes with
+// over laid on them, for the keys the writer carries.
+func controllerAttrs(fam *family, over map[string]string) map[string]string {
+	out := map[string]string{"InhibitAutomaticFirmwareUpdate": "0"}
+	if !fam.TimeSlice {
+		out["AutoDiagsEnabled"], out["WebServerEnabled"] = "true", "false"
+	}
+	for _, k := range []string{"AutoDiagsEnabled", "WebServerEnabled", "InhibitAutomaticFirmwareUpdate", "DataExchangeId"} {
+		if v, ok := over[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }

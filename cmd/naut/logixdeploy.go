@@ -287,7 +287,7 @@ func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan pro
 			Program: program, Routine: routine, Task: tgt.Task,
 			PeriodMs: period,
 			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), ProgramTags: manifestProgramTags(m), Tags: tags, Side: side,
-			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw,
+			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw, ControllerAttrs: tgt.ControllerAttributes,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
 			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
 		},
@@ -725,13 +725,13 @@ func manifestProgramTags(m *project.Manifest) map[string]writer.ProgramTag {
 	return out
 }
 
-// manifestLogixAttrs are the tags' logix: attributes (ExternalAccess, Radix)
-// by tag name, for writer.Options.LogixAttrs.
+// manifestLogixAttrs are the tags' logix: attributes (ExternalAccess,
+// Radix, Constant, an alias tag's DataExchangeId) by tag name, for writer.Options.LogixAttrs.
 func manifestLogixAttrs(m *project.Manifest) map[string]writer.TagAttrs {
 	out := map[string]writer.TagAttrs{}
 	for _, tg := range m.Tags {
-		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
-			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant}
+		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.DataExchangeID != "") {
+			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant, DataExchangeID: l.DataExchangeID}
 		}
 	}
 	// A tag a program declares is not in the tag file: its attributes ride

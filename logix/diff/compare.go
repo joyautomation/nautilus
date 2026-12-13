@@ -23,11 +23,12 @@ func compareFiles(upload, project *l5x.File, o Options) *Report {
 // reads SAME. project may be nil when the writer sent nothing (Options says
 // why). An error is an upload or project that does not parse.
 func CompareXML(upload, project []byte, o Options) (*Report, error) {
+	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go).
 	uf, err := l5x.Parse(upload)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
-	ur, err := rawOf(upload)
+	ur, err := rawOf(maskTimers(upload, typesOf(uf)))
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -37,7 +38,7 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 		if pf, err = l5x.Parse(project); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
-		if pr, err = rawOf(project); err != nil {
+		if pr, err = rawOf(maskTimers(project, typesOf(pf))); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
 	}
@@ -51,23 +52,32 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 // from all of them. Whatever no piece carries is REFUSED with o.Partial,
 // never CHANGED.
 func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) {
+	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go). A
+	// render's L5K follows the UDTs of every render: the pieces are one
+	// project.
 	uf, err := l5x.Parse(upload)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
-	ur, err := rawOf(upload)
+	ur, err := rawOf(maskTimers(upload, typesOf(uf)))
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
 	var files []*l5x.File
 	var raws []*rawItems
 	var parts []string
+	var types []*l5x.DataType
 	for i, r := range renders {
 		f, err := l5x.Parse(r.XML)
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}
-		ri, err := rawOf(r.XML)
+		files = append(files, f)
+		types = append(types, typesOf(f)...)
+	}
+	for i, r := range renders {
+		f := files[i]
+		ri, err := rawOf(maskTimers(r.XML, types))
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}
@@ -79,7 +89,6 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 				o.stubs[fold(tg.Name)] = true
 			}
 		}
-		files = append(files, f)
 		raws = append(raws, ri.only(r.Part))
 		parts = append(parts, r.Part)
 	}

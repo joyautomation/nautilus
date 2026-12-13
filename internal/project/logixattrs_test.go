@@ -24,6 +24,12 @@ func TestLogixTagAttrsAreCheckedAgainstTheType(t *testing.T) {
 		{"a radix on a timer", `{ name: T, role: state, type: TON, logix: { radix: "Hex" } }`, "no display radix"},
 		{"a radix on a string", `{ name: S, role: input, init: "", logix: { radix: "ASCII" } }`, "no display radix"},
 		{"a bad external-access", `{ name: M, role: input, type: DINT, logix: { external-access: "Write Only" } }`, "use Read/Write, Read Only or None"},
+		{"a DataExchangeId on an alias tag", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}" } }`, ""},
+		{"a lower-case DataExchangeId", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1a2b3c4d-0000-4111-8222-0123456789ab}" } }`, ""},
+		{"a DataExchangeId on a base tag", `{ name: B, role: input, type: BOOL, logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}" } }`, "for an alias tag (one with alias:) only"},
+		{"a DataExchangeId without braces", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "1A2B3C4D-0000-4111-8222-0123456789AB" } }`, "a GUID in braces"},
+		{"a DataExchangeId a digit short", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789A}" } }`, "a GUID in braces"},
+		{"a DataExchangeId with a quote in it", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}\" x=\"" } }`, "a GUID in braces"},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			_, err := ReadManifest(tagProject(map[string]string{
@@ -66,5 +72,45 @@ func TestLogixControllerScopedAttrs(t *testing.T) {
 	}), "")
 	if err == nil || !strings.Contains(err.Error(), "controller-scoped") {
 		t.Fatalf("a bad external-access on a controller-scoped entry loaded: %v", err)
+	}
+}
+
+// target.logix.controller-attributes takes the four <Controller>
+// attributes the writer carries, each with the values Logix has for it,
+// and refuses any other key, naming the manifest.
+func TestLogixControllerAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		what, attrs string
+		wantErr     string // "" loads cleanly
+	}{
+		{"all four", `{ AutoDiagsEnabled: "false", WebServerEnabled: "true", InhibitAutomaticFirmwareUpdate: "1", DataExchangeId: "{0A1B2C3D-1111-4222-8333-444455556666}" }`, ""},
+		{"unquoted YAML", `{ AutoDiagsEnabled: false, InhibitAutomaticFirmwareUpdate: 1 }`, ""},
+		{"another attribute", `{ TimeSlice: "20" }`, `"TimeSlice" is not one the writer carries`},
+		{"a key in another case", `{ autodiagsenabled: "true" }`, `"autodiagsenabled" is not one the writer carries`},
+		{"AutoDiagsEnabled not a bool", `{ AutoDiagsEnabled: "yes" }`, `AutoDiagsEnabled "yes": use true or false`},
+		{"WebServerEnabled capitalized", `{ WebServerEnabled: "True" }`, `WebServerEnabled "True": use true or false`},
+		{"InhibitAutomaticFirmwareUpdate 2", `{ InhibitAutomaticFirmwareUpdate: "2" }`, `InhibitAutomaticFirmwareUpdate "2": use 0 or 1`},
+		{"a DataExchangeId without braces", `{ DataExchangeId: "0A1B2C3D-1111-4222-8333-444455556666" }`, "DataExchangeId \"0A1B2C3D-1111-4222-8333-444455556666\": a GUID in braces"},
+		{"an empty DataExchangeId", `{ DataExchangeId: "" }`, "a GUID in braces"},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			m, err := ReadManifest(tagProject(map[string]string{
+				"nautilus.yaml": oneTask + "target:\n  logix:\n    controller: C\n    controller-attributes: " + tc.attrs + "\n",
+			}), "")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				if tc.what == "unquoted YAML" {
+					if a := m.Target.Logix.ControllerAttributes; a["AutoDiagsEnabled"] != "false" || a["InhibitAutomaticFirmwareUpdate"] != "1" {
+						t.Errorf("read %v", a)
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "target.logix.controller-attributes") {
+				t.Errorf("err %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }

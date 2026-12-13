@@ -1325,6 +1325,62 @@ END_PROGRAM
 	}
 }
 
+// An alias tag's carried DataExchangeId is written on that alias tag, each
+// its own, read back by the reader; an alias tag without one, and a base
+// tag whatever its attributes say, get none.
+func TestAliasTagDataExchangeID(t *testing.T) {
+	src := `PROGRAM P
+VAR_EXTERNAL
+    StartPB : BOOL; StopPB : BOOL; Spare : BOOL; Run : BOOL;
+END_VAR
+LD
+  RUNG r0
+    StartPB /StopPB /Spare ( Run )
+END_LD
+END_PROGRAM
+`
+	const (
+		startID = "{0A1B2C3D-1111-4222-8333-444455556666}"
+		stopID  = "{9F8E7D6C-7777-4888-9999-AAAABBBBCCCC}"
+		runID   = "{12345678-ABCD-4EF0-8123-456789ABCDEF}"
+	)
+	doc, diags, err := Write(src, Options{
+		Aliases: map[string]string{"StartPB": "Local:1:I.Data.3", "StopPB": "Local:1:I.Data.4", "Spare": "Local:1:I.Data.5"},
+		LogixAttrs: map[string]TagAttrs{
+			"StartPB": {DataExchangeID: startID}, "StopPB": {DataExchangeID: stopID, ExternalAccess: "Read Only"},
+			"Run": {DataExchangeID: runID},
+		},
+		Hardware: iolineHardware(t),
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	text := string(doc)
+	for _, want := range []string{
+		`<Tag Name="StartPB" TagType="Alias" Radix="Decimal" AliasFor="Local:1:I.Data.3" ExternalAccess="Read/Write" DataExchangeId="` + startID + `">`,
+		`<Tag Name="StopPB" TagType="Alias" Radix="Decimal" AliasFor="Local:1:I.Data.4" ExternalAccess="Read Only" DataExchangeId="` + stopID + `">`,
+		`<Tag Name="Spare" TagType="Alias" Radix="Decimal" AliasFor="Local:1:I.Data.5" ExternalAccess="Read/Write">`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(text, runID) {
+		t.Errorf("the base tag Run has a DataExchangeId:\n%s", text)
+	}
+	f, err := l5x.Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tg := range f.Controller.Tags {
+		got[tg.Name] = tg.DataExchangeID
+	}
+	if got["StartPB"] != startID || got["StopPB"] != stopID || got["Spare"] != "" || got["Run"] != "" {
+		t.Errorf("DataExchangeIds read back: %v", got)
+	}
+}
+
 // The Logix dialect's TONR: a TON with a RES rung ahead of it, in ladder
 // and in ST.
 func TestTONR(t *testing.T) {
