@@ -13,7 +13,10 @@ import (
 type parsed struct {
 	rg    l5x.Rung
 	terms []l5x.Term
-	drop  bool // folded into another rung, or NOP
+	drop  bool // folded into another rung, or an empty or NOP rung (keep)
+	// keep is the rung a dropped one still emits where it stood: an
+	// empty or NOP rung, which nautilus carries as an empty RUNG.
+	keep *outRung
 	// cont is the rung this one continues: the writer splits a rung at a
 	// TOF or CTU and heads the rest with XIC(inst.DN); nautilus continues
 	// from the block's Q in the same rung.
@@ -110,6 +113,9 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {
 		if pr.drop {
+			if pr.keep != nil {
+				rt.p.rungs = append(rt.p.rungs, *pr.keep)
+			}
 			continue
 		}
 		rt.lower(i, pr)
@@ -176,13 +182,13 @@ func (rt *routine) prepass() {
 		}
 		terms := pr.terms
 		if len(terms) == 0 {
-			// An empty rung: nothing to carry but its comment.
-			if h, lines := rungComment(pr.rg.Comment); h != "" || len(lines) > 0 {
-				if h != "" {
-					lines = append(lines, h)
-				}
-				rt.p.rungs = append(rt.p.rungs, outRung{Lines: lines, Skipped: "empty", Body: ";"})
-			}
+			// An empty rung (`;`): an empty RUNG, nautilus's comment rung,
+			// kept where it stood. The Logix writer spells it NOP(), the
+			// only form Studio verifies; an export holding `;` did not
+			// verify, so the diff reads that rung CHANGED.
+			h, lines := rungComment(pr.rg.Comment)
+			pr.keep = &outRung{Name: fmt.Sprintf("r%d", pr.rg.Number), Comment: h, Lines: lines}
+			rt.im.proj.note(rt.sc.owner, -1, "empty-rung", fmt.Sprintf("rung %d is empty (;), which Studio does not verify: it is carried as an empty RUNG, which the Logix writer writes back as NOP()", pr.rg.Number))
 			pr.drop = true
 			rt.p.imported++
 			continue
@@ -331,15 +337,11 @@ func (rt *routine) prepass() {
 				break
 			}
 		}
-		// NOP(): nothing to carry but the comment.
+		// NOP(): an empty RUNG, nautilus's comment rung, which the Logix
+		// writer writes back as NOP(). Kept with or without a comment.
 		if len(terms) == 1 && instrIs(terms[0], "NOP") != nil {
-			_, lines := rungComment(pr.rg.Comment)
-			if h, _ := rungComment(pr.rg.Comment); h != "" {
-				lines = []string{h}
-			}
-			if len(lines) > 0 {
-				rt.p.rungs = append(rt.p.rungs, outRung{Lines: lines, Skipped: "NOP", Body: "NOP();"})
-			}
+			h, lines := rungComment(pr.rg.Comment)
+			pr.keep = &outRung{Name: fmt.Sprintf("r%d", pr.rg.Number), Comment: h, Lines: lines}
 			pr.drop = true
 			rt.p.imported++
 		}

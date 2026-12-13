@@ -288,7 +288,9 @@ func (p *pou) source(pragma string) []byte {
 		} else {
 			fmt.Fprintf(&b, "  RUNG %s\n", r.Name)
 		}
-		fmt.Fprintf(&b, "    %s\n", r.Body)
+		if r.Body != "" { // an empty rung has no body
+			fmt.Fprintf(&b, "    %s\n", r.Body)
+		}
 	}
 	b.WriteString("END_LD\n")
 	fmt.Fprintf(&b, "END_%s\n", p.kind)

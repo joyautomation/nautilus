@@ -29,6 +29,14 @@ type rungCtx struct {
 }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
+	// An empty rung is nautilus's comment rung. Logix spells it NOP():
+	// Studio imports an empty rung (`;`) but fails it at verify, so NOP()
+	// is the only form a controller takes. The rung's comment is all it
+	// carries.
+	if len(r.Elements) == 0 && len(r.Coils) == 0 {
+		lw.rungs = append(lw.rungs, rungOut{Text: "NOP()", Comment: rungComment(notes, r.Comment), Source: r.Name, Line: r.Line})
+		return
+	}
 	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}}
 	text := c.series(r.Elements, true)
 	coils := c.coils(r.Coils)

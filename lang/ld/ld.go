@@ -403,6 +403,13 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 	if p.peek() != "" {
 		return nil, "", p.errf("unexpected %q", p.peek())
 	}
+	// An empty rung (a RUNG line and nothing else, its comment the only
+	// content) does nothing: a comment rung, kept so a routine keeps its
+	// rungs where they were. A rung with elements but no output is still
+	// refused below.
+	if len(elems) == 0 {
+		return nil, "", nil
+	}
 
 	// Split trailing coils from the condition elements.
 	var coils []coilEl
