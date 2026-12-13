@@ -109,6 +109,12 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 		rt.rungs = append(rt.rungs, pr)
 	}
 	p.total = len(r.Rungs)
+	if sc.named == nil {
+		sc.named = map[string]bool{}
+	}
+	for k := range rt.refs {
+		sc.named[k] = true // a rung names it, whatever it lowers to (#1877)
+	}
 	rt.prepass()
 	rt.scanPresetWrites()
 	for i, pr := range rt.rungs {

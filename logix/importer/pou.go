@@ -32,6 +32,10 @@ type scope struct {
 	// routine is the routine being imported (nil in an Add-On
 	// Instruction's scope): sharedInstance looks at the others.
 	routine *l5x.Routine
+	// named are the program tags (lower-cased) a rung or statement looked
+	// up, declared or folded into another form (a one-shot's storage bit):
+	// declareUnused leaves them be.
+	named map[string]bool
 	// everyScan: the routine runs on every scan of a continuous or
 	// periodic task (its program's main routine, or one the dispatcher
 	// calls), so a block in it is called every scan (aoisnap.go).
@@ -59,6 +63,10 @@ func (s *scope) lookup(base string) *found {
 		return &found{param: p, name: l5x.Ident(p.Name), dtype: p.DataType, dims: dimText(p.Dimension)}
 	}
 	if t, ok := s.local[k]; ok {
+		if s.named == nil {
+			s.named = map[string]bool{}
+		}
+		s.named[k] = true
 		f := &found{tag: t, name: l5x.Ident(t.Name), dtype: t.DataType, dims: t.Dimensions}
 		if s.promoted != "" {
 			f.name = l5x.Ident(s.promoted) + "_" + f.name
@@ -345,6 +353,11 @@ type progRecord struct {
 	// Vars are the program tags a file declares as VAR (a block instance),
 	// lower-cased: the tag file does not declare them again.
 	Vars map[string]bool
+	// unused declares, in a program of one ladder or ST file, the program
+	// tags no rung or statement names, and writes the file again. It runs
+	// only when the project records no programs (im.record): then the tag
+	// file carries them instead (#1877).
+	unused func()
 }
 
 type dispatchSheets struct {
@@ -470,6 +483,18 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 				reasons = []string{fmt.Sprintf("%d of %d rungs carried", p.imported, p.total)}
 			}
 		}
+		if !multi && order == nil && (lang == "ld" || lang == "st") {
+			rec.unused = func() {
+				if !im.declareUnused(sc, prog, p) {
+					return
+				}
+				if lang == "st" {
+					im.proj.Files[file] = p.stSource(r.Text)
+				} else {
+					im.proj.Files[file] = p.source(im.ldPragma())
+				}
+			}
+		}
 		for _, d := range p.decls {
 			if d.Section == "VAR" {
 				rec.Vars[strings.ToLower(d.Name)] = true
@@ -491,6 +516,38 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	rec.Split = multi || order != nil
 	rec.Files = files
 	return files, rec
+}
+
+// declareUnused declares in p, the program's one file, each program tag
+// no rung or statement names, in export order, as an operand naming it
+// would (type, initial value, description, Logix attributes): a
+// write-back must give the program every tag it had (#1877). One that
+// cannot be declared (an alias, a type nautilus lacks) is noted by name,
+// never left out without a word. It reports whether it declared any.
+func (im *importer) declareUnused(sc *scope, prog *l5x.Program, p *pou) bool {
+	added := false
+	for _, t := range prog.Tags {
+		if sc.named[strings.ToLower(t.Name)] {
+			continue
+		}
+		f := sc.lookup(t.Name)
+		if f == nil || f.tag != t {
+			continue
+		}
+		if _, ok := p.declIdx[strings.ToLower("VAR:"+f.name)]; ok {
+			continue
+		}
+		if f.refused != nil {
+			im.proj.note(sc.owner, -1, "tag", t.Name+": no rung names it, and it is not carried: "+f.refused.text)
+			continue
+		}
+		if !im.declareFound(sc, p, f, "") {
+			im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s (%s): no rung names it, and nautilus has no declaration for its type, so it is not carried", t.Name, logixTypeOf(t)))
+			continue
+		}
+		added = true
+	}
+	return added
 }
 
 // dispatchPlaces is where a dispatcher draws each routine's JSR, by
