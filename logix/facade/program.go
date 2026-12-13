@@ -397,7 +397,8 @@ func deployError(err error) (int, string) {
 		return http.StatusConflict, se.Error()
 	case errors.As(err, new(*deploy.KeyswitchError)), errors.As(err, new(*deploy.PlanChangedError)),
 		errors.As(err, new(*deploy.ConfirmError)), errors.As(err, new(*deploy.MismatchError)),
-		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.RunAfterError)),
+		errors.As(err, new(*deploy.ModulesRemovedError)), errors.As(err, new(*deploy.EmbeddedModuleResetError)),
+		errors.As(err, new(*deploy.RunAfterError)),
 		errors.As(err, new(*deploy.ControllerChangedError)), errors.As(err, new(*deploy.ReadBackError)),
 		errors.As(err, new(*deploy.FlagDownloadsRefusedError)):
 		// Refused before anything was sent (a keyswitch: before the

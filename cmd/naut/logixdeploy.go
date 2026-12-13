@@ -70,7 +70,10 @@ through logixd, and then — on request — puts it on the controller:
                Refused before anything is sent: a controller holding
                another project (name) or another processor, a download
                that would remove an I/O module the project does not list
-               (unless --remove-modules), a controller that stays in Run
+               (unless --remove-modules), a project that lacks the
+               controller's embedded Discrete_IO module (Logix Designer
+               adds it back at its defaults; --remove-modules does not
+               cover it), a controller that stays in Run
                when asked for Program mode (its keyswitch), and, with
                target.logix.serial set, another unit. --run-after puts a
                controller that was in Run back in Run once the download

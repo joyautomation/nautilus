@@ -13,6 +13,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/logixd"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // The download plan (Logix part 4): what a download will do to the
@@ -29,6 +30,10 @@ import (
 //     processor type, than the one being sent (MismatchError);
 //   - the download would remove an I/O module the controller has, unless
 //     the caller says so (ModulesRemovedError, Options.RemoveModules);
+//   - the project lacks the controller's embedded Discrete_IO module (a
+//     CompactLogix 5370 L1), which Logix Designer would add back at its
+//     default configuration over the controller's own: always, since it
+//     is not a removal (EmbeddedModuleResetError);
 //   - target.logix.serial is set and the controller is another unit, or
 //     its serial cannot be read (MismatchError);
 //   - the typed confirmation is not the controller's name, or is missing
@@ -80,6 +85,11 @@ type DownloadPlan struct {
 	Modules []string `json:"modules"`
 	Removed []string `json:"modulesRemoved"`
 	Added   []string `json:"modulesAdded"`
+	// Reset are the controller's embedded modules (writer.IsEmbeddedDiscreteIO)
+	// the project lacks: not removed, since Logix Designer adds such a
+	// module back when it imports the project, at its default
+	// configuration, over the controller's own. Never in Removed.
+	Reset []string `json:"modulesReset,omitempty"`
 	// Diffs are the logic differences, controller first; nil when they
 	// were not worked out (they come after the build).
 	Diffs []string `json:"diffs"`
@@ -174,6 +184,9 @@ func (p *DownloadPlan) Lines() []string {
 	if len(p.Removed) > 0 {
 		add("  REMOVED by the download (not in the project): %s", strings.Join(p.Removed, "; "))
 	}
+	if len(p.Reset) > 0 {
+		add("  RESET to Logix Designer's defaults by the download (embedded; it cannot be removed): %s", strings.Join(p.Reset, "; "))
+	}
 	if len(p.Added) > 0 {
 		add("  added by the download: %s", strings.Join(p.Added, "; "))
 	}
@@ -252,6 +265,20 @@ type ModulesRemovedError struct{ Modules []string }
 
 func (e *ModulesRemovedError) Error() string {
 	return fmt.Sprintf("the download would REMOVE %d I/O module(s) the controller has, because the project does not list them: %s. Nothing sent: list them in target.logix.hardware, or pass --remove-modules when you mean it", len(e.Modules), strings.Join(e.Modules, "; "))
+}
+
+// EmbeddedModuleResetError refuses a download whose project lacks the
+// controller's embedded Discrete_IO module (DownloadPlan.Reset). Logix
+// Designer cannot remove an embedded module: it adds it back when it
+// imports the project, at its default configuration, so the download
+// would replace the controller's own (input filters, the outputs' Program
+// and Fault mode states). --remove-modules does not cover it, since that
+// says "remove"; the only way on is the module in the project's hardware
+// configuration.
+type EmbeddedModuleResetError struct{ Modules []string }
+
+func (e *EmbeddedModuleResetError) Error() string {
+	return fmt.Sprintf("the download would RESET the controller's embedded I/O module %s to Logix Designer's default configuration, because the project does not list it: Logix Designer adds an embedded module the project lacks back at its defaults, over the controller's own configuration (input filters, the outputs' Program and Fault mode states). It cannot be removed, so --remove-modules does not cover it. Nothing sent: put the module in target.logix.hardware, by exporting the whole project from Logix Designer (its modules included) and re-running naut logix import, or by adding it to the hardware configuration by hand when its configuration is the one you mean", strings.Join(e.Modules, "; "))
 }
 
 // FlagDownloads is Options.ByFlags: whether a download is confirmed by
@@ -497,6 +524,10 @@ func makePlan(in planInput) *DownloadPlan {
 	for _, k := range keys {
 		m := have[k]
 		p.Modules = append(p.Modules, moduleLabel(m))
+		if _, ok := want[k]; !ok && writer.IsEmbeddedDiscreteIO(m) {
+			p.Reset = append(p.Reset, moduleLabel(m))
+			continue
+		}
 		if w, ok := want[k]; !ok || moduleKey(w) != moduleKey(m) {
 			p.Removed = append(p.Removed, moduleLabel(m))
 		}
@@ -665,6 +696,9 @@ func (p *DownloadPlan) check(o Options) error {
 	}
 	if err := serialPinned(o.Target.Serial, p.Serial, p.SerialNote); err != nil {
 		return err
+	}
+	if len(p.Reset) > 0 {
+		return &EmbeddedModuleResetError{Modules: p.Reset}
 	}
 	if len(p.Removed) > 0 && !o.RemoveModules {
 		return &ModulesRemovedError{Modules: p.Removed}
