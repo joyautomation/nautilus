@@ -176,7 +176,8 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 			add("LD001", max(coil.rung.Line, v.Line), "%s has a coil, %s on rung %s (line %d), and rung %s (line %d) "+
 				"names %s too: that rung is kept as Logix text (@logix verbatim), which nautilus takes as "+
 				"reading and writing each tag it names. Check the two do not both drive %s, or say why "+
-				"they do not with (* @allow logix/verbatim-rung: … *) on the POU",
+				"they do not with (* @allow logix/verbatim-rung: … *) on the POU, which switches off only "+
+				"this finding: the rung itself stays refused wherever it is refused",
 				name, coilText(coil.mode, name), coil.rung.Name, coil.rung.Line, v.Name, v.Line, baseName(name), name)
 		}
 	}

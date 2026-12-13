@@ -38,6 +38,45 @@ func TestVerbatimRungRefusedNotWrittenAsNOP(t *testing.T) {
 	}
 }
 
+// Every way out of the writer refuses the rung, not only Write: logix
+// serve and deploy's sessions write through these alone.
+func TestVerbatimRungRefusedByEveryEntryPoint(t *testing.T) {
+	keep := ld.Verbatim{Text: "COP(Src[0],Dst[0],10);", Operands: []string{"Src", "Dst"}, Reason: "COP reads past its source"}
+	src := "PROGRAM P\nVAR_EXTERNAL A : BOOL; B : BOOL; Src : ARRAY[0..9] OF DINT; Dst : ARRAY[0..9] OF DINT; END_VAR\nLD\n" +
+		"  RUNG r0 A ( B )\n  RUNG keep (* " + keep.Pragma() + " *)\nEND_LD\nEND_PROGRAM\n"
+	opts := func() Options { return Options{Controller: "C"} }
+	refused := func(name string, out []byte, diags []Diag, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			return
+		}
+		if out != nil || !hasDiag(diags, ruleVerbatimRung, "rung keep is kept as Logix text") {
+			t.Errorf("%s wrote it: %d bytes\n%s", name, len(out), joinDiags(diags))
+		}
+	}
+	out, diags, err := WriteRungs(src, opts())
+	refused("WriteRungs", out, diags, err)
+	out, diags, err = WriteRoutine("P.ld", src, opts())
+	refused("WriteRoutine", out, diags, err)
+	out, diags, err = WriteProgramPartial("P.ld", src, opts())
+	refused("WriteProgramPartial", out, diags, err)
+	out, diags, err = WriteSkeleton("P.ld", src, opts())
+	refused("WriteSkeleton", out, diags, err)
+	if vals, err := CodeValues("P.ld", src, opts()); err == nil || vals != nil {
+		t.Errorf("CodeValues: %v %v, want it refused", vals, err)
+	}
+	// A tab between the words is the pragma; a near miss is no comment on
+	// an empty rung: neither is ever written as NOP().
+	tab := strings.Replace(src, "@logix verbatim", "@logix\tverbatim", 1)
+	out, diags, err = Write(tab, opts())
+	refused("Write, a tab", out, diags, err)
+	near := strings.Replace(src, "@logix verbatim", "@logix-verbatim", 1)
+	if out, _, err := Write(near, opts()); err == nil || out != nil || !strings.Contains(err.Error(), "reads like a verbatim pragma but is not one") {
+		t.Errorf("Write, a near miss: %v (%d bytes), want it refused", err, len(out))
+	}
+}
+
 // The manifest tags a verbatim rung's operands name are among the tags the
 // program names without declaring them: the lowering lets the rung through
 // to find them, so the refusal is the only diagnostic, not "the program

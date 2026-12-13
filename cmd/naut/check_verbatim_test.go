@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -129,5 +130,45 @@ func TestVerbatimAnalysisStaysInCheck(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every kept rung is its own error, and the rest of the file is still
+// checked: two kept rungs and a contact on an undeclared name are three
+// diagnostics, on either target, the target's rules not saying the kept
+// rungs again.
+func TestCheckEveryVerbatimRungAndTheRest(t *testing.T) {
+	prog := `PROGRAM Main
+VAR_EXTERNAL Run : BOOL; Out : BOOL; Src : ARRAY[0..9] OF DINT; Dst : ARRAY[0..9] OF DINT; END_VAR
+LD
+  RUNG keep1 (* @logix verbatim text: 'COP(Src[0],Dst[0],10);', operands: 'Src, Dst', reason: 'first' *)
+  RUNG r1 (* drive *)
+    Nowhere ( Out )
+  RUNG keep2 (* @logix verbatim text: 'COP(Dst[0],Src[0],10);', operands: 'Src, Dst', reason: 'second' *)
+END_LD
+END_PROGRAM
+`
+	manifest := "name: p\ntasks:\n  - program: Main.ld\n    scan: 100ms\ntags:\n" +
+		"  - { name: Run, role: input, init: false }\n  - { name: Out, role: output, init: false }\n" +
+		"  - { name: Src, role: state, type: \"ARRAY[0..9] OF DINT\" }\n  - { name: Dst, role: state, type: \"ARRAY[0..9] OF DINT\" }\n"
+	logix := "target:\n  logix:\n    controller: Mini\n    processor: 1756-L85E\n    revision: \"38.11\"\n    task: MainTask\n"
+	for _, c := range []struct{ name, manifest, id string }{
+		{"no target", manifest, "ld/verbatim-rung"},
+		{"logix target", manifest + logix, "logix/verbatim-rung"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, code, _ := checkJSONIn(t, map[string]string{"nautilus.yaml": c.manifest, "Main.ld": prog})
+			if code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			var got []string
+			for _, d := range r.Diagnostics {
+				got = append(got, d.ID+"@"+strconv.Itoa(d.Line))
+			}
+			if len(r.Diagnostics) != 3 || r.Diagnostics[0].ID != c.id || r.Diagnostics[0].Line != 4 || r.Diagnostics[1].ID != c.id || r.Diagnostics[1].Line != 7 ||
+				r.Diagnostics[2].Line != 5 || !strings.Contains(r.Diagnostics[2].Message, "Nowhere") {
+				t.Errorf("diagnostics %v, want %s on lines 4 and 7 and the undeclared contact on rung r1, line 5:\n%+v", got, c.id, r.Diagnostics)
+			}
+		})
 	}
 }

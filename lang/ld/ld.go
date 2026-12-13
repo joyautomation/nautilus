@@ -283,7 +283,7 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 				if name == "" {
 					name = fmt.Sprintf("rung%d", n)
 				}
-				rung = &rungParse{name: name, comment: hdr.comment, line: n, text: hdr.tail, pou: pou,
+				rung = &rungParse{name: name, comment: hdr.comment, rawComment: hdr.raw, line: n, text: hdr.tail, pou: pou,
 					allowVerbatim: opts.AllowVerbatim, consts: consts}
 				// Each rung is an FBD network of its own, so rungs run top
 				// to bottom: within a network an FB call runs before the
@@ -342,6 +342,8 @@ type rungParse struct {
 	// headText is that inline text, bodyCol its 1-based column.
 	headText string
 	bodyCol  int
+	// rawComment is the header comment as written (rungHeader.raw).
+	rawComment string
 	// allowVerbatim: TranspileOptions.AllowVerbatim.
 	allowVerbatim bool
 	// consts are the file's VAR CONSTANT names (constantNames), which a
@@ -352,8 +354,15 @@ type rungParse struct {
 // verbatim reads the rung's header as a verbatim pragma. A verbatim rung
 // is its pragma alone: elements beside it are refused.
 func (r *rungParse) verbatim() (Verbatim, bool, error) {
-	v, ok, err := ParseVerbatim(r.comment)
+	v, ok, err := ParseVerbatim(r.rawComment)
 	if !ok {
+		if looksVerbatimRe.MatchString(r.rawComment) {
+			// A near miss (`@logix-verbatim`, `@siemens verbatim`, the
+			// pragma after other text) would be an empty rung, which
+			// every writer writes as one: refused, never carried so.
+			return v, true, fmt.Errorf("ld: line %d: rung %s: its header comment reads like a verbatim pragma but is not one: "+
+				"the pragma is the whole comment and starts `@logix verbatim`; a comment that only mentions it can drop the @", r.line, r.name)
+		}
 		return v, false, nil
 	}
 	if err != nil {

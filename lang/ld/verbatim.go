@@ -2,7 +2,9 @@ package ld
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/joyautomation/nautilus/lang/st"
 )
@@ -35,13 +37,22 @@ type Verbatim struct {
 // writes them.
 var verbatimKeys = []string{"text", "operands", "comment", "reason"}
 
-// IsVerbatim reports whether a rung header comment is a verbatim pragma
-// (well formed or not): `@logix verbatim` and then the keys. Logix is the
-// one vendor whose rungs are kept; any other `@word verbatim` is a comment.
+// IsVerbatim reports whether a comment is a verbatim pragma (well formed
+// or not): `@logix verbatim` and then the keys, any whitespace between
+// the words. It is the one recogniser: logix/pragma.Scan uses it too, so
+// no spelling reads as a pragma in one place and as a comment in another.
+// Logix is the one vendor whose rungs are kept.
 func IsVerbatim(comment string) bool {
 	vendor, rest, ok := verbatimHead(comment)
-	return ok && vendor == "logix" && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
+	return ok && vendor == "logix" && (rest == "" || unicode.IsSpace(rune(rest[0])))
 }
+
+// looksVerbatimRe is anything that reads as an attempt at the pragma:
+// `@logix verbatim`, `@ logix verbatim`, `@logix-verbatim`, `@siemens
+// verbatim`, anywhere in the comment. A rung header comment that matches
+// it and is not the pragma is refused (ld.go), never taken for a comment
+// on an empty rung, which every writer would write as an empty rung.
+var looksVerbatimRe = regexp.MustCompile(`(?i)@\s*[a-z0-9_]*[\s\-_.:]*verbatim`)
 
 // verbatimHead splits `@logix verbatim …` into the vendor and what follows
 // the word verbatim.
@@ -50,11 +61,12 @@ func verbatimHead(comment string) (vendor, rest string, ok bool) {
 	if !strings.HasPrefix(t, "@") {
 		return "", "", false
 	}
-	vendor, after, found := strings.Cut(t[1:], " ")
-	if !found || vendor == "" {
+	t = t[1:]
+	i := strings.IndexFunc(t, unicode.IsSpace)
+	if i <= 0 {
 		return "", "", false
 	}
-	after = strings.TrimLeft(after, " \t")
+	vendor, after := t[:i], strings.TrimLeftFunc(t[i:], unicode.IsSpace)
 	if len(after) < len("verbatim") || !strings.EqualFold(after[:len("verbatim")], "verbatim") {
 		return "", "", false
 	}
@@ -77,13 +89,18 @@ func ParseVerbatim(comment string) (v Verbatim, ok bool, err error) {
 		if !found || k == "" {
 			return v, true, fmt.Errorf("@logix verbatim: %q is not key: 'value'", s)
 		}
-		after = strings.TrimLeft(after, " \t")
+		after = strings.TrimLeftFunc(after, unicode.IsSpace)
 		if after == "" || after[0] != '\'' {
 			return v, true, fmt.Errorf("@logix verbatim: the %s value must be a '…' string", k)
 		}
 		end := stringEnd(after)
 		if end < 0 {
 			return v, true, fmt.Errorf("@logix verbatim: the %s value has no closing quote", k)
+		}
+		if strings.ContainsAny(after[:end], "\r\n") {
+			// A header comment's lines are joined with a space, which
+			// would change the value: a line break in one is $N.
+			return v, true, fmt.Errorf("@logix verbatim: the %s value runs over a line break; write a line break in it as $N", k)
 		}
 		val := st.UnquoteString(after[1:end], '\'')
 		s = strings.TrimSpace(after[end+1:])
@@ -285,7 +302,7 @@ func AnalysisSource(src string) (out string, changed bool) {
 			if err != nil {
 				return src, false
 			}
-			v, ok, verr := ParseVerbatim(hdr.comment)
+			v, ok, verr := ParseVerbatim(hdr.raw)
 			if !ok || verr != nil || hdr.tail != "" {
 				i = hdr.endLine
 				continue

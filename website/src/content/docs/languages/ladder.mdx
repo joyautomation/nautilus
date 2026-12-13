@@ -145,7 +145,8 @@ nautilus cannot run a verbatim rung, and every other target refuses it
 (`ld/verbatim-rung`). Only the Logix writer is to send it back unchanged; for
 now it refuses it too (`logix/verbatim-rung`). The structure
 rules take it to read and write each operand (a coil on one is an LD001;
-`(* @allow logix/verbatim-rung: … *)` on the POU switches that off). The editor moves, renames and deletes the rung, but does not edit
+`(* @allow logix/verbatim-rung: … *)` on the POU switches off that LD001
+only, never the refusal of the rung). The editor moves, renames and deletes the rung, but does not edit
 inside it, and does not rename or delete a name its text uses. It is a
 fallback: rebuilding the rung in ladder is always the goal.
 

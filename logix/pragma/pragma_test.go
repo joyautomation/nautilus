@@ -74,15 +74,19 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 		"PROGRAM p\nLD\n  RUNG keep (* note *) (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
 		"PROGRAM p\nLD\n  RUNG keep\n    (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
 		"PROGRAM p\nVAR x : INT; (* @logix verbatim text: 'A', reason: 'r' *)\nEND_VAR\nEND_PROGRAM\n",
+		// any whitespace between the words, as lang/ld reads them
+		"PROGRAM p\nVAR x : INT; (* @logix\tverbatim text: 'A', reason: 'r' *)\nEND_VAR\nEND_PROGRAM\n",
 	} {
 		if _, errs := Scan(misplaced); len(errs) != 1 || !strings.Contains(errs[0].Msg, "read only as a rung's header comment") {
 			t.Errorf("a misplaced verbatim pragma: %v\n%s", errs, misplaced)
 		}
 	}
 	// A rung kept as Logix text is lang/ld's to read, not an attribute.
-	fs, errs = Scan("PROGRAM p\nLD\n  RUNG keep (* @logix verbatim text: 'COP(A[0],B[0],1);', reason: 'kept' *)\nEND_LD\nEND_PROGRAM\n")
-	if len(fs) != 0 || len(errs) != 0 {
-		t.Errorf("a verbatim rung: found %v %v", fs, errs)
+	for _, sep := range []string{" ", "\t"} {
+		fs, errs = Scan("PROGRAM p\nLD\n  RUNG keep (* @logix" + sep + "verbatim text: 'COP(A[0],B[0],1);', reason: 'kept' *)\nEND_LD\nEND_PROGRAM\n")
+		if len(fs) != 0 || len(errs) != 0 {
+			t.Errorf("a verbatim rung (%q): found %v %v", sep, fs, errs)
+		}
 	}
 	_, errs = Scan("VAR\n  x : INT; (* @logix radix Hex *)\nEND_VAR\n")
 	if len(errs) != 1 {

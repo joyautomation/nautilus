@@ -243,7 +243,7 @@ func Graph(src string, libs ...string) (*Model, error) {
 					headText = hdr.tail
 					bodyCol = hdr.bodyCol
 				}
-				rung = &rungParse{name: name, comment: hdr.comment, line: n, pou: pou,
+				rung = &rungParse{name: name, comment: hdr.comment, rawComment: hdr.raw, line: n, pou: pou,
 					text: hdr.tail, headText: headText, bodyCol: bodyCol}
 				lastBody = hdr.endLine + 1
 				i = hdr.endLine

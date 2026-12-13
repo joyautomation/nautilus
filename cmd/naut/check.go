@@ -368,16 +368,24 @@ func runCheckBody(args []string) int {
 			// Logix project one the Logix writer does not send back yet
 			// (in a program or a library alike: a library that does not
 			// compose is otherwise only missing from the programs using it).
+			// Every such rung is reported, here and only here (the target
+			// rules below leave it out), and the rest of the file is
+			// checked through its analysis copy (ld.AnalysisSource: each
+			// kept rung a read and a write of its operands, on its own
+			// line), so no other diagnostic hides behind it.
 			fbdSrc, lm, terr := ld.TranspileWithLines(source, libSources...)
 			if ve := (*ld.VerbatimError)(nil); errors.As(terr, &ve) {
 				markBad(f)
-				if *target == "logix" {
-					emit(Diag{File: f, Line: ve.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
-						Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s), and the Logix writer does not send that text back yet", ve.Rung, ve.Reason)})
-				} else {
-					dposf(f, ve.Line, 1, sevError, "ld/verbatim-rung", "%s", terr.Error())
+				for _, kept := range verbatimRungErrors(source, ve, libSources) {
+					if *target == "logix" {
+						emit(Diag{File: f, Line: kept.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
+							Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s), and the Logix writer does not send that text back yet", kept.Rung, kept.Reason)})
+					} else {
+						dposf(f, kept.Line, 1, sevError, "ld/verbatim-rung", "%s", kept.Error())
+					}
 				}
-				continue
+				analysis, _ := ld.AnalysisSource(source)
+				fbdSrc, lm, terr = ld.TranspileWithLines(analysis, libSources...)
 			}
 			if terr != nil {
 				markBad(f)
@@ -576,6 +584,26 @@ func runCheckBody(args []string) int {
 	return 0
 }
 
+// verbatimRungErrors is a refusal for every rung of src kept as Logix
+// text, in order: the graph carries each (Transpile stops at the first,
+// ve, which is all there is when the graph cannot be read).
+func verbatimRungErrors(src string, ve *ld.VerbatimError, libs []string) []*ld.VerbatimError {
+	m, err := ld.Graph(src, libs...)
+	if err != nil {
+		return []*ld.VerbatimError{ve}
+	}
+	var out []*ld.VerbatimError
+	for _, r := range m.Rungs {
+		if r.Verbatim != nil {
+			out = append(out, &ld.VerbatimError{Line: r.Line, Rung: r.Name, Vendor: r.Verbatim.Vendor, Reason: r.Verbatim.Reason})
+		}
+	}
+	if len(out) == 0 {
+		return []*ld.VerbatimError{ve}
+	}
+	return out
+}
+
 // checkLogixTarget reports every construct in one source file that the
 // Allen-Bradley writer (logix/writer) cannot express, in the same
 // gcc-style lines as a compile error. Ladder and ST programs are in the
@@ -598,6 +626,9 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 		return true
 	}
 	for _, d := range diags {
+		if d.Rule == ld.VerbatimRule {
+			continue // said on every kept rung by the ladder hop, as on any target
+		}
 		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
 	}
 	for _, d := range warnings {

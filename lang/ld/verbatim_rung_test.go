@@ -206,7 +206,8 @@ END_PROGRAM`
 	if len(fs) != 2 {
 		t.Fatalf("LD001 findings = %+v, want B (coil before the rung) and D (coil after it)", fs)
 	}
-	if fs[0].Line != 7 || !strings.Contains(fs[0].Message, "B has a coil, ( B ) on rung drive (line 4), and rung keep (line 7) names B too") {
+	if fs[0].Line != 7 || !strings.Contains(fs[0].Message, "B has a coil, ( B ) on rung drive (line 4), and rung keep (line 7) names B too") ||
+		!strings.Contains(fs[0].Message, "which switches off only this finding: the rung itself stays refused") {
 		t.Errorf("B: %+v", fs[0])
 	}
 	if fs[1].Line != 9 || !strings.Contains(fs[1].Message, "D has a coil, ( D ) on rung other (line 9), and rung keep (line 7)") {
@@ -321,5 +322,71 @@ func TestVerbatimConstantOperandOnlyRead(t *testing.T) {
 	compileST(t, stSrc)
 	if a, _ := AnalysisSource(src); strings.Contains(a, "Lim := Lim") {
 		t.Errorf("AnalysisSource writes the constant:\n%s", a)
+	}
+}
+
+// verbatimHeaderSrc is a routine whose second rung has header comment c.
+func verbatimHeaderSrc(c string) string {
+	return "PROGRAM p\nVAR_EXTERNAL A : BOOL; B : BOOL; Src : ARRAY[0..9] OF DINT; END_VAR\nLD\n  RUNG r0\n    A ( B )\n  RUNG keep (* " + c + " *)\nEND_LD\nEND_PROGRAM\n"
+}
+
+// The pragma's words may be split by any whitespace, as logix/pragma.Scan
+// reads them: a tab is the pragma, never a comment on an empty rung.
+func TestVerbatimPragmaAnyWhitespace(t *testing.T) {
+	for _, c := range []string{
+		"@logix\tverbatim text: 'COP(Src[0],Src[1],1);', operands: 'Src', reason: 'kept'",
+		"@logix verbatim\ttext: 'COP(Src[0],Src[1],1);', operands: 'Src', reason: 'kept'",
+		"@logix\n     verbatim text: 'COP(Src[0],Src[1],1);',\n     operands: 'Src', reason: 'kept'",
+	} {
+		src := verbatimHeaderSrc(c)
+		m, err := Graph(src)
+		if err != nil || len(m.Rungs) != 2 || m.Rungs[1].Verbatim == nil || m.Rungs[1].Verbatim.Text != "COP(Src[0],Src[1],1);" {
+			t.Errorf("%q: graph %v, want the verbatim rung", c, err)
+		}
+		var ve *VerbatimError
+		if _, err := Transpile(src); !errors.As(err, &ve) {
+			t.Errorf("%q: transpile %v, want a VerbatimError", c, err)
+		}
+	}
+}
+
+// A header comment that reads like the pragma and is not it is refused by
+// the graph and by Transpile alike: never an empty rung, which every
+// writer writes as one.
+func TestVerbatimNearMissRefused(t *testing.T) {
+	for _, c := range []string{
+		"kept: @logix verbatim text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
+		"@ logix verbatim text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
+		"@logix-verbatim text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
+		"@siemens verbatim text: 'X;', reason: 'kept'",
+		"@LOGIX VERBATIMtext: 'X;', reason: 'kept'",
+	} {
+		src := verbatimHeaderSrc(c)
+		if _, err := Graph(src); err == nil || !strings.Contains(err.Error(), "reads like a verbatim pragma but is not one") {
+			t.Errorf("%q: graph %v, want the near miss refused", c, err)
+		}
+		if _, err := Transpile(src); err == nil || !strings.Contains(err.Error(), "reads like a verbatim pragma but is not one") {
+			t.Errorf("%q: transpile %v, want the near miss refused", c, err)
+		}
+	}
+	// A comment that only talks about the pragma is a comment.
+	if _, err := Graph(verbatimHeaderSrc("kept as logix verbatim text by the import")); err != nil {
+		t.Errorf("a plain comment: %v", err)
+	}
+}
+
+// A value that runs over a line break is refused: the header comment's
+// lines are joined with a space, which would change the text. A line
+// break between the keys is whitespace.
+func TestVerbatimValueOverALineBreakRefused(t *testing.T) {
+	src := verbatimHeaderSrc("@logix verbatim text: 'COP(Src[0],\n    Src[1],1);', operands: 'Src', reason: 'kept'")
+	if _, err := Graph(src); err == nil || !strings.Contains(err.Error(), "the text value runs over a line break") {
+		t.Errorf("graph %v, want the line break refused", err)
+	}
+	if _, err := Transpile(src); err == nil || !strings.Contains(err.Error(), "the text value runs over a line break") {
+		t.Errorf("transpile %v, want the line break refused", err)
+	}
+	if got, _ := AnalysisSource(src); got != src {
+		t.Errorf("AnalysisSource rewrote a rung whose pragma is refused:\n%s", got)
 	}
 }

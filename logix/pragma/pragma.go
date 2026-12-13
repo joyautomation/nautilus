@@ -18,6 +18,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/joyautomation/nautilus/lang/ld"
 )
 
 // Attrs are the attributes one pragma states. A nil bool or empty string is
@@ -92,7 +94,9 @@ func Scan(src string) ([]Found, []Error) {
 		body := strings.TrimSpace(t[len("@logix"):])
 		// A rung kept as Logix text is read in a RUNG header's comment,
 		// and only there (lang/ld): anywhere else nothing reads it.
-		if first, _, _ := strings.Cut(body, " "); strings.EqualFold(first, "verbatim") {
+		// lang/ld's recogniser, so a spelling is the pragma in both or
+		// in neither.
+		if ld.IsVerbatim(t) {
 			if c.line > len(lines) || !rungHeadRe.MatchString(prefixCols(lines[c.line-1], c.col-1)) {
 				errs = append(errs, Error{c.line, c.col, "@logix verbatim is read only as a rung's header comment (RUNG name (* @logix verbatim … *)), the first thing after the rung's name; here nothing reads it"})
 			}
