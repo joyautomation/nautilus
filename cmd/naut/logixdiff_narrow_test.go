@@ -304,3 +304,32 @@ func TestLogixDiffKeepsACompleteUncalledLibrary(t *testing.T) {
 		t.Errorf("a complete library should refuse nothing:\n%s", out)
 	}
 }
+
+// (f2) Two left-out blocks the upload lacks are each listed REFUSED: one
+// does not hide the other.
+func TestLogixDiffTwoLeftOutBlocksTheUploadLacksAreBothRefused(t *testing.T) {
+	proj, up, lib := narrowProject(t)
+	b, err := os.ReadFile(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(lib), "Worse"+filepath.Ext(lib)), []byte(strings.ReplaceAll(string(b), "Bad", "Worse")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	editFile(t, up, func(s string) string {
+		i, j := strings.Index(s, "<AddOnInstructionDefinitions>"), strings.Index(s, "</AddOnInstructionDefinitions>")
+		if i < 0 || j < i {
+			t.Fatalf("no AOI block in the upload")
+		}
+		return s[:i] + s[j+len("</AddOnInstructionDefinitions>"):]
+	})
+	out, code := diffAll(t, proj, up)
+	for _, n := range []string{"Bad", "Worse"} {
+		if !regexp.MustCompile(`REFUSED\s+aoi ` + n + `\n\s+` + n + ` is an import that did not carry every rung`).MatchString(out) {
+			t.Errorf("AOI %s should be listed REFUSED with the import's reason:\n%s", n, out)
+		}
+	}
+	if code != 3 || !strings.Contains(out, "SAME            routine Line/Main") {
+		t.Errorf("exit %d, want 3 and the routine judged SAME:\n%s", code, out)
+	}
+}
