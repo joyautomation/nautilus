@@ -30,6 +30,7 @@ import (
 	"github.com/joyautomation/nautilus/internal/tagfile"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/stmap"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // Options steer an import.
@@ -920,6 +921,14 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 		// The export's I/O modules, which the alias tags land on (#275).
 		fmt.Fprintf(&b, "    hardware: %s\n", im.hardware)
 	}
+	if attrs := controllerAttributes(c); len(attrs) > 0 {
+		// The <Controller> attributes the writer cannot know, where the
+		// export's differ from the processor family's default.
+		b.WriteString("    controller-attributes:\n")
+		for _, kv := range attrs {
+			fmt.Fprintf(&b, "      %s: %s\n", kv[0], yamlQuote(kv[1]))
+		}
+	}
 	// The tag file is the controller's tag set: write every tag back,
 	// named by a routine or not (#370).
 	b.WriteString("    all-tags: true\n")
@@ -1153,4 +1162,22 @@ func yamlName(s string) string {
 		return s
 	}
 	return yamlQuote(s)
+}
+
+// controllerAttributes are the controller's attributes of
+// target.logix.controller-attributes, in key order, where the export's
+// value differs from what the writer gives the processor family
+// (writer.ControllerAttributeDefaults): an absent key is that default.
+// Logix Designer gives every project a DataExchangeId, so an export's is
+// always carried.
+func controllerAttributes(c *l5x.Controller) [][2]string {
+	def := writer.ControllerAttributeDefaults(c.ProcessorType, c.MajorRev)
+	var out [][2]string
+	for _, k := range []string{"AutoDiagsEnabled", "DataExchangeId", "InhibitAutomaticFirmwareUpdate", "WebServerEnabled"} {
+		v, ok := c.Attrs[k]
+		if d, has := def[k]; ok && (!has || v != d) {
+			out = append(out, [2]string{k, v})
+		}
+	}
+	return out
 }

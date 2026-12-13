@@ -526,7 +526,16 @@ configuration: `hardware.L5X`, holding the export's `<Modules>` section
 unchanged, and `hardware: hardware.L5X` in the manifest, so the write-back
 carries the same modules and the alias tags land on them. (An export whose
 only module is the controller's own gets none: the writer generates that
-module from the processor.) A preset the logic writes, such as
+module from the processor.) The `<Controller>` attributes the writer can't
+know come in as `target.logix.controller-attributes`:
+`AutoDiagsEnabled` and `WebServerEnabled` (`"true"` or `"false"`),
+`InhibitAutomaticFirmwareUpdate` (`"0"` or `"1"`) and the controller's
+`DataExchangeId` (a GUID in braces), each written only where the export
+differs from what the writer gives that processor family. An absent key is
+the family's default. Logix Designer gives every project a
+`DataExchangeId`, so an import always carries one. Any other key, or a
+value Logix has no such setting for, is an error naming the manifest.
+A preset the logic writes, such as
 `MUL(DelaySec,1000,t.PRE)` ahead of the timer (common in Add-On
 Instructions), comes in as a DINT of its own, `t_PRE`, seeded with the
 export's `PRE`. The logic writes it, a read of `t.PRE` reads it, and the

@@ -76,6 +76,9 @@ type Controller struct {
 	MajorRev      string
 	MinorRev      string
 	Description   string
+	// Attrs are every attribute of the <Controller> element, as exported
+	// (AutoDiagsEnabled, DataExchangeId, ...).
+	Attrs map[string]string
 
 	DataTypes []*DataType
 	AOIs      []*AddOnInstruction
@@ -376,6 +379,10 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 		c.ProcessorType = attr(se, "ProcessorType")
 		c.MajorRev = attr(se, "MajorRev")
 		c.MinorRev = attr(se, "MinorRev")
+		c.Attrs = map[string]string{}
+		for _, a := range se.Attr {
+			c.Attrs[a.Name.Local] = a.Value
+		}
 		return walk(dec, func(se xml.StartElement) error {
 			switch se.Name.Local {
 			case "Description":

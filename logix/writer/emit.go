@@ -27,17 +27,24 @@ func emit(lw *lowered, o Options) []byte {
 	// export showed them, else the 1756-L85E's (LocalModuleWarning, #373).
 	lm, _ := localModuleFor(o.ProcessorType, o.MajorRev)
 	fam := lm.Family
-	// The family's <Controller> attributes, in the export's order.
-	timeSlice, tail, redundancy := "", ` AutoDiagsEnabled="true" WebServerEnabled="false"`, ""
+	// The family's <Controller> attributes, in the export's order, with
+	// target.logix.controller-attributes over the family's defaults.
+	ca := controllerAttrs(fam, o.ControllerAttrs)
+	timeSlice, tail, redundancy := "", "", ""
 	if fam.TimeSlice {
-		timeSlice, tail = ` TimeSlice="20" ShareUnusedTimeSlice="1"`, ""
+		timeSlice = ` TimeSlice="20" ShareUnusedTimeSlice="1"`
 		redundancy = ` IOMemoryPadPercentage="90" DataTablePadPercentage="50"`
 	}
 	if fam.EtherNetIPMode != "" {
-		tail = fmt.Sprintf(` EtherNetIPMode="%s"`, attr(fam.EtherNetIPMode)) + tail
+		tail = fmt.Sprintf(` EtherNetIPMode="%s"`, attr(fam.EtherNetIPMode))
 	}
-	w(`<Controller Use="Target" Name="%s" ProcessorType="%s" MajorRev="%s" MinorRev="%s"%s ProjectCreationDate="(pinned)" LastModifiedDate="(pinned)" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000" MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="0" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false"%s>`,
-		attr(o.Controller), attr(o.ProcessorType), attr(o.MajorRev), attr(o.MinorRev), timeSlice, tail)
+	for _, k := range []string{"AutoDiagsEnabled", "WebServerEnabled", "DataExchangeId"} {
+		if v, ok := ca[k]; ok {
+			tail += fmt.Sprintf(` %s="%s"`, k, attr(v))
+		}
+	}
+	w(`<Controller Use="Target" Name="%s" ProcessorType="%s" MajorRev="%s" MinorRev="%s"%s ProjectCreationDate="(pinned)" LastModifiedDate="(pinned)" SFCExecutionControl="CurrentActive" SFCRestartPosition="MostRecent" SFCLastScan="DontScan" ProjectSN="16#0000_0000" MatchProjectToController="false" CanUseRPIFromProducer="false" InhibitAutomaticFirmwareUpdate="%s" PassThroughConfiguration="EnabledWithAppend" DownloadProjectDocumentationAndExtendedProperties="true" DownloadProjectCustomProperties="true" ReportMinorOverflow="false"%s>`,
+		attr(o.Controller), attr(o.ProcessorType), attr(o.MajorRev), attr(o.MinorRev), timeSlice, attr(ca["InhibitAutomaticFirmwareUpdate"]), tail)
 	w(`<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"%s/>`, redundancy)
 	w(`<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>`)
 	w(`<SafetyInfo/>`)

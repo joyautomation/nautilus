@@ -12,13 +12,15 @@ import (
 // An alias tag's DataExchangeId goes round: the tag file's logix:
 // data-exchange-id is written on that alias tag, naut logix import of the
 // export writes it back into the tag file, and a second write gives each
-// alias tag its own again. logix diff pins the value, so each GUID is
-// checked here by tag.
+// alias tag its own again. So do target.logix.controller-attributes. logix
+// diff pins a DataExchangeId's value, so each GUID is checked here by tag.
 func TestLogixAliasTagDataExchangeIDRoundTrip(t *testing.T) {
 	const (
 		startID = "{0A1B2C3D-1111-4222-8333-444455556666}"
 		stopID  = "{9F8E7D6C-7777-4888-9999-AAAABBBBCCCC}"
+		ctrlID  = "{12345678-ABCD-4EF0-8123-456789ABCDEF}"
 	)
+	wantCtrl := map[string]string{"AutoDiagsEnabled": "false", "WebServerEnabled": "false", "InhibitAutomaticFirmwareUpdate": "1", "DataExchangeId": ctrlID}
 	hw, err := os.ReadFile(filepath.Join("..", "..", "lang", "l5x", "testdata", "ioline.L5X"))
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +38,10 @@ target:
   logix:
     controller: Line
     hardware: io/rack.L5X
+    controller-attributes:
+      AutoDiagsEnabled: "false"
+      InhibitAutomaticFirmwareUpdate: "1"
+      DataExchangeId: "` + ctrlID + `"
 `,
 		"io/rack.L5X": string(hw),
 		"Seal.ld": `PROGRAM Seal
@@ -70,6 +76,11 @@ END_PROGRAM
 		for _, tg := range f.Controller.Tags {
 			ids[tg.Name] = tg.DataExchangeID
 		}
+		for k, v := range wantCtrl {
+			if f.Controller.Attrs[k] != v {
+				t.Errorf("write %s: controller %s = %q, want %q", src, k, f.Controller.Attrs[k], v)
+			}
+		}
 		return ids
 	}
 	up := filepath.Join(t.TempDir(), "up.L5X")
@@ -87,6 +98,12 @@ END_PROGRAM
 	}
 	if regexp.MustCompile(`name: RunCmd\b[^\n]*data-exchange-id`).Match(tags) {
 		t.Errorf("RunCmd has a data-exchange-id it never had:\n%s", tags)
+	}
+
+	man, _ := os.ReadFile(filepath.Join(proj, "nautilus.yaml"))
+	ca := regexp.MustCompile(`(?m)^    controller-attributes:\n((?:      .*\n)*)`).FindSubmatch(man)
+	if wantCA := "      AutoDiagsEnabled: \"false\"\n      DataExchangeId: \"" + ctrlID + "\"\n      InhibitAutomaticFirmwareUpdate: \"1\"\n"; ca == nil || string(ca[1]) != wantCA {
+		t.Errorf("the imported manifest's controller-attributes:\n%s\nwant\n%s", man, wantCA)
 	}
 
 	out, code := diffAll(t, proj, up)
@@ -109,4 +126,23 @@ func sameIDs(got, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// naut logix deploy sends target.logix.controller-attributes too: the
+// deploy builds its own writer options from the manifest.
+func TestLogixDeployCarriesControllerAttributes(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	const id = "{12345678-ABCD-4EF0-8123-456789ABCDEF}"
+	dir := writeFiles(t, map[string]string{
+		"nautilus.yaml": fillManifest(url, "    controller-attributes: { WebServerEnabled: \"true\", InhibitAutomaticFirmwareUpdate: \"1\", DataExchangeId: \""+id+"\" }\n"),
+		"Fill.ld":       fillLadder,
+	})
+	got := deployed(t, f, dir).Controller.Attrs
+	for k, v := range map[string]string{"AutoDiagsEnabled": "true", "WebServerEnabled": "true", "InhibitAutomaticFirmwareUpdate": "1", "DataExchangeId": id} {
+		if got[k] != v {
+			t.Errorf("deployed controller %s = %q, want %q", k, got[k], v)
+		}
+	}
 }

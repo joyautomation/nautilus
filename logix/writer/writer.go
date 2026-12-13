@@ -151,6 +151,11 @@ type Options struct {
 	// module in it (hardware.go). nil: the Local module only, from the
 	// processor (localModules).
 	Hardware *Hardware
+	// ControllerAttrs are target.logix.controller-attributes: <Controller>
+	// attributes as uploaded, over the processor family's defaults
+	// (ControllerAttributeDefaults). Keys other than those the defaults
+	// name and DataExchangeId are ignored; the manifest check refuses them.
+	ControllerAttrs map[string]string
 	// Upload is the controller's tag names (UploadTagsOf an upload), for
 	// an FBD routine `naut logix import` made: a controller tag it named
 	// <Program>_<Tag> is written as program Program's tag Tag when the
@@ -1326,4 +1331,31 @@ type TagAttrs struct {
 	// DataExchangeID is an alias tag's DataExchangeId as uploaded, emitted
 	// on the alias tag ("" emits none; a base tag never has one).
 	DataExchangeID string
+}
+
+// ControllerAttributeDefaults are the <Controller> attributes of
+// target.logix.controller-attributes the writer emits for a processor at a
+// major revision when the manifest says nothing: AutoDiagsEnabled "true"
+// and WebServerEnabled "false" where the family's export has them (not a
+// CompactLogix 5370's), InhibitAutomaticFirmwareUpdate "0", and no
+// DataExchangeId (Logix Designer makes one on import). naut logix import
+// writes a key only where the upload differs from these.
+func ControllerAttributeDefaults(processor, major string) map[string]string {
+	lm, _ := localModuleFor(processor, major)
+	return controllerAttrs(lm.Family, nil)
+}
+
+// controllerAttrs are a family's default <Controller> attributes with
+// over laid on them, for the keys the writer carries.
+func controllerAttrs(fam *family, over map[string]string) map[string]string {
+	out := map[string]string{"InhibitAutomaticFirmwareUpdate": "0"}
+	if !fam.TimeSlice {
+		out["AutoDiagsEnabled"], out["WebServerEnabled"] = "true", "false"
+	}
+	for _, k := range []string{"AutoDiagsEnabled", "WebServerEnabled", "InhibitAutomaticFirmwareUpdate", "DataExchangeId"} {
+		if v, ok := over[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }

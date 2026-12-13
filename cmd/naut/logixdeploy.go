@@ -287,7 +287,7 @@ func loadLogixProjectFile(dir string, m *project.Manifest, file string, scan pro
 			Program: program, Routine: routine, Task: tgt.Task,
 			PeriodMs: period,
 			CommPath: tgt.CommPath, Serial: tgt.Serial, Libs: libs, Inits: inits, Descs: descs, Aliases: aliases, LogixAttrs: manifestLogixAttrs(m), ProgramTags: manifestProgramTags(m), Tags: tags, Side: side,
-			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw,
+			AllTags: tgt.AllTags, ControllerScoped: scoped, Hardware: hw, ControllerAttrs: tgt.ControllerAttributes,
 			Channels: writerChannels(m.Channels), Messages: writerMessages(tgt.Messages),
 			Language: writer.Language(progPath), Quiet: m.Check.TargetDisabled("logix"),
 		},

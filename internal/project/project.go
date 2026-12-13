@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -377,6 +378,13 @@ type LogixTarget struct {
 	// Designer export of the whole project works as it is. Default: none,
 	// and the project has the controller's own Local module only.
 	Hardware string `yaml:"hardware"`
+	// ControllerAttributes are <Controller> attributes the writer cannot
+	// know, as `naut logix import` found them: AutoDiagsEnabled and
+	// WebServerEnabled ("true" or "false"), InhibitAutomaticFirmwareUpdate
+	// ("0" or "1") and DataExchangeId (a GUID in braces). A key is written
+	// only where the upload differs from the processor family's default;
+	// an absent key is that default. Any other key is refused.
+	ControllerAttributes map[string]string `yaml:"controller-attributes"`
 	// Side is the side code nautilus adds beside the program, in a Logix
 	// program of its own: testing, verification and metrics logic that
 	// never touches the user's routine.
@@ -1270,6 +1278,39 @@ type LogixTagConfig struct {
 	DataExchangeID string `yaml:"data-exchange-id"`
 }
 
+// controllerAttributes are the <Controller> attributes
+// target.logix.controller-attributes may carry, each with the values Logix
+// has for it (nil: a DataExchangeId).
+var controllerAttributes = map[string][]string{
+	"AutoDiagsEnabled":               {"true", "false"},
+	"WebServerEnabled":               {"true", "false"},
+	"InhibitAutomaticFirmwareUpdate": {"0", "1"},
+	"DataExchangeId":                 nil,
+}
+
+// checkControllerAttributes refuses a target.logix.controller-attributes
+// key the writer does not carry, and a value Logix has no such setting for.
+func checkControllerAttributes(attrs map[string]string, manifestName string) error {
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := attrs[k]
+		ok, known := controllerAttributes[k]
+		switch {
+		case !known:
+			return fmt.Errorf("%s: target.logix.controller-attributes: %q is not one the writer carries: use AutoDiagsEnabled, WebServerEnabled, InhibitAutomaticFirmwareUpdate or DataExchangeId", manifestName, k)
+		case ok == nil && !reDataExchangeID.MatchString(v):
+			return fmt.Errorf("%s: target.logix.controller-attributes: %s %q: a GUID in braces, {8-4-4-4-12 hex digits}, as naut logix import writes it", manifestName, k, v)
+		case ok != nil && !slices.Contains(ok, v):
+			return fmt.Errorf("%s: target.logix.controller-attributes: %s %q: use %s", manifestName, k, v, strings.Join(ok, " or "))
+		}
+	}
+	return nil
+}
+
 // reDataExchangeID is a DataExchangeId: a GUID in braces.
 var reDataExchangeID = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$`)
 
@@ -2125,6 +2166,9 @@ func HMIBuildHint(hmiDir string) string {
 // fix the generator, or narrow its scope so the tag is never generated.
 func composeTags(fsys fs.FS, m *Manifest, manifestName string) error {
 	if m.Target != nil && m.Target.Logix != nil {
+		if err := checkControllerAttributes(m.Target.Logix.ControllerAttributes, manifestName); err != nil {
+			return err
+		}
 		for _, cs := range m.Target.Logix.ControllerScoped {
 			if err := cs.Logix.check(TagConfig{Name: cs.Name, Type: "BLOCK"}, manifestName+" target.logix.controller-scoped"); err != nil {
 				return err
