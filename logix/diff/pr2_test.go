@@ -578,6 +578,11 @@ func TestFBDBackingTagL5KIsItsDecoratedMembers(t *testing.T) {
 	if got := v(tag(good, "0", "0"), tag("", "1", "0")); got < Changed {
 		t.Errorf("members differ: %v, want CHANGED or worse", got)
 	}
+	// A member the packing does not know is not covered.
+	extra := strings.Replace(tag(good, "0", "0"), `</Structure>`, `<DataValueMember Name="Hidden" DataType="BOOL" Value="1"/></Structure>`, 1)
+	if got := v(extra, tag("", "0", "0")); got < Changed {
+		t.Errorf("extra member: %v, want CHANGED or worse", got)
+	}
 	// A third element that is not Studio's constant is not redundant.
 	if got := v(tag("[1,1,0.0]", "0", "0"), tag("", "0", "0")); got != Refused {
 		t.Errorf("odd third element: %v, want REFUSED", got)
