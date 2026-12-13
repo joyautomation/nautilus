@@ -486,6 +486,7 @@ func (rt *routine) lower(i int, pr *parsed) {
 	}
 	if err != nil {
 		undo()
+		rt.skipHelper(i, pr)
 		rt.skipWhy(pr, err.reason, err.text, pr.rg.Text)
 		return
 	}
@@ -555,6 +556,17 @@ func (rt *routine) lower(i int, pr *parsed) {
 		rt.p.rungs = append(rt.p.rungs, out)
 	}
 	rt.p.imported++
+}
+
+// skipHelper: the en_ helper rung folded into the call rung i is not
+// carried when that call rung is not; it is kept as a comment ahead of it.
+func (rt *routine) skipHelper(i int, pr *parsed) {
+	if _, ok := rt.enable[i]; !ok || i == 0 {
+		return
+	}
+	h := rt.rungs[i-1]
+	rt.p.imported--
+	rt.skipWhy(h, "enable-helper", fmt.Sprintf("the Add-On Instruction call it enables, rung %d, is not carried", pr.rg.Number), h.rg.Text)
 }
 
 var coilMode = map[string]string{"OTE": "", "OTL": "S", "OTU": "R", "TND": "RETURN"}

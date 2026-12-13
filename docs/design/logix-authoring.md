@@ -927,7 +927,8 @@ idioms fold back to what they came from: `XIC(x)OSR(st,q)` and a later
 variable retyped TIME when the preset is all it feeds); `<cond>RES(c)`
 after the count to `R := cond`; the DN-headed continuation after a TOF or
 CTU back onto the block's rung; the `en_` helper rung back to the AOI
-call's condition; the capture rung `XIC(c.DN)OTE(x)` after a folded
+call's condition (a refused call rung takes its helper with it: both are
+kept as comments, `enable-helper` the helper's reason); the capture rung `XIC(c.DN)OTE(x)` after a folded
 reset to `Q => x`. People's idioms the writer never emits map too: a
 one-shot at the head of a leg of the rung's first branch is `+x` (and
 the writer now inlines ONS there as well); a one-shot of the whole

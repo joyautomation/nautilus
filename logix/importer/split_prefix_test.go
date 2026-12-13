@@ -219,6 +219,15 @@ func TestSplitPrefixAfterAnEnableHelper(t *testing.T) {
 	if !strings.Contains(got, "// not imported (split-prefix: the condition ahead of a mid-rung output holds Gate(g,en_r_g,L), which writes or keeps state") {
 		t.Errorf("want the split refused for the call:\n%s", got)
 	}
+	// The helper rung goes with the call it enables: kept as a comment,
+	// not counted as carried, its logic not lost.
+	if !strings.Contains(got, "// not imported (enable-helper: the Add-On Instruction call it enables, rung 1, is not carried)") ||
+		!strings.Contains(got, "XIC(A)XIC(B)OTE(en_r_g)") {
+		t.Errorf("want the en_ helper kept as not imported with its call:\n%s", got)
+	}
+	if !strings.Contains(got, ": 0 of 2 rungs carried.") {
+		t.Errorf("want 0 of the routine's 2 rungs carried:\n%s", got)
+	}
 }
 
 // A seal-in is the earlier rung being this rung's first elements and the
