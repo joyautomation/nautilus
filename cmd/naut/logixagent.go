@@ -661,7 +661,14 @@ func runLogixPush(args []string) (code int) {
 		res.InsertPosition, res.ReplaceCount, *program, *routine, res.OnlineOption,
 		time.Duration(res.ElapsedMs)*time.Millisecond)
 	// push does not read the routine back: imported, never "verified".
-	rec.Outcome(audit.ResultOK, outcomeImported, map[string]any{"replaced": res.ReplaceCount, "onlineOption": res.OnlineOption})
+	// An import whose own log says it dropped data or hit an error took
+	// in some part only: in doubt, as a deploy's is.
+	if ierr := deploy.CheckImport("import", evs); ierr != nil {
+		rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(ierr.Error(), 2000), "replaced": res.ReplaceCount, "onlineOption": res.OnlineOption})
+		fmt.Fprintf(os.Stderr, "warning: %v\n", ierr)
+	} else {
+		rec.Outcome(audit.ResultOK, outcomeImported, map[string]any{"replaced": res.ReplaceCount, "onlineOption": res.OnlineOption})
+	}
 
 	if *commPath != "" {
 		if mode, err := s.Mode(ctx); err == nil {

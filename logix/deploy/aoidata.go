@@ -114,6 +114,11 @@ func importLog(evs []logixd.Event) (dropped, problems []string) {
 
 // checkImport is importLog as the error a step returns, nil for a clean
 // import.
+// CheckImport is checkImport for the commands that import outside a
+// deploy (`naut logix push`): an *ImportLogError when the import's own
+// log says it dropped a tag's data or hit an error, else nil.
+func CheckImport(step string, evs []logixd.Event) error { return checkImport(step, evs) }
+
 func checkImport(step string, evs []logixd.Event) error {
 	dropped, problems := importLog(evs)
 	if len(dropped) == 0 && len(problems) == 0 {

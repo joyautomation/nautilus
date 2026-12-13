@@ -89,6 +89,9 @@ func servePlane(t *testing.T, dir, url string) (*facade.ProgramPlane, func()) {
 	return logixProgramPlane(dir, p, logixd.New(url, ""))
 }
 
+// sdkRefused is an import the SDK refused (operation_failed, settled).
+var sdkRefused = map[string]any{"kind": "operation_failed", "fatal": false, "message": "rung 1 does not verify"}
+
 // asked is the requester the editor tests send an online edit as.
 var asked = facade.Requester{Caller: "token:ops", From: "192.0.2.9:5555"}
 
@@ -144,6 +147,8 @@ func TestLogixServeOnlineEditIsAudited(t *testing.T) {
 	}{
 		{"verified", nil, func(f *fakeLogixd) { f.controllerL5X = edited }, audit.ResultOK, outcomeVerified},
 		{"in doubt", stopped, nil, audit.ResultUnknown, outcomeUnknown},
+		// The SDK's own refusal after the intent: never "nothing sent".
+		{"refused by the SDK", sdkRefused, nil, audit.ResultUnknown, outcomeUnknown},
 		{"connection cut", nil, func(*fakeLogixd) { cut() }, audit.ResultUnknown, outcomeUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -173,6 +178,9 @@ func TestLogixServeOnlineEditIsAudited(t *testing.T) {
 			}
 			if es[1].Detail["outcome"] != c.outcome {
 				t.Errorf("resolved %+v, want outcome %q", es[1], c.outcome)
+			}
+			if r, _ := es[1].Detail["reason"].(string); c.fails != nil && !strings.Contains(r, c.fails["message"].(string)) {
+				t.Errorf("resolved %+v, want the edit's own error as its reason", es[1])
 			}
 			if c.outcome == outcomeVerified && (es[1].Detail["replaced"] == nil || es[1].Detail["modeAfter"] == nil) {
 				t.Errorf("verified without replaced and modeAfter: %+v", es[1].Detail)
@@ -206,29 +214,41 @@ func TestLogixServeOnlineEditIsAudited(t *testing.T) {
 
 func TestLogixDeployOnlineIsAudited(t *testing.T) {
 	t.Setenv("NAUTILUS_LOGIXD_URL", "")
-	f, url, stop := newFakeLogixd(t)
-	defer stop()
-	dir := writesFillProject(t, url, "allowed", auditPathLine)
-	runsFill(t, f, url, dir)
-	f.importFails = map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "the SDK service is not running"}
-	writeFiles2(t, dir, map[string]string{"Fill.ld": fillEdited})
-	var at []audit.Entry
-	importJournal(t, f, dir, &at, nil)
-	captureStdout(t, func() int {
-		_, code := captureStderr(t, func() int { return runLogixDeploy([]string{"--agent", url, "--token", auditToken, "--online", dir}) })
-		return code
-	})
-	es := editPair(t, dir, at, audit.ResultUnknown)
-	// The edit's own outcome (the step in doubt), not Close's fallback.
-	if es[1].Detail["step"] == nil {
-		t.Errorf("the resolution does not name the step in doubt: %+v", es[1])
-	}
-	for _, e := range es {
-		for _, v := range e.Detail {
-			if s, ok := v.(string); ok && strings.Contains(s, auditToken) {
-				t.Errorf("an entry carries the token: %+v", e)
+	for _, c := range []struct {
+		name  string
+		fails map[string]any
+		step  bool // the step in doubt is named (an OutcomeUnknownError)
+	}{
+		{"in doubt", map[string]any{"kind": "sdk_service_stopped", "fatal": true, "message": "the SDK service is not running"}, true},
+		// The SDK's own refusal after the intent: never "nothing sent".
+		{"refused by the SDK", sdkRefused, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, url, stop := newFakeLogixd(t)
+			defer stop()
+			dir := writesFillProject(t, url, "allowed", auditPathLine)
+			runsFill(t, f, url, dir)
+			f.importFails = c.fails
+			writeFiles2(t, dir, map[string]string{"Fill.ld": fillEdited})
+			var at []audit.Entry
+			importJournal(t, f, dir, &at, nil)
+			captureStdout(t, func() int {
+				_, code := captureStderr(t, func() int { return runLogixDeploy([]string{"--agent", url, "--token", auditToken, "--online", dir}) })
+				return code
+			})
+			es := editPair(t, dir, at, audit.ResultUnknown)
+			// The edit's own outcome, not Close's fallback.
+			if r, _ := es[1].Detail["reason"].(string); !strings.Contains(r, c.fails["message"].(string)) || (c.step && es[1].Detail["step"] == nil) {
+				t.Errorf("the resolution is not the edit's own: %+v", es[1])
 			}
-		}
+			for _, e := range es {
+				for _, v := range e.Detail {
+					if s, ok := v.(string); ok && strings.Contains(s, auditToken) {
+						t.Errorf("an entry carries the token: %+v", e)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -255,11 +275,17 @@ func TestLogixPushOnlineIsAudited(t *testing.T) {
 		{"finalize in doubt", stopped, nil, true, audit.ResultUnknown, outcomeUnknown},
 		{"finalize refused by the SDK", refused, nil, true, audit.ResultUnknown, outcomeUnknown},
 		{"connection cut", nil, cut, true, audit.ResultUnknown, outcomeUnknown},
+		// It took, but its own log says a tag's data was dropped: in
+		// doubt, as a deploy's import is.
+		{"import log drops data", nil, nil, true, audit.ResultUnknown, outcomeUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, url, stop := newFakeLogixd(t)
 			defer stop()
 			f.importFails = c.fails
+			if c.name == "import log drops data" {
+				f.importEvents = []map[string]any{{"kind": "status", "message": "ImportLog <![CDATA[The data for 'Recipe' will not be imported (Data doesn't match the name of the member).]]>"}}
+			}
 			jdir := t.TempDir()
 			proj := writesProject(t, flagPath, "allowed", auditPathLine(jdir))
 			var at []audit.Entry
@@ -333,6 +359,15 @@ func TestEditAuditIntentAndNoOp(t *testing.T) {
 	a.editOutcome(&deploy.Report{Applied: deploy.Online, Verified: true}, nil)
 	if len(written) != 2 || written[1].Action != actionLogixEditResolved || written[1].Result != audit.ResultOK {
 		t.Errorf("verified: %+v", written)
+	}
+	// An intent, then no error and no verified edit (a session reopened
+	// after the import that found the controller already the same):
+	// unknown, never verified.
+	a = rec()
+	_, _ = editHook(a)(rep)
+	a.editOutcome(&deploy.Report{Same: true}, nil)
+	if len(written) != 2 || written[1].Result != audit.ResultUnknown {
+		t.Errorf("an intent, then neither error nor verified: %+v", written)
 	}
 	a = rec()
 	a.editOutcome(&deploy.Report{Same: true}, nil)
