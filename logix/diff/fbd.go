@@ -17,8 +17,9 @@ import (
 // wires state; the order the file lists them in is not run order (Studio
 // sorts them on import), so it is not compared. Two elements no wire orders
 // and that name a common tag may run in either order: that is REFUSED
-// ("order not provable"), unless every one is a latched read against a write
-// (see latched) or both sides are the same graph by ID, position and file order.
+// ("order not provable"), unless every use is latched, IRef reads with at
+// most one of the two writing (see latched), or both sides are the same
+// graph by ID, position and file order.
 //
 // Fail closed: only the elements and attributes below are known. Anything
 // else in the body (a connector, a sequencer, an attachment, an attribute
@@ -41,17 +42,29 @@ const (
 	tagOther             // its operand, an InOut argument, or a routine call
 )
 
-// latched reports whether two elements naming one tag run in either order
-// to the same effect: Studio latches every IREF at the start of the routine
-// (Rockwell, Studio 5000 Logix Designer, Function Block Attributes, "Latching
-// Data"; Echo measured, reader first in 8 of 8 downloads), so a reader through
-// an IRef sees the same value whether or not the writer ran first, and two
-// readers cannot differ. Two writers, or any operand use, are not settled.
+// latched reports whether two unwired elements naming one tag run in either
+// order to the same effect. Studio latches every IREF at the start of the
+// routine (Rockwell, Studio 5000 Logix Designer, Function Block Attributes,
+// "Latching Data"), so no read through an IRef sees a write made earlier in
+// the same routine: an element's reads cannot depend on whether the other
+// ran first. What is left is the tag's final value, which is settled when
+// at most one of the two writes it (through an ORef). So: neither names the
+// tag any other way (its operand, an InOut argument or a routine call, which
+// read and write it directly), and not both write it. That includes an
+// element that reads the tag and also writes it (X := X + 1) against a
+// reader, the shape measured on Echo for #1871: an ADD reading X through an
+// IRef and writing it through an ORef, beside an unwired reader of X through
+// an IRef, ran reader first in 8 of 8 downloads whatever the IDs, file
+// order, X, Y and names. The reader there was a block; an Add-On
+// Instruction's input pin fed by an IRef in a program routine is the same
+// IRef, which the latch covers. Two writers stay unsettled (Studio refuses
+// two ORefs of one tag at download). Never applied inside Add-On
+// Instruction logic (compareFBD's latch argument).
 func latched(a, b int) bool {
-	if a == tagRead && (b == tagRead || b == tagWrite) {
-		return true
+	if a&tagOther != 0 || b&tagOther != 0 {
+		return false
 	}
-	return a == tagWrite && b == tagRead
+	return a&tagWrite == 0 || b&tagWrite == 0
 }
 
 func sortedKeys(m map[string]int) []string {
