@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -402,8 +403,10 @@ tag-files: [tags/probe.yaml]
 
 // A string's value is never dropped: it is carried (a program tag's and
 // an Add-On Instruction local's as the declaration's initial value, a
-// controller tag's as the tag file's init:), noted, and refused by name
-// on the way back, since the Logix target writes a string empty.
+// controller tag's as the tag file's init:). A tag's is written back
+// (#1842); an Add-On Instruction local's and a structure member's are
+// noted and refused by name on the way back, since the Logix target
+// writes those empty.
 func TestStringValuesCarriedAndRefusedBack(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "strings.L5X"))
 	if err != nil {
@@ -463,8 +466,8 @@ func TestStringValuesCarriedAndRefusedBack(t *testing.T) {
 			notes++
 		}
 	}
-	if notes != 5 {
-		t.Errorf("%d notes on the string values, want 5 (Name, Tick, Buf, Banner, GBox):\n%v", notes, p.Notes)
+	if notes != 2 {
+		t.Errorf("%d notes on the string values, want 2 (Buf, GBox):\n%v", notes, p.Notes)
 	}
 	_, diags, err := writer.Write(ld, writer.Options{Controller: "StringLine", Routine: "Main", Libs: libsOf(p)})
 	if err != nil {
@@ -478,8 +481,22 @@ func TestStringValuesCarriedAndRefusedBack(t *testing.T) {
 			}
 		}
 	}
-	if len(refused) != 3 {
-		t.Errorf("write-back refused %v, want Name, Tick and Buf: %v", refused, diags)
+	if len(refused) != 1 || !refused["Buf"] {
+		t.Errorf("write-back refused %v, want Buf alone (an Add-On Instruction local): %v", refused, diags)
+	}
+	// With Buf's value gone, the tags' values are written.
+	var libs []string
+	for _, l := range libsOf(p) {
+		libs = append(libs, strings.Replace(l, "Buf : STRING := 'ab';", "Buf : STRING;", 1))
+	}
+	doc, diags, err := writer.Write(ld, writer.Options{Controller: "StringLine", Routine: "Main", Libs: libs})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write-back without Buf's value: %v %v", err, diags)
+	}
+	for name, want := range map[string]string{"Name": `<Data Format="String" Length="4">` + "\n<![CDATA['pump']]>", "Tick": `<Data Format="String" Length="4">` + "\n<![CDATA['it$'s']]>"} {
+		if !regexp.MustCompile(`(?s)<Tag Name="` + name + `"[^>]*>\n` + regexp.QuoteMeta(want)).Match(doc) {
+			t.Errorf("tag %s should be written with %s:\n%s", name, want, doc)
+		}
 	}
 }
 
@@ -594,5 +611,38 @@ func TestConcatAppendFormRoundTrip(t *testing.T) {
 	}
 	if warned != 1 {
 		t.Errorf("warnings %q, want one for the append form", warns)
+	}
+}
+
+// A string's value the Logix writer would refuse (a control byte other
+// than CR and LF, a byte past ASCII, longer than its type) is carried and
+// noted by name, the writer's reason given: never silent.
+func TestStringValuesTheWriterRefusesAreNoted(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "strings.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(raw), `<Tag Name="Name" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write"/>`,
+		`<Tag Name="Name" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="3"><![CDATA['a$09b']]></Data>
+</Tag>`, 1)
+	s = strings.Replace(s, `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">`, `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">
+<Tags>
+<Tag Name="Banner" TagType="Base" DataType="STRING12" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="4"><![CDATA['caf$E9']]></Data>
+</Tag>
+</Tags>`, 1)
+	p := mustImport(t, []byte(s))
+	var got []string
+	for _, n := range p.Notes {
+		if strings.Contains(n.String(), "refuses") {
+			got = append(got, n.String())
+		}
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{"Name: a string's value is carried, but it is one `naut logix write` refuses by name: byte $09", "Banner", "a Logix string holds ASCII only"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes lack %q:\n%s", want, all)
+		}
 	}
 }

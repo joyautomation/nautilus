@@ -547,8 +547,11 @@ type tagDef struct {
 	// noData writes the tag without its data: an online edit's context
 	// tag (onlineTags).
 	noData bool
-	// Str marks a string (strings.go): written with no data, empty.
-	Str bool
+	// Str marks a string (strings.go). StrText is its initial value, the
+	// text itself; "" writes the tag with no data, which Logix reads as
+	// empty.
+	Str     bool
+	StrText string
 }
 
 // rungOut is one emitted rung.
@@ -747,25 +750,40 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	}
 	init := v.Init
 	var elems []any
+	var mval any // the manifest's init: as YAML gave it
 	manifest := false
 	if init == "" && external {
 		if iv, _, ok := ir.Lookup(lw.opts.Inits, v.Name); ok && iv != nil {
 			if list, isList := iv.([]any); isList && dim > 0 {
 				elems = list // an array's manifest init: its elements
 			} else {
-				init, manifest = fmt.Sprint(iv), true
+				init, manifest, mval = fmt.Sprint(iv), true, iv
 			}
 		}
 	}
 	if _, isStr := lw.stringType(typ); isStr {
-		// Any value but the empty string, a space included: a
-		// manifest's init: is the text itself, a declaration's a
+		// A manifest's init: is the text itself, a declaration's a
 		// literal ('' empty).
-		valued := init != ""
-		if !manifest {
-			valued = strings.TrimSpace(init) != "" && strings.TrimSpace(init) != "''"
+		text := init
+		if _, isText := mval.(string); manifest && !isText {
+			// A number, a bool, a date or a map is not text: spelled with
+			// fmt it would not be the value written (007 reads 7).
+			lw.top().strInits++
+			lw.diag(ruleInit, v.Line, "", "%s: init: %s is a %T, not text; a string tag's init: is quoted text (init: \"…\")", v.Name, clipText(init), mval)
+			return
 		}
-		if valued {
+		if !manifest && strings.TrimSpace(init) != "" {
+			var ok bool
+			if text, ok = stringLiteralText(init); !ok {
+				lw.top().strInits++
+				lw.diag(ruleInit, v.Line, "", "%s: initial value %s is not a '…' string literal the Logix tag can carry", v.Name, strings.TrimSpace(init))
+				return
+			}
+		}
+		if text != "" && lw.inAOI {
+			// An Add-On Instruction's local: its DefaultData is not
+			// measured on a controller, so its value is refused, never
+			// dropped.
 			lw.top().strInits++
 			lw.diag(ruleInit, v.Line, "", "%s: a string starts empty on this target (#1842); an initial value is not written", v.Name)
 			return
@@ -774,7 +792,12 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		if !ok {
 			return
 		}
-		lw.addTag(tagDef{Name: v.Name, DataType: dt, Scope: scope, Line: v.Line, Str: true})
+		if why := lw.stringInitFits(typ, text); why != "" {
+			lw.top().strInits++
+			lw.diag(ruleInit, v.Line, "", "%s: initial value %s: %s", v.Name, clipText(text), why)
+			return
+		}
+		lw.addTag(tagDef{Name: v.Name, DataType: dt, Scope: scope, Line: v.Line, Str: true, StrText: text})
 		return
 	}
 	switch {

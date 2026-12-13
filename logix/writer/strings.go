@@ -311,3 +311,79 @@ func (lw *lowered) usedStrNames() map[string]bool {
 	}
 	return out
 }
+
+// stringLitRe is one '…' STRING literal, escapes and all.
+var stringLitRe = regexp.MustCompile(`^'((?:[^'$]|\$.)*)'$`)
+
+// stringLiteralText is the text of a declaration's '…' string literal
+// initial value; ok is false for anything else (an expression, a "…"
+// WSTRING, a typed literal).
+func stringLiteralText(init string) (string, bool) {
+	m := stringLitRe.FindStringSubmatch(strings.TrimSpace(init))
+	if m == nil {
+		return "", false
+	}
+	return st.UnquoteString(m[1], '\''), true
+}
+
+// stringInitFits says why text cannot be typ's initial value on a Logix
+// tag, "" when it can: printable ASCII, a carriage return or a line feed
+// (what was measured on an emulator, #1842; a Logix STRING is SINTs), no
+// longer than the type (82 for STRING, n for a STRING n of the project's
+// own).
+func (lw *lowered) stringInitFits(typ, text string) string {
+	n := 82
+	if t := lw.strTypes[strings.ToLower(strings.TrimSpace(typ))]; t != nil {
+		n = t.Len
+	}
+	return StringValueRefused(strings.TrimSpace(typ), n, text)
+}
+
+// StringValueRefused says why the writer refuses text as the initial
+// value of a string tag of type typ, n characters long, "" when it writes
+// it. The importer notes by name a value it would refuse.
+func StringValueRefused(typ string, n int, text string) string {
+	for i := 0; i < len(text); i++ {
+		if c := text[i]; c >= 0x80 {
+			return "a Logix string holds ASCII only; this text has a character outside it"
+		} else if (c < 0x20 || c == 0x7f) && c != '\r' && c != '\n' {
+			return fmt.Sprintf("byte $%02X: a control character other than a carriage return or a line feed is not measured on a controller (#1842)", c)
+		}
+	}
+	if len(text) > n {
+		return fmt.Sprintf("%d characters, longer than %s's %d", len(text), typ, n)
+	}
+	return ""
+}
+
+// logixStringLit spells text (which stringInitFits passed) as a Logix
+// String-form value: quoted, with $' and $$, and $R and $L for a carriage
+// return and a line feed (each measured on an emulator, #1842).
+func logixStringLit(text string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; c {
+		case '\'':
+			b.WriteString("$'")
+		case '$':
+			b.WriteString("$$")
+		case '\r':
+			b.WriteString("$R")
+		case '\n':
+			b.WriteString("$L")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// clipText quotes text for a diagnostic, cut short when long.
+func clipText(text string) string {
+	if len(text) > 40 {
+		text = text[:40] + "…"
+	}
+	return strconv.Quote(text)
+}

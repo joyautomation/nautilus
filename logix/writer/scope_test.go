@@ -98,10 +98,11 @@ func TestAllTagsSkipsWhatLogixCannotCarry(t *testing.T) {
 	}
 }
 
-// A STRING manifest tag is a Logix STRING (#1842), written empty. One
-// with a value, a space included, or a structure whose string member has
-// one, is refused by name whether a program names it or not: left out,
-// its value would be lost without a word.
+// A STRING manifest tag is a Logix STRING (#1842), its init: written as
+// its value. One whose value the tag cannot carry (longer than the type,
+// not ASCII), or a structure whose string member has one, is refused by
+// name whether a program names it or not: left out, its value would be
+// lost without a word.
 func TestAllTagsStrings(t *testing.T) {
 	src := "PROGRAM P\nVAR_EXTERNAL\n  Run : BOOL;\nEND_VAR\nLD\n  RUNG r Run ( Run )\nEND_LD\nEND_PROGRAM\n"
 	lib := "TYPE Slot : STRUCT tag : STRING; value : DINT; END_STRUCT; END_TYPE\n"
@@ -120,10 +121,10 @@ func TestAllTagsStrings(t *testing.T) {
 		init any
 		want string
 	}{
-		"Text":  {"STRING", "hello", "Text: a string starts empty"},
-		"Sep":   {"STRING", " ", "Sep: a string starts empty"},
-		"GBox":  {"Slot", map[string]any{"tag": "hi"}, `GBox: init: GBox.tag is "hi": a string starts empty`},
-		"GBox2": {"Slot", map[string]any{"tag": " ", "value": 1}, `GBox2: init: GBox2.tag is " ": a string starts empty`},
+		"Long":   {"STRING", strings.Repeat("x", 83), "Long: initial value \"xxx"},
+		"Accent": {"STRING", "caf\u00e9", "Accent: initial value \"caf\u00e9\": a Logix string holds ASCII only"},
+		"GBox":   {"Slot", map[string]any{"tag": "hi"}, `GBox: init: GBox.tag is "hi": a string starts empty`},
+		"GBox2":  {"Slot", map[string]any{"tag": " ", "value": 1}, `GBox2: init: GBox2.tag is " ": a string starts empty`},
 	} {
 		opts := Options{AllTags: true, Libs: []string{lib}, Tags: map[string]string{"Run": "BOOL", name: c.typ}, Inits: map[string]any{name: c.init}}
 		for _, prog := range []string{src, strings.Replace(src, "Run : BOOL;", "Run : BOOL;\n  "+name+" : "+c.typ+";", 1)} {

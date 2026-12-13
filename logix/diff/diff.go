@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -226,6 +227,18 @@ func (a *acc) field(what, up, pr string) {
 	if up != pr {
 		a.add(Changed, "%s: upload %q, project %q", what, up, pr)
 	}
+}
+
+// valueText is an initial value as a detail line shows it: a string quoted
+// (a difference in spaces is seen), anything else clipped.
+func valueText(v any) string {
+	if s, ok := v.(string); ok {
+		if len(s) > 57 {
+			s = s[:57] + "..."
+		}
+		return strconv.Quote(s)
+	}
+	return clip(fmt.Sprint(v))
 }
 
 func clip(s string) string {

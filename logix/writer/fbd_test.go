@@ -675,3 +675,18 @@ func grepLines(doc string, subs ...string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// A string's initial value is not written in an FBD program yet (#1842):
+// refused by name, saying so, not as a missing block.
+func TestFBDRefusesAStringInitialValue(t *testing.T) {
+	_, diags := writeFBD(t, `PROGRAM P
+VAR S : STRING := 'hi'; END_VAR
+VAR_EXTERNAL A : BOOL; Q : BOOL; END_VAR
+FBD
+  Q := AND(A, A)
+END_FBD
+END_PROGRAM`)
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "S: a string's initial value is not written in an FBD program yet (#1842)") {
+		t.Errorf("diags %v, want S's string value refused as such", diags)
+	}
+}

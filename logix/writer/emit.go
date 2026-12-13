@@ -320,6 +320,16 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			w(`</Tag>`)
 			continue
 		}
+		if t.Str && t.StrText != "" && !t.noData {
+			// The String form alone: on a full download and both partial
+			// imports Studio keeps it, and it wins over the L5K form when
+			// both are given (measured on an emulator, #1842).
+			w(`<Data Format="String" Length="%d">`, len(t.StrText))
+			w(`%s`, cdata(logixStringLit(t.StrText)))
+			w(`</Data>`)
+			w(`</Tag>`)
+			continue
+		}
 		if strings.HasPrefix(t.DataType, "FBD_") || t.AOI || t.noData || t.Str {
 			// No initial data: the structure's layout is the SDK's (or,
 			// online, the controller's value stands).

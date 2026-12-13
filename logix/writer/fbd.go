@@ -477,6 +477,10 @@ func (w *fbdWriter) declare() {
 			}
 			// A structure: the controller has its type; a context tag
 			// names it without Data (Studio takes that).
+			if init != "" && (strings.EqualFold(typ, "STRING") || strings.HasPrefix(init, "'")) {
+				w.diagRule(ruleInit, v.Line, "%s: a string's initial value is not written in an FBD program yet (#1842); give it its value in a ladder or ST program, or in the tag file's init:", v.Name)
+				continue
+			}
 			if init != "" {
 				w.diagRule(ruleInit, v.Line, "%s: no FUNCTION_BLOCK %s is in scope to write this initializer for (an Add-On Instruction's is in a library); a structure's initial values come from the manifest (init: {member: value}), not the declaration", v.Name, strings.TrimSpace(v.Type))
 				continue

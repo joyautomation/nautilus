@@ -1064,8 +1064,11 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		d.Comment = ""
 	} else if f.tag != nil {
 		d.Init = initText(f.tag.Value, up)
-		if s, ok := f.tag.Value.(string); ok && s != "" {
-			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but the Logix target writes a string empty, so `naut logix write` refuses it by name (#1842)")
+		if why := im.stringRefused(f.dtype, f.tag.Value); why != "" {
+			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but it is one `naut logix write` refuses by name: "+why)
+		}
+		if s, ok := f.tag.Value.(string); ok && s != "" && strings.HasPrefix(sc.owner, "AOI:") {
+			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but an Add-On Instruction's string local is written empty, so `naut logix write` refuses it by name (#1842)")
 		}
 		if list, ok := f.tag.Value.([]any); ok && !allZero(list) {
 			im.proj.note(sc.owner, -1, "init", d.Name+": a program's array starts at zero in nautilus; the export's values for it are not carried")
@@ -1167,8 +1170,7 @@ func descOf(f *found) string {
 func initText(v any, dtype string) string {
 	switch x := v.(type) {
 	case string:
-		// A string's value: the Logix writer refuses it (a string is
-		// written empty, #1842), by name, rather than drop it.
+		// A string's value, which the Logix writer writes (#1842).
 		if x != "" {
 			return stQuote(x)
 		}

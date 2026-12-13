@@ -125,7 +125,7 @@ func TestStringsRefused(t *testing.T) {
 		{"MID", "", "s := MID(t, 2, 1);", ruleST, "not mapped until measured"},
 		{"FIND", "", "n := FIND(t, u);", ruleST, "not mapped until measured"},
 		{"LEFT", "", "s := LEFT(t, 2);", ruleST, "no Logix string instruction"},
-		{"initial value", "  v : STRING := 'x';\n", "", ruleInit, "starts empty"},
+		{"initial value too long", "  v : STRING12 := 'abcdefghijklm';\n", "", ruleInit, "13 characters, longer than STRING12's 12"},
 		{"array of strings", "  a : ARRAY [0..3] OF STRING;\n", "", ruleArrayShape, "array of STRING"},
 		{"alias with no length", "  w : Bare;\n", "", ruleType, "no length"},
 	}
