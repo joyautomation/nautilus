@@ -85,6 +85,12 @@ type env struct {
 	// and an undeclared-identifier error on it is not reported — the
 	// fault is the manifest's, and it is reported there.
 	manifest *manifestEntry
+	// logix: the project deploys to a Logix controller, where a rung kept
+	// as Logix text (@logix verbatim) is the writer's to send back: the
+	// ladder is analysed through its analysis copy, as `naut check` does,
+	// and the rung is a warning (logixDiagnostics). Elsewhere it is an
+	// error, a hole nautilus cannot run.
+	logix bool
 }
 
 // TypeMember is one member of a UDT, as declared.
@@ -402,7 +408,11 @@ func analyzeLD(text, prelude string, preludeLines int) analysis {
 }
 
 func analyzeLDIn(text string, e env) analysis {
-	fbdText, ldMap, err := ld.TranspileWithLines(text, e.prelude)
+	src := text
+	if e.logix {
+		src, _ = ld.AnalysisSource(text) // line for line
+	}
+	fbdText, ldMap, err := ld.TranspileWithLines(src, e.prelude)
 	if err != nil {
 		var a analysis
 		a.Diags = append(a.Diags, Diagnostic{

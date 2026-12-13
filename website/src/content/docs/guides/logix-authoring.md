@@ -246,7 +246,7 @@ message:
 | `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ) |
 | `logix/fb-pin` | timers bind `PT` (TONR also `Reset`), counters `PV` and `R`; the rung's power drives `IN`; in an ST call to a user block each input is a tag, a member or element of one, or a literal (`p(x := a / b)` does not build on Logix; compute it into a tag first) |
 | `logix/fb-no-output` | a rung must not end on a call of a user block with no `VAR_OUTPUT` (the Logix build wants an output instruction at the right rail); give the block a `VAR_OUTPUT`, which can stay unwired, or put a coil after the call |
-| `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`) is not written back yet: the writer that sends it back unchanged comes next |
+| `logix/verbatim-operands` | a rung kept as Logix text (`@logix verbatim`) names exactly its `operands`: the tags its text names are those, each a declared variable, and no rack point |
 | `logix/fbd` | an FBD construct a Logix FBD routine has a form for (no output binding or `ENO`, an instance called once, a block Logix FBD has), and a drawing the writer can give back (`@logix-merged`, `@own-boxes`) |
 | `logix/function-block` | user FUNCTIONs have no Logix form (inline them); an AOI cannot reach a controller tag |
 | `logix/var-section` | a program takes no parameters: only `VAR` and `VAR_EXTERNAL` |
@@ -283,6 +283,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 | `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
+| `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it |
 
 Each is printed with its rule, and switched off like a structure warning.
 In one POU, with an `@allow` pragma in its header, the reason after the
@@ -524,9 +525,28 @@ export's `PRE`. The logic writes it, a read of `t.PRE` reads it, and the
 call runs on it (`t:TON(PT := TO_TIME(t_PRE))`), so the timer times what
 the logic computed rather than the export's value. An element at a literal
 index (`Ts[3].PRE`) gets `Ts_3_PRE`; one at a computed index is refused by
-name. A rung with no nautilus form is kept
-as a comment and reported, never guessed at. `--comm-path` and `--host`
-fill in how to reach the controller.
+name. A rung with no nautilus form is never guessed at:
+
+- When every tag it names is a declared nautilus variable, the import keeps
+  it as its Logix text, a rung that holds only a pragma:
+  `RUNG r4 (* @logix verbatim text: '<rung>', operands: '<tags>', reason: '<why>' *)`.
+  The Logix writer sends that text back byte for byte, so
+  `naut logix diff` finds the rung the same as the upload's.
+- Nautilus does not run or simulate a kept rung. `naut run`, `naut build`,
+  `naut test` and `naut deploy` refuse a project that holds one, naming the
+  rung.
+- On a Logix target, `naut check` and the editor warn about it
+  (`logix/verbatim-rung`; an `@allow` with a reason silences the warning) and
+  analyse the rest of the file around it, taking the rung as a read and a
+  write of each of its operands. On any other target it is an error.
+- An Add-On Instruction call's enable rung goes with the call: both are kept,
+  or both are comments.
+- A rung that names a rack point directly, a tag the import could not
+  declare, or a timer, counter or MSG instance stays a comment, with the
+  reason it was not kept.
+- The import's summary counts the kept rungs by reason.
+
+`--comm-path` and `--host` fill in how to reach the controller.
 
 A ladder `TND` comes in as the `( RETURN )` coil and goes back out as `TND`:
 both end only the routine they are in (a main routine, a called routine or an

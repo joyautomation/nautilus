@@ -170,7 +170,7 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 		coil := writers[k][0]
 		name := coilRef(coil.rung, ref)
 		for _, v := range verbatimOps[pou+"\x00"+ir.NameKey(baseName(name))] {
-			if verbatimAllowed(verbatimAllows, v.Line) {
+			if VerbatimAllowed(verbatimAllows, v.Line) {
 				continue
 			}
 			add("LD001", max(coil.rung.Line, v.Line), "%s has a coil, %s on rung %s (line %d), and rung %s (line %d) "+
@@ -197,10 +197,10 @@ func baseName(ref string) string {
 // Its @allow also switches off the LD001 findings the rung causes.
 const VerbatimRule = "logix/verbatim-rung"
 
-// verbatimAllowed says whether an @allow logix/verbatim-rung
+// VerbatimAllowed says whether an @allow logix/verbatim-rung
 // covers the verbatim rung on line (one without a reason still does, and
 // is warned of, as every @allow is).
-func verbatimAllowed(allows []lint.TargetAllow, line int) bool {
+func VerbatimAllowed(allows []lint.TargetAllow, line int) bool {
 	for _, a := range allows {
 		if a.Covers(VerbatimRule, line) {
 			return true

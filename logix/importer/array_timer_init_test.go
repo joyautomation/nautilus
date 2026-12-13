@@ -184,12 +184,18 @@ func TestSizeImportsAndRefusalsNameTheirOperands(t *testing.T) {
 	for _, want := range []string{
 		"RUNG r0\n    a { n := 3 (* @logix SIZE r.Vals *) }", // SIZE of a UDT's member array
 		"RUNG r5\n    a { n := 3 (* @logix SIZE s *) }",      // SIZE of a controller array
-		"// not imported (SIZE: dimension 1 of r.Vals: only dimension 0",
-		"// not imported (SIZE: the destination f is not a DINT)",
-		"// not imported (SSV: no nautilus form: sets attribute CSTOffset of the controller object WallClockTime (instance none) from d[0]",
-		"// not imported (COP: COP(n, d[0], 3): a length of 3 from or into a single DINT",
 	} {
 		if !strings.Contains(ld, want) {
+			t.Errorf("Main.ld lacks %q:\n%s", want, ld)
+		}
+	}
+	for _, want := range []string{
+		"SIZE: dimension 1 of r.Vals: only dimension 0",
+		"SIZE: the destination f is not a DINT",
+		"SSV: no nautilus form: sets attribute CSTOffset of the controller object WallClockTime (instance none) from d[0]",
+		"COP: COP(n, d[0], 3): a length of 3 from or into a single DINT",
+	} {
+		if !refusedAs(ld, want) {
 			t.Errorf("Main.ld lacks %q:\n%s", want, ld)
 		}
 	}

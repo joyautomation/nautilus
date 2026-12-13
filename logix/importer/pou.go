@@ -128,6 +128,8 @@ type pou struct {
 	gap      string
 	total    int
 	imported int
+	// verbatim counts the imported rungs kept as Logix text.
+	verbatim int
 	// latchReads counts an FBD routine's reads a nautilus run sees
 	// differently from Logix (fbd.go).
 	latchReads int

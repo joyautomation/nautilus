@@ -275,6 +275,16 @@ func runCheckBody(args []string) int {
 		}
 		return cfg
 	}
+	overlays := map[string]map[string]string{}
+	verbatimOverlayFor := func(f string) map[string]string {
+		root := stproject.ProjectRoot(f)
+		ov, ok := overlays[root]
+		if !ok {
+			ov = verbatimOverlay(root)
+			overlays[root] = ov
+		}
+		return ov
+	}
 	logixQuiet := map[string]map[string]bool{}
 	logixQuietFor := func(f string) map[string]bool {
 		root := stproject.ProjectRoot(f)
@@ -321,6 +331,17 @@ func runCheckBody(args []string) int {
 		// transpile hops below because a ladder rung needs a user block's
 		// signature to know which pins its power uses.
 		prelude, libSources, segs := stproject.PreludeParts(f, nil)
+		// On a Logix project a ladder file that keeps a rung as Logix text
+		// composes as its analysis copy (verbatimOverlay), so the programs
+		// using a block with a kept rung are checked, not refused; the
+		// sources as written (libSources) are what the Logix writer's
+		// rules see, as the write sees them.
+		peerLibs, overlay := libSources, map[string]string(nil)
+		if *target == "logix" {
+			if overlay = verbatimOverlayFor(f); len(overlay) > 0 {
+				prelude, peerLibs, segs = stproject.PreludeParts(f, overlay)
+			}
+		}
 		tags := projectTags(f)
 		if tagsErr[stproject.ProjectRoot(f)] != nil {
 			markBad(f)
@@ -363,26 +384,34 @@ func runCheckBody(args []string) int {
 			source, lineMap = stSrc, lm
 		}
 		if strings.EqualFold(filepath.Ext(f), ".ld") {
-			// A rung kept as Logix text is an error on the rung: a hole
-			// nautilus cannot run or write for another target, and on a
-			// Logix project one the Logix writer does not send back yet
-			// (in a program or a library alike: a library that does not
-			// compose is otherwise only missing from the programs using it).
-			// Every such rung is reported, here and only here (the target
-			// rules below leave it out), and the rest of the file is
-			// checked through its analysis copy (ld.AnalysisSource: each
-			// kept rung a read and a write of its operands, on its own
-			// line), so no other diagnostic hides behind it.
+			// A rung kept as Logix text is said on the rung, in a program
+			// or a library alike (a library that does not compose is
+			// otherwise only missing from the programs using it): on a
+			// Logix project a warning, since the Logix writer sends it back
+			// unchanged, and nautilus does not run or simulate it; on any
+			// other an error, a hole nautilus cannot run or write. Every
+			// such rung is reported, here and only here (the target rules
+			// below leave it out), and the rest of the file is checked
+			// through its analysis copy (ld.AnalysisSource: each kept rung
+			// a read and a write of its operands, on its own line), so no
+			// other diagnostic hides behind it.
 			fbdSrc, lm, terr := ld.TranspileWithLines(source, libSources...)
 			if ve := (*ld.VerbatimError)(nil); errors.As(terr, &ve) {
-				markBad(f)
+				if *target != "logix" {
+					markBad(f)
+				}
+				allows := lint.TargetAllows(source)
 				for _, kept := range verbatimRungErrors(source, ve, libSources) {
-					if *target == "logix" {
-						emit(Diag{File: f, Line: kept.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
-							Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s), and the Logix writer does not send that text back yet", kept.Rung, kept.Reason)})
-					} else {
+					if *target != "logix" {
 						dposf(f, kept.Line, 1, sevError, "ld/verbatim-rung", "%s", kept.Error())
+						continue
 					}
+					if logixQuietFor(f)[ld.VerbatimRule] || ld.VerbatimAllowed(allows, kept.Line) {
+						continue
+					}
+					blankWarns++
+					emit(Diag{File: f, Line: kept.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: ld.VerbatimRule, ShowID: true,
+						Msg: fmt.Sprintf("rung %s is kept as Logix text (@logix verbatim: %s): the Logix writer sends it back unchanged, and nautilus does not run or simulate it", kept.Rung, kept.Reason)})
 				}
 				analysis, _ := ld.AnalysisSource(source)
 				fbdSrc, lm, terr = ld.TranspileWithLines(analysis, libSources...)
@@ -430,7 +459,7 @@ func runCheckBody(args []string) int {
 			}
 			return 1
 		}
-		res := compileFile(source, prelude, segs, tags, project.PeersFor(f, nil, libSources)...)
+		res := compileFile(source, prelude, segs, tags, project.PeersFor(f, overlay, peerLibs)...)
 		if res.failed {
 			for _, r := range append([]checkResult{res}, res.more...) {
 				if r.inLib {
@@ -630,14 +659,14 @@ func checkLogixTarget(f, source string, libs []string, quiet map[string]bool) bo
 		return true
 	}
 	for _, d := range diags {
-		if d.Rule == ld.VerbatimRule {
-			continue // said on every kept rung by the ladder hop, as on any target
-		}
 		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
 	}
 	for _, d := range warnings {
 		if quiet[d.Rule] {
 			continue // check: disable: in nautilus.yaml
+		}
+		if d.Rule == ld.VerbatimRule {
+			continue // said on every kept rung, at its own line, by the ladder hop
 		}
 		emit(Diag{File: f, Line: d.Line, Col: 1, Sev: sevWarning, Prefix: "logix target: ", ID: d.Rule, Msg: d.Message, ShowID: true})
 	}
@@ -762,7 +791,13 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		return 0, 0 // not a manifest project; compiling the files was the whole job
 	}
 	loc := newManifestLoc(dir, manifestName)
-	proj, err := project.Load(os.DirFS(dir), manifestName)
+	var fsys fs.FS = os.DirFS(dir)
+	if target == "logix" {
+		// A rung kept as Logix text is analysed as its operands, read and
+		// written (analysisFS); a runtime is built here only to check it.
+		fsys = analysisFS{fsys}
+	}
+	proj, err := project.Load(fsys, manifestName)
 	if err != nil {
 		emitManifestErr(loc, err)
 		return 1, 0

@@ -287,6 +287,8 @@ func stViewLineMap(name, text, prelude string) []int {
 			return m
 		}
 	case ".ld":
+		// A kept rung's analysis copy is line for line: the map is the same.
+		text, _ = ld.AnalysisSource(text)
 		fbdText, ldMap, err := ld.TranspileWithLines(text, prelude)
 		if err != nil {
 			return nil

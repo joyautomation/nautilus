@@ -159,12 +159,19 @@ A rung header comment that looks like the pragma but is not it is an error,
 never a comment on an empty rung: any `@` followed later by `verbatim`
 (`@logix/verbatim`, `@logix-verbatim`), or a `text:` key on a rung with no
 elements (`logix verbatim text: …` without the `@`).
-nautilus cannot run a verbatim rung, and every other target refuses it
-(`ld/verbatim-rung`). Only the Logix writer is to send it back unchanged; for
-now it refuses it too (`logix/verbatim-rung`). The structure
+`naut logix import` writes one for a rung it cannot carry, when every tag the
+rung names is a declared variable; otherwise the rung stays a comment and the
+routine is not deployable.
+nautilus does not run or simulate a verbatim rung, and every other target
+refuses it (`ld/verbatim-rung`). The Logix writer sends the text back
+unchanged and warns that it did (`logix/verbatim-rung`, which an `@allow`
+switches off). It first checks that the tags the text names are exactly the
+`operands`, each declared, and refuses the rung when they are not
+(`logix/verbatim-operands`, an error). The structure
 rules take it to read and write each operand (a coil on one is an LD001;
 `(* @allow logix/verbatim-rung: … *)` on the POU switches off that LD001
-only, never the refusal of the rung). The editor moves, renames and deletes the rung, but does not edit
+and the writer's warning, never the refusal of the rung by everything that
+runs it or writes it for another target). The editor moves, renames and deletes the rung, but does not edit
 inside it, and does not rename or delete a name its text uses. It is a
 fallback: rebuilding the rung in ladder is always the goal.
 

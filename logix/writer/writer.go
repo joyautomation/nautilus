@@ -607,6 +607,9 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.loadTypes()
 	lw.src = src
 	lw.headerStrings(src)
+	// A program's @allow of a warning rule its own rungs raise (a rung
+	// kept as Logix text); a block's are read with its source.
+	lw.allows, _ = logixAllows(src)
 	for _, v := range m.Vars {
 		if v.POU != "" {
 			continue // a block's own; lowered with the block (aoi.go)

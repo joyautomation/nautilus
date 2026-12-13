@@ -596,14 +596,17 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 		"XIC(a)JSR(Sub,0);",
 	)
 	p := mustImport(t, doc)
-	reasons := strings.Join(p.Reasons(), " ")
-	for _, want := range []string{"COP 1", "RES 1", "JSR 1"} {
-		if !strings.Contains(reasons, want) {
-			t.Errorf("reasons %v lack %q", p.Reasons(), want)
-		}
+	// COP and JSR are kept as Logix text; RES names a counter, whose
+	// state only a carried rung carries, so it stays a comment.
+	if got := strings.Join(p.Reasons(), " "); got != "RES 1" {
+		t.Errorf("reasons %v, want RES 1", p.Reasons())
+	}
+	if got := strings.Join(p.KeptReasons(), " "); got != "COP 1 JSR 1" || p.Verbatim != 2 {
+		t.Errorf("kept reasons %v (%d kept), want COP 1 JSR 1", p.KeptReasons(), p.Verbatim)
 	}
 	src := string(p.Files["Main.ld"])
-	if !strings.Contains(src, "NOT deployable") || !strings.Contains(src, "// not imported (COP: a copy from DINT to SINT reinterprets bytes; nautilus copies like for like): XIC(a)COP(n,bytes[0],4);") {
+	if !strings.Contains(src, "NOT deployable") || !refusedAs(src, "COP: a copy from DINT to SINT reinterprets bytes; nautilus copies like for like") ||
+		!strings.Contains(src, "// not imported (RES: a reset away from its counter's rung (nautilus binds R := on the CTU); not kept as Logix text: c is a COUNTER instance): XIC(a)RES(c);") {
 		t.Errorf("source should carry the refusals:\n%s", src)
 	}
 	// The compound one-shot driving a latch: a pulse tag of its own.
@@ -621,12 +624,12 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 		t.Errorf("the partial program must still check: %v\n%s", err, src)
 	}
 	var inc *writer.IncompleteImportError
-	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); !errors.As(err, &inc) || strings.Join(inc.Omitted, ",") != "rung 0 COP,rung 7 RES,rung 8 JSR" {
+	if _, _, err := writer.Write(src, writer.Options{Controller: "Mini"}); !errors.As(err, &inc) || strings.Join(inc.Omitted, ",") != "rung 7 RES" {
 		t.Errorf("the partial program must not write: %v", err)
 	}
 	// XIC(a)OTE(b)XIC(b): the trailing contact drives nothing in Logix
 	// either, so the rung imports as a ( b ).
-	if p.Complete != 0 || p.Imported != 5 {
+	if p.Complete != 0 || p.Imported != 7 {
 		t.Errorf("complete %d imported %d", p.Complete, p.Imported)
 	}
 }

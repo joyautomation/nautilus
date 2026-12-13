@@ -61,6 +61,10 @@ type Note struct {
 	Text string
 	// Why says what in the rung had no form, for a rung-level note.
 	Why string
+	// Kept is a rung kept as its Logix text (a @logix verbatim rung the
+	// Logix writer sends back unchanged) rather than as a comment: carried
+	// for the round trip, never run by nautilus.
+	Kept bool
 }
 
 func (n Note) String() string {
@@ -84,9 +88,10 @@ type Project struct {
 	Files map[string][]byte
 	Notes []Note
 	// Routines counts the ladder routines imported, Complete the ones
-	// with every rung carried; Rungs and Imported count rungs.
-	Routines, Complete int
-	Rungs, Imported    int
+	// with every rung carried; Rungs and Imported count rungs, Verbatim
+	// the imported ones kept as Logix text (@logix verbatim).
+	Routines, Complete        int
+	Rungs, Imported, Verbatim int
 	// RoutineResults is one entry per program routine, in import order:
 	// what an online edit of it may do (logix/deploy).
 	RoutineResults []RoutineResult
@@ -749,10 +754,15 @@ func (p *Project) note(owner string, rung int, reason, text string) {
 
 // Reasons is the histogram of rung-level notes: what kept rungs out, by
 // instruction or structure, most frequent first.
-func (p *Project) Reasons() []string {
+func (p *Project) Reasons() []string { return p.reasons(false) }
+
+// KeptReasons is Reasons for the rungs kept as Logix text.
+func (p *Project) KeptReasons() []string { return p.reasons(true) }
+
+func (p *Project) reasons(kept bool) []string {
 	count := map[string]int{}
 	for _, n := range p.Notes {
-		if n.Rung >= 0 {
+		if n.Rung >= 0 && n.Kept == kept {
 			count[n.Reason]++
 		}
 	}

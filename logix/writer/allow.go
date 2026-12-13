@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/lint"
 )
 
@@ -26,6 +25,9 @@ var warningRules = map[string]bool{
 	AliasSharedInputRule: true,
 	// A string instruction's edge behaviour, not measured (#1842).
 	StringUnmeasuredRule: true,
+	// A rung kept as Logix text: written back as it is, never run by
+	// nautilus (verbatim.go).
+	ruleVerbatimRung: true,
 }
 
 // IsWarningRule says whether id is one of the target's warning rules,
@@ -49,10 +51,7 @@ func tagged(rule, msg string) string { return msg + " [" + rule + "]" }
 func logixAllows(src string) (allows []lint.TargetAllow, notes []Diag) {
 	for _, a := range lint.TargetAllows(src) {
 		for _, id := range a.IDs {
-			// An @allow logix/verbatim-rung switches off the LD001 findings
-			// a verbatim rung causes (lang/ld), so it is not a pragma that
-			// switches nothing off, though the writer's refusal stays.
-			if !strings.HasPrefix(id.ID, "logix/") || warningRules[id.ID] || id.ID == ld.VerbatimRule {
+			if !strings.HasPrefix(id.ID, "logix/") || warningRules[id.ID] {
 				continue
 			}
 			msg := "@allow " + id.ID + ": "

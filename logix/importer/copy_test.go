@@ -90,7 +90,7 @@ func TestCopiesRefusedByReason(t *testing.T) {
 	for rung, want := range cases {
 		p := mustImport(t, miniL5X(tags, "XIC(go)OTE(a);", rung))
 		src := string(p.Files["Main.ld"])
-		if !strings.Contains(src, "// not imported (") || !strings.Contains(src, want) {
+		if !refusedAs(src, "") || !strings.Contains(src, want) {
 			t.Errorf("%s: want a refusal naming %q:\n%s", rung, want, src)
 		}
 	}

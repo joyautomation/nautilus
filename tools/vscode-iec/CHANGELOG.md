@@ -7,6 +7,12 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- A rung `naut logix import` kept as Logix text (`@logix verbatim`) is a
+  warning in a project with `target: logix`: the rest of the file and
+  the blocks it uses are analysed around it, as `naut check` does. In any
+  other project it stays an error. Needs a naut with it (the language
+  server is naut's).
+
 - Download Project to Logix Controller goes plan first. After the first
   warning, nautilus builds the project and shows, in a read-only document,
   what the download will do. Nothing is sent at this step. The plan shows
