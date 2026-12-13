@@ -21,6 +21,10 @@ var rungNameRe = regexp.MustCompile(`(?i)^\s*RUNG\b(?:\s+([A-Za-z_][A-Za-z0-9_]*
 type rungHeader struct {
 	name    string
 	comment string
+	// raw is the comment's text as written, its lines unjoined: a
+	// verbatim pragma is read from it, so a value cannot run over a line
+	// break that comment joins away.
+	raw     string
 	tail    string
 	bodyCol int // 1-based column, on lines[endLine], where tail begins
 	endLine int // 0-based index into lines of the header's LAST line
@@ -39,19 +43,20 @@ func parseRungHeader(lines []string, i int) (rungHeader, error) {
 		name = raw[loc[2]:loc[3]]
 	}
 	endLine, endCol := i, loc[1]
-	comment := ""
+	comment, rawComment := "", ""
 	if strings.HasPrefix(raw[endCol:], "(*") {
 		text, cLine, cCol, ok := scanBlockComment(lines, i, endCol)
 		if !ok {
 			return rungHeader{}, fmt.Errorf("ld: line %d: unterminated (* … *) comment", i+1)
 		}
-		comment, endLine, endCol = text, cLine, cCol
+		comment, rawComment, endLine, endCol = joinCommentLines(text), strings.TrimSpace(text), cLine, cCol
 	}
 	rest := lines[endLine][endCol:]
 	lead := len(rest) - len(strings.TrimLeft(rest, " \t"))
 	return rungHeader{
 		name:    name,
 		comment: comment,
+		raw:     rawComment,
 		tail:    strings.TrimSpace(rest),
 		bodyCol: endCol + lead + 1,
 		endLine: endLine,
@@ -61,10 +66,9 @@ func parseRungHeader(lines []string, i int) (rungHeader, error) {
 // scanBlockComment reads a `(* … *)` comment beginning at
 // lines[startLine][startCol:] (which must start with "(*"). It supports
 // nesting the same way stripComments does, and may span any number of
-// lines. It returns the comment's text (delimiters removed, each line
-// trimmed, blank lines dropped, the rest joined with a single space —
-// which leaves a same-line comment's text exactly as written), the 0-based
-// line and the column immediately after the closing "*)".
+// lines. It returns the comment's text as written (delimiters removed,
+// its lines unjoined: joinCommentLines gives the one-line form), the
+// 0-based line and the column immediately after the closing "*)".
 func scanBlockComment(lines []string, startLine, startCol int) (text string, endLine, endCol int, ok bool) {
 	var buf strings.Builder
 	depth := 0
@@ -83,7 +87,7 @@ func scanBlockComment(lines []string, startLine, startCol int) (text string, end
 				depth--
 				col += 2
 				if depth == 0 {
-					return joinCommentLines(buf.String()), line, col, true
+					return buf.String(), line, col, true
 				}
 				buf.WriteString("*)")
 			default:

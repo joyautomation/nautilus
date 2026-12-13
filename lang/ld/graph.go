@@ -91,6 +91,10 @@ type Rung struct {
 	// An edit rewrites it in place, keeping the author's one-line style.
 	Inline  bool `json:"inline,omitempty"`
 	bodyCol int  // 1-based column the inline elements start at
+	// Verbatim is set on a rung kept as another tool's text (its header's
+	// @logix verbatim pragma): it has no elements, only the vendor's writer
+	// carries it, and an edit leaves it as it is.
+	Verbatim *Verbatim `json:"verbatim,omitempty"`
 }
 
 // Element is one drawable ladder element.
@@ -144,6 +148,10 @@ func Graph(src string, libs ...string) (*Model, error) {
 		if rung == nil {
 			return nil
 		}
+		v, isV, err := rung.verbatim()
+		if err != nil {
+			return err
+		}
 		p := &rungTok{src: rung.text, line: rung.line}
 		elems, err := p.series(false)
 		if err != nil {
@@ -157,6 +165,9 @@ func Graph(src string, libs ...string) (*Model, error) {
 			end = rung.line
 		}
 		r := Rung{Name: rung.name, Comment: rung.comment, Line: rung.line, EndLine: end, POU: rung.pou}
+		if isV {
+			r.Verbatim = &v
+		}
 		if strings.TrimSpace(rung.headText) != "" {
 			r.Inline = true
 			r.bodyCol = rung.bodyCol
@@ -232,7 +243,7 @@ func Graph(src string, libs ...string) (*Model, error) {
 					headText = hdr.tail
 					bodyCol = hdr.bodyCol
 				}
-				rung = &rungParse{name: name, comment: hdr.comment, line: n, pou: pou,
+				rung = &rungParse{name: name, comment: hdr.comment, rawComment: hdr.raw, line: n, pou: pou,
 					text: hdr.tail, headText: headText, bodyCol: bodyCol}
 				lastBody = hdr.endLine + 1
 				i = hdr.endLine

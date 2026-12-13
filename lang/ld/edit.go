@@ -158,14 +158,23 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 	case "addComment":
 		return opAddComment(src, m, op)
 	case "setRungComment":
+		if r, err := findRung(m, op.Rung); err == nil && r.Verbatim != nil {
+			return nil, verbatimEditErr(r)
+		}
 		return opSetRungComment(src, m, op)
 	case "declareVar":
 		return opDeclareVar(src, m, op)
 	case "renameInst":
 		return opRenameInst(src, m, op)
 	case "deleteVar":
+		if err := verbatimNames(m, op.Name, "delete"); err != nil {
+			return nil, err
+		}
 		return opDeleteVar(src, m, op)
 	case "renameVar":
+		if err := verbatimNames(m, op.Name, "rename"); err != nil {
+			return nil, err
+		}
 		return opRenameVar(src, m, op)
 	case "pasteRung":
 		return opPasteRung(src, m, op)
@@ -174,6 +183,9 @@ func ApplyEdit(src string, op EditOp, libs ...string) ([]TextEdit, error) {
 	r, err := findRung(m, op.Rung)
 	if err != nil {
 		return nil, err
+	}
+	if r.Verbatim != nil {
+		return nil, verbatimEditErr(r)
 	}
 	switch op.Type {
 	case "setRef":
@@ -368,6 +380,11 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 	to, err := findRung(m, toName)
 	if err != nil {
 		return nil, err
+	}
+	for _, r := range []*Rung{from, to} {
+		if r.Verbatim != nil {
+			return nil, verbatimEditErr(r)
+		}
 	}
 
 	// Extract the element from its source.
@@ -1430,4 +1447,27 @@ func parseRungText(body string, line int) ([]any, error) {
 		return nil, p.errf("unexpected %q", p.peek())
 	}
 	return elems, nil
+}
+
+// verbatimEditErr refuses an edit inside a verbatim rung: its text is the
+// vendor's, sent back as it is. Move, rename or delete the rung instead.
+func verbatimEditErr(r *Rung) error {
+	return fmt.Errorf("ld edit: rung %s is kept as Logix text (@logix verbatim: %s), so its elements and "+
+		"comment are not edited here: change it in the vendor's tool and import it again, or delete the rung",
+		r.Name, r.Verbatim.Reason)
+}
+
+// verbatimNames refuses to rename or delete a name a verbatim rung uses
+// (an operand, or a name in its text): the text would still say the old
+// name, and the vendor's writer sends the text back as it is.
+func verbatimNames(m *Model, name, what string) error {
+	name = strings.TrimSpace(name)
+	for i := range m.Rungs {
+		r := &m.Rungs[i]
+		if r.Verbatim != nil && r.Verbatim.Uses(name) {
+			return fmt.Errorf("ld edit: can't %s %s: rung %s (line %d) is kept as Logix text that names it, "+
+				"and that text is sent back as it is", what, name, r.Name, r.Line)
+		}
+	}
+	return nil
 }

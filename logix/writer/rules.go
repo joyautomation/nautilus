@@ -62,6 +62,7 @@ const (
 	ruleOperand        = "logix/operand"         // a compare operand that is an expression
 	ruleCoilEdge       = "logix/coil-edge"       // ( P X ) / ( N X )
 	ruleCoilPosition   = "logix/coil-position"   // a coil ahead of another element
+	ruleVerbatimRung   = "logix/verbatim-rung"   // a rung kept as Logix text (@logix verbatim); ld.VerbatimRule
 	ruleMember         = "logix/member"          // an accessor into a type with no Logix shape
 	ruleST             = "logix/st"              // an ST statement or function with no Logix form
 	ruleDataOp         = "logix/data-op"         // an assignment with no Logix data instruction or expression
@@ -94,6 +95,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
 	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},
 	{ruleFBPin, "timers bind PT (TONR also Reset), counters PV and R, user blocks their declared parameters, each input of an ST call a tag, a member or element of one, or a literal (an expression fails the Logix build); the rung's power drives IN, or a user block's first unbound BOOL input"},
+	{ruleVerbatimRung, "a rung kept as Logix text (@logix verbatim, from an import that could not carry it) is not written back yet: the writer that sends it back unchanged comes next"},
 	{ruleFBNoOutput, "a rung must not end on a call of a user block that declares no VAR_OUTPUT (the Logix build wants an output instruction at the right rail): give the block a VAR_OUTPUT, which may stay unwired, or put a coil after the call"},
 	{rulePreset, "a preset is a literal or a declared variable"},
 	{ruleReset, "a counter reset is a plain BOOL reference"},

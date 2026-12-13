@@ -77,7 +77,8 @@ func (lw *lowered) implicitLadder(src string) []ld.VarDecl {
 	if len(lw.opts.Tags) == 0 || src == "" {
 		return nil
 	}
-	fbdSrc, ldLines, err := ld.TranspileWithLines(src, lw.opts.Libs...)
+	// A verbatim rung's operands are among the tags it names.
+	fbdSrc, ldLines, err := ld.TranspileWithOptions(src, ld.TranspileOptions{AllowVerbatim: true}, lw.opts.Libs...)
 	var stSrc string
 	var fbdLines []int
 	if err == nil {

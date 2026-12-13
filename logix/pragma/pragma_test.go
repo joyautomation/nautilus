@@ -3,6 +3,8 @@ package pragma
 import (
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ld"
 )
 
 func TestScanBindsStrictly(t *testing.T) {
@@ -67,6 +69,26 @@ func TestScanLeavesTheOlderMarkersAlone(t *testing.T) {
 	fs, errs := Scan("VAR\n  S : STRING; (* @logix STRING 20 *)\n  M : DINT; (* @logix MSG.Flags *)\n  (* @logix-merged *)\n  x : INT; (* @logix COPRANGE 0 4 *)\nEND_VAR\n")
 	if len(fs) != 0 || len(errs) != 0 {
 		t.Errorf("found %v %v", fs, errs)
+	}
+	// A rung kept as Logix text is lang/ld's to read, not an attribute; but
+	// only in a RUNG header's first comment, where lang/ld reads it.
+	for _, misplaced := range []string{
+		"PROGRAM p\nLD\n  RUNG keep (* note *) (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
+		"PROGRAM p\nLD\n  RUNG keep\n    (* @logix verbatim text: 'A', reason: 'r' *)\nEND_LD\nEND_PROGRAM\n",
+		"PROGRAM p\nVAR x : INT; (* @logix verbatim text: 'A', reason: 'r' *)\nEND_VAR\nEND_PROGRAM\n",
+		// any whitespace between the words, as lang/ld reads them
+		"PROGRAM p\nVAR x : INT; (* @logix\tverbatim text: 'A', reason: 'r' *)\nEND_VAR\nEND_PROGRAM\n",
+	} {
+		if _, errs := Scan(misplaced); len(errs) != 1 || !strings.Contains(errs[0].Msg, "read only as a rung's header comment") {
+			t.Errorf("a misplaced verbatim pragma: %v\n%s", errs, misplaced)
+		}
+	}
+	// A rung kept as Logix text is lang/ld's to read, not an attribute.
+	for _, sep := range []string{" ", "\t"} {
+		fs, errs = Scan("PROGRAM p\nLD\n  RUNG keep (* @logix" + sep + "verbatim text: 'COP(A[0],B[0],1);', reason: 'kept' *)\nEND_LD\nEND_PROGRAM\n")
+		if len(fs) != 0 || len(errs) != 0 {
+			t.Errorf("a verbatim rung (%q): found %v %v", sep, fs, errs)
+		}
 	}
 	_, errs = Scan("VAR\n  x : INT; (* @logix radix Hex *)\nEND_VAR\n")
 	if len(errs) != 1 {
@@ -165,6 +187,34 @@ func TestScanUnknownKeyListsEveryKey(t *testing.T) {
 		msg := parseBody(k+": x", &f)
 		if strings.Contains(msg, "unknown key") {
 			t.Errorf("keyNames lists %s but the parser does not know it", k)
+		}
+	}
+}
+
+// Scan reads a comment as the verbatim pragma exactly when lang/ld does
+// (ld.IsVerbatim, the one recogniser): a spelling is the pragma in both or
+// in neither. Misplaced, the pragma is reported; anything else is not.
+func TestScanVerbatimIsLangLDs(t *testing.T) {
+	for _, c := range []string{
+		"@logix verbatim text: 'A', reason: 'r'",
+		"@logix\tverbatim text: 'A', reason: 'r'",
+		"@logix\n  verbatim text: 'A', reason: 'r'",
+		"@logix\r\nverbatim text: 'A', reason: 'r'",
+		"@logix  verbatim\ttext: 'A', reason: 'r'",
+		"@LOGIX VERBATIM text: 'A', reason: 'r'",
+		"@logix verbatim",
+		"@logix VERBATIMtext: 'A', reason: 'r'",
+		"@logix verbatims text: 'A', reason: 'r'",
+		"@logix verbatm text: 'A', reason: 'r'",
+		"@logix radix: Hex",
+	} {
+		_, errs := Scan("PROGRAM p\nVAR x : INT; (* " + c + " *)\nEND_VAR\nEND_PROGRAM\n")
+		misplaced := false
+		for _, e := range errs {
+			misplaced = misplaced || strings.Contains(e.Msg, "read only as a rung's header comment")
+		}
+		if want := ld.IsVerbatim(c); misplaced != want {
+			t.Errorf("%q: Scan reads it as the verbatim pragma: %v, lang/ld: %v (%v)", c, misplaced, want, errs)
 		}
 	}
 }

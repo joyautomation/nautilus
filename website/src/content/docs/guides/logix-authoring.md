@@ -246,6 +246,7 @@ message:
 | `logix/fb` | no `TP`, `CTD`, `CTUD`, `R_TRIG`/`F_TRIG` instances (IEC and Logix semantics differ) |
 | `logix/fb-pin` | timers bind `PT` (TONR also `Reset`), counters `PV` and `R`; the rung's power drives `IN`; in an ST call to a user block each input is a tag, a member or element of one, or a literal (`p(x := a / b)` does not build on Logix; compute it into a tag first) |
 | `logix/fb-no-output` | a rung must not end on a call of a user block with no `VAR_OUTPUT` (the Logix build wants an output instruction at the right rail); give the block a `VAR_OUTPUT`, which can stay unwired, or put a coil after the call |
+| `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`) is not written back yet: the writer that sends it back unchanged comes next |
 | `logix/fbd` | an FBD construct a Logix FBD routine has a form for (no output binding or `ENO`, an instance called once, a block Logix FBD has), and a drawing the writer can give back (`@logix-merged`, `@own-boxes`) |
 | `logix/function-block` | user FUNCTIONs have no Logix form (inline them); an AOI cannot reach a controller tag |
 | `logix/var-section` | a program takes no parameters: only `VAR` and `VAR_EXTERNAL` |

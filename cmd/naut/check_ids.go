@@ -46,6 +46,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"instances/no-alarms-section", "add `alarms: {}` to nautilus.yaml"},
 	{"io-list/problem", ""},
 	{"ld/transpile", ""},
+	{"ld/verbatim-rung", "write the program for the Logix target, or rebuild the rung in nautilus and drop its @logix verbatim pragma"},
 	{"logix/check-disable-unknown", ""},
 	{"logix/check-failed", ""},
 	{"logix/controller-scoped-undeclared", ""},

@@ -18,6 +18,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/joyautomation/nautilus/lang/ld"
 )
 
 // Attrs are the attributes one pragma states. A nil bool or empty string is
@@ -59,6 +61,8 @@ type Error struct {
 func (e Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
 
 var (
+	// rungHeadRe is a RUNG header up to its header comment.
+	rungHeadRe = regexp.MustCompile(`(?i)^\s*RUNG(\s+[A-Za-z_][A-Za-z0-9_]*)?\s*$`)
 	revisionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 	declRe     = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)\s*:([^=]|$)`)
 	fbRe       = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+[A-Za-z_]`)
@@ -84,6 +88,16 @@ func Scan(src string) ([]Found, []Error) {
 	var errs []Error
 	for _, c := range cs {
 		t := strings.TrimSpace(c.text)
+		// A rung kept as Logix text is read in a RUNG header's comment,
+		// and only there (lang/ld): anywhere else nothing reads it.
+		// lang/ld's recogniser, before anything else here, so a spelling
+		// (any case, any whitespace) is the pragma in both or in neither.
+		if ld.IsVerbatim(t) {
+			if c.line > len(lines) || !rungHeadRe.MatchString(prefixCols(lines[c.line-1], c.col-1)) {
+				errs = append(errs, Error{c.line, c.col, "@logix verbatim is read only as a rung's header comment (RUNG name (* @logix verbatim … *)), the first thing after the rung's name; here nothing reads it"})
+			}
+			continue
+		}
 		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && t[6] != ' ' && t[6] != '\t' && t[6] != '\n' && t[6] != '\r') {
 			continue
 		}
@@ -164,6 +178,14 @@ func Scan(src string) ([]Found, []Error) {
 	return out, errs
 }
 
+// prefixCols is the first n bytes of line (all of it when shorter).
+func prefixCols(line string, n int) string {
+	if n < len(line) {
+		return line[:n]
+	}
+	return line
+}
+
 // ByLine maps a declaration line to the pragma bound to it.
 func ByLine(fs []Found) map[int]Found {
 	m := map[int]Found{}
@@ -174,9 +196,10 @@ func ByLine(fs []Found) map[int]Found {
 }
 
 // olderMarkers are the importer's other @logix comments (STRING 20,
-// COPRANGE 0 4, MSG.Flags, SIZE arr), which the writer reads elsewhere.
+// COPRANGE 0 4, MSG.Flags, SIZE arr, and a rung kept as Logix text,
+// `@logix verbatim …`, which lang/ld reads), which are read elsewhere.
 // Anything else after @logix is this pragma, and must parse.
-var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true}
+var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true, "VERBATIM": true}
 
 func isAttrPragma(body string) bool {
 	first := body
