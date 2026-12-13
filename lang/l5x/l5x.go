@@ -92,6 +92,10 @@ type Controller struct {
 	// element exactly as the export has it, "" when there is none.
 	Modules    []*Module
 	ModulesXML string
+	// EthernetNetworkXML is the controller's <EthernetNetwork> (a
+	// CompactLogix 5370's Device Level Ring supervisor settings) exactly
+	// as the export has it, "" when there is none.
+	EthernetNetworkXML string
 }
 
 // Module is one <Module>: its identity (the CIP key Logix Designer
@@ -413,6 +417,15 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 					c.AOIs = append(c.AOIs, aoi)
 					return nil
 				})
+			case "EthernetNetwork":
+				start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<EthernetNetwork"))
+				if err := skip(dec); err != nil {
+					return err
+				}
+				if start >= 0 {
+					c.EthernetNetworkXML = string(src[start:dec.InputOffset()])
+				}
+				return nil
 			case "Modules":
 				// The element is kept as the export has it, for a writer
 				// that carries the I/O configuration unchanged (#275).

@@ -35,6 +35,11 @@ type Hardware struct {
 	// them; XML is the <Modules> element as the file has it.
 	Modules []*l5x.Module
 	XML     string
+	// EthernetNetwork is the controller's <EthernetNetwork> as the file
+	// has it (a CompactLogix 5370's ring supervisor settings), "" for
+	// none: written in place of Logix Designer's default, so a download
+	// never resets a ring supervisor the controller is set up as.
+	EthernetNetwork string
 }
 
 // ParseHardware reads the hardware configuration from an L5X: a Logix
@@ -49,7 +54,7 @@ func ParseHardware(file string, raw []byte) (*Hardware, error) {
 	if c == nil || strings.TrimSpace(c.ModulesXML) == "" {
 		return nil, fmt.Errorf("%s: no <Modules> section; the hardware configuration is the <Modules> of a Logix Designer export", file)
 	}
-	h := &Hardware{File: file, Modules: c.Modules, XML: c.ModulesXML}
+	h := &Hardware{File: file, Modules: c.Modules, XML: c.ModulesXML, EthernetNetwork: c.EthernetNetworkXML}
 	if h.local() == nil {
 		return nil, fmt.Errorf("%s: its <Modules> has no Local module (the controller's own); export the whole project from Logix Designer", file)
 	}

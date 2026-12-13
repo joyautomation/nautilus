@@ -329,10 +329,23 @@ func TestLocalModulesMatchExports(t *testing.T) {
 		got := parseNode(t, doc).child("Controller")
 		// A module's DataExchangeId is the export's own; Logix Designer
 		// gives an imported module without one a fresh id.
-		for _, el := range []string{"Modules", "EthernetPorts", "RedundancyInfo"} {
-			if g, w := got.child(el).render(modSkip), want.child(el).render(modSkip); g != w {
+		for _, el := range []string{"Modules", "EthernetPorts", "EthernetNetwork", "RedundancyInfo"} {
+			// An element the export lacks (a 5580's EthernetNetwork) is
+			// lacked by the write too.
+			r := func(n *xnode) string {
+				if n == nil {
+					return ""
+				}
+				return n.render(modSkip)
+			}
+			if g, w := r(got.child(el)), r(want.child(el)); g != w {
 				t.Errorf("%s: %s\n got %s\nwant %s", cat, el, g, w)
 			}
+		}
+		// And each in the export's place: the <Controller>'s children in
+		// its order (OpcUaInfo, a 5580's, is not written).
+		if g, w := children(got), children(want); g != w {
+			t.Errorf("%s: the Controller ends\n got %s\nwant %s", cat, g, w)
 		}
 		// render compares elements and attributes, not text: an embedded
 		// module's configuration is CDATA, so compare its lines as the
@@ -349,6 +362,18 @@ func TestLocalModulesMatchExports(t *testing.T) {
 			t.Errorf("%s: a row but no export in testdata/local", cat)
 		}
 	}
+}
+
+// children is the names of the controller's children, in order, less
+// OpcUaInfo.
+func children(ctrl *xnode) string {
+	var names []string
+	for _, n := range ctrl.Nodes {
+		if n.XMLName.Local != "OpcUaInfo" {
+			names = append(names, n.XMLName.Local)
+		}
+	}
+	return strings.Join(names, " ")
 }
 
 // discreteIO is the embedded Discrete_IO module's lines in an L5X, line

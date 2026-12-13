@@ -246,17 +246,38 @@ type family struct {
 	// EtherNetIPMode is the controller's EtherNetIPMode attribute, ""
 	// for none.
 	EtherNetIPMode string
+	// EthernetNetwork: the controller has an <EthernetNetwork> (its
+	// Device Level Ring supervisor settings) after <EthernetPorts>, as
+	// every CompactLogix 5370 export has; the writer gives it Logix
+	// Designer's defaults (ethernetNetwork).
+	EthernetNetwork bool
 }
+
+// DefaultEthernetNetwork is the <EthernetNetwork> the writer gives a
+// project for this processor (major revision major, "" is 38) when its
+// hardware configuration carries none: Logix Designer's default for a
+// CompactLogix 5370, "" for a processor whose export has none.
+func DefaultEthernetNetwork(processor, major string) string {
+	if lm, _ := localModuleFor(processor, major); lm.Family.EthernetNetwork {
+		return ethernetNetwork
+	}
+	return ""
+}
+
+// ethernetNetwork is a new project's <EthernetNetwork>, as Logix
+// Designer v38 exports it for every CompactLogix 5370 (testdata/local): no
+// ring supervisor, the default beacon timing, no VLAN.
+const ethernetNetwork = `<EthernetNetwork SupervisorModeEnabled="false" SupervisorPrecedence="0" BeaconInterval="400" BeaconTimeout="1960" VLANID="0"/>`
 
 var (
 	controlLogix5580 = &family{Name: "ControlLogix 5580", Backplane: "ICP",
 		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1"}}
 	compactLogix5370 = &family{Name: "CompactLogix 5370", Backplane: "Compact",
-		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true}
+		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true, EthernetNetwork: true}
 	// The 5370 L1 (1769-L1x): a 5370 controller whose backplane is the
 	// embedded POINT I/O bus, with an embedded Discrete_IO module.
 	compactLogix5370L1 = &family{Name: "CompactLogix 5370 L1", Backplane: "PointIO",
-		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true}
+		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true, EthernetNetwork: true}
 	compactLogix5380 = &family{Name: "CompactLogix 5380", Backplane: "5069",
 		EthernetPortIDs: []int{3, 4}, EthernetLabels: []string{"A1", "A2"},
 		EtherNetIPMode: "A1/A2: Dual-IP"}

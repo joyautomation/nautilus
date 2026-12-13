@@ -537,6 +537,13 @@ the family's default. Logix Designer gives every project a
 value Logix has no such setting for, is an error naming the manifest. So is
 `AutoDiagsEnabled` or `WebServerEnabled` for a processor whose controller
 has neither (a CompactLogix 5370, such as a 1769-L16ER-BB1B).
+A CompactLogix 5370's `<EthernetNetwork>`,
+its Device Level Ring supervisor settings, goes into `hardware.L5X` too,
+as the export has it, when it isn't Logix Designer's default, even for an
+export without I/O modules. The write gives it back in place of the
+default, so a download never resets a ring supervisor, which could take
+its ring down. A configuration without one gets the
+family's default, which for a 5380 or 5580 is none.
 A preset the logic writes, such as
 `MUL(DelaySec,1000,t.PRE)` ahead of the timer (common in Add-On
 Instructions), comes in as a DINT of its own, `t_PRE`, seeded with the
