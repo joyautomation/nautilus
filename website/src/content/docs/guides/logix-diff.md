@@ -151,7 +151,9 @@ An Add-On Instruction the import left incomplete refuses every routine
 whose render would carry it. When nothing in a render names it (no call,
 no other library, no tag of its type), the diff leaves it out of that
 render: the Add-On Instruction is `REFUSED` with the import's reason and
-the routine is still compared. `naut logix write`, `deploy` and `serve`
+the routine is still compared. If the upload has no Add-On Instruction of
+that name, the diff lists the block as `REFUSED` on its own line, so it
+never reports "nothing changed" while a block is left out. `naut logix write`, `deploy` and `serve`
 still refuse the project until the Add-On Instruction is rewritten or
 deleted.
 

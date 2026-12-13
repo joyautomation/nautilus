@@ -3,9 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -27,7 +29,7 @@ END_PROGRAM
 `
 
 const narrowAOI = `<AddOnInstructionDefinitions>
-<AddOnInstructionDefinition Name="Bad" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="x" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="x" SoftwareRevision="v38.01">
+<AddOnInstructionDefinition Name="%s" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="x" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="x" SoftwareRevision="v38.01">
 <Parameters/><LocalTags/><Routines><Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[NOP();]]></Text></Rung></RLLContent></Routine></Routines>
 </AddOnInstructionDefinition>
 </AddOnInstructionDefinitions>
@@ -37,6 +39,13 @@ const narrowAOI = `<AddOnInstructionDefinitions>
 // imports it, and marks Bad's imported source incomplete. It returns the
 // project, the upload and Bad's source file.
 func narrowProject(t *testing.T) (proj, up, lib string) {
+	t.Helper()
+	return narrowProjectOf(t, "Bad", true)
+}
+
+// narrowProjectOf is narrowProject for an AOI of any name, its source
+// marked incomplete or left as the import wrote it.
+func narrowProjectOf(t *testing.T, aoi string, incomplete bool) (proj, up, lib string) {
 	t.Helper()
 	src := t.TempDir()
 	p := filepath.Join(src, "Line.ld")
@@ -59,19 +68,22 @@ func narrowProject(t *testing.T) (proj, up, lib string) {
 		if !strings.Contains(s, "<Tags>") {
 			t.Fatalf("no <Tags> in the upload")
 		}
-		return strings.Replace(s, "<Tags>", narrowAOI+"<Tags>", 1)
+		return strings.Replace(s, "<Tags>", strings.Replace(narrowAOI, "%s", aoi, 1)+"<Tags>", 1)
 	})
 	proj = importOf(t, up)
 	filepath.WalkDir(filepath.Join(proj, "lib"), func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			if b, _ := os.ReadFile(path); strings.Contains(string(b), "FUNCTION_BLOCK Bad") {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "FUNCTION_BLOCK "+l5x.Ident(aoi)+"\n") {
 				lib = path
 			}
 		}
 		return nil
 	})
 	if lib == "" {
-		t.Fatalf("the import wrote no source for AOI Bad")
+		t.Fatalf("the import wrote no source for AOI %s", aoi)
+	}
+	if !incomplete {
+		return proj, up, lib
 	}
 	editFile(t, lib, func(s string) string {
 		if !strings.Contains(s, "END_LD") {
@@ -112,7 +124,7 @@ func TestLogixDiffKeepsACalledIncompleteAOI(t *testing.T) {
 		return strings.Replace(strings.Replace(s, "END_LD", "  RUNG r9\n    Run b1:Bad()\nEND_LD", 1), "LD\n", "VAR b1 : Bad; END_VAR\nLD\n", 1)
 	})
 	out, code := diffAll(t, proj, up)
-	if code != 3 || !strings.Contains(out, "is an import that did not carry every rung") || strings.Contains(out, "SAME            routine Line/Main") {
+	if code != 3 || !routineRefusedForBad(out) {
 		t.Errorf("exit %d, want the routine REFUSED for the incomplete block it calls:\n%s", code, out)
 	}
 }
@@ -125,7 +137,7 @@ func TestLogixDiffKeepsAnIncompleteAOIATagIsAnInstanceOf(t *testing.T) {
 		return s + "- { name: Inst1, role: state, type: Bad }\n"
 	})
 	out, code := diffAll(t, proj, up)
-	if code != 3 || !strings.Contains(out, "is an import that did not carry every rung") || strings.Contains(out, "SAME            routine Line/Main") {
+	if code != 3 || !routineRefusedForBad(out) {
 		t.Errorf("exit %d, want the render REFUSED for the instance tag's block:\n%s", code, out)
 	}
 }
@@ -139,7 +151,7 @@ func TestLogixDiffKeepsAnIncompleteAOIAnotherLibraryCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code := diffAll(t, proj, up)
-	if code != 3 || !strings.Contains(out, "is an import that did not carry every rung") || strings.Contains(out, "SAME            routine Line/Main") {
+	if code != 3 || !routineRefusedForBad(out) {
 		t.Errorf("exit %d, want the render REFUSED for the block another library calls:\n%s", code, out)
 	}
 }
@@ -177,5 +189,118 @@ func TestLogixWriteStillRefusesAnUncalledIncompleteAOI(t *testing.T) {
 		if err := call(); err == nil || !strings.Contains(err.Error(), "is an import that did not carry every rung") {
 			t.Errorf("writer.%s: %v, want the incomplete import refused", name, err)
 		}
+	}
+}
+
+// routineRefusedForBad reports whether the diff output reads the routine
+// itself REFUSED for incomplete block Bad, the render refused as before:
+// not only an "aoi Bad" line.
+func routineRefusedForBad(out string) bool {
+	return regexp.MustCompile(`REFUSED\s+routine Line/Main\n\s+Bad is an import that did not carry every rung`).MatchString(out)
+}
+
+// (f) The upload has no Add-On Instruction of the left-out block's name:
+// the block still reads REFUSED, as an item of its own, and the diff never
+// exits 0 while it is left out (write would refuse the project).
+func TestLogixDiffLeftOutBlockTheUploadLacksIsRefused(t *testing.T) {
+	proj, up, _ := narrowProject(t)
+	editFile(t, up, func(s string) string {
+		i, j := strings.Index(s, "<AddOnInstructionDefinitions>"), strings.Index(s, "</AddOnInstructionDefinitions>")
+		if i < 0 || j < i {
+			t.Fatalf("no AOI block in the upload")
+		}
+		return s[:i] + s[j+len("</AddOnInstructionDefinitions>"):]
+	})
+	out, code := diffAll(t, proj, up)
+	if code != 3 {
+		t.Errorf("exit %d, want 3 (a block is left out of the render):\n%s", code, out)
+	}
+	if !regexp.MustCompile(`REFUSED\s+aoi Bad\n\s+Bad is an import that did not carry every rung[^\n]*\n\s+the upload holds no Add-On Instruction of this name`).MatchString(out) {
+		t.Errorf("AOI Bad should be REFUSED with the import's reason and the upload's lack:\n%s", out)
+	}
+	if !strings.Contains(out, "SAME            routine Line/Main") {
+		t.Errorf("the routine should still be judged SAME:\n%s", out)
+	}
+}
+
+// (g) A block whose Logix name is a keyword: the import names it Exit_, the
+// upload Exit. The block is matched as the import names it, so the upload's
+// AOI reads REFUSED for the import's reason, not NOT-CARRIED.
+func TestLogixDiffLeftOutBlockMatchesTheUploadAsImported(t *testing.T) {
+	proj, up, lib := narrowProjectOf(t, "Exit", true)
+	if b, _ := os.ReadFile(lib); !strings.Contains(string(b), "FUNCTION_BLOCK Exit_\n") {
+		t.Fatalf("the import should name the block Exit_:\n%s", b)
+	}
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !regexp.MustCompile(`REFUSED\s+aoi Exit\n\s+Exit_? is an import that did not carry every rung`).MatchString(out) {
+		t.Errorf("exit %d, want the upload's AOI Exit REFUSED for the import's reason:\n%s", code, out)
+	}
+	if strings.Contains(out, "aoi Exit_") || strings.Contains(out, "NOT-CARRIED     aoi") {
+		t.Errorf("the block should be the upload's Exit, not an item of its own or NOT-CARRIED:\n%s", out)
+	}
+	if !strings.Contains(out, "SAME            routine Line/Main") {
+		t.Errorf("the routine should be judged SAME:\n%s", out)
+	}
+}
+
+// (h) The block's name differs from the upload's in case only (Logix and
+// IEC names are not case-sensitive): it is still the upload's AOI.
+func TestLogixDiffLeftOutBlockMatchesTheUploadInAnyCase(t *testing.T) {
+	proj, up, lib := narrowProject(t)
+	editFile(t, lib, func(s string) string { return strings.Replace(s, "FUNCTION_BLOCK Bad\n", "FUNCTION_BLOCK bAD\n", 1) })
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !regexp.MustCompile(`REFUSED\s+aoi Bad\n\s+bAD is an import that did not carry every rung`).MatchString(out) {
+		t.Errorf("exit %d, want the upload's AOI Bad REFUSED for the import's reason:\n%s", code, out)
+	}
+	if strings.Contains(out, "aoi bAD") || strings.Contains(out, "NOT-CARRIED     aoi") {
+		t.Errorf("the block should be the upload's Bad, not an item of its own or NOT-CARRIED:\n%s", out)
+	}
+}
+
+// (i) An incomplete library that declares more than one block, a TYPE or a
+// VAR_GLOBAL is never left out, even when nothing names its block: the
+// render is refused as before (the check errs toward refusing).
+func TestLogixDiffKeepsAnIncompleteLibraryOfSeveralDeclarations(t *testing.T) {
+	for name, extra := range map[string]string{
+		"two blocks": "FUNCTION_BLOCK Other\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_FUNCTION_BLOCK\n",
+		"a TYPE":     "TYPE Rec :\nSTRUCT\n  x : BOOL;\nEND_STRUCT;\nEND_TYPE\n",
+		"VAR_GLOBAL": "VAR_GLOBAL\n  g : BOOL;\nEND_VAR\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj, up, lib := narrowProject(t)
+			editFile(t, lib, func(s string) string { return s + "\n" + extra })
+			out, code := diffAll(t, proj, up)
+			if code != 3 || !routineRefusedForBad(out) {
+				t.Errorf("exit %d, want the routine REFUSED for the incomplete block:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// (i2) An incomplete library that declares only a TYPE stays in, though
+// nothing names it: a data type is not an Add-On Instruction the writer
+// leaves out when unused.
+func TestLogixDiffKeepsAnIncompleteTypeLibrary(t *testing.T) {
+	proj, up, lib := narrowProjectOf(t, "Bad", false)
+	rec := "TYPE Rec :\nSTRUCT\n  x : BOOL;\nEND_STRUCT;\nEND_TYPE\n// not imported (COP: x): COP(a, b, 1);\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(lib), "Rec.st"), []byte(rec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !regexp.MustCompile(`REFUSED\s+routine Line/Main\n[^\n]*is an import that did not carry every rung`).MatchString(out) {
+		t.Errorf("exit %d, want the routine REFUSED for the incomplete TYPE library:\n%s", code, out)
+	}
+}
+
+// (j) A complete library nothing names is never left out: its block is
+// judged as before, not REFUSED.
+func TestLogixDiffKeepsACompleteUncalledLibrary(t *testing.T) {
+	proj, up, _ := narrowProjectOf(t, "Bad", false)
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !regexp.MustCompile(`NOT-CARRIED\s+aoi Bad\n\s+the writer sends an Add-On Instruction only when the project's program uses it`).MatchString(out) {
+		t.Errorf("exit %d, want AOI Bad NOT-CARRIED as the writer leaves out an unused block:\n%s", code, out)
+	}
+	if strings.Contains(out, "REFUSED         ") || !strings.Contains(out, "SAME            routine Line/Main") {
+		t.Errorf("a complete library should refuse nothing:\n%s", out)
 	}
 }

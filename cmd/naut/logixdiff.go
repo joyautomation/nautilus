@@ -105,7 +105,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 		if p.target.Language == "fbd" {
 			opts.Partial = "an FBD program renders as its routine and its own tags offline; the controller-scope declarations are not rendered"
 		}
-		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf, opts.Refuse)
+		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf, &opts)
 		if why != "" {
 			cause = why
 			if prog == "" {
@@ -136,7 +136,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 			opts.Refuse["routine "+prog+"/"+rout] = err.Error()
 			continue
 		}
-		pieces, why := logixRender(p, prog, rout, uf, opts.Refuse)
+		pieces, why := logixRender(p, prog, rout, uf, &opts)
 		if why != "" {
 			opts.Refuse["routine "+prog+"/"+rout] = why
 			continue
@@ -230,15 +230,15 @@ func logixNotCarriedIn(up *l5x.File) func(kind, name string) string {
 // reason it wrote nothing, "" when it did.
 //
 // An incomplete library block nothing in this render names is left out of
-// it (logixDiffLibs) and named in refuse, so the diff judges the rest; the
+// it (logixDiffLibs) and reported REFUSED in opts, so the diff judges the rest; the
 // writer itself still refuses any incomplete library, so write, deploy and
 // serve never see this.
-func logixRender(p *logixProject, program, routine string, up *l5x.File, refuse map[string]string) ([]diff.Piece, string) {
+func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *diff.Options) ([]diff.Piece, string) {
 	t := p.target
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	wopts := writer.Options{
 		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, refuse),
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, opts),
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
@@ -285,23 +285,27 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File, refuse 
 }
 
 // libDeclRe finds what a library source declares: its blocks and functions
-// by name, and TYPE blocks (whose names it does not read).
-var libDeclRe = regexp.MustCompile(`(?mi)^\s*(FUNCTION_BLOCK|FUNCTION|PROGRAM|TYPE)\b[ \t]*([A-Za-z_][A-Za-z0-9_]*)?`)
+// by name, and TYPE and VAR_GLOBAL blocks (whose names it does not read).
+var libDeclRe = regexp.MustCompile(`(?mi)^\s*(FUNCTION_BLOCK|FUNCTION|PROGRAM|TYPE|VAR_GLOBAL)\b[ \t]*([A-Za-z_][A-Za-z0-9_]*)?`)
 
 // logixDiffLibs is the libraries one diff render takes: all of them, less
 // each library an import left incomplete (writer.IncompleteImport) that
 // declares one block which nothing in the render names: not the routine,
 // not another library, not a tag's type. The writer emits an Add-On
 // Instruction only when it is used, so leaving such a block out changes
-// nothing else in the render. Each one left out is named in refuse as
-// "aoi <upload name>" with the import's reason, so the diff marks it
-// REFUSED, never NOT-CARRIED or CHANGED.
+// nothing else in the render. Each one left out reads REFUSED with the
+// import's reason, never NOT-CARRIED, CHANGED or nothing at all: the
+// upload's Add-On Instruction of that name (matched as the import names
+// it, l5x.Ident, in any case) through opts.Refuse, or, when the upload has
+// none, an item of its own in opts.Extra. So the diff never exits 0 while
+// a block is left out.
 //
 // Anything else stays in, and the writer refuses as it always does: an
 // incomplete block something names (a call, or a tag of its type, even in
 // a comment: the check errs toward refusing), a library declaring several
-// things or a TYPE, one whose block has no name. Only the diff calls this.
-func logixDiffLibs(src string, libs []string, tags map[string]string, up *l5x.File, refuse map[string]string) []string {
+// things, a TYPE or a VAR_GLOBAL, one whose block has no name. Only the
+// diff calls this.
+func logixDiffLibs(src string, libs []string, tags map[string]string, up *l5x.File, opts *diff.Options) []string {
 	var kept []string
 	for i, lib := range libs {
 		e := writer.IncompleteImport(lib)
@@ -313,16 +317,34 @@ func logixDiffLibs(src string, libs []string, tags map[string]string, up *l5x.Fi
 			kept = append(kept, lib)
 			continue
 		}
-		if up != nil && up.Controller != nil {
-			for _, a := range up.Controller.AOIs {
-				if strings.EqualFold(a.Name, name) {
-					name = a.Name
-				}
-			}
+		if a := uploadAOI(up, name); a != "" {
+			opts.Refuse["aoi "+a] = e.Error()
+			continue
 		}
-		refuse["aoi "+name] = e.Error()
+		dup := false
+		for _, it := range opts.Extra {
+			dup = dup || it.Kind == "aoi" && it.Name == name
+		}
+		if !dup {
+			opts.Extra = append(opts.Extra, diff.Item{Kind: "aoi", Name: name, Verdict: diff.Refused,
+				Details: []string{e.Error(), "the upload holds no Add-On Instruction of this name"}})
+		}
 	}
 	return kept
+}
+
+// uploadAOI is the name of the upload's Add-On Instruction the import names
+// name (l5x.Ident, case folded), "" when it has none.
+func uploadAOI(up *l5x.File, name string) string {
+	if up == nil || up.Controller == nil {
+		return ""
+	}
+	for _, a := range up.Controller.AOIs {
+		if strings.EqualFold(l5x.Ident(a.Name), name) {
+			return a.Name
+		}
+	}
+	return ""
 }
 
 // soleBlock is the name of the one block or function lib declares, "" when
@@ -388,7 +410,7 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 				why = err.Error()
 			} else {
 				side = side || p.target.Side.Enabled()
-				pieces, why = logixRender(p, rp.Name, rr.Name, uf, opts.Refuse)
+				pieces, why = logixRender(p, rp.Name, rr.Name, uf, &opts)
 			}
 			if why != "" {
 				opts.Refuse["routine "+rp.Name+"/"+rr.Name] = why
