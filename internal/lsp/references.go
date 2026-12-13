@@ -291,7 +291,7 @@ func stViewLineMap(name, text, prelude string) []int {
 		if err != nil {
 			return nil
 		}
-		_, fbdMap, err := fbd.TranspileWithLines(fbdText)
+		_, fbdMap, err := fbd.TranspileLadderWithLines(fbdText)
 		if err != nil {
 			return nil
 		}

@@ -16,7 +16,7 @@ func runLD(t *testing.T, src string, libs ...string) (scan func(in map[string]ir
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, err := fbd.Compile(out)
+	prog, err := fbd.CompileLadder(out)
 	if err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}
@@ -125,7 +125,7 @@ func TestCoilOnNonBoolTargetRefused(t *testing.T) {
 		src := "PROGRAM p\nVAR_EXTERNAL A : BOOL; N : " + typ + "; END_VAR\nLD\n  RUNG r\n    A ( N )\nEND_LD\nEND_PROGRAM"
 		out, err := Transpile(src)
 		if err == nil {
-			_, err = fbd.Compile(out)
+			_, err = fbd.CompileLadder(out)
 		}
 		if err == nil {
 			t.Errorf("a coil on a %s tag compiled", typ)
@@ -135,7 +135,7 @@ func TestCoilOnNonBoolTargetRefused(t *testing.T) {
 	ok := "PROGRAM p\nVAR_EXTERNAL A : BOOL; N : BOOL; END_VAR\nLD\n  RUNG r\n    A ( N )\nEND_LD\nEND_PROGRAM"
 	out, err := Transpile(ok)
 	if err == nil {
-		_, err = fbd.Compile(out)
+		_, err = fbd.CompileLadder(out)
 	}
 	if err != nil {
 		t.Errorf("a coil on a BOOL tag must compile: %v", err)

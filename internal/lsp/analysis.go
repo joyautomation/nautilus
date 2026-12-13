@@ -413,7 +413,7 @@ func analyzeLDIn(text string, e env) analysis {
 		})
 		return a
 	}
-	a := analyzeFBDIn(fbdText, e)
+	a := analyzeFBDText(fbdText, e, fbd.TranspileLadderWithLines)
 	for i := range a.Diags {
 		orig := 1
 		if l := a.Diags[i].Range.Start.Line; l >= 0 && l < len(ldMap) {
@@ -447,7 +447,14 @@ func analyzeFBD(text, prelude string, preludeLines int) analysis {
 }
 
 func analyzeFBDIn(text string, e env) analysis {
-	stText, lineMap, err := fbd.TranspileWithLines(text)
+	return analyzeFBDText(text, e, fbd.TranspileWithLines)
+}
+
+// analyzeFBDText is analyzeFBDIn with the FBD entry to read text by:
+// fbd.TranspileLadderWithLines for the text the LD hop wrote, which keeps a
+// rung in the order it is written.
+func analyzeFBDText(text string, e env, toST func(string) (string, []int, error)) analysis {
+	stText, lineMap, err := toST(text)
 	if err != nil {
 		var a analysis
 		line := 1

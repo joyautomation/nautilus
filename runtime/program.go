@@ -153,14 +153,26 @@ func lowerSource(src string, opts st.LowerOpts) (*ir.Program, error) {
 // parseSource takes program source in any of the four languages to the
 // ST AST: the front half of lowerSource.
 func parseSource(src string) (*st.Program, error) {
-	if Language(src) == "ld" {
-		fbdSrc, err := ld.Transpile(src)
+	return parseSourceLibs(src)
+}
+
+// parseSourceLibs is parseSource with the project's library sources in
+// scope for a ladder file's user blocks (see PeerOf).
+func parseSourceLibs(src string, libs ...string) (*st.Program, error) {
+	switch Language(src) {
+	case "ld":
+		// Ladder goes through FBD, read by the ladder entry: a rung runs in
+		// the order it is written (fbd.TranspileLadder).
+		fbdSrc, err := ld.Transpile(src, libs...)
 		if err != nil {
 			return nil, err
 		}
-		src = fbdSrc
-	}
-	if Language(src) == "fbd" {
+		stSrc, err := fbd.TranspileLadder(fbdSrc)
+		if err != nil {
+			return nil, err
+		}
+		src = stSrc
+	case "fbd":
 		stSrc, err := fbd.Transpile(src)
 		if err != nil {
 			return nil, err
@@ -185,14 +197,7 @@ func parseSource(src string) (*st.Program, error) {
 // sources, which a ladder rung needs for a user block's pins; ok is false
 // for a library or a source that does not parse.
 func PeerOf(src, task string, libs ...string) (st.PeerProgram, bool) {
-	if Language(src) == "ld" {
-		fbdSrc, err := ld.Transpile(src, libs...)
-		if err != nil {
-			return st.PeerProgram{}, false
-		}
-		src = fbdSrc
-	}
-	ast, err := parseSource(src)
+	ast, err := parseSourceLibs(src, libs...)
 	if err != nil {
 		return st.PeerProgram{}, false
 	}

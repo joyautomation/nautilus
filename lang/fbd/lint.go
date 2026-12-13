@@ -24,7 +24,7 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 	lines := strings.Split(src, "\n")
 	var fs []lint.Finding
 	for _, blk := range blocks {
-		nl, err := parseNetlist(strings.Join(lines[blk.start+1:blk.end], "\n"), blk.start+1)
+		nl, err := parseNetlist(strings.Join(lines[blk.start+1:blk.end], "\n"), blk.start+1, false)
 		if err != nil {
 			return nil
 		}

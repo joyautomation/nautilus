@@ -942,7 +942,7 @@ func toST(p Program) (string, []int, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		s, sl, err := fbd.TranspileWithLines(f)
+		s, sl, err := fbd.TranspileLadderWithLines(f)
 		if err != nil {
 			return "", nil, err
 		}

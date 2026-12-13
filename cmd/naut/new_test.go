@@ -139,10 +139,12 @@ func TestScaffoldVariants(t *testing.T) {
 				if err != nil {
 					t.Fatalf("generated program.ld doesn't transpile: %v", err)
 				}
-				composed = f
-				lang = "fbd"
-			}
-			if lang == "fbd" {
+				s, err := fbd.TranspileLadder(f)
+				if err != nil {
+					t.Fatalf("generated program.ld doesn't transpile from fbd: %v", err)
+				}
+				composed = s
+			} else if lang == "fbd" {
 				s, err := fbd.Transpile(composed)
 				if err != nil {
 					t.Fatalf("generated program doesn't transpile from fbd: %v", err)

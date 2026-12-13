@@ -44,7 +44,7 @@ func validateGraphical(lang, src string, globals []string) error {
 	case "LD":
 		// Ladder transpiles to an FBD netlist, which transpiles to ST.
 		if out, err = ld.Transpile(src); err == nil {
-			out, err = fbd.Transpile(out)
+			out, err = fbd.TranspileLadder(out)
 		}
 	case "FBD":
 		out, err = fbd.Transpile(src)

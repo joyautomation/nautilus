@@ -45,12 +45,42 @@ func Compile(src string, userFBs ...map[string]*ir.FBDef) (*ir.Program, error) {
 	return st.Lower(prog, userFBs...)
 }
 
+// CompileLadder is Compile for the text lang/ld writes from a ladder file
+// (see TranspileLadder).
+func CompileLadder(src string, userFBs ...map[string]*ir.FBDef) (*ir.Program, error) {
+	stSrc, err := TranspileLadder(src)
+	if err != nil {
+		return nil, err
+	}
+	prog, err := st.Parse(stSrc)
+	if err != nil {
+		return nil, err
+	}
+	return st.Lower(prog, userFBs...)
+}
+
 // Transpile converts .fbd source to equivalent ST source. Exported so the LSP
 // and diagram tooling can obtain the ST form (and thus diagnostics) without
 // re-implementing the netlist semantics.
 func Transpile(src string) (string, error) {
 	stSrc, _, err := TranspileWithLines(src)
 	return stSrc, err
+}
+
+// TranspileLadder is Transpile for the text lang/ld writes from a ladder
+// file (ld.Transpile), and only for that: each of its blocks opens with the
+// `(* @order source *)` mark, and here the mark is honoured, so a rung's
+// statements run in the order the rung is written. Plain Transpile refuses
+// the mark by name: FBD of the user's own is ordered by its dataflow.
+func TranspileLadder(src string) (string, error) {
+	stSrc, _, err := TranspileLadderWithLines(src)
+	return stSrc, err
+}
+
+// TranspileLadderWithLines is TranspileWithLines for ladder text (see
+// TranspileLadder).
+func TranspileLadderWithLines(src string) (string, []int, error) {
+	return transpileWithLines(src, true)
 }
 
 // TranspileWithLines is Transpile plus a line map: lineMap[i] is the 1-based
@@ -64,7 +94,13 @@ func Transpile(src string) (string, error) {
 // alongside the file's PROGRAM: each FBD … END_FBD becomes the statements of
 // the POU it sits in, and everything between blocks (the next POU's header,
 // its VAR sections, END_FUNCTION_BLOCK) passes through as ST verbatim.
+//
+// An `@order` mark in a block is refused by name (see TranspileLadder).
 func TranspileWithLines(src string) (string, []int, error) {
+	return transpileWithLines(src, false)
+}
+
+func transpileWithLines(src string, ladder bool) (string, []int, error) {
 	blocks, err := splitBlocks(src)
 	if err != nil {
 		return "", nil, err
@@ -88,7 +124,7 @@ func TranspileWithLines(src string) (string, []int, error) {
 			writeLine(lines[i], i+1)
 		}
 		body := strings.Join(lines[blk.start+1:blk.end], "\n")
-		net, err := parseNetlist(body, blk.start+1)
+		net, err := parseNetlist(body, blk.start+1, ladder)
 		if err != nil {
 			return "", nil, err
 		}
@@ -193,17 +229,22 @@ func declaredNames(header string) map[string]bool {
 	return out
 }
 
+// sourceOrderRe is the mark that keeps a block's statements in source
+// order (netlist.sourceOrder): `(* @order source *)` as the first line of
+// the block, after FBD. Only the LD → FBD hop writes it, and only the
+// ladder entries (TranspileLadder, TranspileLadderWithLines) honour it.
+var sourceOrderRe = regexp.MustCompile(`^\s*\(\*\s*@order\s+source\s*\*\)\s*$`)
+
+// orderMarkRe finds an `@order` mark anywhere on a line: FBD source of
+// its own (a .fbd file, an FBD body in any file) may not carry one.
+var orderMarkRe = regexp.MustCompile(`\(\*\s*@order\b`)
+
 // splitBlocks finds every FBD … END_FBD pair in source order and rejects the
 // malformed shapes (an unclosed block, an END_FBD with no opener). Matched
 // against comment-stripped text (see stripComments) so a `(* ... *)` doc
 // comment whose text happens to contain a bare "FBD" or "END_FBD" line
 // (documentation showing example FBD, say) is never mistaken for a real
 // block boundary.
-// sourceOrderRe is the pragma that keeps a block's statements in source
-// order (netlist.sourceOrder): `(* @order source *)` as the first line of
-// the block, after FBD.
-var sourceOrderRe = regexp.MustCompile(`^\s*\(\*\s*@order\s+source\s*\*\)\s*$`)
-
 func splitBlocks(src string) ([]block, error) {
 	lines := strings.Split(stripComments(src), "\n")
 	var out []block

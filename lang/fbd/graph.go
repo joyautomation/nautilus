@@ -263,7 +263,7 @@ func buildModelIn(src string, libs []string, userFBs ...map[string]*ir.FBDef) (*
 	if err != nil {
 		return nil, err
 	}
-	nl, err := parseNetlist(body, bodyLine)
+	nl, err := parseNetlist(body, bodyLine, false)
 	if err != nil {
 		return nil, err
 	}

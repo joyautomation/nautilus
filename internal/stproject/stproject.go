@@ -341,7 +341,7 @@ func LibraryST(name, src string, libs ...string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
-		stSrc, err := fbd.Transpile(fbdSrc)
+		stSrc, err := fbd.TranspileLadder(fbdSrc)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", name, err)
 		}

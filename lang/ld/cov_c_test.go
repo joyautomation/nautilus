@@ -59,7 +59,7 @@ func TestNumericFunctionContactIsACompileError(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = fbd.Compile(out)
+		_, err = fbd.CompileLadder(out)
 		return err
 	}
 	if err := compile("Run ADD(TempC, 0.0) ( Out )"); err == nil || !strings.Contains(err.Error(), "operator AND on BOOL and REAL") {

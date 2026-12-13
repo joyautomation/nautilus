@@ -26,7 +26,8 @@ type netlist struct {
 	wireNet  map[string]int
 	// sourceOrder: the block's statements run in the order written, each
 	// network as it stands, never reordered by dataflow (order). The LD →
-	// FBD hop asks for it (a `(* @order source *)` line first in the block): a rung runs
+	// FBD hop asks for it (a `(* @order source *)` line first in the block, read
+	// only by the ladder entries): a rung runs
 	// left to right, so a read written ahead of a block's call reads the
 	// value from before the call, as a ladder scan and Logix do.
 	sourceOrder bool
@@ -181,16 +182,31 @@ type netParser struct {
 	lines                   []string // body lines, for token-width measuring
 }
 
-func parseNetlist(body string, lineOffset int) (*netlist, error) {
+// parseNetlist parses one FBD block's body; lineOffset is the number of file
+// lines before it. ladder says the body is lang/ld's output (see
+// TranspileLadder): only then is a first-line `(* @order source *)` the
+// source-order mark. Anywhere else an `@order` mark is refused by name, so
+// FBD of the user's own can't switch off its dataflow order.
+func parseNetlist(body string, lineOffset int, ladder bool) (*netlist, error) {
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		if ladder && i == 0 && sourceOrderRe.MatchString(l) {
+			continue
+		}
+		if loc := orderMarkRe.FindStringIndex(l); loc != nil {
+			return nil, &ParseError{Line: i + 1 + lineOffset, Col: loc[0] + 1,
+				Msg: "`(* @order *)` is the mark the ladder-to-FBD step writes for itself, not FBD source: remove it (an FBD block runs in dataflow order)"}
+		}
+	}
 	toks, lexErrs := st.LexErrors(body)
 	for _, e := range lexErrs {
 		if e.InString { // as st.Parse does: the literal, not what follows it
 			return nil, &ParseError{Line: e.Pos.Line + lineOffset, Col: e.Pos.Col, Msg: e.Msg}
 		}
 	}
-	p := &netParser{toks: toks, lineOffset: lineOffset, lines: strings.Split(body, "\n")}
+	p := &netParser{toks: toks, lineOffset: lineOffset, lines: lines}
 	nl := newNetlist()
-	nl.sourceOrder = len(p.lines) > 0 && sourceOrderRe.MatchString(p.lines[0])
+	nl.sourceOrder = ladder && sourceOrderRe.MatchString(lines[0])
 	for !p.at(st.TokenEOF) {
 		if err := p.item(nl); err != nil {
 			return nil, err
