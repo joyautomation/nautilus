@@ -106,7 +106,15 @@ func TestLogixDeployOnlineNeedsWritesAllowed(t *testing.T) {
 				if code == 4 || len(f.seen) == 0 || strings.Contains(errOut, "target.logix.writes") {
 					t.Errorf("allowed: exit %d, agent asked %v:\n%s", code, f.seen, errOut)
 				}
-				noJournal(t, dir)
+				// Allowed: whatever the edit's own outcome (journalled as an
+				// edit), never a refusal by the setting.
+				if _, err := os.Stat(filepath.Join(dir, "journal")); err == nil {
+					for _, e := range journalOf(t, filepath.Join(dir, "journal")) {
+						if r, _ := e.Detail["reason"].(string); strings.Contains(r, "target.logix.writes") {
+							t.Errorf("allowed, yet journalled as refused by the setting: %+v", e)
+						}
+					}
+				}
 				return
 			}
 			if code != 4 || !strings.Contains(errOut, c.want) {
@@ -275,7 +283,7 @@ func TestLogixServeOnlineEditNeedsWritesAllowed(t *testing.T) {
 			pl, release := plane(t, dir, url)
 			defer release()
 			writeFiles2(t, dir, map[string]string{"nautilus.yaml": fillManifest(url, "    comm-path: "+flagPath+"\n"+auditPathLine(dir))})
-			_, err := pl.Deploy(context.Background(), fillLadder, func(string) {})
+			_, err := pl.Deploy(facade.WithRequester(context.Background(), asked), fillLadder, func(string) {})
 			want := "refusing an online edit from the editor of Line at " + flagPath + ": target.logix.writes is not allowed (the default is refused); nothing sent."
 			if !errors.As(err, new(*deploy.WritesRefusedError)) || !strings.HasPrefix(fmt.Sprint(err), want) {
 				t.Errorf("err = %v, want %q", err, want)
@@ -286,8 +294,8 @@ func TestLogixServeOnlineEditNeedsWritesAllowed(t *testing.T) {
 			t.Errorf("the refused edit reached the agent: %v", f.seen)
 		}
 		refusedIn(t, dir, actionLogixEdit)
-		if es := journalOf(t, filepath.Join(dir, "journal")); len(es) == 1 && es[0].Source != audit.SourceIDE {
-			t.Errorf("the refusal's source is %q, want %q", es[0].Source, audit.SourceIDE)
+		if es := journalOf(t, filepath.Join(dir, "journal")); len(es) == 1 && (es[0].Source != audit.SourceIDE || es[0].Detail["caller"] != asked.Caller || es[0].Detail["from"] != asked.From) {
+			t.Errorf("the refusal %+v, want source %q and who asked", es[0], audit.SourceIDE)
 		}
 	})
 	// And the other way: serve started where writes were refused, the

@@ -381,9 +381,11 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 			// session held from before the setting changed is let go: its
 			// close goes offline and releases the project, and sends no edit
 			// (every edit was finalized when it was made).
+			who := facade.RequesterOf(ctx)
 			if gate := fresh.writeTarget().gate("", client.BaseURL, true, ""); gate != nil {
 				journalWriteRefusal(fresh.writeTarget(), "naut logix serve (editor online edit)", actionLogixEdit, audit.SourceIDE,
-					map[string]any{"commPath": fresh.target.CommPath, "agent": agentURL(client.BaseURL)}, gate.Error(), client.Token, os.Getenv("NAUTILUS_TOKEN"))
+					map[string]any{"commPath": fresh.target.CommPath, "agent": agentURL(client.BaseURL), "caller": who.Caller, "from": who.From},
+					gate.Error(), client.Token, os.Getenv("NAUTILUS_TOKEN"))
 				dopts.Writes = deploy.WritesRefused
 				if sess != nil {
 					logf("closing the online session: target.logix.writes does not allow an online edit now")
@@ -394,22 +396,34 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				}
 				return &deploy.Report{}, gate
 			}
-			if followManifest(&dopts, &signalAt, fresh) && sess != nil {
-				logf("nautilus.yaml changed: opening the online session again with it")
-				cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-				_ = sess.Close(cctx)
-				ccancel()
-				sess = nil
+			// With audit.path in the manifest, the edit leaves an intent in
+			// the project's journal at its point of no return, then how it
+			// ended; an edit that changes nothing leaves none. Opened
+			// first, so a journal that refuses it costs nothing.
+			rec, err := serveEditAudit(dir, fresh, client, who)
+			if err != nil {
+				return &deploy.Report{}, err
 			}
-			if sess == nil {
-				logf("opening the online session (upload, open, go online): the first edit takes about a minute")
-				s, err := deploy.Connect(ctx, dopts)
-				if err != nil {
-					return &deploy.Report{}, err
+			rep, err := func() (*deploy.Report, error) {
+				if followManifest(&dopts, &signalAt, fresh) && sess != nil {
+					logf("nautilus.yaml changed: opening the online session again with it")
+					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					_ = sess.Close(cctx)
+					ccancel()
+					sess = nil
 				}
-				sess = s
-			}
-			return sess.Edit(ctx, src)
+				if sess == nil {
+					logf("opening the online session (upload, open, go online): the first edit takes about a minute")
+					s, err := deploy.Connect(ctx, dopts)
+					if err != nil {
+						return &deploy.Report{}, err
+					}
+					sess = s
+				}
+				return sess.EditBefore(ctx, src, editHook(rec))
+			}()
+			rec.editOutcome(rep, err)
+			return rep, err
 		},
 		Download: func(ctx context.Context, src string, do facade.DownloadOptions, progress func(string)) (*deploy.Report, error) {
 			lock(progress)
@@ -605,6 +619,27 @@ func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, 
 		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
 		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
 		"agent": agentURL(client.BaseURL)})
+	return rec, nil
+}
+
+// serveEditAudit opens the journal an online edit from the editor
+// records in: the manifest's audit.path (nil, and the edit goes as
+// before, without one). Its entries name the request's caller and
+// address beside the OS user serve runs as.
+func serveEditAudit(dir string, fresh *logixProject, client *logixd.Client, who facade.Requester) (*downloadAudit, error) {
+	rec, err := openOptionalAudit(fresh.audit, "naut logix serve (editor online edit)", actionLogixEdit, "an online edit", os.Getenv, os.Stderr)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, project.ManifestName), err)
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	rec.source = audit.SourceIDE
+	rec.keepSecret(client.Token)
+	rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+	rec.keepSecret(os.Getenv("NAUTILUS_TOKEN"))
+	rec.setTarget(fresh.target.Controller)
+	rec.set(map[string]any{"commPath": fresh.target.CommPath, "caller": who.Caller, "from": who.From, "agent": agentURL(client.BaseURL)})
 	return rec, nil
 }
 

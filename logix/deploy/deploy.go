@@ -184,6 +184,31 @@ type Options struct {
 	// and a download it cannot record does not go (#1784). The note it
 	// returns is added to the loud line.
 	BeforeDownload func(rep *Report) (note string, err error)
+	// BeforeEdit, when set, is called once per online edit at its point
+	// of no return, right before the import, with the report as it
+	// stands (controller, program, routine, rungs, the differences, the
+	// mode before). An error refuses the edit, nothing sent
+	// (RecordError): the caller records an audit entry here, and an edit
+	// it cannot record does not go. The note it returns is logged. A
+	// Session takes it from Connect's options; EditBefore sets it for one
+	// edit.
+	BeforeEdit func(rep *Report) (note string, err error)
+}
+
+// beforeEdit runs an online edit's BeforeEdit hook (nil: nothing to
+// run), turning its error into a RecordError.
+func beforeEdit(hook func(*Report) (string, error), rep *Report, logf func(string, ...any)) error {
+	if hook == nil {
+		return nil
+	}
+	note, err := hook(rep)
+	if err != nil {
+		return &RecordError{Err: err}
+	}
+	if note = strings.TrimPrefix(note, "; "); note != "" {
+		logf("%s", note)
+	}
+	return nil
 }
 
 // RecordError refuses a download whose Options.BeforeDownload failed:
@@ -789,6 +814,10 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		mode, _ := s.Mode(ctx)
 		rep.ModeBefore = string(mode)
 		if err := ctx.Err(); err != nil {
+			_, _ = s.GoOffline(context.Background())
+			return done(err)
+		}
+		if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
 			_, _ = s.GoOffline(context.Background())
 			return done(err)
 		}

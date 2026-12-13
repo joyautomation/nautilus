@@ -464,7 +464,7 @@ func runLogixBuild(args []string) int {
 
 // --- push (the online edit) -----------------------------------------------
 
-func runLogixPush(args []string) int {
+func runLogixPush(args []string) (code int) {
 	fs := flag.NewFlagSet("logix push", flag.ContinueOnError)
 	agent, token := agentFlags(fs)
 	program := fs.String("program", "", "program holding the routine (required)")
@@ -538,6 +538,10 @@ func runLogixPush(args []string) int {
 	// target.logix.writes allows it, at the comm path and through the
 	// logixd the manifest names. Refused, and journalled when the manifest
 	// sets audit.path, before anything is asked of the controller.
+	// An online push the manifest allows leaves its pair in the project's
+	// journal when it sets audit.path (#1795): opened before the agent is
+	// asked anything, the intent written right before the import.
+	var rec *downloadAudit
 	if online {
 		if *projDir == "" {
 			fmt.Fprintln(os.Stderr, "naut logix push: an online push needs --project <dir>, whose nautilus.yaml names this controller and says target.logix.writes: allowed; nothing sent")
@@ -558,6 +562,17 @@ func runLogixPush(args []string) int {
 				map[string]any{"commPath": w.commPath, "askedCommPath": *commPath, "program": *program, "routine": *routine, "agent": agentURL(effective)}, gate.Error(), *token)
 			return 4
 		}
+		rec, err = openOptionalAudit(w.audit, "naut logix push", actionLogixEdit, "an online push", os.Getenv, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "naut logix push: %s: %v\n", filepath.Join(*projDir, project.ManifestName), err)
+			return 4
+		}
+		defer func() { rec.Close(code) }()
+		rec.keepSecret(*token)
+		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+		rec.setTarget(w.controller)
+		rec.set(map[string]any{"commPath": w.commPath, "agent": agentURL(effective), "program": *program, "routine": *routine,
+			"at": *at, "replace": *replace, "rungsFile": filepath.Base(rungArg), "finalize": *finalize})
 	}
 
 	c := logixd.New(*agent, *token)
@@ -613,10 +628,26 @@ func runLogixPush(args []string) int {
 	}
 
 	xpath := logixd.RoutinePath(*program, *routine)
+	if online {
+		// The point of no return: the intent first, or nothing is sent.
+		note, err := rec.Intent()
+		if err != nil {
+			rec.Refused(fmt.Sprintf("the intent could not be journalled: %v", err))
+			fmt.Fprintf(os.Stderr, "naut logix push: the online edit's audit entry could not be written before it (%v): nothing sent\n", err)
+			return 4
+		}
+		if note != "" {
+			fmt.Fprintln(os.Stderr, strings.TrimPrefix(note, "; "))
+		}
+	}
 	res, evs, err := s.ImportRungs(ctx, xpath, uint32(*at), uint32(*replace), rungRel, opt)
 	printEvents(evs)
 	if err != nil {
 		code := reportErr("push", err)
+		// The import (with --finalize, its accept and assemble too) is one
+		// SDK call: a failure in it, settled or not, may have left rungs on
+		// the controller, so after the intent it is never "nothing sent".
+		rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000), "settled": !deploy.Unsettled(err)})
 		// Online, an import the agent did not settle may have reached the
 		// controller (#1759): in doubt, never "did not take".
 		if *commPath != "" && deploy.Unsettled(err) {
@@ -629,6 +660,15 @@ func runLogixPush(args []string) int {
 	fmt.Printf("imported rungs at %d (replacing %d) in %s/%s — %s, %s\n",
 		res.InsertPosition, res.ReplaceCount, *program, *routine, res.OnlineOption,
 		time.Duration(res.ElapsedMs)*time.Millisecond)
+	// push does not read the routine back: imported, never "verified".
+	// An import whose own log says it dropped data or hit an error took
+	// in some part only: in doubt, as a deploy's is.
+	if ierr := deploy.CheckImport("import", evs); ierr != nil {
+		rec.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(ierr.Error(), 2000), "replaced": res.ReplaceCount, "onlineOption": res.OnlineOption})
+		fmt.Fprintf(os.Stderr, "warning: %v\n", ierr)
+	} else {
+		rec.Outcome(audit.ResultOK, outcomeImported, map[string]any{"replaced": res.ReplaceCount, "onlineOption": res.OnlineOption})
+	}
 
 	if *commPath != "" {
 		if mode, err := s.Mode(ctx); err == nil {

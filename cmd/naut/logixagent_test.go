@@ -68,6 +68,9 @@ type fakeLogixd struct {
 	// importFails and modeSetFails, when set, are the error objects an
 	// import-rungs and a mode change answer with (#1759).
 	importFails, modeSetFails map[string]any
+	// importEvents, when set, are the events an import-rungs that took
+	// answers with (its import log).
+	importEvents []map[string]any
 	// downloadFailKind is the kind of that answer; empty: as Echo answers
 	// it, operation_failed for the SDK's RxE_ refusal, else
 	// operation_not_performed.
@@ -178,11 +181,23 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 		case strings.HasSuffix(r.URL.Path, "/import-rungs"):
 			_ = json.NewDecoder(r.Body).Decode(&f.importRungs)
 			f.edits += 2
-			ok(map[string]any{
+			evs := []map[string]any{}
+			if f.importEvents != nil {
+				evs = f.importEvents
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "events": evs, "data": map[string]any{
 				"xpath": f.importRungs["xpath"], "insertPosition": f.importRungs["insertPosition"],
 				"replaceCount": f.importRungs["replaceCount"],
 				"onlineOption": f.importRungs["onlineOption"], "elapsedMs": 7,
-			})
+			}})
+		case strings.HasSuffix(r.URL.Path, "/partial-export"):
+			// A routine's export: the controller's whole export, which
+			// holds it (a read-back after an online edit).
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			out, _ := body["output"].(string)
+			f.files[out] = []byte(f.controllerL5X)
+			ok(map[string]any{"xpath": body["xpath"], "output": out})
 		case strings.HasSuffix(r.URL.Path, "/comm-path"):
 			ok(map[string]any{"commPath": "fake"})
 		case strings.HasSuffix(r.URL.Path, "/online"), strings.HasSuffix(r.URL.Path, "/offline"):

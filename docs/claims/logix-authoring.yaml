@@ -1484,3 +1484,27 @@ claims:
       In CI against a fake agent. The lab script's mode change (project
       form, writes: allowed) was run against the lab Logix VM's Echo
       controller.
+  - id: LGA-066
+    claim: >-
+      An online edit target.logix.writes allows (the editor's, `naut logix
+      deploy --online`, an online `naut logix push`) leaves a logix.edit
+      intent in the project's journal (audit.path) right before the import
+      and a logix.edit.resolved entry after it: verified, refused, or
+      outcome unknown (push: imported, not verified; its --finalize is in
+      the same call, and any failure after the intent is unknown). Entries name the controller, comm path, program,
+      routine and counts, never the source, and from the editor the
+      request's caller and address. An edit that changes nothing leaves no
+      entry; one retried on a session the agent dropped keeps its one
+      intent; a journal that cannot take the intent refuses the edit,
+      nothing sent.
+    source: "#writes-to-a-running-controller"
+    tests:
+      - go ./logix/deploy TestBeforeEditRunsAtThePointOfNoReturn
+      - go ./logix/facade TestOnlineEditDeployKnowsItsRequester
+      - go ./cmd/naut TestLogixServeOnlineEditIsAudited
+      - go ./cmd/naut TestLogixDeployOnlineIsAudited
+      - go ./cmd/naut TestLogixPushOnlineIsAudited
+      - go ./cmd/naut TestEditAuditIntentAndNoOp
+    partial: true
+    note: >-
+      In CI against a fake agent. Not yet run on an Echo controller.

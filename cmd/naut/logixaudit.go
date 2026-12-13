@@ -45,15 +45,22 @@ import (
 //
 // A write target.logix.writes refuses (an online edit: logix.edit; a
 // mode change: logix.mode) leaves one entry, result refused, nothing
-// sent, when the manifest sets audit.path (logixwrites.go).
+// sent, when the manifest sets audit.path (logixwrites.go). An online
+// edit it allows (the editor's, `naut logix deploy --online`, an online
+// `naut logix push`) leaves the pair: logix.edit, result unknown, at the
+// edit's point of no return, then logix.edit.resolved (verified,
+// refused, outcome unknown). Each names who asked, the controller, its
+// comm path, and the program, routine and counts the edit touches,
+// never its source. An edit that changes nothing leaves none.
 const (
 	actionLogixDownload         = "logix.download"
 	actionLogixDownloadResolved = "logix.download.resolved"
 	actionLogixMode             = "logix.mode"
 	actionLogixModeResolved     = "logix.mode.resolved"
-	// actionLogixEdit is an online edit target.logix.writes refused
-	// (result refused, nothing sent).
-	actionLogixEdit = "logix.edit"
+	// actionLogixEdit is an online edit: its intent, or one refused
+	// before anything was sent.
+	actionLogixEdit         = "logix.edit"
+	actionLogixEditResolved = "logix.edit.resolved"
 
 	outcomeVerified     = "verified"
 	outcomeNotVerified  = "downloaded, not verified"
@@ -61,12 +68,15 @@ const (
 	outcomeUnknown      = "outcome unknown"
 	outcomeNothingToSay = "nothing sent"
 	outcomeModeChanged  = "mode changed"
+	// outcomeImported: an online push the agent took, not read back.
+	outcomeImported = "imported, not verified"
 )
 
 // resolvedAction is the action of the entry that resolves an intent.
 var resolvedAction = map[string]string{
 	actionLogixDownload: actionLogixDownloadResolved,
 	actionLogixMode:     actionLogixModeResolved,
+	actionLogixEdit:     actionLogixEditResolved,
 }
 
 // downloadAudit is one command's journal and the fields its entries
@@ -416,5 +426,63 @@ func (a *downloadAudit) deployOutcome(rep *deploy.Report, err error) {
 		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": "the deploy answered without an error and without a download applied"})
 	default:
 		a.Outcome(audit.ResultOK, outcomeNothingToSay, nil)
+	}
+}
+
+// editHook is an online edit's deploy.Options.BeforeEdit for a ready
+// journal (nil: none): it records the intent, naming what the edit
+// touches, right before the import. Run again for the same edit (a
+// session the agent dropped, retried with nothing imported), it keeps
+// the intent it wrote.
+func editHook(a *downloadAudit) func(*deploy.Report) (string, error) {
+	if a == nil {
+		return nil
+	}
+	return func(rep *deploy.Report) (string, error) {
+		if a.intent != "" {
+			return "", nil
+		}
+		a.fromEdit(rep)
+		return a.Intent()
+	}
+}
+
+// fromEdit takes what an online edit touches from its report: the
+// controller, the program and routine, the rungs it writes and how many
+// differences it carries (counts, never the source), the mode before.
+func (a *downloadAudit) fromEdit(rep *deploy.Report) {
+	if a == nil || rep == nil {
+		return
+	}
+	a.setTarget(rep.Controller)
+	a.set(map[string]any{"program": rep.Program, "routine": rep.Routine, "rungs": rep.Rungs,
+		"differences": len(rep.Diffs), "modeBefore": rep.ModeBefore})
+}
+
+// editOutcome records how an online edit ended (#1795): verified; refused
+// before the intent (nothing sent); outcome unknown after it. An edit
+// that changed nothing, with no error, leaves no entry at all.
+func (a *downloadAudit) editOutcome(rep *deploy.Report, err error) {
+	if a == nil {
+		return
+	}
+	if err == nil && a.intent == "" {
+		a.done = true // nothing sent, nothing to record
+		return
+	}
+	var ou *deploy.OutcomeUnknownError
+	switch {
+	case errors.As(err, &ou):
+		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"step": ou.Step, "reason": capText(err.Error(), 2000)})
+	case err != nil && a.intent == "":
+		a.fromEdit(rep)
+		a.Refused(err.Error())
+	case err != nil:
+		// After the intent, never claimed as nothing sent.
+		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": capText(err.Error(), 2000)})
+	case rep != nil && rep.Applied == deploy.Online && rep.Verified:
+		a.Outcome(audit.ResultOK, outcomeVerified, map[string]any{"replaced": rep.Replaced, "modeAfter": rep.ModeAfter})
+	default:
+		a.Outcome(audit.ResultUnknown, outcomeUnknown, map[string]any{"reason": "the edit answered without an error and without an online edit verified"})
 	}
 }
