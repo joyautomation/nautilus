@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -209,15 +210,28 @@ func TestLocalModule(t *testing.T) {
 			t.Errorf("%q: %d EthernetPorts, want %d", c.proc, n, len(c.eth))
 		}
 	}
-	for _, proc := range []string{"", "1756-L85E", " 1756-l85e ", "1769-L33ER", "5069-L320ER", "1756-L83E"} {
-		if w := LocalModuleWarning(proc); w != "" {
+	for _, proc := range []string{"", "1756-L85E", " 1756-l85e ", "1769-L33ER", "5069-L320ER", "1756-L83E", "1769-L16ER-BB1B", "1769-l19er-bb1b"} {
+		if w := LocalModuleWarning(proc, ""); w != "" {
 			t.Errorf("%q: unexpected warning %s", proc, w)
 		}
 	}
-	// A 5370 L1/L2 (embedded I/O), a safety controller, a 5480 (v38
-	// cannot create one), a 1756-L7x.
-	for _, proc := range []string{"1769-L24ER-QB1B", "1769-L16ER-BB1B", "1756-L81ES", "5069-L46ERMW", "1756-L75"} {
-		w := LocalModuleWarning(proc)
+	// A 5370 L1 at a revision its row was not taken at: no guess at that
+	// firmware's module, the fallback and a warning naming the revision.
+	for _, rev := range []string{"36.11", "36", "37.11"} {
+		w := LocalModuleWarning("1769-L16ER-BB1B", rev)
+		if !strings.Contains(w, "1769-L16ER-BB1B at revision "+rev) || !strings.Contains(w, "only at v38") || !strings.Contains(w, "#373") {
+			t.Errorf("L16ER at %s: warning %q", rev, w)
+		}
+	}
+	for _, rev := range []string{"", "38", "38.11"} {
+		if w := LocalModuleWarning("1769-L16ER-BB1B", rev); w != "" {
+			t.Errorf("L16ER at %q: unexpected warning %s", rev, w)
+		}
+	}
+	// A 5370 L2 (embedded analog and counters), a safety controller, a
+	// 5480 (v38 cannot create one), a 1756-L7x.
+	for _, proc := range []string{"1769-L24ER-QB1B", "1769-L27ERM-QBFC1B", "1756-L81ES", "5069-L46ERMW", "1756-L75"} {
+		w := LocalModuleWarning(proc, "")
 		if !strings.Contains(w, proc) || !strings.Contains(w, "1756-L85E") || !strings.Contains(w, "#373") {
 			t.Errorf("%s: warning %q", proc, w)
 		}
@@ -292,6 +306,7 @@ func TestLocalModulesMatchExports(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	ctrlSkip := map[string]bool{"Name": true, "ProjectCreationDate": true, "LastModifiedDate": true, "DataExchangeId": true}
+	modSkip := map[string]bool{"DataExchangeId": true}
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
@@ -303,7 +318,7 @@ func TestLocalModulesMatchExports(t *testing.T) {
 			t.Errorf("%s: export is a %s", f, cat)
 		}
 		seen[cat] = true
-		if w := LocalModuleWarning(cat); w != "" {
+		if w := LocalModuleWarning(cat, want.attr("MajorRev")); w != "" {
 			t.Errorf("%s: an export but no row: %s", cat, w)
 			continue
 		}
@@ -312,10 +327,18 @@ func TestLocalModulesMatchExports(t *testing.T) {
 			t.Fatalf("%s: write: %v %v", cat, err, diags)
 		}
 		got := parseNode(t, doc).child("Controller")
+		// A module's DataExchangeId is the export's own; Logix Designer
+		// gives an imported module without one a fresh id.
 		for _, el := range []string{"Modules", "EthernetPorts", "RedundancyInfo"} {
-			if g, w := got.child(el).render(nil), want.child(el).render(nil); g != w {
+			if g, w := got.child(el).render(modSkip), want.child(el).render(modSkip); g != w {
 				t.Errorf("%s: %s\n got %s\nwant %s", cat, el, g, w)
 			}
+		}
+		// render compares elements and attributes, not text: an embedded
+		// module's configuration is CDATA, so compare its lines as the
+		// export has them.
+		if g, w := discreteIO(string(doc)), discreteIO(string(raw)); g != w {
+			t.Errorf("%s: Discrete_IO\n got %s\nwant %s", cat, g, w)
 		}
 		if g, w := (xnode{XMLName: got.XMLName, Attrs: got.Attrs}).render(ctrlSkip), (xnode{XMLName: want.XMLName, Attrs: want.Attrs}).render(ctrlSkip); g != w {
 			t.Errorf("%s: Controller\n got %s\nwant %s", cat, g, w)
@@ -325,5 +348,106 @@ func TestLocalModulesMatchExports(t *testing.T) {
 		if !seen[cat] {
 			t.Errorf("%s: a row but no export in testdata/local", cat)
 		}
+	}
+}
+
+// discreteIO is the embedded Discrete_IO module's lines in an L5X, line
+// ends made LF and its DataExchangeId dropped; "" for none.
+func discreteIO(doc string) string {
+	doc = strings.ReplaceAll(doc, "\r\n", "\n")
+	i := strings.Index(doc, `<Module Name="Discrete_IO"`)
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(doc[i:], "</Module>")
+	return regexp.MustCompile(`\s*DataExchangeId="[^"]*"`).ReplaceAllString(doc[i:i+j], "")
+}
+
+// A 5370 L1 at v38 gets its own Local module on the embedded POINT I/O
+// bus and its embedded Discrete_IO module after it; at another revision,
+// or with a hardware configuration, neither: the fallback (and its
+// warning), or the configuration's own modules.
+func TestLocalModuleL1(t *testing.T) {
+	write := func(o Options) string {
+		t.Helper()
+		o.Libs = []string{udtTypes}
+		doc, diags, err := Write(udtLadder, o)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("write: %v %v", err, diags)
+		}
+		return string(doc)
+	}
+	doc := write(Options{ProcessorType: "1769-L16ER-BB1B"})
+	for _, want := range []string{
+		`<Module Name="Local" CatalogNumber="1769-L16ER-BB1B" Vendor="1" ProductType="14" ProductCode="153" Major="38" Minor="11" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true">`,
+		`<Port Id="1" Address="0" Type="PointIO" Upstream="false">` + "\n" + `<Bus Size="8"/>`,
+		`<Module Name="Discrete_IO" CatalogNumber="Embedded" Vendor="1" ProductType="7" ProductCode="1140" Major="38" Minor="1" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true">`,
+		` TimeSlice="20" ShareUnusedTimeSlice="1" `,
+		"</Module>\n</Modules>\n",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("L16ER: no %s", want)
+		}
+	}
+	if strings.Contains(doc, "AutoDiagsEnabled") || strings.Contains(doc, "DataExchangeId") {
+		t.Errorf("L16ER: AutoDiagsEnabled or DataExchangeId written:\n%s", doc)
+	}
+	if doc := write(Options{ProcessorType: "1769-L19ER-BB1B"}); !strings.Contains(doc, `ProductCode="1140" Major="38" Minor="11" `) || !strings.Contains(doc, `<Bus Size="10"/>`) {
+		t.Errorf("L19ER: embedded module or bus:\n%s", doc)
+	}
+	// v36: the fallback, as for any processor nautilus has no module for.
+	doc = write(Options{ProcessorType: "1769-L16ER-BB1B", MajorRev: "36", MinorRev: "11"})
+	if strings.Contains(doc, "Discrete_IO") || !strings.Contains(doc, `ProductCode="168" Major="36"`) {
+		t.Errorf("L16ER v36: not the fallback:\n%s", doc)
+	}
+	// A 5370 L3x has no embedded module.
+	if doc := write(Options{ProcessorType: "1769-L33ER"}); strings.Contains(doc, "Discrete_IO") {
+		t.Errorf("L33ER: an embedded module")
+	}
+}
+
+// A hardware configuration for a 5370 L1 without its embedded Discrete_IO
+// module: the writer emits the configuration's modules and not its own, so
+// it warns (logix/local-module), which a project's check.disable or an
+// @allow switches off. With the module, or for a processor without one,
+// no warning.
+func TestHardwareWithoutEmbeddedModule(t *testing.T) {
+	raw, err := os.ReadFile("testdata/local/1769-L16ER-BB1B.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := string(raw)
+	i, j := strings.Index(full, `<Module Name="Discrete_IO"`), strings.Index(full, "</Modules>")
+	without := full[:i] + full[j:]
+	run := func(hw string, o Options) []string {
+		t.Helper()
+		h, err := ParseHardware("hw.L5X", []byte(hw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var warns []string
+		o.Libs, o.Hardware, o.Controller = []string{udtTypes}, h, "Probe"
+		if o.ProcessorType == "" {
+			o.ProcessorType = "1769-L16ER-BB1B"
+		}
+		o.Warn = func(w string) { warns = append(warns, w) }
+		_, diags, err := Write(udtLadder, o)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("write: %v %v", err, diags)
+		}
+		return warns
+	}
+	if w := run(full, Options{}); len(w) != 0 {
+		t.Errorf("with the module: %v", w)
+	}
+	w := run(without, Options{})
+	if len(w) != 1 || !strings.Contains(w[0], "hw.L5X: the 1769-L16ER-BB1B's embedded Discrete_IO module is not in it") || !strings.Contains(w[0], LocalModuleRule) {
+		t.Errorf("without the module: %v", w)
+	}
+	if w := run(without, Options{Quiet: map[string]bool{LocalModuleRule: true}}); len(w) != 0 {
+		t.Errorf("quieted: %v", w)
+	}
+	if w := run(strings.ReplaceAll(without, "1769-L16ER-BB1B", "1769-L33ER"), Options{ProcessorType: "1769-L33ER"}); len(w) != 0 {
+		t.Errorf("an L33ER: %v", w)
 	}
 }

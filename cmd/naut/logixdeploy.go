@@ -394,7 +394,7 @@ func runLogixDeploy(args []string) (code int) {
 	if (*online || *download) && p.target.CommPath == "" {
 		return refuse(2, "no comm path — set target.logix.comm-path or pass --comm-path")
 	}
-	if w := writer.LocalModuleWarning(p.target.Processor); w != "" && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
+	if w := writer.LocalModuleWarning(p.target.Processor, p.target.Revision); w != "" && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
 		fmt.Fprintf(os.Stderr, "naut logix deploy: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	mode := deploy.BuildOnly

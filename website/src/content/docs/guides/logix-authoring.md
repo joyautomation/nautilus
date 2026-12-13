@@ -277,7 +277,7 @@ program but not as nautilus runs it:
 | Warning | What it says |
 |---|---|
 | `logix/pair-state` | `TAKEOVER_SCAN`, `HOT_TAKEOVER`, `PEER_READY`, `TAKEOVERS` and `TAKEOVER_HOLD` read a nautilus pair, and are constants (`FALSE`, `0`) on Logix, so logic gated on them never runs there |
-| `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve) |
+| `logix/local-module` | the writer does not know the processor's own Local module, and writes the 1756-L85E's with only the catalog number changed (`naut logix write`, deploy, serve); or a CompactLogix 5370 L1's `target.logix.hardware` lacks its embedded `Discrete_IO` module (also `naut check`) |
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
 | `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
@@ -1200,10 +1200,16 @@ one deploy runs at a time. The server needs
   Echo. Other revisions and families are expected to work but are not yet
   in a test matrix. The project's controller module (`Local`) is Logix
   Designer's own for the ControlLogix 5580 (1756-L8xE), CompactLogix 5370
-  (1769-L30ER to 1769-L36ERM) and CompactLogix 5380 (5069-L306ER to
-  5069-L3100ERM) processors, and a project written for a 5069-L320ER or a
-  1769-L33ER imports and builds in Logix Designer v38. For any other
-  processor (a 5370 L1 or L2, a 5480, a safety controller, a 5570) it is
+  (1769-L30ER to 1769-L36ERM), CompactLogix 5370 L1 at v38 (1769-L16ER,
+  L18ER, L18ERM and L19ER, with their embedded `Discrete_IO` module) and
+  CompactLogix 5380 (5069-L306ER to 5069-L3100ERM) processors, and a
+  project written for a 5069-L320ER, a 1769-L33ER or a 1769-L16ER imports
+  in Logix Designer v38. A 5370 L1's hardware configuration must include
+  its embedded `Discrete_IO` module (an import of the controller has it);
+  without it, Logix Designer adds the module at its defaults, and the
+  write and `naut check` warn (`logix/local-module`). For any other
+  processor (a 5370 L1 at another revision, a 5370 L2, a 5480, a safety
+  controller, a 5570) it is
   the 1756-L85E's with only the catalog number changed; `naut logix write`
   and `naut logix deploy` say so, and Logix Designer will likely refuse
   the project, unless the project has a hardware configuration

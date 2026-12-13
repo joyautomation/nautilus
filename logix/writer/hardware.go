@@ -86,6 +86,8 @@ func (lw *lowered) checkHardware() {
 		case lm.Major != lw.opts.MajorRev || lm.Minor != lw.opts.MinorRev:
 			lw.diag(ruleHardware, 0, "", "%s: its Local module is at revision %s.%s, and the target's revision is %s.%s; set target.logix.revision to \"%s.%s\", or export the hardware configuration from a project at %s.%s",
 				h.File, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev, lm.Major, lm.Minor, lw.opts.MajorRev, lw.opts.MinorRev)
+		default:
+			lw.checkEmbedded(h)
 		}
 	}
 	// Every alias of the project, written or not, so naut check (which
@@ -111,6 +113,44 @@ func (lw *lowered) checkHardware() {
 			lw.opts.Warn(tagged(p.Rule, p.Msg))
 		}
 	}
+}
+
+// checkEmbedded is EmbeddedModuleWarning at write time: a warning
+// (LocalModuleRule) unless the project quiets the rule.
+func (lw *lowered) checkEmbedded(h *Hardware) {
+	msg := EmbeddedModuleWarning(h, lw.opts.ProcessorType, lw.opts.MajorRev)
+	if msg == "" || lw.opts.Quiet[LocalModuleRule] || allowed(lw.allows, LocalModuleRule, 0) {
+		return
+	}
+	lw.warns = append(lw.warns, Diag{Rule: LocalModuleRule, Message: msg})
+	if lw.opts.Warn != nil {
+		lw.opts.Warn(tagged(LocalModuleRule, msg))
+	}
+}
+
+// EmbeddedModuleWarning is "" unless the processor has an embedded
+// Discrete_IO module (a CompactLogix 5370 L1 at a revision nautilus knows
+// it for; revision is major.minor or the major, "" for 38) and the
+// hardware configuration h lacks it. Then it is the warning (rule
+// LocalModuleRule) the write and naut check give: the writer emits the
+// configuration's modules and not its own embeddedDiscreteIO, so Logix
+// Designer adds the module at its defaults on import, and the
+// controller's export differs from the project by it (logix diff). An
+// import of the controller always has it; a configuration written by hand
+// may not.
+func EmbeddedModuleWarning(h *Hardware, processor, revision string) string {
+	major, _, _ := strings.Cut(revision, ".")
+	lm, ok := localModuleFor(processor, major)
+	if h == nil || !ok || lm.EmbeddedMinor == "" {
+		return ""
+	}
+	for _, m := range h.Modules {
+		if strings.EqualFold(m.CatalogNumber, "Embedded") && m.ProductType == "7" && m.ProductCode == "1140" && m.ParentModule == "Local" {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s: the %s's embedded Discrete_IO module is not in it, so Logix Designer adds the module at its default configuration when it imports the project, and the controller's export differs from the project by it (logix diff); export the hardware configuration from a project of the controller, which has it, or re-run naut logix import",
+		h.File, processor)
 }
 
 // IOModuleRule is logix/io-module: an alias of a rack point whose module

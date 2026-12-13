@@ -25,7 +25,7 @@ func emit(lw *lowered, o Options) []byte {
 		attr(o.SoftwareRevision), attr(o.Controller), attr(o.ExportDate))
 	// The processor's own Local module and family where Logix Designer's
 	// export showed them, else the 1756-L85E's (LocalModuleWarning, #373).
-	lm, _ := localModuleFor(o.ProcessorType)
+	lm, _ := localModuleFor(o.ProcessorType, o.MajorRev)
 	fam := lm.Family
 	// The family's <Controller> attributes, in the export's order.
 	timeSlice, tail, redundancy := "", ` AutoDiagsEnabled="true" WebServerEnabled="false"`, ""
@@ -104,6 +104,9 @@ func emit(lw *lowered, o Options) []byte {
 		}
 		w(`</Ports>`)
 		w(`</Module>`)
+		if lm.EmbeddedMinor != "" {
+			w(embeddedDiscreteIO, attr(o.MajorRev), lm.EmbeddedMinor)
+		}
 		w(`</Modules>`)
 	}
 	emitAOIs(&b, lw, o)

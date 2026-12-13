@@ -247,6 +247,10 @@ var (
 		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1"}}
 	compactLogix5370 = &family{Name: "CompactLogix 5370", Backplane: "Compact",
 		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true}
+	// The 5370 L1 (1769-L1x): a 5370 controller whose backplane is the
+	// embedded POINT I/O bus, with an embedded Discrete_IO module.
+	compactLogix5370L1 = &family{Name: "CompactLogix 5370 L1", Backplane: "PointIO",
+		EthernetPortIDs: []int{2}, EthernetLabels: []string{"1", "2"}, TimeSlice: true}
 	compactLogix5380 = &family{Name: "CompactLogix 5380", Backplane: "5069",
 		EthernetPortIDs: []int{3, 4}, EthernetLabels: []string{"A1", "A2"},
 		EtherNetIPMode: "A1/A2: Dual-IP"}
@@ -259,6 +263,14 @@ type localModule struct {
 	// BusSize is the backplane port's slot count.
 	BusSize int
 	Family  *family
+	// Major, when set, is the only firmware major revision the row was
+	// taken at and is known for: a target at another revision gets the
+	// fallback and LocalModuleWarning, not this row. "" is any revision.
+	Major string
+	// EmbeddedMinor, when set, is the minor revision of the controller's
+	// embedded Discrete_IO module (embeddedDiscreteIO), which the writer
+	// emits after the Local module. "": the controller has none.
+	EmbeddedMinor string
 }
 
 // localModules are the Local modules Logix Designer itself writes, by
@@ -266,38 +278,48 @@ type localModule struct {
 // processor on Logix Designer v38 (ws-test), exported to L5X and kept
 // verbatim in testdata/local, which TestLocalModulesMatchExports checks
 // the writer against. The 1756-L85E's is also DemoLine's
-// (lang/l5x/testdata/demoline.L5X, ECHO1). A processor not here is not
-// guessed (#373): a CompactLogix 5370 L1/L2 (1769-L1x/L2x) has embedded
-// I/O modules the writer does not emit, a safety controller has a safety
-// partner, and v38 cannot create a CompactLogix 5480.
+// (lang/l5x/testdata/demoline.L5X, ECHO1). The CompactLogix 5370 L1 rows
+// come from projects logixd created on Logix Designer v38 (rockwell-int,
+// 2026-12-13): each has an embedded Discrete_IO module, which the writer
+// emits as that export has it, and Logix Designer refused the 1756-L85E's
+// Local module for an L16ER outright. They hold for v38 only (Major).
+// A processor not here is not guessed (#373): a CompactLogix 5370 L2
+// (1769-L2x) has embedded analog and counter modules no export has shown
+// us, a safety controller has a safety partner, and v38 cannot create a
+// CompactLogix 5480.
 var localModules = map[string]localModule{
-	"1756-L81E": {"14", "164", 17, controlLogix5580},
-	"1756-L82E": {"14", "165", 17, controlLogix5580},
-	"1756-L83E": {"14", "166", 17, controlLogix5580},
-	"1756-L84E": {"14", "167", 17, controlLogix5580},
-	"1756-L85E": {"14", "168", 17, controlLogix5580},
+	"1756-L81E": {"14", "164", 17, controlLogix5580, "", ""},
+	"1756-L82E": {"14", "165", 17, controlLogix5580, "", ""},
+	"1756-L83E": {"14", "166", 17, controlLogix5580, "", ""},
+	"1756-L84E": {"14", "167", 17, controlLogix5580, "", ""},
+	"1756-L85E": {"14", "168", 17, controlLogix5580, "", ""},
 
-	"1769-L30ER":     {"14", "106", 9, compactLogix5370},
-	"1769-L30ER-NSE": {"14", "109", 9, compactLogix5370},
-	"1769-L30ERM":    {"14", "156", 9, compactLogix5370},
-	"1769-L33ER":     {"14", "107", 17, compactLogix5370},
-	"1769-L33ERM":    {"14", "110", 17, compactLogix5370},
-	"1769-L36ERM":    {"14", "108", 31, compactLogix5370},
+	"1769-L30ER":     {"14", "106", 9, compactLogix5370, "", ""},
+	"1769-L30ER-NSE": {"14", "109", 9, compactLogix5370, "", ""},
+	"1769-L30ERM":    {"14", "156", 9, compactLogix5370, "", ""},
+	"1769-L33ER":     {"14", "107", 17, compactLogix5370, "", ""},
+	"1769-L33ERM":    {"14", "110", 17, compactLogix5370, "", ""},
+	"1769-L36ERM":    {"14", "108", 31, compactLogix5370, "", ""},
 
-	"5069-L306ER":     {"14", "196", 9, compactLogix5380},
-	"5069-L306ERM":    {"14", "189", 9, compactLogix5380},
-	"5069-L310ER":     {"14", "216", 9, compactLogix5380},
-	"5069-L310ER-NSE": {"14", "188", 9, compactLogix5380},
-	"5069-L310ERM":    {"14", "190", 9, compactLogix5380},
-	"5069-L320ER":     {"14", "217", 17, compactLogix5380},
-	"5069-L320ERM":    {"14", "192", 17, compactLogix5380},
-	"5069-L330ER":     {"14", "218", 32, compactLogix5380},
-	"5069-L330ERM":    {"14", "193", 32, compactLogix5380},
-	"5069-L340ER":     {"14", "219", 32, compactLogix5380},
-	"5069-L340ERM":    {"14", "194", 32, compactLogix5380},
-	"5069-L350ERM":    {"14", "195", 32, compactLogix5380},
-	"5069-L380ERM":    {"14", "228", 32, compactLogix5380},
-	"5069-L3100ERM":   {"14", "230", 32, compactLogix5380},
+	"1769-L16ER-BB1B":  {"14", "153", 8, compactLogix5370L1, "38", "1"},
+	"1769-L18ER-BB1B":  {"14", "154", 10, compactLogix5370L1, "38", "11"},
+	"1769-L18ERM-BB1B": {"14", "155", 10, compactLogix5370L1, "38", "11"},
+	"1769-L19ER-BB1B":  {"14", "152", 10, compactLogix5370L1, "38", "11"},
+
+	"5069-L306ER":     {"14", "196", 9, compactLogix5380, "", ""},
+	"5069-L306ERM":    {"14", "189", 9, compactLogix5380, "", ""},
+	"5069-L310ER":     {"14", "216", 9, compactLogix5380, "", ""},
+	"5069-L310ER-NSE": {"14", "188", 9, compactLogix5380, "", ""},
+	"5069-L310ERM":    {"14", "190", 9, compactLogix5380, "", ""},
+	"5069-L320ER":     {"14", "217", 17, compactLogix5380, "", ""},
+	"5069-L320ERM":    {"14", "192", 17, compactLogix5380, "", ""},
+	"5069-L330ER":     {"14", "218", 32, compactLogix5380, "", ""},
+	"5069-L330ERM":    {"14", "193", 32, compactLogix5380, "", ""},
+	"5069-L340ER":     {"14", "219", 32, compactLogix5380, "", ""},
+	"5069-L340ERM":    {"14", "194", 32, compactLogix5380, "", ""},
+	"5069-L350ERM":    {"14", "195", 32, compactLogix5380, "", ""},
+	"5069-L380ERM":    {"14", "228", 32, compactLogix5380, "", ""},
+	"5069-L3100ERM":   {"14", "230", 32, compactLogix5380, "", ""},
 }
 
 // fallbackLocal is what a project for a processor with no known Local
@@ -305,9 +327,17 @@ var localModules = map[string]localModule{
 // existing output is unchanged. LocalModuleWarning says so.
 var fallbackLocal = localModules["1756-L85E"]
 
-func localModuleFor(processor string) (localModule, bool) {
+// localModuleFor is the processor's Local module at the firmware major
+// revision major ("" is the default, 38), or the fallback and false.
+func localModuleFor(processor, major string) (localModule, bool) {
 	m, ok := localModules[strings.ToUpper(strings.TrimSpace(processor))]
 	if !ok {
+		return fallbackLocal, false
+	}
+	if major = strings.TrimSpace(major); major == "" {
+		major = "38"
+	}
+	if m.Major != "" && m.Major != major {
 		return fallbackLocal, false
 	}
 	return m, true
@@ -318,15 +348,23 @@ func localModuleFor(processor string) (localModule, bool) {
 // and otherwise the warning `naut logix write` and `naut logix deploy`
 // print: the project is written with the 1756-L85E's Local module and
 // only the catalog number changed, which Logix Designer may refuse or
-// misidentify. An empty processor is the default, the 1756-L85E.
-func LocalModuleWarning(processor string) string {
+// misidentify. An empty processor is the default, the 1756-L85E. revision
+// is the target's firmware, major.minor or the major alone ("" is 38): a
+// row taken at one major revision only (the 5370 L1s, v38) is not used at
+// another.
+func LocalModuleWarning(processor, revision string) string {
 	if strings.TrimSpace(processor) == "" {
 		return ""
 	}
-	if _, ok := localModuleFor(processor); ok {
+	major, _, _ := strings.Cut(revision, ".")
+	if _, ok := localModuleFor(processor, major); ok {
 		return ""
 	}
-	return fmt.Sprintf("processor %s: nautilus has no verified Local module for it (it has them for the ControlLogix 5580 1756-L8xE, CompactLogix 5370 1769-L3x and CompactLogix 5380 5069-L3xx processors), so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project or misidentify the controller, so check that it opens before a download (#373)",
+	if m, ok := localModules[strings.ToUpper(strings.TrimSpace(processor))]; ok {
+		return fmt.Sprintf("processor %s at revision %s: nautilus has its Local module and embedded I/O only at v%s, so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project, so check that it opens before a download, or give target.logix.hardware an export of a project at this revision (#373)",
+			processor, revision, m.Major, fallbackLocal.ProductType, fallbackLocal.ProductCode, fallbackLocal.BusSize)
+	}
+	return fmt.Sprintf("processor %s: nautilus has no verified Local module for it (it has them for the ControlLogix 5580 1756-L8xE, CompactLogix 5370 1769-L3x, CompactLogix 5370 L1 1769-L16ER/L18ER/L18ERM/L19ER at v38 and CompactLogix 5380 5069-L3xx processors), so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project or misidentify the controller, so check that it opens before a download (#373)",
 		processor, fallbackLocal.ProductType, fallbackLocal.ProductCode, fallbackLocal.BusSize)
 }
 
