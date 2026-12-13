@@ -58,10 +58,11 @@ const (
 	doneWord = 536870912   // DN alone
 )
 
-// A TIMER that differs from the project only in its scan state is SAME:
-// the control word's bits 0 to 28, and EN, TT and DN in either form. PRE
-// and ACC are still compared, in both forms; a COUNTER's control word and
-// a DINT[3] whose first element differs the same way are compared too.
+// A TIMER that differs from the project only in its timing state (the
+// control word's bits 0 to 28) is SAME. EN, TT and DN are compared, in
+// either form, and so are PRE and ACC; a COUNTER's control word and a
+// DINT[3] whose first element differs the same way are compared too. A
+// control word that is not a 32-bit decimal is compared as it is.
 func TestTimerScanStateIsMasked(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -71,8 +72,16 @@ func TestTimerScanStateIsMasked(t *testing.T) {
 	}{
 		{"timing state only (bits 0-28)", dataTag("T", "TIMER", "", fmt.Sprintf("[%d,60000,58000]", runWord), timerDec("Structure", "", 60000, 58000, 1, 1, 0)),
 			dataTag("T", "TIMER", "", fmt.Sprintf("[%d,60000,58000]", sentWord), timerDec("Structure", "", 60000, 58000, 1, 1, 0)), Same, "", ""},
-		{"EN TT DN differ in both forms", dataTag("T", "TIMER", "", fmt.Sprintf("[%d,5000,5000]", doneWord), timerDec("Structure", "", 5000, 5000, 0, 0, 1)),
-			dataTag("T", "TIMER", "", "[0,5000,5000]", timerDec("Structure", "", 5000, 5000, 0, 0, 0)), Same, "", ""},
+		{"DN differs in both forms", dataTag("T", "TIMER", "", fmt.Sprintf("[%d,5000,5000]", doneWord), timerDec("Structure", "", 5000, 5000, 0, 0, 1)),
+			dataTag("T", "TIMER", "", "[0,5000,5000]", timerDec("Structure", "", 5000, 5000, 0, 0, 0)), Changed, "", ""},
+		{"DN differs in the L5K only", dataTag("T", "TIMER", "", fmt.Sprintf("[%d,5000,5000]", doneWord), timerDec("Structure", "", 5000, 5000, 0, 0, 0)),
+			dataTag("T", "TIMER", "", "[0,5000,5000]", timerDec("Structure", "", 5000, 5000, 0, 0, 0)), Changed, "", ""},
+		{"EN and TT differ in the L5K only", dataTag("T", "TIMER", "", fmt.Sprintf("[%d,5000,0]", sentWord), timerDec("Structure", "", 5000, 0, 0, 0, 0)),
+			dataTag("T", "TIMER", "", "[0,5000,0]", timerDec("Structure", "", 5000, 0, 0, 0, 0)), Changed, "", ""},
+		{"EN differs in the Decorated only", dataTag("T", "TIMER", "", "[0,5000,0]", timerDec("Structure", "", 5000, 0, 1, 0, 0)),
+			dataTag("T", "TIMER", "", "[0,5000,0]", timerDec("Structure", "", 5000, 0, 0, 0, 0)), Changed, "", ""},
+		{"a control word in hex", dataTag("T", "TIMER", "", "[16#C03D_A0B0,60000,58000]", timerDec("Structure", "", 60000, 58000, 1, 1, 0)),
+			dataTag("T", "TIMER", "", "[16#C000_0000,60000,58000]", timerDec("Structure", "", 60000, 58000, 1, 1, 0)), Changed, "", ""},
 		{"PRE differs", dataTag("T", "TIMER", "", "[0,5000,0]", timerDec("Structure", "", 5000, 0, 0, 0, 0)),
 			dataTag("T", "TIMER", "", "[0,6000,0]", timerDec("Structure", "", 6000, 0, 0, 0, 0)), Changed, "", ""},
 		{"ACC differs in the L5K only", dataTag("T", "TIMER", "", "[0,5000,10]", timerDec("Structure", "", 5000, 0, 0, 0, 0)),
@@ -198,13 +207,15 @@ func TestTimerScanStateInsideStructuresAndArrays(t *testing.T) {
 		up, pr     string
 		want       Verdict
 	}{
-		{"UDT: scan state only", "B", box(runWord, sentWord, 200, 7), box(0, 0, 200, 7), Same},
-		{"UDT: a TIMER array member's PRE", "B", box(runWord, sentWord, 200, 7), box(0, 0, 300, 7), Changed},
+		{"UDT: timing state only", "B", box(runWord, runWord, 200, 7), box(sentWord, sentWord, 200, 7), Same},
+		{"UDT: a TIMER member's EN and TT", "B", box(sentWord, sentWord, 200, 7), box(0, 0, 200, 7), Changed},
+		{"UDT: a TIMER array member's PRE", "B", box(runWord, runWord, 200, 7), box(sentWord, sentWord, 300, 7), Changed},
 		{"UDT: a DINT member", "B", box(0, 0, 200, 7), box(0, 0, 200, 8), Changed},
-		{"nested UDT: scan state only", "O", outerTag(runWord, sentWord, 200, 7), outerTag(0, 0, 200, 7), Same},
-		{"nested UDT: a PRE", "O", outerTag(runWord, sentWord, 200, 7), outerTag(0, 0, 300, 7), Changed},
-		{"TIMER[2,2]: scan state only", "Grid", grid(sentWord, 3), grid(0, 3), Same},
-		{"TIMER[2,2]: a PRE", "Grid", grid(sentWord, 3), grid(0, 4), Changed},
+		{"nested UDT: timing state only", "O", outerTag(runWord, runWord, 200, 7), outerTag(sentWord, sentWord, 200, 7), Same},
+		{"nested UDT: a PRE", "O", outerTag(runWord, runWord, 200, 7), outerTag(sentWord, sentWord, 300, 7), Changed},
+		{"TIMER[2,2]: timing state only", "Grid", grid(runWord, 3), grid(sentWord, 3), Same},
+		{"TIMER[2,2]: EN and TT", "Grid", grid(sentWord, 3), grid(0, 3), Changed},
+		{"TIMER[2,2]: a PRE", "Grid", grid(runWord, 3), grid(sentWord, 4), Changed},
 	}
 	for _, c := range cases {
 		r := cmpXML(t, sections{udts: udts, tags: c.up}, sections{udts: udts, tags: c.pr})
@@ -213,8 +224,8 @@ func TestTimerScanStateInsideStructuresAndArrays(t *testing.T) {
 		}
 	}
 
-	// The L5K Logix Designer exported for a TmrBox, masked: the control
-	// words of T, Ts[0] and Ts[1], and nothing else.
+	// The L5K Logix Designer exported for a TmrBox, with timing state in
+	// the control words of T, Ts[0] and Ts[1], masked: those bits alone.
 	udt := map[string]*l5x.DataType{}
 	f, err := l5x.Parse(sections{udts: udts}.xml())
 	if err != nil {
@@ -224,8 +235,14 @@ func TestTimerScanStateInsideStructuresAndArrays(t *testing.T) {
 		udt[strings.ToLower(d.Name)] = d
 	}
 	const lab = "[1,7,[-1073741824,1500,20],[[536870912,100,0],[-2147483648,200,5]],1,[1,2,3]]"
-	if got, ok := maskL5K(lab, "TmrBox", nil, udt); !ok || got != "[1,7,[0,1500,20],[[0,100,0],[0,200,5]],1,[1,2,3]]" {
+	if got, ok := maskL5K("[1,7,[-1069702864,1500,20],[[805318713,100,0],[-2147483643,200,5]],1,[1,2,3]]", "TmrBox", nil, udt); !ok || got != lab {
 		t.Errorf("the lab TmrBox: %q, %v", got, ok)
+	}
+	// A control word that is not a 32-bit decimal: nothing is masked.
+	for _, bad := range []string{"[16#0000_0001,1,2]", "[4294967295,1,2]", "[1.5,1,2]"} {
+		if got, ok := maskL5K(bad, "TIMER", nil, udt); ok || got != bad {
+			t.Errorf("%s: %q, %v", bad, got, ok)
+		}
 	}
 	// Not the type's shape: one member short, a Hidden host, a TIMER
 	// that is not three numbers. Nothing is masked.
@@ -248,13 +265,35 @@ func TestTimerScanStateAcrossRenders(t *testing.T) {
 			`</Tags><Routines><Routine Name="R" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text>XIC(a)OTE(b);</Text></Rung></RLLContent></Routine></Routines></Program>`
 	}
 	up := sections{udts: tmrBox, programs: progTag(runWord)}.xml()
+	// The project's words are the same timers' EN and TT, without the
+	// timing state.
 	decls := sections{udts: tmrBox}.xml()
-	prog := []byte(`<RSLogix5000Content SchemaRevision="1.0" TargetName="C" TargetType="Controller"><Controller Name="C"><Programs>` + progTag(0) + `</Programs></Controller></RSLogix5000Content>`)
+	prog := []byte(`<RSLogix5000Content SchemaRevision="1.0" TargetName="C" TargetType="Controller"><Controller Name="C"><Programs>` + progTag(sentWord) + `</Programs></Controller></RSLogix5000Content>`)
 	rep, err := CompareRenders(up, []Piece{{XML: decls, Part: PartDecls}, {XML: prog, Part: PartProgram}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if it := verdictOf(t, rep, "tag", "P.B"); it.Verdict != Same {
 		t.Errorf("program tag P.B: %s: %v", it.Verdict, it.Details)
+	}
+}
+
+// Decorated data is never masked, so text that looks like a TIMER cannot
+// carry a mask on to the next element: a self-closing TIMER member, or a
+// description whose text holds a TIMER's opening tag, before a COUNTER
+// whose DN differs leaves that COUNTER CHANGED.
+func TestDecoratedLookalikesDoNotMask(t *testing.T) {
+	selfClosing := func(dn int) string {
+		return dataTag("C", "COUNTER", "", "[0,10,10]", `<StructureMember Name="X" DataType="TIMER"/>`+counterDec(10, 10, 0, dn))
+	}
+	described := func(dn int) string {
+		return strings.Replace(dataTag("C", "COUNTER", "", "[0,10,10]", counterDec(10, 10, 0, dn)), `ExternalAccess="Read/Write">`,
+			`ExternalAccess="Read/Write"><Description><![CDATA[see <Structure DataType="TIMER"> notes]]></Description>`, 1)
+	}
+	for name, tag := range map[string]func(int) string{"a self-closing TIMER member": selfClosing, "a TIMER tag in a description": described} {
+		r := cmpXML(t, sections{tags: tag(1)}, sections{tags: tag(0)})
+		if it := verdictOf(t, r, "tag", "C"); it.Verdict != Changed {
+			t.Errorf("%s: %s: %v", name, it.Verdict, it.Details)
+		}
 	}
 }

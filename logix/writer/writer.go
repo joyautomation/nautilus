@@ -46,6 +46,7 @@
 package writer
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -427,6 +428,9 @@ func Write(src string, opts Options) ([]byte, []Diag, error) {
 		return nil, nil, fmt.Errorf("logix writer: source declares no PROGRAM")
 	}
 	opts = opts.withDefaults(m.Name)
+	if err := errControllerAttrs(opts); err != nil {
+		return nil, nil, err
+	}
 	lw := lowerSrc(m, src, opts)
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
@@ -1343,6 +1347,47 @@ type TagAttrs struct {
 func ControllerAttributeDefaults(processor, major string) map[string]string {
 	lm, _ := localModuleFor(processor, major)
 	return controllerAttrs(lm.Family, nil)
+}
+
+// ControllerAttributeRule is the check's ID for a key of
+// target.logix.controller-attributes the processor's family has no
+// attribute for.
+const ControllerAttributeRule = "logix/controller-attributes"
+
+// ControllerAttributeProblem is "" when the processor's <Controller> has
+// every attribute attrs names (its family's defaults, or DataExchangeId),
+// and otherwise says which one it lacks: a CompactLogix 5370's export has
+// neither AutoDiagsEnabled nor WebServerEnabled, so neither is written to
+// one. An empty processor is the default, the 1756-L85E; revision is
+// major.minor or the major alone.
+func ControllerAttributeProblem(processor, revision string, attrs map[string]string) string {
+	major, _, _ := strings.Cut(revision, ".")
+	def := ControllerAttributeDefaults(processor, major)
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if _, ok := def[k]; ok || k == "DataExchangeId" {
+			continue
+		}
+		p := strings.TrimSpace(processor)
+		if p == "" {
+			p = "1756-L85E"
+		}
+		return fmt.Sprintf("target.logix.controller-attributes: %s: a %s's controller has no such attribute (Logix Designer's export of one carries none); remove it", k, p)
+	}
+	return ""
+}
+
+// errControllerAttrs refuses a write whose controller-attributes name one
+// the processor's family does not have (ControllerAttributeProblem).
+func errControllerAttrs(o Options) error {
+	if p := ControllerAttributeProblem(o.ProcessorType, o.MajorRev, o.ControllerAttrs); p != "" {
+		return errors.New(p)
+	}
+	return nil
 }
 
 // controllerAttrs are a family's default <Controller> attributes with

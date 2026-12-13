@@ -23,8 +23,8 @@ func compareFiles(upload, project *l5x.File, o Options) *Report {
 // reads SAME. project may be nil when the writer sent nothing (Options says
 // why). An error is an upload or project that does not parse.
 func CompareXML(upload, project []byte, o Options) (*Report, error) {
-	// A TIMER's scan state is masked on both sides (scanstate.go).
-	uf, err := l5x.Parse(maskTimerDecorated(upload))
+	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go).
+	uf, err := l5x.Parse(upload)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -35,7 +35,7 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 	var pf *l5x.File
 	var pr *rawItems
 	if project != nil {
-		if pf, err = l5x.Parse(maskTimerDecorated(project)); err != nil {
+		if pf, err = l5x.Parse(project); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
 		if pr, err = rawOf(maskTimers(project, typesOf(pf))); err != nil {
@@ -52,10 +52,10 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 // from all of them. Whatever no piece carries is REFUSED with o.Partial,
 // never CHANGED.
 func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) {
-	// A TIMER's scan state is masked on both sides (scanstate.go). A
+	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go). A
 	// render's L5K follows the UDTs of every render: the pieces are one
 	// project.
-	uf, err := l5x.Parse(maskTimerDecorated(upload))
+	uf, err := l5x.Parse(upload)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -68,7 +68,7 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 	var parts []string
 	var types []*l5x.DataType
 	for i, r := range renders {
-		f, err := l5x.Parse(maskTimerDecorated(r.XML))
+		f, err := l5x.Parse(r.XML)
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}

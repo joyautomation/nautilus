@@ -66,3 +66,34 @@ func TestControllerAttributes(t *testing.T) {
 		t.Errorf("an L16ER's defaults: %v", d)
 	}
 }
+
+// A CompactLogix 5370's export has neither AutoDiagsEnabled nor
+// WebServerEnabled: a controller-attributes key its family does not carry
+// is refused by name at every way in (a ladder or ST project, a skeleton),
+// never written; InhibitAutomaticFirmwareUpdate and DataExchangeId it has.
+func TestControllerAttributesTheFamilyLacksAreRefused(t *testing.T) {
+	ld := "PROGRAM P\nVAR A : BOOL; B : BOOL; END_VAR\nLD\n  RUNG r0 A ( B )\nEND_LD\nEND_PROGRAM\n"
+	st := "PROGRAM P\nVAR A : BOOL; B : BOOL; END_VAR\nB := A;\nEND_PROGRAM\n"
+	for _, key := range []string{"AutoDiagsEnabled", "WebServerEnabled"} {
+		o := Options{ProcessorType: "1769-L16ER-BB1B", MajorRev: "38", ControllerAttrs: map[string]string{key: "false", "DataExchangeId": "{0A1B2C3D-1111-4222-8333-444455556666}"}}
+		for name, write := range map[string]func() ([]byte, []Diag, error){
+			"Write":         func() ([]byte, []Diag, error) { return Write(ld, o) },
+			"WriteST":       func() ([]byte, []Diag, error) { return WriteST(st, o) },
+			"WriteSkeleton": func() ([]byte, []Diag, error) { return WriteSkeleton("p.ld", ld, o) },
+		} {
+			doc, _, err := write()
+			if err == nil || !strings.Contains(err.Error(), key+": a 1769-L16ER-BB1B's controller has no such attribute") {
+				t.Errorf("%s with %s on an L16ER: %v\n%.300s", name, key, err, doc)
+			}
+		}
+		if p := ControllerAttributeProblem("1769-L16ER-BB1B", "38.11", map[string]string{key: "true"}); !strings.Contains(p, key) {
+			t.Errorf("%s: %q", key, p)
+		}
+		if p := ControllerAttributeProblem("", "", map[string]string{key: "true"}); p != "" {
+			t.Errorf("%s on the default L85E: %q", key, p)
+		}
+	}
+	if p := ControllerAttributeProblem("1769-L16ER-BB1B", "38", map[string]string{"InhibitAutomaticFirmwareUpdate": "1", "DataExchangeId": "{0A1B2C3D-1111-4222-8333-444455556666}"}); p != "" {
+		t.Errorf("an L16ER's own attributes: %q", p)
+	}
+}

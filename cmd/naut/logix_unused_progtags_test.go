@@ -273,3 +273,33 @@ func TestLogixImportNotesUnusedTagsItDoesNotDeclareYet(t *testing.T) {
 		}
 	}
 }
+
+// In an ST program the note says what names a tag there: a statement.
+func TestLogixImportNotesSayStatementInST(t *testing.T) {
+	src := t.TempDir()
+	p := filepath.Join(src, "Line.st")
+	if err := os.WriteFile(p, []byte("PROGRAM Line\nVAR\n  Run : BOOL;\n  Spare : DINT := 3;\nEND_VAR\nRun := NOT Run;\nEND_PROGRAM\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	up := filepath.Join(src, "up.L5X")
+	var c int
+	e, _ := captureStderr(t, func() int {
+		captureStdout(t, func() int {
+			c = runLogixWrite([]string{p, "-o", up, "--controller", "Mini", "--program", "Line", "--routine", "Main"})
+			return c
+		})
+		return c
+	})
+	if c != 0 {
+		t.Fatalf("write: %d %s", c, e)
+	}
+	editFile(t, up, func(s string) string {
+		old := `<Tag Name="Spare" `
+		return strings.Replace(s, old, `<Tag Name="Big" TagType="Base" DataType="AB:1756_IF8:I:0" Constant="false" ExternalAccess="Read/Write"/>`+"\n"+old, 1)
+	})
+	proj := filepath.Join(t.TempDir(), "proj")
+	out := captureStdout(t, func() int { return runLogixImport([]string{"--project", proj, up}) })
+	if !strings.Contains(out, "Big (AB:1756_IF8:I:0): no statement names it") {
+		t.Errorf("the import should note Big, naming a statement:\n%s", out)
+	}
+}

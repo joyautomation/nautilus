@@ -1010,6 +1010,9 @@ func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}
+	if err := errControllerAttrs(lw.opts); err != nil {
+		return nil, nil, err
+	}
 	lw.progTags = nil
 	lw.st = false
 	lw.rungs = []rungOut{{Text: "NOP()", Comment: "placeholder: the program is imported over this"}}

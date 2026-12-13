@@ -534,7 +534,9 @@ know come in as `target.logix.controller-attributes`:
 differs from what the writer gives that processor family. An absent key is
 the family's default. Logix Designer gives every project a
 `DataExchangeId`, so an import always carries one. Any other key, or a
-value Logix has no such setting for, is an error naming the manifest.
+value Logix has no such setting for, is an error naming the manifest. So is
+`AutoDiagsEnabled` or `WebServerEnabled` for a processor whose controller
+has neither (a CompactLogix 5370, such as a 1769-L16ER-BB1B).
 A preset the logic writes, such as
 `MUL(DelaySec,1000,t.PRE)` ahead of the timer (common in Add-On
 Instructions), comes in as a DINT of its own, `t_PRE`, seeded with the

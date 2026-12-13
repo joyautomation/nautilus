@@ -8,42 +8,29 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
-// A TIMER's scan state is masked on both sides before they are compared:
-// the EN, TT and DN bits of its Decorated data, and the whole first word
-// of its L5K data (the control word: EN, TT and DN in bits 31 to 29, and
-// in bits 0 to 28 the controller's internal timing state). The writer
-// cannot know them: they are what the logic did on the controller's last
-// scans, and a download goes through Program mode, where the prescan
-// resets a TON's anyway. PRE and ACC stay compared in both forms, and so
-// does every other type's status (a COUNTER's CU, CD, DN, OV and UN are
-// compared as they are).
+// A TIMER's internal timing state is masked on both sides before they are
+// compared: bits 0 to 28 of the first word of its L5K data, the control
+// word. The controller keeps them for itself while the timer times, so no
+// project can say what they hold. Bits 31 to 29 are EN, TT and DN and stay
+// compared, in both forms: the writer carries them from the project's
+// inits, and a retentive timer keeps DN through a mode change. PRE and ACC
+// stay compared, and so does every other type's control word.
 //
 // The mask finds a TIMER by its type wherever it is: a TIMER tag, an
 // element of a TIMER array of any dimensions, or a member of a UDT (a
 // TIMER member, an element of a TIMER array member, a member of a nested
-// UDT). In the Decorated form the TIMER says so itself (<Structure
-// DataType="TIMER">). In the L5K form only the layout says where a TIMER
-// is, so the mask follows the document's own UDT definitions, in the
-// layout Logix Designer exports (one element per member, in order, a BOOL
-// member its own element, a struct member a nested list, an array a flat
-// list of its elements). Where the L5K text is not that shape (a UDT with
-// a Hidden host or a BIT member, an Add-On Instruction instance, an
-// element count that does not match the type), it is left exactly as it
-// is, so the comparison there is the exact one, as before.
+// UDT). In the L5K form only the layout says where a TIMER is, so the mask
+// follows the document's own UDT definitions, in the layout Logix Designer
+// exports (one element per member, in order, a BOOL member its own
+// element, a struct member a nested list, an array a flat list of its
+// elements). Where the L5K text is not that shape (a UDT with a Hidden
+// host or a BIT member, an Add-On Instruction instance, an element count
+// that does not match the type, a control word that is not a 32-bit
+// decimal), it is left exactly as it is, so the comparison there is the
+// exact one, as before.
 
-// reTimerDecorated is one Decorated TIMER: a TIMER holds no structure of
-// its own, so the first closing tag of its kind ends it.
-var reTimerDecorated = regexp.MustCompile(`(?s)(<(Structure|StructureMember)\b[^>]*\bDataType="TIMER"[^>]*>)(.*?)(</(?:Structure|StructureMember)>)`)
-
-// reTimerStatus is a TIMER's EN, TT or DN in its Decorated data.
-var reTimerStatus = regexp.MustCompile(`(<DataValueMember\s+Name="(?:EN|TT|DN)"[^>]*?\bValue=")[^"]*(")`)
-
-// maskTimerDecorated sets every Decorated TIMER's EN, TT and DN to 0.
-func maskTimerDecorated(src []byte) []byte {
-	return reTimerDecorated.ReplaceAllFunc(src, func(m []byte) []byte {
-		return reTimerStatus.ReplaceAll(m, []byte("${1}0${2}"))
-	})
-}
+// timingState is the control word's bits 0 to 28.
+const timingState = 1<<29 - 1
 
 // reL5KHolder is a tag-like element that can carry L5K data: a tag, an
 // Add-On Instruction's local tag or parameter. A self-closing one has no
@@ -58,10 +45,9 @@ var (
 	reAttrDimensions = regexp.MustCompile(`\bDimensions="([^"]*)"`)
 )
 
-// maskTimers masks the scan state of every TIMER in src (the Decorated
-// form and, through types, the document's own UDTs, the L5K form).
+// maskTimers masks the timing state of every TIMER in src's L5K data,
+// following types, the document's own UDTs.
 func maskTimers(src []byte, types []*l5x.DataType) []byte {
-	src = maskTimerDecorated(src)
 	udts := map[string]*l5x.DataType{}
 	for _, d := range types {
 		udts[strings.ToLower(d.Name)] = d
@@ -111,8 +97,9 @@ type l5kNode struct {
 }
 
 // maskL5K is text, a value of type dataType with dims (nil: a scalar),
-// with every TIMER's control word set to 0; ok is false when the text is
-// not the shape the type gives, and then nothing is masked.
+// with every TIMER's timing state (its control word's bits 0 to 28) set to
+// 0; ok is false when the text is not the shape the type gives, and then
+// nothing is masked.
 func maskL5K(text, dataType string, dims []int, udts map[string]*l5x.DataType) (string, bool) {
 	root, ok := parseL5K(text)
 	if !ok {
@@ -128,8 +115,12 @@ func maskL5K(text, dataType string, dims []int, udts map[string]*l5x.DataType) (
 	var b strings.Builder
 	at := 0
 	for _, w := range words {
+		v, err := strconv.ParseInt(text[w.start:w.end], 10, 32)
+		if err != nil {
+			return text, false
+		}
 		b.WriteString(text[at:w.start])
-		b.WriteString("0")
+		b.WriteString(strconv.Itoa(int(int32(v) &^ timingState)))
 		at = w.end
 	}
 	b.WriteString(text[at:])

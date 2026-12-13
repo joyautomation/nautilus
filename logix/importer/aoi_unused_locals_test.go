@@ -53,12 +53,12 @@ const unusedLocalsAOI = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 // fewer locals than the controller has. The one the logic names is
 // declared once.
 func TestAOILocalsNoLogicNamesAreDeclared(t *testing.T) {
-	for _, c := range []struct{ name, file, logic string }{
-		{"ST", "lib/Pump.st", `<Routine Name="Logic" Type="ST"><STContent>` +
+	for _, c := range []struct{ name, file, unit, logic string }{
+		{"ST", "lib/Pump.st", "statement", `<Routine Name="Logic" Type="ST"><STContent>` +
 			`<Line Number="0"><![CDATA[Used := Start;]]></Line>` +
 			`<Line Number="1"><![CDATA[Run := Used OR Run;]]></Line>` +
 			`</STContent></Routine>`},
-		{"FBD", "lib/Pump.fbd", `<Routine Name="Logic" Type="FBD"><FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape"><Sheet Number="1">` +
+		{"FBD", "lib/Pump.fbd", "block", `<Routine Name="Logic" Type="FBD"><FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape"><Sheet Number="1">` +
 			`<IRef ID="0" X="100" Y="100" Operand="Start" HideDesc="false"/>` +
 			`<ORef ID="1" X="300" Y="100" Operand="Used" HideDesc="false"/>` +
 			`<IRef ID="2" X="100" Y="200" Operand="Used" HideDesc="false"/>` +
@@ -83,6 +83,18 @@ func TestAOILocalsNoLogicNamesAreDeclared(t *testing.T) {
 		}
 		if n := len(regexp.MustCompile(`\bUsed\s*: BOOL`).FindAllString(src, -1)); n != 1 {
 			t.Errorf("%s: Used declared %d times:\n%s", c.name, n, src)
+		}
+
+		// One whose type nautilus cannot declare is noted, naming what in
+		// the logic would have named it.
+		big := `<LocalTag Name="Big" DataType="AB:1756_IF8:I:0" ExternalAccess="None"/>`
+		p = mustImport(t, []byte(strings.Replace(strings.Replace(unusedLocalsAOI, "@LOGIC@", c.logic, 1), "</LocalTags>", big+"</LocalTags>", 1)))
+		var notes []string
+		for _, n := range p.Notes {
+			notes = append(notes, n.Text)
+		}
+		if want := "Big (AB:1756_IF8:I:0): no " + c.unit + " names it"; !strings.Contains(strings.Join(notes, "\n"), want) {
+			t.Errorf("%s: no note %q in %q", c.name, want, notes)
 		}
 	}
 }

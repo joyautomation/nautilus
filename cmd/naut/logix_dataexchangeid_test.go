@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -144,5 +145,25 @@ func TestLogixDeployCarriesControllerAttributes(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("deployed controller %s = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+// naut check refuses a controller-attributes key the target processor's
+// family has no attribute for, by name, as the write would.
+func TestCheckRefusesControllerAttributesTheFamilyLacks(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"nautilus.yaml": fillManifest("", "    processor: 1769-L16ER-BB1B\n    controller-attributes: { WebServerEnabled: \"true\" }\n"),
+		"Fill.ld":       fillLadder,
+	})
+	out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) })
+	if code != 1 || !strings.Contains(out, "WebServerEnabled: a 1769-L16ER-BB1B's controller has no such attribute") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	dir = writeFiles(t, map[string]string{
+		"nautilus.yaml": fillManifest("", "    processor: 1756-L85E\n    controller-attributes: { WebServerEnabled: \"true\" }\n"),
+		"Fill.ld":       fillLadder,
+	})
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) }); strings.Contains(out, "controller-attributes") {
+		t.Fatalf("an L85E's WebServerEnabled: exit %d\n%s", code, out)
 	}
 }
