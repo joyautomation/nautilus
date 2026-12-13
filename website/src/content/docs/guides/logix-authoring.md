@@ -90,9 +90,10 @@ manifest. A tag no program names is not written, unless `target.logix`
 sets `all-tags: true` (an imported project does): then every manifest
 tag with a type (its `type:`, or the one its `init:` implies) is a
 controller tag, named or not, except one whose type the target does not
-carry (a `LINT`), which is left out. A string is written empty, so a
-string tag with a value, or a structure tag whose string member has one,
-is refused by name, named or not, never left out with its value lost. A manifest tag with no
+carry (a `LINT`), which is left out. A string tag's value is written;
+one the tag cannot carry (longer than its type, not ASCII), or a
+structure tag whose string member has a value, is refused by name, named
+or not, never left out with its value lost. A manifest tag with no
 `role:` stops `naut logix deploy` and `naut logix write` with an error
 naming the tag, as it stops the runtime. A program's `VAR` become
 program tags. The task
@@ -159,9 +160,17 @@ TYPE
 END_TYPE
 ```
 
-A string tag, local or structure member starts empty (an initial value is
-refused), an Add-On Instruction takes one only as `VAR_IN_OUT`, and an
-array of strings is not in the subset yet. In ST, the string functions are
+A string tag's initial value is written, at program and controller
+scope: a `'…'` literal (in ST, anything that folds to one), ASCII only,
+no longer than its type (82 for `STRING`, n for `STRING n`). `$'`, `$$`,
+`$R`, `$L` and `$hh` escapes carry. An empty value writes the tag with no
+data, which Logix reads as empty. The writer sends the value in Logix's
+String form, the form Studio keeps on a full download and on a partial
+import (measured on an emulator, #1842). An Add-On
+Instruction's string local and a structure's string member still start
+empty (their initial value is refused), an Add-On Instruction takes a
+string only as `VAR_IN_OUT`, and an array of strings is not in the
+subset yet. In ST, the string functions are
 written as the Logix instructions, and only in the form those take:
 
 | nautilus | Logix |
@@ -531,9 +540,10 @@ append form, comes in as `d := CONCAT(d, b)`), `SIZE` of an array
 parameter (its size is the caller's), a `.LEN` write and a `.DATA`
 access are refused by name, and the
 routine is reported incomplete; so is a rung that reads a string's `LEN`
-or `DATA`. A string's value comes in as its initial value, noted, and
-`naut logix write` refuses it by name, since the writer writes a string
-empty (#1842).
+or `DATA`. A string tag's value comes in as its initial value and is
+written back. An Add-On Instruction local's value is noted, and `naut
+logix write` refuses it by name, since the writer writes that one empty
+(#1842).
 
 An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
 `NETWORK` titled with the sheet's description. Each block is spelled the

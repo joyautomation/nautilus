@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -155,15 +156,22 @@ func collapseText(s string) string {
 }
 
 // redundantL5K: a tag's L5K data is dropped from the canonical form only
-// when the Decorated data beside it provably covers it: one atomic
-// DataValue of the tag's own type (a number, a bool), the same value in another spelling. Any
-// structure, array or string (an Add-On Instruction instance's local
-// members, the bytes of a STRING past its LEN) has parts only L5K carries,
-// so there it is compared exactly, and an L5K one side has and the other
-// has not is REFUSED (backstop).
+// when the data beside it provably covers it: one atomic Decorated
+// DataValue of the tag's own type (a number, a bool), the same value in
+// another spelling, or a string's String form whose text the L5K holds
+// with nothing but $00 past LEN (l5kIsString). Any other structure, array
+// or string (an Add-On Instruction instance's local members, a STRING
+// with a byte past its LEN) has parts only L5K carries, so there it is
+// compared exactly, and an L5K one side has and the other has not is
+// REFUSED (backstop).
 func redundantL5K(parent, k *xnode) bool {
 	if k.name != "Data" || k.attr("Format") != "L5K" || (parent.name != "Tag" && parent.name != "LocalTag") {
 		return false
+	}
+	for _, o := range parent.kids {
+		if o.name == "Data" && o.attr("Format") == "String" {
+			return l5kIsString(k, o)
+		}
 	}
 	for _, o := range parent.kids {
 		if o.name == "Data" && o.attr("Format") == "Decorated" {
@@ -176,6 +184,29 @@ func redundantL5K(parent, k *xnode) bool {
 		}
 	}
 	return false
+}
+
+// l5kStringRe is a string's L5K value: [LEN,'bytes'].
+var l5kStringRe = regexp.MustCompile(`^\[\s*(\d+)\s*,\s*'((?:[^'$]|\$[\s\S])*)'\s*\]$`)
+
+// l5kIsString: a string tag's L5K data says no more than its String form
+// beside it when it is [LEN,'text'] with the String form's text (so LEN
+// is its length) and nothing but $00 past LEN (Studio pads to the type's
+// length so). A byte past LEN that is not zero is only in the L5K, so it
+// is kept and compared (#1842). The String form's Length is compared with
+// the rest of its node.
+func l5kIsString(l5k, str *xnode) bool {
+	m := l5kStringRe.FindStringSubmatch(strings.TrimSpace(l5k.text))
+	if m == nil {
+		return false
+	}
+	n, err := strconv.Atoi(m[1])
+	text := l5x.DecodeASCII(strings.TrimSpace(str.text))
+	bytes := l5x.DecodeASCII("'" + m[2] + "'")
+	if err != nil || len(bytes) < n || bytes[:n] != text {
+		return false
+	}
+	return strings.Trim(bytes[n:], "\x00") == ""
 }
 
 // boolBackingBits is, for the FBD backing types whose L5K Studio derives from
@@ -272,7 +303,12 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			fmt.Fprintf(&b, " %s=%q", a[0], a[1])
 		}
 		b.WriteString(">")
-		if t := collapseText(strings.TrimSpace(n.text)); t != "" {
+		t := collapseText(strings.TrimSpace(n.text))
+		if n.name == "Data" && n.attr("Format") == "String" {
+			// The text, not its spelling: $0D and $R are one.
+			t = strconv.Quote(l5x.DecodeASCII(strings.TrimSpace(n.text)))
+		}
+		if t != "" {
 			b.WriteString(" " + t)
 		}
 		b.WriteString("\n")

@@ -924,6 +924,10 @@ func stringStructure(dec *xml.Decoder, se xml.StartElement) (any, bool, error) {
 	return members, true, nil
 }
 
+// DecodeASCII is decodeASCII, for a caller that compares string values
+// (logix/diff).
+func DecodeASCII(s string) string { return decodeASCII(s) }
+
 // decodeASCII turns a Logix ASCII literal ("PUMP$27S") into plain text.
 // Logix escapes with '$': $$ is a dollar, $' a quote, $N newline, $T tab,
 // and $xx a hex byte.
