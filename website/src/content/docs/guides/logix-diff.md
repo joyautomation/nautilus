@@ -147,6 +147,14 @@ The same applies to a routine nautilus would refuse to write (a rung the
 import could not carry, for example): that routine is `REFUSED` with the
 writer's own reason, and the rest are still compared.
 
+An Add-On Instruction the import left incomplete refuses every routine
+whose render would carry it. When nothing in a render names it (no call,
+no other library, no tag of its type), the diff leaves it out of that
+render: the Add-On Instruction is `REFUSED` with the import's reason and
+the routine is still compared. `naut logix write`, `deploy` and `serve`
+still refuse the project until the Add-On Instruction is rewritten or
+deleted.
+
 ## FBD
 
 Function block diagrams are compared by what is in them, not where it sits:

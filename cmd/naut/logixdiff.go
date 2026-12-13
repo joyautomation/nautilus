@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -104,7 +105,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 		if p.target.Language == "fbd" {
 			opts.Partial = "an FBD program renders as its routine and its own tags offline; the controller-scope declarations are not rendered"
 		}
-		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf)
+		pieces, why := logixRender(p, p.target.Program, p.target.Routine, uf, opts.Refuse)
 		if why != "" {
 			cause = why
 			if prog == "" {
@@ -135,7 +136,7 @@ func logixDiffReport(dir string, upRaw []byte) (*diff.Report, string, error) {
 			opts.Refuse["routine "+prog+"/"+rout] = err.Error()
 			continue
 		}
-		pieces, why := logixRender(p, prog, rout, uf)
+		pieces, why := logixRender(p, prog, rout, uf, opts.Refuse)
 		if why != "" {
 			opts.Refuse["routine "+prog+"/"+rout] = why
 			continue
@@ -227,12 +228,17 @@ func logixNotCarriedIn(up *l5x.File) func(kind, name string) string {
 // logixRender runs the writer on one task's program, under the upload's
 // program and routine names, and returns what it wrote (the XML). why is the
 // reason it wrote nothing, "" when it did.
-func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff.Piece, string) {
+//
+// An incomplete library block nothing in this render names is left out of
+// it (logixDiffLibs) and named in refuse, so the diff judges the rest; the
+// writer itself still refuses any incomplete library, so write, deploy and
+// serve never see this.
+func logixRender(p *logixProject, program, routine string, up *l5x.File, refuse map[string]string) ([]diff.Piece, string) {
 	t := p.target
 	major, minor, _ := strings.Cut(t.Revision, ".")
 	wopts := writer.Options{
 		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, refuse),
 		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
 		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware,
 		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
@@ -278,6 +284,78 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File) ([]diff
 	return []diff.Piece{{XML: raw}}, why
 }
 
+// libDeclRe finds what a library source declares: its blocks and functions
+// by name, and TYPE blocks (whose names it does not read).
+var libDeclRe = regexp.MustCompile(`(?mi)^\s*(FUNCTION_BLOCK|FUNCTION|PROGRAM|TYPE)\b[ \t]*([A-Za-z_][A-Za-z0-9_]*)?`)
+
+// logixDiffLibs is the libraries one diff render takes: all of them, less
+// each library an import left incomplete (writer.IncompleteImport) that
+// declares one block which nothing in the render names: not the routine,
+// not another library, not a tag's type. The writer emits an Add-On
+// Instruction only when it is used, so leaving such a block out changes
+// nothing else in the render. Each one left out is named in refuse as
+// "aoi <upload name>" with the import's reason, so the diff marks it
+// REFUSED, never NOT-CARRIED or CHANGED.
+//
+// Anything else stays in, and the writer refuses as it always does: an
+// incomplete block something names (a call, or a tag of its type, even in
+// a comment: the check errs toward refusing), a library declaring several
+// things or a TYPE, one whose block has no name. Only the diff calls this.
+func logixDiffLibs(src string, libs []string, tags map[string]string, up *l5x.File, refuse map[string]string) []string {
+	var kept []string
+	for i, lib := range libs {
+		e := writer.IncompleteImport(lib)
+		name := ""
+		if e != nil {
+			name = soleBlock(lib)
+		}
+		if name == "" || logixDiffNamed(name, i, src, libs, tags) {
+			kept = append(kept, lib)
+			continue
+		}
+		if up != nil && up.Controller != nil {
+			for _, a := range up.Controller.AOIs {
+				if strings.EqualFold(a.Name, name) {
+					name = a.Name
+				}
+			}
+		}
+		refuse["aoi "+name] = e.Error()
+	}
+	return kept
+}
+
+// soleBlock is the name of the one block or function lib declares, "" when
+// it declares a TYPE, several things or none.
+func soleBlock(lib string) string {
+	ms := libDeclRe.FindAllStringSubmatch(lib, -1)
+	if len(ms) != 1 || strings.EqualFold(ms[0][1], "TYPE") {
+		return ""
+	}
+	return ms[0][2]
+}
+
+// logixDiffNamed reports whether name (a library block, libs[self]) is
+// named, as a whole word in any case, by src, another library or a tag's
+// type.
+func logixDiffNamed(name string, self int, src string, libs []string, tags map[string]string) bool {
+	re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
+	if re.MatchString(src) {
+		return true
+	}
+	for i, l := range libs {
+		if i != self && re.MatchString(l) {
+			return true
+		}
+	}
+	for _, ty := range tags {
+		if re.MatchString(ty) {
+			return true
+		}
+	}
+	return false
+}
+
 // logixDiffRecorded renders a project whose Logix programs are made of
 // several program files (target.logix.programs): each routine under its
 // program's and its own Logix names, and the schedule (the task, the
@@ -310,7 +388,7 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 				why = err.Error()
 			} else {
 				side = side || p.target.Side.Enabled()
-				pieces, why = logixRender(p, rp.Name, rr.Name, uf)
+				pieces, why = logixRender(p, rp.Name, rr.Name, uf, opts.Refuse)
 			}
 			if why != "" {
 				opts.Refuse["routine "+rp.Name+"/"+rr.Name] = why
