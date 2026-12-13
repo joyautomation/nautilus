@@ -132,8 +132,13 @@ func TestFBDDispatcherIsTheTaskOrder(t *testing.T) {
 	if logic < 0 || ladder < 0 || ladder > logic {
 		t.Errorf("tasks should run Ladder then Logic, the dispatcher's order:\n%s", m)
 	}
-	if strings.Contains(m, "Line_Unused") {
+	if strings.Contains(m, "program: Line_Unused") {
 		t.Errorf("a routine the dispatcher never calls is in a task:\n%s", m)
+	}
+	// The record says it is the program's routine all the same, and that
+	// the main routine never calls it (target.logix.programs).
+	if !strings.Contains(m, `- { name: Unused, file: "Line_Unused.fbd", unscheduled: true }`) {
+		t.Errorf("the record should list the uncalled routine as unscheduled:\n%s", m)
 	}
 	if _, ok := p.Files["Line_Unused.fbd"]; !ok {
 		t.Errorf("the uncalled routine should still be imported")

@@ -179,6 +179,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	w := &stWriter{lw: lw}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines
+	lw.programTagsBack()
 	lw.side()
 	return lw, nil
 }

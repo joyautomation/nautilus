@@ -324,10 +324,43 @@ var blockInstr = map[string]bool{"TON": true, "TOF": true, "RTO": true, "CTU": t
 type progFile struct {
 	File, Program, Routine string
 	Unscheduled            bool
+	// At is the routine's JSR on a dispatcher's sheet.
+	At *jsrAt
+}
+
+type jsrAt struct{ Sheet, X, Y int }
+
+// progRecord is what target.logix.programs says about one Logix program:
+// its main routine, a dispatcher's sheets, its routines' files, and the
+// program tags its files declare (VAR) themselves.
+type progRecord struct {
+	Name, Main string
+	// Split: the program became more than one nautilus program, or its
+	// main routine is a dispatcher with no file.
+	Split      bool
+	Dispatcher *dispatchSheets
+	Files      []progFile
+	// Vars are the program tags a file declares as VAR (a block instance),
+	// lower-cased: the tag file does not declare them again.
+	Vars map[string]bool
+}
+
+type dispatchSheets struct {
+	Sheets            int
+	Descriptions      map[int]string
+	Size, Orientation string
+	TextBoxes         []dispatchText
+}
+
+// dispatchText is a text box on a dispatcher's sheet.
+type dispatchText struct {
+	Sheet, X, Y int
+	Text        string
 }
 
 // importProgram emits one POU per routine and returns their files.
-func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile {
+func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile, *progRecord) {
+	rec := &progRecord{Name: prog.Name, Main: prog.MainRoutineName, Vars: map[string]bool{}}
 	local := map[string]*l5x.Tag{}
 	for _, t := range prog.Tags {
 		local[strings.ToLower(t.Name)] = t
@@ -337,10 +370,23 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile 
 	// not logic of its own: its calls are the program's order (the
 	// manifest's task list), and a routine it never calls is in no task.
 	var order []string
+	var at map[string]*jsrAt
 	for _, r := range prog.Routines {
 		if r.Type == "FBD" && strings.EqualFold(r.Name, prog.MainRoutineName) {
 			if body, err := l5x.ParseFBD(r); err == nil && isDispatcher(body, prog.Routines) {
 				order = dispatchOrder(body)
+				rec.Dispatcher = &dispatchSheets{Sheets: len(body.Sheets), Descriptions: map[int]string{}, Size: body.SheetSize, Orientation: body.SheetOrientation}
+				for _, sh := range body.Sheets {
+					if sh.Description != "" {
+						rec.Dispatcher.Descriptions[sh.Number] = sh.Description
+					}
+					for _, el := range sh.Elements {
+						if el.Kind == "TextBox" {
+							rec.Dispatcher.TextBoxes = append(rec.Dispatcher.TextBoxes, dispatchText{sh.Number, el.X, el.Y, strings.TrimSpace(el.Text)})
+						}
+					}
+				}
+				at = dispatchPlaces(body)
 				im.proj.RoutineResults = append(im.proj.RoutineResults, RoutineResult{
 					Program: prog.Name, Routine: r.Name, Language: "fbd", Complete: true,
 					Reasons: []string{"dispatcher: its JSRs are the task's program order; no file of its own"},
@@ -399,6 +445,17 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile 
 			file, lang = im.fileName(name, ".st"), "st"
 			im.proj.Files[file] = p.stSource(r.Text)
 		case "FBD":
+			// A block's backing tag is the file's own (a named wire, or an
+			// instance it declares), so the tag file does not declare it.
+			if body, err := l5x.ParseFBD(r); err == nil {
+				for _, sh := range body.Sheets {
+					for _, el := range sh.Elements {
+						if (el.Kind == "Block" || el.Kind == "AddOnInstruction") && el.Operand != "" {
+							rec.Vars[strings.ToLower(l5x.Ident(el.Operand))] = true
+						}
+					}
+				}
+			}
 			fl := im.lowerFBD(sc, r, p)
 			file, lang = im.fileName(name, ".fbd"), "fbd"
 			im.proj.Files[file] = im.fbdSource(p, fl)
@@ -411,7 +468,12 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile 
 				reasons = []string{fmt.Sprintf("%d of %d rungs carried", p.imported, p.total)}
 			}
 		}
-		pf := progFile{File: file, Program: prog.Name, Routine: r.Name}
+		for _, d := range p.decls {
+			if d.Section == "VAR" {
+				rec.Vars[strings.ToLower(d.Name)] = true
+			}
+		}
+		pf := progFile{File: file, Program: prog.Name, Routine: r.Name, At: at[strings.ToLower(r.Name)]}
 		if order != nil && !calls(order, r.Name) {
 			pf.Unscheduled = true
 			im.proj.note(prog.Name+"/"+r.Name, -1, "unscheduled", "the main routine never calls it: imported, in no task")
@@ -424,7 +486,23 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) []progFile 
 	if multi {
 		im.proj.note(prog.Name, -1, "promoted", fmt.Sprintf("%d routines: the program's tags become controller tags named %s_<Tag>, one PROGRAM per routine", len(logic), l5x.Ident(prog.Name)))
 	}
-	return files
+	rec.Split = multi || order != nil
+	rec.Files = files
+	return files, rec
+}
+
+// dispatchPlaces is where a dispatcher draws each routine's JSR, by
+// lower-cased routine name.
+func dispatchPlaces(body *l5x.FBDBody) map[string]*jsrAt {
+	out := map[string]*jsrAt{}
+	for _, sh := range body.Sheets {
+		for _, el := range sh.Elements {
+			if el.Kind == "JSR" {
+				out[strings.ToLower(el.Routine)] = &jsrAt{Sheet: sh.Number, X: el.X, Y: el.Y}
+			}
+		}
+	}
+	return out
 }
 
 // byDispatch orders a program's routines as its dispatcher calls them;
@@ -564,9 +642,67 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 // is refused (a program tag: the program's other routines; a controller
 // tag: every routine).
 func (im *importer) sharedInstance(sc *scope, f *found) bool {
+	if shared, global := im.sharedBlock(sc, f); shared {
+		return !global
+	}
 	if sc == nil || sc.routine == nil || f == nil || f.tag == nil || im.aois[strings.ToLower(f.dtype)] == nil {
 		return false
 	}
+	return im.namedElsewhere(sc, f)
+}
+
+// sharedBlock reports a split program's own TIMER, COUNTER or MESSAGE that
+// routines other than this one also name. global is set for a timer only
+// TON instructions run (on any routine): it goes in the tag file as the
+// program's tag, a global TON (role: state, its PRE its PT), and each file
+// names it <Program>_<Tag> in its VAR_EXTERNAL, so every routine has the
+// one instance, as in Logix. Any other is refused by name.
+func (im *importer) sharedBlock(sc *scope, f *found) (shared, global bool) {
+	if sc == nil || sc.routine == nil || sc.promoted == "" || f == nil || f.tag == nil || f.tag.Scope == "" || !f.ext {
+		return false, false
+	}
+	up := strings.ToUpper(f.dtype)
+	if up != "TIMER" && up != "COUNTER" && up != "MESSAGE" {
+		return false, false
+	}
+	if !im.namedElsewhere(sc, f) {
+		return false, false
+	}
+	if up != "TIMER" || f.dims != "" {
+		return true, false
+	}
+	for _, p := range im.file.Controller.Programs {
+		if !strings.EqualFold(p.Name, f.tag.Scope) {
+			continue
+		}
+		for _, r := range p.Routines {
+			for _, rg := range r.Rungs {
+				terms, err := l5x.ParseRung(rg.Text)
+				if err != nil {
+					return true, false
+				}
+				ok := true
+				walkTerms(terms, func(in *l5x.Instr) {
+					m := strings.ToUpper(in.Mnemonic)
+					if blockInstr[m] && m != "TON" && len(in.Args) > 0 && strings.EqualFold(baseOf(strings.TrimSpace(in.Args[0])), f.tag.Name) {
+						ok = false
+					}
+					if m == "RES" && len(in.Args) > 0 && strings.EqualFold(baseOf(strings.TrimSpace(in.Args[0])), f.tag.Name) {
+						ok = false // a RES makes it a TONR
+					}
+				})
+				if !ok {
+					return true, false
+				}
+			}
+		}
+	}
+	return true, true
+}
+
+// namedElsewhere reports a tag another routine of its program (or, for a
+// controller tag, any routine) names.
+func (im *importer) namedElsewhere(sc *scope, f *found) bool {
 	re := regexp.MustCompile(`(^|[^a-z0-9_.])` + regexp.QuoteMeta(strings.ToLower(f.tag.Name)) + `($|[^a-z0-9_])`)
 	for _, p := range im.file.Controller.Programs {
 		if f.tag.Scope != "" && !strings.EqualFold(p.Name, f.tag.Scope) {
@@ -583,7 +719,16 @@ func (im *importer) sharedInstance(sc *scope, f *found) bool {
 
 // sharedRefusal is the refusal for an operand naming a shared instance.
 func sharedRefusal(f *found) *refusal {
-	return refuse("shared-instance", "%s is an Add-On Instruction instance other routines also use; a nautilus instance belongs to one program, so this routine would run its own copy", f.tag.Name)
+	what := "an Add-On Instruction instance"
+	switch strings.ToUpper(f.dtype) {
+	case "TIMER":
+		what = "a timer other than a plain TON"
+	case "COUNTER":
+		what = "a counter"
+	case "MESSAGE":
+		what = "a MSG instance"
+	}
+	return refuse("shared-instance", "%s is %s other routines also use; a nautilus instance belongs to one program, so this routine would run its own copy", f.tag.Name, what)
 }
 
 // typeMissing says why a type has no nautilus declaration: a
@@ -816,12 +961,23 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			return true
 		}
 		d := decl{Name: l5x.Ident(f.tag.Name), Type: m.block, Section: "VAR", Comment: firstLine(f.tag.Description)}
-		if f.ext && sc.ctrl != nil {
+		if im.promotedLocal(f) {
+			f.name = d.Name
+		} else if f.ext && sc.ctrl != nil {
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
 		d.Pragma = localPragma(sc, f)
 		p.declare(d)
+		return true
+	}
+	if _, global := im.sharedBlock(sc, f); global {
+		// A timer the program's routines share: the program's tag in the
+		// tag file (a global TON), named <Program>_<Tag> here.
+		if blockType != "" && blockType != "TON" {
+			return false
+		}
+		p.declare(decl{Name: f.name, Type: "TON", Section: "VAR_EXTERNAL"})
 		return true
 	}
 	if up == "TIMER" || up == "COUNTER" {
@@ -831,6 +987,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			if up == "COUNTER" {
 				typ = "CTU"
 			}
+		}
+		if im.promotedLocal(f) {
+			f.name = l5x.Ident(f.tag.Name) // the file's own instance, as declared below
 		}
 		k := strings.ToLower("VAR:" + l5x.Ident(f.tag.Name))
 		if d, ok := p.declIdx[k]; ok {
@@ -856,7 +1015,7 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 			typ = fmt.Sprintf("ARRAY [0..%d] OF %s", n-1, typ)
 		}
 		d := decl{Name: l5x.Ident(f.tag.Name), Type: typ, Section: "VAR", Comment: firstLine(f.tag.Description)}
-		if f.ext && sc.ctrl != nil {
+		if f.ext && sc.ctrl != nil && !im.promotedLocal(f) {
 			d.Comment = strings.TrimSpace(movedComment + d.Comment)
 			im.movedInstance(f)
 		}
@@ -874,12 +1033,17 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		if f.dims != "" {
 			return false
 		}
-		if f.ext && sc.ctrl != nil {
-			d.Comment = strings.TrimSpace(movedComment + d.Comment)
-			im.movedInstance(f)
-		}
-		if f.ext && f.tag != nil {
-			im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
+		if im.promotedLocal(f) {
+			d.Name = l5x.Ident(f.tag.Name)
+			f.name = d.Name
+		} else {
+			if f.ext && sc.ctrl != nil {
+				d.Comment = strings.TrimSpace(movedComment + d.Comment)
+				im.movedInstance(f)
+			}
+			if f.ext && f.tag != nil {
+				im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
+			}
 		}
 		// An FBD routine initializes its instances where it lowers the
 		// call (it knows which pins a wire feeds); the others from here.
@@ -975,6 +1139,15 @@ const movedComment = "controller-scoped in the export, and written back there (t
 // must not also carry it, or every program declaring it shadows a
 // project tag of the same name; the manifest lists it under
 // target.logix.controller-scoped instead.
+// promotedLocal reports a program tag that a split program's scope named
+// <Program>_<Tag> (scope.promoted), not a controller tag. A block instance
+// of it (a timer, a counter, a MSG, an Add-On Instruction instance) is the
+// file's own VAR under its own name, which the write-back gives back as
+// the program's tag; rungs name it so too.
+func (im *importer) promotedLocal(f *found) bool {
+	return f.ext && f.tag != nil && im.ctrl[strings.ToLower(f.tag.Name)] != f.tag
+}
+
 func (im *importer) movedInstance(f *found) {
 	if f.tag != nil && im.ctrl[strings.ToLower(f.tag.Name)] == f.tag {
 		im.moved[strings.ToLower(f.tag.Name)] = true

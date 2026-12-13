@@ -217,3 +217,25 @@ func TestLogixServePageMakesNoScanClaims(t *testing.T) {
 		t.Errorf("GET /: %d, gateway=%v, logic execute=%v", res.StatusCode, strings.Contains(page, "logix gateway"), strings.Contains(page, "logic execute"))
 	}
 }
+
+// An upload only reads, so a project directory of a recorded Logix program
+// (several tasks, target.logix.programs) still names the controller.
+func TestLogixUploadReadsARecordedProject(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	proj := importOf(t, splitUpload(t))
+	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
+		return strings.Replace(s, "    controller: Mini\n", "    controller: Mini\n    comm-path: 'AB_ETH-1\\192.0.2.10'\n", 1)
+	})
+	out := filepath.Join(t.TempDir(), "line.L5X")
+	e, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "-o", out, proj})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, e)
+	}
+	if got := f.uploadToNew["commPath"]; got != `AB_ETH-1\192.0.2.10` {
+		t.Errorf("uploaded from %v", got)
+	}
+}

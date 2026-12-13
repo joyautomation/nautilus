@@ -85,11 +85,21 @@ type fbdTag struct {
 	// manifest init:) states, member by member: the stored settings an
 	// online edit cannot change (WriteFBDOnline).
 	set []fbdSetting
+	// own is set for a program tag the project marks (Options.ProgramTags).
+	own *fbdOwn
 }
 
 // fbdSetting is one stored setting the source states: the backing tag's
 // or Add-On Instruction parameter's member, the name the source gives it,
 // and its value in the Decorated spelling.
+// fbdOwn is what the project says about a program tag the import named
+// <Program>_<Tag> (Options.ProgramTags): its description and Logix
+// attributes (progtags.go).
+type fbdOwn struct {
+	desc  string
+	attrs TagAttrs
+}
+
 type fbdSetting struct {
 	member, pin, value string
 	time               bool // the source's value is a TIME (milliseconds in the data)
@@ -351,6 +361,8 @@ func (w *fbdWriter) page(net int) *fbdPage {
 // declare makes the context tags: the header's variables, each
 // instance's backing tag with its initializer as Data.
 func (w *fbdWriter) declare() {
+	var owneds []*ownTag
+	defer func() { w.ownedDeclared(owneds) }()
 	controller := map[string]bool{}
 	for _, n := range w.opts.ControllerScoped {
 		controller[strings.ToLower(n)] = true
@@ -380,9 +392,16 @@ func (w *fbdWriter) declare() {
 				}
 			}
 		}
+		var owned *ownTag
 		switch strings.ToUpper(v.Section) {
 		case "VAR_EXTERNAL":
 			scope = ""
+			var refused bool
+			if owned, refused = w.projectProgramTag(v); refused {
+				continue
+			} else if owned != nil {
+				scope = w.opts.Program
+			}
 		case "VAR":
 			if controller[strings.ToLower(v.Name)] {
 				scope = ""
@@ -401,6 +420,10 @@ func (w *fbdWriter) declare() {
 			continue
 		}
 		init := strings.TrimSpace(v.Init)
+		if owned != nil {
+			init = owned.init
+			owneds = append(owneds, owned)
+		}
 		if m := arrayRe.FindStringSubmatch(strings.TrimSpace(v.Type)); m != nil {
 			w.declareArray(v, m, scope, init)
 			continue
@@ -1692,6 +1715,7 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 		if t.value != "" {
 			radix := rdx
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Radix="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), radix, cst, ext)
+			ownDesc(wr, t)
 			wr(`<Data Format="Decorated">`)
 			wr(`<DataValue DataType="%s" Radix="%s" Value="%s"/>`, attr(t.dataType), radix, attr(spellInRadix(t.dataType, radix, t.value)))
 			wr(`</Data>`)
@@ -1703,11 +1727,18 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			if scalarTypes[strings.ToUpper(t.dataType)] != "" {
 				radix = fmt.Sprintf(` Radix="%s"`, rdx)
 			}
+			if t.own != nil && t.own.desc != "" {
+				wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), t.dim, radix, cst, ext)
+				ownDesc(wr, t)
+				wr(`</Tag>`)
+				continue
+			}
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Dimensions="%d"%s Constant="%t" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), t.dim, radix, cst, ext)
 			continue
 		}
 		if t.aoi != nil {
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
+			ownDesc(wr, t)
 			wr(`<Data Format="Decorated">`)
 			writeAOIStructure(wr, t.dataType, t.aoi)
 			wr(`</Data>`)
@@ -1715,10 +1746,17 @@ func (w *fbdWriter) emitTags(b *strings.Builder, scope string, online bool) {
 			continue
 		}
 		if t.data == nil {
+			if t.own != nil && t.own.desc != "" {
+				wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
+				ownDesc(wr, t)
+				wr(`</Tag>`)
+				continue
+			}
 			wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s"/>`, attr(t.name), attr(t.dataType), cst, ext)
 			continue
 		}
 		wr(`<Tag Name="%s" TagType="Base" DataType="%s" Constant="%t" ExternalAccess="%s">`, attr(t.name), attr(t.dataType), cst, ext)
+		ownDesc(wr, t)
 		if l5k, full, ok := fbdTimerData(t.dataType, t.data); ok {
 			// Studio ignores an FBD_TIMER's Decorated data without its
 			// hidden members, and a new timer starts with PRE 0 (measured
@@ -1888,6 +1926,12 @@ func (w *fbdWriter) presetScope() constScope {
 // default otherwise.
 func (w *fbdWriter) tagAttrs(t *fbdTag) (ext, radix string, constant bool) {
 	ext = "Read/Write"
+	if t.own != nil {
+		if t.own.attrs.ExternalAccess != "" {
+			ext = attr(t.own.attrs.ExternalAccess)
+		}
+		return ext, attr(t.own.attrs.Radix), t.own.attrs.Constant
+	}
 	if t.scope != "" {
 		if pf, ok := w.progAttrs[strings.ToLower(t.name)]; ok {
 			if pf.ExternalAccess != "" {

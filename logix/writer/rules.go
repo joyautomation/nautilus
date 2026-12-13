@@ -102,6 +102,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleOperand, "a compare operand must be a reference, a literal, or an expression Logix can spell (CMP)"},
 	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) must be its rung's only coil"},
 	{ruleCoilPosition, "coils must sit at the rung's right end (a coil ahead of a block is not nautilus LD)"},
+	{ruleProgramTag, "a routine of one Logix program names only that program's tags and the controller's (a tag's logix: { program: P }); a program's tag is not declared twice"},
 	{ruleMember, "member access is only into timer, counter and user-block instances and declared STRUCT types"},
 	{ruleST, "ST: RETURN, CONTINUE, MIN/MAX/LIMIT/SEL/MUX, ATAN2 and user calls have no Logix form; strings only as CONCAT, DINT_TO_STRING, STRING_TO_DINT/INT/REAL as the whole right-hand side, LEN and compares (#1842)"},
 	{StringUnmeasuredRule, "a warning: a string instruction's behaviour at an edge (text that is not a number, a result longer than the destination) is not measured on a controller (#1842)"},

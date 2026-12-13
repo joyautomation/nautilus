@@ -61,10 +61,75 @@ A routine whose `Type` does not match its body, one with pending online
 edits, and source-protected code are `REFUSED`: the file cannot say what
 is running.
 
+## A program with several routines
+
+`naut logix import` makes one nautilus program file per routine. When a
+Logix program has more than one routine, or a main routine that only calls
+the others, the manifest records which files make up which Logix program,
+under `target.logix.programs`:
+
+```yaml
+target:
+  logix:
+    task: MainTask
+    continuous: true
+    programs:
+      - name: Line
+        main: MainRoutine
+        dispatcher: { sheets: 2, sheet-descriptions: [{ sheet: 1, text: "Calls each routine" }] }
+        routines:
+          - { name: Ladder, file: "Line_Ladder.ld", at: { sheet: 1, x: 80, y: 40 } }
+          - { name: Calc, file: "Line_Calc.st", at: { sheet: 1, x: 300, y: 40 } }
+          - { name: Manual, file: "Line_Manual.ld", unscheduled: true }
+```
+
+- The routines run in the order of the manifest's `tasks:` list. Moving a
+  task entry reorders the calls, and the diff reports the main routine as
+  `CHANGED`.
+- `dispatcher:` says the main routine only calls the others, one JSR each
+  (an FBD sheet of JSRs). It has no file. The diff draws it again from the
+  record: the same sheets, page setup, descriptions, text boxes
+  (`text-boxes: [{ sheet, x, y, text }]`) and places, with the calls in
+  task order. A drawing that differs (another sheet count or size, a call
+  drawn elsewhere) is `EQUIVALENT-TEXT`, naming what moved: it changes no
+  behaviour.
+- A routine the main routine never calls has a file and no task. The
+  record marks it `unscheduled: true`. `naut check` reports a file that is
+  in no task and not marked, a task file the record does not list, a
+  recorded file that is missing, and a `<Program>_…` file the record no
+  longer lists.
+- The program's own tags are tags of the project named `<Program>_<Tag>`,
+  marked `logix: { program: <Program> }` in the tag file. They are compared
+  as the program's tags, under their own names, with the value,
+  description and attributes the tag file gives them (never the upload's).
+  A `<Program>_<Tag>` name the project neither marks nor has as a tag is
+  refused by name. Two routines of one program that declare the same `VAR`
+  are refused by name.
+- A timer that several routines share, run by TON alone, is one program tag
+  too (`role: state, type: TON, init: { PT: … }`), named `<Program>_<Tag>`
+  in each file. Any other shared block (a TONR, a counter, a MSG, an
+  Add-On Instruction instance) is refused by name.
+
+With the record, the diff compares the task, the program's main routine
+and its other attributes, every routine and every tag. An item that no
+render carries because a routine was refused is `REFUSED` with that
+cause, not `CHANGED`. An FBD routine renders without the data types and
+Add-On Instructions it uses, so those are `REFUSED` with that cause too.
+Unwired JSRs run sheet by sheet, each sheet left to right by X and, at one
+X, top to bottom by Y (measured on an emulator, once per case), so their
+order is compared. Two at the same X and Y on one sheet are `REFUSED`:
+which one runs first has not been measured.
+
+`naut logix write`, `deploy` and `serve` refuse a project with a
+`programs:` record for now, and `naut logix write` refuses one of its
+routine files: written as one routine's program, it would lose its main
+routine and its other routines. `naut logix upload` only reads, so it
+takes the project.
+
 ## Projects with more than one task
 
-The Logix target writes one task. A project with several tasks cannot be
-written as one program, so the diff does not give up on it. It renders
+A project with several tasks and no `programs:` record cannot be written as
+one program, so the diff does not give up on it. It renders
 each task's program file on its own and compares every routine, tag, data
 type and Add-On Instruction that the renders carry:
 

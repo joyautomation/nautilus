@@ -71,6 +71,14 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}
+		if r.Part == PartProgram && f.Controller != nil {
+			if o.stubs == nil {
+				o.stubs = map[string]bool{}
+			}
+			for _, tg := range f.Controller.Tags {
+				o.stubs[fold(tg.Name)] = true
+			}
+		}
 		files = append(files, f)
 		raws = append(raws, ri.only(r.Part))
 		parts = append(parts, r.Part)
@@ -101,6 +109,12 @@ const (
 	// PartRoutine is a routine partial: only its routines count (its tags
 	// are context stubs and its controller is a placeholder).
 	PartRoutine = "routine"
+	// PartSchedule is the schedule of a program made of several pieces
+	// (writer.WriteSchedule): its task, its programs' attributes and a
+	// generated main routine. With one, it is the only source of tasks and
+	// of the programs' own attributes (main routine, disabled); the other
+	// pieces give routines, tags and declarations.
+	PartSchedule = "schedule"
 )
 
 // mergeRenders is the union of the pieces by folded name, first piece
@@ -110,8 +124,28 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 	pr := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
 	var disagree []string
 	seenBad := map[string]bool{}
-	for i, f := range files {
+	// A schedule piece goes first, so the programs (and their canonical
+	// form) take its attributes: another piece's are a disagreement on a
+	// program, which is not reported (below).
+	scheduled := false
+	order := make([]int, 0, len(files))
+	for i := range files {
+		if parts[i] == PartSchedule {
+			scheduled = true
+			order = append(order, i)
+		}
+	}
+	for i := range files {
+		if parts[i] != PartSchedule {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		f := files[i]
 		for k, v := range raws[i].canon {
+			if scheduled && parts[i] != PartSchedule && strings.HasPrefix(k, "task ") {
+				continue // the schedule's to say: a routine's piece schedules itself alone
+			}
 			if old, ok := pr.canon[k]; ok && old != v && !seenBad[k] {
 				seenBad[k] = true
 				disagree = append(disagree, k)
@@ -129,7 +163,7 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 		}
 		c := f.Controller
 		o := out.Controller
-		if parts[i] == PartProgram || parts[i] == PartRoutine {
+		if parts[i] == PartProgram || parts[i] == PartRoutine || parts[i] == PartSchedule {
 			cc := *c
 			cc.Modules, cc.DataTypes, cc.Tags, cc.AOIs = nil, nil, nil, nil
 			c = &cc
@@ -137,6 +171,7 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 			cp := *c
 			cp.Modules, cp.DataTypes, cp.Tags, cp.AOIs, cp.Programs, cp.Tasks = nil, nil, nil, nil, nil, nil
 			cp.Programs = o.Programs // a program piece may have come first
+			cp.Tasks = o.Tasks       // and the schedule's task
 			*o = cp
 			out.Controller = o
 		}
@@ -145,7 +180,11 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 			cc.Programs = nil
 			c = &cc
 		}
-		if !partial && parts[i] != PartProgram && parts[i] != PartRoutine {
+		if scheduled {
+			if parts[i] == PartSchedule {
+				o.Tasks = append(o.Tasks, f.Controller.Tasks...)
+			}
+		} else if !partial && parts[i] != PartProgram && parts[i] != PartRoutine {
 			for _, t := range c.Tasks {
 				if !hasName(len(o.Tasks), func(j int) string { return o.Tasks[j].Name }, t.Name) {
 					o.Tasks = append(o.Tasks, t)
@@ -272,7 +311,11 @@ func (c *cmp) onlyUpload(kind, name string) {
 		c.items = append(c.items, Item{kind, name, Refused, []string{reasonOr(why)}})
 		return
 	}
-	if c.o.NotCarried != nil && c.o.Partial == "" {
+	if c.o.UnrenderedTypes != "" && (kind == "aoi" || kind == "udt" || kind == "tag" && c.o.stubs[fold(name)]) {
+		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.UnrenderedTypes}})
+		return
+	}
+	if c.o.NotCarried != nil && c.o.Partial == "" && c.o.Unrendered == "" {
 		if why := c.o.NotCarried(kind, name); why != "" {
 			c.items = append(c.items, Item{kind, name, NotCarried, []string{why}})
 			return
@@ -280,6 +323,10 @@ func (c *cmp) onlyUpload(kind, name string) {
 	}
 	if c.o.Partial != "" {
 		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.Partial}})
+		return
+	}
+	if c.o.Unrendered != "" {
+		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.Unrendered}})
 		return
 	}
 	c.items = append(c.items, Item{kind, name, Changed, []string{"in the upload, not in the project"}})
@@ -330,6 +377,10 @@ func (c *cmp) controller(u, p *l5x.Controller) {
 	}
 	if c.o.Partial != "" && p.Name == "" {
 		c.items = append(c.items, Item{"controller", u.Name, Refused, []string{c.o.Partial}})
+		return
+	}
+	if c.o.Unrendered != "" && p.Name == "" {
+		c.items = append(c.items, Item{"controller", u.Name, Refused, []string{c.o.Unrendered}})
 		return
 	}
 	a := &acc{}

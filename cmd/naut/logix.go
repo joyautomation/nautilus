@@ -728,6 +728,24 @@ func runLogixWrite(args []string) int {
 			fmt.Fprintf(os.Stderr, "naut logix write: the project in %s does not read: %v; fix the project (naut check), or write the program outside it\n", dir, err)
 			return 2
 		}
+		// One routine of a recorded Logix program (target.logix.programs):
+		// written alone, it would be a program of its own, its program's
+		// tags controller tags. Refused until the writer gives the program
+		// back whole. The path is made absolute first (projectDirOf's dir
+		// is), and a path that does not place under the project fails
+		// closed: refused, never written unchecked.
+		if m.Target != nil && m.Target.Logix != nil && len(m.Target.Logix.Programs) > 0 {
+			abs, aerr := filepath.Abs(path)
+			rel, rerr := filepath.Rel(dir, abs)
+			if aerr != nil || rerr != nil {
+				fmt.Fprintf(os.Stderr, "naut logix write: %s cannot be placed in the project in %s, which records its Logix programs (target.logix.programs); not written\n", path, dir)
+				return 2
+			}
+			if prog, rout := m.Target.Logix.ProgramOf(filepath.ToSlash(rel)); prog != nil {
+				fmt.Fprintf(os.Stderr, "naut logix write: %s is routine %s of Logix program %s (target.logix.programs in %s), which naut logix write does not give back yet: written alone it would be a program of its own (naut logix diff compares the project)\n", rel, rout.Name, prog.Name, project.ManifestName)
+				return 2
+			}
+		}
 		{
 			if opts.Tags, err = logixTagTypes(m); err != nil {
 				fmt.Fprintf(os.Stderr, "naut logix write: %s: %v\n", filepath.Join(dir, project.ManifestName), err)

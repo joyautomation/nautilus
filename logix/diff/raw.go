@@ -334,8 +334,11 @@ func (r *rawItems) only(part string) *rawItems {
 	for k, v := range r.canon {
 		kind, name, _ := strings.Cut(k, " ")
 		keep := inProgramPart(kind, name) == (part == PartProgram)
-		if part == PartRoutine {
+		switch part {
+		case PartRoutine:
 			keep = kind == "routine"
+		case PartSchedule:
+			keep = kind == "program" || kind == "task" || kind == "routine"
 		}
 		if keep {
 			out.canon[k] = v

@@ -1377,6 +1377,9 @@ func (rt *routine) ref(a string, blockType string) (string, *refusal) {
 				index = "[" + g.name + "]"
 			}
 		}
+		if rt.im.sharedInstance(rt.sc, f) {
+			return "", sharedRefusal(f)
+		}
 		if owner, ok := rt.sc.blockOwner[strings.ToLower(f.name)]; ok && blockType == "" && rt.sc.ctrl != nil {
 			if !strings.EqualFold(rt.sc.owner, rt.ownerProgram()+"/"+owner) {
 				return "", refuse("shared-block", "%s is run by routine %s; a block instance belongs to one nautilus program", f.name, owner)
