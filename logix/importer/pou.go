@@ -489,7 +489,7 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 		}
 		if !multi && order == nil && (lang == "ld" || lang == "st") {
 			rec.unused = func() {
-				if !im.declareUnused(sc, prog, p) {
+				if !im.declareUnused(sc, prog.Tags, p) {
 					return
 				}
 				if lang == "st" {
@@ -525,15 +525,16 @@ func (im *importer) importProgram(prog *l5x.Program, task *l5x.Task) ([]progFile
 	return files, rec
 }
 
-// declareUnused declares in p, the program's one file, each program tag
+// declareUnused declares in p, the program's one file (or a ladder Add-On
+// Instruction's FUNCTION_BLOCK, for its local tags), each tag of tags
 // no rung or statement names, in export order, as an operand naming it
 // would (type, initial value, description, Logix attributes): a
 // write-back must give the program every tag it had (#1877). One that
 // cannot be declared (an alias, a type nautilus lacks) is noted by name,
 // never left out without a word. It reports whether it declared any.
-func (im *importer) declareUnused(sc *scope, prog *l5x.Program, p *pou) bool {
+func (im *importer) declareUnused(sc *scope, tags []*l5x.Tag, p *pou) bool {
 	added := false
-	for _, t := range prog.Tags {
+	for _, t := range tags {
 		if sc.named[strings.ToLower(t.Name)] {
 			continue
 		}
@@ -544,7 +545,7 @@ func (im *importer) declareUnused(sc *scope, prog *l5x.Program, p *pou) bool {
 		if _, ok := p.declIdx[strings.ToLower("VAR:"+f.name)]; ok {
 			// Declared already: as itself, or as another tag whose name
 			// spells the same (Exit becomes Exit_, beside a tag Exit_).
-			for _, o := range prog.Tags {
+			for _, o := range tags {
 				if o != t && strings.EqualFold(l5x.Ident(o.Name), f.name) {
 					im.proj.note(sc.owner, -1, "tag", fmt.Sprintf("%s: no rung names it, and it is not carried: its nautilus name %s is %s's", t.Name, f.name, o.Name))
 					break
@@ -720,6 +721,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		return
 	}
 	im.lowerRoutine(sc, logic, p)
+	// A local tag no rung names is part of the instance's data all the
+	// same: declared, as a program's is (#1877).
+	im.declareUnused(sc, a.LocalTags, p)
 	p.markGap()
 	im.proj.Files["lib/"+im.fileName(p.name, ".ld")] = p.source(im.ldPragma())
 }

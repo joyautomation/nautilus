@@ -287,3 +287,22 @@ func TestMessagesWriteBack(t *testing.T) {
 		}
 	}
 }
+
+// A MESSAGE tag no MSG sends is not a READ or WRITE: it stays in the tag
+// file untyped, and the note says which message it is (here a CIP Generic,
+// which nautilus has no form for even when sent), by name.
+func TestUnsentMessageIsNotedByItsType(t *testing.T) {
+	doc := msgL5X([]string{"Run:BOOL"}, []string{"Sock|CIP Generic|x|y|2, 192.0.2.12|"}, "XIC(Run)OTE(Run);")
+	p := mustImport(t, doc)
+	want := "Sock (MESSAGE): a CIP Generic message no MSG sends, which nautilus has no form for, so the tag file documents it untyped and a write-back does not create it"
+	var found bool
+	for _, n := range p.Notes {
+		found = found || strings.Contains(n.String(), want)
+	}
+	if !found {
+		t.Errorf("want the note %q, got %v", want, p.Notes)
+	}
+	if tags := string(p.Files["tags/logix.yaml"]); !strings.Contains(tags, "- { name: Sock, role: input }\n") {
+		t.Errorf("Sock should stay in the tag file, untyped:\n%s", tags)
+	}
+}

@@ -700,6 +700,11 @@ func allZero(list []any) bool {
 // but the Logix target's v1 subset lacks is skipped by the writer.
 func (im *importer) notWritten(src *l5x.Tag, t tagfile.Tag) string {
 	if t.Type == "" && t.Init == nil {
+		if typ := src.MessageParam("MessageType"); strings.EqualFold(src.DataType, "MESSAGE") && typ != "" {
+			// A message no MSG sends: READ/WRITE carry only a CIP Data
+			// Table Read or Write, and only through the MSG that sends it.
+			return "a " + typ + " message no MSG sends, which nautilus has no form for, so the tag file documents it untyped and a write-back does not create it"
+		}
 		return "no nautilus type, so the tag file documents it untyped and a write-back does not create it"
 	}
 	dtype := src.DataType
