@@ -307,6 +307,11 @@ func TestDownloadConfirmedByFlags(t *testing.T) {
 		{"refused, named", "Program", "DemoLine", ByFlagsRefused, false, "target.logix.downloads is not allowed"},
 		{"refused, in Run", "Run", "DemoLine", ByFlagsRefused, true, "target.logix.downloads is not allowed"},
 		{"a value the gate does not know", "Program", "DemoLine", FlagDownloads(7), false, "target.logix.downloads is not allowed"},
+		// The editor's download to a target that does not allow it
+		// (#1795): naut logix serve refuses it first; this is the backstop,
+		// in the editor's words.
+		{"typed in the editor, not allowed", "Program", "DemoLine", TypedRefused, false, "refusing a download from the editor of DemoLine at "},
+		{"typed in the editor, not allowed, in Run", "Run", "DemoLine", TypedRefused, true, "target.logix.downloads is not allowed"},
 		// Fail closed: a caller that never says how its download was
 		// confirmed is refused, never read as typed.
 		{"the zero value: no confirmation source", "Program", "DemoLine", Unconfirmed, false, "does not say how it was confirmed"},

@@ -910,11 +910,26 @@ owner only. Create the directory as the user `naut run` runs as, or give
 both users access, so that a pipeline's first download does not lock out
 the controller's own journal.
 
-A download from the editor (`naut logix serve`), where you type the
-controller's name, does not read the setting. The opt-in guards against a
-download made by accident, not against one made on purpose: anyone who can
-reach a running `naut logix serve` can also script its plan-and-download
-requests (#1795).
+A download from the editor (`naut logix serve`) needs the same setting
+(#1795, new in v0.24). You still type the controller's name there, but
+anyone who can reach a running `naut logix serve` can script its
+plan-and-download requests, so a typed name proves no more than `--yes`
+does. Without `downloads: allowed`, the editor's plan says so before you
+type anything, and a download is refused with nothing sent:
+
+```text
+refusing a download from the editor of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0: target.logix.downloads is not allowed (the default is refused); nothing sent. To let the editor download to this controller, set target.logix.downloads: allowed in the project's nautilus.yaml; every other check still applies
+```
+
+The editor's **Put Controller in Run** button is refused the same way.
+As for a download confirmed by flags, the setting covers the controller
+behind the manifest's logixd only. When `target.logix.agent` is set, a
+`naut logix serve` started with an `--agent` or `$NAUTILUS_LOGIXD_URL`
+naming another logixd is refused too.
+It is stricter than `naut logix mode --yes run`, which needs no setting.
+Serve reads `nautilus.yaml` again for every request, so a change to the
+setting takes effect without restarting it. Online edits do not read the
+setting.
 
 A download from the editor still leaves the same pair of entries when the
 manifest sets `audit.path` (new in v0.24): without one it records nothing
@@ -935,6 +950,10 @@ after a verified download (`POST /api/logix/run`), leaves the `logix.mode`
 pair `naut logix mode` writes, with the same caller fields and source
 `ide`: `mode changed`, `refused` (still in its mode before) or `outcome
 unknown` (#1837, new in v0.24).
+
+**Breaking (#1795, v0.24):** a download from the editor, and its **Put
+Controller in Run** button, are refused until the project says
+`target.logix.downloads: allowed`.
 
 **Breaking (#1758):** a scripted `naut logix deploy --download --yes` or
 `naut logix download` that ran before is now refused until its project
@@ -1098,7 +1117,9 @@ palette:
   controller again. **nautilus: Download Program to
   Controller** does the same thing on a Logix server.
 - **nautilus: Download Project to Logix Controller** (in the title bar's
-  `…` menu). The same as `naut logix deploy --download`, plan first. A
+  `…` menu). The same as `naut logix deploy --download`, plan first, and
+  like it, it needs `target.logix.downloads: allowed` in
+  `nautilus.yaml` (see "Downloads confirmed by flags"). A
   modal says the download **stops the controller**, that tag values are
   kept (the rule above) and that it leaves the controller in Program
   mode; **Show the Plan…** builds the project and opens the plan (above)

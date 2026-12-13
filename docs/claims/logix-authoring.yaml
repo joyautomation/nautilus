@@ -1303,13 +1303,21 @@ claims:
       controller, goes to its comm path and logixd by default, and checks
       a target.logix.serial pin, refusing a serial it cannot read. naut
       check refuses any other value. A download whose caller does not say
-      how it was confirmed is refused. A download from the editor, where
-      the person types the name, does not read the setting.
+      how it was confirmed is refused. A download from the editor (naut
+      logix serve) and its Run button need the same setting, read again
+      for each request: without it, or through another logixd than
+      target.logix.agent when the manifest sets one, they are refused,
+      nothing sent, a 409 naming the setting, with a refusal in the
+      journal when audit.path is set, and the editor's plan says the
+      download would be refused.
     source: "#downloads-confirmed-by-flags"
     tests:
       - go ./logix/deploy TestDownloadConfirmedByFlags
       - go ./logix/deploy TestFBDDownloadConfirmedByFlags
       - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
+      - go ./cmd/naut TestLogixServeEditorWritesNeedDownloadsAllowed
+      - go ./cmd/naut TestServeDownloadOptionsCarryTheGate
+      - go ./logix/facade TestEditorDownloadsRefusalIsAConflict
       - go ./cmd/naut TestLogixDeployFlagDownloadGate
       - go ./cmd/naut TestLogixDownloadNeedsTheProjectsOptIn
       - go ./cmd/naut TestCheckLogixDownloadsValue
