@@ -184,6 +184,14 @@ func emit(lw *lowered, o Options) []byte {
 		w(`<EthernetPort Port="%d" Label="%s" PortEnabled="true"/>`, i+1, label)
 	}
 	w(`</EthernetPorts>`)
+	// The hardware configuration's own, as the file has it; else Logix
+	// Designer's default for the family.
+	switch {
+	case o.Hardware != nil && strings.TrimSpace(o.Hardware.EthernetNetwork) != "":
+		w("%s", strings.ReplaceAll(strings.TrimSpace(o.Hardware.EthernetNetwork), "\r\n", "\n"))
+	case fam.EthernetNetwork:
+		w(ethernetNetwork)
+	}
 	w(`</Controller>`)
 	w(`</RSLogix5000Content>`)
 	return []byte(b.String())
