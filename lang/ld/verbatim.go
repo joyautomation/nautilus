@@ -47,12 +47,20 @@ func IsVerbatim(comment string) bool {
 	return ok && vendor == "logix" && (rest == "" || unicode.IsSpace(rune(rest[0])))
 }
 
-// looksVerbatimRe is anything that reads as an attempt at the pragma:
-// `@logix verbatim`, `@ logix verbatim`, `@logix-verbatim`, `@siemens
-// verbatim`, anywhere in the comment. A rung header comment that matches
-// it and is not the pragma is refused (ld.go), never taken for a comment
-// on an empty rung, which every writer would write as an empty rung.
-var looksVerbatimRe = regexp.MustCompile(`(?i)@\s*[a-z0-9_]*[\s\-_.:]*verbatim`)
+// looksVerbatimRe is anything that reads as an attempt at the pragma: an
+// @ and, after it, the word verbatim (`@logix-verbatim`, `@logix/verbatim`,
+// `@ logix verbatim`, `@siemens verbatim`, `kept: @logix verbatim`). A
+// rung header comment that matches it and is not the pragma is refused
+// (ld.go), never taken for a comment on an empty rung, which every writer
+// would write as an empty rung. A header comment that only mentions the
+// rule (`see @allow logix/verbatim-rung`) is refused too: the price of
+// failing closed.
+var looksVerbatimRe = regexp.MustCompile(`(?is)@.*verbatim`)
+
+// textKeyRe is a `text:` key, the verbatim pragma's own. An empty rung
+// whose header comment has one is a pragma with a typo (`logix verbatim
+// text: …` without the @, `@logix verbatm text: …`), refused (ld.go).
+var textKeyRe = regexp.MustCompile(`(?i)\btext\s*:`)
 
 // verbatimHead splits `@logix verbatim …` into the vendor and what follows
 // the word verbatim.
@@ -280,7 +288,7 @@ func constantNames(src string) map[string]bool {
 // A verbatim pragma that does not parse is left as it is, for Transpile to
 // refuse with its reason. changed says whether any rung was rewritten.
 func AnalysisSource(src string) (out string, changed bool) {
-	if !strings.Contains(src, "verbatim") {
+	if !strings.Contains(strings.ToLower(src), "verbatim") {
 		return src, false
 	}
 	lines := strings.Split(src, "\n")

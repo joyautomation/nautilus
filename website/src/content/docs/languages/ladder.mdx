@@ -141,6 +141,10 @@ RUNG keep (* @logix verbatim text: 'COP(Src[0],Dst[0],10);', operands: 'Src, Dst
 Each value is a `'…'` string with the usual `$` escapes; a star next to a
 parenthesis is written `$2A` and an `@` is written `$40`, so the text can
 never close the comment it sits in. `operands` lists the names the text uses.
+A rung header comment that looks like the pragma but is not it is an error,
+never a comment on an empty rung: any `@` followed later by `verbatim`
+(`@logix/verbatim`, `@logix-verbatim`), or a `text:` key on a rung with no
+elements (`logix verbatim text: …` without the `@`).
 nautilus cannot run a verbatim rung, and every other target refuses it
 (`ld/verbatim-rung`). Only the Logix writer is to send it back unchanged; for
 now it refuses it too (`logix/verbatim-rung`). The structure

@@ -88,20 +88,20 @@ func Scan(src string) ([]Found, []Error) {
 	var errs []Error
 	for _, c := range cs {
 		t := strings.TrimSpace(c.text)
-		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && t[6] != ' ' && t[6] != '\t' && t[6] != '\n' && t[6] != '\r') {
-			continue
-		}
-		body := strings.TrimSpace(t[len("@logix"):])
 		// A rung kept as Logix text is read in a RUNG header's comment,
 		// and only there (lang/ld): anywhere else nothing reads it.
-		// lang/ld's recogniser, so a spelling is the pragma in both or
-		// in neither.
+		// lang/ld's recogniser, before anything else here, so a spelling
+		// (any case, any whitespace) is the pragma in both or in neither.
 		if ld.IsVerbatim(t) {
 			if c.line > len(lines) || !rungHeadRe.MatchString(prefixCols(lines[c.line-1], c.col-1)) {
 				errs = append(errs, Error{c.line, c.col, "@logix verbatim is read only as a rung's header comment (RUNG name (* @logix verbatim … *)), the first thing after the rung's name; here nothing reads it"})
 			}
 			continue
 		}
+		if !strings.HasPrefix(t, "@logix") || (len(t) > 6 && t[6] != ' ' && t[6] != '\t' && t[6] != '\n' && t[6] != '\r') {
+			continue
+		}
+		body := strings.TrimSpace(t[len("@logix"):])
 		if !isAttrPragma(body) {
 			continue // @logix STRING 20, COPRANGE, MSG.Flags: the importer's other markers
 		}

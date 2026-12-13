@@ -360,6 +360,20 @@ func TestVerbatimNearMissRefused(t *testing.T) {
 		"@logix-verbatim text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
 		"@siemens verbatim text: 'X;', reason: 'kept'",
 		"@LOGIX VERBATIMtext: 'X;', reason: 'kept'",
+		// any separator between the words (the rule id is logix/verbatim-rung)
+		"@logix/verbatim text: 'X;', reason: 'kept'",
+		"@logix,verbatim text: 'X;', reason: 'kept'",
+		"@logix=verbatim text: 'X;', reason: 'kept'",
+		"@logix+verbatim text: 'X;', reason: 'kept'",
+		"@logix; verbatim text: 'X;', reason: 'kept'",
+		"@logix\\verbatim text: 'X;', reason: 'kept'",
+		"@logix (verbatim) text: 'X;', reason: 'kept'",
+		"@logix 'verbatim' text: 'X;', reason: 'kept'",
+		"@logix\nkept\nverbatim",
+		// a pragma with a typo: the @ dropped, the word misspelled
+		"logix verbatim text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
+		"@logix verbatm text: 'COP(Src[0],Src[1],1);', reason: 'kept'",
+		"TEXT : 'COP(Src[0],Src[1],1);'",
 	} {
 		src := verbatimHeaderSrc(c)
 		if _, err := Graph(src); err == nil || !strings.Contains(err.Error(), "reads like a verbatim pragma but is not one") {
@@ -369,9 +383,28 @@ func TestVerbatimNearMissRefused(t *testing.T) {
 			t.Errorf("%q: transpile %v, want the near miss refused", c, err)
 		}
 	}
-	// A comment that only talks about the pragma is a comment.
-	if _, err := Graph(verbatimHeaderSrc("kept as logix verbatim text by the import")); err != nil {
-		t.Errorf("a plain comment: %v", err)
+	// A comment that only talks about the pragma is a comment, and so is a
+	// text: key on a rung with elements of its own.
+	for _, src := range []string{
+		verbatimHeaderSrc("kept as logix verbatim text by the import"),
+		verbatimHeaderSrc("the context: no key here"),
+		"PROGRAM p\nVAR_EXTERNAL A : BOOL; B : BOOL; END_VAR\nLD\n  RUNG r0 (* text: the operator's start *)\n    A ( B )\nEND_LD\nEND_PROGRAM\n",
+	} {
+		if _, err := Graph(src); err != nil {
+			t.Errorf("a plain comment: %v\n%s", err, src)
+		}
+	}
+}
+
+// AnalysisSource finds the pragma in any case, as the graph does, so an
+// upper-case pragma gets the same analysis as a lower-case one.
+func TestAnalysisSourceAnyCase(t *testing.T) {
+	src := verbatimHeaderSrc("@LOGIX VERBATIM text: 'COP(Src[0],Src[1],1);', operands: 'Src', reason: 'kept'")
+	if _, err := Graph(src); err != nil {
+		t.Fatalf("graph: %v", err)
+	}
+	if out, changed := AnalysisSource(src); !changed || !strings.Contains(out, "Src := Src") {
+		t.Errorf("AnalysisSource left the upper-case pragma alone:\n%s", out)
 	}
 }
 

@@ -361,7 +361,15 @@ func (r *rungParse) verbatim() (Verbatim, bool, error) {
 			// pragma after other text) would be an empty rung, which
 			// every writer writes as one: refused, never carried so.
 			return v, true, fmt.Errorf("ld: line %d: rung %s: its header comment reads like a verbatim pragma but is not one: "+
-				"the pragma is the whole comment and starts `@logix verbatim`; a comment that only mentions it can drop the @", r.line, r.name)
+				"the pragma is the whole comment, `@logix verbatim text: '…', reason: '…'`; "+
+				"a rung header comment that is not the pragma names no @…verbatim", r.line, r.name)
+		}
+		if strings.TrimSpace(r.text) == "" && textKeyRe.MatchString(r.rawComment) {
+			// A pragma with a typo (the @ dropped, `verbatm`) would be
+			// an empty rung too.
+			return v, true, fmt.Errorf("ld: line %d: rung %s has no elements and its header comment has a text: key, "+
+				"so it reads like a verbatim pragma but is not one: the pragma is the whole comment, "+
+				"`@logix verbatim text: '…', reason: '…'`", r.line, r.name)
 		}
 		return v, false, nil
 	}
