@@ -1155,7 +1155,10 @@ claims:
       source and nautilus.yaml) and the options, never a value. A download is refused before anything is built or
       sent when the controller holds another project or processor, when it
       would remove a module the project does not list (unless
-      --remove-modules), when target.logix.serial pins another unit or an
+      --remove-modules), when the project lacks the controller's embedded
+      Discrete_IO module, which Logix Designer would add back at its
+      defaults (the plan says RESET, not REMOVED, and --remove-modules does
+      not let it through), when target.logix.serial pins another unit or an
       unreadable serial, when the typed confirmation is not the
       controller's name or is missing for a controller in Run (any
       controller, for a download confirmed by flags: LGA-061), and when the
@@ -1175,6 +1178,7 @@ claims:
       - go ./logix/deploy TestDownloadRefusesAStalePlan
       - go ./logix/deploy TestDownloadNeedsTheControllersNameTyped
       - go ./logix/deploy TestDownloadRefusesAnotherController
+      - go ./logix/deploy TestDownloadRefusesResettingTheEmbeddedModule
       - go ./logix/deploy TestDownloadProgramModeStepAndRunAfter
       - go ./logix/deploy TestPlanLinesSayWhatHappens
       - go ./logix/deploy TestDownloadRefusesAControllerThatChangedModeSincePlan

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -735,5 +737,69 @@ func TestFlagDownloadsRefusedErrorBareURLs(t *testing.T) {
 	}
 	if !strings.Contains(msg, "through the logixd at http://127.0.0.1:1/: target.logix.agent is https://192.0.2.1:8188/x,") {
 		t.Errorf("msg = %s", msg)
+	}
+}
+
+// embeddedIO is a CompactLogix 5370 L1's embedded Discrete_IO module, as
+// Logix Designer exports it (the writer's lab row).
+func embeddedIO(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "writer", "testdata", "local", "1769-L16ER-BB1B.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, `<Module Name="Discrete_IO"`)
+	j := strings.Index(s[i:], "</Module>")
+	if i < 0 || j < 0 {
+		t.Fatal("no Discrete_IO module in the lab row")
+	}
+	return s[i:i+j+len("</Module>")] + "\n"
+}
+
+// A project that lacks the controller's embedded Discrete_IO module is
+// refused, --remove-modules or not: Logix Designer cannot remove the
+// module, it adds it back at its default configuration over the
+// controller's own. The plan names it on a line of its own, not as a
+// removal.
+func TestDownloadRefusesResettingTheEmbeddedModule(t *testing.T) {
+	src := keepSource(t)
+	run := string(running(t))
+	i := strings.Index(run, "</Modules>")
+	upload := []byte(run[:i] + embeddedIO(t) + run[i:])
+	const want = "RESET the controller's embedded I/O module Discrete_IO (Embedded, slot 1) to Logix Designer's default configuration"
+	for _, remove := range []bool{false, true} {
+		f, c := newFakeAgent(t, upload)
+		f.mode = "Program"
+		_, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: Download, ByFlags: Typed, Confirm: "DemoLine", RemoveModules: remove})
+		var re *EmbeddedModuleResetError
+		if !errors.As(err, &re) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--remove-modules does not cover it") {
+			t.Errorf("--remove-modules %v: err = %v", remove, err)
+		}
+		if w := writes(f); len(w) != 0 {
+			t.Errorf("--remove-modules %v: %v after the refusal", remove, w)
+		}
+		rep, err := Run(context.Background(), src, Options{Client: c, Target: keepTarget(t), Mode: BuildOnly, RemoveModules: remove})
+		if err != nil || rep.Plan == nil {
+			t.Fatalf("build: err = %v", err)
+		}
+		lines := strings.Join(rep.Plan.Lines(), "\n")
+		if len(rep.Plan.Removed) != 0 || len(rep.Plan.Reset) != 1 || !strings.Contains(rep.Plan.Refused, want) ||
+			!strings.Contains(lines, "RESET to Logix Designer's defaults by the download (embedded; it cannot be removed): Discrete_IO (Embedded, slot 1)") ||
+			strings.Contains(lines, "REMOVED by the download") {
+			t.Errorf("--remove-modules %v: plan removed %v reset %v refused %q\n%s", remove, rep.Plan.Removed, rep.Plan.Reset, rep.Plan.Refused, lines)
+		}
+	}
+
+	// A hand-made project for the 1769-L16ER-BB1B at v38: the writer emits
+	// the embedded module itself, so the plan neither resets nor removes it.
+	l16 := strings.Replace(string(upload), `ProcessorType="1756-L85E"`, `ProcessorType="1769-L16ER-BB1B"`, 1)
+	f, c := newFakeAgent(t, []byte(l16))
+	f.mode = "Program"
+	tg := keepTarget(t)
+	tg.Processor = "1769-L16ER-BB1B"
+	rep, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: BuildOnly})
+	if err != nil || rep.Plan == nil || len(rep.Plan.Reset) != 0 || len(rep.Plan.Removed) != 0 || rep.Plan.Refused != "" {
+		t.Errorf("the L16ER's own project: err = %v, plan = %+v", err, rep.Plan)
 	}
 }

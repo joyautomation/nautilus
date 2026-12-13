@@ -807,6 +807,16 @@ Before anything is sent, a download is also refused when:
   `target.logix.hardware` does not list it (pass `--remove-modules` when
   you mean it). Every module is named in the plan: its outputs go to the
   Program-mode state its configuration gives;
+- the project lacks the controller's embedded `Discrete_IO` module (a
+  CompactLogix 5370 L1). Logix Designer can't remove an embedded module:
+  it adds the module back at its default configuration, over the
+  controller's own (input filters, the outputs' Program and Fault mode
+  states), so the plan says "RESET to Logix Designer's defaults", not
+  "REMOVED", and `--remove-modules` doesn't let it through. Put the
+  module in `target.logix.hardware`: export the whole project from Logix
+  Designer, its modules included, and re-run `naut logix import`, or add
+  it to the hardware configuration by hand when its configuration is the
+  one you mean;
 - `target.logix.serial` pins the controller's serial number and the one
   at the comm path is another unit, or its serial cannot be read.
   A path that ends at the controller's address (a CompactLogix 5380, an
