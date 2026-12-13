@@ -588,3 +588,54 @@ func TestFBDBackingTagL5KIsItsDecoratedMembers(t *testing.T) {
 		t.Errorf("odd third element: %v, want REFUSED", got)
 	}
 }
+
+// An element that reads a tag through an IRef and writes it through an ORef
+// (X := X + 1, the writer measured on Echo for #1871) against an unwired
+// reader of the tag through an IRef is order-independent: the latch keeps
+// both reads at the routine-start value and only one of them writes. A
+// reader that is an Add-On Instruction's input pin is the same IRef. Any
+// other use (an InOut argument, an operand) or a second writer stays
+// REFUSED, and so does the shape inside Add-On Instruction logic.
+func TestFBDLatchReadWriteAgainstReader(t *testing.T) {
+	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
+	blk := func(id, op string) string {
+		return `<Block Type="ADD" ID="` + id + `" X="1" Y="` + id + `" Operand="` + op + `"/>`
+	}
+	iref := func(id, op string) string { return `<IRef ID="` + id + `" Operand="` + op + `"/>` }
+	oref := func(id, op string) string { return `<ORef ID="` + id + `" Operand="` + op + `"/>` }
+	in := func(from, to, pin string) string {
+		return `<Wire FromID="` + from + `" ToID="` + to + `" ToParam="` + pin + `"/>`
+	}
+	out := func(from, to string) string {
+		return `<Wire FromID="` + from + `" FromParam="Dest" ToID="` + to + `"/>`
+	}
+	// Block 0 reads t (IRef 3) and writes it (ORef 4).
+	rw := blk("0", "w") + iref("3", "t") + in("3", "0", "Source_A") + oref("4", "t") + out("0", "4")
+	aoiCall := func(extra string) string {
+		return `<AddOnInstruction Name="P" ID="1" X="1" Y="1" Operand="p" VisiblePins="Go">` + extra + `</AddOnInstruction>`
+	}
+	same := map[string]string{
+		"block reader":         sheet(rw + blk("1", "r") + iref("5", "t") + in("5", "1", "Source_A")),
+		"block reader first":   sheet(blk("1", "r") + iref("5", "t") + in("5", "1", "Source_A") + rw),
+		"AOI input pin reader": sheet(rw + aoiCall("") + iref("5", "t") + in("5", "1", "Go")),
+		"shared IRef":          sheet(rw + blk("1", "r") + in("3", "1", "Source_A")),
+	}
+	for name, body := range same {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Same) })
+	}
+	refused := map[string]string{
+		"AOI InOut reader":    sheet(rw + aoiCall(`<InOutParameter Name="io" Argument="t"/>`)),
+		"operand reader":      sheet(rw + blk("1", "t")),
+		"two read-writers":    sheet(rw + blk("1", "r") + iref("5", "t") + in("5", "1", "Source_A") + oref("6", "t") + out("1", "6")),
+		"read-writer, writer": sheet(rw + blk("1", "q") + oref("6", "t") + out("1", "6")),
+	}
+	for name, body := range refused {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Refused) })
+	}
+	aoi := func(body string) string {
+		return `<AddOnInstructionDefinition Name="A" Revision="1.0"><Routines><Routine Name="Logic" Type="FBD"><FBDContent SheetSize="A4">` + body + `</FBDContent></Routine></Routines></AddOnInstructionDefinition>`
+	}
+	inAOI := same["block reader"]
+	r := cmpXML(t, sections{aois: aoi(inAOI)}, sections{aois: aoi(renumbered(inAOI))})
+	want(t, verdictOf(t, r, "routine", "AOI:A/Logic"), Refused)
+}
