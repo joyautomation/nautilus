@@ -82,7 +82,7 @@ func (lw *lowered) implicitLadder(src string) []ld.VarDecl {
 	var stSrc string
 	var fbdLines []int
 	if err == nil {
-		stSrc, fbdLines, err = fbd.TranspileWithLines(fbdSrc)
+		stSrc, fbdLines, err = fbd.TranspileLadderWithLines(fbdSrc)
 	}
 	var prog *st.Program
 	if err == nil {

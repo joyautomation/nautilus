@@ -407,7 +407,7 @@ var identRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // judge is the real netlist parser, so an edit can never produce text the
 // next parse rejects.
 func refTextValid(s string) bool {
-	nl, err := parseNetlist("__t := "+s+"\n", 0)
+	nl, err := parseNetlist("__t := "+s+"\n", 0, false)
 	if err != nil || len(nl.nodes) != 1 || nl.nodes[0].isCall {
 		return false
 	}
@@ -588,7 +588,7 @@ func (b *modelBuilder) opInsert(op EditOp) ([]TextEdit, error) {
 	if stmt == "" {
 		return nil, fmt.Errorf("fbd edit: nothing to insert")
 	}
-	frag, err := parseNetlist(stmt, 0)
+	frag, err := parseNetlist(stmt, 0, false)
 	if err != nil {
 		return nil, fmt.Errorf("fbd edit: not a valid netlist statement: %v", err)
 	}

@@ -397,7 +397,11 @@ func runCheckBody(args []string) int {
 		// After the LD hop the source always carries an FBD block. SFC is
 		// not in this chain — it transpiled directly to ST above.
 		if strings.EqualFold(filepath.Ext(f), ".fbd") || strings.EqualFold(filepath.Ext(f), ".ld") {
-			stSrc, lm, terr := fbd.TranspileWithLines(source)
+			toST := fbd.TranspileWithLines
+			if strings.EqualFold(filepath.Ext(f), ".ld") {
+				toST = fbd.TranspileLadderWithLines // ladder text: rungs run as written
+			}
+			stSrc, lm, terr := toST(source)
 			if terr != nil {
 				markBad(f)
 				dbare(f, "fbd/transpile", "%s", terr.Error())

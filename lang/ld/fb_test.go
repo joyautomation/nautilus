@@ -36,7 +36,7 @@ func toST(t *testing.T, src string, libs ...string) string {
 	if err != nil {
 		t.Fatalf("ld transpile: %v", err)
 	}
-	stSrc, err := fbd.Transpile(fbdSrc)
+	stSrc, err := fbd.TranspileLadder(fbdSrc)
 	if err != nil {
 		t.Fatalf("fbd transpile: %v\n%s", err, fbdSrc)
 	}

@@ -32,7 +32,7 @@ END_PROGRAM
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, err := fbd.Compile(out)
+	prog, err := fbd.CompileLadder(out)
 	if err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}

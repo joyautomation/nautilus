@@ -164,6 +164,10 @@ func TranspileWithLines(src string, libs ...string) (string, []int, error) {
 	return TranspileWithOptions(src, TranspileOptions{}, libs...)
 }
 
+// orderMarkRe finds an `@order` mark anywhere on a line (see
+// TranspileWithOptions).
+var orderMarkRe = regexp.MustCompile(`\(\*\s*@order\b`)
+
 // TranspileOptions are what a caller may let through that the default
 // Transpile refuses.
 type TranspileOptions struct {
@@ -200,6 +204,15 @@ func vendorName(v string) string {
 func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (string, []int, error) {
 	if err := checkDuplicateFBs(src); err != nil {
 		return "", nil, err
+	}
+	// The `(* @order source *)` mark below is this hop's own: the FBD side
+	// honours it in ladder text only (fbd.TranspileLadder). Written by hand
+	// (in an FBD body this file passes through, say) it would switch that
+	// body's dataflow order off, so it is refused by name.
+	for i, l := range strings.Split(src, "\n") {
+		if orderMarkRe.MatchString(l) {
+			return "", nil, fmt.Errorf("ld: line %d: `(* @order *)` is the mark the ladder-to-FBD step writes for itself, not ladder source: remove it", i+1)
+		}
 	}
 	res := newResolver(src, libs)
 	lines := strings.Split(src, "\n")
@@ -267,7 +280,9 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 			inLD, sawLD = true, true
 			fbdAt, fbdLine, power = len(out), n, nil
 			// A rung runs in the order it is written (the lowering
-			// emits it so): the netlist keeps that order (lang/fbd).
+			// emits it so): the netlist keeps that order when it is read
+			// through fbd.TranspileLadder, the only entry that honours
+			// this mark.
 			emit("FBD", n)
 			emit("  (* @order source *)", n)
 		case inLD && ldEndRe.MatchString(stripped):

@@ -98,7 +98,7 @@ func libraryParts(libs []string) []libSource {
 			continue
 		}
 		if f, _, err := ld.TranspileWithLines(src, libs...); err == nil {
-			if s, _, err := fbd.TranspileWithLines(f); err == nil {
+			if s, _, err := fbd.TranspileLadderWithLines(f); err == nil {
 				if _, err := st.Parse(s); err == nil {
 					out = append(out, libSource{s, false})
 					continue

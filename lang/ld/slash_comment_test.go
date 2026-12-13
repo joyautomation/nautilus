@@ -23,7 +23,7 @@ END_PROGRAM`)
 	if strings.Contains(out, "99") {
 		t.Errorf("the commented-out statement was read as code:\n%s", out)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}
 }

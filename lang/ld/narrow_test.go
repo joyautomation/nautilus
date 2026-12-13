@@ -22,7 +22,7 @@ END_PROGRAM`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fbd.Compile(out); err == nil || !strings.Contains(err.Error(), "cannot assign DINT to INT implicitly; write DINT_TO_INT(…)") {
+	if _, err := fbd.CompileLadder(out); err == nil || !strings.Contains(err.Error(), "cannot assign DINT to INT implicitly; write DINT_TO_INT(…)") {
 		t.Errorf("{ i := d }: err = %v", err)
 	}
 	scan, h := runLD(t, `PROGRAM p

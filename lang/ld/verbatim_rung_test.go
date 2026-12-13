@@ -71,7 +71,7 @@ func TestTranspileAllowVerbatimTouchesTheOperands(t *testing.T) {
 	if strings.Contains(out, "COP") {
 		t.Errorf("the vendor's text reached the netlist:\n%s", out)
 	}
-	stSrc, err := fbd.Transpile(out)
+	stSrc, err := fbd.TranspileLadder(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestVerbatimOperandMustBeDeclared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stSrc, err := fbd.Transpile(out)
+	stSrc, err := fbd.TranspileLadder(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestVerbatimConstantOperandOnlyRead(t *testing.T) {
 	if strings.Contains(out, "Lim := Lim") || !strings.Contains(out, "Src := Src") {
 		t.Errorf("constant operand:\n%s", out)
 	}
-	stSrc, err := fbd.Transpile(out)
+	stSrc, err := fbd.TranspileLadder(out)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,11 +72,11 @@ func TestLadderCompilesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("emitted FBD does not compile: %v\n%s", err, out)
 	}
 	// And it renders — every rung becomes diagram nodes.
-	if _, err := fbd.Graph(out); err != nil {
+	if _, err := fbd.Graph(withoutOrderMark(out)); err != nil {
 		t.Fatalf("emitted FBD does not graph: %v", err)
 	}
 }
@@ -147,7 +147,7 @@ END_PROGRAM`
 	if !strings.Contains(out, "Out := OR(AND(A, B), OR(C, D))") {
 		t.Errorf("nested branch composition wrong:\n%s", out)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("does not compile: %v\n%s", err, out)
 	}
 }
@@ -361,7 +361,7 @@ END_PROGRAM`
 	if err != nil {
 		t.Fatalf("edited source no longer transpiles: %v\n%s", err, out)
 	}
-	if _, err := fbd.Compile(final); err != nil {
+	if _, err := fbd.CompileLadder(final); err != nil {
 		t.Fatalf("edited source no longer compiles: %v", err)
 	}
 
@@ -670,7 +670,7 @@ END_PROGRAM`
 	if !strings.Contains(out, "ET => Elapsed") {
 		t.Fatalf("binding must pass through:\n%s", out)
 	}
-	prog, err := fbd.Compile(out)
+	prog, err := fbd.CompileLadder(out)
 	if err != nil {
 		t.Fatalf("does not compile: %v", err)
 	}
@@ -757,7 +757,7 @@ END_PROGRAM`
 	if !strings.Contains(out, "c1 : CTU(CU := TRUE, PV := 5)") {
 		t.Errorf("bare (rail-driven) FB-only rung wrong:\n%s", out)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("does not compile: %v\n%s", err, out)
 	}
 
@@ -838,7 +838,7 @@ END_PROGRAM`
 	if !strings.Contains(out, "rt_dup_B :") || !strings.Contains(out, "rt_dup_B_2 :") {
 		t.Fatalf("second occurrence must get a distinguishing, stable name:\n%s", out)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("does not compile: %v\n%s", err, out)
 	}
 
@@ -887,7 +887,7 @@ END_PROGRAM`
 	if err != nil {
 		t.Fatal(err)
 	}
-	prog, err := fbd.Compile(out)
+	prog, err := fbd.CompileLadder(out)
 	if err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}
@@ -933,7 +933,7 @@ END_PROGRAM`
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := fbd.Transpile(fbdSrc)
+	st, err := fbd.TranspileLadder(fbdSrc)
 	if err != nil {
 		t.Fatalf("fbd -> st: %v\n%s", err, fbdSrc)
 	}
@@ -969,7 +969,7 @@ END_PROGRAM`
 	if !strings.Contains(out, "NotDone := AND(t1.Q, NOT t1.Q)") {
 		t.Errorf("negated accessor-chain contact wrong:\n%s", out)
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("does not compile: %v\n%s", err, out)
 	}
 }
@@ -1034,7 +1034,7 @@ END_PROGRAM
 	if !strings.Contains(out, "c := AND(a, b)") {
 		t.Errorf("coil condition lost:\n%s", out)
 	}
-	prog, err := fbd.Compile(out)
+	prog, err := fbd.CompileLadder(out)
 	if err != nil {
 		t.Fatalf("FBD does not compile: %v\n%s", err, out)
 	}
@@ -1134,7 +1134,7 @@ END_PROGRAM
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("FBD does not compile: %v\n%s", err, out)
 	}
 }
@@ -1174,7 +1174,7 @@ END_PROGRAM
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("FBD does not compile: %v\n%s", err, out)
 	}
 	m, err := Graph(src)
@@ -1213,7 +1213,7 @@ END_PROGRAM
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("FBD does not compile: %v\n%s", err, out)
 	}
 	m, err := Graph(src)
@@ -1266,12 +1266,19 @@ END_PROGRAM
 			t.Errorf("the power declaration maps to line %d, want 3 (LD)", lineOf[i])
 		}
 	}
-	if _, err := fbd.Compile(out); err != nil {
+	if _, err := fbd.CompileLadder(out); err != nil {
 		t.Fatalf("emitted FBD does not compile: %v\n%s", err, out)
 	}
-	if _, err := fbd.Graph(out); err != nil {
+	if _, err := fbd.Graph(withoutOrderMark(out)); err != nil {
 		t.Fatalf("emitted FBD does not graph: %v", err)
 	}
+}
+
+// withoutOrderMark drops the `(* @order source *)` lines the hop writes:
+// fbd.Graph draws FBD of the user's own, which may not carry the mark, and
+// the netlist under it is what these tests draw.
+func withoutOrderMark(fbdSrc string) string {
+	return strings.ReplaceAll(fbdSrc, "  (* @order source *)\n", "")
 }
 
 func TestLadderWrapOr(t *testing.T) {
