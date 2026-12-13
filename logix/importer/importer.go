@@ -416,9 +416,14 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		return nil, err
 	}
 	p.Files["tags/logix.yaml"] = raw
-	if hw := hardwareFile(f); hw != nil {
+	hw, missingEmbedded := hardwareFile(f)
+	if hw != nil {
 		p.Files[HardwareFile] = hw
 		im.hardware = HardwareFile
+	}
+	if missingEmbedded {
+		p.note("", -1, "embedded-io", fmt.Sprintf("the export has no embedded Discrete_IO module, which a %s has: %s keeps the export's modules without it, and Logix Designer adds the module at its default configuration when it imports the project, whatever the controller's own is; export the whole project, its modules included, and re-run the import to carry it",
+			f.Controller.ProcessorType, HardwareFile))
 	}
 	p.Files["nautilus.yaml"] = im.manifest(tasks)
 	sort.SliceStable(p.Notes, func(i, j int) bool {

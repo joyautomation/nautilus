@@ -1769,8 +1769,16 @@ emits that module as the export has it, less its `DataExchangeId`
   Program-mode and fault outputs) included, so a controller whose I/O
   configuration is not the default writes back with its own. A
   configuration without the module gets a `logix/local-module` warning
-  from the write and from `naut check`: the import would add the
-  module at its defaults.
+  from the write and from `naut check` (the import would add the
+  module at its defaults), at any revision: the warning goes by the
+  catalog number. It is the project's, so `check.disable` silences it,
+  not a POU's `@allow`.
+- An export of such a controller without the module (its `<Modules>`
+  holds only `Local`, or there is none) imports with a note and a
+  `hardware.L5X` that lacks it: the export's own modules, or, with none,
+  the `Local` module the writer generates. So the project has no
+  `Discrete_IO`, as the export had none, and the write warns, rather than
+  writing Logix Designer's defaults over a configuration nobody saw.
 - Proven by Logix Designer import and re-export only, not by a download:
   the lab's emulated controller cannot be a 5370 L1.
 

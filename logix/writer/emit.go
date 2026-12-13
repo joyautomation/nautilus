@@ -89,25 +89,7 @@ func emit(lw *lowered, o Options) []byte {
 		// The project's own I/O configuration, as its L5X has it.
 		w(`%s`, h.modulesXML())
 	} else {
-		w(`<Modules>`)
-		w(`<Module Name="Local" CatalogNumber="%s" Vendor="1" ProductType="%s" ProductCode="%s" Major="%s" Minor="%s" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true">`,
-			attr(o.ProcessorType), lm.ProductType, lm.ProductCode, attr(o.MajorRev), attr(o.MinorRev))
-		w(`<EKey State="Disabled"/>`)
-		w(`<Ports>`)
-		w(`<Port Id="1" Address="0" Type="%s" Upstream="false">`, fam.Backplane)
-		w(`<Bus Size="%d"/>`, lm.BusSize)
-		w(`</Port>`)
-		for _, id := range fam.EthernetPortIDs {
-			w(`<Port Id="%d" Type="Ethernet" Upstream="false">`, id)
-			w(`<Bus/>`)
-			w(`</Port>`)
-		}
-		w(`</Ports>`)
-		w(`</Module>`)
-		if lm.EmbeddedMinor != "" {
-			w(embeddedDiscreteIO, attr(o.MajorRev), lm.EmbeddedMinor)
-		}
-		w(`</Modules>`)
+		b.WriteString(generatedModules(o, lm, true))
 	}
 	emitAOIs(&b, lw, o)
 	emitTags(&b, lw.ctrlTags)
@@ -1196,4 +1178,50 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// generatedModules is the <Modules> section the writer generates when the
+// project has no hardware configuration: the processor's Local module
+// (lm, its family's ports) and, when embedded is set and the processor
+// has one, its embedded Discrete_IO module. One element per line, the
+// last ending in a newline.
+func generatedModules(o Options, lm localModule, embedded bool) string {
+	var b strings.Builder
+	w := func(format string, a ...any) {
+		fmt.Fprintf(&b, format, a...)
+		b.WriteByte('\n')
+	}
+	w(`<Modules>`)
+	w(`<Module Name="Local" CatalogNumber="%s" Vendor="1" ProductType="%s" ProductCode="%s" Major="%s" Minor="%s" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="true">`,
+		attr(o.ProcessorType), lm.ProductType, lm.ProductCode, attr(o.MajorRev), attr(o.MinorRev))
+	w(`<EKey State="Disabled"/>`)
+	w(`<Ports>`)
+	w(`<Port Id="1" Address="0" Type="%s" Upstream="false">`, lm.Family.Backplane)
+	w(`<Bus Size="%d"/>`, lm.BusSize)
+	w(`</Port>`)
+	for _, id := range lm.Family.EthernetPortIDs {
+		w(`<Port Id="%d" Type="Ethernet" Upstream="false">`, id)
+		w(`<Bus/>`)
+		w(`</Port>`)
+	}
+	w(`</Ports>`)
+	w(`</Module>`)
+	if embedded && lm.EmbeddedMinor != "" {
+		w(embeddedDiscreteIO, attr(o.MajorRev), lm.EmbeddedMinor)
+	}
+	w(`</Modules>`)
+	return b.String()
+}
+
+// LocalOnlyModulesXML is the <Modules> section the writer generates for
+// the processor at revision major.minor, its Local module only, without
+// an embedded module: what naut logix import keeps as the hardware
+// configuration of an export that has no <Modules> and whose processor
+// has embedded I/O (HasEmbeddedIO), so that the project, like the export,
+// has no Discrete_IO and the write warns (EmbeddedModuleWarning). A
+// processor without a row gets the fallback, as the write would.
+func LocalOnlyModulesXML(processor, major, minor string) string {
+	o := Options{ProcessorType: processor, MajorRev: major, MinorRev: minor}.withDefaults("")
+	lm, _ := localModuleFor(o.ProcessorType, o.MajorRev)
+	return generatedModules(o, lm, false)
 }

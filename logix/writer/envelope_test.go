@@ -451,3 +451,77 @@ func TestHardwareWithoutEmbeddedModule(t *testing.T) {
 		t.Errorf("an L33ER: %v", w)
 	}
 }
+
+// EmbeddedModuleWarning goes by the catalog number, not the row's
+// revision: a v36 L1x whose hardware configuration lacks the module is
+// warned too. A module is the embedded one only by its whole identity
+// (catalog Embedded, ProductType 7, ProductCode 1140, on Local), and a
+// project's check.disable (Options.Quiet) switches the warning off in the
+// write; it is the project's, so a POU's @allow does not.
+func TestEmbeddedModuleWarningCases(t *testing.T) {
+	raw, err := os.ReadFile("testdata/local/1769-L16ER-BB1B.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	i, j := strings.Index(full, `<Module Name="Discrete_IO"`), strings.Index(full, "</Modules>")
+	without := full[:i] + full[j:]
+	parse := func(s string) *Hardware {
+		t.Helper()
+		h, err := ParseHardware("hw.L5X", []byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if EmbeddedModuleWarning(parse(without), "1769-L16ER-BB1B") == "" {
+		t.Error("v38 without the module: no warning")
+	}
+	v36 := strings.Replace(without, `Major="38" Minor="11" ParentModule="Local"`, `Major="36" Minor="11" ParentModule="Local"`, 1)
+	if v36 == without {
+		t.Fatal("no Local revision to change")
+	}
+	if EmbeddedModuleWarning(parse(v36), "1769-L16ER-BB1B") == "" {
+		t.Error("v36 without the module: no warning")
+	}
+	if !HasEmbeddedIO("1769-l18erm-bb1b") || HasEmbeddedIO("1769-L33ER") || HasEmbeddedIO("1769-L24ER-QB1B") {
+		t.Error("HasEmbeddedIO")
+	}
+	// Not the embedded module: any one of its identity attributes off.
+	for _, c := range []struct{ from, to string }{
+		{`CatalogNumber="Embedded"`, `CatalogNumber="1734-IB8"`},
+		{`ProductType="7" ProductCode="1140"`, `ProductType="8" ProductCode="1140"`},
+		{`ProductType="7" ProductCode="1140"`, `ProductType="7" ProductCode="1141"`},
+		{`Minor="1" ParentModule="Local"`, `Minor="1" ParentModule="Other"`},
+	} {
+		mod := strings.Replace(full, c.from, c.to, 1)
+		if mod == full {
+			t.Fatalf("no %s", c.from)
+		}
+		if EmbeddedModuleWarning(parse(mod), "1769-L16ER-BB1B") == "" {
+			t.Errorf("%s: taken for the embedded module", c.to)
+		}
+	}
+	if w := EmbeddedModuleWarning(parse(full), "1769-L16ER-BB1B"); w != "" {
+		t.Errorf("with the module: %s", w)
+	}
+	// The write: warned, and not with the rule disabled.
+	const src = "PROGRAM P\nVAR\n  a : BOOL;\nEND_VAR\na := TRUE;\nEND_PROGRAM\n"
+	for _, c := range []struct {
+		name  string
+		quiet map[string]bool
+		want  int
+	}{
+		{"warned", nil, 1},
+		{"check.disable", map[string]bool{LocalModuleRule: true}, 0},
+		{"another rule disabled", map[string]bool{PairStateRule: true}, 1},
+	} {
+		var warned []string
+		if _, diags, err := WriteST(src, Options{Controller: "Probe", ProcessorType: "1769-L16ER-BB1B", Hardware: parse(without), Quiet: c.quiet, Warn: func(w string) { warned = append(warned, w) }}); err != nil || len(diags) > 0 {
+			t.Fatalf("%s: %v %v", c.name, err, joinDiags(diags))
+		}
+		if len(warned) != c.want {
+			t.Errorf("%s: %d warnings %v, want %d", c.name, len(warned), warned, c.want)
+		}
+	}
+}

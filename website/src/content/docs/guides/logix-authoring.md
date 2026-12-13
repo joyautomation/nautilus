@@ -1200,8 +1200,8 @@ one deploy runs at a time. The server needs
   Echo. Other revisions and families are expected to work but are not yet
   in a test matrix. The project's controller module (`Local`) is Logix
   Designer's own for the ControlLogix 5580 (1756-L8xE), CompactLogix 5370
-  (1769-L30ER to 1769-L36ERM), CompactLogix 5370 L1 at v38 (1769-L16ER,
-  L18ER, L18ERM and L19ER, with their embedded `Discrete_IO` module) and
+  (1769-L30ER to 1769-L36ERM), CompactLogix 5370 L1 at v38 (1769-L16ER-BB1B,
+  L18ER-BB1B, L18ERM-BB1B and L19ER-BB1B, with their embedded `Discrete_IO` module) and
   CompactLogix 5380 (5069-L306ER to 5069-L3100ERM) processors, and a
   project written for a 5069-L320ER, a 1769-L33ER or a 1769-L16ER imports
   in Logix Designer v38. A 5370 L1's hardware configuration must include

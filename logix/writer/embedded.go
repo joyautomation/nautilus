@@ -1,7 +1,7 @@
 package writer
 
 // embeddedDiscreteIO is the embedded Discrete_IO module of a CompactLogix
-// 5370 L1 (1769-L16ER/L18ER/L18ERM/L19ER), as Logix Designer v38 exports
+// 5370 L1 (1769-L16ER-BB1B, L18ER-BB1B, L18ERM-BB1B, L19ER-BB1B), as Logix Designer v38 exports
 // it from a project it created for the processor (testdata/local): the
 // configuration at its defaults (1 ms input filters, outputs off in
 // Program mode and on a fault) and the module's Data connection. Only its

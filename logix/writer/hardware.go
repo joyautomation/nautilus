@@ -116,10 +116,11 @@ func (lw *lowered) checkHardware() {
 }
 
 // checkEmbedded is EmbeddedModuleWarning at write time: a warning
-// (LocalModuleRule) unless the project quiets the rule.
+// (LocalModuleRule) unless the project quiets the rule (check.disable).
+// It is the project's, at no line of a POU, so no @allow covers it.
 func (lw *lowered) checkEmbedded(h *Hardware) {
-	msg := EmbeddedModuleWarning(h, lw.opts.ProcessorType, lw.opts.MajorRev)
-	if msg == "" || lw.opts.Quiet[LocalModuleRule] || allowed(lw.allows, LocalModuleRule, 0) {
+	msg := EmbeddedModuleWarning(h, lw.opts.ProcessorType)
+	if msg == "" || lw.opts.Quiet[LocalModuleRule] {
 		return
 	}
 	lw.warns = append(lw.warns, Diag{Rule: LocalModuleRule, Message: msg})
@@ -128,28 +129,41 @@ func (lw *lowered) checkEmbedded(h *Hardware) {
 	}
 }
 
+// HasEmbeddedIO reports whether the processor is one whose controller
+// carries an embedded Discrete_IO module (a CompactLogix 5370 L1), by its
+// catalog number alone: the module is the hardware's, whatever the
+// firmware, even where nautilus knows its bytes only at v38.
+func HasEmbeddedIO(processor string) bool {
+	m, ok := localModules[strings.ToUpper(strings.TrimSpace(processor))]
+	return ok && m.EmbeddedMinor != ""
+}
+
+// IsEmbeddedDiscreteIO reports whether m is a controller's embedded
+// Discrete_IO module: catalog number Embedded, ProductType 7, ProductCode
+// 1140, on the Local module.
+func IsEmbeddedDiscreteIO(m *l5x.Module) bool {
+	return strings.EqualFold(m.CatalogNumber, "Embedded") && m.ProductType == "7" && m.ProductCode == "1140" && m.ParentModule == "Local"
+}
+
 // EmbeddedModuleWarning is "" unless the processor has an embedded
-// Discrete_IO module (a CompactLogix 5370 L1 at a revision nautilus knows
-// it for; revision is major.minor or the major, "" for 38) and the
-// hardware configuration h lacks it. Then it is the warning (rule
-// LocalModuleRule) the write and naut check give: the writer emits the
-// configuration's modules and not its own embeddedDiscreteIO, so Logix
-// Designer adds the module at its defaults on import, and the
-// controller's export differs from the project by it (logix diff). An
-// import of the controller always has it; a configuration written by hand
-// may not.
-func EmbeddedModuleWarning(h *Hardware, processor, revision string) string {
-	major, _, _ := strings.Cut(revision, ".")
-	lm, ok := localModuleFor(processor, major)
-	if h == nil || !ok || lm.EmbeddedMinor == "" {
+// Discrete_IO module (HasEmbeddedIO) and the hardware configuration h
+// lacks it. Then it is the warning (rule LocalModuleRule) the write and
+// naut check give: the writer emits the configuration's modules and not
+// its own embeddedDiscreteIO, so Logix Designer adds the module at its
+// defaults on import, over whatever configuration the controller has, and
+// the controller's export differs from the project by it (logix diff).
+// naut logix import writes such a configuration for an export that lacks
+// the module, so the warning stands for the project.
+func EmbeddedModuleWarning(h *Hardware, processor string) string {
+	if h == nil || !HasEmbeddedIO(processor) {
 		return ""
 	}
 	for _, m := range h.Modules {
-		if strings.EqualFold(m.CatalogNumber, "Embedded") && m.ProductType == "7" && m.ProductCode == "1140" && m.ParentModule == "Local" {
+		if IsEmbeddedDiscreteIO(m) {
 			return ""
 		}
 	}
-	return fmt.Sprintf("%s: the %s's embedded Discrete_IO module is not in it, so Logix Designer adds the module at its default configuration when it imports the project, and the controller's export differs from the project by it (logix diff); export the hardware configuration from a project of the controller, which has it, or re-run naut logix import",
+	return fmt.Sprintf("%s: the %s's embedded Discrete_IO module is not in it, so Logix Designer adds the module at its default configuration when it imports the project, whatever the controller's own is, and the controller's export differs from the project by it (logix diff); export the whole project from Logix Designer, its modules included, and re-run naut logix import, or export the hardware configuration from a project of the controller",
 		h.File, processor)
 }
 

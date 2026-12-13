@@ -279,8 +279,8 @@ type localModule struct {
 // verbatim in testdata/local, which TestLocalModulesMatchExports checks
 // the writer against. The 1756-L85E's is also DemoLine's
 // (lang/l5x/testdata/demoline.L5X, ECHO1). The CompactLogix 5370 L1 rows
-// come from projects logixd created on Logix Designer v38 (rockwell-int,
-// 2026-12-13): each has an embedded Discrete_IO module, which the writer
+// come from projects logixd created on a lab Logix Designer v38
+// (2026-12-13): each has an embedded Discrete_IO module, which the writer
 // emits as that export has it, and Logix Designer refused the 1756-L85E's
 // Local module for an L16ER outright. They hold for v38 only (Major).
 // A processor not here is not guessed (#373): a CompactLogix 5370 L2
@@ -364,7 +364,7 @@ func LocalModuleWarning(processor, revision string) string {
 		return fmt.Sprintf("processor %s at revision %s: nautilus has its Local module and embedded I/O only at v%s, so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project, so check that it opens before a download, or give target.logix.hardware an export of a project at this revision (#373)",
 			processor, revision, m.Major, fallbackLocal.ProductType, fallbackLocal.ProductCode, fallbackLocal.BusSize)
 	}
-	return fmt.Sprintf("processor %s: nautilus has no verified Local module for it (it has them for the ControlLogix 5580 1756-L8xE, CompactLogix 5370 1769-L3x, CompactLogix 5370 L1 1769-L16ER/L18ER/L18ERM/L19ER at v38 and CompactLogix 5380 5069-L3xx processors), so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project or misidentify the controller, so check that it opens before a download (#373)",
+	return fmt.Sprintf("processor %s: nautilus has no verified Local module for it (it has them for the ControlLogix 5580 1756-L8xE, CompactLogix 5370 1769-L3x, CompactLogix 5370 L1 1769-L16ER-BB1B, 1769-L18ER-BB1B, 1769-L18ERM-BB1B and 1769-L19ER-BB1B at v38 and CompactLogix 5380 5069-L3xx processors), so the project's Local module is the 1756-L85E's — ProductType %s, ProductCode %s, a %d-slot backplane — with only the catalog number changed; Logix Designer may refuse the project or misidentify the controller, so check that it opens before a download (#373)",
 		processor, fallbackLocal.ProductType, fallbackLocal.ProductCode, fallbackLocal.BusSize)
 }
 
