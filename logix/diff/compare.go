@@ -837,7 +837,7 @@ func (c *cmp) routine(owner string, u, p *l5x.Routine, a *acc) {
 	case "ST":
 		compareST(u.Text, p.Text, a)
 	case "FBD":
-		compareFBD(u.Raw, p.Raw, a)
+		compareFBD(u.Raw, p.Raw, a, !strings.HasPrefix(owner, "AOI:"))
 	default:
 		if !bytes.Equal(u.Raw, p.Raw) {
 			a.add(Changed, "%s routine body differs", u.Type)

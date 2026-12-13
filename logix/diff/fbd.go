@@ -17,7 +17,8 @@ import (
 // wires state; the order the file lists them in is not run order (Studio
 // sorts them on import), so it is not compared. Two elements no wire orders
 // and that name a common tag may run in either order: that is REFUSED
-// ("order not provable") until the controller's tie rule is measured.
+// ("order not provable"), unless every one is a latched read against a write
+// (see latched) or both sides are the same graph by ID, position and file order.
 //
 // Fail closed: only the elements and attributes below are known. Anything
 // else in the body (a connector, a sequencer, an attachment, an attribute
@@ -33,6 +34,35 @@ var fbdAttrs = map[string]map[string]bool{
 	"TextBox":          set("ID", "X", "Y", "Width", "Height"),
 }
 
+// How an executing element names a tag.
+const (
+	tagRead  = 1 << iota // only through an IRef wired into it
+	tagWrite             // only through an ORef wired from it
+	tagOther             // its operand, an InOut argument, or a routine call
+)
+
+// latched reports whether two elements naming one tag run in either order
+// to the same effect: Studio latches every IREF at the start of the routine
+// (Rockwell, Studio 5000 Logix Designer, Function Block Attributes, "Latching
+// Data"; Echo measured, reader first in 8 of 8 downloads), so a reader through
+// an IRef sees the same value whether or not the writer ran first, and two
+// readers cannot differ. Two writers, or any operand use, are not settled.
+func latched(a, b int) bool {
+	if a == tagRead && (b == tagRead || b == tagWrite) {
+		return true
+	}
+	return a == tagWrite && b == tagRead
+}
+
+func sortedKeys(m map[string]int) []string {
+	var k []string
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
 func set(s ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, x := range s {
@@ -44,6 +74,7 @@ func set(s ...string) map[string]bool {
 type fbdModel struct {
 	nodes     []string // element keys of the elements that execute, sorted
 	unordered []string // pairs no wire orders that share a tag
+	layout    string   // the whole graph as filed: every element (id, sheet, X, Y, kind, operand) in file order, then every wire by ID
 	refs      []string // operand references, sorted
 	wires     []string // sorted
 	args      []string // an instance's InOut arguments, "<instance> .<param> = <operand>", sorted
@@ -53,7 +84,7 @@ type fbdModel struct {
 
 // fbdOf reads the FBDContent element's XML. why is non-empty for a body it
 // does not understand.
-func fbdOf(raw []byte) (*fbdModel, string) {
+func fbdOf(raw []byte, latch bool) (*fbdModel, string) {
 	root, err := parseTree(raw)
 	if err != nil {
 		return nil, "the FBD body does not parse: " + err.Error()
@@ -67,13 +98,15 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 	exec := map[string]bool{}       // ID -> it executes (block, instance, JSR)
 	refTag := map[string][]string{} // ID -> the base tags an IRef/ORef names
 	isIn := map[string]bool{}
-	tags := map[string]map[string]bool{} // ID -> tags an executing element names
+	tags := map[string]map[string]int{} // ID -> tag -> how an executing element names it (tagRead, tagWrite, tagOther bits)
+	var layout []string
 	var sheets []*xnode
 	for _, k := range root.kids {
 		if k.name != "Sheet" {
 			return nil, fmt.Sprintf("FBDContent holds a %s element, which is not compared", k.name)
 		}
 		sheets = append(sheets, k)
+		layout = append(layout, "sheet "+k.attr("Number")) // sheets as filed, before the sort below
 	}
 	sort.SliceStable(sheets, func(i, j int) bool {
 		x, ex := strconv.Atoi(sheets[i].attr("Number"))
@@ -157,6 +190,11 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 				return nil, "two FBD elements share ID " + id
 			}
 			keyOf[id] = key
+			line := fmt.Sprintf("%s|%s|%s|%s|%s", id, sh.attr("Number"), e.attr("X"), e.attr("Y"), e.name+" "+key)
+			for _, k := range inouts {
+				line += fmt.Sprintf("|%s=%s", k.attr("Name"), k.attr("Argument"))
+			}
+			layout = append(layout, line)
 			for _, k := range inouts {
 				m.args = append(m.args, fmt.Sprintf("%s .%s = %s", key, fold(k.attr("Name")), operandKey(k.attr("Argument"))))
 			}
@@ -167,17 +205,17 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			} else {
 				m.nodes = append(m.nodes, key)
 				exec[id] = true
-				tags[id] = map[string]bool{}
+				tags[id] = map[string]int{}
 				for _, t := range baseTags(e.attr("Operand")) {
-					tags[id][t] = true
+					tags[id][t] |= tagOther
 				}
 				for _, k := range inouts {
 					for _, t := range baseTags(k.attr("Argument")) {
-						tags[id][t] = true
+						tags[id][t] |= tagOther
 					}
 				}
 				if e.name == "JSR" {
-					tags[id]["*"] = true // a routine call may touch any tag
+					tags[id]["*"] |= tagOther // a routine call may touch any tag
 				}
 			}
 		}
@@ -202,12 +240,12 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 		}
 		if isIn[f] && exec[t] {
 			for _, tag := range refTag[f] {
-				tags[t][tag] = true
+				tags[t][tag] |= tagRead
 			}
 		}
 		if !isIn[t] && exec[f] {
 			for _, tag := range refTag[t] {
-				tags[f][tag] = true
+				tags[f][tag] |= tagWrite
 			}
 		}
 	}
@@ -233,18 +271,24 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 			if reach[a][b] || reach[b][a] {
 				continue
 			}
-			if tags[a]["*"] || tags[b]["*"] { // a routine call may touch any tag
+			if tags[a]["*"] != 0 || tags[b]["*"] != 0 { // a routine call may touch any tag
 				m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (a routine call beside it)", keyOf[a], keyOf[b]))
 				continue
 			}
-			for tg := range tags[a] {
-				if tags[b][tg] {
+			for _, tg := range sortedKeys(tags[a]) {
+				kb := tags[b][tg]
+				if kb != 0 && !(latch && latched(tags[a][tg], kb)) {
 					m.unordered = append(m.unordered, fmt.Sprintf("%s and %s (both name %s)", keyOf[a], keyOf[b], tg))
 					break
 				}
 			}
 		}
 	}
+	var wl []string
+	for _, w := range wires {
+		wl = append(wl, fmt.Sprintf("wire %s.%s->%s.%s", w.attr("FromID"), w.attr("FromParam"), w.attr("ToID"), w.attr("ToParam")))
+	}
+	m.layout = strings.Join(append(layout, wl...), "\n")
 	sort.Strings(m.unordered)
 	sort.Strings(m.nodes)
 	sort.Strings(m.refs)
@@ -256,13 +300,13 @@ func fbdOf(raw []byte) (*fbdModel, string) {
 }
 
 // compareFBD compares two FBD bodies (their FBDContent XML).
-func compareFBD(u, p []byte, a *acc) {
-	um, why := fbdOf(u)
+func compareFBD(u, p []byte, a *acc, latch bool) {
+	um, why := fbdOf(u, latch)
 	if why != "" {
 		a.add(Refused, "upload FBD: %s", why)
 		return
 	}
-	pm, why := fbdOf(p)
+	pm, why := fbdOf(p, latch)
 	if why != "" {
 		a.add(Refused, "project FBD: %s", why)
 		return
@@ -271,7 +315,11 @@ func compareFBD(u, p []byte, a *acc) {
 		who string
 		m   *fbdModel
 	}{{"upload", um}, {"project", pm}} {
-		if len(side.m.unordered) > 0 {
+		// Pairs no wire orders and no latch settles run in an order the
+		// controller picks by a rule not known. The same inputs give the same
+		// order, so identical placement on both sides is not a difference; the
+		// writer renumbers IDs, so a rewritten routine fails closed.
+		if len(side.m.unordered) > 0 && !(um.layout == pm.layout) {
 			a.add(Refused, "%s FBD: order not provable: no wire orders %s, so which runs first is not known", side.who, side.m.unordered[0])
 		}
 	}

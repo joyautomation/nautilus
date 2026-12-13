@@ -1,6 +1,8 @@
 package diff
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -98,6 +100,16 @@ const fbdBase = `<Sheet Number="1"><Description><![CDATA[main]]></Description>
 <Wire FromID="2" FromParam="Dest" ToID="4"/>
 </Sheet>`
 
+// renumbered gives every element a new ID, as the writer does: the same
+// routine, placed differently, so the identical-placement allowance is off.
+func renumbered(body string) string {
+	return regexp.MustCompile(`\b(From|To)?ID="(\d+)"`).ReplaceAllStringFunc(body, func(m string) string {
+		i := strings.Index(m, `"`)
+		n, _ := strconv.Atoi(m[i+1 : len(m)-1])
+		return m[:i+1] + strconv.Itoa(n+50) + `"`
+	})
+}
+
 func fbdVerdict(t *testing.T, up, pr string) Item {
 	t.Helper()
 	return verdictOf(t, cmpXML(t, sections{programs: fbdRoutine(up)}, sections{programs: fbdRoutine(pr)}), "routine", "P/R")
@@ -147,14 +159,37 @@ func TestFBDExecutionOrder(t *testing.T) {
 		return `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="` + a + `"/><Block Type="ADD" ID="1" Operand="` + b + `"/></Sheet>`
 	}
 	want(t, fbdVerdict(t, two("x", "y"), two("y", "x")), Same)
-	want(t, fbdVerdict(t, two("x", "x"), two("x", "x")), Refused)
+	want(t, fbdVerdict(t, two("x", "x"), renumbered(two("x", "x"))), Refused)
+	// The same tied pair placed identically on both sides runs the same way.
+	want(t, fbdVerdict(t, two("x", "x"), two("x", "x")), Same)
+	// ...but not when X or Y differ for one of them.
+	moved := strings.Replace(two("x", "x"), `ID="1"`, `ID="1" X="5"`, 1)
+	want(t, fbdVerdict(t, two("x", "x"), moved), Refused)
 	// A wire between them states the order: no refusal.
 	wired := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="x"/><Block Type="ADD" ID="1" Operand="x"/><Wire FromID="0" FromParam="Dest" ToID="1" ToParam="Source_A"/></Sheet>`
 	want(t, fbdVerdict(t, wired, wired), Same)
 	// Through a shared tag read by one and written by the other.
 	viaTag := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
 		`<Block Type="ADD" ID="1" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="1" ToParam="Source_A"/></Sheet>`
-	want(t, fbdVerdict(t, viaTag, viaTag), Refused)
+	// An IRef is latched at the start of the routine, so a reader through an
+	// IRef and a writer through an ORef run in either order to one effect.
+	want(t, fbdVerdict(t, viaTag, renumbered(viaTag)), Same)
+	// Reader as a wired block operand instead of an IRef: not latched.
+	opReader := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="t"/></Sheet>`
+	want(t, fbdVerdict(t, opReader, renumbered(opReader)), Refused)
+	// The same with the reader listed first (pair order is by ID).
+	opReader2 := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="0" ToParam="Source_A"/><Block Type="ADD" ID="1" Operand="t"/></Sheet>`
+	want(t, fbdVerdict(t, opReader2, renumbered(opReader2)), Refused)
+	// Two writers of one tag.
+	twoW := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="q"/><ORef ID="3" Operand="t"/><Wire FromID="1" FromParam="Dest" ToID="3"/></Sheet>`
+	want(t, fbdVerdict(t, twoW, renumbered(twoW)), Refused)
+	// A reader that is also wired as a writer of the same tag is not a pure reader.
+	both := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><ORef ID="2" Operand="t"/><Wire FromID="0" FromParam="Dest" ToID="2"/>` +
+		`<Block Type="ADD" ID="1" Operand="q"/><IRef ID="3" Operand="t"/><Wire FromID="3" ToID="1" ToParam="Source_A"/>` +
+		`<ORef ID="4" Operand="t"/><Wire FromID="1" FromParam="Dest" ToID="4"/></Sheet>`
+	want(t, fbdVerdict(t, both, renumbered(both)), Refused)
 	// An instance listed before a block, in the other file order: not a difference.
 	ab := `<Sheet Number="1"><Block Type="ADD" ID="0" Operand="p"/><AddOnInstruction Name="Pump" ID="1" Operand="q"/></Sheet>`
 	ba := `<Sheet Number="1"><AddOnInstruction Name="Pump" ID="1" Operand="q"/><Block Type="ADD" ID="0" Operand="p"/></Sheet>`
@@ -407,7 +442,6 @@ func TestFBDSharedTagByBase(t *testing.T) {
 	wireOut := `<Wire FromID="0" FromParam="Dest" ToID="8"/>`  // block 0 feeds ORef 8
 	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
 	cases := map[string]string{
-		"ORef t.x vs IRef t":     sheet(blk("0", "p") + ref("ORef", "8", "t.x") + wireOut + blk("1", "q") + ref("IRef", "9", "t") + wireIn),
 		"TONR t1 vs IRef t1.DN":  sheet(blk("0", "t1") + blk("1", "q") + ref("IRef", "9", "t1.DN") + wireIn),
 		"a[0] vs a[i]":           sheet(blk("0", "a[0]") + blk("1", "a[i]")),
 		"i vs a[i]":              sheet(blk("0", "i") + blk("1", "a[i]")),
@@ -416,8 +450,11 @@ func TestFBDSharedTagByBase(t *testing.T) {
 		"tagless block vs JSR":   sheet(`<Block Type="ADD" ID="0" Operand=""/><JSR ID="1" Routine="Other"/>`),
 	}
 	for name, body := range cases {
-		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, body), Refused) })
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Refused) })
 	}
+	// A member write against a whole-tag IRef read is a latched read.
+	lat := sheet(blk("0", "p") + ref("ORef", "8", "t.x") + wireOut + blk("1", "q") + ref("IRef", "9", "t") + wireIn)
+	want(t, fbdVerdict(t, lat, renumbered(lat)), Same)
 	// Different base tags stay fine.
 	ok := sheet(blk("0", "a[0]") + blk("1", "b[1]"))
 	want(t, fbdVerdict(t, ok, ok), Same)
@@ -432,4 +469,76 @@ func TestL5KRedundantNeedsTheTagsOwnType(t *testing.T) {
 	}
 	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("DINT", "5")}, sections{tags: tag("DINT", "05")}), "tag", "X"), Same)
 	want(t, verdictOf(t, cmpXML(t, sections{tags: tag("REAL", "5")}, sections{tags: tag("REAL", "6")}), "tag", "X"), Changed)
+}
+
+// The latch rule (an IRef read against a write is order-independent) and the
+// identical-graph allowance, each pinned by a case that goes red without it.
+func TestFBDLatchAndIdenticalGraph(t *testing.T) {
+	sheet := func(s string) string { return `<Sheet Number="1">` + s + `</Sheet>` }
+	blk := func(id, op string) string {
+		return `<Block Type="ADD" ID="` + id + `" X="1" Y="` + id + `" Operand="` + op + `"/>`
+	}
+	iref := func(id, op string) string { return `<IRef ID="` + id + `" Operand="` + op + `"/>` }
+	oref := func(id, op string) string { return `<ORef ID="` + id + `" Operand="` + op + `"/>` }
+	in := func(from, to string) string {
+		return `<Wire FromID="` + from + `" ToID="` + to + `" ToParam="Source_A"/>`
+	}
+	out := func(from, to string) string {
+		return `<Wire FromID="` + from + `" FromParam="Dest" ToID="` + to + `"/>`
+	}
+
+	// Reader (IRef) and writer (ORef), the reader at the lower and at the higher ID.
+	lowReader := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + blk("1", "q") + oref("4", "t") + out("1", "4"))
+	highReader := sheet(blk("0", "q") + oref("4", "t") + out("0", "4") + blk("1", "p") + iref("3", "t") + in("3", "1"))
+	twoReaders := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + blk("1", "q") + iref("4", "t") + in("4", "1"))
+	for name, body := range map[string]string{"reader low": lowReader, "reader high": highReader, "two readers": twoReaders} {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, body, renumbered(body)), Same) })
+	}
+	// A block that both reads (IRef) and writes (ORef) the tag is not a pure
+	// reader, against another writer of it.
+	rw := sheet(blk("0", "p") + iref("3", "t") + in("3", "0") + oref("4", "t") + out("0", "4") + blk("1", "q") + oref("5", "t") + out("1", "5"))
+	want(t, fbdVerdict(t, rw, renumbered(rw)), Refused)
+	// The same tie inside an AOI's FBD logic is not latched: not measured there.
+	aoi := func(body string) string {
+		return `<AddOnInstructionDefinition Name="A" Revision="1.0"><Routines><Routine Name="Logic" Type="FBD"><FBDContent SheetSize="A4">` + body + `</FBDContent></Routine></Routines></AddOnInstructionDefinition>`
+	}
+	r := cmpXML(t, sections{aois: aoi(lowReader)}, sections{aois: aoi(renumbered(lowReader))})
+	want(t, verdictOf(t, r, "routine", "AOI:A/Logic"), Refused)
+
+	// Identical graph: a tied pair, the same on both sides, is not a difference...
+	tie := sheet(blk("0", "x") + blk("1", "x"))
+	want(t, fbdVerdict(t, tie, tie), Same)
+	// ...but any change of ID, position, file order or wiring is.
+	for name, mod := range map[string]string{
+		"Y moved":     strings.Replace(tie, `Y="1" Operand="x"/></Sheet>`, `Y="9" Operand="x"/></Sheet>`, 1),
+		"file order":  sheet(blk("1", "x") + blk("0", "x")),
+		"other sheet": strings.Replace(tie, `Sheet Number="1"`, `Sheet Number="2"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) { want(t, fbdVerdict(t, tie, mod), Refused) })
+	}
+	// Two same-key blocks with their wires swapped: same elements, same wires
+	// by key, a different graph by ID.
+	w1 := sheet(blk("0", "x") + blk("1", "x") + iref("3", "a") + oref("2", "o") + out("0", "2") + in("3", "1"))
+	w2 := sheet(blk("0", "x") + blk("1", "x") + iref("3", "a") + oref("2", "o") + out("1", "2") + in("3", "0"))
+	want(t, fbdVerdict(t, w1, w2), Refused)
+	// An IRef moved: part of the graph.
+	ir1 := sheet(blk("0", "x") + blk("1", "x") + `<IRef ID="3" X="1" Operand="a"/>` + in("3", "0"))
+	ir2 := strings.Replace(ir1, `X="1" Operand="a"`, `X="7" Operand="a"`, 1)
+	want(t, fbdVerdict(t, ir1, ir2), Refused)
+}
+
+// Wire and sheet file order are part of the identical graph.
+func TestFBDIdenticalGraphKeepsWireAndSheetOrder(t *testing.T) {
+	blk := func(id string) string { return `<Block Type="ADD" ID="` + id + `" X="1" Y="` + id + `" Operand="x"/>` }
+	w1 := `<Wire FromID="0" FromParam="Dest" ToID="2" ToParam="Source_A"/>`
+	w2 := `<Wire FromID="1" FromParam="Dest" ToID="3" ToParam="Source_A"/>`
+	body := func(a, b string) string {
+		return `<Sheet Number="1">` + blk("0") + blk("1") + blk("2") + blk("3") + a + b + `</Sheet>`
+	}
+	want(t, fbdVerdict(t, body(w1, w2), body(w1, w2)), Same)
+	want(t, fbdVerdict(t, body(w1, w2), body(w2, w1)), Refused)
+	s1 := `<Sheet Number="1">` + blk("0") + blk("1") + `</Sheet>`
+	s2 := `<Sheet Number="2">` + blk("2") + blk("3") + `</Sheet>`
+	want(t, fbdVerdict(t, s1+s2, s1+s2), Same)
+	want(t, fbdVerdict(t, s1+s2, s2+s1), Refused)
 }
