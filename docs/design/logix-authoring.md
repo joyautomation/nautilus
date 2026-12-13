@@ -939,7 +939,14 @@ compare it means; `XIC(t.TT)` is `t.IN /t.Q` (TT is EN AND NOT DN);
 writer, as Logix writes them. A mid-rung coil, a block whose rung-in
 passes through, or a branch of output legs becomes one nautilus rung per
 output leg sharing the condition — the split the ladder grammar
-documents.
+documents. Each of those rungs evaluates the shared condition again,
+where Logix evaluated it once, so the split is made only when that is
+provably the same (#1881): the condition only reads (contacts and
+compares; no box, one-shot, timer or call), and nothing ahead of the rung
+that reads it again writes a tag it reads (by base tag), except the
+seal-in coil `OTE(X)` on the condition alone with `X` read only through
+`XIC(X)`. Otherwise the rung is refused (`split-prefix`), never run
+twice: `ADD(n,1,n)OTL(f)MOVE(66,m)` would otherwise add 2 a scan.
 
 **An empty rung or a NOP rung is a comment rung.** It is carried as an
 empty `RUNG` (its comment kept) where it stood, and the writer gives it

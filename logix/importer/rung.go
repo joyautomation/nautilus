@@ -72,6 +72,12 @@ type routine struct {
 	// DINT): the call binds PT := TO_TIME(v). It is how the writer writes
 	// a computed preset back (#700).
 	presetMs map[string]string
+	// enableTerms are the en_ helper rung's conditions behind enable.
+	enableTerms map[int][]l5x.Term
+	// elems and instrIdx: where each element of the rung being lowered
+	// came from, for splitSafe (splitguard.go).
+	elems    map[string]elemSrc
+	instrIdx map[*l5x.Instr]int
 }
 
 type refusal struct {
@@ -311,6 +317,10 @@ func (rt *routine) prepass() {
 					if uses {
 						if cond, err := rt.series([][]l5x.Term{terms[:n-1]}, false, true); err == nil {
 							rt.enable[i+1] = cond
+							if rt.enableTerms == nil {
+								rt.enableTerms = map[int][]l5x.Term{}
+							}
+							rt.enableTerms[i+1] = terms[:n-1]
 							rt.edges["st:"+strings.ToLower(ote.Args[0])] = ""
 							pr.drop = true
 							rt.p.imported++
@@ -460,7 +470,14 @@ func (rt *routine) boolCond(terms []l5x.Term) (string, bool) {
 // lower emits the nautilus rung(s) for pr, or skips it with a reason.
 func (rt *routine) lower(i int, pr *parsed) {
 	rt.curName = fmt.Sprintf("r%d", pr.rg.Number)
+	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
+	rt.indexInstrs(pr.terms)
+	rt.noteElems(rt.enable[i], termInstrs(rt.enableTerms[i]))
+	all := termInstrs(pr.terms)
 	bodies, err := rt.split(pr.terms, rt.enable[i])
+	if err == nil {
+		err = rt.splitSafe(bodies, all)
+	}
 	if err != nil {
 		rt.skipWhy(pr, err.reason, err.text, pr.rg.Text)
 		return
@@ -497,7 +514,11 @@ func (rt *routine) lower(i int, pr *parsed) {
 				}
 			}
 		}
+		rt.indexInstrs(next.terms)
 		more, err := rt.split(next.terms[1:], bodies[0])
+		if err == nil {
+			err = rt.splitSafe(more, append(append([]*l5x.Instr(nil), all...), termInstrs(next.terms)...))
+		}
 		if err != nil {
 			rt.skipWhy(next, err.reason, err.text, next.rg.Text)
 			next.drop = true
@@ -542,17 +563,23 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 	// dirty: conditions added since the last output leg was emitted. A
 	// rung that ends dirty has conditions driving nothing.
 	dirty := false
+	// cur: the Logix instructions the element being placed comes from
+	// (splitguard.go).
+	var cur []*l5x.Instr
 	emit := func(elems []string) {
+		rt.noteElems(elems[len(parts):], cur)
 		out = append(out, append([]string(nil), elems...))
 		dirty = false
 	}
 	add := func(elems ...string) {
+		rt.noteElems(elems, cur)
 		parts = append(parts, elems...)
 		dirty = true
 	}
 	for i := 0; i < len(terms); i++ {
 		t := terms[i]
 		last := i == len(terms)-1
+		cur = termInstrs(terms[i : i+1])
 		if t.Instr == nil {
 			kind := rt.branchKind(t)
 			switch kind {
@@ -693,6 +720,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 					if m == "XIO" {
 						sign = "-"
 					}
+					cur = termInstrs(terms[i : i+2]) // an edge: the one-shot's state
 					add(sign + ref)
 					if len(ons.Args) == 1 {
 						rt.edges["st:"+strings.ToLower(ons.Args[0])] = ""
@@ -733,6 +761,9 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 			}
 			pulse := rt.pulseTag()
 			emit(append(append([]string(nil), parts...), "( P "+pulse+" )"))
+			// The rungs after read the pulse tag, which only the pulse
+			// rung writes: the edge is taken once.
+			rt.noteElem(pulse, elemSrc{idx: rt.instrIdx[in], pure: true, reads: []string{strings.ToLower(pulse)}})
 			rest, err := rt.split(terms[i+1:], []string{pulse})
 			if err != nil {
 				return nil, err
