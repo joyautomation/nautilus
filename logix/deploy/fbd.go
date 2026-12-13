@@ -422,6 +422,10 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 		_, _ = s.GoOffline(context.Background())
 		return done(err)
 	}
+	if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return done(err)
+	}
 	wctx, cancel := committed(ctx)
 	defer cancel()
 	const step = "online routine import"
@@ -533,6 +537,9 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 		return s.edit(ctx, src, &editState{reopened: st.reopened, prior: st.prior})
 	}
 	if err := ctx.Err(); err != nil {
+		return done(err)
+	}
+	if err := beforeEdit(s.hook, rep, s.log); err != nil {
 		return done(err)
 	}
 	st.sent = true

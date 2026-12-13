@@ -1097,6 +1097,22 @@ there, result `refused`: action `logix.edit` for an online edit,
 a line saying whether `--online` would go:
 `online edits: refused (target.logix.writes)`.
 
+An online edit the setting allows leaves a pair in that journal, as a
+download does (new in v0.24): a `logix.edit` entry, result `unknown`,
+written right before the import, and then a `logix.edit.resolved` entry
+saying how it ended: `verified`, `refused` (nothing was sent) or `outcome
+unknown`. For `naut logix push`, which reads nothing back, it says
+`imported, not verified`. A push's `--finalize` goes in the same call as
+the import, so it is inside the pair. A push that fails after its intent,
+even when the SDK itself refused it, is `outcome unknown`: one call that
+fails part way can leave rungs on the controller. Each entry names the controller, its
+comm path, the program and routine, and how many rungs and differences
+the edit carries (never the source). From the editor it also names the
+request's caller and address, with source `ide`. An edit that fails before
+the import is one `logix.edit` entry, result `refused`. A save that
+changes nothing leaves no entry. A journal the manifest names that cannot
+take the intent refuses the edit, with nothing sent.
+
 The editor reads the setting again at each save. With it refused, serve
 opens no online session ahead of an edit; a session it holds from before
 the setting changed is closed at the next save (it goes offline and

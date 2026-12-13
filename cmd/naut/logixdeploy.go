@@ -400,6 +400,22 @@ func runLogixDeploy(args []string) (code int) {
 			return 4
 		}
 	}
+	// An online edit the manifest allows leaves its pair in the project's
+	// journal when it sets audit.path: opened first, so a journal that
+	// refuses it costs nothing.
+	var erec *downloadAudit
+	if *online {
+		erec, err = openOptionalAudit(p.audit, "naut logix deploy --online", actionLogixEdit, "an online edit", os.Getenv, os.Stderr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %s: %v\n", filepath.Join(dir, project.ManifestName), err)
+			return 4
+		}
+		defer func() { erec.Close(code) }()
+		erec.keepSecret(*token)
+		erec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
+		erec.setTarget(p.target.Controller)
+		erec.set(map[string]any{"commPath": p.target.CommPath})
+	}
 	if byFlags && *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
 		return refuse(4, "refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent", *commPath, p.target.CommPath)
 	}
@@ -416,6 +432,7 @@ func runLogixDeploy(args []string) (code int) {
 	// its logixd is the only one a download confirmed by flags goes
 	// through, whatever --agent or the environment says.
 	rec.set(map[string]any{"agent": agentURL(logixd.New(*agent, "").BaseURL)})
+	erec.set(map[string]any{"agent": agentURL(logixd.New(*agent, "").BaseURL)})
 	if byFlags {
 		if msg := otherAgent(logixd.New(*agent, "").BaseURL, p.agent); msg != "" {
 			return refuse(4, "%s", msg)
@@ -442,6 +459,7 @@ func runLogixDeploy(args []string) (code int) {
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
 		ChangeSignal: logixChangeSignal(p),
 	}
+	opts.BeforeEdit = editHook(erec)
 	if rec != nil {
 		opts.BeforeDownload = func(rep *deploy.Report) (string, error) {
 			rec.fromReport(rep)
@@ -493,6 +511,7 @@ func runLogixDeploy(args []string) (code int) {
 	defer cancel()
 	rep, err := deploy.Run(ctx, p.source, opts)
 	rec.deployOutcome(rep, err)
+	erec.editOutcome(rep, err)
 	for _, w := range rep.Warnings {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
 	}

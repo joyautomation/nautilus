@@ -87,6 +87,23 @@ type Requester struct {
 	Caller, From string
 }
 
+// requesterKey carries a Requester in a context.
+type requesterKey struct{}
+
+// RequesterOf is who asked for the write whose context ctx is: the
+// plane puts it there before it calls ProgramPlane.Deploy, for the
+// online edit's audit entry. The zero Requester when there is none.
+func RequesterOf(ctx context.Context) Requester {
+	who, _ := ctx.Value(requesterKey{}).(Requester)
+	return who
+}
+
+// WithRequester is ctx carrying who, as the plane passes it to
+// ProgramPlane.Deploy.
+func WithRequester(ctx context.Context, who Requester) context.Context {
+	return context.WithValue(ctx, requesterKey{}, who)
+}
+
 // requester names r.
 func (p *programPlane) requester(r *http.Request) Requester {
 	who := Requester{From: r.RemoteAddr}
@@ -272,7 +289,7 @@ func (p *programPlane) put(w http.ResponseWriter, r *http.Request) {
 	defer p.end()
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
-	rep, err := p.cfg.Deploy(ctx, req.Source, func(string) {})
+	rep, err := p.cfg.Deploy(WithRequester(ctx, p.requester(r)), req.Source, func(string) {})
 	p.changed(err)
 	if err != nil {
 		if outcomeUnknown(err) {
@@ -552,7 +569,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		rep, err = p.cfg.Download(ctx, req.Source, do, progress)
 	} else {
 		progress("starting an online edit on " + p.where())
-		rep, err = p.cfg.Deploy(ctx, req.Source, progress)
+		rep, err = p.cfg.Deploy(WithRequester(ctx, p.requester(r)), req.Source, progress)
 	}
 	p.changed(err)
 	if err != nil {

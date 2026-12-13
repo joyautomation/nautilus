@@ -796,3 +796,31 @@ func TestEditorOnlineEditWritesRefusalIsAConflict(t *testing.T) {
 		t.Errorf("after a refused edit the plane's source is %q", got)
 	}
 }
+
+// An online edit's Deploy is told who asked (RequesterOf), by PUT
+// /api/program and by the deploy stream, for its audit entry.
+func TestOnlineEditDeployKnowsItsRequester(t *testing.T) {
+	var got []Requester
+	url := startPlaneWith(t, &ProgramPlane{Source: ladderA,
+		Deploy: func(ctx context.Context, _ string, _ func(string)) (*deploy.Report, error) {
+			got = append(got, RequesterOf(ctx))
+			return &deploy.Report{Applied: deploy.Online, Verified: true}, nil
+		},
+		Plan: testPlan,
+	})
+	base := getProgram(t, url)["hash"].(string)
+	putProgram(t, url, ladderB, base)
+	base = getProgram(t, url)["hash"].(string)
+	postDeploy(t, url, map[string]any{"mode": "online", "source": ladderA, "baseHash": base})
+	if len(got) != 2 {
+		t.Fatalf("Deploy ran %d time(s), want 2", len(got))
+	}
+	for i, who := range got {
+		if !strings.HasPrefix(who.From, "127.0.0.1:") {
+			t.Errorf("edit %d: requester %+v, want the request's address", i, who)
+		}
+	}
+	if (RequesterOf(context.Background()) != Requester{}) {
+		t.Error("a context with no requester names one")
+	}
+}

@@ -183,6 +183,14 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				"replaceCount": f.importRungs["replaceCount"],
 				"onlineOption": f.importRungs["onlineOption"], "elapsedMs": 7,
 			})
+		case strings.HasSuffix(r.URL.Path, "/partial-export"):
+			// A routine's export: the controller's whole export, which
+			// holds it (a read-back after an online edit).
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			out, _ := body["output"].(string)
+			f.files[out] = []byte(f.controllerL5X)
+			ok(map[string]any{"xpath": body["xpath"], "output": out})
 		case strings.HasSuffix(r.URL.Path, "/comm-path"):
 			ok(map[string]any{"commPath": "fake"})
 		case strings.HasSuffix(r.URL.Path, "/online"), strings.HasSuffix(r.URL.Path, "/offline"):

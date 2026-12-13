@@ -50,12 +50,15 @@ import (
 
 // Session is one controller held open and online for repeated edits.
 type Session struct {
-	c    *logixd.Client
-	t    Target
-	log  func(string, ...any)
-	mu   sync.Mutex
-	s    *logixd.Session
-	tags map[string]string // the controller's tag shapes, from LogicOf
+	c   *logixd.Client
+	t   Target
+	log func(string, ...any)
+	// before is Connect's Options.BeforeEdit; hook is the one the edit
+	// under way runs (Edit: before; EditBefore: its own).
+	before, hook func(*Report) (string, error)
+	mu           sync.Mutex
+	s            *logixd.Session
+	tags         map[string]string // the controller's tag shapes, from LogicOf
 	// aoiRoutines are the controller\'s Add-On Instruction routines, which
 	// an online routine edit cannot change.
 	aoiRoutines map[string]*l5x.RoutineLogic
@@ -283,7 +286,7 @@ func Connect(ctx context.Context, o Options) (*Session, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	s := &Session{c: o.Client, t: o.Target, log: logf, sig: o.ChangeSignal}
+	s := &Session{c: o.Client, t: o.Target, log: logf, sig: o.ChangeSignal, before: o.BeforeEdit}
 	if err := s.open(ctx); err != nil {
 		return nil, err
 	}
@@ -436,8 +439,18 @@ func (s *Session) drop() {
 // and verifies. A session the agent has dropped (idle timeout, a restart)
 // is reopened once.
 func (s *Session) Edit(ctx context.Context, src string) (*Report, error) {
+	return s.EditBefore(ctx, src, s.before)
+}
+
+// EditBefore is Edit with before as this edit's BeforeEdit hook (nil:
+// none), in place of Connect's. The hook runs at the point of no return;
+// when the agent had dropped the session and the edit is retried on a
+// new one (nothing was imported), it runs again for the same edit.
+func (s *Session) EditBefore(ctx context.Context, src string, before func(*Report) (string, error)) (*Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.hook = before
+	defer func() { s.hook = nil }()
 	return s.edit(ctx, src, &editState{})
 }
 
@@ -604,6 +617,9 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	// The point of no return (outcome.go, #1404): a cancel before here
 	// changed nothing; from the import on, only the deadline stops it.
 	if err := ctx.Err(); err != nil {
+		return done(err)
+	}
+	if err := beforeEdit(s.hook, rep, s.log); err != nil {
 		return done(err)
 	}
 	st.sent = true
