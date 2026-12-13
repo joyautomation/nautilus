@@ -705,8 +705,11 @@ func (im *importer) notWritten(src *l5x.Tag, t tagfile.Tag) string {
 	case "LINT", "USINT", "UINT", "UDINT", "ULINT":
 		return "the Logix target's subset has no " + up + ", so a write-back does not create it"
 	}
-	// A string tag's value is written (#1842); a structure's string
-	// member's is not, and is refused by name.
+	// A string tag's value is written (#1842), unless the tag cannot carry
+	// it; a structure's string member's is not, and is refused by name.
+	if why := im.stringRefused(dtype, src.Value); why != "" {
+		return "its value is one `naut logix write` refuses by name: " + why
+	}
 	if path := im.stringValueIn(dtype, t.Init); path != "" {
 		return "the Logix target writes a string empty, so `naut logix write` refuses this tag's " + path + " by name (#1842)"
 	}

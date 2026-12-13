@@ -644,7 +644,7 @@ func (c *cmp) tags(scope string, u, p []*l5x.Tag) {
 		a.field("external access", t.ExternalAccess, q.ExternalAccess)
 		// An empty string and no value are one (#1842).
 		if !reflect.DeepEqual(emptyStringIsNone(t.Value), emptyStringIsNone(q.Value)) {
-			a.add(Changed, "initial value differs: upload %s, project %s", clip(fmt.Sprint(t.Value)), clip(fmt.Sprint(q.Value)))
+			a.add(Changed, "initial value differs: upload %s, project %s", valueText(t.Value), valueText(q.Value))
 		}
 		if !reflect.DeepEqual(attrs(t), attrs(q)) {
 			a.add(Changed, "message parameters differ")

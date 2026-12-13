@@ -613,3 +613,36 @@ func TestConcatAppendFormRoundTrip(t *testing.T) {
 		t.Errorf("warnings %q, want one for the append form", warns)
 	}
 }
+
+// A string's value the Logix writer would refuse (a control byte other
+// than CR and LF, a byte past ASCII, longer than its type) is carried and
+// noted by name, the writer's reason given: never silent.
+func TestStringValuesTheWriterRefusesAreNoted(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "strings.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(raw), `<Tag Name="Name" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write"/>`,
+		`<Tag Name="Name" TagType="Base" DataType="STRING" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="3"><![CDATA['a$09b']]></Data>
+</Tag>`, 1)
+	s = strings.Replace(s, `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">`, `<Controller Name="StringLine" ProcessorType="1756-L85E" MajorRev="38" MinorRev="11">
+<Tags>
+<Tag Name="Banner" TagType="Base" DataType="STRING12" Constant="false" ExternalAccess="Read/Write">
+<Data Format="String" Length="4"><![CDATA['caf$E9']]></Data>
+</Tag>
+</Tags>`, 1)
+	p := mustImport(t, []byte(s))
+	var got []string
+	for _, n := range p.Notes {
+		if strings.Contains(n.String(), "refuses") {
+			got = append(got, n.String())
+		}
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{"Name: a string's value is carried, but it is one `naut logix write` refuses by name: byte $09", "Banner", "a Logix string holds ASCII only"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes lack %q:\n%s", want, all)
+		}
+	}
+}

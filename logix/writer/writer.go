@@ -750,13 +750,14 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	}
 	init := v.Init
 	var elems []any
+	var mval any // the manifest's init: as YAML gave it
 	manifest := false
 	if init == "" && external {
 		if iv, _, ok := ir.Lookup(lw.opts.Inits, v.Name); ok && iv != nil {
 			if list, isList := iv.([]any); isList && dim > 0 {
 				elems = list // an array's manifest init: its elements
 			} else {
-				init, manifest = fmt.Sprint(iv), true
+				init, manifest, mval = fmt.Sprint(iv), true, iv
 			}
 		}
 	}
@@ -764,6 +765,13 @@ func (lw *lowered) declare(v ld.VarDecl) {
 		// A manifest's init: is the text itself, a declaration's a
 		// literal ('' empty).
 		text := init
+		if _, isText := mval.(string); manifest && !isText {
+			// A number, a bool, a date or a map is not text: spelled with
+			// fmt it would not be the value written (007 reads 7).
+			lw.top().strInits++
+			lw.diag(ruleInit, v.Line, "", "%s: init: %s is a %T, not text; a string tag's init: is quoted text (init: \"…\")", v.Name, clipText(init), mval)
+			return
+		}
 		if !manifest && strings.TrimSpace(init) != "" {
 			var ok bool
 			if text, ok = stringLiteralText(init); !ok {

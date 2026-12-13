@@ -332,6 +332,17 @@ func stringLiteralText(init string) (string, bool) {
 // longer than the type (82 for STRING, n for a STRING n of the project's
 // own).
 func (lw *lowered) stringInitFits(typ, text string) string {
+	n := 82
+	if t := lw.strTypes[strings.ToLower(strings.TrimSpace(typ))]; t != nil {
+		n = t.Len
+	}
+	return StringValueRefused(strings.TrimSpace(typ), n, text)
+}
+
+// StringValueRefused says why the writer refuses text as the initial
+// value of a string tag of type typ, n characters long, "" when it writes
+// it. The importer notes by name a value it would refuse.
+func StringValueRefused(typ string, n int, text string) string {
 	for i := 0; i < len(text); i++ {
 		if c := text[i]; c >= 0x80 {
 			return "a Logix string holds ASCII only; this text has a character outside it"
@@ -339,12 +350,8 @@ func (lw *lowered) stringInitFits(typ, text string) string {
 			return fmt.Sprintf("byte $%02X: a control character other than a carriage return or a line feed is not measured on a controller (#1842)", c)
 		}
 	}
-	n := 82
-	if t := lw.strTypes[strings.ToLower(strings.TrimSpace(typ))]; t != nil {
-		n = t.Len
-	}
 	if len(text) > n {
-		return fmt.Sprintf("%d characters, longer than %s's %d", len(text), strings.TrimSpace(typ), n)
+		return fmt.Sprintf("%d characters, longer than %s's %d", len(text), typ, n)
 	}
 	return ""
 }

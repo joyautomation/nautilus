@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/logix/stmap"
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // The Logix dialect of an ST routine that nautilus ST says otherwise
@@ -603,6 +604,21 @@ func (im *importer) isStringType(dtype string) bool {
 	}
 	_, ok := l5x.StringLength(d)
 	return ok
+}
+
+// stringRefused is why the Logix writer would refuse v, a string tag's
+// value of Logix type dtype (writer.StringValueRefused), "" when it
+// writes it or v is no string value.
+func (im *importer) stringRefused(dtype string, v any) string {
+	s, ok := v.(string)
+	if !ok || s == "" || !im.isStringType(dtype) {
+		return ""
+	}
+	n := 82
+	if d := im.dataType(dtype); d != nil {
+		n, _ = l5x.StringLength(d)
+	}
+	return writer.StringValueRefused(dtype, n, s)
 }
 
 // stringMember names the member of a string a rung or sheet reference

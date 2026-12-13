@@ -1064,6 +1064,9 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 		d.Comment = ""
 	} else if f.tag != nil {
 		d.Init = initText(f.tag.Value, up)
+		if why := im.stringRefused(f.dtype, f.tag.Value); why != "" {
+			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but it is one `naut logix write` refuses by name: "+why)
+		}
 		if s, ok := f.tag.Value.(string); ok && s != "" && strings.HasPrefix(sc.owner, "AOI:") {
 			im.proj.note(sc.owner, -1, "init", d.Name+": a string's value is carried, but an Add-On Instruction's string local is written empty, so `naut logix write` refuses it by name (#1842)")
 		}

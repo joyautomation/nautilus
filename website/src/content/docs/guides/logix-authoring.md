@@ -161,10 +161,18 @@ END_TYPE
 ```
 
 A string tag's initial value is written, at program and controller
-scope: a `'…'` literal (in ST, anything that folds to one), ASCII only,
-no longer than its type (82 for `STRING`, n for `STRING n`). `$'`, `$$`,
-`$R`, `$L` and `$hh` escapes carry. An empty value writes the tag with no
-data, which Logix reads as empty. The writer sends the value in Logix's
+scope, in a ladder or ST program or from the tag file's `init:` (quoted
+text there; a number or a date is refused). A ladder declaration takes a
+`'…'` literal only. An ST declaration takes anything that folds to text
+(a `"…"` literal, a named constant, `CONCAT` of literals,
+`INT_TO_STRING(5)`). An FBD program's string initial value is not
+written yet. The text is printable ASCII, a carriage return or a line
+feed, no longer than its type (82 for `STRING`, n for `STRING n`); anything else is refused by
+name, and the import notes such a value. In nautilus source `$N` and `$L`
+are a line feed and `$R` a carriage return; the writer sends `$R` and
+`$L`. Logix's own `$N` is a carriage return and a line feed (measured on
+an emulator), and the import reads it so. An empty value writes the tag
+with no data, which Logix reads as empty. The writer sends the value in Logix's
 String form, the form Studio keeps on a full download and on a partial
 import (measured on an emulator, #1842). An Add-On
 Instruction's string local and a structure's string member still start

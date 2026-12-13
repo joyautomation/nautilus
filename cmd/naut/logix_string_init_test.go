@@ -49,13 +49,16 @@ func studioStringTag(name, typ string, n int, lit string, length int) string {
 `, name, typ, length, lit, pad, length, lit)
 }
 
-func TestLogixStringInitRoundTrip(t *testing.T) {
+// stringRoundProject writes strRoundLadder as Studio would upload it (two
+// controller strings added) and imports it: the project and the upload.
+func stringRoundProject(t *testing.T) (proj, up string) {
+	t.Helper()
 	src := t.TempDir()
 	p := filepath.Join(src, "Line.ld")
 	if err := os.WriteFile(p, []byte(strRoundLadder), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	up := filepath.Join(src, "up.L5X")
+	up = filepath.Join(src, "up.L5X")
 	var c int
 	e, _ := captureStderr(t, func() int {
 		captureStdout(t, func() int {
@@ -86,7 +89,11 @@ func TestLogixStringInitRoundTrip(t *testing.T) {
 		}
 		return strings.Replace(s, "<Tags/>", ctrl, 1)
 	})
-	proj := importOf(t, up)
+	return importOf(t, up), up
+}
+
+func TestLogixStringInitRoundTrip(t *testing.T) {
+	proj, up := stringRoundProject(t)
 	ld, _ := os.ReadFile(filepath.Join(proj, "Line.ld"))
 	tags, _ := os.ReadFile(filepath.Join(proj, "tags", "logix.yaml"))
 	for _, want := range []string{"Esc  : STRING := 'it$'s $$5$R$N';", "Text : STRING := 'pump';"} {
@@ -119,6 +126,7 @@ func TestLogixStringInitRoundTrip(t *testing.T) {
 		"$0D for $R":        {"<![CDATA['a $41$R$L']]>", "<![CDATA['a $41$0D$0A']]>", `SAME\s+tag CtrlS\n`},
 		"other text":        {"<![CDATA['a $41$R$L']]>", "<![CDATA['b $41$R$L']]>", `(REFUSED|CHANGED)\s+tag CtrlS\n`},
 		"other L5K text":    {"[5,'a $41$R$L$00", "[5,'b $41$R$L$00", `REFUSED\s+tag CtrlS\n`},
+		"$N for $R$L":       {"<![CDATA['a $41$R$L']]>", "<![CDATA['a $41$N']]>", `SAME\s+tag CtrlS\n`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			up2 := filepath.Join(t.TempDir(), "up.L5X")
@@ -135,7 +143,8 @@ func TestLogixStringInitRoundTrip(t *testing.T) {
 	}
 	// write -> import gives the same project back.
 	out2 := filepath.Join(t.TempDir(), "out.L5X")
-	e, _ = captureStderr(t, func() int {
+	var c int
+	e, _ := captureStderr(t, func() int {
 		captureStdout(t, func() int {
 			c = runLogixWrite([]string{filepath.Join(proj, "Line.ld"), "-o", out2})
 			return c
@@ -152,5 +161,35 @@ func TestLogixStringInitRoundTrip(t *testing.T) {
 		if strings.ReplaceAll(string(a), "up.L5X", "out.L5X") != string(b) {
 			t.Errorf("%s differs after write -> import:\n%s\n---\n%s", f, a, b)
 		}
+	}
+}
+
+// A string tag's init: in the tag file is text. Anything else YAML reads
+// (a number, a bool, a date, a map) is refused by name: spelled with fmt
+// it would not be the value the tag file shows (007 reads 7).
+func TestLogixStringInitThatIsNotTextIsRefused(t *testing.T) {
+	proj, _ := stringRoundProject(t)
+	tf := filepath.Join(proj, "tags", "logix.yaml")
+	b, _ := os.ReadFile(tf)
+	if !strings.Contains(string(b), `init: "q'$"`) {
+		t.Fatalf("the tag file lacks CtrlQ's init:\n%s", b)
+	}
+	for init, kind := range map[string]string{"007": "int", "1.50": "float64", "0x10": "int", "2024-01-01": "time.Time", "{LEN: 1}": "map", "true": "bool"} {
+		t.Run(init, func(t *testing.T) {
+			os.WriteFile(tf, []byte(strings.Replace(string(b), `init: "q'$"`, "type: STRING, init: "+init, 1)), 0o644)
+			var c int
+			var o string
+			e, _ := captureStderr(t, func() int {
+				o = captureStdout(t, func() int {
+					c = runLogixWrite([]string{filepath.Join(proj, "Line.ld"), "-o", filepath.Join(t.TempDir(), "out.L5X")})
+					return c
+				})
+				return c
+			})
+			e += o
+			if c == 0 || !strings.Contains(e, "CtrlQ: init: ") || !strings.Contains(e, "is a "+kind) || !strings.Contains(e, "not text") {
+				t.Errorf("write: exit %d, want CtrlQ's init: %s (a %s) refused as not text:\n%s", c, init, kind, e)
+			}
+		})
 	}
 }

@@ -929,8 +929,10 @@ func stringStructure(dec *xml.Decoder, se xml.StartElement) (any, bool, error) {
 func DecodeASCII(s string) string { return decodeASCII(s) }
 
 // decodeASCII turns a Logix ASCII literal ("PUMP$27S") into plain text.
-// Logix escapes with '$': $$ is a dollar, $' a quote, $N newline, $T tab,
-// and $xx a hex byte.
+// Logix escapes with '$': $$ is a dollar, $' a quote, $N a new line, which
+// Logix stores as a carriage return and a line feed (measured on an
+// emulator, #1842: 'a$Nb' reads back LEN 4, "a\r\nb"), $R a carriage
+// return, $L a line feed, $T a tab, $P a form feed, and $xx a hex byte.
 func decodeASCII(s string) string {
 	s = strings.TrimSpace(s)
 	s = strings.TrimPrefix(s, "'")
@@ -948,7 +950,7 @@ func decodeASCII(s string) string {
 		case '\'':
 			b.WriteByte('\'')
 		case 'N', 'n':
-			b.WriteByte('\n')
+			b.WriteString("\r\n")
 		case 'R', 'r':
 			b.WriteByte('\r')
 		case 'T', 't':
