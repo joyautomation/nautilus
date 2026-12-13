@@ -114,8 +114,10 @@ Series elements AND together and branch legs OR, so
 `Run := AND(OR(Start, Run), NOT Stop)`. That is the seal-in: Start energizes
 Run, Run's own contact holds it in, Stop drops it out.
 
-Coils sit at the right end of a rung. A rung needs at least one coil,
-function block or assignment. A block can sit anywhere in the rung: power
+Coils sit at the right end of a rung. A rung with elements needs at least
+one coil, function block or assignment. A rung with no elements at all, a
+`RUNG` line and its comment, is a comment rung: it does nothing, and the
+Logix target writes it as `NOP()`. A block can sit anywhere in the rung: power
 continues from its output pin, so `A t1:TON(PT := T#5S) B ( Lamp )` sets
 `Lamp` to `t1.Q AND B`. Without a coil the rung ends at its last block, so
 `A B t1:TON(PT := T#5S)` is a complete rung whose only output is `t1.Q`, read

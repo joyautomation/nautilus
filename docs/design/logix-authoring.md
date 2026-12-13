@@ -941,6 +941,12 @@ passes through, or a branch of output legs becomes one nautilus rung per
 output leg sharing the condition — the split the ladder grammar
 documents.
 
+**An empty rung or a NOP rung is a comment rung.** It is carried as an
+empty `RUNG` (its comment kept) where it stood, and the writer gives it
+back as `NOP()`, the only form Studio verifies: Studio imports an empty
+rung (`;`) but fails it at verify, so an export holding one is noted and
+`naut logix diff` reads that rung CHANGED.
+
 **What has no nautilus form is not guessed at.** The rung is left out of
 the program, its text kept as a `// not imported (<reason>)` comment
 where it stood, the file's header says the program is not deployable
