@@ -681,6 +681,11 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 		}
 		out = append(out, d)
 	}
+	if hw != nil {
+		if msg := writer.EmbeddedModuleWarning(hw, m.Target.Logix.Processor); msg != "" {
+			out = append(out, Diag{File: loc.file, Sev: sevWarning, Prefix: "logix target: ", ID: writer.LocalModuleRule, Msg: msg, ShowID: true})
+		}
+	}
 	return out
 }
 

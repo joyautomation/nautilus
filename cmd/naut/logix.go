@@ -813,7 +813,7 @@ func runLogixWrite(args []string) int {
 		}
 	}
 	opts.MajorRev, opts.MinorRev, _ = strings.Cut(*revision, ".")
-	if w := writer.LocalModuleWarning(opts.ProcessorType); w != "" && opts.Hardware == nil && !opts.Quiet[writer.LocalModuleRule] {
+	if w := writer.LocalModuleWarning(opts.ProcessorType, opts.MajorRev); w != "" && opts.Hardware == nil && !opts.Quiet[writer.LocalModuleRule] {
 		fmt.Fprintf(os.Stderr, "naut logix write: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	opts.Warn = func(w string) { fmt.Fprintln(os.Stderr, "naut logix write: warning:", w) }

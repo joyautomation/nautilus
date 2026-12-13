@@ -1737,6 +1737,7 @@ the backplane size change:
 | --- | --- | --- | --- | --- |
 | ControlLogix 5580 | 1756-L81E 164, L82E 165, L83E 166, L84E 167, L85E 168 — all 17 | 1 `ICP`, 2 `Ethernet` | `1` | — (the shape the writer always had; DemoLine's L85E agrees) |
 | CompactLogix 5370 L3 | 1769-L30ER 106 (9), L30ER-NSE 109 (9), L30ERM 156 (9), L33ER 107 (17), L33ERM 110 (17), L36ERM 108 (31) | 1 `Compact`, 2 `Ethernet` | `1`, `2` | `TimeSlice="20" ShareUnusedTimeSlice="1"` after `MinorRev`; no `AutoDiagsEnabled`/`WebServerEnabled`; `RedundancyInfo` carries `IOMemoryPadPercentage="90" DataTablePadPercentage="50"` |
+| CompactLogix 5370 L1 (v38 only, 2026-12-13) | 1769-L16ER-BB1B 153 (8), L18ER-BB1B 154 (10), L18ERM-BB1B 155 (10), L19ER-BB1B 152 (10) | 1 `PointIO`, 2 `Ethernet`; plus the embedded `Discrete_IO` module (below) | `1`, `2` | as the 5370 L3 |
 | CompactLogix 5380 | 5069-L306ER 196 (9), L306ERM 189 (9), L310ER 216 (9), L310ER-NSE 188 (9), L310ERM 190 (9), L320ER 217 (17), L320ERM 192 (17), L330ER 218 (32), L330ERM 193 (32), L340ER 219 (32), L340ERM 194 (32), L350ERM 195 (32), L380ERM 228 (32), L3100ERM 230 (32) | 1 `5069`, 3 and 4 `Ethernet` | `A1`, `A2` | `EtherNetIPMode="A1/A2: Dual-IP"` before `AutoDiagsEnabled` |
 
 The writer still omits the trailing `<OpcUaInfo EnabledPorts=""/>`
@@ -1744,14 +1745,49 @@ The writer still omits the trailing `<OpcUaInfo EnabledPorts=""/>`
 an export ends with, as it always has for the L85E; the import defaults
 them.
 
+**CompactLogix 5370 L1 (2026-12-13).** The rows came from projects
+logixd created for each processor on the lab's Logix Designer v38 and
+exported (`writer/testdata/local`). Each has, after `Local`, an embedded
+`Discrete_IO` module (`CatalogNumber="Embedded"`, ProductType 7,
+ProductCode 1140, Major 38, Minor 1 on the L16ER and 11 on the others),
+its configuration at the defaults and its `Data` connection. The writer
+emits that module as the export has it, less its `DataExchangeId`
+(`writer.embeddedDiscreteIO`):
+
+- Before: Logix Designer refused the 1756-L85E's `Local` module for an
+  L16ER (`XMLSrv_E_IMPORT_ABORTED_NO_CHANGES`).
+- Without the embedded module, the import adds it at its defaults, and
+  `naut logix diff` of the re-export shows it as in the upload, not the
+  project. With it, the import is clean (0 warnings, 0 errors) and the
+  re-export's modules are the created project's.
+- Only for v38: at another revision, the 1756-L85E's module and the
+  warning, as for any processor without a row; the embedded module's
+  revision at other firmware is not guessed.
+- With `target.logix.hardware`, the writer emits the configuration's
+  modules and not its own. An import of the controller carries the
+  controller's `Discrete_IO` there, its configuration (input filters,
+  Program-mode and fault outputs) included, so a controller whose I/O
+  configuration is not the default writes back with its own. A
+  configuration without the module gets a `logix/local-module` warning
+  from the write and from `naut check` (the import would add the
+  module at its defaults), at any revision: the warning goes by the
+  catalog number. It is the project's, so `check.disable` silences it,
+  not a POU's `@allow`.
+- An export of such a controller without the module (its `<Modules>`
+  holds only `Local`, or there is none) imports with a note and a
+  `hardware.L5X` that lacks it: the export's own modules, or, with none,
+  the `Local` module the writer generates. So the project has no
+  `Discrete_IO`, as the export had none, and the write warns, rather than
+  writing Logix Designer's defaults over a configuration nobody saw.
+- Proven by Logix Designer import and re-export only, not by a download:
+  the lab's emulated controller cannot be a 5370 L1.
+
 Not in the table, so still the 1756-L85E's module and the warning:
 
-- **CompactLogix 5370 L1/L2** (1769-L16ER-BB1B 153, L18ER-BB1B 154,
-  L18ERM-BB1B 155, L19ER-BB1B 152 on a `PointIO` port; 1769-L24ER-QB1B
-  149, L24ER-QBFC1B 150, L27ERM-QBFC1B 151 on `Compact`). v38 creates
-  them, but each project carries embedded I/O modules beside `Local`
-  (one or three) that the writer does not emit; a `Local` row alone
-  would write a controller without its own I/O.
+- **CompactLogix 5370 L2** (1769-L24ER-QB1B 149, L24ER-QBFC1B 150,
+  L27ERM-QBFC1B 151 on `Compact`). v38 creates them, but each project
+  carries three embedded modules beside `Local` (analog and counters)
+  that no export has shown nautilus yet.
 - **CompactLogix 5480**: v38 cannot create one (5069-L46ERMW:
   `RxPTV_E_UNSUPPORTED_PROCESSOR_REV`; 5069-L4100ERW, L4200ERW, L4200ERM:
   "Not supported processor type").
@@ -2028,9 +2064,9 @@ table for generated stubs, not one.
   export, so the word's type is still unknown.
 - The rule checks the module, not the point: `Local:1:I.Data.40` on a
   16-point module passes it.
-- Only a 5580 at v38 has run it; a CompactLogix with embedded I/O
-  (1769-L1x/L2x), whose `Local` row #373 left out, should now write from
-  its own export's configuration, but no such export has been tried.
+- Only a 5580 at v38 has run it. A CompactLogix 5370 L1 writes from its
+  own export's configuration, embedded `Discrete_IO` included (2026-12-13,
+  above); a 5370 L2 has not been tried.
 
 ### Design — `MSG` as IEC 61131-5 `READ`/`WRITE` on a channel (2026-11-16)
 
@@ -2580,7 +2616,7 @@ Last checked against `main` on 2026-10-14.
 | # | Caveat | Evidence | Status |
 |---|---|---|---|
 | 1 | Every behaviour test has run on one emulated controller, a ControlLogix 5580 at firmware v38 on FactoryTalk Logix Echo; nothing has run on real hardware yet. | §7b Echo runs (#297, #368, #375, #273); LGA-037 | open, 2026-10-14 |
-| 2 | For a processor nautilus has no Logix Designer export for, such as a CompactLogix 5370 L1 or L2, a CompactLogix 5480, a safety controller or a ControlLogix 5570, the write warns that Logix Designer may refuse the project, unless the project carries its own hardware configuration. | `writer.LocalModuleWarning`; `TestLocalModule`; LGA-046; #373 | open, 2026-10-14 |
+| 2 | For a processor nautilus has no Logix Designer export for, such as a CompactLogix 5370 L2 (or an L1 at a revision other than v38), a CompactLogix 5480, a safety controller or a ControlLogix 5570, the write warns that Logix Designer may refuse the project, unless the project carries its own hardware configuration. | `writer.LocalModuleWarning`; `TestLocalModule`; LGA-046; #373 | open, 2026-10-14 |
 | 3 | A Logix project is one task running one ladder or structured text program; multiple tasks, function block diagrams and SFC are refused. | `TestLogixTargetRefusesSFCAndASecondTask`; LGA-036 | open, 2026-10-14 |
 | 4 | The target has no STRING, unsigned, bit-string, LINT or LTIME types, and refuses a program that uses one. | `logix/type`, `logix/conversion`; `TestRejections` (`type`, `unsigned`) | open, 2026-10-14 |
 | 5 | The IEC TP, CTD and CTUD blocks and edge-trigger instances are refused, because their behaviour differs from the Logix instructions; TON, TOF and CTU are written. | `logix/fb`; `TestRejections` (`TP block`, `CTUD block`) | open, 2026-10-14 |
