@@ -212,9 +212,24 @@ func (s *Server) setDocument(uri, text string) {
 // (unsaved buffers win over disk) and the manifest's tags.
 func (s *Server) envFor(uri, path string) env {
 	others := s.otherBuffers(uri)
-	prelude, libs, segs := stproject.PreludeParts(path, others)
+	analysed := others
+	logix := logixTarget(path)
+	if logix {
+		// The blocks and peers a Logix program composes, each kept rung
+		// read as its analysis copy (stproject.AnalysisOverlay).
+		if abs, err := filepath.Abs(path); err == nil {
+			analysed = stproject.AnalysisOverlay(stproject.ProjectRoot(abs), others)
+		}
+	}
+	prelude, alibs, segs := stproject.PreludeParts(path, analysed)
+	libs := alibs
+	if logix {
+		// The Logix rules read the libraries as written, kept rungs and all.
+		_, libs, _ = stproject.PreludeParts(path, others)
+	}
 	return env{
-		peers:        project.PeersFor(path, others, libs),
+		logix:        logix,
+		peers:        project.PeersFor(path, analysed, alibs),
 		libs:         libs,
 		prelude:      prelude,
 		preludeLines: strings.Count(prelude, "\n"),

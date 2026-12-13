@@ -517,13 +517,19 @@ func TestStringsOnRungs(t *testing.T) {
 	p := mustImport(t, []byte(strings.Replace(string(raw), old, rungs, 1)))
 	ld := string(p.Files["Report.ld"])
 	for _, want := range []string{
-		"not imported (string: Name.LEN: a string's LEN has no form outside ST yet (#1842)): MOV(Name.LEN,Cnt);",
-		"not imported (string: Inbox.slots[0].tag.DATA[0]: a string's DATA has no form outside ST yet (#1842))",
-		"not imported (COP: a copy from STRING to STRING12",
 		"{ Inbox.slots[0].tag := Name (* @logix COP *) }",
 	} {
 		if !strings.Contains(ld, want) {
 			t.Errorf("Report.ld lacks %q:\n%s", want, ld)
+		}
+	}
+	for _, want := range []string{
+		"string: Name.LEN: a string's LEN has no form outside ST yet (#1842)",
+		"string: Inbox.slots[0].tag.DATA[0]: a string's DATA has no form outside ST yet (#1842)",
+		"COP: a copy from STRING to STRING12",
+	} {
+		if !refusedAs(ld, want) {
+			t.Errorf("Report.ld lacks a rung refused as %q:\n%s", want, ld)
 		}
 	}
 }

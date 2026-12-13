@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/lang/ld"
 )
 
 // parsed is one Logix rung with its term tree.
@@ -138,12 +139,24 @@ func (im *importer) lowerRoutine(sc *scope, r *l5x.Routine, p *pou) {
 	} else {
 		p.header = append(p.header, fmt.Sprintf("Imported from %s by `naut logix import`.", sc.owner))
 	}
+	if p.verbatim > 0 {
+		if p.verbatim == 1 {
+			p.header = append(p.header,
+				"1 of its rungs is kept as Logix text (@logix verbatim): the Logix writer sends it",
+				"back unchanged, and nautilus does not run or simulate it.")
+		} else {
+			p.header = append(p.header,
+				fmt.Sprintf("%d of its rungs are kept as Logix text (@logix verbatim): the Logix writer sends them", p.verbatim),
+				"back unchanged, and nautilus does not run or simulate them.")
+		}
+	}
 	im.proj.Routines++
 	if p.complete {
 		im.proj.Complete++
 	}
 	im.proj.Rungs += p.total
 	im.proj.Imported += p.imported
+	im.proj.Verbatim += p.verbatim
 }
 
 // keptNames sets the scope's named tags to the operands of the rungs the
@@ -200,6 +213,108 @@ func (rt *routine) skipWhy(pr *parsed, reason, why, text string) {
 	}
 	rt.p.rungs = append(rt.p.rungs, outRung{Lines: lines, Skipped: label, Body: strings.TrimSpace(text)})
 	rt.im.proj.Notes = append(rt.im.proj.Notes, Note{Owner: rt.sc.owner, Rung: pr.rg.Number, Reason: reason, Why: why, Text: strings.TrimSpace(text)})
+}
+
+// keepOrSkip keeps a rung the import cannot carry as its Logix text, a
+// `@logix verbatim` rung the Logix writer sends back unchanged, when every
+// name in it is a declared nautilus variable; otherwise it is skipped, a
+// comment, as before, and the note says why it was not kept. A rung kept
+// so is carried for the Logix round trip, never run by nautilus.
+func (rt *routine) keepOrSkip(pr *parsed, reason, why string) {
+	v, whyNot := rt.verbatim(pr, reason, why)
+	if whyNot != "" {
+		rt.skipNotKept(pr, reason, why, whyNot)
+		return
+	}
+	rt.keepVerbatim(pr, v, reason, why, true)
+}
+
+// skipNotKept skips pr, a comment, its note saying why it was not kept
+// as Logix text: said once when that is what refused it in the first
+// place (a refused tag).
+func (rt *routine) skipNotKept(pr *parsed, reason, why, whyNot string) {
+	if whyNot != reason+": "+why && whyNot != why {
+		if why != "" {
+			why += "; "
+		}
+		why += "not kept as Logix text: " + whyNot
+	}
+	rt.skipWhy(pr, reason, why, pr.rg.Text)
+}
+
+// keepVerbatim emits pr as the verbatim rung v; count says whether it
+// is newly carried (a helper the pre-pass folded already is).
+func (rt *routine) keepVerbatim(pr *parsed, v ld.Verbatim, reason, why string, count bool) {
+	rt.p.rungs = append(rt.p.rungs, outRung{Name: fmt.Sprintf("r%d", pr.rg.Number), Comment: v.Pragma()})
+	if count {
+		rt.p.imported++
+	}
+	rt.p.verbatim++
+	rt.im.proj.Notes = append(rt.im.proj.Notes, Note{Owner: rt.sc.owner, Rung: pr.rg.Number, Reason: reason, Why: why, Text: v.Text, Kept: true})
+}
+
+// verbatim is the rung as Logix text, its operands the nautilus names of
+// the tags it names, or why it cannot be kept so. Its text names each tag
+// as nautilus does (a promoted program tag is <Program>_<Tag>), renamed
+// with l5x.RenameIdents as the writer renames it back.
+func (rt *routine) verbatim(pr *parsed, reason, why string) (ld.Verbatim, string) {
+	text := strings.TrimSpace(pr.rg.Text)
+	refs, found, not := rt.verbatimOperands(pr)
+	if not != "" {
+		return ld.Verbatim{}, not
+	}
+	rename := map[string]string{}
+	operands := make([]string, len(found))
+	for k, f := range found {
+		if !rt.im.declareFound(rt.sc, rt.p, f, "") {
+			return ld.Verbatim{}, refs.Tags[k] + " has no nautilus declaration"
+		}
+		operands[k] = f.name
+		if !strings.EqualFold(f.name, refs.Tags[k]) {
+			rename[strings.ToLower(refs.Tags[k])] = f.name
+		}
+	}
+	if len(rename) > 0 {
+		text = l5x.RenameIdents(text, rename, false)
+	}
+	label := reason
+	if why != "" {
+		label += ": " + why
+	}
+	return ld.Verbatim{Vendor: "logix", Text: text, Operands: operands, Comment: strings.TrimSpace(strings.ReplaceAll(pr.rg.Comment, "\r\n", "\n")), Reason: label}, ""
+}
+
+// verbatimOperands is the tags rung pr's text names and what each is, or
+// why it cannot be kept as Logix text. It declares nothing: keepCallOrSkip
+// asks it of a call and its helper before either is declared.
+func (rt *routine) verbatimOperands(pr *parsed) (l5x.RungRefs, []*found, string) {
+	refs, err := l5x.RungOperands(strings.TrimSpace(pr.rg.Text))
+	if err != nil {
+		return refs, nil, "its text does not parse"
+	}
+	if len(refs.Modules) > 0 {
+		// A rack point named directly: a write nautilus's analysis of the
+		// rung would not see (an import gives it an alias tag elsewhere).
+		return refs, nil, "it names rack point " + refs.Modules[0]
+	}
+	found := make([]*found, len(refs.Tags))
+	for k, base := range refs.Tags {
+		f := rt.sc.lookup(base)
+		switch {
+		case f == nil:
+			return refs, nil, "tag " + base + " is not in scope"
+		case f.refused != nil:
+			return refs, nil, f.refused.Error()
+		case strings.EqualFold(f.dtype, "TIMER"), strings.EqualFold(f.dtype, "COUNTER"), strings.EqualFold(f.dtype, "MESSAGE"):
+			// A timer, counter or MSG instance: its preset and state are
+			// carried only by the rung that runs it, as a block call.
+			return refs, nil, base + " is a " + f.dtype + " instance"
+		case rt.im.sharedInstance(rt.sc, f):
+			return refs, nil, sharedRefusal(f).Error()
+		}
+		found[k] = f
+	}
+	return refs, found, ""
 }
 
 // ── the pre-pass: folding the writer's idioms back ──────────────────────────
@@ -519,9 +634,12 @@ func (rt *routine) lower(i int, pr *parsed) {
 		err = rt.splitSafe(bodies)
 	}
 	if err != nil {
+		// What its lowering left behind goes first (#1883): kept as Logix
+		// text, the rung carries no lowering of its own, and the roles
+		// of the tags it names stay the ones the carried logic gives them
+		// (the Logix writer reads no role; nautilus never runs the rung).
 		undo()
-		rt.skipHelper(i, pr)
-		rt.skipWhy(pr, err.reason, err.text, pr.rg.Text)
+		rt.keepCallOrSkip(i, pr, err.reason, err.text)
 		return
 	}
 	if len(bodies) == 0 {
@@ -590,6 +708,40 @@ func (rt *routine) lower(i int, pr *parsed) {
 		rt.p.rungs = append(rt.p.rungs, out)
 	}
 	rt.p.imported++
+}
+
+// keepCallOrSkip is keepOrSkip for rung i, which may be an Add-On
+// Instruction call the pre-pass folded its en_ helper rung into. Kept as
+// Logix text, the call takes its helper with it, also as Logix text, ahead
+// of it where it stood: the helper drives the call's enable. When either
+// cannot be kept so, both are comments (skipHelper), as before.
+func (rt *routine) keepCallOrSkip(i int, pr *parsed, reason, why string) {
+	if _, ok := rt.enable[i]; !ok || i == 0 {
+		rt.keepOrSkip(pr, reason, why)
+		return
+	}
+	h := rt.rungs[i-1]
+	hwhy := fmt.Sprintf("the Add-On Instruction call it enables, rung %d, is kept as Logix text", pr.rg.Number)
+	// Both are asked first, declaring nothing: a helper that could be kept
+	// declares no tag (its en_ BOOL) for a call that cannot.
+	_, _, hNot := rt.verbatimOperands(h)
+	_, _, vNot := rt.verbatimOperands(pr)
+	var hv, v ld.Verbatim
+	if hNot == "" && vNot == "" {
+		hv, hNot = rt.verbatim(h, "enable-helper", hwhy)
+		v, vNot = rt.verbatim(pr, reason, why)
+	}
+	if hNot != "" || vNot != "" {
+		rt.skipHelper(i, pr)
+		if vNot == "" {
+			vNot = "its enable helper, rung " + fmt.Sprint(h.rg.Number) + ", cannot be: " + hNot
+		}
+		rt.skipNotKept(pr, reason, why, vNot)
+		return
+	}
+	// The helper was counted carried when the pre-pass folded it.
+	rt.keepVerbatim(h, hv, "enable-helper", hwhy, false)
+	rt.keepVerbatim(pr, v, reason, why, true)
 }
 
 // skipHelper: the en_ helper rung folded into the call rung i is not

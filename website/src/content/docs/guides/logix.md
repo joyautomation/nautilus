@@ -77,8 +77,10 @@ Every ladder routine becomes a nautilus PROGRAM in ladder source, with its
 rung comments, its tags' descriptions and their initial values
 (`HiLevelSP : REAL := 85.0`). The manifest gets `target: logix`, so
 `naut check --target logix demoline` passes on what came across. A rung
-with no nautilus form is kept as a comment and counted under *not
-carried*, never guessed at. What the import covers, and what you do with
+with no nautilus form is never guessed at. When it can, the import keeps it
+as its Logix text (`@logix verbatim`), which the writer sends back unchanged
+and nautilus does not run; otherwise it becomes a comment, counted under *not
+carried*. What the import covers, and what you do with
 the project afterwards, is in [Authoring for Logix → Bringing an existing
 program in](/guides/logix-authoring/#bringing-an-existing-program-in).
 

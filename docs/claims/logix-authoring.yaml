@@ -1508,3 +1508,24 @@ claims:
     partial: true
     note: >-
       In CI against a fake agent. Not yet run on an Echo controller.
+  - id: LGA-067
+    claim: >-
+      `naut logix import` keeps a rung it cannot carry as nautilus logic as
+      its Logix text (`@logix verbatim`) when every tag it names is a
+      declared nautilus variable, and the Logix writer sends that text back
+      byte for byte, so `naut logix diff` finds it the same as the upload's.
+      An Add-On Instruction call's enable rung is kept with the call, or both
+      are comments; a rung naming a rack point, an undeclared tag or a
+      timer, counter or MSG instance stays a comment. Nautilus never runs
+      such a rung: run, build, test, deploy and the project's load refuse it,
+      naming it; on a Logix target check and the editor warn and analyse the
+      rest of the file around it, on any other it is an error.
+    source: "#bringing-an-existing-program-in"
+    tests:
+      - go ./logix/importer TestImportKeepsRefusedRungAsLogixText
+      - go ./logix/importer TestSplitPrefixAfterAnEnableHelper
+      - go ./logix/writer TestVerbatimRungWrittenByEveryEntryPoint
+      - go ./cmd/naut TestLogixVerbatimRungRoundTrip
+      - go ./cmd/naut TestImportedKeptRungRefusedOutsideTheLogixTarget
+      - go ./cmd/naut TestVerbatimRungRefusedOutsideCheck
+      - go ./internal/lsp TestVerbatimRungInTheEditor

@@ -115,6 +115,7 @@ logix/system-tag
 logix/time
 logix/type
 logix/var-section
+logix/verbatim-operands
 logix/verbatim-rung
 logix/writes
 manifest/first-task-name

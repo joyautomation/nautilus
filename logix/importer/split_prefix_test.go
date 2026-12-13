@@ -12,7 +12,8 @@ import (
 // condition ahead of the split again. Logix evaluated it once, so the
 // split is made only when evaluating it again is the same (#1881): the
 // prefix only reads, and nothing ahead of the next rung writes what it
-// reads. Otherwise the rung is refused, never run twice.
+// reads. Otherwise the rung is refused, never run twice: kept as its
+// Logix text where it can be (#1868), else a comment.
 func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
 	for rung, want := range map[string]string{
@@ -58,7 +59,7 @@ func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 	} {
 		p := mustImport(t, miniL5X(tags, rung))
 		src := string(p.Files["Main.ld"])
-		if (!strings.Contains(src, "// not imported (split-prefix") && !strings.Contains(src, "// not imported (split-order")) || !strings.Contains(src, want) {
+		if !refusedSplit(src, "split-prefix", "split-order") || !strings.Contains(src, want) || strings.Contains(src, "RUNG r0b") {
 			t.Errorf("%s: want it refused naming %q:\n%s", rung, want, src)
 		}
 	}
@@ -122,7 +123,7 @@ func TestSplitPrefixThroughAnAlias(t *testing.T) {
 		doc := strings.Replace(string(miniL5X(tags, rung)), "<Tags>\n", "<Tags>\n<Tag Name=\"al\" TagType=\"Alias\" AliasFor=\"x\" Radix=\"Decimal\" ExternalAccess=\"Read/Write\"/>\n", 1)
 		p := mustImport(t, []byte(doc))
 		src := string(p.Files["Main.ld"])
-		if !strings.Contains(src, "// not imported (split-prefix") || !strings.Contains(src, "writes x,") {
+		if !refusedSplit(src, "split-prefix") || !strings.Contains(src, "writes x,") {
 			t.Errorf("%s: want it refused, al being x:\n%s", rung, src)
 		}
 	}
@@ -227,18 +228,61 @@ func TestSplitPrefixAfterAnEnableHelper(t *testing.T) {
 	}
 	p := mustImport(t, []byte(strings.Replace(string(doc), call, "Gate(g,en_r_g,L)OTE(Y)MOVE(1,m);", 1)))
 	got := string(p.Files["P.ld"])
-	if !strings.Contains(got, "// not imported (split-prefix: the condition ahead of a mid-rung output holds Gate(g,en_r_g,L), which writes or keeps state") {
+	if !strings.Contains(got, "reason: 'split-prefix: the condition ahead of a mid-rung output holds Gate(g,en_r_g,L), which writes or keeps state") {
 		t.Errorf("want the split refused for the call:\n%s", got)
 	}
-	// The helper rung goes with the call it enables: kept as a comment,
-	// not counted as carried, its logic not lost.
+	// The helper rung goes with the call it enables: the call kept as its
+	// Logix text, the helper is too, ahead of it, its en_ tag declared.
+	if !strings.Contains(got, "RUNG r0 (* @logix verbatim text: 'XIC(A)XIC(B)OTE(en_r_g);', operands: 'A, B, en_r_g', reason: 'enable-helper: the Add-On Instruction call it enables, rung 1, is kept as Logix text' *)") ||
+		!strings.Contains(got, "RUNG r1 (* @logix verbatim text: 'Gate(g,en_r_g,L)OTE(Y)MOVE(1,m);'") ||
+		!strings.Contains(got, "en_r_g : BOOL;") {
+		t.Errorf("want the en_ helper kept as Logix text with its call:\n%s", got)
+	}
+	if !strings.Contains(got, "2 of its rungs are kept as Logix text") {
+		t.Errorf("want both rungs counted kept:\n%s", got)
+	}
+	// A call that cannot be kept as Logix text (it runs a timer): both
+	// are comments, as before, and neither is counted carried.
+	withTimer := strings.Replace(string(doc), call, "Gate(g,en_r_g,L)OTE(Y)TON(tm,?,?);", 1)
+	withTimer = strings.Replace(withTimer, `<Tag Name="en_r_g" `, `<Tag Name="tm" TagType="Base" DataType="TIMER" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Radix="Decimal" Value="1000"/><DataValueMember Name="ACC" DataType="DINT" Radix="Decimal" Value="0"/><DataValueMember Name="EN" DataType="BOOL" Value="0"/><DataValueMember Name="TT" DataType="BOOL" Value="0"/><DataValueMember Name="DN" DataType="BOOL" Value="0"/></Structure></Data>
+</Tag>
+<Tag Name="en_r_g" `, 1)
+	got = string(mustImport(t, []byte(withTimer)).Files["P.ld"])
 	if !strings.Contains(got, "// not imported (enable-helper: the Add-On Instruction call it enables, rung 1, is not carried)") ||
-		!strings.Contains(got, "XIC(A)XIC(B)OTE(en_r_g)") {
-		t.Errorf("want the en_ helper kept as not imported with its call:\n%s", got)
+		!strings.Contains(got, "XIC(A)XIC(B)OTE(en_r_g)") || !strings.Contains(got, ": 0 of 2 rungs carried.") || strings.Contains(got, "@logix verbatim") {
+		t.Errorf("want the helper and its call both comments:\n%s", got)
 	}
-	if !strings.Contains(got, ": 0 of 2 rungs carried.") {
-		t.Errorf("want 0 of the routine's 2 rungs carried:\n%s", got)
+	// Asked before either is declared (#1899): a helper that could be
+	// kept declares no en_ tag for a call that cannot. (In a program of
+	// one routine every program tag is declared anyway, #1877; so a
+	// second routine.)
+	second := strings.Replace(withTimer, "</Routine>\n</Routines>\n</Program>",
+		"</Routine>\n<Routine Name=\"Other\" Type=\"RLL\">\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[XIC(A)OTE(Y);]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>\n</Routines>\n</Program>", 1)
+	if second == withTimer {
+		t.Fatal("no second routine added")
 	}
+	files := mustImport(t, []byte(second)).Files
+	got = string(files["P_MainRoutine.ld"])
+	if !strings.Contains(got, "// not imported (enable-helper:") || strings.Contains(got, "@logix verbatim") {
+		t.Errorf("two routines: want the helper and its call both comments:\n%s", got)
+	}
+	for name, f := range files {
+		if strings.Contains(string(f), "en_r_g : BOOL") {
+			t.Errorf("%s declares en_r_g, which no carried rung names:\n%s", name, f)
+		}
+	}
+}
+
+// refusedSplit says src refuses a rung for one of kinds: kept as its
+// Logix text with that reason, or a comment.
+func refusedSplit(src string, kinds ...string) bool {
+	for _, k := range kinds {
+		if strings.Contains(src, "// not imported ("+k) || strings.Contains(src, "reason: '"+k+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // A seal-in is the earlier rung being this rung's first elements and the

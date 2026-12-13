@@ -346,6 +346,9 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 	}
 	fmt.Printf("%s, %d complete; %s, %d carried\n",
 		plural(p.Routines, "ladder routine"), p.Complete, plural(p.Rungs, "rung"), p.Imported)
+	if rs := p.KeptReasons(); len(rs) > 0 {
+		fmt.Printf("%s of them kept as Logix text (@logix verbatim: written back unchanged, never run by nautilus), by reason: %s\n", plural(p.Verbatim, "rung"), strings.Join(rs, ", "))
+	}
 	if rs := p.Reasons(); len(rs) > 0 {
 		fmt.Println("rungs not carried, by reason:", strings.Join(rs, ", "))
 	}

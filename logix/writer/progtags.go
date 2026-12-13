@@ -1,6 +1,10 @@
 package writer
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+)
 
 // A Logix program's own tags, given back (target.logix.programs).
 //
@@ -105,77 +109,9 @@ func (lw *lowered) namesTag(name string) bool {
 	return false
 }
 
-// renameIdents renames whole identifiers in Logix rung or ST text: a tag's
-// base name, never a member (.Name), never inside an ST string or comment.
-// Identifiers are matched folded, as Logix names are.
+// renameIdents is l5x.RenameIdents: the import renames a promoted
+// program tag in a rung kept as Logix text with the same function, so a
+// write gives that text back.
 func renameIdents(text string, rename map[string]string, st bool) string {
-	var b strings.Builder
-	i := 0
-	for i < len(text) {
-		c := text[i]
-		if st {
-			// Skip strings and comments whole: their text is not a name.
-			switch {
-			case c == '\'' || c == '"':
-				j := i + 1
-				for j < len(text) && text[j] != c {
-					if text[j] == '$' && j+1 < len(text) {
-						j++
-					}
-					j++
-				}
-				if j < len(text) {
-					j++
-				}
-				b.WriteString(text[i:j])
-				i = j
-				continue
-			case c == '(' && i+1 < len(text) && text[i+1] == '*':
-				j := strings.Index(text[i+2:], "*)")
-				end := len(text)
-				if j >= 0 {
-					end = i + 2 + j + 2
-				}
-				b.WriteString(text[i:end])
-				i = end
-				continue
-			case c == '/' && i+1 < len(text) && text[i+1] == '/':
-				b.WriteString(text[i:])
-				return b.String()
-			}
-		}
-		if isIdentStart(c) {
-			j := i + 1
-			for j < len(text) && isIdentPart(text[j]) {
-				j++
-			}
-			word := text[i:j]
-			member := i > 0 && text[i-1] == '.'
-			if to, ok := rename[strings.ToLower(word)]; ok && !member {
-				word = to
-			}
-			b.WriteString(word)
-			i = j
-			continue
-		}
-		if c >= '0' && c <= '9' {
-			// A number (16#00FF, 1.5E3) is not a name, even where it has letters.
-			j := i + 1
-			for j < len(text) && (isIdentPart(text[j]) || text[j] == '#') {
-				j++
-			}
-			b.WriteString(text[i:j])
-			i = j
-			continue
-		}
-		b.WriteByte(c)
-		i++
-	}
-	return b.String()
+	return l5x.RenameIdents(text, rename, st)
 }
-
-func isIdentStart(c byte) bool {
-	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-func isIdentPart(c byte) bool { return isIdentStart(c) || c >= '0' && c <= '9' }

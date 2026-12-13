@@ -46,7 +46,7 @@ func TestTNDRefusedWhereItMeansSomethingElse(t *testing.T) {
 	tags := []string{"go:BOOL", "a:BOOL", "b:BOOL"}
 	p := mustImport(t, miniL5X(tags, "XIC(go)TND()OTE(a);"))
 	src := string(p.Files["Main.ld"])
-	if !strings.Contains(src, "not imported (TND") {
+	if !refusedAs(src, "TND") {
 		t.Errorf("want TND followed by logic refused:\n%s", src)
 	}
 }

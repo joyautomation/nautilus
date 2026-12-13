@@ -93,7 +93,8 @@ func TestLogixImportRefusesRungsOnAModuleDefinedParameter(t *testing.T) {
 	ld := string(body)
 	const why = "modIn: type _0001:DeviceX_1234ABCD:I:0 is module-defined (a device's I/O structure), which the import does not carry"
 	for _, want := range []string{
-		"// not imported (type: " + why + "): XIC(modIn.Data[2].2)OTE(stsRun);",
+		// Not kept as Logix text either: its operand has no declaration.
+		"// not imported (type: " + why + "; not kept as Logix text: modIn has no nautilus declaration): XIC(modIn.Data[2].2)OTE(stsRun);",
 		"// not imported (type: modIn.Data[0]: type _0001:DeviceX_1234ABCD:I:0 is module-defined",
 		"cmdGo ( stsEcho )",
 		// A TIMER parameter is a block, not a missing type: carried.
