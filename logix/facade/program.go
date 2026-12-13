@@ -603,13 +603,17 @@ func (p *programPlane) runAfter(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.timeout())
 	defer cancel()
 	mode, err := p.cfg.RunAfter(ctx, p.requester(r))
-	if p.deployed != nil {
-		p.deployed()
-	}
 	if fr := new(deploy.FlagDownloadsRefusedError); errors.As(err, &fr) {
-		// target.logix.downloads does not allow it (#1795): nothing sent.
+		// target.logix.downloads does not allow it (#1795): nothing sent,
+		// so the offer stands, to take up once the setting allows it.
+		p.mu.Lock()
+		p.runnable = true
+		p.mu.Unlock()
 		writeAny(w, http.StatusConflict, map[string]string{"error": fr.Error(), "mode": mode})
 		return
+	}
+	if p.deployed != nil {
+		p.deployed()
 	}
 	if err != nil {
 		writeAny(w, http.StatusBadGateway, map[string]string{"error": "putting the controller in Run: " + err.Error(), "mode": mode})

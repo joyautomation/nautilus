@@ -922,6 +922,9 @@ refusing a download from the editor of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0
 ```
 
 The editor's **Put Controller in Run** button is refused the same way.
+It is also refused when `target.logix.comm-path` has changed since the
+download it follows, and a Run refused with nothing sent can be tried
+again once the manifest allows it.
 As for a download confirmed by flags, the setting covers the controller
 behind the manifest's logixd only. When `target.logix.agent` is set, a
 `naut logix serve` started with an `--agent` or `$NAUTILUS_LOGIXD_URL`

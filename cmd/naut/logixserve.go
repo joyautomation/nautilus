@@ -506,6 +506,18 @@ func logixProgramPlane(dir string, p *logixProject, client *logixd.Client) (plan
 				rec.Refused(err.Error())
 				return "", err
 			}
+			// Run goes to the controller of the download it follows
+			// (dopts.Target): refused when the manifest names another
+			// now, which the setting just read is about.
+			now := fresh.target.CommPath
+			if now == "" {
+				now = p.target.CommPath
+			}
+			if !sameCommPath(now, dopts.Target.CommPath) {
+				err := &deploy.FlagDownloadsRefusedError{Controller: dopts.Target.Controller, CommPath: dopts.Target.CommPath, Run: true, NowCommPath: now}
+				rec.Refused(err.Error())
+				return "", err
+			}
 			var before func(string) error
 			if rec != nil {
 				before = func(modeBefore string) error {
@@ -672,7 +684,7 @@ func editorGate(fresh *logixProject, client *logixd.Client, target deploy.Target
 		return refused
 	}
 	if strings.TrimSpace(fresh.agent) != "" && !sameAgentURL(client.BaseURL, fresh.agent) {
-		refused.Agent, refused.WantAgent = client.BaseURL, fresh.agent
+		refused.Agent, refused.WantAgent = agentURL(client.BaseURL), agentURL(fresh.agent)
 		return refused
 	}
 	return nil

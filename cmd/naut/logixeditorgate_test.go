@@ -216,3 +216,114 @@ func TestServeDownloadOptionsCarryTheGate(t *testing.T) {
 		}
 	}
 }
+
+// The gate's refusals as Fable checked them (#1889): no credentials
+// from a logixd URL; Run only to the controller of the download it
+// follows; a refused download leaves the held online session alone; a
+// plan already refused for another reason still says the gate's.
+func TestLogixServeEditorGateEdges(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	t.Run("no credentials in the other-logixd refusal", func(t *testing.T) {
+		fresh := &logixProject{downloads: true, agent: "http://ops:manifestpw@192.0.2.1:8188/?token=q1"}
+		err := editorGate(fresh, logixd.New("http://me:servepw@127.0.0.1:1/?token=q2", ""), deploy.Target{Controller: "Line", CommPath: flagPath}, false)
+		if err == nil {
+			t.Fatal("another logixd was let through")
+		}
+		for _, secret := range []string{"manifestpw", "servepw", "ops", "q1", "q2"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("the refusal carries %q: %s", secret, err)
+			}
+		}
+		if !strings.Contains(err.Error(), "http://192.0.2.1:8188/") || !strings.Contains(err.Error(), "http://127.0.0.1:1/") {
+			t.Errorf("the refusal does not name both logixds: %s", err)
+		}
+	})
+	t.Run("Run refused once the manifest names another controller", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.mode = "Program"
+		dir := modeProject(t, url, withDownloads(auditPathLine))
+		p, err := loadLogixProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := `AB_ETH-1\10.0.0.6\Backplane\0`
+		captureStderr(t, func() int {
+			plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+			defer release()
+			plane.Warm = nil
+			m, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+			if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(strings.Replace(string(m), flagPath, other, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err = plane.RunAfter(context.Background(), facade.Requester{})
+			return 0
+		})
+		var fr *deploy.FlagDownloadsRefusedError
+		if !errors.As(err, &fr) || fr.CommPath != flagPath || fr.NowCommPath != other || !strings.Contains(err.Error(), "target.logix.comm-path is "+other+" now") {
+			t.Fatalf("err = %v", err)
+		}
+		if modeSet(f) || sent(f) {
+			t.Errorf("the controller was asked to change: %v", f.seen)
+		}
+		es := journalOf(t, filepath.Join(dir, "journal"))
+		if len(es) != 1 || es[0].Result != audit.ResultRefused {
+			t.Errorf("journal = %+v, want one refusal", es)
+		}
+	})
+	t.Run("a refused download leaves the online session alone", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.controllerL5X, f.mode = emptyLine, "Program"
+		dir := modeProject(t, url, withDownloads(auditPathLine))
+		p, err := loadLogixProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		captureStderr(t, func() int {
+			plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+			defer release()
+			_, _ = plane.Deploy(context.Background(), fillLadder, func(string) {}) // opens a session
+			if indexOf(f.seen, "/online") < 0 {
+				t.Fatalf("no session opened: %v", f.seen)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(fillManifest(url, "    comm-path: "+flagPath+"\n"+auditPathLine(dir))), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f.seen = nil
+			_, err := plane.Download(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true, Confirm: "Line"}, func(string) {})
+			if !errors.As(err, new(*deploy.FlagDownloadsRefusedError)) {
+				t.Fatalf("err = %v", err)
+			}
+			if len(f.seen) != 0 {
+				t.Errorf("the refused download reached the agent (the held session closed?): %v", f.seen)
+			}
+			return 0
+		})
+	})
+	t.Run("a plan refused for another reason says the gate's too", func(t *testing.T) {
+		f, url, stop := newFakeLogixd(t)
+		defer stop()
+		f.controllerL5X, f.mode = emptyLine, "Program"
+		// A serial pinned behind a bridge cannot be read: refused anyway.
+		dir := modeProject(t, url, func(dir string) string { return "    serial: \"16#0000_0001\"\n" + auditPathLine(dir) })
+		p, err := loadLogixProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep *deploy.Report
+		captureStderr(t, func() int {
+			plane, release := logixProgramPlane(dir, p, logixd.New(url, ""))
+			defer release()
+			rep, err = plane.Plan(context.Background(), fillLadder, facade.DownloadOptions{ProgramMode: true}, func(string) {})
+			return 0
+		})
+		if err != nil || rep == nil || rep.Plan == nil {
+			t.Fatalf("plan: %v %+v", err, rep)
+		}
+		if !strings.HasPrefix(rep.Plan.Refused, "refusing a download from the editor of Line") || !strings.Contains(rep.Plan.Refused, "; also: ") ||
+			!strings.Contains(rep.Plan.Refused, "serial could not be read") {
+			t.Errorf("plan.refused = %q", rep.Plan.Refused)
+		}
+	})
+}

@@ -721,3 +721,19 @@ func TestBeforeDownloadIsTheRecordBeforeTheWrite(t *testing.T) {
 		}
 	}
 }
+
+// The editor's other-logixd refusal never prints a URL's credentials,
+// query or fragment, whatever its caller passes (#1889).
+func TestFlagDownloadsRefusedErrorBareURLs(t *testing.T) {
+	e := &FlagDownloadsRefusedError{Controller: "DemoLine", Editor: true,
+		Agent: "http://me:servepw@127.0.0.1:1/?token=q2#f", WantAgent: "https://ops:manifestpw@192.0.2.1:8188/x?token=q1"}
+	msg := e.Error()
+	for _, secret := range []string{"servepw", "manifestpw", "me:", "ops:", "q1", "q2", "#f"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("the refusal carries %q: %s", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "through the logixd at http://127.0.0.1:1/: target.logix.agent is https://192.0.2.1:8188/x,") {
+		t.Errorf("msg = %s", msg)
+	}
+}
