@@ -1,0 +1,112 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+)
+
+// An alias tag's DataExchangeId goes round: the tag file's logix:
+// data-exchange-id is written on that alias tag, naut logix import of the
+// export writes it back into the tag file, and a second write gives each
+// alias tag its own again. logix diff pins the value, so each GUID is
+// checked here by tag.
+func TestLogixAliasTagDataExchangeIDRoundTrip(t *testing.T) {
+	const (
+		startID = "{0A1B2C3D-1111-4222-8333-444455556666}"
+		stopID  = "{9F8E7D6C-7777-4888-9999-AAAABBBBCCCC}"
+	)
+	hw, err := os.ReadFile(filepath.Join("..", "..", "lang", "l5x", "testdata", "ioline.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writeFiles(t, map[string]string{
+		"nautilus.yaml": `name: seal
+tasks:
+  - program: Seal.ld
+    scan: 100ms
+tags:
+  - { name: StartPB, role: input, init: false, alias: "Local:1:I.Data.3", logix: { data-exchange-id: "` + startID + `" } }
+  - { name: StopPB, role: input, init: false, alias: "Local:1:I.Data.4", logix: { data-exchange-id: "` + stopID + `" } }
+  - { name: RunCmd, role: output, init: false, alias: "Local:2:O.Data.0" }
+target:
+  logix:
+    controller: Line
+    hardware: io/rack.L5X
+`,
+		"io/rack.L5X": string(hw),
+		"Seal.ld": `PROGRAM Seal
+LD
+  RUNG seal (* the start latches the run until the stop *) [ StartPB | RunCmd ] /StopPB ( RunCmd )
+END_LD
+END_PROGRAM
+`,
+	})
+	write := func(src, out string) map[string]string {
+		t.Helper()
+		var c int
+		e, _ := captureStderr(t, func() int {
+			captureStdout(t, func() int {
+				c = runLogixWrite([]string{src, "-o", out})
+				return c
+			})
+			return c
+		})
+		if c != 0 {
+			t.Fatalf("write %s: %d %s", src, c, e)
+		}
+		raw, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := l5x.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]string{}
+		for _, tg := range f.Controller.Tags {
+			ids[tg.Name] = tg.DataExchangeID
+		}
+		return ids
+	}
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	want := map[string]string{"StartPB": startID, "StopPB": stopID, "RunCmd": ""}
+	if got := write(filepath.Join(dir, "Seal.ld"), up); !sameIDs(got, want) {
+		t.Fatalf("the first write: %v, want %v", got, want)
+	}
+
+	proj := importOf(t, up)
+	tags, _ := os.ReadFile(filepath.Join(proj, "tags", "logix.yaml"))
+	for name, id := range map[string]string{"StartPB": startID, "StopPB": stopID} {
+		if !regexp.MustCompile(`name: ` + name + `\b[^\n]*data-exchange-id: "` + regexp.QuoteMeta(id) + `"`).Match(tags) {
+			t.Errorf("the imported tag file lacks %s's %s:\n%s", name, id, tags)
+		}
+	}
+	if regexp.MustCompile(`name: RunCmd\b[^\n]*data-exchange-id`).Match(tags) {
+		t.Errorf("RunCmd has a data-exchange-id it never had:\n%s", tags)
+	}
+
+	out, code := diffAll(t, proj, up)
+	if code != 0 {
+		t.Errorf("diff exit %d:\n%s", code, out)
+	}
+	srcs, _ := filepath.Glob(filepath.Join(proj, "*.ld"))
+	if len(srcs) != 1 {
+		t.Fatalf("imported programs: %v", srcs)
+	}
+	if got := write(srcs[0], filepath.Join(t.TempDir(), "again.L5X")); !sameIDs(got, want) {
+		t.Errorf("the write of the import: %v, want %v", got, want)
+	}
+}
+
+func sameIDs(got, want map[string]string) bool {
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
+}

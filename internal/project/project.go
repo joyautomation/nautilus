@@ -1262,7 +1262,16 @@ type LogixTagConfig struct {
 	// and the writer gives each back as the program's tag Tag
 	// (target.logix.programs).
 	Program string `yaml:"program"`
+	// DataExchangeID is an alias tag's DataExchangeId, as `naut logix
+	// import` found it ({8-4-4-4-12 hex}): the writer gives it back, so
+	// the tag keeps the identity Logix Designer gave it. An alias tag
+	// only: Logix Designer drops one from any other tag when it imports
+	// the project.
+	DataExchangeID string `yaml:"data-exchange-id"`
 }
+
+// reDataExchangeID is a DataExchangeId: a GUID in braces.
+var reDataExchangeID = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$`)
 
 // check refuses a value Logix has no such setting for, or one the tag's
 // type cannot take. src is where the tag was declared (a tag file or the
@@ -1275,6 +1284,14 @@ func (l *LogixTagConfig) check(t TagConfig, src string) error {
 	case "", "Read/Write", "Read Only", "None":
 	default:
 		return fmt.Errorf("%s: tag %s: logix.external-access %q: use Read/Write, Read Only or None", src, t.Name, l.ExternalAccess)
+	}
+	if l.DataExchangeID != "" {
+		if t.Alias == "" {
+			return fmt.Errorf("%s: tag %s: logix.data-exchange-id is for an alias tag (one with alias:) only: Logix Designer drops it from any other tag when it imports the project, so it would be lost; remove it", src, t.Name)
+		}
+		if !reDataExchangeID.MatchString(l.DataExchangeID) {
+			return fmt.Errorf("%s: tag %s: logix.data-exchange-id %q: a GUID in braces, {8-4-4-4-12 hex digits}, as naut logix import writes it", src, t.Name, l.DataExchangeID)
+		}
 	}
 	if l.Radix == "" {
 		return nil

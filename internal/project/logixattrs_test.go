@@ -24,6 +24,12 @@ func TestLogixTagAttrsAreCheckedAgainstTheType(t *testing.T) {
 		{"a radix on a timer", `{ name: T, role: state, type: TON, logix: { radix: "Hex" } }`, "no display radix"},
 		{"a radix on a string", `{ name: S, role: input, init: "", logix: { radix: "ASCII" } }`, "no display radix"},
 		{"a bad external-access", `{ name: M, role: input, type: DINT, logix: { external-access: "Write Only" } }`, "use Read/Write, Read Only or None"},
+		{"a DataExchangeId on an alias tag", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}" } }`, ""},
+		{"a lower-case DataExchangeId", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1a2b3c4d-0000-4111-8222-0123456789ab}" } }`, ""},
+		{"a DataExchangeId on a base tag", `{ name: B, role: input, type: BOOL, logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}" } }`, "for an alias tag (one with alias:) only"},
+		{"a DataExchangeId without braces", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "1A2B3C4D-0000-4111-8222-0123456789AB" } }`, "a GUID in braces"},
+		{"a DataExchangeId a digit short", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789A}" } }`, "a GUID in braces"},
+		{"a DataExchangeId with a quote in it", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}\" x=\"" } }`, "a GUID in braces"},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			_, err := ReadManifest(tagProject(map[string]string{

@@ -374,6 +374,15 @@ assignment, a coil, an output binding, a `FOR` variable), naming the line,
 because Studio refuses it on verify. A tag passed to a `VAR_IN_OUT` is not
 followed.
 
+A fourth key, `data-exchange-id`, is an alias tag's **DataExchangeId**, the
+GUID Logix Designer gives it (`{8-4-4-4-12}` hex digits in braces).
+`naut logix import --project` writes the key where the upload has one, and
+the writer gives it back on that alias tag, so the tag keeps its identity.
+It's for an alias tag (one with `alias:`) only. Logix Designer drops the
+GUID from any other tag when it imports the project, so on a base tag the
+key is an error, and so is a value that isn't a GUID. `naut logix diff`
+compares only whether the GUID is there, not its value.
+
 Where it reaches: tags at controller scope, including the controller tags a
 program runs as a block instance (a timer a program declares keeps its
 `external-access` on its `target.logix.controller-scoped` entry), their alias

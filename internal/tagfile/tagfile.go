@@ -55,6 +55,8 @@ type LogixAttrs struct {
 	// Program names the Logix program whose own tag this is (the tag is
 	// named <Program>_<Tag>); empty for a controller tag.
 	Program string
+	// DataExchangeID is an alias tag's DataExchangeId, as uploaded.
+	DataExchangeID string
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -105,7 +107,7 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		if t.Retain {
 			b.WriteString(", retain: true")
 		}
-		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.Program != "") {
+		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.Program != "" || l.DataExchangeID != "") {
 			var parts []string
 			if l.Program != "" {
 				parts = append(parts, "program: "+quote(l.Program))
@@ -118,6 +120,9 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 			}
 			if l.Constant {
 				parts = append(parts, "constant: true")
+			}
+			if l.DataExchangeID != "" {
+				parts = append(parts, "data-exchange-id: "+quote(l.DataExchangeID))
 			}
 			fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
 		}

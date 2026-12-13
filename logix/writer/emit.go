@@ -196,7 +196,7 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 		if t.Alias != "" {
 			// A Logix alias tag: the manifest's hardware binding. No data of
 			// its own; its value is the aliased operand's.
-			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s">`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t))
+			w(`<Tag Name="%s" TagType="Alias" Radix="%s" AliasFor="%s" ExternalAccess="%s"%s>`, attr(t.Name), orRadix(t, radixOrDecimal(t.DataType)), attr(t.Alias), extOf(t), dxidOf(t))
 			if t.Desc != "" {
 				w(`<Description>`)
 				w(`%s`, cdata(t.Desc))
@@ -1083,6 +1083,15 @@ func radixOrDecimal(dt string) string {
 
 // extOf is the tag's ExternalAccess: the one the manifest carried, else
 // Logix's default.
+// dxidOf is an alias tag's DataExchangeId attribute, where it carries one:
+// after ExternalAccess, where Logix Designer's export has it.
+func dxidOf(t tagDef) string {
+	if t.dxid == "" {
+		return ""
+	}
+	return ` DataExchangeId="` + attr(t.dxid) + `"`
+}
+
 func extOf(t tagDef) string {
 	if t.ext != "" {
 		return attr(t.ext)

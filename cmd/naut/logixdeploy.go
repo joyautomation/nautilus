@@ -725,13 +725,13 @@ func manifestProgramTags(m *project.Manifest) map[string]writer.ProgramTag {
 	return out
 }
 
-// manifestLogixAttrs are the tags' logix: attributes (ExternalAccess, Radix)
-// by tag name, for writer.Options.LogixAttrs.
+// manifestLogixAttrs are the tags' logix: attributes (ExternalAccess,
+// Radix, Constant, an alias tag's DataExchangeId) by tag name, for writer.Options.LogixAttrs.
 func manifestLogixAttrs(m *project.Manifest) map[string]writer.TagAttrs {
 	out := map[string]writer.TagAttrs{}
 	for _, tg := range m.Tags {
-		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant) {
-			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant}
+		if l := tg.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.DataExchangeID != "") {
+			out[tg.Name] = writer.TagAttrs{ExternalAccess: l.ExternalAccess, Radix: l.Radix, Constant: l.Constant, DataExchangeID: l.DataExchangeID}
 		}
 	}
 	// A tag a program declares is not in the tag file: its attributes ride
