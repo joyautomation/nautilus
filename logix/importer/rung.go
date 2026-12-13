@@ -884,6 +884,7 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 					return nil, refuse("TND", "an output or logic after a TND in the same rung; nautilus's ( RETURN ) is the rung's last element")
 				}
 			}
+			cur = termInstrs(terms[i:j]) // every coil of the run writes
 			if j == len(terms) {
 				emit(append(parts, coils...))
 				return out, nil

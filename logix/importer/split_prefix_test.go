@@ -14,8 +14,13 @@ import (
 // prefix only reads, and nothing ahead of the next rung writes what it
 // reads. Otherwise the rung is refused, never run twice.
 func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
+	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
 	for rung, want := range map[string]string{
+		// a later coil of a run in series writes what the prefix reads
+		// (x=0: Logix runs the MOVE, the rung after OTL(x) would not)
+		"XIO(x)OTE(y)OTL(x)MOVE(1,m);":                                    "a OTL ahead of the rest of the rung writes x",
+		"XIC(x)OTE(y)OTU(x)MOVE(1,m);":                                    "a OTU ahead of the rest of the rung writes x",
+		"XIC(a)[XIC(b)OTE(x) ,XIC(q)OTE(y) ]XIC(x)OTE(z)OTU(x)MOVE(1,m);": "writes x",
 		// a box ahead of the split would run once per rung: n += 2
 		"ADD(n,1,n)OTL(f)MOVE(66,m);": "ADD(n,1,n), which writes or keeps state",
 		// a one-shot's edge would be taken once per rung
@@ -63,8 +68,11 @@ func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 // a pure prefix nothing ahead writes, a write that comes after the rung
 // that reads it again, and a one-shot whose pulse tag carries the edge.
 func TestSplitPrefixPureStillSplits(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "m:DINT", "Start:BOOL", "Run:BOOL", "Stop:BOOL", "t:TIMER=1500", "DN:BOOL"}
+	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "m:DINT", "Start:BOOL", "Run:BOOL", "Stop:BOOL", "t:TIMER=1500", "DN:BOOL"}
 	for rung, want := range map[string][]string{
+		// a run of coils in series, the later one writing a tag nothing
+		// after it reads
+		"XIC(a)OTE(y)OTL(b)MOVE(1,m);":        {"RUNG r0\n    a ( y ) ( S b )", "RUNG r0b\n    a { m := 1 }"},
 		"XIC(a)OTE(x)MOVE(1,m);":              {"RUNG r0\n    a ( x )", "RUNG r0b\n    a { m := 1 }"},
 		"XIC(a)OTE(x)XIC(b)OTE(a);":           {"RUNG r0\n    a ( x )", "RUNG r0b\n    a b ( a )"},
 		"XIC(a)XIC(b)ONS(s1)OTE(x)MOVE(1,m);": {"RUNG r0b\n", "RUNG r0c\n"},
