@@ -57,6 +57,14 @@ documentation text (a description, a comment) is set aside, and it is
 reported as `EQUIVALENT-TEXT` when it differs. Whitespace inside quoted
 string data counts: two spaces are two characters.
 
+A `DataExchangeId` (on the controller, an alias tag or a module) is
+compared by its value: another GUID is `CHANGED`. One the upload alone
+has on the controller is the one Logix Designer gives every project it
+imports without one, so it is `EQUIVALENT-TEXT` with a note. Anywhere
+else, a GUID on one side only is `CHANGED`. The export dates and the
+project serial number (`ProjectSN`) belong to the export and the
+controller, not the project, and are never compared.
+
 A routine whose `Type` does not match its body, one with pending online
 edits, and source-protected code are `REFUSED`: the file cannot say what
 is running.
