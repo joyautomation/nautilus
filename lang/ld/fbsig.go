@@ -37,7 +37,13 @@ import (
 // resolver answers "which pins does a rung's power use on this block type?"
 // It knows the standard blocks outright and the user blocks the shared
 // catalog scan (lang/fbcatalog) found in this file and its libraries.
-type resolver struct{ scope *fbcatalog.Scope }
+type resolver struct {
+	scope *fbcatalog.Scope
+	srcs  []string // the file, after its libraries: what bodies reads
+	// bodies holds each user FUNCTION_BLOCK's comment-stripped text by
+	// upper-case name (later sources win), built on first use.
+	bodies map[string]string
+}
 
 var (
 	fbStartRe = regexp.MustCompile(`(?i)^\s*FUNCTION_BLOCK\s+([A-Za-z_][A-Za-z0-9_]*)`)
@@ -48,7 +54,55 @@ var (
 // Later sources win, so the file being compiled shadows a library — the
 // same precedence the ST compiler's in-file FB table has.
 func newResolver(src string, libs []string) *resolver {
-	return &resolver{scope: fbcatalog.NewScope(src, libs)}
+	return &resolver{scope: fbcatalog.NewScope(src, libs), srcs: append(append([]string{}, libs...), src)}
+}
+
+var (
+	fbBodyRe = regexp.MustCompile(`(?is)\bFUNCTION_BLOCK\s+([A-Za-z_][A-Za-z0-9_]*)(.*?)\bEND_FUNCTION_BLOCK\b`)
+	// reachRe: a block body that can write past its own instance — a
+	// global, a caller's variable by reference, or memory by address.
+	reachRe = regexp.MustCompile(`(?i)\b(VAR_EXTERNAL|VAR_GLOBAL|VAR_IN_OUT|REF_TO|REF|POINTER|ADR)\b|\^`)
+)
+
+// ownWritesOnly reports whether a call of the user block typ can write
+// nothing but its own instance and the outputs its call binds: its body is
+// known, reaches no global, no VAR_IN_OUT, no reference, calls no user
+// FUNCTION, and every user block it holds is the same. Anything else may
+// write anything.
+func (r *resolver) ownWritesOnly(typ string) bool {
+	return r.ownOnly(strings.ToUpper(typ), map[string]bool{})
+}
+
+func (r *resolver) ownOnly(typ string, seen map[string]bool) bool {
+	if r == nil {
+		return false
+	}
+	if r.bodies == nil {
+		r.bodies = map[string]string{}
+		for _, src := range r.srcs {
+			for _, m := range fbBodyRe.FindAllStringSubmatch(fbcatalog.StripComments(src), -1) {
+				r.bodies[strings.ToUpper(m[1])] = m[2]
+			}
+		}
+	}
+	body, ok := r.bodies[typ]
+	if !ok || reachRe.MatchString(body) {
+		return false
+	}
+	if seen[typ] {
+		return true // recursion: decided by the outer call
+	}
+	seen[typ] = true
+	for _, n := range identRe.FindAllString(body, -1) {
+		u := strings.ToUpper(n)
+		if _, fn := r.scope.Function(n); fn {
+			return false
+		}
+		if _, blk := r.scope.Lookup(n); blk && u != typ && !r.ownOnly(u, seen) {
+			return false
+		}
+	}
+	return true
 }
 
 // lookup finds a user FB signature by type name (case-insensitively).

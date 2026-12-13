@@ -330,3 +330,49 @@ claims:
       - go ./cmd/naut TestCheckRejects/vendor instruction
     note: >-
       XIC, a Logix instruction, is refused as an unknown function.
+
+  - id: LD-033
+    claim: >-
+      The power at each point of a rung is read once, when the scan reaches
+      it: a later assignment or block in the same rung that writes a tag the
+      power read does not change what the rest of the rung sees.
+    source: "#how-a-rung-evaluates"
+    tests:
+      - go ./lang/ld TestPowerReadOnceAcrossAnAssignment
+      - go ./lang/ld TestPowerReadOnceAcrossAnIndexWrite
+      - go ./lang/ld TestPowerReadOnceAcrossAssignmentsInOneBox
+      - go ./lang/ld TestLaterLegWriteDoesNotReachEarlierPower
+      - go ./lang/ld TestPowerReadOnceAcrossAnInOutBlock
+      - go ./lang/ld TestPowerReadOnceAcrossABlockWritingAGlobal
+      - go ./lang/ld TestUserFunctionContactIsAWrite
+      - go ./lang/ld TestUserFunctionInABlockArgumentIsAWrite
+      - go ./lang/ld TestUserFunctionBeforeSeveralCoilsRunsOnce
+      - go ./lang/ld TestBlockOutputBindingIsAWrite
+      - go ./lang/ld TestElementWriteIsAWriteOfItsArray
+      - go ./lang/ld TestUserBlockReachingAGlobalThroughAnotherIsAWrite
+      - go ./lang/ld TestGeneratedPowerNameCollisionIsNamed
+
+  - id: LD-034
+    claim: >-
+      A branch leg's power is the branch's: an assignment or block in a leg,
+      at any nesting depth, runs only when the power ahead of the branch and
+      the leg's own elements pass.
+    source: "#how-a-rung-evaluates"
+    tests:
+      - go ./lang/ld TestLegAssignmentSeesThePrefix
+      - go ./lang/ld TestNestedLegAssignmentSeesEveryPrefix
+      - go ./lang/ld TestNestedLegBlockSeesEveryPrefix
+      - go ./lang/ld TestLegOfOnlyABlockSeesThePrefix
+      - go ./lang/ld TestLegAfterABlockStillSeesThePrefix
+      - go ./lang/ld TestLegPowerInAndReadOnceTogether
+
+  - id: LD-035
+    claim: >-
+      A rung runs in the order it is written: a contact on a block's output
+      written ahead of the block's call reads the output from before the
+      call, in series and in a branch leg.
+    source: "#how-a-rung-evaluates"
+    tests:
+      - go ./lang/ld TestStoredPowerReadsABlockBeforeItsCall
+      - go ./lang/ld TestLegReadsABlockBeforeAndAfterItsCall
+      - go ./lang/ld TestLegAssignmentReadsABlockBeforeItsCall

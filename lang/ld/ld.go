@@ -224,6 +224,12 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 	// in a VAR block inserted just before its FBD line.
 	var power []string
 	fbdAt, fbdLine := 0, 0
+	// userNames: every name the file writes, which a generated power BOOL
+	// must not be.
+	userNames := map[string]bool{}
+	for _, n := range identRe.FindAllString(stripComments(src), -1) {
+		userNames[strings.ToUpper(n)] = true
+	}
 	flushRung := func() error {
 		if rung == nil {
 			return nil
@@ -232,9 +238,12 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 		if err != nil {
 			return err
 		}
-		if pv != "" {
-			power = append(power, pv)
+		for _, v := range pv {
+			if userNames[strings.ToUpper(v)] {
+				return fmt.Errorf("ld: rung %s (line %d): %s is the name of the BOOL this rung stores its power in, and the file uses it too: rename yours", rung.name, rung.line, v)
+			}
 		}
+		power = append(power, pv...)
 		for _, s := range stmts {
 			emit("  "+s, rung.line)
 		}
@@ -257,7 +266,10 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 		case !inLD && ldStartRe.MatchString(stripped):
 			inLD, sawLD = true, true
 			fbdAt, fbdLine, power = len(out), n, nil
+			// A rung runs in the order it is written (the lowering
+			// emits it so): the netlist keeps that order (lang/fbd).
 			emit("FBD", n)
+			emit("  (* @order source *)", n)
 		case inLD && ldEndRe.MatchString(stripped):
 			if err := flushRung(); err != nil {
 				return "", nil, err
@@ -476,37 +488,38 @@ func checkDuplicateFBs(src string) error {
 	return nil
 }
 
-// compile parses the rung text and emits FBD statements.
-// compile lowers one rung to netlist statements. power is the name of a
-// BOOL variable the rung's condition is stored in, when it needs one (the
-// caller declares it); "" otherwise.
-func (r *rungParse) compile(res *resolver) (stmts []string, power string, err error) {
+// compile lowers one rung to netlist statements. power names the BOOL
+// variables the rung stores power in, when it needs any (the caller
+// declares them): a power read after a write that may change it (see
+// lowering), and the condition several coils share when one of them
+// writes what it reads.
+func (r *rungParse) compile(res *resolver) (stmts []string, power []string, err error) {
 	v, isV, err := r.verbatim()
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if isV {
 		if !r.allowVerbatim {
-			return nil, "", &VerbatimError{Line: r.line, Rung: r.name, Vendor: v.Vendor, Reason: v.Reason}
+			return nil, nil, &VerbatimError{Line: r.line, Rung: r.name, Vendor: v.Vendor, Reason: v.Reason}
 		}
 		// Each operand read and written, unconditionally: what the rung
 		// touches, for an analysis, never what it does.
-		return v.analysisStmts(r.pou, r.consts), "", nil
+		return v.analysisStmts(r.pou, r.consts), nil, nil
 	}
 	p := &rungTok{src: r.text, line: r.line}
 	elems, err := p.series(false)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if p.peek() != "" {
-		return nil, "", p.errf("unexpected %q", p.peek())
+		return nil, nil, p.errf("unexpected %q", p.peek())
 	}
 	// An empty rung (a RUNG line and nothing else, its comment the only
 	// content) does nothing: a comment rung, kept so a routine keeps its
 	// rungs where they were. A rung with elements but no output is still
 	// refused below.
 	if len(elems) == 0 {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	// Split trailing coils from the condition elements.
@@ -522,12 +535,12 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 	}
 	for i, c := range coils {
 		if c.mode == "RETURN" && i != len(coils)-1 {
-			return nil, "", fmt.Errorf("ld: rung %s (line %d): ( RETURN ) must be the rung's last coil: a coil after it would never run", r.name, r.line)
+			return nil, nil, fmt.Errorf("ld: rung %s (line %d): ( RETURN ) must be the rung's last coil: a coil after it would never run", r.name, r.line)
 		}
 	}
 	for _, e := range elems[:condEnd] {
 		if _, ok := e.(coilEl); ok {
-			return nil, "", fmt.Errorf("ld: rung %s (line %d): coils must sit at the rung's right end", r.name, r.line)
+			return nil, nil, fmt.Errorf("ld: rung %s (line %d): coils must sit at the rung's right end", r.name, r.line)
 		}
 	}
 	// A rung's only output may be a function block instance — its own
@@ -535,21 +548,23 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 	// would be — or an assignment. Only a bare rung (no coil, no FB, no
 	// assignment anywhere) is illegal.
 	if len(coils) == 0 && !hasFB(elems) {
-		return nil, "", fmt.Errorf("ld: rung %s (line %d): a rung needs at least one coil, function block or assignment", r.name, r.line)
+		return nil, nil, fmt.Errorf("ld: rung %s (line %d): a rung needs at least one coil, function block or assignment", r.name, r.line)
 	}
 	// Without a coil, the rung's output is its last block (or assignment):
 	// anything after it would be evaluated into a condition nothing reads,
 	// so refuse it rather than drop it silently. With a coil, a block can
 	// sit anywhere and power continues from its output pin.
 	if len(coils) == 0 && !hasFB(elems[len(elems)-1:]) {
-		return nil, "", fmt.Errorf("ld: rung %s (line %d): the elements after the rung's last function block or assignment drive nothing — end the rung with a coil, or end it at the block", r.name, r.line)
+		return nil, nil, fmt.Errorf("ld: rung %s (line %d): the elements after the rung's last function block or assignment drive nothing — end the rung with a coil, or end it at the block", r.name, r.line)
 	}
 
 	ec := &edgeCtx{rung: r.name, seen: map[string]int{}}
-	cond, err := seriesCond(elems[:condEnd], ec, &stmts, res)
+	lw := &lowering{rung: r.name, ec: ec, stmts: &stmts, res: res, coils: len(coils)}
+	cond, err := lw.series(elems[:condEnd], true)
 	if err != nil {
-		return nil, "", fmt.Errorf("ld: rung %s (line %d): %w", r.name, r.line, err)
+		return nil, nil, fmt.Errorf("ld: rung %s (line %d): %w", r.name, r.line, err)
 	}
+	power = lw.stored
 
 	// Several coils share the condition, evaluated once. A named wire says
 	// so in the netlist, but FBD inlines a wire at every read — so when a
@@ -557,12 +572,15 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power string, err er
 	// the condition is stored in a BOOL variable instead, or a later coil
 	// would see the earlier coil's write.
 	if len(coils) > 1 && cond != "TRUE" {
+		// (A user FUNCTION contact feeding several coils is stored by
+		// the lowering already, so it runs once.)
 		if coilsFeedCondition(coils, cond) {
 			// A generated name (a double underscore, like FBD's hidden
 			// <name>__ENO): never one of the user's own variables.
-			power = r.name + "__power"
-			stmts = append(stmts, fmt.Sprintf("%s := %s", power, cond))
-			cond = power
+			pv := r.name + "__power"
+			power = append(power, pv)
+			stmts = append(stmts, fmt.Sprintf("%s := %s", pv, cond))
+			cond = pv
 		} else {
 			wire := "w_" + r.name
 			stmts = append(stmts, fmt.Sprintf("%s = %s", wire, cond))
@@ -632,29 +650,212 @@ func hasFB(elems []any) bool {
 	return false
 }
 
-// seriesCond folds condition elements into one FBD expression, emitting FB
-// declarations along the way (power flows through their boolean pins).
-// ec names any implicit edge-trigger instances the elements introduce; res
-// resolves a user block's power pins.
-func seriesCond(elems []any, ec *edgeCtx, stmts *[]string, res *resolver) (string, error) {
-	parts := []string{}
-	flush := func() string {
-		switch len(parts) {
-		case 0:
-			return "TRUE"
-		case 1:
-			return parts[0]
-		default:
-			return "AND(" + strings.Join(parts, ", ") + ")"
+// ── power at a point ────────────────────────────────────────────────────────
+//
+// A rung is lowered left to right, legs top to bottom, each element once —
+// the order Logix and an IEC scan evaluate it in. The power at a point is an
+// FBD expression, and FBD inlines it at every read; that is only right while
+// nothing the rung has written since changes what the expression reads.
+//
+// So, before an element that writes (an assignment, a block call), every
+// power expression still to be read after it — the series so far, the
+// prefix of each enclosing series, the finished legs of each open branch —
+// that the write may change is stored in a BOOL (<rung>__pN) first, and read
+// from there. Storing is the safe default; an expression stays inlined only
+// when the write provably cannot touch it (see touches).
+
+// powerFrame is one series being lowered.
+type powerFrame struct {
+	// parts are the series' AND terms so far ("TRUE" when empty).
+	parts []string
+	// fromRail: no enclosing prefix applies — the rung itself. A leg's
+	// power-in is the branch's.
+	fromRail bool
+	// legs are the finished legs' outputs of a branch open in this series,
+	// nil when none is open.
+	legs []string
+}
+
+// lowering lowers one rung's condition elements.
+type lowering struct {
+	rung   string
+	ec     *edgeCtx
+	stmts  *[]string
+	res    *resolver
+	frames []*powerFrame
+	// coils: the rung's trailing coils, which read its power at the end.
+	coils int
+	// stored are the BOOLs power was stored in, for the caller to declare.
+	stored []string
+}
+
+func andOf(parts []string) string {
+	switch len(parts) {
+	case 0:
+		return "TRUE"
+	case 1:
+		return parts[0]
+	default:
+		return "AND(" + strings.Join(parts, ", ") + ")"
+	}
+}
+
+// power is the power at the current point: the series' own terms, after
+// those of each enclosing series up to the rail.
+func (l *lowering) power() string {
+	var all []string
+	for i := len(l.frames) - 1; i >= 0; i-- {
+		f := l.frames[i]
+		all = append(append([]string(nil), f.parts...), all...)
+		if f.fromRail {
+			break
 		}
 	}
-	for _, e := range elems {
+	return andOf(all)
+}
+
+// writes is what an element may write: the root names (a target's base
+// tag), or anything at all.
+type writes struct {
+	roots map[string]bool
+	any   bool
+}
+
+var identRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// rootOf is the base tag a reference writes: Levels[i].Q writes Levels.
+func rootOf(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if i := strings.IndexAny(ref, ".["); i >= 0 {
+		ref = ref[:i]
+	}
+	return strings.ToUpper(strings.TrimSpace(ref))
+}
+
+// readsOf is what an expression reads: every name in it, members after a
+// dot excluded (an index — a[i] — reads i). any: it calls a user function,
+// which may read anything.
+func (l *lowering) readsOf(expr string) (roots map[string]bool, any bool) {
+	roots = map[string]bool{}
+	for _, m := range condIdentRe.FindAllStringSubmatchIndex(expr, -1) {
+		name := expr[m[4]:m[5]]
+		if strings.HasPrefix(expr[m[5]:], "(") && l.res != nil && l.res.scope != nil {
+			if _, user := l.res.scope.Function(name); user {
+				any = true
+			}
+		}
+		roots[strings.ToUpper(name)] = true
+	}
+	return roots, any
+}
+
+// touches reports whether w may change what expr reads. A power BOOL this
+// rung stored is never written. (Only those: a user's tag may have a
+// double underscore in its name too.)
+func (l *lowering) touches(expr string, w writes) bool {
+	reads, any := l.readsOf(expr)
+	for r := range reads {
+		if l.isStored(r) {
+			continue
+		}
+		if r == "TRUE" || r == "FALSE" {
+			continue
+		}
+		if any || w.any || w.roots[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// isStored reports whether name (upper case) is a power BOOL this rung
+// stored.
+func (l *lowering) isStored(name string) bool {
+	for _, s := range l.stored {
+		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// store keeps expr in a new BOOL and returns its name.
+func (l *lowering) store(expr string) string {
+	name := fmt.Sprintf("%s__p%d", l.rung, len(l.stored)+1)
+	l.stored = append(l.stored, name)
+	*l.stmts = append(*l.stmts, fmt.Sprintf("%s := %s", name, expr))
+	return name
+}
+
+// protect stores, ahead of a write, every power expression read after it
+// that the write may change. ownLive: the current series' terms are read
+// after the element (false for a block whose output replaces them).
+func (l *lowering) protect(w writes, ownLive bool) {
+	for i, f := range l.frames {
+		if (i < len(l.frames)-1 || ownLive) && len(f.parts) > 0 {
+			if e := andOf(f.parts); l.touches(e, w) {
+				f.parts = []string{l.store(e)}
+			}
+		}
+		for k, leg := range f.legs {
+			if l.touches(leg, w) {
+				f.legs[k] = l.store(leg)
+			}
+		}
+	}
+}
+
+// assignWrites is what an assignment element writes. A value that calls a
+// user function may write anything through it.
+func (l *lowering) assignWrites(as []Assignment) writes {
+	w := writes{roots: map[string]bool{}}
+	for _, a := range as {
+		// (A dereference target, p^, never gets here: the ST compiler
+		// refuses references, lang/st/oorefuse.go.)
+		w.roots[rootOf(a.Target)] = true
+		if _, any := l.readsOf(a.Value.FBD()); any {
+			w.any = true
+		}
+	}
+	return w
+}
+
+// blockWrites is what a block call writes: its instance and whatever its
+// arguments name (an output binding, Q => x), for a standard block or a
+// user block whose body reaches nothing else (resolver.ownWritesOnly);
+// any other block may write anything (a VAR_IN_OUT, a global).
+func (l *lowering) blockWrites(x fbEl) writes {
+	if !fbcatalog.IsStandard(x.typ) && !l.res.ownWritesOnly(x.typ) {
+		return writes{any: true}
+	}
+	if _, user := l.readsOf(fbdArgs(x.args)); user {
+		return writes{any: true} // an argument calls a user FUNCTION
+	}
+	w := writes{roots: map[string]bool{rootOf(x.inst): true}}
+	for _, n := range identRe.FindAllString(x.args, -1) {
+		w.roots[strings.ToUpper(n)] = true
+	}
+	return w
+}
+
+// series folds a series of condition elements into one FBD expression,
+// emitting the statements of its blocks and assignments along the way, and
+// returns the series' own output (its terms, without the enclosing prefix:
+// a branch's output is ANDed with the prefix by the series it sits in).
+func (l *lowering) series(elems []any, fromRail bool) (string, error) {
+	f := &powerFrame{fromRail: fromRail}
+	l.frames = append(l.frames, f)
+	defer func() { l.frames = l.frames[:len(l.frames)-1] }()
+	for i, e := range elems {
+		// after: this series' power is read after element i — by a later
+		// element, by the branch a leg sits in, or by the rung's coils.
+		after := i < len(elems)-1 || len(l.frames) > 1 || l.coils > 0
 		switch x := e.(type) {
 		case contact:
 			if x.neg {
-				parts = append(parts, "NOT "+x.ref)
+				f.parts = append(f.parts, "NOT "+x.ref)
 			} else {
-				parts = append(parts, x.ref)
+				f.parts = append(f.parts, x.ref)
 			}
 		case fnEl:
 			// A contact's arguments are IEC expressions — GT(Raw / Span,
@@ -663,48 +864,66 @@ func seriesCond(elems []any, ec *edgeCtx, stmts *[]string, res *resolver) (strin
 			if x.neg {
 				call = "NOT " + call
 			}
-			parts = append(parts, call)
+			if _, user := l.readsOf(call); !user {
+				f.parts = append(f.parts, call)
+				continue
+			}
+			// A user FUNCTION may write anything, where the scan reaches
+			// it: what is read after it is stored ahead of it (this
+			// series' own terms are read in the same expression, first).
+			// It runs once: when the power through it is read again, it
+			// is stored.
+			l.protect(writes{any: true}, false)
+			f.parts = append(f.parts, call)
+			if i < len(elems)-1 || len(l.frames) > 1 || l.coils > 1 {
+				f.parts = []string{l.store(andOf(f.parts))}
+			}
 		case edgeEl:
 			typ, kind := "R_TRIG", "rt"
 			if !x.rise {
 				typ, kind = "F_TRIG", "ft"
 			}
-			inst := ec.name(kind, x.ref)
-			*stmts = append(*stmts, fmt.Sprintf("%s : %s(CLK := %s)", inst, typ, x.ref))
-			parts = append(parts, inst+".Q")
+			inst := l.ec.name(kind, x.ref)
+			*l.stmts = append(*l.stmts, fmt.Sprintf("%s : %s(CLK := %s)", inst, typ, x.ref))
+			f.parts = append(f.parts, inst+".Q")
 		case branch:
-			var legs []string
+			// Each leg's power-in is the branch's: the legs see this
+			// series' terms and its prefix (power reads them all).
+			f.legs = []string{}
 			for _, leg := range x.legs {
-				lc, err := seriesCond(leg, ec, stmts, res)
+				lc, err := l.series(leg, false)
 				if err != nil {
 					return "", err
 				}
-				legs = append(legs, lc)
+				f.legs = append(f.legs, lc)
 			}
-			parts = append(parts, "OR("+strings.Join(legs, ", ")+")")
+			f.parts = append(f.parts, "OR("+strings.Join(f.legs, ", ")+")")
+			f.legs = nil
 		case fbEl:
-			in, out := res.powerPins(x.typ, x.args)
+			in, out := l.res.powerPins(x.typ, x.args)
+			l.protect(l.blockWrites(x), out == "" && after)
+			pw := l.power()
 			switch {
 			case in == "":
 				// Nothing left for power to drive: every BOOL input is
 				// bound by name (or the block has none). The block is
 				// still called — unconditionally — so a rung that MEANT
 				// to gate it must say which pin the gate lands on.
-				if len(parts) > 0 {
+				if pw != "TRUE" {
 					return "", fmt.Errorf("%s: %s has no free BOOL input for the rung's power — "+
 						"leave its power pin unbound, or give the block an EN input", x.inst, x.typ)
 				}
 				args := strings.TrimSpace(x.args)
-				*stmts = append(*stmts, fbStmt(x.inst, x.typ, args))
+				*l.stmts = append(*l.stmts, fbStmt(x.inst, x.typ, args))
 			default:
 				if containsPin(x.args, in) {
 					return "", fmt.Errorf("%s: the rung's power drives %s — don't pass it as an argument", x.inst, in)
 				}
-				args := in + " := " + flush()
+				args := in + " := " + pw
 				if strings.TrimSpace(x.args) != "" {
 					args += ", " + x.args
 				}
-				*stmts = append(*stmts, fbStmt(x.inst, x.typ, args))
+				*l.stmts = append(*l.stmts, fbStmt(x.inst, x.typ, args))
 			}
 			if out == "" {
 				// No BOOL output — power passes through unchanged, so
@@ -712,26 +931,31 @@ func seriesCond(elems []any, ec *edgeCtx, stmts *[]string, res *resolver) (strin
 				// follows it. (An unconditioned block leaves the rail.)
 				continue
 			}
-			parts = []string{x.inst + "." + out}
+			// Power continues from the block's output. In a leg it still
+			// ANDs with the branch's power-in, as the leg's output does
+			// and as the Logix writer writes it (XIC(inst.DN) on the leg).
+			f.parts = []string{x.inst + "." + out}
 		case assignEl:
 			// Made when power reaches it: target := SEL(power, target, value)
 			// — the value is a block like any other, so it is evaluated
 			// every scan, and an index in it must stay valid while the
 			// rung is false (a Logix box would be skipped; see the docs).
 			// Power passes through unchanged.
-			cond := flush()
+			// Several assignments read the power once each, in turn.
+			l.protect(l.assignWrites(x.as), after || len(x.as) > 1)
+			cond := l.power()
 			for _, a := range x.as {
 				if cond == "TRUE" {
-					*stmts = append(*stmts, fmt.Sprintf("%s := %s", a.Target, a.Value.FBD()))
+					*l.stmts = append(*l.stmts, fmt.Sprintf("%s := %s", a.Target, a.Value.FBD()))
 				} else {
-					*stmts = append(*stmts, fmt.Sprintf("%s := SEL(%s, %s, %s)", a.Target, cond, a.Target, a.Value.FBD()))
+					*l.stmts = append(*l.stmts, fmt.Sprintf("%s := SEL(%s, %s, %s)", a.Target, cond, a.Target, a.Value.FBD()))
 				}
 			}
 		default:
 			return "", fmt.Errorf("unexpected element %T", e)
 		}
 	}
-	return flush(), nil
+	return andOf(f.parts), nil
 }
 
 func containsPin(args, pin string) bool {

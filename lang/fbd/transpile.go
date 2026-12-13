@@ -239,6 +239,15 @@ func (nl *netlist) emitCoil(n node, enoDone map[string]bool) (string, error) {
 // order, tolerant of cycles. A read of a LATER network's FB output is no
 // dependency: networks run in order, so it sees last scan's value.
 func (nl *netlist) order() ([]int, error) {
+	if nl.sourceOrder {
+		// Networks are in source order and every node belongs to one, so
+		// source order is network by network already.
+		out := make([]int, len(nl.nodes))
+		for i := range nl.nodes {
+			out[i] = i
+		}
+		return out, nil
+	}
 	callOf := map[string]int{} // inst -> node index of its call
 	for i, n := range nl.nodes {
 		if n.isCall {

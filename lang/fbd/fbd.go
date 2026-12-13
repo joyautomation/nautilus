@@ -199,6 +199,11 @@ func declaredNames(header string) map[string]bool {
 // comment whose text happens to contain a bare "FBD" or "END_FBD" line
 // (documentation showing example FBD, say) is never mistaken for a real
 // block boundary.
+// sourceOrderRe is the pragma that keeps a block's statements in source
+// order (netlist.sourceOrder): `(* @order source *)` as the first line of
+// the block, after FBD.
+var sourceOrderRe = regexp.MustCompile(`^\s*\(\*\s*@order\s+source\s*\*\)\s*$`)
+
 func splitBlocks(src string) ([]block, error) {
 	lines := strings.Split(stripComments(src), "\n")
 	var out []block

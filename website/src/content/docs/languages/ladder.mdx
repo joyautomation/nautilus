@@ -125,7 +125,21 @@ elsewhere; anything after that block would drive nothing and is an error.
 Several coils share one
 condition, evaluated once and fanned out. (When a coil writes a tag the
 condition reads, as in `/Lamp ( Lamp ) ( Horn )`, the condition is held in a
-generated BOOL, `<rung>__power`, which shows among the program's locals.) A rung with only a coil is driven
+generated BOOL, `<rung>__power`, which shows among the program's locals.)
+The power at each point of a rung is read once, when the scan reaches it,
+the way Logix and an IEC scan read a rung: a later assignment or block that
+writes a tag the power read does not change what the rest of the rung sees.
+`EQ(N, 0) { N := 1 } ( Done )` sets `Done` on the scan N was 0. (The power
+is then held in a generated BOOL, `<rung>__p1`, `<rung>__p2`, …, among the
+program's locals; a name of yours that one of them would take is refused,
+with the reason.) A rung runs in the order it is written, so a contact on a
+block's output written ahead of the block's call reads the output from
+before the call, and one written after it reads the new one. A call to a
+FUNCTION of your own may change any tag, so the power ahead of it is read
+first, and it is called once even when several coils follow it. A branch
+leg's power is the branch's, so
+`A [ B { N := 1 } | C ] ( X )` sets N only while both A and B are TRUE.
+A rung with only a coil is driven
 by the rail, so `( AlwaysOn )` assigns TRUE. Rungs evaluate
 top to bottom within a scan, so a coil written on one rung reads back as a
 contact on the next rung in the same scan.

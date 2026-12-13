@@ -24,6 +24,12 @@ type netlist struct {
 	// one, by index: wireNet for wires, fbDecl.net / node.net for the rest.
 	networks []network
 	wireNet  map[string]int
+	// sourceOrder: the block's statements run in the order written, each
+	// network as it stands, never reordered by dataflow (order). The LD →
+	// FBD hop asks for it (a `(* @order source *)` line first in the block): a rung runs
+	// left to right, so a read written ahead of a block's call reads the
+	// value from before the call, as a ladder scan and Logix do.
+	sourceOrder bool
 	// Execution control, indexed by prepareExec: names whose ENO is read as
 	// a wire (a hidden <name>__ENO), and the first coil each EN/ENO wire
 	// drives.
@@ -184,6 +190,7 @@ func parseNetlist(body string, lineOffset int) (*netlist, error) {
 	}
 	p := &netParser{toks: toks, lineOffset: lineOffset, lines: strings.Split(body, "\n")}
 	nl := newNetlist()
+	nl.sourceOrder = len(p.lines) > 0 && sourceOrderRe.MatchString(p.lines[0])
 	for !p.at(st.TokenEOF) {
 		if err := p.item(nl); err != nil {
 			return nil, err
