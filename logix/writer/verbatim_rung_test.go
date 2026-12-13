@@ -92,10 +92,17 @@ func TestVerbatimRungOperandsMustMatchItsText(t *testing.T) {
 		{"a renamed variable", ld.Verbatim{Text: "COP(Source[0],Dst[0],10);", Operands: []string{"Source", "Dst"}}, "names Source, which is not a declared variable"},
 		{"a rack point", ld.Verbatim{Text: "XIC(Local:1:I.Data.3)OTE(B);", Operands: []string{"B"}}, "names rack point Local:1:I.Data.3"},
 		{"text that is no rung", ld.Verbatim{Text: "COP(Src[0],Dst[0],10", Operands: []string{"Src", "Dst"}}, "does not parse as a rung"},
+		// A timer, counter or MSG instance would go out with no preset (a
+		// TON done at once): only a block call carries one.
+		{"a timer instance", ld.Verbatim{Text: "XIC(A)TON(T1,?,?);", Operands: []string{"A", "T1"}}, "names T1, a TIMER instance"},
+		{"a timer array element", ld.Verbatim{Text: "XIC(A)TON(Ts[1],?,?);", Operands: []string{"A", "Ts"}}, "names Ts, a TIMER instance"},
+		{"a counter instance", ld.Verbatim{Text: "XIC(A)CTU(C1,?,?);", Operands: []string{"A", "C1"}}, "names C1, a COUNTER instance"},
+		{"a MSG instance", ld.Verbatim{Text: "XIC(A)MSG(M1);", Operands: []string{"A", "M1"}}, "names M1, a MESSAGE instance"},
 	}
 	for _, c := range cases {
 		c.keep.Reason = "kept"
 		src := verbatimProgram(c.keep, "(* @allow logix/verbatim-operands: try *)\n")
+		src = strings.Replace(src, "LD\n", "VAR T1 : TON; Ts : ARRAY[0..3] OF TON; C1 : CTU; M1 : READ; END_VAR\nLD\n", 1)
 		raw, diags, err := Write(src, Options{Controller: "C"})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)

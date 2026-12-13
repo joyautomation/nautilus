@@ -46,13 +46,42 @@ func (lw *lowered) verbatimRung(r ld.Rung, notes string) {
 		return
 	}
 	for _, name := range refs.Tags {
-		if _, ok := lw.vars[strings.ToLower(name)]; !ok {
+		v, ok := lw.vars[strings.ToLower(name)]
+		if !ok {
 			lw.diag(ruleVerbatimOperands, r.Line, r.Name, "rung %s's Logix text names %s, which is not a declared variable", r.Name, name)
+			return
+		}
+		if kind := verbatimInstanceKind(v.Type); kind != "" {
+			lw.diag(ruleVerbatimOperands, r.Line, r.Name, "rung %s's Logix text names %s, a %s instance: its preset and state go out only with a rung that calls it as a block, never in kept text", r.Name, name, kind)
 			return
 		}
 	}
 	lw.verbatimWarn(r)
 	lw.rungs = append(lw.rungs, rungOut{Text: text, Comment: rungComment(notes, v.Comment), Source: r.Name, Line: r.Line})
+}
+
+// verbatimInstanceKind is the Logix kind (TIMER, COUNTER, MESSAGE) of a
+// variable of type typ, or of its elements, when it is a timer, counter
+// or MSG instance; "" otherwise. Kept text never names one: the import
+// keeps such a rung as a comment (importer/rung.go), and a hand-written
+// one would send the instance out with no preset (a TON done at once).
+func verbatimInstanceKind(typ string) string {
+	typ = strings.ToUpper(strings.TrimSpace(typ))
+	if j := strings.LastIndex(typ, " OF "); strings.HasPrefix(typ, "ARRAY") && j >= 0 {
+		typ = strings.TrimSpace(typ[j+4:])
+	}
+	switch typ {
+	case "TON", "TOF", "TONR", "TP", "RTO", "TIMER", "FBD_TIMER":
+		return "TIMER"
+	case "CTU", "CTD", "CTUD", "COUNTER", "FBD_COUNTER":
+		return "COUNTER"
+	case "READ", "WRITE", "MESSAGE":
+		return "MESSAGE"
+	}
+	if k := blockTypes[typ]; k != "" {
+		return k
+	}
+	return ""
 }
 
 func nameList(names []string) string {

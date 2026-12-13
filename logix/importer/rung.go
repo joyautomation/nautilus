@@ -259,31 +259,9 @@ func (rt *routine) keepVerbatim(pr *parsed, v ld.Verbatim, reason, why string, c
 // with l5x.RenameIdents as the writer renames it back.
 func (rt *routine) verbatim(pr *parsed, reason, why string) (ld.Verbatim, string) {
 	text := strings.TrimSpace(pr.rg.Text)
-	refs, err := l5x.RungOperands(text)
-	if err != nil {
-		return ld.Verbatim{}, "its text does not parse"
-	}
-	if len(refs.Modules) > 0 {
-		// A rack point named directly: a write nautilus's analysis of the
-		// rung would not see (an import gives it an alias tag elsewhere).
-		return ld.Verbatim{}, "it names rack point " + refs.Modules[0]
-	}
-	found := make([]*found, len(refs.Tags))
-	for k, base := range refs.Tags {
-		f := rt.sc.lookup(base)
-		switch {
-		case f == nil:
-			return ld.Verbatim{}, "tag " + base + " is not in scope"
-		case f.refused != nil:
-			return ld.Verbatim{}, f.refused.Error()
-		case strings.EqualFold(f.dtype, "TIMER"), strings.EqualFold(f.dtype, "COUNTER"), strings.EqualFold(f.dtype, "MESSAGE"):
-			// A timer, counter or MSG instance: its preset and state are
-			// carried only by the rung that runs it, as a block call.
-			return ld.Verbatim{}, base + " is a " + f.dtype + " instance"
-		case rt.im.sharedInstance(rt.sc, f):
-			return ld.Verbatim{}, sharedRefusal(f).Error()
-		}
-		found[k] = f
+	refs, found, not := rt.verbatimOperands(pr)
+	if not != "" {
+		return ld.Verbatim{}, not
 	}
 	rename := map[string]string{}
 	operands := make([]string, len(found))
@@ -304,6 +282,39 @@ func (rt *routine) verbatim(pr *parsed, reason, why string) (ld.Verbatim, string
 		label += ": " + why
 	}
 	return ld.Verbatim{Vendor: "logix", Text: text, Operands: operands, Comment: strings.TrimSpace(strings.ReplaceAll(pr.rg.Comment, "\r\n", "\n")), Reason: label}, ""
+}
+
+// verbatimOperands is the tags rung pr's text names and what each is, or
+// why it cannot be kept as Logix text. It declares nothing: keepCallOrSkip
+// asks it of a call and its helper before either is declared.
+func (rt *routine) verbatimOperands(pr *parsed) (l5x.RungRefs, []*found, string) {
+	refs, err := l5x.RungOperands(strings.TrimSpace(pr.rg.Text))
+	if err != nil {
+		return refs, nil, "its text does not parse"
+	}
+	if len(refs.Modules) > 0 {
+		// A rack point named directly: a write nautilus's analysis of the
+		// rung would not see (an import gives it an alias tag elsewhere).
+		return refs, nil, "it names rack point " + refs.Modules[0]
+	}
+	found := make([]*found, len(refs.Tags))
+	for k, base := range refs.Tags {
+		f := rt.sc.lookup(base)
+		switch {
+		case f == nil:
+			return refs, nil, "tag " + base + " is not in scope"
+		case f.refused != nil:
+			return refs, nil, f.refused.Error()
+		case strings.EqualFold(f.dtype, "TIMER"), strings.EqualFold(f.dtype, "COUNTER"), strings.EqualFold(f.dtype, "MESSAGE"):
+			// A timer, counter or MSG instance: its preset and state are
+			// carried only by the rung that runs it, as a block call.
+			return refs, nil, base + " is a " + f.dtype + " instance"
+		case rt.im.sharedInstance(rt.sc, f):
+			return refs, nil, sharedRefusal(f).Error()
+		}
+		found[k] = f
+	}
+	return refs, found, ""
 }
 
 // ── the pre-pass: folding the writer's idioms back ──────────────────────────
@@ -711,8 +722,15 @@ func (rt *routine) keepCallOrSkip(i int, pr *parsed, reason, why string) {
 	}
 	h := rt.rungs[i-1]
 	hwhy := fmt.Sprintf("the Add-On Instruction call it enables, rung %d, is kept as Logix text", pr.rg.Number)
-	hv, hNot := rt.verbatim(h, "enable-helper", hwhy)
-	v, vNot := rt.verbatim(pr, reason, why)
+	// Both are asked first, declaring nothing: a helper that could be kept
+	// declares no tag (its en_ BOOL) for a call that cannot.
+	_, _, hNot := rt.verbatimOperands(h)
+	_, _, vNot := rt.verbatimOperands(pr)
+	var hv, v ld.Verbatim
+	if hNot == "" && vNot == "" {
+		hv, hNot = rt.verbatim(h, "enable-helper", hwhy)
+		v, vNot = rt.verbatim(pr, reason, why)
+	}
 	if hNot != "" || vNot != "" {
 		rt.skipHelper(i, pr)
 		if vNot == "" {

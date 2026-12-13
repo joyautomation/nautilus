@@ -253,6 +253,25 @@ func TestSplitPrefixAfterAnEnableHelper(t *testing.T) {
 		!strings.Contains(got, "XIC(A)XIC(B)OTE(en_r_g)") || !strings.Contains(got, ": 0 of 2 rungs carried.") || strings.Contains(got, "@logix verbatim") {
 		t.Errorf("want the helper and its call both comments:\n%s", got)
 	}
+	// Asked before either is declared (#1899): a helper that could be
+	// kept declares no en_ tag for a call that cannot. (In a program of
+	// one routine every program tag is declared anyway, #1877; so a
+	// second routine.)
+	second := strings.Replace(withTimer, "</Routine>\n</Routines>\n</Program>",
+		"</Routine>\n<Routine Name=\"Other\" Type=\"RLL\">\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[XIC(A)OTE(Y);]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>\n</Routines>\n</Program>", 1)
+	if second == withTimer {
+		t.Fatal("no second routine added")
+	}
+	files := mustImport(t, []byte(second)).Files
+	got = string(files["P_MainRoutine.ld"])
+	if !strings.Contains(got, "// not imported (enable-helper:") || strings.Contains(got, "@logix verbatim") {
+		t.Errorf("two routines: want the helper and its call both comments:\n%s", got)
+	}
+	for name, f := range files {
+		if strings.Contains(string(f), "en_r_g : BOOL") {
+			t.Errorf("%s declares en_r_g, which no carried rung names:\n%s", name, f)
+		}
+	}
 }
 
 // refusedSplit says src refuses a rung for one of kinds: kept as its

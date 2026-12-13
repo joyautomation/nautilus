@@ -115,6 +115,10 @@ func TestVerbatimAnalysisStaysInCheck(t *testing.T) {
 			"internal/stproject/analysis.go", "internal/lsp/analysis.go", "internal/lsp/references.go"},
 		"AnalysisOverlay": {"internal/stproject/analysis.go", "cmd/naut/check_analysisfs.go", "internal/lsp/server.go"},
 		"AllowVerbatim":   {"lang/ld/ld.go", "cmd/naut/check.go", "logix/writer/uses.go"},
+		// check's own wrappers, in the package naut run and naut test
+		// live in too.
+		"analysisFS":      {"cmd/naut/check_analysisfs.go", "cmd/naut/check.go"},
+		"verbatimOverlay": {"cmd/naut/check_analysisfs.go", "cmd/naut/check.go"},
 	}
 	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
