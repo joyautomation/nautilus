@@ -74,3 +74,40 @@ func aoiLocalsDiffSame(t *testing.T, proj, up string) {
 		t.Errorf("diff exit %d, want 0:\n%s", code, out)
 	}
 }
+
+// An ST Add-On Instruction's unused locals are kept the same way. The
+// instruction is called from a ladder rung: the writer's ST program is
+// swapped for one, since an ST call of an Add-On Instruction is imported in
+// Logix's own spelling, which the writer does not take back.
+func TestLogixImportKeepsSTAOILocalsNoStatementNames(t *testing.T) {
+	up := aoiLocalsUpload(t, "Line.st", `PROGRAM Line
+FUNCTION_BLOCK Pump
+VAR_INPUT Start : BOOL; END_VAR
+VAR_OUTPUT Run : BOOL; END_VAR
+VAR Spare : BOOL := TRUE; Hold : BOOL; END_VAR
+Run := Start OR Run;
+END_FUNCTION_BLOCK
+VAR p1 : Pump; Go : BOOL; Out : BOOL; END_VAR
+p1(Start := Go);
+Out := p1.Run;
+END_PROGRAM
+`)
+	raw, err := os.ReadFile(up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := regexp.MustCompile(`(?s)<Routine Name="Main" Type="ST">.*?</Routine>`)
+	if !st.Match(raw) {
+		t.Fatalf("no ST routine Main in the upload:\n%s", raw)
+	}
+	raw = st.ReplaceAll(raw, []byte("<Routine Name=\"Main\" Type=\"RLL\">\n<RLLContent>\n<Rung Number=\"0\" Type=\"N\">\n<Text>\n<![CDATA[Pump(p1,Go);]]>\n</Text>\n</Rung>\n</RLLContent>\n</Routine>"))
+	if err := os.WriteFile(up, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	lib, _ := os.ReadFile(filepath.Join(proj, "lib", "Pump.st"))
+	if !regexp.MustCompile(`Spare\s*: BOOL := TRUE;`).Match(lib) || !regexp.MustCompile(`Hold\s*: BOOL;`).Match(lib) {
+		t.Errorf("the import lacks the unused locals:\n%s", lib)
+	}
+	aoiLocalsDiffSame(t, proj, up)
+}

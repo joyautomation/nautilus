@@ -700,12 +700,17 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
+		// A local tag no statement names is part of the instance's data
+		// all the same: declared, as a ladder instruction's is.
+		im.declareUnused(sc, a.LocalTags, p)
 		p.markGap()
 		im.proj.Files["lib/"+im.fileName(p.name, ".st")] = p.stSource(logic.Text)
 		return
 	}
 	if logic.Type == "FBD" {
 		fl := im.lowerFBD(sc, logic, p)
+		// The same for a local tag no block or wire names.
+		im.declareUnused(sc, a.LocalTags, p)
 		if p.gap != "" {
 			fl.refused = append(fl.refused, p.gap)
 		}
