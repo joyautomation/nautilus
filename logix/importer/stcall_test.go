@@ -24,9 +24,11 @@ func stCallExport(lines []string) []byte {
 <Parameters>
 <Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
 <Parameter Name="EnableOut" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="false" ExternalAccess="Read Only"/>
+<Parameter Name="Dial" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="false" Visible="false" ExternalAccess="Read/Write"/>
 <Parameter Name="Start" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" Required="true" Visible="true" ExternalAccess="Read/Write"/>
 <Parameter Name="Speed" TagType="Base" DataType="REAL" Usage="Input" Radix="Float" Required="true" Visible="true" ExternalAccess="Read/Write"/>
 <Parameter Name="Count" TagType="Base" DataType="DINT" Dimensions="4" Usage="InOut" Radix="Decimal" Required="true" Visible="true"/>
+<Parameter Name="Total" TagType="Base" DataType="DINT" Usage="Output" Radix="Decimal" Required="true" Visible="true" ExternalAccess="Read Only"/>
 <Parameter Name="Running" TagType="Base" DataType="BOOL" Usage="Output" Radix="Decimal" Required="false" Visible="true" ExternalAccess="Read Only"/>
 </Parameters>
 <Routines>
@@ -34,6 +36,7 @@ func stCallExport(lines []string) []byte {
 <STContent>
 <Line Number="0"><![CDATA[Running := Start;]]></Line>
 <Line Number="1"><![CDATA[Count[0] := Count[0] + 1;]]></Line>
+<Line Number="2"><![CDATA[Total := Count[0];]]></Line>
 </STContent>
 </Routine>
 </Routines>
@@ -44,6 +47,7 @@ func stCallExport(lines []string) []byte {
 <Tag Name="Sp" TagType="Base" DataType="REAL" Radix="Float" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Hits" TagType="Base" DataType="DINT" Dimensions="4" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Sps" TagType="Base" DataType="REAL[4]" Radix="Float" Constant="false" ExternalAccess="Read/Write"/>
+<Tag Name="Tot" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Idx" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 <Tag Name="Other" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"/>
 </Tags>
@@ -135,15 +139,15 @@ func fileNames(p *Project) []string {
 
 func TestSTAOICallRoundTrips(t *testing.T) {
 	for _, call := range []string{
-		"Pump(P1, Cmd, Sp, Hits);",
-		"Pump(P1, 1, 2.5, Hits);",
-		"Pump(P1, 0, -3, Hits);",
-		"Pump(P1, Cmd, Sps[2], Hits);",
-		"Pump(P1, Cmd, Sps[Idx], Hits);",
-		"Pump(P1, Cmd, 1.00, Hits);",
-		"Pump(P1, Cmd, 1.5e3, Hits);",
-		"Pump(P1, Cmd, 2E-2, Hits);",
-		"Pump(P1, Cmd, 007, Hits);",
+		"Pump(P1, Cmd, Sp, Hits, Tot);",
+		"Pump(P1, 1, 2.5, Hits, Tot);",
+		"Pump(P1, 0, -3, Hits, Tot);",
+		"Pump(P1, Cmd, Sps[2], Hits, Tot);",
+		"Pump(P1, Cmd, Sps[Idx], Hits, Tot);",
+		"Pump(P1, Cmd, 1.00, Hits, Tot);",
+		"Pump(P1, Cmd, 1.5e3, Hits, Tot);",
+		"Pump(P1, Cmd, 2E-2, Hits, Tot);",
+		"Pump(P1, Cmd, 007, Hits, Tot);",
 	} {
 		t.Run(call, func(t *testing.T) {
 			imp, back, ok, _ := stCallRoundTrip(t, []string{call})
@@ -153,6 +157,10 @@ func TestSTAOICallRoundTrips(t *testing.T) {
 			if len(back) != 1 || back[0] != call {
 				t.Errorf("written back %q, want %q\n%s", back, call, imp)
 			}
+			// The required Output is an operand, the optional Input none.
+			if !strings.Contains(imp, "Total => Tot") || strings.Contains(imp, "Dial") {
+				t.Errorf("the required output is not bound with =>, or the optional input is:\n%s", imp)
+			}
 			if strings.Contains(imp, "Pump(P1") {
 				t.Errorf("the call was left as written:\n%s", imp)
 			}
@@ -161,7 +169,7 @@ func TestSTAOICallRoundTrips(t *testing.T) {
 }
 
 func TestSTAOICallKeepsItsLines(t *testing.T) {
-	imp, back, ok, _ := stCallRoundTrip(t, []string{"Other := 1;", "Pump(P1,", "  Cmd, Sp,", "  Hits);", "Other := 2;"})
+	imp, back, ok, _ := stCallRoundTrip(t, []string{"Other := 1;", "Pump(P1,", "  Cmd, Sp,", "  Hits, Tot);", "Other := 2;"})
 	if !ok {
 		t.Fatalf("refused:\n%s", imp)
 	}
@@ -176,19 +184,28 @@ func TestSTAOICallKeepsItsLines(t *testing.T) {
 
 func TestSTAOICallRefusals(t *testing.T) {
 	for _, c := range []struct{ call, why string }{
-		{"Pump(P1, Cmd, Sp);", "3 operands for an instance and 3 parameters"},
-		{"Pump(P1, Cmd, Sp, Hits, Hits);", "5 operands"},
-		{"Pump(P1, Cmd, Sp + 1, Hits);", "not a tag or a plain decimal number"},
-		{"Pump(P1, Cmd, -Sp, Hits);", "not a tag or a plain decimal number"},
-		{"Pump(P1, Cmd, (Sp), Hits);", "not a tag or a plain decimal number"},
-		{"Pump(P1, 2, Sp, Hits);", "Start is a BOOL and 2 is not 0 or 1"},
-		{"Pump(P1, Cmd, Sp, 5);", "InOut parameter and 5 is a number"},
-		{"Pump(P1, Cmd, 16#FF, Hits);", "not a tag or a plain decimal number"},
-		{"Pump(P1, Cmd, 1_000, Hits);", "not a tag or a plain decimal number"},
-		{"Pump(Cmd, Cmd, Sp, Hits);", "Cmd is a BOOL, not one Pump"},
-		{"Pump(Nope, Cmd, Sp, Hits);", "tag Nope is not in scope"},
-		{"Pump(Sps[1], Cmd, Sp, Hits);", "is not a plain tag"},
-		{"Other := Pump(P1, Cmd, Sp, Hits);", "statement of its own"},
+		{"Pump(P1, Cmd, Sp);", "3 operands for an instance and 4 parameters"},
+		{"Pump(P1, Cmd, Sp, Hits, Tot, Tot);", "6 operands for an instance and 4 parameters"},
+		{"Pump(P1, Cmd, Sp, Hits);", "4 operands for an instance and 4 parameters"},
+		{"Pump(P1, Dial, Cmd, Sp, Hits, Tot);", "6 operands for an instance and 4 parameters"},
+		{"Pump(P1, Cmd, Sp, Hits, 5);", "Total is an Output parameter and 5 is a number"},
+		{"Pump(P1, Cmd, TRUE, Hits, Tot);", "would be read as a tag"},
+		{"Pump(P1, TRUE, Sp, Hits, Tot);", "would be read as a tag"},
+		{"Pump(P1, False, Sp, Hits, Tot);", "would be read as a tag"},
+		{"Pump(P1, Cmd, +3, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, 1., Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, .5, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, Sp + 1, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, -Sp, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, (Sp), Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, 2, Sp, Hits, Tot);", "Start is a BOOL and 2 is not 0 or 1"},
+		{"Pump(P1, Cmd, Sp, 5, Tot);", "Count is an InOut parameter and 5 is a number"},
+		{"Pump(P1, Cmd, 16#FF, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(P1, Cmd, 1_000, Hits, Tot);", "not a tag or a plain decimal number"},
+		{"Pump(Cmd, Cmd, Sp, Hits, Tot);", "Cmd is a BOOL, not one Pump"},
+		{"Pump(Nope, Cmd, Sp, Hits, Tot);", "tag Nope is not in scope"},
+		{"Pump(Sps[1], Cmd, Sp, Hits, Tot);", "is not a plain tag"},
+		{"Other := Pump(P1, Cmd, Sp, Hits, Tot);", "statement of its own"},
 	} {
 		t.Run(c.call, func(t *testing.T) {
 			imp, _, ok, p := stCallRoundTrip(t, []string{c.call})

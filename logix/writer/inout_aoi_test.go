@@ -99,3 +99,63 @@ END_PROGRAM
 		t.Errorf("the L5X lacks %s:\n%s", want, doc)
 	}
 }
+
+const mixLib = `FUNCTION_BLOCK Mix
+VAR_INPUT
+  OptIn : DINT; (* @logix required: false *)
+  ReqIn : DINT;
+END_VAR
+VAR_IN_OUT Buf : ARRAY[0..3] OF DINT; END_VAR
+VAR_OUTPUT
+  ReqOut : DINT; (* @logix required: true *)
+  OptOut : DINT;
+END_VAR
+ReqOut := ReqIn + OptIn;
+OptOut := ReqOut;
+Buf[0] := ReqOut;
+END_FUNCTION_BLOCK
+`
+
+// A Logix ST call binds only the Required parameters: Required Inputs,
+// InOuts and Required Outputs, in the definition's order (measured on a
+// v38 controller: Mix(X, B, Bufs, O) builds; one operand more or fewer, or
+// a non-required input among them, fails with RxSTX_E_MORE_OPERANDS or
+// RxSTX_E_LESS_OPERANDS).
+func TestAOICallBindsOnlyTheRequiredParameters(t *testing.T) {
+	prog := func(call string) string {
+		return "PROGRAM Main\nVAR_EXTERNAL B : DINT; O : DINT; O2 : DINT; Bufs : ARRAY[0..3] OF DINT; END_VAR\nVAR m : Mix; END_VAR\n" + call + "\nEND_PROGRAM\n"
+	}
+	doc, diags, err := WriteST(prog("m(ReqIn := B, Buf := Bufs, ReqOut => O, OptOut => O2);"), Options{Controller: "C", Libs: []string{mixLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	// The optional output is copied after the call; the required one is
+	// an operand and is not copied again.
+	if !strings.Contains(string(doc), "Mix(m, B, Bufs, O);") || !strings.Contains(string(doc), "O2 := m.OptOut;") || strings.Contains(string(doc), "O := m.ReqOut;") {
+		t.Errorf("the call:\n%s", doc)
+	}
+	// A required input left out keeps its value; the optional input is no operand.
+	doc, diags, err = WriteST(prog("m(Buf := Bufs, ReqOut => O);"), Options{Controller: "C", Libs: []string{mixLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(doc), "Mix(m, m.ReqIn, Bufs, O);") {
+		t.Errorf("the call:\n%s", doc)
+	}
+	for _, c := range []struct{ call, want string }{
+		{"m(OptIn := B, ReqIn := B, Buf := Bufs, ReqOut => O);", "input OptIn is not Required"},
+		{"m(ReqIn := B, Buf := Bufs);", "output ReqOut is Required"},
+	} {
+		_, diags, err := WriteST(prog(c.call), Options{Controller: "C", Libs: []string{mixLib}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, d := range diags {
+			found = found || strings.Contains(d.Message, c.want)
+		}
+		if !found {
+			t.Errorf("%s: diags %v lack %q", c.call, diags, c.want)
+		}
+	}
+}

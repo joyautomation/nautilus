@@ -10,10 +10,11 @@ import (
 )
 
 // An Add-On Instruction called from an ST routine. Logix writes the call
-// as an instruction, instance first, then one operand per Input and
-// InOut parameter in the definition's order:
+// as an instruction, instance first, then one operand per Required Input,
+// InOut and Required Output parameter in the definition's order (a call
+// binds no other, measured on a v38 controller):
 //
-//	Pump(p1, Go, 5);          p1(Start := Go, Speed := 5);
+//	Pump(p1, Go, 5, n);       p1(Start := Go, Speed := 5, Total => n);
 //
 // nautilus calls an instance with named arguments; the writer
 // (logix/writer/stwriter.go aoiCall) puts the Logix form back, in the
@@ -80,7 +81,10 @@ func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolv
 		if strings.EqualFold(p.Name, "EnableIn") || strings.EqualFold(p.Name, "EnableOut") {
 			continue
 		}
-		if p.Usage == "Input" || p.Usage == "InOut" {
+		// A Logix ST call binds only the Required parameters (measured on a
+		// v38 controller): Inputs and Outputs that are, and every InOut, in
+		// the definition's order. The others keep the instance's own value.
+		if p.Usage == "InOut" || (p.Usage == "Input" || p.Usage == "Output") && p.Required {
 			params = append(params, p)
 		}
 	}
@@ -101,11 +105,14 @@ func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolv
 	var binds []string
 	for i, p := range params {
 		v := args[i+1]
+		if strings.EqualFold(v, "TRUE") || strings.EqualFold(v, "FALSE") {
+			return "", fmt.Sprintf("operand %s would be read as a tag here and written back as 1 or 0", v)
+		}
 		isBool := strings.EqualFold(p.DataType, "BOOL") && p.Dimension == 0
 		switch {
 		case stOperandNum.MatchString(v):
-			if p.Usage == "InOut" {
-				return "", fmt.Sprintf("%s is an InOut parameter and %s is a number", p.Name, v)
+			if p.Usage != "Input" {
+				return "", fmt.Sprintf("%s is an %s parameter and %s is a number", p.Name, p.Usage, v)
 			}
 			if isBool {
 				switch v {
@@ -120,6 +127,10 @@ func (rw *stRewrite) aoiStatement(a *l5x.AddOnInstruction, args []string, resolv
 		case stOperandRef.MatchString(v):
 		default:
 			return "", fmt.Sprintf("operand %s is not a tag or a plain decimal number (nautilus would spell it differently or not at all)", v)
+		}
+		if p.Usage == "Output" {
+			binds = append(binds, l5x.Ident(p.Name)+" => "+v)
+			continue
 		}
 		binds = append(binds, l5x.Ident(p.Name)+" := "+v)
 	}
