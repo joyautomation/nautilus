@@ -24,7 +24,9 @@ func compareFiles(upload, project *l5x.File, o Options) *Report {
 // why). An error is an upload or project that does not parse.
 func CompareXML(upload, project []byte, o Options) (*Report, error) {
 	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go).
-	uf, err := l5x.Parse(upload)
+	// An Add-On Instruction instance's EnableIn/EnableOut are masked the same way, before
+	// the structured read too, which compares initial values.
+	uf, upload, err := parseAOIMasked(upload, nil)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -35,7 +37,7 @@ func CompareXML(upload, project []byte, o Options) (*Report, error) {
 	var pf *l5x.File
 	var pr *rawItems
 	if project != nil {
-		if pf, err = l5x.Parse(project); err != nil {
+		if pf, project, err = parseAOIMasked(project, nil); err != nil {
 			return nil, fmt.Errorf("project: %w", err)
 		}
 		if pr, err = rawOf(maskTimers(project, typesOf(pf))); err != nil {
@@ -55,7 +57,16 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go). A
 	// render's L5K follows the UDTs of every render: the pieces are one
 	// project.
-	uf, err := l5x.Parse(upload)
+	aois := map[string]bool{}
+	for _, r := range renders {
+		if f, err := l5x.Parse(r.XML); err == nil {
+			for k := range aoiNamesOf(f) {
+				aois[k] = true
+			}
+		}
+	}
+	renders = append([]Piece(nil), renders...) // masked below; the caller's stay as they are
+	uf, upload, err := parseAOIMasked(upload, aois)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
@@ -68,10 +79,11 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 	var parts []string
 	var types []*l5x.DataType
 	for i, r := range renders {
-		f, err := l5x.Parse(r.XML)
+		f, x, err := parseAOIMasked(r.XML, aois)
 		if err != nil {
 			return nil, fmt.Errorf("render %d: %w", i+1, err)
 		}
+		renders[i].XML = x
 		files = append(files, f)
 		types = append(types, typesOf(f)...)
 	}

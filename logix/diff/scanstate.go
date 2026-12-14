@@ -269,3 +269,69 @@ func typesOf(f *l5x.File) []*l5x.DataType {
 	}
 	return f.Controller.DataTypes
 }
+
+// An Add-On Instruction instance's EnableIn and EnableOut are scan status,
+// as a TIMER's timing state is: the controller sets them as the instruction
+// scans (EnableIn follows the rung, EnableOut what the logic leaves), so no
+// project can say what they hold. They are set to 0 on both sides, in the
+// instance's Decorated data only; every other member of the instance, and
+// every other type's member of that name, is compared as it is. (The L5K
+// spelling of the two is not masked: its bit positions are not measured.)
+
+var (
+	reDecoratedHolder = regexp.MustCompile(`(?s)<(Tag|LocalTag)\b([^>]*[^/])>(.*?)</(?:Tag|LocalTag)>`)
+	reEnableMember    = regexp.MustCompile(`<DataValueMember\b[^>]*\bName="Enable(?:In|Out)"[^>]*\bValue="[^"]*"`)
+	reValueAttr       = regexp.MustCompile(`\bValue="[^"]*"`)
+)
+
+// maskAOIEnable sets EnableIn and EnableOut to 0 in the Decorated data of
+// every instance of one of aois (Add-On Instruction names, any case).
+func maskAOIEnable(src []byte, aois map[string]bool) []byte {
+	if len(aois) == 0 {
+		return src
+	}
+	return reDecoratedHolder.ReplaceAllFunc(src, func(m []byte) []byte {
+		sub := reDecoratedHolder.FindSubmatch(m)
+		dt := reAttrDataType.FindSubmatch(sub[2])
+		if dt == nil || !aois[strings.ToLower(string(dt[1]))] {
+			return m
+		}
+		return reEnableMember.ReplaceAllFunc(m, func(e []byte) []byte {
+			return reValueAttr.ReplaceAll(e, []byte(`Value="0"`))
+		})
+	})
+}
+
+// aoiNamesOf is the Add-On Instruction names of files, lower-cased.
+func aoiNamesOf(files ...*l5x.File) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range files {
+		if f == nil || f.Controller == nil {
+			continue
+		}
+		for _, a := range f.Controller.AOIs {
+			out[strings.ToLower(a.Name)] = true
+		}
+	}
+	return out
+}
+
+// parseAOIMasked parses src with its AOI instances' EnableIn/EnableOut
+// masked (maskAOIEnable), and returns the masked text too. names are the
+// Add-On Instructions to mask beyond src's own.
+func parseAOIMasked(src []byte, names map[string]bool) (*l5x.File, []byte, error) {
+	f, err := l5x.Parse(src)
+	if err != nil {
+		return nil, src, err
+	}
+	all := aoiNamesOf(f)
+	for k := range names {
+		all[k] = true
+	}
+	masked := maskAOIEnable(src, all)
+	if string(masked) == string(src) {
+		return f, src, nil
+	}
+	f, err = l5x.Parse(masked)
+	return f, masked, err
+}
