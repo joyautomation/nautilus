@@ -60,7 +60,7 @@ func RoundTrip(src string, opts Options) (doc []byte, problems []string, err err
 			clocks[k] = true
 		}
 	}
-	c.clockFold = foldableClocks(m.Rungs, clocks)
+	c.clockFold = foldableClocks(m.Rungs, clocks, "")
 	for _, r := range m.Rungs {
 		c.rung(r, notes[r.Line])
 	}
@@ -93,6 +93,8 @@ type cmp struct {
 	// that did not fold, a member read), so its DINT[7] must exist.
 	clockTag  map[string]bool
 	clockFold map[string]bool
+	// limits: the LIMITs the rung's header names that no fold has used.
+	limits limitBudget
 }
 
 func (c *cmp) problemf(rung, format string, a ...any) {
@@ -138,6 +140,7 @@ func (c *cmp) logixRef(ref string) string {
 
 func (c *cmp) rung(r ld.Rung, notes string) {
 	c.outs, c.resets, c.seen = nil, nil, map[string]int{}
+	c.limits = newLimitBudget(r.Comment)
 	c.helpers(r, r.Elements, true)
 	gr, ok := c.take(r.Name)
 	if !ok {
@@ -253,6 +256,18 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 	}
 }
 
+// wantLimit matches the one LIMIT a named pair or branch folds into.
+func (c *cmp) wantLimit(r ld.Rung, ops [3]string) {
+	g, ok := c.next(r)
+	if !ok {
+		return
+	}
+	want := c.logixRef(ops[0]) + ", " + c.logixRef(ops[1]) + ", " + c.logixRef(ops[2])
+	if g.Kind != "fn" || g.Fn != "LIMIT" || g.Args != want {
+		c.problemf(r.Name, "element %+v, want LIMIT(%s)", g, want)
+	}
+}
+
 func (c *cmp) next(r ld.Rung) (ld.Element, bool) {
 	if c.idx >= len(c.cur) {
 		c.problemf(r.Name, "L5X rung ends early; source still has elements")
@@ -284,6 +299,13 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				c.problemf(r.Name, "element %+v, want contact %q neg=%v", g, c.logixRef(e.Ref), e.Neg)
 			}
 		case "fn":
+			if i+1 < len(elems) {
+				if ops, ok := pairShape(e, elems[i+1]); ok && c.limits.take("pair", ops) {
+					c.wantLimit(r, ops)
+					skip = 1
+					continue
+				}
+			}
 			g, ok := c.next(r)
 			if !ok {
 				return
@@ -369,6 +391,10 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				}
 			}
 		case "branch":
+			if ops, ok := branchShape(e); ok && c.limits.take("branch", ops) {
+				c.wantLimit(r, ops)
+				continue
+			}
 			g, ok := c.next(r)
 			if !ok {
 				return

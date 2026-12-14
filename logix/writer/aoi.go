@@ -435,6 +435,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	notes := c.notesByLine()
+	c.planClocks(m.Rungs, name)
 	c.checkPreOfInstances()
 	for _, r := range m.Rungs {
 		if strings.EqualFold(r.POU, name) {
@@ -442,6 +443,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	c.checkPreOfBound()
+	c.dropUnusedClocks()
 	lw.diags = append(lw.diags, c.diags...)
 	if !ok || len(c.diags) > 0 {
 		return nil, false

@@ -84,7 +84,7 @@ func TestSplitPrefixPureStillSplits(t *testing.T) {
 		"[XIC(Start) ,XIC(Run) ]XIO(Stop)[OTE(Run) ,TON(t,?,?) ];": {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0b\n    [ Start | Run ] /Stop t:TON("},
 		"[XIC(Start) ,XIC(Run) ]XIO(Stop)OTE(Run)MOVE(1,m);":       {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0b\n    [ Start | Run ] /Stop { m := 1 }"},
 		// a LIMIT test only reads
-		"LIMIT(1,m,10)OTE(x)MOVE(1,m);": {"RUNG r0\n", "RUNG r0b\n"},
+		"LIMIT(1,m,10)OTE(x)MOVE(1,m);": {"RUNG r0 (* @logix LIMIT", "RUNG r0b (* @logix LIMIT"},
 		// an output leg is a rung of its own; the condition leg folds into
 		// the rung after it, the output leg's coil not run again
 		"XIC(a)[XIC(b)OTE(x) ,XIO(b) ]MOVE(1,m);": {"RUNG r0\n    a b ( x )", "RUNG r0b\n"},

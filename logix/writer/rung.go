@@ -26,6 +26,8 @@ type rungCtx struct {
 	// legHead is set while lowering the legs of a branch that takes power
 	// from the rail: an edge at such a leg's head inlines as ONS.
 	legHead bool
+	// limitLeft: the LIMITs the header names that no fold has used yet.
+	limitLeft limitBudget
 }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
@@ -83,6 +85,13 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 			if isFirstScan(e.Fn, e.Args) {
 				parts = append(parts, c.contact(firstScanFlag, e.Neg))
 				continue
+			}
+			if i+1 < len(elems) {
+				if t, ok := c.limitPair(e, elems[i+1]); ok {
+					parts = append(parts, t)
+					skip = 1
+					continue
+				}
 			}
 			if t, ok := c.compare(e); ok {
 				parts = append(parts, t)
