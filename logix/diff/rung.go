@@ -183,6 +183,10 @@ func compareOperand(instr string, n int, u, p, here string, a *acc) {
 		a.add(EquivalentText, "%s %s operand %d: %q vs %q (case or spacing)", here, instr, n, clip(u), clip(p))
 		return
 	}
+	if sameExpr(u, p) {
+		a.add(EquivalentText, "%s %s operand %d: %q vs %q (the same expression: spacing, case or redundant parentheses)", here, instr, n, clip(u), clip(p))
+		return
+	}
 	if lu, ok := parseLiteral(strings.TrimSpace(u)); ok {
 		if lp, ok := parseLiteral(strings.TrimSpace(p)); ok && lu.equal(lp) {
 			a.add(EquivalentText, "%s %s operand %d: %q vs %q (same value and type)", here, instr, n, u, p)
