@@ -781,10 +781,27 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 		if class == "none" { // @logix class: none: the export carried no Class
 			classAttr = ""
 		}
-		w(`<AddOnInstructionDefinition Name="%s"%s Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="%s" CreatedBy="%s" EditedDate="%s" EditedBy="%s" SoftwareRevision="%s">`, attr(a.Name), classAttr, attr(rev), vendorAttr,
-			attr(orDefault(a.header.CreatedDate, "2026-01-01T00:00:00.000Z")), attr(orDefault(a.header.CreatedBy, "nautilus")),
-			attr(orDefault(a.header.EditedDate, "2026-01-01T00:00:00.000Z")), attr(orDefault(a.header.EditedBy, "nautilus")),
-			attr(orDefault(a.header.SoftwareRev, "v"+o.SoftwareRevision)))
+		// An imported definition states its header (all five keys, an empty
+		// one for an attribute the export did not have): that is written as
+		// stated, an absent attribute left out. A block authored here has
+		// the writer's own.
+		hd := func(key, name, val, def string) string {
+			stated := false
+			for _, k := range a.header.Keys {
+				stated = stated || k == key
+			}
+			if !stated {
+				val = def
+			}
+			if val == "" {
+				return ""
+			}
+			return fmt.Sprintf(` %s="%s"`, name, attr(val))
+		}
+		w(`<AddOnInstructionDefinition Name="%s"%s Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false"%s%s%s%s%s>`, attr(a.Name), classAttr, attr(rev), vendorAttr,
+			hd("created-date", "CreatedDate", a.header.CreatedDate, "2026-01-01T00:00:00.000Z"), hd("created-by", "CreatedBy", a.header.CreatedBy, "nautilus"),
+			hd("edited-date", "EditedDate", a.header.EditedDate, "2026-01-01T00:00:00.000Z"), hd("edited-by", "EditedBy", a.header.EditedBy, "nautilus"),
+			hd("software-revision", "SoftwareRevision", a.header.SoftwareRev, "v"+o.SoftwareRevision))
 		switch {
 		case !a.header.DescriptionSet:
 			w(`<Description>`)

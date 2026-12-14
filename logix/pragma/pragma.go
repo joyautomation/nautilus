@@ -41,6 +41,10 @@ type Attrs struct {
 	CreatedBy, CreatedDate, EditedBy, EditedDate, SoftwareRev string
 	Description                                               string
 	DescriptionSet                                            bool
+	// HeaderSet says the header comes from an import: Text() then states
+	// all five header keys, and an empty one means the attribute was not
+	// in the export (the writer leaves it out, never invents it).
+	HeaderSet bool
 }
 
 // Found is one pragma, bound.
@@ -356,13 +360,21 @@ func parseBody(body string, f *Found) string {
 			f.Description, f.DescriptionSet = Unescape(v), true
 		case "created-by":
 			f.CreatedBy = v
-		case "created-date":
-			f.CreatedDate = v
+		case "created-date", "edited-date":
+			if v != "" && !dateRe.MatchString(v) {
+				return fmt.Sprintf("%s %q: use the shape Logix writes, 2026-01-01T00:00:00.000Z", k, v)
+			}
+			if k == "created-date" {
+				f.CreatedDate = v
+			} else {
+				f.EditedDate = v
+			}
 		case "edited-by":
 			f.EditedBy = v
-		case "edited-date":
-			f.EditedDate = v
 		case "software-revision":
+			if v != "" && !softwareRevRe.MatchString(v) {
+				return fmt.Sprintf("software-revision %q: use v<major>.<minor>, like v38.01", v)
+			}
 			f.SoftwareRev = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
@@ -550,7 +562,7 @@ func (a Attrs) Text() string {
 		parts = append(parts, "class: "+q(a.Class))
 	}
 	for _, h := range []struct{ k, v string }{{"created-by", a.CreatedBy}, {"created-date", a.CreatedDate}, {"edited-by", a.EditedBy}, {"edited-date", a.EditedDate}, {"software-revision", a.SoftwareRev}} {
-		if h.v != "" {
+		if h.v != "" || a.HeaderSet {
 			parts = append(parts, h.k+": "+q(h.v))
 		}
 	}
@@ -562,6 +574,11 @@ func (a Attrs) Text() string {
 	}
 	return "@logix " + strings.Join(parts, ", ")
 }
+
+var (
+	dateRe        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
+	softwareRevRe = regexp.MustCompile(`^v\d+\.\d+$`)
+)
 
 // Escape spells text as a pragma's quoted value: $ is the escape, so a
 // quote, a line break and the `*)` or `(*` that would end or nest the

@@ -65,3 +65,30 @@ func TestAOIHeaderUnstatedIsGenerated(t *testing.T) {
 		}
 	}
 }
+
+// A header attribute the export did not have stays absent through the
+// write: nothing is invented for an imported definition.
+func TestAOIHeaderAbsentAttributesStayAbsent(t *testing.T) {
+	src, libs, program := conformance(t, "aoi")
+	doc, diags, err := writer.Write(src, writer.Options{Controller: "C", Libs: libs})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("writer: %v %v", err, diags)
+	}
+	head := regexp.MustCompile(`<AddOnInstructionDefinition [^>]*>`)
+	m := head.FindString(string(doc))
+	stripped := m
+	for _, a := range []string{"CreatedBy", "EditedBy", "CreatedDate", "EditedDate", "SoftwareRevision"} {
+		stripped = regexp.MustCompile(` `+a+`="[^"]*"`).ReplaceAllString(stripped, "")
+	}
+	p := mustImport(t, []byte(strings.Replace(string(doc), m, stripped, 1)))
+	out, diags, err := writer.Write(string(p.Files[program+".ld"]), writer.Options{Controller: "C", Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write-back: %v %v", err, diags)
+	}
+	got := head.FindString(string(out))
+	for _, a := range []string{"CreatedBy=", "EditedBy=", "CreatedDate=", "EditedDate=", "SoftwareRevision="} {
+		if strings.Contains(got, a) {
+			t.Errorf("%s invented for a definition that had none:\n%s", a, got)
+		}
+	}
+}

@@ -289,4 +289,9 @@ func TestSystemParameterRequiredVisibleIsNotADifference(t *testing.T) {
 	want(t, verdictOf(t, r, "aoi", "A"), Same)
 	r = cmpXML(t, up, sections{aois: aoi(``, `Required="false"`)})
 	want(t, verdictOf(t, r, "aoi", "A"), Changed)
+	// Only the values Logix writes: false on both. True stays a difference.
+	for _, odd := range []string{`Required="true" Visible="false"`, `Required="false" Visible="true"`} {
+		r = cmpXML(t, sections{aois: aoi(odd, `Required="true"`)}, sections{aois: aoi(``, `Required="true"`)})
+		want(t, verdictOf(t, r, "aoi", "A"), Changed)
+	}
 }

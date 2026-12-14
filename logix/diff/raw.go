@@ -300,8 +300,8 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if (root && a[0] == "Name") || a[0] == "Use" { // Use: Context/Target, a property of the export
 				continue
 			}
-			if n.name == "Parameter" && (a[0] == "Required" || a[0] == "Visible") && systemParam(n) {
-				continue // the SDK ignores both on EnableIn and EnableOut, and the writer does not send them
+			if n.name == "Parameter" && (a[0] == "Required" || a[0] == "Visible") && a[1] == "false" && systemParam(n) {
+				continue // Logix writes false on EnableIn and EnableOut (the SDK ignores both, and the writer does not send them); any other value is a difference
 			}
 			if root && n.name == "Controller" && a[0] == "DataExchangeId" {
 				continue // judged on its own (ctrlIDKey)

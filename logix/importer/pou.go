@@ -1394,6 +1394,6 @@ func aoiPragmaText(a *l5x.AddOnInstruction) string {
 	// back stamps nothing of its own on an imported definition.
 	at.CreatedBy, at.CreatedDate, at.EditedBy, at.EditedDate = a.CreatedBy, a.CreatedDate, a.EditedBy, a.EditedDate
 	at.SoftwareRev = a.SoftwareRevision
-	at.Description, at.DescriptionSet = a.Description, true
+	at.Description, at.DescriptionSet, at.HeaderSet = a.Description, true, true
 	return at.Text()
 }
