@@ -502,7 +502,7 @@ type lowered struct {
 	// preOf maps a variable the @logix pre-of: pragma names to the
 	// instance whose .PRE it stands for (preof.go).
 	preOf    map[string]preAlias
-	genNames map[string]bool
+	genNames map[string]string
 	// strTypes are the libraries' aliases of STRING, usedStr the ones a
 	// declaration uses (their <DataType>s), strWarned the instructions
 	// that warned logix/string-unmeasured (strings.go).
@@ -637,7 +637,7 @@ type rungOut struct {
 
 func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw := &lowered{model: m, opts: opts, vars: map[string]ld.VarDecl{},
-		presetVars: map[string]bool{}, computedIdx: map[string]bool{}, genNames: map[string]bool{}, aois: map[string]*aoiDef{},
+		presetVars: map[string]bool{}, computedIdx: map[string]bool{}, genNames: map[string]string{}, aois: map[string]*aoiDef{},
 		clocks: map[string]bool{}, clockUsed: map[string]bool{}}
 	lw.loadTypes()
 	lw.src = src
@@ -1126,10 +1126,15 @@ func enumMembers(e *ir.EnumDef) string {
 // name is a pure function of the rung and reference, so a regeneration of
 // unchanged source yields the same tags and the project does not drift.
 func (lw *lowered) genTag(name string, line int, rung string) {
-	if lw.genNames[name] {
+	if first, ok := lw.genNames[name]; ok {
+		// Two one-shots (or two enable helpers) on one storage bit would
+		// each see the other's edge; the names collide when a rung name
+		// and a reference run together (rung r with a_X, rung r_a with
+		// X) or a reference ends in a counter suffix (X and X_2).
+		lw.diag(ruleName, line, rung, "generated tag %s is already the storage of another instruction (rung %s): two instructions would share one bit; rename a rung or a reference", name, first)
 		return
 	}
-	lw.genNames[name] = true
+	lw.genNames[name] = rung
 	if len(name) > 40 {
 		lw.diag(ruleName, line, rung, "generated tag %s is %d characters (Logix allows 40); shorten the rung name or the reference", name, len(name))
 		return

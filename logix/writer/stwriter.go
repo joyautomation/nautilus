@@ -136,7 +136,7 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		}
 	}
 	lw := &lowered{model: m, opts: opts, allows: allows, vars: map[string]ld.VarDecl{},
-		presetVars: map[string]bool{}, genNames: map[string]bool{}, st: true, aois: map[string]*aoiDef{}, src: src,
+		presetVars: map[string]bool{}, genNames: map[string]string{}, st: true, aois: map[string]*aoiDef{}, src: src,
 		clocks: map[string]bool{}, clockUsed: map[string]bool{}}
 	if len(prog.FBDecls) > 0 || len(prog.TypeDecls) > 0 {
 		// Blocks and types declared beside an ST program are its own

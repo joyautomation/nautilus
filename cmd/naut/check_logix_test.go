@@ -222,17 +222,24 @@ VAR
 END_VAR
 LD
   RUNG out (* run, then alarm while stopped *)
-    Start ( Run ) [ Stop ( Alm ) | Run ]
+    Start ( Run ) [ Stop ( Alm ) | RUNLEG ]
 END_LD
 END_PROGRAM
 `
-	dir := writeFiles(t, map[string]string{"main.ld": src})
+	// A coil mid-rung and in a leg is written for Logix as it sits.
+	dir := writeFiles(t, map[string]string{"main.ld": strings.Replace(src, "RUNLEG", "Run ( Alm )", 1)})
+	if out, code := capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) }); code != 0 {
+		t.Fatalf("--target logix: exit %d, want 0\n%s", code, out)
+	}
+	// A leg at the right rail that ends in a contact drives nothing: the
+	// nautilus runtime runs it, Logix builds no such rung.
+	dir = writeFiles(t, map[string]string{"main.ld": strings.Replace(src, "RUNLEG", "Run", 1)})
 	out, code := capture(t, func() int { return runCheck([]string{dir}) })
 	if code != 0 {
 		t.Fatalf("no target: exit %d\n%s", code, out)
 	}
 	out, code = capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) })
-	if code != 1 || !strings.Contains(out, "main.ld:9:1: logix target: ( Run ) is a coil mid-rung") || !strings.Contains(out, "[logix/coil-position]") {
-		t.Fatalf("--target logix: exit %d, want 1 and the coil named on its rung\n%s", code, out)
+	if code != 1 || !strings.Contains(out, "main.ld:9:1: logix target: a branch leg at the rung's right end ends in Run, which drives nothing") || !strings.Contains(out, "[logix/rail]") {
+		t.Fatalf("--target logix: exit %d, want 1 and the leg named on its rung\n%s", code, out)
 	}
 }

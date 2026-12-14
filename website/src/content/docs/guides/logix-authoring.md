@@ -121,8 +121,8 @@ below). SFC is not in the subset yet.
 | nautilus | on the controller |
 |---|---|
 | contacts `X` `/X`, branches `[ a \| b ]` | `XIC` `XIO`, `[ , ]`, nesting kept |
-| coils `( X )` `( S X )` `( R X )` | `OTE` `OTL` `OTU` |
-| edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits |
+| coils `( X )` `( S X )` `( R X )`, at the right end, mid-rung or in a branch leg | `OTE` `OTL` `OTU`, where the coil sits |
+| edges `+X` `-X`, edge coils `( P X )` `( N X )` | `ONS` `OSF` with generated storage bits; an edge coil mid-rung or in a leg is `OSR` `OSF`, which pass the power on as the coil does |
 | compares `GT GE LT LE EQ NE` | the compare instructions; an expression operand becomes `CMP` |
 | `{ y := expr }` | `MOVE`, `ADD`, `SUB`, `MUL` or `DIV` for one operation on plain operands, `ABS` for `ABS(x)`, and `CPT` for anything else: `MOD`, unary `-`, `SQRT` (as `SQR`), `**` or `EXPT`, and nested expressions |
 | `t:TON` `t:TOF`, `c:CTU` | ladder: `TON` `TOF` `CTU` on `TIMER` / `COUNTER` tags. ST: `TONR(t)` (with `t.Reset := NOT IN`, so it clears when `IN` drops, as a TON does), `TOFR(t)` and `CTUD(c)` on `FBD_TIMER` / `FBD_COUNTER` tags. Both: `t.Q`→`t.DN`, `t.ET`→`t.ACC`, `c.CV`→`c.ACC` |
@@ -143,6 +143,12 @@ below). SFC is not in the subset yet.
 | ladder `rd:READ(ID := 'line2', VAR_1 := 'Remote', RD_1 := Local)`, `WRITE` likewise with `SD_1` | `MSG(rd)` on a `MESSAGE` tag of type CIP Data Table Read / Write, its path from the `cip` channel `line2` (`2, host[, 1, slot]`); `rd.NDR`/`DONE`→`rd.DN`, `rd.ERROR`→`rd.ER`, `rd.STATUS`→`rd.ERR`. Written back from an import and checked by round trip; not yet run on a controller |
 | ST: assignments, IF, CASE, FOR, WHILE, REPEAT, EXIT, operators, maths | Logix ST, close to as written |
 | ST conversions (`DINT_TO_INT`, `INT_TO_REAL`, `BOOL_TO_DINT`, `TRUNC_DINT`, …) | Logix that computes the same result: a narrowing wraps in integer arithmetic, an integer meets REAL as `(v * 1.0)` where it would otherwise divide as integers, a BOOL becomes a number through an `IF`, `REAL_TO_DINT(r)` as the whole right-hand side into a DINT is a plain store (the controller rounds halves to even, as nautilus does) |
+
+One difference in how a controller runs it: when the controller goes
+to Run, its prescan sets the storage bit of every `ONS` and `OSR`. So
+an edge whose input is already TRUE at that moment does not fire on the
+first scan, where nautilus's edge (`+X`, `( P X )`, R_TRIG) does, as IEC
+61131-3 has it. After the first scan the two agree.
 
 The language features in that table are documented with the rest of the
 language: [the assignment element, bit access, arrays of instances and
@@ -258,10 +264,12 @@ message:
 | `logix/array-init` | no array initializers |
 | `logix/init` | an initial value is a literal the tag can carry; an instance's initializer names the block's inputs and outputs, each with a literal of its type |
 | `logix/global-instance` | a global `READ`/`WRITE` instance: a message is a tag of the program that sends it |
-| `logix/name` | at most 40 characters, no consecutive or trailing underscores |
+| `logix/name` | at most 40 characters, no consecutive or trailing underscores; a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
-| `logix/coil-edge` | an edge coil is its rung's only coil |
+| `logix/coil-edge` | an edge coil at the rung's right end is its rung's only coil |
+| `logix/coil-position` | a coil mid-rung or in a branch leg is not ahead of an Add-On Instruction call, nor on a tag a helper rung names (an edge contact's one-shot, a counter reset, an output copy), which runs before or after the rung |
+| `logix/rail` | a rung, and every leg of a branch at its right end, ends in a coil, a block or an assignment: Logix builds no rung with a contact or a compare at the right rail |
 | `logix/member` | member access only into timers, counters, user blocks and STRUCTs |
 | `logix/st` | no `RETURN`, `CONTINUE`, `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`, `ATAN2`, user calls; strings only as below ([Strings](#strings)) |
 | `logix/data-op` | an assignment Logix has a data instruction or a `CPT` for |

@@ -311,6 +311,33 @@ controller needs `target.logix.writes`. Before its tag:
 
 After that release, remove this paragraph.
 
+#1912: the first release where the Logix writer writes a mid-rung coil
+and checks the right rail. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **A ladder rung that ends in a contact or a compare, or whose branch
+    at the right end has a leg that does, is refused for Logix
+    (`logix/rail`)** (#1912). `A B`, `A c1:CTU(PV := 2) B` and
+    `A [ B | t:TON(PT := T#1S) ]` were written before, and Logix
+    Designer refused to build them (an input instruction at the right
+    rail). End the rung or the leg with a coil, or drop the condition.
+    In the same release a coil mid-rung or in a leg is written for Logix
+    (it was refused).
+  - **A timer in a branch leg ahead of the rung's last element now passes
+    its done bit on for Logix** (#1912). In `A [ t:TON(PT := T#1S) | B ]
+    { N := 3 }` the writer used to drop `XIC(t.DN)` from the leg, so on
+    the controller the MOVE ran on A alone, not when the timer was done
+    as nautilus runs it. Re-exporting such a rung changes its logic on
+    the controller, to match nautilus.
+  - **Two one-shots that would share one generated storage bit are
+    refused for Logix (`logix/name`)** (#1912). The names are
+    `rt_<rung>_<tag>` and could collide: rung `r` with `( P a_X )` and
+    rung `r_a` with `( P X )`, or a tag named like a repeat (`X_2`).
+    Before, both were written onto one bit and each saw the other's
+    edge. Rename the rung or the tag.
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

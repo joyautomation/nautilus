@@ -1,0 +1,2116 @@
+{
+ "about": "Mid-rung coils, run on a ControlLogix 5580 controller (Logix v38.11 emulator), 2026-12-14. Each case is one rung over BOOL tags A..Z. table: row i sets every variable (ins then outs) to bit k of i, runs the rung once, and after[i] packs the variables the same way. seq: the steps set the ins, outputs and one-shot storage carry over from step to step, after[j] packs every variable after step j. consts are DINT tags held at that value. logix is the rung text that ran; emitted says the Logix writer writes exactly that text for rung.",
+ "cases": [
+  {
+   "name": "ctl_trailing",
+   "rung": "A ( X ) ( S Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OTE(X) ,OTL(Y) ]"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    4,
+    7,
+    4,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "series",
+   "rung": "A ( X ) B ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)XIC(B)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    5,
+    2,
+    15,
+    0,
+    5,
+    2,
+    15,
+    0,
+    5,
+    2,
+    15,
+    0,
+    5,
+    2,
+    15
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "readback",
+   "rung": "A ( X ) X ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)XIC(X)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "stored",
+   "rung": "/X ( X ) /X ( Y ) ( Z )",
+   "ins": [],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIO(X)OTE(X)XIO(X)[OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "table",
+   "after": [
+    1,
+    0,
+    1,
+    0,
+    1,
+    0,
+    1,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "stored2",
+   "rung": "/X ( X ) Z ( Y )",
+   "ins": [],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIO(X)OTE(X)XIC(Z)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    1,
+    0,
+    1,
+    0,
+    7,
+    4,
+    7,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "twice",
+   "rung": "A ( X ) B ( X ) X ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)XIC(B)OTE(X)XIC(X)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    15,
+    0,
+    1,
+    2,
+    15,
+    0,
+    1,
+    2,
+    15,
+    0,
+    1,
+    2,
+    15
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "setreset",
+   "rung": "A ( S X ) B ( R X ) /X ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTL(X)XIC(B)OTU(X)XIO(X)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    5,
+    2,
+    11,
+    4,
+    5,
+    6,
+    11,
+    0,
+    5,
+    2,
+    11,
+    4,
+    5,
+    6,
+    11
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "legs",
+   "rung": "A [ B ( X ) | C ( Y ) ] D ( Z )",
+   "ins": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OTE(X) ,XIC(C) OTE(Y) ]XIC(D)OTE(Z)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127,
+    0,
+    1,
+    2,
+    19,
+    4,
+    37,
+    6,
+    55,
+    8,
+    9,
+    10,
+    91,
+    12,
+    109,
+    14,
+    127
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "coilleg",
+   "rung": "A [ ( X ) | C ] D ( Z )",
+   "ins": [
+    "A",
+    "C",
+    "D"
+   ],
+   "outs": [
+    "X",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OTE(X) ,XIC(C) ]XIC(D)OTE(Z)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    9,
+    2,
+    11,
+    4,
+    29,
+    6,
+    31,
+    0,
+    9,
+    2,
+    11,
+    4,
+    29,
+    6,
+    31,
+    0,
+    9,
+    2,
+    11,
+    4,
+    29,
+    6,
+    31,
+    0,
+    9,
+    2,
+    11,
+    4,
+    29,
+    6,
+    31
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "legmid",
+   "rung": "A [ B ( X ) C | D ] ( Z )",
+   "ins": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "outs": [
+    "X",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OTE(X) XIC(C) ,XIC(D) ]OTE(Z)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    19,
+    4,
+    5,
+    6,
+    55,
+    8,
+    41,
+    10,
+    59,
+    12,
+    45,
+    14,
+    63,
+    0,
+    1,
+    2,
+    19,
+    4,
+    5,
+    6,
+    55,
+    8,
+    41,
+    10,
+    59,
+    12,
+    45,
+    14,
+    63,
+    0,
+    1,
+    2,
+    19,
+    4,
+    5,
+    6,
+    55,
+    8,
+    41,
+    10,
+    59,
+    12,
+    45,
+    14,
+    63,
+    0,
+    1,
+    2,
+    19,
+    4,
+    5,
+    6,
+    55,
+    8,
+    41,
+    10,
+    59,
+    12,
+    45,
+    14,
+    63
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "outbranch",
+   "rung": "A [ B ( X ) | C ( Y ) ]",
+   "ins": [
+    "A",
+    "B",
+    "C"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OTE(X) ,XIC(C) OTE(Y) ]"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    11,
+    4,
+    21,
+    6,
+    31,
+    0,
+    1,
+    2,
+    11,
+    4,
+    21,
+    6,
+    31,
+    0,
+    1,
+    2,
+    11,
+    4,
+    21,
+    6,
+    31,
+    0,
+    1,
+    2,
+    11,
+    4,
+    21,
+    6,
+    31
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "outbranch2",
+   "rung": "A [ ( X ) | ( Y ) ]",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OTE(X) ,OTE(Y) ]"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "topdown",
+   "rung": "[ A ( X ) | X ] ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "[XIC(A) OTE(X) ,XIC(X) ]OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "topdown2",
+   "rung": "[ X | A ( X ) ] ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "[XIC(X) ,XIC(A) OTE(X) ]OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    7,
+    4,
+    7,
+    0,
+    7,
+    4,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "nested",
+   "rung": "A [ B [ C ( X ) | ( Y ) ] ( W ) | E ] ( Z )",
+   "ins": [
+    "A",
+    "B",
+    "C",
+    "E"
+   ],
+   "outs": [
+    "X",
+    "Y",
+    "W",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) [XIC(C) OTE(X) ,OTE(Y) ] OTE(W) ,XIC(E) ]OTE(Z)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255,
+    0,
+    1,
+    2,
+    227,
+    4,
+    5,
+    6,
+    247,
+    8,
+    137,
+    10,
+    235,
+    12,
+    141,
+    14,
+    255
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "nestedenc",
+   "rung": "X [ A | [ A | /A ( X ) ] ( Y ) ] ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(X)[XIC(A) ,[XIC(A) ,XIO(A) OTE(X) ] OTE(Y) ]OTE(Z)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    14,
+    13,
+    0,
+    1,
+    14,
+    13,
+    0,
+    1,
+    14,
+    13,
+    0,
+    1,
+    14,
+    13
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "latchleg",
+   "rung": "A [ B ( S X ) | C ( R X ) ] X ( Y )",
+   "ins": [
+    "A",
+    "B",
+    "C"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OTL(X) ,XIC(C) OTU(X) ]XIC(X)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    0,
+    1,
+    2,
+    27,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    27,
+    12,
+    5,
+    14,
+    7,
+    0,
+    1,
+    2,
+    27,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    27,
+    12,
+    5,
+    14,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_osr",
+   "rung": "A ( P X ) ( N F ) B ( Y ) ( Z )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "F",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)OSR(rt_r_X,X)OSF(ft_r_F,F)XIC(B)[OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    55,
+    51,
+    1,
+    8,
+    0,
+    55,
+    10,
+    2,
+    5,
+    10
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_osr_hot",
+   "rung": "A ( P X ) ( N F ) B ( Y ) ( Z )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "F",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)OSR(rt_r_X,X)OSF(ft_r_F,F)XIC(B)[OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "after": [
+    55,
+    51,
+    10,
+    5,
+    8
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_ons",
+   "rung": "A ( P X ) B ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)ONS(rt_r_X)OTE(X)XIC(B)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    15,
+    3,
+    1,
+    0,
+    0,
+    15,
+    2,
+    2,
+    5,
+    2
+   ],
+   "emitted": false,
+   "agrees": false,
+   "note": "ONS passes on the pulse, not the power: the writer writes a mid-rung ( P X ) as OSR (edge_osr2)"
+  },
+  {
+   "name": "edge_osr2",
+   "rung": "A ( P X ) B ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OSR(rt_r_X,X)XIC(B)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    15,
+    11,
+    1,
+    0,
+    0,
+    15,
+    2,
+    2,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_onsleg",
+   "rung": "A [ ( P X ) | B ( Y ) ]",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[ONS(rt_r_X) OTE(X) ,XIC(B) OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    15,
+    11,
+    1,
+    0,
+    0,
+    15,
+    2,
+    2,
+    5,
+    2
+   ],
+   "emitted": false,
+   "agrees": true,
+   "note": "agrees, but the writer spells an edge coil in a leg as OSR (edge_osrleg)"
+  },
+  {
+   "name": "edge_osrleg",
+   "rung": "A [ ( P X ) | B ( Y ) ]",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,XIC(B) OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    15,
+    11,
+    1,
+    0,
+    0,
+    15,
+    2,
+    2,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_contact",
+   "rung": "A ( P X ) +X ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(X)OSR(rt_r_X_2,rt_r_X_2_Q)",
+    "XIC(A)OSR(rt_r_X,X)XIC(rt_r_X_2_Q)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "after": [
+    0,
+    3,
+    5,
+    0,
+    3
+   ],
+   "emitted": false,
+   "agrees": false,
+   "note": "the +X one-shot runs on a helper rung ahead of the rung, before the coil writes X",
+   "refused": "logix/coil-position"
+  },
+  {
+   "name": "coil_ctu",
+   "rung": "A ( X ) c1:CTU(PV := 2) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)CTU(c1,?,?)",
+    "XIC(c1.DN)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "after": [
+    3,
+    0,
+    7,
+    4,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "tof_before",
+   "rung": "A ( X ) t:TOF(PT := T#10S) B ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)TOF(t,?,?)",
+    "XIC(t.DN)XIC(B)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "after": [
+    15,
+    10,
+    0,
+    5,
+    10,
+    15
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "tof_after",
+   "rung": "A t:TOF(PT := T#10S) ( X ) B ( Y )",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)TOF(t,?,?)",
+    "XIC(t.DN)OTE(X)XIC(B)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "after": [
+    15,
+    14,
+    4,
+    5,
+    14,
+    15
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_legmid",
+   "rung": "A [ ( P X ) B | C ] ( Z )",
+   "ins": [
+    "A",
+    "B",
+    "C"
+   ],
+   "outs": [
+    "X",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) XIC(B) ,XIC(C) ]OTE(Z)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     0,
+     1,
+     1
+    ],
+    [
+     1,
+     0,
+     1
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0
+    ]
+   ],
+   "after": [
+    2,
+    27,
+    19,
+    6,
+    29,
+    19,
+    0,
+    9
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "edge_nleg",
+   "rung": "A [ B ( N F ) | C ] ( Z )",
+   "ins": [
+    "A",
+    "B",
+    "C"
+   ],
+   "outs": [
+    "F",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OSF(ft_r_F,F) ,XIC(C) ]OTE(Z)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     0,
+     1,
+     1
+    ],
+    [
+     1,
+     0,
+     1
+    ],
+    [
+     1,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0
+    ]
+   ],
+   "after": [
+    2,
+    19,
+    19,
+    14,
+    21,
+    19,
+    8,
+    1
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "coil_ton",
+   "rung": "A ( X ) t:TON(PT := T#0S) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)TON(t,?,?)XIC(t.DN)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    3,
+    0,
+    3,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true,
+   "differ_rows": [
+    0,
+    2
+   ],
+   "note": "a TON with PT 0: Logix sets DN on the second enabled execution, nautilus sets Q on the first; the coil itself agrees on every row"
+  },
+  {
+   "name": "coil_gt",
+   "rung": "A ( X ) GT(N, 3) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)GT(N,3)OTE(Y)"
+   ],
+   "kind": "table",
+   "consts": {
+    "N": 5,
+    "M": 0
+   },
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "coil_gt2",
+   "rung": "A ( X ) GT(N, 3) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)GT(N,3)OTE(Y)"
+   ],
+   "kind": "table",
+   "consts": {
+    "N": 2,
+    "M": 0
+   },
+   "after": [
+    0,
+    3,
+    0,
+    3,
+    0,
+    3,
+    0,
+    3
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "coil_move",
+   "rung": "A ( X ) { M := N } ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)MOVE(N,M)OTE(Y)"
+   ],
+   "kind": "table",
+   "consts": {
+    "N": 5,
+    "M": 0
+   },
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "coil_add",
+   "rung": "A ( X ) { M := N + 1 } ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)OTE(X)ADD(N,1,M)OTE(Y)"
+   ],
+   "kind": "table",
+   "consts": {
+    "N": 5,
+    "M": 0
+   },
+   "after": [
+    0,
+    7,
+    0,
+    7,
+    0,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "osr_first",
+   "rung": "( P X ) A ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "OSR(rt_r_X,X)XIC(A)OTE(Y)"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "after": [
+    7,
+    0,
+    5,
+    5
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "ote_first",
+   "rung": "( X ) A ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "OTE(X)XIC(A)OTE(Y)"
+   ],
+   "kind": "table",
+   "after": [
+    2,
+    7,
+    2,
+    7,
+    2,
+    7,
+    2,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "ton_leg_out",
+   "rung": "A [ t:TON(PT := T#0S) | B ] [ ( X ) | ( Y ) ]",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[TON(t,?,?) XIC(t.DN) ,XIC(B) ][OTE(X) ,OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "after": [
+    2,
+    1,
+    15,
+    0,
+    1
+   ],
+   "emitted": true,
+   "agrees": true,
+   "differ_rows": [
+    1,
+    4
+   ],
+   "note": "a TON with PT 0: Logix sets DN on the second enabled execution, nautilus sets Q on the first; the coil itself agrees on every row"
+  },
+  {
+   "name": "ton_leg_rail",
+   "rung": "A [ B ( X ) | t:TON(PT := T#0S) ]",
+   "ins": [
+    "A",
+    "B"
+   ],
+   "outs": [
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[XIC(B) OTE(X) ,TON(t,?,?) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "after": [
+    2,
+    1,
+    7,
+    0,
+    7
+   ],
+   "emitted": true,
+   "agrees": true
+  }
+ ]
+}

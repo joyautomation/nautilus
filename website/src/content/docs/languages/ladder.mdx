@@ -125,10 +125,15 @@ re-read after its write: in `/X ( X ) /X ( Y )` the second `/X` reads the
 new `X`, but the power reaching it is the first `/X`'s, so `Y` stays
 FALSE, as in Logix. A contact after the coil on its own tag reads what the
 coil just wrote. `( RETURN )` stays the rung's last element. The Siemens
-target writes such a rung, from the same lowering the runtime runs; the
-Logix target does not write one yet and refuses it by name
-(`logix/coil-position`, which `naut check` reports on a Logix project), so
-keep a Logix program's coils at the right end of their rungs. A rung with
+target writes such a rung, from the same lowering the runtime runs. The
+Logix target writes the coil where it sits, as `OTE`, `OTL` or `OTU`, and
+a mid-rung edge coil as `OSR` or `OSF`; each was run on a controller
+against the nautilus scan, row for row. It refuses by name
+(`logix/coil-position`, which `naut check` reports on a Logix project) a
+coil ahead of an Add-On Instruction call, and a coil on a tag that a
+helper rung the writer adds names (`A ( P X ) +X ( Y )`: the `+X`
+one-shot runs on a rung of its own ahead of this one, before the coil
+writes `X`). A rung with
 elements needs at least one coil, function block or assignment. A rung with no elements at all, a
 `RUNG` line and its comment, is a comment rung: it does nothing, and the
 Logix target writes it as `NOP()`. A block can sit anywhere in the rung: power
@@ -137,7 +142,8 @@ continues from its output pin, so `A t1:TON(PT := T#5S) B ( Lamp )` sets
 `A B t1:TON(PT := T#5S)` is a complete rung whose only output is `t1.Q`, read
 elsewhere; anything after that block would drive nothing and is an error.
 (Inside a branch leg this is not checked yet: in `A [ B ( X ) | C ]` the `C`
-leg drives nothing and compiles.)
+leg drives nothing and compiles. The Logix target refuses it,
+`logix/rail`: Logix builds no rung with a contact at the right rail.)
 Several coils at the right end share one
 condition, evaluated once and fanned out. (When a coil writes a tag the
 condition reads, as in `/Lamp ( Lamp ) ( Horn )`, the condition is held in a

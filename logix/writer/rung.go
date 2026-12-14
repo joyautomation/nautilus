@@ -28,7 +28,20 @@ type rungCtx struct {
 	legHead bool
 	// limitLeft: the LIMITs the header names that no fold has used yet.
 	limitLeft limitBudget
+	// rail is set while lowering a series whose end touches the right
+	// rail: the rung's own series when it has no trailing coils, and the
+	// legs of a branch that ends such a series. A block there ends the
+	// rung (no done-bit contact after it), and a leg there must end in an
+	// output instruction.
+	rail bool
+	// midWrites are the tags this rung's mid-rung coils write, in scan
+	// order, as the Logix operand spells them.
+	midWrites []midWrite
 }
+
+// midWrite is one coil ahead of other elements or in a branch leg: the
+// source reference, as the diagnostics name it, and the Logix operand.
+type midWrite struct{ src, logix string }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {
 	// A rung kept as Logix text goes back as that text, unchanged, never
@@ -45,9 +58,10 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 		lw.rungs = append(lw.rungs, rungOut{Text: "NOP()", Comment: rungComment(notes, r.Comment), Source: r.Name, Line: r.Line})
 		return
 	}
-	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}}
+	c := &rungCtx{lw: lw, r: r, seen: map[string]int{}, rail: len(r.Coils) == 0}
 	text := c.series(r.Elements, true)
 	coils := c.coils(r.Coils)
+	c.checkHelpers()
 	// A rung with no coils and a block as its last element is legal in
 	// both worlds; a bare continuation left by a TOF with nothing after
 	// it would not be, and series never produces one.
@@ -72,12 +86,17 @@ func (lw *lowered) rung(r ld.Rung, notes string) {
 func (c *rungCtx) series(elems []ld.Element, top bool) string {
 	var parts []string
 	skip := 0
+	rail := c.rail
+	endsIn := "" // an input instruction a folded branch leaves at the series' end
 	for i, e := range elems {
 		if skip > 0 {
 			skip--
 			continue
 		}
 		last := i == len(elems)-1
+		// atRail: this element touches the right rail, with nothing after
+		// it on the rung.
+		atRail := last && rail
 		switch e.Kind {
 		case "contact":
 			parts = append(parts, c.contact(e.Ref, e.Neg))
@@ -90,6 +109,9 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				if t, ok := c.limitPair(e, elems[i+1]); ok {
 					parts = append(parts, t)
 					skip = 1
+					if i+2 == len(elems) {
+						endsIn = t
+					}
 					continue
 				}
 			}
@@ -102,16 +124,23 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 			parts = append(parts, c.edge(e, top && i == 0 && len(c.segments) == 0 || !top && c.legHead && i == 0))
 		case "branch":
 			if t, ok := c.limitFold(e); ok {
+				// A LIMIT compare is an input instruction: at the rail it
+				// drives nothing, like the compares it folds.
 				parts = append(parts, t)
+				if last {
+					endsIn = t
+				}
 				continue
 			}
 			inherited := c.legHead
 			c.legHead = top && i == 0 && len(c.segments) == 0 || !top && inherited && i == 0
+			c.rail = atRail
 			var legs []string
 			for _, leg := range e.Legs {
 				legs = append(legs, c.series(leg, false))
 			}
 			c.legHead = inherited
+			c.rail = rail
 			parts = append(parts, "["+strings.Join(legs, " ,")+" ]")
 		case "fb":
 			if isLocalTime(e.Type) {
@@ -148,17 +177,25 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 					c.lw.diag(ruleTOFPosition, c.r.Line, c.r.Name, "%s:%s inside a branch: Logix skips an Add-On Instruction whose rung-in is false; put the block on its own rung", e.Inst, e.Type)
 					continue
 				}
-				t, cont, ok := c.aoiCall(e, parts, top, last && len(c.r.Coils) == 0)
+				if len(c.midWrites) > 0 {
+					// The call moves the rung's condition so far, the coil
+					// with it, to a helper rung that sets its EnableIn
+					// (aoi.go): a shape no controller has been measured on.
+					c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) is a coil mid-rung ahead of the Add-On Instruction call %s:%s, which the Logix writer does not write; "+
+						"move the coil after the call, to the rung's right end, or to a rung of its own", c.midWrites[0].src, e.Inst, e.Type)
+					continue
+				}
+				t, cont, ok := c.aoiCall(e, parts, top, atRail)
 				if !ok {
 					continue
 				}
 				parts = []string{t}
-				if cont != "" && !(last && len(c.r.Coils) == 0) {
+				if cont != "" && !atRail {
 					parts = append(parts, cont)
 				}
 				continue
 			}
-			t, cont, ok := c.block(e, top, last && len(c.r.Coils) == 0)
+			t, cont, ok := c.block(e, top, atRail)
 			if !ok {
 				continue
 			}
@@ -181,15 +218,139 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, texts...)
 			}
 		case "coil":
-			// A coil ahead of other elements, or in a branch leg, passes
-			// its power on (lang/ld). The Logix writer does not write one
-			// yet, so it is refused by name, never dropped from the
-			// written rung. Every entry point lowers rungs here.
-			c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) is a coil mid-rung (it passes its power on): "+
-				"the Logix writer does not write one yet; move it to the rung's right end or to a rung of its own", strings.TrimSpace(e.Mode+" "+e.Ref))
+			if t, ok := c.midCoil(e); ok {
+				parts = append(parts, t)
+			}
+		}
+	}
+	if rail && len(elems) > 0 {
+		// Logix verify wants every instruction at the right rail to be an
+		// output instruction (RxCMP_E_AUDIT_OUTPUTS, measured): a rung, or
+		// a leg there, that ends in a contact or a compare would not
+		// build. For the rung's own series that is also the last segment
+		// after a TOF or CTU split.
+		if e := elems[len(elems)-1]; endsIn == "" && (e.Kind == "contact" || e.Kind == "edge" || e.Kind == "fn") {
+			endsIn = elemText(e)
+		}
+		if endsIn != "" {
+			what, fix := "a branch leg at the rung's right end", "end the leg with a coil, or drop it"
+			if top {
+				what, fix = "the rung", "end the rung with a coil, or drop the condition"
+			}
+			c.lw.diag(ruleRail, c.r.Line, c.r.Name, "%s ends in %s, which drives nothing: "+
+				"Logix wants an output instruction at the right rail; %s", what, endsIn, fix)
 		}
 	}
 	return join(parts, top)
+}
+
+// elemText names a condition element in a diagnostic.
+func elemText(e ld.Element) string {
+	switch e.Kind {
+	case "contact":
+		if e.Neg {
+			return "/" + e.Ref
+		}
+		return e.Ref
+	case "edge":
+		if e.Mode == "N" {
+			return "-" + e.Ref
+		}
+		return "+" + e.Ref
+	case "fn":
+		n := ""
+		if e.Neg {
+			n = "/"
+		}
+		return n + e.Fn + "(" + e.Args + ")"
+	}
+	return e.Kind
+}
+
+// midCoil lowers a coil ahead of other elements or in a branch leg: it
+// writes the power that reached it and passes that same power on
+// (lang/ld). Logix's OTE, OTL and OTU do exactly that, and a later
+// contact on the tag reads what the coil just wrote; an edge coil is OSR
+// or OSF, which pass their rung-in on too, their output bit TRUE for the
+// one scan of the edge. ONS would not do: it passes on the pulse. Each
+// coil, in series ahead of contacts, compares, data instructions, timers
+// and counters, and in legs, was run on a v38 controller against the
+// nautilus scan (lang/ld/testdata/midrung_echo.json). Every entry point
+// lowers rungs here.
+func (c *rungCtx) midCoil(e ld.Element) (string, bool) {
+	if e.Mode == "RETURN" {
+		// lang/ld refuses it first: what follows would never run.
+		c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( RETURN ) must be the rung's last element")
+		return "", false
+	}
+	ref, ok := c.ref(e.Ref)
+	if !ok {
+		return "", false
+	}
+	c.midWrites = append(c.midWrites, midWrite{src: strings.TrimSpace(e.Mode + " " + e.Ref), logix: ref})
+	switch e.Mode {
+	case "S":
+		return "OTL(" + ref + ")", true
+	case "R":
+		return "OTU(" + ref + ")", true
+	case "P", "N":
+		kind, instr := "rt", "OSR"
+		if e.Mode == "N" {
+			kind, instr = "ft", "OSF"
+		}
+		st := c.edgeName(kind, e.Ref)
+		c.lw.genTag(st, c.r.Line, c.r.Name)
+		return instr + "(" + st + "," + ref + ")", true
+	}
+	return "OTE(" + ref + ")", true
+}
+
+var identRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// operandBases are the tag names an instruction text names: identifiers
+// that are not a mnemonic (followed by "(") or a member (after "." or
+// inside a longer name).
+func operandBases(text string) []string {
+	var out []string
+	for _, ix := range identRe.FindAllStringIndex(text, -1) {
+		if ix[0] > 0 && strings.ContainsRune(".0123456789", rune(text[ix[0]-1])) {
+			continue
+		}
+		if ix[1] < len(text) && text[ix[1]] == '(' {
+			continue
+		}
+		out = append(out, text[ix[0]:ix[1]])
+	}
+	return out
+}
+
+// checkHelpers refuses a mid-rung coil whose tag a helper rung names. A
+// helper runs before the rung (an edge contact's one-shot, a preset, a
+// TONR reset) or after it (a counter reset, an output copy), not where its
+// element sits: one that reads the coil's tag reads it before or after
+// the coil writes it, and one that writes it moves that write. Measured:
+// A ( P X ) +X ( Y ) reads X ahead of the coil, and Y never fires.
+func (c *rungCtx) checkHelpers() {
+	if len(c.midWrites) == 0 {
+		return
+	}
+	named := map[string]string{}
+	for _, h := range append(append([]rungOut{}, c.pre...), c.post...) {
+		for _, b := range operandBases(h.Text) {
+			if _, ok := named[strings.ToLower(b)]; !ok {
+				named[strings.ToLower(b)] = h.Text
+			}
+		}
+	}
+	for _, w := range c.midWrites {
+		base, _ := splitRef(w.logix)
+		if h, ok := named[strings.ToLower(base)]; ok {
+			c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) is a coil mid-rung on %s, which the helper rung %s names: "+
+				"the helper runs before or after the rung, not where its element sits, so it would read or write %s out of the rung's order; "+
+				"move the coil to the rung's right end or to a rung of its own", w.src, base, h, base)
+			return
+		}
+	}
 }
 
 // join spells a series the way the exporter does: concatenated on the

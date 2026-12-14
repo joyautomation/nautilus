@@ -150,15 +150,23 @@ func (c *cmp) rung(r ld.Rung, notes string) {
 		c.problemf(r.Name, "comment %q, want %q", gr.Comment, want)
 	}
 	c.cur, c.idx = gr.Elements, 0
-	c.series(r, r.Elements, true, len(r.Coils) == 0)
+	// A rung that ends in a branch of coil-only legs, `A [ ( X ) | ( Y ) ]`,
+	// is written as Logix writes parallel outputs, `XIC(A)[OTE(X) ,OTE(Y) ]`,
+	// and lang/l5x reads that back as the rung's trailing coils.
+	body, zone := splitOutputBranches(r.Elements, r.Coils)
+	coils := append(zone, r.Coils...)
+	c.series(r, body, true, len(coils) == 0)
+	if len(coils) == 1 && (coils[0].Mode == "P" || coils[0].Mode == "N") {
+		coils = c.edgeCoil(r, coils[0])
+	}
 	if c.idx < len(c.cur) {
 		c.problemf(r.Name, "%d unexpected element(s) at the end of the rung: %+v", len(c.cur)-c.idx, c.cur[c.idx:])
 	}
 	last := c.got[c.pos-1]
-	if len(last.Coils) != len(r.Coils) {
-		c.problemf(r.Name, "%d coil(s), want %d", len(last.Coils), len(r.Coils))
+	if len(last.Coils) != len(coils) {
+		c.problemf(r.Name, "%d coil(s), want %d", len(last.Coils), len(coils))
 	} else {
-		for i, sc := range r.Coils {
+		for i, sc := range coils {
 			gc := last.Coils[i]
 			if gc.Ref != c.logixRef(sc.Ref) || gc.Mode != sc.Mode {
 				c.problemf(r.Name, "coil %d is %s%q, want %s%q", i, gc.Mode, gc.Ref, sc.Mode, c.logixRef(sc.Ref))
@@ -177,6 +185,69 @@ func (c *cmp) rung(r ld.Rung, notes string) {
 			c.problemf(r.Name, "expected the reset rung XIC(%s)RES(%s), got %+v / %+v", ref, inst, hr.Elements, hr.Coils)
 		}
 	}
+}
+
+// edgeCoil consumes a rung's lone trailing edge coil: ( P X ) is written
+// ONS(st)OTE(X), which reads back as an ONS element and the plain coil X;
+// ( N X ) is OSF(st,X), an element and no coil. st is named after every
+// edge and mid-rung edge coil ahead of it, as the writer names it. It
+// returns the coils the rung then reads back as.
+func (c *cmp) edgeCoil(r ld.Rung, ec ld.Element) []ld.Element {
+	kind, fn := "rt", "ONS"
+	if ec.Mode == "N" {
+		kind, fn = "ft", "OSF"
+	}
+	base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(ec.Ref)
+	st := base
+	if n := c.seen[base]; n > 0 {
+		st = fmt.Sprintf("%s_%d", base, n+1)
+	}
+	c.seen[base]++
+	want := st
+	if ec.Mode == "N" {
+		want = st + ", " + c.logixRef(ec.Ref)
+	}
+	if g, ok := c.next(r); ok && (g.Kind != "fn" || g.Fn != fn || g.Args != want) {
+		c.problemf(r.Name, "element %+v, want %s(%s) for ( %s %s )", g, fn, want, ec.Mode, ec.Ref)
+	}
+	if ec.Mode == "N" {
+		return nil
+	}
+	return []ld.Element{{Kind: "coil", Ref: ec.Ref}}
+}
+
+// splitOutputBranches peels off the trailing branches whose every leg is
+// one plain, set or reset coil: lang/l5x reads those as the rung's coil
+// zone (splitCoils). An edge coil ahead in the trailing run is written
+// with ONS, which ends the zone, so then nothing is peeled.
+func splitOutputBranches(elems, trailing []ld.Element) (body, zone []ld.Element) {
+	for _, t := range trailing {
+		if t.Mode == "P" || t.Mode == "N" {
+			return elems, nil
+		}
+	}
+	i := len(elems)
+	for i > 0 && isOutputBranch(elems[i-1]) {
+		i--
+	}
+	for _, b := range elems[i:] {
+		for _, leg := range b.Legs {
+			zone = append(zone, leg[0])
+		}
+	}
+	return elems[:i], zone
+}
+
+func isOutputBranch(e ld.Element) bool {
+	if e.Kind != "branch" || len(e.Legs) == 0 {
+		return false
+	}
+	for _, leg := range e.Legs {
+		if len(leg) != 1 || leg[0].Kind != "coil" || (leg[0].Mode != "" && leg[0].Mode != "S" && leg[0].Mode != "R") {
+			return false
+		}
+	}
+	return true
 }
 
 // helpers consumes the helper rungs a source rung puts before itself, in
@@ -279,8 +350,10 @@ func (c *cmp) next(r ld.Rung) (ld.Element, bool) {
 }
 
 // series matches one source series against the got elements under the
-// cursor. noCoils tells whether the rung has coils (a block that is the
-// very last thing on a coil-less rung carries no DN contact).
+// cursor. noCoils tells whether the series ends at the right rail: the
+// rung's own on a rung with no coils after it, a leg of a branch that
+// ends such a series (a block that is the very last thing there carries
+// no DN contact).
 func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 	skip := 0
 	for i, e := range elems {
@@ -368,6 +441,32 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			if g.Kind != "contact" || g.Ref != out || g.Neg {
 				c.problemf(r.Name, "element %+v, want the edge output XIC(%s)", g, out)
 			}
+		case "coil":
+			// A coil mid-rung or in a leg: OTE / OTL / OTU in place, an
+			// edge coil OSR / OSF on its storage bit, named in walk order
+			// as the writer names it.
+			g, ok := c.next(r)
+			if !ok {
+				return
+			}
+			fn, want := map[string]string{"": "OTE", "S": "OTL", "R": "OTU"}[e.Mode], c.logixRef(e.Ref)
+			if e.Mode == "P" || e.Mode == "N" {
+				kind := "rt"
+				fn = "OSR"
+				if e.Mode == "N" {
+					kind, fn = "ft", "OSF"
+				}
+				base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
+				st := base
+				if n := c.seen[base]; n > 0 {
+					st = fmt.Sprintf("%s_%d", base, n+1)
+				}
+				c.seen[base]++
+				want = st + ", " + want
+			}
+			if g.Kind != "fn" || g.Fn != fn || g.Args != want {
+				c.problemf(r.Name, "element %+v, want %s(%s)", g, fn, want)
+			}
 		case "assign":
 			as, err := ld.ParseAssignments(e.Text)
 			if err != nil {
@@ -408,7 +507,7 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 			c.legHead = top && i == 0 && savedIdx == 1 && c.pos > 0 || !top && inherited && i == 0
 			for li, leg := range e.Legs {
 				c.cur, c.idx = g.Legs[li], 0
-				c.series(r, leg, false, noCoils)
+				c.series(r, leg, false, last && noCoils)
 				if c.idx < len(c.cur) {
 					c.problemf(r.Name, "branch leg %d has %d extra element(s)", li, len(c.cur)-c.idx)
 				}
