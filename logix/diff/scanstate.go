@@ -280,7 +280,8 @@ func typesOf(f *l5x.File) []*l5x.DataType {
 
 var (
 	reDecoratedHolder = regexp.MustCompile(`(?s)<(Tag|LocalTag)\b([^>]*[^/])>(.*?)</(?:Tag|LocalTag)>`)
-	reEnableMember    = regexp.MustCompile(`<DataValueMember\b[^>]*\bName="Enable(?:In|Out)"[^>]*\bValue="[^"]*"`)
+	reDecoratedToken  = regexp.MustCompile(`<(?:Structure|StructureMember)\b[^>]*[^/]>|</(?:Structure|StructureMember)>|<DataValueMember\b[^>]*>`)
+	reEnableName      = regexp.MustCompile(`\bName="Enable(?:In|Out)"`)
 	reValueAttr       = regexp.MustCompile(`\bValue="[^"]*"`)
 )
 
@@ -296,8 +297,20 @@ func maskAOIEnable(src []byte, aois map[string]bool) []byte {
 		if dt == nil || !aois[strings.ToLower(string(dt[1]))] {
 			return m
 		}
-		return reEnableMember.ReplaceAllFunc(m, func(e []byte) []byte {
-			return reValueAttr.ReplaceAll(e, []byte(`Value="0"`))
+		// Only the instance's own members: those directly in its top
+		// <Structure> (an array's, in each <Element>). A member of a UDT
+		// member of that name is data, and is compared.
+		depth := 0
+		return reDecoratedToken.ReplaceAllFunc(m, func(e []byte) []byte {
+			switch {
+			case e[1] == 'S': // <Structure…> or <StructureMember…>
+				depth++
+			case e[1] == '/':
+				depth--
+			case depth == 1 && reEnableName.Match(e):
+				return reValueAttr.ReplaceAll(e, []byte(`Value="0"`))
+			}
+			return e
 		})
 	})
 }

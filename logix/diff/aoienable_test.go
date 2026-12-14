@@ -36,3 +36,34 @@ func TestAOIInstanceEnableMembersAreScanState(t *testing.T) {
 		}
 	}
 }
+
+func aoiInstNested(dt string, outer, inner int) string {
+	return fmt.Sprintf(`<Tag Name="A" TagType="Base" DataType="%s" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated">`+
+		`<Structure DataType="%s"><DataValueMember Name="EnableIn" DataType="BOOL" Value="1"/><DataValueMember Name="EnableOut" DataType="BOOL" Value="%d"/>`+
+		`<StructureMember Name="U" DataType="Cfg"><DataValueMember Name="EnableOut" DataType="BOOL" Value="%d"/></StructureMember></Structure></Data></Tag>`,
+		dt, dt, outer, inner)
+}
+
+func aoiArray(a, b int) string {
+	return fmt.Sprintf(`<Tag Name="A" TagType="Base" DataType="Mot" Dimensions="2" Constant="false" ExternalAccess="Read/Write"><Data Format="Decorated"><Array DataType="Mot" Dimensions="2">`+
+		`<Element Index="[0]"><Structure DataType="Mot"><DataValueMember Name="EnableIn" DataType="BOOL" Value="%d"/></Structure></Element>`+
+		`<Element Index="[1]"><Structure DataType="Mot"><DataValueMember Name="EnableOut" DataType="BOOL" Value="%d"/></Structure></Element></Array></Data></Tag>`, a, b)
+}
+
+// Only the instance's own EnableIn/EnableOut are scan status: a member of a
+// UDT member that has the same name is data, and an array's elements each
+// mask their own.
+func TestAOIEnableMaskIsOnlyTheInstancesOwn(t *testing.T) {
+	r := cmpXML(t, sections{aois: aoiDef("Mot"), tags: aoiInstNested("Mot", 1, 1)}, sections{aois: aoiDef("Mot"), tags: aoiInstNested("Mot", 0, 1)})
+	if it := verdictOf(t, r, "tag", "A"); it.Verdict != Same {
+		t.Errorf("own EnableOut: %s %v", it.Verdict, it.Details)
+	}
+	r = cmpXML(t, sections{aois: aoiDef("Mot"), tags: aoiInstNested("Mot", 1, 1)}, sections{aois: aoiDef("Mot"), tags: aoiInstNested("Mot", 1, 0)})
+	if it := verdictOf(t, r, "tag", "A"); it.Verdict != Changed {
+		t.Errorf("a UDT member's EnableOut: %s, want CHANGED", it.Verdict)
+	}
+	r = cmpXML(t, sections{aois: aoiDef("Mot"), tags: aoiArray(1, 1)}, sections{aois: aoiDef("Mot"), tags: aoiArray(0, 0)})
+	if it := verdictOf(t, r, "tag", "A"); it.Verdict != Same {
+		t.Errorf("array of instances: %s %v", it.Verdict, it.Details)
+	}
+}
