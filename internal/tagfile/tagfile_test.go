@@ -227,3 +227,26 @@ func TestRenderRetain(t *testing.T) {
 		t.Errorf("got:\n%swant:\n%s", raw, want)
 	}
 }
+
+// A C1 control character (U+0085 NEL, U+0080..U+009F) is a line break or unprintable to YAML: written raw, a
+// double-quoted scalar folds NEL to a space or fails to load. They go out escaped,
+// in a description and in a carried message alike, and read back unchanged.
+func TestRenderEscapesC1(t *testing.T) {
+	const s = "a\u0085b\u0080c\u009fd e f"
+	raw, err := Render(nil, []Tag{{Name: "M", Role: "input", Desc: s, Logix: &LogixAttrs{Message: s}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back []struct {
+		Desc  string `yaml:"desc"`
+		Logix struct {
+			Message string `yaml:"message"`
+		} `yaml:"logix"`
+	}
+	if err := yaml.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("%v\n%q", err, raw)
+	}
+	if len(back) != 1 || back[0].Desc != s || back[0].Logix.Message != s {
+		t.Errorf("read back %q, want %q in both\n%q", back, s, raw)
+	}
+}

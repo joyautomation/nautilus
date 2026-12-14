@@ -40,7 +40,7 @@ func TestMessageParametersRoundTrip(t *testing.T) {
 	}
 }
 
-// Text that is not byte for byte what the import writes is refused: a
+// Text that is not exactly what the import writes is refused: a
 // write-back never normalises a message.
 func TestMessageParametersRefusesWhatItCannotSpellBack(t *testing.T) {
 	for name, text := range map[string]string{

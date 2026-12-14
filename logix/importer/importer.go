@@ -716,7 +716,7 @@ func allZero(list []any) bool {
 // carriedMessage is the <MessageParameters/> of a MESSAGE tag nautilus has no
 // READ/WRITE form for (a CIP Generic message, or any message no MSG sends),
 // in the canonical text the tag file's logix: message: holds and the writer
-// gives back byte for byte. "" and a reason when the tag cannot be carried
+// gives back attribute for attribute. "" and a reason when the tag cannot be carried
 // exactly; "" and no reason when it is not such a tag.
 func (im *importer) carriedMessage(src *l5x.Tag, t tagfile.Tag) (string, string) {
 	if !strings.EqualFold(src.DataType, "MESSAGE") || src.Message == nil || t.Type != "" || t.Init != nil || t.Alias != "" {

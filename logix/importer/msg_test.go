@@ -1,12 +1,14 @@
 package importer
 
 import (
+	"encoding/xml"
 	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/tagfile"
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -312,7 +314,8 @@ func TestUnsentMessageCarriedWhole(t *testing.T) {
 	doc := string(msgL5X([]string{"Run:BOOL"}, []string{
 		"Gen|CIP Generic||Buf[0]|1, 0| ServiceCode=\"16#004b\" Note=\"a &amp; &quot;b&quot; &lt;c&gt;\"",
 		"Rd|CIP Data Table Read|Remote|Buf[0]|2, 192.0.2.40|",
-	}, "XIC(Run)OTE(Run);"))
+		"PollLine2|CIP Data Table Read|Remote|Buf[0]|2, 192.0.2.41|",
+	}, "XIC(Run)MSG(PollLine2);"))
 	doc = strings.Replace(doc, "<Tags>\n", "<Tags>\n"+`<Tag Name="Arr" TagType="Base" DataType="MESSAGE" Dimensions="2" ExternalAccess="Read/Write"/>`+"\n", 1)
 	p := mustImport(t, []byte(doc))
 	tf := string(p.Files["tags/logix.yaml"])
@@ -323,6 +326,10 @@ func TestUnsentMessageCarriedWhole(t *testing.T) {
 		if !strings.Contains(tf, want) {
 			t.Errorf("the tag file lacks %s:\n%s", want, tf)
 		}
+	}
+	// A message a READ or WRITE carries is not carried a second time.
+	if strings.Contains(tf, "name: PollLine2") {
+		t.Errorf("a sent message is carried as well:\n%s", tf)
 	}
 	if strings.Contains(tf, "name: Arr, role: input, logix") {
 		t.Errorf("an array of MESSAGE was carried:\n%s", tf)
@@ -337,5 +344,24 @@ func TestUnsentMessageCarriedWhole(t *testing.T) {
 	}
 	if strings.Contains(all, "Gen") || strings.Contains(all, "Rd (") {
 		t.Errorf("a carried message is noted as lost:\n%s", all)
+	}
+}
+
+// Only a MESSAGE with no nautilus type is carried: one already a READ or
+// WRITE (or typed or aliased any other way) never is, as well.
+func TestCarriedMessageOnlyForUntypedTags(t *testing.T) {
+	im := &importer{}
+	src := &l5x.Tag{Name: "M", DataType: "MESSAGE", Message: []xml.Attr{{Name: xml.Name{Local: "MessageType"}, Value: "CIP Generic"}}}
+	if got, _ := im.carriedMessage(src, tagfile.Tag{Name: "M"}); got == "" {
+		t.Fatal("an untyped message is not carried")
+	}
+	for name, tg := range map[string]tagfile.Tag{
+		"typed":  {Name: "M", Type: "READ"},
+		"seeded": {Name: "M", Init: 1},
+		"alias":  {Name: "M", Alias: "Local:1:I.Data.0"},
+	} {
+		if got, _ := im.carriedMessage(src, tg); got != "" {
+			t.Errorf("a %s tag is carried as %q", name, got)
+		}
 	}
 }

@@ -243,7 +243,9 @@ func quote(s string) string {
 		default:
 			// Any other control character is a parse error, or a folded
 			// line, inside a double-quoted scalar: escape it.
-			if r < 0x20 || r == 0x7f {
+			if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+				// A C1 character (U+0085 NEL among them) is a line break to
+				// YAML, which folds it to a space, or not printable at all.
 				fmt.Fprintf(&b, `\x%02x`, r)
 			} else {
 				b.WriteRune(r)

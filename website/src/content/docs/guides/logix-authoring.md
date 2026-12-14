@@ -384,6 +384,16 @@ GUID from any other tag when it imports the project, so on a base tag the
 key is an error, and so is a value that isn't a GUID. `naut logix diff`
 compares only whether the GUID is there, not its value.
 
+A fifth key, `message`, carries a MESSAGE tag that no `MSG` sends (a CIP
+Generic message, or any message with no `READ`/`WRITE` form): its
+`<MessageParameters …/>` element, attribute for attribute and in order.
+`naut logix import --project` writes it and you don't edit it. The writer
+gives the message back as carried, only under `all-tags` like every tag no
+program names, and refuses it by tag name when the text is not exactly what
+the import writes. A program may not name it. `naut check` refuses the key on
+a tag that has a type, an `init:` or an `alias:`. A message in a program's own
+scope is not carried; the import notes it.
+
 Where it reaches: tags at controller scope, including the controller tags a
 program runs as a block instance (a timer a program declares keeps its
 `external-access` on its `target.logix.controller-scoped` entry), their alias
@@ -735,8 +745,9 @@ write back as the instruction they were. An `MSG` of type CIP Data Table
 Read or Write imports as a [`READ` or `WRITE`
 block](https://github.com/joyautomation/nautilus/blob/main/docs/functions.md#read-and-write-another-device)
 on a `channels:` entry for its peer, and writes back as the `MSG` it was.
-Socket messages (CIP Generic) and the byte-buffer copies that build their
-payloads stay refused.
+A socket message (CIP Generic) that an `MSG` sends, and the byte-buffer
+copies that build its payload, stay refused. One no `MSG` sends is carried
+(see `message`, below).
 
 ## The loop
 
@@ -1406,8 +1417,8 @@ one deploy runs at a time. The server needs
   controller's tags when it starts, so a tag a download adds shows in
   live values after a restart.
 - **Import is not complete.** A rung with no nautilus form stays a
-  comment and is reported; socket messages (CIP Generic `MSG`) and the
-  byte-buffer copies that feed them stay refused.
+  comment and is reported; a CIP Generic `MSG` that a rung
+  sends, and the byte-buffer copies that feed it, stay refused.
 - **No runtime parity promise.** The subset is the set of constructs whose
   behaviour on both runtimes has been checked by running the same
   scenarios on each. Anything outside it is refused, not approximated.

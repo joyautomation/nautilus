@@ -1362,7 +1362,7 @@ type TagAttrs struct {
 	// on the alias tag ("" emits none; a base tag never has one).
 	DataExchangeID string
 	// Message is a MESSAGE tag's <MessageParameters/> as carried (tag file
-	// logix: message:), written back byte for byte (carriedmsg.go).
+	// logix: message:), written back attribute for attribute (carriedmsg.go).
 	Message string
 }
 

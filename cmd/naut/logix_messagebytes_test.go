@@ -16,7 +16,7 @@ import (
 const unsentMessages = `<Tag Name="GenMsg" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">
 <Data Format="Message">
 <MessageParameters MessageType="CIP Generic" RequestedLength="12" ConnectedFlag="2" ConnectionPath="1, 0" CommTypeCode="0" ServiceCode="16#004b" ObjectType="16#0342" TargetObject="0" AttributeNumber="16#0000" LocalIndex="0" LocalElement="Buf[0]"
- DestinationTag="Buf[100]" LargePacketUsage="false" Note="a &amp; b &quot;q&quot; &lt;x&gt;"/>
+ DestinationTag="Buf[100]" LargePacketUsage="false" Note="a &amp; b &quot;q&quot; &lt;x&gt;" Nel="a&#x85;b&#x80;c&#x9F;d&#x2028;e"/>
 </Data>
 </Tag>
 <Tag Name="RdMsg" TagType="Base" DataType="MESSAGE" ExternalAccess="Read/Write">
@@ -26,7 +26,7 @@ const unsentMessages = `<Tag Name="GenMsg" TagType="Base" DataType="MESSAGE" Ext
 </Tag>
 `
 
-// An unsent MESSAGE keeps its MessageParameters byte for byte: import
+// An unsent MESSAGE keeps its MessageParameters attribute for attribute, in order: import
 // carries it in the tag file's logix: message:, the write gives it back, and
 // logix diff finds the project SAME as the upload.
 func TestLogixUnsentMessageBytesRoundTrip(t *testing.T) {
@@ -42,7 +42,7 @@ func TestLogixUnsentMessageBytesRoundTrip(t *testing.T) {
 	proj := importOf(t, up)
 	tagfile, _ := os.ReadFile(filepath.Join(proj, "tags", "logix.yaml"))
 	for _, want := range []string{
-		`name: GenMsg`, `Note=\"a &amp; b &quot;q&quot; &lt;x&gt;\"/>`, `ServiceCode=\"16#004b\"`, `name: RdMsg`, `CacheConnections=\"true\"/>`,
+		`name: GenMsg`, `Note=\"a &amp; b &quot;q&quot; &lt;x&gt;\"`, `Nel=\"a\x85b\x80c\x9fd\u2028e\"/>`, `ServiceCode=\"16#004b\"`, `name: RdMsg`, `CacheConnections=\"true\"/>`,
 	} {
 		if !strings.Contains(string(tagfile), want) {
 			t.Errorf("the tag file lacks %s:\n%s", want, tagfile)

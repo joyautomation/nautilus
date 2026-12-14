@@ -1280,7 +1280,7 @@ type LogixTagConfig struct {
 	// Message is a MESSAGE tag's <MessageParameters …/> element as `naut
 	// logix import` found it, for a message with no READ/WRITE form (a CIP
 	// Generic message, or one no MSG sends): the writer gives it back
-	// byte for byte, and refuses it when it cannot spell it back exactly.
+	// attribute for attribute, in order, and refuses it when it cannot spell it back exactly.
 	// On a tag with no type: only.
 	Message string `yaml:"message"`
 }
