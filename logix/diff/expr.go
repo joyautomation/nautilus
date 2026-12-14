@@ -10,13 +10,15 @@ import "strings"
 // side as Logix has it: nothing here comes from the nautilus languages. A
 // text it cannot parse is never called the same.
 
-// binary operators, loosest first; every level but ** is left-associative.
+// binary operators, loosest first; every level is left-associative. The
+// unary - + NOT come next, and ** binds tighter than they do, as Logix's
+// order of operations has it (-a**2 is -(a**2); IEC 61131-3 reads it the
+// other way, which is why the diff never takes it from there).
 var exprLevels = [][]string{
 	{"OR"}, {"XOR"}, {"AND"},
 	{"=", "<>", "<", "<=", ">", ">="},
 	{"+", "-"},
 	{"*", "/", "MOD"},
-	{"**"},
 }
 
 type exprParser struct {
@@ -63,6 +65,13 @@ func exprTokens(s string) ([]string, bool) {
 			for j < len(s) {
 				d := s[j]
 				switch {
+				case depth > 0 && (d == '"' || d == '\''):
+					return nil, false // a string index: its case and spaces are its value
+				case depth > 0 && (d == ' ' || d == '\t' || d == '\r' || d == '\n'):
+					// a space between two operands (a[1 2]) is no index
+					if wordByte(prevNonSpace(s, j)) && wordByte(nextNonSpace(s, j)) {
+						return nil, false
+					}
 				case d == '[':
 					depth++
 				case d == ']':
@@ -94,6 +103,28 @@ func exprTokens(s string) ([]string, bool) {
 	return out, true
 }
 
+func wordByte(c byte) bool {
+	return isIdentStartByte(c) || c >= '0' && c <= '9' || c == '.' || c == '#'
+}
+
+func prevNonSpace(s string, j int) byte {
+	for j--; j >= 0; j-- {
+		if s[j] != ' ' && s[j] != '\t' && s[j] != '\r' && s[j] != '\n' {
+			return s[j]
+		}
+	}
+	return 0
+}
+
+func nextNonSpace(s string, j int) byte {
+	for ; j < len(s); j++ {
+		if s[j] != ' ' && s[j] != '\t' && s[j] != '\r' && s[j] != '\n' {
+			return s[j]
+		}
+	}
+	return 0
+}
+
 func isIdentStartByte(c byte) bool {
 	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_'
 }
@@ -120,12 +151,7 @@ func (p *exprParser) level(n int) string {
 			return left
 		}
 		p.pos++
-		var right string
-		if op == "**" {
-			right = p.level(n) // right-associative
-		} else {
-			right = p.level(n + 1)
-		}
+		right := p.level(n + 1)
 		left = "(" + op + " " + left + " " + right + ")"
 	}
 	return left
@@ -137,7 +163,18 @@ func (p *exprParser) unary() string {
 		p.pos++
 		return "(u" + t + " " + p.unary() + ")"
 	}
-	return p.primary()
+	return p.power()
+}
+
+// power is a primary and the ** chain on it: right-associative, its
+// right operand may carry a unary (a**-b).
+func (p *exprParser) power() string {
+	base := p.primary()
+	if !p.bad && p.peek() == "**" {
+		p.pos++
+		return "(** " + base + " " + p.unary() + ")"
+	}
+	return base
 }
 
 func (p *exprParser) primary() string {

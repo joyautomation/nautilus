@@ -14,6 +14,10 @@ func TestSameExpr(t *testing.T) {
 		{"ABS( x - y )", "abs(x-y)"},
 		{"2**3**2", "2**(3**2)"},
 		{"-a + b", "(-a) + b"},
+		{"-a**2", "-(a**2)"},
+		{"a - -b", "a-(-b)"},
+		{"-(a)", "-a"},
+		{"a**-b", "a**(-b)"},
 	}
 	for _, c := range same {
 		if !sameExpr(c[0], c[1]) {
@@ -32,6 +36,12 @@ func TestSameExpr(t *testing.T) {
 		{"a +", "a + b"},
 		{"a $ b", "a $ b"},
 		{"-a * b", "-(a * b)"},
+		{"-a**2", "(-a)**2"},
+		{"NOT a**2", "(NOT a)**2"},
+		{"a-b", "a+-b"},
+		{"a[1 2]", "a[12]"},
+		{`T["x"]`, `t["X"]`},
+		{"a[1 2]", "a[1 2]"},
 	}
 	for _, c := range differ {
 		if c[0] == c[1] {
@@ -57,6 +67,11 @@ func TestCompareOperandExpression(t *testing.T) {
 		{"(a-b)-c", "a-(b-c)", Changed},
 		{"a+b", "a-b", Changed},
 		{"a+b", "a+c", Changed},
+		{"-a**2", "(-a)**2", Changed},
+		{"-a**2", "-(a**2)", EquivalentText},
+		{"a - -b", "a-(-b)", EquivalentText},
+		{"-(a)", "-a", EquivalentText},
+		{"a-b", "a+-b", Changed},
 	} {
 		var a acc
 		compareOperand("CMP", 1, c.u, c.p, "rung 1", &a)
