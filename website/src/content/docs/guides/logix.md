@@ -252,8 +252,11 @@ time is in Logix Designer.
   controller in `target.logix.host` (with `slot` and `port`). Otherwise it
   is refused with nothing sent, and the editor shows why; a serve without
   `--project` is read-only. Serve reads the setting again at each write,
-  and with `audit.path` set it journals each one, allowed or refused; a
-  write whose entry the journal cannot take is refused, nothing sent
+  and with `audit.path` set it journals every set-value the setting
+  refuses and every one sent; a write whose entry the journal cannot
+  take is refused, nothing sent. A 500 means the write went through but
+  its entry was not written; a retry sends the same value again and may
+  leave one entry for the two sends
   ([Writes to a running
   controller](/guides/logix-authoring/#writes-to-a-running-controller)).
   What you see afterwards is the value

@@ -160,11 +160,6 @@ type Facade struct {
 	// manifest is what the start-up browse bound; browse browses the
 	// controller again after a deploy (rebrowse.go), one at a time
 	// (rebrowseMu), and drift is the last verdict (driftMu).
-	// tagMu holds one tag write at a time, through POST /api/tags or
-	// Write, and tagWho is who asked for the one it holds (tagRoute).
-	tagMu  sync.Mutex
-	tagWho TagWrite
-
 	manifest   eip.Manifest
 	browse     func(context.Context) (*logix.BrowseResult, error)
 	rebrowseMu sync.Mutex
@@ -221,8 +216,8 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	// Not New's ctx: the serve cancels that once the browse is done.
 	f.bg, f.stop = context.WithCancel(context.Background())
 	f.w = newWriter(o, m)
-	f.w.who = func(name string) TagWrite {
-		tw := f.tagWho
+	f.w.who = func(ctx context.Context, name string) TagWrite {
+		tw, _ := ctx.Value(tagWhoKey{}).(TagWrite)
 		if v, ok := rt.Tags().ReadPath(name); ok {
 			switch v.(type) {
 			case bool, string, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
@@ -232,7 +227,8 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		return tw
 	}
 	sopts := o.Server
-	sopts.TagWriter = f.w.write
+	sopts.TagWriter = nil
+	sopts.TagWriterContext = f.w.write
 	sopts.Drivers = f.driverStatus
 	// The runtime runs no program, so it declares no types: /api/meta takes
 	// the browsed ones, and a client sees which tags are instances of which
@@ -424,8 +420,8 @@ type writer struct {
 	types map[string]eip.TypeDef
 	idle  time.Duration // replace the connection after this long unused
 	// who is who asks for the write of name, and its value before
-	// (Facade.tagWho, the store); nil for none.
-	who func(name string) TagWrite
+	// (what tagRoute put on ctx, the store); nil for none.
+	who func(ctx context.Context, name string) TagWrite
 
 	mu       sync.Mutex
 	ctrl     *logix.Controller
@@ -455,10 +451,10 @@ type badRequest string
 func (e badRequest) Error() string   { return string(e) }
 func (e badRequest) HTTPStatus() int { return http.StatusBadRequest }
 
-func (w *writer) write(name string, value any) error {
+func (w *writer) write(ctx context.Context, name string, value any) error {
 	tw := TagWrite{Name: name, Value: value}
 	if w.who != nil {
-		who := w.who(name)
+		who := w.who(ctx, name)
 		tw.Before, tw.Requester, tw.Source = who.Before, who.Requester, who.Source
 	}
 	// The gate first: a refused write resolves nothing and dials nothing.
@@ -624,22 +620,21 @@ func (f *Facade) Runtime() *runtime.Runtime { return f.rt }
 // Write sends one value to the controller, the way an authorized POST
 // /api/tags does: through Options.TagWrites first.
 func (f *Facade) Write(name string, value any) error {
-	f.tagMu.Lock()
-	defer f.tagMu.Unlock()
-	f.tagWho = TagWrite{}
-	return f.w.write(name, value)
+	return f.w.write(context.Background(), name, value)
 }
 
-// tagRoute is POST /api/tags: the server's route, one at a time, with who
-// asks put where the writer's hooks see it (the server hands its
-// TagWriter only the name and the value).
+// tagWhoKey carries, on a POST /api/tags request's context, who asks and
+// through which surface (a TagWrite with only those set).
+type tagWhoKey struct{}
+
+// tagRoute is POST /api/tags: the server's route, with who asks put on
+// the request's context, where the writer's hooks see it. Nothing is
+// held across the request, so a client slow to send its body blocks no
+// other write (the writer's own lock covers only the send).
 func (f *Facade) tagRoute(api http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.tagMu.Lock()
-		defer f.tagMu.Unlock()
-		f.tagWho = TagWrite{Requester: Requester{Caller: f.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
-		defer func() { f.tagWho = TagWrite{} }()
-		api.ServeHTTP(w, r)
+		who := TagWrite{Requester: Requester{Caller: f.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
+		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tagWhoKey{}, who)))
 	})
 }
 

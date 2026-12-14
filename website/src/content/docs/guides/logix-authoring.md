@@ -1191,7 +1191,8 @@ entry:
   sent. The answer names no path; serve's stderr says why.
 - If the journal fails after the controller took the write, the editor
   is told that the write went through and its entry was not written
-  (500), and serve prints the entry on its stderr.
+  (500), and serve prints the entry on its stderr. A retry sends the
+  same value again and may leave one entry for the two sends.
 - An allowed `naut test --target logix` run is one `tag.write` entry,
   written before anything is: one per value would put a disk sync in
   every timed step. A journal that cannot take it refuses the run.

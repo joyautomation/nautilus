@@ -2,9 +2,9 @@ package facade
 
 import (
 	"bytes"
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/joyautomation/nautilus/server"
 	"io"
@@ -477,5 +477,47 @@ func TestTagWrittenSeesEveryWriteSent(t *testing.T) {
 	seen = nil
 	if err := f.Write("Speed", 22); err != nil || len(seen) != 1 || seen[0].Requester != (Requester{}) || seen[0].Source != "" {
 		t.Errorf("Write = %v, hook saw %+v, want one with no requester", err, seen)
+	}
+}
+
+// A client that sends its headers and then stalls its body holds up no
+// other write: nothing is locked across the request, only the send.
+func TestAStalledBodyBlocksNoOtherWrite(t *testing.T) {
+	base, store, f := startFacade(t)
+	waitFor(t, "first poll", func() bool { return state(t, base)["Speed"] == 10.0 })
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if _, err := io.WriteString(conn, "POST /api/tags HTTP/1.1\r\nHost: "+conn.RemoteAddr().String()+"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"name\":"); err != nil {
+		t.Fatal(err)
+	}
+	// Still unanswered: the request is in its handler, waiting for the body.
+	conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, _ := conn.Read(make([]byte, 1)); n != 0 {
+		t.Fatal("the stalled request was answered; it never reached the handler")
+	}
+	conn.SetReadDeadline(time.Time{})
+
+	done := make(chan string, 2)
+	go func() {
+		code, body := post(t, base, `{"name": "Speed", "value": 30}`)
+		done <- fmt.Sprintf("POST = %d %q", code, body)
+	}()
+	go func() { done <- fmt.Sprintf("Write = %v", f.Write("TRS.Count", 4)) }()
+	for range 2 {
+		select {
+		case got := <-done:
+			if got != `POST = 204 ""` && got != "Write = <nil>" {
+				t.Error(got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a write waited on a request whose body never came")
+		}
+	}
+	if _, got, _ := store.Resolve("Speed"); fmt.Sprint(got) != "30" {
+		t.Errorf("controller holds Speed %v, want 30", got)
 	}
 }
