@@ -501,6 +501,11 @@ type Options struct {
 	// was wrong rather than a device that failed.
 	TagWriter func(name string, value any) error
 
+	// TagWriterContext is TagWriter with the request's context, for a
+	// writer that needs to know who asked (it reads what middleware put
+	// on the request). It takes over from TagWriter when both are set.
+	TagWriterContext func(ctx context.Context, name string, value any) error
+
 	// Fronted, when set, stands in for the runtime's own program view on
 	// a server fronting a controller it does not run (`naut siemens
 	// serve`): that runtime runs no program, so it has no locals to stream
@@ -649,7 +654,7 @@ type Server struct {
 	hmi         fs.FS
 	alarms      *alarm.Engine
 	shelveTimes []time.Duration
-	tagWriter   func(name string, value any) error
+	tagWriter   func(ctx context.Context, name string, value any) error
 	fronted     Fronted
 	subRules    []SubstituteRule // Options.Substitutes
 	subLog      *SubstituteLog   // Options.SubstituteLog
@@ -833,7 +838,12 @@ func newServer(rt *runtime.Runtime, opts ...Options) *Server {
 		s.hmi = opts[0].HMI
 		s.alarms = opts[0].Alarms
 		s.shelveTimes = opts[0].AlarmShelveTimes
-		s.tagWriter = opts[0].TagWriter
+		if tw := opts[0].TagWriter; tw != nil {
+			s.tagWriter = func(_ context.Context, name string, value any) error { return tw(name, value) }
+		}
+		if opts[0].TagWriterContext != nil {
+			s.tagWriter = opts[0].TagWriterContext
+		}
 		if f := opts[0].Fronted; f != nil {
 			s.fronted = *f
 		}
@@ -2195,7 +2205,7 @@ func (s *Server) handleWriteTag(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.tagWriter != nil {
-		if err := s.tagWriter(req.Name, req.Value); err != nil {
+		if err := s.tagWriter(r.Context(), req.Name, req.Value); err != nil {
 			code := http.StatusBadGateway
 			var hs interface{ HTTPStatus() int }
 			if errors.As(err, &hs) {

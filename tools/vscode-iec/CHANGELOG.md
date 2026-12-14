@@ -51,6 +51,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   Without it the edit is refused with nothing sent, and the message names
   the setting. The naut server decides this, from v0.24: the extension
   itself did not change.
+- **Breaking:** setting a value on a Logix controller (live values, the
+  Live Values panel, a mimic) needs the same `target.logix.writes:
+  allowed`, and `naut logix serve` started with `--project` (#1894).
+  Without them the set-value is refused with nothing sent, and the
+  message says why; a serve without `--project` shows values but sets
+  none. The naut server decides this, from v0.24: the extension itself
+  did not change.
 
 ### Fixed
 

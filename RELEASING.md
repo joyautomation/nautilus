@@ -293,6 +293,24 @@ configuration. Before its tag:
 
 After that release, remove this paragraph.
 
+#1894: the first release where a tag-value write to a running Logix
+controller needs `target.logix.writes`. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **BREAKING: tag-value writes to a running Logix controller need
+    `target.logix.writes: allowed`** (#1894). A set-value through `naut
+    logix serve` (VS Code's live values, the Live Values panel, a mimic,
+    any client of its API) and `naut test --target logix` (each test
+    writes its inputs' seeds and its given values) were open before. Now
+    they go only where the project's `nautilus.yaml` says `writes:
+    allowed`, to the controller at its `target.logix.host` (slot, port);
+    otherwise they are refused, nothing sent (409 in the editor, exit 4
+    from `naut test`). A `naut logix serve` without `--project` is
+    read-only. The same key already gates online edits and mode changes
+    (#1795).
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

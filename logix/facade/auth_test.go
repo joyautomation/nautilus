@@ -32,7 +32,7 @@ func TestProgramRoutesNeedEditAndDeploy(t *testing.T) {
 	port, _ := startController(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond,
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 30 * time.Millisecond,
 		Program: &ProgramPlane{Source: ladderA, Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
 			return &deploy.Report{}, nil
 		}},

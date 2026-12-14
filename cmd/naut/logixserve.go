@@ -42,7 +42,11 @@ Its address in a browser shows the gateway's status: the controller, the
 poll rate, the last poll's age and read latency (not the controller's scan).
 
 A write from the editor goes to the controller, and the value you then see
-is what the next poll read back. Program endpoints answer honestly: there is
+is what the next poll read back. It goes only with --project, whose
+nautilus.yaml says target.logix.writes: allowed, and only to the controller
+at its target.logix.host (slot, port): otherwise it is refused (409),
+nothing sent. Without --project the serve is read-only. When the manifest
+sets audit.path, every write, allowed or refused, is journalled there. Program endpoints answer honestly: there is
 no nautilus source to show and nothing to warm-swap, so they name the
 ` + "`naut logix`" + ` verb that does the Logix version of the job.
 
@@ -200,6 +204,7 @@ func runLogixServe(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	tagGate, tagWritten := serveTagHooks(*projectDir, *host, *slot, *port, os.Stderr)
 	fmt.Fprintf(os.Stderr, "browsing %s (slot %d)...\n", *host, *slot)
 	bctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	f, err := facade.New(bctx, facade.Options{
@@ -212,6 +217,11 @@ func runLogixServe(args []string) int {
 		Server:  sopts,
 		Program: plane,
 		L5X:     l5xSrc,
+		// A tag-value write goes only where the project's
+		// target.logix.writes allows it, to its target.logix.host, and
+		// is journalled at its audit.path (#1894).
+		TagWrites:  tagGate,
+		TagWritten: tagWritten,
 	})
 	cancel()
 	if err != nil {

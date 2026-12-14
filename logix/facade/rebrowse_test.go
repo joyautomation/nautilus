@@ -40,7 +40,7 @@ func startPlaneOver(t *testing.T, plane *ProgramPlane) (string, *logixserver.Tag
 	port, _ := strconv.Atoi(ps)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Run(ctx) }()
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 20 * time.Millisecond, Program: plane})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestADeployThatChangesTheTagsSaysToRestartServe(t *testing.T) {
 	plane := &ProgramPlane{Source: ladderA, Deploy: func(context.Context, string, func(string)) (*deploy.Report, error) {
 		return &deploy.Report{Applied: deploy.Online, Verified: true, ModeBefore: "Run", ModeAfter: "Run"}, nil
 	}}
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 20 * time.Millisecond, Program: plane})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 20 * time.Millisecond, Program: plane})
 	if err != nil {
 		cancel()
 		t.Fatal(err)

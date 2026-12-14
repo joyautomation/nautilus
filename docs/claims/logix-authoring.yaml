@@ -1529,3 +1529,38 @@ claims:
       - go ./cmd/naut TestImportedKeptRungRefusedOutsideTheLogixTarget
       - go ./cmd/naut TestVerbatimRungRefusedOutsideCheck
       - go ./internal/lsp TestVerbatimRungInTheEditor
+  - id: LGA-068
+    claim: >-
+      A tag-value write to a running Logix controller goes only where the
+      project says target.logix.writes: allowed (default refused), to the
+      controller at its target.logix.host (slot, port): naut logix serve's
+      set-value (POST /api/tags, read again at each write; refused 409,
+      nothing sent, and read-only without --project) and naut test --target
+      logix, whose tests write their inputs' seeds and given values (refused
+      before the controller is browsed, exit status 4). With audit.path set,
+      every set-value through serve that the setting refuses, and every
+      one sent, is a tag.write entry in the project's journal, with who asked and the value before
+      and after; a set-value whose journal cannot be opened is refused
+      503, nothing sent, and one the controller took whose entry then
+      fails is answered 500 saying it went through, the entry printed on
+      stderr. A naut test run, allowed or refused, is one entry. A
+      manifest that cannot be read, or a writes value that is neither
+      allowed nor refused, refuses the write. The facade refuses every
+      write when its caller sets no gate. A client slow to send its
+      set-value's body holds up no other write.
+    source: "#writes-to-a-running-controller"
+    tests:
+      - go ./logix/facade TestTagWritesGateEveryWrite
+      - go ./logix/facade TestTagWritesRefusalKeepsItsStatus
+      - go ./cmd/naut TestLogixServeTagWritesNeedWritesAllowed
+      - go ./cmd/naut TestLogixTestTargetNeedsWritesAllowed
+      - go ./cmd/naut TestTagGateComparesTheAddress
+      - go ./cmd/naut TestLogixServeTagWriteJournalDown
+      - go ./cmd/naut TestLogixServeTagWriteEntryLost
+      - go ./logix/facade TestTagWrittenSeesEveryWriteSent
+      - go ./logix/facade TestAStalledBodyBlocksNoOtherWrite
+      - go ./cmd/naut TestLogixTestTargetAllowedIsJournalled
+    partial: true
+    note: >-
+      In CI against the in-process emulator. Not yet run on a real
+      controller.

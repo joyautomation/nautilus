@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/nautilus/acceptance"
+	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/reqs"
 	"github.com/joyautomation/nautilus/logix/facade"
@@ -42,11 +43,42 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 	if p.host == "" {
 		return nil, fmt.Errorf("target.logix.host is not set: the controller's EtherNet/IP address")
 	}
+	// The tests write tag values to the running controller (each input's
+	// seed, every given): only where target.logix.writes allows it, decided
+	// before the controller is browsed, and journalled when the manifest
+	// sets audit.path (#1894).
+	wt := p.writeTarget()
+	if gate := wt.tagGate(p.host, p.slot, p.port, "", true); gate != nil {
+		journalWriteRefusal(wt, "naut test --target logix", actionTagWrite, "",
+			map[string]any{"host": logixEndpoint(p.host, p.slot, p.port)}, gate.Error())
+		return nil, gate
+	}
+	// Allowed: one entry for the run, before anything is written (one per
+	// value would put an fsync in every timed step). A journal that cannot
+	// take it refuses the run, nothing sent.
+	rec, err := openOptionalAudit(wt.audit, "naut test --target logix", actionTagWrite, "the test run's tag writes", os.Getenv, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	if rec != nil {
+		rec.setTarget(wt.controller)
+		e := rec.entry(actionTagWrite, audit.ResultOK, map[string]any{"host": logixEndpoint(p.host, p.slot, p.port),
+			"writes": "each input's seed and every given, for the run"})
+		if _, err := rec.record(e); err != nil {
+			return nil, fmt.Errorf("the audit journal (audit.path) cannot take the test run's entry, and the run is not started without it: %v; nothing sent", err)
+		}
+	}
 	poll := 100 * time.Millisecond
 	fmt.Fprintf(os.Stderr, "browsing %s (slot %d)...\n", p.host, p.slot)
 	bctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	f, err := facade.New(bctx, facade.Options{Host: p.host, Slot: p.slot, Port: p.port, Poll: poll})
+	f, err := facade.New(bctx, facade.Options{Host: p.host, Slot: p.slot, Port: p.port, Poll: poll,
+		TagWrites: func(tw facade.TagWrite) error {
+			if gate := wt.tagGate(p.host, p.slot, p.port, tw.Name, false); gate != nil {
+				return gate
+			}
+			return nil
+		}})
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +129,7 @@ func runTest(args []string) int {
 	manifest := fs.String("m", "", manifestFlagUsage)
 	noSkip := fs.Bool("no-skip", false, "run the tests marked skip: anyway")
 	failOnSkip := fs.Bool("fail-on-skip", false, "exit non-zero when any test was skipped (for CI)")
-	target := fs.String("target", "", "run the scenarios against the deployed controller instead of the nautilus runtime (experimental): \"logix\" drives the project's target: logix controller over EtherNet/IP, in real time")
+	target := fs.String("target", "", "run the scenarios against the deployed controller instead of the nautilus runtime (experimental): \"logix\" drives the project's target: logix controller over EtherNet/IP, in real time; it writes tag values, so it needs target.logix.writes: allowed")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), "usage: naut test [flags] [dir]\n\nRuns a manifest project's acceptance tests (*_test.yaml).\n\nFlags:\n")
 		fs.PrintDefaults()
@@ -239,6 +271,9 @@ func runTest(args []string) int {
 			live, lerr := liveLogix(dir, proj)
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "naut test:", lerr)
+				if errors.As(lerr, new(*TagWritesRefusedError)) {
+					return 4 // refused, as a write naut logix refuses
+				}
 				return 1
 			}
 			rs, err = acceptance.RunSuiteLive(suite, *live, runOpts...)

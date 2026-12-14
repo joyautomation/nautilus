@@ -17,7 +17,7 @@
 //     the polled values into the store the server reads.
 //   - A write goes to the controller, not to the store (server.Options
 //     TagWriter). The next poll brings it back, which is the proof it
-//     landed.
+//     landed. Only where Options.TagWrites lets it (#1894).
 //
 // The program endpoints answer with what is true of a Logix controller:
 // there is no nautilus source to return and nothing to warm-swap, so GET
@@ -68,6 +68,77 @@ type Options struct {
 	// project uploaded through logixd (l5x.go). It needs no Program: a
 	// controller with no nautilus project behind it can still be viewed.
 	L5X *L5XSource
+	// TagWrites decides every tag-value write (POST /api/tags, Write)
+	// before anything is sent: nil lets the write go, an error refuses it
+	// (answered 409 unless the error has its own HTTPStatus). Left nil,
+	// every write is refused (TagWritesUnset): the gate fails closed, so a
+	// caller that forgets it never writes to the controller (#1894).
+	TagWrites func(TagWrite) error
+	// TagWritten, when set, is told of every write TagWrites let go, once
+	// the controller has answered (TagWrite.Err): the project's journal
+	// entry. An error from it, for a write the controller took, is
+	// answered 500 saying the write went through and its entry was not
+	// written (TagWrittenNotJournalled).
+	TagWritten func(TagWrite) error
+}
+
+// TagWrite is one tag-value write, as Options.TagWrites and TagWritten
+// see it.
+type TagWrite struct {
+	// Name and Value are what the write asked for.
+	Name  string
+	Value any
+	// Before is the tag's value as last polled (nil when it has none).
+	Before any
+	// Requester is who asked, through POST /api/tags; zero for Write.
+	Requester Requester
+	// Source is the surface the request came through, in the journal's
+	// words (hmi, ide, cli, api); "" for Write.
+	Source string
+	// Err is the controller's answer (TagWritten only): nil, it took it.
+	Err error
+}
+
+// TagWritesUnset refuses a write through a facade whose caller did not
+// say what decides tag writes (Options.TagWrites is nil): a caller's bug,
+// never a person's. Nothing was sent.
+type TagWritesUnset struct{ Name string }
+
+func (e *TagWritesUnset) Error() string {
+	return "refusing a write of " + e.Name + ": nothing decides tag writes on this server (facade.Options.TagWrites is unset); nothing sent"
+}
+
+// HTTPStatus is 409, as every refused write.
+func (e *TagWritesUnset) HTTPStatus() int { return http.StatusConflict }
+
+// TagWrittenNotJournalled is a write the controller took whose journal
+// entry (Options.TagWritten) could not be written.
+type TagWrittenNotJournalled struct {
+	Name string
+	Err  error
+}
+
+func (e *TagWrittenNotJournalled) Error() string {
+	return "the write of " + e.Name + " went through (the controller took it), but its audit entry was not written: " + e.Err.Error()
+}
+
+func (e *TagWrittenNotJournalled) Unwrap() error { return e.Err }
+
+// HTTPStatus is 500: the server could not do all it must.
+func (e *TagWrittenNotJournalled) HTTPStatus() int { return http.StatusInternalServerError }
+
+// refusedWrite is a write Options.TagWrites refused: 409 unless the
+// refusal has its own status.
+type refusedWrite struct{ err error }
+
+func (e refusedWrite) Error() string { return e.err.Error() }
+func (e refusedWrite) Unwrap() error { return e.err }
+func (e refusedWrite) HTTPStatus() int {
+	var hs interface{ HTTPStatus() int }
+	if errors.As(e.err, &hs) {
+		return hs.HTTPStatus()
+	}
+	return http.StatusConflict
 }
 
 // Facade is a running Logix-backed nautilus API.
@@ -145,8 +216,19 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	// Not New's ctx: the serve cancels that once the browse is done.
 	f.bg, f.stop = context.WithCancel(context.Background())
 	f.w = newWriter(o, m)
+	f.w.who = func(ctx context.Context, name string) TagWrite {
+		tw, _ := ctx.Value(tagWhoKey{}).(TagWrite)
+		if v, ok := rt.Tags().ReadPath(name); ok {
+			switch v.(type) {
+			case bool, string, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+				tw.Before = v // a scalar; a whole struct is never written
+			}
+		}
+		return tw
+	}
 	sopts := o.Server
-	sopts.TagWriter = f.w.write
+	sopts.TagWriter = nil
+	sopts.TagWriterContext = f.w.write
 	sopts.Drivers = f.driverStatus
 	// The runtime runs no program, so it declares no types: /api/meta takes
 	// the browsed ones, and a client sees which tags are instances of which
@@ -215,6 +297,7 @@ func (f *Facade) Handler() http.Handler {
 	api := f.srv.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/", api)
+	mux.Handle("POST /api/tags", f.tagRoute(api))
 	if f.prog != nil {
 		mux.HandleFunc("GET /api/program", f.prog.get)
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", f.prog.auditTarget(false), f.prog.put))
@@ -336,6 +419,9 @@ type writer struct {
 	byTag map[string]eip.TagBinding // nautilus name → binding
 	types map[string]eip.TypeDef
 	idle  time.Duration // replace the connection after this long unused
+	// who is who asks for the write of name, and its value before
+	// (what tagRoute put on ctx, the store); nil for none.
+	who func(ctx context.Context, name string) TagWrite
 
 	mu       sync.Mutex
 	ctrl     *logix.Controller
@@ -365,7 +451,31 @@ type badRequest string
 func (e badRequest) Error() string   { return string(e) }
 func (e badRequest) HTTPStatus() int { return http.StatusBadRequest }
 
-func (w *writer) write(name string, value any) error {
+func (w *writer) write(ctx context.Context, name string, value any) error {
+	tw := TagWrite{Name: name, Value: value}
+	if w.who != nil {
+		who := w.who(ctx, name)
+		tw.Before, tw.Requester, tw.Source = who.Before, who.Requester, who.Source
+	}
+	// The gate first: a refused write resolves nothing and dials nothing.
+	if w.o.TagWrites == nil {
+		return &TagWritesUnset{Name: name}
+	}
+	if err := w.o.TagWrites(tw); err != nil {
+		return refusedWrite{err}
+	}
+	err := w.send(name, value)
+	if w.o.TagWritten != nil {
+		tw.Err = err
+		if jerr := w.o.TagWritten(tw); jerr != nil && err == nil {
+			return &TagWrittenNotJournalled{Name: name, Err: jerr}
+		}
+	}
+	return err
+}
+
+// send writes value to the controller's name.
+func (w *writer) send(name string, value any) error {
 	if _, isObject := value.(map[string]any); isObject {
 		return badRequest("a Logix write sets one value: name the member (" + name + ".Member)")
 	}
@@ -508,8 +618,39 @@ func (w *writer) close() {
 func (f *Facade) Runtime() *runtime.Runtime { return f.rt }
 
 // Write sends one value to the controller, the way an authorized POST
-// /api/tags does.
-func (f *Facade) Write(name string, value any) error { return f.w.write(name, value) }
+// /api/tags does: through Options.TagWrites first.
+func (f *Facade) Write(name string, value any) error {
+	return f.w.write(context.Background(), name, value)
+}
+
+// tagWhoKey carries, on a POST /api/tags request's context, who asks and
+// through which surface (a TagWrite with only those set).
+type tagWhoKey struct{}
+
+// tagRoute is POST /api/tags: the server's route, with who asks put on
+// the request's context, where the writer's hooks see it. Nothing is
+// held across the request, so a client slow to send its body blocks no
+// other write (the writer's own lock covers only the send).
+func (f *Facade) tagRoute(api http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := TagWrite{Requester: Requester{Caller: f.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
+		api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tagWhoKey{}, who)))
+	})
+}
+
+// sourceOf is the surface r came through, as the server's journal names
+// it: the X-Nautilus-Client a client says, else hmi for a browser page,
+// else api.
+func sourceOf(r *http.Request) string {
+	switch c := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Nautilus-Client"))); c {
+	case "hmi", "ide", "cli", "api":
+		return c
+	}
+	if r.Header.Get("Origin") != "" {
+		return "hmi"
+	}
+	return "api"
+}
 
 // Ready blocks until the first poll has landed, or ctx ends.
 func (f *Facade) Ready(ctx context.Context) error {

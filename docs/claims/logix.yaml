@@ -121,8 +121,9 @@ claims:
 
   - id: LGX-012
     claim: >-
-      A write through `naut logix serve` goes to the controller and the frame
-      shows the value the next poll read back, not the value that was sent.
+      A write through `naut logix serve` goes to the controller (where the
+      project allows it, LGA-068) and the frame shows the value the next
+      poll read back, not the value that was sent.
     source: "#live-values-from-a-running-controller"
     tests:
       - go ./logix/facade TestWritesReachTheController
@@ -162,7 +163,8 @@ claims:
     claim: >-
       With `NAUTILUS_TOKEN` set, `naut logix serve` requires a bearer token
       for writes; without it, writes are open to anything that can reach the
-      port.
+      port. Either way a write goes only where the project allows it
+      (`--project`, target.logix.writes: allowed, LGA-068).
     source: "#live-values-from-a-running-controller"
     tests:
       - go ./cmd/naut TestLogixServeNautilusTokenGuardsWrites
@@ -170,7 +172,8 @@ claims:
       `naut logix serve` run with NAUTILUS_TOKEN answers a write with no token
       or a wrong one with 401 and the controller keeps its value, and takes a
       write with the bearer token; without NAUTILUS_TOKEN a write from a
-      non-browser client lands.
+      non-browser client lands (both serving a project whose writes are
+      allowed).
 
   - id: LGX-016
     claim: >-

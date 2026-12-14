@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
@@ -166,9 +167,17 @@ func openWriteAudit(cfg *project.AuditConfig, command, action, what string, gete
 // opens.
 var downloadAuditOpened func(*downloadAudit)
 
+// recordInMu serialises recordIn.
+var recordInMu sync.Mutex
+
 // recordIn writes e to the journal in dir, opened for it and closed
 // after: durable when it returns without an error.
 func recordIn(dir string, e audit.Entry) (audit.Entry, error) {
+	// One at a time in this process: the journal locks its directory
+	// while it is open, and a second open would be refused, not wait
+	// (naut logix serve records set-values beside its online edits).
+	recordInMu.Lock()
+	defer recordInMu.Unlock()
 	j, err := audit.OpenFile(dir, audit.FileOptions{})
 	if err != nil {
 		return audit.Entry{}, err

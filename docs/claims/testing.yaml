@@ -402,3 +402,13 @@ claims:
     tests:
       - go ./acceptance TestMemberLiteralsConvertByDeclaredType
       - go ./acceptance TestMemberGivenNotOfItsTypeIsAnError
+  - id: TEST-034
+    claim: >-
+      `naut test --target logix` writes tag values to the running controller
+      (each input's seed, every given), so it runs only where the project
+      says target.logix.writes: allowed, against target.logix.host: refused,
+      it stops before the controller is browsed, nothing sent, exit status 4.
+    source: "#against-a-logix-controller"
+    tests:
+      - go ./cmd/naut TestLogixTestTargetNeedsWritesAllowed
+      - go ./cmd/naut TestLogixTestTargetAllowedIsJournalled
