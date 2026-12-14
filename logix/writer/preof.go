@@ -1,6 +1,8 @@
 package writer
 
 import (
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ld"
@@ -26,11 +28,18 @@ type preAlias struct {
 	inst string // t, or Ts[2]
 	init int64  // the variable's initial value: the block's PRE in the tag's data
 	line int
+	name string // the variable's own spelling
+	// bound counts the boxes of inst whose preset is this variable.
+	bound int
 }
 
 // notePreOf records a variable's pre-of pragma. Nothing is declared as a
 // tag for it.
 func (lw *lowered) notePreOf(v ld.VarDecl, pf pragma.Found) {
+	if lw.st {
+		lw.diag(rulePragma, pf.Line, "", "%s: @logix pre-of: is for a ladder program (the importer never writes it in ST); an ST program sets a preset in PT or PV", v.Name)
+		return
+	}
 	if !strings.EqualFold(strings.TrimSpace(v.Type), "DINT") {
 		lw.diag(rulePragma, pf.Line, "", "%s: @logix pre-of: stands for a preset, which is a DINT; this is %s", v.Name, strings.TrimSpace(v.Type))
 		return
@@ -47,7 +56,7 @@ func (lw *lowered) notePreOf(v ld.VarDecl, pf pragma.Found) {
 	if lw.preOf == nil {
 		lw.preOf = map[string]preAlias{}
 	}
-	lw.preOf[strings.ToLower(v.Name)] = preAlias{inst: strings.ReplaceAll(pf.PreOf, " ", ""), init: init, line: v.Line}
+	lw.preOf[strings.ToLower(v.Name)] = preAlias{inst: strings.ReplaceAll(pf.PreOf, " ", ""), init: init, line: v.Line, name: v.Name}
 }
 
 // preAliasOf is the pre-of alias a name is, if it is one.
@@ -81,6 +90,9 @@ func (c *rungCtx) foldedPre(e ld.Element, instBase, instIdx string, literalIdx b
 	if tag == nil {
 		return false
 	}
+	a.bound++
+	c.lw.preOf[strings.ToLower(name)] = a
+	c.lw.notePreMove(preKey(instBase, literalIdx, idx)) // the PRE is in the tag's data, not a code value (CodeValues)
 	switch {
 	case instIdx == "":
 		tag.Preset, tag.PresetLit = a.init, true
@@ -89,8 +101,80 @@ func (c *rungCtx) foldedPre(e ld.Element, instBase, instIdx string, literalIdx b
 			tag.Presets = map[int]int64{}
 		}
 		tag.Presets[idx] = a.init
-	default:
-		c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %q: @logix pre-of names %s, an element at a computed index; it is carried only for a plain block or an element at a literal index", e.Inst, e.Type, val, a.inst)
 	}
 	return true
+}
+
+// checkPreOfInstances validates every pre-of variable's instance, before
+// the rungs are lowered: a declared TIMER or COUNTER (a literal, in-bounds
+// element of an array of them), one variable to an instance. It writes the
+// instance in its declared spelling.
+func (lw *lowered) checkPreOfInstances() {
+	seen := map[string]string{}
+	for _, key := range lw.preOfKeys() {
+		a := lw.preOf[key]
+		base, rest := splitRef(a.inst)
+		tag := lw.findTag(base)
+		bad := func(why string) {
+			lw.diag(rulePragma, a.line, "", "%s: @logix pre-of: %s: %s", a.name, a.inst, why)
+		}
+		if tag == nil || tag.DataType != "TIMER" && tag.DataType != "COUNTER" {
+			bad("not a declared timer or counter of this program")
+			continue
+		}
+		inst := tag.Name
+		if rest == "" {
+			if tag.Dim > 0 {
+				bad(tag.Name + " is an array; name an element, " + tag.Name + "[0]")
+				continue
+			}
+		} else {
+			n, ok := parseInt(strings.TrimSuffix(strings.TrimPrefix(rest, "["), "]"))
+			if !strings.HasPrefix(rest, "[") || !strings.HasSuffix(rest, "]") || !ok || tag.Dim == 0 || n < 0 || int(n) >= tag.Dim {
+				bad(tag.Name + " has no element " + rest + " (a literal index in bounds)")
+				continue
+			}
+			inst += rest
+		}
+		if other, dup := seen[strings.ToLower(inst)]; dup {
+			bad("another variable (" + other + ") already stands for the .PRE of " + inst)
+			continue
+		}
+		seen[strings.ToLower(inst)] = a.name
+		a.inst = inst
+		lw.preOf[key] = a
+	}
+}
+
+// checkPreOfBound, after the rungs: a pre-of variable folds only when a
+// box of its instance takes it as the preset (PT := TO_TIME(t_PRE), PV :=
+// c_PRE). Otherwise nothing says the variable is still the block's PRE.
+func (lw *lowered) checkPreOfBound() {
+	for _, key := range lw.preOfKeys() {
+		a := lw.preOf[key]
+		if a.bound == 0 {
+			lw.diag(rulePragma, a.line, "", "%s: @logix pre-of: %s, but no box of %s takes %s as its preset any more; it is no longer the block's PRE. Bind it again or drop the pragma", a.name, a.inst, a.inst, a.name)
+		}
+	}
+}
+
+// preAliasIn is a pre-of variable named inside text (an index, a member
+// path), or "".
+func (lw *lowered) preAliasIn(text string) string {
+	for _, a := range lw.preOf {
+		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(a.name) + `\b`).MatchString(text) {
+			return a.name
+		}
+	}
+	return ""
+}
+
+// preOfKeys is the pre-of variables, in the order they were declared.
+func (lw *lowered) preOfKeys() []string {
+	keys := make([]string, 0, len(lw.preOf))
+	for k := range lw.preOf {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return lw.preOf[keys[i]].line < lw.preOf[keys[j]].line })
+	return keys
 }

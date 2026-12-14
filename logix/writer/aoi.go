@@ -435,11 +435,13 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	notes := c.notesByLine()
+	c.checkPreOfInstances()
 	for _, r := range m.Rungs {
 		if strings.EqualFold(r.POU, name) {
 			c.rung(r, notes[r.Line])
 		}
 	}
+	c.checkPreOfBound()
 	lw.diags = append(lw.diags, c.diags...)
 	if !ok || len(c.diags) > 0 {
 		return nil, false

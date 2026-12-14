@@ -270,6 +270,15 @@ func (c *rungCtx) ref(ref string) (string, bool) {
 	base, rest := splitRef(ref)
 	if a, ok := c.lw.preAliasOf(base); ok && rest == "" {
 		return a.inst + ".PRE", true // a variable standing for a block's .PRE (preof.go)
+	} else if ok {
+		c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s: %s stands for the .PRE of %s; a member or element of it has no meaning", ref, a.name, a.inst)
+		return "", false
+	}
+	if rest != "" {
+		if n := c.lw.preAliasIn(rest); n != "" {
+			c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s: %s stands for the .PRE of a block; it cannot index or select (the Logix writer has no tag for it)", ref, n)
+			return "", false
+		}
 	}
 	v, declared := c.lw.vars[strings.ToLower(base)]
 	if !declared {

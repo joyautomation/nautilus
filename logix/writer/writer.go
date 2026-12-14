@@ -677,12 +677,14 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.checkConstantWritesLD(m)
 	notes := lw.notesByLine()
 	lw.planClocks(m.Rungs)
+	lw.checkPreOfInstances()
 	for _, r := range m.Rungs {
 		if r.POU != "" {
 			continue
 		}
 		lw.rung(r, notes[r.Line])
 	}
+	lw.checkPreOfBound()
 	lw.dropUnusedClocks()
 	lw.checkMessages()
 	lw.checkCarriedMessages()

@@ -23,9 +23,9 @@ import (
 //	t_PRE : DINT := 5000;
 //	go { t_PRE := sp * 1000 } t:TON(PT := TO_TIME(t_PRE))
 //
-// The writer turns that binding back into a MOVE onto .PRE ahead of the
-// block's rung, as it does for any variable preset, and the pre-pass folds
-// that MOVE again (presetMs).
+// The variable carries @logix pre-of: t, and the writer folds it back: every
+// use is spelled t.PRE, with no MOVE and no tag of its own (writer/preof.go).
+// The pre-pass folds the MOVE onto .PRE ahead of a box (presetMs).
 //
 // Only an instance the routine runs itself gets the variable: a plain one
 // (t) or an element at a literal index (Ts[3], the timer files of a

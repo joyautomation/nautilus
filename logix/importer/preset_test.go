@@ -72,8 +72,7 @@ func TestComputedPresetsDriveTheBlock(t *testing.T) {
 		t.Fatalf("the imported project does not load: %v\n%s", err, src)
 	}
 
-	// And it writes back: the variable preset is a MOVE onto .PRE ahead of
-	// the block's rung, which the import folds again.
+	// And it writes back: the variable folds into .PRE (no MOVE, no tag).
 	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("writer: %v %v\n%s", err, diags, src)
@@ -93,7 +92,7 @@ func TestComputedPresetsDriveTheBlock(t *testing.T) {
 	}
 
 	// Imported again, the write-back comes across as the same program: the
-	// MOVE ahead of each block folds into its preset binding.
+	// writes to .PRE fold into the preset variable again.
 	p2 := mustImport(t, out)
 	for _, nt := range p2.Notes {
 		if nt.Rung >= 0 {

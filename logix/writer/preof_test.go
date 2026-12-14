@@ -70,3 +70,87 @@ func TestPreOfNeedsADint(t *testing.T) {
 		t.Errorf("a REAL pre-of variable was accepted")
 	}
 }
+
+func preOfHas(diags []Diag, want string) bool {
+	for _, d := range diags {
+		if strings.Contains(d.Message, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// The preset is in the tag's data, so it is no code value: the program
+// decides nothing the data holds (a deploy would otherwise ask for a
+// download whenever the live PRE moved).
+func TestPreOfIsNoCodeValue(t *testing.T) {
+	cv, err := CodeValues("p.ld", preOfProg, Options{Controller: "C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cv {
+		if c.Tag == "t" {
+			t.Errorf("t is a code value: %+v", c)
+		}
+	}
+}
+
+// A pre-of variable folds only while a box of its instance takes it as the
+// preset; and the instance must be a declared timer or counter, one
+// variable each. Everything else is refused by line, never written wrong.
+func TestPreOfRefusals(t *testing.T) {
+	rep := func(old, new string) string { return strings.Replace(preOfProg, old, new, 1) }
+	cases := []struct{ name, src, want string }{
+		{"box edited to a literal", rep("TO_TIME(t_PRE)", "T#3S"), "no box of t takes"},
+		{"box edited to TO_TIME(ms)", rep("TO_TIME(t_PRE)", "TO_TIME(sp)"), "no box of t takes"},
+		{"no such instance", rep("pre-of: t *", "pre-of: nosuch *"), "not a declared timer or counter"},
+		{"a DINT", rep("pre-of: t *", "pre-of: sp *"), "not a declared timer or counter"},
+		{"an array without an index", rep("t     : TON;", "t     : ARRAY[0..3] OF TON;"), "is an array"},
+		{"an index out of bounds", rep("pre-of: t *", "pre-of: t[9] *"), "has no element"},
+		{"two variables, one instance", rep("late  : BOOL;", "late  : BOOL;\n  (* @logix pre-of: t *)\n  t_P2  : DINT := 1;"), "already stands for"},
+		{"a member of it", rep("GT(t_PRE, 20000)", "t_PRE.0"), "stands for the .PRE"},
+		{"an index by it", strings.Replace(rep("GT(t_PRE, 20000)", "go { sp := arr[t_PRE] }"), "late  : BOOL;", "late  : BOOL;\n  arr   : ARRAY[0..9] OF DINT;", 1), "cannot index"},
+		{"a non-integer init", rep(":= 5000;", ":= 5.5;"), "not an integer literal"},
+	}
+	for _, c := range cases {
+		_, diags, _ := Write(c.src, Options{Controller: "C"})
+		if !preOfHas(diags, c.want) {
+			t.Errorf("%s: want a refusal %q; got %v", c.name, c.want, diags)
+		}
+	}
+}
+
+// An ST program takes no pre-of variable.
+func TestPreOfInSTIsRefused(t *testing.T) {
+	src := `PROGRAM Main
+VAR
+  t : TON;
+  (* @logix pre-of: t *)
+  t_PRE : DINT := 5000;
+END_VAR
+t(IN := TRUE, PT := TO_TIME(t_PRE));
+END_PROGRAM
+`
+	_, diags, _ := WriteProgram("p.st", src, Options{Controller: "C"})
+	if !preOfHas(diags, "ladder program") {
+		t.Errorf("got %v", diags)
+	}
+}
+
+// An element at a literal index: the variable's value is that element's PRE
+// data, and the instance is written in its declared spelling.
+func TestPreOfOnAnArrayElement(t *testing.T) {
+	src := strings.Replace(strings.Replace(preOfProg, "t     : TON;", "Ts    : ARRAY[0..3] OF TON;", 1), "t_PRE", "e_PRE", -1)
+	src = strings.NewReplacer("pre-of: t *", "pre-of: ts[2] *", "t:TON(", "Ts[2]:TON(", "TO_TIME(e_PRE)", "TO_TIME(e_PRE)", "MUL(sp,1000", "MUL(sp,1000").Replace(src)
+	o, diags, err := Write(src, Options{Controller: "C"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	out := string(o)
+	if !strings.Contains(out, "Ts[2].PRE") {
+		t.Errorf("not spelled as declared:\n%s", out)
+	}
+	if !strings.Contains(out, `Index="[2]"`) || !strings.Contains(out, `Value="5000"`) {
+		t.Errorf("element 2's PRE data is not 5000:\n%s", out)
+	}
+}
