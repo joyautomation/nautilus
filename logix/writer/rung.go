@@ -775,6 +775,9 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 	if tag == nil {
 		return false
 	}
+	if !c.otherBoxesAgree(e, st, val, instBase, instIdx) {
+		return true
+	}
 	// An element of an array of blocks: a literal index gets its preset
 	// in the tag's data; a computed index takes a MOVE ahead of the rung.
 	// When some call indexes the array with a variable, that MOVE can land
@@ -862,6 +865,34 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 	}
 	c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %q must be %s", e.Inst, e.Type, val, want)
 	return false
+}
+
+// otherBoxesAgree: a block whose PRE a pre-of variable stands for takes no
+// other preset from any of its boxes (a second box on PT := T#3S or
+// TO_TIME(ms) would move the PRE the variable stands for, which nautilus
+// does not see). False, with a refusal, when e is such a box.
+func (c *rungCtx) otherBoxesAgree(e ld.Element, st, val, instBase, instIdx string) bool {
+	name := strings.TrimSpace(val)
+	if st == "TIMER" {
+		if v, ok := toTimeOfVar(name); ok {
+			name = v
+		}
+	}
+	for _, key := range c.lw.preOfKeys() {
+		a := c.lw.preOf[key]
+		base, rest := splitRef(a.inst)
+		if !strings.EqualFold(base, instBase) || strings.EqualFold(a.name, name) {
+			continue
+		}
+		_, boxLit := parseInt(strings.TrimSuffix(strings.TrimPrefix(instIdx, "["), "]"))
+		_, aliasLit := parseInt(strings.TrimSuffix(strings.TrimPrefix(rest, "["), "]"))
+		if instIdx != "" && rest != "" && boxLit && aliasLit && !strings.EqualFold(instIdx, rest) {
+			continue // another element
+		}
+		c.lw.diag(rulePreset, c.r.Line, c.r.Name, "%s:%s: preset %q, but %s stands for the .PRE of %s (@logix pre-of, line %d); every box of it takes %s as its preset", e.Inst, e.Type, val, a.name, a.inst, a.line, a.name)
+		return false
+	}
+	return true
 }
 
 // notePreMove records that a MOVE in the logic writes a block's preset:

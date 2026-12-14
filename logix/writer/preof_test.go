@@ -154,3 +154,72 @@ func TestPreOfOnAnArrayElement(t *testing.T) {
 		t.Errorf("element 2's PRE data is not 5000:\n%s", out)
 	}
 }
+
+const preOfBlock = `FUNCTION_BLOCK Blk
+VAR_INPUT go : BOOL; sp : DINT; END_VAR
+VAR_OUTPUT q : BOOL; END_VAR
+VAR
+  t : TON;
+  (* @logix pre-of: t *)
+  t_PRE : DINT := 5000;
+END_VAR
+LD
+  RUNG r0
+    go { t_PRE := sp * 1000 } t:TON(PT := TO_TIME(t_PRE)) ( q )
+END_LD
+END_FUNCTION_BLOCK
+`
+
+const preOfCaller = `PROGRAM Main
+VAR
+  g : BOOL;
+  x : DINT;
+  o : BOOL;
+  b : Blk;
+END_VAR
+LD
+  RUNG r0
+    b:Blk(go := g, sp := x, q => o)
+END_LD
+END_PROGRAM
+`
+
+// Inside an Add-On Instruction the same rules hold: the fold-back works, and
+// a stale pragma (no box takes the variable) is refused.
+func TestPreOfInAnAddOnInstruction(t *testing.T) {
+	_, diags, err := Write(preOfCaller, Options{Controller: "C", Libs: []string{preOfBlock}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("fold-back in a block: %v %v", err, diags)
+	}
+	stale := strings.Replace(preOfBlock, "TO_TIME(t_PRE)", "T#3S", 1)
+	_, diags, _ = Write(preOfCaller, Options{Controller: "C", Libs: []string{stale}})
+	if !preOfHas(diags, "no box of t takes") {
+		t.Errorf("a stale pragma in a block: %v", diags)
+	}
+}
+
+// Any box of the instance takes the variable: a second box on another
+// preset would move the PRE the variable stands for.
+func TestPreOfSecondBoxIsRefused(t *testing.T) {
+	for _, second := range []string{"TO_TIME(sp)", "T#3S"} {
+		src := strings.Replace(preOfProg, "GT(t_PRE, 20000) ( late )", "go t:TON(PT := "+second+") ( late )", 1)
+		_, diags, _ := Write(src, Options{Controller: "C"})
+		if !preOfHas(diags, "every box of it takes t_PRE") {
+			t.Errorf("second box PT := %s: %v", second, diags)
+		}
+	}
+	// Another element of an array is another block.
+	ok := strings.NewReplacer("t     : TON;", "Ts    : ARRAY[0..3] OF TON;", "pre-of: t *", "pre-of: Ts[2] *", "t:TON(", "Ts[2]:TON(", "t_PRE", "e_PRE", "GT(e_PRE, 20000) ( late )", "go Ts[1]:TON(PT := T#3S) ( late )").Replace(preOfProg)
+	if _, diags, _ := Write(ok, Options{Controller: "C"}); len(diags) > 0 {
+		t.Errorf("a box of another element: %v", diags)
+	}
+}
+
+// An index out of bounds on a real array is refused.
+func TestPreOfIndexOutOfBounds(t *testing.T) {
+	src := strings.NewReplacer("t     : TON;", "Ts    : ARRAY[0..3] OF TON;", "pre-of: t *", "pre-of: Ts[9] *", "t:TON(", "Ts[9]:TON(").Replace(preOfProg)
+	_, diags, _ := Write(src, Options{Controller: "C"})
+	if !preOfHas(diags, "has no element") {
+		t.Errorf("Ts[9] on ARRAY[0..3]: %v", diags)
+	}
+}
