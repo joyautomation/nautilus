@@ -499,6 +499,9 @@ type lowered struct {
 	// movedPre names the blocks whose PRE a MOVE in the logic writes (a
 	// preset from a variable, a computed index): never a code value.
 	movedPre map[string]bool
+	// preOf maps a variable the @logix pre-of: pragma names to the
+	// instance whose .PRE it stands for (preof.go).
+	preOf    map[string]preAlias
 	genNames map[string]bool
 	// strTypes are the libraries' aliases of STRING, usedStr the ones a
 	// declaration uses (their <DataType>s), strWarned the instructions
@@ -795,7 +798,11 @@ func (lw *lowered) declare(v ld.VarDecl) {
 	if !external && !lw.inAOI && v.POU == "" && lw.src != "" {
 		// A program tag's @logix pragma (ExternalAccess, Radix, Constant).
 		if pf, has := lw.pragmaAt(lw.src, v.Line); has {
-			if !lw.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant") {
+			if !lw.checkPragmaFor(pf, v.Type, "tag "+v.Name, false, true, "external-access", "radix", "constant", "pre-of") {
+				return
+			}
+			if pf.PreOf != "" {
+				lw.notePreOf(v, pf)
 				return
 			}
 			if scope == "" {

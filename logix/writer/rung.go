@@ -268,6 +268,9 @@ var memberRewrite = map[string]map[string]string{
 // else is refused (no UDTs in v1).
 func (c *rungCtx) ref(ref string) (string, bool) {
 	base, rest := splitRef(ref)
+	if a, ok := c.lw.preAliasOf(base); ok && rest == "" {
+		return a.inst + ".PRE", true // a variable standing for a block's .PRE (preof.go)
+	}
 	v, declared := c.lw.vars[strings.ToLower(base)]
 	if !declared {
 		// Not a variable: an enumeration member is its value (enum.go).
@@ -812,6 +815,9 @@ func (c *rungCtx) preset(e ld.Element, st, val string) bool {
 			c.lw.notePreMove(instBase)
 			c.pre = append(c.pre, rungOut{Text: "MOVE(" + strconv.FormatInt(lit, 10) + "," + e.Inst + ".PRE)", Source: c.r.Name, Line: c.r.Line})
 		}
+		return true
+	}
+	if c.foldedPre(e, instBase, instIdx, literalIdx, idx, st, val) {
 		return true
 	}
 	if isRef(val) && !strings.ContainsAny(val, ".[") {

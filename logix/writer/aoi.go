@@ -258,8 +258,12 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 		case "VAR", "VAR_TEMP":
 			// A local tag, with the attributes its pragma gives.
 			if pf, has := c.pragmaAt(blockSrc, v.Line); has {
-				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix") {
+				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix", "pre-of") {
 					good = false
+					continue
+				}
+				if pf.PreOf != "" {
+					c.notePreOf(v, pf)
 					continue
 				}
 				c.declAttrs = &pf

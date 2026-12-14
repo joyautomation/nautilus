@@ -130,7 +130,7 @@ func (rt *routine) scanPresetWrites() {
 				if up == "TIMER" {
 					what = " (milliseconds)"
 				}
-				rt.p.declare(decl{Name: name, Type: "DINT", Init: strconv.FormatInt(presetOf(f, inst), 10), Section: "VAR",
+				rt.p.declare(decl{Name: name, Type: "DINT", Init: strconv.FormatInt(presetOf(f, inst), 10), Section: "VAR", Pragma: "@logix pre-of: " + of,
 					Comment: "the export's " + of + ".PRE" + what + "; the logic writes it, and " + of + " runs on it"})
 				if rt.presetCalc == nil {
 					rt.presetCalc = map[string]string{}

@@ -80,10 +80,16 @@ func TestComputedPresetsDriveTheBlock(t *testing.T) {
 	}
 	back, _ := l5x.Parse(out)
 	got := strings.Join(rungTexts(back, "Main", "MainRoutine"), "\n")
-	for _, want := range []string{"MOVE(t_PRE,t.PRE)", "MOVE(c_PRE,c.PRE)", "MOVE(Ts_2_PRE,Ts[2].PRE)", "TON(t,?,?)", "CTU(c,?,?)", "TON(Ts[2],?,?)"} {
+	// The helper variables fold back (@logix pre-of): the box writes t.PRE
+	// again, and no helper tag or MOVE rung is written (the export's own
+	// shape, so the round trip changes nothing).
+	for _, want := range []string{"MUL(sp,1000,t.PRE)TON(t,?,?)", "ADD(n,2,c.PRE)", "MUL(sp,100,Ts[2].PRE)", "CTU(c,?,?)", "TON(Ts[2],?,?)", "GT(t.PRE,20000)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("written back lacks %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(string(out), "_PRE") || strings.Contains(got, "MOVE(") {
+		t.Errorf("a helper leaked into the write-back:\n%s", out)
 	}
 
 	// Imported again, the write-back comes across as the same program: the
@@ -184,10 +190,8 @@ func TestComputedPresetInsideAnAddOnInstruction(t *testing.T) {
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("write-back: %v %v", err, diags)
 	}
-	for _, want := range []string{"MOVE(t1_PRE,t1.PRE)", "MUL(Mode,1000,t1_PRE)TON(t1,?,?)"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("write-back lacks %q", want)
-		}
+	if !strings.Contains(string(out), "MUL(Mode,1000,t1.PRE)TON(t1,?,?)") || strings.Contains(string(out), "_PRE") || strings.Contains(string(out), "MOVE(") {
+		t.Errorf("write-back: the box writes t1.PRE, no helper:\n%s", out)
 	}
 	check(mustImport(t, out), "re-import")
 }
@@ -213,7 +217,7 @@ func TestComputedPresetFromAReal(t *testing.T) {
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("write-back: %v %v", err, diags)
 	}
-	if !strings.Contains(string(out), "XIC(go)MUL(secs,1000,t_PRE)TON(t,?,?);") {
+	if !strings.Contains(string(out), "XIC(go)MUL(secs,1000,t.PRE)TON(t,?,?);") {
 		t.Errorf("write-back lacks the MUL:\n%s", out)
 	}
 }
