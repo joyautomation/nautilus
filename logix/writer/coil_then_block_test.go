@@ -11,16 +11,17 @@ func coilBlockProg(rung string) string {
 }
 
 // A coil mid-rung or in a branch leg passes its power on in nautilus LD
-// (decision #80); the Logix writer does not write one yet, so it is
-// refused by name, never dropped from the written rung (it used to vanish,
-// #1844). Every way a ladder program reaches a controller lowers rungs
-// through the same guard: the whole project, an online rung or routine
-// edit, the two-step download (skeleton, then the program), and the code
-// values the download plan compares. A ladder FUNCTION_BLOCK (an Add-On
-// Instruction) is lowered the same way.
-func TestMidRungCoilIsRefusedAtEveryEntryPoint(t *testing.T) {
+// (decision #80), and the Logix writer writes it in place (it once
+// vanished from the written rung, #1844, then was refused). Every way a
+// ladder program reaches a controller lowers rungs through the same code:
+// the whole project, an online rung or routine edit, the two-step
+// download (skeleton, then the program), the code values the download
+// plan compares, and a ladder FUNCTION_BLOCK (an Add-On Instruction). So
+// each entry point writes the measured shapes (midrung_echo_test.go) and
+// refuses, by name, the ones the writer cannot place.
+func TestMidRungCoilAtEveryEntryPoint(t *testing.T) {
 	setclock := "sc:SET_CLOCK(YEAR := x[0], MONTH := x[1], DAY := x[2], HOUR := x[3], MINUTE := x[4], SECOND := x[5], MICROSECOND := x[6])"
-	rungs := map[string]string{
+	written := map[string]string{
 		"plain ahead of a block": "go ( bad ) t:TON(PT := T#1S)",
 		"set ahead of a block":   "go ( S bad ) t:TON(PT := T#1S)",
 		"reset ahead of a block": "go ( R bad ) t:TON(PT := T#1S)",
@@ -31,6 +32,11 @@ func TestMidRungCoilIsRefusedAtEveryEntryPoint(t *testing.T) {
 		"in a nested leg":        "go [ [ go ( bad ) | bad ] go | bad ] ( go )",
 		"output branch":          "go [ go ( bad ) | bad ( go ) ]",
 	}
+	refused := map[string]struct{ rung, rule, want string }{
+		"helper reads the coil's tag":    {"go ( P bad ) +bad ( go )", ruleCoilPosition, "which the helper rung XIC(bad)OSR(rt_r0_bad_2,rt_r0_bad_2_Q) names"},
+		"ahead of an AOI call":           {"go ( bad ) b:Blk(In := go)", ruleCoilPosition, "ahead of the Add-On Instruction call b:Blk"},
+		"leg at the rail drives nothing": {"go ( bad ) [ go ( go ) | bad ]", ruleRail, "ends in bad, which drives nothing"},
+	}
 	block := `FUNCTION_BLOCK Blk
 VAR_INPUT In : BOOL; END_VAR
 VAR_OUTPUT Q : BOOL; M : BOOL; END_VAR
@@ -40,6 +46,10 @@ END_LD
 END_FUNCTION_BLOCK
 `
 	blockCaller := "PROGRAM Main\nVAR_EXTERNAL go : BOOL; END_VAR\nVAR b : Blk; END_VAR\nLD\n  RUNG r0 go b:Blk()\nEND_LD\nEND_PROGRAM\n"
+	prog := func(rung string) string {
+		return strings.Replace(coilBlockProg(rung), "  sc : SET_CLOCK;\n", "  sc : SET_CLOCK;\n  b : Blk;\n", 1)
+	}
+	opts := Options{Controller: "Mini", Libs: []string{block}}
 	entries := map[string]func(src string, o Options) ([]Diag, error){
 		"Write":      func(s string, o Options) ([]Diag, error) { _, d, err := Write(s, o); return d, err },
 		"Check":      func(s string, o Options) ([]Diag, error) { return Check(s, o.Libs...) },
@@ -61,23 +71,44 @@ END_FUNCTION_BLOCK
 			return nil, err
 		},
 	}
-	refused := func(t *testing.T, what string, diags []Diag, err error) {
-		t.Helper()
-		got := fmt.Sprint(diags)
-		if err != nil {
-			got += err.Error()
+	for ename, entry := range entries {
+		for rname, rung := range written {
+			if diags, err := entry(prog(rung), opts); err != nil || len(diags) > 0 {
+				t.Errorf("%s/%s: want it written, got diags %v err %v", ename, rname, diags, err)
+			}
 		}
-		if !strings.Contains(got, ruleCoilPosition) || !strings.Contains(got, "is a coil mid-rung") {
-			t.Errorf("%s: want rule %s naming the coil, got diags %v err %v", what, ruleCoilPosition, diags, err)
+		if diags, err := entry(blockCaller, opts); err != nil || len(diags) > 0 {
+			t.Errorf("%s/in a ladder FUNCTION_BLOCK: want it written, got diags %v err %v", ename, diags, err)
+		}
+		for rname, r := range refused {
+			diags, err := entry(prog(r.rung), opts)
+			got := fmt.Sprint(diags)
+			if err != nil {
+				got += err.Error()
+			}
+			if !strings.Contains(got, r.rule) || !strings.Contains(got, r.want) {
+				t.Errorf("%s/%s: want rule %s and %q, got diags %v err %v", ename, rname, r.rule, r.want, diags, err)
+			}
 		}
 	}
-	for ename, entry := range entries {
-		for rname, rung := range rungs {
-			diags, err := entry(coilBlockProg(rung), Options{Controller: "Mini"})
-			refused(t, ename+"/"+rname, diags, err)
+	// What the whole-project write emits, rung for rung.
+	for rung, want := range map[string]string{
+		"go ( bad ) t:TON(PT := T#1S)":                "XIC(go)OTE(bad)TON(t,?,?);",
+		"go ( P bad ) t:TON(PT := T#1S)":              "XIC(go)OSR(rt_r0_bad,bad)TON(t,?,?);",
+		"go [ [ go ( bad ) | bad ] go | bad ] ( go )": "XIC(go)[[XIC(go) OTE(bad) ,XIC(bad) ] XIC(go) ,XIC(bad) ]OTE(go);",
+		"go [ go ( bad ) | bad ( go ) ]":              "XIC(go)[XIC(go) OTE(bad) ,XIC(bad) OTE(go) ];",
+	} {
+		doc, diags, err := Write(prog(rung), opts)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("%s: %v %v", rung, err, diags)
 		}
-		diags, err := entry(blockCaller, Options{Controller: "Mini", Libs: []string{block}})
-		refused(t, ename+"/in a ladder FUNCTION_BLOCK", diags, err)
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("%s: want %s in\n%s", rung, want, doc)
+		}
+	}
+	doc, _, err := Write(blockCaller, opts)
+	if err != nil || !strings.Contains(string(doc), "XIC(In)OTE(M)XIC(In)OTE(Q);") {
+		t.Errorf("the block's rung is not written in place (%v):\n%s", err, doc)
 	}
 	// The trailing run is written as before.
 	doc, diags, err := Write(coilBlockProg("go t:TON(PT := T#1S) ( bad ) ( S go )"), Options{Controller: "Mini"})

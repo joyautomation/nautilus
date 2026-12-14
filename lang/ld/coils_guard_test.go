@@ -19,8 +19,8 @@ import (
 // Rung.EachCoil instead, so a mid-rung coil is never missed.
 var coilsReaders = map[string]string{
 	"lang/l5x/ladder.go":           "builds the model from a Logix rung: it fills Coils",
-	"logix/writer/rung.go":         "writes the trailing run as Logix output instructions; a coil in Elements is refused (logix/coil-position)",
-	"logix/writer/roundtrip.go":    "compares the written rung's shape with the source's, trailing run against trailing run",
+	"logix/writer/rung.go":         "writes the trailing run as Logix output instructions; a coil in Elements is written in place (midCoil)",
+	"logix/writer/roundtrip.go":    "compares the written rung's shape with the source's: the trailing run (and a final output branch) against the coil zone; mid-rung coils in Elements",
 	"logix/writer/constwrite.go":   "walks Elements recursively (legs and mid-rung coils included), then the trailing run",
 	"tools/agents-eval/metrics.go": "counts the trailing run's elements for a rung's size; its coil uses come from EachCoil",
 	"logix/writer/system.go":       "walks Elements recursively (legs and mid-rung coils included), then the trailing run",

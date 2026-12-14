@@ -62,7 +62,8 @@ const (
 	ruleFn             = "logix/fn"              // a function contact that is not a compare
 	ruleOperand        = "logix/operand"         // a compare operand that is an expression
 	ruleCoilEdge       = "logix/coil-edge"       // ( P X ) / ( N X )
-	ruleCoilPosition   = "logix/coil-position"   // a coil mid-rung or in a leg
+	ruleCoilPosition   = "logix/coil-position"   // a mid-rung coil the writer cannot place
+	ruleRail           = "logix/rail"            // a rung, or a leg at the right rail, that ends in an input instruction
 	ruleVerbatimRung   = "logix/verbatim-rung"   // a rung kept as Logix text (@logix verbatim); ld.VerbatimRule
 	ruleMember         = "logix/member"          // an accessor into a type with no Logix shape
 	ruleST             = "logix/st"              // an ST statement or function with no Logix form
@@ -91,7 +92,7 @@ var Rules = []struct{ ID, Description string }{
 	{RestartRule, "a warning: a memory member nautilus starts from its initial value on every restart keeps its value across a power cycle on Logix, as every Logix tag does"},
 	{DownloadsNoAgentRule, "a warning: target.logix.downloads is allowed but target.logix.agent is not set, so a download confirmed by flags goes to whichever logixd --agent or NAUTILUS_LOGIXD_URL names"},
 	{DownloadsNoSerialRule, "a warning: target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at the path takes the download"},
-	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores"},
+	{ruleName, "tag names: at most 40 characters, no consecutive or trailing underscores; a generated storage bit is never shared by two instructions"},
 	{ruleFB, "TP, CTD, CTUD and R_TRIG/F_TRIG instances are not in the v1 subset; user blocks are, as AOIs"},
 	{ruleMessage, "a READ or WRITE is an MSG on a ladder rung: ID a channel of type cip, VAR_1 a constant tag path, RD_1 / SD_1 a tag, one call per instance"},
 	{ruleGlobalInstance, "a global READ/WRITE instance: a message is a tag of the program that sends it"},
@@ -105,7 +106,8 @@ var Rules = []struct{ ID, Description string }{
 	{ruleFn, "function contacts are the compares GT GE LT LE EQ NE, and FIRST_SCAN() (S:FS)"},
 	{ruleOperand, "a compare operand must be a reference, a literal, or an expression Logix can spell (CMP)"},
 	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) must be its rung's only coil"},
-	{ruleCoilPosition, "a coil mid-rung or in a branch leg (it passes its power on) is not written for Logix yet"},
+	{ruleCoilPosition, "a coil mid-rung or in a branch leg is written in place (OTE, OTL, OTU, OSR, OSF), but not ahead of an Add-On Instruction call, nor on a tag a helper rung the writer adds (an edge contact's one-shot, a reset, an output copy) names"},
+	{ruleRail, "a rung, and every leg of a branch at its right end, ends in an output instruction (a coil, a block, an assignment): Logix does not build a rung with a contact or a compare at the right rail"},
 	{ruleProgramTag, "a routine of one Logix program names only that program's tags and the controller's (a tag's logix: { program: P }); a program's tag is not declared twice"},
 	{ruleMember, "member access is only into timer, counter and user-block instances and declared STRUCT types"},
 	{ruleST, "ST: RETURN, CONTINUE, MIN/MAX/LIMIT/SEL/MUX, ATAN2 and user calls have no Logix form; strings only as CONCAT, DINT_TO_STRING, STRING_TO_DINT/INT/REAL as the whole right-hand side, LEN and compares (#1842)"},

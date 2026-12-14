@@ -107,6 +107,7 @@ logix/pragma
 logix/preset
 logix/program-tag
 logix/programs
+logix/rail
 logix/reset
 logix/restart
 logix/st
