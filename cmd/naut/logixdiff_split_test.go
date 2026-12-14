@@ -320,8 +320,11 @@ func TestLogixSplitProgramFBDLeavesAOIsUnjudged(t *testing.T) {
 		return strings.Replace(s, "<Tags>", aoi, 1)
 	})
 	out, code := diffAll(t, proj, up)
-	if code != 3 || !strings.Contains(out, "REFUSED         aoi Unused") || !strings.Contains(out, "FBD routine Line/Logic renders as its program only") {
-		t.Errorf("exit %d, want the AOI REFUSED for the FBD routine's render:\n%s", code, out)
+	// The FBD routine's declarations render with the whole-project export now
+	// (writer.WriteSkeleton); no routine uses the AOI, so the writer would
+	// not send it: NOT-CARRIED, not the old "FBD renders as its program only".
+	if code != 3 || !strings.Contains(out, "NOT-CARRIED     aoi Unused") || strings.Contains(out, "renders as its program only") {
+		t.Errorf("exit %d, want the unused AOI NOT-CARRIED:\n%s", code, out)
 	}
 }
 
@@ -382,7 +385,7 @@ func TestLogixSplitProgramFBDTagsComeFromTheProject(t *testing.T) {
 // one the ladder render does not declare and the FBD piece names only as
 // context: REFUSED with the FBD routine's cause, never CHANGED. A
 // controller tag the ladder routine names (Lamp) is still judged.
-func TestLogixSplitProgramFBDOnlyControllerTagIsRefused(t *testing.T) {
+func TestLogixSplitProgramFBDOnlyControllerTagIsDeclared(t *testing.T) {
 	up := splitUpload(t)
 	proj := importOf(t, up)
 	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
@@ -392,8 +395,10 @@ func TestLogixSplitProgramFBDOnlyControllerTagIsRefused(t *testing.T) {
 		return strings.Replace(s, "all-tags: true", "all-tags: false", 1)
 	})
 	out, _ := diffAll(t, proj, up)
-	if !strings.Contains(out, "REFUSED         tag Flag") || !strings.Contains(out, "FBD routine Line/Logic renders as its program only") {
-		t.Errorf("want tag Flag REFUSED with the FBD cause:\n%s", out)
+	// The FBD routine's declarations (VAR_EXTERNAL Flag) render through the
+	// whole-project export: the tag is declared and compared.
+	if !strings.Contains(out, "SAME            tag Flag") {
+		t.Errorf("want tag Flag SAME from the FBD declarations piece:\n%s", out)
 	}
 	if !strings.Contains(out, "SAME            tag Lamp") {
 		t.Errorf("want tag Lamp judged SAME:\n%s", out)

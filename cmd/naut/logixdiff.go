@@ -291,7 +291,7 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *d
 		// the caller keeps the types REFUSED.
 		if decl, ok := fbdDeclarations(p.source); ok {
 			if d, dwhy := one(writer.WriteSkeleton("decls.st", decl, wopts)); dwhy == "" {
-				pieces = append(pieces, diff.Piece{XML: d, Part: diff.PartDecls})
+				pieces = append(pieces, diff.Piece{XML: d, Part: diff.PartDecls, FBDDecls: true})
 			}
 		}
 		return pieces, ""
@@ -460,11 +460,58 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 	if fbdCause != "" {
 		cause = strings.TrimPrefix(cause+"; "+fbdCause, "; ")
 	}
+	opts.NotCarried = logixNotCarriedUDTs(opts.NotCarried, renders)
 	rep, err := diff.CompareRenders(upRaw, renders, opts)
 	if err == nil && !anyRefused(rep) {
 		cause = "" // what was not rendered left nothing out
 	}
 	return rep, cause, err
+}
+
+// logixNotCarriedUDTs adds to a NotCarried rule: a data type the upload has
+// and the render lacks is NOT-CARRIED when nothing rendered names it (no
+// tag, Add-On Instruction parameter or local, or rendered type's member),
+// since the writer sends a type only when something it sends uses it. A
+// type something rendered does name stays compared (CHANGED if missing).
+func logixNotCarriedUDTs(prev func(kind, name string) string, renders []diff.Piece) func(kind, name string) string {
+	used := map[string]bool{}
+	use := func(ty string) { used[strings.ToLower(ty)] = true }
+	tags := func(ts []*l5x.Tag) {
+		for _, t := range ts {
+			use(t.DataType)
+		}
+	}
+	for _, r := range renders {
+		f, err := l5x.Parse(r.XML)
+		if err != nil || f.Controller == nil {
+			return prev // cannot tell what is named: say nothing new
+		}
+		c := f.Controller
+		tags(c.Tags)
+		for _, p := range c.Programs {
+			tags(p.Tags)
+		}
+		for _, d := range c.DataTypes {
+			for _, m := range d.Members {
+				use(m.DataType)
+			}
+		}
+		for _, a := range c.AOIs {
+			for _, p := range a.Parameters {
+				use(p.DataType)
+			}
+			tags(a.LocalTags)
+		}
+	}
+	return func(kind, name string) string {
+		if kind == "udt" && !used[strings.ToLower(name)] {
+			return "the writer sends a data type only when something it sends uses it; nothing in what it would send names this one"
+		}
+		if prev != nil {
+			return prev(kind, name)
+		}
+		return ""
+	}
 }
 
 func hasDecls(pieces []diff.Piece) bool {

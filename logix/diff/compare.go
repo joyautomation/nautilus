@@ -111,7 +111,69 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 			o.disagree[k] = true
 		}
 	}
-	return compare(uf, pf, o, ur, pr), nil
+	rep := compare(uf, pf, o, ur, pr)
+	refuseFBDDecls(rep, files, renders, parts)
+	return rep, nil
+}
+
+const fbdDeclsCause = "an FBD routine write sends no AOI definition or controller-tag data (the controller keeps its own); a whole-project write WOULD differ: "
+
+// refuseFBDDecls turns a CHANGED item that only an FBD declarations piece
+// speaks for into REFUSED by line, with both halves of the reason. Items
+// another piece also carries (a ladder or ST routine uses the same Add-On
+// Instruction, or declares the tag) stay as they are.
+func refuseFBDDecls(rep *Report, files []*l5x.File, pieces []Piece, parts []string) {
+	fa, ft := map[string]bool{}, map[string]bool{}
+	oa, ot := map[string]bool{}, map[string]bool{}
+	for i, f := range files {
+		if f == nil || f.Controller == nil {
+			continue
+		}
+		stub := parts[i] == PartProgram || parts[i] == PartRoutine || parts[i] == PartSchedule
+		a, t := oa, ot
+		if pieces[i].FBDDecls {
+			a, t = fa, ft
+		}
+		for _, x := range f.Controller.AOIs {
+			a[fold(x.Name)] = true
+		}
+		if !stub {
+			for _, x := range f.Controller.Tags {
+				t[fold(x.Name)] = true
+			}
+		}
+	}
+	aoiOf := func(it Item) string {
+		n := fold(it.Name)
+		switch {
+		case it.Kind == "aoi":
+			return n
+		case it.Kind == "aoi-param":
+			n, _, _ = strings.Cut(n, ".")
+			return n
+		case (it.Kind == "routine" || it.Kind == "tag") && strings.HasPrefix(n, "aoi:"):
+			n = n[len("aoi:"):]
+			if j := strings.IndexAny(n, "./"); j >= 0 {
+				n = n[:j]
+			}
+			return n
+		}
+		return ""
+	}
+	for i, it := range rep.Items {
+		if it.Verdict != Changed {
+			continue
+		}
+		if a := aoiOf(it); a != "" {
+			if !fa[a] || oa[a] {
+				continue
+			}
+		} else if it.Kind != "tag" || !ft[fold(it.Name)] || ot[fold(it.Name)] {
+			continue
+		}
+		rep.Items[i].Verdict = Refused
+		rep.Items[i].Details = []string{fbdDeclsCause + strings.Join(it.Details, "; ")}
+	}
 }
 
 // Piece is one document the writer rendered, and which part of the project
@@ -121,6 +183,11 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 type Piece struct {
 	XML  []byte
 	Part string
+	// FBDDecls marks a PartDecls piece rendered from an FBD routine's
+	// declarations alone. An FBD routine write sends no Add-On Instruction
+	// definition and no controller-tag data (the controller keeps its own),
+	// so a difference only this piece shows is REFUSED, never CHANGED.
+	FBDDecls bool
 }
 
 const (
