@@ -26,6 +26,8 @@ type rungCtx struct {
 	// legHead is set while lowering the legs of a branch that takes power
 	// from the rail: an edge at such a leg's head inlines as ONS.
 	legHead bool
+	// limitLeft: the LIMITs the header names that no fold has used yet.
+	limitLeft limitBudget
 }
 
 func (lw *lowered) rung(r ld.Rung, notes string) {

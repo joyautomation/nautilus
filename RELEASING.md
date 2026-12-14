@@ -311,20 +311,6 @@ controller needs `target.logix.writes`. Before its tag:
 
 After that release, remove this paragraph.
 
-#1913: the first release where a LIMIT writes back as LIMIT only where the
-import named it. Before its tag:
-
-- [ ] **The release notes' "Upgrading" section carries this line:**
-  - **Re-import a Logix project that has a LIMIT with a variable or
-    reversed bound** (#1913). The import now notes each LIMIT it lowered
-    in the rung's header (`(* @logix LIMIT ... *)`), and the Logix writer
-    folds the compares back to `LIMIT` only where the header names them.
-    A project imported with an older release has no note, so its LIMIT
-    rungs are written as the compares they are: the same behaviour, but
-    the controller's ladder changes. Re-import, or add the note by hand.
-
-After that release, remove this paragraph.
-
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

@@ -32,6 +32,8 @@ type routine struct {
 	// limits: the LIMITs the rung being lowered turned into compares, as
 	// (shape, low, test, high); the rung's header names them (pragma.LimitMarker).
 	limits [][4]string
+	// enableLimits: the LIMITs of an enable helper's condition, by the call rung they land on.
+	enableLimits map[int][][4]string
 	// realExpr: the CPT being lowered computes in REAL (#782).
 	realExpr bool
 	im       *importer
@@ -469,8 +471,14 @@ func (rt *routine) prepass() {
 						}
 					}
 					if uses {
+						rt.limits = nil
 						if cond, err := rt.series([][]l5x.Term{terms[:n-1]}, false, true); err == nil {
 							rt.enable[i+1] = cond
+							// a LIMIT in the helper's condition is named on the call's rung
+							if rt.enableLimits == nil {
+								rt.enableLimits = map[int][][4]string{}
+							}
+							rt.enableLimits[i+1] = rt.limits
 							if rt.enableTerms == nil {
 								rt.enableTerms = map[int][]l5x.Term{}
 							}
@@ -624,7 +632,7 @@ func (rt *routine) boolCond(terms []l5x.Term) (string, bool) {
 // lower emits the nautilus rung(s) for pr, or skips it with a reason.
 func (rt *routine) lower(i int, pr *parsed) {
 	rt.curName = fmt.Sprintf("r%d", pr.rg.Number)
-	rt.limits = nil
+	rt.limits = rt.enableLimits[i]
 	rt.elems, rt.instrIdx = map[string]elemSrc{}, map[*l5x.Instr]int{}
 	// The en_ helper rung's conditions ran ahead of this rung.
 	en := termInstrs(rt.enableTerms[i])

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/pragma"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
 
@@ -168,7 +169,7 @@ func TestProgramLimitVersusAuthoredCompares(t *testing.T) {
 // bounds changed in the .ld stay two compares, and a pair the header does
 // not name (hand-written, or from an upload's GEQ/LEQ) never folds.
 func TestLimitHeaderNamesWhatFolds(t *testing.T) {
-	p := mustImport(t, miniL5X([]string{"n:DINT", "b:BOOL"}, "LIMIT(1,n,3000)OTE(b);"))
+	p := mustImport(t, miniL5X([]string{"n:DINT", "m:DINT", "b:BOOL"}, "LIMIT(1,n,3000)OTE(b);"))
 	src := string(p.Files["Main.ld"])
 	if !strings.Contains(src, "@logix LIMIT") || !strings.Contains(src, "GE(n, 1) LE(n, 3000)") {
 		t.Fatalf("the import does not name its LIMIT:\n%s", src)
@@ -176,7 +177,7 @@ func TestLimitHeaderNamesWhatFolds(t *testing.T) {
 	for name, mut := range map[string]string{
 		"bound edited":   strings.Replace(src, "LE(n, 3000)", "LE(n, 2999)", 1),
 		"header removed": strings.Replace(src, "(* @logix LIMIT", "(* LIMIT", 1),
-		"other operand":  strings.Replace(src, "GE(n, 1) LE(n, 3000)", "GE(b, 1) LE(b, 3000)", 1),
+		"other operand":  strings.Replace(src, "GE(n, 1) LE(n, 3000)", "GE(m, 1) LE(m, 3000)", 1),
 	} {
 		out, _, err := writer.Write(mut, writer.Options{Controller: "Mini", Libs: libsOf(p)})
 		if err != nil {
@@ -212,6 +213,75 @@ func TestLimitNoteNeverReachesTheControllerComment(t *testing.T) {
 					t.Errorf("rung %d comment %q, want %q", i, rg.Comment, want)
 				}
 			}
+		}
+	}
+}
+
+// A LIMIT and an authored pair with the same operands in one rung: one
+// folds, the other stays two compares (the header lists the LIMIT once).
+func TestLimitBesideAuthoredPairSameRung(t *testing.T) {
+	p := mustImport(t, miniL5X([]string{"n:DINT", "a:BOOL", "b:BOOL"}, "LIMIT(1,n,10)GEQ(n,1)LEQ(n,10)OTE(a);"))
+	got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine")
+	if want := "LIMIT(1,n,10)GE(n,1)LE(n,10)OTE(a);"; len(got) != 1 || got[0] != want {
+		t.Errorf("written back %v, want %s", got, want)
+	}
+}
+
+// A hand-written marker over reversed literal bounds does not fold: the
+// pair is no LIMIT unless low <= high.
+func TestLimitMarkerOverReversedBoundsDoesNotFold(t *testing.T) {
+	src := "PROGRAM Main\nVAR_EXTERNAL\n  n : DINT;\n  b : BOOL;\nEND_VAR\nLD\n  RUNG r0 (* @logix LIMIT " +
+		pragma.LimitSig("pair", "5", "n", "2") + " *)\n    GE(n, 5) LE(n, 2) ( b )\nEND_LD\nEND_PROGRAM\n"
+	out, _, err := writer.Write(src, writer.Options{Controller: "Mini"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, _ := l5x.Parse(out)
+	for _, r := range rungTexts(back, "Main", "MainRoutine") {
+		if strings.Contains(r, "LIMIT(") {
+			t.Errorf("reversed bounds folded: %s", r)
+		}
+	}
+}
+
+// A LIMIT ahead of an Add-On Instruction call sits on the writer's enable
+// helper rung; the second import must still name it, so the second export
+// is the LIMIT again (review of #1913).
+func TestLimitAheadOfAOICallSurvivesTwoRoundTrips(t *testing.T) {
+	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	for name, cond := range map[string]string{
+		"pair":   "GE(m, 1) LE(m, 10)",
+		"branch": "[ LE(lo, hi) GE(m, lo) LE(m, hi) | GT(lo, hi) GE(m, lo) | GT(lo, hi) LE(m, hi) ]",
+	} {
+		sig, tail := pragma.LimitSig("pair", "1", "m", "10"), "LIMIT(1,m,10)"
+		if name == "branch" {
+			sig, tail = pragma.LimitSig("branch", "lo", "m", "hi"), "LIMIT(lo,m,hi)"
+		}
+		src := "PROGRAM P\nVAR_EXTERNAL\n  L : REAL; Y : BOOL; m : DINT; lo : DINT; hi : DINT;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r (* @logix LIMIT " + sig + " *)\n    " + cond + " g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
+		doc, diags, err := writer.Write(src, writer.Options{Libs: []string{ldLib}})
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("%s: %v %v", name, err, diags)
+		}
+		first, _ := l5x.Parse(doc)
+		one := strings.Join(rungTexts(first, "P", "MainRoutine"), " ")
+		p := mustImport(t, doc)
+		two := strings.Join(rungTexts(writeBackL5X(t, p), "P", "MainRoutine"), " ")
+		if !strings.Contains(one, tail) || !strings.Contains(two, tail) {
+			t.Errorf("%s: LIMIT lost\n first  %s\n second %s", name, one, two)
+		}
+	}
+}
+
+// The round-trip comparator accepts a named LIMIT as the one instruction.
+func TestRoundTripComparatorKnowsLimit(t *testing.T) {
+	for _, rung := range []string{
+		"RUNG r (* @logix LIMIT " + pragma.LimitSig("pair", "1", "n", "10") + " *)\n    GE(n, 1) LE(n, 10) ( b )",
+		"RUNG r (* @logix LIMIT " + pragma.LimitSig("branch", "lo", "n", "hi") + " *)\n    [ LE(lo, hi) GE(n, lo) LE(n, hi) | GT(lo, hi) GE(n, lo) | GT(lo, hi) LE(n, hi) ] ( b )",
+	} {
+		src := "PROGRAM Main\nVAR_EXTERNAL\n  n : DINT;\n  lo : DINT;\n  hi : DINT;\n  b : BOOL;\nEND_VAR\nLD\n  " + rung + "\nEND_LD\nEND_PROGRAM\n"
+		_, problems, err := writer.RoundTrip(src, writer.Options{Controller: "Mini"})
+		if err != nil || len(problems) > 0 {
+			t.Errorf("%s: %v %v", rung, err, problems)
 		}
 	}
 }

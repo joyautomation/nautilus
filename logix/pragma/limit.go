@@ -24,24 +24,24 @@ import (
 // lowered, "" for none. Each entry is (shape, low, test, high), the shape
 // "pair" (GE LE) or "branch" (the three legs), the operands as written in
 // the lowered compares. The shape is part of the hash: the pair also sits
-// inside the branch's first leg, and must not fold there.
-func LimitMarker(triples [][4]string) string {
-	if len(triples) == 0 {
+// inside the branch's first leg, and must not fold there. A hash is listed
+// once per LIMIT, so a LIMIT and an authored pair with the same operands in
+// one rung fold once.
+func LimitMarker(entries [][4]string) string {
+	if len(entries) == 0 {
 		return ""
 	}
-	seen := map[string]bool{}
-	var hs []string
-	for _, t := range triples {
-		h := LimitSig(t[0], t[1], t[2], t[3])
-		if !seen[h] {
-			seen[h] = true
-			hs = append(hs, h)
-		}
+	hs := make([]string, len(entries))
+	for i, t := range entries {
+		hs[i] = LimitSig(t[0], t[1], t[2], t[3])
 	}
-	return "@logix LIMIT " + strings.Join(hs, " ")
+	return markerWord + " " + strings.Join(hs, " ")
 }
 
-// LimitSig is the hash of one lowered LIMIT, blind to spacing and case.
+const markerWord = "@logix LIMIT"
+
+// LimitSig is the hash of one lowered LIMIT, blind to spacing and case:
+// eight lower-case hex digits.
 func LimitSig(shape, low, test, high string) string {
 	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
 	h := fnv.New32a()
@@ -49,33 +49,47 @@ func LimitSig(shape, low, test, high string) string {
 	return fmt.Sprintf("%08x", h.Sum32())
 }
 
-// LimitSet reads the LIMIT hashes a rung header comment names.
-func LimitSet(comment string) map[string]bool {
-	i := strings.Index(comment, "@logix LIMIT")
-	if i < 0 {
-		return nil
+func isHash(s string) bool {
+	if len(s) != 8 {
+		return false
 	}
-	set := map[string]bool{}
-	for _, f := range strings.Fields(comment[i+len("@logix LIMIT"):]) {
-		if len(f) != 8 {
-			break
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
 		}
-		set[f] = true
 	}
-	return set
+	return true
+}
+
+// marker finds the LIMIT marker in a header comment: where it starts, the
+// hashes it lists, and the words after them.
+func marker(comment string) (at int, hashes []string, rest []string, ok bool) {
+	at = strings.Index(comment, markerWord)
+	if at < 0 {
+		return 0, nil, nil, false
+	}
+	words := strings.Fields(comment[at+len(markerWord):])
+	for len(words) > 0 && isHash(words[0]) {
+		hashes = append(hashes, words[0])
+		words = words[1:]
+	}
+	return at, hashes, words, true
+}
+
+// LimitHashes reads the LIMIT hashes a rung header comment lists, one per
+// LIMIT, repeats kept.
+func LimitHashes(comment string) []string {
+	_, hs, _, _ := marker(comment)
+	return hs
 }
 
 // StripLimit is a header comment without its LIMIT marker: the marker
 // is a note to the writer, not rung documentation, so it never reaches the
-// controller.
+// controller. Words a person put after it stay.
 func StripLimit(comment string) string {
-	i := strings.Index(comment, "@logix LIMIT")
-	if i < 0 {
+	at, _, rest, ok := marker(comment)
+	if !ok {
 		return comment
 	}
-	rest := strings.Fields(comment[i+len("@logix LIMIT"):])
-	for len(rest) > 0 && len(rest[0]) == 8 {
-		rest = rest[1:]
-	}
-	return strings.TrimSpace(strings.TrimSpace(comment[:i]) + " " + strings.Join(rest, " "))
+	return strings.TrimSpace(strings.TrimSpace(comment[:at]) + " " + strings.Join(rest, " "))
 }
