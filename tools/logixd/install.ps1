@@ -306,7 +306,10 @@ if ($Listen -eq '127.0.0.1') {
 # ---------------------------------------------------------------- 6. verify
 Write-Host "`n6. Verify"
 Start-ScheduledTask -TaskName $TaskName
-$health = "http://127.0.0.1:$Port/v1/health"
+# Probe the address logixd actually listens on. A specific -Listen address
+# does not answer on loopback; 0.0.0.0 (all interfaces) does.
+$probeHost = if ($Listen -eq '0.0.0.0') { '127.0.0.1' } else { $Listen }
+$health = "http://${probeHost}:$Port/v1/health"
 $up = $false
 foreach ($i in 1..20) {
     Start-Sleep -Seconds 2
@@ -323,7 +326,7 @@ if (-not $up) {
 Ok "logixd is answering on port $Port"
 
 try {
-    $probe = Invoke-RestMethod "http://127.0.0.1:$Port/v1/probe" `
+    $probe = Invoke-RestMethod "http://${probeHost}:$Port/v1/probe" `
                 -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec 120
     foreach ($g in $probe.data.gates) {
         if ($g.ok) { Ok "$($g.name) -- $($g.detail)" } else { Warn "$($g.name) -- $($g.detail)" }
