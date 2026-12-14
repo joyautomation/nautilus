@@ -610,3 +610,38 @@ func TestLogixSplitProgramSharedTimer(t *testing.T) {
 		t.Errorf("the file should say why (shared-instance):\n%s", b)
 	}
 }
+
+// A controller tag the FBD routine declares, whose project value differs
+// from the upload's, is REFUSED by line (an FBD routine write sends no
+// controller-tag data; a whole-project write would differ), never CHANGED
+// and never SAME.
+func TestLogixSplitProgramFBDDeclaredTagDifferenceIsRefused(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
+		return strings.Replace(s, "all-tags: true", "all-tags: false", 1)
+	})
+	tf := filepath.Join(proj, "tags", "logix.yaml")
+	b, _ := os.ReadFile(tf)
+	var out string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, "name: Flag") {
+			if strings.Contains(line, "init: false") {
+				line = strings.Replace(line, "init: false", "init: true", 1)
+			} else {
+				line = strings.Replace(line, "init: true", "init: false", 1)
+			}
+		}
+		out += line + "\n"
+	}
+	if out == string(b)+"\n" || !strings.Contains(string(b), "name: Flag") {
+		t.Fatalf("no Flag init to flip in:\n%s", b)
+	}
+	if err := os.WriteFile(tf, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := diffAll(t, proj, up)
+	if !strings.Contains(got, "REFUSED         tag Flag") || !strings.Contains(got, "WOULD differ") || strings.Contains(got, "CHANGED         tag Flag") || strings.Contains(got, "SAME            tag Flag") {
+		t.Errorf("want tag Flag REFUSED with the FBD write cause:\n%s", got)
+	}
+}
