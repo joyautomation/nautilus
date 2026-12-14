@@ -855,6 +855,25 @@ Before anything is sent, a download is also refused when:
   `target.logix.hardware` does not list it (pass `--remove-modules` when
   you mean it). Every module is named in the plan: its outputs go to the
   Program-mode state its configuration gives;
+- it would replace the configuration of an I/O module the controller has
+  with the project's (pass `--change-modules` when you mean it). The plan
+  says "CHANGED by the download" and names what changes, controller →
+  project: a ConfigTag member (an input filter, the outputs' Program or
+  Fault mode states), a connection's RPI, the keying. The comparison is
+  `naut logix diff`'s, against the module the writer sends: a hand-made
+  CompactLogix 5370 L1 project sends its embedded `Discrete_IO` at Logix
+  Designer's defaults, so a controller configured otherwise is a change.
+  The comparison leaves out a module's `DataExchangeId` and its input and
+  output data (its I/O image, which moves every scan). The download never
+  sends the project's I/O image: it keeps the controller's, as it keeps
+  tag values, `--reset-values` or not, and the plan says how many it keeps
+  ("module I/O data: N kept from the controller"). A module the plan
+  adds gets the writer's. For a module the controller has too, an I/O tag
+  whose data can't be kept (another data type or revision, or the
+  controller exports no data, or no Decorated data, for it) is named on
+  its own line, "module I/O data NOT kept", with why, and the download is
+  refused unless `--change-modules`. The controller's own Local module isn't compared, and an FBD
+  download, built on the controller's own project, never changes a module;
 - the project lacks the controller's embedded `Discrete_IO` module (a
   CompactLogix 5370 L1). Logix Designer can't remove an embedded module:
   it adds the module back at its default configuration, over the
@@ -1319,7 +1338,8 @@ EtherNet/IP, separately from the deploy. If nothing answers at
 
 The server answers these commands on `POST /api/logix/deploy`:
 `{"mode": "online" | "plan" | "download", "source", "baseHash",
-"programMode", "resetValues", "removeModules", "confirm", "plan"}`. A
+"programMode", "resetValues", "removeModules", "changeModules", "confirm",
+"plan"}`. A
 `plan` answers with a `done` event carrying the `plan` (its `token`,
 the controller, the mode, the modules, `refused`), its `lines` and the
 name to `confirm`, and sends nothing. A `download` must carry `confirm`

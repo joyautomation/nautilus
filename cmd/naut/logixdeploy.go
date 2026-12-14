@@ -74,7 +74,10 @@ through logixd, and then — on request — puts it on the controller:
                Refused before anything is sent: a controller holding
                another project (name) or another processor, a download
                that would remove an I/O module the project does not list
-               (unless --remove-modules), a project that lacks the
+               (unless --remove-modules), a download that would replace
+               the configuration (ConfigTag, RPI, connections) of an I/O
+               module the controller has with the project's (unless
+               --change-modules), a project that lacks the
                controller's embedded Discrete_IO module (Logix Designer
                adds it back at its defaults; --remove-modules does not
                cover it), a controller that stays in Run
@@ -116,7 +119,8 @@ or $NAUTILUS_LOGIXD_URL at another logixd (nothing sent).
 
 Flags:
   --online, --download, --yes, --confirm, --plan, --program-mode,
-  --reset-values, --remove-modules, --run-after   as above
+  --reset-values, --remove-modules, --change-modules, --run-after
+                as above
   --comm-path   FactoryTalk Linx path to the controller (default: the
                 manifest's target.logix.comm-path)
   --agent       logixd URL (default: $NAUTILUS_LOGIXD_URL, then the
@@ -331,6 +335,7 @@ func runLogixDeploy(args []string) (code int) {
 	programMode := fs.Bool("program-mode", false, "put the controller in Program mode before a download")
 	resetValues := fs.Bool("reset-values", false, "a download starts every tag at the project's value instead of keeping the controller's")
 	removeModules := fs.Bool("remove-modules", false, "let a download remove I/O modules the project does not list")
+	changeModules := fs.Bool("change-modules", false, "let a download replace the configuration of I/O modules the controller has with the project's")
 	runAfter := fs.Bool("run-after", false, "put the controller back in Run once the download is verified (only if it was in Run)")
 	commPath := fs.String("comm-path", "", "FactoryTalk Linx path to the controller")
 	keep := fs.String("keep", "", "directory to keep artifacts in")
@@ -372,7 +377,7 @@ func runLogixDeploy(args []string) (code int) {
 		rec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
 		rec.setTarget(p.target.Controller)
 		rec.set(map[string]any{"commPath": p.target.CommPath, "confirm": *confirm, "plan": *planToken,
-			"options": map[string]any{"programMode": *programMode, "resetValues": *resetValues, "removeModules": *removeModules, "runAfter": *runAfter}})
+			"options": map[string]any{"programMode": *programMode, "resetValues": *resetValues, "removeModules": *removeModules, "changeModules": *changeModules, "runAfter": *runAfter}})
 	}
 	refuse := func(code int, format string, a ...any) int {
 		msg := fmt.Sprintf(format, a...)
@@ -453,7 +458,7 @@ func runLogixDeploy(args []string) (code int) {
 	}
 	opts := deploy.Options{
 		Client: logixd.New(*agent, *token), Target: p.target, Mode: mode, ProgramMode: *programMode, ResetValues: *resetValues,
-		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, RunAfter: *runAfter,
+		Confirm: *confirm, Plan: *planToken, RemoveModules: *removeModules, ChangeModules: *changeModules, RunAfter: *runAfter,
 		ByFlags:      flagDownloads(*download, p.downloads),
 		Writes:       writesOf(p.writes),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
@@ -680,6 +685,9 @@ func downloadRefusal(commPath string, p *deploy.DownloadPlan, programMode, allow
 	}
 	if p.RemoveModules {
 		cmd += " --remove-modules"
+	}
+	if p.ChangeModules {
+		cmd += " --change-modules"
 	}
 	if p.RunAfter {
 		cmd += " --run-after"

@@ -479,7 +479,8 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 	if l := ctrl.child("Modules"); l != nil {
 		for _, m := range l.kids {
 			if m.name == "Module" {
-				put("module", m.attr("Name"), m)
+				// Its I/O data is scan state, never compared (moduleconfig.go).
+				put("module", m.attr("Name"), scanStateMasked(m, false))
 			}
 		}
 	}

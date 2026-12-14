@@ -266,6 +266,33 @@ initializer. Before its tag:
 
 After that release, remove this paragraph.
 
+#1893: the first release whose Logix download plan compares the modules'
+configuration. Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **A Logix download that would change a module's configuration is
+    refused unless you pass `--change-modules`** (#1893). The plan now
+    names every I/O module whose configuration (ConfigTag, RPI,
+    connections) the download would replace with the project's. That
+    covers a hand-made CompactLogix 5370 L1 project, sent at the
+    embedded `Discrete_IO` module's defaults, going to a controller whose
+    `Discrete_IO` is configured otherwise. Such a download went through
+    before. Put the controller's configuration in `target.logix.hardware`
+    (re-run `naut logix import` on a full export), or pass
+    `--change-modules` when the project's configuration is the one you
+    mean.
+  - **Download plans made before the upgrade no longer match** (#1893).
+    The token now covers each module's configuration and the new flag:
+    make the plan again (`naut logix deploy --download` without `--yes`,
+    or Download Project… in the editor) and confirm that one.
+  - **A module's I/O data is the controller's** (#1893). `naut logix
+    diff` no longer compares a module's input and output data (a running
+    controller's live I/O used to make its modules read CHANGED), and a
+    download keeps the controller's I/O image instead of sending the one
+    a hardware file was exported with, `--reset-values` or not.
+
+After that release, remove this paragraph.
+
 ## Guard rails
 
 The extension's channel logic lives in two scripts that every workflow

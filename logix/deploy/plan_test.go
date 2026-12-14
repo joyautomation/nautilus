@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -801,5 +803,467 @@ func TestDownloadRefusesResettingTheEmbeddedModule(t *testing.T) {
 	rep, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: BuildOnly})
 	if err != nil || rep.Plan == nil || len(rep.Plan.Reset) != 0 || len(rep.Plan.Removed) != 0 || rep.Plan.Refused != "" {
 		t.Errorf("the L16ER's own project: err = %v, plan = %+v", err, rep.Plan)
+	}
+}
+
+// l16Upload is a 1769-L16ER-BB1B controller's upload: its Local module
+// and its embedded Discrete_IO module as the lab exported them (at their
+// defaults), the Discrete_IO changed by edit.
+func l16Upload(t *testing.T, edit func(module string) string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "writer", "testdata", "local", "1769-L16ER-BB1B.L5X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := func(doc, name string) (int, int) {
+		i := strings.Index(doc, `<Module Name="`+name+`"`)
+		j := strings.Index(doc[i:], "</Module>")
+		if i < 0 || j < 0 {
+			t.Fatalf("no %s module", name)
+		}
+		return i, i + j + len("</Module>")
+	}
+	lab := string(b)
+	li, lj := module(lab, "Local")
+	run := string(running(t))
+	ri, rj := module(run, "Local")
+	run = run[:ri] + lab[li:lj] + run[rj:]
+	i := strings.Index(run, "</Modules>")
+	run = run[:i] + edit(embeddedIO(t)) + run[i:]
+	return []byte(strings.Replace(run, `ProcessorType="1756-L85E"`, `ProcessorType="1769-L16ER-BB1B"`, 1))
+}
+
+// edit replaces each old with its new in s, once each, and fails when one
+// is not there.
+func edit(t *testing.T, s string, oldNew ...string) string {
+	t.Helper()
+	for i := 0; i < len(oldNew); i += 2 {
+		if !strings.Contains(s, oldNew[i]) {
+			t.Fatalf("no %q to edit", oldNew[i])
+		}
+		s = strings.Replace(s, oldNew[i], oldNew[i+1], 1)
+	}
+	return s
+}
+
+// A download that replaces the configuration of a module the controller
+// has (#1893): a hand-made project for a 1769-L16ER-BB1B sends the
+// embedded Discrete_IO at its defaults (the writer's own), over a
+// controller whose Discrete_IO has its outputs on in Program mode, a
+// slower input filter and another RPI. The plan names the module and what
+// changes; the download is refused, nothing sent, unless --change-modules
+// says it is meant, and the flag is in the plan's token. A controller
+// whose Discrete_IO is at its defaults, or differs from them only in its
+// live input and output data, downloads as before.
+func TestDownloadRefusesChangingAModulesConfiguration(t *testing.T) {
+	src := keepSource(t)
+	tg := keepTarget(t)
+	tg.Processor = "1769-L16ER-BB1B"
+	custom := func(m string) string {
+		return edit(t, m,
+			`Name="Pt00FilterOffOn" DataType="INT" Radix="Decimal" Value="1000"`, `Name="Pt00FilterOffOn" DataType="INT" Radix="Decimal" Value="500"`,
+			`Name="ProgMode" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0000"`, `Name="ProgMode" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0011"`,
+			`RPI="20000"`, `RPI="10000"`)
+	}
+	build := func(t *testing.T, upload []byte, o Options) *DownloadPlan {
+		t.Helper()
+		f, c := newFakeAgent(t, upload)
+		f.mode = "Program"
+		o.Client, o.Target, o.Mode = c, tg, BuildOnly
+		rep, err := Run(context.Background(), src, o)
+		if err != nil || rep.Plan == nil {
+			t.Fatalf("build: err = %v", err)
+		}
+		return rep.Plan
+	}
+
+	t.Run("a custom configuration is refused, then goes with --change-modules", func(t *testing.T) {
+		upload := l16Upload(t, custom)
+		const what = "Discrete_IO (Embedded, slot 1): ConfigTag (Pt00FilterOffOn 500 → 1000; ProgMode 2#0000_0000_0000_0011 → 2#0000_0000_0000_0000); connection Data RPI 10000 → 20000"
+		p := build(t, upload, Options{})
+		lines := strings.Join(p.Lines(), "\n")
+		if len(p.Changed) != 1 || p.Changed[0] != what || len(p.Removed) != 0 || len(p.Reset) != 0 ||
+			!strings.Contains(p.Refused, "CHANGE the configuration of 1 I/O module(s)") || !strings.Contains(p.Refused, "--change-modules") ||
+			!strings.Contains(lines, "CHANGED by the download, its configuration replaced with the project's (controller → project): "+what) {
+			t.Fatalf("plan changed %q refused %q\n%s", p.Changed, p.Refused, lines)
+		}
+
+		f, c := newFakeAgent(t, upload)
+		f.mode = "Program"
+		_, err := Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: p.Token})
+		var ce *ModulesChangedError
+		if !errors.As(err, &ce) || !strings.Contains(err.Error(), what) {
+			t.Fatalf("download without --change-modules: err = %v (%T)", err, err)
+		}
+		if w := writes(f); len(w) != 0 {
+			t.Errorf("%v after the refusal", w)
+		}
+
+		meant := build(t, upload, Options{ChangeModules: true})
+		if meant.Refused != "" || len(meant.Changed) != 1 || !meant.ChangeModules || meant.Token == p.Token ||
+			!strings.Contains(strings.Join(meant.Lines(), "\n"), "CHANGED by the download") {
+			t.Fatalf("--change-modules: refused %q changed %q token %s (without it %s)", meant.Refused, meant.Changed, meant.Token, p.Token)
+		}
+		// The plan made without the flag does not confirm a download with it.
+		f, c = newFakeAgent(t, upload)
+		f.mode = "Program"
+		_, err = Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: p.Token, ChangeModules: true})
+		var pc *PlanChangedError
+		if !errors.As(err, &pc) {
+			t.Errorf("--change-modules on a plan made without it: err = %v (%T)", err, err)
+		}
+		f, c = newFakeAgent(t, upload)
+		f.mode = "Program"
+		if _, err = Run(context.Background(), src, Options{Client: c, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: meant.Token, ChangeModules: true}); err != nil {
+			t.Errorf("--change-modules on its own plan: err = %v", err)
+		}
+		if !slices.ContainsFunc(writes(f), func(c string) bool { return strings.HasSuffix(c, "/download") }) {
+			t.Errorf("--change-modules: no download (%v)", writes(f))
+		}
+	})
+
+	t.Run("the controller's configuration changed since the plan stales it", func(t *testing.T) {
+		p := build(t, l16Upload(t, custom), Options{ChangeModules: true})
+		again := build(t, l16Upload(t, func(m string) string { return edit(t, custom(m), `RPI="10000"`, `RPI="5000"`) }), Options{ChangeModules: true})
+		if again.Token == p.Token {
+			t.Errorf("the controller's RPI moved and the token stayed %s", p.Token)
+		}
+	})
+
+	defaults := build(t, l16Upload(t, func(m string) string { return m }), Options{})
+	for _, c := range []struct {
+		name string
+		edit func(string) string
+	}{
+		{"the defaults", func(m string) string { return m }},
+		{"the defaults, with live input and output data", func(m string) string {
+			return edit(t, m,
+				`<DataValueMember Name="Data" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0000"/>`, `<DataValueMember Name="Data" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0101"/>`,
+				`<![CDATA[[0]]]>`, `<![CDATA[[1]]]>`,
+				`<DataValueMember Name="Data" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0000"/>`, `<DataValueMember Name="Data" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0001"/>`)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := build(t, l16Upload(t, c.edit), Options{})
+			if len(p.Changed) != 0 || len(p.Unread) != 0 || p.Refused != "" {
+				t.Errorf("changed %q unread %q refused %q", p.Changed, p.Unread, p.Refused)
+			}
+			// I/O data moves every scan on a running controller: it never
+			// stales a plan.
+			if p.Token != defaults.Token {
+				t.Errorf("token %s, the defaults' %s", p.Token, defaults.Token)
+			}
+		})
+	}
+
+	t.Run("a controller's module without its ConfigTag is a change", func(t *testing.T) {
+		p := build(t, l16Upload(t, func(m string) string {
+			i, j := strings.Index(m, "<ConfigTag"), strings.Index(m, "</ConfigTag>")
+			return m[:i] + m[j+len("</ConfigTag>"):]
+		}), Options{})
+		if len(p.Changed) != 1 || !strings.Contains(p.Changed[0], "ConfigTag: only in the project") || p.Refused == "" {
+			t.Errorf("changed %q refused %q", p.Changed, p.Refused)
+		}
+	})
+}
+
+// Fail closed: a configuration that cannot be read, on either side, is
+// never "unchanged": the plan says so, and the download is refused,
+// --change-modules or not (that flag says a change shown is meant).
+func TestUnreadableModuleConfigurationIsRefused(t *testing.T) {
+	have := map[string]*l5x.Module{"discrete_io": {Name: "Discrete_IO", CatalogNumber: "Embedded", Ports: []l5x.ModulePort{{Address: "1", Upstream: true}}}}
+	good := l16Upload(t, func(m string) string { return m })
+	for _, c := range []struct {
+		name        string
+		before, gen []byte
+		side        string
+	}{
+		{"the controller's", []byte("not an L5X"), good, "the controller's configuration could not be read ("},
+		{"the project's", good, []byte("not an L5X"), "the project's configuration could not be read ("},
+		{"a module the upload's XML lacks", []byte(strings.Replace(string(good), `<Module Name="Discrete_IO"`, `<Module Name="Other"`, 1)), good, "the controller's configuration could not be read"},
+	} {
+		changed, unread := configChanges(planInput{beforeRaw: c.before, genRaw: c.gen}, have, []string{"discrete_io"})
+		if len(changed) != 0 || len(unread) != 1 || !strings.Contains(unread[0], "Discrete_IO (Embedded, slot 1): "+c.side) {
+			t.Errorf("%s: changed %q unread %q", c.name, changed, unread)
+		}
+	}
+	p := &DownloadPlan{Controller: "DemoLine", ProjectController: "DemoLine", Unread: []string{"Discrete_IO (Embedded, slot 1): the controller's configuration could not be read (x)"}}
+	for _, flag := range []bool{false, true} {
+		var ue *ModuleConfigUnreadError
+		if err := p.check(Options{ChangeModules: flag}); !errors.As(err, &ue) || !strings.Contains(err.Error(), "--change-modules or not") {
+			t.Errorf("--change-modules %v: check = %v", flag, err)
+		}
+	}
+	if lines := strings.Join(p.Lines(), "\n"); !strings.Contains(lines, "NOT READ, so it may be changed by the download: Discrete_IO") {
+		t.Errorf("the plan does not say it:\n%s", lines)
+	}
+}
+
+// A project whose target.logix.hardware carries the controller's own
+// modules (naut logix import of its export) sends them as they are, so
+// its plan changes none. A hardware file exported earlier, before the
+// controller's configuration moved, is a change the plan names (#1893).
+func TestDownloadComparesTheHardwareFilesModules(t *testing.T) {
+	src := keepSource(t)
+	custom := func(m string) string {
+		return edit(t, m, `Name="ProgMode" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0000"`, `Name="ProgMode" DataType="INT" Radix="Binary" Value="2#0000_0000_0000_0011"`, `RPI="20000"`, `RPI="10000"`)
+	}
+	controller := l16Upload(t, custom)
+	for _, c := range []struct {
+		name    string
+		export  []byte
+		changed string
+	}{
+		{"its own export", controller, ""},
+		{"a stale export", l16Upload(t, func(m string) string { return edit(t, custom(m), `RPI="10000"`, `RPI="40000"`) }),
+			"Discrete_IO (Embedded, slot 1): connection Data RPI 10000 → 40000"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hw, err := writer.ParseHardware("hardware.L5X", c.export)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tg := keepTarget(t)
+			tg.Processor, tg.Hardware = "1769-L16ER-BB1B", hw
+			f, cl := newFakeAgent(t, controller)
+			f.mode = "Program"
+			rep, err := Run(context.Background(), src, Options{Client: cl, Target: tg, Mode: BuildOnly})
+			if err != nil || rep.Plan == nil {
+				t.Fatalf("build: err = %v", err)
+			}
+			p := rep.Plan
+			if got := strings.Join(p.Changed, " | "); got != c.changed || len(p.Unread) != 0 || len(p.Removed) != 0 || len(p.Reset) != 0 || (p.Refused == "") != (c.changed == "") {
+				t.Errorf("changed %q (want %q) unread %q removed %q reset %q refused %q", got, c.changed, p.Unread, p.Removed, p.Reset, p.Refused)
+			}
+		})
+	}
+}
+
+// outputImage sets the Discrete_IO module's output data to v, in both its
+// forms.
+func outputImage(t *testing.T, m string, v int) string {
+	t.Helper()
+	i := strings.Index(m, "<OutputTag")
+	j := strings.Index(m, "</OutputTag>")
+	if i < 0 || j < 0 {
+		t.Fatal("no OutputTag")
+	}
+	out := edit(t, m[i:j], `<![CDATA[[0]]]>`, fmt.Sprintf(`<![CDATA[[%d]]]>`, v),
+		`Value="2#0000_0000_0000_0000"`, fmt.Sprintf(`Value="2#%s"`, binary16(v)))
+	return m[:i] + out + m[j:]
+}
+
+func binary16(v int) string {
+	s := fmt.Sprintf("%016b", v)
+	return s[0:4] + "_" + s[4:8] + "_" + s[8:12] + "_" + s[12:16]
+}
+
+// sentOutput is the Discrete_IO module's OutputTag in the L5X a download
+// sent.
+func sentOutput(t *testing.T, sent []byte) string {
+	t.Helper()
+	s := string(sent)
+	i := strings.Index(s, `<Module Name="Discrete_IO"`)
+	if i < 0 {
+		t.Fatal("no Discrete_IO in what was sent")
+	}
+	s = s[i:]
+	a, b := strings.Index(s, "<OutputTag"), strings.Index(s, "</OutputTag>")
+	if a < 0 || b < 0 {
+		t.Fatal("no OutputTag in the sent Discrete_IO")
+	}
+	return s[a:b]
+}
+
+// A module's I/O data is scan state, never compared (#1893), so the
+// download never sends the image a project holds: the controller's is
+// kept, as a tag's value is. A hardware file exported when the outputs
+// were on ([3]) does not put [3] back over a controller at [0], and a
+// hand-made project's default image does not reset a controller's. The
+// plan says how many it keeps, and --reset-values does not change it.
+func TestDownloadKeepsTheControllersModuleIOData(t *testing.T) {
+	src := keepSource(t)
+	for _, c := range []struct {
+		name       string
+		controller int
+		export     int // the hardware file's output image; -1 none (hand-made)
+		reset      bool
+	}{
+		{"a stale hardware export", 0, 3, false},
+		{"a stale hardware export, --reset-values", 0, 3, true},
+		{"a hand-made project's default image", 5, -1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			controller := l16Upload(t, func(m string) string { return outputImage(t, m, c.controller) })
+			tg := keepTarget(t)
+			tg.Processor = "1769-L16ER-BB1B"
+			if c.export >= 0 {
+				hw, err := writer.ParseHardware("hardware.L5X", l16Upload(t, func(m string) string { return outputImage(t, m, c.export) }))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tg.Hardware = hw
+			}
+			f, cl := newFakeAgent(t, controller)
+			f.mode = "Program"
+			var sent []byte
+			rep, err := Run(context.Background(), src, Options{Client: cl, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", ResetValues: c.reset,
+				Keep: func(name string, raw []byte) {
+					if name == "DemoLine.L5X" {
+						sent = raw
+					}
+				}})
+			if err != nil {
+				t.Fatalf("download: %v", err)
+			}
+			want := fmt.Sprintf(`<![CDATA[[%d]]]>`, c.controller)
+			if got := sentOutput(t, sent); !strings.Contains(got, want) || !strings.Contains(got, `Value="2#`+binary16(c.controller)+`"`) {
+				t.Errorf("sent output image, want the controller's %s:\n%s", want, got)
+			}
+			lines := strings.Join(rep.Plan.Lines(), "\n")
+			if len(rep.Plan.Changed) != 0 || !strings.Contains(lines, "module I/O data: 2 kept from the controller, never the project's stored image: Discrete_IO connection Data InputTag; Discrete_IO connection Data OutputTag") {
+				t.Errorf("changed %q\n%s", rep.Plan.Changed, lines)
+			}
+		})
+	}
+}
+
+// A project with Add-On Instructions is built from a skeleton, not the
+// whole L5X: the skeleton carries the modules, so it keeps the
+// controller's I/O data too.
+func TestAnAOIProjectsSkeletonKeepsTheControllersModuleIOData(t *testing.T) {
+	motor, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "lib", "motor.ld"))
+	src, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
+	tg := target()
+	tg.Libs, tg.Processor = []string{string(motor)}, "1769-L16ER-BB1B"
+	controller := l16Upload(t, func(m string) string { return outputImage(t, m, 5) })
+	f, cl := newFakeAgent(t, controller)
+	f.mode = "Program"
+	var skeleton []byte
+	_, err := Run(context.Background(), string(src), Options{Client: cl, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine",
+		Keep: func(name string, raw []byte) {
+			if strings.HasSuffix(name, ".skeleton.L5X") {
+				skeleton = raw
+			}
+		}})
+	if skeleton == nil {
+		t.Fatalf("no skeleton was built (err %v)", err)
+	}
+	if got := sentOutput(t, skeleton); !strings.Contains(got, `<![CDATA[[5]]]>`) {
+		t.Errorf("the skeleton's output image is not the controller's [5]:\n%s", got)
+	}
+}
+
+// outputTag applies f to the Discrete_IO module's OutputTag element.
+func outputTag(t *testing.T, m string, f func(string) string) string {
+	t.Helper()
+	i, j := strings.Index(m, "<OutputTag"), strings.Index(m, "</OutputTag>")
+	if i < 0 || j < 0 {
+		t.Fatal("no OutputTag")
+	}
+	return m[:i] + f(m[i:j]) + m[j:]
+}
+
+// dropData removes the <Data Format="format"> elements of an element's
+// text ("" every one).
+func dropData(s, format string) string {
+	for {
+		i := strings.Index(s, `<Data Format="`+format)
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], "</Data>")
+		s = s[:i] + s[i+j+len("</Data>"):]
+	}
+}
+
+// Fail closed: where the controller's I/O data cannot be kept for a module
+// it has (another data type, no data, no Decorated data to check the type
+// by), the project's image would be sent over it. The plan names each such
+// tag and why, it is in the token, and the download is refused unless
+// --change-modules; with it, the project's image is sent.
+func TestDownloadRefusesSendingTheProjectsIOImage(t *testing.T) {
+	src := keepSource(t)
+	// The two controllers' configurations and logic are the same, so only
+	// what is not kept, and why, tells their plans apart.
+	tokens := map[string]string{}
+	defer func() {
+		if a, b := tokens["the controller's tag without data"], tokens["the controller's tag with L5K data only"]; a == "" || a == b {
+			t.Errorf("the token does not cover what is not kept: %q and %q", a, b)
+		}
+	}()
+	for _, c := range []struct {
+		name               string
+		controller, export func(string) string
+		why                string
+	}{
+		{"another data type in the export",
+			func(m string) string { return m },
+			func(m string) string {
+				return outputTag(t, m, func(o string) string { return edit(t, o, "AB:Embedded_DiscreteIO:O:0", "AB:Embedded_DiscreteIO:O:1") })
+			},
+			"the controller's data is a AB:Embedded_DiscreteIO:O:0, the project's a AB:Embedded_DiscreteIO:O:1"},
+		{"the controller's tag without data",
+			func(m string) string { return outputTag(t, m, func(o string) string { return dropData(o, "") }) },
+			func(m string) string { return m },
+			"the controller exports no data for it"},
+		{"the controller's tag with L5K data only",
+			func(m string) string {
+				return outputTag(t, m, func(o string) string { return dropData(o, "Decorated") })
+			},
+			func(m string) string { return m },
+			"the controller exports no Decorated data for it, so its type cannot be checked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			controller := l16Upload(t, func(m string) string { return c.controller(outputImage(t, m, 0)) })
+			hw, err := writer.ParseHardware("hardware.L5X", l16Upload(t, func(m string) string { return c.export(outputImage(t, m, 3)) }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tg := keepTarget(t)
+			tg.Processor, tg.Hardware = "1769-L16ER-BB1B", hw
+			run := func(o Options) (*Report, []byte, *fakeAgent, error) {
+				f, cl := newFakeAgent(t, controller)
+				f.mode = "Program"
+				var sent []byte
+				o.Client, o.Target = cl, tg
+				o.Keep = func(name string, raw []byte) {
+					if name == "DemoLine.L5X" {
+						sent = raw
+					}
+				}
+				rep, err := Run(context.Background(), src, o)
+				return rep, sent, f, err
+			}
+			const tag = "Discrete_IO connection Data OutputTag ("
+			rep, _, _, err := run(Options{Mode: BuildOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := rep.Plan
+			tokens[c.name] = p.Token
+			want := tag + c.why + ")"
+			lines := strings.Join(p.Lines(), "\n")
+			if len(p.ModuleIONotKept) != 1 || p.ModuleIONotKept[0] != want || !strings.Contains(p.Refused, "--change-modules") ||
+				!strings.Contains(lines, "module I/O data NOT kept, the project's image is sent: "+want) {
+				t.Fatalf("not kept %q refused %q\n%s", p.ModuleIONotKept, p.Refused, lines)
+			}
+			_, _, f, err := run(Options{Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: p.Token})
+			var ne *ModuleIONotKeptError
+			if !errors.As(err, &ne) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("download: err = %v (%T)", err, err)
+			}
+			if w := writes(f); len(w) != 0 {
+				t.Errorf("%v after the refusal", w)
+			}
+			meant, _, _, err := run(Options{Mode: BuildOnly, ChangeModules: true})
+			if err != nil || meant.Plan.Refused != "" || meant.Plan.Token == p.Token {
+				t.Fatalf("--change-modules: err %v refused %q token %s (%s without)", err, meant.Plan.Refused, meant.Plan.Token, p.Token)
+			}
+			_, sent, _, err := run(Options{Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: meant.Plan.Token, ChangeModules: true})
+			if err != nil || !strings.Contains(sentOutput(t, sent), `<![CDATA[[3]]]>`) {
+				t.Errorf("--change-modules: err %v, sent the project's [3]? %s", err, sentOutput(t, sent))
+			}
+		})
 	}
 }

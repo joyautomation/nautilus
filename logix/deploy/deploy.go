@@ -160,6 +160,10 @@ type Options struct {
 	// RemoveModules lets a download take away I/O modules the project
 	// does not list; without it, such a download is refused.
 	RemoveModules bool
+	// ChangeModules lets a download replace the configuration of I/O
+	// modules the controller has (ConfigTag, RPI, connections) with the
+	// project's; without it, such a download is refused (#1893).
+	ChangeModules bool
 	// RunAfter puts the controller back in Run once the download is
 	// verified, and only if it was in Run before.
 	RunAfter bool
@@ -356,6 +360,12 @@ type Report struct {
 	// a build, what one would do); nil when they were not looked at — an
 	// online edit, a reset, or a controller with nothing to upload.
 	Values *ValuePlan
+	// ModuleIO are the module I/O tags whose data a download keeps from
+	// the controller (moduledata.go; for a build, would keep).
+	ModuleIO []string
+	// ModuleIONotKept are the module I/O tags whose data the download
+	// sends from the project, over the controller's (moduledata.go).
+	ModuleIONotKept []string
 	// Plan is what a download does (did, or would do: a build reports
 	// it), nil for an online edit or a target with no comm path.
 	Plan *DownloadPlan
@@ -604,6 +614,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// the program changes between the upload and the download, about
 	// the import + build's time, is not carried.)
 	var plan *ValuePlan
+	var ioPlan *ModuleIOPlan
 	if o.Mode == Download && t.CommPath != "" {
 		rep.readSignal(ctx, o)
 		if err := uploadBefore(); err != nil {
@@ -628,8 +639,19 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			}
 			rep.Values = plan
 		}
+		// The modules' I/O data is the controller's, never the image a
+		// hardware file was exported with (moduledata.go).
+		if beforeRaw != nil {
+			if ioPlan, err = PlanModuleIO(gen, before, full, beforeRaw); err != nil {
+				return done(err)
+			}
+			if full, err = ioPlan.Apply(full); err != nil {
+				return done(fmt.Errorf("keeping module I/O data: %w", err))
+			}
+			rep.ModuleIO, rep.ModuleIONotKept = ioPlan.Kept, ioPlan.NotKept
+		}
 		// The plan, and its refusals, before anything is built or sent.
-		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		for _, l := range dp.Lines() {
 			logf("%s", l)
 		}
@@ -667,6 +689,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			if program, err = plan.Apply(program); err != nil {
 				return done(fmt.Errorf("keeping tag values: %w", err))
 			}
+		}
+		if skeleton, err = ioPlan.Apply(skeleton); err != nil {
+			return done(fmt.Errorf("keeping module I/O data: %w", err))
 		}
 		skelRel, progRel := rel(rep.Controller+".skeleton.L5X"), rel(rep.Controller+".program.L5X")
 		keep(rep.Controller+".skeleton.L5X", skeleton)
@@ -739,6 +764,11 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 				rep.Values = p
 				logf("on a download, %s", p.Summary())
 			}
+			if p, err := PlanModuleIO(gen, before, full, beforeRaw); err == nil {
+				rep.ModuleIO, rep.ModuleIONotKept = p.Kept, p.NotKept
+			} else {
+				rep.ModuleIONotKept = []string{"every module's I/O data: " + err.Error()}
+			}
 		}
 	}
 	want := l5x.LogicOf(gen)
@@ -777,7 +807,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	if o.Mode == BuildOnly {
 		// What a download would do, and whether it would be refused.
-		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		dp.Diffs = append([]string{}, rep.Diffs...)
 		if err := dp.check(o); err != nil {
 			dp.Refused = err.Error()
@@ -1014,8 +1044,12 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 }
 
 // planFor makes a download's plan and puts it in the report.
-func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, empty bool, rep *Report, beforeACD string) *DownloadPlan {
-	in := planInput{o: o, written: written, gen: gen, before: before, empty: empty, mode: rep.ModeBefore, values: rep.Values}
+//
+// genRaw and beforeRaw are what the download sends (the writer's L5X) and
+// the controller's upload, for the modules' configuration; an FBD
+// download, built on the controller's own modules, passes neither.
+func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, genRaw, beforeRaw []byte, empty bool, rep *Report, beforeACD string) *DownloadPlan {
+	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values, moduleIO: rep.ModuleIO, moduleIONotKept: rep.ModuleIONotKept}
 	if o.Mode == BuildOnly && !empty {
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)
