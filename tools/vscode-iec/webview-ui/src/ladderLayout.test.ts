@@ -120,3 +120,19 @@ test('ladderLayout: a multi-statement assign box contains every line and stays o
 		assert.ok(n.x + n.w <= box.x || n.x >= box.x + box.w, `${n.kind} overlaps the assign box`);
 	}
 });
+
+test('ladderLayout: a coil mid-rung is drawn in the series, where it sits, addressed by path', () => {
+	const coil: Ann = { el: { kind: 'coil', ref: 'Run' }, in: true, out: true, val: true };
+	const lay = layoutRung([contact({ ref: 'Start' }), coil, contact({ ref: 'Stop' })], [contact({ kind: 'coil', ref: 'Alm' })], 900);
+	const series = lay.nodes.filter((n) => n.coil === undefined);
+	assert.deepEqual(
+		series.map((n) => [n.kind, n.ann.el.ref, n.path?.join('.')]),
+		[
+			['contact', 'Start', '0'],
+			['coil', 'Run', '1'],
+			['contact', 'Stop', '2']
+		]
+	);
+	assert.ok(series[0].x < series[1].x && series[1].x < series[2].x, 'left to right');
+	assert.equal(lay.nodes.filter((n) => n.coil !== undefined).length, 1, 'the trailing coil stays in the coil zone');
+});

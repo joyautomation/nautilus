@@ -314,12 +314,19 @@ claims:
 
   - id: LD-030
     claim: >-
-      A coil inside a branch, or ahead of a later block, is an error: the
-      output zone is contiguous at the rung's right end.
-    source: "#not-supported"
+      A coil may sit mid-rung or in a branch leg: it writes the power that
+      reached it and passes that same power on, never re-read after its
+      write; ( RETURN ) stays the rung's last element. The Siemens target
+      writes such a rung; the Logix target refuses it by name.
+    source: "#how-a-rung-evaluates"
     tests:
       - go ./lang/ld TestRungErrors
       - go ./lang/ld TestCoilZoneIsContiguousAtRightEnd
+      - go ./lang/ld TestMidRungCoilPassesStoredPowerNotReread
+      - go ./lang/ld TestCoilsInNestedLegs
+      - go ./lang/ld TestMidRungCoilRefusals
+      - go ./siemens/writer TestMidRungCoilTruthTablesInSCL
+      - go ./logix/writer TestMidRungCoilIsRefusedAtEveryEntryPoint
 
   - id: LD-031
     claim: >-

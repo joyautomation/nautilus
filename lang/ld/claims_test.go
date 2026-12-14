@@ -142,7 +142,9 @@ func TestCoilOnNonBoolTargetRefused(t *testing.T) {
 	}
 }
 
-// LD-030: a coil inside a branch, or ahead of a later block, is an error.
+// LD-030: a coil inside a branch leg, or ahead of other elements (a
+// later block included), passes its power on: it compiles, and the rest
+// of the rung runs on the power that reached it.
 func TestCoilZoneIsContiguousAtRightEnd(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"coil in a branch leg", "[ Start ( Run ) | Stop ] ( Alm )"},
@@ -151,11 +153,13 @@ func TestCoilZoneIsContiguousAtRightEnd(t *testing.T) {
 	}
 	for _, tc := range cases {
 		src := "PROGRAM p\nVAR_EXTERNAL Start : BOOL; Stop : BOOL; Run : BOOL; Alm : BOOL; END_VAR\nVAR t1 : TON; END_VAR\nLD\n  RUNG r\n    " + tc.body + "\nEND_LD\nEND_PROGRAM"
-		_, err := Transpile(src)
+		out, err := Transpile(src)
 		if err == nil {
-			t.Errorf("%s: transpiled, want an error", tc.name)
+			_, err = fbd.CompileLadder(out)
 		}
-		t.Logf("%s: %v", tc.name, err)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
 	}
 }
 

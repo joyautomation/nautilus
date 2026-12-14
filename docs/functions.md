@@ -131,11 +131,14 @@ the reference, and the occurrence's position among repeats of the same
 retained state — survives an unrelated edit elsewhere in the program.
 Two edge contacts on the same tag in one rung are independent instances.
 
-A rung's trailing output zone (coils, or a rung-final function block) must
-be contiguous at the rung's right end — coils ahead of a later function
-block in the same rung aren't supported (`coils must sit at the rung's
-right end`). Split such a rung into one nautilus rung per output leg
-instead.
+A coil writes the power that reaches it and passes that same power on
+(IEC 61131-3), so it may sit mid-rung — ahead of more contacts or of a
+function block — or in a branch leg: `Start ( Run ) t1:TON(PT := T#1S)
+( Alm )` sets `Run` and times on the same power. What a coil passes on is
+the power that reached it, never re-read after its write. Elements after
+the rung's last coil, block or assignment drive nothing and are a compile
+error. Inside a branch leg this is not checked yet: in `A [ B ( X ) | C ]`
+the `C` leg drives nothing and compiles.
 
 **The BOOL rule.** Power is boolean, so anything that gates it must yield
 BOOL. Comparisons do: `GT(TempC, 90.0)` is a fine contact. Numeric

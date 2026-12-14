@@ -245,7 +245,7 @@ END_PROGRAM`
 		t.Fatalf("paste past a header-declared m2:\n%s", out)
 	}
 	// Garbage is refused.
-	for _, bad := range []*RungBody{nil, {}, {Elements: []Element{{Kind: "coil", Ref: "Y"}}}, {Coils: []Element{{Kind: "contact", Ref: "A"}}}, {Comment: "x *) y", Coils: []Element{{Kind: "coil", Ref: "Y"}}}} {
+	for _, bad := range []*RungBody{nil, {}, {Elements: []Element{{Kind: "coil", Ref: "1Y"}, {Kind: "contact", Ref: "A"}}}, {Coils: []Element{{Kind: "contact", Ref: "A"}}}, {Comment: "x *) y", Coils: []Element{{Kind: "coil", Ref: "Y"}}}} {
 		if _, err := ApplyEdit(src, EditOp{Type: "pasteRung", Name: "m1", Body: bad}); err == nil {
 			t.Fatalf("pasteRung %+v must be refused", bad)
 		}

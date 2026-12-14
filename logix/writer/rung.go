@@ -172,11 +172,12 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, texts...)
 			}
 		case "coil":
-			// nautilus LD keeps coils at the rung's right end (lang/ld
-			// refuses the rest); a coil here would otherwise vanish from
-			// the written rung. The editor download and the online session
-			// do not run the pre-write check, so this is their guard.
-			c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) ahead of other elements: coils must sit at the rung's right end", strings.TrimSpace(e.Mode+" "+e.Ref))
+			// A coil ahead of other elements, or in a branch leg, passes
+			// its power on (lang/ld). The Logix writer does not write one
+			// yet, so it is refused by name, never dropped from the
+			// written rung. Every entry point lowers rungs here.
+			c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) is a coil mid-rung (it passes its power on): "+
+				"the Logix writer does not write one yet; move it to the rung's right end or to a rung of its own", strings.TrimSpace(e.Mode+" "+e.Ref))
 		}
 	}
 	return join(parts, top)

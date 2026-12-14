@@ -15,7 +15,7 @@ func TestAnalyzeLDHopErrorLandsOnRung(t *testing.T) {
 VAR_EXTERNAL Start : BOOL; Run : BOOL; Alm : BOOL; END_VAR
 LD
   RUNG ok    Start ( Run )
-  RUNG bad   ( Run ) Start ( Alm )
+  RUNG bad   Start ( Alm ) Run
 END_LD
 END_PROGRAM
 `
@@ -24,8 +24,8 @@ END_PROGRAM
 		t.Fatalf("expected 1 diagnostic, got %v", a.Diags)
 	}
 	d := a.Diags[0]
-	if !strings.Contains(d.Message, "right end") {
-		t.Errorf("message = %q, want the coils-at-the-right-end error", d.Message)
+	if !strings.Contains(d.Message, "drive nothing") {
+		t.Errorf("message = %q, want the elements-after-the-last-coil error", d.Message)
 	}
 	if d.Range.Start.Line != 4 { // 0-based: the RUNG bad line
 		t.Errorf("diagnostic on 0-based line %d, want 4 (RUNG bad)", d.Range.Start.Line)

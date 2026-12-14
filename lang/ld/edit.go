@@ -422,7 +422,9 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 	// tree, and removing the source shifts its later siblings down by one
 	// — both inside the target path (when it walks past the removed
 	// element) and in ToIndex (when the target IS the source's series).
-	if to == from && op.Coil == nil {
+	// A drop in the coil zone has no series target (ToIndex counts coil
+	// slots), so a coil leaving the series shifts nothing there.
+	if to == from && op.Coil == nil && !op.ToCoil {
 		parent := op.Path[:len(op.Path)-1]
 		srcIdx := op.Path[len(op.Path)-1]
 		if len(op.ToPath) > len(parent) && eqInts(op.ToPath[:len(parent)], parent) {
@@ -450,7 +452,7 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		to.Coils = append(to.Coils[:i], append([]Element{el}, to.Coils[i:]...)...)
 	} else {
 		if el.Kind == "coil" {
-			return nil, fmt.Errorf("ld edit: coils live at the rung's right end")
+			return nil, fmt.Errorf("ld edit: moving a coil into a series is not an editor gesture yet: drop it in the coil zone, or type it in the text")
 		}
 		series, err := locateSeries(to, op.ToPath)
 		if err != nil {
@@ -1300,9 +1302,8 @@ func opPasteRung(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		return nil, fmt.Errorf("ld edit: a pasted rung needs at least one element")
 	}
 	for i := range r.Elements {
-		if r.Elements[i].Kind == "coil" {
-			return nil, fmt.Errorf("ld edit: coils live at the rung's right end")
-		}
+		// A coil among the elements (mid-rung, or in a leg) passes its
+		// power on: a copied rung keeps it where it was.
 		if err := sanitizeElement(&r.Elements[i]); err != nil {
 			return nil, err
 		}

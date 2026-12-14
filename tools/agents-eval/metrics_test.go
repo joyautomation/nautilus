@@ -238,3 +238,24 @@ func TestSFCActionIFRule(t *testing.T) {
 		t.Errorf("IF setting a transition's input: %+v, want it flagged", *steer)
 	}
 }
+
+// A coil mid-rung or in a branch leg writes its tag like a trailing one:
+// it counts as a coil of its rung and as a writer of the tag.
+func TestMidRungCoilsAreCoilUses(t *testing.T) {
+	m, uses, err := measureLD(`PROGRAM p
+VAR_EXTERNAL A : BOOL; B : BOOL; X : BOOL; Y : BOOL; Z : BOOL; END_VAR
+LD
+  RUNG one A ( X ) B [ ( Y ) | A ( Z ) ] ( Y )
+  RUNG two B ( X )
+END_LD
+END_PROGRAM`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MaxCoils != 4 {
+		t.Errorf("MaxCoils = %d, want 4 (X, Y and Z mid-rung, Y trailing)", m.MaxCoils)
+	}
+	if len(uses["X"]) != 2 || len(uses["Y"]) != 2 || len(uses["Z"]) != 1 {
+		t.Errorf("uses = %v, want X twice, Y twice, Z once", uses)
+	}
+}

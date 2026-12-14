@@ -198,3 +198,27 @@ test('sfcRefs: an association\'s duration variable is used', () => {
 	const lit = { ...m, steps: [{ name: 'Fill', actions: [{ qualifier: 'L', target: 'FillValve', time: 'T#5S', line: 3 }] }] } as unknown as SfcModel;
 	assert.deepEqual(sfcRefs(lit).refs, ['FillValve']);
 });
+
+test('ladder: a coil mid-rung or in a branch leg names its tag like a trailing coil', () => {
+	const m: LdModel = {
+		name: 'Main',
+		rungs: [
+			{
+				name: 'r',
+				line: 1,
+				endLine: 1,
+				elements: [
+					{ kind: 'contact', ref: 'MTR101_RunCmd' },
+					{ kind: 'coil', ref: 'MTR101_FailToRun' },
+					{
+						kind: 'branch',
+						legs: [[{ kind: 'contact', ref: 'MTR101_Overload' }, { kind: 'coil', ref: 'MTR101_Permissive', mode: 'S' }], []]
+					}
+				],
+				coils: []
+			}
+		],
+		tags: MOTOR_TAGS
+	};
+	assert.deepEqual(ld(m), ['MTR101_RunCmd', 'MTR101_Overload', 'MTR101_FailToRun', 'MTR101_Permissive']);
+});

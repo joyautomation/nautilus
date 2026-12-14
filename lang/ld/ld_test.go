@@ -105,7 +105,8 @@ func TestLineMap(t *testing.T) {
 
 func TestRungErrors(t *testing.T) {
 	cases := []struct{ name, body, wantErr string }{
-		{"coil mid-rung", "( Run ) Start ( Alm )", "right end"},
+		{"contact after a mid-rung coil, no coil after it", "Start ( Run ) Stop", "drive nothing"},
+		{"RETURN mid-rung", "Start ( RETURN ) Stop ( Alm )", "last element"},
 		{"no coil", "Start Stop", "at least one coil"},
 		{"one-leg branch", "[ Start ] ( Run )", "two legs"},
 		{"unclosed branch", "[ Start | Run ( Run )", "']'"},
@@ -1245,7 +1246,7 @@ END_PROGRAM
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"VAR blink__power : BOOL; END_VAR",
+		"VAR_TEMP blink__power : BOOL; END_VAR",
 		"blink__power := NOT lamp",
 		"Lamp := blink__power",
 		"Horn := blink__power",

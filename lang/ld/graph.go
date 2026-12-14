@@ -119,6 +119,32 @@ type Element struct {
 	Trig string `json:"trig,omitempty"`
 }
 
+// EachCoil calls fn for every coil of the rung, in the order a scan
+// reaches it: a coil ahead of other elements or in a branch leg (which
+// passes its power on), then the trailing coils. What a rung writes is
+// its coils, its assignments and its blocks: a reader that wants the
+// coils reads them here, never Coils alone, which holds only the rung's
+// trailing run.
+func (r Rung) EachCoil(fn func(c Element)) {
+	eachCoilIn(r.Elements, fn)
+	for _, c := range r.Coils {
+		if c.Kind == "coil" {
+			fn(c)
+		}
+	}
+}
+
+func eachCoilIn(els []Element, fn func(c Element)) {
+	for _, e := range els {
+		if e.Kind == "coil" {
+			fn(e)
+		}
+		for _, leg := range e.Legs {
+			eachCoilIn(leg, fn)
+		}
+	}
+}
+
 // Graph parses LD source into the render model. libs are project library
 // sources whose FUNCTION_BLOCK signatures are in scope, so an FB element
 // shows the pins the rung's power actually uses.
@@ -308,6 +334,16 @@ func toElements(elems []any, res *resolver, ec *edgeCtx) []Element {
 			}
 			out = append(out, b)
 		case coilEl:
+			// A mid-rung edge coil's one-shot takes its name in the
+			// compiler's walk order, so a later edge contact on the same
+			// tag gets the name the compiler gave it.
+			if ec != nil && (x.mode == "P" || x.mode == "N") {
+				kind := "rt"
+				if x.mode == "N" {
+					kind = "ft"
+				}
+				ec.name(kind, x.ref)
+			}
 			out = append(out, Element{Kind: "coil", Ref: x.ref, Mode: x.mode})
 		case assignEl:
 			out = append(out, Element{Kind: "assign", Text: x.text})
