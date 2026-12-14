@@ -34,6 +34,9 @@ type Message struct {
 // Studio 5000 exports them.
 type msgParams struct {
 	Type, Remote, Length, Connected, Path, Local, Cache string
+	// Raw is a carried message's whole element (carriedmsg.go); the fields
+	// above are then unused.
+	Raw string
 }
 
 // message lowers a READ / WRITE call to MSG(inst) and records the tag's

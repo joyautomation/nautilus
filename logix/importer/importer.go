@@ -377,6 +377,14 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			if t.Init == nil && t.Role == "input" && t.Alias != "" && im.external[k] {
 				unstarted = append(unstarted, t.Name)
 			}
+			if carried, why := im.carriedMessage(src, t); carried != "" {
+				if t.Logix == nil {
+					t.Logix = &tagfile.LogixAttrs{}
+				}
+				t.Logix.Message = carried
+			} else if why != "" {
+				p.note("", -1, "tag", t.Name+" (MESSAGE): "+why)
+			}
 			if why := im.notWritten(src, t); why != "" && !im.external[k] {
 				p.note("", -1, "tag", t.Name+" ("+logixTypeOf(src)+"): "+why)
 			}
@@ -705,11 +713,33 @@ func allZero(list []any) bool {
 	return true
 }
 
+// carriedMessage is the <MessageParameters/> of a MESSAGE tag nautilus has no
+// READ/WRITE form for (a CIP Generic message, or any message no MSG sends),
+// in the canonical text the tag file's logix: message: holds and the writer
+// gives back byte for byte. "" and a reason when the tag cannot be carried
+// exactly; "" and no reason when it is not such a tag.
+func (im *importer) carriedMessage(src *l5x.Tag, t tagfile.Tag) (string, string) {
+	if !strings.EqualFold(src.DataType, "MESSAGE") || src.Message == nil || t.Type != "" || t.Init != nil || t.Alias != "" {
+		return "", ""
+	}
+	if src.Dimensions != "" {
+		return "", "" // an array of MESSAGE: notWritten says so
+	}
+	text, err := l5x.MessageParametersXML(src.Message)
+	if err != nil {
+		return "", "its message parameters cannot be carried exactly (" + err.Error() + "), so the tag file documents it untyped and a write-back does not create it"
+	}
+	return text, ""
+}
+
 // notWritten says why a write-back cannot create a controller tag no
 // routine names, or "" when it can: one with no nautilus type stays in
 // the tag file untyped, as documentation; one whose type nautilus has
 // but the Logix target's v1 subset lacks is skipped by the writer.
 func (im *importer) notWritten(src *l5x.Tag, t tagfile.Tag) string {
+	if t.Logix != nil && t.Logix.Message != "" {
+		return ""
+	}
 	if t.Type == "" && t.Init == nil {
 		if typ := src.MessageParam("MessageType"); strings.EqualFold(src.DataType, "MESSAGE") && typ != "" {
 			// A message no MSG sends: READ/WRITE carry only a CIP Data

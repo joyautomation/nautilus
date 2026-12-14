@@ -57,6 +57,10 @@ type LogixAttrs struct {
 	Program string
 	// DataExchangeID is an alias tag's DataExchangeId, as uploaded.
 	DataExchangeID string
+	// Message is a MESSAGE tag's <MessageParameters/> element as uploaded,
+	// in the canonical text lang/l5x writes: a message nautilus has no
+	// READ/WRITE form for, kept whole.
+	Message string
 }
 
 // Render writes the header comment (each line prefixed with "# ") followed by
@@ -107,7 +111,7 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 		if t.Retain {
 			b.WriteString(", retain: true")
 		}
-		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.Program != "" || l.DataExchangeID != "") {
+		if l := t.Logix; l != nil && (l.ExternalAccess != "" || l.Radix != "" || l.Constant || l.Program != "" || l.DataExchangeID != "" || l.Message != "") {
 			var parts []string
 			if l.Program != "" {
 				parts = append(parts, "program: "+quote(l.Program))
@@ -123,6 +127,9 @@ func Render(header []string, tags []Tag) ([]byte, error) {
 			}
 			if l.DataExchangeID != "" {
 				parts = append(parts, "data-exchange-id: "+quote(l.DataExchangeID))
+			}
+			if l.Message != "" {
+				parts = append(parts, "message: "+quote(l.Message))
 			}
 			fmt.Fprintf(&b, ", logix: { %s }", strings.Join(parts, ", "))
 		}

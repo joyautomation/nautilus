@@ -288,21 +288,54 @@ func TestMessagesWriteBack(t *testing.T) {
 	}
 }
 
-// A MESSAGE tag no MSG sends is not a READ or WRITE: it stays in the tag
-// file untyped, and the note says which message it is (here a CIP Generic,
-// which nautilus has no form for even when sent), by name.
-func TestUnsentMessageIsNotedByItsType(t *testing.T) {
+// A MESSAGE tag no MSG sends is not a READ or WRITE: its parameters are
+// carried whole in the tag file, so a write-back creates it, and no note
+// says it was left out.
+func TestUnsentMessageIsCarriedNotNoted(t *testing.T) {
 	doc := msgL5X([]string{"Run:BOOL"}, []string{"Sock|CIP Generic|x|y|2, 192.0.2.12|"}, "XIC(Run)OTE(Run);")
 	p := mustImport(t, doc)
-	want := "Sock (MESSAGE): a CIP Generic message no MSG sends, which nautilus has no form for, so the tag file documents it untyped and a write-back does not create it"
-	var found bool
 	for _, n := range p.Notes {
-		found = found || strings.Contains(n.String(), want)
+		if strings.Contains(n.String(), "Sock") {
+			t.Errorf("a carried message is noted: %s", n)
+		}
 	}
-	if !found {
-		t.Errorf("want the note %q, got %v", want, p.Notes)
+	if tags := string(p.Files["tags/logix.yaml"]); !strings.Contains(tags, "- { name: Sock, role: input, logix: { message: ") {
+		t.Errorf("Sock's parameters are not carried:\n%s", tags)
 	}
-	if tags := string(p.Files["tags/logix.yaml"]); !strings.Contains(tags, "- { name: Sock, role: input }\n") {
-		t.Errorf("Sock should stay in the tag file, untyped:\n%s", tags)
+}
+
+// A message no MSG sends, and one that is not a CIP Data Table Read or
+// Write, is carried whole in the tag file (logix: message:), in the
+// canonical text the writer reads back; no note calls it lost. An array of
+// MESSAGE is not carried, and the import says so.
+func TestUnsentMessageCarriedWhole(t *testing.T) {
+	doc := string(msgL5X([]string{"Run:BOOL"}, []string{
+		"Gen|CIP Generic||Buf[0]|1, 0| ServiceCode=\"16#004b\" Note=\"a &amp; &quot;b&quot; &lt;c&gt;\"",
+		"Rd|CIP Data Table Read|Remote|Buf[0]|2, 192.0.2.40|",
+	}, "XIC(Run)OTE(Run);"))
+	doc = strings.Replace(doc, "<Tags>\n", "<Tags>\n"+`<Tag Name="Arr" TagType="Base" DataType="MESSAGE" Dimensions="2" ExternalAccess="Read/Write"/>`+"\n", 1)
+	p := mustImport(t, []byte(doc))
+	tf := string(p.Files["tags/logix.yaml"])
+	for _, want := range []string{
+		`name: Gen, role: input, logix: { message: "<MessageParameters MessageType=\"CIP Generic\" RemoteElement=\"\" RequestedLength=\"1\" ConnectedFlag=\"2\" ConnectionPath=\"1, 0\" CommTypeCode=\"0\" LocalIndex=\"0\" LocalElement=\"Buf[0]\" ServiceCode=\"16#004b\" Note=\"a &amp; &quot;b&quot; &lt;c&gt;\"/>" }`,
+		`name: Rd, role: input, logix: { message: "<MessageParameters MessageType=\"CIP Data Table Read\" RemoteElement=\"Remote\"`,
+	} {
+		if !strings.Contains(tf, want) {
+			t.Errorf("the tag file lacks %s:\n%s", want, tf)
+		}
+	}
+	if strings.Contains(tf, "name: Arr, role: input, logix") {
+		t.Errorf("an array of MESSAGE was carried:\n%s", tf)
+	}
+	var notes []string
+	for _, n := range p.Notes {
+		notes = append(notes, n.String())
+	}
+	all := strings.Join(notes, "\n")
+	if !strings.Contains(all, "Arr (MESSAGE[2]): no nautilus type") {
+		t.Errorf("no note for the array:\n%s", all)
+	}
+	if strings.Contains(all, "Gen") || strings.Contains(all, "Rd (") {
+		t.Errorf("a carried message is noted as lost:\n%s", all)
 	}
 }
