@@ -123,25 +123,36 @@ const fbdDeclsCause = "an FBD routine write sends no AOI definition or controlle
 // another piece also carries (a ladder or ST routine uses the same Add-On
 // Instruction, or declares the tag) stay as they are.
 func refuseFBDDecls(rep *Report, files []*l5x.File, pieces []Piece, parts []string) {
-	fa, ft := map[string]bool{}, map[string]bool{}
-	oa, ot := map[string]bool{}, map[string]bool{}
+	fa, ft, fu := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	oa, ot, ou := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	sole := true // no other piece declares the controller: the FBD piece is the only source
+	any := false
 	for i, f := range files {
 		if f == nil || f.Controller == nil {
 			continue
 		}
 		stub := parts[i] == PartProgram || parts[i] == PartRoutine || parts[i] == PartSchedule
-		a, t := oa, ot
+		a, t, u := oa, ot, ou
 		if pieces[i].FBDDecls {
-			a, t = fa, ft
+			a, t, u = fa, ft, fu
+			any = true
+		} else if !stub {
+			sole = false
 		}
 		for _, x := range f.Controller.AOIs {
 			a[fold(x.Name)] = true
+		}
+		for _, x := range f.Controller.DataTypes {
+			u[fold(x.Name)] = true
 		}
 		if !stub {
 			for _, x := range f.Controller.Tags {
 				t[fold(x.Name)] = true
 			}
 		}
+	}
+	if !any {
+		return
 	}
 	aoiOf := func(it Item) string {
 		n := fold(it.Name)
@@ -164,11 +175,24 @@ func refuseFBDDecls(rep *Report, files []*l5x.File, pieces []Piece, parts []stri
 		if it.Verdict != Changed {
 			continue
 		}
-		if a := aoiOf(it); a != "" {
-			if !fa[a] || oa[a] {
-				continue
-			}
-		} else if it.Kind != "tag" || !ft[fold(it.Name)] || ot[fold(it.Name)] {
+		own := false
+		n := fold(it.Name)
+		a := aoiOf(it)
+		switch {
+		case a != "":
+			own = sole || fa[a] && !oa[a]
+		case it.Kind == "udt":
+			own = sole || fu[n] && !ou[n]
+		case it.Kind == "udt-member":
+			u, _, _ := strings.Cut(n, ".")
+			own = sole || fu[u] && !ou[u]
+		case it.Kind == "tag":
+			// a program tag ("Prog.Tag") is the program piece's, not this one's
+			own = ft[n] && !ot[n] || sole && !strings.Contains(n, ".")
+		case it.Kind == "controller" || it.Kind == "module":
+			own = sole // nothing but the FBD piece declares the controller
+		}
+		if !own {
 			continue
 		}
 		rep.Items[i].Verdict = Refused
