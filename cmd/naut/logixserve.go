@@ -170,9 +170,6 @@ func runLogixServe(args []string) int {
 			fmt.Fprint(os.Stderr, authFacadeNotice)
 		}
 		plane, release = logixProgramPlane(*projectDir, p, logixd.New(*agent, *token))
-		// Every set-value, allowed or refused, goes to the project's
-		// journal when the manifest sets audit.path (#1894).
-		sopts.Audit = tagJournal{dir: *projectDir}
 	}
 	var l5xSrc *facade.L5XSource
 	if *commPath != "" {
@@ -207,6 +204,7 @@ func runLogixServe(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	tagGate, tagWritten := serveTagHooks(*projectDir, *host, *slot, *port, os.Stderr)
 	fmt.Fprintf(os.Stderr, "browsing %s (slot %d)...\n", *host, *slot)
 	bctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	f, err := facade.New(bctx, facade.Options{
@@ -220,8 +218,10 @@ func runLogixServe(args []string) int {
 		Program: plane,
 		L5X:     l5xSrc,
 		// A tag-value write goes only where the project's
-		// target.logix.writes allows it, to its target.logix.host (#1894).
-		TagWrites: serveTagWrites(*projectDir, *host, *slot, *port),
+		// target.logix.writes allows it, to its target.logix.host, and
+		// is journalled at its audit.path (#1894).
+		TagWrites:  tagGate,
+		TagWritten: tagWritten,
 	})
 	cancel()
 	if err != nil {

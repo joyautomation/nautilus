@@ -1174,11 +1174,27 @@ the manifest sets `target.logix.agent`, so is an `--agent` (or
 logixd. When the manifest sets `audit.path`, each refusal leaves one entry
 there, result `refused`: action `logix.edit` for an online edit,
 `logix.mode` for a mode change, `tag.write` for a refused `naut test
---target logix`. Through `naut logix serve --project`, every set-value,
-allowed or refused, is a `tag.write` entry there, with who asked and the
-value before and after, as under `naut run`. `naut logix deploy` with no flag ends with
+--target logix`. `naut logix deploy` with no flag ends with
 a line saying whether `--online` would go:
 `online edits: refused (target.logix.writes)`.
+
+Tag values are journalled there too, and a write is not sent without its
+entry:
+
+- Through `naut logix serve --project`, every set-value the setting
+  refuses, and every one sent, is a `tag.write` entry: who asked, through
+  what, the value before and the value written, and whether the
+  controller took it.
+- A set-value goes only when the journal can be opened for its entry.
+  When it cannot (another process holds it, such as a `naut run` with
+  the same `audit.path`), the write is refused with 503 and nothing is
+  sent. The answer names no path; serve's stderr says why.
+- If the journal fails after the controller took the write, the editor
+  is told that the write went through and its entry was not written
+  (500), and serve prints the entry on its stderr.
+- An allowed `naut test --target logix` run is one `tag.write` entry,
+  written before anything is: one per value would put a disk sync in
+  every timed step. A journal that cannot take it refuses the run.
 
 An online edit the setting allows leaves a pair in that journal, as a
 download does (new in v0.24): a `logix.edit` entry, result `unknown`,

@@ -1539,10 +1539,14 @@ claims:
       logix, whose tests write their inputs' seeds and given values (refused
       before the controller is browsed, exit status 4). With audit.path set,
       every set-value through serve, allowed or refused, is a tag.write
-      entry in the project's journal (kept and written later when the
-      journal cannot take it, the write going on), and a naut test run,
-      allowed or refused, is one entry. The facade refuses every write
-      when its caller sets no gate.
+      entry in the project's journal, with who asked and the value before
+      and after; a set-value whose journal cannot be opened is refused
+      503, nothing sent, and one the controller took whose entry then
+      fails is answered 500 saying it went through, the entry printed on
+      stderr. A naut test run, allowed or refused, is one entry. A
+      manifest that cannot be read, or a writes value that is neither
+      allowed nor refused, refuses the write. The facade refuses every
+      write when its caller sets no gate.
     source: "#writes-to-a-running-controller"
     tests:
       - go ./logix/facade TestTagWritesGateEveryWrite
@@ -1551,6 +1555,8 @@ claims:
       - go ./cmd/naut TestLogixTestTargetNeedsWritesAllowed
       - go ./cmd/naut TestTagGateComparesTheAddress
       - go ./cmd/naut TestLogixServeTagWriteJournalDown
+      - go ./cmd/naut TestLogixServeTagWriteEntryLost
+      - go ./logix/facade TestTagWrittenSeesEveryWriteSent
       - go ./cmd/naut TestLogixTestTargetAllowedIsJournalled
     partial: true
     note: >-

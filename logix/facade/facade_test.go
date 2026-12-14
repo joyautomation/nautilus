@@ -2,6 +2,7 @@ package facade
 
 import (
 	"bytes"
+	"errors"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -363,7 +364,7 @@ func TestFacadeWithATokenRefusesARebindableHostWithoutIt(t *testing.T) {
 }
 
 // allowWrites is an Options.TagWrites that lets every write go.
-func allowWrites(string) error { return nil }
+func allowWrites(TagWrite) error { return nil }
 
 // A write Options.TagWrites refuses, or any write when it is unset, is
 // answered 409 with the refusal and never reaches the controller: the
@@ -371,10 +372,10 @@ func allowWrites(string) error { return nil }
 func TestTagWritesGateEveryWrite(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		gate func(string) error
+		gate func(TagWrite) error
 		want string
 	}{
-		{name: "refused", gate: func(n string) error { return fmt.Errorf("refusing a write of %s: no", n) }, want: "refusing a write of Speed: no"},
+		{name: "refused", gate: func(w TagWrite) error { return fmt.Errorf("refusing a write of %s: no", w.Name) }, want: "refusing a write of Speed: no"},
 		{name: "unset", gate: nil, want: "facade.Options.TagWrites is unset"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -419,9 +420,62 @@ func TestTagWritesGateEveryWrite(t *testing.T) {
 // A refusal that names its own status keeps it.
 func TestTagWritesRefusalKeepsItsStatus(t *testing.T) {
 	base, _, f := startFacade(t)
-	f.opts.TagWrites = func(string) error { return badRequest("not this one") }
+	f.opts.TagWrites = func(TagWrite) error { return badRequest("not this one") }
 	f.w.o.TagWrites = f.opts.TagWrites
 	if code, body := post(t, base, `{"name": "Speed", "value": 1}`); code != http.StatusBadRequest || !strings.Contains(body, "not this one") {
 		t.Errorf("POST = %d %q, want 400 not this one", code, body)
+	}
+}
+
+// Options.TagWritten sees each write the gate let go once the controller
+// answered, with who asked and the value before; a write the controller
+// took whose entry fails is answered 500, saying it went through.
+func TestTagWrittenSeesEveryWriteSent(t *testing.T) {
+	base, store, f := startFacade(t)
+	waitFor(t, "first poll", func() bool { return state(t, base)["Speed"] == 10.0 })
+	var seen []TagWrite
+	fail := false
+	hook := func(w TagWrite) error {
+		seen = append(seen, w)
+		if fail {
+			return errors.New("the journal is full")
+		}
+		return nil
+	}
+	f.opts.TagWritten, f.w.o.TagWritten = hook, hook
+
+	req, _ := http.NewRequest("POST", base+"/api/tags", bytes.NewBufferString(`{"name": "Speed", "value": 20}`))
+	req.Header.Set("X-Nautilus-Client", "ide")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent || len(seen) != 1 {
+		t.Fatalf("write = %d, hook saw %+v", res.StatusCode, seen)
+	}
+	if w := seen[0]; w.Name != "Speed" || fmt.Sprint(w.Value) != "20" || fmt.Sprint(w.Before) != "10" || w.Requester.Caller == "" || w.Requester.From == "" || w.Source != "ide" || w.Err != nil {
+		t.Errorf("hook saw %+v, want Speed 10 -> 20 from someone, through the IDE, taken", w)
+	}
+
+	fail = true
+	code, body := post(t, base, `{"name": "Speed", "value": 21}`)
+	if code != http.StatusInternalServerError || !strings.Contains(body, "the write of Speed went through (the controller took it), but its audit entry was not written: the journal is full") {
+		t.Errorf("write whose entry failed = %d %q, want 500 saying it went through", code, body)
+	}
+	if _, got, _ := store.Resolve("Speed"); fmt.Sprint(got) != "21" {
+		t.Errorf("controller holds %v, want 21", got)
+	}
+
+	// A write the controller refuses is told too, with its error.
+	fail = false
+	seen = nil
+	if code, _ := post(t, base, `{"name": "TRS.Header.Valid", "value": "yes"}`); code != http.StatusBadRequest || len(seen) != 1 || seen[0].Err == nil {
+		t.Errorf("a write that fails = %d, hook saw %+v, want one with its error", code, seen)
+	}
+	// Write (naut test's) has no requester.
+	seen = nil
+	if err := f.Write("Speed", 22); err != nil || len(seen) != 1 || seen[0].Requester != (Requester{}) || seen[0].Source != "" {
+		t.Errorf("Write = %v, hook saw %+v, want one with no requester", err, seen)
 	}
 }

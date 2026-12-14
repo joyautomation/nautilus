@@ -252,7 +252,8 @@ time is in Logix Designer.
   controller in `target.logix.host` (with `slot` and `port`). Otherwise it
   is refused with nothing sent, and the editor shows why; a serve without
   `--project` is read-only. Serve reads the setting again at each write,
-  and with `audit.path` set it journals each one, allowed or refused
+  and with `audit.path` set it journals each one, allowed or refused; a
+  write whose entry the journal cannot take is refused, nothing sent
   ([Writes to a running
   controller](/guides/logix-authoring/#writes-to-a-running-controller)).
   What you see afterwards is the value

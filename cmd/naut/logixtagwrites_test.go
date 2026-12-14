@@ -9,17 +9,20 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/joyautomation/nautilus/audit"
+	"github.com/joyautomation/nautilus/logix/facade"
 )
 
 // tagWritesProject is DemoLine (demoProject) at host:port, saying
@@ -157,6 +160,31 @@ func TestLogixServeTagWritesNeedWritesAllowed(t *testing.T) {
 		}
 	})
 
+	// Fail closed: a manifest that cannot be read, or says neither
+	// allowed nor refused, refuses the write.
+	t.Run("manifest broken while serving", func(t *testing.T) {
+		for _, c := range []struct{ name, manifest string }{
+			{"garbage", "target: [logix\n"},
+			{"writes bogus", ""},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				dir := tagWritesProject(t, "", host, port, "allowed", "")
+				base := serve(t, dir)
+				if c.manifest != "" {
+					if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(c.manifest), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					tagWritesProject(t, dir, host, port, "bogus", "")
+				}
+				before := held()
+				if code, body := setSpeed(t, base, 48); code != http.StatusConflict || !strings.HasPrefix(body, "refusing a write of Speed: ") || held() != before {
+					t.Errorf("write = %d %q, controller holds %s; want 409 and %s", code, body, held(), before)
+				}
+			})
+		}
+	})
+
 	t.Run("no project", func(t *testing.T) {
 		before := held()
 		base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms")
@@ -238,9 +266,10 @@ func TestTagGateComparesTheAddress(t *testing.T) {
 	}
 }
 
-// A set-value whose journal cannot take its entry still goes (a tag write
-// is an operator's action, #709), and the entry is kept and written once
-// the journal can take it: none is lost.
+// A set-value goes only when its journal can take the entry: with the
+// journal held by another process (a naut run on the same audit.path) it
+// is refused 503, nothing sent, the answer naming no path; once the
+// journal is free the next write goes and is journalled.
 func TestLogixServeTagWriteJournalDown(t *testing.T) {
 	host, port, em := emulateSpec(t, moduleIOController())
 	t.Setenv("NAUTILUS_TOKEN", "")
@@ -250,30 +279,66 @@ func TestLogixServeTagWriteJournalDown(t *testing.T) {
 	tagWritesProject(t, dir, host, port, "allowed", auditPathLine(dir))
 	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms", "--project", dir)
 
-	// Another process's journal: its directory is locked while open.
 	j, err := audit.OpenFile(filepath.Join(dir, "journal"), audit.FileOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []float64{51, 52} {
-		if code, body := setSpeed(t, base, v); code != http.StatusNoContent || held() != fmt.Sprint(v) {
-			t.Fatalf("a write while the journal is held = %d %q, controller holds %s", code, body, held())
-		}
+	before := held()
+	code, body := setSpeed(t, base, 51)
+	want := "refusing a write of Speed: the project's audit journal (audit.path) cannot be opened"
+	if code != http.StatusServiceUnavailable || !strings.HasPrefix(body, want) || held() != before {
+		t.Errorf("a write while the journal is held = %d %q, controller holds %s; want 503 %q and %s", code, body, held(), want, before)
+	}
+	if strings.Contains(body, dir) {
+		t.Errorf("the refusal names the journal's path: %q", body)
 	}
 	if err := j.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := setSpeed(t, base, 53); code != http.StatusNoContent {
-		t.Fatalf("a write once the journal is free = %d %q", code, body)
+	if code, body := setSpeed(t, base, 53); code != http.StatusNoContent || held() != "53" {
+		t.Fatalf("a write once the journal is free = %d %q, controller holds %s", code, body, held())
 	}
 	var got []string
 	for _, e := range journalOf(t, filepath.Join(dir, "journal")) {
-		if e.Action == actionTagWrite && e.Result == audit.ResultOK {
-			got = append(got, fmt.Sprint(e.After))
+		if e.Action == actionTagWrite {
+			got = append(got, e.Result+" "+fmt.Sprint(e.After))
 		}
 	}
-	if strings.Join(got, ",") != "51,52,53" {
-		t.Errorf("journalled writes %v, want 51, 52 and 53 in order", got)
+	if strings.Join(got, ",") != "ok 53" {
+		t.Errorf("journalled writes %v, want the one that went (ok 53)", got)
+	}
+}
+
+// A write the controller took whose entry the journal then cannot take
+// (it was free when checked) is answered 500 saying the write went
+// through, and the entry is printed on stderr.
+func TestLogixServeTagWriteEntryLost(t *testing.T) {
+	host, port, em := emulateSpec(t, moduleIOController())
+	t.Setenv("NAUTILUS_TOKEN", "")
+	t.Setenv("NAUTILUS_LOGIXD_URL", "http://127.0.0.1:1")
+	dir := t.TempDir()
+	tagWritesProject(t, dir, host, port, "allowed", auditPathLine(dir))
+	old := recordTagWrite
+	recordTagWrite = func(string, audit.Entry) error { return errors.New("disk full") }
+	t.Cleanup(func() { recordTagWrite = old })
+
+	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms", "--project", dir)
+	code, body := setSpeed(t, base, 61)
+	if _, v, _ := em.Store.Resolve("Speed"); code != http.StatusInternalServerError || !strings.Contains(body, "the write of Speed went through (the controller took it), but its audit entry was not written") || fmt.Sprint(v) != "61" {
+		t.Errorf("write = %d %q, controller holds %v; want 500 saying it went through, and 61", code, body, v)
+	}
+
+	// The entry, on serve's stderr.
+	var stderr bytes.Buffer
+	_, written := serveTagHooks(dir, host, 0, atoi(t, port), &stderr)
+	err := written(facade.TagWrite{Name: "Speed", Value: 62, Before: 61, Requester: facade.Requester{Caller: "token:script", From: "192.0.2.7:5000"}})
+	if err == nil || strings.Contains(err.Error(), dir) {
+		t.Errorf("written = %v, want an error naming no path", err)
+	}
+	for _, w := range []string{"disk full", `"action":"tag.write"`, `"target":"Speed"`, `"user":"token:script"`, `"after":62`} {
+		if !strings.Contains(stderr.String(), w) {
+			t.Errorf("stderr %q lacks %s", stderr.String(), w)
+		}
 	}
 }
 
@@ -308,4 +373,13 @@ func TestLogixTestTargetAllowedIsJournalled(t *testing.T) {
 	if len(es) != 1 || es[0].Action != actionTagWrite || es[0].Result != audit.ResultOK || es[0].Target != "DemoLine" {
 		t.Errorf("journal = %+v, want one allowed tag.write on DemoLine", es)
 	}
+}
+
+func atoi(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

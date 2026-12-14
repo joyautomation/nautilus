@@ -73,8 +73,8 @@ func liveLogix(dir string, proj *project.Project) (*acceptance.Live, error) {
 	bctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	f, err := facade.New(bctx, facade.Options{Host: p.host, Slot: p.slot, Port: p.port, Poll: poll,
-		TagWrites: func(name string) error {
-			if gate := wt.tagGate(p.host, p.slot, p.port, name, false); gate != nil {
+		TagWrites: func(tw facade.TagWrite) error {
+			if gate := wt.tagGate(p.host, p.slot, p.port, tw.Name, false); gate != nil {
 				return gate
 			}
 			return nil

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"github.com/joyautomation/nautilus/audit"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/logix/deploy"
+	"github.com/joyautomation/nautilus/logix/facade"
 )
 
 // A change to the program or the mode of a running controller (an online
@@ -118,8 +122,8 @@ func journalWriteRefusal(w writeTarget, command, action, source string, fields m
 // write their inputs' seeds and their given values. They go over
 // EtherNet/IP, not through logixd, so the agent plays no part.
 
-// actionTagWrite is the journal's action for a refused tag write from the
-// CLI; serve's writes are journalled by the server, under the same name.
+// actionTagWrite is the journal's action for a tag write, as the server
+// names it: serve's set-values and naut test's runs.
 const actionTagWrite = "tag.write"
 
 // TagWritesRefusedError refuses a tag-value write to a running
@@ -204,56 +208,127 @@ func effectivePort(port int) int {
 	return port
 }
 
-// serveTagWrites is naut logix serve's facade.Options.TagWrites for the
-// controller at host (slot, port): with no project (dir ""), every write
-// is refused; with one, the manifest is read again at each write, so a
-// change to target.logix.writes needs no restart.
-func serveTagWrites(dir, host string, slot, port int) func(string) error {
+// serveTagHooks are naut logix serve's facade.Options.TagWrites and
+// TagWritten for the controller at host (slot, port). With no project
+// (dir ""), every write is refused and nothing is journalled. With one,
+// the manifest is read again at each write, so a change to
+// target.logix.writes needs no restart, and when it sets audit.path:
+//   - a write is sent only when the journal can be opened for its entry
+//     (another process, a naut run with the same audit.path, may hold
+//     it): otherwise refused 503, nothing sent;
+//   - each write sent, and each the setting refused, is a tag.write
+//     entry; one the journal cannot take after the controller took the
+//     write is printed to stderr, and the client is told (500).
+func serveTagHooks(dir, host string, slot, port int, stderr io.Writer) (gate, written func(facade.TagWrite) error) {
 	if dir == "" {
-		return func(name string) error { return &TagWritesRefusedError{Tag: name, NoProject: true} }
+		return func(tw facade.TagWrite) error { return &TagWritesRefusedError{Tag: tw.Name, NoProject: true} }, nil
 	}
-	return func(name string) error {
+	gate = func(tw facade.TagWrite) error {
 		w, err := readWriteTarget(dir)
 		if err != nil {
-			return fmt.Errorf("refusing a write of %s: %v; nothing sent", name, err)
+			return fmt.Errorf("refusing a write of %s: %v; nothing sent", tw.Name, err)
 		}
-		if e := w.tagGate(host, slot, port, name, false); e != nil {
+		if e := w.tagGate(host, slot, port, tw.Name, false); e != nil {
+			if j := tagJournalDir(w); j != "" {
+				if err := recordTagWrite(j, tagEntry(w, tw, audit.ResultRefused, e.Error())); err != nil {
+					fmt.Fprintf(stderr, "naut logix serve: audit: WARNING: the refusal could not be journalled: %v\n", err)
+				}
+			}
 			return e
+		}
+		if j := tagJournalDir(w); j != "" {
+			if err := probeJournal(j); err != nil {
+				fmt.Fprintf(stderr, "naut logix serve: audit: a write of %s refused: %v\n", tw.Name, err)
+				return &TagJournalDownError{Tag: tw.Name}
+			}
 		}
 		return nil
 	}
+	written = func(tw facade.TagWrite) error {
+		w, err := readWriteTarget(dir)
+		if err != nil {
+			// Read at the gate a moment ago: the journal is still the
+			// one the gate checked, but the manifest no longer says so.
+			return fmt.Errorf("the manifest cannot be read to journal it: %v", err)
+		}
+		j := tagJournalDir(w)
+		if j == "" {
+			return nil
+		}
+		result, reason := audit.ResultOK, ""
+		if tw.Err != nil {
+			result, reason = audit.ResultError, tw.Err.Error()
+		}
+		e := tagEntry(w, tw, result, reason)
+		if err := recordTagWrite(j, e); err != nil {
+			line, _ := json.Marshal(e)
+			fmt.Fprintf(stderr, "naut logix serve: audit: the journal could not take this entry (%v): %s\n", err, line)
+			return errors.New("the project's audit journal (audit.path) could not take it; the entry is on naut logix serve's stderr")
+		}
+		return nil
+	}
+	return gate, written
 }
 
-// tagJournal is naut logix serve --project's server.Options.Audit: the
-// server's tag.write entries (every set-value, allowed or refused, with
-// who asked and the value before and after) go to the journal at the
-// manifest's audit.path, read again at each entry; without one, and for
-// every other action, the server's memory only, as before (#1894). The
-// journal is opened for each entry, as the online edit's pair is
-// (recordIn): its directory is locked while it is open.
-type tagJournal struct{ dir string }
+// TagJournalDownError refuses a tag write whose journal entry could not
+// be written: the journal at audit.path cannot be opened. Nothing was
+// sent. It names no path: the client may not see the server's disk.
+type TagJournalDownError struct{ Tag string }
 
-func (j tagJournal) Record(e audit.Entry) (audit.Entry, error) {
-	if e.Action != actionTagWrite {
-		return e, nil
-	}
-	w, err := readWriteTarget(j.dir)
-	if err != nil {
-		return e, err
-	}
+func (e *TagJournalDownError) Error() string {
+	return "refusing a write of " + e.Tag + ": the project's audit journal (audit.path) cannot be opened (another process, such as a naut run with the same audit.path, may hold it), and a write is not sent without its entry; nothing sent"
+}
+
+// HTTPStatus is 503: the server cannot write now, and may later.
+func (e *TagJournalDownError) HTTPStatus() int { return 503 }
+
+// tagJournalDir is the absolute directory of w's journal (audit.path),
+// "" without one.
+func tagJournalDir(w writeTarget) string {
 	if w.audit == nil || strings.TrimSpace(w.audit.Path) == "" {
-		return e, nil
+		return ""
 	}
 	dir, _ := (&project.Project{Audit: w.audit}).AuditJournal()
-	if abs, aerr := filepath.Abs(dir); aerr == nil {
+	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
-	if w.controller != "" {
-		d := map[string]any{"controller": w.controller}
-		for k, v := range e.Detail {
-			d[k] = v
-		}
-		e.Detail = d
+	return dir
+}
+
+// tagEntry is tw's tag.write entry, as the server journals a tag write:
+// who, through what, the tag, its value before and the value asked for.
+func tagEntry(w writeTarget, tw facade.TagWrite, result, reason string) audit.Entry {
+	user := tw.Requester.Caller
+	if user == "" {
+		user = "unknown"
 	}
-	return recordIn(dir, e)
+	source := tw.Source
+	if source == "" {
+		source = audit.SourceAPI
+	}
+	d := map[string]any{"controller": w.controller, "host": logixEndpoint(w.host, w.slot, w.port)}
+	if reason != "" {
+		d["reason"] = capText(reason, 2000)
+	}
+	return audit.Entry{User: user, Source: source, Action: actionTagWrite, Target: tw.Name,
+		Before: tw.Before, After: tw.Value, From: tw.Requester.From, Result: result, Detail: d}
+}
+
+// recordTagWrite writes e to the journal in dir (a var so a test can
+// fail it).
+var recordTagWrite = func(dir string, e audit.Entry) error {
+	_, err := recordIn(dir, e)
+	return err
+}
+
+// probeJournal opens the journal in dir and closes it: an error says an
+// entry could not be written now.
+func probeJournal(dir string) error {
+	recordInMu.Lock()
+	defer recordInMu.Unlock()
+	j, err := audit.OpenFile(dir, audit.FileOptions{})
+	if err != nil {
+		return err
+	}
+	return j.Close()
 }

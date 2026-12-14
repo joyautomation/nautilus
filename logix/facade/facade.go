@@ -73,7 +73,30 @@ type Options struct {
 	// (answered 409 unless the error has its own HTTPStatus). Left nil,
 	// every write is refused (TagWritesUnset): the gate fails closed, so a
 	// caller that forgets it never writes to the controller (#1894).
-	TagWrites func(name string) error
+	TagWrites func(TagWrite) error
+	// TagWritten, when set, is told of every write TagWrites let go, once
+	// the controller has answered (TagWrite.Err): the project's journal
+	// entry. An error from it, for a write the controller took, is
+	// answered 500 saying the write went through and its entry was not
+	// written (TagWrittenNotJournalled).
+	TagWritten func(TagWrite) error
+}
+
+// TagWrite is one tag-value write, as Options.TagWrites and TagWritten
+// see it.
+type TagWrite struct {
+	// Name and Value are what the write asked for.
+	Name  string
+	Value any
+	// Before is the tag's value as last polled (nil when it has none).
+	Before any
+	// Requester is who asked, through POST /api/tags; zero for Write.
+	Requester Requester
+	// Source is the surface the request came through, in the journal's
+	// words (hmi, ide, cli, api); "" for Write.
+	Source string
+	// Err is the controller's answer (TagWritten only): nil, it took it.
+	Err error
 }
 
 // TagWritesUnset refuses a write through a facade whose caller did not
@@ -87,6 +110,22 @@ func (e *TagWritesUnset) Error() string {
 
 // HTTPStatus is 409, as every refused write.
 func (e *TagWritesUnset) HTTPStatus() int { return http.StatusConflict }
+
+// TagWrittenNotJournalled is a write the controller took whose journal
+// entry (Options.TagWritten) could not be written.
+type TagWrittenNotJournalled struct {
+	Name string
+	Err  error
+}
+
+func (e *TagWrittenNotJournalled) Error() string {
+	return "the write of " + e.Name + " went through (the controller took it), but its audit entry was not written: " + e.Err.Error()
+}
+
+func (e *TagWrittenNotJournalled) Unwrap() error { return e.Err }
+
+// HTTPStatus is 500: the server could not do all it must.
+func (e *TagWrittenNotJournalled) HTTPStatus() int { return http.StatusInternalServerError }
 
 // refusedWrite is a write Options.TagWrites refused: 409 unless the
 // refusal has its own status.
@@ -121,6 +160,11 @@ type Facade struct {
 	// manifest is what the start-up browse bound; browse browses the
 	// controller again after a deploy (rebrowse.go), one at a time
 	// (rebrowseMu), and drift is the last verdict (driftMu).
+	// tagMu holds one tag write at a time, through POST /api/tags or
+	// Write, and tagWho is who asked for the one it holds (tagRoute).
+	tagMu  sync.Mutex
+	tagWho TagWrite
+
 	manifest   eip.Manifest
 	browse     func(context.Context) (*logix.BrowseResult, error)
 	rebrowseMu sync.Mutex
@@ -177,6 +221,16 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 	// Not New's ctx: the serve cancels that once the browse is done.
 	f.bg, f.stop = context.WithCancel(context.Background())
 	f.w = newWriter(o, m)
+	f.w.who = func(name string) TagWrite {
+		tw := f.tagWho
+		if v, ok := rt.Tags().ReadPath(name); ok {
+			switch v.(type) {
+			case bool, string, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+				tw.Before = v // a scalar; a whole struct is never written
+			}
+		}
+		return tw
+	}
 	sopts := o.Server
 	sopts.TagWriter = f.w.write
 	sopts.Drivers = f.driverStatus
@@ -247,6 +301,7 @@ func (f *Facade) Handler() http.Handler {
 	api := f.srv.Handler()
 	mux := http.NewServeMux()
 	mux.Handle("/", api)
+	mux.Handle("POST /api/tags", f.tagRoute(api))
 	if f.prog != nil {
 		mux.HandleFunc("GET /api/program", f.prog.get)
 		mux.Handle("PUT /api/program", f.srv.Audited("program.edit", f.prog.auditTarget(false), f.prog.put))
@@ -368,6 +423,9 @@ type writer struct {
 	byTag map[string]eip.TagBinding // nautilus name → binding
 	types map[string]eip.TypeDef
 	idle  time.Duration // replace the connection after this long unused
+	// who is who asks for the write of name, and its value before
+	// (Facade.tagWho, the store); nil for none.
+	who func(name string) TagWrite
 
 	mu       sync.Mutex
 	ctrl     *logix.Controller
@@ -398,13 +456,30 @@ func (e badRequest) Error() string   { return string(e) }
 func (e badRequest) HTTPStatus() int { return http.StatusBadRequest }
 
 func (w *writer) write(name string, value any) error {
+	tw := TagWrite{Name: name, Value: value}
+	if w.who != nil {
+		who := w.who(name)
+		tw.Before, tw.Requester, tw.Source = who.Before, who.Requester, who.Source
+	}
 	// The gate first: a refused write resolves nothing and dials nothing.
 	if w.o.TagWrites == nil {
 		return &TagWritesUnset{Name: name}
 	}
-	if err := w.o.TagWrites(name); err != nil {
+	if err := w.o.TagWrites(tw); err != nil {
 		return refusedWrite{err}
 	}
+	err := w.send(name, value)
+	if w.o.TagWritten != nil {
+		tw.Err = err
+		if jerr := w.o.TagWritten(tw); jerr != nil && err == nil {
+			return &TagWrittenNotJournalled{Name: name, Err: jerr}
+		}
+	}
+	return err
+}
+
+// send writes value to the controller's name.
+func (w *writer) send(name string, value any) error {
 	if _, isObject := value.(map[string]any); isObject {
 		return badRequest("a Logix write sets one value: name the member (" + name + ".Member)")
 	}
@@ -548,7 +623,39 @@ func (f *Facade) Runtime() *runtime.Runtime { return f.rt }
 
 // Write sends one value to the controller, the way an authorized POST
 // /api/tags does: through Options.TagWrites first.
-func (f *Facade) Write(name string, value any) error { return f.w.write(name, value) }
+func (f *Facade) Write(name string, value any) error {
+	f.tagMu.Lock()
+	defer f.tagMu.Unlock()
+	f.tagWho = TagWrite{}
+	return f.w.write(name, value)
+}
+
+// tagRoute is POST /api/tags: the server's route, one at a time, with who
+// asks put where the writer's hooks see it (the server hands its
+// TagWriter only the name and the value).
+func (f *Facade) tagRoute(api http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.tagMu.Lock()
+		defer f.tagMu.Unlock()
+		f.tagWho = TagWrite{Requester: Requester{Caller: f.srv.PrincipalOf(r), From: r.RemoteAddr}, Source: sourceOf(r)}
+		defer func() { f.tagWho = TagWrite{} }()
+		api.ServeHTTP(w, r)
+	})
+}
+
+// sourceOf is the surface r came through, as the server's journal names
+// it: the X-Nautilus-Client a client says, else hmi for a browser page,
+// else api.
+func sourceOf(r *http.Request) string {
+	switch c := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Nautilus-Client"))); c {
+	case "hmi", "ide", "cli", "api":
+		return c
+	}
+	if r.Header.Get("Origin") != "" {
+		return "hmi"
+	}
+	return "api"
+}
 
 // Ready blocks until the first poll has landed, or ctx ends.
 func (f *Facade) Ready(ctx context.Context) error {
