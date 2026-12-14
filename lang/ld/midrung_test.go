@@ -322,3 +322,30 @@ func TestEditKeepsMidRungCoils(t *testing.T) {
 		t.Fatalf("pasted rung:\n%s", out)
 	}
 }
+
+// Dragging a coil from the series into the coil zone lands it at the drop:
+// toIndex counts coil-zone slots, not the series the coil came from, so
+// removing the coil from its series must not shift it. With S and R on one
+// tag, the slot decides which coil wins.
+func TestMoveSeriesCoilIntoCoilZone(t *testing.T) {
+	vars := "A : BOOL; B : BOOL; C : BOOL; X : BOOL; Y : BOOL; Z : BOOL;"
+	cases := []struct {
+		rung string
+		path []int
+		to   int
+		want string
+	}{
+		{"( X ) A ( Y ) ( Z )", []int{0}, 0, "RUNG r A ( X ) ( Y ) ( Z )"},
+		{"( X ) A ( Y ) ( Z )", []int{0}, 1, "RUNG r A ( Y ) ( X ) ( Z )"},
+		{"( X ) A ( Y ) ( Z )", []int{0}, 2, "RUNG r A ( Y ) ( Z ) ( X )"},
+		{"( S X ) A ( R X )", []int{0}, 1, "RUNG r A ( R X ) ( S X )"},
+		{"A ( X ) B ( Y )", []int{1}, 1, "RUNG r A B ( Y ) ( X )"},
+		{"A [ B ( X ) | C ] ( Y )", []int{1, 0, 1}, 1, "RUNG r A [ B | C ] ( Y ) ( X )"},
+	}
+	for _, c := range cases {
+		out := applyStep(t, midrungSrc(vars, c.rung), EditOp{Type: "move", Rung: "r", Path: c.path, ToCoil: true, ToIndex: c.to})
+		if !strings.Contains(out, c.want+"\n") {
+			t.Errorf("%s: move %v to coil slot %d:\n%s\nwant %q", c.rung, c.path, c.to, out, c.want)
+		}
+	}
+}

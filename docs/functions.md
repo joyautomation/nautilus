@@ -137,7 +137,8 @@ function block — or in a branch leg: `Start ( Run ) t1:TON(PT := T#1S)
 ( Alm )` sets `Run` and times on the same power. What a coil passes on is
 the power that reached it, never re-read after its write. Elements after
 the rung's last coil, block or assignment drive nothing and are a compile
-error.
+error. Inside a branch leg this is not checked yet: in `A [ B ( X ) | C ]`
+the `C` leg drives nothing and compiles.
 
 **The BOOL rule.** Power is boolean, so anything that gates it must yield
 BOOL. Comparisons do: `GT(TempC, 90.0)` is a fine contact. Numeric

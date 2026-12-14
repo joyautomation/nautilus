@@ -127,10 +127,16 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 				case cur.rung == prev.rung:
 					// Two coils of one tag on one rung (a coil mid-rung
 					// passes its power on): the later one wins.
+					// A later plain coil writes every scan; a later latch or
+					// unlatch only when its power is on.
+					wins := "overwrites the first every scan"
+					if !curPlain {
+						wins = "overrides the first whenever its power is on"
+					}
 					add("LD001", cur.rung.Line, "%s has two coils on rung %s, %s and then %s: the later "+
-						"one overwrites the first every scan. Keep one, OR the conditions in a branch, or "+
+						"one %s. Keep one, OR the conditions in a branch, or "+
 						"use a ( S %s ) / ( R %s ) pair", name, cur.rung.Name, coilText(prev.mode, name),
-						coilText(cur.mode, name), name, name)
+						coilText(cur.mode, name), wins, name, name)
 				case curPlain && prevPlain:
 					add("LD001", cur.rung.Line, "%s already has a coil, %s on rung %s (line %d): the later "+
 						"rung overwrites it every scan. Drive %s from one rung (OR the conditions there, or "+

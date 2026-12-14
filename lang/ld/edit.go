@@ -422,7 +422,9 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 	// tree, and removing the source shifts its later siblings down by one
 	// — both inside the target path (when it walks past the removed
 	// element) and in ToIndex (when the target IS the source's series).
-	if to == from && op.Coil == nil {
+	// A drop in the coil zone has no series target (ToIndex counts coil
+	// slots), so a coil leaving the series shifts nothing there.
+	if to == from && op.Coil == nil && !op.ToCoil {
 		parent := op.Path[:len(op.Path)-1]
 		srcIdx := op.Path[len(op.Path)-1]
 		if len(op.ToPath) > len(parent) && eqInts(op.ToPath[:len(parent)], parent) {

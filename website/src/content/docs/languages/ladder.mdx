@@ -136,6 +136,8 @@ continues from its output pin, so `A t1:TON(PT := T#5S) B ( Lamp )` sets
 `Lamp` to `t1.Q AND B`. Without a coil the rung ends at its last block, so
 `A B t1:TON(PT := T#5S)` is a complete rung whose only output is `t1.Q`, read
 elsewhere; anything after that block would drive nothing and is an error.
+(Inside a branch leg this is not checked yet: in `A [ B ( X ) | C ]` the `C`
+leg drives nothing and compiles.)
 Several coils at the right end share one
 condition, evaluated once and fanned out. (When a coil writes a tag the
 condition reads, as in `/Lamp ( Lamp ) ( Horn )`, the condition is held in a
