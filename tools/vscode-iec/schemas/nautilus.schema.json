@@ -1706,6 +1706,14 @@
             "constant": {
               "type": "boolean",
               "description": "A Logix Constant tag: the controller will not let logic write it, and the Logix writer refuses a program that does. Default false."
+            },
+            "data-exchange-id": {
+              "type": "string",
+              "description": "An alias tag's DataExchangeId, a GUID in braces, as naut logix import wrote it. For an alias tag only."
+            },
+            "message": {
+              "type": "string",
+              "description": "A MESSAGE tag no MSG sends: its <MessageParameters …/> element as naut logix import wrote it, written back attribute for attribute. Only on a tag with no type, init or alias. Do not edit."
             }
           }
         },

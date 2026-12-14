@@ -230,6 +230,12 @@ func emitTags(b *strings.Builder, tags []tagDef) {
 			}
 			if m := t.Message; m != nil && !t.noData {
 				w(`<Data Format="Message">`)
+				if m.Raw != "" {
+					w(`%s`, m.Raw)
+					w(`</Data>`)
+					w(`</Tag>`)
+					continue
+				}
 				cache := ""
 				if m.Cache != "" {
 					cache = fmt.Sprintf(` CacheConnections="%s"`, attr(m.Cache))

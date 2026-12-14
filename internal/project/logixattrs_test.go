@@ -29,6 +29,10 @@ func TestLogixTagAttrsAreCheckedAgainstTheType(t *testing.T) {
 		{"a DataExchangeId on a base tag", `{ name: B, role: input, type: BOOL, logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}" } }`, "for an alias tag (one with alias:) only"},
 		{"a DataExchangeId without braces", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "1A2B3C4D-0000-4111-8222-0123456789AB" } }`, "a GUID in braces"},
 		{"a DataExchangeId a digit short", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789A}" } }`, "a GUID in braces"},
+		{"a carried message", `{ name: M, role: input, logix: { message: "<MessageParameters MessageType=\"CIP Generic\" A=\"b\"/>" } }`, ""},
+		{"a message on a typed tag", `{ name: M, role: input, type: DINT, logix: { message: "<MessageParameters A=\"b\"/>" } }`, "is for a MESSAGE tag nautilus has no type for"},
+		{"a message on an alias tag", `{ name: M, role: input, alias: "Local:1:I.Data.0", logix: { message: "<MessageParameters A=\"b\"/>" } }`, "is for a MESSAGE tag nautilus has no type for"},
+		{"a message that is not the element", `{ name: M, role: input, logix: { message: "MessageType=CIP" } }`, "a <MessageParameters"},
 		{"a DataExchangeId with a quote in it", `{ name: A, role: input, type: BOOL, alias: "Local:1:I.Data.0", logix: { data-exchange-id: "{1A2B3C4D-0000-4111-8222-0123456789AB}\" x=\"" } }`, "a GUID in braces"},
 	} {
 		t.Run(tc.what, func(t *testing.T) {

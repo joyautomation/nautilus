@@ -668,6 +668,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 		lw.declare(v)
 	}
 	lw.declareUnnamed()
+	lw.declareCarriedMessages()
 	lw.checkControllerScoped()
 	lw.checkHardware()
 	lw.checkConstantWritesLD(m)
@@ -681,6 +682,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	}
 	lw.dropUnusedClocks()
 	lw.checkMessages()
+	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
 	return lw
@@ -1359,6 +1361,9 @@ type TagAttrs struct {
 	// DataExchangeID is an alias tag's DataExchangeId as uploaded, emitted
 	// on the alias tag ("" emits none; a base tag never has one).
 	DataExchangeID string
+	// Message is a MESSAGE tag's <MessageParameters/> as carried (tag file
+	// logix: message:), written back attribute for attribute (carriedmsg.go).
+	Message string
 }
 
 // ControllerAttributeDefaults are the <Controller> attributes of

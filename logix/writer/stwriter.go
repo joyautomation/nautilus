@@ -176,12 +176,14 @@ func lowerST(src string, opts Options) (*lowered, error) {
 		lw.declare(v)
 	}
 	lw.declareUnnamed()
+	lw.declareCarriedMessages()
 	lw.checkControllerScoped()
 	lw.checkHardware()
 	lw.checkConstantWritesST(prog)
 	w := &stWriter{lw: lw}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines
+	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
 	return lw, nil

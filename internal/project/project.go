@@ -1278,6 +1278,12 @@ type LogixTagConfig struct {
 	// only: Logix Designer drops one from any other tag when it imports
 	// the project.
 	DataExchangeID string `yaml:"data-exchange-id"`
+	// Message is a MESSAGE tag's <MessageParameters …/> element as `naut
+	// logix import` found it, for a message with no READ/WRITE form (a CIP
+	// Generic message, or one no MSG sends): the writer gives it back
+	// attribute for attribute, in order, and refuses it when it cannot spell it back exactly.
+	// On a tag with no type: only.
+	Message string `yaml:"message"`
 }
 
 // controllerAttributes are the <Controller> attributes
@@ -1334,6 +1340,14 @@ func (l *LogixTagConfig) check(t TagConfig, src string) error {
 		}
 		if !reDataExchangeID.MatchString(l.DataExchangeID) {
 			return fmt.Errorf("%s: tag %s: logix.data-exchange-id %q: a GUID in braces, {8-4-4-4-12 hex digits}, as naut logix import writes it", src, t.Name, l.DataExchangeID)
+		}
+	}
+	if l.Message != "" {
+		switch {
+		case t.Type != "" || t.Init != nil || t.Alias != "":
+			return fmt.Errorf("%s: tag %s: logix.message is for a MESSAGE tag nautilus has no type for: the tag has no type:, init: or alias:; remove one or the other", src, t.Name)
+		case !strings.HasPrefix(l.Message, "<MessageParameters ") || !strings.HasSuffix(l.Message, "/>"):
+			return fmt.Errorf("%s: tag %s: logix.message %q: a <MessageParameters …/> element, as naut logix import writes it", src, t.Name, l.Message)
 		}
 	}
 	if l.Radix == "" {
