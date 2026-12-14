@@ -747,7 +747,7 @@ block](https://github.com/joyautomation/nautilus/blob/main/docs/functions.md#rea
 on a `channels:` entry for its peer, and writes back as the `MSG` it was.
 A socket message (CIP Generic) that an `MSG` sends, and the byte-buffer
 copies that build its payload, stay refused. One no `MSG` sends is carried
-(see `message`, below).
+(see `message`, above).
 
 ## The loop
 

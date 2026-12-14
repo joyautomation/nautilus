@@ -42,7 +42,7 @@ func TestLogixUnsentMessageBytesRoundTrip(t *testing.T) {
 	proj := importOf(t, up)
 	tagfile, _ := os.ReadFile(filepath.Join(proj, "tags", "logix.yaml"))
 	for _, want := range []string{
-		`name: GenMsg`, `Note=\"a &amp; b &quot;q&quot; &lt;x&gt;\"`, `Nel=\"a\x85b\x80c\x9fd\u2028e\"/>`, `ServiceCode=\"16#004b\"`, `name: RdMsg`, `CacheConnections=\"true\"/>`,
+		`name: GenMsg`, `Note=\"a &amp; b &quot;q&quot; &lt;x&gt;\"`, "Nel=\\\"a\\x85b\\x80c\\x9fd\u2028e\\\"/>", `ServiceCode=\"16#004b\"`, `name: RdMsg`, `CacheConnections=\"true\"/>`,
 	} {
 		if !strings.Contains(string(tagfile), want) {
 			t.Errorf("the tag file lacks %s:\n%s", want, tagfile)
