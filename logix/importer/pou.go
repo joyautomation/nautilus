@@ -923,6 +923,16 @@ func (im *importer) lowerST(sc *scope, r *l5x.Routine, p *pou) {
 			return tok
 		})
 	}
+	back := map[string]string{}
+	for from, to := range renames {
+		back[strings.ToLower(to)] = from
+	}
+	text = rw.aoiPass(text, func(n string) string {
+		if o, ok := back[strings.ToLower(n)]; ok {
+			return o
+		}
+		return n
+	})
 	p.stText = text
 	p.total = strings.Count(r.Text, "\n") + 1
 	p.imported = p.total

@@ -834,7 +834,11 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 		case "Input":
 			v, ok := bound[strings.ToLower(p.Name)]
 			if !ok {
-				v = "0"
+				// IEC keeps an input a call leaves out at its last value;
+				// Logix's call binds every input, so the operand is the
+				// instance's own parameter, which stores it back unchanged
+				// (not 0, which would write one).
+				v = c.Name + "." + p.Name
 			}
 			operands = append(operands, v)
 		case "InOut":

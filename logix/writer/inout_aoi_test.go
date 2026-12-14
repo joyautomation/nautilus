@@ -75,3 +75,27 @@ END_PROGRAM
 		t.Errorf("diagnostics:\n%s", j)
 	}
 }
+
+// IEC keeps an input a call leaves out at its last value. The Logix call
+// binds every input, so an unbound one is written as the instance's own
+// parameter, which keeps the stored value (it was written as 0, which
+// wrote one).
+func TestAOICallKeepsAnUnboundInput(t *testing.T) {
+	lib := `FUNCTION_BLOCK Blend
+VAR_INPUT A : REAL; B : REAL; On : BOOL; END_VAR
+VAR_OUTPUT Y : REAL; END_VAR
+Y := A + B;
+END_FUNCTION_BLOCK
+`
+	doc, diags, err := WriteST(`PROGRAM Main
+VAR m : Blend; x : REAL; END_VAR
+m(B := x);
+END_PROGRAM
+`, Options{Controller: "C", Libs: []string{lib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if want := `<![CDATA[Blend(m, m.A, x, m.On);]]>`; !strings.Contains(string(doc), want) {
+		t.Errorf("the L5X lacks %s:\n%s", want, doc)
+	}
+}
