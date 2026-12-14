@@ -69,6 +69,16 @@ cd tools\logixd
 reach. Without it the agent reads from any controller but refuses every
 controller write: downloads, mode changes, online edits, online tag writes.
 
+Every controller write is logged at its start and its end
+(`controller write download on session ...: started`, then `finished` or
+`failed`). When `naut` sends the audit entry it journalled for a download or
+a Program-mode change, the lines also name it:
+`controller write download on session s1 (audit entry 01J9..., by os:alice): started`.
+The id and user come from the `X-Nautilus-Audit-Id` and `X-Nautilus-Audit-User`
+request headers; they are capped, stripped of control characters, and used for
+nothing but the log, so a write here with no matching entry in the project's
+journal stands out. An older `naut` sends neither and the lines read as before.
+
 It runs preflight, builds, mints a token, registers the scheduled task, adds
 a firewall rule if it is not on loopback, then starts the agent and prints
 the licensing probe gate by gate. Re-running it is an upgrade: the old agent

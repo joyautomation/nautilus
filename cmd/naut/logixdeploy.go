@@ -514,7 +514,7 @@ func runLogixDeploy(args []string) (code int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
-	rep, err := deploy.Run(ctx, p.source, opts)
+	rep, err := deploy.Run(rec.withRef(ctx), p.source, opts)
 	rec.deployOutcome(rep, err)
 	erec.editOutcome(rep, err)
 	for _, w := range rep.Warnings {

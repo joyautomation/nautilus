@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -334,6 +335,30 @@ func (a *downloadAudit) Intent() (string, error) {
 	}
 	a.intent = e.ID
 	return fmt.Sprintf("; audit entry %s -> %s", e.ID, a.dir), nil
+}
+
+// ref is the intent's id and who ran it, for the agent's log (#1832):
+// empty before an intent (and for no journal at all), so a request made
+// then carries nothing.
+func (a *downloadAudit) ref() (id, user string) {
+	if a == nil {
+		return "", ""
+	}
+	// Who ran it, as the entry's user and pipeline fields say it, so the
+	// log and the journal name the same principal.
+	if p, _ := a.fields["pipeline"].(string); p != "" {
+		return a.intent, a.user + " (" + p + ")"
+	}
+	return a.intent, a.user
+}
+
+// withRef is ctx with this journal's entry attached to the controller
+// writes made under it (logixd.WithAudit).
+func (a *downloadAudit) withRef(ctx context.Context) context.Context {
+	if a == nil {
+		return ctx
+	}
+	return logixd.WithAudit(ctx, a.ref)
 }
 
 // Refused records a download refused with nothing sent: on its own

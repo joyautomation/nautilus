@@ -325,21 +325,23 @@ static IResult Forbidden(string why) =>
 // cancellable (WithSession): nothing is written yet. The agent logs the
 // start and the end of each write, so its log says how a write whose
 // caller had gone really ended.
-async Task<object?> ControllerWrite(string what, Session s, CancellationToken caller, Func<CancellationToken, Task<object?>> write)
+// audit is AuditStamp.Describe's text for the write (#1832): the audit entry
+// nautilus journalled for it and who ran it, "" when it sent none.
+async Task<object?> ControllerWrite(string what, Session s, CancellationToken caller, Func<CancellationToken, Task<object?>> write, string audit = "")
 {
     var sw = Stopwatch.StartNew();
-    app.Logger.LogInformation("controller write {What} on session {Session}: started", what, s.Id);
+    app.Logger.LogInformation("controller write {What} on session {Session}{Audit}: started", what, s.Id, audit);
     try
     {
         var result = await write(CancellationToken.None);
-        app.Logger.LogInformation("controller write {What} on session {Session}: finished in {Ms} ms{Gone}",
-            what, s.Id, sw.ElapsedMilliseconds, caller.IsCancellationRequested ? " (the caller had gone)" : "");
+        app.Logger.LogInformation("controller write {What} on session {Session}{Audit}: finished in {Ms} ms{Gone}",
+            what, s.Id, audit, sw.ElapsedMilliseconds, caller.IsCancellationRequested ? " (the caller had gone)" : "");
         return result;
     }
     catch (Exception ex)
     {
-        app.Logger.LogWarning("controller write {What} on session {Session}: failed after {Ms} ms{Gone}: {Error}",
-            what, s.Id, sw.ElapsedMilliseconds, caller.IsCancellationRequested ? " (the caller had gone)" : "", ex.Message);
+        app.Logger.LogWarning("controller write {What} on session {Session}{Audit}: failed after {Ms} ms{Gone}: {Error}",
+            what, s.Id, audit, sw.ElapsedMilliseconds, caller.IsCancellationRequested ? " (the caller had gone)" : "", ex.Message);
         // The SDK's exception says little and its events say a lot; with the
         // caller gone nobody reads the response, so the events go to the log.
         if (caller.IsCancellationRequested)
@@ -350,6 +352,11 @@ async Task<object?> ControllerWrite(string what, Session s, CancellationToken ca
         throw new ControllerWriteFault(what, ex);
     }
 }
+
+// The audit entry the caller names for a download or a mode change (#1832),
+// as the log line says it. Read for the log and nothing else.
+static string AuditOf(HttpRequest http) =>
+    AuditStamp.Describe(http.Headers[AuditStamp.IdHeader].ToString(), http.Headers[AuditStamp.UserHeader].ToString());
 
 // ------------------------------------------------------------- file access
 //
@@ -751,7 +758,7 @@ app.MapGet("/v1/sessions/{id}/mode", async (string id, CancellationToken ct) =>
         return new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString() };
     }, ct));
 
-app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, CancellationToken ct) =>
+app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, HttpRequest http, CancellationToken ct) =>
     await WithSession(id, async s =>
     {
         var mode = ParseEnum(req.Mode, LogixProject.RequestedControllerMode.Program);
@@ -760,7 +767,7 @@ app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, Cancellatio
         {
             await s.Project.ChangeControllerModeAsync(mode, w);
             return null;
-        });
+        }, AuditOf(http));
         // The read-back is a read: a caller that has gone needs no answer.
         return new { mode = (await s.Project.ReadControllerModeAsync(ct)).ToString() };
     }, ct));
@@ -769,7 +776,7 @@ app.MapPost("/v1/sessions/{id}/mode", async (string id, ModeReq req, Cancellatio
 // unlike the GUI — the SDK neither changes the mode for you nor checks that
 // it is right (§3.4). The mode transition is therefore explicit here, and
 // only when the caller asks for it, so nobody stops a line by omission.
-app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, CancellationToken ct) =>
+app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, HttpRequest http, CancellationToken ct) =>
     await WithSession(id, async s =>
     {
         await GuardController(s, ControllerAccess.Write, ct);
@@ -786,7 +793,7 @@ app.MapPost("/v1/sessions/{id}/download", async (string id, DownloadReq? req, Ca
             }
             await s.Project.DownloadAsync(w);
             return new { downloaded = s.ProjectPath, elapsedMs = sw.ElapsedMilliseconds };
-        });
+        }, AuditOf(http));
     }, ct));
 
 app.MapPost("/v1/upload-to-new", async (UploadToNewReq req, CancellationToken ct) =>
