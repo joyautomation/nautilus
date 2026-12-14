@@ -145,13 +145,14 @@ func (lw *lowered) dropUnusedClocks() {
 // instance read anywhere else keeps its own DINT[7], which its calls
 // fill, because a fold into another array would leave that tag unread
 // and unwritten.
-func (lw *lowered) planClocks(rungs []ld.Rung) {
-	lw.clockFold = foldableClocks(rungs, lw.clocks)
+func (lw *lowered) planClocks(rungs []ld.Rung, pou string) {
+	lw.clockFold = foldableClocks(rungs, lw.clocks, pou)
 }
 
 // foldableClocks is planClocks over the declared clocks (lower-cased
-// names), shared with the round-trip comparator.
-func foldableClocks(rungs []ld.Rung, clocks map[string]bool) map[string]bool {
+// names), shared with the round-trip comparator. It reads the rungs of
+// pou: "" for the program, an Add-On Instruction's name for its body.
+func foldableClocks(rungs []ld.Rung, clocks map[string]bool, pou string) map[string]bool {
 	fold := map[string]bool{}
 	other := map[string]bool{}
 	var walk func(elems []ld.Element)
@@ -185,7 +186,7 @@ func foldableClocks(rungs []ld.Rung, clocks map[string]bool) map[string]bool {
 		}
 	}
 	for _, r := range rungs {
-		if r.POU != "" {
+		if !strings.EqualFold(r.POU, pou) {
 			continue
 		}
 		walk(r.Elements)

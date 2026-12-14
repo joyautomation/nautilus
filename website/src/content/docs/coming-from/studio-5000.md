@@ -77,7 +77,7 @@ Two semantic differences are worth knowing before you port logic:
 | --- | --- | --- |
 | `EQU A B` | `EQ(A, B)` | a function contact; `/EQ(A, B)` negates |
 | `NEQ`, `GRT`, `GEQ`, `LES`, `LEQ` | `NE`, `GT`, `GE`, `LT`, `LE` | the diagram captions follow the IEC names |
-| `LIM Low Test High` | `GE(Test, Low) LE(Test, High)` | two contacts in series. The IEC `LIMIT(MN, IN, MX)` clamps a value, it does not test one, so it is the wrong spelling for this |
+| `LIM Low Test High` | `GE(Test, Low) LE(Test, High)` | two contacts in series. The IEC `LIMIT(MN, IN, MX)` clamps a value, it does not test one, so it is the wrong spelling for this. The import notes the lowering in the rung's header (`(* @logix LIMIT … *)`), and the Logix writer sends those contacts back as the one `LIMIT`; a `GEQ`/`LEQ` pair you wrote stays two compares |
 | `MOV Src Dest` | `{ Dest := Src }` | made while the rung has power; power passes through |
 | `CPT Dest Expr` | `{ Dest := Expr }` | any IEC expression, evaluated every scan |
 | `COP Src Dest Len` / `CPS` | `{ Dest := Src }` for a whole array or structure; element by element for a slice | like for like only. Every nautilus scan reads its tags as one snapshot and commits them as one unit, so each copy is already as uninterruptible as a `CPS`. A write back to Logix restores the instruction: the import marks a slice, or any CPS, with `(* @logix COP *)` / `(* @logix CPS *)`. A COP of a length through the members of a structure, into another structure whose memory lines up byte for byte, imports member by member and writes back as the same COP |

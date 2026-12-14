@@ -726,7 +726,7 @@ func TestDataInstructionsImportAndWriteBack(t *testing.T) {
 		"CMP(n + 1 > m)CMP(r * 2.0 <= q)CMP(n MOD 2 = 0)OTE(b);",
 		"XIC(a)[MOVE(1,n) ,XIC(b) MOVE(2,n) ]OTE(b);",
 		"XIC(a)MOVE(0,n)MOVE(0.0,r)CPT(n,-m)CPT(q,r ** 2.0);",
-		"GE(n,0)LE(n,100)OTE(b);",
+		"LIMIT(0,n,100)OTE(b);",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("written back:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

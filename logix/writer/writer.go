@@ -676,7 +676,7 @@ func lowerSrc(m *ld.Model, src string, opts Options) *lowered {
 	lw.checkHardware()
 	lw.checkConstantWritesLD(m)
 	notes := lw.notesByLine()
-	lw.planClocks(m.Rungs)
+	lw.planClocks(m.Rungs, "")
 	lw.checkPreOfInstances()
 	for _, r := range m.Rungs {
 		if r.POU != "" {
@@ -735,6 +735,7 @@ func (lw *lowered) notesByLine() map[int]string {
 // (`(* @allow LD006: … *)`) is a setting for naut check, not rung
 // documentation, so it never reaches the controller.
 func rungComment(notes, header string) string {
+	header = pragma.StripLimit(header)
 	if lint.IsPragma(header) {
 		header = ""
 	}

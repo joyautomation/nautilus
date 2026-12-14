@@ -60,7 +60,7 @@ func RoundTrip(src string, opts Options) (doc []byte, problems []string, err err
 			clocks[k] = true
 		}
 	}
-	c.clockFold = foldableClocks(m.Rungs, clocks)
+	c.clockFold = foldableClocks(m.Rungs, clocks, "")
 	for _, r := range m.Rungs {
 		c.rung(r, notes[r.Line])
 	}

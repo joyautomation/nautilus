@@ -84,6 +84,13 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 				parts = append(parts, c.contact(firstScanFlag, e.Neg))
 				continue
 			}
+			if i+1 < len(elems) {
+				if t, ok := c.limitPair(e, elems[i+1]); ok {
+					parts = append(parts, t)
+					skip = 1
+					continue
+				}
+			}
 			if t, ok := c.compare(e); ok {
 				parts = append(parts, t)
 			}

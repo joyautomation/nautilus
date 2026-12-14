@@ -692,6 +692,7 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 			if err != nil {
 				return nil, err
 			}
+			rt.limits = append(rt.limits, [4]string{"pair", cl, t, ch})
 			return []string{"GE(" + t + ", " + cl + ")", "LE(" + t + ", " + ch + ")"}, nil
 		}
 	}
@@ -709,5 +710,6 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 	if h, err = cmpLit(h, tt); err != nil {
 		return nil, err
 	}
+	rt.limits = append(rt.limits, [4]string{"branch", l, t, h})
 	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }
