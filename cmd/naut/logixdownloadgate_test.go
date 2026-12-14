@@ -31,12 +31,12 @@ func TestLogixDeployDownloadWithoutYesPrintsThePlan(t *testing.T) {
 	var errRA string
 	captureStdout(t, func() int {
 		errRA, _ = captureStderr(t, func() int {
-			return runLogixDeploy([]string{"--agent", url, "--download", "--run-after", "--reset-values", dir})
+			return runLogixDeploy([]string{"--agent", url, "--download", "--run-after", "--reset-values", "--change-modules", dir})
 		})
 		return 0
 	})
-	if !strings.Contains(errRA, "--program-mode --reset-values --run-after --confirm Line --plan ") {
-		t.Errorf("the command printed for --run-after --reset-values:\n%s", errRA)
+	if !strings.Contains(errRA, "--program-mode --reset-values --change-modules --run-after --confirm Line --plan ") {
+		t.Errorf("the command printed for --run-after --reset-values --change-modules:\n%s", errRA)
 	}
 	for _, want := range []string{"DOWNLOAD to Line at AB_ETH-1\\192.0.2.10 (plan ", "mode: Run now → Program", "THE CONTROLLER STOPS"} {
 		if !strings.Contains(out, want) {

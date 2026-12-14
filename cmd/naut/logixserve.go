@@ -617,7 +617,7 @@ func serveDownloadAudit(dir string, fresh *logixProject, client *logixd.Client, 
 	// confirm and plan are the request's own words: capped.
 	rec.set(map[string]any{"commPath": fresh.target.CommPath, "confirm": capText(do.Confirm, 200), "plan": capText(do.Plan, 200),
 		"confirmedIn": "editor (a name typed, as the request says)", "caller": do.Caller, "from": do.From,
-		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules,
+		"programMode": do.ProgramMode, "resetValues": do.ResetValues, "removeModules": do.RemoveModules, "changeModules": do.ChangeModules,
 		"agent": agentURL(client.BaseURL)})
 	return rec, nil
 }
@@ -712,7 +712,7 @@ func signalHost(p *logixProject) string {
 // same host, so a checked plan's token matches a checked download's.
 func downloadOptions(base deploy.Options, fresh *logixProject, mode deploy.Mode, do facade.DownloadOptions) deploy.Options {
 	o := base
-	o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules = fresh.target, mode, do.ProgramMode, do.ResetValues, do.RemoveModules
+	o.Target, o.Mode, o.ProgramMode, o.ResetValues, o.RemoveModules, o.ChangeModules = fresh.target, mode, do.ProgramMode, do.ResetValues, do.RemoveModules, do.ChangeModules
 	o.ChangeSignal = logixChangeSignal(fresh)
 	if mode == deploy.Download {
 		// A person typed the name in the editor: Typed, said explicitly,

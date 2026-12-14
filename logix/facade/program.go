@@ -31,12 +31,13 @@ import (
 // POST /api/logix/deploy is the same flow with its progress streamed, and
 // the one route to a DOWNLOAD from the editor: {mode: "online"|"plan"|
 // "download", source, baseHash, programMode, resetValues, removeModules,
-// confirm, plan}. A download stops the controller and, unless resetValues
-// is set, keeps its tag values (logix/deploy's PlanValues), so it goes in
-// two steps (Logix part 4): mode "plan" builds the project and answers
-// with what the download will do (logix/deploy.DownloadPlan: the mode
-// change, the I/O modules, what is removed, the values kept and reset,
-// the logic differences) and its token; mode "download" must then carry
+// changeModules, confirm, plan}. A download stops the controller and,
+// unless resetValues is set, keeps its tag values (logix/deploy's
+// PlanValues), so it goes in two steps (Logix part 4): mode "plan" builds
+// the project and answers with what the download will do
+// (logix/deploy.DownloadPlan: the mode change, the I/O modules, what is
+// removed or changed, the values kept and reset, the logic differences)
+// and its token; mode "download" must then carry
 // "confirm", the controller's name as the person typed it, and "plan",
 // the token of the plan they read. A wrong name, or a controller that no
 // longer matches the plan, is refused with nothing sent; a download
@@ -72,6 +73,9 @@ type DownloadOptions struct {
 	// RemoveModules lets the download take away I/O modules the project
 	// does not list.
 	RemoveModules bool
+	// ChangeModules lets the download replace the configuration of I/O
+	// modules the controller has with the project's.
+	ChangeModules bool
 	// Confirm is the controller's name as the person typed it, and Plan
 	// the token of the plan they read (deploy.Options).
 	Confirm, Plan string
@@ -490,6 +494,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 		ProgramMode   bool   `json:"programMode"`
 		ResetValues   bool   `json:"resetValues"`
 		RemoveModules bool   `json:"removeModules"`
+		ChangeModules bool   `json:"changeModules"`
 		Confirm       string `json:"confirm"`
 		Plan          string `json:"plan"`
 	}
@@ -549,7 +554,7 @@ func (p *programPlane) deployStream(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var rep *deploy.Report
 	var err error
-	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, Confirm: req.Confirm, Plan: req.Plan, Requester: p.requester(r)}
+	do := DownloadOptions{ProgramMode: req.ProgramMode, ResetValues: req.ResetValues, RemoveModules: req.RemoveModules, ChangeModules: req.ChangeModules, Confirm: req.Confirm, Plan: req.Plan, Requester: p.requester(r)}
 	if req.Mode == "plan" {
 		progress("working out what a download to " + p.where() + " would do (nothing is sent)")
 		rep, err = p.cfg.Plan(ctx, req.Source, do, progress)

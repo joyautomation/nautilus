@@ -855,6 +855,16 @@ Before anything is sent, a download is also refused when:
   `target.logix.hardware` does not list it (pass `--remove-modules` when
   you mean it). Every module is named in the plan: its outputs go to the
   Program-mode state its configuration gives;
+- it would replace the configuration of an I/O module the controller has
+  with the project's (pass `--change-modules` when you mean it). The plan
+  says "CHANGED by the download" and names what changes, controller →
+  project: a ConfigTag member (an input filter, the outputs' Program or
+  Fault mode states), a connection's RPI, the keying. The comparison is
+  `naut logix diff`'s, against the module the writer sends: a hand-made
+  CompactLogix 5370 L1 project sends its embedded `Discrete_IO` at Logix
+  Designer's defaults, so a controller configured otherwise is a change.
+  A module's live input and output data is never compared, and neither
+  is its `DataExchangeId`;
 - the project lacks the controller's embedded `Discrete_IO` module (a
   CompactLogix 5370 L1). Logix Designer can't remove an embedded module:
   it adds the module back at its default configuration, over the
@@ -1319,7 +1329,8 @@ EtherNet/IP, separately from the deploy. If nothing answers at
 
 The server answers these commands on `POST /api/logix/deploy`:
 `{"mode": "online" | "plan" | "download", "source", "baseHash",
-"programMode", "resetValues", "removeModules", "confirm", "plan"}`. A
+"programMode", "resetValues", "removeModules", "changeModules", "confirm",
+"plan"}`. A
 `plan` answers with a `done` event carrying the `plan` (its `token`,
 the controller, the mode, the modules, `refused`), its `lines` and the
 name to `confirm`, and sends nothing. A `download` must carry `confirm`

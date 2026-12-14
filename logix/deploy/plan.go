@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/logixd"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -29,6 +30,10 @@ import (
 //     processor type, than the one being sent (MismatchError);
 //   - the download would remove an I/O module the controller has, unless
 //     the caller says so (ModulesRemovedError, Options.RemoveModules);
+//   - the download would replace the configuration of an I/O module the
+//     controller has (its ConfigTag, RPI, connections) with the
+//     project's, unless the caller says so (ModulesChangedError,
+//     Options.ChangeModules, #1893);
 //   - the project lacks the controller's embedded Discrete_IO module (a
 //     CompactLogix 5370 L1), which Logix Designer would add back at its
 //     default configuration over the controller's own: always, since it
@@ -41,7 +46,8 @@ import (
 //     (PlanChangedError): its logic, I/O, tag set or identity changed, or
 //     the source or the options did.
 //
-// The plan's token covers the logic, the I/O modules, the tag set (names,
+// The plan's token covers the logic, the I/O modules (and the controller's
+// configuration of each, without its I/O data), the tag set (names,
 // types, dimensions), the controller's identity, the source and the
 // options that change what is sent, and whether the change counters are
 // checked (a plan that said so never confirms a download that cannot
@@ -72,11 +78,12 @@ type DownloadPlan struct {
 	ProjectRevision   string `json:"projectRevision"`
 	// Mode is the controller's mode now, "" when it could not be read.
 	Mode string `json:"mode"`
-	// ProgramMode, ResetValues, RemoveModules and RunAfter are the
-	// options asked for.
+	// ProgramMode, ResetValues, RemoveModules, ChangeModules and RunAfter
+	// are the options asked for.
 	ProgramMode   bool `json:"programMode"`
 	ResetValues   bool `json:"resetValues"`
 	RemoveModules bool `json:"removeModules"`
+	ChangeModules bool `json:"changeModules"`
 	RunAfter      bool `json:"runAfter"`
 	// Modules are the controller's I/O modules (its own Local module left
 	// out), "Name (catalog, slot S)"; Removed and Added are what the
@@ -89,6 +96,15 @@ type DownloadPlan struct {
 	// module back when it imports the project, at its default
 	// configuration, over the controller's own. Never in Removed.
 	Reset []string `json:"modulesReset,omitempty"`
+	// Changed are the controller's modules the project has too, with the
+	// same identity, whose configuration the download replaces with the
+	// one it sends (#1893): "Name (catalog, slot S): what differs,
+	// controller → project".
+	Changed []string `json:"modulesChanged,omitempty"`
+	// Unread are such modules whose configuration could not be read on
+	// one side, saying why: nothing says the download leaves it as it is,
+	// so it is refused, --change-modules or not (fail closed).
+	Unread []string `json:"modulesUnread,omitempty"`
 	// Diffs are the logic differences, controller first; nil when they
 	// were not worked out (they come after the build).
 	Diffs []string `json:"diffs"`
@@ -183,6 +199,12 @@ func (p *DownloadPlan) Lines() []string {
 	if len(p.Removed) > 0 {
 		add("  REMOVED by the download (not in the project): %s", strings.Join(p.Removed, "; "))
 	}
+	for _, c := range p.Changed {
+		add("  CHANGED by the download, its configuration replaced with the project's (controller → project): %s", c)
+	}
+	for _, c := range p.Unread {
+		add("  NOT READ, so it may be changed by the download: %s", c)
+	}
 	if len(p.Reset) > 0 {
 		add("  RESET to Logix Designer's defaults by the download (embedded; it cannot be removed): %s", strings.Join(p.Reset, "; "))
 	}
@@ -264,6 +286,27 @@ type ModulesRemovedError struct{ Modules []string }
 
 func (e *ModulesRemovedError) Error() string {
 	return fmt.Sprintf("the download would REMOVE %d I/O module(s) the controller has, because the project does not list them: %s. Nothing sent: list them in target.logix.hardware, or pass --remove-modules when you mean it", len(e.Modules), strings.Join(e.Modules, "; "))
+}
+
+// ModulesChangedError refuses a download that would replace the
+// configuration of I/O modules the controller has with the project's
+// (DownloadPlan.Changed): input filters, the outputs' Program and Fault
+// mode states, RPIs. A download puts the controller in Program mode, so
+// the outputs go to the Program mode states the new configuration gives.
+type ModulesChangedError struct{ Modules []string }
+
+func (e *ModulesChangedError) Error() string {
+	return fmt.Sprintf("the download would CHANGE the configuration of %d I/O module(s) the controller has, replacing the controller's with the project's (controller → project): %s. Nothing sent: put the controller's configuration in target.logix.hardware (export the whole project from Logix Designer, its modules included, and re-run naut logix import), or, when the project's configuration is the one you mean, download with naut logix deploy --download --change-modules", len(e.Modules), strings.Join(e.Modules, " | "))
+}
+
+// ModuleConfigUnreadError refuses a download when the configuration of a
+// module both sides have could not be read (DownloadPlan.Unread): the
+// plan cannot say whether the download changes it, so --change-modules,
+// which says a change shown is meant, does not cover it.
+type ModuleConfigUnreadError struct{ Modules []string }
+
+func (e *ModuleConfigUnreadError) Error() string {
+	return fmt.Sprintf("the configuration of %d I/O module(s) could not be read, so the plan cannot say whether the download changes it: %s. Nothing sent, --change-modules or not: report this with the controller's upload and the project's L5X (naut logix deploy --keep <dir>)", len(e.Modules), strings.Join(e.Modules, " | "))
 }
 
 // EmbeddedModuleResetError refuses a download whose project lacks the
@@ -467,18 +510,81 @@ func moduleKey(m *l5x.Module) string {
 	return strings.ToLower(strings.Join([]string{m.Name, m.CatalogNumber, m.ParentModule, m.Slot()}, "|"))
 }
 
+// configChanges are the modules (keys, the same identity on both sides)
+// whose configuration the download changes, as DownloadPlan.Changed. It
+// compares the controller's upload with the writer's L5X, what is sent,
+// through logix/diff's own reading of a module's configuration. Fail
+// closed: a configuration that cannot be read on either side is in
+// unread, saying why, never unchanged. An FBD download (no genRaw)
+// changes no module.
+func configChanges(in planInput, have map[string]*l5x.Module, same []string) (changed, unread []string) {
+	if in.genRaw == nil || in.empty || len(same) == 0 {
+		return nil, nil
+	}
+	hc, herr := diff.ModuleConfigs(in.beforeRaw)
+	wc, werr := diff.ModuleConfigs(in.genRaw)
+	for _, k := range same {
+		label := moduleLabel(have[k])
+		var h, w *diff.ModuleConfig
+		if herr == nil {
+			h = hc[k]
+		}
+		if werr == nil {
+			w = wc[k]
+		}
+		switch {
+		case herr != nil:
+			unread = append(unread, fmt.Sprintf("%s: the controller's configuration could not be read (%v)", label, herr))
+		case werr != nil:
+			unread = append(unread, fmt.Sprintf("%s: the project's configuration could not be read (%v)", label, werr))
+		case h == nil:
+			unread = append(unread, label+": the controller's configuration could not be read (no such module in its L5X)")
+		case w == nil:
+			unread = append(unread, label+": the project's configuration could not be read (no such module in its L5X)")
+		default:
+			if d := diff.ConfigChanges(h, w); len(d) > 0 {
+				changed = append(changed, label+": "+strings.Join(d, "; "))
+			}
+		}
+	}
+	return changed, unread
+}
+
+// moduleConfigsForToken are the controller's modules' configurations as
+// the plan's token covers them; an upload that cannot be read is its
+// error, so it stays the same only while it stays unreadable.
+func moduleConfigsForToken(raw []byte) map[string]string {
+	out := map[string]string{}
+	if raw == nil {
+		return out
+	}
+	cs, err := diff.ModuleConfigs(raw)
+	if err != nil {
+		out[""] = "unreadable: " + err.Error()
+		return out
+	}
+	for k, c := range cs {
+		sum := sha256.Sum256([]byte(c.Canon))
+		out[k] = hex.EncodeToString(sum[:8])
+	}
+	return out
+}
+
 // planInput is what a plan is made of.
 type planInput struct {
 	o       Options
 	written string    // the project's L5X before values are kept: source and manifest
 	gen     *l5x.File // what the download sends
 	before  *l5x.File // the controller's upload
-	empty   bool      // the controller holds no project
-	mode    string
-	serial  string
-	note    string
-	values  *ValuePlan
-	resetsV bool
+	// genRaw and beforeRaw are gen's and before's L5X, for the modules'
+	// configuration; nil for an FBD download, which changes no module.
+	genRaw, beforeRaw []byte
+	empty             bool // the controller holds no project
+	mode              string
+	serial            string
+	note              string
+	values            *ValuePlan
+	resetsV           bool
 	// checked says the change counters were read and are the comm path
 	// controller's; unchecked is why not.
 	checked   bool
@@ -492,7 +598,7 @@ func makePlan(in planInput) *DownloadPlan {
 	p := &DownloadPlan{
 		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
 		Serial: in.serial, SerialNote: in.note,
-		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, RunAfter: in.o.RunAfter,
+		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
 		Values: in.values, ByFlags: in.o.ByFlags,
 	}
 	if g := in.gen.Controller; g != nil {
@@ -504,7 +610,7 @@ func makePlan(in planInput) *DownloadPlan {
 		p.Revision = strings.Trim(c.MajorRev+"."+c.MinorRev, ".")
 	}
 	have, want := ioModules(in.before), ioModules(in.gen)
-	var keys []string
+	var keys, same []string
 	for k := range have {
 		keys = append(keys, k)
 	}
@@ -518,8 +624,11 @@ func makePlan(in planInput) *DownloadPlan {
 		}
 		if w, ok := want[k]; !ok || moduleKey(w) != moduleKey(m) {
 			p.Removed = append(p.Removed, moduleLabel(m))
+		} else {
+			same = append(same, k)
 		}
 	}
+	p.Changed, p.Unread = configChanges(in, have, same)
 	keys = keys[:0]
 	for k := range want {
 		keys = append(keys, k)
@@ -556,12 +665,14 @@ func planToken(in planInput, p *DownloadPlan) string {
 	doc := struct {
 		Logic                      tokenLogic
 		Modules                    []string
+		ModuleConfigs              map[string]string
 		Controller, Processor, Rev string
 		Serial                     string
 		Empty                      bool
 		Written                    string
 		Program, Routine, CommPath string
 		ResetValues, RemoveModules bool
+		ChangeModules              bool
 		// Running is the controller's state the plan was made on (run,
 		// stopped, or unread): a plan that said "stopped already" never
 		// confirms a download that would stop it. RunAfter changes what
@@ -572,10 +683,10 @@ func planToken(in planInput, p *DownloadPlan) string {
 		// the download never confirms one that cannot read them.
 		Checked bool
 	}{
-		Logic: logicForToken(in.before), Modules: mods,
+		Logic: logicForToken(in.before), Modules: mods, ModuleConfigs: moduleConfigsForToken(in.beforeRaw),
 		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
 		Written: in.written, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
-		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules,
+		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules,
 		Running: runState(in.mode), RunAfter: in.o.RunAfter,
 		Checked: in.checked,
 	}
@@ -690,6 +801,12 @@ func (p *DownloadPlan) check(o Options) error {
 	}
 	if len(p.Removed) > 0 && !o.RemoveModules {
 		return &ModulesRemovedError{Modules: p.Removed}
+	}
+	if len(p.Unread) > 0 {
+		return &ModuleConfigUnreadError{Modules: p.Unread}
+	}
+	if len(p.Changed) > 0 && !o.ChangeModules {
+		return &ModulesChangedError{Modules: p.Changed}
 	}
 	if o.RunAfter && !inRun(p.Mode) {
 		return &RunAfterError{Mode: p.Mode}

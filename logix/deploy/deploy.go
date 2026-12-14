@@ -160,6 +160,10 @@ type Options struct {
 	// RemoveModules lets a download take away I/O modules the project
 	// does not list; without it, such a download is refused.
 	RemoveModules bool
+	// ChangeModules lets a download replace the configuration of I/O
+	// modules the controller has (ConfigTag, RPI, connections) with the
+	// project's; without it, such a download is refused (#1893).
+	ChangeModules bool
 	// RunAfter puts the controller back in Run once the download is
 	// verified, and only if it was in Run before.
 	RunAfter bool
@@ -629,7 +633,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			rep.Values = plan
 		}
 		// The plan, and its refusals, before anything is built or sent.
-		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		for _, l := range dp.Lines() {
 			logf("%s", l)
 		}
@@ -777,7 +781,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	}
 	if o.Mode == BuildOnly {
 		// What a download would do, and whether it would be refused.
-		dp := planFor(ctx, o, written, gen, before, beforeRaw == nil, rep, rel("before.ACD"))
+		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
 		dp.Diffs = append([]string{}, rep.Diffs...)
 		if err := dp.check(o); err != nil {
 			dp.Refused = err.Error()
@@ -1014,8 +1018,12 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 }
 
 // planFor makes a download's plan and puts it in the report.
-func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, empty bool, rep *Report, beforeACD string) *DownloadPlan {
-	in := planInput{o: o, written: written, gen: gen, before: before, empty: empty, mode: rep.ModeBefore, values: rep.Values}
+//
+// genRaw and beforeRaw are what the download sends (the writer's L5X) and
+// the controller's upload, for the modules' configuration; an FBD
+// download, built on the controller's own modules, passes neither.
+func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, genRaw, beforeRaw []byte, empty bool, rep *Report, beforeACD string) *DownloadPlan {
+	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values}
 	if o.Mode == BuildOnly && !empty {
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)

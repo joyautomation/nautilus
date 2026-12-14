@@ -214,3 +214,14 @@ Where the L5K data isn't the shape that definition gives (a UDT with a
 hidden host or `BIT` member, an Add-On Instruction instance, a control
 word that isn't a 32-bit decimal), nothing is masked and the comparison is
 the exact one.
+
+## A module's I/O data
+
+The data of a module connection's input and output tags is not compared.
+It is the module's I/O image, and on a running controller it moves every
+scan. Everything else about the module is compared: its attributes, keying
+and ports, its configuration tag (input filters, the outputs' Program and
+Fault mode states), each connection's RPI and other attributes, and its
+`DataExchangeId`. A download's plan reads a module's configuration the
+same way, to name a module whose configuration the download would change
+(`--change-modules`).
