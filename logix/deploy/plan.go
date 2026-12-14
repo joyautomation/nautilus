@@ -112,6 +112,10 @@ type DownloadPlan struct {
 	// OutputTag) whose data the download keeps from the controller, never
 	// the image the project's hardware file was exported with.
 	ModuleIOKept []string `json:"moduleIOKept,omitempty"`
+	// ModuleIONotKept are the I/O tags of modules the controller has too
+	// whose data the download sends from the project, saying why it is
+	// not the controller's: refused unless ChangeModules.
+	ModuleIONotKept []string `json:"moduleIONotKept,omitempty"`
 	// Values is what the download does with the tag values; nil with
 	// ResetValues, or a controller with nothing to keep.
 	Values *ValuePlan `json:"-"`
@@ -218,6 +222,9 @@ func (p *DownloadPlan) Lines() []string {
 	if len(p.ModuleIOKept) > 0 {
 		add("  module I/O data: %d kept from the controller, never the project's stored image: %s", len(p.ModuleIOKept), strings.Join(p.ModuleIOKept, "; "))
 	}
+	for _, n := range p.ModuleIONotKept {
+		add("  module I/O data NOT kept, the project's image is sent: %s", n)
+	}
 	switch {
 	case p.FBD && len(p.Settings) == 0:
 		add("  tag values: all kept as of the controller's upload")
@@ -304,6 +311,16 @@ type ModulesChangedError struct{ Modules []string }
 
 func (e *ModulesChangedError) Error() string {
 	return fmt.Sprintf("the download would CHANGE the configuration of %d I/O module(s) the controller has, replacing the controller's with the project's (controller → project): %s. Nothing sent: put the controller's configuration in target.logix.hardware (export the whole project from Logix Designer, its modules included, and re-run naut logix import), or, when the project's configuration is the one you mean, download with naut logix deploy --download --change-modules", len(e.Modules), strings.Join(e.Modules, " | "))
+}
+
+// ModuleIONotKeptError refuses a download that would send the project's
+// I/O image for modules the controller has (DownloadPlan.ModuleIONotKept)
+// instead of keeping the controller's: an old output image, from a
+// hardware file exported earlier, over the controller's.
+type ModuleIONotKeptError struct{ Tags []string }
+
+func (e *ModuleIONotKeptError) Error() string {
+	return fmt.Sprintf("the download would send the project's I/O image for %d module I/O tag(s) the controller has, instead of keeping the controller's: %s. Nothing sent: put the controller's modules in target.logix.hardware (export the whole project from Logix Designer and re-run naut logix import), or, when the project's image is the one you mean, download with naut logix deploy --download --change-modules", len(e.Tags), strings.Join(e.Tags, " | "))
 }
 
 // ModuleConfigUnreadError refuses a download when the configuration of a
@@ -587,13 +604,13 @@ type planInput struct {
 	// configuration; nil for an FBD download, which changes no module.
 	genRaw, beforeRaw []byte
 	// moduleIO are the module I/O tags whose data is kept (Report.ModuleIO).
-	moduleIO []string
-	empty    bool // the controller holds no project
-	mode     string
-	serial   string
-	note     string
-	values   *ValuePlan
-	resetsV  bool
+	moduleIO, moduleIONotKept []string
+	empty                     bool // the controller holds no project
+	mode                      string
+	serial                    string
+	note                      string
+	values                    *ValuePlan
+	resetsV                   bool
 	// checked says the change counters were read and are the comm path
 	// controller's; unchecked is why not.
 	checked   bool
@@ -608,7 +625,7 @@ func makePlan(in planInput) *DownloadPlan {
 		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
 		Serial: in.serial, SerialNote: in.note,
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
-		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO,
+		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO, ModuleIONotKept: in.moduleIONotKept,
 	}
 	if g := in.gen.Controller; g != nil {
 		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType
@@ -675,6 +692,7 @@ func planToken(in planInput, p *DownloadPlan) string {
 		Logic                      tokenLogic
 		Modules                    []string
 		ModuleConfigs              map[string]string
+		ModuleIONotKept            []string
 		Controller, Processor, Rev string
 		Serial                     string
 		Empty                      bool
@@ -692,7 +710,7 @@ func planToken(in planInput, p *DownloadPlan) string {
 		// the download never confirms one that cannot read them.
 		Checked bool
 	}{
-		Logic: logicForToken(in.before), Modules: mods, ModuleConfigs: moduleConfigsForToken(in.beforeRaw),
+		Logic: logicForToken(in.before), Modules: mods, ModuleConfigs: moduleConfigsForToken(in.beforeRaw), ModuleIONotKept: in.moduleIONotKept,
 		Controller: p.Controller, Processor: p.Processor, Rev: p.Revision, Serial: p.Serial, Empty: in.empty,
 		Written: in.written, Program: t.Program, Routine: t.Routine, CommPath: t.CommPath,
 		ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules,
@@ -816,6 +834,9 @@ func (p *DownloadPlan) check(o Options) error {
 	}
 	if len(p.Changed) > 0 && !o.ChangeModules {
 		return &ModulesChangedError{Modules: p.Changed}
+	}
+	if len(p.ModuleIONotKept) > 0 && !o.ChangeModules {
+		return &ModuleIONotKeptError{Tags: p.ModuleIONotKept}
 	}
 	if o.RunAfter && !inRun(p.Mode) {
 		return &RunAfterError{Mode: p.Mode}

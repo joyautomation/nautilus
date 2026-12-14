@@ -1153,3 +1153,117 @@ func TestAnAOIProjectsSkeletonKeepsTheControllersModuleIOData(t *testing.T) {
 		t.Errorf("the skeleton's output image is not the controller's [5]:\n%s", got)
 	}
 }
+
+// outputTag applies f to the Discrete_IO module's OutputTag element.
+func outputTag(t *testing.T, m string, f func(string) string) string {
+	t.Helper()
+	i, j := strings.Index(m, "<OutputTag"), strings.Index(m, "</OutputTag>")
+	if i < 0 || j < 0 {
+		t.Fatal("no OutputTag")
+	}
+	return m[:i] + f(m[i:j]) + m[j:]
+}
+
+// dropData removes the <Data Format="format"> elements of an element's
+// text ("" every one).
+func dropData(s, format string) string {
+	for {
+		i := strings.Index(s, `<Data Format="`+format)
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], "</Data>")
+		s = s[:i] + s[i+j+len("</Data>"):]
+	}
+}
+
+// Fail closed: where the controller's I/O data cannot be kept for a module
+// it has (another data type, no data, no Decorated data to check the type
+// by), the project's image would be sent over it. The plan names each such
+// tag and why, it is in the token, and the download is refused unless
+// --change-modules; with it, the project's image is sent.
+func TestDownloadRefusesSendingTheProjectsIOImage(t *testing.T) {
+	src := keepSource(t)
+	// The two controllers' configurations and logic are the same, so only
+	// what is not kept, and why, tells their plans apart.
+	tokens := map[string]string{}
+	defer func() {
+		if a, b := tokens["the controller's tag without data"], tokens["the controller's tag with L5K data only"]; a == "" || a == b {
+			t.Errorf("the token does not cover what is not kept: %q and %q", a, b)
+		}
+	}()
+	for _, c := range []struct {
+		name               string
+		controller, export func(string) string
+		why                string
+	}{
+		{"another data type in the export",
+			func(m string) string { return m },
+			func(m string) string {
+				return outputTag(t, m, func(o string) string { return edit(t, o, "AB:Embedded_DiscreteIO:O:0", "AB:Embedded_DiscreteIO:O:1") })
+			},
+			"the controller's data is a AB:Embedded_DiscreteIO:O:0, the project's a AB:Embedded_DiscreteIO:O:1"},
+		{"the controller's tag without data",
+			func(m string) string { return outputTag(t, m, func(o string) string { return dropData(o, "") }) },
+			func(m string) string { return m },
+			"the controller exports no data for it"},
+		{"the controller's tag with L5K data only",
+			func(m string) string {
+				return outputTag(t, m, func(o string) string { return dropData(o, "Decorated") })
+			},
+			func(m string) string { return m },
+			"the controller exports no Decorated data for it, so its type cannot be checked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			controller := l16Upload(t, func(m string) string { return c.controller(outputImage(t, m, 0)) })
+			hw, err := writer.ParseHardware("hardware.L5X", l16Upload(t, func(m string) string { return c.export(outputImage(t, m, 3)) }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tg := keepTarget(t)
+			tg.Processor, tg.Hardware = "1769-L16ER-BB1B", hw
+			run := func(o Options) (*Report, []byte, *fakeAgent, error) {
+				f, cl := newFakeAgent(t, controller)
+				f.mode = "Program"
+				var sent []byte
+				o.Client, o.Target = cl, tg
+				o.Keep = func(name string, raw []byte) {
+					if name == "DemoLine.L5X" {
+						sent = raw
+					}
+				}
+				rep, err := Run(context.Background(), src, o)
+				return rep, sent, f, err
+			}
+			const tag = "Discrete_IO connection Data OutputTag ("
+			rep, _, _, err := run(Options{Mode: BuildOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := rep.Plan
+			tokens[c.name] = p.Token
+			want := tag + c.why + ")"
+			lines := strings.Join(p.Lines(), "\n")
+			if len(p.ModuleIONotKept) != 1 || p.ModuleIONotKept[0] != want || !strings.Contains(p.Refused, "--change-modules") ||
+				!strings.Contains(lines, "module I/O data NOT kept, the project's image is sent: "+want) {
+				t.Fatalf("not kept %q refused %q\n%s", p.ModuleIONotKept, p.Refused, lines)
+			}
+			_, _, f, err := run(Options{Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: p.Token})
+			var ne *ModuleIONotKeptError
+			if !errors.As(err, &ne) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("download: err = %v (%T)", err, err)
+			}
+			if w := writes(f); len(w) != 0 {
+				t.Errorf("%v after the refusal", w)
+			}
+			meant, _, _, err := run(Options{Mode: BuildOnly, ChangeModules: true})
+			if err != nil || meant.Plan.Refused != "" || meant.Plan.Token == p.Token {
+				t.Fatalf("--change-modules: err %v refused %q token %s (%s without)", err, meant.Plan.Refused, meant.Plan.Token, p.Token)
+			}
+			_, sent, _, err := run(Options{Mode: Download, ByFlags: Typed, Confirm: "DemoLine", Plan: meant.Plan.Token, ChangeModules: true})
+			if err != nil || !strings.Contains(sentOutput(t, sent), `<![CDATA[[3]]]>`) {
+				t.Errorf("--change-modules: err %v, sent the project's [3]? %s", err, sentOutput(t, sent))
+			}
+		})
+	}
+}

@@ -363,6 +363,9 @@ type Report struct {
 	// ModuleIO are the module I/O tags whose data a download keeps from
 	// the controller (moduledata.go; for a build, would keep).
 	ModuleIO []string
+	// ModuleIONotKept are the module I/O tags whose data the download
+	// sends from the project, over the controller's (moduledata.go).
+	ModuleIONotKept []string
 	// Plan is what a download does (did, or would do: a build reports
 	// it), nil for an online edit or a target with no comm path.
 	Plan *DownloadPlan
@@ -645,7 +648,7 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 			if full, err = ioPlan.Apply(full); err != nil {
 				return done(fmt.Errorf("keeping module I/O data: %w", err))
 			}
-			rep.ModuleIO = ioPlan.Kept
+			rep.ModuleIO, rep.ModuleIONotKept = ioPlan.Kept, ioPlan.NotKept
 		}
 		// The plan, and its refusals, before anything is built or sent.
 		dp := planFor(ctx, o, written, gen, before, full, beforeRaw, beforeRaw == nil, rep, rel("before.ACD"))
@@ -762,7 +765,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 				logf("on a download, %s", p.Summary())
 			}
 			if p, err := PlanModuleIO(gen, before, full, beforeRaw); err == nil {
-				rep.ModuleIO = p.Kept
+				rep.ModuleIO, rep.ModuleIONotKept = p.Kept, p.NotKept
+			} else {
+				rep.ModuleIONotKept = []string{"every module's I/O data: " + err.Error()}
 			}
 		}
 	}
@@ -1044,7 +1049,7 @@ func downloadBuilt(ctx context.Context, o Options, rep *Report, rel func(string)
 // the controller's upload, for the modules' configuration; an FBD
 // download, built on the controller's own modules, passes neither.
 func planFor(ctx context.Context, o Options, written string, gen, before *l5x.File, genRaw, beforeRaw []byte, empty bool, rep *Report, beforeACD string) *DownloadPlan {
-	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values, moduleIO: rep.ModuleIO}
+	in := planInput{o: o, written: written, gen: gen, before: before, genRaw: genRaw, beforeRaw: beforeRaw, empty: empty, mode: rep.ModeBefore, values: rep.Values, moduleIO: rep.ModuleIO, moduleIONotKept: rep.ModuleIONotKept}
 	if o.Mode == BuildOnly && !empty {
 		// A build reads the mode for the plan; a download read it first.
 		in.mode = controllerMode(ctx, o.Client, beforeACD, o.Target.CommPath)

@@ -867,9 +867,12 @@ Before anything is sent, a download is also refused when:
   output data (its I/O image, which moves every scan). The download never
   sends the project's I/O image: it keeps the controller's, as it keeps
   tag values, `--reset-values` or not, and the plan says how many it keeps
-  ("module I/O data: N kept from the controller"). Where the controller
-  has none (a new module, another module in its place), the writer's is
-  sent. The controller's own Local module isn't compared, and an FBD
+  ("module I/O data: N kept from the controller"). A module the plan
+  adds gets the writer's. For a module the controller has too, an I/O tag
+  whose data can't be kept (another data type or revision, or the
+  controller exports no data, or no Decorated data, for it) is named on
+  its own line, "module I/O data NOT kept", with why, and the download is
+  refused unless `--change-modules`. The controller's own Local module isn't compared, and an FBD
   download, built on the controller's own project, never changes a module;
 - the project lacks the controller's embedded `Discrete_IO` module (a
   CompactLogix 5370 L1). Logix Designer can't remove an embedded module:

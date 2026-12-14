@@ -28,9 +28,14 @@ import (
 // The controller's data is kept for a tag of a module the controller has
 // with the same identity (name, catalog, place, vendor, product, major
 // revision), the same connection and the same tag, when its Decorated
-// data is of the same type as the one sent. Anywhere else (no upload, a
-// new module, another module in its place, a tag the controller exports
-// without data) the writer's data is sent, as before.
+// data is of the same type as the one sent. A module the plan shows as
+// added (no upload, a new module, another in its place) gets the
+// writer's data. Any other tag the project sends data for and that is
+// not kept (another revision or product in the same place, a tag the
+// controller lacks or exports without data or without Decorated data,
+// another data type) is in NotKept, saying why: the project's image would
+// go over the controller's, so the download is refused unless
+// --change-modules (fail closed).
 
 // ModuleIOPlan is which modules' I/O data a download keeps from the
 // controller.
@@ -38,7 +43,11 @@ type ModuleIOPlan struct {
 	// Kept are the tags whose data is the controller's, "Module connection
 	// C InputTag", sorted.
 	Kept []string
-	data map[string]ioData
+	// NotKept are the tags of modules the controller has too (the same
+	// name, catalog and place) whose data is sent from the project:
+	// "Module connection C OutputTag (why)", in document order.
+	NotKept []string
+	data    map[string]ioData
 }
 
 type ioData struct {
@@ -74,14 +83,17 @@ func PlanModuleIO(gen, before *l5x.File, genRaw, beforeRaw []byte) (*ModuleIOPla
 	if beforeRaw == nil || gen == nil || gen.Controller == nil || before == nil || before.Controller == nil {
 		return p, nil
 	}
-	same := map[string]bool{}
-	ids := map[string]string{}
+	same, placed := map[string]bool{}, map[string]bool{}
+	ids, keys := map[string]string{}, map[string]string{}
 	for _, m := range before.Controller.Modules {
 		ids[strings.ToLower(m.Name)] = moduleIdentity(m)
+		keys[strings.ToLower(m.Name)] = moduleKey(m)
 	}
 	for _, m := range gen.Controller.Modules {
-		if id, ok := ids[strings.ToLower(m.Name)]; ok && id == moduleIdentity(m) {
-			same[strings.ToLower(m.Name)] = true
+		n := strings.ToLower(m.Name)
+		if k, ok := keys[n]; ok && k == moduleKey(m) {
+			placed[n] = true
+			same[n] = ids[n] == moduleIdentity(m)
 		}
 	}
 	have, err := moduleIOSpans(beforeRaw)
@@ -92,16 +104,35 @@ func PlanModuleIO(gen, before *l5x.File, genRaw, beforeRaw []byte) (*ModuleIOPla
 	if err != nil {
 		return nil, fmt.Errorf("the project's L5X: %w", err)
 	}
-	want := map[string]string{}
-	for _, s := range sent {
-		want[s.key] = decoratedType(s.data)
-	}
+	got := map[string]ioSpan{}
 	for _, s := range have {
-		typ, ok := want[s.key]
-		if !ok || len(s.data) == 0 || !same[strings.SplitN(s.key, "|", 2)[0]] || decoratedType(s.data) != typ {
+		got[s.key] = s
+	}
+	for _, s := range sent {
+		mod := strings.SplitN(s.key, "|", 2)[0]
+		if !placed[mod] || len(s.data) == 0 {
+			continue // an added module, or no image to send
+		}
+		typ := decoratedType(s.data)
+		h, ok := got[s.key]
+		var why string
+		switch {
+		case !same[mod]:
+			why = "the controller's module is another product or major revision in the same place"
+		case !ok:
+			why = "the controller's module has no such tag"
+		case len(h.data) == 0:
+			why = "the controller exports no data for it"
+		case decoratedType(h.data) == "":
+			why = "the controller exports no Decorated data for it, so its type cannot be checked"
+		case decoratedType(h.data) != typ:
+			why = fmt.Sprintf("the controller's data is a %s, the project's a %s", decoratedType(h.data), typ)
+		}
+		if why != "" {
+			p.NotKept = append(p.NotKept, s.label+" ("+why+")")
 			continue
 		}
-		p.data[s.key] = ioData{raw: joinData(s.data), typ: typ}
+		p.data[s.key] = ioData{raw: joinData(h.data), typ: typ}
 		p.Kept = append(p.Kept, s.label)
 	}
 	sort.Strings(p.Kept)
