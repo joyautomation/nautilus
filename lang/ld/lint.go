@@ -56,16 +56,16 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 
 	for i := range m.Rungs {
 		r := &m.Rungs[i]
-		for _, c := range r.Coils {
-			if c.Kind != "coil" || c.Mode == "RETURN" {
-				continue
+		r.EachCoil(func(c Element) {
+			if c.Mode == "RETURN" {
+				return
 			}
 			k := r.POU + "\x00" + ir.NameKey(c.Ref)
 			if writers[k] == nil {
 				order = append(order, k)
 			}
 			writers[k] = append(writers[k], writer{r, c.Mode})
-		}
+		})
 		// A verbatim rung counts as a writer of each of its operands: what
 		// it does to them is not known, so it is taken to write them all.
 		if r.Verbatim != nil {
@@ -124,6 +124,13 @@ func Lint(src string, cfg lint.Config) []lint.Finding {
 				ref := strings.SplitN(k, "\x00", 2)[1]
 				name := coilRef(cur.rung, ref)
 				switch {
+				case cur.rung == prev.rung:
+					// Two coils of one tag on one rung (a coil mid-rung
+					// passes its power on): the later one wins.
+					add("LD001", cur.rung.Line, "%s has two coils on rung %s, %s and then %s: the later "+
+						"one overwrites the first every scan. Keep one, OR the conditions in a branch, or "+
+						"use a ( S %s ) / ( R %s ) pair", name, cur.rung.Name, coilText(prev.mode, name),
+						coilText(cur.mode, name), name, name)
 				case curPlain && prevPlain:
 					add("LD001", cur.rung.Line, "%s already has a coil, %s on rung %s (line %d): the later "+
 						"rung overwrites it every scan. Drive %s from one rung (OR the conditions there, or "+
@@ -224,12 +231,14 @@ func coilText(mode, ref string) string {
 
 // coilRef is the coil's target as the rung spells it.
 func coilRef(r *Rung, key string) string {
-	for _, c := range r.Coils {
-		if ir.NameKey(c.Ref) == key {
-			return c.Ref
+	out := key
+	found := false
+	r.EachCoil(func(c Element) {
+		if !found && ir.NameKey(c.Ref) == key {
+			out, found = c.Ref, true
 		}
-	}
-	return key
+	})
+	return out
 }
 
 // branchDepth is how deep branches nest: 0 for a plain series, 1 for
@@ -254,6 +263,9 @@ func branchDepth(els []Element) int {
 func seriesLen(els []Element) int {
 	n := 0
 	for _, e := range els {
+		if e.Kind == "coil" {
+			continue // a coil mid-rung is an output, not a condition
+		}
 		if e.Kind != "branch" {
 			n++
 			continue

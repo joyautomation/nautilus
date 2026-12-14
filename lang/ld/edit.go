@@ -450,7 +450,7 @@ func opMove(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		to.Coils = append(to.Coils[:i], append([]Element{el}, to.Coils[i:]...)...)
 	} else {
 		if el.Kind == "coil" {
-			return nil, fmt.Errorf("ld edit: coils live at the rung's right end")
+			return nil, fmt.Errorf("ld edit: moving a coil into a series is not an editor gesture yet: drop it in the coil zone, or type it in the text")
 		}
 		series, err := locateSeries(to, op.ToPath)
 		if err != nil {
@@ -1300,9 +1300,8 @@ func opPasteRung(src string, m *Model, op EditOp) ([]TextEdit, error) {
 		return nil, fmt.Errorf("ld edit: a pasted rung needs at least one element")
 	}
 	for i := range r.Elements {
-		if r.Elements[i].Kind == "coil" {
-			return nil, fmt.Errorf("ld edit: coils live at the rung's right end")
-		}
+		// A coil among the elements (mid-rung, or in a leg) passes its
+		// power on: a copied rung keeps it where it was.
 		if err := sanitizeElement(&r.Elements[i]); err != nil {
 			return nil, err
 		}

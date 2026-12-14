@@ -66,18 +66,18 @@
 // retained _prev state — survives an unrelated edit elsewhere in the
 // program (a warm swap keys retained FB state by instance name).
 //
-// A rung's trailing output zone is coils only: a function block that is
-// itself the rung's last element (no trailing coil) is fine — that's how
-// a rung whose sole output is a TON/CTU reads its own .Q/.DN elsewhere.
-// A block may also sit mid-rung, power continuing from its output pin to
-// the contacts and coils after it; without a coil, though, elements after
-// the last block would drive nothing and are refused. A coil ahead of a later function block in the same rung is not
-// supported (`coils must sit at the rung's right end`): unlike a
-// graphical diagram's 2-D wiring, this text format has no way to tell
-// "coil taps the rail, power continues" apart from "coil ends the rung,
-// what follows is a new parallel output leg" from left-to-right text
-// alone. Split such a rung into one nautilus rung per output leg instead
-// (each keeping the source rung's identity, e.g. a letter suffix).
+// A coil writes the power that reaches it and passes that same power on
+// (IEC 61131-3), so it may sit anywhere: at the rung's right end, ahead of
+// more contacts or a block, or in a branch leg (`A [ B ( X ) | C ( Y ) ]`
+// is an output branch). What it passes on is the power that reached it,
+// never re-read after its write (see "power at a point" below); a
+// ( RETURN ) stays the rung's last element. The coils at the rung's right
+// end are its trailing run (Rung.Coils in the graph); one anywhere else is
+// an element (Rung.Elements, or a leg), and Rung.EachCoil visits both. A
+// function block that is itself the rung's last element (no trailing coil)
+// is fine — that's how a rung whose sole output is a TON/CTU reads its own
+// .Q/.DN elsewhere — but elements after the rung's last coil, block or
+// assignment would drive nothing and are refused.
 //
 // A rung's elements may sit on its RUNG header line — the compact form a
 // short subroutine reads best in — or start on the next line and run over
@@ -290,7 +290,7 @@ func TranspileWithOptions(src string, opts TranspileOptions, libs ...string) (st
 				return "", nil, err
 			}
 			if len(power) > 0 {
-				decl := "VAR " + strings.Join(power, ", ") + " : BOOL; END_VAR (* rung power, evaluated once *)"
+				decl := "VAR_TEMP " + strings.Join(power, ", ") + " : BOOL; END_VAR (* rung power, evaluated once *)"
 				out = append(out[:fbdAt], append([]string{decl}, out[fbdAt:]...)...)
 				lineOf = append(lineOf[:fbdAt], append([]int{fbdLine}, lineOf[fbdAt:]...)...)
 			}
@@ -553,24 +553,26 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power []string, err 
 			return nil, nil, fmt.Errorf("ld: rung %s (line %d): ( RETURN ) must be the rung's last coil: a coil after it would never run", r.name, r.line)
 		}
 	}
-	for _, e := range elems[:condEnd] {
-		if _, ok := e.(coilEl); ok {
-			return nil, nil, fmt.Errorf("ld: rung %s (line %d): coils must sit at the rung's right end", r.name, r.line)
-		}
+	// A coil ahead of other elements, or in a branch leg, passes its power
+	// on (IEC 61131-3); a ( RETURN ) there would end the scan with the
+	// rest of the rung unrun, so it stays the rung's last element.
+	if hasReturn(elems[:condEnd]) {
+		return nil, nil, fmt.Errorf("ld: rung %s (line %d): ( RETURN ) must be the rung's last element: what follows it would never run", r.name, r.line)
 	}
 	// A rung's only output may be a function block instance — its own
 	// output (inst.Q, inst.DN, …) is read elsewhere, the same way a coil
-	// would be — or an assignment. Only a bare rung (no coil, no FB, no
-	// assignment anywhere) is illegal.
-	if len(coils) == 0 && !hasFB(elems) {
+	// would be — or an assignment, or a coil in a branch leg. Only a bare
+	// rung (no coil, no FB, no assignment anywhere) is illegal.
+	if len(coils) == 0 && !hasOutput(elems) {
 		return nil, nil, fmt.Errorf("ld: rung %s (line %d): a rung needs at least one coil, function block or assignment", r.name, r.line)
 	}
-	// Without a coil, the rung's output is its last block (or assignment):
-	// anything after it would be evaluated into a condition nothing reads,
-	// so refuse it rather than drop it silently. With a coil, a block can
-	// sit anywhere and power continues from its output pin.
-	if len(coils) == 0 && !hasFB(elems[len(elems)-1:]) {
-		return nil, nil, fmt.Errorf("ld: rung %s (line %d): the elements after the rung's last function block or assignment drive nothing — end the rung with a coil, or end it at the block", r.name, r.line)
+	// Without a trailing coil, the rung's output is its last block,
+	// assignment or coil: anything after it would be evaluated into a
+	// condition nothing reads, so refuse it rather than drop it silently.
+	// With a trailing coil, a block can sit anywhere and power continues
+	// from its output pin.
+	if len(coils) == 0 && !hasOutput(elems[len(elems)-1:]) {
+		return nil, nil, fmt.Errorf("ld: rung %s (line %d): the elements after the rung's last coil, function block or assignment drive nothing — end the rung with a coil, or end it at the block", r.name, r.line)
 	}
 
 	ec := &edgeCtx{rung: r.name, seen: map[string]int{}}
@@ -603,26 +605,30 @@ func (r *rungParse) compile(res *resolver) (stmts []string, power []string, err 
 		}
 	}
 	for _, c := range coils {
-		switch c.mode {
-		case "S":
-			stmts = append(stmts, fmt.Sprintf("%s := OR(%s, %s)", c.ref, c.ref, cond))
-		case "R":
-			stmts = append(stmts, fmt.Sprintf("%s := AND(%s, NOT %s)", c.ref, c.ref, cond))
-		case "P":
-			inst := ec.name("rt", c.ref)
-			stmts = append(stmts, fmt.Sprintf("%s : R_TRIG(CLK := %s)", inst, cond))
-			stmts = append(stmts, fmt.Sprintf("%s := %s.Q", c.ref, inst))
-		case "N":
-			inst := ec.name("ft", c.ref)
-			stmts = append(stmts, fmt.Sprintf("%s : F_TRIG(CLK := %s)", inst, cond))
-			stmts = append(stmts, fmt.Sprintf("%s := %s.Q", c.ref, inst))
-		case "RETURN":
-			stmts = append(stmts, fmt.Sprintf("RETURN := %s", cond))
-		default:
-			stmts = append(stmts, fmt.Sprintf("%s := %s", c.ref, cond))
-		}
+		stmts = append(stmts, coilStmts(c, cond, ec)...)
 	}
 	return stmts, power, nil
+}
+
+// coilStmts are the statements of one coil driven by cond: a trailing
+// coil, or one mid-rung, which then passes cond on unchanged.
+func coilStmts(c coilEl, cond string, ec *edgeCtx) []string {
+	switch c.mode {
+	case "S":
+		return []string{fmt.Sprintf("%s := OR(%s, %s)", c.ref, c.ref, cond)}
+	case "R":
+		return []string{fmt.Sprintf("%s := AND(%s, NOT %s)", c.ref, c.ref, cond)}
+	case "P":
+		inst := ec.name("rt", c.ref)
+		return []string{fmt.Sprintf("%s : R_TRIG(CLK := %s)", inst, cond), fmt.Sprintf("%s := %s.Q", c.ref, inst)}
+	case "N":
+		inst := ec.name("ft", c.ref)
+		return []string{fmt.Sprintf("%s : F_TRIG(CLK := %s)", inst, cond), fmt.Sprintf("%s := %s.Q", c.ref, inst)}
+	case "RETURN":
+		return []string{fmt.Sprintf("RETURN := %s", cond)}
+	default:
+		return []string{fmt.Sprintf("%s := %s", c.ref, cond)}
+	}
 }
 
 var condIdentRe = regexp.MustCompile(`(^|[^.A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)`)
@@ -647,16 +653,36 @@ func coilsFeedCondition(coils []coilEl, cond string) bool {
 	return false
 }
 
-// hasFB reports whether elems contains a function block instance,
-// anywhere — top level or nested in a branch leg.
-func hasFB(elems []any) bool {
+// hasOutput reports whether elems contains an output — a function block
+// instance, an assignment or a coil — anywhere: top level or nested in a
+// branch leg.
+func hasOutput(elems []any) bool {
 	for _, e := range elems {
 		switch x := e.(type) {
-		case fbEl, assignEl:
+		case fbEl, assignEl, coilEl:
 			return true
 		case branch:
 			for _, leg := range x.legs {
-				if hasFB(leg) {
+				if hasOutput(leg) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// hasReturn reports whether elems holds a ( RETURN ) coil anywhere.
+func hasReturn(elems []any) bool {
+	for _, e := range elems {
+		switch x := e.(type) {
+		case coilEl:
+			if x.mode == "RETURN" {
+				return true
+			}
+		case branch:
+			for _, leg := range x.legs {
+				if hasReturn(leg) {
 					return true
 				}
 			}
@@ -966,11 +992,26 @@ func (l *lowering) series(elems []any, fromRail bool) (string, error) {
 					*l.stmts = append(*l.stmts, fmt.Sprintf("%s := SEL(%s, %s, %s)", a.Target, cond, a.Target, a.Value.FBD()))
 				}
 			}
+		case coilEl:
+			// A coil ahead of other elements, or in a leg: it writes the
+			// power that reached it, and passes that same power on
+			// (IEC 61131-3). What it passes on is never re-read after its
+			// write: a power expression that reads what the coil writes
+			// is stored first (protect), so `/X ( X ) ( Y )` gives Y the
+			// power /X had before X changed.
+			l.protect(l.coilWrites(x), after)
+			*l.stmts = append(*l.stmts, coilStmts(x, l.power(), l.ec)...)
 		default:
 			return "", fmt.Errorf("unexpected element %T", e)
 		}
 	}
 	return andOf(f.parts), nil
+}
+
+// coilWrites is what a coil writes: its target's root, and for an edge
+// coil its one-shot instance (a name nothing ahead of it reads).
+func (l *lowering) coilWrites(c coilEl) writes {
+	return writes{roots: map[string]bool{rootOf(c.ref): true}}
 }
 
 func containsPin(args, pin string) bool {

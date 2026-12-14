@@ -114,25 +114,41 @@ Series elements AND together and branch legs OR, so
 `Run := AND(OR(Start, Run), NOT Stop)`. That is the seal-in: Start energizes
 Run, Run's own contact holds it in, Stop drops it out.
 
-Coils sit at the right end of a rung. A rung with elements needs at least
-one coil, function block or assignment. A rung with no elements at all, a
+A coil writes the power that reaches it and passes that same power on, as
+IEC 61131-3 draws it, so it can sit anywhere in a rung: at the right end,
+ahead of more contacts or a block, or in a branch leg.
+`A ( Lamp ) B ( Horn )` sets `Lamp` to `A` and `Horn` to `A AND B`, and
+`A [ B ( X ) | C ( Y ) ]` is an output branch, `X := A AND B`,
+`Y := A AND C`. A leg holding only a coil conducts: `A [ ( X ) | C ] ( Z )`
+sets `Z` to `A`. What a coil passes on is the power that reached it, never
+re-read after its write: in `/X ( X ) /X ( Y )` the second `/X` reads the
+new `X`, but the power reaching it is the first `/X`'s, so `Y` stays
+FALSE, as in Logix. A contact after the coil on its own tag reads what the
+coil just wrote. `( RETURN )` stays the rung's last element. The Siemens
+target writes such a rung, from the same lowering the runtime runs; the
+Logix target does not write one yet and refuses it by name
+(`logix/coil-position`, which `naut check` reports on a Logix project), so
+keep a Logix program's coils at the right end of their rungs. A rung with
+elements needs at least one coil, function block or assignment. A rung with no elements at all, a
 `RUNG` line and its comment, is a comment rung: it does nothing, and the
 Logix target writes it as `NOP()`. A block can sit anywhere in the rung: power
 continues from its output pin, so `A t1:TON(PT := T#5S) B ( Lamp )` sets
 `Lamp` to `t1.Q AND B`. Without a coil the rung ends at its last block, so
 `A B t1:TON(PT := T#5S)` is a complete rung whose only output is `t1.Q`, read
 elsewhere; anything after that block would drive nothing and is an error.
-Several coils share one
+Several coils at the right end share one
 condition, evaluated once and fanned out. (When a coil writes a tag the
 condition reads, as in `/Lamp ( Lamp ) ( Horn )`, the condition is held in a
-generated BOOL, `<rung>__power`, which shows among the program's locals.)
+generated BOOL, `<rung>__power`, a temporary of the program (`VAR_TEMP`)
+that shows among its locals and is never a tag.)
 The power at each point of a rung is read once, when the scan reaches it,
 the way Logix and an IEC scan read a rung: a later assignment or block that
 writes a tag the power read does not change what the rest of the rung sees.
 `EQ(N, 0) { N := 1 } ( Done )` sets `Done` on the scan N was 0. (The power
-is then held in a generated BOOL, `<rung>__p1`, `<rung>__p2`, …, among the
-program's locals; a name of yours that one of them would take is refused,
-with the reason.) A rung runs in the order it is written, so a contact on a
+is then held in a generated BOOL, `<rung>__p1`, `<rung>__p2`, …, a
+temporary among the program's locals, never a tag; a name of yours that one
+of them would take is refused, with the reason. A coil mid-rung that writes
+a tag the power read is the same case.) A rung runs in the order it is written, so a contact on a
 block's output written ahead of the block's call reads the output from
 before the call, and one written after it reads the new one. A call to a
 FUNCTION of your own may change any tag, so the power ahead of it is read
@@ -296,7 +312,9 @@ resolve through the Go compiler into minimal text edits:
   with a leg each, `a b c` → `[ a | b | c ]`. A branch selects as a whole
   when you click its rails; `O` then adds a leg, and `Del` deletes it.
 - Drag an element to reorder it or move it to another rung. A contact
-  dropped in the coil zone is refused, and so is a coil dropped mid-series.
+  dropped in the coil zone is refused, and so is a coil dropped mid-series
+  (a coil already mid-rung or in a leg is drawn where it sits; dragging one
+  there comes later).
 
   <Clip id="ld_move_element" />
 - `+ rung` adds a rung, `//` adds a comment note, and the variables panel
@@ -398,9 +416,6 @@ whose program is ladder.
 - **Master control relay zones.** No `MCR` or zone bracketing.
 - **Negated coils.** `( /Tag )` is rejected; invert with NC contacts or use
   a reset coil.
-- **Coils inside a branch, or ahead of a later block.** The output zone is
-  contiguous at the rung's right end. Split such a rung into one rung per
-  output leg.
 - **Vendor instruction sets.** The vocabulary is the IEC built-ins in the
   [language reference](/reference/functions/), and nothing else.
 

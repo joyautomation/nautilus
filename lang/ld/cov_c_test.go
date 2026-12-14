@@ -23,23 +23,21 @@ func cScanner(t *testing.T, stSrc string) (*host, func()) {
 	}
 }
 
-// A coil ahead of a later function block in the same rung is the compile
-// error "coils must sit at the rung's right end" — the coil-before-FB case,
-// as well as a coil ahead of a contact (TestRungErrors).
-func TestCoilBeforeFunctionBlockRefused(t *testing.T) {
-	for name, body := range map[string]string{
-		"coil before a rung-final FB":      "Start ( Run ) t1:TON(PT := T#1S)",
-		"coil before an FB and its coil":   "Start ( Run ) t1:TON(PT := T#1S) ( Alm )",
-		"coil before a contact and a coil": "( Run ) Start ( Alm )",
-	} {
-		src := "PROGRAM p\nVAR_EXTERNAL Start : BOOL; Run : BOOL; Alm : BOOL; END_VAR\nLD\n  RUNG r\n    " + body + "\nEND_LD\nEND_PROGRAM"
-		_, err := Transpile(src)
-		if err == nil || !strings.Contains(err.Error(), "coils must sit at the rung's right end") {
-			t.Errorf("%s: err = %v, want \"coils must sit at the rung's right end\"", name, err)
-		}
+// A coil ahead of a later function block, or of a contact, passes its
+// power on: the block's power-in is the coil's.
+func TestCoilBeforeFunctionBlockCarried(t *testing.T) {
+	src := "PROGRAM p\nVAR_EXTERNAL Start : BOOL; Run : BOOL; Alm : BOOL; END_VAR\nLD\n  RUNG r\n    Start ( Run ) t1:TON(PT := T#1S) ( Alm )\nEND_LD\nEND_PROGRAM"
+	out, err := Transpile(src)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The same elements with the output zone contiguous at the right end
-	// are fine: a rung-final FB, or an FB followed by its coils.
+	run := strings.Index(out, "Run := Start")
+	ton := strings.Index(out, "t1 : TON(IN := Start")
+	if run < 0 || ton < 0 || run > ton {
+		t.Fatalf("want Run := Start, then the TON driven by the same power:\n%s", out)
+	}
+	// The output zone contiguous at the right end is unchanged: a
+	// rung-final FB, or an FB followed by its coils.
 	for _, body := range []string{"Start t1:TON(PT := T#1S)", "Start t1:TON(PT := T#1S) ( Run ) ( Alm )"} {
 		src := "PROGRAM p\nVAR_EXTERNAL Start : BOOL; Run : BOOL; Alm : BOOL; END_VAR\nLD\n  RUNG r\n    " + body + "\nEND_LD\nEND_PROGRAM"
 		if _, err := Transpile(src); err != nil {

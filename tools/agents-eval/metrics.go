@@ -218,21 +218,16 @@ func measureLD(src string) (*LDMetrics, map[string][]coilUse, error) {
 		if n > m.MaxElements {
 			m.MaxElements = n
 		}
-		if len(r.Coils) > m.MaxCoils {
-			m.MaxCoils = len(r.Coils)
-		}
-		for _, c := range r.Coils {
-			switch c.Kind {
-			case "coil":
-				if c.Ref != "" {
-					tag := strings.ToUpper(c.Ref)
-					uses[tag] = append(uses[tag], coilUse{rung: r.Name, mode: c.Mode})
-				}
-			case "assign":
-				if strings.Count(strings.TrimRight(strings.TrimSpace(c.Text), ";"), ";") >= 1 {
-					m.MultiAssign++
-				}
+		coils := 0
+		r.EachCoil(func(c ld.Element) {
+			coils++
+			if c.Ref != "" {
+				tag := strings.ToUpper(c.Ref)
+				uses[tag] = append(uses[tag], coilUse{rung: r.Name, mode: c.Mode})
 			}
+		})
+		if coils > m.MaxCoils {
+			m.MaxCoils = coils
 		}
 		for _, e := range r.Elements {
 			if e.Kind == "assign" && strings.Count(strings.TrimRight(strings.TrimSpace(e.Text), ";"), ";") >= 1 {

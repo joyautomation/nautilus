@@ -208,3 +208,31 @@ func TestLogixWriteWarningDoesNotBlock(t *testing.T) {
 		t.Errorf("a warning-only program was not written: %v", err)
 	}
 }
+
+// A coil mid-rung or in a branch leg is nautilus ladder (it passes its
+// power on), so a plain `naut check` passes it; the Logix target does not
+// write one yet, and `--target logix` says so on its line, by rule.
+func TestCheckMidRungCoil(t *testing.T) {
+	const src = `PROGRAM Main
+VAR
+    Start : BOOL;
+    Stop  : BOOL;
+    Run   : BOOL;
+    Alm   : BOOL;
+END_VAR
+LD
+  RUNG out (* run, then alarm while stopped *)
+    Start ( Run ) [ Stop ( Alm ) | Run ]
+END_LD
+END_PROGRAM
+`
+	dir := writeFiles(t, map[string]string{"main.ld": src})
+	out, code := capture(t, func() int { return runCheck([]string{dir}) })
+	if code != 0 {
+		t.Fatalf("no target: exit %d\n%s", code, out)
+	}
+	out, code = capture(t, func() int { return runCheck([]string{"--target", "logix", dir}) })
+	if code != 1 || !strings.Contains(out, "main.ld:9:1: logix target: ( Run ) is a coil mid-rung") || !strings.Contains(out, "[logix/coil-position]") {
+		t.Fatalf("--target logix: exit %d, want 1 and the coil named on its rung\n%s", code, out)
+	}
+}

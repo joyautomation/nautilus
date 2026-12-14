@@ -28,6 +28,18 @@ func TestLintLadderRules(t *testing.T) {
 			"  RUNG set (* r *)\n    a ( S x )\n  RUNG plain (* r *)\n    b ( x )\n",
 			"  RUNG set (* r *)\n    a ( S x )\n  RUNG reset (* r *)\n    b ( R x )\n",
 			"x is both latched (( S x ), rung set) and driven by ( x ) (rung plain)"},
+		{"LD001",
+			"  RUNG mid (* r *)\n    a ( x ) b ( y )\n  RUNG two (* r *)\n    c ( x )\n",
+			"  RUNG mid (* r *)\n    a ( x ) b ( y )\n",
+			"x already has a coil, ( x ) on rung mid (line 4)"},
+		{"LD001",
+			"  RUNG leg (* r *)\n    a [ b ( x ) | c ] ( y )\n  RUNG two (* r *)\n    d ( x )\n",
+			"  RUNG leg (* r *)\n    a [ b ( x ) | c ] ( y )\n",
+			"x already has a coil, ( x ) on rung leg (line 4)"},
+		{"LD001",
+			"  RUNG twice (* r *)\n    a ( x ) b ( x )\n",
+			"  RUNG twice (* r *)\n    a ( S x ) b ( R x )\n",
+			"x has two coils on rung twice, ( x ) and then ( x )"},
 		{"LD002",
 			"  RUNG deep (* r *)\n    [ a [ b | c ] | d ] ( x )\n",
 			"  RUNG perm (* r *)\n    [ b | c ] ( y )\n  RUNG deep (* r *)\n    [ a y | d ] ( x )\n",
@@ -298,4 +310,16 @@ func has(fs []lint.Finding, rule, phrase string) bool {
 		}
 	}
 	return false
+}
+
+// LD003 counts conditions in series: a coil mid-rung is an output, so it
+// does not make a series longer.
+func TestLintSeriesLengthSkipsMidRungCoils(t *testing.T) {
+	src := "PROGRAM P\nVAR a : BOOL; b : BOOL; c : BOOL; d : BOOL; e : BOOL; x : BOOL; y : BOOL; z : BOOL; END_VAR\nLD\n" +
+		"  RUNG r (* r *)\n    a ( x ) b ( y ) c d e ( z )\nEND_LD\nEND_PROGRAM\n"
+	for _, f := range Lint(src, lint.Defaults()) {
+		if f.Rule == "LD003" {
+			t.Errorf("five contacts and two mid-rung coils counted as a long series: %v", f)
+		}
+	}
 }

@@ -287,6 +287,16 @@ export function layoutSeries(anns: Ann[], x: number, cy: number, path: number[] 
 				cursor += w;
 				break;
 			}
+			case 'coil': {
+				// A coil mid-rung or in a leg passes its power on: drawn in
+				// the series, where it sits. (Its edit gestures come later.)
+				const w = operandBoxWidth(a.el.ref, L.COIL_W);
+				const y = cy - L.COIL_H / 2;
+				nodes.push({ kind: 'coil', x: cursor, y, w, h: L.COIL_H, ann: a, path: elPath });
+				descent = reserveWasLabel(a, cy, y, L.COIL_H, descent);
+				cursor += w;
+				break;
+			}
 			case 'fn': {
 				const w = fnWidth(a);
 				const y = cy - L.FN_H / 2;

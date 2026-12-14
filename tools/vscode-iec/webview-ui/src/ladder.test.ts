@@ -76,3 +76,38 @@ test('( RETURN ) coil: lit with the rung power, prints as ( RETURN ), names no t
 	const dark = annotate([...r.elements, ...r.coils], true, (n) => (n === 'Stop' ? false : undefined));
 	assert.notEqual(dark[1].val, true);
 });
+
+test('annotate: a coil mid-rung or in a leg passes the power that reached it on', () => {
+	const vals = (v: Record<string, unknown>) => (l: string) => v[l];
+	const A = { kind: 'contact' as const, ref: 'A' };
+	const X = { kind: 'coil' as const, ref: 'X' };
+	const B = { kind: 'contact' as const, ref: 'B' };
+	// A ( X ) B: X lit by A; B sees A's power, not X's value.
+	const s = annotate([A, X, B], true, vals({ A: true, X: false, B: true }));
+	assert.equal(s[1].in, true);
+	assert.equal(s[1].out, true, 'the coil passes its power-in on');
+	assert.equal(s[2].out, true);
+	const off = annotate([A, X, B], true, vals({ A: false, X: true, B: true }));
+	assert.equal(off[1].out, false, 'no power in, none out, whatever the tag holds');
+	assert.equal(off[2].out, false);
+	// [ ( X ) | B ]: a leg holding only a coil conducts.
+	const br = annotate([A, { kind: 'branch' as const, legs: [[X], [B]] }], true, vals({ A: true, B: false }));
+	assert.equal(br[1].out, true);
+});
+
+test('useTypes: a coil mid-rung or in a leg types its tag BOOL', () => {
+	const t = useTypes([
+		{
+			name: 'r',
+			line: 1,
+			endLine: 1,
+			elements: [
+				{ kind: 'coil', ref: 'Mid' },
+				{ kind: 'branch', legs: [[{ kind: 'coil', ref: 'InLeg' }], []] }
+			],
+			coils: []
+		}
+	]);
+	assert.equal(t.get('mid'), 'BOOL');
+	assert.equal(t.get('inleg'), 'BOOL');
+});

@@ -64,7 +64,11 @@ func CodeValues(path, src string, opts Options) ([]CodeValue, error) {
 		return nil, err
 	}
 	if len(lw.diags) > 0 {
-		return nil, fmt.Errorf("%d construct(s) outside the Logix v1 subset", len(lw.diags))
+		parts := make([]string, len(lw.diags))
+		for i, d := range lw.diags {
+			parts[i] = d.String()
+		}
+		return nil, fmt.Errorf("%d construct(s) outside the Logix v1 subset: %s", len(lw.diags), strings.Join(parts, "; "))
 	}
 	var out []CodeValue
 	tags := append(append([]tagDef{}, lw.ctrlTags...), lw.progTags...)

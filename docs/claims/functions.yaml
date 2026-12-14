@@ -194,13 +194,14 @@ claims:
 
   - id: FN-016
     claim: >-
-      A rung's trailing output zone (coils or a rung-final function block)
-      must be contiguous at the rung's right end; a coil ahead of later
-      elements is the compile error "coils must sit at the rung's right end".
+      A coil may sit mid-rung, ahead of more contacts or a function block, or
+      in a branch leg, and passes on the power that reached it; elements
+      after the rung's last coil, block or assignment are a compile error.
     source: "#ladder-power-flow"
     tests:
       - go ./lang/ld TestRungErrors
-      - go ./lang/ld TestCoilBeforeFunctionBlockRefused
+      - go ./lang/ld TestCoilBeforeFunctionBlockCarried
+      - go ./lang/ld TestMidRungCoilAheadOfABlock
 
   - id: FN-017
     claim: >-
