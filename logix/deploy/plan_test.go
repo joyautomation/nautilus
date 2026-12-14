@@ -1038,3 +1038,118 @@ func TestDownloadComparesTheHardwareFilesModules(t *testing.T) {
 		})
 	}
 }
+
+// outputImage sets the Discrete_IO module's output data to v, in both its
+// forms.
+func outputImage(t *testing.T, m string, v int) string {
+	t.Helper()
+	i := strings.Index(m, "<OutputTag")
+	j := strings.Index(m, "</OutputTag>")
+	if i < 0 || j < 0 {
+		t.Fatal("no OutputTag")
+	}
+	out := edit(t, m[i:j], `<![CDATA[[0]]]>`, fmt.Sprintf(`<![CDATA[[%d]]]>`, v),
+		`Value="2#0000_0000_0000_0000"`, fmt.Sprintf(`Value="2#%s"`, binary16(v)))
+	return m[:i] + out + m[j:]
+}
+
+func binary16(v int) string {
+	s := fmt.Sprintf("%016b", v)
+	return s[0:4] + "_" + s[4:8] + "_" + s[8:12] + "_" + s[12:16]
+}
+
+// sentOutput is the Discrete_IO module's OutputTag in the L5X a download
+// sent.
+func sentOutput(t *testing.T, sent []byte) string {
+	t.Helper()
+	s := string(sent)
+	i := strings.Index(s, `<Module Name="Discrete_IO"`)
+	if i < 0 {
+		t.Fatal("no Discrete_IO in what was sent")
+	}
+	s = s[i:]
+	a, b := strings.Index(s, "<OutputTag"), strings.Index(s, "</OutputTag>")
+	if a < 0 || b < 0 {
+		t.Fatal("no OutputTag in the sent Discrete_IO")
+	}
+	return s[a:b]
+}
+
+// A module's I/O data is scan state, never compared (#1893), so the
+// download never sends the image a project holds: the controller's is
+// kept, as a tag's value is. A hardware file exported when the outputs
+// were on ([3]) does not put [3] back over a controller at [0], and a
+// hand-made project's default image does not reset a controller's. The
+// plan says how many it keeps, and --reset-values does not change it.
+func TestDownloadKeepsTheControllersModuleIOData(t *testing.T) {
+	src := keepSource(t)
+	for _, c := range []struct {
+		name       string
+		controller int
+		export     int // the hardware file's output image; -1 none (hand-made)
+		reset      bool
+	}{
+		{"a stale hardware export", 0, 3, false},
+		{"a stale hardware export, --reset-values", 0, 3, true},
+		{"a hand-made project's default image", 5, -1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			controller := l16Upload(t, func(m string) string { return outputImage(t, m, c.controller) })
+			tg := keepTarget(t)
+			tg.Processor = "1769-L16ER-BB1B"
+			if c.export >= 0 {
+				hw, err := writer.ParseHardware("hardware.L5X", l16Upload(t, func(m string) string { return outputImage(t, m, c.export) }))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tg.Hardware = hw
+			}
+			f, cl := newFakeAgent(t, controller)
+			f.mode = "Program"
+			var sent []byte
+			rep, err := Run(context.Background(), src, Options{Client: cl, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine", ResetValues: c.reset,
+				Keep: func(name string, raw []byte) {
+					if name == "DemoLine.L5X" {
+						sent = raw
+					}
+				}})
+			if err != nil {
+				t.Fatalf("download: %v", err)
+			}
+			want := fmt.Sprintf(`<![CDATA[[%d]]]>`, c.controller)
+			if got := sentOutput(t, sent); !strings.Contains(got, want) || !strings.Contains(got, `Value="2#`+binary16(c.controller)+`"`) {
+				t.Errorf("sent output image, want the controller's %s:\n%s", want, got)
+			}
+			lines := strings.Join(rep.Plan.Lines(), "\n")
+			if len(rep.Plan.Changed) != 0 || !strings.Contains(lines, "module I/O data: 2 kept from the controller, never the project's stored image: Discrete_IO connection Data InputTag; Discrete_IO connection Data OutputTag") {
+				t.Errorf("changed %q\n%s", rep.Plan.Changed, lines)
+			}
+		})
+	}
+}
+
+// A project with Add-On Instructions is built from a skeleton, not the
+// whole L5X: the skeleton carries the modules, so it keeps the
+// controller's I/O data too.
+func TestAnAOIProjectsSkeletonKeepsTheControllersModuleIOData(t *testing.T) {
+	motor, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "lib", "motor.ld"))
+	src, _ := os.ReadFile(filepath.Join("..", "writer", "testdata", "conformance", "aoi", "Main.ld"))
+	tg := target()
+	tg.Libs, tg.Processor = []string{string(motor)}, "1769-L16ER-BB1B"
+	controller := l16Upload(t, func(m string) string { return outputImage(t, m, 5) })
+	f, cl := newFakeAgent(t, controller)
+	f.mode = "Program"
+	var skeleton []byte
+	_, err := Run(context.Background(), string(src), Options{Client: cl, Target: tg, Mode: Download, ByFlags: Typed, Confirm: "DemoLine",
+		Keep: func(name string, raw []byte) {
+			if strings.HasSuffix(name, ".skeleton.L5X") {
+				skeleton = raw
+			}
+		}})
+	if skeleton == nil {
+		t.Fatalf("no skeleton was built (err %v)", err)
+	}
+	if got := sentOutput(t, skeleton); !strings.Contains(got, `<![CDATA[[5]]]>`) {
+		t.Errorf("the skeleton's output image is not the controller's [5]:\n%s", got)
+	}
+}

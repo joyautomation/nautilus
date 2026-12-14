@@ -285,10 +285,11 @@ configuration. Before its tag:
     The token now covers each module's configuration and the new flag:
     make the plan again (`naut logix deploy --download` without `--yes`,
     or Download Project… in the editor) and confirm that one.
-  - **`naut logix diff` no longer reads a module's I/O data** (#1893).
-    A running controller's live inputs and outputs used to make its
-    modules read CHANGED; they are now scan state, as a timer's timing
-    state is.
+  - **A module's I/O data is the controller's** (#1893). `naut logix
+    diff` no longer compares a module's input and output data (a running
+    controller's live I/O used to make its modules read CHANGED), and a
+    download keeps the controller's I/O image instead of sending the one
+    a hardware file was exported with, `--reset-values` or not.
 
 After that release, remove this paragraph.
 

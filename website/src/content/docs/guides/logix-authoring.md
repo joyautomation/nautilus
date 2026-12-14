@@ -863,8 +863,14 @@ Before anything is sent, a download is also refused when:
   `naut logix diff`'s, against the module the writer sends: a hand-made
   CompactLogix 5370 L1 project sends its embedded `Discrete_IO` at Logix
   Designer's defaults, so a controller configured otherwise is a change.
-  A module's live input and output data is never compared, and neither
-  is its `DataExchangeId`;
+  The comparison leaves out a module's `DataExchangeId` and its input and
+  output data (its I/O image, which moves every scan). The download never
+  sends the project's I/O image: it keeps the controller's, as it keeps
+  tag values, `--reset-values` or not, and the plan says how many it keeps
+  ("module I/O data: N kept from the controller"). Where the controller
+  has none (a new module, another module in its place), the writer's is
+  sent. The controller's own Local module isn't compared, and an FBD
+  download, built on the controller's own project, never changes a module;
 - the project lacks the controller's embedded `Discrete_IO` module (a
   CompactLogix 5370 L1). Logix Designer can't remove an embedded module:
   it adds the module back at its default configuration, over the

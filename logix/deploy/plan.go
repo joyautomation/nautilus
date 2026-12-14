@@ -108,6 +108,10 @@ type DownloadPlan struct {
 	// Diffs are the logic differences, controller first; nil when they
 	// were not worked out (they come after the build).
 	Diffs []string `json:"diffs"`
+	// ModuleIOKept are the module I/O tags (a connection's InputTag or
+	// OutputTag) whose data the download keeps from the controller, never
+	// the image the project's hardware file was exported with.
+	ModuleIOKept []string `json:"moduleIOKept,omitempty"`
 	// Values is what the download does with the tag values; nil with
 	// ResetValues, or a controller with nothing to keep.
 	Values *ValuePlan `json:"-"`
@@ -210,6 +214,9 @@ func (p *DownloadPlan) Lines() []string {
 	}
 	if len(p.Added) > 0 {
 		add("  added by the download: %s", strings.Join(p.Added, "; "))
+	}
+	if len(p.ModuleIOKept) > 0 {
+		add("  module I/O data: %d kept from the controller, never the project's stored image: %s", len(p.ModuleIOKept), strings.Join(p.ModuleIOKept, "; "))
 	}
 	switch {
 	case p.FBD && len(p.Settings) == 0:
@@ -579,12 +586,14 @@ type planInput struct {
 	// genRaw and beforeRaw are gen's and before's L5X, for the modules'
 	// configuration; nil for an FBD download, which changes no module.
 	genRaw, beforeRaw []byte
-	empty             bool // the controller holds no project
-	mode              string
-	serial            string
-	note              string
-	values            *ValuePlan
-	resetsV           bool
+	// moduleIO are the module I/O tags whose data is kept (Report.ModuleIO).
+	moduleIO []string
+	empty    bool // the controller holds no project
+	mode     string
+	serial   string
+	note     string
+	values   *ValuePlan
+	resetsV  bool
 	// checked says the change counters were read and are the comm path
 	// controller's; unchecked is why not.
 	checked   bool
@@ -599,7 +608,7 @@ func makePlan(in planInput) *DownloadPlan {
 		CommPath: t.CommPath, Mode: in.mode, Empty: in.empty,
 		Serial: in.serial, SerialNote: in.note,
 		ProgramMode: in.o.ProgramMode, ResetValues: in.o.ResetValues, RemoveModules: in.o.RemoveModules, ChangeModules: in.o.ChangeModules, RunAfter: in.o.RunAfter,
-		Values: in.values, ByFlags: in.o.ByFlags,
+		Values: in.values, ByFlags: in.o.ByFlags, ModuleIOKept: in.moduleIO,
 	}
 	if g := in.gen.Controller; g != nil {
 		p.ProjectController, p.ProjectProcessor = g.Name, g.ProcessorType

@@ -224,4 +224,5 @@ and ports, its configuration tag (input filters, the outputs' Program and
 Fault mode states), each connection's RPI and other attributes, and its
 `DataExchangeId`. A download's plan reads a module's configuration the
 same way, to name a module whose configuration the download would change
-(`--change-modules`).
+(`--change-modules`), and the download keeps the controller's I/O data
+rather than send the one the project holds.
