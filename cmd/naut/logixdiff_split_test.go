@@ -320,8 +320,11 @@ func TestLogixSplitProgramFBDLeavesAOIsUnjudged(t *testing.T) {
 		return strings.Replace(s, "<Tags>", aoi, 1)
 	})
 	out, code := diffAll(t, proj, up)
-	if code != 3 || !strings.Contains(out, "REFUSED         aoi Unused") || !strings.Contains(out, "FBD routine Line/Logic renders as its program only") {
-		t.Errorf("exit %d, want the AOI REFUSED for the FBD routine's render:\n%s", code, out)
+	// The FBD routine's declarations render with the whole-project export now
+	// (writer.WriteSkeleton); no routine uses the AOI, so the writer would
+	// not send it: NOT-CARRIED, not the old "FBD renders as its program only".
+	if code != 3 || !strings.Contains(out, "NOT-CARRIED     aoi Unused") || strings.Contains(out, "renders as its program only") {
+		t.Errorf("exit %d, want the unused AOI NOT-CARRIED:\n%s", code, out)
 	}
 }
 
@@ -382,7 +385,7 @@ func TestLogixSplitProgramFBDTagsComeFromTheProject(t *testing.T) {
 // one the ladder render does not declare and the FBD piece names only as
 // context: REFUSED with the FBD routine's cause, never CHANGED. A
 // controller tag the ladder routine names (Lamp) is still judged.
-func TestLogixSplitProgramFBDOnlyControllerTagIsRefused(t *testing.T) {
+func TestLogixSplitProgramFBDOnlyControllerTagIsDeclared(t *testing.T) {
 	up := splitUpload(t)
 	proj := importOf(t, up)
 	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
@@ -392,8 +395,10 @@ func TestLogixSplitProgramFBDOnlyControllerTagIsRefused(t *testing.T) {
 		return strings.Replace(s, "all-tags: true", "all-tags: false", 1)
 	})
 	out, _ := diffAll(t, proj, up)
-	if !strings.Contains(out, "REFUSED         tag Flag") || !strings.Contains(out, "FBD routine Line/Logic renders as its program only") {
-		t.Errorf("want tag Flag REFUSED with the FBD cause:\n%s", out)
+	// The FBD routine's declarations (VAR_EXTERNAL Flag) render through the
+	// whole-project export: the tag is declared and compared.
+	if !strings.Contains(out, "SAME            tag Flag") {
+		t.Errorf("want tag Flag SAME from the FBD declarations piece:\n%s", out)
 	}
 	if !strings.Contains(out, "SAME            tag Lamp") {
 		t.Errorf("want tag Lamp judged SAME:\n%s", out)
@@ -603,5 +608,60 @@ func TestLogixSplitProgramSharedTimer(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "shared-instance") {
 		t.Errorf("the file should say why (shared-instance):\n%s", b)
+	}
+}
+
+// A controller tag the FBD routine declares, whose project value differs
+// from the upload's, is REFUSED by line (an FBD routine write sends no
+// controller-tag data; a whole-project write would differ), never CHANGED
+// and never SAME.
+func TestLogixSplitProgramFBDDeclaredTagDifferenceIsRefused(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
+		return strings.Replace(s, "all-tags: true", "all-tags: false", 1)
+	})
+	tf := filepath.Join(proj, "tags", "logix.yaml")
+	b, _ := os.ReadFile(tf)
+	var out string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, "name: Flag") {
+			if strings.Contains(line, "init: false") {
+				line = strings.Replace(line, "init: false", "init: true", 1)
+			} else {
+				line = strings.Replace(line, "init: true", "init: false", 1)
+			}
+		}
+		out += line + "\n"
+	}
+	if out == string(b)+"\n" || !strings.Contains(string(b), "name: Flag") {
+		t.Fatalf("no Flag init to flip in:\n%s", b)
+	}
+	if err := os.WriteFile(tf, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := diffAll(t, proj, up)
+	if !strings.Contains(got, "REFUSED         tag Flag") || !strings.Contains(got, "WOULD differ") || strings.Contains(got, "CHANGED         tag Flag") || strings.Contains(got, "SAME            tag Flag") {
+		t.Errorf("want tag Flag REFUSED with the FBD write cause:\n%s", got)
+	}
+}
+
+// A data type the upload has and nothing the project renders names is
+// NOT-CARRIED (the writer sends a type only when something it sends uses
+// it), end to end through the recorded-project diff (the named case is the
+// unit test above).
+func TestLogixSplitProgramUnusedUDTIsNotCarried(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	editFile(t, up, func(s string) string {
+		udt := `<DataType Name="Orphan" Family="NoFamily" Class="User"><Members><Member Name="m" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType>`
+		if strings.Contains(s, "<DataTypes>") {
+			return strings.Replace(s, "<DataTypes>", "<DataTypes>"+udt, 1)
+		}
+		return strings.Replace(s, "<Tags>", "<DataTypes>"+udt+"</DataTypes>\n<Tags>", 1)
+	})
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !strings.Contains(out, "NOT-CARRIED     udt Orphan") {
+		t.Errorf("exit %d, want udt Orphan NOT-CARRIED:\n%s", code, out)
 	}
 }
