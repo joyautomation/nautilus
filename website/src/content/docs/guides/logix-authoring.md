@@ -426,6 +426,7 @@ END_TYPE
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
 | `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
+| `pre-of` | block local, program tag (a `DINT`) | a timer or counter instance, `t` or `Ts[2]` | none | the variable stands for that block's `.PRE`: no tag is written, every use is spelled `t.PRE`, and its value is the PRE in the tag's data. The import writes it for a box that writes `t.PRE` |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
 | `class` | `FUNCTION_BLOCK` | `Standard`, `Safety`, `none` | `Standard` | its class; `none` is an export that states no Class attribute |

@@ -45,6 +45,11 @@ type Attrs struct {
 	// all five header keys, and an empty one means the attribute was not
 	// in the export (the writer leaves it out, never invents it).
 	HeaderSet bool
+	// PreOf, on a DINT variable, says the variable stands for the .PRE of
+	// that timer or counter instance (t, or Ts[2]): the importer made it
+	// from a data instruction that writes t.PRE (#700), and the writer
+	// writes t.PRE again where the variable is used, and no tag for it.
+	PreOf string
 }
 
 // Found is one pragma, bound.
@@ -223,8 +228,8 @@ var allowedKeys = map[string][]string{
 	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision"},
 	"member": {"external-access", "radix", "hidden"},
 	"param":  {"external-access", "radix", "required", "visible"},
-	"local":  {"external-access", "radix"},
-	"tag":    {"external-access", "radix", "constant"},
+	"local":  {"external-access", "radix", "pre-of"},
+	"tag":    {"external-access", "radix", "constant", "pre-of"},
 }
 
 // keyNames is every key the parser takes, for its messages: the union of
@@ -376,6 +381,11 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("software-revision %q: use v<major>.<minor>, like v38.01", v)
 			}
 			f.SoftwareRev = v
+		case "pre-of":
+			if !preOfRe.MatchString(v) {
+				return fmt.Sprintf("pre-of %q: use a timer or counter instance, t or Ts[2]", v)
+			}
+			f.PreOf = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
 		case "class":
@@ -389,6 +399,10 @@ func parseBody(body string, f *Found) string {
 	}
 	return ""
 }
+
+// preOfRe is an instance a variable can stand for the preset of: a name,
+// or a name at a literal index.
+var preOfRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[0-9]+\])?$`)
 
 func parseBool(v string) (bool, bool) {
 	switch strings.ToLower(v) {
@@ -551,6 +565,9 @@ func (a Attrs) Text() string {
 		if b.v != nil {
 			parts = append(parts, fmt.Sprintf("%s: %t", b.k, *b.v))
 		}
+	}
+	if a.PreOf != "" {
+		parts = append(parts, "pre-of: "+q(a.PreOf))
 	}
 	if a.Revision != "" {
 		parts = append(parts, "revision: "+q(a.Revision))

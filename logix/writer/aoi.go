@@ -258,8 +258,12 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 		case "VAR", "VAR_TEMP":
 			// A local tag, with the attributes its pragma gives.
 			if pf, has := c.pragmaAt(blockSrc, v.Line); has {
-				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix") {
+				if !c.checkPragmaFor(pf, v.Type, "block "+block+" local "+v.Name, false, true, "external-access", "radix", "pre-of") {
 					good = false
+					continue
+				}
+				if pf.PreOf != "" {
+					c.notePreOf(v, pf)
 					continue
 				}
 				c.declAttrs = &pf
@@ -431,11 +435,13 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		}
 	}
 	notes := c.notesByLine()
+	c.checkPreOfInstances()
 	for _, r := range m.Rungs {
 		if strings.EqualFold(r.POU, name) {
 			c.rung(r, notes[r.Line])
 		}
 	}
+	c.checkPreOfBound()
 	lw.diags = append(lw.diags, c.diags...)
 	if !ok || len(c.diags) > 0 {
 		return nil, false
