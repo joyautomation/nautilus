@@ -102,6 +102,22 @@ func (a *aoiDef) paramNames(usage string) string {
 	return strings.Join(names, ", ")
 }
 
+// isRequired says a Logix ST call of the block binds the parameter: a
+// required Input, an InOut (always) or a required Output, as an operand
+// in the definition's order. Any other parameter is left to the
+// instance's own value (measured on a v38 controller: a call with one
+// operand more or fewer fails the build, RxSTX_E_LESS_OPERANDS and
+// RxSTX_E_MORE_OPERANDS).
+func (p *aoiParam) isRequired() bool {
+	switch {
+	case p.Usage == "InOut":
+		return true
+	case p.required != nil:
+		return *p.required
+	}
+	return p.Usage == "Input"
+}
+
 func (a *aoiDef) param(name string) *aoiParam {
 	for i := range a.Params {
 		if strings.EqualFold(a.Params[i].Name, name) {

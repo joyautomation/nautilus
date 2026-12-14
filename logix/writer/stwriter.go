@@ -814,6 +814,10 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 			w.diag(ruleFBPin, w.line, "%s:%s: no input parameter %s (inputs: %s)", c.Name, typ, na.Name, a.paramNames("Input"))
 			return
 		}
+		if !p.isRequired() {
+			w.diag(ruleFBPin, w.line, "%s:%s: input %s is not Required, and a Logix ST call binds only the Required parameters; set it with an assignment before the call, or mark it required", c.Name, typ, na.Name)
+			return
+		}
 		// The input is stored into the parameter, as an assignment stores
 		// into a tag: DINT_TO_REAL(a) is written as a.
 		w.rhs, w.dest = na.Value, p.DataType
@@ -828,13 +832,39 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 			w.lw.constInOut(na.Value, p.Name, c.Name, w.line, "")
 		}
 	}
+	// A required Output is an operand too: the call stores the output into
+	// the tag. An Output left to `=>` after the call is copied by an
+	// assignment below.
+	outs := map[string]string{}
+	for _, ob := range c.OutputBindings {
+		p := a.param(ob.Name)
+		if p == nil || p.Usage != "Output" {
+			w.diag(ruleFBPin, w.line, "%s:%s: no output parameter %s (outputs: %s)", c.Name, typ, ob.Name, a.paramNames("Output"))
+			return
+		}
+		if p.isRequired() {
+			t := w.expr(ob.Target)
+			if !aoiOperand.MatchString(t) {
+				w.diag(ruleFBPin, w.line, "%s:%s: required output %s is bound to %s; a Logix ST call takes a tag for it", c.Name, typ, p.Name, t)
+				return
+			}
+			outs[strings.ToLower(p.Name)] = t
+		}
+	}
 	operands := []string{c.Name}
 	for _, p := range a.Params {
+		if !p.isRequired() {
+			continue
+		}
 		switch p.Usage {
 		case "Input":
 			v, ok := bound[strings.ToLower(p.Name)]
 			if !ok {
-				v = "0"
+				// IEC keeps an input a call leaves out at its last value;
+				// Logix's call binds every Required input, so the operand
+				// is the instance's own parameter, which stores it back
+				// unchanged (not 0, which would write one).
+				v = c.Name + "." + p.Name
 			}
 			operands = append(operands, v)
 		case "InOut":
@@ -844,14 +874,20 @@ func (w *stWriter) aoiCall(c *st.CallExpr, typ string, depth int) {
 				return
 			}
 			operands = append(operands, v)
+		case "Output":
+			v, ok := outs[strings.ToLower(p.Name)]
+			if !ok {
+				w.diag(ruleFBPin, w.line, "%s:%s: output %s is Required, so a Logix ST call must name a tag for it; add %s => a tag", c.Name, typ, p.Name, p.Name)
+				return
+			}
+			operands = append(operands, v)
 		}
 	}
 	w.emitf(depth, "%s(%s);", a.Name, strings.Join(operands, ", "))
 	for _, ob := range c.OutputBindings {
 		p := a.param(ob.Name)
-		if p == nil || p.Usage != "Output" {
-			w.diag(ruleFBPin, w.line, "%s:%s: no output parameter %s (outputs: %s)", c.Name, typ, ob.Name, a.paramNames("Output"))
-			return
+		if p.isRequired() {
+			continue // the call stored it
 		}
 		w.emitf(depth, "%s := %s.%s;", w.expr(ob.Target), c.Name, p.Name)
 	}

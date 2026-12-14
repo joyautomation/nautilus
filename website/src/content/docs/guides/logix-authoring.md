@@ -611,6 +611,21 @@ written back. An Add-On Instruction local's value is noted, and `naut
 logix write` refuses it by name, since the writer writes that one empty
 (#1842).
 
+An Add-On Instruction called from an ST routine comes in as an instance call
+and goes back as the Logix instruction: `Pump(p1, Go, 5, n);` is
+`p1(Start := Go, Speed := 5, Total => n);`. A Logix ST call binds only the
+Required parameters (measured on a v38 controller; one operand more or fewer
+fails the build): the Required Inputs, every InOut and the Required Outputs,
+in the definition's order. A parameter that is not Required keeps the
+instance's own value, and a call cannot bind it, so the writer refuses a
+nautilus call that names one. An operand is a tag, a member or element of
+one, or a plain decimal number (`1` or `0` for a BOOL parameter, spelled
+`TRUE` and `FALSE`). A Required input a call leaves out is written back as the
+instance's own parameter, which keeps its value, as IEC does. A call with
+another number of operands, an expression, a hexadecimal, signed-plus or
+underscored number, `TRUE` or `FALSE` as an operand, or an instance that is not
+a tag of that type is refused by line, and the routine is reported incomplete.
+
 An FBD routine comes in as an FBD program (`.fbd`). Each sheet is a
 `NETWORK` titled with the sheet's description. Each block is spelled the
 IEC way: BAND, BOR, BXOR and BNOT as AND, OR, XOR and NOT, SETD as SR, RESD

@@ -31,7 +31,7 @@ END_FUNCTION_BLOCK
 const pragmaProg = `PROGRAM P
 VAR_EXTERNAL Run : BOOL; L : Limits; END_VAR
 VAR v : Valve; END_VAR
-v(Cmd := Run);
+v(Gain := 3);
 END_PROGRAM
 `
 
