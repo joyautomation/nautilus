@@ -1387,5 +1387,13 @@ func aoiPragmaText(a *l5x.AddOnInstruction) string {
 	if a.Class != "" && a.Class != "Standard" {
 		at.Class = a.Class
 	}
+	if a.Class == "" {
+		at.Class = "none" // the export states no Class: the write-back writes none
+	}
+	// The header as the export has it, Description included, so the write-
+	// back stamps nothing of its own on an imported definition.
+	at.CreatedBy, at.CreatedDate, at.EditedBy, at.EditedDate = a.CreatedBy, a.CreatedDate, a.EditedBy, a.EditedDate
+	at.SoftwareRev = a.SoftwareRevision
+	at.Description, at.DescriptionSet = a.Description, true
 	return at.Text()
 }

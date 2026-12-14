@@ -218,3 +218,17 @@ func TestScanVerbatimIsLangLDs(t *testing.T) {
 		}
 	}
 }
+
+// A description with a quote, a line break, a dollar and comment
+// delimiters survives the pragma's spelling.
+func TestEscapeRoundTrips(t *testing.T) {
+	for _, s := range []string{"", "plain", `say "hi"`, "two\nlines\r\n", "cost $5 $$", "a (*nested*) b", "end *) here"} {
+		e := Escape(s)
+		if strings.Contains(e, "*)") || strings.Contains(e, "(*") || strings.ContainsAny(e, "\n\r") || strings.Contains(strings.ReplaceAll(e, "$\"", ""), "\"") {
+			t.Errorf("%q escapes to %q, which can end the comment or the value", s, e)
+		}
+		if got := Unescape(e); got != s {
+			t.Errorf("%q -> %q -> %q", s, e, got)
+		}
+	}
+}

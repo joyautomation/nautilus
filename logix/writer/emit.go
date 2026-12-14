@@ -777,10 +777,24 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 		if !a.vendorSet && a.vendor == "" { // no @logix vendor: the attribute is not written
 			vendorAttr = ""
 		}
-		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), vendorAttr, attr(o.SoftwareRevision))
-		w(`<Description>`)
-		w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
-		w(`</Description>`)
+		classAttr := fmt.Sprintf(` Class="%s"`, attr(class))
+		if class == "none" { // @logix class: none: the export carried no Class
+			classAttr = ""
+		}
+		w(`<AddOnInstructionDefinition Name="%s"%s Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="%s" CreatedBy="%s" EditedDate="%s" EditedBy="%s" SoftwareRevision="%s">`, attr(a.Name), classAttr, attr(rev), vendorAttr,
+			attr(orDefault(a.header.CreatedDate, "2026-01-01T00:00:00.000Z")), attr(orDefault(a.header.CreatedBy, "nautilus")),
+			attr(orDefault(a.header.EditedDate, "2026-01-01T00:00:00.000Z")), attr(orDefault(a.header.EditedBy, "nautilus")),
+			attr(orDefault(a.header.SoftwareRev, "v"+o.SoftwareRevision)))
+		switch {
+		case !a.header.DescriptionSet:
+			w(`<Description>`)
+			w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
+			w(`</Description>`)
+		case a.header.Description != "": // stated empty: the export had none
+			w(`<Description>`)
+			w(`%s`, cdata(a.header.Description))
+			w(`</Description>`)
+		}
 		w(`<Parameters>`)
 		// Required and Visible are the SDK's own on these two; it warns
 		// that it ignores them when written.

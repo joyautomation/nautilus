@@ -197,9 +197,13 @@ type AddOnInstruction struct {
 	HasVendor   bool
 	Class       string
 	Description string
-	Parameters  []Parameter
-	LocalTags   []*Tag
-	Routines    []*Routine
+	// The definition's header as the export states it ("" when it does
+	// not): who made and last edited it, when, and the Logix Designer
+	// version.
+	CreatedBy, CreatedDate, EditedBy, EditedDate, SoftwareRevision string
+	Parameters                                                     []Parameter
+	LocalTags                                                      []*Tag
+	Routines                                                       []*Routine
 	// The scan hooks the definition turns on: the controller runs the
 	// Prescan, Postscan and EnableInFalse routines only when these are set.
 	ExecutePrescan, ExecutePostscan, ExecuteEnableInFalse bool
@@ -582,6 +586,10 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 		Vendor:    attr(se, "Vendor"),
 		HasVendor: hasAttr(se, "Vendor"),
 		Class:     attr(se, "Class"),
+
+		CreatedBy: attr(se, "CreatedBy"), CreatedDate: attr(se, "CreatedDate"),
+		EditedBy: attr(se, "EditedBy"), EditedDate: attr(se, "EditedDate"),
+		SoftwareRevision: attr(se, "SoftwareRevision"),
 
 		ExecutePrescan:       attr(se, "ExecutePrescan") == "true",
 		ExecutePostscan:      attr(se, "ExecutePostscan") == "true",
