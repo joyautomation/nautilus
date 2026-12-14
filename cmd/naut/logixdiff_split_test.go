@@ -645,3 +645,23 @@ func TestLogixSplitProgramFBDDeclaredTagDifferenceIsRefused(t *testing.T) {
 		t.Errorf("want tag Flag REFUSED with the FBD write cause:\n%s", got)
 	}
 }
+
+// A data type the upload has and nothing the project renders names is
+// NOT-CARRIED (the writer sends a type only when something it sends uses
+// it), end to end through the recorded-project diff (the named case is the
+// unit test above).
+func TestLogixSplitProgramUnusedUDTIsNotCarried(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	editFile(t, up, func(s string) string {
+		udt := `<DataType Name="Orphan" Family="NoFamily" Class="User"><Members><Member Name="m" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType>`
+		if strings.Contains(s, "<DataTypes>") {
+			return strings.Replace(s, "<DataTypes>", "<DataTypes>"+udt, 1)
+		}
+		return strings.Replace(s, "<Tags>", "<DataTypes>"+udt+"</DataTypes>\n<Tags>", 1)
+	})
+	out, code := diffAll(t, proj, up)
+	if code != 3 || !strings.Contains(out, "NOT-CARRIED     udt Orphan") {
+		t.Errorf("exit %d, want udt Orphan NOT-CARRIED:\n%s", code, out)
+	}
+}
