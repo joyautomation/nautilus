@@ -987,7 +987,7 @@
                 "refused"
               ],
               "default": "refused",
-              "description": "Whether nautilus may change the program or the mode of this controller while it runs: an online edit (the editor's, `naut logix deploy --online`, `naut logix push --comm-path --project`) or a mode change (`naut logix mode --yes run|program|test <project-dir>`). Default refused: nothing sent (exit 4; 409 in the editor). Independent of downloads; reading the controller needs neither. Goes only to target.logix.comm-path and, when set, through target.logix.agent."
+              "description": "Whether nautilus may change this controller while it runs: an online edit (the editor's, `naut logix deploy --online`, `naut logix push --comm-path --project`), a mode change (`naut logix mode --yes run|program|test <project-dir>`), or a tag value (a set-value through `naut logix serve --project`, `naut test --target logix`). Default refused: nothing sent (exit 4; 409 in the editor). Independent of downloads; reading the controller needs neither. Goes only to target.logix.comm-path and, when set, through target.logix.agent; a tag value only to target.logix.host (slot, port)."
             },
             "side": {
               "type": [

@@ -70,7 +70,7 @@ func startL5X(t *testing.T, u *fakeUpload, plane *ProgramPlane, sopts server.Opt
 	t.Helper()
 	port, _ := startController(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, Program: plane, Server: sopts,
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 30 * time.Millisecond, Program: plane, Server: sopts,
 		L5X: &L5XSource{Upload: u.upload, CommPath: `AB_ETH-1\192.0.2.10`}})
 	if err != nil {
 		cancel()

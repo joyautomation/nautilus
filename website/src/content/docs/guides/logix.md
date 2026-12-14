@@ -101,7 +101,9 @@ Set `nautilus.runtimeUrl` to `http://localhost:8080` and open
 tags are served as `<Program>_<Tag>` (`MainProgram_StartPB`), and the
 ladder view finds them from the rung's own `StartPB`. To write a setpoint,
 click the pencil on a tag in the **Live Values** panel (or right-click it,
-*Set Live Value…*); the write goes to the controller. [Live values from a running
+*Set Live Value…*); the write goes to the controller, but only when serve
+runs with `--project` and the project allows writes (`target.logix.writes:
+allowed`, from v0.24). Without them serve is read-only. [Live values from a running
 controller](#live-values-from-a-running-controller) has the details.
 
 No controller to hand? `naut logix emulate --l5x DemoLine.L5X` serves the
@@ -244,7 +246,16 @@ time is in Logix Designer.
 - **`--l5x` supplies descriptions.** A CIP browse can't read tag
   documentation, so hover and the tag table show the descriptions from an
   export of the running project.
-- **A write goes to the controller.** What you see afterwards is the value
+- **A write goes to the controller, only where the project allows it.**
+  From v0.24, a set-value needs `naut logix serve --project <dir>` whose
+  `nautilus.yaml` says `target.logix.writes: allowed` and names this
+  controller in `target.logix.host` (with `slot` and `port`). Otherwise it
+  is refused with nothing sent, and the editor shows why; a serve without
+  `--project` is read-only. Serve reads the setting again at each write,
+  and with `audit.path` set it journals each one, allowed or refused
+  ([Writes to a running
+  controller](/guides/logix-authoring/#writes-to-a-running-controller)).
+  What you see afterwards is the value
   the next poll read back, not the value you sent. A write names one value,
   so `P101.Run` works but a whole UDT doesn't. A tag the controller refuses
   to write returns its refusal.

@@ -17,7 +17,7 @@
 //     the polled values into the store the server reads.
 //   - A write goes to the controller, not to the store (server.Options
 //     TagWriter). The next poll brings it back, which is the proof it
-//     landed.
+//     landed. Only where Options.TagWrites lets it (#1894).
 //
 // The program endpoints answer with what is true of a Logix controller:
 // there is no nautilus source to return and nothing to warm-swap, so GET
@@ -68,6 +68,38 @@ type Options struct {
 	// project uploaded through logixd (l5x.go). It needs no Program: a
 	// controller with no nautilus project behind it can still be viewed.
 	L5X *L5XSource
+	// TagWrites decides every tag-value write (POST /api/tags, Write)
+	// before anything is sent: nil lets the write go, an error refuses it
+	// (answered 409 unless the error has its own HTTPStatus). Left nil,
+	// every write is refused (TagWritesUnset): the gate fails closed, so a
+	// caller that forgets it never writes to the controller (#1894).
+	TagWrites func(name string) error
+}
+
+// TagWritesUnset refuses a write through a facade whose caller did not
+// say what decides tag writes (Options.TagWrites is nil): a caller's bug,
+// never a person's. Nothing was sent.
+type TagWritesUnset struct{ Name string }
+
+func (e *TagWritesUnset) Error() string {
+	return "refusing a write of " + e.Name + ": nothing decides tag writes on this server (facade.Options.TagWrites is unset); nothing sent"
+}
+
+// HTTPStatus is 409, as every refused write.
+func (e *TagWritesUnset) HTTPStatus() int { return http.StatusConflict }
+
+// refusedWrite is a write Options.TagWrites refused: 409 unless the
+// refusal has its own status.
+type refusedWrite struct{ err error }
+
+func (e refusedWrite) Error() string { return e.err.Error() }
+func (e refusedWrite) Unwrap() error { return e.err }
+func (e refusedWrite) HTTPStatus() int {
+	var hs interface{ HTTPStatus() int }
+	if errors.As(e.err, &hs) {
+		return hs.HTTPStatus()
+	}
+	return http.StatusConflict
 }
 
 // Facade is a running Logix-backed nautilus API.
@@ -366,6 +398,13 @@ func (e badRequest) Error() string   { return string(e) }
 func (e badRequest) HTTPStatus() int { return http.StatusBadRequest }
 
 func (w *writer) write(name string, value any) error {
+	// The gate first: a refused write resolves nothing and dials nothing.
+	if w.o.TagWrites == nil {
+		return &TagWritesUnset{Name: name}
+	}
+	if err := w.o.TagWrites(name); err != nil {
+		return refusedWrite{err}
+	}
 	if _, isObject := value.(map[string]any); isObject {
 		return badRequest("a Logix write sets one value: name the member (" + name + ".Member)")
 	}
@@ -508,7 +547,7 @@ func (w *writer) close() {
 func (f *Facade) Runtime() *runtime.Runtime { return f.rt }
 
 // Write sends one value to the controller, the way an authorized POST
-// /api/tags does.
+// /api/tags does: through Options.TagWrites first.
 func (f *Facade) Write(name string, value any) error { return f.w.write(name, value) }
 
 // Ready blocks until the first poll has landed, or ctx ends.

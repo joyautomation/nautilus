@@ -659,7 +659,7 @@ func TestDeployStreamDownloadNamesTheCaller(t *testing.T) {
 	port, _ := startController(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, Program: plane, Server: server.Options{AuthToken: "s3cret-1795-token"}})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 30 * time.Millisecond, Program: plane, Server: server.Options{AuthToken: "s3cret-1795-token"}})
 	if err != nil {
 		t.Fatal(err)
 	}

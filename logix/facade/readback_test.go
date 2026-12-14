@@ -38,7 +38,7 @@ func startFacadeOn(t *testing.T, s *logixserver.TagSurfaceSpec, poll time.Durati
 	port, _ := strconv.Atoi(ps)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Run(ctx) }()
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: poll})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: poll})
 	if err != nil {
 		cancel()
 		t.Fatal(err)

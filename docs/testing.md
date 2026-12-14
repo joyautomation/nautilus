@@ -509,6 +509,14 @@ naut test                  # the program, on the nautilus runtime, virtual time
 naut test --target logix   # the download, on the controller, real time
 ```
 
+The second form writes tag values to a running controller (each input's
+seed before every test, and every `given`), so from v0.24 it needs
+`target.logix.writes: allowed` in the project's `nautilus.yaml`, as an
+online edit does, and goes only to `target.logix.host` (with `slot` and
+`port`). Without it the run is refused before the controller is browsed,
+nothing sent, with exit status 4 (see [Writes to a running
+controller](/guides/logix-authoring/#writes-to-a-running-controller)).
+
 The second form browses the controller over EtherNet/IP and drives the
 scenarios through it: `given` writes go to the controller and the step
 waits until they read back; `advance: d` is `d` of wall time plus one

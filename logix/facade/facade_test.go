@@ -92,7 +92,7 @@ func startFacade(t *testing.T) (string, *logixserver.TagStore, *Facade) {
 	store.UpdateValue("Program:MainProgram.Motor", 7.0)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 30 * time.Millisecond})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestFacadeRefusesARebindableHost(t *testing.T) {
 func TestFacadeWithATokenRefusesARebindableHostWithoutIt(t *testing.T) {
 	port, _ := startController(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, Server: server.Options{AuthToken: "s3cret"}})
+	f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, TagWrites: allowWrites, Poll: 30 * time.Millisecond, Server: server.Options{AuthToken: "s3cret"}})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -359,5 +359,69 @@ func TestFacadeWithATokenRefusesARebindableHostWithoutIt(t *testing.T) {
 	}
 	if got := do("", ""); got == http.StatusForbidden {
 		t.Errorf("by IP, no token: 403")
+	}
+}
+
+// allowWrites is an Options.TagWrites that lets every write go.
+func allowWrites(string) error { return nil }
+
+// A write Options.TagWrites refuses, or any write when it is unset, is
+// answered 409 with the refusal and never reaches the controller: the
+// gate runs before the tag is resolved or a connection dialled (#1894).
+func TestTagWritesGateEveryWrite(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		gate func(string) error
+		want string
+	}{
+		{name: "refused", gate: func(n string) error { return fmt.Errorf("refusing a write of %s: no", n) }, want: "refusing a write of Speed: no"},
+		{name: "unset", gate: nil, want: "facade.Options.TagWrites is unset"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			port, store := startController(t)
+			store.UpdateValue("Speed", 10.0)
+			ctx, cancel := context.WithCancel(context.Background())
+			f, err := New(ctx, Options{Host: "127.0.0.1", Port: port, Poll: 30 * time.Millisecond, TagWrites: c.gate})
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() { f.Run(ctx); close(done) }()
+			api := httptest.NewServer(f.Handler())
+			t.Cleanup(func() { api.Close(); cancel(); <-done })
+			waitFor(t, "first poll", func() bool { return state(t, api.URL)["Speed"] == 10.0 })
+
+			if code, body := post(t, api.URL, `{"name": "Speed", "value": 55.5}`); code != http.StatusConflict || !strings.Contains(body, c.want) {
+				t.Errorf("POST /api/tags = %d %q, want 409 containing %q", code, body, c.want)
+			}
+			if err := f.Write("Speed", 56.5); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Write = %v, want a refusal containing %q", err, c.want)
+			}
+			// A tag that does not exist is refused by the gate too, not
+			// answered "no tag named": nothing is looked up.
+			if code, body := post(t, api.URL, `{"name": "Nope", "value": 1}`); code != http.StatusConflict {
+				t.Errorf("POST of an unknown tag = %d %q, want the gate's 409", code, body)
+			}
+			if _, got, _ := store.Resolve("Speed"); fmt.Sprint(got) != "10" {
+				t.Errorf("controller holds Speed = %v, want 10 (nothing sent)", got)
+			}
+			f.w.mu.Lock()
+			dialled := f.w.ctrl != nil
+			f.w.mu.Unlock()
+			if dialled {
+				t.Error("the writer dialled the controller for a refused write")
+			}
+		})
+	}
+}
+
+// A refusal that names its own status keeps it.
+func TestTagWritesRefusalKeepsItsStatus(t *testing.T) {
+	base, _, f := startFacade(t)
+	f.opts.TagWrites = func(string) error { return badRequest("not this one") }
+	f.w.o.TagWrites = f.opts.TagWrites
+	if code, body := post(t, base, `{"name": "Speed", "value": 1}`); code != http.StatusBadRequest || !strings.Contains(body, "not this one") {
+		t.Errorf("POST = %d %q, want 400 not this one", code, body)
 	}
 }

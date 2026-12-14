@@ -95,6 +95,8 @@ Usage:
   naut logix serve --host <plc>    Serve a running controller's tags on the
                                        nautilus runtime API: live values and
                                        set-value in VS Code, over EtherNet/IP.
+                                       Set-value needs --project with
+                                       target.logix.writes: allowed.
                                        "naut logix serve -h" for flags.
 
 Everything above is pure Go and works on an L5X already on disk. The verbs

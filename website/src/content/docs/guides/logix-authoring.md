@@ -751,7 +751,9 @@ naut logix deploy --download --yes --program-mode --confirm <controller> --plan 
                               # ...and download it: stops the controller
                               #    (needs target.logix.downloads: allowed)
 naut test --target logix      # the same scenarios on the controller, real time
+                              #    (needs target.logix.writes: allowed)
 naut logix serve --project .  # live values, set-value, online edit and download in VS Code
+                              #    (set-value needs target.logix.writes: allowed)
 ```
 
 **`naut logix deploy`** writes the project as an L5X, has logixd import
@@ -1135,15 +1137,21 @@ The setting covers:
   controller;
 - `naut logix mode --yes run|program|test`, which needs the project:
   `naut logix mode --yes run <project-dir>`, or `--comm-path <path>
-  --project <dir>`.
+  --project <dir>`;
+- a tag value written to the running controller (new in v0.24): a
+  set-value from the editor's live values, the Live Values panel or a
+  mimic, through `naut logix serve --project` (a serve without
+  `--project` is read-only), and `naut test --target logix`, whose tests
+  write each input's seed and every `given` value. These go over
+  EtherNet/IP to `target.logix.host` (with `slot` and `port`), not
+  through logixd, and only to that controller: a serve at another
+  `--host`, `--slot` or `--port`, or a manifest with no `host`, is
+  refused. Serve reads the setting again at each write.
 
 It is independent of `target.logix.downloads`: a download, its
 Program-mode step and the editor's Run button after it are that
 setting's. Reading the controller (its mode, `drift`, `upload`, the
-editor's online view) needs neither. Tag-value writes are not covered
-either: a set-value from the editor's live view (`naut logix serve`) and
-a scenario's `given` writes under `naut test --target logix` still go to
-the running controller without it (#1894).
+editor's online view, live values) needs neither.
 
 Without it (or with `writes: refused`), the write is refused before
 anything is asked of the controller, with exit status 4 (409 in the
@@ -1153,13 +1161,22 @@ editor):
 refusing an online edit of DemoLine at AB_ETH-1\10.0.0.5\Backplane\0: target.logix.writes is not allowed (the default is refused); nothing sent. To let nautilus change the program this controller runs, set target.logix.writes: allowed in the project's nautilus.yaml
 ```
 
+A tag value is refused the same way, the editor showing the message:
+
+```text
+refusing a write of Speed to DemoLine at 10.0.0.5 slot 0: target.logix.writes is not allowed (the default is refused); nothing sent. To let nautilus write tag values to this controller, set target.logix.writes: allowed in the project's nautilus.yaml
+```
+
 As for downloads, the setting covers the controller the manifest names:
 a `--comm-path` that is not `target.logix.comm-path` is refused, and when
 the manifest sets `target.logix.agent`, so is an `--agent` (or
 `$NAUTILUS_LOGIXD_URL`, or `naut logix serve --agent`) naming another
 logixd. When the manifest sets `audit.path`, each refusal leaves one entry
 there, result `refused`: action `logix.edit` for an online edit,
-`logix.mode` for a mode change. `naut logix deploy` with no flag ends with
+`logix.mode` for a mode change, `tag.write` for a refused `naut test
+--target logix`. Through `naut logix serve --project`, every set-value,
+allowed or refused, is a `tag.write` entry there, with who asked and the
+value before and after, as under `naut run`. `naut logix deploy` with no flag ends with
 a line saying whether `--online` would go:
 `online edits: refused (target.logix.writes)`.
 

@@ -279,10 +279,13 @@ func TestLogixServeNautilusTokenGuardsWrites(t *testing.T) {
 		return res.StatusCode
 	}
 	held := func() string { _, v, _ := em.Store.Resolve("Speed"); return fmt.Sprint(v) }
+	// A write needs a project that allows it (#1894).
+	dir := tagWritesProject(t, "", host, port, "allowed", "")
+	t.Setenv("NAUTILUS_LOGIXD_URL", "http://127.0.0.1:1")
 
 	t.Run("without NAUTILUS_TOKEN writes are open", func(t *testing.T) {
 		t.Setenv("NAUTILUS_TOKEN", "")
-		base := serveLogix(t, "--host", host, "--port", port)
+		base := serveLogix(t, "--host", host, "--port", port, "--project", dir)
 		if code := write(base, "", 11); code != http.StatusNoContent {
 			t.Fatalf("open write = %d, want 204", code)
 		}
@@ -292,7 +295,7 @@ func TestLogixServeNautilusTokenGuardsWrites(t *testing.T) {
 	})
 	t.Run("with NAUTILUS_TOKEN a write needs it", func(t *testing.T) {
 		t.Setenv("NAUTILUS_TOKEN", "s3cret")
-		base := serveLogix(t, "--host", host, "--port", port)
+		base := serveLogix(t, "--host", host, "--port", port, "--project", dir)
 		if code := write(base, "", 22); code != http.StatusUnauthorized {
 			t.Errorf("write without the token = %d, want 401", code)
 		}
@@ -318,19 +321,8 @@ func TestLogixServeNautilusTokenGuardsWrites(t *testing.T) {
 // NAUTILUS_TOKEN_<NAME>, and an operator's write goes through.
 func TestLogixServeProjectEnforcesAuth(t *testing.T) {
 	host, port, em := emulateSpec(t, moduleIOController())
-	dir := t.TempDir()
-	for _, name := range []string{"nautilus.yaml", "MainProgram.ld"} {
-		b, err := os.ReadFile(filepath.Join(demoProject, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if name == "nautilus.yaml" {
-			b = append(b, "auth:\n  token-role: viewer\n  service-tokens:\n    script: operator\n"...)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Writes allowed (#1894): the auth: block decides who.
+	dir := tagWritesProject(t, "", host, port, "allowed", "auth:\n  token-role: viewer\n  service-tokens:\n    script: operator\n")
 	t.Setenv("NAUTILUS_TOKEN", "admin-secret")
 	t.Setenv("NAUTILUS_TOKEN_SCRIPT", "script-secret")
 	// Nothing may reach a logixd: a deploy let through fails, not 403.
@@ -376,7 +368,9 @@ func TestLogixServeOverTLS(t *testing.T) {
 	t.Setenv("NAUTILUS_TLS_CERT", cert)
 	t.Setenv("NAUTILUS_TLS_KEY", key)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, Timeout: 10 * time.Second}
-	base := serveLogixOver(t, "https", client, "--host", host, "--port", port, "--poll", "30ms")
+	t.Setenv("NAUTILUS_LOGIXD_URL", "http://127.0.0.1:1")
+	dir := tagWritesProject(t, "", host, port, "allowed", "")
+	base := serveLogixOver(t, "https", client, "--host", host, "--port", port, "--poll", "30ms", "--project", dir)
 	req, _ := http.NewRequest("POST", base+"/api/tags", strings.NewReader(`{"name": "Speed", "value": 44}`))
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
