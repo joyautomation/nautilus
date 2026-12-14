@@ -777,10 +777,41 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 		if !a.vendorSet && a.vendor == "" { // no @logix vendor: the attribute is not written
 			vendorAttr = ""
 		}
-		w(`<AddOnInstructionDefinition Name="%s" Class="%s" Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="nautilus" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="nautilus" SoftwareRevision="v%s">`, attr(a.Name), attr(class), attr(rev), vendorAttr, attr(o.SoftwareRevision))
-		w(`<Description>`)
-		w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
-		w(`</Description>`)
+		classAttr := fmt.Sprintf(` Class="%s"`, attr(class))
+		if class == "none" { // @logix class: none: the export carried no Class
+			classAttr = ""
+		}
+		// An imported definition states its header (all five keys, an empty
+		// one for an attribute the export did not have): that is written as
+		// stated, an absent attribute left out. A block authored here has
+		// the writer's own.
+		hd := func(key, name, val, def string) string {
+			stated := false
+			for _, k := range a.header.Keys {
+				stated = stated || k == key
+			}
+			if !stated {
+				val = def
+			}
+			if val == "" {
+				return ""
+			}
+			return fmt.Sprintf(` %s="%s"`, name, attr(val))
+		}
+		w(`<AddOnInstructionDefinition Name="%s"%s Revision="%s"%s ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false"%s%s%s%s%s>`, attr(a.Name), classAttr, attr(rev), vendorAttr,
+			hd("created-date", "CreatedDate", a.header.CreatedDate, "2026-01-01T00:00:00.000Z"), hd("created-by", "CreatedBy", a.header.CreatedBy, "nautilus"),
+			hd("edited-date", "EditedDate", a.header.EditedDate, "2026-01-01T00:00:00.000Z"), hd("edited-by", "EditedBy", a.header.EditedBy, "nautilus"),
+			hd("software-revision", "SoftwareRevision", a.header.SoftwareRev, "v"+o.SoftwareRevision))
+		switch {
+		case !a.header.DescriptionSet:
+			w(`<Description>`)
+			w(`%s`, cdata("nautilus FUNCTION_BLOCK "+a.Name+", generated"))
+			w(`</Description>`)
+		case a.header.Description != "": // stated empty: the export had none
+			w(`<Description>`)
+			w(`%s`, cdata(a.header.Description))
+			w(`</Description>`)
+		}
 		w(`<Parameters>`)
 		// Required and Visible are the SDK's own on these two; it warns
 		// that it ignores them when written.

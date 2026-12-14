@@ -35,6 +35,16 @@ type Attrs struct {
 	Revision, Vendor, Class string
 	// VendorSet says an empty vendor was stated (vendor: "").
 	VendorSet bool
+	// FUNCTION_BLOCK only: the definition's header as an import carried
+	// it. An unstated one is the writer's own (generated description,
+	// "nautilus", 2026-01-01); Description may be stated empty.
+	CreatedBy, CreatedDate, EditedBy, EditedDate, SoftwareRev string
+	Description                                               string
+	DescriptionSet                                            bool
+	// HeaderSet says the header comes from an import: Text() then states
+	// all five header keys, and an empty one means the attribute was not
+	// in the export (the writer leaves it out, never invents it).
+	HeaderSet bool
 }
 
 // Found is one pragma, bound.
@@ -210,7 +220,7 @@ func isAttrPragma(body string) bool {
 }
 
 var allowedKeys = map[string][]string{
-	"fb":     {"revision", "vendor", "class"},
+	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision"},
 	"member": {"external-access", "radix", "hidden"},
 	"param":  {"external-access", "radix", "required", "visible"},
 	"local":  {"external-access", "radix"},
@@ -346,11 +356,31 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("revision %q: use major.minor, like 1.0", v)
 			}
 			f.Revision = v
+		case "description":
+			f.Description, f.DescriptionSet = Unescape(v), true
+		case "created-by":
+			f.CreatedBy = v
+		case "created-date", "edited-date":
+			if v != "" && !dateRe.MatchString(v) {
+				return fmt.Sprintf("%s %q: use the shape Logix writes, 2026-01-01T00:00:00.000Z", k, v)
+			}
+			if k == "created-date" {
+				f.CreatedDate = v
+			} else {
+				f.EditedDate = v
+			}
+		case "edited-by":
+			f.EditedBy = v
+		case "software-revision":
+			if v != "" && !softwareRevRe.MatchString(v) {
+				return fmt.Sprintf("software-revision %q: use v<major>.<minor>, like v38.01", v)
+			}
+			f.SoftwareRev = v
 		case "vendor":
 			f.Vendor, f.VendorSet = v, true
 		case "class":
-			if v != "Standard" && v != "Safety" {
-				return fmt.Sprintf("class %q: use Standard or Safety", v)
+			if v != "Standard" && v != "Safety" && v != "none" {
+				return fmt.Sprintf("class %q: use Standard, Safety, or none (the export had no Class attribute)", v)
 			}
 			f.Class = v
 		default:
@@ -377,6 +407,8 @@ func splitTop(s string) []string {
 	start := 0
 	for i := 0; i < len(s); i++ {
 		switch {
+		case s[i] == '$' && in && i+1 < len(s):
+			i++ // $" and $$ inside a quoted value
 		case s[i] == '"':
 			in = !in
 		case s[i] == ',' && !in:
@@ -529,8 +561,68 @@ func (a Attrs) Text() string {
 	if a.Class != "" {
 		parts = append(parts, "class: "+q(a.Class))
 	}
+	for _, h := range []struct{ k, v string }{{"created-by", a.CreatedBy}, {"created-date", a.CreatedDate}, {"edited-by", a.EditedBy}, {"edited-date", a.EditedDate}, {"software-revision", a.SoftwareRev}} {
+		if h.v != "" || a.HeaderSet {
+			parts = append(parts, h.k+": "+q(h.v))
+		}
+	}
+	if a.DescriptionSet {
+		parts = append(parts, `description: "`+Escape(a.Description)+`"`)
+	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return "@logix " + strings.Join(parts, ", ")
+}
+
+var (
+	dateRe        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
+	softwareRevRe = regexp.MustCompile(`^v\d+\.\d+$`)
+)
+
+// Escape spells text as a pragma's quoted value: $ is the escape, so a
+// quote, a line break and the `*)` or `(*` that would end or nest the
+// comment all survive.
+func Escape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '$':
+			b.WriteString("$$")
+		case c == '"':
+			b.WriteString("$\"")
+		case c == '\n':
+			b.WriteString("$N")
+		case c == '\r':
+			b.WriteString("$R")
+		case c == ')' && i > 0 && s[i-1] == '*':
+			b.WriteString("$)")
+		case c == '*' && i > 0 && s[i-1] == '(':
+			b.WriteString("$*")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// Unescape reads Escape's spelling back.
+func Unescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'N':
+			b.WriteByte('\n')
+		case 'R':
+			b.WriteByte('\r')
+		default: // $$, $" and $)
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }

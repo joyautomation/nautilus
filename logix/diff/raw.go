@@ -300,6 +300,9 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 			if (root && a[0] == "Name") || a[0] == "Use" { // Use: Context/Target, a property of the export
 				continue
 			}
+			if n.name == "Parameter" && (a[0] == "Required" || a[0] == "Visible") && a[1] == "false" && systemParam(n) {
+				continue // Logix writes false on EnableIn and EnableOut (the SDK ignores both, and the writer does not send them); any other value is a difference
+			}
 			if root && n.name == "Controller" && a[0] == "DataExchangeId" {
 				continue // judged on its own (ctrlIDKey)
 			}
@@ -336,6 +339,14 @@ func canon(n *xnode, skip map[string]bool) (string, string) {
 	}
 	walk(nil, n, 0, true)
 	return b.String(), cos.String()
+}
+
+// systemParam is an Add-On Instruction's EnableIn or EnableOut: the two
+// parameters Logix gives every definition itself.
+func systemParam(n *xnode) bool {
+	name := n.attr("Name")
+	return strings.EqualFold(name, "EnableIn") && n.attr("Usage") == "Input" ||
+		strings.EqualFold(name, "EnableOut") && n.attr("Usage") == "Output"
 }
 
 // emptyStringData is a STRING tag's data when the string is empty: the

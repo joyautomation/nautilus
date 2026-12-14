@@ -428,7 +428,9 @@ END_TYPE
 | `constant` | program tag (a program's `VAR`) | `true`, `false` | `false` | a Logix Constant tag: logic may not write it |
 | `revision` | `FUNCTION_BLOCK` | `major.minor`, like `2.1` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |
-| `class` | `FUNCTION_BLOCK` | `Standard`, `Safety` | `Standard` | its class |
+| `class` | `FUNCTION_BLOCK` | `Standard`, `Safety`, `none` | `Standard` | its class; `none` is an export that states no Class attribute |
+| `created-by`, `created-date`, `edited-by`, `edited-date`, `software-revision` | `FUNCTION_BLOCK` | text | the writer's own (`nautilus`, `2026-01-01T00:00:00.000Z`, the target's version) | the definition's header as an import carried it |
+| `description` | `FUNCTION_BLOCK` | text, `$` escapes a quote (`$"`), a line break (`$N`) and `$$` | a generated line | the definition's Description; `""` writes none |
 
 `naut logix import` writes the pragma wherever the upload is not at the
 default, and `naut logix diff` reads a lost or changed one as CHANGED, a radix included. On any other target

@@ -274,3 +274,24 @@ func TestMissingCanonicalFormFailsClosed(t *testing.T) {
 		t.Fatalf("%v", c.items[0].Details)
 	}
 }
+
+// The SDK ignores Required and Visible on an Add-On Instruction's EnableIn
+// and EnableOut, and the writer does not send them: an upload that states
+// them is the same definition. On any other parameter they matter.
+func TestSystemParameterRequiredVisibleIsNotADifference(t *testing.T) {
+	aoi := func(sysAttrs, pAttrs string) string {
+		return `<AddOnInstructionDefinition Name="A" Revision="1.0"><Parameters>` +
+			`<Parameter Name="EnableIn" TagType="Base" DataType="BOOL" Usage="Input" Radix="Decimal" ` + sysAttrs + ` ExternalAccess="Read Only"/>` +
+			`<Parameter Name="p" TagType="Base" DataType="DINT" Usage="Input" ` + pAttrs + `/></Parameters></AddOnInstructionDefinition>`
+	}
+	up := sections{aois: aoi(`Required="false" Visible="false"`, `Required="true"`)}
+	r := cmpXML(t, up, sections{aois: aoi(``, `Required="true"`)})
+	want(t, verdictOf(t, r, "aoi", "A"), Same)
+	r = cmpXML(t, up, sections{aois: aoi(``, `Required="false"`)})
+	want(t, verdictOf(t, r, "aoi", "A"), Changed)
+	// Only the values Logix writes: false on both. True stays a difference.
+	for _, odd := range []string{`Required="true" Visible="false"`, `Required="false" Visible="true"`} {
+		r = cmpXML(t, sections{aois: aoi(odd, `Required="true"`)}, sections{aois: aoi(``, `Required="true"`)})
+		want(t, verdictOf(t, r, "aoi", "A"), Changed)
+	}
+}

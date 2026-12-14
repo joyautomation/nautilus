@@ -114,6 +114,10 @@ func TestScanRefusesWhatItCannotBindOrNobodyReads(t *testing.T) {
 		{"mistyped key case", fb("  A : DINT; (* @logix Radix: Hex *)"), "unknown key"},
 		{"mistyped key underscore", fb("  A : DINT; (* @logix external_access: None *)"), "unknown key"},
 		{"mistyped key x1", fb("  A : DINT; (* @logix x1: 2 *)"), "unknown key"},
+		{"bad created-date", "FUNCTION_BLOCK F (* @logix created-date: yesterday *)\nEND_FUNCTION_BLOCK\n", "shape Logix writes"},
+		{"bad edited-date", "FUNCTION_BLOCK F (* @logix edited-date: \"2026-01-01\" *)\nEND_FUNCTION_BLOCK\n", "shape Logix writes"},
+		{"bad software-revision", "FUNCTION_BLOCK F (* @logix software-revision: \"38.01\" *)\nEND_FUNCTION_BLOCK\n", "v<major>.<minor>"},
+		{"header as written", "FUNCTION_BLOCK F (* @logix created-date: \"2026-01-01T00:00:00.000Z\", software-revision: \"v38.01\", edited-by: \"\" *)\nEND_FUNCTION_BLOCK\n", ""},
 		{"bad revision", "FUNCTION_BLOCK F (* @logix revision: abc *)\nEND_FUNCTION_BLOCK\n", "major.minor"},
 		{"key not for a local", "FUNCTION_BLOCK F\nVAR\n  A : DINT; (* @logix required: true *)\nEND_VAR\nEND_FUNCTION_BLOCK\n", "does not apply"},
 		{"member", "TYPE T : STRUCT\n  A : DINT; (* @logix radix: Hex, hidden: true *)\nEND_STRUCT END_TYPE\n", ""},
@@ -215,6 +219,20 @@ func TestScanVerbatimIsLangLDs(t *testing.T) {
 		}
 		if want := ld.IsVerbatim(c); misplaced != want {
 			t.Errorf("%q: Scan reads it as the verbatim pragma: %v, lang/ld: %v (%v)", c, misplaced, want, errs)
+		}
+	}
+}
+
+// A description with a quote, a line break, a dollar and comment
+// delimiters survives the pragma's spelling.
+func TestEscapeRoundTrips(t *testing.T) {
+	for _, s := range []string{"", "plain", `say "hi"`, "two\nlines\r\n", "cost $5 $$", "a (*nested*) b", "end *) here"} {
+		e := Escape(s)
+		if strings.Contains(e, "*)") || strings.Contains(e, "(*") || strings.ContainsAny(e, "\n\r") || strings.Contains(strings.ReplaceAll(e, "$\"", ""), "\"") {
+			t.Errorf("%q escapes to %q, which can end the comment or the value", s, e)
+		}
+		if got := Unescape(e); got != s {
+			t.Errorf("%q -> %q -> %q", s, e, got)
 		}
 	}
 }

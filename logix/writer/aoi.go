@@ -7,6 +7,7 @@ import (
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/lang/st"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // User function blocks as Add-On Instructions (logix-authoring.md Phase
@@ -54,7 +55,10 @@ type aoiDef struct {
 	// ("" is the writer's own: 1.0, Standard, and no Vendor attribute);
 	// vendorSet says an empty vendor was asked for.
 	revision, vendor, class string
-	vendorSet               bool
+	// header is the pragma's stated header (created-by, … description), as
+	// an import carried it; unstated parts are the writer's own.
+	header    pragma.Found
+	vendorSet bool
 }
 
 type aoiParam struct {
@@ -152,10 +156,11 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
-		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class") {
+		if !lw.checkPragmaFor(pf, "", "block "+name, true, false, "revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision") {
 			return nil, false
 		}
 		a.revision, a.vendor, a.class = pf.Revision, pf.Vendor, pf.Class
+		a.header = pf
 		for _, k := range pf.Keys {
 			a.vendorSet = a.vendorSet || k == "vendor"
 		}
