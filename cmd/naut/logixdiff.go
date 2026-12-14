@@ -278,7 +278,23 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *d
 			wopts.ProgramTags = map[string]writer.ProgramTag{}
 		}
 		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
-		return []diff.Piece{{XML: raw, Part: diff.PartProgram}}, why
+		pieces := []diff.Piece{{XML: raw, Part: diff.PartProgram}}
+		if why != "" {
+			return pieces, why
+		}
+		// The partial holds no Add-On Instruction, type or controller tag
+		// definition (the controller has them). Those come from the
+		// whole-project export (writer.WriteSkeleton, the function deploy
+		// uses for them) of the routine's declarations alone: a program
+		// with no logic. Diff only; no write or deploy takes this source.
+		// A declaration the export cannot write leaves the piece out, and
+		// the caller keeps the types REFUSED.
+		if decl, ok := fbdDeclarations(p.source); ok {
+			if d, dwhy := one(writer.WriteSkeleton("decls.st", decl, wopts)); dwhy == "" {
+				pieces = append(pieces, diff.Piece{XML: d, Part: diff.PartDecls})
+			}
+		}
+		return pieces, ""
 	}
 	raw, why := one(writer.Write(p.source, wopts))
 	return []diff.Piece{{XML: raw}}, why
@@ -419,7 +435,7 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 			}
 			for _, pc := range pieces {
 				decls = decls || pc.Part == diff.PartAll
-				if pc.Part == diff.PartProgram && fbdCause == "" {
+				if pc.Part == diff.PartProgram && fbdCause == "" && !hasDecls(pieces) {
 					fbdCause = fmt.Sprintf("FBD routine %s/%s renders as its program only offline, so the Add-On Instructions and types it uses are not rendered", rp.Name, rr.Name)
 				}
 			}
@@ -449,6 +465,28 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 		cause = "" // what was not rendered left nothing out
 	}
 	return rep, cause, err
+}
+
+func hasDecls(pieces []diff.Piece) bool {
+	for _, pc := range pieces {
+		if pc.Part == diff.PartDecls {
+			return true
+		}
+	}
+	return false
+}
+
+// fbdDeclarations is an FBD program's declarations as an ST program with
+// no logic: everything before its FBD body. ok is false when there is no
+// FBD line.
+func fbdDeclarations(src string) (string, bool) {
+	lines := strings.Split(src, "\n")
+	for i, l := range lines {
+		if strings.EqualFold(strings.TrimSpace(l), "FBD") {
+			return strings.Join(lines[:i], "\n") + "\nEND_PROGRAM\n", true
+		}
+	}
+	return "", false
 }
 
 func anyRefused(rep *diff.Report) bool {
