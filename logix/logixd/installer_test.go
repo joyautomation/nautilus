@@ -55,3 +55,27 @@ func TestInstallerRefusesPlainDOTNET_ROOT(t *testing.T) {
 		t.Errorf("the installer wrote %s before refusing", installDir)
 	}
 }
+
+// The installer's verify step must probe the address logixd listens on. With
+// -Listen <ip> the agent does not answer on loopback, so a hard-coded
+// 127.0.0.1 makes a correct non-loopback install fail its own check. The
+// real run needs an elevated Windows session with the Logix SDK, so CI checks
+// the script text: no verify URL may be hard-wired to loopback.
+func TestInstallerVerifyProbesListenAddress(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "tools", "logixd", "install.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "$probeHost = if ($Listen -eq '0.0.0.0') { '127.0.0.1' } else { $Listen }") {
+		t.Error("install.ps1 must derive the verify host from -Listen (0.0.0.0 probes loopback, any other address probes itself)")
+	}
+	for i, line := range strings.Split(src, "\n") {
+		if strings.Contains(line, "http://127.0.0.1:$Port") {
+			t.Errorf("install.ps1 line %d hard-wires the verify URL to loopback: %s", i+1, strings.TrimSpace(line))
+		}
+	}
+	if n := strings.Count(src, "http://${probeHost}:$Port/v1/"); n != 2 {
+		t.Errorf("want health and probe URLs on $probeHost, found %d", n)
+	}
+}
