@@ -1,0 +1,182 @@
+package importer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/logix/writer"
+)
+
+var midrungTags = []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "f:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
+
+// ldBody is the LD body of src: its rungs, header to END_LD.
+func ldBody(src string) string {
+	_, body, _ := strings.Cut(src, "\nLD\n")
+	body, _, _ = strings.Cut(body, "END_LD")
+	return body
+}
+
+// A coil mid-rung, or in a branch leg, writes the power that reached it
+// and passes that power on, in Logix and in nautilus (lang/ld), so the
+// import keeps it where it is: one Logix rung, one nautilus rung. Written
+// back, the rung text is what it was (identity: modulo generated one-shot
+// names, and with no writer diagnostic), and writer.RoundTrip finds no
+// mismatch.
+//
+// The sources are spelled as the writer spells them (EQ, MOVE(0,n), a
+// leg-head one-shot without a space); how the import reads the export's
+// other spellings (EQU, CLR) is pinned elsewhere.
+func TestMidRungCoilImportsInPlace(t *testing.T) {
+	for _, c := range []struct{ rung, want string }{
+		{"XIC(a)OTE(x)XIC(b)OTE(y);", "a ( x ) b ( y )"},
+		{"XIC(a)OTL(x)OTU(y)XIC(b)OTE(z);", "a ( S x ) ( R y ) b ( z )"},
+		// a coil's own tag read later on the rung reads what it wrote
+		{"XIC(a)OTE(x)XIC(x)OTE(y);", "a ( x ) x ( y )"},
+		// split, these were refused: the rungs they became read the
+		// condition again after the coil wrote it (#1881)
+		{"XIO(x)OTE(y)OTL(x)MOVE(1,m);", "/x ( y ) ( S x ) { m := 1 }"},
+		{"XIO(f)OTE(f)MOVE(1,m);", "/f ( f ) { m := 1 }"},
+		{"[XIC(a) ,XIO(x) ]OTE(x)MOVE(1,m);", "[ a | /x ] ( x ) { m := 1 }"},
+		{"ADD(n,1,n)OTL(f)MOVE(66,m);", "{ n := n + 1 } ( S f ) { m := 66 }"},
+		{"XIC(a)ONS(rt_s1)OTE(x)MOVE(1,m);", "+a ( x ) { m := 1 }"},
+		{"XIC(a)TON(t,?,?)XIC(t.DN)OTE(x)MOVE(1,m);", "a t:TON(PT := T#1500MS) ( x ) { m := 1 }"},
+		{"XIC(a)OTE(x)TON(t,?,?);", "a ( x ) t:TON(PT := T#1500MS)"},
+		// coils in a branch mid-rung: the branch passes on what its legs do
+		{"XIC(a)[OTE(x) ,OTE(y) ]XIC(b)OTE(z);", "a [ ( x ) | ( y ) ] b ( z )"},
+		{"XIC(a)[XIC(b) OTE(x) ,XIC(q) OTE(y) ]XIC(x)OTE(z)OTU(x)MOVE(1,m);", "a [ b ( x ) | q ( y ) ] x ( z ) ( R x ) { m := 1 }"},
+		{"XIC(a)[XIO(x) ,XIC(b) OTE(x) ]OTE(f);", "a [ /x | b ( x ) ] ( f )"},
+		{"XIC(a)[ADD(n,1,n) OTE(b) ,OTE(x) ]OTE(f);", "a [ { n := n + 1 } ( b ) | ( x ) ] ( f )"},
+		{"XIC(a)[MOVE(1,n) ,EQ(n,1) OTE(b) ]OTE(f);", "a [ { n := 1 } | EQ(n, 1) ( b ) ] ( f )"},
+		// a branch of output legs ends the rung: one rung, the legs whole
+		// (a nested branch of coils stays a branch, coils in series stay
+		// in series)
+		{"EQ(n,20)EQ(m,0)[XIC(a) OTL(x) ,XIC(b) OTL(y) ,MOVE(0,n) ];", "EQ(n, 20) EQ(m, 0) [ a ( S x ) | b ( S y ) | { n := 0 } ]"},
+		{"EQ(n,60)[XIC(a) [OTL(x) ,OTU(y) ] ,XIC(b) OTL(z) ,MOVE(0,n) ];", "EQ(n, 60) [ a [ ( S x ) | ( R y ) ] | b ( S z ) | { n := 0 } ]"},
+		{"XIC(a)ONS(rt_s1)MOVE(10,n)[MOVE(1,m) ,OTU(x) OTU(y) ];", "+a { n := 10 } [ { m := 1 } | ( R x ) ( R y ) ]"},
+		{"[XIC(a)ONS(rt_s1) MOVE(10,n) ,XIC(b)ONS(rt_s2) MOVE(50,n) ][MOVE(1,m) ,OTU(x) OTU(y) ];", "[ +a { n := 10 } | +b { n := 50 } ] [ { m := 1 } | ( R x ) ( R y ) ]"},
+		// OSR and OSF pass their rung-in on: an edge coil in place
+		{"XIC(a)OSR(rt_s,x)XIC(b)OTE(y);", "a ( P x ) b ( y )"},
+		{"XIC(a)OSF(ft_s,x)XIC(b)OTE(y);", "a ( N x ) b ( y )"},
+		{"XIC(a)[OSR(rt_s,x) ,XIC(b) ]OTE(y);", "a [ ( P x ) | b ] ( y )"},
+	} {
+		t.Run(c.rung, func(t *testing.T) {
+			p := identity(t, miniL5X(midrungTags, c.rung), "Main", "Main.ld")
+			src := string(p.Files["Main.ld"])
+			if got := strings.TrimSpace(ldBody(src)); got != "RUNG r0\n    "+c.want {
+				t.Errorf("got\n%s\nwant\n  RUNG r0\n    %s", got, c.want)
+			}
+			// and the writer's own comparator reads back what it wrote
+			if _, problems, err := writer.RoundTrip(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(problems) > 0 {
+				t.Errorf("round trip: %v %v", err, problems)
+			}
+		})
+	}
+}
+
+// Where the Logix writer would not write a coil where it sits, or the
+// rung still splits around something else, the rung splits as it did
+// before coils passed their power on, every output leg a rung of its
+// own; what it becomes writes back with no diagnostic.
+func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		want  string
+	}{
+		// a timer whose rung-in passes on: the rung splits there, and a
+		// coil ahead of it would run again on the rungs after
+		{"timer passes on", []string{"XIC(a)OTE(x)TON(t,?,?)XIC(b)OTE(y);"},
+			"RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a t:TON(PT := T#1500MS)\n\n  RUNG r0c\n    a b ( y )"},
+		// an edge coil among the rung's trailing coils (logix/coil-edge)
+		{"edge then coil", []string{"XIC(a)OSR(rt_s,x)OTE(y);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( y )"},
+		{"coil then edge", []string{"XIC(a)OTE(x)OSR(rt_s,y);"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P y )"},
+		// an edge contact on the coil's tag: the writer's one-shot helper
+		// rung would read x ahead of the coil
+		{"edge contact on its tag", []string{"XIC(x)OSR(s,q);", "XIC(a)OTE(x)XIC(q)OTE(y);"}, "RUNG r1\n    a ( x )\n\n  RUNG r1b\n    a +x ( y )"},
+		// so on a branch of output legs that ends the rung
+		{"edge contact, then legs on its tag", []string{"XIC(x)OSR(s,q);", "XIC(a)XIC(q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];"}, "RUNG r1\n    a +x b ( x )\n\n  RUNG r1b\n    a +x f ( y )"},
+		// a condition after the last coil drives nothing (Logix will not
+		// build it): dropped, as before
+		{"condition after the last coil", []string{"XIC(a)OTE(x)XIC(b);"}, "RUNG r0\n    a ( x )"},
+		// a timer in a leg: the branch cannot stay whole, and what the
+		// try at it lowered (the LIMIT the rung's header names) is undone
+		// before the split lowers it again
+		{"timer in a leg", []string{"XIC(a)[LIMIT(1,m,10) OTE(x) ,XIC(b) TON(t,?,?) ]OTE(y);"},
+			"RUNG r0 (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a GE(m, 1) LE(m, 10) ( x )\n\n  RUNG r0b (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a b t:TON(PT := T#1500MS)\n\n  RUNG r0c (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a [ GE(m, 1) LE(m, 10) | b ] ( y )"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(midrungTags, c.rungs...))
+			src := string(p.Files["Main.ld"])
+			if got := strings.TrimSpace(ldBody(src)); got != c.want {
+				t.Errorf("got\n%s\nwant\n  %s", got, c.want)
+			}
+			if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+				t.Errorf("write-back: %v %v\n%s", err, diags, src)
+			}
+		})
+	}
+}
+
+// A continuation rung (XIC(t.DN) after a block's rung) folds onto a block
+// rung that keeps a coil in place; when the continuation itself must
+// split, it stays a rung of its own rather than run the coil again.
+func TestMidRungCoilContinuationFold(t *testing.T) {
+	tags := append([]string{"c:COUNTER=5"}, midrungTags...)
+	p := mustImport(t, miniL5X(tags, "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)OTE(y)MOVE(1,m);"))
+	if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); got != "RUNG r0\n    a ( x ) t:TOF(PT := T#1500MS) ( y ) { m := 1 }" {
+		t.Errorf("want the continuation folded in place, got\n%s", got)
+	}
+	p = mustImport(t, miniL5X(tags, "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)OTE(y)CTU(c,?,?)MOVE(1,m);"))
+	src := string(p.Files["Main.ld"])
+	if strings.Contains(src, "not imported") || !strings.Contains(src, "RUNG r0\n    a ( x ) t:TOF(PT := T#1500MS)\n") || !strings.Contains(src, "RUNG r1\n    t.Q ( y )") {
+		t.Errorf("want the block's rung whole and the continuation a rung of its own:\n%s", ldBody(src))
+	}
+}
+
+// A coil right ahead of a compound one-shot would sit among the pulse
+// rung's trailing coils with the edge coil (logix/coil-edge), so the rung
+// splits as before; the one-shot tag the tried lowering declared is gone,
+// the one kept numbered as if it never was.
+func TestMidRungCoilAheadOfAOneShot(t *testing.T) {
+	p := mustImport(t, miniL5X(midrungTags, "XIC(a)OTE(x)ONS(s1)OTE(y)MOVE(1,m);"))
+	src := string(p.Files["Main.ld"])
+	want := "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P os_r0_1 )\n\n  RUNG r0c\n    os_r0_1 ( y ) { m := 1 }"
+	if got := strings.TrimSpace(ldBody(src)); got != want || strings.Count(src, "one-shot of a rung condition") != 1 {
+		t.Errorf("got\n%s\nwant\n  %s\n%s", got, want, src)
+	}
+	if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+		t.Errorf("write-back: %v %v\n%s", err, diags, src)
+	}
+}
+
+// The Logix writer moves the condition ahead of an Add-On Instruction
+// call, a coil with it, to the rung that sets the call's EnableIn, so it
+// does not write a coil ahead of a call: that rung splits as before.
+func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
+	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM P\nVAR_EXTERNAL\n  A : BOOL; B : BOOL; L : REAL; Y : BOOL; Z : BOOL;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r A B g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(src, writer.Options{Libs: []string{ldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const call = "Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);"
+	if !strings.Contains(string(doc), call) {
+		t.Fatalf("the writer's call rung is not %s:\n%s", call, doc)
+	}
+	p := mustImport(t, []byte(strings.Replace(string(doc), call, "XIC(A)OTE(Z)Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);", 1)))
+	got := string(p.Files["P.ld"])
+	if strings.Contains(got, "not imported") || strings.Contains(got, "( Z ) g:Gate") {
+		t.Errorf("want the coil a rung of its own ahead of the call:\n%s", got)
+	}
+	if _, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+		t.Errorf("write-back: %v %v\n%s", err, diags, got)
+	}
+	// After a call with no XIC of its output, Logix passes the call's
+	// EnableOut on, where nautilus continues from the block's output: a
+	// branch of coils there is not kept in place either.
+	p = mustImport(t, []byte(strings.Replace(string(doc), call, "Gate(g,en_r_g,L)[XIC(A) OTE(Y) ,OTE(Z) ];", 1)))
+	got = string(p.Files["P.ld"])
+	if strings.Contains(got, "g:Gate(Level := L) [") || !strings.Contains(got, "split-prefix") {
+		t.Errorf("want the branch after the call split, as before:\n%s", got)
+	}
+}

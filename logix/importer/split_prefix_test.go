@@ -9,43 +9,46 @@ import (
 )
 
 // A rung split at a mid-rung output starts each rung it becomes with the
-// condition ahead of the split again. Logix evaluated it once, so the
+// condition ahead of the split again. A coil mid-rung no longer splits a
+// rung (midrung_import_test.go); here a timer whose rung-in passes on, or
+// a timer in a branch leg, makes the split, and a coil ahead of it falls
+// back to the split it had before. Logix evaluated it once, so the
 // split is made only when evaluating it again is the same (#1881): the
 // prefix only reads, and nothing ahead of the next rung writes what it
 // reads. Otherwise the rung is refused, never run twice: kept as its
 // Logix text where it can be (#1868), else a comment.
 func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500"}
+	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500", "c:COUNTER=5"}
 	for rung, want := range map[string]string{
 		// a later coil of a run in series writes what the prefix reads
 		// (x=0: Logix runs the MOVE, the rung after OTL(x) would not)
-		"XIO(x)OTE(y)OTL(x)MOVE(1,m);":                                    "a OTL ahead of the rest of the rung writes x",
-		"XIC(x)OTE(y)OTU(x)MOVE(1,m);":                                    "a OTU ahead of the rest of the rung writes x",
-		"XIC(a)[XIC(b)OTE(x) ,XIC(q)OTE(y) ]XIC(x)OTE(z)OTU(x)MOVE(1,m);": "writes x",
+		"XIO(x)OTE(y)OTL(x)TON(t,?,?)MOVE(1,m);":                                    "a OTL ahead of the rest of the rung writes x",
+		"XIC(x)OTE(y)OTU(x)TON(t,?,?)MOVE(1,m);":                                    "a OTU ahead of the rest of the rung writes x",
+		"XIC(a)[XIC(b)OTE(x) ,XIC(q)OTE(y) ]XIC(x)OTE(z)OTU(x)TON(t,?,?)MOVE(1,m);": "writes x",
 		// a box ahead of the split would run once per rung: n += 2
-		"ADD(n,1,n)OTL(f)MOVE(66,m);": "ADD(n,1,n), which writes or keeps state",
+		"ADD(n,1,n)TON(t,?,?)MOVE(66,m);": "ADD(n,1,n), which writes or keeps state",
 		// a one-shot's edge would be taken once per rung
-		"XIC(a)ONS(s1)OTE(x)MOVE(1,m);": "writes or keeps state",
+		"XIC(a)ONS(s1)TON(t,?,?)MOVE(1,m);": "writes or keeps state",
 		// a timer would be timed once per rung
-		"XIC(a)TON(t,?,?)XIC(t.DN)OTE(x)MOVE(1,m);": "writes or keeps state",
+		"XIC(a)TON(t,?,?)XIC(t.DN)OTE(x)CTU(c,?,?)MOVE(1,m);": "writes or keeps state",
 		// the prefix only reads, but the split's coil writes what it reads
-		"XIO(f)OTE(f)MOVE(1,m);": "a OTE ahead of the rest of the rung writes f",
+		"XIO(f)OTE(f)TON(t,?,?)MOVE(1,m);": "a OTE ahead of the rest of the rung writes f",
 		// a member, bit or element counts as its base tag
-		"XIC(w.3)OTE(w.4)MOVE(1,m);": "writes w,",
+		"XIC(w.3)OTE(w.4)TON(t,?,?)MOVE(1,m);": "writes w,",
 		// a seal-in coil read through XIO is not the seal-in: the prefix
 		// is not monotone in it
-		"[XIC(a) ,XIO(x) ]OTE(x)MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
+		"[XIC(a) ,XIO(x) ]OTE(x)TON(t,?,?)MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
 		// nor when the condition reads it through a compare too
-		"[XIC(a) ,XIC(x) ]EQU(x,1)OTE(x)MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
+		"[XIC(a) ,XIC(x) ]EQU(x,1)OTE(x)TON(t,?,?)MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
 		// an instruction placed again by its own text in a new element: a
 		// branch's condition legs come back folded into one, and the box
 		// in a leg would run once per rung (n += 2)
-		"XIC(a)[ADD(n,1,n)OTE(b) ,OTE(x) ]OTE(f);":      "ADD(n,1,n), which writes or keeps state",
-		"XIC(a)[MOVE(n,m)OTE(b) ,OTE(x) ]OTE(f);":       "MOVE(n,m), which writes or keeps state",
-		"XIC(a)[XIC(x)OTE(b) ,XIC(b)OTE(x) ]MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
+		"XIC(a)[ADD(n,1,n)OTE(b) ,TON(t,?,?) ]OTE(f);":              "ADD(n,1,n), which writes or keeps state",
+		"XIC(a)[MOVE(n,m)OTE(b) ,TON(t,?,?) ]OTE(f);":               "MOVE(n,m), which writes or keeps state",
+		"XIC(a)[XIC(x)OTE(b) ,XIC(b)OTE(x) ,TON(t,?,?) ]MOVE(1,m);": "a OTE ahead of the rest of the rung writes x",
 		// a condition leg read after a leg that came later wrote it:
 		// Logix read x before OTE(x) (a=1, b=0, x=1: f is 0 in Logix)
-		"XIC(a)[XIO(x) ,XIC(b)OTE(x) ]OTE(f);": "XIO(x) reads x, which a OTE after it in the rung writes",
+		"XIC(a)[XIO(x) ,XIC(b)OTE(x) ,TON(t,?,?) ]OTE(f);": "XIO(x) reads x, which a OTE after it in the rung writes",
 		// the timer's rung runs ahead of the leg that read its DN first
 		"XIC(a)[XIC(t.DN) ,XIC(b)TON(t,?,?) ]OTE(x);": "XIC(t.DN) reads t, which a TON after it in the rung writes",
 		// a condition the timer's own rung updates, read again after it
@@ -54,8 +57,8 @@ func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 		"XIO(x)OSR(s1,x)OTE(b);": "a OSR ahead of the rest of the rung writes x",
 		// the leg that is a rung of its own runs first: its compare reads
 		// n before the MOVE ahead of it in Logix writes it
-		"XIC(a)[MOVE(1,n) ,EQU(n,1)OTE(b) ]OTE(f);":     "MOVE(1,n) writes n, which EQU(n,1) after it in the rung reads",
-		"XIC(a)[MOVE(1,n) ,EQU(n,1)TON(t,?,?) ]OTE(x);": "MOVE(1,n) writes n, which EQU(n,1) after it in the rung reads",
+		"XIC(a)[MOVE(1,n) ,EQU(n,1)OTE(b) ,TON(t,?,?) ]OTE(f);": "MOVE(1,n) writes n, which EQU(n,1) after it in the rung reads",
+		"XIC(a)[MOVE(1,n) ,EQU(n,1)TON(t,?,?) ]OTE(x);":         "MOVE(1,n) writes n, which EQU(n,1) after it in the rung reads",
 	} {
 		p := mustImport(t, miniL5X(tags, rung))
 		src := string(p.Files["Main.ld"])
@@ -69,25 +72,25 @@ func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
 // a pure prefix nothing ahead writes, a write that comes after the rung
 // that reads it again, and a one-shot whose pulse tag carries the edge.
 func TestSplitPrefixPureStillSplits(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "m:DINT", "Start:BOOL", "Run:BOOL", "Stop:BOOL", "t:TIMER=1500", "DN:BOOL"}
+	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "m:DINT", "Start:BOOL", "Run:BOOL", "Stop:BOOL", "t:TIMER=1500", "DN:BOOL", "c:COUNTER=5"}
 	for rung, want := range map[string][]string{
 		// a run of coils in series, the later one writing a tag nothing
 		// after it reads
-		"XIC(a)OTE(y)OTL(b)MOVE(1,m);":        {"RUNG r0\n    a ( y ) ( S b )", "RUNG r0b\n    a { m := 1 }"},
-		"XIC(a)OTE(x)MOVE(1,m);":              {"RUNG r0\n    a ( x )", "RUNG r0b\n    a { m := 1 }"},
-		"XIC(a)OTE(x)XIC(b)OTE(a);":           {"RUNG r0\n    a ( x )", "RUNG r0b\n    a b ( a )"},
-		"XIC(a)XIC(b)ONS(s1)OTE(x)MOVE(1,m);": {"RUNG r0b\n", "RUNG r0c\n"},
+		"XIC(a)OTE(y)OTL(b)TON(t,?,?)MOVE(1,m);":        {"RUNG r0\n    a ( y ) ( S b )", "RUNG r0c\n    a { m := 1 }"},
+		"XIC(a)OTE(x)TON(t,?,?)MOVE(1,m);":              {"RUNG r0\n    a ( x )", "RUNG r0c\n    a { m := 1 }"},
+		"XIC(a)OTE(x)TON(t,?,?)XIC(b)OTE(a);":           {"RUNG r0\n    a ( x )", "RUNG r0c\n    a b ( a )"},
+		"XIC(a)XIC(b)ONS(s1)OTE(x)TON(t,?,?)MOVE(1,m);": {"RUNG r0b\n", "RUNG r0d\n"},
 		// a member name is not the tag of that name
-		"XIC(t.DN)OTE(DN)MOVE(1,m);": {"RUNG r0\n    t.Q ( DN )", "RUNG r0b\n    t.Q { m := 1 }"},
+		"XIC(t.DN)OTE(DN)CTU(c,?,?)MOVE(1,m);": {"RUNG r0\n    t.Q ( DN )", "RUNG r0c\n    t.Q { m := 1 }"},
 		// the seal-in: OTE(Run) sets Run to the prefix's own value, and a
 		// prefix that reads Run only through XIC reads that value again
-		"[XIC(Start) ,XIC(Run) ]XIO(Stop)[OTE(Run) ,TON(t,?,?) ];": {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0b\n    [ Start | Run ] /Stop t:TON("},
-		"[XIC(Start) ,XIC(Run) ]XIO(Stop)OTE(Run)MOVE(1,m);":       {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0b\n    [ Start | Run ] /Stop { m := 1 }"},
+		"[XIC(Start) ,XIC(Run) ]XIO(Stop)[OTE(Run) ,TON(t,?,?) ];":     {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0b\n    [ Start | Run ] /Stop t:TON("},
+		"[XIC(Start) ,XIC(Run) ]XIO(Stop)OTE(Run)CTU(c,?,?)MOVE(1,m);": {"RUNG r0\n    [ Start | Run ] /Stop ( Run )", "RUNG r0c\n    [ Start | Run ] /Stop { m := 1 }"},
 		// a LIMIT test only reads
-		"LIMIT(1,m,10)OTE(x)MOVE(1,m);": {"RUNG r0 (* @logix LIMIT", "RUNG r0b (* @logix LIMIT"},
+		"LIMIT(1,m,10)OTE(x)TON(t,?,?)MOVE(1,m);": {"RUNG r0 (* @logix LIMIT", "RUNG r0c (* @logix LIMIT"},
 		// an output leg is a rung of its own; the condition leg folds into
 		// the rung after it, the output leg's coil not run again
-		"XIC(a)[XIC(b)OTE(x) ,XIO(b) ]MOVE(1,m);": {"RUNG r0\n    a b ( x )", "RUNG r0b\n"},
+		"XIC(a)[XIC(b)OTE(x) ,XIO(b) ]TON(t,?,?)MOVE(1,m);": {"RUNG r0\n    a b ( x )", "RUNG r0c\n"},
 		// a timer in a leg is a rung of its own, ahead; the leg's
 		// condition is read again, and the leg after it reads Run
 		"XIC(a)[XIC(b)TON(t,?,?) ,XIC(Run) ]OTE(x);": {"t:TON(", "RUNG r0b\n"},
@@ -118,8 +121,8 @@ func TestSplitPrefixPureStillSplits(t *testing.T) {
 // An alias tag is the tag it aliases: a write of either is a write of what
 // a condition reading the other reads, both ways round.
 func TestSplitPrefixThroughAnAlias(t *testing.T) {
-	tags := []string{"a:BOOL", "x:BOOL", "m:DINT"}
-	for _, rung := range []string{"XIO(al)OTE(x)MOVE(1,m);", "XIO(x)OTE(al)MOVE(1,m);"} {
+	tags := []string{"a:BOOL", "x:BOOL", "m:DINT", "t:TIMER=1500"}
+	for _, rung := range []string{"XIO(al)OTE(x)TON(t,?,?)MOVE(1,m);", "XIO(x)OTE(al)TON(t,?,?)MOVE(1,m);"} {
 		doc := strings.Replace(string(miniL5X(tags, rung)), "<Tags>\n", "<Tags>\n<Tag Name=\"al\" TagType=\"Alias\" AliasFor=\"x\" Radix=\"Decimal\" ExternalAccess=\"Read/Write\"/>\n", 1)
 		p := mustImport(t, []byte(doc))
 		src := string(p.Files["Main.ld"])
@@ -133,7 +136,7 @@ func TestSplitPrefixThroughAnAlias(t *testing.T) {
 // timer's rung, and is guarded as one: splitting it would run the timer
 // twice.
 func TestSplitPrefixContinuationRung(t *testing.T) {
-	p := mustImport(t, miniL5X([]string{"a:BOOL", "y:BOOL", "m:DINT", "t:TIMER=1500"}, "XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)MOVE(1,m);"))
+	p := mustImport(t, miniL5X([]string{"a:BOOL", "y:BOOL", "m:DINT", "t:TIMER=1500", "c:COUNTER=5"}, "XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)CTU(c,?,?)MOVE(1,m);"))
 	src := string(p.Files["Main.ld"])
 	if !strings.Contains(src, "// not imported (split-prefix") || !strings.Contains(src, "TOF(t,?,?), which writes or keeps state") || !strings.Contains(src, "RUNG r0\n    a t:TOF(") {
 		t.Errorf("want the continuation rung refused, the timer's rung kept:\n%s", src)
@@ -143,16 +146,16 @@ func TestSplitPrefixContinuationRung(t *testing.T) {
 // A refused split leaves nothing of itself behind: no one-shot tag
 // declared for it, and no output role on a tag only it writes.
 func TestSplitPrefixRefusedLeavesNothing(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "m:DINT", "t:TIMER=1500"}
+	tags := []string{"a:BOOL", "b:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "m:DINT", "t:TIMER=1500", "c:COUNTER=5"}
 	for _, c := range []struct {
 		name  string
 		rungs []string
 		out   []string // tags only the refused rung writes
 		pulse string   // the next one-shot's tag, numbered as if the refused rung were not there
 	}{
-		{"a split", []string{"XIC(a)XIC(b)ONS(s1)ADD(n,1,n)OTE(x)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(y)MOVE(2,m);"}, []string{"x", "n"}, "os_r1_1"},
+		{"a split", []string{"XIC(a)XIC(b)ONS(s1)ADD(n,1,n)OTE(x)TON(t,?,?)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(y)MOVE(2,m);"}, []string{"x", "n"}, "os_r1_1"},
 		// a continuation rung folded onto its TOF's rung, refused
-		{"a continuation", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)XIC(b)ONS(s1)OTE(x)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(z)MOVE(2,m);"}, []string{"y", "x"}, "os_r2_1"},
+		{"a continuation", []string{"XIC(a)TOF(t,?,?);", "XIC(t.DN)OTE(y)CTU(c,?,?)XIC(b)ONS(s1)OTE(x)MOVE(1,m);", "XIC(a)XIC(b)ONS(s2)OTE(z)MOVE(2,m);"}, []string{"y", "x"}, "os_r2_1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))

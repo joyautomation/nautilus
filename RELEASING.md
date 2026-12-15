@@ -335,6 +335,14 @@ and checks the right rail. Before its tag:
     rung `r_a` with `( P X )`, or a tag named like a repeat (`X_2`).
     Before, both were written onto one bit and each saw the other's
     edge. Rename the rung or the tag.
+  - **`naut logix import` keeps a coil mid-rung or in a branch leg where
+    it is** (#PR3NUM). A Logix rung with a coil ahead of more logic, or a
+    branch of output legs, used to become several nautilus rungs (`r3`,
+    `r3b`, `r3c`); it is now one rung, as in Logix. Re-importing an
+    export changes those `.ld` files, and some rungs kept as Logix text
+    before (`split-prefix`) are now ladder. A rung that still splits
+    around a timer, an Add-On Instruction call or an edge coil splits as
+    before.
 
 After that release, remove this paragraph.
 
