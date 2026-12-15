@@ -403,7 +403,7 @@ func (rt *routine) operandType(a string) string {
 		return ""
 	}
 	up := strings.ToUpper(dtype)
-	if up == "REAL" || up == "LREAL" || up == "TIME" || intWidth[up] > 0 {
+	if up == "REAL" || up == "LREAL" || up == "TIME" || intWidth[up] > 0 || up == "UDINT" || up == "ULINT" { // Logix has neither; an export that names one is compared as a REAL would meet it (realcmp.go)
 		return up
 	}
 	return ""

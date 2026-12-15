@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/logix/writer"
+	"github.com/joyautomation/nautilus/runtime"
 )
 
 // writeDiags writes the project back and returns the writer's refusals.
@@ -156,5 +157,88 @@ func TestRealRoundTripStoreIsNotAMove(t *testing.T) {
 	out, diags := writeDiags(t, &q)
 	if len(diags) == 0 || !strings.Contains(strings.Join(diags, "\n"), "REAL_TO_DINT") {
 		t.Errorf("not refused (a move or CPT of a would not round): %v\n%s", diags, out)
+	}
+}
+
+// A negative integer literal past -2^24 beside a REAL imports as a typed
+// literal, compiles and runs (REAL#-N inside the conversion did not), and
+// writes back as exported.
+func TestRealCompareNegativeLiteral(t *testing.T) {
+	p := mustImport(t, miniL5X([]string{"r:REAL", "b:BOOL", "c:BOOL"}, "GEQ(r,-16777217)OTE(b);", "CMP(r >= -16777217)OTE(c);"))
+	src := string(p.Files["Main.ld"])
+	if !strings.Contains(src, "DINT_TO_REAL(DINT#-16777217)") || strings.Contains(src, "REAL#-16777217") {
+		t.Fatalf("negative literal not wrapped as a typed integer:\n%s", src)
+	}
+	fsys := fstest.MapFS{}
+	for name, raw := range p.Files {
+		fsys[name] = &fstest.MapFile{Data: raw}
+	}
+	proj, err := project.Load(fsys, "")
+	if err != nil {
+		t.Fatalf("does not compile: %v", err)
+	}
+	rt, err := runtime.New(proj.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// -16777217 reads as -16777216 on Logix: r = -16777216 is >= it.
+	if err := rt.Tags().Force("r", -16777216.0); err != nil {
+		t.Fatal(err)
+	}
+	rt.Scan()
+	if e := rt.Stats().LastError; e != "" {
+		t.Fatalf("scan: %s", e)
+	}
+	if got, _ := rt.Tags().ReadGlobal("b"); !got.B {
+		t.Errorf("GEQ(r,-16777217) with r=-16777216 is false, Logix gives true")
+	}
+	got := rungTexts(writeBackL5X(t, p), "Main", "MainRoutine")
+	if len(got) != 2 || strings.Contains(strings.Join(got, ""), "_TO_REAL") {
+		t.Errorf("written back with a conversion: %v", got)
+	}
+}
+
+// UDINT and ULINT tags are converted too (Logix has neither, but an
+// export that carries the name is compared as a REAL would meet it).
+func TestRealCompareUnsignedWrapped(t *testing.T) {
+	p := mustImport(t, miniL5X([]string{"u:UDINT", "w:ULINT", "r:REAL", "b:BOOL"}, "EQU(u,r)OTE(b);", "EQU(w,r)OTE(b);"))
+	src := string(p.Files["Main.ld"])
+	for _, want := range []string{"UDINT_TO_REAL(u)", "ULINT_TO_REAL(w)"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("want %q in\n%s", want, src)
+		}
+	}
+}
+
+// Arithmetic folds the conversion only beside a REAL too: with none beside
+// it Logix would add the integers exactly, where the conversions round.
+func TestRealConversionInArithmeticNeedsAReal(t *testing.T) {
+	p := mustImport(t, miniL5X([]string{"a:DINT", "bb:DINT", "r:REAL", "c:DINT"}, "ADD(a,r,r);", "MOV(a,c);"))
+	for _, c := range []struct {
+		from, to string
+		refused  bool
+	}{
+		{"r := DINT_TO_REAL(a) + r", "c := REAL_TO_DINT(DINT_TO_REAL(a) + DINT_TO_REAL(bb))", true},
+		{"r := DINT_TO_REAL(a) + r", "r := DINT_TO_REAL(a) + r", false},
+	} {
+		q := *p
+		q.Files = map[string][]byte{}
+		n := 0
+		for k, v := range p.Files {
+			src := string(v)
+			if strings.Contains(src, c.from) {
+				src = strings.Replace(src, c.from, c.to, 1)
+				n++
+			}
+			q.Files[k] = []byte(src)
+		}
+		if n == 0 {
+			t.Fatalf("%q not in the import: %v", c.from, p.Files)
+		}
+		out, diags := writeDiags(t, &q)
+		joined := strings.Join(diags, "\n")
+		if c.refused != (strings.Contains(joined, "not beside a REAL")) {
+			t.Errorf("%s: refused=%v, want %v\n%s\n%s", c.to, !c.refused, c.refused, joined, out)
+		}
 	}
 }

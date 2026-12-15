@@ -682,7 +682,7 @@ That is 294 `X_TO_Y` functions, plus:
   The standard has no `REAL_TO_WORD`, and Codesys's numeric one would read
   differently from TIA's, so it is a compile error that says to write
   `REAL_TO_UINT` for the number or `REAL_TO_DWORD` for the bits.
-- ¹ **An integer converted into REAL rounds to 32 bits** (REAL is a 32-bit
+- ¹ **An integer or TIME converted into REAL rounds to 32 bits** (REAL is a 32-bit
   float in IEC 61131-3): `DINT_TO_REAL(16777217)` is 16777216. Into LREAL an
   integer is exact up to 2⁵³. REAL and LREAL are both float64 at run time,
   so `REAL_TO_LREAL` and `LREAL_TO_REAL` change only the type, and

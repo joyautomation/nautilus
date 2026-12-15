@@ -270,7 +270,7 @@ The release whose conversions into REAL round to 32 bits (task
 logix-real-compare). Before its tag:
 
 - [ ] **The release notes' "Upgrading" section carries this line:**
-  - **An integer converted into REAL now rounds to a 32-bit float**
+  - **An integer or TIME converted into REAL now rounds to a 32-bit float**
     (`DINT_TO_REAL(16777217)` is 16777216, as on every 32-bit-REAL
     controller). Before, the result stayed exact up to 2^53. REAL values
     that are not converted (arithmetic, tags) are unchanged. A program that

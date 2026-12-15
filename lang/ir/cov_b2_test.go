@@ -130,3 +130,25 @@ func TestStringParsesEveryDocumentedForm(t *testing.T) {
 		}
 	}
 }
+
+// A 64-bit integer converts straight to the 32-bit REAL: through float64
+// first it would round twice. 2^54+2^30+1 is above the float32 midpoint
+// (2^54+2^30), but float64 rounds it down onto the midpoint and ties to
+// even gives 2^54.
+func TestLintToRealRoundsOnce(t *testing.T) {
+	x := int64(1)<<54 + int64(1)<<30 + 1
+	got, err := call(t, "LINT_TO_REAL", IntVal(x))
+	if err != nil || got.F != float64(float32(x)) || got.F != float64(int64(1)<<54+int64(1)<<31) {
+		t.Errorf("LINT_TO_REAL(%d) = %v, %v; want %v", x, got.F, err, float64(int64(1)<<54+int64(1)<<31))
+	}
+	u := uint64(1)<<63 + uint64(1)<<39 + 1
+	got, err = call(t, "ULINT_TO_REAL", IntVal(int64(u)))
+	if err != nil || got.F != float64(float32(u)) {
+		t.Errorf("ULINT_TO_REAL(%d) = %v, %v; want %v", u, got.F, err, float64(float32(u)))
+	}
+	// Into LREAL it stays float64's own rounding.
+	got, err = call(t, "LINT_TO_LREAL", IntVal(x))
+	if err != nil || got.F != float64(x) {
+		t.Errorf("LINT_TO_LREAL(%d) = %v, %v", x, got.F, err)
+	}
+}

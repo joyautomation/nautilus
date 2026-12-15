@@ -57,6 +57,21 @@ func realConv(o cmpOperand) string {
 	return strings.ToUpper(o.typ) + "_TO_REAL"
 }
 
+// wrapReal is the conversion of one operand as the program spells it. A
+// literal is converted as the integer it is, not as the REAL its
+// neighbour's type made of it: a negative one is a typed literal
+// (DINT#-16777217), which the LD source accepts where a bare -N is not an
+// operand.
+func wrapReal(o cmpOperand, rendered string) string {
+	if o.lit != "" {
+		rendered = strings.TrimPrefix(strings.TrimSpace(o.lit), "+")
+		if strings.HasPrefix(rendered, "-") {
+			rendered = strings.TrimSuffix(strings.TrimSuffix(realConv(o), "_TO_REAL"), "") + "#" + rendered
+		}
+	}
+	return realConv(o) + "(" + rendered + ")"
+}
+
 // needsRealConv reports whether self takes the conversion beside other.
 func needsRealConv(self, other cmpOperand) bool {
 	if !strings.EqualFold(other.typ, "REAL") || other.lit != "" && !f32Exact(other.lit) {
@@ -85,7 +100,7 @@ func (rt *routine) cmpOperandOf(a string) cmpOperand {
 func (rt *routine) compareOperand(a, rendered, other string) string {
 	self, o := rt.cmpOperandOf(a), rt.cmpOperandOf(other)
 	if needsRealConv(self, o) {
-		return realConv(self) + "(" + rendered + ")"
+		return wrapReal(self, rendered)
 	}
 	return rendered
 }
@@ -109,7 +124,7 @@ func (rt *routine) compareOperands(raw, rendered []string) []string {
 	for i := range rendered {
 		out[i] = rendered[i]
 		if real && needsRealConv(ops[i], cmpOperand{typ: "REAL"}) {
-			out[i] = realConv(ops[i]) + "(" + rendered[i] + ")"
+			out[i] = wrapReal(ops[i], rendered[i])
 		}
 	}
 	return out
@@ -157,10 +172,10 @@ func (rw *stRewrite) cmpPass(text string) string {
 			continue
 		}
 		if needsRealConv(lo, ro) {
-			edits = append(edits, textEdit{offs[ls], lEnd, realConv(lo) + "(" + lt + ")"})
+			edits = append(edits, textEdit{offs[ls], lEnd, wrapReal(lo, lt)})
 		}
 		if needsRealConv(ro, lo) {
-			edits = append(edits, textEdit{offs[rs], rEnd, realConv(ro) + "(" + rt + ")"})
+			edits = append(edits, textEdit{offs[rs], rEnd, wrapReal(ro, rt)})
 		}
 	}
 	return splice(text, edits)
