@@ -2,7 +2,6 @@ package importer
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -155,7 +154,7 @@ func TestRealRoundTripStoreIsNotAMove(t *testing.T) {
 		t.Fatalf("no MOV in the import: %v", p.Files)
 	}
 	out, diags := writeDiags(t, &q)
-	if len(diags) == 0 && regexp.MustCompile(`MOV\(a,\s*c`).MatchString(out) {
-		t.Errorf("exported as a plain move:\n%s", out)
+	if len(diags) == 0 || !strings.Contains(strings.Join(diags, "\n"), "REAL_TO_DINT") {
+		t.Errorf("not refused (a move or CPT of a would not round): %v\n%s", diags, out)
 	}
 }
