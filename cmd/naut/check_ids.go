@@ -56,6 +56,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"logix/programs", ""},
 	{"manifest/first-task-name", "drop the name: key on the first task"},
 	{"manifest/load", ""},
+	{"manifest/missing-file", "create the file, or fix the path in the manifest"},
 	{"mimics/error", ""},
 	{"mimics/warning", ""},
 	{"opcua/anonymous-writes", ""},

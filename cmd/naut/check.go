@@ -159,6 +159,31 @@ func runCheckBody(args []string) int {
 		}
 	}
 
+	// A manifest in scope names its programs, tag files and alarm files. The
+	// walk may not have found them (nothing under the path, or a program in a
+	// directory the walk skips, like vendor/), and a clean check must still
+	// mean they were read: a missing one is an error, an existing program the
+	// walk skipped is compiled with the rest.
+	if dir, ok := manifestDir(paths, *manifest); ok {
+		n, named := checkManifestFiles(dir, *manifest)
+		if n > 0 {
+			say("naut check: %d file(s), %d with errors\n", len(files), n)
+			return 1
+		}
+		seen := map[string]bool{}
+		for _, f := range files {
+			if abs, err := filepath.Abs(f); err == nil {
+				seen[abs] = true
+			}
+		}
+		for _, f := range named {
+			if abs, err := filepath.Abs(f); err == nil && !seen[abs] {
+				seen[abs] = true
+				files = append(files, f)
+			}
+		}
+	}
+
 	// A project's virtual devices compile into a plant of their own: their
 	// process model and project-local simulators are not the controller's
 	// programs, so they leave the per-file pass and the plant is compiled
@@ -208,17 +233,19 @@ func runCheckBody(args []string) int {
 		if plantBad > 0 {
 			return 1
 		}
-		// A manifest that cannot be read is the project's whole problem, and
-		// check is the CI gate: a tree with nothing to compile must not pass
-		// just because the file that names the programs is empty or malformed.
-		if dir, ok := manifestDir(paths, *manifest); ok {
-			if _, err := project.ReadManifest(os.DirFS(dir), *manifest); err != nil {
-				fmt.Fprintln(os.Stderr, "naut check:", err)
-				return 1
-			}
+		// A manifest in scope is checked even with nothing to compile: a
+		// manifest that cannot be read, or names no program, is the
+		// project's whole problem, and check is the CI gate. Only a tree
+		// with no manifest may be clean for having no sources.
+		if _, ok := manifestDir(paths, *manifest); !ok {
+			fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
+			return 0
 		}
-		fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
-		return 0
+		if _, err := project.ReadManifest(os.DirFS(dirOf(paths, *manifest)), *manifest); err != nil {
+			fmt.Fprintln(os.Stderr, "naut check:", err)
+			emitManifestErr(newManifestLoc(dirOf(paths, *manifest), *manifest), err)
+			return 1
+		}
 	}
 
 	bad, blankWarns := plantBad, 0
@@ -1607,6 +1634,11 @@ func manifestDir(paths []string, manifestName string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func dirOf(paths []string, manifestName string) string {
+	dir, _ := manifestDir(paths, manifestName)
+	return dir
 }
 
 func manifestLabel(manifestName string) string {

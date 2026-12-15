@@ -74,7 +74,7 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 		known[c.ID] = true
 	}
 	used := map[string]bool{}
-	for _, f := range []string{"check.go", "hmi.go", "checkjson.go"} {
+	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
