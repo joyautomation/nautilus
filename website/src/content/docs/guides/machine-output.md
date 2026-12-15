@@ -138,7 +138,7 @@ function chart file holds one body.
 ```
 
 The envelope: `schema`, `file` (as given, `""` for stdin), `lang` (`ld`, `fbd` or
-`sfc`; absent when it could not be told), `model`, and `error` with `code`,
+`sfc`; absent when it could not be told), `model`, `notDrawn` and `error` with `code`,
 `message` and, only when the parser said where, `line` and `col`. The `code` is
 the contract, the `message` is for people:
 
@@ -147,11 +147,12 @@ the contract, the `message` is for people:
 | `read` | The file could not be read. |
 | `unknown_language` | An empty source with no `.ld`, `.fbd` or `.sfc` name. |
 | `no_diagram` | No `LD`, `FBD` or `SFC` body at all (also a body written with another keyword). |
-| `missing_body` | A ladder file with more units than `LD ... END_LD` bodies: some unit's body is not recognised. |
 | `mixed_diagrams` | Bodies of two diagram languages in one file. |
 | `multiple_bodies` | More than one `FBD` or `SFC` body in a file; the model carries one. |
 | `wrong_language` | The file name says one language, its body is another. |
 | `parse` | The body does not parse. |
+
+`notDrawn` lists, as `name`, `kind` (`PROGRAM`, `FUNCTION_BLOCK` or `FUNCTION`) and `line`, every unit of the file that has no body of this language: a Structured Text block beside a ladder program, or a body written with a keyword nautilus does not know. The model draws the other units; it is omitted when every unit is drawn. A variable of such a unit carries its unit's name in `pou`.
 
 A new, empty `.ld`, `.fbd` or `.sfc` is a valid model with `blank: true`.
 The model leaves out what changes with the project around a file, so two
@@ -167,13 +168,15 @@ model's `fbTypes` lists only the blocks its rungs use).
   reorder those. `cm:<n>` (comments) and `net`/`exec`/`layer` are positions and
   do not.
 - **SFC** `steps[].id` is `st:<step>`, `actions[].id` is `ac:<action>`, and
-  `trans[].id` is `tr:<name>`. An unnamed transition is `tr:<line>`, which moves
-  with the text.
+  `trans[].id` is `tr:<name>`. An unnamed transition's `id` is `tr:<line>`, which
+  moves with the text: match transitions by `trans[].key` instead, the name or
+  `<from>><to>` (steps joined by `,`), with `~2`, `~3` on a repeat.
 - **LD** a rung's `key` is `<pou>/<name>` (just `<name>` in the `PROGRAM`) for a
   rung the author named; a repeated name gets `~2`, `~3`. An unnamed rung is
-  `<pou>/#<n>`, the n-th unnamed rung of that unit, and its `name` (`rung<line>`)
-  is only its line. Adding an unnamed rung above renumbers the ones below.
-- **Line numbers** are never ids.
+  `<pou>/#<n>` (`#<n>` in the `PROGRAM`), the n-th unnamed rung of that unit. A
+  `#<n>` key is a position: it moves when an unnamed rung is inserted above, and
+  `name` (`rung<line>`) is only the line.
+- **Line numbers** are never keys. Match by `key` for rungs and transitions.
 
 ### Fields
 
@@ -195,6 +198,6 @@ Within one `schema`, changes are additive; ignore fields you do not know.
 | `networks[]` | FBD sheets: `number`, `title`, `line`, `implicit`. |
 | `block`, `layout`, `layoutRelative` | Whether the unit is a function block; pinned positions (`x`, `y`), and what they are relative to. |
 | `steps[]` | SFC steps: `id`, `name`, `initial`, `attrs`, `maxTime`, `line`, `endLine`, `actions` (`qualifier`, `target`, `time`, `line`). |
-| `trans[]` | SFC transitions: `id`, `name`, `from`, `to`, `cond`, `kind` (`normal`, `alt`, `simDiverge`, `simConverge`), `line`, `endLine`. |
+| `trans[]` | SFC transitions: `id`, `key`, `name`, `from`, `to`, `cond`, `kind` (`normal`, `alt`, `simDiverge`, `simConverge`), `line`, `endLine`. |
 | `actions[]` | SFC action blocks: `id`, `name`, `body`, `line`, `endLine`. |
 | `mode`, `section`, `dir` | A coil's mode (`S`, `R`, `P`, `N`, `RETURN`); a variable's section; a pin's direction (`in`, `out`). |

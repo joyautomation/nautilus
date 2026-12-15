@@ -42,6 +42,7 @@
           "Idle"
         ],
         "id": "tr:start",
+        "key": "start",
         "kind": "normal",
         "line": 15,
         "name": "start",
@@ -56,6 +57,7 @@
           "Run"
         ],
         "id": "tr:stop",
+        "key": "stop",
         "kind": "normal",
         "line": 17,
         "name": "stop",

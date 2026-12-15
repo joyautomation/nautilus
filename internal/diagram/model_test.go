@@ -29,7 +29,7 @@ func modelJSON(t *testing.T, file, src, at string) (Envelope, int, string) {
 
 // One golden per language, plus a file holding two POUs.
 func TestModelGolden(t *testing.T) {
-	for _, f := range []string{"seal.ld", "blocks.ld", "level.fbd", "seq.sfc"} {
+	for _, f := range []string{"seal.ld", "blocks.ld", "stfb.ld", "stfunc.ld", "level.fbd", "seq.sfc"} {
 		src, err := os.ReadFile(filepath.Join("testdata", "model", f))
 		if err != nil {
 			t.Fatal(err)
@@ -91,6 +91,60 @@ func TestModelMultiPOUAndKeys(t *testing.T) {
 	}
 }
 
+// A unit with no diagram body is listed, not refused, and its variables
+// are not the program's.
+func TestModelNotDrawn(t *testing.T) {
+	for _, c := range []struct{ file, name, kind string }{{"stfb.ld", "Dbl", "FUNCTION_BLOCK"}, {"stfunc.ld", "Dbl", "FUNCTION"}} {
+		src, _ := os.ReadFile("testdata/model/" + c.file)
+		env, code, out := modelJSON(t, c.file, string(src), "")
+		if code != 0 || len(env.NotDrawn) != 1 || env.NotDrawn[0].Name != c.name || env.NotDrawn[0].Kind != c.kind || env.NotDrawn[0].Line != 1 {
+			t.Fatalf("%s: exit %d %s", c.file, code, out)
+		}
+		for _, v := range env.Model["vars"].([]any) {
+			vm := v.(map[string]any)
+			if vm["name"] == "x" && vm["pou"] != c.name {
+				t.Errorf("%s: var x has pou %v, want %s", c.file, vm["pou"], c.name)
+			}
+			if vm["name"] == "a" && vm["pou"] != nil {
+				t.Errorf("%s: program var a has pou %v", c.file, vm["pou"])
+			}
+		}
+	}
+	// A body under a keyword nautilus does not know: the one unit that has
+	// a real body is drawn, the mistyped one is named.
+	src := "FUNCTION_BLOCK A\nVAR_INPUT x : BOOL; END_VAR\nLD\n  RUNG r\n    x ( x )\nEND_LD\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK B\nVAR_INPUT x : BOOL; END_VAR\nLADDER\nEND_LADDER\nEND_FUNCTION_BLOCK\n"
+	env, code, out := modelJSON(t, "a.ld", src, "")
+	if code != 0 || len(env.NotDrawn) != 1 || env.NotDrawn[0].Name != "B" {
+		t.Errorf("mistyped body: exit %d %s", code, out)
+	}
+}
+
+// An unnamed SFC transition keeps its key when a line is added above it.
+func TestModelTransitionKeys(t *testing.T) {
+	raw, _ := os.ReadFile("testdata/model/seq.sfc")
+	un := strings.Replace(string(raw), "TRANSITION start FROM", "TRANSITION FROM", 1)
+	keys := func(src string) (ids, ks []string) {
+		env, code, out := modelJSON(t, "seq.sfc", src, "")
+		if code != 0 {
+			t.Fatalf("%s", out)
+		}
+		for _, tr := range env.Model["trans"].([]any) {
+			tm := tr.(map[string]any)
+			ids = append(ids, tm["id"].(string))
+			ks = append(ks, tm["key"].(string))
+		}
+		return
+	}
+	id1, k1 := keys(un)
+	id2, k2 := keys("(* header *)\n\n" + un)
+	if id1[0] == id2[0] {
+		t.Fatalf("setup: the unnamed transition's id did not move (%v)", id1)
+	}
+	if strings.Join(k1, " ") != "Idle>Run stop" || strings.Join(k2, " ") != strings.Join(k1, " ") {
+		t.Errorf("keys %v then %v", k1, k2)
+	}
+}
+
 func TestModelErrors(t *testing.T) {
 	ld, _ := os.ReadFile("testdata/model/seal.ld")
 	cases := []struct {
@@ -98,7 +152,6 @@ func TestModelErrors(t *testing.T) {
 		exit                  int
 	}{
 		{"wrong keyword", "a.ld", "FUNCTION_BLOCK A\nVAR_INPUT x : BOOL; END_VAR\nLADDER\n  RUNG r\n    x ( x )\nEND_LADDER\nEND_FUNCTION_BLOCK\n", "no_diagram", 1},
-		{"one block unrecognised", "a.ld", "FUNCTION_BLOCK A\nVAR_INPUT x : BOOL; END_VAR\nLD\n  RUNG r\n    x ( x )\nEND_LD\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK B\nVAR_INPUT x : BOOL; END_VAR\nLADDER\nEND_LADDER\nEND_FUNCTION_BLOCK\n", "missing_body", 1},
 		{"plain ST", "a.ld", "PROGRAM P\nEND_PROGRAM\n", "no_diagram", 1},
 		{"wrong extension", "a.fbd", string(ld), "wrong_language", 1},
 		{"two languages", "a.ld", string(ld) + "FBD\nEND_FBD\n", "mixed_diagrams", 1},
@@ -120,11 +173,11 @@ func TestModelErrors(t *testing.T) {
 		t.Errorf("empty .sfc: exit %d, %s", code, out)
 	}
 	// Line and column only where the parser said one.
-	env, _, _ := modelJSON(t, "a.fbd", cases[6].src, "")
+	env, _, _ := modelJSON(t, "a.fbd", cases[5].src, "")
 	if env.Error.Line == 0 {
 		t.Logf("parse error without a line: %q", env.Error.Message)
 	}
-	env, _, _ = modelJSON(t, "a.ld", cases[2].src, "")
+	env, _, _ = modelJSON(t, "a.ld", cases[1].src, "")
 	if env.Error.Line != 0 || env.Error.Col != 0 {
 		t.Errorf("no_diagram carries a position: %+v", env.Error)
 	}
@@ -177,7 +230,7 @@ func TestModelFieldsAreDocumented(t *testing.T) {
 	// reflection, so a field added to a model without a line in the guide
 	// fails here even when no sample uses it.
 	miss := map[string]bool{}
-	for _, k := range []string{"schema", "file", "lang", "error", "model", "code", "message", "line", "col"} {
+	for _, k := range []string{"schema", "file", "lang", "error", "model", "code", "message", "line", "col", "notDrawn", "kind", "key"} {
 		if !named[k] {
 			miss[k] = true
 		}

@@ -1,0 +1,12 @@
+FUNCTION Dbl : INT
+VAR_INPUT x : INT; END_VAR
+Dbl := x * 2;
+END_FUNCTION
+
+PROGRAM Main
+VAR a : BOOL; b : BOOL; END_VAR
+LD
+  RUNG seal
+    a ( b )
+END_LD
+END_PROGRAM

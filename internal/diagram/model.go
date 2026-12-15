@@ -29,12 +29,24 @@ type Envelope struct {
 	// Model is the per-language render model, minus what depends on the
 	// project around the file (tags, the block catalogue): see ModelOf.
 	Model map[string]any `json:"model,omitempty"`
-	Error *ModelError    `json:"error,omitempty"`
+	// NotDrawn lists the units of the file that have no body of this
+	// language (an ST block or function beside a ladder program, or a body
+	// written with a keyword nautilus does not know): the model does not
+	// show them. Omitted when every unit is drawn.
+	NotDrawn []NotDrawn  `json:"notDrawn,omitempty"`
+	Error    *ModelError `json:"error,omitempty"`
+}
+
+// NotDrawn is one unit the model does not draw.
+type NotDrawn struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // PROGRAM, FUNCTION_BLOCK or FUNCTION
+	Line int    `json:"line"`
 }
 
 // ModelError is why there is no model. Code is the contract (read,
 // unknown_language, no_diagram, mixed_diagrams, wrong_language,
-// multiple_bodies, missing_body, parse); Message is for people. Line and
+// multiple_bodies, parse); Message is for people. Line and
 // Col are set only when the parser said where.
 type ModelError struct {
 	Code    string `json:"code"`
@@ -45,7 +57,8 @@ type ModelError struct {
 
 var (
 	bodyRe  = regexp.MustCompile(`(?i)^\s*(LD|FBD|SFC)\s*$`)
-	pouRe   = regexp.MustCompile(`(?i)^\s*(?:PROGRAM|FUNCTION_BLOCK)\s+[A-Za-z_]`)
+	pouRe   = regexp.MustCompile(`(?i)^\s*(PROGRAM|FUNCTION_BLOCK|FUNCTION)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	endRe   = regexp.MustCompile(`(?i)^\s*END_(?:PROGRAM|FUNCTION_BLOCK|FUNCTION)\b`)
 	posRe   = regexp.MustCompile(`line (\d+)(?: col(?:umn)? (\d+))?`)
 	autoRe  = regexp.MustCompile(`^rung(\d+)$`)
 	extLang = map[string]string{".ld": "ld", ".fbd": "fbd", ".sfc": "sfc"}
@@ -103,16 +116,27 @@ func ModelOf(file, src, at string) (Envelope, int) {
 		want = extLang[strings.ToLower(filepath.Ext(at))]
 	}
 	counts := map[string]int{}
-	pous, bodyLine := 0, map[string]int{}
-	for i, l := range stripComments(src) {
+	type unit struct {
+		name, kind string
+		line, end  int
+		bodies     map[string]int
+	}
+	var units []*unit
+	var cur *unit
+	lines := stripComments(src)
+	for i, l := range lines {
 		if m := bodyRe.FindStringSubmatch(l); m != nil {
 			k := strings.ToLower(m[1])
 			counts[k]++
-			if bodyLine[k] == 0 {
-				bodyLine[k] = i + 1
+			if cur != nil {
+				cur.bodies[k]++
 			}
-		} else if pouRe.MatchString(l) {
-			pous++
+		} else if m := pouRe.FindStringSubmatch(l); m != nil {
+			cur = &unit{name: m[2], kind: strings.ToUpper(m[1]), line: i + 1, end: len(lines), bodies: map[string]int{}}
+			units = append(units, cur)
+		} else if endRe.MatchString(l) && cur != nil {
+			cur.end = i + 1
+			cur = nil
 		}
 	}
 	var langs []string
@@ -140,9 +164,6 @@ func ModelOf(file, src, at string) (Envelope, int) {
 	if lang != "ld" && counts[lang] > 1 {
 		return fail(file, lang, "multiple_bodies", fmt.Sprintf("%d %s bodies; the model carries one", counts[lang], strings.ToUpper(lang))), 1
 	}
-	if lang == "ld" && counts[lang] < pous {
-		return fail(file, lang, "missing_body", fmt.Sprintf("%d PROGRAM/FUNCTION_BLOCK units but %d LD ... END_LD bodies: a unit's body is not recognised", pous, counts[lang])), 1
-	}
 	var model any
 	var err error
 	libs := libraries(at)
@@ -165,16 +186,40 @@ func ModelOf(file, src, at string) (Envelope, int) {
 	if err != nil {
 		return fail(file, lang, "parse", err.Error()), 1
 	}
+	var notDrawn []NotDrawn
+	for _, u := range units {
+		if u.bodies[lang] == 0 {
+			notDrawn = append(notDrawn, NotDrawn{Name: u.name, Kind: u.kind, Line: u.line})
+		}
+	}
 	raw, err := json.Marshal(model)
 	if err != nil {
 		return fail(file, lang, "parse", err.Error()), 1
 	}
 	var out map[string]any
 	_ = json.Unmarshal(raw, &out)
-	if lang == "ld" {
+	switch lang {
+	case "ld":
 		keyRungs(out)
+		// A variable inside a unit the ladder reader does not scan (a
+		// FUNCTION) would read as the program's: name its unit.
+		vars, _ := out["vars"].([]any)
+		for _, v := range vars {
+			vm, _ := v.(map[string]any)
+			if p, _ := vm["pou"].(string); p != "" {
+				continue
+			}
+			ln, _ := vm["line"].(float64)
+			for _, u := range units {
+				if u.kind != "PROGRAM" && int(ln) > u.line && int(ln) <= u.end {
+					vm["pou"] = u.name
+				}
+			}
+		}
+	case "sfc":
+		keyTransitions(out)
 	}
-	return Envelope{Schema: ModelSchema, File: file, Lang: lang, Model: out}, 0
+	return Envelope{Schema: ModelSchema, File: file, Lang: lang, Model: out, NotDrawn: notDrawn}, 0
 }
 
 // usedTypes is the ladder catalogue cut to the function blocks the rungs
@@ -234,5 +279,33 @@ func keyRungs(model map[string]any) {
 			}
 		}
 		rg["key"] = k
+	}
+}
+
+// keyTransitions gives every SFC transition a "key" that survives an edit
+// above it: its name, or "<from>><to>" (steps joined by ",") for an unnamed
+// one, whose "id" is tr:<line>; "~2", "~3" on a repeat.
+func keyTransitions(model map[string]any) {
+	trans, _ := model["trans"].([]any)
+	seen := map[string]int{}
+	names := func(v any) string {
+		var out []string
+		list, _ := v.([]any)
+		for _, x := range list {
+			out = append(out, fmt.Sprint(x))
+		}
+		return strings.Join(out, ",")
+	}
+	for _, t := range trans {
+		tm, _ := t.(map[string]any)
+		k, _ := tm["name"].(string)
+		if k == "" {
+			k = names(tm["from"]) + ">" + names(tm["to"])
+		}
+		seen[k]++
+		if seen[k] > 1 {
+			k += "~" + strconv.Itoa(seen[k])
+		}
+		tm["key"] = k
 	}
 }
