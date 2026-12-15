@@ -1878,14 +1878,14 @@ func (rt *routine) compare(in *l5x.Instr) (string, *refusal) {
 			if err != nil {
 				return "", err
 			}
-			ops = append(ops, lit)
+			ops = append(ops, rt.compareOperand(a, lit, in.Args[1-i]))
 			continue
 		}
 		ref, err := rt.ref(a, "")
 		if err != nil {
 			return "", err
 		}
-		ops = append(ops, ref)
+		ops = append(ops, rt.compareOperand(a, ref, in.Args[1-i]))
 	}
 	return fn + "(" + strings.Join(ops, ", ") + ")", nil
 }

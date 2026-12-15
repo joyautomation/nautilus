@@ -174,9 +174,9 @@ func TestSizePragmaRefusals(t *testing.T) {
 func TestNegativeCompareLiterals(t *testing.T) {
 	tags := []string{"n:DINT", "s:SINT", "i:INT", "r:REAL", "lo:DINT", "b:BOOL"}
 	for rung, want := range map[string]string{
-		"LEQ(n,-1.5)OTE(b);":       "LE(n, REAL#-1.5)",
-		"EQU(n,-1.5)OTE(b);":       "EQ(n, REAL#-1.5)",
-		"GEQ(-1.5,n)OTE(b);":       "GE(REAL#-1.5, n)",
+		"LEQ(n,-1.5)OTE(b);":       "LE(DINT_TO_REAL(n), REAL#-1.5)",
+		"EQU(n,-1.5)OTE(b);":       "EQ(DINT_TO_REAL(n), REAL#-1.5)",
+		"GEQ(-1.5,n)OTE(b);":       "GE(REAL#-1.5, DINT_TO_REAL(n))",
 		"GEQ(s,-200)OTE(b);":       "GE(s, DINT#-200)",
 		"GEQ(i,-40000)OTE(b);":     "GE(i, DINT#-40000)",
 		"GEQ(s,-100)OTE(b);":       "GE(s, SINT#-100)",

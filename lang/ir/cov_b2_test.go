@@ -41,11 +41,15 @@ func TestConversionExactUnsignedAndRealLreal(t *testing.T) {
 		in   Value
 		want float64
 	}{
-		{"DINT_TO_REAL", IntVal(16777217), 16777217}, // a float32 would give 16777216
+		{"DINT_TO_REAL", IntVal(16777217), 16777216}, // a REAL is 32 bits (logix-real-compare)
+		{"DINT_TO_LREAL", IntVal(16777217), 16777217},
+		{"DINT_TO_REAL", IntVal(-16777217), -16777216},
+		{"DINT_TO_REAL", IntVal(16777216), 16777216},
 		{"LINT_TO_LREAL", IntVal(p53), float64(p53)},
-		{"LINT_TO_REAL", IntVal(p53 - 1), float64(p53 - 1)},
+		{"LINT_TO_LREAL", IntVal(p53 - 1), float64(p53 - 1)},
+		{"LINT_TO_REAL", IntVal(p53 - 1), float64(p53)},
 		{"LINT_TO_LREAL", IntVal(-p53), -float64(p53)},
-		{"UDINT_TO_REAL", IntVal(-1), 4294967295}, // read as its own type first
+		{"UDINT_TO_REAL", IntVal(-1), 4294967296}, // read as 4294967295 first, then rounded to 32 bits
 		{"REAL_TO_LREAL", RealVal(0.1), 0.1},      // 0.1 is not a float32 value
 		{"REAL_TO_LREAL", RealVal(16777217), 16777217},
 		{"LREAL_TO_REAL", RealVal(16777217), 16777217},
@@ -124,5 +128,27 @@ func TestStringParsesEveryDocumentedForm(t *testing.T) {
 		if err != nil || got.Kind != c.want.Kind || got.I != c.want.I || got.B != c.want.B || got.F != c.want.F {
 			t.Errorf("%s(%q) = %+v, %v; want %+v", c.fn, c.in, got, err, c.want)
 		}
+	}
+}
+
+// A 64-bit integer converts straight to the 32-bit REAL: through float64
+// first it would round twice. 2^54+2^30+1 is above the float32 midpoint
+// (2^54+2^30), but float64 rounds it down onto the midpoint and ties to
+// even gives 2^54.
+func TestLintToRealRoundsOnce(t *testing.T) {
+	x := int64(1)<<54 + int64(1)<<30 + 1
+	got, err := call(t, "LINT_TO_REAL", IntVal(x))
+	if err != nil || got.F != float64(float32(x)) || got.F != float64(int64(1)<<54+int64(1)<<31) {
+		t.Errorf("LINT_TO_REAL(%d) = %v, %v; want %v", x, got.F, err, float64(int64(1)<<54+int64(1)<<31))
+	}
+	u := uint64(1)<<63 + uint64(1)<<39 + 1
+	got, err = call(t, "ULINT_TO_REAL", IntVal(int64(u)))
+	if err != nil || got.F != float64(float32(u)) {
+		t.Errorf("ULINT_TO_REAL(%d) = %v, %v; want %v", u, got.F, err, float64(float32(u)))
+	}
+	// Into LREAL it stays float64's own rounding.
+	got, err = call(t, "LINT_TO_LREAL", IntVal(x))
+	if err != nil || got.F != float64(x) {
+		t.Errorf("LINT_TO_LREAL(%d) = %v, %v", x, got.F, err)
 	}
 }

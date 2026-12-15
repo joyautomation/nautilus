@@ -105,6 +105,9 @@ func (c *rungCtx) logixExpr(e ld.Expr) (string, string) {
 		}
 		return "-" + a, ""
 	case *ld.Binary:
+		if bad := c.convBeside(x.L, x.R); bad != "" {
+			return "", bad
+		}
 		l, bad := c.logixExpr(x.L)
 		if bad != "" {
 			return "", bad
@@ -275,7 +278,7 @@ func (c *rungCtx) assign(e ld.Element) ([]string, bool) {
 			out = append(out, "MOVE("+s+","+target+")")
 			continue
 		case *ld.Binary:
-			if instr, ok := binaryInstr[v.Op]; ok {
+			if instr, ok := binaryInstr[v.Op]; ok && c.convBeside(v.L, v.R) == "" {
 				if l, ok := c.simple(v.L); ok {
 					if r, ok := c.simple(v.R); ok {
 						out = append(out, instr+"("+l+","+r+","+target+")")
@@ -334,6 +337,13 @@ func (c *rungCtx) storeConversion(a ld.Assignment) (ld.Expr, bool) {
 	at := w.typeOf(arg)
 	switch {
 	case from == "REAL" && at == "REAL" && (to == "SINT" || to == "INT" || to == "DINT"):
+		if inner, ok := call.Args[0].(*ld.Call); ok {
+			if _, conv := intToRealOperand(inner); conv {
+				// REAL_TO_DINT(DINT_TO_REAL(a)) rounds a to 32 bits; a move
+				// of a does not.
+				return nil, false
+			}
+		}
 		return call.Args[0], true
 	case isConvInt(from) && isConvInt(to) && from != "TIME" && to != "TIME" &&
 		convWidth[from] > convWidth[to] && (at == from || at == anyInt):
@@ -486,4 +496,43 @@ func (c *rungCtx) boolTarget(target string) bool {
 		typ = strings.TrimSpace(typ[i+4:])
 	}
 	return typ == "BOOL" && !strings.Contains(rest, ".")
+}
+
+// convBeside checks the two sides of an operator: an integer converted to
+// REAL (DINT_TO_REAL(x)) is x only beside a REAL, where Logix converts the
+// integer itself as it computes the box in REAL. Beside an integer, or
+// another conversion, Logix would compute the integers exactly where the
+// conversion rounds to 32 bits, so the expression has no Logix form. It
+// returns what to tell the user, or "".
+func (c *rungCtx) convBeside(l, r ld.Expr) string {
+	side := func(x ld.Expr) bool {
+		call, ok := x.(*ld.Call)
+		if !ok {
+			return false
+		}
+		_, ok = intToRealOperand(call)
+		return ok
+	}
+	lc, rc := side(l), side(r)
+	if !lc && !rc {
+		return ""
+	}
+	w := &stWriter{lw: c.lw}
+	for _, o := range [2]struct {
+		conv      bool
+		other     ld.Expr
+		otherConv bool
+		self      ld.Expr
+	}{{lc, r, rc, l}, {rc, l, lc, r}} {
+		if !o.conv {
+			continue
+		}
+		if !o.otherConv {
+			if t := parseSTExpr(o.other.IEC()); t != nil && isRealType(w.typeOf(t)) {
+				continue
+			}
+		}
+		return "the conversion to REAL in " + o.self.IEC() + " is not beside a REAL, and Logix computes integers exactly where the conversion rounds to 32 bits; compute the conversion into a REAL tag first"
+	}
+	return ""
 }

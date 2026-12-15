@@ -1275,14 +1275,16 @@ claims:
 
   - id: FN-093
     claim: >-
-      Integers convert to REAL exactly up to 2^53 (REAL and LREAL are both
-      float64 at run time), ULINT and LWORD convert unsigned, and
-      REAL_TO_LREAL / LREAL_TO_REAL change only the type.
+      An integer or TIME converted into REAL rounds to 32 bits (DINT_TO_REAL(16777217)
+      is 16777216); integers convert to LREAL exactly up to 2^53, ULINT and
+      LWORD convert unsigned, and REAL_TO_LREAL / LREAL_TO_REAL change only
+      the type.
     source: "#type-conversions"
     tests:
-      - go ./lang/conformance TestConformance/st-conversions-matrix/integers to REAL - REAL holds LREAL precision here
+      - go ./lang/conformance TestConformance/st-conversions-matrix/integers to REAL - a conversion into REAL rounds to 32 bits
       - go ./lang/ir TestConversionSemantics
       - go ./lang/ir TestConversionExactUnsignedAndRealLreal
+      - go ./lang/ir TestLintToRealRoundsOnce
     note: >-
       TestConversionExactUnsignedAndRealLreal: 16777217 and 2^53-1 exact as
       REAL, REAL_TO_LREAL / LREAL_TO_REAL keep 0.1 and 16777217 and are typed

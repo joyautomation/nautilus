@@ -266,6 +266,18 @@ initializer. Before its tag:
 
 After that release, remove this paragraph.
 
+The release whose conversions into REAL round to 32 bits (task
+logix-real-compare). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **An integer or TIME converted into REAL now rounds to a 32-bit float**
+    (`DINT_TO_REAL(16777217)` is 16777216, as on every 32-bit-REAL
+    controller). Before, the result stayed exact up to 2^53. REAL values
+    that are not converted (arithmetic, tags) are unchanged. A program that
+    leaned on exact integers past 2^24 in a REAL should use LREAL.
+
+After that release, remove this paragraph.
+
 #1893: the first release whose Logix download plan compares the modules'
 configuration. Before its tag:
 

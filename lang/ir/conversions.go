@@ -41,6 +41,8 @@ import (
 //   - BOOL ↔ anything numeric is 0/1, and anything numeric → BOOL is
 //     "nonzero".
 //   - TIME and LTIME count milliseconds (LTIME is not nanoseconds here).
+//   - An integer or TIME converted into REAL (DINT_TO_REAL, …) rounds to the
+//     nearest 32-bit float, so DINT_TO_REAL(16777217) is 16777216.
 //   - REAL and LREAL are both float64 at run time, so REAL_TO_LREAL and
 //     LREAL_TO_REAL change the type, not the value.
 //   - STRING parses: an integer in decimal or base-prefixed (16#FF, 2#1010,
@@ -374,11 +376,22 @@ func convert(name string, a, b convType, v Value) (Value, error) {
 				return RealVal(f), nil
 			}
 			x := fitInt(v.I, a)
+			// Straight to the target's precision: int64 -> float64 -> float32
+			// would round twice and can land on the wrong neighbour.
+			if b.width == 32 {
+				if a.width == 64 && !a.signed {
+					return RealVal(float64(float32(uint64(x)))), nil
+				}
+				return RealVal(float64(float32(x))), nil
+			}
 			if a.width == 64 && !a.signed {
 				return RealVal(float64(uint64(x))), nil
 			}
 			return RealVal(float64(x)), nil
 		case ccTime:
+			if b.width == 32 {
+				return RealVal(float64(float32(v.I))), nil
+			}
 			return RealVal(float64(v.I)), nil
 		case ccReal:
 			return RealVal(v.F), nil
