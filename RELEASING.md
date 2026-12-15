@@ -362,9 +362,13 @@ and checks the right rail. Before its tag:
     `Go ( P Pulse ) ( Store )` (OSF: `( N Pulse )`), the header naming
     the storage bit (`@logix OSR Store`), and it writes back as the same
     OSR. Re-importing an export changes those `.ld` files and their
-    tags. Only the helper rung the writer names itself (`rt_…`, `…_Q`)
-    still folds. A one-shot whose storage bit another instruction writes
-    keeps its Logix text.
+    tags. Only the helper rung the writer names itself (`rt_…`, `…_Q`
+    for that very edge, nothing else naming either bit) still folds. A
+    one-shot whose storage bit another instruction writes (directly or
+    through an alias), an Add-On Instruction parameter, or a bit a
+    variable index picks keeps its Logix text. The writer refuses to
+    fold a carried one-shot whose storage bit something else in the POU
+    now writes, naming that write.
 
 After that release, remove this paragraph.
 

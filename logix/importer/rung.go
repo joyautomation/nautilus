@@ -363,12 +363,14 @@ func (rt *routine) prepass() {
 			continue
 		}
 		// XIC(x)OSR(st,q) / OSF: the writer's edge helper. q reads as +x
-		// / -x. Only the helper the writer names (pragma.EdgeHelper): a
-		// one-shot on the program's own tags is lowered like any rung,
-		// both its bits kept.
+		// / -x. Only the helper the writer names (pragma.EdgeHelper), and
+		// only where the fold loses nothing: nothing else names st, not
+		// even a contact, and nothing else writes q. A one-shot on the
+		// program's own tags is lowered like any rung, both its bits kept.
 		if len(terms) == 2 {
 			if x := instrIs(terms[0], "XIC"); x != nil && len(x.Args) == 1 {
-				if os := instrIs(terms[1], "OSR", "OSF"); os != nil && len(os.Args) == 2 && pragma.EdgeHelper(strings.EqualFold(os.Mnemonic, "OSF"), os.Args[0], os.Args[1]) {
+				if os := instrIs(terms[1], "OSR", "OSF"); os != nil && len(os.Args) == 2 && pragma.EdgeHelper(strings.EqualFold(os.Mnemonic, "OSF"), os.Args[0], os.Args[1], x.Args[0]) &&
+					rt.namedElsewhere(os, 0, true) == "" && rt.namedElsewhere(os, 1, false) == "" {
 					sign := "+"
 					if strings.EqualFold(os.Mnemonic, "OSF") {
 						sign = "-"
@@ -1292,11 +1294,11 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			}
 			rt.markWritten(in.Args[1])
 			// The writer's own edge coil (( N X ) at a rung's end,
-			// ( P X ) mid-rung): a storage bit it named, nothing else
-			// names. It comes back as the edge coil; the writer names
-			// the bit again.
+			// ( P X ) mid-rung): a storage bit named as the writer names
+			// it for X, that nothing else names, not even a contact. It
+			// comes back as the edge coil; the writer names the bit again.
 			var coils []string
-			if pragma.GeneratedEdgeTag(in.Args[0]) && rt.refs[strings.ToLower(in.Args[0])] == 1 {
+			if pragma.EdgeStorage(m, in.Args[0], in.Args[1]) && rt.refs[strings.ToLower(in.Args[0])] == 1 && rt.namedElsewhere(in, 0, true) == "" {
 				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
 			} else {
 				if why := rt.storageShared(in); why != "" {
@@ -2643,37 +2645,116 @@ func noForm(in *l5x.Instr) *refusal {
 var varIndex = regexp.MustCompile(`\[[^\]]*[^0-9,\]][^\]]*\]`)
 
 // storageShared says why an OSR or OSF's storage bit cannot be carried as
-// the coil ( st ): an instruction other than a contact names it (another
-// coil, a MOV or CLR of it or of the tag it is a bit of, a second
-// one-shot), here or in another routine that can see it, or a routine
-// that is not ladder names it at all. Logix's one-shot reads st, where
-// nautilus's edge coil keeps an edge memory of its own, so a second writer
-// would part them: the rung keeps its Logix text. "" when st is the
-// one-shot's alone.
+// the coil ( st ): a variable index picks it, it is an Add-On
+// Instruction's parameter (every caller writes it), or an instruction other
+// than a contact names it (another coil, a MOV or CLR of it or of the tag
+// it is a bit of, a second one-shot), under its own name or an alias's,
+// here or in another routine that can see it, or a routine that is not
+// ladder names it at all. Logix's one-shot reads st, where nautilus's edge
+// coil keeps an edge memory of its own, so a second writer would part
+// them: the rung keeps its Logix text. "" when st is the one-shot's alone.
 func (rt *routine) storageShared(self *l5x.Instr) string {
 	st := self.Args[0]
+	if varIndex.MatchString(st) {
+		// Logix keeps one storage bit per element: an index that moves
+		// picks another edge memory, where ( P q ) has one.
+		return fmt.Sprintf("a variable index picks its storage bit %s, and nautilus's edge coil has one edge memory for every element", st)
+	}
+	return rt.namedElsewhere(self, 0, false)
+}
+
+// aliasNames is base and every name that reaches the same tag through
+// aliases, lower-cased: an alias of base, the tag base is an alias of, and
+// so on both ways (an alias of a bit or an element counts as one of the
+// tag's). In an Add-On Instruction, its Alias parameters and the locals
+// they name; elsewhere, the controller's alias tags and every program's.
+func (rt *routine) aliasNames(base string) []string {
+	edges := map[string][]string{}
+	link := func(name, target string) {
+		if target = strings.TrimSpace(target); target == "" {
+			return
+		}
+		a, b := strings.ToLower(name), strings.ToLower(baseOf(target))
+		edges[a] = append(edges[a], b)
+		edges[b] = append(edges[b], a)
+	}
+	if rt.sc.routine == nil {
+		for _, a := range rt.im.file.Controller.AOIs {
+			if "AOI:"+a.Name == rt.sc.owner {
+				for _, p := range a.Parameters {
+					if strings.EqualFold(p.TagType, "Alias") {
+						link(p.Name, p.AliasFor)
+					}
+				}
+			}
+		}
+	} else {
+		for _, tg := range rt.im.file.Controller.Tags {
+			link(tg.Name, tg.AliasFor)
+		}
+		for _, p := range rt.im.file.Controller.Programs {
+			for _, tg := range p.Tags {
+				link(tg.Name, tg.AliasFor)
+			}
+		}
+	}
+	out := []string{strings.ToLower(base)}
+	seen := map[string]bool{out[0]: true}
+	for k := 0; k < len(out); k++ {
+		for _, n := range edges[out[k]] {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// namedElsewhere says why the operand self.Args[arg] of a one-shot is not
+// the one-shot's alone: an Add-On Instruction parameter names it, or
+// another instruction does, under its own name or an alias's, in this
+// routine or another that can see it. A contact counts only with
+// contacts set: a carried bit stays readable, a dropped one does not.
+// Another bit of the very element it is in is another bit. "" when
+// nothing else names it.
+func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) string {
+	st := self.Args[arg]
 	base := baseOf(st)
 	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
-	word := regexp.MustCompile(`(?i)(^|[^a-z0-9_.])` + regexp.QuoteMeta(base) + `($|[^a-z0-9_])`)
-	why := fmt.Sprintf("its storage bit %s is also named by ", st)
+	names := rt.aliasNames(base)
+	why := fmt.Sprintf("its %s bit %s is also named by ", map[int]string{0: "storage", 1: "output"}[arg], st)
+	if rt.sc.routine == nil {
+		for _, n := range names {
+			if p, ok := rt.sc.params[n]; ok {
+				return why + "the parameter " + p.Name + ", which every caller can write"
+			}
+		}
+	}
+	quoted := make([]string, len(names))
+	for k, n := range names {
+		quoted[k] = regexp.QuoteMeta(n)
+	}
+	word := regexp.MustCompile(`(?i)(^|[^a-z0-9_.])(` + strings.Join(quoted, "|") + `)($|[^a-z0-9_])`)
 	// otherBit: a, beside st, is another bit or member of the very element
 	// st is in (flags.1 beside flags.0, words[1].1 beside words[1].0), an
 	// element no variable index picks. Anything else naming the tag (the
-	// element itself, the array, a copy over it, an index) may write st.
+	// element itself, the array, a copy over it, an index, an alias) may
+	// write st.
 	otherBit := func(a string) bool {
 		na, ns := norm(a), norm(st)
 		ia, is := strings.LastIndexByte(na, '.'), strings.LastIndexByte(ns, '.')
 		return ia > 0 && is > 0 && na != ns && na[:ia] == ns[:is] && !varIndex.MatchString(ns[:is])
 	}
-	// names: another instruction's operand that is st, or the tag st is a
-	// bit or member of, or an expression naming it. A contact only reads
-	// it.
-	names := func(in *l5x.Instr) bool {
-		if m := strings.ToUpper(in.Mnemonic); m == "XIC" || m == "XIO" {
+	// nameIn: another instruction's operand that is st, or the tag st is
+	// a bit or member of, or an alias of either, or an expression naming
+	// one. A contact only reads it.
+	nameIn := func(in *l5x.Instr) bool {
+		if m := strings.ToUpper(in.Mnemonic); !contacts && (m == "XIC" || m == "XIO") {
 			return false
 		}
 		for k, a := range in.Args {
-			if in == self && k == 0 {
+			if in == self && k == arg {
 				continue
 			}
 			if !word.MatchString(a) {
@@ -2696,7 +2777,7 @@ func (rt *routine) storageShared(self *l5x.Instr) string {
 		}
 		var in *l5x.Instr
 		walkTerms(terms, func(i *l5x.Instr) {
-			if in == nil && names(i) {
+			if in == nil && nameIn(i) {
 				in = i
 			}
 		})

@@ -64,26 +64,90 @@ func StripOneShots(comment string) string {
 	return strings.Join(strings.Fields(oneShotRe.ReplaceAllString(comment, " ")), " ")
 }
 
-// EdgeHelper reports whether XIC(x)OSR(st,q) (OSF for osf) is the helper
-// rung the Logix writer adds for an edge contact away from a rung's head
-// (logix/writer rung.go edge): its storage bit is named rt_… (ft_… for a
-// falling edge) and its output bit is the storage's name plus _Q. Only
-// that rung folds back into the edge contact; any other names are the
-// program's own tags, which the import keeps.
-func EdgeHelper(osf bool, st, q string) bool {
-	prefix := "rt_"
+// EdgeHelper reports whether XIC(x)OSR(st,q) (OSF for osf) has the names
+// of the helper rung the Logix writer adds for an edge contact away from a
+// rung's head (logix/writer rung.go edge): its storage bit is the one the
+// writer names for an edge on x (EdgeStorage) and its output bit is the
+// storage's name plus _Q. Names alone say only that the writer could have
+// written it: the importer also checks that nothing else names either bit.
+func EdgeHelper(osf bool, st, q, x string) bool {
+	instr := "OSR"
 	if osf {
-		prefix = "ft_"
+		instr = "OSF"
 	}
-	return GeneratedEdgeTag(st) && strings.HasPrefix(strings.ToLower(st), prefix) && strings.EqualFold(q, st+"_Q")
+	return EdgeStorage(instr, st, x) && strings.EqualFold(q, st+"_Q")
 }
 
-// GeneratedEdgeTag reports a name the Logix writer gives an edge's storage
-// or output bit (rt_<rung>_<ref>, ft_…, with _2… for repeats, and _Q for
-// an output bit).
+// EdgeStorage reports whether st has the shape of the storage bit the
+// Logix writer names for an edge on ref (rung.go edgeName):
+// <kind>_<rung>_<ref>, kind rt for a rising edge (ONS, OSR) and ft for a
+// falling one (OSF), the rung and ref as SanitizeIdent spells them, and
+// _2, _3… for a repeat in one rung. The rung name is the authored one,
+// which an import cannot know, so any non-empty one passes.
+func EdgeStorage(instr, st, ref string) bool {
+	prefix := "rt_"
+	if strings.EqualFold(instr, "OSF") {
+		prefix = "ft_"
+	}
+	l := strings.ToLower(st)
+	if !identOnly.MatchString(st) || !strings.HasPrefix(l, prefix) {
+		return false
+	}
+	suffix := "_" + strings.ToLower(SanitizeIdent(ref))
+	body := l[len(prefix):]
+	if m := repeatSuffix.FindStringIndex(body); m != nil && edgeBody(body[:m[0]], suffix) {
+		return true
+	}
+	return edgeBody(body, suffix)
+}
+
+// edgeBody: <rung>_<ref> with a rung part of its own.
+func edgeBody(body, suffix string) bool {
+	return strings.HasSuffix(body, suffix) && len(body) > len(suffix)
+}
+
+var repeatSuffix = regexp.MustCompile(`_[0-9]+$`)
+
+// GeneratedEdgeTag reports a name with the writer's edge prefix (rt_…,
+// ft_…). The round-trip comparator uses it on the writer's own output,
+// where such a tag is one the writer declared; an import never decides by
+// it (EdgeStorage).
 func GeneratedEdgeTag(name string) bool {
 	l := strings.ToLower(name)
 	return (strings.HasPrefix(l, "rt_") || strings.HasPrefix(l, "ft_")) && identOnly.MatchString(name)
 }
 
 var identOnly = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// SanitizeIdent is a nautilus name as a Logix identifier part: every run of
+// characters a tag name cannot hold becomes one underscore, with none at
+// either end, "x" for nothing left, and a leading underscore ahead of a
+// digit.
+func SanitizeIdent(s string) string {
+	var b strings.Builder
+	prevUnderscore := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		ok := ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'
+		if !ok {
+			ch = '_'
+		}
+		if ch == '_' {
+			if prevUnderscore {
+				continue
+			}
+			prevUnderscore = true
+		} else {
+			prevUnderscore = false
+		}
+		b.WriteByte(ch)
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "x"
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		out = "_" + out
+	}
+	return out
+}

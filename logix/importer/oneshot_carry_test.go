@@ -89,7 +89,7 @@ func TestOneShotCarriesItsBits(t *testing.T) {
 // The writer's own edge helper still folds into the edge contact it came
 // from, and declares nothing.
 func TestWriterEdgeHelperStillFolds(t *testing.T) {
-	tags := []string{"a:BOOL", "x:BOOL", "y:BOOL", "rt_r1_x:BOOL", "rt_r1_x_Q:BOOL", "ft_r1_x:BOOL", "ft_r1_x_Q:BOOL"}
+	tags := []string{"a:BOOL", "x:BOOL", "y:BOOL", "rt_r1_x:BOOL", "rt_r1_x_Q:BOOL", "ft_r1_x:BOOL", "ft_r1_x_Q:BOOL", "rt_r0_y:BOOL", "ft_r0_y:BOOL"}
 	for _, c := range []struct{ helper, read, want string }{
 		{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)XIC(rt_r1_x_Q)OTE(y);", "a +x ( y )"},
 		{"XIC(x)OSF(ft_r1_x,ft_r1_x_Q);", "XIC(a)XIC(ft_r1_x_Q)OTE(y);", "a -x ( y )"},
@@ -105,12 +105,16 @@ func TestWriterEdgeHelperStillFolds(t *testing.T) {
 	}
 	// A helper's shape on names the writer does not give is no helper: it
 	// stays a rung of its own. Its storage bit carried where the program
-	// named it; where the writer did (rt_…, ft_…) and nothing else names
-	// it, the edge coil the writer wrote, as before.
+	// named it, or where the name is not the one the writer gives that
+	// edge (rt_ for OSR, ft_ for OSF, ending in the output's name); where
+	// it is and nothing else names it, the edge coil the writer wrote, as
+	// before.
 	for _, c := range []struct{ helper, want string }{
 		{"XIC(x)OSR(a,rt_r1_x_Q);", "RUNG r0 (* @logix OSR a *)\n    x ( P rt_r1_x_Q ) ( a )"},
-		{"XIC(x)OSR(rt_r1_x,y);", "RUNG r0\n    x ( P y )"},
-		{"XIC(x)OSF(rt_r1_x,rt_r1_x_Q);", "RUNG r0\n    x ( N rt_r1_x_Q )"},
+		{"XIC(x)OSR(rt_r1_x,y);", "RUNG r0 (* @logix OSR rt_r1_x *)\n    x ( P y ) ( rt_r1_x )"},
+		{"XIC(x)OSF(rt_r1_x,rt_r1_x_Q);", "RUNG r0 (* @logix OSF rt_r1_x *)\n    x ( N rt_r1_x_Q ) ( rt_r1_x )"},
+		{"XIC(x)OSR(rt_r0_y,y);", "RUNG r0\n    x ( P y )"},
+		{"XIC(x)OSF(ft_r0_y,y);", "RUNG r0\n    x ( N y )"},
 	} {
 		p := mustImport(t, miniL5X(tags, c.helper))
 		if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); got != c.want {

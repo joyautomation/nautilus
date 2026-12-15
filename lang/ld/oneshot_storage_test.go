@@ -11,10 +11,12 @@ import (
 // condition after it, every scan, which is what the OSR's storage bit
 // holds. OSF is ( N q ) ( st ).
 //
-// One known difference, the first scan: Logix's prescan sets an OSR's
-// storage bit, so a rung already TRUE when the controller goes to Run does
-// not pulse; the edge coil's memory starts FALSE (IEC R_TRIG), so it
-// pulses on the first scan. The OSF agrees (its prescan clears the bit).
+// One known difference, the first execution after prescan: Logix's prescan
+// sets the storage bit of every OSR, in every routine, scanned or not, so a
+// rung already TRUE when its routine first runs (at the change to Run, or
+// minutes later behind a conditional JSR) does not pulse; the edge coil's
+// memory starts FALSE (IEC R_TRIG), so it pulses that first time. The OSF
+// agrees (its prescan clears the bit).
 func TestEdgeCoilWithStorageCoil(t *testing.T) {
 	scan, h := runLD(t, `PROGRAM p
 VAR_EXTERNAL X : BOOL; Q : BOOL; S : BOOL; F : BOOL; T : BOOL; END_VAR
