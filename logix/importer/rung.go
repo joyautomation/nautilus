@@ -797,17 +797,42 @@ var errSplit = &refusal{reason: "split", text: "a coil in place needs the rung s
 // stays where it is: XIC(A)OTE(X)XIC(B)OTE(Y) is the one rung
 // A ( X ) B ( Y ). When the rung still splits around something else (see
 // errSplit), every output leg is a rung of its own, as before.
+//
+// A rung with an OSR or OSF lowers as it did before: nautilus's edge coil
+// has no storage bit of its own, so a rung that reads the Logix one
+// elsewhere would change, silently; where the rung was kept as its Logix
+// text, it still is.
 func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusal) {
-	restore := rt.attempt()
-	out, err := rt.splitIn(terms, prefix, true)
+	if !holdsEdgeCoil(terms) {
+		restore := rt.attempt()
+		out, err := rt.splitIn(terms, prefix, true)
+		if err == nil && !rt.inPlaceOK(out) {
+			err = errSplit
+		}
+		if err != errSplit {
+			return out, err
+		}
+		restore()
+	}
+	out, err := rt.splitIn(terms, prefix, false)
 	if err == nil && !rt.inPlaceOK(out) {
-		err = errSplit
+		// A coil the prefix keeps in place (a continuation folding onto
+		// its block's rung) the writer would not write there: the caller
+		// keeps the rungs apart.
+		return nil, errSplit
 	}
-	if err != errSplit {
-		return out, err
-	}
-	restore()
-	return rt.splitIn(terms, prefix, false)
+	return out, err
+}
+
+// holdsEdgeCoil reports whether an OSR or OSF sits anywhere in terms.
+func holdsEdgeCoil(terms []l5x.Term) bool {
+	found := false
+	walkTerms(terms, func(in *l5x.Instr) {
+		if m := strings.ToUpper(in.Mnemonic); m == "OSR" || m == "OSF" {
+			found = true
+		}
+	})
+	return found
 }
 
 // attempt notes what lowering changes beyond the rungs it returns and
@@ -819,10 +844,12 @@ func (rt *routine) attempt() (restore func()) {
 	for t, src := range rt.elems {
 		elems[t] = maps.Clone(src)
 	}
+	placed := maps.Clone(rt.placed)
 	return func() {
 		undo()
 		rt.limits = rt.limits[:limits]
 		rt.elems = elems
+		rt.placed = placed
 	}
 }
 
@@ -845,12 +872,16 @@ var placedCoilRe = regexp.MustCompile(`\( (?:[SRPN] )?([A-Za-z_][A-Za-z0-9_]*)`)
 //     (logix/coil-edge);
 //   - a tag a coil mid-rung writes must not be named by an edge contact or
 //     a block's binding: the writer gives those helper rungs, run before
-//     or after the rung, not where the element sits.
+//     or after the rung, not where the element sits;
+//   - nor, after an Add-On Instruction call, by anything ahead of the
+//     call: the writer moves that onto the en_ helper rung that sets the
+//     call's EnableIn.
 func (rt *routine) inPlaceOK(bodies [][]string) bool {
 	for _, b := range bodies {
 		if !slices.ContainsFunc(b, func(e string) bool { return rt.placed[e] }) {
 			continue
 		}
+		call := rt.aoiCallAt(b)
 		k := len(b)
 		edge := false
 		for k > 0 && strings.HasPrefix(b[k-1], "( ") {
@@ -860,12 +891,12 @@ func (rt *routine) inPlaceOK(bodies [][]string) bool {
 		if edge && len(b)-k > 1 {
 			return false
 		}
-		for _, e := range b[:k] {
+		for x, e := range b[:k] {
 			if !rt.placed[e] && !strings.HasPrefix(e, "( ") {
 				continue
 			}
 			for _, m := range placedCoilRe.FindAllStringSubmatch(e, -1) {
-				if helperNames(b, m[1]) {
+				if helperNames(b, m[1]) || (call >= 0 && x > call && names(b[:call], m[1])) {
 					return false
 				}
 			}
@@ -877,10 +908,36 @@ func (rt *routine) inPlaceOK(bodies [][]string) bool {
 // blockCallRe finds a block call's instance, inst:TYPE(.
 var blockCallRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_.\[\]]*:[A-Za-z_][A-Za-z0-9_]*\(`)
 
+// aoiCallRe finds a block call at the head of an element: inst:TYPE(.
+var aoiCallRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.\[\]]*:([A-Za-z_][A-Za-z0-9_]*)\(`)
+
+// aoiCallAt is the index of the first Add-On Instruction call in body, or
+// -1.
+func (rt *routine) aoiCallAt(body []string) int {
+	for i, e := range body {
+		if m := aoiCallRe.FindStringSubmatch(e); m != nil && rt.im.aois[strings.ToLower(m[1])] != nil {
+			return i
+		}
+	}
+	return -1
+}
+
+// tagWordRe finds tag as an operand (with an edge contact's sign), not
+// as a member or part of a longer name.
+func tagWordRe(tag string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_.])([+-]?)` + regexp.QuoteMeta(tag) + `\b`)
+}
+
+// names reports whether an element of body names tag.
+func names(body []string, tag string) bool {
+	word := tagWordRe(tag)
+	return slices.ContainsFunc(body, word.MatchString)
+}
+
 // helperNames reports whether an element of body names tag in an edge
 // contact (+tag, -tag) or inside a block call.
 func helperNames(body []string, tag string) bool {
-	word := regexp.MustCompile(`(^|[^A-Za-z0-9_.])([+-]?)` + regexp.QuoteMeta(tag) + `\b`)
+	word := tagWordRe(tag)
 	for _, e := range body {
 		for _, m := range word.FindAllStringSubmatchIndex(e, -1) {
 			if m[5] > m[4] { // a sign: an edge contact
@@ -978,7 +1035,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		cur = termInstrs(terms[i : i+1])
 		if t.Instr == nil {
 			kind := rt.branchKind(t)
-			if inPlace && !calledBare && !(kind == "coils" && last) && legsHoldCoil(t.Legs) {
+			if inPlace && !calledBare && !(kind == "coils" && last) && legsHoldCoil(t.Legs) && !(last && rt.endsInCondition(t.Legs)) {
 				// The branch stays whole, its coils in their legs: each
 				// passes its power on, so the branch passes on what its
 				// legs do. A branch of coil-only legs at the rung's end
@@ -1219,12 +1276,6 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			mode := "P"
 			if m == "OSF" {
 				mode = "N"
-			}
-			if inPlace && !calledBare && !last {
-				// Mid-rung, the edge coil passes its rung-in on, as OSR
-				// and OSF do.
-				place("( " + mode + " " + q + " )")
-				continue
 			}
 			if !last {
 				if err := fork(); err != nil {
@@ -1584,21 +1635,21 @@ func (rt *routine) series(legs [][]l5x.Term, branch, atHead bool) ([]string, *re
 	return rt.seriesOpt(legs, branch, atHead, false)
 }
 
-// seriesCoils lowers a branch whose legs hold coils (OTE, OTL, OTU, and
-// OSR/OSF as edge coils) as one `[ a ( X ) | b ]` element: a coil in a
-// leg writes the power that reached it and passes that power on, as in
-// Logix. A nested branch keeps its shape, coils and all.
+// seriesCoils lowers a branch whose legs hold coils (OTE, OTL, OTU) as
+// one `[ a ( X ) | b ]` element: a coil in a leg writes the power that
+// reached it and passes that power on, as in Logix. A nested branch keeps
+// its shape, coils and all. (A rung with an OSR or OSF never gets here:
+// split.)
 func (rt *routine) seriesCoils(legs [][]l5x.Term, atHead bool) ([]string, *refusal) {
 	return rt.seriesOpt(legs, true, atHead, true)
 }
 
-// legsHoldCoil reports whether a coil, OSR or OSF sits anywhere in legs.
+// legsHoldCoil reports whether a coil sits anywhere in legs.
 func legsHoldCoil(legs [][]l5x.Term) bool {
 	found := false
 	for _, leg := range legs {
 		walkTerms(leg, func(in *l5x.Instr) {
-			m := strings.ToUpper(in.Mnemonic)
-			if isCoil(in) || m == "OSR" || m == "OSF" {
+			if isCoil(in) {
 				found = true
 			}
 		})
@@ -1681,24 +1732,6 @@ func (rt *routine) seriesOpt(legs [][]l5x.Term, branch, atHead, coils bool) ([]s
 					return nil, err
 				}
 				parts = append(parts, c)
-			case coils && (m == "OSR" || m == "OSF"):
-				if len(in.Args) != 2 {
-					return nil, refuse(m, "%d operands", len(in.Args))
-				}
-				if atHead && len(parts) == 0 {
-					return nil, refuse(m, "a one-shot with nothing ahead of it")
-				}
-				q, err := rt.ref(in.Args[1], "")
-				if err != nil {
-					return nil, err
-				}
-				rt.markWritten(in.Args[1])
-				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
-				mode := "P"
-				if m == "OSF" {
-					mode = "N"
-				}
-				parts = append(parts, "( "+mode+" "+q+" )")
 			case isCoil(in):
 				return nil, refuse("branch", "a coil inside a branch leg with logic after it")
 			case m == "ONS":
@@ -2407,6 +2440,26 @@ func (rt *routine) legPassive(leg []l5x.Term) bool {
 		}
 	})
 	return passive
+}
+
+// endsInCondition reports whether a leg of legs, or of a branch that ends
+// one, ends in a condition: at the rung's right end it drives nothing
+// (logix/rail), and the split drops it.
+func (rt *routine) endsInCondition(legs [][]l5x.Term) bool {
+	for _, leg := range legs {
+		if len(leg) == 0 {
+			continue
+		}
+		last := leg[len(leg)-1]
+		if last.Instr == nil {
+			if rt.endsInCondition(last.Legs) {
+				return true
+			}
+		} else if rt.legPassive(leg[len(leg)-1:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // firstCoil is the index of the first coil in a leg, or -1.

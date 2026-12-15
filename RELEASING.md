@@ -342,7 +342,7 @@ and checks the right rail. Before its tag:
     export changes those `.ld` files, and some rungs kept as Logix text
     before (`split-prefix`) are now ladder. A rung that still splits
     around a timer, an Add-On Instruction call or an edge coil splits as
-    before.
+    before, and so does every rung with an OSR or OSF.
 
 After that release, remove this paragraph.
 

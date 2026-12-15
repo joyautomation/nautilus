@@ -54,10 +54,6 @@ func TestMidRungCoilImportsInPlace(t *testing.T) {
 		{"EQ(n,60)[XIC(a) [OTL(x) ,OTU(y) ] ,XIC(b) OTL(z) ,MOVE(0,n) ];", "EQ(n, 60) [ a [ ( S x ) | ( R y ) ] | b ( S z ) | { n := 0 } ]"},
 		{"XIC(a)ONS(rt_s1)MOVE(10,n)[MOVE(1,m) ,OTU(x) OTU(y) ];", "+a { n := 10 } [ { m := 1 } | ( R x ) ( R y ) ]"},
 		{"[XIC(a)ONS(rt_s1) MOVE(10,n) ,XIC(b)ONS(rt_s2) MOVE(50,n) ][MOVE(1,m) ,OTU(x) OTU(y) ];", "[ +a { n := 10 } | +b { n := 50 } ] [ { m := 1 } | ( R x ) ( R y ) ]"},
-		// OSR and OSF pass their rung-in on: an edge coil in place
-		{"XIC(a)OSR(rt_s,x)XIC(b)OTE(y);", "a ( P x ) b ( y )"},
-		{"XIC(a)OSF(ft_s,x)XIC(b)OTE(y);", "a ( N x ) b ( y )"},
-		{"XIC(a)[OSR(rt_s,x) ,XIC(b) ]OTE(y);", "a [ ( P x ) | b ] ( y )"},
 	} {
 		t.Run(c.rung, func(t *testing.T) {
 			p := identity(t, miniL5X(midrungTags, c.rung), "Main", "Main.ld")
@@ -98,6 +94,10 @@ func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
 		// a condition after the last coil drives nothing (Logix will not
 		// build it): dropped, as before
 		{"condition after the last coil", []string{"XIC(a)OTE(x)XIC(b);"}, "RUNG r0\n    a ( x )"},
+		// so a leg that ends in a condition, in a branch that ends the
+		// rung (logix/rail), at any depth
+		{"leg ends in a condition", []string{"XIC(a)[XIC(b) OTE(x) ,XIC(z) ];"}, "RUNG r0\n    a b ( x )"},
+		{"nested leg ends in a condition", []string{"XIC(a)[XIC(b) [OTE(x) ,XIC(z) ] ,OTE(y) ];"}, "RUNG r0\n    a b ( x )\n\n  RUNG r0b\n    a ( y )"},
 		// a timer in a leg: the branch cannot stay whole, and what the
 		// try at it lowered (the LIMIT the rung's header names) is undone
 		// before the split lowers it again
@@ -130,6 +130,59 @@ func TestMidRungCoilContinuationFold(t *testing.T) {
 	src := string(p.Files["Main.ld"])
 	if strings.Contains(src, "not imported") || !strings.Contains(src, "RUNG r0\n    a ( x ) t:TOF(PT := T#1500MS)\n") || !strings.Contains(src, "RUNG r1\n    t.Q ( y )") {
 		t.Errorf("want the block's rung whole and the continuation a rung of its own:\n%s", ldBody(src))
+	}
+	// Folded, the continuation's edge contact on x would put the writer's
+	// one-shot helper rung ahead of the coil on x (logix/coil-position):
+	// it stays a rung of its own.
+	p = mustImport(t, miniL5X(tags, "XIC(x)OSR(s,q);", "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)XIC(q)OTE(y);"))
+	src = string(p.Files["Main.ld"])
+	if got := strings.TrimSpace(ldBody(src)); got != "RUNG r1\n    a ( x ) t:TOF(PT := T#1500MS)\n\n  RUNG r2\n    t.Q +x ( y )" {
+		t.Errorf("want the continuation a rung of its own, got\n%s", got)
+	}
+	if _, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)}); err != nil || len(diags) > 0 {
+		t.Errorf("write-back: %v %v\n%s", err, diags, src)
+	}
+}
+
+// A rung with an OSR or OSF lowers as it did before coils passed their
+// power on: nautilus's edge coil has no storage bit of its own (the
+// writer names one, rt_r0_x), so a rung that reads the Logix storage bit
+// elsewhere would change with nothing to say so. Where the rung was kept
+// as its Logix text, it still is, and goes back as it came.
+func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
+	tags := append([]string{"s:BOOL", "s1:BOOL", "s2:BOOL"}, midrungTags...)
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		want  string
+	}{
+		{"one-shot in a leg, its storage bit read", []string{"XIC(a)[OSR(s,x) ,XIC(b) ]OTE(y);", "XIC(s)OTE(z);"},
+			"RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(s,x) ,XIC(b) ]OTE(y);'"},
+		{"two one-shots in series", []string{"XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);"},
+			"RUNG r0 (* @logix verbatim text: 'XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);'"},
+		{"one-shot mid-rung", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a b ( y )"},
+		{"falling one-shot mid-rung", []string{"XIC(a)OSF(s,x)XIC(b)OTE(y);"}, "RUNG r0\n    a ( N x )\n\n  RUNG r0b\n    a b ( y )"},
+		// coils after it split too, not kept in place
+		{"one-shot, then coils", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a b ( y )\n\n  RUNG r0c\n    a b q ( z )"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(tags, c.rungs...))
+			src := string(p.Files["Main.ld"])
+			if got := strings.TrimSpace(ldBody(src)); !strings.HasPrefix(got, c.want) {
+				t.Errorf("got\n%s\nwant\n  %s", got, c.want)
+			}
+			doc, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)})
+			if err != nil || len(diags) > 0 {
+				t.Fatalf("write-back: %v %v\n%s", err, diags, src)
+			}
+			if strings.Contains(c.want, "verbatim") {
+				for _, r := range c.rungs {
+					if !strings.Contains(string(doc), "<![CDATA["+r+"]]>") {
+						t.Errorf("written back without %s:\n%s", r, doc)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -178,5 +231,24 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 	got = string(p.Files["P.ld"])
 	if strings.Contains(got, "g:Gate(Level := L) [") || !strings.Contains(got, "split-prefix") {
 		t.Errorf("want the branch after the call split, as before:\n%s", got)
+	}
+	// A coil after the call on a tag the condition ahead of the call
+	// reads: the writer's en_ helper rung would read A ahead of the coil
+	// (logix/coil-position). The rung splits as before, here kept as its
+	// Logix text, and goes back as it came; in series or in a leg.
+	for _, rung := range []string{
+		"Gate(g,en_r_g,L)XIC(g.Pass)OTL(A)XIC(B)OTE(Y);",
+		"Gate(g,en_r_g,L)XIC(g.Pass)[XIC(B) OTE(Z) ,OTL(A) ]XIC(B)OTE(Y);",
+	} {
+		p = mustImport(t, []byte(strings.Replace(string(doc), call, rung, 1)))
+		got = string(p.Files["P.ld"])
+		if !strings.Contains(got, "@logix verbatim text: '"+rung+"'") {
+			t.Errorf("want %s kept as its Logix text:\n%s", rung, got)
+			continue
+		}
+		back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
+		if err != nil || len(diags) > 0 || !strings.Contains(string(back), "<![CDATA[XIC(A)XIC(B)OTE(en_r_g);]]>") || !strings.Contains(string(back), "<![CDATA["+rung+"]]>") {
+			t.Errorf("write-back: %v %v\n%s", err, diags, back)
+		}
 	}
 }

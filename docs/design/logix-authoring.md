@@ -938,7 +938,7 @@ alone on their rung; `CMP(a >= b)` with a plain comparison is the
 compare it means; `XIC(t.TT)` is `t.IN /t.Q` (TT is EN AND NOT DN);
 `inst.Out` reads of an Add-On Instruction's output are now legal in the
 writer, as Logix writes them. A coil mid-rung or in a branch leg (OTE,
-OTL, OTU, and OSR/OSF as an edge coil) stays where it is: it passes its
+OTL, OTU) stays where it is: it passes its
 power on, in Logix and in nautilus alike, so `XIC(A)OTE(X)XIC(B)OTE(Y)`
 is the one rung `A ( X ) B ( Y )` and a branch of output legs stays a
 branch. A block whose rung-in passes through, or a timer in a branch leg,
@@ -946,8 +946,11 @@ becomes one nautilus rung per output leg sharing the condition — the
 split the ladder grammar documents — and a rung that still splits so, or
 whose coil the Logix writer would not write where it sits (an edge coil
 among the rung's trailing coils, a coil ahead of an Add-On Instruction
-call, a coil on a tag an edge contact or a block's binding names), has
-every output leg split off as before. Those rungs run one after the other, where Logix ran each
+call, a coil on a tag an edge contact, a block's binding or the condition
+ahead of an Add-On Instruction call names, a branch leg at the rung's end
+that ends in a condition), has every output leg split off as before. So
+does a rung with an OSR or OSF: nautilus's edge coil has no storage bit of
+its own, and a rung that reads the Logix one elsewhere would change. Those rungs run one after the other, where Logix ran each
 instruction once, in text order: each rung evaluates the shared condition
 again, and a branch's condition legs come back folded into the rung after
 its output legs. So the split is made only when that is provably the same
@@ -1086,8 +1089,7 @@ or counter inside a leg (it passes its rung-in on) is hoisted onto its own
 rung; parallel boxes stay a branch of boxes; a one-shot of a compound
 condition driving one OTE is the `( P x )` coil, driving anything else
 gets a pulse tag of its own (`cond ( P os_r7_1 )`, then `os_r7_1 rest`);
-`OSR`/`OSF` mid-rung are `( P q )` / `( N q )` output legs (both now
-kept in place where the rung does not split, as coils are); conditions
+`OSR`/`OSF` mid-rung are `( P q )` / `( N q )` output legs; conditions
 left dangling after the last output (which drive nothing in Logix either)
 are dropped. Every refusal now carries its reason into the file and the
 report.
