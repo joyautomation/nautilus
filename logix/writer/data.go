@@ -334,6 +334,13 @@ func (c *rungCtx) storeConversion(a ld.Assignment) (ld.Expr, bool) {
 	at := w.typeOf(arg)
 	switch {
 	case from == "REAL" && at == "REAL" && (to == "SINT" || to == "INT" || to == "DINT"):
+		if inner, ok := call.Args[0].(*ld.Call); ok {
+			if _, conv := intToRealOperand(inner); conv {
+				// REAL_TO_DINT(DINT_TO_REAL(a)) rounds a to 32 bits; a move
+				// of a does not.
+				return nil, false
+			}
+		}
 		return call.Args[0], true
 	case isConvInt(from) && isConvInt(to) && from != "TIME" && to != "TIME" &&
 		convWidth[from] > convWidth[to] && (at == from || at == anyInt):

@@ -595,18 +595,40 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 	if e.Neg {
 		fn = compareComplement[fn]
 	}
+	// DINT_TO_REAL(x) beside a REAL is x: Logix converts the integer side of
+	// a compare itself, to REAL, as the conversion does. Beside anything
+	// else it is not x (a compare of two integers is exact on Logix, the
+	// conversion rounds to 32 bits), so there the export is refused.
+	inner := make([]ld.Expr, len(args))
+	for i, a := range args {
+		if x, err := ld.ParseExpr(strings.TrimSpace(a)); err == nil {
+			if call, ok := x.(*ld.Call); ok {
+				if in, ok := intToRealOperand(call); ok {
+					inner[i] = in
+				}
+			}
+		}
+	}
+	for i := range args {
+		if inner[i] == nil {
+			continue
+		}
+		other := strings.TrimSpace(args[1-i])
+		if inner[1-i] == nil {
+			w := &stWriter{lw: c.lw}
+			if o := parseSTExpr(other); o != nil && isRealType(w.typeOf(o)) {
+				continue
+			}
+		}
+		c.lw.diag(ruleConversion, c.r.Line, c.r.Name, "%s(%s): %s is converted to REAL, but the other side is not a REAL, and Logix compares integers exactly where the conversion rounds to 32 bits; compute the conversion into a REAL tag first", e.Fn, e.Args, strings.TrimSpace(args[i]))
+		return "", false
+	}
 	var ops []string
 	for i, a := range args {
 		a = strings.TrimSpace(a)
-		// DINT_TO_REAL(x) beside a REAL is x: Logix converts the integer
-		// side of a compare itself, to REAL, as the conversion does.
-		if x, err := ld.ParseExpr(a); err == nil {
-			if call, ok := x.(*ld.Call); ok {
-				if inner, ok := intToRealOperand(call); ok {
-					a = inner.IEC()
-					args[i] = a
-				}
-			}
+		if inner[i] != nil {
+			a = inner[i].IEC()
+			args[i] = a
 		}
 		if !numRe.MatchString(a) && !typedNumRe.MatchString(a) && !isRef(a) {
 			// An expression operand: the whole compare is a CMP.

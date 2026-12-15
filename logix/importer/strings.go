@@ -50,7 +50,7 @@ type stRewrite struct {
 // the lexer refuses it changes nothing: `naut check` reports that text.
 func (im *importer) rewriteST(sc *scope, text string) (string, *stRewrite) {
 	rw := &stRewrite{im: im, sc: sc, used: map[string]bool{}}
-	for _, pass := range []func(string) string{rw.lenPass, rw.procPass, rw.realPass} {
+	for _, pass := range []func(string) string{rw.lenPass, rw.procPass, rw.realPass, rw.cmpPass} {
 		text = pass(text)
 	}
 	return text, rw

@@ -97,8 +97,8 @@ func pairShape(a, b ld.Element) (ops [3]string, ok bool) {
 	if len(x) != 2 || len(y) != 2 {
 		return ops, false
 	}
-	t, lo, hi := strings.TrimSpace(x[0]), strings.TrimSpace(x[1]), strings.TrimSpace(y[1])
-	if t != strings.TrimSpace(y[0]) {
+	t, lo, hi := unconv(x[0]), unconv(x[1]), unconv(y[1])
+	if t != unconv(y[0]) {
 		return ops, false
 	}
 	l, ok1 := litNumber(lo)
@@ -147,7 +147,7 @@ func branchShape(e ld.Element) (ops [3]string, ok bool) {
 				return ops, false
 			}
 			for k, idx := range [2]int{w.a, w.b} {
-				a := strings.TrimSpace(args[k])
+				a := unconv(args[k])
 				if set[idx] {
 					if ops[idx] != a {
 						return ops, false
@@ -195,4 +195,19 @@ func (c *rungCtx) limitOperands(ops [3]string, at ld.Element) (string, bool) {
 		out[i] = o
 	}
 	return "LIMIT(" + out[0] + "," + out[1] + "," + out[2] + ")", true
+}
+
+// unconv reads an operand of an imported LIMIT's compares as the operand
+// the header names: DINT_TO_REAL(x), which the import writes beside a REAL
+// (logix/importer/realcmp.go), is x.
+func unconv(s string) string {
+	s = strings.TrimSpace(s)
+	if x, err := ld.ParseExpr(s); err == nil {
+		if call, ok := x.(*ld.Call); ok {
+			if inner, ok := intToRealOperand(call); ok {
+				return inner.IEC()
+			}
+		}
+	}
+	return s
 }

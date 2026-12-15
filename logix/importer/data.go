@@ -579,8 +579,26 @@ func (rt *routine) cmpInstr(in *l5x.Instr) (string, *refusal) {
 	}
 	// Logix compares in REAL once a side is real: a DINT operand converts
 	// (and rounds to 32 bits), so the import writes that conversion.
-	for _, o := range exprOperands(e) {
-		if rt.realOperandIs(o) {
+	_, lRef := b.L.(*ld.Ref)
+	_, lLit := b.L.(*ld.Lit)
+	_, rRef := b.R.(*ld.Ref)
+	_, rLit := b.R.(*ld.Lit)
+	if (lRef || lLit) && (rRef || rLit) {
+		// Two bare operands: the shared rule (realcmp.go).
+		l, bad := rt.iecExpr(b.L)
+		if bad != nil {
+			return "", bad
+		}
+		r, bad := rt.iecExpr(b.R)
+		if bad != nil {
+			return "", bad
+		}
+		ls, rs := b.L.IEC(), b.R.IEC()
+		return fmt.Sprintf("%s(%s, %s)", fn, rt.compareOperand(ls, l.IEC(), rs), rt.compareOperand(rs, r.IEC(), ls)), nil
+	}
+	exprOps := exprOperands(e)
+	for _, o := range exprOps {
+		if rt.realOperandIs(o) && !rt.inexactRealLiteral(exprOps) {
 			rt.realExpr = true
 		}
 	}
@@ -701,7 +719,10 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 				return nil, err
 			}
 			rt.limits = append(rt.limits, [4]string{"pair", cl, t, ch})
-			return []string{"GE(" + t + ", " + cl + ")", "LE(" + t + ", " + ch + ")"}, nil
+			// The header names the LIMIT by its operands as spelled; the
+			// compares carry the REAL conversions (realcmp.go).
+			cv := rt.compareOperands([]string{lo, test, hi}, []string{cl, t, ch})
+			return []string{"GE(" + cv[1] + ", " + cv[0] + ")", "LE(" + cv[1] + ", " + cv[2] + ")"}, nil
 		}
 	}
 	l, err := rt.exprOperand(lo)
@@ -719,5 +740,7 @@ func (rt *routine) limitInstr(in *l5x.Instr) ([]string, *refusal) {
 		return nil, err
 	}
 	rt.limits = append(rt.limits, [4]string{"branch", l, t, h})
+	cv := rt.compareOperands([]string{lo, test, hi}, []string{l, t, h})
+	l, t, h = cv[0], cv[1], cv[2]
 	return []string{fmt.Sprintf("[ LE(%[1]s, %[3]s) GE(%[2]s, %[1]s) LE(%[2]s, %[3]s) | GT(%[1]s, %[3]s) GE(%[2]s, %[1]s) | GT(%[1]s, %[3]s) LE(%[2]s, %[3]s) ]", l, t, h)}, nil
 }
