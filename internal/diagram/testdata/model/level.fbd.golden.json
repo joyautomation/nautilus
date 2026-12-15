@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "file": "level.fbd",
+  "lang": "fbd",
+  "model": {
+    "edges": [
+      {
+        "arg": {
+          "col": 14,
+          "endCol": 21,
+          "endLine": 8,
+          "line": 8,
+          "text": "LevelIn"
+        },
+        "from": "v:LevelIn",
+        "to": "b:c.High",
+        "toPin": "IN1"
+      },
+      {
+        "arg": {
+          "col": 23,
+          "endCol": 27,
+          "endLine": 8,
+          "line": 8,
+          "text": "80.0"
+        },
+        "from": "k:c.High.1",
+        "to": "b:c.High",
+        "toPin": "IN2"
+      },
+      {
+        "arg": {
+          "col": 11,
+          "endCol": 28,
+          "endLine": 8,
+          "line": 8,
+          "text": "GT(LevelIn, 80.0)"
+        },
+        "from": "b:c.High",
+        "fromPin": "OUT",
+        "to": "c:High"
+      },
+      {
+        "arg": {
+          "col": 12,
+          "endCol": 16,
+          "endLine": 9,
+          "line": 9,
+          "text": "High"
+        },
+        "from": "v:High",
+        "to": "c:Alarm"
+      }
+    ],
+    "name": "Level",
+    "nodes": [
+      {
+        "exec": 1,
+        "id": "c:High",
+        "kind": "coil",
+        "label": "High",
+        "layer": 2,
+        "line": 8
+      },
+      {
+        "exec": 2,
+        "id": "c:Alarm",
+        "kind": "coil",
+        "label": "Alarm",
+        "layer": 2,
+        "line": 9
+      },
+      {
+        "id": "b:c.High",
+        "inputs": [
+          "IN1",
+          "IN2"
+        ],
+        "kind": "block",
+        "label": "GT",
+        "layer": 1,
+        "line": 8,
+        "outputs": [
+          "OUT"
+        ]
+      },
+      {
+        "id": "v:LevelIn",
+        "kind": "input",
+        "label": "LevelIn",
+        "layer": 0,
+        "line": 8
+      },
+      {
+        "id": "k:c.High.1",
+        "kind": "input",
+        "label": "80.0",
+        "layer": 0,
+        "line": 8,
+        "src": {
+          "col": 23,
+          "endCol": 27,
+          "endLine": 8,
+          "line": 8,
+          "text": "80.0"
+        }
+      },
+      {
+        "id": "v:High",
+        "kind": "input",
+        "label": "High",
+        "layer": 1
+      }
+    ],
+    "vars": [
+      {
+        "line": 3,
+        "name": "LevelIn",
+        "section": "VAR_EXTERNAL",
+        "type": "REAL"
+      },
+      {
+        "line": 4,
+        "name": "High",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 5,
+        "name": "Alarm",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      }
+    ]
+  }
+}

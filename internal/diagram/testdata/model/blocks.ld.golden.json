@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "file": "blocks.ld",
+  "lang": "ld",
+  "model": {
+    "blocks": [
+      {
+        "endLine": 8,
+        "line": 1,
+        "name": "Latch",
+        "pins": [
+          {
+            "dir": "in",
+            "name": "Set",
+            "type": "BOOL"
+          },
+          {
+            "dir": "in",
+            "name": "Rst",
+            "type": "BOOL"
+          },
+          {
+            "dir": "out",
+            "name": "Q",
+            "type": "BOOL"
+          }
+        ]
+      },
+      {
+        "endLine": 17,
+        "line": 10,
+        "name": "Pulse",
+        "pins": [
+          {
+            "dir": "in",
+            "name": "In",
+            "type": "BOOL"
+          },
+          {
+            "dir": "out",
+            "name": "Out",
+            "type": "BOOL"
+          }
+        ]
+      }
+    ],
+    "name": "",
+    "rungs": [
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "Q"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "branch",
+            "legs": [
+              [
+                {
+                  "kind": "contact",
+                  "ref": "Set"
+                }
+              ],
+              [
+                {
+                  "kind": "contact",
+                  "ref": "Q"
+                }
+              ]
+            ]
+          },
+          {
+            "kind": "contact",
+            "neg": true,
+            "ref": "Rst"
+          }
+        ],
+        "endLine": 6,
+        "key": "Latch/hold",
+        "line": 5,
+        "name": "hold",
+        "pou": "Latch"
+      },
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "Out"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "contact",
+            "ref": "In"
+          }
+        ],
+        "endLine": 15,
+        "key": "Pulse/#1",
+        "line": 14,
+        "name": "rung14",
+        "pou": "Pulse"
+      }
+    ],
+    "vars": [
+      {
+        "line": 2,
+        "name": "Set",
+        "pou": "Latch",
+        "section": "VAR_INPUT",
+        "type": "BOOL"
+      },
+      {
+        "line": 2,
+        "name": "Rst",
+        "pou": "Latch",
+        "section": "VAR_INPUT",
+        "type": "BOOL"
+      },
+      {
+        "line": 3,
+        "name": "Q",
+        "pou": "Latch",
+        "section": "VAR_OUTPUT",
+        "type": "BOOL"
+      },
+      {
+        "line": 11,
+        "name": "In",
+        "pou": "Pulse",
+        "section": "VAR_INPUT",
+        "type": "BOOL"
+      },
+      {
+        "line": 12,
+        "name": "Out",
+        "pou": "Pulse",
+        "section": "VAR_OUTPUT",
+        "type": "BOOL"
+      }
+    ]
+  }
+}

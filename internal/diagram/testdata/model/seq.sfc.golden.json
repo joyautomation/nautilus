@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "file": "seq.sfc",
+  "lang": "sfc",
+  "model": {
+    "name": "Seq",
+    "steps": [
+      {
+        "actions": [
+          {
+            "line": 8,
+            "qualifier": "R",
+            "target": "Lamp"
+          }
+        ],
+        "endLine": 9,
+        "id": "st:Idle",
+        "initial": true,
+        "line": 7,
+        "name": "Idle"
+      },
+      {
+        "actions": [
+          {
+            "line": 12,
+            "qualifier": "S",
+            "target": "Lamp"
+          }
+        ],
+        "endLine": 13,
+        "id": "st:Run",
+        "initial": false,
+        "line": 11,
+        "name": "Run"
+      }
+    ],
+    "trans": [
+      {
+        "cond": "Go",
+        "endLine": 16,
+        "from": [
+          "Idle"
+        ],
+        "id": "tr:start",
+        "kind": "normal",
+        "line": 15,
+        "name": "start",
+        "to": [
+          "Run"
+        ]
+      },
+      {
+        "cond": "NOT Go",
+        "endLine": 18,
+        "from": [
+          "Run"
+        ],
+        "id": "tr:stop",
+        "kind": "normal",
+        "line": 17,
+        "name": "stop",
+        "to": [
+          "Idle"
+        ]
+      }
+    ],
+    "vars": [
+      {
+        "line": 3,
+        "name": "Go",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 4,
+        "name": "Lamp",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      }
+    ]
+  }
+}

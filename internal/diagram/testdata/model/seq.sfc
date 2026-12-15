@@ -1,0 +1,20 @@
+PROGRAM Seq
+VAR_EXTERNAL
+    Go   : BOOL;
+    Lamp : BOOL;
+END_VAR
+SFC
+  INITIAL_STEP Idle:
+    R  Lamp;
+  END_STEP
+
+  STEP Run:
+    S  Lamp;
+  END_STEP
+
+  TRANSITION start FROM Idle TO Run := Go;
+  END_TRANSITION
+  TRANSITION stop FROM Run TO Idle := NOT Go;
+  END_TRANSITION
+END_SFC
+END_PROGRAM

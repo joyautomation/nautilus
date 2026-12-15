@@ -154,6 +154,9 @@ Usage:
                           (on the box; naut notes help).
   naut fbd graph <f>  Emit a .fbd file's diagram render model as JSON
                           (used by the VS Code FBD preview).
+  naut diagram model <f>
+                          The LD/FBD/SFC model of a unit as one JSON object
+                          (for other tools; "naut diagram help").
   naut sfc check <f>  Parse a .sfc file and run its structural checks
                           (early — see "naut sfc" for details).
   naut report         A problem report to send us: naut check, refusal
@@ -300,6 +303,8 @@ func main() {
 		os.Exit(runLD(os.Args[2:]))
 	case "sfc":
 		os.Exit(runSFC(os.Args[2:]))
+	case "diagram":
+		os.Exit(runDiagram(os.Args[2:]))
 	case "report":
 		os.Exit(runReport(os.Args[2:]))
 	case "version", "--version", "-v":
