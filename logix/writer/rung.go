@@ -363,6 +363,14 @@ func join(parts []string, top bool) string {
 }
 
 func (c *rungCtx) coils(coils []ld.Element) string {
+	if instr, edge, storage, ok := carriedOneShot(coils, c.r.Comment); ok {
+		q, ok1 := c.ref(edge.Ref)
+		st, ok2 := c.ref(storage.Ref)
+		if !ok1 || !ok2 {
+			return ""
+		}
+		return instr + "(" + st + "," + q + ")"
+	}
 	var out []string
 	var ends bool // a ( RETURN ): TND, written last so no output leg after it is cut off
 	for _, e := range coils {

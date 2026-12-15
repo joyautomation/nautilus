@@ -214,7 +214,7 @@ func ByLine(fs []Found) map[int]Found {
 // COPRANGE 0 4, MSG.Flags, SIZE arr, and a rung kept as Logix text,
 // `@logix verbatim …`, which lang/ld reads), which are read elsewhere.
 // Anything else after @logix is this pragma, and must parse.
-var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true, "VERBATIM": true, "LIMIT": true}
+var olderMarkers = map[string]bool{"STRING": true, "COP": true, "CPS": true, "COPRANGE": true, "CPSRANGE": true, "SIZE": true, "MSG.FLAGS": true, "VERBATIM": true, "LIMIT": true, "OSR": true, "OSF": true}
 
 func isAttrPragma(body string) bool {
 	first := body

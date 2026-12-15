@@ -84,13 +84,13 @@ func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
 		{"timer passes on", []string{"XIC(a)OTE(x)TON(t,?,?)XIC(b)OTE(y);"},
 			"RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a t:TON(PT := T#1500MS)\n\n  RUNG r0c\n    a b ( y )"},
 		// an edge coil among the rung's trailing coils (logix/coil-edge)
-		{"edge then coil", []string{"XIC(a)OSR(rt_s,x)OTE(y);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( y )"},
-		{"coil then edge", []string{"XIC(a)OTE(x)OSR(rt_s,y);"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P y )"},
+		{"edge then coil", []string{"XIC(a)OSR(s,x)OTE(y);"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
+		{"coil then edge", []string{"XIC(a)OTE(x)OSR(s,y);"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b (* @logix OSR s *)\n    a ( P y ) ( s )"},
 		// an edge contact on the coil's tag: the writer's one-shot helper
 		// rung would read x ahead of the coil
-		{"edge contact on its tag", []string{"XIC(x)OSR(s,q);", "XIC(a)OTE(x)XIC(q)OTE(y);"}, "RUNG r1\n    a ( x )\n\n  RUNG r1b\n    a +x ( y )"},
+		{"edge contact on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)OTE(x)XIC(rt_r1_x_Q)OTE(y);"}, "RUNG r1\n    a ( x )\n\n  RUNG r1b\n    a +x ( y )"},
 		// so on a branch of output legs that ends the rung
-		{"edge contact, then legs on its tag", []string{"XIC(x)OSR(s,q);", "XIC(a)XIC(q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];"}, "RUNG r1\n    a +x b ( x )\n\n  RUNG r1b\n    a +x f ( y )"},
+		{"edge contact, then legs on its tag", []string{"XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(a)XIC(rt_r1_x_Q)[XIC(b) OTE(x) ,XIC(f) OTE(y) ];"}, "RUNG r1\n    a +x b ( x )\n\n  RUNG r1b\n    a +x f ( y )"},
 		// a condition after the last coil drives nothing (Logix will not
 		// build it): dropped, as before
 		{"condition after the last coil", []string{"XIC(a)OTE(x)XIC(b);"}, "RUNG r0\n    a ( x )"},
@@ -105,7 +105,7 @@ func TestMidRungCoilSplitsWhereItMust(t *testing.T) {
 			"RUNG r0 (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a GE(m, 1) LE(m, 10) ( x )\n\n  RUNG r0b (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a b t:TON(PT := T#1500MS)\n\n  RUNG r0c (* @logix LIMIT 7cffcdea 7cffcdea *)\n    a [ GE(m, 1) LE(m, 10) | b ] ( y )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := mustImport(t, miniL5X(midrungTags, c.rungs...))
+			p := mustImport(t, miniL5X(append([]string{"s:BOOL"}, midrungTags...), c.rungs...))
 			src := string(p.Files["Main.ld"])
 			if got := strings.TrimSpace(ldBody(src)); got != c.want {
 				t.Errorf("got\n%s\nwant\n  %s", got, c.want)
@@ -134,7 +134,7 @@ func TestMidRungCoilContinuationFold(t *testing.T) {
 	// Folded, the continuation's edge contact on x would put the writer's
 	// one-shot helper rung ahead of the coil on x (logix/coil-position):
 	// it stays a rung of its own.
-	p = mustImport(t, miniL5X(tags, "XIC(x)OSR(s,q);", "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)XIC(q)OTE(y);"))
+	p = mustImport(t, miniL5X(tags, "XIC(x)OSR(rt_r2_x,rt_r2_x_Q);", "XIC(a)OTE(x)TOF(t,?,?);", "XIC(t.DN)XIC(rt_r2_x_Q)OTE(y);"))
 	src = string(p.Files["Main.ld"])
 	if got := strings.TrimSpace(ldBody(src)); got != "RUNG r1\n    a ( x ) t:TOF(PT := T#1500MS)\n\n  RUNG r2\n    t.Q +x ( y )" {
 		t.Errorf("want the continuation a rung of its own, got\n%s", got)
@@ -145,9 +145,9 @@ func TestMidRungCoilContinuationFold(t *testing.T) {
 }
 
 // A rung with an OSR or OSF lowers as it did before coils passed their
-// power on: nautilus's edge coil has no storage bit of its own (the
-// writer names one, rt_r0_x), so a rung that reads the Logix storage bit
-// elsewhere would change with nothing to say so. Where the rung was kept
+// power on, the one-shot's output leg a rung of its own: its storage bit
+// is the coil after the edge coil, ( P x ) ( s ), which the header names
+// so the writer gives the pair back as OSR(s,x). Where the rung was kept
 // as its Logix text, it still is, and goes back as it came.
 func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 	tags := append([]string{"s:BOOL", "s1:BOOL", "s2:BOOL"}, midrungTags...)
@@ -160,10 +160,10 @@ func TestMidRungEdgeCoilLowersAsBefore(t *testing.T) {
 			"RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(s,x) ,XIC(b) ]OTE(y);'"},
 		{"two one-shots in series", []string{"XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);"},
 			"RUNG r0 (* @logix verbatim text: 'XIC(a)OSR(s1,x)XIC(b)OSR(s2,x)XIC(q)OTE(y);'"},
-		{"one-shot mid-rung", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a b ( y )"},
-		{"falling one-shot mid-rung", []string{"XIC(a)OSF(s,x)XIC(b)OTE(y);"}, "RUNG r0\n    a ( N x )\n\n  RUNG r0b\n    a b ( y )"},
+		{"one-shot mid-rung", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a b ( y )"},
+		{"falling one-shot mid-rung", []string{"XIC(a)OSF(s,x)XIC(b)OTE(y);"}, "RUNG r0 (* @logix OSF s *)\n    a ( N x ) ( s )\n\n  RUNG r0b\n    a b ( y )"},
 		// coils after it split too, not kept in place
-		{"one-shot, then coils", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a b ( y )\n\n  RUNG r0c\n    a b q ( z )"},
+		{"one-shot, then coils", []string{"XIC(a)OSR(s,x)XIC(b)OTE(y)XIC(q)OTE(z);"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a b ( y )\n\n  RUNG r0c\n    a b q ( z )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := mustImport(t, miniL5X(tags, c.rungs...))

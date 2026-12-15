@@ -18,7 +18,7 @@ import (
 // reads. Otherwise the rung is refused, never run twice: kept as its
 // Logix text where it can be (#1868), else a comment.
 func TestSplitPrefixEvaluatedAgainRefused(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500", "c:COUNTER=5"}
+	tags := []string{"a:BOOL", "b:BOOL", "f:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "q:BOOL", "s1:BOOL", "n:DINT", "m:DINT", "w:DINT", "t:TIMER=1500", "c:COUNTER=5"}
 	for rung, want := range map[string]string{
 		// a later coil of a run in series writes what the prefix reads
 		// (x=0: Logix runs the MOVE, the rung after OTL(x) would not)

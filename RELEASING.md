@@ -355,6 +355,16 @@ and checks the right rail. Before its tag:
     before (`split-prefix`) are now ladder. A rung that still splits
     around a timer, an Add-On Instruction call or an edge coil splits as
     before, and so does every rung with an OSR or OSF.
+  - **`naut logix import` keeps an OSR or OSF's storage and output bits**
+    (#PR). `XIC(Go)OSR(Store,Pulse)` used to fold into an edge contact
+    `+Go` on the rungs that read `Pulse`, both tags dropped and a
+    generated `rt_…` bit written back in their place. It is now the rung
+    `Go ( P Pulse ) ( Store )` (OSF: `( N Pulse )`), the header naming
+    the storage bit (`@logix OSR Store`), and it writes back as the same
+    OSR. Re-importing an export changes those `.ld` files and their
+    tags. Only the helper rung the writer names itself (`rt_…`, `…_Q`)
+    still folds. A one-shot whose storage bit another instruction writes
+    keeps its Logix text.
 
 After that release, remove this paragraph.
 
