@@ -267,7 +267,7 @@ message:
 | `logix/name` | at most 40 characters, no consecutive or trailing underscores; a generated storage bit (`rt_<rung>_<tag>`) is never shared by two instructions |
 | `logix/fn` | function contacts are the compares |
 | `logix/operand` | a compare operand is a reference, a literal, or an expression `CMP` can spell |
-| `logix/coil-edge` | an edge coil at the rung's right end is its rung's only coil |
+| `logix/coil-edge` | an edge coil at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition, but not with `( RETURN )` and not with a second coil there on its own tag; an edge coil with no condition ahead of it is refused beside other coils |
 | `logix/coil-position` | a coil mid-rung or in a branch leg is not ahead of an Add-On Instruction call, nor on a tag a helper rung names (an edge contact's one-shot, a counter reset, an output copy), which runs before or after the rung |
 | `logix/rail` | a rung, and every leg of a branch at its right end, ends in a coil, a block or an assignment: Logix builds no rung with a contact or a compare at the right rail |
 | `logix/member` | member access only into timers, counters, user blocks and STRUCTs |

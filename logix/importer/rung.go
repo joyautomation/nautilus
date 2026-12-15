@@ -845,6 +845,89 @@ func (rt *routine) split(terms []l5x.Term, prefix []string) ([][]string, *refusa
 	return out, err
 }
 
+// writerEdge reports whether an OSR/OSF is the writer's own edge coil: a
+// storage bit named as the writer names it for the output bit, that
+// nothing else names, not even a contact. It comes back as the edge coil,
+// and the writer names the bit again.
+func (rt *routine) writerEdge(in *l5x.Instr) bool {
+	return len(in.Args) == 2 && pragma.EdgeStorage(in.Mnemonic, in.Args[0], in.Args[1]) &&
+		rt.refs[strings.ToLower(in.Args[0])] == 1 && rt.namedElsewhere(in, 0, nil, nil) == ""
+}
+
+// edgeOutputLegs reads the output branch the Logix writer gives a rung
+// whose trailing coils include an edge coil, [OSR(st,x) ,OTE(y) ]: every
+// leg one OTE/OTL/OTU or the writer's own OSR/OSF, at least one of the
+// latter, no tag written twice. It comes back as the rung's trailing
+// coils, ( P x ) ( y ), in leg order. ok is false, and nothing is noted,
+// for any other branch: a one-shot whose storage bit a person named (or
+// anything else names) is carried as its own rung, as before.
+func (rt *routine) edgeOutputLegs(legs [][]l5x.Term, ahead bool) (coils []string, ok bool) {
+	if !ahead {
+		// nothing ahead of the branch: the one-shot has no condition (the
+		// writer refuses it, and a lone one keeps its Logix text)
+		return nil, false
+	}
+	var ins []*l5x.Instr
+	edge := false
+	var seen []string
+	for _, leg := range legs {
+		if len(leg) != 1 || leg[0].Instr == nil {
+			return nil, false
+		}
+		in := leg[0].Instr
+		var ref string
+		switch strings.ToUpper(in.Mnemonic) {
+		case "OTE", "OTL", "OTU":
+			if len(in.Args) != 1 {
+				return nil, false
+			}
+			ref = in.Args[0]
+		case "OSR", "OSF":
+			if !rt.writerEdge(in) {
+				return nil, false
+			}
+			ref = in.Args[1]
+			edge = true
+		default:
+			return nil, false
+		}
+		// a tag written twice, under another spelling or an alias, stays
+		// split as on main
+		for _, o := range seen {
+			if pragma.SameElement(o, ref) || slices.Contains(rt.aliasNames(baseOf(o)), strings.ToLower(baseOf(ref))) {
+				return nil, false
+			}
+		}
+		seen = append(seen, ref)
+		ins = append(ins, in)
+	}
+	if !edge {
+		return nil, false
+	}
+	for _, in := range ins {
+		if m := strings.ToUpper(in.Mnemonic); m == "OSR" || m == "OSF" {
+			q, err := rt.ref(in.Args[1], "")
+			if err != nil {
+				return nil, false
+			}
+			rt.markWritten(in.Args[1])
+			rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
+			mode := "P"
+			if m == "OSF" {
+				mode = "N"
+			}
+			coils = append(coils, "( "+mode+" "+q+" )")
+			continue
+		}
+		c, err := rt.coil(in)
+		if err != nil {
+			return nil, false
+		}
+		coils = append(coils, c)
+	}
+	return coils, true
+}
+
 // holdsEdgeCoil reports whether an OSR or OSF sits anywhere in terms.
 func holdsEdgeCoil(terms []l5x.Term) bool {
 	found := false
@@ -1063,6 +1146,12 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		last := i == len(terms)-1
 		cur = termInstrs(terms[i : i+1])
 		if t.Instr == nil {
+			if last {
+				if s, ok := rt.edgeOutputLegs(t.Legs, len(parts) > 0); ok {
+					emit(append(append([]string(nil), parts...), s...))
+					return out, nil
+				}
+			}
 			kind := rt.branchKind(t)
 			if inPlace && !calledBare && !(kind == "coils" && last) && legsHoldCoil(t.Legs) && !(last && rt.endsInCondition(t.Legs)) {
 				// The branch stays whole, its coils in their legs: each
@@ -1308,7 +1397,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			// it for X, that nothing else names, not even a contact. It
 			// comes back as the edge coil; the writer names the bit again.
 			var coils []string
-			if pragma.EdgeStorage(m, in.Args[0], in.Args[1]) && rt.refs[strings.ToLower(in.Args[0])] == 1 && rt.namedElsewhere(in, 0, nil, nil) == "" {
+			if rt.writerEdge(in) {
 				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
 			} else {
 				if why := rt.storageShared(in); why != "" {

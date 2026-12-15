@@ -201,3 +201,30 @@ END_PROGRAM
 		t.Errorf("the block's SSV is missing from\n%s", doc)
 	}
 }
+
+// A coil ahead of an Add-On Instruction call whose power leaves on its
+// EnableOut is refused when the call also takes the rung's power on a
+// pin of its own (it is not a bare call): the condition so far, coil
+// included, would move onto the helper rung that sets the pin, a shape no
+// controller has been measured on. A bare call (no free BOOL input) sets
+// no helper, and the coil stays in place.
+func TestCoilAheadOfAnEnableOutCallWithAPowerPin(t *testing.T) {
+	lib := func(inputs string) string {
+		return "FUNCTION_BLOCK Blk\nVAR_INPUT " + inputs + " END_VAR\nVAR_OUTPUT\n  (* @logix enable-out: true *)\n  ENO : BOOL;\n  Q : BOOL;\nEND_VAR\nLD\n  RUNG p ( ENO )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	}
+	prog := "PROGRAM Main\nVAR_EXTERNAL go : BOOL; bad : BOOL; END_VAR\nVAR b : Blk; END_VAR\nLD\n  RUNG r0 go ( bad ) b:Blk()\nEND_LD\nEND_PROGRAM\n"
+	_, diags, err := Write(prog, Options{Controller: "C", Libs: []string{lib("Go : BOOL;")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range diags {
+		found = found || d.Rule == ruleCoilPosition && strings.Contains(d.Message, "ahead of the Add-On Instruction call b:Blk")
+	}
+	if !found {
+		t.Errorf("want the coil-position refusal for a call with a power pin, got %v", diags)
+	}
+	if _, diags, err = Write(prog, Options{Controller: "C", Libs: []string{lib("")}}); err != nil || len(diags) > 0 {
+		t.Errorf("a bare call, coil ahead: %v %v", diags, err)
+	}
+}

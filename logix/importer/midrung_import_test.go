@@ -256,3 +256,76 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 		}
 	}
 }
+
+// An edge coil among several trailing coils is the output branch the
+// writer gives it, [OSR(st,x) ,OTE(y) ] (measured on a controller,
+// lang/ld/testdata/midrung_echo.json e_*): with a storage bit named as the
+// writer names it, the branch is ONE rung, ( P x ) ( y ), and writes back
+// as it came. A storage bit a person named, or one anything else names,
+// carries as its own rung, as before; a tag written twice does not fold.
+func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
+	tags := append([]string{"rt_r0_x:BOOL", "ft_r0_f:BOOL", "rt_r0_z:BOOL", "rt_r0_words_i:BOOL", "s:BOOL", "i:DINT", "words:DINT[4]"}, midrungTags...)
+	for _, c := range []struct{ rung, want string }{
+		{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "a ( P x ) ( y )"},
+		{"XIC(a)[OTE(y) ,OSR(rt_r0_x,x) ];", "a ( y ) ( P x )"},
+		{"XIC(a)[OTE(y) ,OSF(ft_r0_f,f) ,OTL(q) ];", "a ( y ) ( N f ) ( S q )"},
+		{"XIC(a)[OSR(rt_r0_x,x) ,OTU(y) ,OSF(ft_r0_f,f) ];", "a ( P x ) ( R y ) ( N f )"},
+		{"XIC(a)[OSR(rt_r0_x,x) ,OSR(rt_r0_z,z) ];", "a ( P x ) ( P z )"},
+		{"XIC(a)XIC(b)[OTE(y) ,OSR(rt_r0_x,x) ,OTE(q) ];", "a b ( y ) ( P x ) ( q )"},
+	} {
+		t.Run(c.rung, func(t *testing.T) {
+			p := identity(t, miniL5X(tags, c.rung), "Main", "Main.ld")
+			if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); got != "RUNG r0\n    "+c.want {
+				t.Errorf("got\n%s\nwant\n  RUNG r0\n    %s", got, c.want)
+			}
+			// the edge coil's tag is written by the logic: an output
+			if yml := string(p.Files["tags/logix.yaml"]); strings.Contains(c.want, "( P x )") && !strings.Contains(yml, "name: x, role: output") {
+				t.Errorf("x is not an output:\n%s", yml)
+			}
+		})
+	}
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		want  string
+	}{
+		{"a person's storage bit", []string{"XIC(a)[OSR(s,x) ,OTE(y) ];"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
+		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
+		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P x )"},
+		{"the output bit written again in another case", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(X) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
+		{"an element under a variable index beside its array", []string{"XIC(a)[OSR(rt_r0_words_i,words[i]) ,OTE(words[1]) ];"}, "RUNG r0\n    a ( P words[i] )\n\n  RUNG r0b\n    a ( words[1] )"},
+		{"nothing ahead of the branch", []string{"[OSR(rt_r0_x,x) ,OTE(y) ];"}, "RUNG r0 (* @logix verbatim text: '[OSR(rt_r0_x,x) ,OTE(y) ];'"},
+		{"a leg with two coils", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) OTE(z) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( y ) ( z )"},
+		{"conditions after the branch", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);"}, "RUNG r0 (* @logix verbatim text: 'XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ]XIC(b)OTE(z);'"},
+		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix OSR rt_r0_x *)\n    a ( P x ) ( rt_r0_x )"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(tags, c.rungs...))
+			if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); !strings.HasPrefix(got, c.want) {
+				t.Errorf("got\n%s\nwant prefix\n  %s", got, c.want)
+			}
+		})
+	}
+}
+
+// After an Add-On Instruction call whose power leaves on its EnableOut the
+// edge branch stays the rung's trailing coils, and the writer gives the
+// branch back behind the call.
+func TestEdgeCoilBesideCoilsAfterAnAOICall(t *testing.T) {
+	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM P\nVAR_EXTERNAL\n  A : BOOL; B : BOOL; L : REAL; Y : BOOL; Z : BOOL; X : BOOL;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r A B g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(src, writer.Options{Libs: []string{ldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const call = "Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);"
+	p := mustImport(t, []byte(strings.Replace(string(doc), call, "Gate(g,en_r_g,L)[OSR(rt_r_x,X) ,OTE(Z) ];", 1)))
+	got := string(p.Files["P.ld"])
+	if !strings.Contains(got, "A B g:Gate(Level := L) ( P X ) ( Z )") {
+		t.Errorf("want one rung ending in the edge coil and Z:\n%s", got)
+	}
+	back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "[OSR(rt_r1_X,X) ,OTE(Z) ]") {
+		t.Errorf("write-back: %v %v\n%s", err, diags, back)
+	}
+}

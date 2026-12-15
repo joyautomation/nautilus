@@ -26,6 +26,9 @@ type echoCase struct {
 	Emitted bool             `json:"emitted"`
 	Agrees  bool             `json:"agrees"`
 	Refused string           `json:"refused"`
+	// Init: outputs set before the first step (seq only), after the
+	// storage was cleared.
+	Init []string `json:"init"`
 	// DifferRows are rows measured to differ for a reason outside the
 	// coil (Note says which): checked to still differ, never to agree.
 	DifferRows []int  `json:"differ_rows"`
@@ -133,6 +136,11 @@ func TestMidRungScanAgreesWithLogixRowByRow(t *testing.T) {
 					}
 					for k, n := range c.Consts {
 						set[k] = ir.IntVal(n)
+					}
+					if j == 0 {
+						for _, v := range c.Init {
+							set[v] = b2v(true)
+						}
 					}
 					h.now = int64(10 * (j + 1)) // 10 ms a step, well inside any preset
 					scan(set)

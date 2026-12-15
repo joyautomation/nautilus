@@ -151,3 +151,36 @@ func SanitizeIdent(s string) string {
 	}
 	return out
 }
+
+var (
+	leadingZeros = regexp.MustCompile(`(^|[\[.,])0+([0-9])`)
+	varIndexRe   = regexp.MustCompile(`\[[^\]]*[^0-9,\]][^\]]*\]`)
+)
+
+// normRef is a tag reference as Logix reads it: case folded, no white
+// space, no leading zeros in an index or a bit number.
+func normRef(s string) string {
+	s = strings.ToLower(strings.Join(strings.Fields(s), ""))
+	for {
+		n := leadingZeros.ReplaceAllString(s, "$1$2")
+		if n == s {
+			return s
+		}
+		s = n
+	}
+}
+
+// SameElement reports whether two coil operands may write the same
+// storage: the same reference once case, white space and leading zeros
+// are folded, a whole tag and one of its members or elements, or two
+// elements of one array when either index is not a constant. When in
+// doubt it says yes: a caller uses it to refuse, or to keep rungs apart.
+func SameElement(a, b string) bool {
+	na, nb := normRef(a), normRef(b)
+	if na == nb || strings.HasPrefix(nb, na+".") || strings.HasPrefix(nb, na+"[") ||
+		strings.HasPrefix(na, nb+".") || strings.HasPrefix(na, nb+"[") {
+		return true
+	}
+	ia, ib := strings.Index(na, "["), strings.Index(nb, "[")
+	return ia > 0 && ia == ib && na[:ia] == nb[:ib] && (varIndexRe.MatchString(na) || varIndexRe.MatchString(nb))
+}
