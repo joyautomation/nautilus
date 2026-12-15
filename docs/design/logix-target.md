@@ -314,6 +314,7 @@ END_VAR
 | `radix` | the same | by type, as for the tag file's `logix:` key | the type's usual (`Decimal`, `Float`) | how Studio displays the value; its data is written in that radix too |
 | `required` | block parameter | `true`, `false` | Input and InOut `true`, Output `false` | whether a call must wire it |
 | `visible` | block parameter | `true`, `false` | `true` | whether the instruction shows the pin |
+| `enable-out` | the block's `ENO : BOOL` VAR_OUTPUT | `true` | none | the output is the Add-On Instruction's EnableOut: power leaves a call on it (the logic may clear it), no parameter or call operand is written for it, and the import's preset (`( ENO )` or `ENO := TRUE;`, first in the body) is dropped. With no free BOOL input the call is bare in the rung, the condition ahead of it left in place. EnableIn false does not run the body (the rung's power is the block's EN, see functions.md); an EnableInFalse routine is not carried |
 | `hidden` | UDT member | `true`, `false` | `false` | whether Studio hides the member |
 | `revision` | `FUNCTION_BLOCK` | `major.minor` | `1.0` | the Add-On Instruction's revision |
 | `vendor` | `FUNCTION_BLOCK` | text, `""` for an empty one | none: no Vendor attribute is written | its vendor |

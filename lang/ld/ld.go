@@ -942,19 +942,31 @@ func (l *lowering) series(elems []any, fromRail bool) (string, error) {
 			f.legs = nil
 		case fbEl:
 			in, out := l.res.powerPins(x.typ, x.args)
-			l.protect(l.blockWrites(x), out == "" && after)
+			// Power past the block is read again after it (pass-through, or
+			// the rung's power ANDed with the ENO of a gated block).
+			l.protect(l.blockWrites(x), (out == "" || (in == "" && strings.EqualFold(out, "ENO"))) && after)
 			pw := l.power()
+			gated := false
 			switch {
 			case in == "":
-				// Nothing left for power to drive: every BOOL input is
-				// bound by name (or the block has none). The block is
-				// still called — unconditionally — so a rung that MEANT
-				// to gate it must say which pin the gate lands on.
-				if pw != "TRUE" {
+				// No pin for power to drive: every BOOL input is bound by
+				// name (or the block has none). On the rail the block is
+				// called as it is. A block that declares ENO (and no EN)
+				// under a condition takes the rung's power as its
+				// execution control (IEC 61131-3 EN): with the
+				// condition false the body does not run and its outputs
+				// hold (lower_eneno.go), and the power that leaves the
+				// block is that condition ANDed with its output.
+				args := strings.TrimSpace(x.args)
+				if pw != "TRUE" && !strings.EqualFold(out, "ENO") {
 					return "", fmt.Errorf("%s: %s has no free BOOL input for the rung's power — "+
 						"leave its power pin unbound, or give the block an EN input", x.inst, x.typ)
 				}
-				args := strings.TrimSpace(x.args)
+				if pw != "TRUE" {
+					gated = true
+					args = "EN := " + pw + ", " + args
+					args = strings.TrimSuffix(args, ", ")
+				}
 				*l.stmts = append(*l.stmts, fbStmt(x.inst, x.typ, args))
 			default:
 				if containsPin(x.args, in) {
@@ -975,6 +987,10 @@ func (l *lowering) series(elems []any, fromRail bool) (string, error) {
 			// Power continues from the block's output. In a leg it still
 			// ANDs with the branch's power-in, as the leg's output does
 			// and as the Logix writer writes it (XIC(inst.DN) on the leg).
+			if gated {
+				f.parts = append(f.parts, x.inst+"."+out)
+				continue
+			}
 			f.parts = []string{x.inst + "." + out}
 		case assignEl:
 			// Made when power reaches it: target := SEL(power, target, value)

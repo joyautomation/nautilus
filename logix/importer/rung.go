@@ -30,6 +30,9 @@ type parsed struct {
 // routine is the per-routine lowering state: the folds found in the
 // pre-pass and the output.
 type routine struct {
+	// conditioned: the Add-On Instruction call being lowered has a
+	// condition ahead of it (aoiInstanceInit).
+	conditioned bool
 	// limits: the LIMITs the rung being lowered turned into compares, as
 	// (shape, low, test, high); the rung's header names them (pragma.LimitMarker).
 	limits [][4]string
@@ -905,6 +908,13 @@ func (rt *routine) inPlaceOK(bodies [][]string) bool {
 	return true
 }
 
+// aoiENO reports a call of an Add-On Instruction whose power leaves on its
+// ENO (aoiEnableOut).
+func (im *importer) aoiENO(name string) bool {
+	a := im.aois[strings.ToLower(name)]
+	return a != nil && aoiEnableOut(a)
+}
+
 // blockCallRe finds a block call's instance, inst:TYPE(.
 var blockCallRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_.\[\]]*:[A-Za-z_][A-Za-z0-9_]*\(`)
 
@@ -1375,19 +1385,26 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		case rt.im.aois[strings.ToLower(in.Mnemonic)] != nil:
 			// The Logix writer moves the condition ahead of a call, a coil
 			// with it, to the rung that sets the call's EnableIn.
-			if rt.holdsCoil(parts) {
+			eno := rt.im.aoiENO(in.Mnemonic)
+			if rt.holdsCoil(parts) && !eno {
 				return nil, errSplit
 			}
-			text, powerOut, err := rt.aoiCall(in)
+			rt.conditioned = len(parts) > 0
+			text, powerOut, powerBound, err := rt.aoiCall(in)
 			if err != nil {
 				return nil, err
+			}
+			if rt.holdsCoil(parts) && powerBound {
+				// The writer moves the condition and the coil to a helper
+				// rung that sets the call's power pin.
+				return nil, errSplit
 			}
 			add(text)
 			if last {
 				emit(parts)
 				return out, nil
 			}
-			if !last {
+			if !last && !rt.im.aoiENO(in.Mnemonic) {
 				// The writer's continuation: XIC(inst.<out>) or XIC(en_x).
 				calledBare = true
 				if nx := instrIs(terms[i+1], "XIC"); nx != nil && len(nx.Args) == 1 {
@@ -2209,24 +2226,24 @@ func timeLit(ms int64) string {
 // aoiCall lowers Block(inst,in1,…) to inst:Block(P := in1, …). The
 // operand order is the definition's: Inputs then InOuts, Required or
 // not. Returns the name of the output the writer continues power from.
-func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) {
+func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound bool, err *refusal) {
 	a := rt.im.aois[strings.ToLower(in.Mnemonic)]
 	if len(in.Args) < 1 {
-		return "", "", refuse("AOI", "%s: no instance operand", a.Name)
+		return "", "", false, refuse("AOI", "%s: no instance operand", a.Name)
 	}
 	inst := in.Args[0]
 	f := rt.sc.lookup(inst)
 	if f == nil {
-		return "", "", refuse("undefined", "tag %s is not in scope", inst)
+		return "", "", false, refuse("undefined", "tag %s is not in scope", inst)
 	}
 	if f.refused != nil {
-		return "", "", f.refused
+		return "", "", false, f.refused
 	}
 	if rt.im.sharedInstance(rt.sc, f) {
-		return "", "", sharedRefusal(f)
+		return "", "", false, sharedRefusal(f)
 	}
 	if !strings.EqualFold(f.dtype, a.Name) {
-		return "", "", refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
+		return "", "", false, refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
 	}
 	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR", Comment: firstLine(descOf(f))}
 	if f.ext && f.tag != nil {
@@ -2242,7 +2259,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	if f.tag != nil {
 		// The call binds every Input, so only what the call leaves at its
 		// stored value (the Outputs) is carried.
-		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true)
+		d.Init = aoiInstanceInit(a, f.tag.Value, rt.im, true, rt.conditioned)
 	}
 	rt.p.declare(d)
 	var params []*l5x.Parameter
@@ -2257,17 +2274,21 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 	}
 	for _, p := range params {
 		if _, ok := rt.im.typeText(p.DataType, dimText(p.Dimension)); !ok && moduleDefined(p.DataType) {
-			return "", "", refuse("type", "%s(%s): parameter %s: %s; %s", a.Name, strings.Join(in.Args, ","), p.Name, typeMissing(p.DataType), moduleAdvice)
+			return "", "", false, refuse("type", "%s(%s): parameter %s: %s; %s", a.Name, strings.Join(in.Args, ","), p.Name, typeMissing(p.DataType), moduleAdvice)
 		}
 	}
 	if len(in.Args)-1 != len(params) {
-		return "", "", refuse("AOI", "%s(%s): %d operands for %d parameters", a.Name, strings.Join(in.Args, ","), len(in.Args)-1, len(params))
+		return "", "", false, refuse("AOI", "%s(%s): %d operands for %d parameters", a.Name, strings.Join(in.Args, ","), len(in.Args)-1, len(params))
 	}
 	var binds []string
-	powerBound := false
 	for i, p := range params {
 		v := in.Args[i+1]
 		switch {
+		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && rt.im.aoiENO(a.Name):
+			// Power is the rung's, as the block's execution control, so a
+			// BOOL input bound to 1 is just that input.
+			binds = append(binds, l5x.Ident(p.Name)+" := TRUE")
+			continue
 		case v == "1" && p.Usage == "Input" && strings.EqualFold(p.DataType, "BOOL") && !powerBound:
 			// The writer's power pin: unbound, the rail drives it.
 			powerBound = true
@@ -2284,7 +2305,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 		}
 		ref, err := rt.ref(v, "")
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		binds = append(binds, l5x.Ident(p.Name)+" := "+ref)
 	}
@@ -2294,7 +2315,7 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, err *refusal) 
 			break
 		}
 	}
-	return f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")", powerOut, nil
+	return f.name + ":" + l5x.Ident(a.Name) + "(" + strings.Join(binds, ", ") + ")", powerOut, powerBound, nil
 }
 
 // mark notes what lowering a rung changes beyond its own text, and

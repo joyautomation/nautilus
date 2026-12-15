@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
@@ -48,6 +49,9 @@ type aoiDef struct {
 	Rungs    []rungOut // ladder body
 	Lines    []string  // ST body
 	ST       bool
+	// enableOut: power leaves a call on the definition's EnableOut, so the
+	// call is bare in the rung (finishEnableOut).
+	enableOut bool
 	// powerOut is the pin a ladder rung's power leaves on (ENO, else the
 	// first BOOL output); the power-in pin is chosen per call.
 	powerOut string
@@ -80,6 +84,9 @@ type aoiParam struct {
 	// (nil / "" are Logix's defaults for its usage).
 	ext, radixOv      string
 	required, visible *bool
+	// enableOut: the block's ENO (@logix enable-out) is the Add-On
+	// Instruction's EnableOut: no parameter of its own (finishEnableOut).
+	enableOut bool
 }
 
 // paramNames lists the block's parameters of one usage (Input, Output,
@@ -372,11 +379,19 @@ func (c *lowered) aoiParams(block string, vars []ld.VarDecl, line int) ([]aoiPar
 			}
 		}
 		if pf, has := c.pragmaAt(blockSrc, v.Line); has {
-			if !c.checkPragmaFor(pf, p.DataType, "block "+block+" parameter "+v.Name, p.Struct != nil || p.Str || p.AOI != nil, true, "external-access", "radix", "required", "visible") {
+			if !c.checkPragmaFor(pf, p.DataType, "block "+block+" parameter "+v.Name, p.Struct != nil || p.Str || p.AOI != nil, true, "external-access", "radix", "required", "visible", "enable-out") {
 				good = false
 				continue
 			}
 			p.ext, p.radixOv, p.required, p.visible = pf.ExternalAccess, pf.Radix, pf.Required, pf.Visible
+			if pf.EnableOut {
+				if p.Usage != "Output" || p.DataType != "BOOL" || !strings.EqualFold(p.Name, "ENO") {
+					c.diag(ruleType, v.Line, "", "block %s: %s: enable-out marks the BOOL VAR_OUTPUT ENO", block, v.Name)
+					good = false
+					continue
+				}
+				p.enableOut = true
+			}
 		}
 		if p.Init != "" && p.Str {
 			c.diag(ruleInit, v.Line, "", "block %s: parameter %s: a string starts empty on this target (#1842); an initial value is not written", block, v.Name)
@@ -437,8 +452,15 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 	notes := c.notesByLine()
 	c.planClocks(m.Rungs, name)
 	c.checkPreOfInstances()
+	enoPreset := hasEnableOut(params)
 	for _, r := range m.Rungs {
 		if strings.EqualFold(r.POU, name) {
+			if enoPreset && isENOPreset(r) {
+				// The importer's `( ENO )`: Logix's EnableOut starts as the
+				// rung-in, which is the call's own.
+				enoPreset = false
+				continue
+			}
 			c.rung(r, notes[r.Line])
 		}
 	}
@@ -449,7 +471,8 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 		return nil, false
 	}
 	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Rungs: c.rungs, movedPre: c.movedPre}
-	_, a.powerOut = powerPins(params)
+	a.finishEnableOut()
+	_, a.powerOut = powerPins(a.Params)
 	return a, true
 }
 
@@ -502,14 +525,76 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 	c.cs = &constScope{file: prog, blocks: blocks, libs: libs}
 	params, ok := c.aoiParams(name, vars, line)
 	w := &stWriter{lw: c}
-	w.block(decl.Statements, 0)
+	stmts := decl.Statements
+	if hasEnableOut(params) && len(stmts) > 0 && isENOPresetST(stmts[0]) {
+		stmts = stmts[1:] // the importer's `ENO := TRUE;`
+	}
+	w.block(stmts, 0)
 	lw.diags = append(lw.diags, c.diags...)
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
 	a := &aoiDef{Name: name, Params: params, Locals: append(c.ctrlTags, c.progTags...), Lines: w.lines, ST: true}
-	_, a.powerOut = powerPins(params)
+	a.finishEnableOut()
+	_, a.powerOut = powerPins(a.Params)
 	return a, true
+}
+
+func hasEnableOut(params []aoiParam) bool {
+	for _, p := range params {
+		if p.enableOut {
+			return true
+		}
+	}
+	return false
+}
+
+// isENOPreset reports the rung `( ENO )`: an unconditioned plain coil.
+func isENOPreset(r ld.Rung) bool {
+	n, plain := 0, false
+	r.EachCoil(func(c ld.Element) {
+		n++
+		plain = c.Mode == "" && strings.EqualFold(c.Ref, "ENO")
+	})
+	return len(r.Elements) == 0 && n == 1 && plain
+}
+
+// isENOPresetST reports the statement `ENO := TRUE;`.
+func isENOPresetST(s st.Statement) bool {
+	as, ok := s.(*st.AssignStmt)
+	if !ok {
+		return false
+	}
+	if !strings.EqualFold(as.Target, "ENO") {
+		return false
+	}
+	b, ok := as.Value.(*st.BoolLit)
+	return ok && b.Value
+}
+
+var enoRe = regexp.MustCompile(`(^|[^A-Za-z0-9_.])ENO\b`)
+
+// finishEnableOut drops the block's ENO from its parameters (EnableOut is
+// every definition's own) and spells it EnableOut in the body.
+func (a *aoiDef) finishEnableOut() {
+	if !hasEnableOut(a.Params) {
+		return
+	}
+	a.enableOut = true
+	var keep []aoiParam
+	for _, p := range a.Params {
+		if !p.enableOut {
+			keep = append(keep, p)
+		}
+	}
+	a.Params = keep
+	sub := func(t string) string { return enoRe.ReplaceAllString(t, "${1}EnableOut") }
+	for i := range a.Rungs {
+		a.Rungs[i].Text = sub(a.Rungs[i].Text)
+	}
+	for i := range a.Lines {
+		a.Lines[i] = sub(a.Lines[i])
+	}
 }
 
 // powerPins picks the pins a ladder rung's power enters and leaves on,
@@ -539,23 +624,23 @@ func powerPins(params []aoiParam) (in, out string) {
 // condition when the block takes power, the instruction with its
 // operands, copy rungs for output bindings. It returns the instruction
 // text and the continuation contact.
-func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, ok bool) {
+func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool) (text, cont string, bare, ok bool) {
 	a, ok := c.lw.resolveAOI(e.Type, c.r.Line)
 	if !ok {
 		if c.lw.aois[strings.ToLower(e.Type)] == nil && c.lw.blockSourceMissing(e.Type) {
 			c.lw.diag(ruleFB, c.r.Line, c.r.Name, "%s:%s: not in the Logix v1 subset; the v1 blocks are TON, TOF and CTU, and user blocks declared in this file or a library", e.Inst, e.Type)
 		}
-		return "", "", false
+		return "", "", false, false
 	}
 	if v, declared := c.lw.vars[strings.ToLower(e.Inst)]; !declared || !strings.EqualFold(strings.TrimSpace(v.Type), e.Type) {
-		return "", "", false // the compiler's diagnostic
+		return "", "", false, false // the compiler's diagnostic
 	}
 	if railEnd && !a.hasOutput() {
 		// The Studio 5000 build refuses a rung that ends on an Add-On
 		// Instruction with no output parameter (RxCMP_E_AUDIT_OUTPUTS: an
 		// instruction touching the right rail is not an output instruction).
 		c.lw.diag(ruleFBNoOutput, c.r.Line, c.r.Name, "%s:%s ends the rung but %s has no VAR_OUTPUT, and Logix needs an output instruction at the right rail; give %s a VAR_OUTPUT (it can stay unwired) or put a coil after the call", e.Inst, e.Type, e.Type, e.Type)
-		return "", "", false
+		return "", "", false, false
 	}
 	bound := map[string]string{}
 	var captures []rungOut
@@ -563,21 +648,21 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		pin, val, isOut, ok := splitBinding(arg)
 		if !ok {
 			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: cannot read the binding %q", e.Inst, e.Type, arg)
-			return "", "", false
+			return "", "", false, false
 		}
 		p := a.param(pin)
 		if p == nil {
 			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: no parameter %s (parameters: %s)", e.Inst, e.Type, pin, a.paramNames(""))
-			return "", "", false
+			return "", "", false, false
 		}
 		if isOut {
 			if p.Usage != "Output" {
 				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: %s is not an output; capture one of %s with =>", e.Inst, e.Type, pin, a.paramNames("Output"))
-				return "", "", false
+				return "", "", false, false
 			}
 			target, ok := c.ref(val)
 			if !ok {
-				return "", "", false
+				return "", "", false, false
 			}
 			if p.DataType == "BOOL" {
 				captures = append(captures, rungOut{Text: "XIC(" + e.Inst + "." + p.Name + ")OTE(" + target + ")", Source: c.r.Name, Line: c.r.Line})
@@ -588,11 +673,20 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 		}
 		if p.Usage == "Output" {
 			c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: %s is an output; capture it with =>", e.Inst, e.Type, pin)
-			return "", "", false
+			return "", "", false, false
 		}
 		operand, ok := c.operand(val, ld.Element{Fn: e.Type, Args: e.Args})
 		if !ok {
-			return "", "", false
+			return "", "", false, false
+		}
+		if p.DataType == "BOOL" && p.Usage == "Input" {
+			// Logix ladder text has no TRUE or FALSE: a BOOL literal is 1 or 0.
+			switch strings.ToUpper(operand) {
+			case "TRUE":
+				operand = "1"
+			case "FALSE":
+				operand = "0"
+			}
 		}
 		bound[strings.ToLower(p.Name)] = operand
 	}
@@ -626,9 +720,9 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			enable = en
 		}
 		bound[strings.ToLower(powerIn)] = enable
-	} else if len(partsBefore) > 0 {
+	} else if len(partsBefore) > 0 && !a.enableOut {
 		c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s has no free BOOL input for the rung's power; leave its power pin unbound, or give the block an EN input", e.Inst, e.Type)
-		return "", "", false
+		return "", "", false, false
 	}
 	operands := []string{e.Inst}
 	for _, p := range a.Params {
@@ -643,7 +737,7 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 			v, ok := bound[strings.ToLower(p.Name)]
 			if !ok {
 				c.lw.diag(ruleFBPin, c.r.Line, c.r.Name, "%s:%s: VAR_IN_OUT %s must be bound; add %s := a tag", e.Inst, e.Type, p.Name, p.Name)
-				return "", "", false
+				return "", "", false, false
 			}
 			operands = append(operands, v)
 		}
@@ -651,12 +745,15 @@ func (c *rungCtx) aoiCall(e ld.Element, partsBefore []string, top, railEnd bool)
 	c.post = append(c.post, captures...)
 	text = e.Type + "(" + strings.Join(operands, ",") + ")"
 	switch {
+	case a.enableOut:
+		// Power leaves on EnableOut, which is the call's own: the rung
+		// carries on from the call with no contact.
 	case a.powerOut != "":
 		cont = "XIC(" + e.Inst + "." + a.powerOut + ")"
 	case enable != "" && enable != "1":
 		cont = "XIC(" + enable + ")"
 	}
-	return text, cont, true
+	return text, cont, a.enableOut && powerIn == "", true
 }
 
 func (lw *lowered) blockSourceMissing(name string) bool {

@@ -31,6 +31,12 @@ type Attrs struct {
 	Visible        *bool
 	Hidden         *bool
 	Constant       *bool
+	// EnableOut, on a block's ENO output, says the output is the Add-On
+	// Instruction's EnableOut: Logix presets it to the rung-in before the
+	// logic runs, and the logic may clear it. The importer declares it
+	// and presets it (ENO := TRUE in the body, which runs only with EN);
+	// the writer writes none of that back and calls the block bare.
+	EnableOut bool
 	// FUNCTION_BLOCK only: an Add-On Instruction's definition fields.
 	Revision, Vendor, Class string
 	// VendorSet says an empty vendor was stated (vendor: "").
@@ -227,7 +233,7 @@ func isAttrPragma(body string) bool {
 var allowedKeys = map[string][]string{
 	"fb":     {"revision", "vendor", "class", "description", "created-by", "created-date", "edited-by", "edited-date", "software-revision"},
 	"member": {"external-access", "radix", "hidden"},
-	"param":  {"external-access", "radix", "required", "visible"},
+	"param":  {"external-access", "radix", "required", "visible", "enable-out"},
 	"local":  {"external-access", "radix", "pre-of"},
 	"tag":    {"external-access", "radix", "constant", "pre-of"},
 }
@@ -341,7 +347,7 @@ func parseBody(body string, f *Found) string {
 				return fmt.Sprintf("radix %q: use %s", v, strings.Join(radixes, ", "))
 			}
 			f.Radix = v
-		case "required", "visible", "hidden", "constant":
+		case "required", "visible", "hidden", "constant", "enable-out":
 			b, ok := parseBool(v)
 			if !ok {
 				return fmt.Sprintf("%s %q: use true or false", k, v)
@@ -355,6 +361,8 @@ func parseBody(body string, f *Found) string {
 				f.Hidden = &b
 			case "constant":
 				f.Constant = &b
+			case "enable-out":
+				f.EnableOut = b
 			}
 		case "revision":
 			if !revisionRe.MatchString(v) {
@@ -565,6 +573,9 @@ func (a Attrs) Text() string {
 		if b.v != nil {
 			parts = append(parts, fmt.Sprintf("%s: %t", b.k, *b.v))
 		}
+	}
+	if a.EnableOut {
+		parts = append(parts, "enable-out: true")
 	}
 	if a.PreOf != "" {
 		parts = append(parts, "pre-of: "+q(a.PreOf))

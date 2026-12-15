@@ -91,8 +91,9 @@ func hasExecControl(call *CallExpr) bool {
 }
 
 // gate wraps body in execution control: IF EN THEN body; ENO := TRUE ELSE
-// ENO := FALSE END_IF. EN is evaluated once, before the call.
-func (l *lowerer) gate(name string, x execControl, body []ir.Stmt) (ir.Stmt, error) {
+// ENO := FALSE END_IF. EN is evaluated once, before the call. whenOff runs
+// when EN is FALSE (a block's own ENO output goes FALSE).
+func (l *lowerer) gate(name string, x execControl, body []ir.Stmt, whenOff ...ir.Stmt) (ir.Stmt, error) {
 	var cond ir.Expr = &ir.Lit{V: ir.BoolVal(true), T: ir.BoolT}
 	if x.en != nil {
 		c, err := l.lowerExpr(x.en)
@@ -104,7 +105,7 @@ func (l *lowerer) gate(name string, x execControl, body []ir.Stmt) (ir.Stmt, err
 		}
 		cond = c
 	}
-	var elseB []ir.Stmt
+	elseB := append([]ir.Stmt(nil), whenOff...)
 	if x.eno != nil {
 		target, err := l.lowerLValue(x.eno)
 		if err != nil {
@@ -114,7 +115,7 @@ func (l *lowerer) gate(name string, x execControl, body []ir.Stmt) (ir.Stmt, err
 			return nil, errNode(x.eno, fmt.Errorf("%s: ENO is BOOL, its target is %s", name, target.ExprType()))
 		}
 		body = append(body, &ir.Assign{Target: target, Value: &ir.Lit{V: ir.BoolVal(true), T: ir.BoolT}})
-		elseB = []ir.Stmt{&ir.Assign{Target: target, Value: &ir.Lit{V: ir.BoolVal(false), T: ir.BoolT}}}
+		elseB = append(elseB, &ir.Assign{Target: target, Value: &ir.Lit{V: ir.BoolVal(false), T: ir.BoolT}})
 	}
 	return &ir.If{Cond: cond, Then: body, Else: elseB}, nil
 }

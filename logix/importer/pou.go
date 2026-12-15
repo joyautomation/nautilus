@@ -40,6 +40,9 @@ type scope struct {
 	// periodic task (its program's main routine, or one the dispatcher
 	// calls), so a block in it is called every scan (aoisnap.go).
 	everyScan bool
+	// enableOut: an Add-On Instruction scope whose EnableOut is the
+	// block's ENO (aoiEnableOut): a body naming EnableOut names ENO.
+	enableOut bool
 }
 
 // found is one resolved operand base.
@@ -60,7 +63,11 @@ type found struct {
 func (s *scope) lookup(base string) *found {
 	k := strings.ToLower(base)
 	if p, ok := s.params[k]; ok {
-		return &found{param: p, name: l5x.Ident(p.Name), dtype: p.DataType, dims: dimText(p.Dimension)}
+		f := &found{param: p, name: l5x.Ident(p.Name), dtype: p.DataType, dims: dimText(p.Dimension)}
+		if s.enableOut && strings.EqualFold(p.Name, "EnableOut") {
+			f.name = "ENO"
+		}
+		return f
 	}
 	if t, ok := s.local[k]; ok {
 		if s.named == nil {
@@ -648,6 +655,39 @@ func walkTerms(terms []l5x.Term, fn func(*l5x.Instr)) {
 
 // ── Add-On Instructions ─────────────────────────────────────────────────────
 
+// aoiEnableOut reports an Add-On Instruction whose power out is its ENO:
+// a ladder or ST one (an FBD body carries no ENO yet) without a member
+// already named ENO. A call of it is bare in ladder: the rung's power
+// leaves on EnableOut, which the logic may clear.
+func aoiEnableOut(a *l5x.AddOnInstruction) bool {
+	return hasENOBody(a) && enoClash(a) == ""
+}
+
+// hasENOBody reports a ladder or ST Logic routine.
+func hasENOBody(a *l5x.AddOnInstruction) bool {
+	for _, r := range a.Routines {
+		if strings.EqualFold(r.Name, "Logic") {
+			return r.Type == "RLL" || r.Type == "ST"
+		}
+	}
+	return false
+}
+
+// enoClash says which member already takes the name ENO, "" for none.
+func enoClash(a *l5x.AddOnInstruction) string {
+	for _, p := range a.Parameters {
+		if strings.EqualFold(p.Name, "ENO") {
+			return "parameter " + p.Name
+		}
+	}
+	for _, t := range a.LocalTags {
+		if strings.EqualFold(t.Name, "ENO") {
+			return "local tag " + t.Name
+		}
+	}
+	return ""
+}
+
 func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 	owner := "AOI:" + a.Name
 	sc := &scope{owner: owner, local: map[string]*l5x.Tag{}, params: map[string]*l5x.Parameter{}}
@@ -670,6 +710,12 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		im.proj.note(owner, -1, "routine", "no Logic routine")
 		return
 	}
+	eno := aoiEnableOut(a)
+	if why := enoClash(a); why != "" && hasENOBody(a) {
+		im.proj.note(owner, -1, "eno-name", why+": ENO is the block's EnableOut, so the Add-On Instruction is not imported (rename it in Logix and export again)")
+		return
+	}
+	sc.enableOut = eno
 	p := &pou{kind: "FUNCTION_BLOCK", name: l5x.Ident(a.Name), gap: aoiScanGap(a), pragma: aoiPragmaText(a)}
 	if p.gap != "" {
 		im.proj.note(owner, -1, "aoi-scan", p.gap)
@@ -706,8 +752,17 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		}
 		p.declare(decl{Name: l5x.Ident(pr.Name), Type: typ, Section: sec, Init: paramDefault(pr), Comment: firstLine(pr.Description), Pragma: paramPragma(pr, func(s string) { im.proj.note(owner, -1, "radix", s) })})
 	}
+	if eno {
+		// Power leaves the block on ENO, which the body presets to TRUE
+		// (Logix presets EnableOut to the rung-in, and the block only runs
+		// with it) and may clear. The writer drops the preset.
+		p.declare(decl{Name: "ENO", Type: "BOOL", Section: "VAR_OUTPUT", Pragma: pragma.Attrs{EnableOut: true}.Text()})
+	}
 	if logic.Type == "ST" {
 		im.lowerST(sc, logic, p)
+		if eno {
+			p.stText = "ENO := TRUE; " + p.stText // on the first line: the export's line numbers hold
+		}
 		// A local tag no statement names is part of the instance's data
 		// all the same: declared, as a ladder instruction's is.
 		im.declareUnused(sc, a.LocalTags, p, "statement")
@@ -734,6 +789,9 @@ func (im *importer) importAOI(a *l5x.AddOnInstruction) {
 		return
 	}
 	im.lowerRoutine(sc, logic, p)
+	if eno {
+		p.rungs = append([]outRung{{Name: "eno", Body: "( ENO )"}}, p.rungs...)
+	}
 	// A local tag no rung names is part of the instance's data all the
 	// same: declared, as a program's is (#1877).
 	im.declareUnused(sc, a.LocalTags, p, "rung")
@@ -1203,15 +1261,17 @@ func (im *importer) declareFound(sc *scope, p *pou, f *found, blockType string) 
 // every input when inputsBound (a ladder call lists them all),
 // EnableIn/EnableOut, array and non-scalar parameters, and outputs the
 // body overwrites on every run (a snapshot, aoisnap.go). "" when nothing
-// differs or the export stores no values.
-func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool) string {
-	order, lits, _ := aoiCarried(a, value, im, inputsBound)
+// differs or the export stores no values. skipped says a call can be
+// skipped (its rung has a condition ahead of the call), so the body does not
+// rewrite the outputs on every scan and a snapshot is a value to keep.
+func aoiInstanceInit(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, skipped ...bool) string {
+	order, lits, _ := aoiCarried(a, value, im, inputsBound, skipped...)
 	return initList(order, lits)
 }
 
 // aoiCarried is the parameters aoiInstanceInit carries, in order, as
 // literals and as the export's own values (a tag file's init: takes values).
-func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool) (order []string, lits map[string]string, vals map[string]any) {
+func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bool, skipped ...bool) (order []string, lits map[string]string, vals map[string]any) {
 	m, ok := value.(map[string]any)
 	if !ok {
 		return nil, nil, nil
@@ -1229,7 +1289,7 @@ func aoiCarried(a *l5x.AddOnInstruction, value any, im *importer, inputsBound bo
 			pr.Required || pr.Usage == "InOut" || pr.Dimension > 0 || (inputsBound && pr.Usage == "Input") {
 			continue
 		}
-		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] {
+		if pr.Usage == "Output" && im.snaps[a][strings.ToLower(pr.Name)] && !(len(skipped) > 0 && skipped[0]) {
 			continue
 		}
 		if _, ok := im.typeText(pr.DataType, ""); !ok {

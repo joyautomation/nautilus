@@ -142,6 +142,9 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 		msgs: map[*l5x.Tag]*msgInfo{}, chanByKey: map[string]string{}, msgExtras: map[string]msgExtra{},
 		extraOwner: map[string]*l5x.Tag{}, timerRun: timersRun(f)}
 	for _, a := range c.AOIs {
+		if hasENOBody(a) && enoClash(a) != "" {
+			continue // not imported (importAOI says why), so nothing calls it
+		}
 		im.aois[strings.ToLower(a.Name)] = a
 	}
 	for _, t := range c.Tags {
