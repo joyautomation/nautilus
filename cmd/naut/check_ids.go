@@ -40,6 +40,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"hmi/not-rendered", ""},
 	{"hmi/empty-package-json", ""},
 	{"hmi/render-error", ""},
+	{"hmi/render-failed", "the page hangs or crashes the browser: find the loop or the allocation in its script"},
 	{"hmi/render-warning", ""},
 	{"hmi/stale-build", ""},
 	{"hmi/warning", ""},

@@ -1557,6 +1557,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			}
 		case err != nil:
 			errs++
+			chk.render = renderOff
 			de(loc.file, "hmi/build-failed", "hmi: "+err.Error())
 		default:
 			for _, w := range res.Warnings {
@@ -1569,7 +1570,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			say("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
 			switch {
 			case !renderScreens:
+				chk.render = renderOff
 			case generatedScreen(proj):
+				chk.render = renderOff
 				emit(Diag{File: loc.file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: every page is generated from plant.yaml (no app, no mimic), and nothing in them is the project's to lay out"})
 			default:
 				e, w := renderHMI(loc.file, proj, res)

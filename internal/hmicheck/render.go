@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,10 +16,11 @@ var probeJS string
 
 // Finding is one thing wrong with a rendered page.
 type Finding struct {
-	Page  string // route, "/" or "/pumps"
-	View  string // "desktop" or "phone"
-	Error bool   // an error (else a warning)
-	Text  string
+	Page   string // route, "/" or "/pumps"
+	View   string // "desktop" or "phone"
+	Error  bool   // an error (else a warning)
+	Failed bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
+	Text   string
 }
 
 func (f Finding) String() string {
@@ -41,17 +43,47 @@ var views = []view{
 // tags, its fonts and its layout, before it is looked at.
 var Settle = 1500 * time.Millisecond
 
+// Outcome is how far Render got.
+type Outcome int
+
+const (
+	// Done: every page was loaded at both sizes.
+	Done Outcome = iota
+	// MachineFailed: the browser would not start, or fails even on a blank
+	// page: the machine's trouble (a small /dev/shm, a slow disk), not the
+	// project's. Nothing is said against the project.
+	MachineFailed
+	// PageFailed: the browser works on a blank page but a page of the
+	// project fails twice (it hangs or crashes the browser). The findings
+	// name it (Finding.Failed).
+	PageFailed
+)
+
+// looker is the browser as render uses it: look at a page, shut down.
+type looker interface {
+	look(ctx context.Context, url, page string, v view) ([]Finding, error)
+	close()
+}
+
 // Render opens each page of the screen served at base (http://127.0.0.1:port)
 // in the browser at path, at desktop and phone size, and says what is
 // wrong with it. An error return is the browser itself failing (it
-// wouldn't start); what's wrong with the screen is in the findings.
-func Render(ctx context.Context, path, base string, pages []string) ([]Finding, error) {
-	b, err := launch(ctx, path)
+// wouldn't start, or fails on a blank page too); what's wrong with the
+// screen is in the findings. A page that fails the browser is looked at
+// once more in a fresh browser after a blank-page control: failing again is
+// a Failed finding and outcome PageFailed.
+func Render(ctx context.Context, path, base string, pages []string) ([]Finding, Outcome, error) {
+	return renderWith(ctx, func() (looker, error) { return launch(ctx, path) }, base, pages)
+}
+
+func renderWith(ctx context.Context, open func() (looker, error), base string, pages []string) ([]Finding, Outcome, error) {
+	b, err := open()
 	if err != nil {
-		return nil, err
+		return nil, MachineFailed, err
 	}
-	defer b.close()
+	defer func() { b.close() }()
 	var out []Finding
+	outcome := Done
 	for _, p := range pages {
 		if strings.Contains(p, "[") {
 			continue // a route with a parameter: no one URL to open
@@ -61,7 +93,27 @@ func Render(ctx context.Context, path, base string, pages []string) ([]Finding, 
 		for _, v := range views {
 			fs, err := b.look(ctx, base+p, p, v)
 			if err != nil {
-				return out, err
+				if ctx.Err() != nil {
+					return out, MachineFailed, err
+				}
+				// Past launch the page, or the machine, failed the browser.
+				// A fresh browser on a blank page tells which.
+				b.close()
+				b = &closedLooker{}
+				nb, oerr := open()
+				if oerr != nil {
+					return out, MachineFailed, oerr
+				}
+				b = nb
+				if _, cerr := b.look(ctx, "about:blank", "(blank)", v); cerr != nil {
+					return out, MachineFailed, fmt.Errorf("the browser fails on a blank page too: %w", cerr)
+				}
+				if fs, err = b.look(ctx, base+p, p, v); err != nil {
+					outcome = PageFailed
+					out = append(out, Finding{Page: p, View: v.name, Error: true, Failed: true,
+						Text: fmt.Sprintf("the page fails the browser twice (a hang or a crash; a blank page loads fine): %v", err)})
+					break
+				}
 			}
 			for _, f := range fs {
 				if i, ok := at[f.Text]; ok {
@@ -73,8 +125,16 @@ func Render(ctx context.Context, path, base string, pages []string) ([]Finding, 
 			}
 		}
 	}
-	return out, nil
+	return out, outcome, nil
 }
+
+// closedLooker stands in while a browser is being replaced.
+type closedLooker struct{}
+
+func (*closedLooker) look(context.Context, string, string, view) ([]Finding, error) {
+	return nil, errors.New("browser closed")
+}
+func (*closedLooker) close() {}
 
 type remoteObject struct {
 	Type        string          `json:"type"`

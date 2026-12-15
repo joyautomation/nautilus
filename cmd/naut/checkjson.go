@@ -35,6 +35,7 @@ type checkReport struct {
 	Errors      int         `json:"errors"`
 	Warnings    int         `json:"warnings"`
 	Infos       int         `json:"infos"`
+	Render      string      `json:"render"`
 	Diagnostics []checkDiag `json:"diagnostics"`
 }
 
@@ -105,6 +106,7 @@ type checkSink struct {
 	diags  []checkDiag
 	target string
 	files  int
+	render string // the JSON's "render": renderDone, renderOff, ...
 }
 
 var chk = &checkSink{}
@@ -168,7 +170,10 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, Diagnostics: s.diags}
+	if r.Render == "" {
+		r.Render = renderNoHMI
+	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []checkDiag{}
 	}
