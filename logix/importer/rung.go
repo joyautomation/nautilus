@@ -1135,7 +1135,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		last := i == len(terms)-1
 		cur = termInstrs(terms[i : i+1])
 		if t.Instr == nil {
-			if last && !calledBare {
+			if last {
 				if s, ok := rt.edgeOutputLegs(t.Legs); ok {
 					emit(append(append([]string(nil), parts...), s...))
 					return out, nil

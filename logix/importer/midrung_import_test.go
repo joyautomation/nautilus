@@ -287,6 +287,7 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 	}{
 		{"a person's storage bit", []string{"XIC(a)[OSR(s,x) ,OTE(y) ];"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
 		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
+		{"the output bit written ahead of it", []string{"XIC(a)[OTE(x) ,OSR(rt_r0_x,x) ];"}, "RUNG r0\n    a ( x )\n\n  RUNG r0b\n    a ( P x )"},
 		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix OSR rt_r0_x *)\n    a ( P x ) ( rt_r0_x )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -295,5 +296,27 @@ func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
 				t.Errorf("got\n%s\nwant prefix\n  %s", got, c.want)
 			}
 		})
+	}
+}
+
+// After an Add-On Instruction call whose power leaves on its EnableOut the
+// edge branch stays the rung's trailing coils, and the writer gives the
+// branch back behind the call.
+func TestEdgeCoilBesideCoilsAfterAnAOICall(t *testing.T) {
+	ldLib := "FUNCTION_BLOCK Gate\nVAR_INPUT  Open : BOOL; Level : REAL; END_VAR\nVAR_OUTPUT Pass : BOOL; END_VAR\nLD\n  RUNG p Open GT(Level, 1.0) ( Pass )\nEND_LD\nEND_FUNCTION_BLOCK\n"
+	src := "PROGRAM P\nVAR_EXTERNAL\n  A : BOOL; B : BOOL; L : REAL; Y : BOOL; Z : BOOL; X : BOOL;\nEND_VAR\nVAR g : Gate; END_VAR\nLD\n  RUNG r A B g:Gate(Level := L) ( Y )\nEND_LD\nEND_PROGRAM\n"
+	doc, diags, err := writer.Write(src, writer.Options{Libs: []string{ldLib}})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	const call = "Gate(g,en_r_g,L)XIC(g.Pass)OTE(Y);"
+	p := mustImport(t, []byte(strings.Replace(string(doc), call, "Gate(g,en_r_g,L)[OSR(rt_r_x,X) ,OTE(Z) ];", 1)))
+	got := string(p.Files["P.ld"])
+	if !strings.Contains(got, "A B g:Gate(Level := L) ( P X ) ( Z )") {
+		t.Errorf("want one rung ending in the edge coil and Z:\n%s", got)
+	}
+	back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "[OSR(rt_r1_X,X) ,OTE(Z) ]") {
+		t.Errorf("write-back: %v %v\n%s", err, diags, back)
 	}
 }
