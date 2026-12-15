@@ -172,6 +172,11 @@ type Result struct {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) ([]Event, error) {
+	return c.doWith(ctx, nil, method, path, body, out)
+}
+
+// doWith is do with extra request headers.
+func (c *Client) doWith(ctx context.Context, hdr http.Header, method, path string, body, out any) ([]Event, error) {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -189,6 +194,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) ([]
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -580,7 +588,7 @@ func (s *Session) SetMode(ctx context.Context, m RequestedMode) (ControllerMode,
 	var r struct {
 		Mode string `json:"mode"`
 	}
-	_, err := s.c.do(ctx, http.MethodPost, s.path("/mode"), map[string]any{"mode": string(m)}, &r)
+	_, err := s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/mode"), map[string]any{"mode": string(m)}, &r)
 	return ControllerMode(r.Mode), err
 }
 
@@ -591,7 +599,7 @@ func (s *Session) SetMode(ctx context.Context, m RequestedMode) (ControllerMode,
 // checks that it is right, so ensureProgramMode is explicit and off by
 // default: nobody should stop a line by omission.
 func (s *Session) Download(ctx context.Context, ensureProgramMode bool) ([]Event, error) {
-	return s.c.do(ctx, http.MethodPost, s.path("/download"),
+	return s.c.doWith(ctx, AuditHeaders(ctx), http.MethodPost, s.path("/download"),
 		map[string]any{"ensureProgramMode": ensureProgramMode}, nil)
 }
 

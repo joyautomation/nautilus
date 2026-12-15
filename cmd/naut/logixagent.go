@@ -838,7 +838,7 @@ func runLogixDownload(args []string) (code int) {
 		return fail(&deploy.RecordError{Err: err})
 	}
 	fmt.Println(deploy.LoudLine(*confirm, *commPath, c.BaseURL) + note)
-	evs, err := s.Download(ctx, *programMode)
+	evs, err := s.Download(rec.withRef(ctx), *programMode)
 	printEvents(evs)
 	if err != nil {
 		// A plain download to a controller in Run: the SDK refused it
@@ -1312,7 +1312,7 @@ func runLogixMode(args []string) (code int) {
 	if note != "" {
 		fmt.Fprintln(os.Stderr, strings.TrimPrefix(note, "; "))
 	}
-	after, err := s.SetMode(ctx, want)
+	after, err := s.SetMode(rec.withRef(ctx), want)
 	if err != nil {
 		code := reportErr("mode", err)
 		if deploy.Unsettled(err) { // #1759

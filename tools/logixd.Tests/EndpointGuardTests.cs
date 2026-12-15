@@ -176,6 +176,22 @@ public class EndpointGuardTests
         Assert.True(bare.Count == 0, "endpoints that change a controller outside ControllerWrite: " + string.Join(", ", bare));
     }
 
+    // The download and the mode change name the caller's audit entry in
+    // their log lines (#1832); nothing else does, and nothing decides by it.
+    [Fact]
+    public void TheDownloadAndTheModeChangeLogTheAuditEntry()
+    {
+        var eps = Split().Endpoints;
+        foreach (var route in new[] { "POST /v1/sessions/{id}/download", "POST /v1/sessions/{id}/mode" })
+        {
+            var e = eps.Single(x => x.Route == route);
+            Assert.Contains("HttpRequest http", e.Body);
+            Assert.Contains("AuditOf(http)", e.Body);
+        }
+        var others = eps.Where(x => x.Body.Contains("AuditOf(") && !x.Route.EndsWith("/download") && !x.Route.EndsWith("/mode"));
+        Assert.Empty(others.Select(x => x.Route));
+    }
+
     [Fact]
     public void EveryAsyncCallIsClassified()
     {
