@@ -336,7 +336,7 @@ and checks the right rail. Before its tag:
     Before, both were written onto one bit and each saw the other's
     edge. Rename the rung or the tag.
   - **`naut logix import` keeps a coil mid-rung or in a branch leg where
-    it is** (#PR3NUM). A Logix rung with a coil ahead of more logic, or a
+    it is** (#1918). A Logix rung with a coil ahead of more logic, or a
     branch of output legs, used to become several nautilus rungs (`r3`,
     `r3b`, `r3c`); it is now one rung, as in Logix. Re-importing an
     export changes those `.ld` files, and some rungs kept as Logix text
