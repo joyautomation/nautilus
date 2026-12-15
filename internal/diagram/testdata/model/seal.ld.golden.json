@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "file": "seal.ld",
+  "lang": "ld",
+  "model": {
+    "fbTypes": [
+      {
+        "args": "PT := T#1S",
+        "detail": "on-delay timer",
+        "name": "TON",
+        "pins": [
+          {
+            "dir": "in",
+            "name": "IN",
+            "type": "BOOL"
+          },
+          {
+            "dir": "in",
+            "name": "PT",
+            "type": "TIME"
+          },
+          {
+            "dir": "out",
+            "name": "Q",
+            "type": "BOOL"
+          },
+          {
+            "dir": "out",
+            "name": "ET",
+            "type": "TIME"
+          }
+        ],
+        "powerIn": "IN",
+        "powerOut": "Q",
+        "prefix": "t"
+      }
+    ],
+    "name": "Seal",
+    "rungs": [
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "Motor"
+          }
+        ],
+        "comment": "start, seal in, stop",
+        "elements": [
+          {
+            "kind": "branch",
+            "legs": [
+              [
+                {
+                  "kind": "contact",
+                  "ref": "StartPB"
+                }
+              ],
+              [
+                {
+                  "kind": "contact",
+                  "ref": "Motor"
+                }
+              ]
+            ]
+          },
+          {
+            "kind": "contact",
+            "neg": true,
+            "ref": "StopPB"
+          }
+        ],
+        "endLine": 13,
+        "key": "seal",
+        "line": 12,
+        "name": "seal"
+      },
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "Run"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "contact",
+            "ref": "Motor"
+          },
+          {
+            "args": "PT := T#2S",
+            "inst": "t1",
+            "kind": "fb",
+            "powerIn": "IN",
+            "powerOut": "Q",
+            "type": "TON"
+          }
+        ],
+        "endLine": 16,
+        "key": "#1",
+        "line": 15,
+        "name": "rung15"
+      },
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "Run"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "contact",
+            "ref": "StopPB"
+          }
+        ],
+        "endLine": 19,
+        "key": "seal~2",
+        "line": 18,
+        "name": "seal"
+      }
+    ],
+    "vars": [
+      {
+        "line": 3,
+        "name": "StartPB",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 4,
+        "name": "StopPB",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 5,
+        "name": "Motor",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 6,
+        "name": "Run",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 9,
+        "name": "t1",
+        "section": "VAR",
+        "type": "TON"
+      }
+    ]
+  }
+}

@@ -104,3 +104,100 @@ The exit codes are the ones in [Checking a round trip](/guides/logix-diff/).
 | `items[].kind` | `controller`, `module`, `task`, `program`, `tag`, `udt`, `udt-member`, `aoi`, `aoi-param`, `routine`, or `task-file`. |
 | `items[].verdict` | `SAME`, `EQUIVALENT-TEXT`, `CHANGED`, `REFUSED` or `NOT-CARRIED`. |
 | `items[].details` | What differs, one sentence each. Not part of the contract. |
+
+## naut diagram model
+
+```sh
+naut diagram model unit.ld
+naut diagram model - --at project/unit.ld < unit.ld
+```
+
+It prints the drawable model of one `.ld`, `.fbd` or `.sfc` file as **one JSON
+object on stdout**, for a viewer or a review tool that has no editor. Give
+it a file, or `-` for stdin; `--at <path>` names the file the source belongs to
+so the project's library blocks are in scope (a file argument is its own
+`--at`). To compare two commits, export each one to a directory and run it in
+each.
+
+| Exit | Meaning |
+|---|---|
+| 0 | `model` is present. |
+| 1 | The unit has no usable diagram: `error` is present. |
+| 2 | The file could not be read (`error.code` is `read`). Wrong arguments (no file, a second file, `--at` without a value) also exit 2, with the usage on stderr and nothing on stdout. |
+
+A file holds one diagram language, so there is one `lang` and one `model`.
+Ladder files may hold several `PROGRAM`/`FUNCTION_BLOCK` units; the ladder model
+carries them all (each rung has `pou`). A function block diagram or a sequential
+function chart file holds one body.
+
+```jsonc
+{"schema": 1, "file": "seal.ld", "lang": "ld", "model": {"name": "Seal", "rungs": [ ... ]}}
+{"schema": 1, "file": "level.fbd", "lang": "fbd", "model": {"name": "Level", "nodes": [ ... ], "edges": [ ... ]}}
+{"schema": 1, "file": "seq.sfc", "lang": "sfc", "model": {"name": "Seq", "steps": [ ... ], "trans": [ ... ]}}
+{"schema": 1, "file": "a.ld", "lang": "ld", "error": {"code": "no_diagram", "message": "..."}}
+```
+
+The envelope: `schema`, `file` (as given, `""` for stdin), `lang` (`ld`, `fbd` or
+`sfc`; absent when it could not be told), `model`, `notDrawn` and `error` with `code`,
+`message` and, only when the parser said where, `line` and `col`. The `code` is
+the contract, the `message` is for people:
+
+| `error.code` | Why |
+|---|---|
+| `read` | The file could not be read. |
+| `unknown_language` | An empty source with no `.ld`, `.fbd` or `.sfc` name. |
+| `no_diagram` | No `LD`, `FBD` or `SFC` body at all (also a body written with another keyword). |
+| `mixed_diagrams` | Bodies of two diagram languages in one file. |
+| `multiple_bodies` | More than one `FBD` or `SFC` body in a file; the model carries one. |
+| `wrong_language` | The file name says one language, its body is another. |
+| `parse` | The body does not parse. |
+
+`notDrawn` lists, as `name`, `kind` (`PROGRAM`, `FUNCTION_BLOCK` or `FUNCTION`) and `line`, every unit of the file that has no body of this language: a Structured Text block beside a ladder program, or a body written with a keyword nautilus does not know. The model draws the other units; it is omitted when every unit is drawn. A variable of such a unit carries its unit's name in `pou`, in all three languages.
+
+A new, empty `.ld`, `.fbd` or `.sfc` is a valid model with `blank: true`.
+The model leaves out what changes with the project around a file, so two
+commits that differ elsewhere give equal models for an unchanged unit: no
+manifest tags, no block catalogue (an FBD node carries its own pins; a ladder
+model's `fbTypes` lists only the blocks its rungs use).
+
+### Ids that survive an edit
+
+- **FBD** `nodes[].id` and `edges` are built from names: `c:<coil>`, `f:<instance>`,
+  `v:<name>`, and `b:c.<coil>` for a call (a second assignment to one coil adds `#2`,
+  an argument adds `.<position>`). They survive any edit that does not rename or
+  reorder those. `cm:<n>` (comments) and `net`/`exec`/`layer` are positions and
+  do not.
+- **SFC** `steps[].id` is `st:<step>`, `actions[].id` is `ac:<action>`, and
+  `trans[].id` is `tr:<name>`. An unnamed transition's `id` is `tr:<line>`, which
+  moves with the text: match transitions by `trans[].key` instead, the name or
+  `<from>><to>` (steps joined by `,`), with `~2`, `~3` on a repeat.
+- **LD** a rung's `key` is `<pou>/<name>` (just `<name>` in the `PROGRAM`) for a
+  rung the author named; a repeated name gets `~2`, `~3`. An unnamed rung is
+  `<pou>/#<n>` (`#<n>` in the `PROGRAM`), the n-th unnamed rung of that unit. A
+  `#<n>` key is a position: it moves when an unnamed rung is inserted above, and
+  `name` (`rung<line>`) is only the line. A rung the author named `rung<n>` after its own line number reads as unnamed.
+- **Line numbers** are never keys. Match by `key` for rungs and transitions.
+
+### Fields
+
+Within one `schema`, changes are additive; ignore fields you do not know.
+
+| Field | Meaning |
+|---|---|
+| `name` | The unit's name (`""` in a library with no `PROGRAM`). |
+| `blank` | A new, empty file. |
+| `vars[]` | `name`, `type`, `section`, `init`, `line`, `pou` (the unit the variable belongs to when that unit is not the one drawn: a block, a function, or a program in `notDrawn`). |
+| `comments[]` | Free comments: `line`, `endLine`, `text`. |
+| `line`, `endLine`, `col`, `endCol`, `text` | 1-based positions in the source. Positions are for showing, not for matching. |
+| `rungs[]` | Ladder rungs, in order: `name`, `key`, `comment`, `line`, `endLine`, `pou`, `inline`, `scope`, `verbatim`, `elements`, `coils`. |
+| `elements[]`, `coils[]`, `legs[]` | Ladder elements: `kind`, `ref`, `neg`, `mode`, `fn`, `args`, `inst`, `type`, `text`, `trig`, `powerIn`, `powerOut`, `legs` (the parallel branches), `inner`. |
+| `blocks[]` | The `FUNCTION_BLOCK`s of a ladder file: `name`, `line`, `endLine`, `pins`. |
+| `fbTypes[]`, `funcs[]` | Block types the ladder uses: `name`, `detail`, `args`, `prefix`, `user`, `result`, `powerIn`, `powerOut`, `pins` (`name`, `type`, `dir`). |
+| `nodes[]` | FBD nodes: `id`, `kind`, `label`, `type`, `inputs`, `outputs`, `wire`, `layer`, `net`, `exec`, `line`, `src`, `ghost`, `x`, `y`, `init`, `body`. |
+| `edges[]` | FBD wires: `from`, `fromPin`, `to`, `toPin`, `wire`, `negated`, `feedback`, `arg`, `not`. |
+| `networks[]` | FBD sheets: `number`, `title`, `line`, `implicit`. |
+| `block`, `layout`, `layoutRelative` | Whether the unit is a function block; pinned positions (`x`, `y`), and what they are relative to. |
+| `steps[]` | SFC steps: `id`, `name`, `initial`, `attrs`, `maxTime`, `line`, `endLine`, `actions` (`qualifier`, `target`, `time`, `line`). |
+| `trans[]` | SFC transitions: `id`, `key`, `name`, `from`, `to`, `cond`, `kind` (`normal`, `alt`, `simDiverge`, `simConverge`), `line`, `endLine`. |
+| `actions[]` | SFC action blocks: `id`, `name`, `body`, `line`, `endLine`. |
+| `mode`, `section`, `dir` | A coil's mode (`S`, `R`, `P`, `N`, `RETURN`); a variable's section; a pin's direction (`in`, `out`). |

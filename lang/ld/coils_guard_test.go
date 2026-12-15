@@ -24,6 +24,7 @@ var coilsReaders = map[string]string{
 	"logix/writer/constwrite.go":   "walks Elements recursively (legs and mid-rung coils included), then the trailing run",
 	"tools/agents-eval/metrics.go": "counts the trailing run's elements for a rung's size; its coil uses come from EachCoil",
 	"logix/writer/system.go":       "walks Elements recursively (legs and mid-rung coils included), then the trailing run",
+	"internal/diagram/model.go":    "walks Elements recursively, then the trailing run, for the block types a rung instantiates (not for coils)",
 }
 
 // TestCoilsReadThroughEachCoil fails when a file outside lang/ld reads

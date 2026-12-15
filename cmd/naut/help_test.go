@@ -22,6 +22,7 @@ func TestGroupHelpExitsZero(t *testing.T) {
 		{"opcua", runOPCUA, "naut opcua"},
 		{"sfc", runSFC, "naut sfc"},
 		{"fbd", runFBD, "naut fbd"},
+		{"diagram", runDiagram, "naut diagram"},
 		{"ld", runLD, "naut ld"},
 		{"hmi", runHMI, "naut hmi build"},
 		{"test", runTest, "naut test"},

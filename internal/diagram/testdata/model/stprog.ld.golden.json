@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "file": "stprog.ld",
+  "lang": "ld",
+  "model": {
+    "name": "Helper",
+    "rungs": [
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "b"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "contact",
+            "ref": "a"
+          }
+        ],
+        "endLine": 10,
+        "key": "r",
+        "line": 9,
+        "name": "r"
+      }
+    ],
+    "vars": [
+      {
+        "line": 2,
+        "name": "hh",
+        "pou": "Helper",
+        "section": "VAR",
+        "type": "INT"
+      },
+      {
+        "line": 7,
+        "name": "a",
+        "section": "VAR",
+        "type": "BOOL"
+      },
+      {
+        "line": 7,
+        "name": "b",
+        "section": "VAR",
+        "type": "BOOL"
+      }
+    ]
+  },
+  "notDrawn": [
+    {
+      "name": "Helper",
+      "kind": "PROGRAM",
+      "line": 1
+    }
+  ]
+}

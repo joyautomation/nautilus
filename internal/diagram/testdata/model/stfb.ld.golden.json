@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "file": "stfb.ld",
+  "lang": "ld",
+  "model": {
+    "blocks": [
+      {
+        "endLine": 5,
+        "line": 1,
+        "name": "Dbl",
+        "pins": [
+          {
+            "dir": "in",
+            "name": "x",
+            "type": "INT"
+          },
+          {
+            "dir": "out",
+            "name": "y",
+            "type": "INT"
+          }
+        ]
+      }
+    ],
+    "name": "Main",
+    "rungs": [
+      {
+        "coils": [
+          {
+            "kind": "coil",
+            "ref": "b"
+          }
+        ],
+        "elements": [
+          {
+            "kind": "contact",
+            "ref": "a"
+          }
+        ],
+        "endLine": 11,
+        "key": "seal",
+        "line": 10,
+        "name": "seal"
+      }
+    ],
+    "vars": [
+      {
+        "line": 2,
+        "name": "x",
+        "pou": "Dbl",
+        "section": "VAR_INPUT",
+        "type": "INT"
+      },
+      {
+        "line": 3,
+        "name": "y",
+        "pou": "Dbl",
+        "section": "VAR_OUTPUT",
+        "type": "INT"
+      },
+      {
+        "line": 8,
+        "name": "a",
+        "section": "VAR",
+        "type": "BOOL"
+      },
+      {
+        "line": 8,
+        "name": "b",
+        "section": "VAR",
+        "type": "BOOL"
+      }
+    ]
+  },
+  "notDrawn": [
+    {
+      "name": "Dbl",
+      "kind": "FUNCTION_BLOCK",
+      "line": 1
+    }
+  ]
+}

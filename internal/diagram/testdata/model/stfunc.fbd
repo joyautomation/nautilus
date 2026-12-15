@@ -1,0 +1,20 @@
+FUNCTION F : INT
+VAR_INPUT x : INT; END_VAR
+F := x;
+END_FUNCTION
+PROGRAM Level
+VAR_EXTERNAL
+    LevelIn : REAL;
+    High    : BOOL;
+    Alarm   : BOOL;
+END_VAR
+FBD
+  High := GT(LevelIn, 80.0)
+  Alarm := High
+  Alarm := NOT High
+END_FBD
+END_PROGRAM
+FUNCTION_BLOCK G
+VAR z:INT; END_VAR
+z:=1;
+END_FUNCTION_BLOCK

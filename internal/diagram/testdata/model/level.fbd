@@ -1,0 +1,11 @@
+PROGRAM Level
+VAR_EXTERNAL
+    LevelIn : REAL;
+    High    : BOOL;
+    Alarm   : BOOL;
+END_VAR
+FBD
+  High := GT(LevelIn, 80.0)
+  Alarm := High
+END_FBD
+END_PROGRAM
