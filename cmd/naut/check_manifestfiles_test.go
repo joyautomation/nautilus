@@ -55,7 +55,7 @@ func TestCheckManifestNamedProgramMissing(t *testing.T) {
 			}
 			r, code := mfCheck(t, files)
 			d := mfFind(r, "manifest/missing-file")
-			if code != 1 || r.Errors < 1 || d == nil {
+			if code != 1 || r.Errors != 1 || d == nil {
 				t.Fatalf("code=%d errors=%d, want exit 1 and manifest/missing-file: %+v", code, r.Errors, r.Diagnostics)
 			}
 			if d.File != "nautilus.yaml" && !strings.HasSuffix(d.File, "nautilus.yaml") || d.Line != 3 || !strings.Contains(d.Message, `"program.st"`) {
