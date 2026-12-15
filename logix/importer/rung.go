@@ -861,33 +861,44 @@ func (rt *routine) writerEdge(in *l5x.Instr) bool {
 // coils, ( P x ) ( y ), in leg order. ok is false, and nothing is noted,
 // for any other branch: a one-shot whose storage bit a person named (or
 // anything else names) is carried as its own rung, as before.
-func (rt *routine) edgeOutputLegs(legs [][]l5x.Term) (coils []string, ok bool) {
+func (rt *routine) edgeOutputLegs(legs [][]l5x.Term, ahead bool) (coils []string, ok bool) {
+	if !ahead {
+		// nothing ahead of the branch: the one-shot has no condition (the
+		// writer refuses it, and a lone one keeps its Logix text)
+		return nil, false
+	}
 	var ins []*l5x.Instr
 	edge := false
-	seen := map[string]bool{}
+	var seen []string
 	for _, leg := range legs {
 		if len(leg) != 1 || leg[0].Instr == nil {
 			return nil, false
 		}
 		in := leg[0].Instr
+		var ref string
 		switch strings.ToUpper(in.Mnemonic) {
 		case "OTE", "OTL", "OTU":
 			if len(in.Args) != 1 {
 				return nil, false
 			}
-			if seen[strings.ToLower(in.Args[0])] {
-				return nil, false
-			}
-			seen[strings.ToLower(in.Args[0])] = true
+			ref = in.Args[0]
 		case "OSR", "OSF":
-			if !rt.writerEdge(in) || seen[strings.ToLower(in.Args[1])] {
+			if !rt.writerEdge(in) {
 				return nil, false
 			}
-			seen[strings.ToLower(in.Args[1])] = true
+			ref = in.Args[1]
 			edge = true
 		default:
 			return nil, false
 		}
+		// a tag written twice, under another spelling or an alias, stays
+		// split as on main
+		for _, o := range seen {
+			if pragma.SameElement(o, ref) || slices.Contains(rt.aliasNames(baseOf(o)), strings.ToLower(baseOf(ref))) {
+				return nil, false
+			}
+		}
+		seen = append(seen, ref)
 		ins = append(ins, in)
 	}
 	if !edge {
@@ -1136,7 +1147,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 		cur = termInstrs(terms[i : i+1])
 		if t.Instr == nil {
 			if last {
-				if s, ok := rt.edgeOutputLegs(t.Legs); ok {
+				if s, ok := rt.edgeOutputLegs(t.Legs, len(parts) > 0); ok {
 					emit(append(append([]string(nil), parts...), s...))
 					return out, nil
 				}

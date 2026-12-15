@@ -38,6 +38,11 @@ func RoundTrip(src string, opts Options) (doc []byte, problems []string, err err
 	if len(diags) > 0 {
 		return nil, nil, fmt.Errorf("source does not write: %s", diags[0])
 	}
+	return roundTripDoc(m, doc, opts)
+}
+
+// roundTripDoc compares doc, an L5X the writer wrote for m, with m.
+func roundTripDoc(m *ld.Model, doc []byte, opts Options) ([]byte, []string, error) {
 	opts = opts.withDefaults(m.Name)
 	f, err := l5x.Parse(doc)
 	if err != nil {
@@ -209,10 +214,10 @@ func (c *cmp) edgeCoil(r ld.Rung, ec ld.Element) []ld.Element {
 	}
 	base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(ec.Ref)
 	st := base
-	if n := c.seen[base]; n > 0 {
+	if n := c.seen[strings.ToLower(base)]; n > 0 {
 		st = fmt.Sprintf("%s_%d", base, n+1)
 	}
-	c.seen[base]++
+	c.seen[strings.ToLower(base)]++
 	want := st
 	if ec.Mode == "N" {
 		want = st + ", " + c.logixRef(ec.Ref)
@@ -263,10 +268,10 @@ func (c *cmp) edgeLegs(r ld.Rung, coils []ld.Element) []ld.Element {
 			}
 			base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(ec.Ref)
 			st := base
-			if n := c.seen[base]; n > 0 {
+			if n := c.seen[strings.ToLower(base)]; n > 0 {
 				st = fmt.Sprintf("%s_%d", base, n+1)
 			}
-			c.seen[base]++
+			c.seen[strings.ToLower(base)]++
 			args = st + ", " + args
 		}
 		leg := g.Legs[i]
@@ -326,7 +331,7 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 			c.legHead = inherited
 		case "edge":
 			if e.Mode == "P" && (top && i == 0 || !top && c.legHead && i == 0) {
-				c.seen["rt_"+sanitizeIdent(r.Name)+"_"+sanitizeIdent(e.Ref)]++
+				c.seen[strings.ToLower("rt_"+sanitizeIdent(r.Name)+"_"+sanitizeIdent(e.Ref))]++
 				continue
 			}
 			kind, instr := "rt", "OSR"
@@ -334,8 +339,8 @@ func (c *cmp) helpers(r ld.Rung, elems []ld.Element, top bool) {
 				kind, instr = "ft", "OSF"
 			}
 			base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
-			n := c.seen[base]
-			c.seen[base]++
+			n := c.seen[strings.ToLower(base)]
+			c.seen[strings.ToLower(base)]++
 			st := base
 			if n > 0 {
 				st = fmt.Sprintf("%s_%d", base, n+1)
@@ -519,10 +524,10 @@ func (c *cmp) series(r ld.Rung, elems []ld.Element, top, noCoils bool) {
 				}
 				base := kind + "_" + sanitizeIdent(r.Name) + "_" + sanitizeIdent(e.Ref)
 				st := base
-				if n := c.seen[base]; n > 0 {
+				if n := c.seen[strings.ToLower(base)]; n > 0 {
 					st = fmt.Sprintf("%s_%d", base, n+1)
 				}
-				c.seen[base]++
+				c.seen[strings.ToLower(base)]++
 				want = st + ", " + want
 			}
 			if g.Kind != "fn" || g.Fn != fn || g.Args != want {

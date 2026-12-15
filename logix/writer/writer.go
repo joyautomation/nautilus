@@ -1129,7 +1129,7 @@ func enumMembers(e *ir.EnumDef) string {
 // name is a pure function of the rung and reference, so a regeneration of
 // unchanged source yields the same tags and the project does not drift.
 func (lw *lowered) genTag(name string, line int, rung string) {
-	if first, ok := lw.genNames[name]; ok {
+	if first, ok := lw.genNames[strings.ToLower(name)]; ok {
 		// Two one-shots (or two enable helpers) on one storage bit would
 		// each see the other's edge; the names collide when a rung name
 		// and a reference run together (rung r with a_X, rung r_a with
@@ -1137,7 +1137,7 @@ func (lw *lowered) genTag(name string, line int, rung string) {
 		lw.diag(ruleName, line, rung, "generated tag %s is already the storage of another instruction (rung %s): two instructions would share one bit; rename a rung or a reference", name, first)
 		return
 	}
-	lw.genNames[name] = rung
+	lw.genNames[strings.ToLower(name)] = rung
 	if len(name) > 40 {
 		lw.diag(ruleName, line, rung, "generated tag %s is %d characters (Logix allows 40); shorten the rung name or the reference", name, len(name))
 		return

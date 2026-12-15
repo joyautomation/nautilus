@@ -122,3 +122,15 @@ func TestCarriedOneShotRefusesASecondWriter(t *testing.T) {
 		t.Errorf("want the plain edge-coil refusal, got %v", diags)
 	}
 }
+
+// Generated storage names are one name to Logix whatever the case: two
+// edges on one tag spelled in two cases must not each get a bit.
+func TestEdgeStorageNamesFoldCase(t *testing.T) {
+	for _, rung := range []string{"A [ ( P X ) | ( P x ) ]", "A ( P X ) B ( P x )"} {
+		src := "PROGRAM P\nVAR_EXTERNAL A : BOOL; B : BOOL; X : BOOL; END_VAR\nLD\n  RUNG r " + rung + "\nEND_LD\nEND_PROGRAM\n"
+		out, diags, err := Write(src, Options{Controller: "C"})
+		if err == nil && len(diags) == 0 && strings.Contains(string(out), `Name="rt_r_X"`) && strings.Contains(string(out), `Name="rt_r_x"`) {
+			t.Errorf("%s: two storage tags that are one name:\n%s", rung, out)
+		}
+	}
+}

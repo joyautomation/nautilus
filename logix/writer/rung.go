@@ -413,7 +413,7 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 			// for the falling one. Alone on its rung, so the one-shot sees
 			// exactly the rung condition.
 			if len(coils) != 1 {
-				if why := edgeBesideRefusal(coils, e); why != "" {
+				if why := edgeBesideRefusal(coils, e, len(c.r.Elements) > 0); why != "" {
 					c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ): %s; split the rung", e.Mode, e.Ref, why)
 					continue
 				}
@@ -458,21 +458,27 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 
 // edgeBesideRefusal says why an edge coil may not share its rung's right
 // end with the other coils, or "" when it may. Measured on a controller:
-// the edge coil beside plain, S and R coils on other tags. Not measured,
-// so refused: ( RETURN ) beside it, and the same tag written twice (the
-// order of the writes would be Logix's, not the one-shot's).
-func edgeBesideRefusal(coils []ld.Element, edge ld.Element) string {
+// the edge coil beside plain, set and reset coils and other edge coils on
+// other tags, behind a condition. Not measured, so refused: ( RETURN )
+// beside it, a second coil there on its tag (spelled another way, or an
+// element of the same array under a variable index), and the rung with no
+// condition ahead of it (the first scan decides what that does, and the
+// two disagree).
+func edgeBesideRefusal(coils []ld.Element, edge ld.Element, conditioned bool) string {
 	n := 0
 	for _, o := range coils {
 		if o.Mode == "RETURN" {
 			return "an edge coil beside ( RETURN ) is not supported"
 		}
-		if o.Ref == edge.Ref {
+		if pragma.SameElement(o.Ref, edge.Ref) {
 			n++
 		}
 	}
 	if n > 1 {
-		return "the tag " + edge.Ref + " is written by more than one coil on this rung"
+		return "the tag " + edge.Ref + " is written by more than one coil at this rung's right end"
+	}
+	if !conditioned {
+		return "an edge coil beside other coils needs a condition ahead of it"
 	}
 	return ""
 }
@@ -786,8 +792,9 @@ func splitArgs(args string) []string {
 // reference, with a counter for repeats of the same triple in one rung.
 func (c *rungCtx) edgeName(kind, ref string) string {
 	base := kind + "_" + sanitizeIdent(c.r.Name) + "_" + sanitizeIdent(ref)
-	n := c.seen[base]
-	c.seen[base] = n + 1
+	key := strings.ToLower(base)
+	n := c.seen[key]
+	c.seen[key] = n + 1
 	if n == 0 {
 		return base
 	}
