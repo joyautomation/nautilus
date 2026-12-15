@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -622,6 +623,29 @@ func (c *Client) UploadToNew(ctx context.Context, commPath, output string) ([]Ev
 // effort, on its own bounded time, so a cancelled request still cleans up;
 // a delete that fails leaves a file, never a failed upload.
 func (c *Client) UploadL5X(ctx context.Context, commPath, runID string, detailedL5X bool) ([]byte, []Event, error) {
+	return c.UploadL5XKeepACD(ctx, commPath, runID, detailedL5X, "", nil)
+}
+
+// ACDKeepError is a kept ACD that could not be fetched or written. The L5X
+// came back (UploadL5XKeepACD returns it beside this error), so a caller
+// can still write it and then report that the backup is missing.
+type ACDKeepError struct{ Err error }
+
+func (e *ACDKeepError) Error() string { return "keeping the ACD: " + e.Err.Error() }
+func (e *ACDKeepError) Unwrap() error { return e.Err }
+
+// UploadL5XKeepACD is UploadL5X that, when acdDst is not empty, also
+// brings the uploaded ACD to acdDst: streamed to a temp file beside it and
+// renamed into place, so a failed fetch leaves no half file and no file
+// named acdDst (an existing acdDst is replaced only by a whole new one).
+// The agent's copies are deleted either way. A failure to keep the ACD is
+// an *ACDKeepError returned with the L5X.
+//
+// The ACD is renamed into place only after writeL5X (when not nil) has
+// stored the L5X, so a failed L5X write never leaves a new ACD beside a
+// stale or missing L5X; writeL5X's error removes the fetched ACD and is
+// returned as is.
+func (c *Client) UploadL5XKeepACD(ctx context.Context, commPath, runID string, detailedL5X bool, acdDst string, writeL5X func([]byte) error) ([]byte, []Event, error) {
 	acd, lx := path.Join(runID, "controller.ACD"), path.Join(runID, "controller.L5X")
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -639,7 +663,50 @@ func (c *Client) UploadL5X(ctx context.Context, commPath, runID string, detailed
 		return nil, evs, err
 	}
 	raw, err := c.GetFile(ctx, lx)
-	return raw, evs, err
+	if err != nil || acdDst == "" {
+		return raw, evs, err
+	}
+	tmp, err := c.fetchToTemp(ctx, acd, acdDst)
+	if err != nil {
+		return raw, evs, &ACDKeepError{Err: err}
+	}
+	if writeL5X != nil {
+		if err := writeL5X(raw); err != nil {
+			_ = os.Remove(tmp)
+			return raw, evs, err
+		}
+	}
+	if err := os.Rename(tmp, acdDst); err != nil {
+		_ = os.Remove(tmp)
+		return raw, evs, &ACDKeepError{Err: err}
+	}
+	return raw, evs, nil
+}
+
+// fetchToTemp streams relPath from the agent into a temp file in dst's
+// directory (mode 0644, like the L5X -o writes) and returns its name; the
+// caller renames it into place or removes it.
+func (c *Client) fetchToTemp(ctx context.Context, relPath, dst string) (name string, err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".part-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err = c.GetFileTo(ctx, relPath, tmp); err != nil {
+		return "", err
+	}
+	if err = tmp.Chmod(0o644); err != nil {
+		return "", err
+	}
+	if err = tmp.Close(); err != nil {
+		return "", err
+	}
+	return tmp.Name(), nil
 }
 
 // --- tag values -----------------------------------------------------------
@@ -766,35 +833,49 @@ func (c *Client) PutFile(ctx context.Context, relPath string, content []byte) er
 
 // GetFile downloads relPath from the agent's work directory.
 func (c *Client) GetFile(ctx context.Context, relPath string) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := c.GetFileTo(ctx, relPath, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// GetFileTo streams relPath from the agent's work directory into w, never
+// holding the whole file in memory (an ACD can be tens of MB). A reply that
+// is not 200 writes nothing to w.
+func (c *Client) GetFileTo(ctx context.Context, relPath string, w io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.BaseURL+"/v1/files/"+escapePath(relPath), nil)
 	if err != nil {
-		return nil, c.badURL()
+		return c.badURL()
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, &Error{Kind: "unreachable", Message: bareErr(err).Error(), Fatal: true}
+		return &Error{Kind: "unreachable", Message: bareErr(err).Error(), Fatal: true}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, c.unauthorized()
+		return c.unauthorized()
+	}
+	if resp.StatusCode == http.StatusOK {
+		if _, err := io.Copy(w, resp.Body); err != nil {
+			return &Error{Kind: "unreachable", Message: err.Error(), Fatal: true}
+		}
+		return nil
 	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, &Error{Kind: "unreachable", Message: err.Error(), Fatal: true}
+		return &Error{Kind: "unreachable", Message: err.Error(), Fatal: true}
 	}
-	if resp.StatusCode != http.StatusOK {
-		var env envelope
-		if json.Unmarshal(raw, &env) == nil && env.Error != nil {
-			env.Error.Status = resp.StatusCode
-			return nil, env.Error
-		}
-		return nil, &Error{Kind: "bad_reply", Message: truncate(string(raw), 300), Status: resp.StatusCode}
+	var env envelope
+	if json.Unmarshal(raw, &env) == nil && env.Error != nil {
+		env.Error.Status = resp.StatusCode
+		return env.Error
 	}
-	return raw, nil
+	return &Error{Kind: "bad_reply", Message: truncate(string(raw), 300), Status: resp.StatusCode}
 }
 
 // DeleteFile removes relPath from the agent's work directory.

@@ -239,3 +239,88 @@ func TestLogixUploadReadsARecordedProject(t *testing.T) {
 		t.Errorf("uploaded from %v", got)
 	}
 }
+
+// --keep-acd brings the uploaded ACD back beside the L5X, whole, replacing
+// an older one; the agent is still left empty.
+func TestLogixUploadKeepACD(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	dir := t.TempDir()
+	out := filepath.Join(dir, "line.L5X")
+	if err := os.WriteFile(filepath.Join(dir, "line.ACD"), []byte("OLD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "-o", out, "--keep-acd"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, msg)
+	}
+	acd, err := os.ReadFile(filepath.Join(dir, "line.ACD"))
+	if err != nil || string(acd) != "UPLOADED-FROM-CONTROLLER" {
+		t.Fatalf("ACD = %q (%v)", acd, err)
+	}
+	if d := f.deletes(); len(d) != 2 {
+		t.Errorf("deleted %v on the agent, want the run's ACD and L5X", d)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
+		t.Errorf("dir holds %d entries, want the L5X and the ACD only", len(ents))
+	}
+}
+
+// Without the flag no ACD is written; with it and no -o, nothing is sent.
+func TestLogixUploadKeepACDIsOptIn(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	dir := t.TempDir()
+	out := filepath.Join(dir, "line.L5X")
+	if _, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "-o", out})
+	}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "line.ACD")); err == nil {
+		t.Error("an ACD was written without --keep-acd")
+	}
+	n := len(f.seen)
+	if _, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "--keep-acd"})
+	}); code != 2 || len(f.seen) != n {
+		t.Errorf("--keep-acd to stdout: exit %d, agent asked %v", code, f.seen[n:])
+	}
+}
+
+// A fetch that fails after the L5X is written exits non-zero, says so,
+// leaves no ACD (and no temp file), keeps an older ACD, and still cleans
+// the agent.
+func TestLogixUploadKeepACDFetchFails(t *testing.T) {
+	f, url, stop := newFakeLogixd(t)
+	defer stop()
+	f.controllerL5X = uploadedL5X
+	f.failACDGet = true
+	dir := t.TempDir()
+	out := filepath.Join(dir, "line.L5X")
+	if err := os.WriteFile(filepath.Join(dir, "line.ACD"), []byte("OLD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg, code := captureStderr(t, func() int {
+		return runLogixUpload([]string{"--agent", url, "--comm-path", `AB_ETH-1\192.0.2.10`, "-o", out, "--keep-acd"})
+	})
+	if code != 1 || !strings.Contains(msg, "ACD was NOT kept") {
+		t.Fatalf("exit %d, stderr %q", code, msg)
+	}
+	if raw, _ := os.ReadFile(out); string(raw) != uploadedL5X {
+		t.Errorf("L5X = %q, want it written", raw)
+	}
+	if acd, _ := os.ReadFile(filepath.Join(dir, "line.ACD")); string(acd) != "OLD" {
+		t.Errorf("older ACD = %q, want it untouched", acd)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
+		t.Errorf("dir holds %d entries, want the L5X and the old ACD only", len(ents))
+	}
+	if d := f.deletes(); len(d) != 2 {
+		t.Errorf("deleted %v on the agent, want both", d)
+	}
+}

@@ -150,7 +150,7 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        CHANGED (exit 1), REFUSED or
                                        NOT-CARRIED (exit 3), usage or a
                                        file that does not parse (exit 2).
-  naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X]
+  naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X [--keep-acd]]
                                        What is really in the controller,
                                        as L5X (stdout by default; --detailed
                                        for a detailed export). Reads only.

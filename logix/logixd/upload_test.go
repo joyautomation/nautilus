@@ -3,9 +3,12 @@ package logixd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -148,5 +151,55 @@ func TestUploadL5XCleansUpPastACancelledContext(t *testing.T) {
 	}
 	if left := a.left(); len(left) != 0 {
 		t.Errorf("left on the agent: %v", left)
+	}
+}
+
+// UploadL5XKeepACD streams the ACD to a file whole and still leaves
+// nothing on the agent; a destination that cannot be written reports an
+// *ACDKeepError beside the L5X, and leaves no temp file.
+func TestUploadL5XKeepACD(t *testing.T) {
+	a := &uploadAgent{}
+	c := a.start(t)
+	dst := filepath.Join(t.TempDir(), "x.ACD")
+	raw, _, err := c.UploadL5XKeepACD(context.Background(), `AB_ETH-1\192.0.2.10`, "run-4", false, dst, nil)
+	if err != nil || string(raw) != "<RSLogix5000Content/>" {
+		t.Fatalf("raw %q err %v", raw, err)
+	}
+	if fi, err := os.Stat(dst); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("ACD mode %v (%v), want 0644 like the L5X", fi.Mode().Perm(), err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "ACD" {
+		t.Errorf("ACD = %q", got)
+	}
+	if left := a.left(); len(left) != 0 {
+		t.Errorf("left on the agent: %v", left)
+	}
+
+	bad := filepath.Join(t.TempDir(), "missing-dir", "x.ACD")
+	raw, _, err = c.UploadL5XKeepACD(context.Background(), `AB_ETH-1\192.0.2.10`, "run-5", false, bad, nil)
+	var ke *ACDKeepError
+	if !errors.As(err, &ke) || string(raw) != "<RSLogix5000Content/>" {
+		t.Fatalf("raw %q err %v, want the L5X and an ACDKeepError", raw, err)
+	}
+	if left := a.left(); len(left) != 0 {
+		t.Errorf("left on the agent after a failed keep: %v", left)
+	}
+}
+
+// A failed L5X write puts no ACD in place: the ACD is renamed only after
+// the L5X is stored.
+func TestUploadL5XKeepACDWaitsForTheL5X(t *testing.T) {
+	a := &uploadAgent{}
+	c := a.start(t)
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "x.ACD")
+	boom := errors.New("disk full")
+	_, _, err := c.UploadL5XKeepACD(context.Background(), `AB_ETH-1\192.0.2.10`, "run-6", false, dst,
+		func([]byte) error { return boom })
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the L5X write's", err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("left %d entries beside a failed L5X write", len(ents))
 	}
 }

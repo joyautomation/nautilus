@@ -39,6 +39,8 @@ type fakeLogixd struct {
 	// controllerL5X, when set, is the export a convert produces: what the
 	// controller "holds" for drift.
 	controllerL5X string
+	// failACDGet makes a GET of an .ACD fail, as a fetch that breaks.
+	failACDGet bool
 	// projectL5X, when set, is the export of a convert whose input is not
 	// an upload (named controller.ACD): a staged project's own.
 	projectL5X string
@@ -102,6 +104,12 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				f.files[name] = buf
 				ok(map[string]any{"path": name, "bytes": len(buf)})
 			case http.MethodGet:
+				if f.failACDGet && strings.HasSuffix(name, ".ACD") {
+					w.WriteHeader(500)
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": false,
+						"error": map[string]any{"kind": "sdk", "message": "disk gone"}})
+					return
+				}
 				body, found := f.files[name]
 				if !found {
 					w.WriteHeader(404)
@@ -135,7 +143,11 @@ func newFakeLogixd(t *testing.T) (*fakeLogixd, string, func()) {
 				<-f.uploadHold
 			}
 			_ = json.NewDecoder(r.Body).Decode(&f.uploadToNew)
-			if dest, _ := f.uploadToNew["projectFilePath"].(string); dest != "" {
+			dest, _ := f.uploadToNew["projectFilePath"].(string)
+			if dest == "" {
+				dest, _ = f.uploadToNew["output"].(string) // the agent's own field name
+			}
+			if dest != "" {
 				f.files[dest] = []byte("UPLOADED-FROM-CONTROLLER")
 			}
 			ok(map[string]any{"project": f.uploadToNew["projectFilePath"]})

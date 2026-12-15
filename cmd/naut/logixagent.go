@@ -69,7 +69,7 @@ const logixAgentUsage = `naut logix — agent-backed verbs (need a logixd agent)
                                   Upload what is really in the controller,
                                   normalize both sides, and report whether
                                   the controller matches the repo.
-  naut logix upload --comm-path <path> [-o file.L5X]
+  naut logix upload --comm-path <path> [-o file.L5X [--keep-acd]]
                                   Upload what is really in the controller
                                   and write it as L5X (stdout by default).
                                   Reads only. A project directory in place
@@ -1093,8 +1093,21 @@ func runLogixUpload(args []string) int {
 	commPath := fs.String("comm-path", "", "controller to upload from")
 	out := fs.String("o", "-", "where to write the L5X (- is stdout)")
 	detailed := fs.Bool("detailed", false, "a detailed export (References, Context, ProductDefinedTypes, IOTags); the default lean export diffs better")
+	keepACD := fs.Bool("keep-acd", false, "also keep the uploaded ACD, the backup Studio 5000 restores from, as <-o without its extension>.ACD; an existing file is overwritten, like -o (needs -o)")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	acdDst := ""
+	if *keepACD {
+		if *out == "-" {
+			fmt.Fprintln(os.Stderr, "naut logix upload: --keep-acd needs -o file.L5X to put the ACD beside")
+			return 2
+		}
+		acdDst = strings.TrimSuffix(*out, filepath.Ext(*out)) + ".ACD"
+		if acdDst == *out {
+			fmt.Fprintf(os.Stderr, "naut logix upload: -o %s would be overwritten by the ACD; name the L5X something else\n", *out)
+			return 2
+		}
 	}
 	// Either --comm-path, or a project directory whose target: logix names
 	// the controller (and, failing --agent and the variable, the agent).
@@ -1117,16 +1130,34 @@ func runLogixUpload(args []string) int {
 		}
 	}
 	if fs.NArg() > 1 || *commPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: naut logix upload [-o file.L5X] [--detailed] (--comm-path <path> | <project-dir>)")
+		fmt.Fprintln(os.Stderr, "usage: naut logix upload [-o file.L5X [--keep-acd]] [--detailed] (--comm-path <path> | <project-dir>)")
 		return 2
 	}
 
 	c := logixd.New(*agent, *token)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	raw, evs, err := c.UploadL5X(ctx, *commPath, newRunID(), *detailed)
+	// The L5X is written before the ACD is renamed into place.
+	wroteL5X := false
+	var writeL5X func([]byte) error
+	if acdDst != "" {
+		writeL5X = func(raw []byte) error {
+			if err := os.WriteFile(*out, raw, 0o644); err != nil {
+				return &l5xWriteError{err}
+			}
+			wroteL5X = true
+			return nil
+		}
+	}
+	raw, evs, err := c.UploadL5XKeepACD(ctx, *commPath, newRunID(), *detailed, acdDst, writeL5X)
 	printEvents(evs)
-	if err != nil {
+	var acdErr *logixd.ACDKeepError
+	var l5xErr *l5xWriteError
+	if errors.As(err, &l5xErr) {
+		fmt.Fprintln(os.Stderr, "naut logix upload:", l5xErr.err)
+		return 1
+	}
+	if err != nil && !errors.As(err, &acdErr) {
 		return reportErr("upload", err)
 	}
 	if *out == "-" {
@@ -1136,13 +1167,29 @@ func runLogixUpload(args []string) int {
 		}
 		return 0
 	}
-	if err := os.WriteFile(*out, raw, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "naut logix upload:", err)
-		return 1
+	if !wroteL5X {
+		if err := os.WriteFile(*out, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
+			return 1
+		}
 	}
 	fmt.Fprintf(os.Stderr, "uploaded %s → %s (%d bytes)\n", *commPath, *out, len(raw))
+	if acdErr != nil {
+		fmt.Fprintf(os.Stderr, "naut logix upload: the L5X was written but the ACD was NOT kept (%v); %s was not written or changed\n", acdErr.Err, acdDst)
+		return 1
+	}
+	if acdDst != "" {
+		fi, _ := os.Stat(acdDst)
+		fmt.Fprintf(os.Stderr, "kept the ACD → %s (%d bytes)\n", acdDst, fi.Size())
+	}
 	return 0
 }
+
+// l5xWriteError is the L5X of an upload that could not be written, so
+// the ACD beside it was not put in place either.
+type l5xWriteError struct{ err error }
+
+func (e *l5xWriteError) Error() string { return e.err.Error() }
 
 // wrapIndent breaks text to width and prefixes every line, so a remedy sits
 // under its gate as a readable block rather than one long line.
