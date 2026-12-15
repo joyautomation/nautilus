@@ -105,7 +105,7 @@ var Rules = []struct{ ID, Description string }{
 	{ruleTOFPosition, "a TOF or CTU sits on the rung itself, not inside a branch: its done bit outlives its rung-in"},
 	{ruleFn, "function contacts are the compares GT GE LT LE EQ NE, and FIRST_SCAN() (S:FS)"},
 	{ruleOperand, "a compare operand must be a reference, a literal, or an expression Logix can spell (CMP)"},
-	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) may share its rung's right end with plain, set and reset coils on other tags (written as OSR/OSF in a leg of the output branch); not with ( RETURN ), and no tag is written twice on the rung"},
+	{ruleCoilEdge, "an edge coil ( P X ) / ( N X ) at the rung's right end may share it with other coils (plain, set, reset, edge) behind a condition (written as OSR/OSF in a leg of the output branch); not with ( RETURN ), not with a second coil there on its own tag (however spelled), and a rung with no condition ahead of it is refused"},
 	{ruleCoilPosition, "a coil mid-rung or in a branch leg is written in place (OTE, OTL, OTU, OSR, OSF), but not ahead of an Add-On Instruction call, nor on a tag a helper rung the writer adds (an edge contact's one-shot, a reset, an output copy) names"},
 	{ruleRail, "a rung, and every leg of a branch at its right end, ends in an output instruction (a coil, a block, an assignment): Logix does not build a rung with a contact or a compare at the right rail"},
 	{ruleProgramTag, "a routine of one Logix program names only that program's tags and the controller's (a tag's logix: { program: P }); a program's tag is not declared twice"},

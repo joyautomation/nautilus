@@ -1,5 +1,5 @@
 {
- "about": "Mid-rung coils, run on a ControlLogix 5580 controller (Logix v38.11 emulator), 2026-12-14. Each case is one rung over BOOL tags A..Z. table: row i sets every variable (ins then outs) to bit k of i, runs the rung once, and after[i] packs the variables the same way. seq: the steps set the ins, outputs and one-shot storage carry over from step to step, after[j] packs every variable after step j. consts are DINT tags held at that value. logix is the rung text that ran; emitted says the Logix writer writes exactly that text for rung. Round 4 (2026-12-15, same controller): edge coils sharing the rung's right end with other coils, e_* cases; the _hot cases start with A already true.",
+ "about": "Mid-rung coils, run on a ControlLogix 5580 controller (Logix v38.11 emulator), 2026-12-14. Each case is one rung over BOOL tags A..Z. table: row i sets every variable (ins then outs) to bit k of i, runs the rung once, and after[i] packs the variables the same way. seq: the steps set the ins, outputs and one-shot storage carry over from step to step, after[j] packs every variable after step j. consts are DINT tags held at that value. logix is the rung text that ran; emitted says the Logix writer writes exactly that text for rung. Round 4 (2026-12-15, same controller): edge coils sharing the rung's right end with other coils, e_* cases; the _hot cases start with A already true. The e_*_r cases start with Y already set (init), so the unlatch is observed.",
  "cases": [
   {
    "name": "ctl_trailing",
@@ -3764,7 +3764,7 @@
     ]
    ],
    "after": [
-    0,
+    4,
     3,
     1,
     1,
@@ -3777,7 +3777,10 @@
     0
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_p_r_hot",
@@ -3818,7 +3821,10 @@
     0
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_r_p",
@@ -3870,7 +3876,7 @@
     ]
    ],
    "after": [
-    0,
+    2,
     5,
     1,
     1,
@@ -3883,7 +3889,10 @@
     0
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_r_p_hot",
@@ -3924,7 +3933,10 @@
     0
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_n_s",
@@ -4188,7 +4200,7 @@
     ]
    ],
    "after": [
-    0,
+    4,
     1,
     1,
     1,
@@ -4201,7 +4213,10 @@
     2
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_n_r_hot",
@@ -4242,7 +4257,10 @@
     2
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_r_n",
@@ -4294,7 +4312,7 @@
     ]
    ],
    "after": [
-    0,
+    2,
     1,
     1,
     1,
@@ -4307,7 +4325,10 @@
     4
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   },
   {
    "name": "e_r_n_hot",
@@ -4348,7 +4369,10 @@
     4
    ],
    "emitted": true,
-   "agrees": true
+   "agrees": true,
+   "init": [
+    "Y"
+   ]
   }
  ]
 }
