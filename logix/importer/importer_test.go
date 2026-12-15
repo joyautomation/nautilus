@@ -657,7 +657,7 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 	}
 	src := string(p.Files["Main.ld"])
 	for _, want := range []string{
-		"c a ( x )",
+		"c [ a ( x ) | b ] ( y )", // a coil in a leg passes its power on
 		"c [ a | b ] ( y )",
 		"c a t1:TON(PT := T#1S)",
 		"c t1:TON(PT := T#1S)",
@@ -674,8 +674,8 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, src)
 		}
 	}
-	if strings.Count(src, "RUNG ") != 13 {
-		t.Errorf("want 13 rungs:\n%s", src)
+	if strings.Count(src, "RUNG ") != 12 {
+		t.Errorf("want 12 rungs:\n%s", src)
 	}
 }
 

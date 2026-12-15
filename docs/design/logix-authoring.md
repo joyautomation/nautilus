@@ -937,10 +937,20 @@ the writer's subset** as `<cond>ONS(st)OTE(x)` and `<cond>OSF(st,x)`,
 alone on their rung; `CMP(a >= b)` with a plain comparison is the
 compare it means; `XIC(t.TT)` is `t.IN /t.Q` (TT is EN AND NOT DN);
 `inst.Out` reads of an Add-On Instruction's output are now legal in the
-writer, as Logix writes them. A mid-rung coil, a block whose rung-in
-passes through, or a branch of output legs becomes one nautilus rung per
-output leg sharing the condition — the split the ladder grammar
-documents. Those rungs run one after the other, where Logix ran each
+writer, as Logix writes them. A coil mid-rung or in a branch leg (OTE,
+OTL, OTU) stays where it is: it passes its
+power on, in Logix and in nautilus alike, so `XIC(A)OTE(X)XIC(B)OTE(Y)`
+is the one rung `A ( X ) B ( Y )` and a branch of output legs stays a
+branch. A block whose rung-in passes through, or a timer in a branch leg,
+becomes one nautilus rung per output leg sharing the condition — the
+split the ladder grammar documents — and a rung that still splits so, or
+whose coil the Logix writer would not write where it sits (an edge coil
+among the rung's trailing coils, a coil ahead of an Add-On Instruction
+call, a coil on a tag an edge contact, a block's binding or the condition
+ahead of an Add-On Instruction call names, a branch leg at the rung's end
+that ends in a condition), has every output leg split off as before. So
+does a rung with an OSR or OSF: nautilus's edge coil has no storage bit of
+its own, and a rung that reads the Logix one elsewhere would change. Those rungs run one after the other, where Logix ran each
 instruction once, in text order: each rung evaluates the shared condition
 again, and a branch's condition legs come back folded into the rung after
 its output legs. So the split is made only when that is provably the same
@@ -950,11 +960,12 @@ compares, LIMIT; no box, one-shot, timer or call), and no earlier rung
 wrote a tag it reads (by base tag, an alias being its target), except the
 seal-in coil `OTE(X)` on the condition alone with `X` read only through
 `XIC(X)`; otherwise the rung is refused (`split-prefix`), never run twice:
-`ADD(n,1,n)OTL(f)MOVE(66,m)` would otherwise add 2 a scan. An
+`ADD(n,1,n)TON(t,?,?)MOVE(66,m)` would otherwise add 2 a scan. An
 instruction a rung evaluates for the first time reads no tag an earlier
 rung wrote with an instruction that came after it in Logix; otherwise it
-is refused (`split-order`): in `XIC(a)[XIO(x) ,XIC(b)OTE(x) ]OTE(z)`
-Logix reads `x` before the leg writes it.
+is refused (`split-order`): in
+`XIC(a)[XIO(x) ,XIC(b)OTE(x) ,TON(t,?,?) ]OTE(z)` Logix reads `x` before
+the leg writes it.
 
 **An empty rung or a NOP rung is a comment rung.** It is carried as an
 empty `RUNG` (its comment kept) where it stood, and the writer gives it

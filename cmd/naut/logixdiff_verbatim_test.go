@@ -12,10 +12,12 @@ import (
 	"github.com/joyautomation/nautilus/runtime"
 )
 
-// keptSplit is a rung the import refuses to split: a box ahead of a
-// mid-rung output, which Logix runs once and a split would run once per
-// rung. It spells n as N, as a hand-edited Logix rung may.
-const keptSplit = "ADD(N,1,n)OTL(f)MOVE(66,m);"
+// keptSplit is a rung the import refuses to split: a box ahead of an
+// edge coil with a coil after it (a coil the writer would not write in
+// place, so the import splits the rung there), which Logix runs once and a
+// split would run once per rung. It spells n as N, as a hand-edited Logix
+// rung may.
+const keptSplit = "ADD(N,1,n)OSR(s,f)OTE(y);"
 
 // keptSplitUpload is an upload, as the Logix writer writes one, whose
 // second rung is keptSplit.
@@ -23,7 +25,7 @@ func keptSplitUpload(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	prog := `PROGRAM Main
-VAR_EXTERNAL Run : BOOL; Out : BOOL; f : BOOL; n : DINT; m : DINT; END_VAR
+VAR_EXTERNAL Run : BOOL; Out : BOOL; f : BOOL; s : BOOL; y : BOOL; n : DINT; m : DINT; END_VAR
 LD
   RUNG r0 (* drive the output *)
     Run ( Out )
@@ -36,7 +38,7 @@ END_PROGRAM
 `
 	manifest := "name: p\ntasks:\n  - program: Main.ld\n    scan: 100ms\ntags:\n" +
 		"  - { name: Run, role: input, init: false }\n  - { name: Out, role: output, init: false }\n" +
-		"  - { name: f, role: state, init: false }\n  - { name: n, role: state, type: DINT }\n  - { name: m, role: state, type: DINT }\n" +
+		"  - { name: f, role: state, init: false }\n  - { name: s, role: state, init: false }\n  - { name: y, role: state, init: false }\n  - { name: n, role: state, type: DINT }\n  - { name: m, role: state, type: DINT }\n" +
 		"target:\n  logix:\n    controller: Mini\n    processor: 1756-L85E\n    revision: \"38.11\"\n    task: MainTask\n"
 	writeFiles2(t, dir, map[string]string{"nautilus.yaml": manifest, "Main.ld": prog})
 	up := filepath.Join(t.TempDir(), "up.L5X")

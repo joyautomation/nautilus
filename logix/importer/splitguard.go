@@ -8,9 +8,10 @@ import (
 	"github.com/joyautomation/nautilus/lang/l5x"
 )
 
-// A Logix rung with an output in the middle (a coil, a timer, a one-shot:
-// power passes on) becomes more than one nautilus rung, run one after the
-// other. Logix evaluated each instruction of the rung once, in text order;
+// A Logix rung with an output in the middle that nautilus cannot keep
+// where it is (a timer whose rung-in passes on, a compound one-shot, and a
+// coil on a rung that splits anyway: split) becomes more than one
+// nautilus rung, run one after the other. Logix evaluated each instruction of the rung once, in text order;
 // the rungs it becomes may evaluate one again (the condition ahead of the
 // split starts every rung, a branch's condition legs come back folded into
 // one element), or after an instruction that came later in Logix. That is
