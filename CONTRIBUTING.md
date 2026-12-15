@@ -25,6 +25,9 @@ TypeScript parts, Node.js with npm.
 go build ./...
 go vet ./...
 go test ./...                    # everything; add -race for concurrency changes
+                                 # (./cmd/naut alone takes ~20 min, past Go's 10 min default timeout:
+                                 #  use the script below for it)
+.github/scripts/naut-local.sh    # ./cmd/naut the way CI runs it, in parallel jobs (~7 min)
 go test ./internal/contextmap/   # the context-map import rules (below)
 ```
 
