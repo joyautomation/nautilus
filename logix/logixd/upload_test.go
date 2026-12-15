@@ -3,9 +3,12 @@ package logixd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -148,5 +151,34 @@ func TestUploadL5XCleansUpPastACancelledContext(t *testing.T) {
 	}
 	if left := a.left(); len(left) != 0 {
 		t.Errorf("left on the agent: %v", left)
+	}
+}
+
+// UploadL5XKeepACD streams the ACD to a file whole and still leaves
+// nothing on the agent; a destination that cannot be written reports an
+// *ACDKeepError beside the L5X, and leaves no temp file.
+func TestUploadL5XKeepACD(t *testing.T) {
+	a := &uploadAgent{}
+	c := a.start(t)
+	dst := filepath.Join(t.TempDir(), "x.ACD")
+	raw, _, err := c.UploadL5XKeepACD(context.Background(), `AB_ETH-1\192.0.2.10`, "run-4", false, dst)
+	if err != nil || string(raw) != "<RSLogix5000Content/>" {
+		t.Fatalf("raw %q err %v", raw, err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "ACD" {
+		t.Errorf("ACD = %q", got)
+	}
+	if left := a.left(); len(left) != 0 {
+		t.Errorf("left on the agent: %v", left)
+	}
+
+	bad := filepath.Join(t.TempDir(), "missing-dir", "x.ACD")
+	raw, _, err = c.UploadL5XKeepACD(context.Background(), `AB_ETH-1\192.0.2.10`, "run-5", false, bad)
+	var ke *ACDKeepError
+	if !errors.As(err, &ke) || string(raw) != "<RSLogix5000Content/>" {
+		t.Fatalf("raw %q err %v, want the L5X and an ACDKeepError", raw, err)
+	}
+	if left := a.left(); len(left) != 0 {
+		t.Errorf("left on the agent after a failed keep: %v", left)
 	}
 }
