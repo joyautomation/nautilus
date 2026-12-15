@@ -1137,9 +1137,26 @@ func runLogixUpload(args []string) int {
 	c := logixd.New(*agent, *token)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	raw, evs, err := c.UploadL5XKeepACD(ctx, *commPath, newRunID(), *detailed, acdDst)
+	// The L5X is written before the ACD is renamed into place.
+	wroteL5X := false
+	var writeL5X func([]byte) error
+	if acdDst != "" {
+		writeL5X = func(raw []byte) error {
+			if err := os.WriteFile(*out, raw, 0o644); err != nil {
+				return &l5xWriteError{err}
+			}
+			wroteL5X = true
+			return nil
+		}
+	}
+	raw, evs, err := c.UploadL5XKeepACD(ctx, *commPath, newRunID(), *detailed, acdDst, writeL5X)
 	printEvents(evs)
 	var acdErr *logixd.ACDKeepError
+	var l5xErr *l5xWriteError
+	if errors.As(err, &l5xErr) {
+		fmt.Fprintln(os.Stderr, "naut logix upload:", l5xErr.err)
+		return 1
+	}
 	if err != nil && !errors.As(err, &acdErr) {
 		return reportErr("upload", err)
 	}
@@ -1150,9 +1167,11 @@ func runLogixUpload(args []string) int {
 		}
 		return 0
 	}
-	if err := os.WriteFile(*out, raw, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "naut logix upload:", err)
-		return 1
+	if !wroteL5X {
+		if err := os.WriteFile(*out, raw, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "naut logix upload:", err)
+			return 1
+		}
 	}
 	fmt.Fprintf(os.Stderr, "uploaded %s → %s (%d bytes)\n", *commPath, *out, len(raw))
 	if acdErr != nil {
@@ -1165,6 +1184,12 @@ func runLogixUpload(args []string) int {
 	}
 	return 0
 }
+
+// l5xWriteError is the L5X of an upload that could not be written, so
+// the ACD beside it was not put in place either.
+type l5xWriteError struct{ err error }
+
+func (e *l5xWriteError) Error() string { return e.err.Error() }
 
 // wrapIndent breaks text to width and prefixes every line, so a remedy sits
 // under its gate as a readable block rather than one long line.

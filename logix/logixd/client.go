@@ -623,7 +623,7 @@ func (c *Client) UploadToNew(ctx context.Context, commPath, output string) ([]Ev
 // effort, on its own bounded time, so a cancelled request still cleans up;
 // a delete that fails leaves a file, never a failed upload.
 func (c *Client) UploadL5X(ctx context.Context, commPath, runID string, detailedL5X bool) ([]byte, []Event, error) {
-	return c.UploadL5XKeepACD(ctx, commPath, runID, detailedL5X, "")
+	return c.UploadL5XKeepACD(ctx, commPath, runID, detailedL5X, "", nil)
 }
 
 // ACDKeepError is a kept ACD that could not be fetched or written. The L5X
@@ -640,7 +640,12 @@ func (e *ACDKeepError) Unwrap() error { return e.Err }
 // named acdDst (an existing acdDst is replaced only by a whole new one).
 // The agent's copies are deleted either way. A failure to keep the ACD is
 // an *ACDKeepError returned with the L5X.
-func (c *Client) UploadL5XKeepACD(ctx context.Context, commPath, runID string, detailedL5X bool, acdDst string) ([]byte, []Event, error) {
+//
+// The ACD is renamed into place only after writeL5X (when not nil) has
+// stored the L5X, so a failed L5X write never leaves a new ACD beside a
+// stale or missing L5X; writeL5X's error removes the fetched ACD and is
+// returned as is.
+func (c *Client) UploadL5XKeepACD(ctx context.Context, commPath, runID string, detailedL5X bool, acdDst string, writeL5X func([]byte) error) ([]byte, []Event, error) {
 	acd, lx := path.Join(runID, "controller.ACD"), path.Join(runID, "controller.L5X")
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -661,18 +666,30 @@ func (c *Client) UploadL5XKeepACD(ctx context.Context, commPath, runID string, d
 	if err != nil || acdDst == "" {
 		return raw, evs, err
 	}
-	if err := c.fetchToFile(ctx, acd, acdDst); err != nil {
+	tmp, err := c.fetchToTemp(ctx, acd, acdDst)
+	if err != nil {
+		return raw, evs, &ACDKeepError{Err: err}
+	}
+	if writeL5X != nil {
+		if err := writeL5X(raw); err != nil {
+			_ = os.Remove(tmp)
+			return raw, evs, err
+		}
+	}
+	if err := os.Rename(tmp, acdDst); err != nil {
+		_ = os.Remove(tmp)
 		return raw, evs, &ACDKeepError{Err: err}
 	}
 	return raw, evs, nil
 }
 
-// fetchToFile streams relPath from the agent to dst through a temp file in
-// dst's directory, renaming it into place only once it is whole.
-func (c *Client) fetchToFile(ctx context.Context, relPath, dst string) (err error) {
+// fetchToTemp streams relPath from the agent into a temp file in dst's
+// directory (mode 0644, like the L5X -o writes) and returns its name; the
+// caller renames it into place or removes it.
+func (c *Client) fetchToTemp(ctx context.Context, relPath, dst string) (name string, err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".part-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -681,12 +698,15 @@ func (c *Client) fetchToFile(ctx context.Context, relPath, dst string) (err erro
 		}
 	}()
 	if err = c.GetFileTo(ctx, relPath, tmp); err != nil {
-		return err
+		return "", err
+	}
+	if err = tmp.Chmod(0o644); err != nil {
+		return "", err
 	}
 	if err = tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(tmp.Name(), dst)
+	return tmp.Name(), nil
 }
 
 // --- tag values -----------------------------------------------------------
