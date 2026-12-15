@@ -130,7 +130,7 @@ Ladder files may hold several `PROGRAM`/`FUNCTION_BLOCK` units; the ladder model
 carries them all (each rung has `pou`). A function block diagram or a sequential
 function chart file holds one body.
 
-```json
+```jsonc
 {"schema": 1, "file": "seal.ld", "lang": "ld", "model": {"name": "Seal", "rungs": [ ... ]}}
 {"schema": 1, "file": "level.fbd", "lang": "fbd", "model": {"name": "Level", "nodes": [ ... ], "edges": [ ... ]}}
 {"schema": 1, "file": "seq.sfc", "lang": "sfc", "model": {"name": "Seq", "steps": [ ... ], "trans": [ ... ]}}
