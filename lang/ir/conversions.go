@@ -41,6 +41,8 @@ import (
 //   - BOOL ↔ anything numeric is 0/1, and anything numeric → BOOL is
 //     "nonzero".
 //   - TIME and LTIME count milliseconds (LTIME is not nanoseconds here).
+//   - An integer or TIME converted into REAL (DINT_TO_REAL, …) rounds to the
+//     nearest 32-bit float, so DINT_TO_REAL(16777217) is 16777216.
 //   - REAL and LREAL are both float64 at run time, so REAL_TO_LREAL and
 //     LREAL_TO_REAL change the type, not the value.
 //   - STRING parses: an integer in decimal or base-prefixed (16#FF, 2#1010,
@@ -375,11 +377,11 @@ func convert(name string, a, b convType, v Value) (Value, error) {
 			}
 			x := fitInt(v.I, a)
 			if a.width == 64 && !a.signed {
-				return RealVal(float64(uint64(x))), nil
+				return toReal(name, b, float64(uint64(x)))
 			}
-			return RealVal(float64(x)), nil
+			return toReal(name, b, float64(x))
 		case ccTime:
-			return RealVal(float64(v.I)), nil
+			return toReal(name, b, float64(v.I))
 		case ccReal:
 			return RealVal(v.F), nil
 		case ccString:
@@ -593,3 +595,19 @@ func parseIntInto(name string, t convType, s string) (Value, error) {
 
 // LRealT is the declared LREAL type: the float64 every REAL is, named.
 func LRealT() *Type { return lrealT }
+
+// toReal stores f as a value of the real type b. REAL is 32 bits (IEC 61131-3),
+// so a conversion into REAL rounds to the nearest float32 (ties to even): an
+// integer past 2^24 loses its low bits, as it does on every 32-bit-REAL
+// controller. REAL and LREAL are both float64 at run time, so this is the one
+// place a REAL value is narrowed. A finite f past float32's range has no REAL.
+func toReal(name string, b convType, f float64) (Value, error) {
+	if b.width != 32 {
+		return RealVal(f), nil
+	}
+	r := float32(f)
+	if math.IsInf(float64(r), 0) && !math.IsInf(f, 0) {
+		return Value{}, fmt.Errorf("%s: %v is out of range for REAL", name, f)
+	}
+	return RealVal(float64(r)), nil
+}

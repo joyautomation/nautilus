@@ -44,10 +44,10 @@ tests:
       - { given: { LR: 0.5 }, scans: 1, expect: { st_LR2S: 0, fbd_LR2S: 0 } }
       - { given: { LR: 1.5 }, scans: 1, expect: { st_LR2S: 2, fbd_LR2S: 2 } }
 
-  - name: integers to REAL - REAL holds LREAL precision here
+  - name: integers to REAL - a conversion into REAL rounds to 32 bits
     steps:
       - { given: { D: -7 }, scans: 1, expect: { st_D2R: { near: -7.0 }, fbd_D2R: { near: -7.0 } } }
-      - { given: { D: 16777217 }, scans: 1, expect: { st_D2R: { near: 16777217.0 }, fbd_D2R: { near: 16777217.0 } } }  # a 32-bit REAL would round to 16777216: REAL is float64 at run time (docs)
+      - { given: { D: 16777217 }, scans: 1, expect: { st_D2R: { near: 16777216.0 }, fbd_D2R: { near: 16777216.0 } } }  # REAL is 32 bits: 2^24+1 rounds to 2^24
 
   - name: REAL to DWORD and back is the IEEE 754 bit pattern (binary transfer)
     steps:

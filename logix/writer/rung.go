@@ -596,8 +596,18 @@ func (c *rungCtx) compare(e ld.Element) (string, bool) {
 		fn = compareComplement[fn]
 	}
 	var ops []string
-	for _, a := range args {
+	for i, a := range args {
 		a = strings.TrimSpace(a)
+		// DINT_TO_REAL(x) beside a REAL is x: Logix converts the integer
+		// side of a compare itself, to REAL, as the conversion does.
+		if x, err := ld.ParseExpr(a); err == nil {
+			if call, ok := x.(*ld.Call); ok {
+				if inner, ok := intToRealOperand(call); ok {
+					a = inner.IEC()
+					args[i] = a
+				}
+			}
+		}
 		if !numRe.MatchString(a) && !typedNumRe.MatchString(a) && !isRef(a) {
 			// An expression operand: the whole compare is a CMP.
 			return c.cmpExpr(fn, args, e)

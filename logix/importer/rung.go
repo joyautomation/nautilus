@@ -1885,7 +1885,7 @@ func (rt *routine) compare(in *l5x.Instr) (string, *refusal) {
 		if err != nil {
 			return "", err
 		}
-		ops = append(ops, ref)
+		ops = append(ops, rt.realOperand(a, ref, in.Args[1-i:2-i]))
 	}
 	return fn + "(" + strings.Join(ops, ", ") + ")", nil
 }

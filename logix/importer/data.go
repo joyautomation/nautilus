@@ -577,6 +577,14 @@ func (rt *routine) cmpInstr(in *l5x.Instr) (string, *refusal) {
 	if !ok || !isCmp {
 		return "", refuse("CMP", "an expression that is not a comparison at its top: %s", in.Args[0])
 	}
+	// Logix compares in REAL once a side is real: a DINT operand converts
+	// (and rounds to 32 bits), so the import writes that conversion.
+	for _, o := range exprOperands(e) {
+		if rt.realOperandIs(o) {
+			rt.realExpr = true
+		}
+	}
+	defer func() { rt.realExpr = false }()
 	l, bad := rt.iecExpr(b.L)
 	if bad != nil {
 		return "", bad

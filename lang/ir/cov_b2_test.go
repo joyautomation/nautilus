@@ -41,11 +41,15 @@ func TestConversionExactUnsignedAndRealLreal(t *testing.T) {
 		in   Value
 		want float64
 	}{
-		{"DINT_TO_REAL", IntVal(16777217), 16777217}, // a float32 would give 16777216
+		{"DINT_TO_REAL", IntVal(16777217), 16777216}, // a REAL is 32 bits (logix-real-compare)
+		{"DINT_TO_LREAL", IntVal(16777217), 16777217},
+		{"DINT_TO_REAL", IntVal(-16777217), -16777216},
+		{"DINT_TO_REAL", IntVal(16777216), 16777216},
 		{"LINT_TO_LREAL", IntVal(p53), float64(p53)},
-		{"LINT_TO_REAL", IntVal(p53 - 1), float64(p53 - 1)},
+		{"LINT_TO_LREAL", IntVal(p53 - 1), float64(p53 - 1)},
+		{"LINT_TO_REAL", IntVal(p53 - 1), float64(p53)},
 		{"LINT_TO_LREAL", IntVal(-p53), -float64(p53)},
-		{"UDINT_TO_REAL", IntVal(-1), 4294967295}, // read as its own type first
+		{"UDINT_TO_REAL", IntVal(-1), 4294967296}, // read as 4294967295 first, then rounded to 32 bits
 		{"REAL_TO_LREAL", RealVal(0.1), 0.1},      // 0.1 is not a float32 value
 		{"REAL_TO_LREAL", RealVal(16777217), 16777217},
 		{"LREAL_TO_REAL", RealVal(16777217), 16777217},
