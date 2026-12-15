@@ -12,7 +12,7 @@
 # and the quarantine come from naut-rig.sh and flaky.sh, the same as CI. The
 # jobs run under nice (the pair tests are timing-sensitive and the machine
 # may be shared); if a test fails only here, lower SHARDS. Output of each job
-# goes to $OUT (default: a fresh temp directory, removed when everything
+# goes to $OUT/naut-local (default: a fresh temp directory, removed when everything
 # passed; on failure the logs stay and the path is printed). The exit status
 # is non-zero if any job failed; failing and timed-out tests are named.
 set -uo pipefail
@@ -24,7 +24,8 @@ nrig=$(.github/scripts/naut-rig.sh names | grep -c .) || true
 [ "${nrig:-0}" -ge 1 ] || { echo "naut-local: naut-rig.sh lists no tests" >&2; exit 1; }
 [ "$shards" -le "$nrig" ] || { echo "naut-local: SHARDS $shards is more than the $nrig rig tests" >&2; exit 2; }
 if [ -n "${OUT:-}" ]; then
-  mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
+  # Work in a folder of our own inside OUT; never clean what else is there.
+  mkdir -p "$OUT/naut-local" && OUT=$(cd "$OUT/naut-local" && pwd) || exit 1
   rm -f "$OUT"/*.log "$OUT"/*.rc "$OUT"/*.ran "$OUT"/*.txt
   keep=1
 else
