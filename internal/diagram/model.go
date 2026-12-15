@@ -122,21 +122,23 @@ func ModelOf(file, src, at string) (Envelope, int) {
 		bodies     map[string]int
 	}
 	var units []*unit
-	var cur *unit
+	var stack []*unit // units still open: a block may sit inside a PROGRAM
+	src = strings.TrimPrefix(src, "\ufeff")
 	lines := stripComments(src)
 	for i, l := range lines {
 		if m := bodyRe.FindStringSubmatch(l); m != nil {
 			k := strings.ToLower(m[1])
 			counts[k]++
-			if cur != nil {
-				cur.bodies[k]++
+			if len(stack) > 0 {
+				stack[len(stack)-1].bodies[k]++
 			}
 		} else if m := pouRe.FindStringSubmatch(l); m != nil {
-			cur = &unit{name: m[2], kind: strings.ToUpper(m[1]), line: i + 1, end: len(lines), bodies: map[string]int{}}
-			units = append(units, cur)
-		} else if endRe.MatchString(l) && cur != nil {
-			cur.end = i + 1
-			cur = nil
+			u := &unit{name: m[2], kind: strings.ToUpper(m[1]), line: i + 1, end: len(lines), bodies: map[string]int{}}
+			units = append(units, u)
+			stack = append(stack, u)
+		} else if endRe.MatchString(l) && len(stack) > 0 {
+			stack[len(stack)-1].end = i + 1
+			stack = stack[:len(stack)-1]
 		}
 	}
 	var langs []string
@@ -198,24 +200,28 @@ func ModelOf(file, src, at string) (Envelope, int) {
 	}
 	var out map[string]any
 	_ = json.Unmarshal(raw, &out)
+	// A variable inside a unit the model does not draw would read as the
+	// drawn program's: name its unit (the innermost one around it).
+	vars, _ := out["vars"].([]any)
+	for _, v := range vars {
+		vm, _ := v.(map[string]any)
+		if p, _ := vm["pou"].(string); p != "" {
+			continue
+		}
+		ln, _ := vm["line"].(float64)
+		var in *unit
+		for _, u := range units {
+			if int(ln) > u.line && int(ln) <= u.end && (in == nil || u.line >= in.line) {
+				in = u
+			}
+		}
+		if in != nil && in.bodies[lang] == 0 {
+			vm["pou"] = in.name
+		}
+	}
 	switch lang {
 	case "ld":
 		keyRungs(out)
-		// A variable inside a unit the ladder reader does not scan (a
-		// FUNCTION) would read as the program's: name its unit.
-		vars, _ := out["vars"].([]any)
-		for _, v := range vars {
-			vm, _ := v.(map[string]any)
-			if p, _ := vm["pou"].(string); p != "" {
-				continue
-			}
-			ln, _ := vm["line"].(float64)
-			for _, u := range units {
-				if u.kind != "PROGRAM" && int(ln) > u.line && int(ln) <= u.end {
-					vm["pou"] = u.name
-				}
-			}
-		}
 	case "sfc":
 		keyTransitions(out)
 	}

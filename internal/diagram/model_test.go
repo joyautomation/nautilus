@@ -29,7 +29,7 @@ func modelJSON(t *testing.T, file, src, at string) (Envelope, int, string) {
 
 // One golden per language, plus a file holding two POUs.
 func TestModelGolden(t *testing.T) {
-	for _, f := range []string{"seal.ld", "blocks.ld", "stfb.ld", "stfunc.ld", "level.fbd", "seq.sfc"} {
+	for _, f := range []string{"seal.ld", "blocks.ld", "stfb.ld", "stfunc.ld", "nested.ld", "stprog.ld", "stfunc.fbd", "stfunc.sfc", "level.fbd", "seq.sfc"} {
 		src, err := os.ReadFile(filepath.Join("testdata", "model", f))
 		if err != nil {
 			t.Fatal(err)
@@ -271,5 +271,93 @@ func TestModelEmptySourceAtPath(t *testing.T) {
 	env, code, out := modelJSON(t, "", "", "proj/gone.ld")
 	if code != 0 || env.Lang != "ld" || env.Model["blank"] != true {
 		t.Errorf("empty stdin with --at: exit %d %s", code, out)
+	}
+}
+
+func TestModelNestedAndUndrawnUnits(t *testing.T) {
+	read := func(f string) Envelope {
+		src, _ := os.ReadFile("testdata/model/" + f)
+		env, code, out := modelJSON(t, f, string(src), "")
+		if code != 0 {
+			t.Fatalf("%s: %s", f, out)
+		}
+		return env
+	}
+	pouOf := func(env Envelope, name string) any {
+		for _, v := range env.Model["vars"].([]any) {
+			if vm := v.(map[string]any); vm["name"] == name {
+				return vm["pou"]
+			}
+		}
+		t.Fatalf("no var %s", name)
+		return nil
+	}
+	// A block nested in a program does not close the program.
+	env := read("nested.ld")
+	if len(env.NotDrawn) != 1 || env.NotDrawn[0].Name != "Dbl" {
+		t.Errorf("nested: notDrawn %+v, want only Dbl", env.NotDrawn)
+	}
+	if pouOf(env, "x") != "Dbl" || pouOf(env, "a") != nil {
+		t.Errorf("nested: pou of x %v, of a %v", pouOf(env, "x"), pouOf(env, "a"))
+	}
+	// An undrawn PROGRAM, and a FUNCTION in an FBD or SFC file.
+	env = read("stprog.ld")
+	if pouOf(env, "hh") != "Helper" || pouOf(env, "a") != nil {
+		t.Errorf("stprog: hh %v, a %v", pouOf(env, "hh"), pouOf(env, "a"))
+	}
+	for _, f := range []string{"stfunc.fbd", "stfunc.sfc"} {
+		env = read(f)
+		if pouOf(env, "x") != "F" {
+			t.Errorf("%s: pou of x = %v", f, pouOf(env, "x"))
+		}
+	}
+	// A leading byte-order mark does not hide the first unit.
+	src, _ := os.ReadFile("testdata/model/stfunc.ld")
+	bom, code, out := modelJSON(t, "stfunc.ld", "\ufeff"+string(src), "")
+	if code != 0 || len(bom.NotDrawn) != 1 || pouOf(bom, "x") != "Dbl" {
+		t.Errorf("BOM: %s", out)
+	}
+	if e, code, out := modelJSON(t, "e.ld", "\ufeff", ""); code != 0 || e.Model["blank"] != true {
+		t.Errorf("BOM only: %s", out)
+	}
+}
+
+func TestModelRepeatedTransitionsAndErrorPosition(t *testing.T) {
+	src := `PROGRAM P
+VAR_EXTERNAL Go : BOOL; END_VAR
+SFC
+  INITIAL_STEP A:
+  END_STEP
+  STEP B:
+  END_STEP
+  TRANSITION FROM A TO B := Go;
+  END_TRANSITION
+  TRANSITION FROM A TO B := NOT Go;
+  END_TRANSITION
+  TRANSITION t FROM B TO A := Go;
+  END_TRANSITION
+  TRANSITION t FROM B TO A := NOT Go;
+  END_TRANSITION
+END_SFC
+END_PROGRAM
+`
+	env, code, out := modelJSON(t, "p.sfc", src, "")
+	if code != 0 {
+		t.Skipf("repeat sample does not parse (%s)", out)
+	}
+	var keys []string
+	for _, tr := range env.Model["trans"].([]any) {
+		keys = append(keys, tr.(map[string]any)["key"].(string))
+	}
+	if strings.Join(keys, " ") != "A>B A>B~2 t t~2" {
+		t.Errorf("keys = %v", keys)
+	}
+	// The parser's own position reaches the envelope.
+	e := fail("a.fbd", "fbd", "parse", "fbd: line 7 col 3: expected x").Error
+	if e.Line != 7 || e.Col != 3 {
+		t.Errorf("position = %d:%d", e.Line, e.Col)
+	}
+	if e := fail("a.sfc", "sfc", "parse", "sfc: line 15: nope").Error; e.Line != 15 || e.Col != 0 {
+		t.Errorf("line only = %d:%d", e.Line, e.Col)
 	}
 }

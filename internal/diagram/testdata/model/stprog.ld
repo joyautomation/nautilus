@@ -1,0 +1,12 @@
+PROGRAM Helper
+VAR hh : INT; END_VAR
+hh := 1;
+END_PROGRAM
+
+PROGRAM Main
+VAR a : BOOL; b : BOOL; END_VAR
+LD
+  RUNG r
+    a ( b )
+END_LD
+END_PROGRAM

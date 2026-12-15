@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "file": "stfunc.fbd",
+  "lang": "fbd",
+  "model": {
+    "edges": [
+      {
+        "arg": {
+          "col": 14,
+          "endCol": 21,
+          "endLine": 12,
+          "line": 12,
+          "text": "LevelIn"
+        },
+        "from": "v:LevelIn",
+        "to": "b:c.High",
+        "toPin": "IN1"
+      },
+      {
+        "arg": {
+          "col": 23,
+          "endCol": 27,
+          "endLine": 12,
+          "line": 12,
+          "text": "80.0"
+        },
+        "from": "k:c.High.1",
+        "to": "b:c.High",
+        "toPin": "IN2"
+      },
+      {
+        "arg": {
+          "col": 11,
+          "endCol": 28,
+          "endLine": 12,
+          "line": 12,
+          "text": "GT(LevelIn, 80.0)"
+        },
+        "from": "b:c.High",
+        "fromPin": "OUT",
+        "to": "c:High"
+      },
+      {
+        "arg": {
+          "col": 12,
+          "endCol": 16,
+          "endLine": 13,
+          "line": 13,
+          "text": "High"
+        },
+        "from": "v:High",
+        "to": "c:Alarm"
+      },
+      {
+        "arg": {
+          "col": 12,
+          "endCol": 20,
+          "endLine": 14,
+          "line": 14,
+          "text": "NOT High"
+        },
+        "from": "v:High",
+        "inner": {
+          "col": 16,
+          "line": 14
+        },
+        "negated": true,
+        "not": {
+          "col": 12,
+          "line": 14,
+          "text": "NOT"
+        },
+        "to": "c:Alarm"
+      }
+    ],
+    "name": "Level",
+    "nodes": [
+      {
+        "exec": 1,
+        "id": "c:High",
+        "kind": "coil",
+        "label": "High",
+        "layer": 2,
+        "line": 12
+      },
+      {
+        "exec": 2,
+        "id": "c:Alarm",
+        "kind": "coil",
+        "label": "Alarm",
+        "layer": 2,
+        "line": 13
+      },
+      {
+        "id": "b:c.High",
+        "inputs": [
+          "IN1",
+          "IN2"
+        ],
+        "kind": "block",
+        "label": "GT",
+        "layer": 1,
+        "line": 12,
+        "outputs": [
+          "OUT"
+        ]
+      },
+      {
+        "id": "v:LevelIn",
+        "kind": "input",
+        "label": "LevelIn",
+        "layer": 0,
+        "line": 12
+      },
+      {
+        "id": "k:c.High.1",
+        "kind": "input",
+        "label": "80.0",
+        "layer": 0,
+        "line": 12,
+        "src": {
+          "col": 23,
+          "endCol": 27,
+          "endLine": 12,
+          "line": 12,
+          "text": "80.0"
+        }
+      },
+      {
+        "id": "v:High",
+        "kind": "input",
+        "label": "High",
+        "layer": 1
+      }
+    ],
+    "vars": [
+      {
+        "line": 2,
+        "name": "x",
+        "pou": "F",
+        "section": "VAR_INPUT",
+        "type": "INT"
+      },
+      {
+        "line": 7,
+        "name": "LevelIn",
+        "section": "VAR_EXTERNAL",
+        "type": "REAL"
+      },
+      {
+        "line": 8,
+        "name": "High",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 9,
+        "name": "Alarm",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      }
+    ]
+  },
+  "notDrawn": [
+    {
+      "name": "F",
+      "kind": "FUNCTION",
+      "line": 1
+    },
+    {
+      "name": "G",
+      "kind": "FUNCTION_BLOCK",
+      "line": 17
+    }
+  ]
+}

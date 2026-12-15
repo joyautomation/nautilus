@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "file": "stfunc.sfc",
+  "lang": "sfc",
+  "model": {
+    "name": "Seq",
+    "steps": [
+      {
+        "actions": [
+          {
+            "line": 12,
+            "qualifier": "R",
+            "target": "Lamp"
+          }
+        ],
+        "endLine": 13,
+        "id": "st:Idle",
+        "initial": true,
+        "line": 11,
+        "name": "Idle"
+      },
+      {
+        "endLine": 15,
+        "id": "st:A",
+        "initial": false,
+        "line": 14,
+        "name": "A"
+      },
+      {
+        "endLine": 17,
+        "id": "st:B",
+        "initial": false,
+        "line": 16,
+        "name": "B"
+      }
+    ],
+    "trans": [],
+    "vars": [
+      {
+        "line": 2,
+        "name": "x",
+        "pou": "F",
+        "section": "VAR_INPUT",
+        "type": "INT"
+      },
+      {
+        "line": 7,
+        "name": "Go",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      },
+      {
+        "line": 8,
+        "name": "Lamp",
+        "section": "VAR_EXTERNAL",
+        "type": "BOOL"
+      }
+    ]
+  },
+  "notDrawn": [
+    {
+      "name": "F",
+      "kind": "FUNCTION",
+      "line": 1
+    },
+    {
+      "name": "G",
+      "kind": "FUNCTION_BLOCK",
+      "line": 20
+    }
+  ]
+}

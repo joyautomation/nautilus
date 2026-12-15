@@ -123,7 +123,7 @@ each.
 |---|---|
 | 0 | `model` is present. |
 | 1 | The unit has no usable diagram: `error` is present. |
-| 2 | The file could not be read (`error.code` is `read`). |
+| 2 | The file could not be read (`error.code` is `read`). Wrong arguments (no file, a second file, `--at` without a value) also exit 2, with the usage on stderr and nothing on stdout. |
 
 A file holds one diagram language, so there is one `lang` and one `model`.
 Ladder files may hold several `PROGRAM`/`FUNCTION_BLOCK` units; the ladder model
@@ -152,7 +152,7 @@ the contract, the `message` is for people:
 | `wrong_language` | The file name says one language, its body is another. |
 | `parse` | The body does not parse. |
 
-`notDrawn` lists, as `name`, `kind` (`PROGRAM`, `FUNCTION_BLOCK` or `FUNCTION`) and `line`, every unit of the file that has no body of this language: a Structured Text block beside a ladder program, or a body written with a keyword nautilus does not know. The model draws the other units; it is omitted when every unit is drawn. A variable of such a unit carries its unit's name in `pou`.
+`notDrawn` lists, as `name`, `kind` (`PROGRAM`, `FUNCTION_BLOCK` or `FUNCTION`) and `line`, every unit of the file that has no body of this language: a Structured Text block beside a ladder program, or a body written with a keyword nautilus does not know. The model draws the other units; it is omitted when every unit is drawn. A variable of such a unit carries its unit's name in `pou`, in all three languages.
 
 A new, empty `.ld`, `.fbd` or `.sfc` is a valid model with `blank: true`.
 The model leaves out what changes with the project around a file, so two
@@ -175,7 +175,7 @@ model's `fbTypes` lists only the blocks its rungs use).
   rung the author named; a repeated name gets `~2`, `~3`. An unnamed rung is
   `<pou>/#<n>` (`#<n>` in the `PROGRAM`), the n-th unnamed rung of that unit. A
   `#<n>` key is a position: it moves when an unnamed rung is inserted above, and
-  `name` (`rung<line>`) is only the line.
+  `name` (`rung<line>`) is only the line. A rung the author named `rung<n>` after its own line number reads as unnamed.
 - **Line numbers** are never keys. Match by `key` for rungs and transitions.
 
 ### Fields
@@ -186,7 +186,7 @@ Within one `schema`, changes are additive; ignore fields you do not know.
 |---|---|
 | `name` | The unit's name (`""` in a library with no `PROGRAM`). |
 | `blank` | A new, empty file. |
-| `vars[]` | `name`, `type`, `section`, `init`, `line`, `pou` (the owning block; ladder only). |
+| `vars[]` | `name`, `type`, `section`, `init`, `line`, `pou` (the unit the variable belongs to when that unit is not the one drawn: a block, a function, or a program in `notDrawn`). |
 | `comments[]` | Free comments: `line`, `endLine`, `text`. |
 | `line`, `endLine`, `col`, `endCol`, `text` | 1-based positions in the source. Positions are for showing, not for matching. |
 | `rungs[]` | Ladder rungs, in order: `name`, `key`, `comment`, `line`, `endLine`, `pou`, `inline`, `scope`, `verbatim`, `elements`, `coils`. |
