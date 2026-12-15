@@ -85,4 +85,13 @@ func TestRenderOutcomes(t *testing.T) {
 			t.Errorf("out=%v err=%v %+v", out, err, fs)
 		}
 	})
+	t.Run("the whole budget ran out: machine, no second browser", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		f := &fakeBrowsers{failures: map[string]int{"/ok": -1}}
+		_, out, err := renderWith(cctx, f.open, "http://x", pages)
+		if out != MachineFailed || err == nil || f.opened != 1 {
+			t.Errorf("out=%v err=%v opened=%d", out, err, f.opened)
+		}
+	})
 }

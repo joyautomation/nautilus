@@ -33,6 +33,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
   "errors": 1,
   "warnings": 0,
   "infos": 0,
+  "render": "no-hmi",
   "diagnostics": [
     {
       "file": "main.st",
@@ -53,6 +54,29 @@ Exit 0 when there are no errors, 1 when there is at least one.
 | `severity` | `error`, `warning` or `info`. |
 | `id` | The rule's code, for example `st/compile`; `""` while a site has none. |
 | `fix` | Present only when there is an obvious fix. |
+| `render` (top level) | Whether the operator screens were looked at in a browser: `done` (every page loaded at both sizes), `off` (`--render=false`, or every page is generated), `no-hmi` (the project has no screen), `no-browser` (none on this machine, or it cannot run one: a blank page fails too) or `failed` (a page fails the browser twice: an `hmi/render-failed` error). |
+
+### What `naut check` runs
+
+- `naut check --render=false` runs nothing from the project. It starts no
+  process, opens no network connection and opens no listener. It parses and
+  compiles; the HMI is built in-process. Use this mode when the project was
+  written by someone you do not trust. A test holds it.
+- With render on (the default), a project that has an HMI app is opened in the
+  machine's Chrome, Chromium or Edge. **The project's JavaScript runs in that
+  browser and can reach the network.** Run `naut check` in a sandbox if you do
+  not trust the project, or use `--render=false`.
+- The browser never gets naut's standard output, so it cannot write into the
+  JSON. A page can still catch its own errors: `"render": "done"` means every page
+  loaded, not that the page works.
+- A page that hangs or crashes the browser is an `hmi/render-failed` error, after
+  naut has tried again in a fresh browser and checked that a blank page loads. If a
+  blank page fails too, the machine is the problem: the result is an
+  `hmi/not-rendered` info and `"render": "no-browser"`.
+- The pages can call the local server naut starts for the render. It has no
+  project directory or driver behind it: a page can set or force a tag value in
+  memory, and nothing else changes. No project file is written and no driver is written.
+- A symlink inside the project is followed to wherever it points.
 
 ### A clean check means the named files were read
 
