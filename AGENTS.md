@@ -8,6 +8,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It has the commands and
 the rules, and this file doesn't repeat them. In short:
 
 - **Build and test:** `go build ./... && go vet ./... && go test ./...`.
+  `./cmd/naut` runs serially past Go's 10 min default timeout:
+  run it with `.github/scripts/naut-local.sh` (about 7 min, parallel, same coverage).
   The HMI kit, the VS Code extension and the docs site have their own npm
   checks; see the table in CONTRIBUTING.md.
 - **`ci-ok` is the only gate.** Never merge without it green, never use
