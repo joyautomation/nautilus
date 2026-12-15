@@ -264,3 +264,12 @@ func TestModelFieldsAreDocumented(t *testing.T) {
 		t.Errorf("field %q is not in the guide's naut diagram model section", k)
 	}
 }
+
+// A file missing on one side of a comparison is read as empty stdin with
+// --at naming it: the blank model is the missing side.
+func TestModelEmptySourceAtPath(t *testing.T) {
+	env, code, out := modelJSON(t, "", "", "proj/gone.ld")
+	if code != 0 || env.Lang != "ld" || env.Model["blank"] != true {
+		t.Errorf("empty stdin with --at: exit %d %s", code, out)
+	}
+}

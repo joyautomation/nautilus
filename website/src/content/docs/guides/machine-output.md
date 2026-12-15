@@ -134,7 +134,7 @@ function chart file holds one body.
 {"schema": 1, "file": "seal.ld", "lang": "ld", "model": {"name": "Seal", "rungs": [ ... ]}}
 {"schema": 1, "file": "level.fbd", "lang": "fbd", "model": {"name": "Level", "nodes": [ ... ], "edges": [ ... ]}}
 {"schema": 1, "file": "seq.sfc", "lang": "sfc", "model": {"name": "Seq", "steps": [ ... ], "trans": [ ... ]}}
-{"schema": 1, "file": "a.ld", "lang": "ld", "error": {"code": "missing_body", "message": "..."}}
+{"schema": 1, "file": "a.ld", "lang": "ld", "error": {"code": "no_diagram", "message": "..."}}
 ```
 
 The envelope: `schema`, `file` (as given, `""` for stdin), `lang` (`ld`, `fbd` or
