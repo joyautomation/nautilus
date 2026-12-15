@@ -122,7 +122,8 @@ func runCheckBody(args []string) int {
 
 	var files []string
 	defer func() { chk.files = len(files) }()
-	var deviceDirs []string // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
+	var manifestDirs []string // every directory holding a manifest: the named-files rule runs on each
+	var deviceDirs []string   // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -145,6 +146,9 @@ func runCheckBody(args []string) int {
 				}
 				return nil
 			}
+			if d.Name() == project.ManifestName && *manifest == "" {
+				manifestDirs = appendDeviceDir(manifestDirs, filepath.Dir(path))
+			}
 			if d.Name() == virtdev.FileName || d.Name() == project.ManifestName || (*manifest != "" && d.Name() == filepath.Base(*manifest)) {
 				deviceDirs = appendDeviceDir(deviceDirs, filepath.Dir(path))
 			}
@@ -159,22 +163,41 @@ func runCheckBody(args []string) int {
 		}
 	}
 
-	// A manifest in scope names its programs, tag files and alarm files. The
-	// walk may not have found them (nothing under the path, or a program in a
-	// directory the walk skips, like vendor/), and a clean check must still
-	// mean they were read: a missing one is an error, an existing program the
-	// walk skipped is compiled with the rest.
-	if dir, ok := manifestDir(paths, *manifest); ok {
+	// Every manifest in scope (each path argument that holds one, each one
+	// the walk finds) names programs, tag files and alarm files. The walk may
+	// not have found them (nothing under the path, or a program in a
+	// directory it skips, like vendor/), and a clean check must still mean
+	// they were read: a missing one is an error, reported with the rest of
+	// the check; an existing program the walk skipped is compiled with it.
+	// A manifest that does not read is an error whichever directory it is in.
+	namedBad := 0
+	missingIn := map[string]bool{} // manifest dir (cleaned) → a named file is missing
+	primary, hasPrimary := manifestDir(paths, *manifest)
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			if st, err := os.Stat(filepath.Join(p, filepath.FromSlash(manifestLabel(*manifest)))); err == nil && !st.IsDir() {
+				manifestDirs = appendDeviceDir(manifestDirs, p)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		if abs, err := filepath.Abs(f); err == nil {
+			seen[abs] = true
+		}
+	}
+	for _, dir := range manifestDirs {
+		if !hasPrimary || filepath.Clean(dir) != filepath.Clean(primary) {
+			if _, err := project.ReadManifest(os.DirFS(dir), *manifest); err != nil {
+				emitManifestErr(newManifestLoc(dir, *manifest), err)
+				namedBad++
+				continue
+			}
+		}
 		n, named := checkManifestFiles(dir, *manifest)
 		if n > 0 {
-			say("naut check: %d file(s), %d with errors\n", len(files), n)
-			return 1
-		}
-		seen := map[string]bool{}
-		for _, f := range files {
-			if abs, err := filepath.Abs(f); err == nil {
-				seen[abs] = true
-			}
+			namedBad += n
+			missingIn[filepath.Clean(dir)] = true
 		}
 		for _, f := range named {
 			if abs, err := filepath.Abs(f); err == nil && !seen[abs] {
@@ -230,25 +253,26 @@ func runCheckBody(args []string) int {
 	}
 
 	if len(files) == 0 {
-		if plantBad > 0 {
+		if plantBad > 0 || namedBad > 0 {
+			say("naut check: 0 file(s), %d with errors\n", plantBad+namedBad)
 			return 1
 		}
 		// A manifest in scope is checked even with nothing to compile: a
 		// manifest that cannot be read, or names no program, is the
 		// project's whole problem, and check is the CI gate. Only a tree
 		// with no manifest may be clean for having no sources.
-		if _, ok := manifestDir(paths, *manifest); !ok {
+		if !hasPrimary {
 			fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
 			return 0
 		}
-		if _, err := project.ReadManifest(os.DirFS(dirOf(paths, *manifest)), *manifest); err != nil {
+		if _, err := project.ReadManifest(os.DirFS(primary), *manifest); err != nil {
 			fmt.Fprintln(os.Stderr, "naut check:", err)
-			emitManifestErr(newManifestLoc(dirOf(paths, *manifest), *manifest), err)
+			emitManifestErr(newManifestLoc(primary, *manifest), err)
 			return 1
 		}
 	}
 
-	bad, blankWarns := plantBad, 0
+	bad, blankWarns := plantBad+namedBad, 0
 	// #199: an error inside a library is reported once, on the library's
 	// own line — by that file's own check when it is one of the files
 	// checked, else from the first program that composes it. The programs
@@ -279,7 +303,7 @@ func runCheckBody(args []string) int {
 			// not compiled against an empty tag set: that would only say
 			// each tag they use is undeclared, and hide this.
 			tagsErr[root] = err
-			if !tagsSaid[mdir] { // once per manifest, however many directories its programs are in
+			if !tagsSaid[mdir] && !missingIn[filepath.Clean(mdir)] { // once per manifest, however many directories its programs are in
 				tagsSaid[mdir] = true
 				shown := mdir
 				if wd, werr := os.Getwd(); werr == nil && wd != string(filepath.Separator) {
@@ -1634,11 +1658,6 @@ func manifestDir(paths []string, manifestName string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func dirOf(paths []string, manifestName string) string {
-	dir, _ := manifestDir(paths, manifestName)
-	return dir
 }
 
 func manifestLabel(manifestName string) string {

@@ -127,3 +127,47 @@ func TestCheckUnreadableManifestWithNoSourcesIsADiagnostic(t *testing.T) {
 		t.Errorf("code=%d errors=%d %+v", code, r.Errors, r.Diagnostics)
 	}
 }
+
+// The rule runs for every manifest in scope, not only the first path's.
+func TestCheckManifestFilesNestedAndSecondArgument(t *testing.T) {
+	bad := "name: d\ntasks:\n  - program: gone.st\n    scan: 100ms\n"
+	good := "name: d\ntasks:\n  - program: main.st\n    scan: 100ms\n"
+	t.Run("nested manifest", func(t *testing.T) {
+		r, code := mfCheck(t, map[string]string{"sub/nautilus.yaml": bad, "top.st": mfProg})
+		if d := mfFind(r, "manifest/missing-file"); code != 1 || d == nil || !strings.HasSuffix(d.File, "sub/nautilus.yaml") {
+			t.Fatalf("code=%d %+v", code, r.Diagnostics)
+		}
+	})
+	t.Run("nested vendored program is compiled", func(t *testing.T) {
+		r, code := mfCheck(t, map[string]string{
+			"sub/nautilus.yaml": "name: d\ntasks:\n  - program: vendor/p.st\n    scan: 100ms\n",
+			"sub/vendor/p.st":   "PROGRAM main\nVAR x : BOOL; END_VAR\nx := nosuch;\nEND_PROGRAM\n"})
+		if code != 1 || r.Files != 1 {
+			t.Fatalf("code=%d files=%d %+v", code, r.Files, r.Diagnostics)
+		}
+	})
+	t.Run("two projects, only the second broken", func(t *testing.T) {
+		r, code := mfCheck(t, map[string]string{
+			"a/nautilus.yaml": good, "a/main.st": mfProg, "b/nautilus.yaml": bad})
+		if d := mfFind(r, "manifest/missing-file"); code != 1 || d == nil || !strings.Contains(d.File, "b/") {
+			t.Fatalf("code=%d %+v", code, r.Diagnostics)
+		}
+	})
+	t.Run("nested manifest that does not read", func(t *testing.T) {
+		r, code := mfCheck(t, map[string]string{"sub/nautilus.yaml": "name: d\nnonsense_key: 1\n", "top.st": mfProg})
+		if code != 1 || mfFind(r, "manifest/load") == nil {
+			t.Fatalf("code=%d %+v", code, r.Diagnostics)
+		}
+	})
+}
+
+// A missing file does not end the check: every error is in one run.
+func TestCheckManifestMissingFileDoesNotStopTheRest(t *testing.T) {
+	r, code := mfCheck(t, map[string]string{
+		"nautilus.yaml": "name: d\ntasks:\n  - program: gone.st\n    scan: 100ms\n",
+		"other.st":      "PROGRAM o\nVAR x : BOOL; END_VAR\nx := nosuch;\nEND_PROGRAM\n",
+	})
+	if code != 1 || r.Errors != 2 || mfFind(r, "manifest/missing-file") == nil {
+		t.Fatalf("code=%d errors=%d, want the missing file and the compile error: %+v", code, r.Errors, r.Diagnostics)
+	}
+}
