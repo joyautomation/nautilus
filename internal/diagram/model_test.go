@@ -322,6 +322,20 @@ func TestModelNestedAndUndrawnUnits(t *testing.T) {
 	}
 }
 
+// The diagram body belongs to the innermost unit around it: a block nested in
+// a PROGRAM that draws the ladder leaves the PROGRAM, not the block, undrawn
+// (#1922 re-check: crediting the outermost unit survived).
+func TestModelBodyBelongsToInnermostUnit(t *testing.T) {
+	src := "PROGRAM Main\nVAR a : BOOL; END_VAR\nFUNCTION_BLOCK Dbl\nVAR_INPUT x : BOOL; END_VAR\nVAR_OUTPUT y : BOOL; END_VAR\nLD\n  RUNG r\n    x ( y )\nEND_LD\nEND_FUNCTION_BLOCK\nEND_PROGRAM\n"
+	env, code, out := modelJSON(t, "inner.ld", src, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if len(env.NotDrawn) != 1 || env.NotDrawn[0].Name != "Main" {
+		t.Errorf("notDrawn %+v, want only Main (the body is Dbl's)", env.NotDrawn)
+	}
+}
+
 func TestModelRepeatedTransitionsAndErrorPosition(t *testing.T) {
 	src := `PROGRAM P
 VAR_EXTERNAL Go : BOOL; END_VAR

@@ -122,7 +122,8 @@ func runCheckBody(args []string) int {
 
 	var files []string
 	defer func() { chk.files = len(files) }()
-	var deviceDirs []string // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
+	var manifestDirs []string // every directory holding a manifest: the named-files rule runs on each
+	var deviceDirs []string   // directories that may have virtual devices: a virtual-devices.yaml or a nautilus.yaml
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -145,6 +146,9 @@ func runCheckBody(args []string) int {
 				}
 				return nil
 			}
+			if d.Name() == project.ManifestName && *manifest == "" {
+				manifestDirs = appendDeviceDir(manifestDirs, filepath.Dir(path))
+			}
 			if d.Name() == virtdev.FileName || d.Name() == project.ManifestName || (*manifest != "" && d.Name() == filepath.Base(*manifest)) {
 				deviceDirs = appendDeviceDir(deviceDirs, filepath.Dir(path))
 			}
@@ -157,6 +161,68 @@ func runCheckBody(args []string) int {
 			fmt.Fprintln(os.Stderr, "naut check:", err)
 			return 2
 		}
+	}
+
+	// Every manifest in scope (each path argument that holds one, each one
+	// the walk finds) names programs, tag files and alarm files. The walk may
+	// not have found them (nothing under the path, or a program in a
+	// directory it skips, like vendor/), and a clean check must still mean
+	// they were read: a missing one is an error, reported with the rest of
+	// the check; an existing program the walk skipped is compiled with it.
+	// A manifest that does not read is an error whichever directory it is in.
+	namedBad := 0
+	missingIn := map[string]bool{} // manifest dir (cleaned) → a named file is missing
+	primary, hasPrimary := manifestDir(paths, *manifest)
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			if st, err := os.Stat(filepath.Join(p, filepath.FromSlash(manifestLabel(*manifest)))); err == nil && !st.IsDir() {
+				manifestDirs = appendDeviceDir(manifestDirs, p)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	refusedAbs := map[string]bool{}
+	for _, f := range files {
+		if abs, err := filepath.Abs(f); err == nil {
+			seen[abs] = true
+		}
+	}
+	for _, dir := range manifestDirs {
+		if !hasPrimary || filepath.Clean(dir) != filepath.Clean(primary) {
+			if _, err := project.ReadManifest(os.DirFS(dir), *manifest); err != nil {
+				emitManifestErr(newManifestLoc(dir, *manifest), err)
+				namedBad++
+				continue
+			}
+		}
+		n, named, refused := checkManifestFiles(dir, *manifest)
+		for _, r := range refused {
+			// reported as missing: it is not also compiled (the walk may have listed it)
+			if abs, err := filepath.Abs(r); err == nil {
+				refusedAbs[abs] = true
+			}
+		}
+		if n > 0 {
+			namedBad += n
+			missingIn[filepath.Clean(dir)] = true
+		}
+		for _, f := range named {
+			if abs, err := filepath.Abs(f); err == nil && !seen[abs] {
+				seen[abs] = true
+				files = append(files, f)
+			}
+		}
+	}
+
+	if len(refusedAbs) > 0 {
+		kept := files[:0]
+		for _, f := range files {
+			if abs, err := filepath.Abs(f); err == nil && refusedAbs[abs] {
+				continue
+			}
+			kept = append(kept, f)
+		}
+		files = kept
 	}
 
 	// A project's virtual devices compile into a plant of their own: their
@@ -205,23 +271,26 @@ func runCheckBody(args []string) int {
 	}
 
 	if len(files) == 0 {
-		if plantBad > 0 {
+		if plantBad > 0 || namedBad > 0 {
+			say("naut check: 0 file(s), %d with errors\n", plantBad+namedBad)
 			return 1
 		}
-		// A manifest that cannot be read is the project's whole problem, and
-		// check is the CI gate: a tree with nothing to compile must not pass
-		// just because the file that names the programs is empty or malformed.
-		if dir, ok := manifestDir(paths, *manifest); ok {
-			if _, err := project.ReadManifest(os.DirFS(dir), *manifest); err != nil {
-				fmt.Fprintln(os.Stderr, "naut check:", err)
-				return 1
-			}
+		// A manifest in scope is checked even with nothing to compile: a
+		// manifest that cannot be read, or names no program, is the
+		// project's whole problem, and check is the CI gate. Only a tree
+		// with no manifest may be clean for having no sources.
+		if !hasPrimary {
+			fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
+			return 0
 		}
-		fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
-		return 0
+		if _, err := project.ReadManifest(os.DirFS(primary), *manifest); err != nil {
+			fmt.Fprintln(os.Stderr, "naut check:", err)
+			emitManifestErr(newManifestLoc(primary, *manifest), err)
+			return 1
+		}
 	}
 
-	bad, blankWarns := plantBad, 0
+	bad, blankWarns := plantBad+namedBad, 0
 	// #199: an error inside a library is reported once, on the library's
 	// own line — by that file's own check when it is one of the files
 	// checked, else from the first program that composes it. The programs
@@ -252,7 +321,7 @@ func runCheckBody(args []string) int {
 			// not compiled against an empty tag set: that would only say
 			// each tag they use is undeclared, and hide this.
 			tagsErr[root] = err
-			if !tagsSaid[mdir] { // once per manifest, however many directories its programs are in
+			if !tagsSaid[mdir] && !missingIn[filepath.Clean(mdir)] { // once per manifest, however many directories its programs are in
 				tagsSaid[mdir] = true
 				shown := mdir
 				if wd, werr := os.Getwd(); werr == nil && wd != string(filepath.Separator) {

@@ -54,6 +54,29 @@ Exit 0 when there are no errors, 1 when there is at least one.
 | `id` | The rule's code, for example `st/compile`; `""` while a site has none. |
 | `fix` | Present only when there is an obvious fix. |
 
+### A clean check means the named files were read
+
+When a `nautilus.yaml` is in scope, `naut check` always checks it, even when
+the directory walk finds no `.st`, `.ld`, `.fbd` or `.sfc` file.
+
+- Every manifest is checked: the one in each path argument, and any in a
+  subdirectory. With `-m`, only the path arguments are checked, not nested
+  manifests of that name.
+- Every program a task names, and every `tag-files:` and `alarm-files:` entry,
+  must be a file. A name that does not exist, is a directory, or points outside
+  the project (`../x`) is an error with id `manifest/missing-file`, at the
+  manifest line and column of the path.
+- Only the path is checked. A symlink inside the project is followed to
+  wherever it points.
+- A program under a directory the walk skips (`vendor/`, `node_modules/`,
+  `.git/`) is compiled like any other, so it cannot hide there.
+- A missing file is reported with the other errors, and the check goes on.
+- A manifest that does not read is a `manifest/load` error in the JSON, as well
+  as a message on stderr.
+
+So `files: 0` with `errors: 0` happens only for a tree with no manifest under
+the paths given.
+
 ## naut logix diff --json
 
 ```sh
