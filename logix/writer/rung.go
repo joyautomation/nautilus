@@ -413,8 +413,10 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 			// for the falling one. Alone on its rung, so the one-shot sees
 			// exactly the rung condition.
 			if len(coils) != 1 {
-				c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ): an edge coil must be its rung's only coil (the one-shot acts on the whole rung condition); split the rung", e.Mode, e.Ref)
-				continue
+				if why := edgeBesideRefusal(coils, e); why != "" {
+					c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ): %s; split the rung", e.Mode, e.Ref, why)
+					continue
+				}
 			}
 			kind := "rt"
 			if e.Mode == "N" {
@@ -422,7 +424,19 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 			}
 			st := c.edgeName(kind, e.Ref)
 			c.lw.genTag(st, c.r.Line, c.r.Name)
-			if e.Mode == "P" {
+			if len(coils) != 1 {
+				// A leg of the output branch: OSR/OSF pass the rung condition
+				// on and clear their bit when it is false, as the edge coil
+				// does, and a branch leg sees exactly the rung condition
+				// (measured on a v38 controller, testdata/midrung_echo.json
+				// edge_* cases). ONS would pass the pulse on, so it is never
+				// used here.
+				if e.Mode == "P" {
+					out = append(out, "OSR("+st+","+ref+")")
+				} else {
+					out = append(out, "OSF("+st+","+ref+")")
+				}
+			} else if e.Mode == "P" {
 				out = append(out, "ONS("+st+")OTE("+ref+")")
 			} else {
 				out = append(out, "OSF("+st+","+ref+")")
@@ -440,6 +454,27 @@ func (c *rungCtx) coils(coils []ld.Element) string {
 	default:
 		return "[" + strings.Join(out, " ,") + " ]"
 	}
+}
+
+// edgeBesideRefusal says why an edge coil may not share its rung's right
+// end with the other coils, or "" when it may. Measured on a controller:
+// the edge coil beside plain, S and R coils on other tags. Not measured,
+// so refused: ( RETURN ) beside it, and the same tag written twice (the
+// order of the writes would be Logix's, not the one-shot's).
+func edgeBesideRefusal(coils []ld.Element, edge ld.Element) string {
+	n := 0
+	for _, o := range coils {
+		if o.Mode == "RETURN" {
+			return "an edge coil beside ( RETURN ) is not supported"
+		}
+		if o.Ref == edge.Ref {
+			n++
+		}
+	}
+	if n > 1 {
+		return "the tag " + edge.Ref + " is written by more than one coil on this rung"
+	}
+	return ""
 }
 
 func (c *rungCtx) contact(ref string, neg bool) string {

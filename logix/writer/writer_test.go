@@ -400,7 +400,10 @@ func TestRejections(t *testing.T) {
 		{"operand Logix cannot spell", wrap("X : BOOL; Y : BOOL; N : INT;", "RUNG r GT(MIN(N, 1), 5) ( Y )"), ruleOperand, "MIN"},
 		{"assignment of a comparison", wrap("X : BOOL; Y : BOOL; N : INT;", "RUNG r X { Y := N > 1 }"), ruleDataOp, "coil"},
 		{"assignment Logix cannot spell", wrap("X : BOOL; N : INT; M : INT;", "RUNG r X { N := MAX(N, M) }"), ruleDataOp, "MAX"},
-		{"edge coil beside another", wrap("X : BOOL; Y : BOOL; Z : BOOL;", "RUNG r X ( P Y ) ( Z )"), ruleCoilEdge, "( P Y )"},
+		{"edge coil beside its own tag", wrap("X : BOOL; Y : BOOL;", "RUNG r X ( P Y ) ( Y )"), ruleCoilEdge, "more than one coil"},
+		{"edge coil beside RETURN", wrap("X : BOOL; Y : BOOL;", "RUNG r X ( P Y ) ( RETURN )"), ruleCoilEdge, "RETURN"},
+		{"edge coil beside set on its tag", wrap("X : BOOL; Y : BOOL;", "RUNG r X ( N Y ) ( S Y )"), ruleCoilEdge, "more than one coil"},
+		{"two edge coils on one tag", wrap("X : BOOL; Y : BOOL;", "RUNG r X ( P Y ) ( N Y )"), ruleCoilEdge, "more than one coil"},
 		{"member of scalar", wrap("X : BOOL; Y : BOOL; N : INT;", "RUNG r N.Hi ( Y )"), ruleMember, "N.Hi"},
 		{"member of timer", wrap("t : TON; X : BOOL; Y : BOOL;", "RUNG r t.TT ( Y )"), ruleMember, "TT"},
 	}
@@ -1074,11 +1077,11 @@ END_PROGRAM
 	if got := rungs[1].Text; got != "XIC(a)OSF(ft_fall_y,y);" {
 		t.Errorf("fall = %s", got)
 	}
-	_, diags, err := Write(strings.Replace(src, "a b ( P x )", "a b ( P x ) ( z )", 1), Options{})
+	_, diags, err := Write(strings.Replace(src, "a b ( P x )", "a b ( P x ) ( x )", 1), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(diags) != 1 || !strings.Contains(diags[0].String(), "only coil") {
+	if len(diags) != 1 || !strings.Contains(diags[0].String(), "more than one coil") {
 		t.Errorf("diags = %v", diags)
 	}
 }

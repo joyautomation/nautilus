@@ -38,24 +38,23 @@ func TestCarriedOneShotFoldsOnlyWhereNamed(t *testing.T) {
 			}
 		})
 	}
-	for _, c := range []struct{ name, rung string }{
-		{"no marker", "RUNG r\n  X ( P Q ) ( S )"},
-		{"another storage named", "RUNG r (* @logix OSR T *)\n  X ( P Q ) ( S )"},
-		{"the other instruction named", "RUNG r (* @logix OSF S *)\n  X ( P Q ) ( S )"},
-		{"a set coil on it", "RUNG r (* @logix OSR S *)\n  X ( P Q ) ( S S )"},
-		{"a third coil", "RUNG r (* @logix OSR S *)\n  X ( P Q ) ( S ) ( T )"},
+	// Without the marker, or with a different one, nothing folds: the edge
+	// coil beside the other coils is written as a leg of the output branch,
+	// on a generated storage bit, and the named bit stays an ordinary coil.
+	for _, c := range []struct{ name, rung, want string }{
+		{"no marker", "RUNG r\n  X ( P Q ) ( S )", "XIC(X)[OSR(rt_r_Q,Q) ,OTE(S) ];"},
+		{"another storage named", "RUNG r (* @logix OSR T *)\n  X ( P Q ) ( S )", "XIC(X)[OSR(rt_r_Q,Q) ,OTE(S) ];"},
+		{"the other instruction named", "RUNG r (* @logix OSF S *)\n  X ( P Q ) ( S )", "XIC(X)[OSR(rt_r_Q,Q) ,OTE(S) ];"},
+		{"a set coil on it", "RUNG r (* @logix OSR S *)\n  X ( P Q ) ( S S )", "XIC(X)[OSR(rt_r_Q,Q) ,OTL(S) ];"},
+		{"a third coil", "RUNG r (* @logix OSR S *)\n  X ( P Q ) ( S ) ( T )", "XIC(X)[OSR(rt_r_Q,Q) ,OTE(S) ,OTE(T) ];"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			diags, err := Check(prog(c.rung))
-			if err != nil {
-				t.Fatal(err)
+			out, diags, err := Write(prog(c.rung), Options{Controller: "C"})
+			if err != nil || len(diags) > 0 {
+				t.Fatalf("%v %v", err, diags)
 			}
-			found := false
-			for _, d := range diags {
-				found = found || d.Rule == ruleCoilEdge
-			}
-			if !found {
-				t.Errorf("want the edge-coil refusal, got %v", diags)
+			if !strings.Contains(string(out), "<![CDATA["+c.want+"]]>") {
+				t.Errorf("want %s in\n%s", c.want, out)
 			}
 		})
 	}

@@ -256,3 +256,44 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 		}
 	}
 }
+
+// An edge coil among several trailing coils is the output branch the
+// writer gives it, [OSR(st,x) ,OTE(y) ] (measured on a controller,
+// lang/ld/testdata/midrung_echo.json e_*): with a storage bit named as the
+// writer names it, the branch is ONE rung, ( P x ) ( y ), and writes back
+// as it came. A storage bit a person named, or one anything else names,
+// carries as its own rung, as before; a tag written twice does not fold.
+func TestEdgeCoilBesideCoilsImportsAsOneRung(t *testing.T) {
+	tags := append([]string{"rt_r0_x:BOOL", "ft_r0_f:BOOL", "rt_r0_z:BOOL", "s:BOOL"}, midrungTags...)
+	for _, c := range []struct{ rung, want string }{
+		{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "a ( P x ) ( y )"},
+		{"XIC(a)[OTE(y) ,OSR(rt_r0_x,x) ];", "a ( y ) ( P x )"},
+		{"XIC(a)[OTE(y) ,OSF(ft_r0_f,f) ,OTL(q) ];", "a ( y ) ( N f ) ( S q )"},
+		{"XIC(a)[OSR(rt_r0_x,x) ,OTU(y) ,OSF(ft_r0_f,f) ];", "a ( P x ) ( R y ) ( N f )"},
+		{"XIC(a)[OSR(rt_r0_x,x) ,OSR(rt_r0_z,z) ];", "a ( P x ) ( P z )"},
+		{"XIC(a)XIC(b)[OTE(y) ,OSR(rt_r0_x,x) ,OTE(q) ];", "a b ( y ) ( P x ) ( q )"},
+	} {
+		t.Run(c.rung, func(t *testing.T) {
+			p := identity(t, miniL5X(tags, c.rung), "Main", "Main.ld")
+			if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); got != "RUNG r0\n    "+c.want {
+				t.Errorf("got\n%s\nwant\n  RUNG r0\n    %s", got, c.want)
+			}
+		})
+	}
+	for _, c := range []struct {
+		name  string
+		rungs []string
+		want  string
+	}{
+		{"a person's storage bit", []string{"XIC(a)[OSR(s,x) ,OTE(y) ];"}, "RUNG r0 (* @logix OSR s *)\n    a ( P x ) ( s )\n\n  RUNG r0b\n    a ( y )"},
+		{"the output bit written again", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(x) ];"}, "RUNG r0\n    a ( P x )\n\n  RUNG r0b\n    a ( x )"},
+		{"a contact reads the storage bit", []string{"XIC(a)[OSR(rt_r0_x,x) ,OTE(y) ];", "XIC(rt_r0_x)OTE(z);"}, "RUNG r0 (* @logix OSR rt_r0_x *)\n    a ( P x ) ( rt_r0_x )"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustImport(t, miniL5X(tags, c.rungs...))
+			if got := strings.TrimSpace(ldBody(string(p.Files["Main.ld"]))); !strings.HasPrefix(got, c.want) {
+				t.Errorf("got\n%s\nwant prefix\n  %s", got, c.want)
+			}
+		})
+	}
+}

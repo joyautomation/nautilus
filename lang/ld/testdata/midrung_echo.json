@@ -1,5 +1,5 @@
 {
- "about": "Mid-rung coils, run on a ControlLogix 5580 controller (Logix v38.11 emulator), 2026-12-14. Each case is one rung over BOOL tags A..Z. table: row i sets every variable (ins then outs) to bit k of i, runs the rung once, and after[i] packs the variables the same way. seq: the steps set the ins, outputs and one-shot storage carry over from step to step, after[j] packs every variable after step j. consts are DINT tags held at that value. logix is the rung text that ran; emitted says the Logix writer writes exactly that text for rung.",
+ "about": "Mid-rung coils, run on a ControlLogix 5580 controller (Logix v38.11 emulator), 2026-12-14. Each case is one rung over BOOL tags A..Z. table: row i sets every variable (ins then outs) to bit k of i, runs the rung once, and after[i] packs the variables the same way. seq: the steps set the ins, outputs and one-shot storage carry over from step to step, after[j] packs every variable after step j. consts are DINT tags held at that value. logix is the rung text that ran; emitted says the Logix writer writes exactly that text for rung. Round 4 (2026-12-15, same controller): edge coils sharing the rung's right end with other coils, e_* cases; the _hot cases start with A already true.",
  "cases": [
   {
    "name": "ctl_trailing",
@@ -2108,6 +2108,2244 @@
     7,
     0,
     7
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_y",
+   "rung": "A ( P X ) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    5,
+    5,
+    0,
+    0,
+    7,
+    0,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_y_hot",
+   "rung": "A ( P X ) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    5,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_p",
+   "rung": "A ( Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    3,
+    3,
+    0,
+    0,
+    7,
+    0,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_p_hot",
+   "rung": "A ( Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    3,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_y",
+   "rung": "A ( N F ) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    5,
+    5,
+    5,
+    2,
+    0,
+    5,
+    2,
+    0,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_y_hot",
+   "rung": "A ( N F ) ( Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTE(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    5,
+    5,
+    2,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_n",
+   "rung": "A ( Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    3,
+    3,
+    3,
+    4,
+    0,
+    3,
+    4,
+    0,
+    3,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_n_hot",
+   "rung": "A ( Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    3,
+    3,
+    4,
+    3,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_yz",
+   "rung": "A ( P X ) ( Y ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    15,
+    13,
+    13,
+    0,
+    0,
+    15,
+    0,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_yz_hot",
+   "rung": "A ( P X ) ( Y ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    15,
+    13,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_p_z",
+   "rung": "A ( Y ) ( P X ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSR(rt_r_X,X) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    15,
+    11,
+    11,
+    0,
+    0,
+    15,
+    0,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_p_z_hot",
+   "rung": "A ( Y ) ( P X ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSR(rt_r_X,X) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    15,
+    11,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_yz_p",
+   "rung": "A ( Y ) ( Z ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "Z",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OTE(Z) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    15,
+    7,
+    7,
+    0,
+    0,
+    15,
+    0,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_yz_p_hot",
+   "rung": "A ( Y ) ( Z ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "Z",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OTE(Z) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    15,
+    7,
+    0,
+    15,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_yz",
+   "rung": "A ( N F ) ( Y ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    13,
+    13,
+    13,
+    2,
+    0,
+    13,
+    2,
+    0,
+    13,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_yz_hot",
+   "rung": "A ( N F ) ( Y ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTE(Y) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    13,
+    13,
+    2,
+    13,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_n_z",
+   "rung": "A ( Y ) ( N F ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSF(ft_r_F,F) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    11,
+    11,
+    11,
+    4,
+    0,
+    11,
+    4,
+    0,
+    11,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_y_n_z_hot",
+   "rung": "A ( Y ) ( N F ) ( Z )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F",
+    "Z"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OSF(ft_r_F,F) ,OTE(Z) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    11,
+    11,
+    4,
+    11,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_yz_n",
+   "rung": "A ( Y ) ( Z ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "Z",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OTE(Z) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    7,
+    7,
+    8,
+    0,
+    7,
+    8,
+    0,
+    7,
+    8
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_yz_n_hot",
+   "rung": "A ( Y ) ( Z ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "Z",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTE(Y) ,OTE(Z) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    7,
+    8,
+    7,
+    8
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_p",
+   "rung": "A ( P X ) ( P Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OSR(rt_r_Y,Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    1,
+    1,
+    0,
+    0,
+    7,
+    0,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_p_hot",
+   "rung": "A ( P X ) ( P Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OSR(rt_r_Y,Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    1,
+    0,
+    7,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_n",
+   "rung": "A ( P X ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    3,
+    1,
+    1,
+    4,
+    0,
+    3,
+    4,
+    0,
+    3,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_n_hot",
+   "rung": "A ( P X ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    3,
+    1,
+    4,
+    3,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_p",
+   "rung": "A ( N F ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    5,
+    1,
+    1,
+    2,
+    0,
+    5,
+    2,
+    0,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_p_hot",
+   "rung": "A ( N F ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    5,
+    1,
+    2,
+    5,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_s",
+   "rung": "A ( P X ) ( S Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTL(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    5,
+    5,
+    4,
+    4,
+    7,
+    4,
+    4,
+    7,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_s_hot",
+   "rung": "A ( P X ) ( S Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTL(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    5,
+    4,
+    7,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_s_p",
+   "rung": "A ( S Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTL(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    7,
+    3,
+    3,
+    2,
+    2,
+    7,
+    2,
+    2,
+    7,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_s_p_hot",
+   "rung": "A ( S Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTL(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    7,
+    3,
+    2,
+    7,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_r",
+   "rung": "A ( P X ) ( R Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTU(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    3,
+    1,
+    1,
+    0,
+    0,
+    3,
+    0,
+    0,
+    3,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_p_r_hot",
+   "rung": "A ( P X ) ( R Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "X",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSR(rt_r_X,X) ,OTU(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    3,
+    1,
+    0,
+    3,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_r_p",
+   "rung": "A ( R Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTU(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    5,
+    1,
+    1,
+    0,
+    0,
+    5,
+    0,
+    0,
+    5,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_r_p_hot",
+   "rung": "A ( R Y ) ( P X )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "X"
+   ],
+   "logix": [
+    "XIC(A)[OTU(Y) ,OSR(rt_r_X,X) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    5,
+    1,
+    0,
+    5,
+    0
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_s",
+   "rung": "A ( N F ) ( S Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTL(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    5,
+    5,
+    5,
+    6,
+    4,
+    5,
+    6,
+    4,
+    5,
+    6
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_s_hot",
+   "rung": "A ( N F ) ( S Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTL(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    5,
+    5,
+    6,
+    5,
+    6
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_s_n",
+   "rung": "A ( S Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTL(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    3,
+    3,
+    3,
+    6,
+    2,
+    3,
+    6,
+    2,
+    3,
+    6
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_s_n_hot",
+   "rung": "A ( S Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTL(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    3,
+    3,
+    6,
+    3,
+    6
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_r",
+   "rung": "A ( N F ) ( R Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTU(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    1,
+    1,
+    1,
+    2,
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_n_r_hot",
+   "rung": "A ( N F ) ( R Y )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "F",
+    "Y"
+   ],
+   "logix": [
+    "XIC(A)[OSF(ft_r_F,F) ,OTU(Y) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    1,
+    1,
+    2,
+    1,
+    2
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_r_n",
+   "rung": "A ( R Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTU(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    0,
+    1,
+    1,
+    1,
+    4,
+    0,
+    1,
+    4,
+    0,
+    1,
+    4
+   ],
+   "emitted": true,
+   "agrees": true
+  },
+  {
+   "name": "e_r_n_hot",
+   "rung": "A ( R Y ) ( N F )",
+   "ins": [
+    "A"
+   ],
+   "outs": [
+    "Y",
+    "F"
+   ],
+   "logix": [
+    "XIC(A)[OTU(Y) ,OSF(ft_r_F,F) ]"
+   ],
+   "kind": "seq",
+   "steps": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     0
+    ]
+   ],
+   "after": [
+    1,
+    1,
+    4,
+    1,
+    4
    ],
    "emitted": true,
    "agrees": true
