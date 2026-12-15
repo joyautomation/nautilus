@@ -171,3 +171,39 @@ func TestCheckManifestMissingFileDoesNotStopTheRest(t *testing.T) {
 		t.Fatalf("code=%d errors=%d, want the missing file and the compile error: %+v", code, r.Errors, r.Diagnostics)
 	}
 }
+
+// A named program that is a dangling symlink or a symlink to a directory is
+// one missing-file error, not a crash of the compile pass; the rest is still
+// checked.
+func TestCheckManifestSymlinkProgramRefused(t *testing.T) {
+	for name, target := range map[string]string{"dangling": "nowhere.st", "to a directory": "."} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			w := func(n, b string) {
+				if err := os.WriteFile(filepath.Join(dir, n), []byte(b), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w("nautilus.yaml", "name: d\ntasks:\n  - program: link.st\n    scan: 100ms\n")
+			w("other.st", "PROGRAM o\nVAR x : BOOL; END_VAR\nx := nosuch;\nEND_PROGRAM\n")
+			if err := os.Symlink(target, filepath.Join(dir, "link.st")); err != nil {
+				t.Skip(err)
+			}
+			var code int
+			out := captureStdout(t, func() int { code = runCheck([]string{"--json", "-render=false", dir}); return code })
+			var r checkReport
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatalf("stdout is not JSON (exit %d): %v\n%s", code, err, out)
+			}
+			missing := 0
+			for _, d := range r.Diagnostics {
+				if d.ID == "manifest/missing-file" {
+					missing++
+				}
+			}
+			if code != 1 || missing != 1 || r.Errors != 2 {
+				t.Errorf("code=%d missing=%d errors=%d, want 1, 1, 2: %+v", code, missing, r.Errors, r.Diagnostics)
+			}
+		})
+	}
+}

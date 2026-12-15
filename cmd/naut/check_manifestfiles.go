@@ -65,8 +65,8 @@ func manifestRefs(dir, manifestName string) []manifestRef {
 // project. One that is not is an error at the manifest line that names it
 // (manifest/missing-file); a clean check must mean the named files were read,
 // whatever the directory walk found. It returns the errors, and the programs
-// that exist, so the caller compiles them even where the walk skips (vendor/).
-func checkManifestFiles(dir, manifestName string) (errs int, programs []string) {
+// that exist, and the paths it refused (the walk may have found one, as a dangling symlink), so the caller compiles them even where the walk skips (vendor/).
+func checkManifestFiles(dir, manifestName string) (errs int, programs, refused []string) {
 	loc := newManifestLoc(dir, manifestName)
 	for _, r := range manifestRefs(dir, manifestName) {
 		clean := path.Clean(filepath.ToSlash(r.path))
@@ -81,6 +81,7 @@ func checkManifestFiles(dir, manifestName string) (errs int, programs []string) 
 		}
 		if problem != "" {
 			errs++
+			refused = append(refused, full)
 			emit(Diag{File: loc.file, Line: r.line, Col: r.col, Sev: sevError, ID: "manifest/missing-file",
 				Msg: r.key + " names " + quote(r.path) + ", which " + problem})
 			continue
@@ -89,7 +90,7 @@ func checkManifestFiles(dir, manifestName string) (errs int, programs []string) 
 			programs = append(programs, full)
 		}
 	}
-	return errs, programs
+	return errs, programs, refused
 }
 
 func quote(s string) string { return `"` + s + `"` }

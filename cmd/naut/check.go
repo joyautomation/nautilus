@@ -181,6 +181,7 @@ func runCheckBody(args []string) int {
 		}
 	}
 	seen := map[string]bool{}
+	refusedAbs := map[string]bool{}
 	for _, f := range files {
 		if abs, err := filepath.Abs(f); err == nil {
 			seen[abs] = true
@@ -194,7 +195,13 @@ func runCheckBody(args []string) int {
 				continue
 			}
 		}
-		n, named := checkManifestFiles(dir, *manifest)
+		n, named, refused := checkManifestFiles(dir, *manifest)
+		for _, r := range refused {
+			// reported as missing: it is not also compiled (the walk may have listed it)
+			if abs, err := filepath.Abs(r); err == nil {
+				refusedAbs[abs] = true
+			}
+		}
 		if n > 0 {
 			namedBad += n
 			missingIn[filepath.Clean(dir)] = true
@@ -205,6 +212,17 @@ func runCheckBody(args []string) int {
 				files = append(files, f)
 			}
 		}
+	}
+
+	if len(refusedAbs) > 0 {
+		kept := files[:0]
+		for _, f := range files {
+			if abs, err := filepath.Abs(f); err == nil && refusedAbs[abs] {
+				continue
+			}
+			kept = append(kept, f)
+		}
+		files = kept
 	}
 
 	// A project's virtual devices compile into a plant of their own: their
