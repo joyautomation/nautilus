@@ -177,16 +177,27 @@ func (c *rungCtx) series(elems []ld.Element, top bool) string {
 					c.lw.diag(ruleTOFPosition, c.r.Line, c.r.Name, "%s:%s inside a branch: Logix skips an Add-On Instruction whose rung-in is false; put the block on its own rung", e.Inst, e.Type)
 					continue
 				}
-				if len(c.midWrites) > 0 {
+				aoi, _ := c.lw.resolveAOI(e.Type, c.r.Line)
+				midCoil := func() bool {
+					if len(c.midWrites) == 0 {
+						return false
+					}
 					// The call moves the rung's condition so far, the coil
 					// with it, to a helper rung that sets its EnableIn
 					// (aoi.go): a shape no controller has been measured on.
 					c.lw.diag(ruleCoilPosition, c.r.Line, c.r.Name, "( %s ) is a coil mid-rung ahead of the Add-On Instruction call %s:%s, which the Logix writer does not write; "+
 						"move the coil after the call, to the rung's right end, or to a rung of its own", c.midWrites[0].src, e.Inst, e.Type)
+					return true
+				}
+				if (aoi == nil || !aoi.enableOut) && midCoil() {
 					continue
 				}
-				t, cont, ok := c.aoiCall(e, parts, top, atRail)
-				if !ok {
+				t, cont, bare, ok := c.aoiCall(e, parts, top, atRail)
+				if !ok || (!bare && midCoil()) {
+					continue
+				}
+				if bare {
+					parts = append(parts, t)
 					continue
 				}
 				parts = []string{t}

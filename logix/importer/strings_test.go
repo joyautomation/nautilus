@@ -43,7 +43,7 @@ func TestStringInstructionsImport(t *testing.T) {
 	// Every line where the export has it, so check's line numbers and the
 	// report's agree with the export's.
 	want := []string{
-		"Buf := CONCAT(Prefix, Sep);",
+		"ENO := TRUE; Buf := CONCAT(Prefix, Sep);", // the generated preset shares the first line
 		"Num := DINT_TO_STRING(Count);",
 		"Field := CONCAT(Num, Num);",
 		"Parsed := STRING_TO_DINT(Field);",
@@ -248,7 +248,7 @@ func TestBoolLiteralStoreOnlyZeroAndOne(t *testing.T) {
 		{"Ready := 16#1;", "Ready := 16#1;"},
 	} {
 		p := mustImport(t, []byte(stringsWithBody(t, c.line)))
-		if fb := string(p.Files["lib/Reporter.st"]); !strings.Contains(fb, "\n"+c.want+"\n") {
+		if fb := string(p.Files["lib/Reporter.st"]); !strings.Contains(fb, c.want+"\n") {
 			t.Errorf("%s imports as\n%s\nwant %s", c.line, fb, c.want)
 		}
 	}

@@ -161,3 +161,34 @@ func TestENErrors(t *testing.T) {
 		}
 	}
 }
+
+// A block that declares its own ENO (and no EN) and is called with EN: its
+// ENO output, and an `ENO => tag` binding, go FALSE while EN is — the body
+// did not run to say otherwise — and the body's own ENO is back with EN.
+func TestOwnENOGoesFalseWithEN(t *testing.T) {
+	src := `
+FUNCTION_BLOCK Blk
+VAR_OUTPUT ENO : BOOL; END_VAR
+ENO := TRUE;
+END_FUNCTION_BLOCK
+
+PROGRAM p
+VAR_GLOBAL
+    en : BOOL; viaPin : BOOL; viaBind : BOOL;
+END_VAR
+VAR
+    b : Blk;
+END_VAR
+b(EN := en, ENO => viaBind);
+viaPin := b.ENO;
+END_PROGRAM`
+	h := newFakeHost()
+	p, f := runFrame(t, src)
+	for i, en := range []bool{true, false, true, false} {
+		h.vals["en"] = ir.BoolVal(en)
+		scan(t, p, f, h)
+		if h.vals["viaPin"].B != en || h.vals["viaBind"].B != en {
+			t.Fatalf("scan %d: EN=%v but b.ENO=%v and ENO=>%v", i, en, h.vals["viaPin"].B, h.vals["viaBind"].B)
+		}
+	}
+}

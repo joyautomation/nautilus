@@ -2126,7 +2126,32 @@ func (l *lowerer) lowerCallStmt(n *CallStmt) (ir.Stmt, error) {
 	}
 	call := &ir.FBCall{InstanceSlot: instanceSlot, Instance: instance, Def: def, Inputs: bindings, Outputs: outputs, Refs: refs}
 	if exec.any() {
-		return l.gate(n.Call.Name, exec, []ir.Stmt{call})
+		var off []ir.Stmt
+		if ownENO && exec.en != nil {
+			// The block's own ENO output is FALSE while EN is (IEC
+			// 61131-3): its body did not run to say otherwise.
+			var inst Expression = &IdentExpr{Name: n.Call.Name, Pos: n.Call.Pos}
+			if n.Call.Callee != nil {
+				inst = n.Call.Callee
+			}
+			clear, err := l.lowerAssign(&AssignStmt{Target: n.Call.Name + ".ENO", TargetExpr: &MemberExpr{Object: inst, Member: "ENO", Pos: n.Call.Pos}, Value: &BoolLit{Value: false, Pos: n.Call.Pos}, Pos: n.Call.Pos})
+			if err != nil {
+				return nil, err
+			}
+			off = append(off, clear)
+			// and so is what an `ENO => tag` binding copies from it.
+			for _, ob := range n.Call.OutputBindings {
+				if !strings.EqualFold(ob.Name, "ENO") {
+					continue
+				}
+				bound, err := l.lowerAssign(&AssignStmt{Target: exprLabel(ob.Target), TargetExpr: ob.Target, Value: &BoolLit{Value: false, Pos: ob.Pos}, Pos: ob.Pos})
+				if err != nil {
+					return nil, err
+				}
+				off = append(off, bound)
+			}
+		}
+		return l.gate(n.Call.Name, exec, []ir.Stmt{call}, off...)
 	}
 	return call, nil
 }

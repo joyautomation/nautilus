@@ -809,6 +809,12 @@ both are meaningful:
   a rung whose condition is the rail itself. A rung with contacts ahead of
   it is a compile error (`no free BOOL input for the rung's power`): say
   which pin the gate lands on, or give the block an `EN`.
+- **ENO without a power-in** — a block that declares `ENO` and no `EN`
+  takes the rung's power as its execution control: with the condition
+  false the body does not run (its outputs hold), and power leaves on the
+  condition ANDed with `ENO`; the block's own `ENO` (and an `ENO =>`
+  binding) go FALSE with it. This is how a Logix Add-On Instruction
+  imports (`@logix enable-out`).
 - **No power-out** — the block has no BOOL output. Power **passes
   through** unchanged, so whatever conditioned the block still conditions
   the coils to its right.

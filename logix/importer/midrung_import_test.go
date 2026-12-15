@@ -224,13 +224,17 @@ func TestMidRungCoilAheadOfAnAOICall(t *testing.T) {
 	if _, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)}); err != nil || len(diags) > 0 {
 		t.Errorf("write-back: %v %v\n%s", err, diags, got)
 	}
-	// After a call with no XIC of its output, Logix passes the call's
-	// EnableOut on, where nautilus continues from the block's output: a
-	// branch of coils there is not kept in place either.
+	// Gate's power leaves on its ENO (Logix's EnableOut): a branch of
+	// coils after the call stays in place, and the Logix writer gives the
+	// call back bare, with the branch behind it.
 	p = mustImport(t, []byte(strings.Replace(string(doc), call, "Gate(g,en_r_g,L)[XIC(A) OTE(Y) ,OTE(Z) ];", 1)))
 	got = string(p.Files["P.ld"])
-	if strings.Contains(got, "g:Gate(Level := L) [") || !strings.Contains(got, "split-prefix") {
-		t.Errorf("want the branch after the call split, as before:\n%s", got)
+	if !strings.Contains(got, "g:Gate(Level := L) [ A ( Y ) | ( Z ) ]") || strings.Contains(got, "split-prefix") {
+		t.Errorf("want the branch after the call kept in place:\n%s", got)
+	}
+	back, diags, err := writer.Write(got, writer.Options{Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 || !strings.Contains(string(back), "<![CDATA[Gate(g,en_r1_g,L)[XIC(A) OTE(Y) ,OTE(Z) ];]]>") {
+		t.Errorf("write-back: %v %v\n%s", err, diags, back)
 	}
 	// A coil after the call on a tag the condition ahead of the call
 	// reads: the writer's en_ helper rung would read A ahead of the coil
