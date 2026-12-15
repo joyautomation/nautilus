@@ -6,6 +6,7 @@ import (
 
 	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // The structural round trip (logix-authoring.md §5.2): source → writer →
@@ -156,7 +157,14 @@ func (c *cmp) rung(r ld.Rung, notes string) {
 	body, zone := splitOutputBranches(r.Elements, r.Coils)
 	coils := append(zone, r.Coils...)
 	c.series(r, body, true, len(coils) == 0)
-	if len(coils) == 1 && (coils[0].Mode == "P" || coils[0].Mode == "N") {
+	if instr, edge, storage, ok := carriedOneShot(coils, r.Comment); ok {
+		// ( P q ) ( st ) an import carried: OSR(st,q), an element and no coil
+		want := c.logixRef(storage.Ref) + ", " + c.logixRef(edge.Ref)
+		if g, ok := c.next(r); ok && (g.Kind != "fn" || g.Fn != instr || g.Args != want) {
+			c.problemf(r.Name, "element %+v, want %s(%s) for ( %s %s ) ( %s )", g, instr, want, edge.Mode, edge.Ref, storage.Ref)
+		}
+		coils = nil
+	} else if len(coils) == 1 && (coils[0].Mode == "P" || coils[0].Mode == "N") {
 		coils = c.edgeCoil(r, coils[0])
 	}
 	if c.idx < len(c.cur) {
@@ -672,7 +680,7 @@ func (c *cmp) tags() {
 			if expected[scope+"/"+name] {
 				continue
 			}
-			if scope == c.opts.Program && (strings.HasPrefix(name, "rt_") || strings.HasPrefix(name, "ft_")) && tags[name].DataType == "BOOL" {
+			if scope == c.opts.Program && pragma.GeneratedEdgeTag(name) && tags[name].DataType == "BOOL" {
 				continue
 			}
 			if scope == "" && name == c.opts.Side.Heartbeat {

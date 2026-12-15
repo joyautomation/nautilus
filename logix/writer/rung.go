@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/ld"
+	"github.com/joyautomation/nautilus/logix/pragma"
 )
 
 // Rung lowering: the ladder graph's elements to Logix neutral text.
@@ -374,6 +375,20 @@ func join(parts []string, top bool) string {
 }
 
 func (c *rungCtx) coils(coils []ld.Element) string {
+	if instr, edge, storage, ok := carriedOneShot(coils, c.r.Comment); ok {
+		if w := secondWriter(c.lw.model, c.r, storage.Ref); w != "" {
+			c.lw.diag(ruleCoilEdge, c.r.Line, c.r.Name, "( %s %s ) ( %s ) is the one-shot %s(%s,%s) an import carried (@logix %s %s), but %s also writes %s: "+
+				"Logix's %s reads its storage bit and nautilus's edge coil keeps a memory of its own, so the controller would not run what nautilus runs; remove that write, or split the rung and drop the marker",
+				edge.Mode, edge.Ref, storage.Ref, instr, storage.Ref, edge.Ref, instr, storage.Ref, w, storage.Ref, instr)
+			return ""
+		}
+		q, ok1 := c.ref(edge.Ref)
+		st, ok2 := c.ref(storage.Ref)
+		if !ok1 || !ok2 {
+			return ""
+		}
+		return instr + "(" + st + "," + q + ")"
+	}
 	var out []string
 	var ends bool // a ( RETURN ): TND, written last so no output leg after it is cut off
 	for _, e := range coils {
@@ -744,34 +759,7 @@ func (c *rungCtx) edgeName(kind, ref string) string {
 	return fmt.Sprintf("%s_%d", base, n+1)
 }
 
-func sanitizeIdent(s string) string {
-	var b strings.Builder
-	prevUnderscore := false
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		ok := ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'
-		if !ok {
-			ch = '_'
-		}
-		if ch == '_' {
-			if prevUnderscore {
-				continue
-			}
-			prevUnderscore = true
-		} else {
-			prevUnderscore = false
-		}
-		b.WriteByte(ch)
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return "x"
-	}
-	if out[0] >= '0' && out[0] <= '9' {
-		out = "_" + out
-	}
-	return out
-}
+func sanitizeIdent(s string) string { return pragma.SanitizeIdent(s) }
 
 // edge lowers +Name / -Name. At the head of the rung a rising edge is the
 // Logix idiom XIC(Name)ONS(storage): ONS acts on the rung-in condition,

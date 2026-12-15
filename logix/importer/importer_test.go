@@ -638,7 +638,7 @@ func TestRefusalsKeepTheProgramValid(t *testing.T) {
 // leg, a one-shot inside a leg, parallel timers — come across as the
 // rungs they are, one per output leg, sharing the condition.
 func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
-	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "n:DINT", "m:DINT", "t1:TIMER=1000", "t2:TIMER=2000"}
+	tags := []string{"a:BOOL", "b:BOOL", "c:BOOL", "x:BOOL", "y:BOOL", "z:BOOL", "s2:BOOL", "n:DINT", "m:DINT", "t1:TIMER=1000", "t2:TIMER=2000"}
 	doc := miniL5X(tags,
 		"XIC(c)[XIC(a)OTE(x) ,XIC(b) ]OTE(y);",
 		"XIC(c)[XIC(a)TON(t1,?,?) ,XIC(b) ]OTE(y);",
@@ -664,7 +664,7 @@ func TestBranchOutputsAndHoistedBlocks(t *testing.T) {
 		"c t2:TON(PT := T#2S)",
 		"c a ( P os_r3_1 )",
 		"c [ os_r3_1 | b ] ( z )",
-		"c ( P x )",
+		"c ( P x ) ( s2 )",
 		"c ( y )",
 		"c ( x )",
 		"c [ { n := 1 } | { m := 2 } ]",

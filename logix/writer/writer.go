@@ -27,6 +27,9 @@
 //	                              because ONS/OSR/OSF act on the rung-in
 //	                              condition, which is only Name itself at
 //	                              the head of a rung
+//	( P q ) ( st ), its header    OSR(st,q) (OSF for ( N q )), the rung's
+//	  naming st (@logix OSR st)   only coils: an import carried the
+//	                              one-shot's storage bit (oneshot.go)
 //	t:TON(PT := T#10S)            TON(t,?,?) with PRE in the TIMER tag;
 //	                              power continues as XIC(t.DN), since a
 //	                              Logix timer passes rung-in through
@@ -735,7 +738,7 @@ func (lw *lowered) notesByLine() map[int]string {
 // (`(* @allow LD006: … *)`) is a setting for naut check, not rung
 // documentation, so it never reaches the controller.
 func rungComment(notes, header string) string {
-	header = pragma.StripLimit(header)
+	header = pragma.StripOneShots(pragma.StripLimit(header))
 	if lint.IsPragma(header) {
 		header = ""
 	}

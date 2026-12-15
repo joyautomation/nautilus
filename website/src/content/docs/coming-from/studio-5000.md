@@ -23,8 +23,8 @@ is on [Not supported, by design](/languages/not-supported/).
 | `OTE Tag` | `( Tag )` | output coil at the right rail |
 | `OTL Tag` | `( S Tag )` | coil marked `S` |
 | `OTU Tag` | `( R Tag )` | coil marked `R` |
-| `OSR` (output) | `( P Tag )` | coil marked `P`: `Tag` is TRUE for one scan when the rung condition rises |
-| `OSF` (output) | `( N Tag )` | coil marked `N`: one scan when the rung condition falls |
+| `OSR` (output) | `( P Tag )` | coil marked `P`: `Tag` is TRUE for one scan when the rung condition rises. An imported `OSR(Store,Tag)` keeps its storage bit as a second coil, `( P Tag ) ( Store )`, the rung's header naming it (`(* @logix OSR Store *)`), and the Logix writer sends the pair back as the one `OSR`. One difference: Logix's prescan sets the storage bit, so a rung already TRUE the first time its routine runs after prescan (at Run, or later behind a conditional `JSR`) does not pulse, where `( P Tag )` does |
+| `OSF` (output) | `( N Tag )` | coil marked `N`: one scan when the rung condition falls; an imported one keeps its storage bit the same way (`@logix OSF Store`) |
 | `ONS` | `+Tag` as a contact, or `( P Pulse )` then `Pulse` on the next rung | the pulse coil draws as `P`; an edge contact (`+Tag`) is not drawn as a contact yet ([#212](https://github.com/joyautomation/nautilus/issues/212)) and has no palette item ([#213](https://github.com/joyautomation/nautilus/issues/213)), so write it in the text |
 | Branch | `[ a \| b ]` | parallel legs, nested to any depth |
 

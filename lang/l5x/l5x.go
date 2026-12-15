@@ -216,9 +216,11 @@ type Parameter struct {
 	Dimension int
 	Usage     string // "Input" | "Output" | "InOut"
 	TagType   string // "Base" | "Alias" (an alias of a local tag)
-	Required  bool
-	Visible   bool
-	Radix     string
+	// AliasFor is the local tag (or its member) an Alias parameter names.
+	AliasFor string
+	Required bool
+	Visible  bool
+	Radix    string
 	// ExternalAccess is "Read/Write", "Read Only" or "None" ("" when the
 	// export does not state it).
 	ExternalAccess string
@@ -612,6 +614,7 @@ func parseAOI(dec *xml.Decoder, se xml.StartElement, lines *lineIndex) (*AddOnIn
 					Dimension:      paramDim(se),
 					Usage:          attr(se, "Usage"),
 					TagType:        attr(se, "TagType"),
+					AliasFor:       attr(se, "AliasFor"),
 					Required:       attr(se, "Required") == "true",
 					Visible:        attr(se, "Visible") == "true",
 					Radix:          attr(se, "Radix"),

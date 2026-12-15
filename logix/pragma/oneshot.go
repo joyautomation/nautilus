@@ -1,0 +1,153 @@
+package pragma
+
+import (
+	"regexp"
+	"strings"
+)
+
+// A Logix OSR(st, q) or OSF(st, q) names two tags of the program's own: q,
+// TRUE for the one scan of the edge, and st, the storage bit, which holds
+// the rung-in after the instruction runs. A program can read either one
+// elsewhere, so the importer keeps both: the rung lowers to the edge coil
+// and a plain coil on the storage bit,
+//
+//	RUNG r7 (* @logix OSR st *)
+//	  x ( P q ) ( st )
+//
+// which writes st exactly as the OSR does. Nautilus has no one-shot with a
+// storage bit, and an authored ( P q ) ( st ) means the two coils it shows,
+// so the rung's header names each storage bit an import carried, one
+// marker per one-shot:
+//
+//	@logix OSR st     ( P q ) ( st ) is OSR(st,q)
+//	@logix OSF st     ( N q ) ( st ) is OSF(st,q)
+//
+// The writer folds the pair back only where the header names st; a pair it
+// does not name, or one edited since, is written as the coils it is. Each
+// marker takes exactly one word, so words a person writes after it stay
+// rung documentation.
+
+// OneShot is one carried one-shot: OSR or OSF, and its storage bit.
+type OneShot struct {
+	Instr   string // "OSR" or "OSF"
+	Storage string
+}
+
+var oneShotRe = regexp.MustCompile(`(?i)@logix\s+(OSR|OSF)\s+(\S+)`)
+
+// OneShotMarker is the header-comment text naming the one-shots a rung
+// lowered, "" for none.
+func OneShotMarker(shots []OneShot) string {
+	var out []string
+	for _, s := range shots {
+		out = append(out, "@logix "+strings.ToUpper(s.Instr)+" "+s.Storage)
+	}
+	return strings.Join(out, " ")
+}
+
+// OneShots reads the one-shots a rung header comment names, in order.
+func OneShots(comment string) []OneShot {
+	var out []OneShot
+	for _, m := range oneShotRe.FindAllStringSubmatch(comment, -1) {
+		out = append(out, OneShot{Instr: strings.ToUpper(m[1]), Storage: m[2]})
+	}
+	return out
+}
+
+// StripOneShots is a header comment without its one-shot markers: they are
+// notes to the writer, not rung documentation, so they never reach the
+// controller.
+func StripOneShots(comment string) string {
+	if !oneShotRe.MatchString(comment) {
+		return comment
+	}
+	return strings.Join(strings.Fields(oneShotRe.ReplaceAllString(comment, " ")), " ")
+}
+
+// EdgeHelper reports whether XIC(x)OSR(st,q) (OSF for osf) has the names
+// of the helper rung the Logix writer adds for an edge contact away from a
+// rung's head (logix/writer rung.go edge): its storage bit is the one the
+// writer names for an edge on x (EdgeStorage) and its output bit is the
+// storage's name plus _Q. Names alone say only that the writer could have
+// written it: the importer also checks that nothing else names either bit.
+func EdgeHelper(osf bool, st, q, x string) bool {
+	instr := "OSR"
+	if osf {
+		instr = "OSF"
+	}
+	return EdgeStorage(instr, st, x) && strings.EqualFold(q, st+"_Q")
+}
+
+// EdgeStorage reports whether st has the shape of the storage bit the
+// Logix writer names for an edge on ref (rung.go edgeName):
+// <kind>_<rung>_<ref>, kind rt for a rising edge (ONS, OSR) and ft for a
+// falling one (OSF), the rung and ref as SanitizeIdent spells them, and
+// _2, _3… for a repeat in one rung. The rung name is the authored one,
+// which an import cannot know, so any non-empty one passes.
+func EdgeStorage(instr, st, ref string) bool {
+	prefix := "rt_"
+	if strings.EqualFold(instr, "OSF") {
+		prefix = "ft_"
+	}
+	l := strings.ToLower(st)
+	if !identOnly.MatchString(st) || !strings.HasPrefix(l, prefix) {
+		return false
+	}
+	suffix := "_" + strings.ToLower(SanitizeIdent(ref))
+	body := l[len(prefix):]
+	if m := repeatSuffix.FindStringIndex(body); m != nil && edgeBody(body[:m[0]], suffix) {
+		return true
+	}
+	return edgeBody(body, suffix)
+}
+
+// edgeBody: <rung>_<ref> with a rung part of its own.
+func edgeBody(body, suffix string) bool {
+	return strings.HasSuffix(body, suffix) && len(body) > len(suffix)
+}
+
+var repeatSuffix = regexp.MustCompile(`_[0-9]+$`)
+
+// GeneratedEdgeTag reports a name with the writer's edge prefix (rt_…,
+// ft_…). The round-trip comparator uses it on the writer's own output,
+// where such a tag is one the writer declared; an import never decides by
+// it (EdgeStorage).
+func GeneratedEdgeTag(name string) bool {
+	l := strings.ToLower(name)
+	return (strings.HasPrefix(l, "rt_") || strings.HasPrefix(l, "ft_")) && identOnly.MatchString(name)
+}
+
+var identOnly = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// SanitizeIdent is a nautilus name as a Logix identifier part: every run of
+// characters a tag name cannot hold becomes one underscore, with none at
+// either end, "x" for nothing left, and a leading underscore ahead of a
+// digit.
+func SanitizeIdent(s string) string {
+	var b strings.Builder
+	prevUnderscore := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		ok := ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'
+		if !ok {
+			ch = '_'
+		}
+		if ch == '_' {
+			if prevUnderscore {
+				continue
+			}
+			prevUnderscore = true
+		} else {
+			prevUnderscore = false
+		}
+		b.WriteByte(ch)
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "x"
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		out = "_" + out
+	}
+	return out
+}
