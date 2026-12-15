@@ -356,7 +356,7 @@ and checks the right rail. Before its tag:
     around a timer, an Add-On Instruction call or an edge coil splits as
     before, and so does every rung with an OSR or OSF.
   - **`naut logix import` keeps an OSR or OSF's storage and output bits**
-    (#PR). `XIC(Go)OSR(Store,Pulse)` used to fold into an edge contact
+    (#1921). `XIC(Go)OSR(Store,Pulse)` used to fold into an edge contact
     `+Go` on the rungs that read `Pulse`, both tags dropped and a
     generated `rt_…` bit written back in their place. It is now the rung
     `Go ( P Pulse ) ( Store )` (OSF: `( N Pulse )`), the header naming
