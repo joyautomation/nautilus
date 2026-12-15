@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/fbcatalog"
+	"github.com/joyautomation/nautilus/lang/l5x"
 	"github.com/joyautomation/nautilus/lang/ld"
 	"github.com/joyautomation/nautilus/logix/pragma"
 )
@@ -69,10 +70,8 @@ func secondWriter(m *ld.Model, self ld.Rung, st string) string {
 		}
 		where := fmt.Sprintf("rung %s", r.Name)
 		if r.Verbatim != nil {
-			for _, o := range r.Verbatim.Operands {
-				if strings.EqualFold(o, root) {
-					return where + " (kept as Logix text)"
-				}
+			if verbatimWrites(r.Verbatim, root, writes) {
+				return where + " (kept as Logix text)"
 			}
 			continue
 		}
@@ -123,6 +122,43 @@ func secondWriter(m *ld.Model, self ld.Rung, st string) string {
 	}
 	return ""
 }
+
+// verbatimWrites reports whether a rung kept as Logix text may write the
+// tag root through an operand writes accepts: an instruction other than a
+// contact names it (the importer's own rule, importer storageShared). Its
+// text names tags by their nautilus names. Text that names root and does
+// not parse counts as a write.
+func verbatimWrites(v *ld.Verbatim, root string, writes func(string) bool) bool {
+	word := regexp.MustCompile(`(?i)(^|[^a-z0-9_.])` + regexp.QuoteMeta(root) + `($|[^a-z0-9_])`)
+	if !word.MatchString(v.Text) {
+		return false
+	}
+	terms, err := l5x.ParseRung(strings.TrimSuffix(strings.TrimSpace(v.Text), ";") + ";")
+	if err != nil {
+		return true
+	}
+	found := false
+	var walk func([]l5x.Term)
+	walk = func(ts []l5x.Term) {
+		for _, tm := range ts {
+			if in := tm.Instr; in != nil && !strings.EqualFold(in.Mnemonic, "XIC") && !strings.EqualFold(in.Mnemonic, "XIO") {
+				for _, a := range in.Args {
+					// an operand that is an expression may write any tag it names
+					found = found || word.MatchString(a) && (!refOnly.MatchString(strings.TrimSpace(a)) || writes(a))
+				}
+			}
+			for _, leg := range tm.Legs {
+				walk(leg)
+			}
+		}
+	}
+	walk(terms)
+	return found
+}
+
+// refOnly is an operand that is one reference: tag, member, bit, literal
+// index.
+var refOnly = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+|\[[0-9, ]+\])*$`)
 
 // refRoot is a normalised reference's tag: flags of flags.0, words of
 // words[1].0.

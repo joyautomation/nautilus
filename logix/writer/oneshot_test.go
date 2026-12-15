@@ -97,6 +97,7 @@ func TestCarriedOneShotRefusesASecondWriter(t *testing.T) {
 	}
 	for _, c := range []struct{ name, rungs string }{
 		{"a contact reads it", osr + "RUNG r1\n  S ( Y )"},
+		{"a rung kept as Logix text reads it", osr + "RUNG r1 (* @logix verbatim text: 'XIC(S)OTE(Y);', reason: 'test', operands: 'S, Y' *)"},
 		{"another bit of its word", "RUNG r (* @logix OSR W.0 *)\n  X ( P Q ) ( W.0 )\nRUNG r1\n  B ( W.1 )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

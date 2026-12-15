@@ -3,6 +3,8 @@ package importer
 import (
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // importAll imports doc and returns every file it wrote, concatenated.
@@ -39,6 +41,8 @@ func TestOneShotUserEdgeNamesKeepTheirBits(t *testing.T) {
 		{"writer's helper, storage read elsewhere", "XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(rt_r1_x)OTE(b);", "x ( P rt_r1_x_Q ) ( rt_r1_x )"},
 		// the writer's helper names, but another routine writes its output
 		{"writer's helper, output written elsewhere", "XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(b)OTE(rt_r1_x_Q);", "x ( P rt_r1_x_Q ) ( rt_r1_x )"},
+		// ... or reads it: only this routine's contacts become +x
+		{"writer's helper, output read elsewhere", "XIC(x)OSR(rt_r1_x,rt_r1_x_Q);", "XIC(rt_r1_x_Q)OTE(b);", "x ( P rt_r1_x_Q ) ( rt_r1_x )"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := importAll(t, withRoutine(miniL5X(tags, c.rung), strings.Replace(otherRLL, "%s", c.other, 1)))
@@ -179,5 +183,59 @@ func TestOneShotStorageInAnAOI(t *testing.T) {
 				t.Errorf("carried %v, want %v:\n%s", !verbatim, c.carried, src)
 			}
 		})
+	}
+}
+
+// The writer names an edge's helper from the nautilus spelling of its
+// contact, which a block member respells in Logix (+T1.Q is XIC(T1.DN)):
+// the helper still folds back into the edge contact.
+func TestEdgeHelperOnARespelledMember(t *testing.T) {
+	src := "PROGRAM Main\nVAR_EXTERNAL\n    A : BOOL;\n    Y : BOOL;\n    G : BOOL;\nEND_VAR\nVAR\n    T1 : TON;\nEND_VAR\nLD\n  RUNG r0\n    G T1:TON(PT := T#1s)\n  RUNG r1\n    A +T1.Q ( Y )\nEND_LD\nEND_PROGRAM\n"
+	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini"})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("%v %v", err, diags)
+	}
+	if !strings.Contains(string(out), "XIC(T1.DN)OSR(") {
+		t.Fatalf("want the helper on T1.DN:\n%s", writtenRungs(string(out)))
+	}
+	p := mustImport(t, out)
+	got := string(p.Files["Main.ld"])
+	if !strings.Contains(got, "A +T1.Q ( Y )") || strings.Contains(got, "rt_") {
+		t.Errorf("want the edge contact back, no helper bits:\n%s", got)
+	}
+}
+
+// A rung kept as Logix text that only reads a carried one-shot's storage
+// bit is no second writer: an import's own output writes back.
+func TestCarriedOneShotBesideAVerbatimReader(t *testing.T) {
+	tags := []string{"a:BOOL", "pulse:BOOL", "p1:BOOL", "st:BOOL", "words:DINT[4]", "i:DINT"}
+	rungs := []string{"XIC(a)OSR(st,pulse);", "XIC(st)OSR(words[i].0,p1);"}
+	p := mustImport(t, miniL5X(tags, rungs...))
+	src := string(p.Files["Main.ld"])
+	if !strings.Contains(src, "@logix OSR st") || !strings.Contains(src, "@logix verbatim") {
+		t.Fatalf("want one carried, one kept as text:\n%s", src)
+	}
+	out, diags, err := writer.Write(src, writer.Options{Controller: "Mini", Libs: libsOf(p)})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("write-back: %v %v", err, diags)
+	}
+	for _, r := range rungs {
+		if !strings.Contains(string(out), "<![CDATA["+r+"]]>") {
+			t.Errorf("written back without %s:\n%s", r, writtenRungs(string(out)))
+		}
+	}
+}
+
+// In a program of several routines a program tag is promoted (y is
+// Main_y), and the writer names an edge on it from that name: a trailing
+// ( N Main_y ) goes out as OSF(ft_r0_Main_y,y) and comes back as itself
+// (the promoted name ends in the Logix one).
+func TestWrittenEdgeCoilOnAPromotedTag(t *testing.T) {
+	doc := string(miniL5X([]string{"a:BOOL", "z:BOOL"}, "XIC(a)OSF(ft_r0_Main_y,y);"))
+	doc = strings.Replace(doc, "<Tags/>\n<Routines>", `<Tags><Tag Name="y" TagType="Base" DataType="BOOL" ExternalAccess="Read/Write"/><Tag Name="ft_r0_Main_y" TagType="Base" DataType="BOOL" ExternalAccess="Read/Write"/></Tags>`+"\n<Routines>", 1)
+	p := mustImport(t, []byte(withRoutine([]byte(doc), strings.Replace(otherRLL, "%s", "XIC(a)OTE(z);", 1))))
+	src := string(p.Files["Main_MainRoutine.ld"])
+	if !strings.Contains(src, "a ( N Main_y )\n") || strings.Contains(src, "ft_r0") {
+		t.Errorf("want the edge coil back, no storage coil:\n%s", src)
 	}
 }

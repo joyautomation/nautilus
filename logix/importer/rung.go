@@ -369,8 +369,8 @@ func (rt *routine) prepass() {
 		// program's own tags is lowered like any rung, both its bits kept.
 		if len(terms) == 2 {
 			if x := instrIs(terms[0], "XIC"); x != nil && len(x.Args) == 1 {
-				if os := instrIs(terms[1], "OSR", "OSF"); os != nil && len(os.Args) == 2 && pragma.EdgeHelper(strings.EqualFold(os.Mnemonic, "OSF"), os.Args[0], os.Args[1], x.Args[0]) &&
-					rt.namedElsewhere(os, 0, true) == "" && rt.namedElsewhere(os, 1, false) == "" {
+				if os := instrIs(terms[1], "OSR", "OSF"); os != nil && len(os.Args) == 2 && rt.edgeHelper(os, x.Args[0]) &&
+					rt.namedElsewhere(os, 0, nil, nil) == "" && rt.namedElsewhere(os, 1, []string{"XIC"}, nil) == "" {
 					sign := "+"
 					if strings.EqualFold(os.Mnemonic, "OSF") {
 						sign = "-"
@@ -1298,7 +1298,7 @@ func (rt *routine) splitIn(terms []l5x.Term, prefix []string, inPlace bool) ([][
 			// it for X, that nothing else names, not even a contact. It
 			// comes back as the edge coil; the writer names the bit again.
 			var coils []string
-			if pragma.EdgeStorage(m, in.Args[0], in.Args[1]) && rt.refs[strings.ToLower(in.Args[0])] == 1 && rt.namedElsewhere(in, 0, true) == "" {
+			if pragma.EdgeStorage(m, in.Args[0], in.Args[1]) && rt.refs[strings.ToLower(in.Args[0])] == 1 && rt.namedElsewhere(in, 0, nil, nil) == "" {
 				rt.edges["st:"+strings.ToLower(in.Args[0])] = ""
 			} else {
 				if why := rt.storageShared(in); why != "" {
@@ -2644,6 +2644,22 @@ func noForm(in *l5x.Instr) *refusal {
 // varIndex is an index that is not a literal: [i], [n+1].
 var varIndex = regexp.MustCompile(`\[[^\]]*[^0-9,\]][^\]]*\]`)
 
+// edgeHelper reports whether os, after XIC(x), has the names of the
+// writer's edge helper for x (pragma.EdgeHelper). The writer names it from
+// the nautilus spelling of x, which a member can differ from (+T1.Q is
+// XIC(T1.DN)), so either spelling matches.
+func (rt *routine) edgeHelper(os *l5x.Instr, x string) bool {
+	osf := strings.EqualFold(os.Mnemonic, "OSF")
+	if pragma.EdgeHelper(osf, os.Args[0], os.Args[1], x) {
+		return true
+	}
+	if !pragma.GeneratedEdgeTag(os.Args[0]) {
+		return false
+	}
+	n, err := rt.ref(x, "")
+	return err == nil && pragma.EdgeHelper(osf, os.Args[0], os.Args[1], n)
+}
+
 // storageShared says why an OSR or OSF's storage bit cannot be carried as
 // the coil ( st ): a variable index picks it, it is an Add-On
 // Instruction's parameter (every caller writes it), or an instruction other
@@ -2660,7 +2676,7 @@ func (rt *routine) storageShared(self *l5x.Instr) string {
 		// picks another edge memory, where ( P q ) has one.
 		return fmt.Sprintf("a variable index picks its storage bit %s, and nautilus's edge coil has one edge memory for every element", st)
 	}
-	return rt.namedElsewhere(self, 0, false)
+	return rt.namedElsewhere(self, 0, contactsRead, contactsRead)
 }
 
 // aliasNames is base and every name that reaches the same tag through
@@ -2711,14 +2727,19 @@ func (rt *routine) aliasNames(base string) []string {
 	return out
 }
 
+// contactsRead: a contact only reads the bit it names.
+var contactsRead = []string{"XIC", "XIO"}
+
 // namedElsewhere says why the operand self.Args[arg] of a one-shot is not
 // the one-shot's alone: an Add-On Instruction parameter names it, or
 // another instruction does, under its own name or an alias's, in this
-// routine or another that can see it. A contact counts only with
-// contacts set: a carried bit stays readable, a dropped one does not.
-// Another bit of the very element it is in is another bit. "" when
-// nothing else names it.
-func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) string {
+// routine or another that can see it. Only reads, the instructions that
+// name it without counting, here in this routine and in the others: a
+// carried bit stays readable (XIC, XIO); a dropped one does not (none),
+// and the helper's output only by the contacts the fold turns into the
+// edge (XIC, this routine). Another bit of the very element it is in is
+// another bit. "" when nothing else names it.
+func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, readsHere, readsOther []string) string {
 	st := self.Args[arg]
 	base := baseOf(st)
 	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
@@ -2749,9 +2770,11 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) strin
 	// nameIn: another instruction's operand that is st, or the tag st is
 	// a bit or member of, or an alias of either, or an expression naming
 	// one. A contact only reads it.
-	nameIn := func(in *l5x.Instr) bool {
-		if m := strings.ToUpper(in.Mnemonic); !contacts && (m == "XIC" || m == "XIO") {
-			return false
+	nameIn := func(in *l5x.Instr, reads []string) bool {
+		for _, r := range reads {
+			if strings.EqualFold(in.Mnemonic, r) {
+				return false
+			}
 		}
 		for k, a := range in.Args {
 			if in == self && k == arg {
@@ -2768,7 +2791,7 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) strin
 		return false
 	}
 	// hit is where rungs name st, "" for nowhere.
-	hit := func(rg l5x.Rung, terms []l5x.Term, parsed bool) string {
+	hit := func(rg l5x.Rung, terms []l5x.Term, parsed bool, reads []string) string {
 		if !parsed {
 			if word.MatchString(rg.Text) {
 				return fmt.Sprintf("rung %d, which does not parse", rg.Number)
@@ -2777,7 +2800,7 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) strin
 		}
 		var in *l5x.Instr
 		walkTerms(terms, func(i *l5x.Instr) {
-			if in == nil && nameIn(i) {
+			if in == nil && nameIn(i, reads) {
 				in = i
 			}
 		})
@@ -2787,7 +2810,7 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) strin
 		return ""
 	}
 	for _, pr := range rt.rungs {
-		if where := hit(pr.rg, pr.terms, pr.terms != nil || strings.TrimSpace(pr.rg.Text) == ";"); where != "" {
+		if where := hit(pr.rg, pr.terms, pr.terms != nil || strings.TrimSpace(pr.rg.Text) == ";", readsHere); where != "" {
 			return why + where
 		}
 	}
@@ -2828,7 +2851,7 @@ func (rt *routine) namedElsewhere(self *l5x.Instr, arg int, contacts bool) strin
 		}
 		for _, rg := range r.Rungs {
 			terms, err := l5x.ParseRung(rg.Text)
-			if where := hit(rg, terms, err == nil); where != "" {
+			if where := hit(rg, terms, err == nil, readsOther); where != "" {
 				return why + where + " of routine " + r.Name
 			}
 		}
