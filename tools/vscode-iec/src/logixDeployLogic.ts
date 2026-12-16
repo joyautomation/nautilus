@@ -320,9 +320,11 @@ export function refusalButtons(
   return buttons;
 }
 
-/** `naut logix serve` for a project, listening where nautilus.runtimeUrl
- * points (its port; ":8080" when it names none). */
-export function serveCliArgs(projectDir: string, runtimeUrl: string): string[] {
+/** `naut logix serve` for the project in the terminal's working
+ * directory, listening where nautilus.runtimeUrl points (its port; ":8080"
+ * when it names none). The folder is the terminal's cwd and never a word of
+ * the command line, so no folder name is ever read by a shell. */
+export function serveCliArgs(runtimeUrl: string): string[] {
   let port = "8080";
   try {
     const u = new URL(runtimeUrl);
@@ -330,16 +332,50 @@ export function serveCliArgs(projectDir: string, runtimeUrl: string): string[] {
   } catch {
     /* the default */
   }
-  return ["logix", "serve", "--project", projectDir, "--listen", `127.0.0.1:${port}`];
+  return ["logix", "serve", "--project", ".", "--listen", `127.0.0.1:${port}`];
 }
 
-/** A command line for a terminal: each argument quoted when it needs it. */
-export function shellLine(cmd: string, args: string[], windows = false): string {
-  const q = (a: string) => {
-    if (/^[\w@%+=:,./\\-]+$/.test(a)) return a;
-    return windows ? `"${a.replace(/"/g, '\\"')}"` : `'${a.replace(/'/g, "'\\''")}'`;
+/** The kinds of shell a terminal line can be written for. */
+export type ShellKind = "posix" | "powershell" | "cmd" | "unknown";
+
+/** Which kind of shell the integrated terminal runs (vscode.env.shell). An
+ * empty or unrecognised one is "posix" off Windows and "unknown" on it. */
+export function shellKind(shellPath: string, windows: boolean): ShellKind {
+  const base = shellPath.split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
+  if (base === "pwsh" || base === "powershell") return "powershell";
+  if (base === "cmd") return "cmd";
+  if (["bash", "zsh", "sh", "dash", "ksh", "ash"].includes(base)) return "posix";
+  return windows || base !== "" ? "unknown" : "posix";
+}
+
+/** A command line for a terminal, each word quoted for the shell in use so
+ * the shell reads it as plain text: single quotes in POSIX shells and
+ * PowerShell (neither expands anything inside them), double quotes in cmd.
+ * undefined when a word cannot be written safely for that shell (a quote or
+ * % in cmd, any control character, any non-plain word for a shell not
+ * known): the caller says so and starts nothing. */
+export function shellLine(cmd: string, args: string[], kind: ShellKind): string | undefined {
+  const plain = kind === "posix" ? /^[\w@+=:,./-]+$/ : kind === "unknown" ? /^[\w@+=:,./-]+$/ : /^[\w@+=:,./\\-]+$/;
+  const q = (a: string): string | undefined => {
+    if (a === "") return kind === "cmd" ? '""' : kind === "unknown" ? undefined : "''";
+    if (plain.test(a)) return a;
+    if (/[\x00-\x1f\x7f\u2028\u2029\u0085]/.test(a)) return undefined;
+    switch (kind) {
+      case "posix":
+        return `'${a.replace(/'/g, "'\\''")}'`;
+      case "powershell":
+        // ' and its typographic twins all open or close a PowerShell string
+        // and are doubled to stay text.
+        return `'${a.replace(/(['\u2018\u2019\u201a\u201b])/g, "$1$1")}'`;
+      case "cmd":
+        return /["%!]/.test(a) ? undefined : `"${a}"`;
+      default:
+        return undefined;
+    }
   };
+  const words = [cmd, ...args].map(q);
+  if (words.some((w) => w === undefined)) return undefined;
+  const w = words as string[];
   // PowerShell runs a quoted command only behind the call operator.
-  const head = q(cmd);
-  return (windows && head.startsWith('"') ? "& " : "") + [head, ...args.map(q)].join(" ");
+  return (kind === "powershell" && w[0].startsWith("'") ? "& " : "") + w.join(" ");
 }

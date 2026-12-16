@@ -7,6 +7,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Security
 
+- A folder's name is no longer part of the command line the extension types
+  into a terminal: `naut logix serve` starts in the project's folder, and the
+  naut path is quoted for the terminal's shell (PowerShell, cmd, bash). A
+  relative `nautilus.cliPath` or a path that shell cannot take safely gets a
+  message instead of a terminal.
 - Git history needs a trusted workspace. The revision picker and the HEAD
   diffs start no git in an untrusted workspace; they say so, and work as
   soon as you trust it. In a trusted one, git runs without hooks, a file
