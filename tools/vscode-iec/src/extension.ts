@@ -10,6 +10,7 @@
 //      files with their current runtime values — the mini-scada
 //      CodeMirror inline-values idea, ported to VS Code.
 
+import { setGitTrust } from "./gitHistory";
 import * as vscode from "vscode";
 import { errorAwareChannel, errorRing, showError } from "./errorPopup";
 import { registerProblemReport } from "./problemReport";
@@ -112,6 +113,8 @@ let outputChannel: vscode.OutputChannel | undefined;
 let live: LiveValues | undefined;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  // git is started only in a trusted workspace; asked on every call.
+  setGitTrust(() => vscode.workspace.isTrusted);
   // Before anything resolves the CLI: the managed install's directory is
   // part of the search.
   initCli(context);

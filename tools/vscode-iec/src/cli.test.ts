@@ -355,3 +355,19 @@ test("PATH prompt: never shown when a naut of your own is what runs", unixOnly, 
   assert.ok(!fs.existsSync(s.link));
   assert.ok(!fs.existsSync(path.join(s.home, ".profile")));
 });
+
+test("cliCommand() for a naut that was not found is a full path, never the bare name", unixOnly, () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cliCommand-"));
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
+  process.env.HOME = home;
+  process.env.PATH = home;
+  ui.cliPath = "naut-absent-" + path.basename(home);
+  try {
+    const c = cli.cliCommand();
+    assert.ok(path.isAbsolute(c), c);
+    assert.equal(fs.existsSync(c), false);
+  } finally {
+    process.env.HOME = saved.HOME;
+    process.env.PATH = saved.PATH;
+  }
+});

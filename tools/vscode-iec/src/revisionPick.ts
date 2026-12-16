@@ -7,7 +7,7 @@
 import * as vscode from "vscode";
 import { showError } from "./errorPopup";
 import * as path from "path";
-import { gitLog, gitShow, type GitCommit } from "./gitHistory";
+import { gitAllowed, gitLog, gitShow, type GitCommit } from "./gitHistory";
 
 export type RevisionSide = {
   /** Source text at that revision. */
@@ -34,10 +34,26 @@ function commitItem(c: GitCommit): CommitItem {
   };
 }
 
+/** True when git may run here. In an untrusted workspace says so, with the
+ * way to change it, and returns false; nothing is started. */
+export function requireGitTrust(): boolean {
+  if (gitAllowed()) return true;
+  void vscode.window
+    .showWarningMessage(
+      "nautilus: git history needs a trusted workspace. The revisions of a file come from git, and git in an untrusted folder can run what that folder's settings name.",
+      "Manage Workspace Trust"
+    )
+    .then((pick) => {
+      if (pick) void vscode.commands.executeCommand("workbench.trust.manage");
+    });
+  return false;
+}
+
 /** Ask for two revisions of the file. Resolves undefined when the user
  * escapes, when the file has no history, or when a chosen revision cannot
  * be read (the error is shown here). */
 export async function pickRevisions(fsPath: string): Promise<RevisionPair | undefined> {
+  if (!requireGitTrust()) return undefined;
   const name = path.basename(fsPath);
   const commits = await gitLog(fsPath);
   if (commits.length === 0) {

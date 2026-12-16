@@ -29,6 +29,10 @@ export interface ResolveEnv {
 export interface Resolved {
   /** What to hand execFile / the language client. */
   command: string;
+  /** What to start. Same as `command`, except that a bare name that was not
+   * found is never started as it is: this is then a full path where nothing
+   * was found, so the start fails as "missing". */
+  spawn: string;
   /** False when a bare name was searched for and not found anywhere. */
   found: boolean;
   /** The directories a bare name was searched in, in order (for the error). */
@@ -67,14 +71,16 @@ export function resolveCli(configured: string | undefined, e: ResolveEnv): Resol
 
   // An explicit path is the user's word: use it, and let a bad one fail loudly.
   if (cmd.includes("/") || (e.platform === "win32" && cmd.includes("\\"))) {
-    return { command: cmd, found: true, searched: [] };
+    return { command: cmd, found: true, spawn: cmd, searched: [] };
   }
 
   const names =
     e.platform === "win32" && !p.extname(cmd)
       ? [cmd + ".exe", cmd + ".cmd", cmd + ".bat"]
       : [cmd];
-  const pathDirs = (e.env.PATH ?? e.env.Path ?? "").split(p.delimiter).filter(Boolean);
+  // A relative PATH entry (`.`, `bin`) names a place under whatever folder
+  // the process happens to be in: not a place to look for the CLI.
+  const pathDirs = (e.env.PATH ?? e.env.Path ?? "").split(p.delimiter).filter((d) => d && p.isAbsolute(d));
   const searched: string[] = [];
   // PATH first, so a developer's own build (or a package manager's) beats
   // the copy this extension downloaded; the managed copy next, so a
@@ -86,10 +92,11 @@ export function resolveCli(configured: string | undefined, e: ResolveEnv): Resol
     searched.push(dir);
     for (const name of names) {
       const full = p.join(dir, name);
-      if (e.isExecutable(full)) return { command: full, found: true, searched };
+      if (e.isExecutable(full)) return { command: full, found: true, spawn: full, searched };
     }
   }
-  return { command: cmd, found: false, searched };
+  const spawn = p.join(e.managedDir || e.home, names[0]);
+  return { command: cmd, found: false, spawn, searched };
 }
 
 /** The real-filesystem check: a regular file, and on POSIX one with an

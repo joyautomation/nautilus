@@ -31,7 +31,7 @@ import {
   postDiagnostics,
   webviewOptions,
 } from "./fbdPreview";
-import { pickRevisions } from "./revisionPick";
+import { pickRevisions, requireGitTrust } from "./revisionPick";
 import { findReferencesFromDiagram, isXrefMessage, onProjectTagsChange, postDescriptions } from "./diagramXref";
 
 /** Run `naut sfc graph -` over source text. `at` (the file the buffer
@@ -272,6 +272,7 @@ export class SfcPreview implements vscode.Disposable {
       void showError("nautilus: SFC diff needs a file on disk");
       return;
     }
+    if (!requireGitTrust()) return;
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
       void showError(
