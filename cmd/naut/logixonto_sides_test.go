@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,15 +75,14 @@ func TestLogixWriteOntoDeletedRoutineNeedsItsName(t *testing.T) {
 			editProject(t, proj, deploy.BaseName, `"format": "1.1"`, `"format": "0.9"`)
 		},
 		"its line lost in a merge": func(t *testing.T, proj string) {
-			editFile(t, filepath.Join(proj, deploy.BaseName), func(s string) string {
-				var keep []string
-				for _, l := range strings.Split(s, "\n") {
-					if !strings.Contains(l, `"Line/Manual": {`) {
-						keep = append(keep, l)
-					}
-				}
-				return strings.Join(keep, "\n")
-			})
+			b, err := deploy.ReadBase(proj) // it still reads, and still lists the name
+			if err != nil || b.Had == nil || !slices.Contains(b.Had.Routines, "Line/Manual") {
+				t.Fatalf("the import's base: %+v, %v", b, err)
+			}
+			delete(b.Routines, "Line/Manual")
+			if err := b.Write(proj); err != nil {
+				t.Fatal(err)
+			}
 		},
 		"a base without the controller's names": func(t *testing.T, proj string) {
 			b, err := deploy.ReadBase(proj)
@@ -361,6 +361,9 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
 		holds(t, doc, "4000")
+		if strings.Contains(stderr, "the last write held it too") {
+			t.Errorf("the controller holds the last write:\n%s", stderr)
+		}
 	})
 	t.Run("put back to the import's", func(t *testing.T) {
 		proj, loaded := first(t)
@@ -379,6 +382,60 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
 		holds(t, doc, "4000")
+		wantAll(t, stderr, "the last write held it too: if that was loaded, it was changed on the controller since")
+	})
+	t.Run("not in place, not recorded", func(t *testing.T) {
+		proj := importOf(t, up)
+		calc(t, proj, "1000", "2000")
+		was := readText(t, filepath.Join(proj, deploy.BaseName))
+		code := 0
+		stderr, _ := captureStderr(t, func() int {
+			code = runLogixWrite([]string{"--project", proj, "--onto", up, "-o", filepath.Join(t.TempDir(), "no such folder", "out.L5X")})
+			return code
+		})
+		if code != 2 || readText(t, filepath.Join(proj, deploy.BaseName)) != was {
+			t.Errorf("exit %d: a write that failed is recorded as sent:\n%s", code, stderr)
+		}
+	})
+	t.Run("a new tag", func(t *testing.T) {
+		raw := readText(t, up)
+		gone, _ := tagEl(t, raw, "Spare")
+		goneUp := saveUpload(t, gone)
+		proj := importOf(t, up)
+		if _, e, code := baseRun(t, "--accept", "Line.Spare", "--from", goneUp, "--project", proj); code != 0 {
+			t.Fatalf("exit %d:\n%s", code, e)
+		}
+		const note = "tags to add:\n  Line.Spare\n      BOOL\n      the last write held it too: if that was loaded, it was deleted on the controller since\n"
+		if _, stderr, code := ontoRun(t, proj, goneUp); code != 0 || !strings.Contains(stderr, "tags to add:\n  Line.Spare\n") || strings.Contains(stderr, "the last write") {
+			t.Errorf("the first write, exit %d:\n%s", code, stderr)
+		}
+		if _, stderr, code := ontoRun(t, proj, goneUp); code != 0 || !strings.Contains(stderr, note) {
+			t.Errorf("the second, exit %d:\n%s", code, stderr)
+		}
+	})
+	t.Run("the first write without a base", func(t *testing.T) {
+		proj := importOf(t, up)
+		dropBase(t, proj)
+		calc(t, proj, "1000", "2000")
+		doc, stderr, code := ontoRun(t, proj, up, "--overwrite", "Line/Calc")
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
+		}
+		calc(t, proj, "2000", "4000")
+		doc, stderr, code = ontoRun(t, proj, saveUpload(t, string(doc)))
+		if code != 0 {
+			t.Fatalf("the second edit, not named, exit %d:\n%s", code, stderr)
+		}
+		holds(t, doc, "4000")
+	})
+	t.Run("a new tag alone, without a base", func(t *testing.T) {
+		gone, _ := tagEl(t, readText(t, up), "Spare")
+		proj := importOf(t, up)
+		dropBase(t, proj)
+		_, stderr, code := ontoRun(t, proj, saveUpload(t, gone))
+		if _, err := os.Stat(filepath.Join(proj, deploy.BaseName)); code != 0 || err == nil || strings.Contains(stderr, "what was sent") {
+			t.Errorf("exit %d, and a base that says nothing (%v):\n%s", code, err, stderr)
+		}
 	})
 	t.Run("changed on the controller since", func(t *testing.T) {
 		proj, loaded := first(t)
@@ -429,13 +486,17 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 		for _, to := range []string{"T#8S", "T#5S"} { // on, or back to the import's
 			editProject(t, proj, "Line_Ladder.ld", "PT := T#7S", "PT := "+to)
 			doc, stderr, code := ontoRun(t, proj, loaded)
-			if code != 0 || !strings.Contains(string(doc), "[0,"+to[2:3]+"000,0]") {
+			if code != 0 || !strings.Contains(string(doc), "[0,"+to[2:3]+"000,0]") || strings.Contains(stderr, "the last write held it too") {
 				t.Errorf("%s: exit %d:\n%s", to, code, stderr)
 			}
 			// As the first write left it.
 			editProject(t, proj, "Line_Ladder.ld", "PT := "+to, "PT := T#7S")
-			if _, stderr, code := ontoRun(t, proj, up); code != 0 {
+			_, stderr, code = ontoRun(t, proj, up)
+			if code != 0 {
 				t.Fatalf("exit %d:\n%s", code, stderr)
+			}
+			if to == "T#8S" { // the controller holds the import's, not the last write's
+				wantAll(t, stderr, "Line.T1.PRE\n      5000 → 7000\n      the last write held it too: if that was loaded, it was changed on the controller since")
 			}
 		}
 		tuned := editUpload(t, editUpload(t, loaded, `[0,7000,0]`, `[0,9000,0]`), `Name="PRE" DataType="DINT" Radix="Decimal" Value="7000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="9000"`)

@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,6 +107,74 @@ func TestOntoDocumentChecksItsResult(t *testing.T) {
 	p.bodies["p/main"] = append(p.bodies["p/main"], []byte("\n"+`<Routine Name="Stray" Type="ST"><STContent/></Routine>`)...)
 	if doc, err := p.Document(); doc != nil || err == nil || !strings.Contains(err.Error(), "routine P/Stray") {
 		t.Errorf("a change the plan does not name passed: %v", err)
+	}
+}
+
+// A write that the controller does not hold is said when the next one sends
+// the routine again, also for an edit of its text alone; and a tag two writes
+// added is noted once.
+func TestPlanOntoSaysTheLastWriteHeldIt(t *testing.T) {
+	const note = "the last write held it too: if that was loaded, it was changed on the controller since"
+	tagged := strings.Replace(ontoUp, "<Tags/>", `<Tags><Tag Name="Extra" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="L5K"><![CDATA[0]]></Data><Data Format="Decorated"><DataValue DataType="BOOL" Radix="Decimal" Value="0"/></Data></Tag></Tags>`, 1)
+	for name, to := range map[string]string{"code": "A := 2;", "text alone": "A := 1; // as before"} {
+		b := ontoBase(t, ontoUp, ontoUp)
+		for n := range 2 {
+			p, err := PlanOnto(ontoIn(strings.Replace(tagged, "A := 1;", to, 1), b))
+			if err != nil || len(p.Replace) != 1 || len(p.Tags) != 1 || len(p.Refusals) > 0 {
+				t.Fatalf("%s: want one routine and one tag to send: %+v, %v", name, p, err)
+			}
+			if said := strings.Contains(p.Replace[0].String(), note); said != (n == 1) {
+				t.Errorf("%s: write %d says it: %v: %s", name, n+1, said, p.Replace[0])
+			}
+			p.RecordSent(b)
+		}
+		if !reflect.DeepEqual(b.SentTags, []string{"Extra"}) {
+			t.Errorf("%s: the tags sent: %v", name, b.SentTags)
+		}
+	}
+}
+
+// The comparison claims nothing about a routine with connectors, so nothing
+// but its bytes can say that the result left it alone.
+func TestOntoDocumentChecksWhatItCannotCompare(t *testing.T) {
+	const conn = `<Routine Name="Conn" Type="FBD">
+<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<IRef ID="0" X="80" Y="40" Operand="A" HideDesc="false"/>
+<OCon ID="1" X="240" Y="40" Name="c1"/>
+<ICon ID="2" X="80" Y="140" Name="c1"/>
+<ORef ID="3" X="400" Y="140" Operand="B" HideDesc="false"/>
+<Wire FromID="0" ToID="1"/>
+<Wire FromID="2" ToID="3"/>
+</Sheet>
+</FBDContent>
+</Routine>
+`
+	up := strings.Replace(ontoUp, "</Routines>", conn+"</Routines>", 1)
+	ours := strings.Replace(up, "A := 1;", "A := 2;", 1)
+	p, err := PlanOnto(OntoInput{Upload: []byte(up), Pieces: []diff.Piece{{XML: []byte(ours)}}, Base: ontoBase(t, up, up)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Replace) != 1 || len(p.NotSent) != 1 || p.NotSent[0].Name != "routine P/Conn" {
+		t.Fatalf("want P/Main sent and P/Conn named as not compared: %+v", p)
+	}
+	doc, err := p.Document()
+	if err != nil || string(doc) != ours {
+		t.Fatalf("the plan as made: %v\n%s", err, doc)
+	}
+	for name, c := range map[string][2]string{
+		"another operand": {`Operand="B"`, `Operand="A"`},
+		"a wire less":     {`<Wire FromID="2" ToID="3"/>` + "\n", ""},
+		"emptied":         {conn[strings.Index(conn, "<IRef"):strings.Index(conn, "</Sheet>")], `<OCon ID="1" X="240" Y="40" Name="c1"/>` + "\n"},
+		"gone":            {conn, ""},
+	} {
+		if strings.Count(ours, c[0]) != 1 {
+			t.Fatalf("%s: the document holds %q %d times", name, c[0], strings.Count(ours, c[0]))
+		}
+		if err := p.check([]byte(strings.Replace(ours, c[0], c[1], 1))); err == nil || !strings.Contains(err.Error(), "routine p/conn is not sent, and is not as the controller has it") {
+			t.Errorf("%s: passed as the controller's: %v", name, err)
+		}
 	}
 }
 
@@ -298,11 +368,15 @@ func TestBaseRoundTrip(t *testing.T) {
 	b.Routines["P/Main"] = BaseRoutine{Controller: "c1", Project: "p1", Sent: &SentRoutine{"c2", "p2"}}
 	b.Routines["P/New"] = BaseRoutine{Sent: &SentRoutine{"c3", "p3"}}
 	b.Settings["P.T1.PRE"] = "5000"
-	for _, full := range []bool{false, true} {
-		if full {
-			b.SentSettings["P.T1.PRE"] = "7000"
-			b.Had = &BaseNames{Routines: []string{"P/Main"}, Tags: []string{}}
-		}
+	for _, add := range []func(){
+		func() {},
+		func() { b.SentTags = []string{"G", "P.Spare"} },
+		func() { b.SentSettings["P.T1.PRE"] = "7000" },
+		func() { b.SentTags = nil },
+		func() { b.Had = &BaseNames{Routines: []string{"P/Main"}, Tags: []string{}} },
+		func() { b.SentTags = []string{"G"} },
+	} {
+		add()
 		dir := t.TempDir()
 		if err := b.Write(dir); err != nil {
 			t.Fatal(err)
@@ -310,6 +384,22 @@ func TestBaseRoundTrip(t *testing.T) {
 		got, err := ReadBase(dir)
 		if err != nil || !reflect.DeepEqual(got, b) {
 			t.Errorf("read back (%v):\n%+v\nwant\n%+v", err, got, b)
+		}
+	}
+	// Put in place whole: another name of the old file still reads as it did.
+	dir := t.TempDir()
+	path, old := filepath.Join(dir, BaseName), filepath.Join(dir, "old")
+	if err := NewBase().Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	was, _ := os.ReadFile(path)
+	if err := os.Link(path, old); err == nil {
+		if err := b.Write(dir); err != nil {
+			t.Fatal(err)
+		}
+		left, _ := os.ReadDir(dir)
+		if raw, _ := os.ReadFile(old); string(raw) != string(was) || len(left) != 2 {
+			t.Errorf("the base was written in place, or something is left beside it (%v):\n%s", left, raw)
 		}
 	}
 	if e, ok := b.since("p/main", "c2"); !ok || e != (SentRoutine{"c2", "p2"}) {

@@ -247,6 +247,14 @@ func (p *OntoPlan) keep(it diff.Item) {
 
 const controllerMoved = "changed on the controller since the import"
 
+// What the last write sent and the controller does not hold: the write was
+// never loaded, or somebody took it back on the controller. The two look
+// the same, so the plan says it.
+const (
+	sentAndChanged = "the last write held it too: if that was loaded, it was changed on the controller since"
+	sentAndDeleted = "the last write held it too: if that was loaded, it was deleted on the controller since"
+)
+
 // importAgain is the way out of a controller's change, for one routine.
 func importAgain(name string) string {
 	return "import it again (which writes every source file of the project again, with your other edits in them), or merge it by hand and accept the controller's (naut logix base --accept " + name + " --from <a fresh upload>)"
@@ -260,6 +268,10 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 	}
 	key := strings.ToLower(it.Name)
 	base, known := p.in.Base.since(it.Name, up.Sum)
+	var sentBefore []string
+	if _, e, ok := p.in.Base.routine(it.Name); ok && e.Sent != nil && it.InUpload && e.Sent.Controller != up.Sum {
+		sentBefore = []string{sentAndChanged}
+	}
 	ctrlMoved := known && up.Sum != base.Controller
 	projMoved := known && (base.Project == "" || pr.Sum != base.Project)
 	again := importAgain(it.Name)
@@ -296,7 +308,7 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		switch {
 		case !known && (overwrite || p.in.Base.neverHad(it.Name)):
 			if _, e, ok := p.in.Base.routine(it.Name); ok && e.Sent != nil {
-				return send(&p.Add, "the last write held it too: if that was loaded, it was deleted on the controller since")
+				return send(&p.Add, sentAndDeleted)
 			}
 			return send(&p.Add)
 		case !known:
@@ -326,7 +338,7 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		// the project changed may go all the same.
 		switch {
 		case overwrite || known && base.Project != "" && projMoved && !ctrlMoved:
-			return send(&p.Replace)
+			return send(&p.Replace, sentBefore...)
 		case !known || base.Project == "" && !ctrlMoved:
 			stay("only its text differs, and this project has no record of who changed it (to send the project's: --overwrite " + it.Name + ")")
 		case ctrlMoved && projMoved:
@@ -350,7 +362,7 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 	case known && !projMoved && !overwrite:
 		return stay("differs, though neither the project nor the controller changed it since the import (to send the project's: --overwrite " + it.Name + ")")
 	}
-	return send(&p.Replace)
+	return send(&p.Replace, sentBefore...)
 }
 
 // pieceDocs is the renders' documentation, by folded "program/routine".
@@ -541,7 +553,10 @@ func (p *OntoPlan) other(it diff.Item) {
 			return
 		}
 		t := OntoItem{Name: it.Name}
-		if !known {
+		switch {
+		case p.in.Base.sentTag(it.Name):
+			t.Details = []string{sentAndDeleted}
+		case !known:
 			t.Details = []string{"this project has no record of the controller's tags at the import: it may have been deleted on the controller"}
 		}
 		p.Tags = append(p.Tags, t)
@@ -1063,7 +1078,11 @@ func (p *OntoPlan) takeSettings(uf *l5x.File, held map[string]string, overwrite 
 			continue
 		}
 		data[key] = patched
-		p.Settings = append(p.Settings, OntoItem{name, []string{got + " → " + v.Value}})
+		details := []string{got + " → " + v.Value}
+		if was, ok := p.in.Base.sentSetting(name); ok && !sameSettingT(was, got, lreal) {
+			details = append(details, sentAndChanged)
+		}
+		p.Settings = append(p.Settings, OntoItem{name, details})
 		p.sent = append(p.sent, [2]string{name, v.Value})
 		p.want = append(p.want, settingCheck{key: key, label: strings.TrimSuffix(name, "."+v.Member), member: v.Member, value: v.Value})
 		// The upload's element, its data replaced by the patched data.
@@ -1210,7 +1229,7 @@ func (p *OntoPlan) Document() ([]byte, error) {
 }
 
 // RecordSent notes in a base what this plan's document holds for each
-// routine and setting it sent: a controller that holds the same later holds
+// routine, setting and new tag it sent: a controller that holds the same later holds
 // this write (SentRoutine). For a document that is safely written, only.
 func (p *OntoPlan) RecordSent(b *Base) {
 	for _, list := range [][]OntoItem{p.Replace, p.Add} {
@@ -1222,6 +1241,11 @@ func (p *OntoPlan) RecordSent(b *Base) {
 			}
 			e.Sent = &SentRoutine{Controller: p.sums[k], Project: p.ours[k]}
 			b.Routines[key] = e
+		}
+	}
+	for _, it := range p.Tags {
+		if !b.sentTag(it.Name) {
+			b.SentTags = append(b.SentTags, it.Name)
 		}
 	}
 	for _, s := range p.sent {
@@ -1267,7 +1291,10 @@ func (p *OntoPlan) check(doc []byte) error {
 			blind[it.Kind+" "+strings.ToLower(it.Name)] = true
 		}
 	}
-	var bad []string
+	bad, err := p.othersMoved(doc)
+	if err != nil {
+		return err
+	}
 	for _, it := range rep.Items {
 		k := it.Kind + " " + strings.ToLower(it.Name)
 		if it.Verdict == diff.Same || planned[k] || it.Verdict == diff.Refused && blind[k] {
@@ -1294,6 +1321,32 @@ func (p *OntoPlan) check(doc []byte) error {
 		return fmt.Errorf("the result is not the controller's export plus the plan, so it is not written: %s", strings.Join(bad, "; "))
 	}
 	return nil
+}
+
+// othersMoved names the routines the plan does not send whose bytes in doc
+// are not the upload's. The comparison cannot say it of a routine it does
+// not read (connectors, source-protected code).
+func (p *OntoPlan) othersMoved(doc []byte) ([]string, error) {
+	was, err := layoutOf(p.in.Upload)
+	if err != nil {
+		return nil, err
+	}
+	now, err := layoutOf(doc)
+	if err != nil {
+		return nil, fmt.Errorf("the result does not read: %w", err)
+	}
+	sent := map[string]bool{}
+	for _, it := range p.Replace {
+		sent[strings.ToLower(it.Name)] = true
+	}
+	var bad []string
+	for _, k := range sortedNames(was.routines) {
+		a, b := was.routines[k], now.routines[k] // no such routine: no bytes
+		if !sent[k] && !bytes.Equal(p.in.Upload[a.start:a.end], doc[b.start:b.end]) {
+			bad = append(bad, fmt.Sprintf("routine %s is not sent, and is not as the controller has it", k))
+		}
+	}
+	return bad, nil
 }
 
 // box is a container element (Tags, Routines): its whole extent, and where

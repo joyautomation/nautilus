@@ -2617,7 +2617,9 @@ the online edit, the editor and the download are to use the same plan.
   with the project's. A file on disk is not the controller, so this never changes
   what the base says the controller had. It only means that a controller that
   holds exactly this holds our own write; without it, every second edit of a
-  routine read as somebody else's and the accept step became a habit.
+  routine read as somebody else's and the accept step became a habit. A
+  controller that holds the import's version again looks like a write that was
+  never loaded, so the plan says that the last write held it too.
 - **A deletion is a change too.** The base lists the routines and tags the
   controller had. A name on the list that the upload lacks was deleted there and
   is not put back unasked; one that is not on it is new. Without the list a
@@ -2629,7 +2631,8 @@ the online edit, the editor and the download are to use the same plan.
   fingerprint does not see.
 - **What cannot be compared is left, not refused.** A routine without a
   fingerprint (FBD connectors) stays the controller's and is listed, so that it
-  does not hold up the others.
+  does not hold up the others. The result's check compares the bytes of every
+  routine that is not sent, because the diff would claim nothing about this one.
 
 ## 8. The demo this enables
 

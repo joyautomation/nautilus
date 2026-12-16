@@ -133,37 +133,6 @@ func outputMayGo(out, onto string) (older bool, err error) {
 	return true, nil
 }
 
-// writeWhole puts raw in path at once: a reader finds the old file or the
-// new one, never a part. A path that is no regular file is written to.
-func writeWhole(path string, raw []byte) error {
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		if !fi.Mode().IsRegular() {
-			return os.WriteFile(path, raw, mode)
-		}
-		mode = fi.Mode().Perm()
-		if real, err := filepath.EvalSymlinks(path); err == nil {
-			path = real
-		}
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(raw)
-	if err == nil {
-		err = tmp.Chmod(mode)
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
 // recordSent notes in logix-base.json what the file just written holds, so
 // that the next write knows this one when the controller has it. A base
 // that does not read stays as it is.
@@ -174,6 +143,9 @@ func recordSent(who, dir string, p *deploy.OntoPlan) {
 	b, err := deploy.ReadBase(dir)
 	if err == nil {
 		if b == nil {
+			if len(p.Replace)+len(p.Add)+len(p.Settings) == 0 {
+				return // new tags alone: without a base, the next plan warns of them anyway
+			}
 			b = deploy.NewBase()
 		}
 		p.RecordSent(b)
@@ -218,7 +190,7 @@ func writeLogixOnto(who, dir, onto, out string, overwrite []string) int {
 		}
 		return 0
 	}
-	if err := writeWhole(out, doc); err != nil {
+	if err := deploy.WriteWhole(out, doc); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s\n", out)

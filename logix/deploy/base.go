@@ -54,6 +54,8 @@ type Base struct {
 	// SentSettings is the value of each setting the last write sent
 	// (SentRoutine).
 	SentSettings map[string]string
+	// SentTags are the tags writes have added, as BaseNames spells them.
+	SentTags []string
 	// Had names what the controller held at the import, nil when that is not
 	// known. What it names and an upload lacks was deleted on the controller.
 	Had *BaseNames
@@ -76,6 +78,7 @@ type baseFile struct {
 	Settings map[string]string      `json:"settings"`
 
 	SentSettings       map[string]string `json:"sentSettings"`
+	SentTags           []string          `json:"sentTags"`
 	ControllerRoutines *[]string         `json:"controllerRoutines"`
 	ControllerTags     *[]string         `json:"controllerTags"`
 }
@@ -121,6 +124,7 @@ func ReadBase(dir string) (*Base, error) {
 	for k, v := range f.SentSettings {
 		b.SentSettings[k] = v
 	}
+	b.SentTags = f.SentTags
 	if f.ControllerRoutines != nil && f.ControllerTags != nil {
 		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
 	}
@@ -192,29 +196,63 @@ func (b *Base) Write(dir string) error {
 		}
 		return ""
 	}
-	sent := len(b.SentSettings) > 0
+	list := func(name string, names []string, last string) {
+		lines := []string{}
+		for _, n := range slices.Sorted(slices.Values(names)) {
+			lines = append(lines, str(n))
+		}
+		fmt.Fprintf(&out, "  %s: [", str(name))
+		if len(lines) > 0 {
+			out.WriteString("\n    " + strings.Join(lines, ",\n    ") + "\n  ")
+		}
+		out.WriteString("]" + last + "\n")
+	}
+	settings, tags := len(b.SentSettings) > 0, len(b.SentTags) > 0
 	block("routines", rs, ",")
-	block("settings", values(b.Settings), comma(sent || b.Had != nil))
-	if sent {
-		block("sentSettings", values(b.SentSettings), comma(b.Had != nil))
+	block("settings", values(b.Settings), comma(settings || tags || b.Had != nil))
+	if settings {
+		block("sentSettings", values(b.SentSettings), comma(tags || b.Had != nil))
+	}
+	if tags {
+		list("sentTags", b.SentTags, comma(b.Had != nil))
 	}
 	if b.Had != nil {
-		list := func(name string, names []string, last string) {
-			lines := []string{}
-			for _, n := range slices.Sorted(slices.Values(names)) {
-				lines = append(lines, str(n))
-			}
-			fmt.Fprintf(&out, "  %s: [", str(name))
-			if len(lines) > 0 {
-				out.WriteString("\n    " + strings.Join(lines, ",\n    ") + "\n  ")
-			}
-			out.WriteString("]" + last + "\n")
-		}
 		list("controllerRoutines", b.Had.Routines, ",")
 		list("controllerTags", b.Had.Tags, "")
 	}
 	out.WriteString("}\n")
-	return os.WriteFile(filepath.Join(dir, BaseName), out.Bytes(), 0o644)
+	return WriteWhole(filepath.Join(dir, BaseName), out.Bytes())
+}
+
+// WriteWhole puts raw in path at once: a reader finds the old file or the
+// new one, never a part. A path that is no regular file is written to.
+func WriteWhole(path string, raw []byte) error {
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		if !fi.Mode().IsRegular() {
+			return os.WriteFile(path, raw, mode)
+		}
+		mode = fi.Mode().Perm()
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(raw)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func sortedNames[V any](m map[string]V) []string {
@@ -271,14 +309,24 @@ func (b *Base) since(name, up string) (SentRoutine, bool) {
 
 // settingSince is since, for a block setting's value.
 func (b *Base) settingSince(name, got string, same func(a, b string) bool) (string, bool) {
-	if b != nil {
-		if _, v, ok := find(b.SentSettings, name); ok && same(v, got) {
-			return v, true
-		}
+	if v, ok := b.sentSetting(name); ok && same(v, got) {
+		return v, true
 	}
 	_, v, ok := b.setting(name)
 	return v, ok
 }
+
+// sentSetting is the value the last write sent for a setting.
+func (b *Base) sentSetting(name string) (string, bool) {
+	if b == nil {
+		return "", false
+	}
+	_, v, ok := find(b.SentSettings, name)
+	return v, ok
+}
+
+// sentTag says a write has added the tag.
+func (b *Base) sentTag(name string) bool { return b != nil && hasName(b.SentTags, name) }
 
 func hasName(names []string, name string) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })

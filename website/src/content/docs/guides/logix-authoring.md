@@ -859,8 +859,14 @@ is gone: `naut logix base --accept Line.Spare --from now.L5X`.
 
 A write with `-o` adds to `logix-base.json` what it sent. Once you have loaded
 the result, the next write sees that the controller holds your own last change,
-and not somebody else's. This says nothing about a controller that holds anything
-else: a change made there after you loaded it is still found.
+and not somebody else's. A write to standard output records nothing, so load what
+`-o` wrote.
+
+A write cannot see whether its result was loaded. If you loaded it, and somebody
+then put the routine or preset back to what it was at the import, that looks like
+a result you never loaded: the next write sends yours again. The plan says so
+before it does: *the last write held it too: if that was loaded, it was changed
+on the controller since*.
 
 After **both changed it**, look at the difference with `naut logix diff`, bring
 the controller's change into your file by hand, and accept the controller's
