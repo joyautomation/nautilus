@@ -59,7 +59,7 @@ func inGitWorktree(dir string) bool {
 		return false
 	}
 	g, err := vcs.Open(dir, nil)
-	if errors.Is(err, vcs.ErrRefused) {
+	if err != nil && !vcs.NothingThere(err) {
 		fmt.Fprintln(os.Stderr, "naut: changes cannot be saved as commits:", err)
 	}
 	if err != nil {
@@ -254,6 +254,11 @@ func (g *gitCommitter) git(env []string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("timed out after %s: %w", gitTimeout, context.DeadlineExceeded)
+	}
+	if err != nil && args[0] != "commit" { // the commit itself may fetch
+		if why := repo.WhyNoFetch(string(out)); why != "" {
+			out = fmt.Appendf(out, "\n(%s)", why)
+		}
 	}
 	return strings.TrimSpace(string(out)), err
 }

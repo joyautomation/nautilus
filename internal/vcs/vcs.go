@@ -16,7 +16,6 @@
 package vcs
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing/fstest"
@@ -39,17 +38,17 @@ const maxBlob = 512 * 1024
 
 // Capture reads dir's git history. It returns (nil, nil) when the story is
 // simply "no history here" — git not installed, dir not in a repo, no
-// commits yet — so callers can degrade gracefully; a real capture failure
-// mid-walk returns an error.
+// commits yet — so callers can degrade gracefully; a git configuration that
+// cannot be read, or a real capture failure mid-walk, returns an error.
 func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 	if depth <= 0 {
 		depth = DefaultDepth
 	}
 	g, err := Open(dir, nil)
-	if errors.Is(err, ErrRefused) {
-		return nil, err
+	if NothingThere(err) {
+		return nil, nil
 	} else if err != nil {
-		return nil, nil // no git, or no such directory
+		return nil, err
 	}
 	git := g.Output
 
