@@ -47,6 +47,12 @@ type Options struct {
 	// Source names the export in the @allow pragma each ladder file gets
 	// ("Line.L5X"); default "the <controller> export".
 	Source string
+	// Written names, in lower case, the types and Add-On Instructions a
+	// write of the project in files would write from source: the others go
+	// to DefinitionsFile. files is the whole project but for that file and
+	// the manifest's part about it. nil, or a nil result (the project does
+	// not render whole), leaves it to what the export's tags are of.
+	Written func(files map[string][]byte) map[string]bool
 }
 
 // Note is one thing the import could not carry, or changed.
@@ -96,6 +102,9 @@ type Project struct {
 	// RoutineResults is one entry per program routine, in import order:
 	// what an online edit of it may do (logix/deploy).
 	RoutineResults []RoutineResult
+	// CarriedTypes and CarriedAOIs count the types and Add-On Instructions
+	// no program here uses, kept in DefinitionsFile as the export has them.
+	CarriedTypes, CarriedAOIs int
 }
 
 // RoutineResult is one Logix program routine's import. Complete means
@@ -443,6 +452,9 @@ func Import(f *l5x.File, opts Options) (*Project, error) {
 			f.Controller.ProcessorType, HardwareFile))
 	}
 	p.Files["nautilus.yaml"] = im.manifest(tasks)
+	if im.addDefinitions(selected) {
+		p.Files["nautilus.yaml"] = im.manifest(tasks)
+	}
 	sort.SliceStable(p.Notes, func(i, j int) bool {
 		if p.Notes[i].Owner != p.Notes[j].Owner {
 			return p.Notes[i].Owner < p.Notes[j].Owner
@@ -857,6 +869,9 @@ type importer struct {
 	ioAliases map[string]string
 	// hardware is the project's hardware configuration file, "" for none.
 	hardware string
+	// definitions is target.logix.definitions, nil when a program uses
+	// every definition of the export (definitions.go).
+	definitions *definitionsRecord
 	// usesDialect is set when a routine needed a dialect block (TONR);
 	// the manifest then opts into dialect: logix.
 	usesDialect bool
@@ -963,6 +978,9 @@ func (im *importer) manifest(tasks []manifestTask) []byte {
 	if im.hardware != "" {
 		// The export's I/O modules, which the alias tags land on (#275).
 		fmt.Fprintf(&b, "    hardware: %s\n", im.hardware)
+	}
+	if im.definitions != nil {
+		im.definitions.yaml(&b)
 	}
 	if attrs := controllerAttributes(c); len(attrs) > 0 {
 		// The <Controller> attributes the writer cannot know, where the

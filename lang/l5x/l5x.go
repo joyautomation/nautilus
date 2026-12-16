@@ -82,9 +82,12 @@ type Controller struct {
 
 	DataTypes []*DataType
 	AOIs      []*AddOnInstruction
-	Tags      []*Tag // controller-scoped
-	Programs  []*Program
-	Tasks     []*Task
+	// EncodedAOIs are the source-protected Add-On Instructions, whose
+	// definitions nothing but Logix reads. They are not in AOIs.
+	EncodedAOIs []*EncodedAOI
+	Tags        []*Tag // controller-scoped
+	Programs    []*Program
+	Tasks       []*Task
 
 	// Modules are the project's I/O configuration, in the export's order:
 	// the controller's own Local module, the modules in its chassis, and
@@ -161,6 +164,9 @@ type DataType struct {
 	Class       string
 	Description string
 	Members     []Member
+	// XML is the <DataType> element as the export has it, byte for byte,
+	// for a writer that carries a definition unchanged.
+	XML string
 }
 
 // User reports whether this is a hand-authored UDT rather than a
@@ -207,6 +213,49 @@ type AddOnInstruction struct {
 	// The scan hooks the definition turns on: the controller runs the
 	// Prescan, Postscan and EnableInFalse routines only when these are set.
 	ExecutePrescan, ExecutePostscan, ExecuteEnableInFalse bool
+	// XML is the <AddOnInstructionDefinition> element as the export has
+	// it, byte for byte (DataType.XML).
+	XML string
+}
+
+// EncodedAOI is a source-protected Add-On Instruction (<EncodedData>).
+type EncodedAOI struct {
+	Name string
+	// Uses are the types and instructions the part in clear text names.
+	Uses []string
+	// After is how many of Controller.AOIs the export has ahead of it.
+	After int
+	// XML is the <EncodedData> element as the export has it, byte for byte.
+	XML string
+}
+
+// usesIn reads to the end of the current element, and returns the types its
+// descendants are declared with and the definitions its <Dependencies> name.
+func usesIn(dec *xml.Decoder) ([]string, error) {
+	var uses []string
+	for depth := 1; depth > 0; {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil, io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			name := attr(t, "DataType")
+			if t.Name.Local == "Dependency" {
+				name = attr(t, "Name")
+			}
+			if name != "" {
+				uses = append(uses, name)
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return uses, nil
 }
 
 // Parameter is one AOI parameter.
@@ -404,21 +453,42 @@ func parseController(dec *xml.Decoder, src []byte, lines *lineIndex) (*Controlle
 					if se.Name.Local != "DataType" {
 						return skip(dec)
 					}
+					start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<DataType"))
 					dt, err := parseDataType(dec, se)
 					if err != nil {
 						return err
+					}
+					if start >= 0 {
+						dt.XML = string(src[start:dec.InputOffset()])
 					}
 					c.DataTypes = append(c.DataTypes, dt)
 					return nil
 				})
 			case "AddOnInstructionDefinitions":
 				return walk(dec, func(se xml.StartElement) error {
+					if se.Name.Local == "EncodedData" {
+						start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<EncodedData"))
+						uses, err := usesIn(dec)
+						if err != nil {
+							return err
+						}
+						e := &EncodedAOI{Name: attr(se, "Name"), Uses: uses, After: len(c.AOIs)}
+						if start >= 0 {
+							e.XML = string(src[start:dec.InputOffset()])
+						}
+						c.EncodedAOIs = append(c.EncodedAOIs, e)
+						return nil
+					}
 					if se.Name.Local != "AddOnInstructionDefinition" {
 						return skip(dec)
 					}
+					start := bytes.LastIndex(src[:dec.InputOffset()], []byte("<AddOnInstructionDefinition"))
 					aoi, err := parseAOI(dec, se, lines)
 					if err != nil {
 						return err
+					}
+					if start >= 0 {
+						aoi.XML = string(src[start:dec.InputOffset()])
 					}
 					c.AOIs = append(c.AOIs, aoi)
 					return nil

@@ -289,6 +289,7 @@ program but not as nautilus runs it:
 | `logix/restart` | a memory member nautilus starts over on a restart keeps its value across a power cycle on Logix, as every Logix tag does (`naut check`) |
 | `logix/downloads-no-agent` | `downloads: allowed` with no `target.logix.agent`: a download confirmed by flags goes to whichever logixd `--agent` or `NAUTILUS_LOGIXD_URL` names (`naut check`) |
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
+| `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
 | `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
 | `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it |
@@ -548,7 +549,9 @@ configuration: `hardware.L5X`, holding the export's `<Modules>` section
 unchanged, and `hardware: hardware.L5X` in the manifest, so the write-back
 carries the same modules and the alias tags land on them. (An export whose
 only module is the controller's own gets none: the writer generates that
-module from the processor.) The `<Controller>` attributes the writer can't
+module from the processor.) Data types and Add-On Instructions that no
+program uses are kept too, in `definitions.L5X`
+([below](#definitions-no-program-uses)). The `<Controller>` attributes the writer can't
 know come in as `target.logix.controller-attributes`:
 `AutoDiagsEnabled` and `WebServerEnabled` (`"true"` or `"false"`),
 `InhibitAutomaticFirmwareUpdate` (`"0"` or `"1"`) and the controller's
@@ -774,6 +777,73 @@ on a `channels:` entry for its peer, and writes back as the `MSG` it was.
 A socket message (CIP Generic) that an `MSG` sends, and the byte-buffer
 copies that build its payload, stay refused. One no `MSG` sends is carried
 (see `message`, above).
+
+### Definitions no program uses
+
+A controller often holds data types and Add-On Instructions that none of its
+programs use. nautilus writes a definition only when something uses it, so a
+download of the project would take the others off the controller. The import
+keeps them, exactly as the controller has them, in a file of their own:
+`definitions.L5X`. It prints how many:
+
+```text
+3 types and 2 Add-On Instructions no program here uses are kept as the controller has them in definitions.L5X; a write or download of the whole project sends them back unchanged
+```
+
+`definitions.L5X` is the controller's copy. It is not for editing: the
+manifest records its hash under `target.logix.definitions`, and a file that
+was changed, cut short or lost is an error in `naut check`, and stops a write
+of the whole project. Commit it with the project. To change a definition,
+change it in Logix Designer and import again.
+
+```yaml
+target:
+  logix:
+    definitions:
+      file: definitions.L5X
+      sha256: 4270…8604
+      sources:                # the hash of each one's source in lib/
+        BatchPlan: "f12d…b6e0"
+        BatchTotal: "ce7d…1470"
+```
+
+Each definition also has its source in `lib/`, so a program can start to use
+it. What `naut logix write` of the whole project and `naut logix deploy
+--download` send:
+
+| The definition | What is sent |
+|---|---|
+| No program uses it, and its source is as imported | The controller's copy, unchanged. |
+| A program uses it now | The source in `lib/`, if it comes out as the controller has it or you edited it. If nobody edited it and it still comes out different, the write or download is refused. |
+| No program uses it, and its source was edited or deleted | Nothing: the write or download is refused. |
+| It is built on a definition that now has other members, parameters or local tags, or other defaults for them | Nothing: the write or download is refused, since the data stored in the controller's copy may no longer fit. |
+
+A refusal names the definition and the reason (`logix/definitions`). Taking
+the definition's line out of `sources:` settles it: the controller's copy is
+then no longer sent, so one that no program uses is left off the controller.
+`naut check --target logix` shows the same refusals as warnings
+(`logix/definitions-refused`, which `check: disable:` can silence), because
+`naut logix write --onto`, an online edit and the download of an FBD program
+leave the controller's own definitions in place and are not held up by them.
+A missing or edited `definitions.L5X` is an error
+in `naut check`, so it stops every command that checks the project first.
+
+A source-protected Add-On Instruction is kept the same way. Whether Logix
+Designer takes it back from such a file has not been measured.
+
+A download is refused before anything is sent, with the same words as the
+write. After it, the check of what the controller holds also looks for each
+kept definition by name. A download from the editor is refused as well when the
+program text it sends no longer uses a definition that the saved program uses:
+save the program first.
+
+Writing one program of several, or a file the project's task does not name, is refused and says
+what to do instead, so the definitions are never left out silently.
+
+In the L5X the definitions written from source come first, then the kept ones
+in the order the export had them. A project imported before nautilus kept
+these definitions works as it did: it has no `definitions:`, and importing a
+fresh export adds it.
 
 ## Writing a project back onto the controller's export
 

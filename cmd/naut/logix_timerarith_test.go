@@ -243,6 +243,14 @@ func TestLogixImportTimerMembersInArithmetic(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// One program of several, and a type no program uses is kept: written
+	// alone only once the manifest no longer says that the type goes back.
+	if out, code := capture(t, func() int {
+		return runLogix([]string{"write", "-o", back, filepath.Join(proj, "Main.ld")})
+	}); code != 2 {
+		t.Fatalf("a write that leaves the kept type out: exit %d\n%s", code, out)
+	}
+	dropDefinitions(t, proj)
 	if out, code := capture(t, func() int {
 		return runLogix([]string{"write", "-o", back, filepath.Join(proj, "Main.ld")})
 	}); code != 0 {

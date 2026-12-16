@@ -508,6 +508,15 @@ func (r *rawItems) only(part string) *rawItems {
 			keep = kind == "routine"
 		case PartSchedule:
 			keep = kind == "program" || kind == "task" || kind == "routine"
+		case PartDefinitions:
+			switch kind {
+			case "udt", "udt-member", "aoi", "aoi-param":
+				keep = true
+			case "tag", "routine":
+				keep = strings.HasPrefix(name, "aoi:")
+			default:
+				keep = false
+			}
 		}
 		if keep {
 			out.canon[k] = v

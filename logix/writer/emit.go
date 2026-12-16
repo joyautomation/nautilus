@@ -48,7 +48,10 @@ func emit(lw *lowered, o Options) []byte {
 	w(`<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"%s/>`, redundancy)
 	w(`<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>`)
 	w(`<SafetyInfo/>`)
-	if types := lw.writtenTypes(); len(types) > 0 || len(lw.usedStr) > 0 {
+	// The definitions no program uses, as the controller had them, after
+	// the ones written here.
+	carried := o.Definitions.section(false)
+	if types := lw.writtenTypes(); len(types) > 0 || len(lw.usedStr) > 0 || carried != "" {
 		w(`<DataTypes>`)
 		lw.emitStringTypes(w)
 		for _, u := range types {
@@ -88,6 +91,7 @@ func emit(lw *lowered, o Options) []byte {
 			w(`</Members>`)
 			w(`</DataType>`)
 		}
+		b.WriteString(carried)
 		w(`</DataTypes>`)
 	} else {
 		w(`<DataTypes/>`)
@@ -758,11 +762,13 @@ func WriteRoutine(path, src string, opts Options) ([]byte, []Diag, error) {
 }
 
 // emitAOIs writes the Add-On Instruction definitions the program uses,
-// in first-use order. EnableIn and EnableOut are the two parameters every
+// in first-use order, then the ones no program uses as the controller had
+// them (Options.Definitions). EnableIn and EnableOut are the two parameters every
 // AOI carries; the block's inputs are Required so a call binds them as
 // operands, its outputs are read from the instance.
 func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
-	if len(lw.aoiOrder) == 0 {
+	carried := o.Definitions.section(true)
+	if len(lw.aoiOrder) == 0 && carried == "" {
 		b.WriteString("<AddOnInstructionDefinitions/>\n")
 		return
 	}
@@ -906,6 +912,7 @@ func emitAOIs(b *strings.Builder, lw *lowered, o Options) {
 		w(`</Routines>`)
 		w(`</AddOnInstructionDefinition>`)
 	}
+	b.WriteString(carried)
 	w(`</AddOnInstructionDefinitions>`)
 }
 
@@ -1052,6 +1059,7 @@ func WriteSkeleton(path, src string, opts Options) ([]byte, []Diag, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	lw.refuseCarried()
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}

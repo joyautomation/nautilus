@@ -212,6 +212,7 @@ The exit codes are the ones in [Checking a round trip](/guides/logix-diff/).
     "refused": 0,
     "not_carried": 0
   },
+  "values_compared": true,
   "cause": "",
   "items": [
     {
@@ -237,6 +238,10 @@ The exit codes are the ones in [Checking a round trip](/guides/logix-diff/).
 | `ok` | `true` exactly when the exit code is 0. |
 | `complete` | `false` when anything is `REFUSED` or `NOT-CARRIED`: the comparison did not judge everything, so a clean-looking list proves nothing. |
 | `summary` | The number of items per verdict. |
+| `values_compared` | `false` with `--ignore-values`: tag values were left out, so `ok` says nothing about them. |
+| `values_only` | Only with `--ignore-values`: how many tags differ, or cannot be compared, in their values alone. |
+| `settings` | Only with `--ignore-values`: the block settings the source states that the upload has at another value, each with `name`, `routine`, `upload` and `project`. `upload` is empty when the upload has no value for it. They do not count in `ok`. |
+| `settings_unread` | Only when the settings of a routine could not be read: one line for each, with the reason. |
 | `cause` | Why part of the project could not be rendered; `""` when there is none. |
 | `items[].kind` | `controller`, `module`, `task`, `program`, `tag`, `udt`, `udt-member`, `aoi`, `aoi-param`, `routine`, or `task-file`. |
 | `items[].verdict` | `SAME`, `EQUIVALENT-TEXT`, `CHANGED`, `REFUSED` or `NOT-CARRIED`. |

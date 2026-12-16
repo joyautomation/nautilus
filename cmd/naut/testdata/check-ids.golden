@@ -84,6 +84,8 @@ logix/constant-write
 logix/controller-scoped-undeclared
 logix/conversion
 logix/data-op
+logix/definitions
+logix/definitions-refused
 logix/downloads
 logix/downloads-no-agent
 logix/downloads-no-serial

@@ -548,7 +548,7 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	rep.Controller = gen.Controller.Name
 	rep.Program = gen.Controller.Programs[0].Name
 	rep.Routine = gen.Controller.Programs[0].Routines[0].Name
-	want := l5x.LogicOf(gen)
+	want := l5x.LogicOf(s.t.withKept(src, wopts, gen))
 	rep.Rungs = len(want.Routines[rep.Program+"/"+rep.Routine].Rungs)
 
 	if s.s == nil {

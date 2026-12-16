@@ -1169,6 +1169,41 @@ func ControllerSetting(uf *l5x.File, v writer.CodeValue) (string, bool) {
 	return "", false
 }
 
+// SettingDiffs are the settings, as a render states them, that the upload has
+// at another value or without one, each once, by name. A tag the upload does
+// not have is not one of them: the comparison of the tags says that.
+func SettingDiffs(uf *l5x.File, settings []Setting) []diff.SettingDiff {
+	tags := map[string]*l5x.Tag{}
+	for _, t := range scopedTags(uf) {
+		tags[t.key] = t.tag
+	}
+	types, seen := newTypeRes(uf), map[string]bool{}
+	var out []diff.SettingDiff
+	for _, s := range settings {
+		v := s.CodeValue
+		name := SettingName(v)
+		t := tags[tagKey(v.Scope, v.Tag)]
+		if !Stated(v) || t == nil || t.TagType == "Alias" {
+			continue
+		}
+		got, ok := tagSetting(t, v)
+		if ok && sameSettingT(got, v.Value, strings.EqualFold(types.member(t.DataType, v.Member), "LREAL")) {
+			continue
+		}
+		if !ok {
+			got = ""
+		}
+		if k := strings.ToLower(name + "\x00" + v.Value); !seen[k] {
+			seen[k] = true
+			out = append(out, diff.SettingDiff{Name: name, Routine: s.Routine, Upload: got, Project: v.Value})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name || out[i].Name == out[j].Name && out[i].Routine < out[j].Routine
+	})
+	return out
+}
+
 func tagSetting(t *l5x.Tag, v writer.CodeValue) (string, bool) {
 	if v.Kind == writer.SettingKind {
 		return memberValue(t.Value, v.Member)

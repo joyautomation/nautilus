@@ -388,6 +388,9 @@ type LogixTarget struct {
 	// Designer export of the whole project works as it is. Default: none,
 	// and the project has the controller's own Local module only.
 	Hardware string `yaml:"hardware"`
+	// Definitions are the controller's types and Add-On Instructions that
+	// no program of the project uses, kept as the controller has them.
+	Definitions *LogixDefinitions `yaml:"definitions"`
 	// ControllerAttributes are <Controller> attributes the writer cannot
 	// know, as `naut logix import` found them: AutoDiagsEnabled and
 	// WebServerEnabled ("true" or "false"), InhibitAutomaticFirmwareUpdate
@@ -417,6 +420,36 @@ type LogixTarget struct {
 	// Downloads'. Reading the controller needs neither. Read it with
 	// WritesAllowed.
 	Writes string `yaml:"writes"`
+}
+
+// LogixDefinitions is target.logix.definitions, as `naut logix import`
+// writes it. The Logix writer makes a definition from its nautilus source
+// only when a program uses it, so a download would take the others off the
+// controller: they go back from File instead, unchanged.
+type LogixDefinitions struct {
+	// File is an L5X, relative to the project, that holds them as the
+	// controller has them, and the definitions they use themselves.
+	File string `yaml:"file"`
+	// SHA256 is File's hash (line ends as LF). A file that was edited or
+	// cut short does not match, and a write is refused.
+	SHA256 string `yaml:"sha256"`
+	// Sources names each definition that goes back, with the hash of its
+	// nautilus source at the import ("" for one that has none): after an
+	// edit of the source the file's copy is no longer what the project
+	// says. A definition whose line is taken out is no longer carried.
+	Sources map[string]string `yaml:"sources"`
+}
+
+func (d *LogixDefinitions) problem() string {
+	switch {
+	case d == nil:
+		return ""
+	case strings.TrimSpace(d.File) == "":
+		return "file: is missing: it names the L5X `naut logix import` wrote (definitions.L5X)"
+	case strings.TrimSpace(d.SHA256) == "":
+		return "sha256: is missing: it is the hash of " + d.File + " that `naut logix import` wrote; run the import again"
+	}
+	return ""
 }
 
 // DownloadsAllowed says whether target.logix.downloads lets a download
@@ -2208,6 +2241,9 @@ func HMIBuildHint(hmiDir string) string {
 // fix the generator, or narrow its scope so the tag is never generated.
 func composeTags(fsys fs.FS, m *Manifest, manifestName string) error {
 	if m.Target != nil && m.Target.Logix != nil {
+		if why := m.Target.Logix.Definitions.problem(); why != "" {
+			return fmt.Errorf("%s: target.logix.definitions: %s", manifestName, why)
+		}
 		if err := checkControllerAttributes(m.Target.Logix.ControllerAttributes, manifestName); err != nil {
 			return err
 		}

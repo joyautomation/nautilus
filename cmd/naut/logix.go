@@ -157,7 +157,7 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        --logic compares logic only, never
                                        the tag values a running controller
                                        keeps changing.
-  naut logix diff [--project dir] [-v] [--json] <upload.L5X>
+  naut logix diff [--project dir] [-v] [--json] [--ignore-values] <upload.L5X>
                                        Would the L5X the writer sends for the
                                        project change anything in this
                                        upload? Per item: SAME,
@@ -166,6 +166,11 @@ to a logixd agent on the licensed Windows machine (tools/logixd):
                                        CHANGED (exit 1), REFUSED or
                                        NOT-CARRIED (exit 3), usage or a
                                        file that does not parse (exit 2).
+                                       --ignore-values leaves the tags'
+                                       values out, which a running controller
+                                       moves, and lists the block settings that
+                                       differ: enough before an online edit,
+                                       not before a download.
   naut logix upload (<project-dir> | --comm-path <p>) [-o file.L5X [--keep-acd]]
                                        What is really in the controller,
                                        as L5X (stdout by default; --detailed
@@ -356,10 +361,20 @@ func runLogixImport(args []string) int {
 
 // runLogixImportProject writes the brownfield import and its report.
 func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
+	opts.Written = writtenByImport
 	p, err := importer.Import(f, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix import:", err)
 		return 1
+	}
+	if p.Files[importer.DefinitionsFile] != nil {
+		// Checked before anything is written: a file of that name somebody
+		// else put there is not the import's to replace.
+		old := filepath.Join(dir, importer.DefinitionsFile)
+		if raw, err := os.ReadFile(old); err == nil && !strings.Contains(string(raw), importer.DefinitionsMark) {
+			fmt.Fprintf(os.Stderr, "naut logix import: %s is not from an import, and this one writes a file of that name: move yours away and run the import again; nothing written\n", old)
+			return 1
+		}
 	}
 	names := make([]string, 0, len(p.Files))
 	for name := range p.Files {
@@ -373,8 +388,16 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 		}
 		fmt.Println("wrote", filepath.Join(dir, filepath.FromSlash(name)))
 	}
+	if p.Files[importer.DefinitionsFile] == nil {
+		if err := removeStaleDefinitions(dir, importer.DefinitionsFile, importer.DefinitionsMark); err != nil {
+			fmt.Fprintf(os.Stderr, "naut logix import: warning: an older %s is left: %v\n", importer.DefinitionsFile, err)
+		}
+	}
 	fmt.Printf("%s, %d complete; %s, %d carried\n",
 		plural(p.Routines, "ladder routine"), p.Complete, plural(p.Rungs, "rung"), p.Imported)
+	if n := p.CarriedTypes + p.CarriedAOIs; n > 0 {
+		fmt.Printf("%s and %s no program here uses are kept as the controller has them in %s; %s\n", plural(p.CarriedTypes, "type"), plural(p.CarriedAOIs, "Add-On Instruction"), importer.DefinitionsFile, howKeptGoBack(dir))
+	}
 	if rs := p.KeptReasons(); len(rs) > 0 {
 		fmt.Printf("%s of them kept as Logix text (@logix verbatim: written back unchanged, never run by nautilus), by reason: %s\n", plural(p.Verbatim, "rung"), strings.Join(rs, ", "))
 	}
@@ -405,6 +428,20 @@ func runLogixImportProject(f *l5x.File, dir string, opts importer.Options) int {
 		fmt.Printf("%d routines are incomplete: their files say so in the header, and `naut logix deploy` of one would leave logic out.\n", n)
 	}
 	return 0
+}
+
+// howKeptGoBack says what sends the kept definitions of the project in dir.
+func howKeptGoBack(dir string) string {
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	switch {
+	case err == nil && m.Target != nil && m.Target.Logix != nil && len(m.Target.Logix.Programs) > 0:
+		return "naut logix write --onto and an online edit leave the controller's own in place"
+	case err == nil && len(m.Tasks) == 1 && writer.Language(m.Tasks[0].Program) == "fbd":
+		return "a download or an online edit of the program leaves the controller's own in place"
+	case err == nil && len(m.Tasks) == 1:
+		return "a write or download of the whole project sends them back unchanged"
+	}
+	return severalTasks
 }
 
 // countTags counts the entries in a rendered tag file.
@@ -865,9 +902,13 @@ func runLogixWrite(args []string) int {
 			opts.Inits, opts.Descs, opts.Aliases, opts.Side = t.Inits, t.Descs, t.Aliases, t.Side
 			opts.LogixAttrs = t.LogixAttrs
 			opts.AllTags, opts.ControllerScoped, opts.Hardware = t.AllTags, t.ControllerScoped, t.Hardware
-		} else if he, pe := (*hardwareError)(nil), (*projectError)(nil); errors.As(err, &he) || errors.As(err, &pe) {
-			// A hardware configuration, or an instance's set:, that cannot
-			// be read: say so rather than write the project without it.
+			opts.Definitions = p.definitions.send()
+		} else if he, pe, de := (*hardwareError)(nil), (*projectError)(nil), (*definitionsError)(nil); errors.As(err, &he) || errors.As(err, &pe) || errors.As(err, &de) {
+			// A hardware configuration, a definitions file or an
+			// instance's set:, that cannot be read: say so rather than write the project without it.
+			fmt.Fprintln(os.Stderr, "naut logix write:", err)
+			return 2
+		} else if err := definitionsLeftOut(dir, filepath.Base(path), m); err != nil {
 			fmt.Fprintln(os.Stderr, "naut logix write:", err)
 			return 2
 		}

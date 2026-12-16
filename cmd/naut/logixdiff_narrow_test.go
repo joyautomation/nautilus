@@ -73,10 +73,11 @@ func narrowProjectOf(t *testing.T, aoi string, incomplete bool) (proj, up, lib s
 func importWithAOI(t *testing.T, up, aoi string, incomplete bool) (proj, lib string) {
 	t.Helper()
 	editFile(t, up, func(s string) string {
-		if !strings.Contains(s, "<Tags>") {
-			t.Fatalf("no <Tags> in the upload")
+		const none = "<AddOnInstructionDefinitions/>\n"
+		if strings.Count(s, none) != 1 {
+			t.Fatalf("the upload does not have one empty %s", none)
 		}
-		return strings.Replace(s, "<Tags>", strings.Replace(narrowAOI, "%s", aoi, 1)+"<Tags>", 1)
+		return strings.Replace(s, none, strings.Replace(narrowAOI, "%s", aoi, 1), 1)
 	})
 	proj = importOf(t, up)
 	filepath.WalkDir(filepath.Join(proj, "lib"), func(path string, d os.DirEntry, err error) error {
@@ -300,11 +301,20 @@ func TestLogixDiffKeepsAnIncompleteTypeLibrary(t *testing.T) {
 	}
 }
 
-// (j) A complete library nothing names is never left out: its block is
-// judged as before, not REFUSED.
+// (j) A complete library nothing names is never left out as incomplete: its
+// block goes back as the controller has it, and is not REFUSED.
 func TestLogixDiffKeepsACompleteUncalledLibrary(t *testing.T) {
 	proj, up, _ := narrowProjectOf(t, "Bad", false)
 	out, code := diffAll(t, proj, up)
+	if code != 0 || !strings.Contains(out, "SAME            aoi Bad\n") || !strings.Contains(out, "SAME            routine Line/Main") {
+		t.Errorf("exit %d, want AOI Bad and the routine SAME:\n%s", code, out)
+	}
+	// A project of an older import has no copy of it, and the writer leaves
+	// out an unused block.
+	editFile(t, filepath.Join(proj, "nautilus.yaml"), func(s string) string {
+		return regexp.MustCompile(`(?m)^    definitions:\n(      .*\n)+`).ReplaceAllString(s, "")
+	})
+	out, code = diffAll(t, proj, up)
 	if code != 3 || !regexp.MustCompile(`NOT-CARRIED\s+aoi Bad\n\s+the writer sends an Add-On Instruction only when the project's program uses it`).MatchString(out) {
 		t.Errorf("exit %d, want AOI Bad NOT-CARRIED as the writer leaves out an unused block:\n%s", code, out)
 	}

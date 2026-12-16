@@ -136,7 +136,8 @@ var simKeys = []simRow{
 	// naut check runs the target's rules and reads the files it names. Only
 	// the commands that reach a controller use its address.
 	{"target", simKeep, "logix siemens"},
-	{"target.logix", simKeep, "controller processor revision comm-path serial host slot port agent program routine task programs continuous all-tags controller-scoped messages hardware controller-attributes side downloads writes"},
+	{"target.logix", simKeep, "controller processor revision comm-path serial host slot port agent program routine task programs continuous all-tags controller-scoped messages hardware definitions controller-attributes side downloads writes"},
+	{"target.logix.definitions", simKeep, "file sha256 sources"},
 	{"target.logix.programs", simKeep, "name main dispatcher routines"},
 	{"target.logix.programs.dispatcher", simKeep, "sheets sheet-descriptions sheet-size sheet-orientation text-boxes"},
 	{"target.logix.programs.dispatcher.sheet-descriptions", simKeep, "sheet text"},
@@ -204,7 +205,7 @@ var simNoKey = map[string]string{
 // become those of its driver), and attributes the Logix writer puts in its file.
 const simFreeValues = "tags.init wirings.params.default wirings.sources.* wirings.fill.* wirings.members.read wirings.members.write wirings.members.* " +
 	"instances.params instances.set instances.wire.read instances.wire.write instances.wire.* substitutes.rules.substitute " +
-	"devices.params target.logix.controller-attributes"
+	"devices.params target.logix.controller-attributes target.logix.definitions.sources"
 
 // simFieldKeys is the manifest keys that set a field of a manifest type, or
 // inline when the field's own fields stand in its place. Neither: the field

@@ -155,6 +155,13 @@ type Options struct {
 	// module in it (hardware.go). nil: the Local module only, from the
 	// processor (localModules).
 	Hardware *Hardware
+	// Definitions are the types and Add-On Instructions no program uses,
+	// as the controller had them (target.logix.definitions,
+	// definitions.go): a whole-project write (Write, WriteST,
+	// WriteSkeleton) puts them back unchanged, or is refused. A partial
+	// write does not read them: the controller keeps its own. nil: none,
+	// and the write holds only the definitions something in it uses.
+	Definitions *Carried
 	// ControllerAttrs are target.logix.controller-attributes: <Controller>
 	// attributes as uploaded, over the processor family's defaults
 	// (ControllerAttributeDefaults). Keys other than those the defaults
@@ -456,6 +463,7 @@ func Write(src string, opts Options) ([]byte, []Diag, error) {
 		return nil, nil, err
 	}
 	lw := lowerSrc(m, src, opts)
+	lw.refuseCarried()
 	if len(lw.diags) > 0 {
 		return nil, lw.diags, nil
 	}
