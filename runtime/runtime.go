@@ -692,7 +692,7 @@ func New(o Options) (*Runtime, error) {
 		if _, ok := tags.vals[name]; ok {
 			return
 		}
-		tags.SetReal(name, 0.0)
+		_ = tags.WriteGlobal(name, ir.RealVal(0))
 	}
 	seedDtTag(o.DtTag)
 	for _, tr := range tasks {
@@ -726,6 +726,7 @@ func New(o Options) (*Runtime, error) {
 		retainStore: o.Retain, retainTags: retainTags, coord: o.Coordinator,
 		alwaysWrite: o.AlwaysWriteOutputs, holdOnSwap: o.HoldOutputsOnSwap, untypedComms: untyped,
 	}
+	prog.pushed = true
 	if err := r.ownSubstituteCompanions(o.Substitutable, comps); err != nil {
 		return nil, err
 	}
@@ -1479,7 +1480,7 @@ func (r *Runtime) scanTaskAt(tr *taskRun, due time.Time) {
 	// No resource-wide lock: Program.Run isolates this scan on its own
 	// (snapshot in, commit out), so a task never waits for another.
 	if tr.dtTag != "" {
-		r.tags.SetReal(tr.dtTag, dt)
+		_ = r.tags.WriteGlobal(tr.dtTag, ir.RealVal(dt))
 	}
 	err := tr.prog.Run(r.tags)
 
@@ -1593,7 +1594,7 @@ func (r *Runtime) scanAt(due time.Time) {
 		r.leadMu.Unlock()
 	}
 	if r.dtTag != "" {
-		r.tags.SetReal(r.dtTag, dt)
+		_ = r.tags.WriteGlobal(r.dtTag, ir.RealVal(dt))
 	}
 	// Substitutes expire here: after the read, whether or not it
 	// succeeded, and before the logic (substitute_expiry.go).
@@ -1624,6 +1625,13 @@ func (r *Runtime) scanAt(due time.Time) {
 	//
 	// While a pair's takeover hold holds (hold.go), nothing is pushed: not
 	// sent means not held, so the release's push is the whole set.
+	//
+	// Where an outside write landed on an output during this scan, the
+	// store keeps that write and this push carries what the program
+	// assigned (heldBack, outside.go). The driver then does not hold what
+	// the store does, so the push is not stamped as sent and the next scan
+	// pushes again, whether or not anything moves.
+	heldBack := r.tags.takeHeldBack()
 	if r.driver != nil && len(r.outputs) > 0 && r.coord != nil && !r.coord.IsLeader() {
 		r.outSent.Store(false)
 	} else if r.holdScan() {
@@ -1631,7 +1639,7 @@ func (r *Runtime) scanAt(due time.Time) {
 	} else if r.driver != nil && len(r.outputs) > 0 {
 		gen := r.tags.outputGeneration()
 		wanted := r.asker != nil && r.asker.OutputsWanted()
-		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() {
+		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() || len(heldBack) > 0 {
 			// Compound values (UDTs, arrays) cross the seam as ir.Value so
 			// typed drivers keep field names and integer widths; scalars
 			// stay plain Go values for simple drivers.
@@ -1640,6 +1648,9 @@ func (r *Runtime) scanAt(due time.Time) {
 			}
 			out := r.outBuf
 			r.tags.readMany(r.outputs, out)
+			if len(heldBack) > 0 {
+				r.tags.pushHeldBack(r.outputs, heldBack, out)
+			}
 			if err := r.driver.WriteOutputs(out); err != nil {
 				if ioErr == nil {
 					ioErr = err
@@ -1650,7 +1661,7 @@ func (r *Runtime) scanAt(due time.Time) {
 				r.holdAfterPush() // a child of a composite may have taken it
 			} else {
 				r.outGen.Store(gen)
-				r.outSent.Store(true)
+				r.outSent.Store(len(heldBack) == 0)
 				r.deliverPush(out)
 				r.holdAfterPush()
 			}

@@ -19,6 +19,9 @@ import "github.com/joyautomation/nautilus/lang/ir"
 //     the program's assignment is the last write — and it is why the mask
 //     records assignments rather than diffing against the snapshot, which
 //     could not see an assignment of an unchanged value.
+//     Against another task, that is: a part an outside write reached
+//     during the scan keeps the outside value, whole words included
+//     (#1936, outside.go).
 //   - Every other member keeps whatever the store holds at commit.
 //   - Assigning a whole member (`S.Limits := L`) or the whole tag (`S :=
 //     other`) assigns everything beneath it.
@@ -26,8 +29,9 @@ import "github.com/joyautomation/nautilus/lang/ir"
 //     word tag, a ladder coil on a bit) assigns that bit only, and an IEC
 //     partial access (`W.%B1 := …`) only its bits: the commit lands the
 //     program's assigned bits into the word the store holds then (stored
-//     &^ mask | program & mask), so a write to a different bit of the same
-//     word that landed mid-scan survives, exactly as a sibling member does.
+//     &^ mask | program & mask), so another task's write to a different bit
+//     of the same word that landed mid-scan survives, exactly as a sibling
+//     member does.
 //     Assigning the word itself still assigns every bit. The sign bit of a
 //     signed word narrower than 64 bits (INT bit 15) arrives with every bit
 //     above it in the mask, because the VM holds the word sign-extended

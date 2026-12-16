@@ -61,6 +61,9 @@ type Program struct {
 	view    *scanView
 	exts    []string
 	extsFor *ir.Program
+	// pushed: the main task's program, whose scan is followed by the output
+	// push (heldBack, outside.go). Set by New.
+	pushed bool
 
 	// written is, by ir.NameKey, every global prog writes
 	// (GlobalUses().Written), built whenever prog is set (Swap, SwapWarm,
@@ -258,7 +261,11 @@ func (p *Program) Run(tags *Tags) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.view == nil || p.view.store != tags {
+		if p.view != nil {
+			p.view.store.dropView(p.view)
+		}
 		p.view = newScanView(tags)
+		p.view.pushed = p.pushed
 	}
 	if p.extsFor != p.prog {
 		p.exts = p.exts[:0]
@@ -268,6 +275,10 @@ func (p *Program) Run(tags *Tags) error {
 		p.extsFor = p.prog
 	}
 	p.view.snapshot(p.exts)
+	// The commit ends the scan for outside writes. One with nothing to land
+	// returns early and a panic in the logic skips it, and a view left open
+	// would collect marks for ever.
+	defer p.view.scanning.Store(false)
 	p.view.firstScan = !p.ran
 	p.view.latchRed(p.tookOver, p.tookOverHot)
 	err := ir.Run(p.prog, p.frame, p.view)

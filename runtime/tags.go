@@ -65,6 +65,14 @@ type Tags struct {
 	switching atomic.Bool
 	mu        sync.RWMutex
 	vals      map[string]*tagVal
+	// views are the programs' scan views, for an outside write to find the
+	// scans in progress; heldBack is what the main program assigned to
+	// output tags where an outside write stands instead, for this scan's
+	// push (outside.go). Both under mu; hasHeldBack says, without the
+	// lock, that heldBack holds something.
+	views       []*scanView
+	heldBack    map[string]heldBack
+	hasHeldBack atomic.Bool
 	// fold maps ir.NameKey(name) to the spelling a tag was created under.
 	// Tag names are IEC identifiers, so they are case-insensitive (#197):
 	// a lookup that misses vals exactly falls back here, and a write in
@@ -218,6 +226,11 @@ func (t *Tags) ReadGlobal(name string) (ir.Value, error) {
 	return v.v, nil
 }
 
+// WriteGlobal stores a whole tag as a program's assignment would: it is the
+// programs' and the runtime's side of the store. A Go host that writes a tag
+// from outside (a button handler, a web form) uses Set, SetReal, SetBool,
+// SetPath or Write instead: those stand when they land while a scan runs,
+// where a WriteGlobal is overwritten if that scan's program assigns the tag.
 func (t *Tags) WriteGlobal(name string, v ir.Value) error {
 	t.mu.Lock()
 	t.writeLocked(name, v)
@@ -592,12 +605,17 @@ func (t *Tags) Bool(name string) bool {
 	return false
 }
 
-func (t *Tags) SetReal(name string, v float64) { _ = t.WriteGlobal(name, ir.RealVal(v)) }
-func (t *Tags) SetBool(name string, v bool)    { _ = t.WriteGlobal(name, ir.BoolVal(v)) }
+// SetReal and SetBool are Set for one kind: writes from outside the
+// programs, which stand when they land while a scan runs.
+
+func (t *Tags) SetReal(name string, v float64) { t.setOutside(name, ir.RealVal(v)) }
+func (t *Tags) SetBool(name string, v bool)    { t.setOutside(name, ir.BoolVal(v)) }
 
 // Set writes a Go value to a tag, choosing the tag kind. Scalars accept
 // bool/float64/int/int64/string; drivers with typed values (integer widths,
 // UDT structs, arrays) pass an ir.Value directly and it is stored as-is.
+// It is a write from outside the programs: made while a scan runs it stands,
+// as if made just after that scan (outside.go).
 //
 // A name containing a "." is a MEMBER address, never a new tag: it is
 // resolved through SetPath, and a path that resolves to nothing is dropped
@@ -615,11 +633,13 @@ func (t *Tags) Set(name string, v any) {
 	}
 	if ev, isEnum, err := t.enumWrite(name, v); isEnum {
 		if err == nil {
-			t.setAny(name, ev)
+			t.setOutside(name, ev)
 		}
 		return
 	}
-	t.setAny(name, v)
+	if iv, ok := irValue(v); ok {
+		t.setOutside(name, iv)
+	}
 }
 
 // enumWrite converts a write to an enumerated tag into its named value: a
@@ -699,6 +719,7 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 		return err
 	}
 	t.writeLocked(key, nv)
+	t.markOutsideLocked(path, v)
 	return nil
 }
 
