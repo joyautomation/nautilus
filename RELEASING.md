@@ -278,6 +278,15 @@ logix-real-compare). Before its tag:
 
 After that release, remove this paragraph.
 
+The first release whose Logix import records the programs
+(`target.logix.programs`). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **Import a Logix project with several routines again.** An earlier
+    import holds no record of its programs.
+
+After that release, remove this paragraph.
+
 #1936: the first release where an outside write that lands during a scan
 stands. Before its tag (v0.23.4 carries the same lines, without the one on
 `to:` and `both:` members, which v0.23 does not have):

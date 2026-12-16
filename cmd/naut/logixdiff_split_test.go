@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -185,6 +186,93 @@ func TestLogixSplitProgramRoundTrip(t *testing.T) {
 	}
 	if strings.Contains(out, "Line_Shared") {
 		t.Errorf("a program tag reached the controller under its nautilus name:\n%s", out)
+	}
+}
+
+// splitAOIUpload is splitUpload with Add-On Instruction Pulse, which routine
+// Manual calls twice: on the program's own instance Beat, whose output it
+// reads, and on the controller's Beat2.
+func splitAOIUpload(t *testing.T) string {
+	t.Helper()
+	param := func(name, usage, required, visible, access, data string) string {
+		return `<Parameter Name="` + name + `" TagType="Base" DataType="BOOL" Usage="` + usage + `" Radix="Decimal" Required="` + required + `" Visible="` + visible + `" ExternalAccess="` + access + `">` + "\n" + data + "</Parameter>\n"
+	}
+	sys := func(d string) string {
+		return "<Description>\n<![CDATA[" + d + " - System Defined Parameter]]>\n</Description>\n"
+	}
+	const zero = "<DefaultData Format=\"L5K\">\n<![CDATA[0]]>\n</DefaultData>\n<DefaultData Format=\"Decorated\">\n<DataValue DataType=\"BOOL\" Radix=\"Decimal\" Value=\"0\"/>\n</DefaultData>\n"
+	aoi := `<AddOnInstructionDefinitions>
+<AddOnInstructionDefinition Name="Pulse" Revision="1.0" ExecutePrescan="false" ExecutePostscan="false" ExecuteEnableInFalse="false" CreatedDate="2026-01-01T00:00:00.000Z" CreatedBy="x" EditedDate="2026-01-01T00:00:00.000Z" EditedBy="x" SoftwareRevision="v38.01">
+<Parameters>
+` + param("EnableIn", "Input", "false", "false", "Read Only", sys("Enable Input")) + param("EnableOut", "Output", "false", "false", "Read Only", sys("Enable Output")) +
+		param("Go", "Input", "true", "true", "Read/Write", zero) + param("Q", "Output", "false", "true", "Read Only", zero) + `</Parameters>
+<LocalTags/>
+<Routines>
+<Routine Name="Logic" Type="RLL">
+<RLLContent>
+<Rung Number="0" Type="N">
+<Text>
+<![CDATA[XIC(Go)OTE(Q);]]>
+</Text>
+</Rung>
+</RLLContent>
+</Routine>
+</Routines>
+</AddOnInstructionDefinition>
+</AddOnInstructionDefinitions>
+`
+	inst := func(name string) string {
+		out := `<Tag Name="` + name + `" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write">
+<Data Format="Decorated">
+<Structure DataType="Pulse">
+`
+		for _, m := range []string{"EnableIn", "EnableOut", "Go", "Q"} {
+			out += `<DataValueMember Name="` + m + `" DataType="BOOL" Value="0"/>` + "\n"
+		}
+		return out + "</Structure>\n</Data>\n</Tag>\n"
+	}
+	up := splitUpload(t)
+	editFile(t, up, func(s string) string {
+		prog := strings.Index(s, `<Program Name="Line"`)
+		ctrl := strings.Replace(s[:prog], "<AddOnInstructionDefinitions/>\n", "", 1)
+		n := len(s) - prog + len(ctrl)
+		ctrl = strings.Replace(ctrl, "<Tags>\n", aoi+"<Tags>\n"+inst("Beat2"), 1)
+		prg := strings.Replace(s[prog:], "<Tags>\n", "<Tags>\n"+inst("Beat"), 1)
+		out := ctrl + strings.Replace(prg, "XIC(Run)OTE(Lamp);", "Pulse(Beat,Run)XIC(Beat.Q)Pulse(Beat2,Run)OTE(Lamp);", 1)
+		if len(out) != n+len(aoi)+len(inst("Beat2"))+len(inst("Beat"))+len("Pulse(Beat,Run)XIC(Beat.Q)Pulse(Beat2,Run)OTE(Lamp);")-len("XIC(Run)OTE(Lamp);") {
+			t.Fatalf("the upload does not have what the fixture edits:\n%s", s)
+		}
+		return out
+	})
+	return up
+}
+
+// A ladder routine of a split program calls an Add-On Instruction on the
+// program's own instance: the import keeps its name and its scope, as it
+// does a timer's, beside one the controller holds.
+func TestLogixSplitProgramKeepsItsAOIInstance(t *testing.T) {
+	up := splitAOIUpload(t)
+	proj := importOf(t, up)
+	ld := readText(t, filepath.Join(proj, "Line_Manual.ld"))
+	if want := "Beat:Pulse(Go := Run) Beat.Q Beat2:Pulse(Go := Run)"; !strings.Contains(ld, want) || strings.Contains(ld, "Line_Beat") {
+		t.Errorf("the ladder lacks %q, or names another instance:\n%s", want, ld)
+	}
+	if !strings.Contains(ld, "Beat  : Pulse;\n") {
+		t.Errorf("Beat is declared as more than the program's instance:\n%s", ld)
+	}
+	if out, code := diffAll(t, proj, up); code != 0 {
+		t.Errorf("the import differs from its upload (exit %d):\n%s", code, out)
+	}
+
+	// A controller tag of the same name is another tag, and keeps its type.
+	editFile(t, up, func(s string) string {
+		at := strings.Index(s, `<Tag Name="Beat2"`)
+		el := s[at : at+strings.Index(s[at:], "</Tag>\n")+len("</Tag>\n")]
+		return s[:at] + strings.Replace(el, "Beat2", "Beat", 1) + s[at:]
+	})
+	tags := readText(t, filepath.Join(importOf(t, up), "tags", "logix.yaml"))
+	if !regexp.MustCompile(`name: Beat, [^\n]*type: Pulse`).MatchString(tags) {
+		t.Errorf("the controller's Beat is not typed Pulse:\n%s", tags)
 	}
 }
 
