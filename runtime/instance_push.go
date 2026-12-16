@@ -395,8 +395,13 @@ func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, 
 	}
 	t.markWrittenLocked(in, func(l *pushLeaf) bool {
 		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx) ||
-			slices.ContainsFunc(later, func(c heldCmd) bool { return c.mask.covers(l.idx) }))
+			commanded(later, l))
 	}, false, wrote)
+}
+
+// commanded reports whether one of the outside writes reached l.
+func commanded(cmds []heldCmd, l *pushLeaf) bool {
+	return slices.ContainsFunc(cmds, func(c heldCmd) bool { return c.mask.covers(l.idx) })
 }
 
 // covers reports whether the mask assigned the leaf at idx.
@@ -1044,13 +1049,16 @@ func (t *Tags) companionLocked(name string) bool {
 // keepRefusedLocked: a program's commit of instance in just landed. A
 // refused leaf it set to the refused value made no new command
 // (markWrittenLocked), so the leaf shows what the peer showed, not the
-// program's wish. Caller holds t.mu, after markMaskWrittenLocked.
+// program's wish. A leaf whose outside write is still to become a command
+// (heldBack.cmds) keeps that write: it is what the command will be. Caller
+// holds t.mu, after markMaskWrittenLocked.
 func (t *Tags) keepRefusedLocked(in *instInfo) {
 	if t.watch == 0 {
 		return
 	}
 	var root ir.Value
 	var name string
+	var waiting []heldCmd
 	looked, moved := false, false
 	for i := range in.push {
 		l := &in.push[i]
@@ -1063,9 +1071,10 @@ func (t *Tags) keepRefusedLocked(in *instInfo) {
 				return
 			}
 			root, name, looked = t.liveLocked(n, tv), n, true
+			waiting = t.heldBack[n].cmds
 		}
 		c, ok := valueAt(root, l.idx)
-		if !ok || !l.accepts(c, l.rval) || l.accepts(c, l.peer) {
+		if !ok || !l.accepts(c, l.rval) || l.accepts(c, l.peer) || commanded(waiting, l) {
 			continue
 		}
 		if m, ok := setAt(root, l.idx, l.peer); ok {

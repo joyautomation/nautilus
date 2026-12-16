@@ -417,20 +417,27 @@ func (t *Tags) commandHeldBack() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for name, h := range t.heldBack {
+	held := t.heldBack
+	t.heldBack = nil
+	t.hasHeldBack.Store(false)
+	for name, h := range held {
 		in := t.instanceOf(name)
 		if in == nil {
 			continue
 		}
+		goHost := false
+		// Each is judged by the value that stands now: a Go host's 70 and then
+		// the refused 50 in one window command nothing, unlike just after the scan.
 		for _, c := range h.cmds {
 			t.markWrittenLocked(in, func(l *pushLeaf) bool { return c.mask.covers(l.idx) }, c.outside, nil)
-			if !c.outside {
-				t.keepRefusedLocked(in) // as setPathLocked does
-			}
+			goHost = goHost || !c.outside
+		}
+		if goHost {
+			// As setPathLocked does, but after the last of them: a client's
+			// retry that came later is in the store already.
+			t.keepRefusedLocked(in)
 		}
 	}
-	t.heldBack = nil
-	t.hasHeldBack.Store(false)
 }
 
 // dropView forgets a view its program no longer uses, so outside writes stop

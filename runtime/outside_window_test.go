@@ -604,6 +604,7 @@ func TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan(t *tes
 		{"to:, never written", "D.Ref", "D.Ref := 9.0;", nil, 100.0, []any{9.0, 100.0}},
 		{"both:", "D.SP", "D.SP := 9.0;", nil, 100.0, []any{9.0, 100.0}},
 		{"both:, refused before", "D.SP", "D.SP := 9.0;", refuse, 100.0, []any{9.0, 100.0}},
+		{"both:, at the refused value", "D.SP", "D.SP := 50.0;", refuse, 100.0, []any{100.0}},
 		{"event:", "D.Reset", "D.Reset := FALSE;", nil, true, []any{true}},
 		{"a member the task leaves alone", "D.Ref", "D.SP := 9.0;", nil, 100.0, []any{100.0}},
 	} {
@@ -612,7 +613,7 @@ func TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan(t *tes
 				continue
 			}
 			t.Run(c.name+"/"+p.String(), func(t *testing.T) {
-				run := func(during bool) (got []any, then int) {
+				run := func(during bool) (got, all []any, then int) {
 					h := &windowHook{}
 					r := newOutInstRigWith(t, p.opt(h), c.setup == nil, "", c.side)
 					if c.setup != nil {
@@ -639,15 +640,99 @@ func TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan(t *tes
 					then = len(r.handed(n, c.path))
 					r.Scan()
 					r.Scan()
-					return r.handed(n, c.path), then
+					return r.handed(n, c.path), r.drv.since(n, c.path), then
 				}
-				got, then := run(true)
-				after, afterThen := run(false)
+				got, all, then := run(true)
+				after, afterAll, afterThen := run(false)
 				if !reflect.DeepEqual(got, c.want) {
 					t.Errorf("the driver got %v, want %v", got, c.want)
 				}
 				if !reflect.DeepEqual(got, after) || then != afterThen {
 					t.Errorf("the driver got %v (%d in that push), and %v (%d) when the client wrote just after the task", got, then, after, afterThen)
+				}
+				// Also a push that repeats the refused value is a command too many.
+				if !reflect.DeepEqual(all, afterAll) {
+					t.Errorf("the pushes carried %v, and %v when the client wrote just after the task", all, afterAll)
+				}
+			})
+		}
+	}
+}
+
+// A both: member the peer refused at 50 is written again in the window, at 50
+// for a retry, while another task's commit of another member of the instance or
+// a Go host's write comes before or after it. Both put a refused member back
+// to what the peer shows, and neither may take a retry that still waits for
+// the push: the same as the same writes just after the scan.
+func TestRetryOfARefusedCommandInThePushWindow(t *testing.T) {
+	for _, c := range []struct {
+		seq string // c: a client writes 50, g: a Go host writes 50, G: it writes 70, s: the task commits another member,
+		// o: a client writes that other member, S: the task assigns the refused 50
+		want []any // what the pushes after that scan hand the driver
+	}{
+		{"c", []any{50.0, 50.0}},
+		{"cs", []any{50.0, 50.0}},
+		{"sc", []any{50.0, 50.0}},
+		{"g", nil}, // no retry: a Go host's write of the refused value is none
+		{"gs", nil},
+		{"gc", []any{50.0, 50.0}},
+		{"cg", []any{50.0, 50.0}},
+		{"gsc", []any{50.0, 50.0}},
+		{"gcs", []any{50.0, 50.0}},
+		{"csg", []any{50.0, 50.0}},
+		{"Gc", []any{50.0, 50.0}},
+		{"cG", []any{70.0, 70.0}},
+		{"oS", nil}, // only the member the client wrote waits
+	} {
+		for _, p := range windowPoints {
+			t.Run(c.seq+"/"+p.String(), func(t *testing.T) {
+				run := func(inWindow bool) (got []any, store string) {
+					h := &windowHook{}
+					r := newOutInstRigWith(t, p.opt(h), false, "", "IF D.Start THEN D.SP := 50.0; ELSE D.Ref := 9.0; END_IF;")
+					refuse(t, r)
+					writes := func() {
+						for _, s := range c.seq {
+							switch s {
+							case 'c':
+								r.put(t, "D.SP", 50.0)
+							case 'g':
+								_ = r.Tags().SetPath("D.SP", 50.0)
+							case 'G':
+								_ = r.Tags().SetPath("D.SP", 70.0)
+							case 'o':
+								r.put(t, "D.Ref", 100.0)
+							case 's', 'S':
+								if s == 'S' {
+									r.put(t, "D.Start", true)
+								}
+								if err := r.ScanTask("side"); err != nil {
+									t.Error(err)
+								}
+							}
+						}
+					}
+					if inWindow {
+						h.in(t, r.Scan, writes)
+					} else {
+						r.Scan()
+						writes()
+					}
+					store = fmt.Sprint(r.Tags().All())
+					n := r.drv.count()
+					r.Scan()
+					r.Scan()
+					return r.drv.since(n, "D.SP"), store + fmt.Sprint(r.Tags().All())
+				}
+				got, store := run(true)
+				after, afterStore := run(false)
+				if len(c.want) == 0 && len(got) != 0 || len(c.want) > 0 && (len(got) == 0 || got[0] != c.want[0] || got[len(got)-1] != c.want[0]) {
+					t.Errorf("the driver got %v, want %v", got, c.want)
+				}
+				if !reflect.DeepEqual(got, after) {
+					t.Errorf("the driver got %v, and %v when written after the scan", got, after)
+				}
+				if store != afterStore {
+					t.Errorf("the store went %s, and after the scan it goes %s", store, afterStore)
 				}
 			})
 		}
