@@ -15,6 +15,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Connect to Controller in an untrusted workspace writes nothing, says why, and offers
+  Manage Workspace Trust. It used to save a workspace value that VS Code ignores there.
 - A second Logix routine view opened in a window takes keyboard focus, so Ctrl+Shift+P
   and F1 work right away instead of after a click.
 - An FBD routine with nothing drawn says "This routine is empty" in its band, and
