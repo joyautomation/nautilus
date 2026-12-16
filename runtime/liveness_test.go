@@ -593,21 +593,33 @@ func TestLivenessAnOrderlyStopIsNotStarved(t *testing.T) {
 	cancel()
 	const max = 2 * time.Second
 	t0 := time.Now()
+	// After Run returned: the orderly stop, and the final save made.
+	stopped := func(i int) {
+		t.Helper()
+		if err := rt.Liveness(t0.Add(time.Duration(i)*time.Hour), max); !errors.Is(err, runtime.ErrStopped) {
+			t.Fatalf("after Run returned: %v, want the orderly stop", err)
+		}
+		if n := store.saves.Load(); n < 2 {
+			t.Fatalf("%d saves, want the in-flight one and the final one", n)
+		}
+	}
 	for i := 1; ; i++ {
 		select {
 		case <-done:
-			if err := rt.Liveness(t0.Add(time.Duration(i)*time.Hour), max); !errors.Is(err, runtime.ErrStopped) {
-				t.Fatalf("after Run returned: %v, want the orderly stop", err)
-			}
-			if n := store.saves.Load(); n < 2 {
-				t.Fatalf("%d saves, want the in-flight one and the final one", n)
-			}
+			stopped(i)
 			return
 		case <-time.After(50 * time.Millisecond):
 		}
 		// The test's time runs an hour per look: frozen counts would read
 		// overdue at once.
-		if err := rt.Liveness(t0.Add(time.Duration(i)*time.Hour), max); err != nil {
+		if err := rt.Liveness(t0.Add(time.Duration(i)*time.Hour), max); errors.Is(err, runtime.ErrStopped) {
+			// Run returned between the tick and this look (a slow runner
+			// can do that): the stop is over, not a starved loop. Check
+			// what is checked after a stop, once Run has really returned.
+			waitClosed(t, done, "Run to return after its orderly stop")
+			stopped(i)
+			return
+		} else if err != nil {
 			t.Fatalf("during the orderly stop: %v", err)
 		}
 	}
