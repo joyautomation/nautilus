@@ -15,6 +15,7 @@
 		data: {
 			f: NetFrame;
 			count: number;
+			emptyText?: string;
 			editable: boolean;
 			/** The palette's target network (n:K), read live. */
 			activeOf: () => string | undefined;
@@ -70,6 +71,9 @@
 			</span>
 		{/if}
 	</div>
+	{#if data.emptyText}
+		<div class="empty-note">{data.emptyText}</div>
+	{/if}
 </div>
 
 <style>
@@ -98,6 +102,13 @@
 		border-radius: 4px 4px 0 0;
 		cursor: pointer;
 		user-select: none;
+	}
+	.empty-note {
+		padding: 10px 14px;
+		font-size: 12px;
+		font-style: italic;
+		color: var(--nx-ui-ink);
+		opacity: 0.7;
 	}
 	.netno {
 		font-weight: 700;

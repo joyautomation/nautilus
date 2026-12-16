@@ -26,7 +26,7 @@
 	import { diffLd, normalizeLd, type LdElement, type LdModel, type RungStatus } from './ladder';
 	import SfcView from './SfcView.svelte';
 	import { diffSfc, normalizeSfc, type SfcModel } from './sfc';
-	import { layout, normalizeFbd, storedLayout, type NetFrame, type FbdModel, type FbdNode as ModelNode, type VarDecl } from './layout';
+	import { emptyNetworks, layout, normalizeFbd, storedLayout, type NetFrame, type FbdModel, type FbdNode as ModelNode, type VarDecl } from './layout';
 	import { besideSpot, planPlacement, snapshot, type Snapshot } from './placement';
 	import type { FbCatalogType, FbInst } from './suggest';
 	import { mergeDiff } from './diff';
@@ -374,6 +374,7 @@
 				.map((v) => v.name.toLowerCase())
 		);
 		const netCount = frames.length;
+		const emptyNets = emptyNetworks(frames, placed);
 		const bands: Node[] = frames.map((f) => ({
 			id: f.id,
 			type: 'net',
@@ -381,6 +382,7 @@
 			data: {
 				f,
 				count: netCount,
+				emptyText: emptyNets.has(f.number) ? (emptyNets.size === netCount ? 'This routine is empty' : 'This network is empty') : '',
 				editable,
 				// Read live (no re-render: a rebuilt header would eat the
 				// second click of a double-click).

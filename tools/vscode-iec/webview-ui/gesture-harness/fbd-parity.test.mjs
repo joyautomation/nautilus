@@ -215,3 +215,21 @@ test('FBD: a blank main.fbd seeds PROGRAM Main, the name naut new would give it 
 		assert.deepEqual(await opsPosted(b, fbdOps, 1), [{ type: 'init', pou: 'Main' }]);
 	});
 });
+
+test('FBD empty networks say so: a routine with nothing drawn, and a lone empty network', async () => {
+	await withPage(async (b) => {
+		const note = (id) => b.eval(`document.querySelector('${band(id)} .empty-note')?.textContent ?? null`);
+		// Nothing drawn at all: every band says the routine is empty.
+		await deliver(b, { type: 'model', model: { name: 'Main', nodes: [], edges: [], vars: [], networks: [{ number: 1 }, { number: 2 }] }, title: 'main.fbd' });
+		await sleep(300);
+		assert.equal(await note('n:1'), 'This routine is empty');
+		// Network 1 empty, network 2 drawn: only network 1 says so.
+		const coil = { id: 'c:B', kind: 'coil', label: 'B', layer: 2, line: 5, net: 2, exec: 1 };
+		const inp = { id: 'v:A', kind: 'input', label: 'A', layer: 1, line: 5, net: 2 };
+		const edge = { from: 'v:A', to: 'c:B', arg: { line: 5, col: 8, endLine: 5, endCol: 9, text: 'A' } };
+		await deliver(b, { type: 'model', model: { name: 'Main', nodes: [coil, inp], edges: [edge], vars: [], networks: [{ number: 1 }, { number: 2 }] }, title: 'main.fbd' });
+		await sleep(300);
+		assert.equal(await note('n:1'), 'This network is empty');
+		assert.equal(await note('n:2'), null);
+	});
+});
