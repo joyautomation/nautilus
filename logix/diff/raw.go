@@ -335,7 +335,7 @@ func canon(n *xnode, skip map[string]bool) (full, bare, cosmetics string, off []
 			if root && skip[k.name] {
 				continue
 			}
-			if redundantL5K(n, k) {
+			if redundantL5K(n, k) || root && derivedDependencies(n, k) {
 				continue
 			}
 			if emptyStringData(k) || zeroScalarData(n, k) {
@@ -357,6 +357,47 @@ func canon(n *xnode, skip map[string]bool) (full, bare, cosmetics string, off []
 	}
 	walk(nil, n, 0, true)
 	return b.String(), bb.String(), cos.String(), off
+}
+
+// derivedDependencies: the <Dependencies> of a data type or an Add-On
+// Instruction, when it says no more than the definition beside it: every
+// entry names a type one of the definition's own members, parameters or
+// local tags is of (an instruction it calls is the type of a local tag or
+// parameter too). Logix makes the list itself: a document imported without
+// one comes back with it (measured on a 5580, 38.11, 2026-12-16), and the
+// writer sends none. An entry the definition does not account for, an
+// attribute or a kind not known here, or a definition with encoded parts
+// leaves the element in the comparison.
+func derivedDependencies(def, deps *xnode) bool {
+	if deps.name != "Dependencies" || (def.name != "DataType" && def.name != "AddOnInstructionDefinition") ||
+		len(deps.attrs) > 0 || strings.TrimSpace(deps.text) != "" {
+		return false
+	}
+	types, encoded := map[string]bool{}, false
+	var walk func(n *xnode)
+	walk = func(n *xnode) {
+		switch n.name {
+		case "Member", "Parameter", "LocalTag":
+			types[fold(n.attr("DataType"))] = true
+		case "EncodedData":
+			encoded = true
+		}
+		for _, k := range n.kids {
+			walk(k)
+		}
+	}
+	walk(def)
+	if encoded {
+		return false
+	}
+	for _, d := range deps.kids {
+		kind, name := d.attr("Type"), d.attr("Name")
+		if d.name != "Dependency" || len(d.attrs) != 2 || len(d.kids) > 0 || strings.TrimSpace(d.text) != "" ||
+			(kind != "DataType" && kind != "AddOnInstructionDefinition") || name == "" || !types[fold(name)] {
+			return false
+		}
+	}
+	return true
 }
 
 // studioOff are attributes newer versions of Logix Designer write into every
