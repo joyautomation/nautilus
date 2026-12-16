@@ -181,7 +181,9 @@ jobs:
       # (about 4 minutes, most of cmd/naut's time): the go-crossbuild job runs
       # it in parallel instead (#752). The redundancy rig and pair tests
       # (about 313 s of cmd/naut's 580 s, which had reached its 600 s package
-      # timeout) run in go-naut-rig the same way.
+      # timeout) run in go-naut-rig the same way. cmd/naut still takes 475-585 s
+      # here, so the step has -timeout 20m, as the race and rig steps do: a
+      # slow runner must not turn Go's 10 min default into a red job (12-16).
       # TestSimOnlyOpensOnlyTheProject asks the kernel what a check opens.
       - name: strace, for the sim-only test
         run: command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
@@ -202,7 +204,7 @@ jobs:
           # Quarantined flakes (.github/flaky-tests.txt, #1569) run in the
           # Flaky tests job instead, not here.
           flaky=$(.github/scripts/flaky.sh skip)
-          go test -json -count=1 -coverprofile=evidence/cover.out -skip "^TestReleaseTargetsBuildWithoutCgo\$|$rig|$flaky" $pkgs | tee evidence/go-test.json | go run ./tools/evidence cat
+          go test -json -count=1 -timeout 20m -coverprofile=evidence/cover.out -skip "^TestReleaseTargetsBuildWithoutCgo\$|$rig|$flaky" $pkgs | tee evidence/go-test.json | go run ./tools/evidence cat
       # quorum/node on its own, after the rest, as in the race job (#1120):
       # its loopback elections on 500 ms leases lost leases to a runner
       # starved by every other package at once. Its results and coverage
