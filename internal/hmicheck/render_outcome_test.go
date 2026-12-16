@@ -52,46 +52,66 @@ func TestRenderOutcomes(t *testing.T) {
 
 	t.Run("done", func(t *testing.T) {
 		f := &fakeBrowsers{}
-		fs, out, err := renderWith(ctx, f.open, "http://x", pages)
+		r, err := renderWith(ctx, f.open, "http://x", pages)
+		fs, out := r.Findings, r.Outcome
 		if out != Done || err != nil || len(fs) != 0 {
 			t.Errorf("out=%v err=%v %+v", out, err, fs)
 		}
 	})
 	t.Run("machine: browser fails on everything, blank page too", func(t *testing.T) {
 		f := &fakeBrowsers{failures: map[string]int{"/hang": -1, "/ok": -1}, blankFails: true}
-		_, out, err := renderWith(ctx, f.open, "http://x", pages)
+		r, err := renderWith(ctx, f.open, "http://x", pages)
+		out := r.Outcome
 		if out != MachineFailed || err == nil {
 			t.Errorf("out=%v err=%v, want MachineFailed with an error", out, err)
 		}
 	})
 	t.Run("machine: browser will not start", func(t *testing.T) {
 		f := &fakeBrowsers{launchErr: errors.New("no chrome")}
-		_, out, err := renderWith(ctx, f.open, "http://x", pages)
+		r, err := renderWith(ctx, f.open, "http://x", pages)
+		out := r.Outcome
 		if out != MachineFailed || err == nil {
 			t.Errorf("out=%v err=%v", out, err)
 		}
 	})
 	t.Run("a slow first load that works on the second try is clean", func(t *testing.T) {
 		f := &fakeBrowsers{failures: map[string]int{"/hang": 1}}
-		fs, out, err := renderWith(ctx, f.open, "http://x", pages)
+		r, err := renderWith(ctx, f.open, "http://x", pages)
+		fs, out := r.Findings, r.Outcome
 		if out != Done || err != nil || len(fs) != 0 || f.opened != 2 {
 			t.Errorf("out=%v err=%v opened=%d %+v", out, err, f.opened, fs)
 		}
 	})
 	t.Run("page: the blank page works, the page fails twice", func(t *testing.T) {
 		f := &fakeBrowsers{failures: map[string]int{"/hang": -1}}
-		fs, out, err := renderWith(ctx, f.open, "http://x", pages)
+		r, err := renderWith(ctx, f.open, "http://x", pages)
+		fs, out := r.Findings, r.Outcome
 		if out != PageFailed || err != nil || len(fs) != 1 || !fs[0].Failed || !fs[0].Error || fs[0].Page != "/hang" {
 			t.Errorf("out=%v err=%v %+v", out, err, fs)
 		}
 	})
-	t.Run("the whole budget ran out: machine, no second browser", func(t *testing.T) {
+	t.Run("the whole budget ran out: incomplete, pages listed, no second browser", func(t *testing.T) {
 		cctx, cancel := context.WithCancel(ctx)
 		cancel()
 		f := &fakeBrowsers{failures: map[string]int{"/ok": -1}}
-		_, out, err := renderWith(cctx, f.open, "http://x", pages)
-		if out != MachineFailed || err == nil || f.opened != 1 {
-			t.Errorf("out=%v err=%v opened=%d", out, err, f.opened)
+		r, err := renderWith(cctx, f.open, "http://x", pages)
+		out := r.Outcome
+		if out != Incomplete || err != nil || f.opened != 1 || len(r.Skipped) != 2 || r.Skipped[0] != (Skip{"/ok", SkipBudget}) {
+			t.Errorf("out=%v err=%v opened=%d skipped=%+v", out, err, f.opened, r.Skipped)
+		}
+	})
+	t.Run("a route with a parameter is listed, not done", func(t *testing.T) {
+		f := &fakeBrowsers{}
+		r, err := renderWith(ctx, f.open, "http://x", []string{"/ok", "/a/[id]"})
+		if r.Outcome != Incomplete || err != nil || len(r.Skipped) != 1 || r.Skipped[0] != (Skip{"/a/[id]", SkipRouteParameter}) {
+			t.Errorf("%+v %v", r, err)
+		}
+	})
+	t.Run("a page failure beats a skipped page", func(t *testing.T) {
+		f := &fakeBrowsers{failures: map[string]int{"/hang": -1}}
+		r, _ := renderWith(ctx, f.open, "http://x", []string{"/hang", "/a/[id]"})
+		if r.Outcome != PageFailed || len(r.Skipped) != 1 {
+			t.Errorf("%+v", r)
 		}
 	})
 }

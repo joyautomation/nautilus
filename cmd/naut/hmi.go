@@ -232,11 +232,12 @@ func writeBuiltFiles(dir string, files map[string][]byte) error {
 
 // What the JSON's "render" says: whether the screens were really looked at.
 const (
-	renderDone      = "done"       // every page loaded at both sizes (not proof the page works)
-	renderOff       = "off"        // -render=false, or nothing to render (generated pages, no program to serve)
-	renderNoHMI     = "no-hmi"     // the project has no screen
-	renderNoBrowser = "no-browser" // no browser, or the machine could not run one
-	renderFailed    = "failed"     // a page fails the browser twice: an hmi/render-failed error
+	renderDone       = "done"       // every page loaded at both sizes (not proof the page works)
+	renderIncomplete = "incomplete" // the browser worked, but some screens were not loaded: render_skipped says which and why
+	renderOff        = "off"        // -render=false, a screen naut generates whole, or the check stopped before it got to the screen
+	renderNoHMI      = "no-hmi"     // no project in scope has a screen
+	renderNoBrowser  = "no-browser" // no browser, or the machine could not run one
+	renderFailed     = "failed"     // a page fails the browser twice: an hmi/render-failed error
 )
 
 // renderScreens is naut check -render (on unless -render=false).
@@ -269,13 +270,13 @@ func renderServer(rt *runtime.Runtime, hmi fs.FS) *server.Server {
 func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, warns int) {
 	path := hmicheck.FindBrowser()
 	if path == "" {
-		chk.render = renderNoBrowser
+		chk.setRender(renderNoBrowser)
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: no Chrome, Chromium or Edge on this machine (NAUT_BROWSER names one)"})
 		return 0, 0
 	}
 	rt, err := runtime.New(proj.Runtime)
 	if err != nil {
-		chk.render = renderOff
+		chk.setRender(renderOff)
 		return 0, 0 // the program's own errors are reported above
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -284,7 +285,7 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 	go srv.Run(ctx)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		chk.render = renderNoBrowser
+		chk.setRender(renderNoBrowser)
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %v", err)})
 		return 0, 0
 	}
@@ -292,8 +293,8 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 	go hs.Serve(ln)
 	defer hs.Close()
 	t0 := time.Now()
-	found, outcome, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), res.Pages)
-	for _, f := range found {
+	rr, err := hmicheck.Render(ctx, path, "http://"+ln.Addr().String(), res.Pages)
+	for _, f := range rr.Findings {
 		if f.Failed {
 			errs++
 			emit(hmiDiag(file, "hmi/render-failed", sevError, f.String()))
@@ -305,13 +306,19 @@ func renderHMI(file string, proj *project.Project, res *hmibuild.Result) (errs, 
 			emit(hmiDiag(file, "hmi/render-warning", sevWarning, f.String()))
 		}
 	}
-	switch outcome {
+	switch rr.Outcome {
 	case hmicheck.Done:
-		chk.render = renderDone
+		chk.setRender(renderDone)
 	case hmicheck.PageFailed:
-		chk.render = renderFailed
+		chk.setRender(renderFailed)
+	case hmicheck.Incomplete:
+		chk.setRender(renderIncomplete)
 	default:
-		chk.render = renderNoBrowser
+		chk.setRender(renderNoBrowser)
+	}
+	for _, sk := range rr.Skipped {
+		chk.skip(sk.Page, sk.Reason)
+		say("%s: hmi: screen %s not looked at (%s)\n", file, sk.Page, sk.Reason)
 	}
 	if err != nil {
 		emit(Diag{File: file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: fmt.Sprintf("hmi: not rendered: %s: %v", filepath.Base(path), err)})

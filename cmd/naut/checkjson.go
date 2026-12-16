@@ -29,14 +29,24 @@ type checkDiag struct {
 
 // checkReport is the whole `naut check --json` output.
 type checkReport struct {
-	Schema      int         `json:"schema"`
-	Target      string      `json:"target"`
-	Files       int         `json:"files"`
-	Errors      int         `json:"errors"`
-	Warnings    int         `json:"warnings"`
-	Infos       int         `json:"infos"`
-	Render      string      `json:"render"`
-	Diagnostics []checkDiag `json:"diagnostics"`
+	Schema   int    `json:"schema"`
+	Target   string `json:"target"`
+	Files    int    `json:"files"`
+	Errors   int    `json:"errors"`
+	Warnings int    `json:"warnings"`
+	Infos    int    `json:"infos"`
+	Render   string `json:"render"`
+	// RenderSkipped lists the screens that were not looked at while render is
+	// "incomplete" (or "failed"): page and a stable reason word.
+	RenderSkipped []checkSkip `json:"render_skipped"`
+	Diagnostics   []checkDiag `json:"diagnostics"`
+}
+
+// checkSkip is a screen naut check did not look at, and why: the reason is one
+// of "budget", "route-parameter", "prebuilt" and "nested-project".
+type checkSkip struct {
+	Page   string `json:"page"`
+	Reason string `json:"reason"`
 }
 
 // Diag is one thing naut check says. Every site that reports builds one
@@ -101,15 +111,34 @@ func (d Diag) Text() string {
 // printed as a line; in JSON mode they are collected and printed as one
 // object at the end.
 type checkSink struct {
-	out    io.Writer
-	json   bool
-	diags  []checkDiag
-	target string
-	files  int
-	render string // the JSON's "render": renderDone, renderOff, ...
+	out     io.Writer
+	json    bool
+	diags   []checkDiag
+	target  string
+	files   int
+	render  string // the JSON's "render": renderDone, renderOff, ...
+	skipped []checkSkip
 }
 
 var chk = &checkSink{}
+
+// renderRank orders what "render" can say when a check covers several
+// projects: the worst one is the one reported.
+var renderRank = map[string]int{"": 0, renderNoHMI: 1, renderDone: 2, renderOff: 3, renderIncomplete: 4, renderNoBrowser: 5, renderFailed: 6}
+
+// setRender records one project's render value; the worst across projects stays.
+func (s *checkSink) setRender(v string) {
+	if renderRank[v] > renderRank[s.render] {
+		s.render = v
+	}
+}
+
+// skip records a screen that was not looked at, and makes render "incomplete"
+// unless something worse is already said.
+func (s *checkSink) skip(page, reason string) {
+	s.skipped = append(s.skipped, checkSkip{page, reason})
+	s.setRender(renderIncomplete)
+}
 
 // emit reports d. It returns d's severity so a caller can count.
 func emit(d Diag) {
@@ -170,9 +199,12 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, Diagnostics: s.diags}
 	if r.Render == "" {
 		r.Render = renderNoHMI
+	}
+	if r.RenderSkipped == nil {
+		r.RenderSkipped = []checkSkip{}
 	}
 	if r.Diagnostics == nil {
 		r.Diagnostics = []checkDiag{}

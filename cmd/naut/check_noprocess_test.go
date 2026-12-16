@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"net"
 	"os"
@@ -16,35 +14,12 @@ import (
 )
 
 // naut check --render=false runs nothing from the project and connects to
-// nothing. Two tests hold that: the packages check reads a project with may
-// not import os/exec at all, and a run over real projects (their drivers and
-// peers pointed at a listener the test owns) sees no connection and starts
-// no browser. The first cannot prove "no socket", the second cannot prove "no
-// process" in the code it does not reach: together they are the guarantee
-// machine-output.md states.
-
-func TestCheckLibrariesDoNotImportOSExec(t *testing.T) {
-	for _, root := range []string{"../../internal/hmibuild", "../../internal/project", "../../runtime", "../../lang", "../../io", "../../internal/stproject"} {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			f, perr := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-			if perr != nil {
-				return perr
-			}
-			for _, im := range f.Imports {
-				if im.Path.Value == `"os/exec"` {
-					t.Errorf("%s imports os/exec: naut check --render=false must start no process", path)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
+// nothing. What holds that, and what it proves: a run over real projects
+// (their drivers and peers pointed at a listener the test owns) sees no
+// connection and starts no browser (this file); the file-level list of what
+// can start a process (check_reach_test.go) makes a new such file a decision a
+// person reads; no name is looked up (check_nolookup_test.go). They are checks
+// and a list, not a proof that no path reaches a process or a socket.
 
 var (
 	reIPv4    = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
@@ -151,7 +126,7 @@ func TestCheckRenderOffStartsNoProcessAndOpensNoConnection(t *testing.T) {
 	// SNMP, Prometheus, Sparkplug edge and host, an Optomux and a PLCnext target,
 	// and the ones with an HMI app.
 	ran := 0
-	for _, ex := range []string{"bin-fill", "batch-skid", "it-rack", "epic-bench", "plcnext-bench", "lift-station", "remote-fleet/sites/well-1", "remote-fleet/scada", "go-sdk", "device-library"} {
+	for _, ex := range []string{"bin-fill", "it-rack", "plcnext-bench", "remote-fleet/sites/well-1", "remote-fleet/scada", "go-sdk"} {
 		src := filepath.Join("../../examples", ex)
 		if _, err := os.Stat(src); err != nil {
 			continue

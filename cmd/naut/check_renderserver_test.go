@@ -3,6 +3,9 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,26 +37,69 @@ func (w *writeRecorder) WriteOutputs(nio.Values) error   { w.writes.Add(1); retu
 
 var mutatingRoute = regexp.MustCompile(`^(POST|PUT|DELETE|PATCH) (/[A-Za-z0-9/{}_.-]*)$`)
 
-// serverMutatingRoutes is every "METHOD /path" mutating pattern in server/'s
-// non-test sources.
+// routePattern resolves a mux pattern written as a string literal or as a
+// concatenation of literals and http.MethodXxx constants ("POST /x",
+// http.MethodPost+" /x"). ok is false for anything else.
+func routePattern(e ast.Expr) (string, bool) {
+	switch v := e.(type) {
+	case *ast.BasicLit:
+		if v.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(v.Value)
+		return s, err == nil
+	case *ast.SelectorExpr:
+		if x, ok := v.X.(*ast.Ident); ok && x.Name == "http" && strings.HasPrefix(v.Sel.Name, "Method") {
+			return strings.ToUpper(strings.TrimPrefix(v.Sel.Name, "Method")), true
+		}
+	case *ast.BinaryExpr:
+		if v.Op != token.ADD {
+			return "", false
+		}
+		l, ok1 := routePattern(v.X)
+		r, ok2 := routePattern(v.Y)
+		return l + r, ok1 && ok2
+	}
+	return "", false
+}
+
+// serverMutatingRoutes is every mutating pattern registered in server/'s
+// non-test sources (any Handle or HandleFunc call whose pattern names a
+// method other than GET). A pattern the scan cannot read as literals fails the
+// test: a route must be written so a person and this test can read it.
 func serverMutatingRoutes(t *testing.T) []string {
 	t.Helper()
-	re := regexp.MustCompile(`"((?:POST|PUT|DELETE|PATCH) /[^"\s]*)"`)
 	seen := map[string]bool{}
 	files, _ := filepath.Glob("../../server/*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		b, err := os.ReadFile(f)
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-			if mutatingRoute.MatchString(m[1]) {
-				seen[m[1]] = true
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
 			}
-		}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle") {
+				return true
+			}
+			pat, ok := routePattern(call.Args[0])
+			if !ok {
+				t.Errorf("%s: a route whose pattern is not literals: write it as \"METHOD /path\" (or http.MethodX+\" /path\")", f)
+				return true
+			}
+			if mutatingRoute.MatchString(pat) {
+				seen[pat] = true
+			} else if !strings.HasPrefix(pat, "GET ") && !strings.HasPrefix(pat, "HEAD ") {
+				t.Errorf("%s: route %q has a method this test does not fire", f, pat)
+			}
+			return true
+		})
 	}
 	var out []string
 	for r := range seen {
