@@ -12,7 +12,7 @@
 
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { cliCommand } from "./cli";
+import { runCliInTerminal } from "./cli";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 import { OnlineEdit } from "./onlineEdit";
 import { projectDirFor } from "./projectFiles";
@@ -32,7 +32,6 @@ import {
   readDeployStream,
   refusalButtons,
   serveCliArgs,
-  shellLine,
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
 
@@ -120,7 +119,7 @@ export class LogixDeploy implements vscode.Disposable {
         `nautilus: nothing answers at ${url} — ${action} goes through \`naut logix serve --project\`, which also serves the live values`,
         START
       );
-      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(dir.fsPath, url));
+      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(url), dir.fsPath);
       return undefined;
     }
     const body = (await res.json().catch(() => ({}))) as LogixInfo & { error?: string };
@@ -130,7 +129,7 @@ export class LogixDeploy implements vscode.Disposable {
           "Stop it and start it with --project.",
         START
       );
-      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(dir.fsPath, url));
+      if (pick === START) this.runInTerminal("naut logix serve", serveCliArgs(url), dir.fsPath);
       return undefined;
     }
     if (!res.ok) {
@@ -255,10 +254,8 @@ export class LogixDeploy implements vscode.Disposable {
 
   /** Run a naut verb in a VS Code terminal, which still never leaves the
    * editor. */
-  private runInTerminal(name: string, args: string[]): void {
-    const term = vscode.window.createTerminal({ name });
-    term.show();
-    term.sendText(shellLine(cliCommand(), args, process.platform === "win32"));
+  private runInTerminal(name: string, args: string[], cwd: string): void {
+    runCliInTerminal({ name, cwd, args });
   }
 
   dispose(): void {
