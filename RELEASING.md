@@ -291,9 +291,10 @@ The first release where `EXIT;` outside every loop is a compile error
 (task check-exit-outside-loop). Before its tag:
 
 - [ ] **The release notes' "Upgrading" section carries this line:**
-  - **`EXIT;` outside a FOR, WHILE or REPEAT is now an error.** It used to
-    compile, and at run time it skipped the rest of the statements around
-    it. Logix refused it at import. Remove it or put it inside a loop. No
+  - **`EXIT;` and `CONTINUE;` outside a FOR, WHILE or REPEAT are now
+    errors.** They used to compile, and at run time a stray one ended the
+    block's whole scan (`RETURN` does exactly that, so use it if that is
+    what you meant). Logix refused it at import. Remove it or put it inside a loop. No
     example or doc in the repo has one.
 
 The first release that writes an ST routine as its own text (tasks

@@ -1906,6 +1906,9 @@ func (l *lowerer) lowerStmt(s Statement) (ir.Stmt, error) {
 		}
 		return &ir.Exit{}, nil
 	case *ContinueStmt:
+		if l.loopDepth == 0 {
+			return nil, errSpan(n.Pos, Pos{Line: n.Pos.Line, Col: n.Pos.Col + len("CONTINUE")}, errors.New("CONTINUE outside a loop: it skips to the next pass of the innermost FOR, WHILE or REPEAT, and there is none here"))
+		}
 		return &ir.Continue{}, nil
 	case *CallStmt:
 		return l.lowerCallStmt(n)
