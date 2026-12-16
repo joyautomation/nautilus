@@ -124,6 +124,13 @@ func drawFBD(f *File, o owned) (*fbd.Model, error) {
 			return nil, fmt.Errorf("l5x: %s/%s sheet %d: %w", o.owner, o.r.Name, n, err)
 		}
 	}
+	var chips []string
+	for _, n := range m.Nodes {
+		if n.Kind == "input" || n.Kind == "coil" {
+			chips = append(chips, n.Label)
+		}
+	}
+	m.NoAccess = NoAccessLabels(f, o.scope, chips)
 	return m, nil
 }
 

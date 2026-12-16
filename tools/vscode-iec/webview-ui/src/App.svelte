@@ -418,6 +418,7 @@
 				editable,
 				showLive,
 				scope: model.scope,
+				noAccess: model.noAccess,
 				extNames,
 				requestInput,
 				enoShown: enoOpen.has(n.id),

@@ -65,6 +65,11 @@ type Model struct {
 	// FBD routine (lang/l5x), in Logix's own notation, as ld.Rung.Scope.
 	// Empty for a .fbd file.
 	Scope string `json:"scope,omitempty"`
+	// NoAccess lists the diagram's variable chips, as labelled, that the
+	// controller holds at External Access None: no value is served for
+	// them, and a live view says so instead of leaving a blank. Logix only;
+	// absent from an older server.
+	NoAccess []string `json:"noAccess,omitempty"`
 	// Placed holds every @layout entry by id, those of elements the
 	// diagram draws as no box included (a NOT a wire names, the wire a
 	// later network reads), for a writer that turns the diagram into

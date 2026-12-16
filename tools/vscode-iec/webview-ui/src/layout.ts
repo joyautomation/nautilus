@@ -75,6 +75,9 @@ export type FbdModel = {
   /** Where the names resolve on a Logix FBD routine ("Program:Main",
    * "AOI:Valve"): live values go through resolveScoped. Absent on .fbd. */
   scope?: string;
+  /** Variable chips the controller holds at External Access None (Logix
+   * routines): no value is served for them. Absent from an older server. */
+  noAccess?: string[];
   /** Pinned positions count from each node's network: x from the
    * diagram's left edge, y from the top of the network's content (the
    * `(* @layout relative` block; an FBD routine imported from Logix,

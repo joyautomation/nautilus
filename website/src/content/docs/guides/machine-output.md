@@ -333,7 +333,7 @@ Within one `schema`, changes are additive; ignore fields you do not know.
 | `nodes[]` | FBD nodes: `id`, `kind`, `label`, `type`, `inputs`, `outputs`, `wire`, `layer`, `net`, `exec`, `line`, `src`, `ghost`, `x`, `y`, `init`, `body`. |
 | `edges[]` | FBD wires: `from`, `fromPin`, `to`, `toPin`, `wire`, `negated`, `feedback`, `arg`, `not`. |
 | `networks[]` | FBD sheets: `number`, `title`, `line`, `implicit`. |
-| `block`, `layout`, `layoutRelative` | Whether the unit is a function block; pinned positions (`x`, `y`), and what they are relative to. |
+| `block`, `layout`, `layoutRelative`, `noAccess` | Whether the unit is a function block; pinned positions (`x`, `y`), and what they are relative to; a Logix routine's variable chips at External Access None. |
 | `steps[]` | SFC steps: `id`, `name`, `initial`, `attrs`, `maxTime`, `line`, `endLine`, `actions` (`qualifier`, `target`, `time`, `line`). |
 | `trans[]` | SFC transitions: `id`, `key`, `name`, `from`, `to`, `cond`, `kind` (`normal`, `alt`, `simDiverge`, `simConverge`), `line`, `endLine`. |
 | `actions[]` | SFC action blocks: `id`, `name`, `body`, `line`, `endLine`. |

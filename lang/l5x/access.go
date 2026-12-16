@@ -90,15 +90,21 @@ func accessIsNone(c *Controller, prog, path string, depth int) bool {
 		return false
 	}
 	if t.TagType == "Alias" && t.AliasFor != "" {
+		// A controller tag's alias names a controller tag: a program tag of
+		// the target's name does not shadow it from there.
+		tprog := prog
+		if t.Scope == "" {
+			tprog = ""
+		}
 		if t.ExternalAccess == "" {
-			return accessIsNone(c, prog, t.AliasFor+members, depth+1)
+			return accessIsNone(c, tprog, t.AliasFor+members, depth+1)
 		}
 		if t.ExternalAccess == accessNone {
 			return true
 		}
 		// An alias carries no data type of its own: its members are the
 		// target's, and a member the type hides stays hidden.
-		return memberNone(c, aliasType(c, prog, t, 0), members)
+		return memberNone(c, aliasType(c, tprog, t, 0), members)
 	}
 	if t.ExternalAccess == accessNone {
 		return true
@@ -203,4 +209,25 @@ func memberOf(c *Controller, dt, name string) (next string, none, ok bool) {
 		}
 	}
 	return "", false, false
+}
+
+// NoAccessLabels is NoAccessOperands for a list of operand paths a diagram
+// names (an FBD routine's input and output chips): the ones at External
+// Access None, as given, once each.
+func NoAccessLabels(f *File, scope string, labels []string) []string {
+	if f == nil || f.Controller == nil || !strings.HasPrefix(scope, "Program:") {
+		return nil
+	}
+	prog := strings.TrimPrefix(scope, "Program:")
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range labels {
+		p := strings.Join(strings.Fields(l), "")
+		if p == "" || seen[strings.ToLower(p)] || !accessIsNone(f.Controller, prog, p, 0) {
+			continue
+		}
+		seen[strings.ToLower(p)] = true
+		out = append(out, l)
+	}
+	return out
 }

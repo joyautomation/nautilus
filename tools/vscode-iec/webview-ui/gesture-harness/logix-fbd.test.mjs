@@ -104,3 +104,30 @@ test('Logix FBD: the same webview turns editable again on an editable model', as
 		assert.equal(await b.eval(`!!document.querySelector('button.item')`), true, 'the double-click opens the palette when editable');
 	});
 });
+
+// External Access None (logix-view-access): a chip the model lists in noAccess
+// reads "no access" in place of its blank, replaces only a blank (a served
+// value wins), only while the stream is current; an older server (no field)
+// leaves the blank.
+test('Logix FBD: External Access None label replaces a blank, not a value; live only; old server blank', async () => {
+	await withPage(async (b) => {
+		const m = { ...MODEL, noAccess: ['flowraw', 'Count'] };
+		await deliver(b, { type: 'model', model: m, title: 'MainProgram/FlowLogic', readOnly: true });
+		await deliver(b, live({ mainprogram_count: 4 }));
+		await sleep(200);
+		let ps = await pills(b);
+		assert.ok(ps.includes('no access'), `label for FlowRaw (no value) in ${JSON.stringify(ps)}`);
+		assert.ok(ps.includes('4'), `Count's served value wins in ${JSON.stringify(ps)}`);
+		assert.equal(ps.filter((p) => p === 'no access').length, 1, JSON.stringify(ps));
+		assert.match(await b.eval(`document.querySelector('.nx-pill.noacc').title`), /External Access: None/);
+		// Not current: what is shown today, no label.
+		await deliver(b, { type: 'liveValues', enabled: true, fresh: false, values: {}, forced: {}, types: {} });
+		await sleep(100);
+		assert.ok(!(await pills(b)).includes('no access'));
+		// An older server: no field, blank.
+		await deliver(b, { type: 'model', model: MODEL, title: 'MainProgram/FlowLogic', readOnly: true });
+		await deliver(b, live({ mainprogram_count: 4 }));
+		await sleep(200);
+		assert.ok(!(await pills(b)).includes('no access'));
+	});
+});
