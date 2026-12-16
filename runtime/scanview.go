@@ -185,10 +185,17 @@ func (v *scanView) commit() {
 				}
 				val = in.stripReadOnly(val, base)
 			}
+			prog, outside := val, (*writeMask)(nil)
+			if len(v.outside) > 0 {
+				if _, key, ok := v.store.lookupLocked(name); ok {
+					outside = v.outside[key]
+				}
+				val = v.keepOutsideLocked(name, val)
+			}
 			v.store.writeLocked(name, val)
 			// What the program assigned is written in this leadership,
 			// the value it already held included (instance_push.go).
-			v.store.markMaskWrittenLocked(in, m)
+			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed)
 			v.store.keepRefusedLocked(in)
 			if m != nil {
 				m.reset()

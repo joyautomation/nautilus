@@ -1853,7 +1853,7 @@ func (r *Runtime) scanAt(due time.Time) {
 		if wanted {
 			r.tags.rebaseEvents()
 		}
-		instMoved := r.tags.instancePush(r.outBuf)
+		instMoved := r.tags.instancePush(r.outBuf, heldBack)
 		if keys := r.tags.takeNewCommands(); len(keys) > 0 {
 			// A both: member's new command goes out even if it repeats the
 			// value the driver last sent: the peer may have moved off it.
@@ -1905,6 +1905,7 @@ func (r *Runtime) scanAt(due time.Time) {
 			}
 		}
 	}
+	r.tags.commandHeldBack(heldBack)
 	t3 := time.Now()
 
 	// 4. observers — the store now holds what this scan committed (program

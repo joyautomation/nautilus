@@ -169,7 +169,8 @@ func (t *Tags) setOutside(name string, v ir.Value) {
 	t.markOutsideLocked(name, v)
 }
 
-// heldBack is what the main program assigned to an output tag in the scan
+// heldBack is what the main program assigned to an output tag, or to an
+// instance with members the driver is handed (to: and both:), in the scan
 // that just committed, where an outside write stands in the store instead:
 // val with the marked parts the program's.
 //
@@ -197,7 +198,9 @@ func (v *scanView) keepOutsideLocked(name string, val ir.Value) ir.Value {
 		return val
 	}
 	kept := m.merge(val, v.store.writeBase(key, cur))
-	if v.pushed && cur.out && !sameValue(&kept, &val) {
+	in := v.store.instanceOf(key)
+	pushes := cur.out || in != nil && len(in.push) > 0
+	if v.pushed && pushes && !sameValue(&kept, &val) {
 		if v.store.heldBack == nil {
 			v.store.heldBack = map[string]heldBack{}
 		}
@@ -237,17 +240,41 @@ func (t *Tags) pushHeldBack(names []string, held map[string]heldBack, out nio.Va
 		if !ok {
 			continue
 		}
-		v := h.mask.merge(t.writeBase(key, tv), h.val)
-		if tv.substituted {
-			v = t.subs[key].apply(v)
-		}
-		if tv.forced {
-			v = t.forces[key].apply(v)
-		}
+		v := t.underHeldBackLocked(key, tv, h)
 		if v.Kind == ir.TypeStruct || v.Kind == ir.TypeArray {
 			out[name] = v
 		} else {
 			out[name] = plain(v)
+		}
+	}
+}
+
+// underHeldBackLocked is what the tag name holds with the held-back parts
+// the program's. Caller holds t.mu.
+func (t *Tags) underHeldBackLocked(name string, tv *tagVal, h heldBack) ir.Value {
+	v := h.mask.merge(t.writeBase(name, tv), h.val)
+	if tv.substituted {
+		v = t.subs[name].apply(v)
+	}
+	if tv.forced {
+		v = t.forces[name].apply(v)
+	}
+	return v
+}
+
+// commandHeldBack makes the outside writes that stood against the main
+// program's commit the commands of their both: members (instance_push.go),
+// once that scan's push has carried the program's, or has not come: the
+// order of a write made just after the scan.
+func (t *Tags) commandHeldBack(held map[string]heldBack) {
+	if len(held) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for name, h := range held {
+		if in := t.instanceOf(name); in != nil {
+			t.markWrittenLocked(in, func(l *pushLeaf) bool { return h.mask.covers(l.idx) }, true, nil)
 		}
 	}
 }
