@@ -60,6 +60,7 @@ func usesNetwork(path string, src any) (string, error) {
 		switch {
 		case ip == "C":
 			return "C code", nil
+		case ip == "os/exec":
 		case ip == "syscall" || ip == "golang.org/x/sys/unix":
 		case std || ip == "net" || strings.HasPrefix(ip, "net/"):
 		case !strings.Contains(first, "."), strings.HasPrefix(ip, "github.com/joyautomation/nautilus/"), isOffline(ip):
@@ -78,6 +79,9 @@ func usesNetwork(path string, src any) (string, error) {
 	}
 	found := ""
 	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && found == "" && startsGit(call, names) {
+			found = "git, which fetches what a partial clone lacks"
+		}
 		v, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
@@ -94,6 +98,26 @@ func usesNetwork(path string, src any) (string, error) {
 	return found, nil
 }
 
+// startsGit: a process is the process lines' matter, but for git, which goes
+// to the address a repository names without being asked to.
+func startsGit(call *ast.CallExpr, names map[string]string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if x, ok := sel.X.(*ast.Ident); !ok || names[x.Name] != "os/exec" || !strings.HasPrefix(sel.Sel.Name, "Command") {
+		return false
+	}
+	for _, a := range call.Args {
+		if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if s, _ := strconv.Unquote(lit.Value); s == "git" || strings.HasSuffix(s, "/git") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isOffline(ip string) bool {
 	for _, o := range offline {
 		if ip == strings.TrimSuffix(o, "/") || strings.HasPrefix(ip, strings.TrimSuffix(o, "/")+"/") {
@@ -105,6 +129,9 @@ func isOffline(ip string) bool {
 
 func opens(ip, name string) bool {
 	in := func(list string) bool { return strings.Contains(" "+list+" ", " "+name+" ") }
+	if ip == "os/exec" {
+		return false
+	}
 	if ip == "syscall" || ip == "golang.org/x/sys/unix" {
 		return in(sockets)
 	}
@@ -116,7 +143,7 @@ func opens(ip, name string) bool {
 
 // networkReasons is the words a network line may give, as check-reach.txt
 // explains them.
-var networkReasons = []string{"kept", "driver", "off", "render", "close", "bundler", "command", "tool", "test"}
+var networkReasons = []string{"kept", "driver", "off", "render", "close", "nofetch", "bundler", "command", "tool", "test"}
 
 // TestEveryFileThatUsesTheNetworkIsListed holds the network lines of
 // testdata/check-reach.txt, as TestEveryFileThatStartsAProcessIsListed does
@@ -170,6 +197,10 @@ func TestUsesNetwork(t *testing.T) {
 		{`"github.com/gopcua/opcua"`, `opcua.NewClient()`, "github.com/gopcua/opcua"},
 		{`"example.com/new"`, `new.Thing()`, "example.com/new"},
 		{`"github.com/joyautomation/nautilus/retain"`, `retain.New()`, ""},
+		{`"os/exec"`, `exec.Command("git", "log")`, "git, which fetches what a partial clone lacks"},
+		{`x "os/exec"`, `x.CommandContext(nil, "/usr/bin/git")`, "git, which fetches what a partial clone lacks"},
+		{`"os/exec"`, `exec.Command("ls", "x.git")`, ""},
+		{`"os/exec"`, `exec.LookPath("git")`, ""},
 		{`"C"`, `C.connect()`, "C code"},
 		{`"strings"`, `strings.Cut("", "")`, ""},
 	} {

@@ -36,7 +36,8 @@ process tools/quorum-mutants/main.go tool
 # Network reasons: driver = in run and check only a real driver or a READ/WRITE
 # channel uses it, and none is built; off = belongs to a manifest key that is off; kept = naut's
 # own API listener, and sd_notify to what started naut; render = the browser
-# check, which is off; close = closes a connection, opens none; bundler = the
+# check, which is off; close = closes a connection, opens none; nofetch = starts git, which
+# vcs.NeverFetch keeps from fetching; bundler = the
 # esbuild API, used to build, never to serve; command = another naut command,
 # which run and check do not start; tool, test = not part of naut.
 network alarm/channel/channeltest/http.go test
@@ -95,6 +96,7 @@ network internal/testmqtt/close.go test
 network internal/testmqtt/sameid.go test
 network internal/testmqtt/tcp.go test
 network internal/webpush/send.go off
+network internal/vcs/git.go nofetch
 network logix/logixd/client.go command
 network modbus/driver.go driver
 network modbus/slave/server.go command
@@ -147,5 +149,6 @@ network sparkplug/internal/linkcut/linkcut.go test
 network sparkplug/node.go off
 network sparkplug/primaryhost.go off
 network sparkplug/redundant.go off
+network tools/agents-eval/main.go tool
 network tools/jitter/main.go tool
 network tools/jitter/wakeup/main.go tool

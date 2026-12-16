@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -917,5 +918,54 @@ func TestStatusEndsWhereSubmodulesLoop(t *testing.T) {
 	}
 	if _, err := g.Status(true, ""); err != nil {
 		t.Error(err)
+	}
+}
+
+// After NeverFetch no git reaches the address a partial clone names, though
+// nothing in the repository's configuration is a command. The switch cannot
+// be turned back, so it is thrown in a process of its own.
+func TestNeverFetch(t *testing.T) {
+	if dir := os.Getenv("NAUT_TEST_NEVER_FETCH"); dir != "" {
+		g, err := Open(dir, nil) // before: an open one is held to it too
+		if err != nil {
+			t.Fatal(err)
+		}
+		NeverFetch()
+		if _, err := g.Output("show", "HEAD"); err == nil || !strings.Contains(err.Error(), "sim-only") {
+			t.Errorf("show: error %v does not say why nothing was fetched", err)
+		}
+		if _, err := Capture(dir, 0); err == nil || !strings.Contains(err.Error(), "sim-only") {
+			t.Errorf("history: error %v does not say why nothing was fetched", err)
+		}
+		if _, err := g.Output("commit", "--allow-empty", "-m", "x"); !errors.Is(err, ErrRefused) {
+			t.Errorf("commit: %v, want it refused", err)
+		}
+		return
+	}
+	p := plant(t)
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	p.partial(srv.URL)
+	p.hook(p.proj, "pre-commit")
+	_, _ = Capture(p.proj, 0)
+	if asked.Swap(0) == 0 {
+		t.Fatal("without the switch nothing was fetched: the test shows nothing")
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNeverFetch$", "-test.v")
+	cmd.Env = append(os.Environ(), "NAUT_TEST_NEVER_FETCH="+p.proj)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: TestNeverFetch") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("git asked the address the repository names %d times", n)
+	}
+	if got := p.ran(); got != "" {
+		t.Errorf("ran a hook:\n%s", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,6 +33,19 @@ import (
 // ErrRefused is a repository naut will not run git in, because it cannot
 // keep the repository's own configuration from running commands there.
 var ErrRefused = errors.New("naut does not run git here")
+
+// neverFetch is set by NeverFetch.
+var neverFetch atomic.Bool
+
+// NeverFetch keeps every git this process starts from now on off the
+// network, whoever's configuration asks for it. Reading the history of an
+// ordinary partial clone otherwise fetches what is missing, from the address
+// the repository names. A commit is refused, because its hooks can do
+// anything. It is for sim-only, and nothing turns it back.
+func NeverFetch() { neverFetch.Store(true) }
+
+// errNeverFetch is what a commit fails with after NeverFetch.
+var errNeverFetch = fmt.Errorf("%w: no commit in sim-only, where its hooks could use the network", ErrRefused)
 
 // Git runs git in one directory, with the repository's own commands off.
 // It reflects the configuration at Open: open again after it may have changed.
@@ -280,13 +294,16 @@ func (g *Git) Command(ctx context.Context, args ...string) *exec.Cmd {
 	}
 	conf, env := g.read, slices.Clone(g.env)
 	hooks := args[0] == "commit"
+	if hooks && neverFetch.Load() {
+		return &exec.Cmd{Err: errNeverFetch}
+	}
 	switch args[0] {
 	case "commit":
 		conf = g.write
 	case "add", "reset":
 		conf = slices.Concat(g.write, g.noHooks)
 	}
-	if g.noFetch != "" && !hooks { // a hook may push, with the repository's own transport
+	if neverFetch.Load() || g.noFetch != "" && !hooks { // a hook may push, with the repository's own transport
 		env = append(env, "GIT_ALLOW_PROTOCOL=")
 	}
 	argv := []string{"-C", g.dir, "--no-pager"}
@@ -318,6 +335,9 @@ func (g *Git) Output(args ...string) (string, error) {
 func (g *Git) WhyNoFetch(message string) string {
 	if !strings.Contains(message, "transport '") || !strings.Contains(message, "' not allowed") {
 		return ""
+	}
+	if neverFetch.Load() {
+		return "an object is missing from this partial clone, and naut does not fetch in sim-only"
 	}
 	if g.noFetch != "" {
 		return fmt.Sprintf("an object is missing from this partial clone, and naut does not fetch it because the repository's own git configuration sets %q", g.noFetch)
