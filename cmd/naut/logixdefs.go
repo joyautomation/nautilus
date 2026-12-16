@@ -263,6 +263,9 @@ func decideDefinitions(d *project.LogixDefinitions, raw []byte, defs []writer.De
 		k := strings.ToLower(def.Name)
 		was, ok := listed[k]
 		if !ok {
+			if written[k].Name != "" {
+				out.carried.Written = append(out.carried.Written, def.Name)
+			}
 			continue // kept only for what is built on it
 		}
 		now := sources.Sum(def)
@@ -270,7 +273,9 @@ func decideDefinitions(d *project.LogixDefinitions, raw []byte, defs []writer.De
 		if written[k].Name != "" {
 			if !edited && changed[k] != "" {
 				refuse(def, "is used by a program now, and its source here does not come out as the controller has it (%s), though nobody edited it. Take its line out of target.logix.definitions.sources to send the project's version all the same", changed[k])
+				continue
 			}
+			out.carried.Written = append(out.carried.Written, def.Name)
 			continue
 		}
 		if as, ok := writtenAs(def, byName, written); ok {
@@ -410,7 +415,11 @@ func definitionsLeftOut(dir, program string, m *project.Manifest) error {
 	if _, _, err := readDefinitions(dir, d); err != nil {
 		return err
 	}
-	way := severalTasks + ". To write this program alone, without them, take target.logix.definitions out of " + project.ManifestName
+	// Both ways need the record, which a project of several tasks may not have.
+	way := severalTasks + ". `naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X` and an online edit (`naut logix deploy --online`) leave the controller's own in place"
+	if len(m.Target.Logix.Programs) == 0 {
+		way += "; both need the project's programs recorded in target.logix.programs, which " + project.ManifestName + " does not have"
+	}
 	if len(m.Tasks) == 1 {
 		way = "the project's program is " + m.Tasks[0].Program + ", whose write sends them"
 	}

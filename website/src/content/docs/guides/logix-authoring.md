@@ -833,7 +833,9 @@ Designer takes it back from such a file has not been measured.
 
 A download is refused before anything is sent, with the same words as the
 write. After it, the check of what the controller holds also looks for each
-kept definition by name.
+kept definition by name. A download from the editor is refused as well when the
+program text it sends no longer uses a definition that the saved program uses:
+save the program first.
 
 Writing one program of several, or a file the project's task does not name, is refused and says
 what to do instead, so the definitions are never left out silently.

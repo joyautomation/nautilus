@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/nautilus/logix/writer"
 )
 
 // defsVariant is the import of the fixture with edits: pairs of old and new
@@ -108,15 +113,19 @@ func TestLogixWriteOfOneProgramDoesNotDropTheKeptDefinitions(t *testing.T) {
 				t.Errorf("the write does not say %q:\n%s", w, said)
 			}
 		}
+		if strings.Contains(said, "take target.logix.definitions out") {
+			t.Errorf("the write advises dropping the definitions:\n%s", said)
+		}
 	}
 	t.Run("several tasks", func(t *testing.T) {
 		proj, _ := defsVariant(t, "</Programs>", stProgram+"</Programs>", `<ScheduledProgram Name="Line"/>`, `<ScheduledProgram Name="Line"/><ScheduledProgram Name="Calc"/>`)
 		line := filepath.Join(proj, "Line.ld")
-		refused(t, line, "definitions.L5X is kept for the controller (5 definitions no program here uses)", "a write of Line.ld alone leaves them out", "several tasks")
+		refused(t, line, "definitions.L5X is kept for the controller (5 definitions no program here uses)", "a write of Line.ld alone leaves them out", "several tasks",
+			"naut logix write --project DIR --onto UPLOAD.L5X", "naut logix deploy --online", "leave the controller's own in place", "target.logix.programs, which nautilus.yaml does not have")
 		// The file is read on this way too.
 		editOnce(t, filepath.Join(proj, "definitions.L5X"), "Total + 1.0", "Total + 2.0")
 		refused(t, line, "is not the file naut logix import wrote")
-		// The way out it names.
+		// A project that keeps none writes the program alone.
 		dropDefinitions(t, proj)
 		if doc, said, code := writeLine(t, proj); code != 0 || element(t, doc, "Scaler") == "" {
 			t.Errorf("exit %d:\n%s", code, said)
@@ -368,6 +377,78 @@ func TestLogixDeploySendsTheKeptDefinitions(t *testing.T) {
 	editOnce(t, filepath.Join(proj, "definitions.L5X"), "Total + 1.0", "Total + 3.0")
 	if said, code := deploy(); code == 0 || !strings.Contains(said, "is not the file naut logix import wrote") || len(f.seen) != 0 {
 		t.Errorf("exit %d, the agent was asked %v:\n%s", code, f.seen, said)
+	}
+}
+
+// A served download writes the text it is sent and decides on the saved
+// project: a text that no longer uses a definition the saved one does would
+// take it off the controller without a word. Refused by name, the plan and
+// the download, before the agent is asked anything.
+func TestLogixServeDownloadOfATextThatDroppedADefinition(t *testing.T) {
+	t.Setenv("NAUTILUS_LOGIXD_URL", "")
+	t.Setenv("NAUTILUS_TOKEN", "")
+	host, port, _ := emulateSpec(t, moduleIOController())
+	f, agent, stop := newFakeLogixd(t)
+	defer stop()
+	// LevelWatch without its local tag of Scaler, so its source is the
+	// controller's and a program can use it as it is.
+	raw := strings.Replace(readText(t, defsUpload), "Scaler(Inner,Value)GT(Inner.Out,50.0)", "GT(Value,50.0)", 1)
+	raw = regexp.MustCompile(`(?s)<LocalTag Name="Inner".*?</LocalTag>\n`).ReplaceAllString(raw, "")
+	raw = strings.Replace(raw, "<Dependencies>\n<Dependency Type=\"AddOnInstructionDefinition\" Name=\"Scaler\"/>\n</Dependencies>\n", "", 1)
+	up := filepath.Join(t.TempDir(), "up.L5X")
+	if err := os.WriteFile(up, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := importOf(t, up)
+	f.controllerL5X = raw
+	editOnce(t, filepath.Join(proj, "nautilus.yaml"), "    controller: Mini\n", "    controller: Mini\n    agent: "+agent+"\n    comm-path: AB_ETH-1\\10.0.0.5\\Backplane\\0\n    downloads: allowed\n    writes: allowed\n")
+	line := filepath.Join(proj, "Line.ld")
+	without := readText(t, line)
+	editOnce(t, line, "    Level : REAL;", "    w1    : LevelWatch;\n    Level : REAL;")
+	editOnce(t, line, "( Lamp )\n", "( Lamp )\n\n  RUNG r1\n    w1:LevelWatch(Value := Level)\n")
+	base := serveLogix(t, "--host", host, "--port", port, "--poll", "30ms", "--project", proj)
+
+	token := planToken(t, base, readText(t, line)) // the saved text is taken
+	for mode, req := range map[string]map[string]any{
+		"plan":     {"mode": "plan", "source": without},
+		"download": {"mode": "download", "source": without, "confirm": "Mini", "plan": token, "programMode": true},
+	} {
+		f.seen = nil
+		body, _ := json.Marshal(req)
+		res, err := http.Post(base+"/api/logix/deploy", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if !strings.Contains(string(said), "LevelWatch would be left out: the project as saved uses it") {
+			t.Errorf("%s: LevelWatch is dropped without a word:\n%s", mode, said)
+		}
+		for _, call := range f.seen {
+			if strings.HasSuffix(call, "/download") || strings.Contains(call, "L5X") {
+				t.Errorf("%s: the agent was sent something: %v", mode, f.seen)
+				break
+			}
+		}
+	}
+}
+
+// The same for a definition sources: does not list, kept in the file as the
+// base of one that goes back: LevelWatch would go without its Scaler.
+func TestLogixTextThatDroppedTheBaseOfAKeptDefinition(t *testing.T) {
+	proj, _ := defsProject(t)
+	p, err := loadLogixProject(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := writer.Options{Libs: p.target.Libs, Definitions: p.target.Definitions}
+	if doc, diags, err := writer.Write(p.source, opts); err != nil || len(diags) > 0 || element(t, string(doc), "Scaler") == "" {
+		t.Fatalf("the saved text: %v %v", diags, err)
+	}
+	src := strings.Replace(strings.Replace(p.source, "    s1    : Scaler;\n", "", 1), "s1:Scaler(Raw := Level) GT(s1.Out, 10.0)", "GT(Level, 10.0)", 1)
+	doc, diags, err := writer.Write(src, opts)
+	if err != nil || doc != nil || len(diags) != 1 || !strings.Contains(diags[0].Message, "Scaler would be left out") {
+		t.Errorf("%v %v", diags, err)
 	}
 }
 

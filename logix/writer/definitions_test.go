@@ -88,6 +88,41 @@ func TestCarriedDefinitionTheWriterWrites(t *testing.T) {
 	}
 }
 
+// A definition the decision counted as written, and the text does not use:
+// the text is not the one decided on, and the write would leave the
+// definition out. Refused by name, in every whole-project write.
+func TestCarriedDefinitionTheTextNoLongerUses(t *testing.T) {
+	opts := Options{
+		Libs:        []string{"TYPE\n  Spare : STRUCT\n    a : DINT;\n  END_STRUCT;\nEND_TYPE\n"},
+		Definitions: &Carried{File: "definitions.L5X", Written: []string{"SPARE"}},
+	}
+	writes := map[string]func(string) ([]byte, []Diag, error){
+		"whole":    func(src string) ([]byte, []Diag, error) { return Write(src, opts) },
+		"skeleton": func(src string) ([]byte, []Diag, error) { return WriteSkeleton("line.ld", src, opts) },
+	}
+	for name, write := range writes {
+		doc, diags, err := write(defsProgram)
+		if err != nil || doc != nil || len(diags) != 1 || diags[0].Rule != DefinitionsRule || !strings.Contains(diags[0].Message, "SPARE would be left out: the project as saved uses it") {
+			t.Errorf("%s: %v %v", name, diags, err)
+		}
+		if doc, diags, err := write(strings.Replace(defsProgram, "VAR Go", "VAR sp : Spare; Go", 1)); err != nil || doc == nil || len(diags) > 0 {
+			t.Errorf("%s: the text that uses it is refused: %v %v", name, diags, err)
+		}
+	}
+	doc, diags, err := WriteST(defsProgramST, opts)
+	if err != nil || doc != nil || len(diags) != 1 || diags[0].Rule != DefinitionsRule {
+		t.Errorf("ST: %v %v", diags, err)
+	}
+	// A program that does not lower says why, and nothing of what it uses.
+	if _, diags, _ := Write(strings.Replace(defsProgram, "VAR Go", "VAR T1 : TP; Go", 1), opts); len(diags) != 1 || diags[0].Rule == DefinitionsRule {
+		t.Errorf("beside another fault: %v", diags)
+	}
+	// One routine's write leaves the controller's own where they are.
+	if _, diags, err := WriteRoutine("line.ld", defsProgram, opts); err != nil || len(diags) > 0 {
+		t.Errorf("a routine's write is refused: %v %v", diags, err)
+	}
+}
+
 // Source-protected instructions keep their place among the others, the ones
 // at the end too, and say which types their readable part names.
 func TestDefinitionsOfHasSourceProtectedOnesInPlace(t *testing.T) {

@@ -52,6 +52,11 @@ type Carried struct {
 	// and this order never has one: what a written one is built on is
 	// written with it, ahead of it, and an export has its own in order.
 	Definitions []Definition
+	// Written are the definitions of the file the decision counted as
+	// written from the project's source. A write that has no use for one
+	// is of another text than the decision was made on, and would leave it
+	// out: refused by name.
+	Written []string
 	// Withheld are the refused ones the project does not write from source
 	// either: a write that sends none of this leaves the controller's own.
 	Withheld []Definition
@@ -215,8 +220,9 @@ func typeSource(lines []string, td st.TypeDecl) string {
 }
 
 // refuseCarried is the project's refusals (Carried.Refused) as
-// diagnostics, and a definition both written and carried as one: the
-// caller decided on another project than this one.
+// diagnostics, and a definition both written and carried, or neither, as
+// one: the caller decided on another project than this one, such as the
+// saved file of a program whose text an editor sent.
 func (lw *lowered) refuseCarried() {
 	c := lw.opts.Definitions
 	if c == nil {
@@ -228,9 +234,15 @@ func (lw *lowered) refuseCarried() {
 	if c.Undecided != "" && len(lw.diags) == 0 {
 		lw.diag(ruleDefinitions, 0, "", "which definitions of %s go back cannot be decided, so nothing is written: %s", c.File, c.Undecided)
 	}
+	lowered := len(lw.diags) == 0 // else what the program uses is not all known
 	written := map[string]bool{}
 	for _, n := range lw.writtenDefinitions() {
 		written[strings.ToLower(n)] = true
+	}
+	for _, n := range c.Written {
+		if lowered && !written[strings.ToLower(n)] {
+			lw.diag(ruleDefinitions, 0, "", "%s would be left out: the project as saved uses it, and the program text to write does not. Save the program first, so that what goes back from %s is decided on the same text", n, c.File)
+		}
 	}
 	for _, d := range c.Definitions {
 		if written[strings.ToLower(d.Name)] {
