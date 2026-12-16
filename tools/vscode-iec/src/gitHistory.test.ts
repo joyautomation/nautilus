@@ -88,6 +88,17 @@ test("an untrusted workspace starts no git, for the log or a file's content", as
   }
 });
 
+test("before the extension says otherwise, git is not allowed", async () => {
+  const s = spy();
+  setGitRunner(s.runner);
+  try {
+    await gitLog("/p/a.fbd");
+    assert.equal(s.calls.length, 0);
+  } finally {
+    setGitRunner(undefined);
+  }
+});
+
 test("trust is asked on every call: granted later, git runs", async () => {
   const s = spy();
   setGitRunner(s.runner);
@@ -108,6 +119,7 @@ test("a trusted workspace's git runs nothing it does not need", async () => {
   const s = spy();
   setGitRunner(s.runner);
   setGitTrust(() => true);
+  process.env.GIT_EXTERNAL_DIFF = "planted";
   try {
     await gitLog("/p/a.fbd");
     await gitShow("/p/a.fbd", "abc123", "old/a.fbd");
@@ -128,6 +140,7 @@ test("a trusted workspace's git runs nothing it does not need", async () => {
     assert.deepEqual(logArgs("a.fbd").slice(-2), ["--", "./a.fbd"]);
     assert.equal(showArgs("x:y").at(-1), "x:y");
   } finally {
+    delete process.env.GIT_EXTERNAL_DIFF;
     setGitRunner(undefined);
     setGitTrust(() => false);
   }

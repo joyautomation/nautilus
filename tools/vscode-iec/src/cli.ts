@@ -282,7 +282,7 @@ export function resolveCliNow(): Resolved {
 
 /** The command to spawn for the nautilus CLI. */
 export function cliCommand(): string {
-  return resolveCliNow().command;
+  return resolveCliNow().spawn;
 }
 
 /** A Flatpak VS Code runs in a sandbox that can't execute host binaries, so
