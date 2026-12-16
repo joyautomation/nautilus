@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/joyautomation/nautilus/lang/ir"
+)
 
 // The exact VAR_IN_OUT copy-back for instances (#1458 slice 3b,
 // lang/ir/inout.go, scanView.WriteGlobalInOut): a block that takes an
@@ -238,12 +242,29 @@ func TestInOutUndescribableStoreTakesThePinWhole(t *testing.T) {
 }
 
 // A plain struct keeps the old rule: the whole pin is the program's, so a
-// member written mid-scan is replaced by the block's copy (design Q7).
+// member another task writes mid-scan is replaced by the block's copy
+// (design Q7). A client's write of it stands (#1936).
 func TestInOutPlainStructKeepsTheOldRule(t *testing.T) {
 	clk := newGateClock()
 	r := newInOutRuntime(t, clk, "R : Reader;", "R(P := Plain);")
-	parkedScan(t, r, clk, func() { write(t, r, "Plain.RunHours", 6.0) })
+	parkedScan(t, r, clk, func() {
+		v, err := r.Tags().ReadGlobal("Plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		i, ok := v.Struct.FieldOf("RunHours")
+		if !ok {
+			t.Fatal("no RunHours")
+		}
+		nv, _ := setAt(v, []int{i}, ir.RealVal(6))
+		_ = r.Tags().WriteGlobal("Plain", nv) // a program's side of the store
+	})
 	wantPath(t, r, "Plain.RunHours", 0.0)
+
+	clk = newGateClock()
+	r = newInOutRuntime(t, clk, "R : Reader;", "R(P := Plain);")
+	parkedScan(t, r, clk, func() { write(t, r, "Plain.RunHours", 6.0) })
+	wantPath(t, r, "Plain.RunHours", 6.0)
 }
 
 // The record is the call's own: a call that assigns, then one that does

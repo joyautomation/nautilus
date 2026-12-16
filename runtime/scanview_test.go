@@ -21,7 +21,7 @@ func TestScanViewSnapshotAndCommit(t *testing.T) {
 	v := newScanView(store)
 	v.snapshot([]string{"A", "B", "Missing"})
 
-	store.SetReal("A", 100) // a write landing after the snapshot
+	_ = store.WriteGlobal("A", ir.RealVal(100)) // another program's write, after the snapshot
 	if a, _ := v.ReadGlobal("A"); a.F != 1 {
 		t.Errorf("view A = %v, want the snapshot's 1", a.F)
 	}
@@ -45,6 +45,15 @@ func TestScanViewSnapshotAndCommit(t *testing.T) {
 	}
 	if len(v.dirty) != 0 {
 		t.Error("dirty set not cleared by commit")
+	}
+
+	// The same from outside the programs: the write stands (#1936).
+	v.snapshot([]string{"A"})
+	store.SetReal("A", 100)
+	_ = v.WriteGlobal("A", ir.RealVal(6))
+	v.commit()
+	if store.Real("A") != 100 {
+		t.Errorf("A after a mid-scan SetReal and the commit = %v, want the 100 set", store.Real("A"))
 	}
 }
 

@@ -78,6 +78,25 @@ func parkedScan(t *testing.T, r *Runtime, clk *gateClock, during func()) {
 	<-done
 }
 
+// otherTask is a second task running body; ext is its VAR_EXTERNAL section,
+// without END_VAR.
+func otherTask(ext, body string) Task {
+	return Task{Name: "other", Scan: time.Hour, Libraries: []string{mergeLib},
+		Program: "PROGRAM Other\n" + ext + " END_VAR\n" + body + "\nEND_PROGRAM"}
+}
+
+const mergeExt = "VAR_EXTERNAL S : Rec; T : Rec; Tbl : ARRAY[1..4] OF DINT;"
+
+// byTask lands the second task's commit: a mid-scan write by a program, not
+// by a client, so it merges with the parked scan's at member and bit level
+// and the parked scan, which commits last, wins what both assign.
+func byTask(t *testing.T, r *Runtime) {
+	t.Helper()
+	if err := r.ScanTask("other"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func write(t *testing.T, r *Runtime, path string, v any) {
 	t.Helper()
 	if errs := r.Tags().Write([]WriteOp{{Path: path, Value: v}}); errs[0] != nil {
@@ -111,35 +130,46 @@ func TestExternalMemberWriteSurvivesProgramMemberWrite(t *testing.T) {
 	wantPath(t, r, "S.B", int64(7))
 }
 
-// The same member from both sides in one scan: the program's assignment
-// is the last write and wins, as it does for a scalar tag — even when it
-// assigns the value the member already had. A merge decides by what the
-// program ASSIGNED, not by what changed.
-func TestProgramAssignmentWinsTheSameMember(t *testing.T) {
-	clk := newGateClock()
-	r2, err := New(Options{
-		Program: "PROGRAM Main\nVAR_EXTERNAL S : Rec; Plain : DINT; END_VAR\n" +
-			"VAR wall : LOCAL_TIME; END_VAR\nwall();\nS.A := 5;\nPlain := 5;\nEND_PROGRAM",
-		Libraries: []string{mergeLib},
-		Driver:    nio.NewMemory(),
-		Tags: []TagDef{
-			Typed("S", RoleState, "Rec"),
-			Typed("Plain", RoleState, "DINT"),
-		},
-		Clock: clk,
-	})
-	if err != nil {
-		t.Fatal(err)
+// The same member from both sides in one scan. Two tasks: the one that
+// commits last wins, as for a scalar tag, even when it assigns the value the
+// member already had (a merge decides by what the program ASSIGNED, not by
+// what changed). A client: its write stands, as if made just after the scan
+// (#1936).
+func TestTheSameMemberFromBothSides(t *testing.T) {
+	const ext = "VAR_EXTERNAL S : Rec; Plain : DINT;"
+	for _, client := range []bool{false, true} {
+		clk := newGateClock()
+		r, err := New(Options{
+			Program: "PROGRAM Main\n" + ext + " END_VAR\n" +
+				"VAR wall : LOCAL_TIME; END_VAR\nwall();\nS.A := 5;\nPlain := 5;\nEND_PROGRAM",
+			Libraries: []string{mergeLib},
+			Driver:    nio.NewMemory(),
+			Tags: []TagDef{
+				Typed("S", RoleState, "Rec"),
+				Typed("Plain", RoleState, "DINT"),
+			},
+			Tasks: []Task{otherTask(ext, "S.A := 100;\nPlain := 100;\nS.B := 9;")},
+			Clock: clk,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Scan() // S.A and Plain are 5 already
+		want := int64(5)
+		parkedScan(t, r, clk, func() {
+			if client {
+				want = 100
+				write(t, r, "S.A", 100)
+				write(t, r, "Plain", 100)
+				write(t, r, "S.B", 9)
+			} else {
+				byTask(t, r)
+			}
+		})
+		wantPath(t, r, "Plain", want)
+		wantPath(t, r, "S.A", want)
+		wantPath(t, r, "S.B", int64(9)) // a member the program left alone
 	}
-	r2.Scan() // S.A and Plain are 5 already
-	parkedScan(t, r2, clk, func() {
-		write(t, r2, "S.A", 100)
-		write(t, r2, "Plain", 100)
-		write(t, r2, "S.B", 9)
-	})
-	wantPath(t, r2, "Plain", int64(5)) // the scalar rule, unchanged
-	wantPath(t, r2, "S.A", int64(5))   // the same rule for a member
-	wantPath(t, r2, "S.B", int64(9))   // a member the program left alone
 }
 
 // Nested members, array elements and array-of-struct members merge at the
@@ -165,8 +195,9 @@ func TestMemberMergeNestedAndArrays(t *testing.T) {
 }
 
 // Assigning a whole member assigns everything beneath it, and assigning
-// the whole tag assigns every member: an external write under it is the
-// program's to overwrite, in either order with a member write.
+// the whole tag assigns every member: another task's write under it is the
+// program's to overwrite, in either order with a member write. A client's
+// stands (#1936), and only the members it wrote.
 func TestWholeAssignmentOwnsEverythingBeneath(t *testing.T) {
 	for _, body := range []string{
 		"S := T;",
@@ -175,27 +206,35 @@ func TestWholeAssignmentOwnsEverythingBeneath(t *testing.T) {
 	} {
 		t.Run(body, func(t *testing.T) {
 			clk := newGateClock()
-			r := newMergeRuntime(t, clk, body)
+			r := newMergeRuntime(t, clk, body, otherTask(mergeExt, "S.B := 50;\nS.In.Y := 51;"))
 			write(t, r, "T.B", 2)
 			write(t, r, "T.In.Y", 3)
+			write(t, r, "T.In.X", 4)
+			parkedScan(t, r, clk, func() { byTask(t, r) })
+			wantPath(t, r, "S.B", int64(2))
+			wantPath(t, r, "S.In.Y", int64(3))
+
+			clk = newGateClock()
+			r = newMergeRuntime(t, clk, body)
+			write(t, r, "T.B", 2)
+			write(t, r, "T.In.Y", 3)
+			write(t, r, "T.In.X", 4)
 			parkedScan(t, r, clk, func() {
 				write(t, r, "S.B", 50)
 				write(t, r, "S.In.Y", 51)
 			})
-			wantPath(t, r, "S.B", int64(2))
-			wantPath(t, r, "S.In.Y", int64(3))
+			wantPath(t, r, "S.B", int64(50))
+			wantPath(t, r, "S.In.Y", int64(51))
+			wantPath(t, r, "S.In.X", int64(4)) // the program's
 		})
 	}
 	t.Run("member struct", func(t *testing.T) {
 		clk := newGateClock()
-		r := newMergeRuntime(t, clk, "S.In := T.In;")
+		r := newMergeRuntime(t, clk, "S.In := T.In;", otherTask(mergeExt, "S.In.Y := 51;\nS.B := 52;"))
 		write(t, r, "T.In.Y", 3)
-		parkedScan(t, r, clk, func() {
-			write(t, r, "S.In.Y", 51) // under the assigned member: the program's
-			write(t, r, "S.B", 52)    // beside it: survives
-		})
-		wantPath(t, r, "S.In.Y", int64(3))
-		wantPath(t, r, "S.B", int64(52))
+		parkedScan(t, r, clk, func() { byTask(t, r) })
+		wantPath(t, r, "S.In.Y", int64(3)) // under the assigned member: the program's
+		wantPath(t, r, "S.B", int64(52))   // beside it: survives
 	})
 }
 
@@ -210,7 +249,9 @@ var bitTagTypes = []struct{ name, typ string }{
 // newBitRuntime is newMergeRuntime with the plain integer tags of
 // bitTagTypes in scope too. src is the main program's body, or, when it
 // starts with PROGRAM, the whole program.
-func newBitRuntime(t *testing.T, clk Clock, src string) *Runtime {
+// other, when given, is the body of a second task, "other", which a test
+// scans while the main one is parked (byTask).
+func newBitRuntime(t *testing.T, clk Clock, src string, other ...string) *Runtime {
 	t.Helper()
 	ext := "VAR_EXTERNAL S : Rec; T : Rec; Tbl : ARRAY[1..4] OF DINT;"
 	tags := []TagDef{
@@ -227,11 +268,16 @@ func newBitRuntime(t *testing.T, clk Clock, src string) *Runtime {
 	} else {
 		src = strings.Replace(src, "VAR_EXTERNAL", ext, 1)
 	}
+	var tasks []Task
+	for _, body := range other {
+		tasks = append(tasks, otherTask(ext, body))
+	}
 	r, err := New(Options{
 		Program:   src,
 		Libraries: []string{mergeLib},
 		Driver:    nio.NewMemory(),
 		Tags:      tags,
+		Tasks:     tasks,
 		Clock:     clk,
 	})
 	if err != nil {
@@ -240,13 +286,16 @@ func newBitRuntime(t *testing.T, clk Clock, src string) *Runtime {
 	return r
 }
 
-// A bit assignment assigns that bit only. An external write that sets a
-// DIFFERENT bit of the same word mid-scan survives — every front door
-// writes the whole word, so it arrives as the word with bit 5 set — on a
-// plain tag of every integer width and family, on a member, a nested
-// member, an array element and a member of an array-of-structs element.
-// A sibling member beside the word survives as before.
-func TestExternalBitWriteSurvivesProgramBitWrite(t *testing.T) {
+// A bit assignment assigns that bit only. Another task's write that sets a
+// DIFFERENT bit of the same word mid-scan survives, on a plain tag of every
+// integer width and family, on a member, a nested member, an array element
+// and a member of an array-of-structs element. A sibling member beside the
+// word survives as before.
+//
+// A client can only send the whole word, so its word stands whole, without
+// the bit the program set in that scan (#1936): what the store holds when
+// the client writes between two scans, until the next scan sets its bit.
+func TestBitWritesFromBothSides(t *testing.T) {
 	targets := []string{"S.Word", "S.In.X", "Tbl[2]", "S.Items[2].Y"}
 	for _, b := range bitTagTypes {
 		targets = append(targets, b.name)
@@ -254,17 +303,25 @@ func TestExternalBitWriteSurvivesProgramBitWrite(t *testing.T) {
 	for _, target := range targets {
 		t.Run(target, func(t *testing.T) {
 			clk := newGateClock()
-			r := newBitRuntime(t, clk, target+".3 := TRUE;")
-			parkedScan(t, r, clk, func() {
-				write(t, r, target, 32) // bit 5, from outside
-				write(t, r, "S.B", 4)
-			})
+			r := newBitRuntime(t, clk, target+".3 := TRUE;", target+".5 := TRUE;\nS.B := 4;")
+			parkedScan(t, r, clk, func() { byTask(t, r) })
 			wantPath(t, r, target, int64(40))
 			wantPath(t, r, "S.B", int64(4))
+
+			clk = newGateClock()
+			r = newBitRuntime(t, clk, target+".3 := TRUE;")
+			parkedScan(t, r, clk, func() {
+				write(t, r, target, 32)
+				write(t, r, "S.B", 4)
+			})
+			wantPath(t, r, target, int64(32))
+			wantPath(t, r, "S.B", int64(4))
+			r.Scan()
+			wantPath(t, r, target, int64(40))
 		})
 	}
 	// The top bit of each bit string, and a partial access (the second
-	// byte), against an external write of bit 0.
+	// byte), against another task's write of bit 0.
 	for _, tc := range []struct {
 		target, body string
 		want         int64
@@ -278,34 +335,32 @@ func TestExternalBitWriteSurvivesProgramBitWrite(t *testing.T) {
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			clk := newGateClock()
-			r := newBitRuntime(t, clk, tc.body)
-			parkedScan(t, r, clk, func() { write(t, r, tc.target, 1) })
+			r := newBitRuntime(t, clk, tc.body, tc.target+".0 := TRUE;")
+			parkedScan(t, r, clk, func() { byTask(t, r) })
 			wantPath(t, r, tc.target, tc.want)
 		})
 	}
 }
 
-// The same bit from both sides in one scan: the program's assignment wins,
-// as it does for a member and a scalar tag — even when it assigns the value
-// the bit already had. Bits it did not assign are the writer's.
-func TestProgramAssignmentWinsTheSameBit(t *testing.T) {
+// The same bit from two tasks in one scan: the last commit wins, as it does
+// for a member and a scalar tag — even when it assigns the value the bit
+// already had. Bits it did not assign are the other task's.
+func TestTheSameBitFromTwoTasks(t *testing.T) {
 	for _, target := range []string{"D32", "S.Word", "Tbl[1]"} {
 		t.Run(target, func(t *testing.T) {
 			clk := newGateClock()
-			r := newBitRuntime(t, clk, target+".3 := TRUE;\n"+target+".4 := FALSE;")
+			// The other task clears bit 3 and sets bit 4 (both the main
+			// program's), and sets bit 5 (not the main program's).
+			r := newBitRuntime(t, clk, target+".3 := TRUE;\n"+target+".4 := FALSE;", target+" := 48;")
 			r.Scan() // bit 3 is set, bit 4 clear already
 			wantPath(t, r, target, int64(8))
-			parkedScan(t, r, clk, func() {
-				// Clears bit 3 and sets bit 4 (both the program's), and sets
-				// bit 5 (not the program's).
-				write(t, r, target, 16|32)
-			})
+			parkedScan(t, r, clk, func() { byTask(t, r) })
 			wantPath(t, r, target, int64(8|32))
 		})
 	}
 }
 
-// Assigning the word itself assigns every bit: an external write of
+// Assigning the word itself assigns every bit: another task's write of
 // another bit mid-scan is the program's to overwrite, in either order with
 // a bit write, for a plain tag and a member.
 func TestWholeWordAssignmentOwnsEveryBit(t *testing.T) {
@@ -323,8 +378,8 @@ func TestWholeWordAssignmentOwnsEveryBit(t *testing.T) {
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			clk := newGateClock()
-			r := newBitRuntime(t, clk, tc.body)
-			parkedScan(t, r, clk, func() { write(t, r, tc.target, 32) })
+			r := newBitRuntime(t, clk, tc.body, tc.target+".5 := TRUE;")
+			parkedScan(t, r, clk, func() { byTask(t, r) })
 			wantPath(t, r, tc.target, tc.want)
 		})
 	}
@@ -332,7 +387,7 @@ func TestWholeWordAssignmentOwnsEveryBit(t *testing.T) {
 
 // Ladder coils on bits go through the same path: an output coil, a set
 // coil and a reset coil each own their bit only, on a plain tag and on a
-// member, and the writer's bit beside them survives.
+// member, and another task's bit beside them survives.
 func TestLadderBitCoilsMergeByBit(t *testing.T) {
 	clk := newGateClock()
 	r := newBitRuntime(t, clk, `PROGRAM Main
@@ -349,13 +404,10 @@ LD
   RUNG member
     S.Flags[0] ( S.Word.3 )
 END_LD
-END_PROGRAM`)
+END_PROGRAM`, "D32.5 := TRUE;\nS.Word.5 := TRUE;")
 	write(t, r, "D32", 64) // bit 6 set, for the reset coil to clear
 	write(t, r, "S.Flags[0]", true)
-	parkedScan(t, r, clk, func() {
-		write(t, r, "D32", 64|32) // bit 5 from outside
-		write(t, r, "S.Word", 32)
-	})
+	parkedScan(t, r, clk, func() { byTask(t, r) })
 	wantPath(t, r, "D32", int64(8|16|32))
 	wantPath(t, r, "S.Word", int64(8|32))
 	if n := r.Stats().LogicErrors; n != 0 {
@@ -363,17 +415,17 @@ END_PROGRAM`)
 	}
 }
 
-// The sign bit of a signed word against an outside write to another bit of
+// The sign bit of a signed word against another task's write to another bit of
 // it in the same scan (#611): the result is in the type's range and has
 // both bits. The program's sign carries the bits above it (the VM holds a
 // word sign-extended), so they are the program's too: without that, the
 // writer's -1 with the program's I16.15 := FALSE committed -32769, and the
 // writer's 1 with SI8.7 := TRUE committed 129. A plain word and a member
 // word (S.Word is a DINT), set and cleared, and in ladder.
-func TestSignBitMergesWithAnOutsideBit(t *testing.T) {
+func TestSignBitMergesWithAnotherTasksBit(t *testing.T) {
 	for _, tc := range []struct {
 		target, body string
-		outside      int64 // written mid-scan; the word starts at 0
+		other        int64 // written mid-scan; the word starts at 0
 		want         int64
 	}{
 		{"SI8", "SI8.7 := TRUE;", 1, -127},
@@ -395,8 +447,8 @@ func TestSignBitMergesWithAnOutsideBit(t *testing.T) {
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			clk := newGateClock()
-			r := newBitRuntime(t, clk, tc.body)
-			parkedScan(t, r, clk, func() { write(t, r, tc.target, tc.outside) })
+			r := newBitRuntime(t, clk, tc.body, fmt.Sprintf("%s := %d;", tc.target, tc.other))
+			parkedScan(t, r, clk, func() { byTask(t, r) })
 			wantPath(t, r, tc.target, tc.want)
 		})
 	}
@@ -416,15 +468,10 @@ LD
   RUNG member
     S.Flags[0] ( S.Word.%X31 )
 END_LD
-END_PROGRAM`)
+END_PROGRAM`, "I16 := 1;\nSI8 := 2;\nDI32 := -2;\nS.Word := 4;") // DI32: bit 0 cleared
 		write(t, r, "S.Flags[0]", true)
 		write(t, r, "DI32", -1) // the reset coil clears its sign
-		parkedScan(t, r, clk, func() {
-			write(t, r, "I16", 1)
-			write(t, r, "SI8", 2)
-			write(t, r, "DI32", -2) // bit 0 cleared from outside
-			write(t, r, "S.Word", 4)
-		})
+		parkedScan(t, r, clk, func() { byTask(t, r) })
 		wantPath(t, r, "I16", int64(-32767))
 		wantPath(t, r, "SI8", int64(-126))
 		wantPath(t, r, "DI32", int64(2147483646))
