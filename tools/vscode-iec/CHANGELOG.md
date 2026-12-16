@@ -8,9 +8,19 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 ## [0.21.4] - 2026-12-16
 
 Works with naut v0.23.x (the current release). A security update; updating is
-recommended. The entries below that say "needs a naut newer than 0.23" or name
-the next naut release belong to a naut release that is not out yet: with
-naut v0.23 they do nothing, and nothing breaks.
+recommended. Entries below that say "needs a naut newer than 0.23" or name the
+next naut release belong to a naut release that is not out yet.
+
+With naut v0.23:
+
+- **Download Project to Logix Controller from the editor is refused.** It needs
+  the download plan, which only a newer naut has; 0.21.3 could do it. The
+  message names the way that works today: `naut logix deploy --download`
+  (add `--program-mode` if the controller is not in Program already, and
+  `--yes`). Online edits, Rollback and live values work as before.
+- The Logix tree (the outline of an L5X's programs, routines and Add-On
+  Instructions) and **nautilus: Report a Problem…** need a newer naut too;
+  neither existed in 0.21.3. Everything else here works as in 0.21.3.
 
 ### Security
 

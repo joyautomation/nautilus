@@ -177,8 +177,9 @@ export class LogixDeploy implements vscode.Disposable {
     if (!info) return;
     if (!info.canDownload || !info.canPlan) {
       void notifyError(
-        `nautilus: the server at ${runtimeUrl()} does not take downloads from the editor (no download, or a \`naut logix serve\` ` +
-          "older than this extension, without the plan and typed confirm) — update naut, or run `naut logix deploy --download`"
+        "nautilus: run `naut logix deploy --download` instead. The server at " + runtimeUrl() +
+          " does not take downloads from the editor: it has no download, or its `naut logix serve` is older than this extension " +
+          "(without the plan and typed confirm). Updating naut brings the editor's download back."
       );
       return;
     }
