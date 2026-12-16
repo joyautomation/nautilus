@@ -160,6 +160,9 @@ func (lw *lowered) resolveAOI(name string, line int) (*aoiDef, bool) {
 		a, ok = lw.aoiFromST(name, src, line)
 	}
 	if !ok {
+		if lw.inAOI {
+			lw.diag(ruleFunctionBlock, line, "", "block %s is built on block %s, which cannot be written for the reason given", lw.opts.Program, name)
+		}
 		return nil, false
 	}
 	if pf, has := lw.aoiPragma(src, name); has {
@@ -250,6 +253,14 @@ func (lw *lowered) child(name string, vars []ld.VarDecl) *lowered {
 		c.vars[strings.ToLower(v.Name)] = v
 	}
 	return c
+}
+
+// takeBlocksOf gives lw what the lowering of a block's body found: its
+// diagnostics, and the blocks the body is built on. resolveAOI lists the
+// block itself after this, so each block comes after the ones it uses.
+func (lw *lowered) takeBlocksOf(c *lowered) {
+	lw.diags = append(lw.diags, c.diags...)
+	lw.aoiOrder = append(lw.aoiOrder, c.aoiOrder...)
 }
 
 // aoiParams declares a block's interface from its VarDecls, returning the
@@ -466,7 +477,7 @@ func (lw *lowered) aoiFromLadder(name, src string, line int) (*aoiDef, bool) {
 	}
 	c.checkPreOfBound()
 	c.dropUnusedClocks()
-	lw.diags = append(lw.diags, c.diags...)
+	lw.takeBlocksOf(c)
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
@@ -530,7 +541,7 @@ func (lw *lowered) aoiFromST(name, src string, line int) (*aoiDef, bool) {
 		stmts = stmts[1:] // the importer's `ENO := TRUE;`
 	}
 	w.block(stmts, 0)
-	lw.diags = append(lw.diags, c.diags...)
+	lw.takeBlocksOf(c)
 	if !ok || len(c.diags) > 0 {
 		return nil, false
 	}
