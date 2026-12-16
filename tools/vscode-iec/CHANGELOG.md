@@ -5,6 +5,23 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-16
+
+Works with naut v0.23.x (the current release). A security update; updating is
+recommended. Entries below that say "needs a naut newer than 0.23" or name the
+next naut release belong to a naut release that is not out yet.
+
+With naut v0.23:
+
+- **Download Project to Logix Controller from the editor is refused.** It needs
+  the download plan, which only a newer naut has; 0.21.3 could do it. The
+  message names the way that works today: `naut logix deploy --download`
+  (add `--program-mode` if the controller is not in Program already, and
+  `--yes`). Online edits, Rollback and live values work as before.
+- The Logix tree (the outline of an L5X's programs, routines and Add-On
+  Instructions) and **nautilus: Report a Problem…** need a newer naut too;
+  neither existed in 0.21.3. Everything else here works as in 0.21.3.
+
 ### Security
 
 - A folder's name is no longer part of the command line the extension types
@@ -64,20 +81,20 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
   `nautilus.yaml`, as a download confirmed by flags does (#1795).
   Without it, the plan says the download would be refused before you type
   the name, and both are refused with nothing sent; the message names the
-  setting. The naut server decides this, from v0.24: the extension itself
-  did not change.
+  setting. The naut server decides this, from its next release (not out yet; a
+  naut v0.23 does not enforce it): the extension itself did not change.
 - **Breaking:** an online edit of a Logix controller from the editor
   needs `target.logix.writes: allowed` in the project's `nautilus.yaml`.
   Without it the edit is refused with nothing sent, and the message names
-  the setting. The naut server decides this, from v0.24: the extension
-  itself did not change.
+  the setting. The naut server decides this, from its next release (not out yet; a
+  naut v0.23 does not enforce it): the extension itself did not change.
 - **Breaking:** setting a value on a Logix controller (live values, the
   Live Values panel, a mimic) needs the same `target.logix.writes:
   allowed`, and `naut logix serve` started with `--project` (#1894).
   Without them the set-value is refused with nothing sent, and the
   message says why; a serve without `--project` shows values but sets
-  none. The naut server decides this, from v0.24: the extension itself
-  did not change.
+  none. The naut server decides this, from its next release (not out yet; a
+  naut v0.23 does not enforce it): the extension itself did not change.
 
 ### Fixed
 
