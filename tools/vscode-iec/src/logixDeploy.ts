@@ -13,7 +13,7 @@
 import * as path from "node:path";
 import { errorAwareChannel } from "./errorPopup";
 import * as vscode from "vscode";
-import { cliTerminalLine, terminalLine } from "./cli";
+import { runCliInTerminal } from "./cli";
 import { notifyError, notifyInfo, notifyWarning } from "./testHooks";
 import { OnlineEdit } from "./onlineEdit";
 import { projectDirFor } from "./projectFiles";
@@ -329,11 +329,7 @@ export class LogixDeploy implements vscode.Disposable {
   /** Run a naut verb in a VS Code terminal, which still never leaves the
    * editor. */
   private runInTerminal(name: string, args: string[], cwd: string): void {
-    const line = cliTerminalLine(args);
-    if (!line) return;
-    const term = vscode.window.createTerminal({ name, cwd });
-    term.show();
-    term.sendText(line);
+    runCliInTerminal({ name, cwd, args });
   }
 
   dispose(): void {

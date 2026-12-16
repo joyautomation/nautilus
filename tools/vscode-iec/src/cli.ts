@@ -298,11 +298,29 @@ export function cliTerminalLine(args: string[]): string | undefined {
     void showError(cliMissingMessage(r.command));
     return undefined;
   }
-  if (!path.isAbsolute(r.spawn) && !path.win32.isAbsolute(r.spawn)) {
+  if (!path.isAbsolute(r.spawn)) {
     void showError(`nautilus: nautilus.cliPath is "${r.spawn}", a relative path; the terminal starts in the project's folder, so set it to a full path.`);
     return undefined;
   }
   return terminalLine(r.spawn, args);
+}
+
+/** Run the naut CLI with `args` in a new integrated terminal that starts in
+ * `cwd`. Starting it needs a trusted workspace (the verbs act on that
+ * folder's manifest). Nothing starts, and a message says why, when the
+ * workspace is not trusted or the line cannot be written safely; true when
+ * the terminal was opened. */
+export function runCliInTerminal(o: { name: string; cwd: string; args: string[]; preserveFocus?: boolean }): boolean {
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showWarningMessage(`nautilus: starting \`naut ${o.args.slice(0, 2).join(" ")}\` from the editor needs a trusted workspace — trust it first.`);
+    return false;
+  }
+  const line = cliTerminalLine(o.args);
+  if (!line) return false;
+  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd });
+  term.show(o.preserveFocus);
+  term.sendText(line);
+  return true;
 }
 
 /** The line to type into an integrated terminal to run `cmd args` (cmd a
@@ -315,7 +333,7 @@ export function terminalLine(cmd: string, args: string[]): string | undefined {
   if (line === undefined) {
     void showError(
       `nautilus: can't start ${path.basename(cmd)} in the terminal: its path can't be written safely for this terminal's shell (${vscode.env.shell || "unknown"}). ` +
-        "Use PowerShell, cmd or bash as the terminal's shell, or a path without quotes and % in nautilus.cliPath."
+        "Use PowerShell, cmd or bash as the terminal's shell, or a nautilus.cliPath without quotes and %."
     );
   }
   return line;

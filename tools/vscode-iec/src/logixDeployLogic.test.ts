@@ -160,7 +160,9 @@ test("shellKind names the shell a terminal runs", () => {
   assert.equal(shellKind("/usr/bin/zsh", false), "posix");
   assert.equal(shellKind("", false), "posix");
   assert.equal(shellKind("", true), "unknown");
-  assert.equal(shellKind("/usr/bin/fish", false), "unknown");
+  assert.equal(shellKind("/usr/bin/fish", false), "fishlike");
+  assert.equal(shellKind("/usr/bin/tcsh", false), "fishlike");
+  assert.equal(shellKind("/usr/bin/nu", false), "unknown");
 });
 
 test("shellLine quotes for the shell in use", () => {
@@ -171,6 +173,16 @@ test("shellLine quotes for the shell in use", () => {
   assert.equal(shellLine("C:\\Program Files\\naut.exe", ["run", "."], "cmd"), '"C:\\Program Files\\naut.exe" run .');
   assert.equal(shellLine("C:\\naut.exe", ["run"], "unknown"), undefined, "a backslash is not plain for a shell not known");
   assert.equal(shellLine("naut", ["run"], "unknown"), "naut run");
+  // cmd and PowerShell leave bare only letters, digits and . : \\ -
+  assert.equal(shellLine("C:\\dev,tools\\naut.exe", ["--listen", "127.0.0.1:8080"], "cmd"), '"C:\\dev,tools\\naut.exe" --listen 127.0.0.1:8080');
+  assert.equal(shellLine("C:/tools/naut.exe", ["a=b"], "powershell"), "& 'C:/tools/naut.exe' 'a=b'");
+  assert.equal(shellLine("naut", ["a\u2018b\u2019c\u201ad\u201be'f"], "powershell"), "naut 'a\u2018\u2018b\u2019\u2019c\u201a\u201ad\u201b\u201be''f'");
+  // fish and tcsh: a plain word with spaces goes in single quotes, nothing else
+  assert.equal(shellLine("/Users/a/Library/Application Support/naut", ["run"], "fishlike"), "'/Users/a/Library/Application Support/naut' run");
+  assert.equal(shellLine("/o/it's", [], "fishlike"), undefined);
+  assert.equal(shellLine("/o/a b", [], "unknown"), undefined);
+  assert.equal(shellLine("naut", [""], "unknown"), undefined);
+  assert.equal(shellLine("naut", [""], "posix"), "naut ''");
 });
 
 // What a folder or path may hold: every one of these must reach the program
@@ -189,7 +201,7 @@ const AWKWARD = [
   "100%",
   "(paren)",
   "a\\b",
-  "\u2018curly\u2019",
+  "\u2018curly\u2019 \u201alow\u201b",
   "",
 ];
 
@@ -230,7 +242,9 @@ test("shellLine: cmd takes a plain quoted path and refuses what it would expand"
 });
 
 test("shellLine: a control character is refused for every shell", () => {
-  for (const kind of ["posix", "powershell", "cmd", "unknown"] as const) assert.equal(shellLine("naut", ["a\nb"], kind), undefined, kind);
+  for (const kind of ["posix", "powershell", "cmd", "fishlike", "unknown"] as const) {
+    for (const c of ["\n", "\r", "\t", "\x00", "\x1f", "\x7f", "\u2028", "\u2029", "\u0085"]) assert.equal(shellLine("naut", ["a" + c + "b"], kind), undefined, `${kind} ${JSON.stringify(c)}`);
+  }
 });
 
 /** A stream the test feeds by hand: read() waits for the next push. */

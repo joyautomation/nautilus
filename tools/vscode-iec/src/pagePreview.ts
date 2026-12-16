@@ -17,7 +17,7 @@ import { showError } from "./errorPopup";
 import * as fs from "fs";
 import * as net from "net";
 import * as path from "path";
-import { cliTerminalLine, terminalLine } from "./cli";
+import { runCliInTerminal, terminalLine } from "./cli";
 import {
   svelteKitRootFor,
   routeForFile,
@@ -173,11 +173,7 @@ async function offerController(root: string): Promise<void> {
     ...(project ? [RUN] : [])
   );
   if (pick === RUN && project) {
-    const line = cliTerminalLine(["run", "."]);
-    if (!line) return;
-    const term = vscode.window.createTerminal({ name: `naut run: ${path.basename(project)}`, cwd: project });
-    term.show(true);
-    term.sendText(line);
+    runCliInTerminal({ name: `naut run: ${path.basename(project)}`, cwd: project, args: ["run", "."], preserveFocus: true });
   }
 }
 

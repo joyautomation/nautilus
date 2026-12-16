@@ -336,7 +336,7 @@ export function serveCliArgs(runtimeUrl: string): string[] {
 }
 
 /** The kinds of shell a terminal line can be written for. */
-export type ShellKind = "posix" | "powershell" | "cmd" | "unknown";
+export type ShellKind = "posix" | "powershell" | "cmd" | "fishlike" | "unknown";
 
 /** Which kind of shell the integrated terminal runs (vscode.env.shell). An
  * empty or unrecognised one is "posix" off Windows and "unknown" on it. */
@@ -345,6 +345,9 @@ export function shellKind(shellPath: string, windows: boolean): ShellKind {
   if (base === "pwsh" || base === "powershell") return "powershell";
   if (base === "cmd") return "cmd";
   if (["bash", "zsh", "sh", "dash", "ksh", "ash"].includes(base)) return "posix";
+  // Single quotes hold a plain word with spaces there, as in a POSIX shell;
+  // their other rules differ, so nothing but that is written for them.
+  if (base === "fish" || base === "tcsh" || base === "csh") return "fishlike";
   return windows || base !== "" ? "unknown" : "posix";
 }
 
@@ -355,9 +358,9 @@ export function shellKind(shellPath: string, windows: boolean): ShellKind {
  * % in cmd, any control character, any non-plain word for a shell not
  * known): the caller says so and starts nothing. */
 export function shellLine(cmd: string, args: string[], kind: ShellKind): string | undefined {
-  const plain = kind === "posix" ? /^[\w@+=:,./-]+$/ : kind === "unknown" ? /^[\w@+=:,./-]+$/ : /^[\w@+=:,./\\-]+$/;
+  const plain = kind === "cmd" || kind === "powershell" ? /^[\w.:\\-]+$/ : /^[\w@+=:,./-]+$/;
   const q = (a: string): string | undefined => {
-    if (a === "") return kind === "cmd" ? '""' : kind === "unknown" ? undefined : "''";
+    if (a === "") return kind === "cmd" ? '""' : kind === "unknown" || kind === "fishlike" ? undefined : "''";
     if (plain.test(a)) return a;
     if (/[\x00-\x1f\x7f\u2028\u2029\u0085]/.test(a)) return undefined;
     switch (kind) {
@@ -367,6 +370,8 @@ export function shellLine(cmd: string, args: string[], kind: ShellKind): string 
         // ' and its typographic twins all open or close a PowerShell string
         // and are doubled to stay text.
         return `'${a.replace(/(['\u2018\u2019\u201a\u201b])/g, "$1$1")}'`;
+      case "fishlike":
+        return /^[\w@+=:,./ -]+$/.test(a) ? `'${a}'` : undefined;
       case "cmd":
         return /["%!]/.test(a) ? undefined : `"${a}"`;
       default:

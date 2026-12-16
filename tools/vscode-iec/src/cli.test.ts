@@ -26,6 +26,7 @@ const ui = {
   progress: 0,
   onProgress: (): Promise<unknown> => Promise.reject(new Error("cancelled")),
   cliPath: "",
+  terminals: [] as { opts: { name: string; cwd?: string }; shown: unknown; sent: string[] }[],
 };
 
 function splitArgs(args: unknown[]): { opts?: { modal?: boolean; detail?: string }; items: string[] } {
@@ -53,6 +54,18 @@ const vscodeStub = {
       ui.progress++;
       return ui.onProgress();
     },
+    createTerminal: (o: { name: string; cwd?: string }) => {
+      const t = { opts: o, shown: undefined as unknown, sent: [] as string[] };
+      ui.terminals.push(t);
+      return {
+        show: (preserve?: boolean) => {
+          t.shown = preserve ?? false;
+        },
+        sendText: (line: string) => {
+          t.sent.push(line);
+        },
+      };
+    },
     createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined }),
   },
   commands: {
@@ -62,9 +75,10 @@ const vscodeStub = {
     },
   },
   workspace: {
+    isTrusted: true,
     getConfiguration: () => ({ get: () => ui.cliPath, update: () => Promise.resolve() }),
   },
-  env: { openExternal: () => Promise.resolve(true), clipboard: { writeText: () => Promise.resolve() } },
+  env: { shell: "/bin/bash", openExternal: () => Promise.resolve(true), clipboard: { writeText: () => Promise.resolve() } },
   Uri: { parse: (s: string) => s },
   ProgressLocation: { Notification: 15 },
   ConfigurationTarget: { Global: 1 },
@@ -155,6 +169,9 @@ beforeEach(() => {
   ui.progress = 0;
   ui.onProgress = () => Promise.reject(new Error("cancelled"));
   ui.cliPath = "";
+  ui.terminals = [];
+  vscodeStub.workspace.isTrusted = true;
+  vscodeStub.env.shell = "/bin/bash";
 });
 
 // ── HIGH 1: the managed copy reached through ~/.local/bin is still ours ────
@@ -370,4 +387,76 @@ test("cliCommand() for a naut that was not found is a full path, never the bare 
     process.env.HOME = saved.HOME;
     process.env.PATH = saved.PATH;
   }
+});
+
+// ── a naut verb in a terminal: where it starts and what is typed ───────────
+
+const unixOnlyTerm = unixOnly;
+
+function termCase(cliPath: string, fn: () => void): void {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "term-"));
+  const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
+  process.env.HOME = home;
+  process.env.PATH = home;
+  ui.cliPath = cliPath;
+  try {
+    fn();
+  } finally {
+    process.env.HOME = saved.HOME;
+    process.env.PATH = saved.PATH;
+  }
+}
+
+test("a naut verb opens a terminal in the given folder and types the checked line", unixOnlyTerm, () => {
+  termCase("/opt/my tools/naut", () => {
+    const ok = cli.runCliInTerminal({ name: "naut logix serve", cwd: "/w/some folder", args: ["logix", "serve", "--project", "."], preserveFocus: true });
+    assert.equal(ok, true);
+    assert.equal(ui.terminals.length, 1);
+    assert.deepEqual(ui.terminals[0].opts, { name: "naut logix serve", cwd: "/w/some folder" });
+    assert.equal(ui.terminals[0].shown, true);
+    assert.deepEqual(ui.terminals[0].sent, ["'/opt/my tools/naut' logix serve --project ."]);
+  });
+});
+
+test("no terminal for a naut that was not found, a relative path, or a path the shell cannot take", unixOnlyTerm, () => {
+  termCase("naut-absent-" + process.pid, () => {
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false);
+  });
+  for (const rel of ["bin/naut", "./naut", "C:/tools/naut.exe"]) {
+    termCase(rel, () => {
+      assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false, rel);
+    });
+  }
+  vscodeStub.env.shell = "/usr/bin/nu";
+  termCase("/opt/my tools/naut", () => {
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), false);
+  });
+  assert.equal(ui.terminals.length, 0, "nothing was opened");
+  assert.ok(ui.warn.length >= 5, "each said why");
+});
+
+test("the shell in use picks the quoting of the naut path", unixOnlyTerm, () => {
+  const cases: [string, string][] = [
+    ["/bin/bash", "'/opt/a b/naut' run ."],
+    ["/usr/bin/fish", "'/opt/a b/naut' run ."],
+  ];
+  for (const [shell, want] of cases) {
+    vscodeStub.env.shell = shell;
+    termCase("/opt/a b/naut", () => {
+      assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }), true);
+    });
+    assert.equal(ui.terminals.at(-1)!.sent[0], want, shell);
+  }
+  vscodeStub.env.shell = "powershell.exe";
+  termCase("/opt/a b/naut", () => cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["run", "."] }));
+  assert.equal(ui.terminals.at(-1)!.sent[0], "& '/opt/a b/naut' run .");
+});
+
+test("starting a naut verb in an untrusted workspace opens nothing and says so", unixOnlyTerm, () => {
+  vscodeStub.workspace.isTrusted = false;
+  termCase("/opt/naut", () => {
+    assert.equal(cli.runCliInTerminal({ name: "n", cwd: "/w", args: ["logix", "serve"] }), false);
+  });
+  assert.equal(ui.terminals.length, 0);
+  assert.match(ui.warn[0], /trusted workspace/);
 });
