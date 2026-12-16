@@ -297,7 +297,7 @@ func (g *Git) status(untracked bool, pathspec string, seen map[string]bool) (str
 		if _, err := os.Lstat(filepath.Join(sub, ".git")); err != nil {
 			continue // not checked out
 		}
-		s, err := Open(sub, slices.DeleteFunc(slices.Clone(g.env), repoVar))
+		s, err := Open(sub, g.env)
 		if err != nil {
 			return "", fmt.Errorf("submodule %s: %w", path, err)
 		}

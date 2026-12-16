@@ -178,3 +178,24 @@ claims:
     partial: true
     note: >-
       Only the topology refusal is asserted; a tag or driver change in the old commit being ignored is not.
+  - id: PH-017
+    claim: >-
+      Reading a project's history runs no command the project's own
+      repository configuration names: no monitor, hook, content filter,
+      text converter, signature check or transport command.
+    source: "#what-git-runs"
+    tests:
+      - go ./internal/vcs TestHistoryRunsNothingTheRepositoryNames
+      - go ./internal/vcs TestHistoryOfABareLayoutRunsNothing
+      - go ./internal/vcs TestLFSExtensionsTurnTheFilterOff
+      - go ./internal/vcs TestPartialCloneFetches
+      - go ./internal/vcs TestGitRunsOnlyHere
+      - go ./cmd/naut TestOtherGitCallsRunNothingTheRepositoryNames
+  - id: PH-018
+    claim: >-
+      The user's global git configuration applies as always: identity,
+      safe.directory, the signing program and content filters.
+    source: "#what-git-runs"
+    tests:
+      - go ./internal/vcs TestUsersOwnConfigurationStays
+      - go ./cmd/naut TestConfigCommitSignsWithTheUsersProgram
