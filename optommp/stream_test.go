@@ -257,8 +257,11 @@ func TestDriverRewritesOutputsAfterAStall(t *testing.T) {
 			}
 			drv := start(t, dev, m)
 			eventually(t, "first scan", func() bool { return drv.Health().Reads > 0 })
+			before := drv.Health().Writes
 			drv.WriteOutputs(nio.Values{"EPIC_M1_DO07": false, "EPIC_M1_DO05": true})
 			eventually(t, "DO05 on", func() bool { return dev.U32(addrDigitalPacked+digitalModuleStride)&(1<<5) != 0 })
+			// The unit has the write before the driver counts it.
+			eventually(t, "the write counted", func() bool { return drv.Health().Writes > before })
 
 			// Fed on time, nothing is rewritten.
 			writes := drv.Health().Writes
