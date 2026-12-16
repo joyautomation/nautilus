@@ -123,6 +123,23 @@ func startTimeout() (time.Duration, error) {
 	return d, nil
 }
 
+// browserArgs is the headless browser's command line. The render runs without
+// a GPU (--disable-gpu), so a 3D screen's WebGL context comes from SwiftShader,
+// the software renderer. Chrome 159 no longer falls back to it on its own:
+// without --enable-unsafe-swiftshader every page that makes a THREE.WebGLRenderer
+// throws "Error creating WebGL context" (CI's runner image moved from Chrome
+// 158 to 159 on 2026-12-14 and every 3D example failed on it). The flag is
+// harmless to an older Chrome, which ignores what it does not know.
+func browserArgs(profile string) []string {
+	return []string{
+		"--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+		"--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+		"--disable-gpu", "--enable-unsafe-swiftshader", "--disable-extensions", "--disable-sync", "--hide-scrollbars",
+		"--mute-audio", "--disable-background-networking", "--password-store=basic",
+		"--use-mock-keychain", "about:blank",
+	}
+}
+
 func launch(ctx context.Context, path string) (*browser, error) {
 	wait, err := startTimeout()
 	if err != nil {
@@ -132,12 +149,7 @@ func launch(ctx context.Context, path string) (*browser, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(path,
-		"--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
-		"--user-data-dir="+profile, "--no-first-run", "--no-default-browser-check",
-		"--disable-gpu", "--disable-extensions", "--disable-sync", "--hide-scrollbars",
-		"--mute-audio", "--disable-background-networking", "--password-store=basic",
-		"--use-mock-keychain", "about:blank")
+	cmd := exec.Command(path, browserArgs(profile)...)
 	detach(cmd)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
