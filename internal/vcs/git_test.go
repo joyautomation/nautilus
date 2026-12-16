@@ -534,14 +534,20 @@ func TestOverrides(t *testing.T) {
 		}
 	}
 
+	g = open([]string{"global", "filter.u.clean", "x"}, []string{"local", "filter.u.required", "yes"})
+	if !has(g, "status", "filter.u.required=false") {
+		t.Error("a setting the user does not have is not back at git's default")
+	}
+
 	// The user's value comes back as it was; a key without one means true.
 	for _, u := range []struct{ user, want []string }{
 		{[]string{"global", "filter.u.required"}, []string{"filter.u.required"}},
 		{[]string{"global", "filter.u.required", ""}, []string{"filter.u.required="}},
 		{[]string{"global", "filter.u.required", "true"}, []string{"filter.u.required=true"}},
-		{[]string{"global", "filter.u.other"}, []string{"filter.u.required=false"}},
+		{[]string{"global", "filter.u.required", "false"}, []string{"filter.u.required=false"}},
 	} {
-		g := open([]string{"global", "filter.u.clean", "x"}, u.user, []string{"local", "filter.u.required", "no"})
+		// The system's word is overruled by the user's, where there is one.
+		g := open([]string{"system", "filter.u.required"}, []string{"global", "filter.u.clean", "x"}, u.user, []string{"local", "filter.u.required", "no"})
 		for _, sub := range []string{"status", "commit"} {
 			if !has(g, sub, u.want[0]) {
 				t.Errorf("git %s with the user's %q: no %q in %q", sub, u.user, u.want[0], g.Command(context.Background(), sub).Args)
