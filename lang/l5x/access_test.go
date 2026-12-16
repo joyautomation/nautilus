@@ -87,3 +87,53 @@ func TestLadderRungCarriesNoAccess(t *testing.T) {
 		t.Errorf("rung 1 (program Shadow is Read/Write): %q", got)
 	}
 }
+
+// An FBD routine's model lists its variable chips at External Access None.
+func TestFBDModelCarriesNoAccess(t *testing.T) {
+	f, err := ParseFile("testdata/logixview.L5X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tg := range f.Controller.Tags {
+		if tg.Name == "FlowRaw" {
+			tg.ExternalAccess = "None" // a controller tag
+		}
+	}
+	for _, tg := range f.Controller.Programs[0].Tags {
+		if tg.Name == "Started" {
+			tg.ExternalAccess = "None" // a program tag (a coil chip)
+		}
+	}
+	m, err := FBD(f, "Program:MainProgram/FlowLogic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"FlowRaw", "Started"}; !reflect.DeepEqual(m.NoAccess, want) {
+		t.Errorf("NoAccess = %q, want %q", m.NoAccess, want)
+	}
+	// A connector chip ("▷ Name") is no tag, whatever tag shares its name.
+	if got := NoAccessLabels(f, "Program:MainProgram", []string{"▷ FlowRaw", "flowraw"}); !reflect.DeepEqual(got, []string{"flowraw"}) {
+		t.Errorf("connector label: %q", got)
+	}
+	// Nothing at None: the field is absent.
+	f2, _ := ParseFile("testdata/logixview.L5X")
+	if m2, _ := FBD(f2, "Program:MainProgram/FlowLogic"); m2.NoAccess != nil {
+		t.Errorf("NoAccess = %q on a project with nothing at None", m2.NoAccess)
+	}
+}
+
+// A controller tag's alias names a controller tag: a program tag of the
+// target's name, hidden or shown, does not take its place.
+func TestControllerAliasResolvesAmongControllerTags(t *testing.T) {
+	f := accessFixture()
+	f.Controller.Tags = append(f.Controller.Tags, &Tag{Name: "AliasShadow", TagType: "Alias", AliasFor: "Shadow"}) // controller Shadow: None
+	// Main's own Shadow is Read/Write; the alias, a controller tag, still reaches the hidden one.
+	if got := NoAccessOperands(f, "Program:Main", "XIC(AliasShadow);"); !reflect.DeepEqual(got, []string{"AliasShadow"}) {
+		t.Errorf("controller alias: %q, want it hidden through the controller's Shadow", got)
+	}
+	// A program alias does see its program's tag first.
+	f.Controller.Programs[0].Tags = append(f.Controller.Programs[0].Tags, &Tag{Name: "PAlias", TagType: "Alias", AliasFor: "Shadow", Scope: "Main"})
+	if got := NoAccessOperands(f, "Program:Main", "XIC(PAlias);"); got != nil {
+		t.Errorf("program alias: %q, want its program's Read/Write Shadow", got)
+	}
+}

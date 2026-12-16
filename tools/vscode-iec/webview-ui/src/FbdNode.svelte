@@ -9,6 +9,7 @@
 	import { pinOffset, EXTENSIBLE, NOTE_LINE_H } from './layout';
 	import { live, liveValue, liveMissing, liveForced, liveEnum, liveTypeNote, member, formatLive } from './liveState.svelte';
 	import { withDesc } from './xref.svelte';
+	import { isNoAccess, NO_ACCESS, NO_ACCESS_FULL } from './ladder';
 	import { tagContext } from './liveTag';
 
 	let {
@@ -20,6 +21,7 @@
 			editable: boolean;
 			showLive?: boolean;
 			scope?: string;
+			noAccess?: string[];
 			extNames?: Set<string>;
 			requestInput: (
 				init: string,
@@ -129,6 +131,12 @@
 	const chipVal = $derived(
 		showLive && chip && !n.src ? liveValue(n.label, data.scope) : undefined
 	);
+	// A chip the controller holds at External Access None, with no value
+	// served: "no access" replaces only that blank, only while the stream is
+	// current (offline or stale: what is shown today, no label).
+	const noAcc = $derived(
+		showLive && chip && !n.src && live.enabled && live.fresh && chipVal === undefined && isNoAccess(data.noAccess, n.label)
+	);
 	const fbStruct = $derived(showLive && n.kind === 'fb' ? liveValue(n.label, data.scope) : undefined);
 	// A read of a declared VAR_EXTERNAL that the live controller has no tag
 	// for: this READ will fault the scan (writes create tags, reads don't) —
@@ -195,6 +203,9 @@
 		<Handle type="source" position={Position.Right} id="" data-kind="pin" data-pin="" style="top: {n.h / 2}px" isConnectable={data.editable} />
 		{#if problems.length}<span class="badge">!</span>{/if}
 		{#if n.exec}<span class="exec" title="runs {ordinal(n.exec)} in its network">{n.exec}</span>{/if}
+		{#if noAcc}
+			<span class="nx-pill val below noacc" title="{n.label}: {NO_ACCESS_FULL}">{NO_ACCESS}</span>
+		{/if}
 		{#if chipVal !== undefined}
 			<span class="nx-pill val below" class:off={!live.fresh} class:forced={plain && liveForced(n.label)} class:enum={plain && liveEnum(n.label)} title="{n.label} = {formatLive(chipVal, plain ? n.label : undefined)}{plain ? liveTypeNote(n.label) : ''} (live{plain && liveForced(n.label) ? ', FORCED' : ''})">{formatLive(chipVal, plain ? n.label : undefined)}</span>
 		{/if}
@@ -378,6 +389,11 @@
 		line-height: 1;
 		padding: 2px 5px;
 		pointer-events: auto;
+	}
+	/* External Access None: no value is served, the words stand in (as in ladder) */
+	.val.noacc {
+		font-style: italic;
+		font-weight: 400;
 	}
 	.val.below {
 		left: 50%;
