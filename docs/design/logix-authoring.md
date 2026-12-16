@@ -2677,7 +2677,11 @@ the online edit, the editor and the download are to use the same plan.
 - **The controller is the one that was compared.** The change counters are read
   before the upload and again before the import; counters that do not read refuse
   the edit. A moment remains between the second read and the import. The SDK
-  offers no lock for it, so the guide says so. The one-file edit has the same
+  offers no lock for it, so the guide says so. Who answers at the comm path is
+  read for the plan and again right before the import, pinned serial or not:
+  another controller, or one that no longer says who it is, gets nothing. A serial
+  that could not be read for the plan of a one-file edit is said, and the edit goes
+  as before. The one-file edit has the same
   check, but goes without counters and says NOT CHECKED: it never had them, and
   refusing would take away what works today.
 - **The partial must say what the plan says.** It is written by the writer's
@@ -2735,13 +2739,17 @@ the online edit, the editor and the download are to use the same plan.
   plan's lists, the document the controller must hold afterwards, the bytes of the
   import, the comm path and the serial. The change counters are compared with those
   read before the plan's upload, so an edit made in Studio while somebody reads the
-  plan refuses it. No second upload is needed for that.
+  plan refuses it. They are read before that upload, not after it, so a change made
+  while the upload runs is seen too, and no second upload is needed for the send.
+- A key of `target.logix` that says which controller is written to, or how that is
+  checked (comm path, agent, host, slot, port, serial, writes), refuses the send by
+  its name when it is gone or another since the plan.
 - A plan is good once, for 10 minutes, and only the last one is kept.
 - The pushed text must be the file on disk (line ends and a BOM aside), because the
   rest of the plan comes from the disk too.
 - From the import on, a client that goes away changes nothing. The result is kept
   per routine (`lastEdit`) until the server stops, and the extension asks for it by
-  the plan's token, in the next window too.
+  the plan's token, which is another one each time a plan is made, in the next window too.
 - It is cold: an upload for the plan, and one for the verify. The warm session of a
   one-routine project is not used, since its compare knows only one routine.
 - An extension from before this sends no plan, and is refused without an upload.

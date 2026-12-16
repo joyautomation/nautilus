@@ -50,6 +50,9 @@ import (
 
 // Session is one controller held open and online for repeated edits.
 type Session struct {
+	// who is the controller the session was opened on, nil when it could not
+	// be read.
+	who *logixd.Identity
 	c   *logixd.Client
 	t   Target
 	log func(string, ...any)
@@ -346,8 +349,11 @@ func (s *Session) open(ctx context.Context) error {
 		return fmt.Errorf("go online: %w", err)
 	}
 	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
+	id, note := readIdentity(ctx, s.c, s.t.CommPath)
+	if s.who = id; id == nil {
+		s.log(unknownController, note)
+	}
 	if s.unchecked == "" {
-		id, note := readIdentity(ctx, s.c, s.t.CommPath)
 		if why := signalUnbound(pre, id, note); why != "" {
 			s.unchecked = why
 		} else {
@@ -420,12 +426,15 @@ func (s *Session) Close(ctx context.Context) error {
 }
 
 // checkSerial reads the controller's serial again right before an edit goes
-// to it, when target.logix.serial pins one: a session is held for hours, and
-// the controller at its comm path can be another one by then. One that is
-// not the pinned one lets go of the session, so the next edit starts with
+// to it: a session is held for hours, and the controller at its comm path can
+// be another one by then. One that is not the pinned one, or not the one the
+// session was opened on, lets go of the session, so the next edit starts with
 // open's own check.
 func (s *Session) checkSerial(ctx context.Context) error {
 	err := CheckSerial(ctx, s.c, s.t.CommPath, s.t.Serial)
+	if err == nil {
+		err = sameController(ctx, s.c, s.t.CommPath, s.who)
+	}
 	if err != nil {
 		s.drop()
 	}

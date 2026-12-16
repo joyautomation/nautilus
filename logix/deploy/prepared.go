@@ -155,7 +155,8 @@ func (p *PreparedEdit) Send(ctx context.Context, o Options, e ProjectEdit) (*Rep
 	started := time.Now()
 	// The counters of the plan's own upload: read now, they would say only
 	// that nobody changed the controller in the last second.
-	rep := &Report{signal: p.rep.signal, signalOK: p.rep.signalOK, signalNote: p.rep.signalNote, signalTried: true, Controller: p.Controller}
+	rep := &Report{signal: p.rep.signal, signalOK: p.rep.signalOK, signalNote: p.rep.signalNote, signalTried: true,
+		who: p.rep.who, whoNote: p.rep.whoNote, Controller: p.Controller}
 	done := func(err error) (*Report, error) {
 		rep.Elapsed = time.Since(started)
 		return rep, err
@@ -177,7 +178,7 @@ func (p *PreparedEdit) Send(ctx context.Context, o Options, e ProjectEdit) (*Rep
 		return done(err)
 	}
 	if o.Target.CommPath != p.target.CommPath || o.Target.Serial != p.target.Serial {
-		return done(&PlanAgainError{Why: "the project names another controller than it did for the plan"})
+		return done(&PlanAgainError{Why: "the project names another controller than it did for the plan (target.logix.comm-path or serial)"})
 	}
 	if err := projectEditTo(ctx, o); err != nil {
 		return done(err)

@@ -180,6 +180,7 @@ func checkRoutine(name string) string {
 		"Routine " + name + " not listed: the controller holds the edit. " +
 		"Listed to be replaced: it does not, and --online sends it again. " +
 		"Listed as sent before: it does not either, and --online --overwrite " + name + " sends it again. " +
+		"Listed as having no record of what the controller held (a project without " + BaseName + "): look at the difference it names, and --online --overwrite " + name + " sends it again. " +
 		"Listed as changed on the controller: it holds neither version, so look at it in Studio"
 }
 

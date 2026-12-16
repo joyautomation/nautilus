@@ -189,7 +189,7 @@ func TestRecordedSendsOnlyTheHeldPlan(t *testing.T) {
 	if n := len(r.askers); strings.Join(r.askers[n-2:], ", ") != "plan anonymous, send anonymous" {
 		t.Errorf("asked by: %v", r.askers)
 	}
-	if strings.Join(r.sent, " ") != token {
+	if len(r.sent) != 1 || !strings.HasPrefix(token, r.sent[0]+"-") {
 		t.Errorf("sent %v, want %s once", r.sent, token)
 	}
 }
@@ -295,5 +295,19 @@ func TestRecordedOneAtATime(t *testing.T) {
 	}
 	if res, err := http.Post(url+"/api/logix/run", "application/json", strings.NewReader("{}")); err != nil || res.StatusCode != 501 {
 		t.Errorf("run: %v %v", res, err)
+	}
+}
+
+// One plan made again has the same token of its own and is another push:
+// how the first ended never answers for the second.
+func TestRecordedPushesOfOnePlanAreTwo(t *testing.T) {
+	r := &recordedPlane{answer: func(ep *EditPlan) { ep.Token = "same" }, sendErr: errors.New("line 3 does not verify")}
+	url := startPlaneWith(t, r.plane())
+	first := tokenOf(t, url, stFill)
+	postDeploy(t, url, map[string]any{"mode": "online", "source": stFill, "plan": first})
+	second := tokenOf(t, url, stFill)
+	le, _ := getProgram(t, url)["lastEdit"].(map[string]any)
+	if first == second || le["plan"] != first || le["result"] != "failed" {
+		t.Errorf("pushes %s and %s, last edit %v", first, second, le)
 	}
 }

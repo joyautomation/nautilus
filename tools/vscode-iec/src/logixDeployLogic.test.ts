@@ -31,6 +31,9 @@ import {
   shellKind,
   shellLine,
   unsavedInProject,
+  runOnlineEdit,
+  type DeployEvent,
+  type LogixInfo,
 } from "./logixDeployLogic";
 
 const INFO = { target: "logix", controller: "DemoLine", commPath: "AB_ETH-1\\10.0.0.5\\Backplane\\0", hash: "a1b2c3d4e5f6" };
@@ -377,6 +380,36 @@ test("the push names the routine and the controller, and Enter alone sends nothi
   assert.equal(ask.no, "Don't push");
 });
 
+/** What runOnlineEdit did, with the plan and the answer given. */
+async function editSteps(info: LogixInfo, planned: Extract<DeployEvent, { event: "done" }> | undefined, answer?: string): Promise<string[]> {
+  const did: string[] = [];
+  await runOnlineEdit(info, "Line_Calc.st", {
+    oneStep: async () => void did.push("one step"),
+    plan: async () => (did.push("plan"), planned),
+    show: async (routine, lines, refused) => void did.push(`show ${routine} ${lines.length} ${refused ?? ""}`.trim()),
+    nothingSent: (routine, refused) => void did.push(`nothing: ${refused ?? routine}`),
+    ask: async () => (did.push("ask"), answer),
+    push: async (token, routine) => void did.push(`push ${token} ${routine}`),
+  });
+  return did;
+}
+
+test("an online edit sends only a plan that would go, and only on the person's yes", async () => {
+  const done = { event: "done" as const, lines: ["a", "b"], plan: { token: "p1", routine: "Line/Calc" } };
+  assert.deepEqual(await editSteps(RECORDED, done, "Push Line/Calc"), ["plan", "show Line/Calc 2", "ask", "push p1 Line/Calc"]);
+  for (const answer of ["Don't push", undefined]) {
+    assert.deepEqual(await editSteps(RECORDED, done, answer), ["plan", "show Line/Calc 2", "ask"]);
+  }
+  // Refused, nothing to send, no token, no plan: no question, nothing sent.
+  const refused = { ...done, plan: { ...done.plan, refused: "it needs a download" } };
+  assert.deepEqual(await editSteps(RECORDED, refused, "Push Line/Calc"), ["plan", "show Line/Calc 2 it needs a download", "nothing: it needs a download"]);
+  assert.deepEqual(await editSteps(RECORDED, { ...done, same: true }, "Push Line/Calc"), ["plan", "show Line/Calc 2", "nothing: Line/Calc"]);
+  assert.deepEqual(await editSteps(RECORDED, { event: "done", plan: { token: "" } }, "Push Line_Calc.st"), ["plan", "show Line_Calc.st 0", "nothing: Line_Calc.st"]);
+  assert.deepEqual(await editSteps(RECORDED, undefined, "Push Line/Calc"), ["plan"]);
+  // A project of one routine has no plan step, and a recorded one no other.
+  assert.deepEqual(await editSteps(INFO, done, "Push Line/Calc"), ["one step"]);
+});
+
 test("every unsaved file the plan reads is named, and no other", () => {
   const doc = (path: string, dirty = true) => ({ path, dirty });
   assert.deepEqual(
@@ -400,6 +433,8 @@ test("a push whose answer was lost is known by its plan's token", () => {
   // The last edit's end is not this one's.
   assert.equal(lostEdit({ ...RECORDED, lastEdit: end }, "p2"), "nothing");
   assert.equal(lostEdit({ ...RECORDED, lastEdit: end, error: "a deploy is in progress" }, "p2"), "running");
+  // While one runs, no earlier end answers for it.
+  assert.equal(lostEdit({ ...RECORDED, lastEdit: end, error: "a deploy is in progress" }, "p1"), "running");
   assert.equal(lostEdit(RECORDED, "p1"), "nothing");
 
   const p = { url: "http://localhost:8080", pou: "Line_Calc", plan: "p1", routine: "Line/Calc", controller: "DemoLine" };

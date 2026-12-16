@@ -2,6 +2,7 @@ package facade
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -88,7 +89,11 @@ type recordedState struct {
 
 // heldPlan is the one plan that may be sent.
 type heldPlan struct {
-	plan    *EditPlan
+	plan *EditPlan
+	// id is what the client sends the plan by, and what lastEdit names its
+	// push by: one plan has the same EditPlan.Token however often it is
+	// made, and an earlier push of it must not answer for a later one.
+	id      string
 	routine Routine
 	at      time.Time
 }
@@ -96,7 +101,7 @@ type heldPlan struct {
 // lastEdit is how a routine's last online edit ended, for GET /api/program.
 type lastEdit struct {
 	Routine string `json:"routine"`
-	// Plan is the token of the plan it sent.
+	// Plan is the token the plan it sent was answered with.
 	Plan string `json:"plan"`
 	At   int64  `json:"at"`
 	// Result is "ok", "failed" (the controller was not changed) or
@@ -242,9 +247,10 @@ func (p *programPlane) planRecorded(w http.ResponseWriter, r *http.Request, req 
 	case ep.Refused != "":
 		plan["refused"] = ep.Refused
 	case !ep.Same && ctx.Err() == nil:
-		plan["token"] = ep.Token
+		h := &heldPlan{plan: ep, id: ep.Token + "-" + rand.Text(), routine: rt, at: time.Now()}
+		plan["token"] = h.id
 		p.mu.Lock()
-		p.rec.held = &heldPlan{plan: ep, routine: rt, at: time.Now()}
+		p.rec.held = h
 		p.mu.Unlock()
 	}
 	lines := ep.Lines
@@ -266,7 +272,7 @@ func (p *programPlane) take(token string) (h *heldPlan, why string) {
 	case token == "":
 		p.rec.held = nil
 		return nil, ""
-	case h == nil || h.plan.Token != token:
+	case h == nil || h.id != token:
 		return nil, "the plan you looked at is not the one the server holds: another plan was made since, or this one was sent already"
 	}
 	p.rec.held = nil
@@ -322,7 +328,7 @@ func (p *programPlane) sendRecorded(w http.ResponseWriter, r *http.Request, req 
 // it went.
 func (p *programPlane) ended(h *heldPlan, rep *deploy.Report, err error) {
 	k, now := strings.ToLower(h.routine.Name), time.Now()
-	le := lastEdit{Routine: h.routine.Name, Plan: h.plan.Token, At: now.UnixMilli(), Result: "ok"}
+	le := lastEdit{Routine: h.routine.Name, Plan: h.id, At: now.UnixMilli(), Result: "ok"}
 	if rep != nil {
 		le.Mode, le.Warnings = rep.ModeAfter, rep.Warnings
 	}

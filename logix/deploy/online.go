@@ -55,6 +55,13 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 	if !rep.signalOK {
 		logf(unguardedEdit, rep.signalNote)
 	}
+	if rep.who == nil {
+		logf(unknownController, rep.whoNote)
+	}
+	if err := sameController(ctx, o.Client, o.Target.CommPath, rep.who); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return err
+	}
 	if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
 		_, _ = s.GoOffline(context.Background())
 		return err
@@ -109,15 +116,14 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 	return verify(wctx)
 }
 
-// editSignal reads the change counters an online edit rests on, before its
-// upload: importOnline reads them again just before the import, and an edit
+// editSignal reads who the comm path reaches and the change counters an
+// online edit rests on, before its upload: importOnline reads them again just before the import, and an edit
 // made in between from elsewhere (Studio, another nautilus) refuses this
 // one. why is the reason they cannot be used, "" when they can.
 func (rep *Report) editSignal(ctx context.Context, o Options) (why string) {
 	rep.readSignal(ctx, o)
-	if rep.signalOK {
-		rep.bindSignal(readIdentity(ctx, o.Client, o.Target.CommPath))
-	}
+	rep.who, rep.whoNote = readIdentity(ctx, o.Client, o.Target.CommPath)
+	rep.bindSignal(rep.who, rep.whoNote)
 	if rep.signalOK {
 		return ""
 	}

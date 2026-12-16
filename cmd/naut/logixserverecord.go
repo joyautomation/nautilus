@@ -58,7 +58,7 @@ func recordedProgramPlane(dir string, p *logixProject, client *logixd.Client) (p
 		}
 		return fresh, nil
 	}
-	send := func(ctx context.Context, pe *deploy.PreparedEdit, progress func(string)) (*deploy.Report, error) {
+	send := func(ctx context.Context, planned *logixProject, pe *deploy.PreparedEdit, progress func(string)) (*deploy.Report, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		logf := logTo(progress)
@@ -66,6 +66,9 @@ func recordedProgramPlane(dir string, p *logixProject, client *logixd.Client) (p
 		fresh, err := now(who)
 		if err != nil {
 			return &deploy.Report{}, err
+		}
+		if why := targetMoved(planned, fresh); why != "" {
+			return &deploy.Report{}, &deploy.PlanAgainError{Why: why}
 		}
 		edit, err := logixProjectEdit("naut logix serve", dir, pe.Routine, nil, lineWriter(logf))
 		if err != nil {
@@ -113,7 +116,7 @@ func recordedProgramPlane(dir string, p *logixProject, client *logixd.Client) (p
 		}
 		out := &facade.EditPlan{Token: pe.Token, Same: pe.Same(),
 			Send: func(ctx context.Context, progress func(string)) (*deploy.Report, error) {
-				return send(ctx, pe, progress)
+				return send(ctx, fresh, pe, progress)
 			}}
 		if lines.Len() > 0 {
 			out.Lines = strings.Split(strings.TrimRight(lines.String(), "\n"), "\n")
@@ -141,6 +144,30 @@ func recordedProgramPlane(dir string, p *logixProject, client *logixd.Client) (p
 		}
 		mu.Unlock()
 	}
+}
+
+// targetMoved names the key of the manifest's target.logix that says
+// something else now than it did for the plan, "" for none: each of them
+// says which controller is written to, or how that is checked.
+func targetMoved(planned, now *logixProject) string {
+	for _, k := range []struct{ key, was, is string }{
+		{"host", planned.host, now.host},
+		{"slot", fmt.Sprint(planned.slot), fmt.Sprint(now.slot)},
+		{"port", fmt.Sprint(planned.port), fmt.Sprint(now.port)},
+		{"agent", planned.agent, now.agent},
+		{"serial", planned.target.Serial, now.target.Serial},
+	} {
+		switch {
+		case k.was == k.is:
+		case k.is == "":
+			return "target.logix." + k.key + " was taken out since the plan"
+		case k.was == "":
+			return fmt.Sprintf("target.logix.%s is %q now, and was not set for the plan", k.key, k.is)
+		default:
+			return fmt.Sprintf("target.logix.%s is %q now, and was %q for the plan", k.key, k.is, k.was)
+		}
+	}
+	return ""
 }
 
 // recordedRoutines reads the files of a recorded project's routines.

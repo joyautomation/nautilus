@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -79,6 +80,69 @@ func TestRefusedImportWithAnUploadThatDoesNotRead(t *testing.T) {
 	for _, after := range []string{"<RSLogix5000Content>", "", `<RSLogix5000Content><Controller Name="C"/></RSLogix5000Content>`} {
 		if err := pe.refused([]byte(after), errors.New("finalize failed")); !errors.As(err, new(*OutcomeUnknownError)) {
 			t.Errorf("%q: %v", after, err)
+		}
+	}
+}
+
+// Without a pinned serial, a one-file edit and a held session go to the
+// controller they read, or nowhere; one whose serial never read goes as it
+// always did, and says so.
+func TestUnpinnedEditGoesToTheControllerItRead(t *testing.T) {
+	ladder := demoSource(t)
+	running, diags, err := writer.Write(ladder, writer.Options{Controller: "DemoLine"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	edited := strings.Replace(ladder, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
+	unit := func(serial uint32) *logixd.Identity {
+		return &logixd.Identity{Vendor: 1, DeviceType: logixd.DeviceTypeController, Serial: serial, ProductName: "Echo"}
+	}
+	for _, c := range []struct {
+		name       string
+		read, then *logixd.Identity
+		goes       bool
+		says       string
+	}{
+		{"the same", unit(7), unit(7), true, ""},
+		{"another", unit(7), unit(8), false, "reaches 16#0000_0008 now"},
+		{"silent since", unit(7), nil, false, "could not be read"},
+		{"never read", nil, nil, true, "its serial could not be read"},
+	} {
+		for _, way := range []string{"one edit", "a session"} {
+			t.Run(c.name+", "+way, func(t *testing.T) {
+				f, client := newFakeAgent(t, running)
+				f.identity = c.read
+				var log strings.Builder
+				o := Options{Client: client, Target: target(), Writes: WritesAllowed, Mode: Online}
+				o.Target.CommPath = `EmulateEthernet\192.0.2.1`
+				o.Log = func(format string, a ...any) {
+					fmt.Fprintf(&log, format+"\n", a...)
+					if way == "one edit" && strings.Contains(format, "this can go as an online edit") {
+						f.identity = c.then
+					}
+				}
+				var err error
+				if way == "one edit" {
+					_, err = Run(context.Background(), edited, o)
+				} else {
+					s, cerr := Connect(context.Background(), o)
+					if cerr != nil {
+						t.Fatal(cerr)
+					}
+					defer s.Close(context.Background())
+					f.identity = c.then
+					_, err = s.Edit(context.Background(), edited)
+				}
+				if (len(f.imports) == 1) != c.goes || (err == nil) != c.goes {
+					t.Errorf("%d import(s), %v", len(f.imports), err)
+				}
+				if !c.goes && !errors.As(err, new(*MismatchError)) {
+					t.Errorf("err = %T %v", err, err)
+				}
+				if all := log.String() + fmt.Sprint(err); !strings.Contains(all, c.says) {
+					t.Errorf("want %q:\n%s", c.says, all)
+				}
+			})
 		}
 	}
 }

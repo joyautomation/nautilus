@@ -155,6 +155,37 @@ export function editPlanChoice(info: LogixInfo, routine: string): { title: strin
   };
 }
 
+/** What an online edit asks of the editor, for runOnlineEdit. */
+export type EditSteps = {
+  /** The push of a project of one routine, with its own question. */
+  oneStep(): Promise<void>;
+  /** Plans the edit; undefined when the person was told why there is no
+   * plan, or chose not to make one. */
+  plan(): Promise<Extract<DeployEvent, { event: "done" }> | undefined>;
+  show(routine: string, lines: string[], refused?: string): Promise<void>;
+  /** Nothing goes: refused says why, undefined when nothing differs. */
+  nothingSent(routine: string, refused?: string): void;
+  ask(choice: { title: string; no: string; yes: string }): Promise<string | undefined>;
+  push(token: string, routine: string): Promise<void>;
+};
+
+/** An online edit, from the command to the push: what follows what, and
+ * when nothing is sent. A project that records several routines goes plan
+ * first, whatever the server would take; a refused plan, or one with nothing
+ * to send, ends it; and the plan goes only on the person's own yes. */
+export async function runOnlineEdit(info: LogixInfo, programFile: string, steps: EditSteps): Promise<void> {
+  if (!info.planEdits) return steps.oneStep();
+  const planned = await steps.plan();
+  if (!planned?.plan) return;
+  const { token, refused } = planned.plan;
+  const routine = planned.plan.routine ?? programFile;
+  await steps.show(routine, planned.lines ?? [], refused);
+  if (refused || planned.same || !token) return steps.nothingSent(routine, refused);
+  const choice = editPlanChoice(info, routine);
+  if ((await steps.ask(choice)) !== choice.yes) return;
+  await steps.push(token, routine);
+}
+
 /** The unsaved files a recorded project's plan would not see: it reads the
  * routines, libraries and manifest from disk. */
 export function unsavedInProject(dir: string, docs: { path: string; dirty: boolean }[]): string[] {
@@ -169,8 +200,9 @@ export function unsavedInProject(dir: string, docs: { path: string; dirty: boole
  * how it ended, that it still runs, or nothing (it never arrived, or the
  * server was started again since). */
 export function lostEdit(info: LogixInfo, plan: string): LastEdit | "running" | "nothing" {
-  if (info.lastEdit?.plan === plan) return info.lastEdit;
-  return info.error ? "running" : "nothing";
+  // First: while one runs, the last edit is one before it.
+  if (info.error) return "running";
+  return info.lastEdit?.plan === plan ? info.lastEdit : "nothing";
 }
 
 /** The message for a push whose answer arrives late. */

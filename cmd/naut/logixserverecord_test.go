@@ -128,7 +128,7 @@ func TestLogixServeRecordedSendsOnlyThePlanSeen(t *testing.T) {
 		{"writes refused", manifest("    writes: allowed\n", ""), func(err error) bool { return errors.As(err, new(*deploy.WritesRefusedError)) }, "target.logix.writes"},
 		{"another comm path", manifest(lineCommPath, `EmulateEthernet\192.0.2.2`), planAgain, "restart it"},
 		{"another logixd", manifest("    writes: allowed\n", "    writes: allowed\n    agent: http://192.0.2.9:8188\n"), func(err error) bool { return errors.As(err, new(*deploy.WritesRefusedError)) }, "192.0.2.9"},
-		{"another pinned serial", manifest("    writes: allowed\n", "    writes: allowed\n    serial: 16#0000_0002\n"), planAgain, "another controller"},
+		{"another pinned serial", manifest("    writes: allowed\n", "    writes: allowed\n    serial: 16#0000_0002\n"), planAgain, "was not set for the plan"},
 		{"a journal it cannot write", func(t *testing.T, _ *lineController, proj string) {
 			if os.Getuid() == 0 {
 				t.Skip("root writes anywhere")
@@ -161,6 +161,72 @@ func TestLogixServeRecordedSendsOnlyThePlanSeen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every key of target.logix that says which controller is written to, or how
+// that is checked, refuses the push by its name when it is gone or another.
+func TestLogixServeRecordedNamesTheKeyThatMoved(t *testing.T) {
+	up := splitUpload(t)
+	for _, c := range []struct{ name, line, now, says string }{
+		{"no host", "    host: 192.0.2.1\n", "", "target.logix.host was taken out since the plan"},
+		{"another host", "    host: 192.0.2.1\n", "    host: 192.0.2.7\n", `target.logix.host is "192.0.2.7" now`},
+		{"another slot", "    host: 192.0.2.1\n", "    host: 192.0.2.1\n    slot: 3\n", `target.logix.slot is "3" now`},
+		{"another port", "    host: 192.0.2.1\n", "    host: 192.0.2.1\n    port: 44819\n", `target.logix.port is "44819" now`},
+		{"no agent", "    agent: AGENT\n", "", "target.logix.agent was taken out since the plan"},
+		{"no serial", "    serial: 16#00C0_FFEE\n", "", "target.logix.serial was taken out since the plan"},
+		{"no comm path", "    comm-path: " + lineCommPath + "\n", "", "comm-path"},
+		{"no writes", "    writes: allowed\n", "", "target.logix.writes"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proj := lineProject(t, up)
+			f := newLineController(t, up)
+			editProject(t, proj, "nautilus.yaml", "    writes: allowed\n", "    writes: allowed\n    serial: 16#00C0_FFEE\n    agent: "+f.url+"\n")
+			editProject(t, proj, "Line_Calc.st", "1000", "2000")
+			plan, said := linePlane(t, f, proj)
+			ep, err := plan("Line/Calc")
+			if err != nil || ep.Token == "" {
+				t.Fatalf("plan: %+v, %v", ep, err)
+			}
+			editProject(t, proj, "nautilus.yaml", strings.Replace(c.line, "AGENT", f.url, 1), c.now)
+			if _, err := sendPlan(ep, said); err == nil || !strings.Contains(err.Error(), c.says) || len(f.imports) != 0 {
+				t.Errorf("%d import(s), %v; want %q", len(f.imports), err, c.says)
+			}
+		})
+	}
+}
+
+// No serial is pinned, and the comm path reaches another controller by the
+// send, while target.logix.host still reaches the first, its counters
+// unmoved: nothing goes, from the editor or the command line.
+func TestLogixOnlineProjectAnotherControllerAtTheCommPath(t *testing.T) {
+	up := splitUpload(t)
+	t.Run("editor", func(t *testing.T) {
+		proj := lineProject(t, up)
+		f := newLineController(t, up)
+		editProject(t, proj, "Line_Calc.st", "1000", "2000")
+		plan, said := linePlane(t, f, proj)
+		ep, err := plan("Line/Calc")
+		if err != nil || ep.Token == "" {
+			t.Fatalf("plan: %+v, %v", ep, err)
+		}
+		f.serial = 2
+		if _, err := sendPlan(ep, said); !errors.As(err, new(*deploy.MismatchError)) || !strings.Contains(err.Error(), "reaches 16#0000_0002 now") || len(f.imports) != 0 {
+			t.Errorf("%d import(s), %v", len(f.imports), err)
+		}
+	})
+	t.Run("command line", func(t *testing.T) {
+		proj := lineProject(t, up)
+		f := newLineController(t, up)
+		editProject(t, proj, "Line_Calc.st", "1000", "2000")
+		f.onOnline = func(f *lineController) { f.serial = 2 }
+		base := readText(t, filepath.Join(proj, deploy.BaseName))
+		if _, stderr, code := f.edit(proj); code == 0 || !strings.Contains(stderr, "reaches 16#0000_0002 now") || len(f.imports) != 0 {
+			t.Errorf("exit %d, %d import(s):\n%s", code, len(f.imports), stderr)
+		}
+		if readText(t, filepath.Join(proj, deploy.BaseName)) != base {
+			t.Error("the base was told of an edit that did not go")
+		}
+	})
 }
 
 // A controller swapped behind the comm path between the plan and the send is

@@ -23,7 +23,6 @@ import {
   DeployMode,
   doneSummary,
   downloadConfirmMessage,
-  editPlanChoice,
   editPlanDocument,
   lostEdit,
   lostEditMessage,
@@ -47,6 +46,7 @@ import {
   PUSH_ANYWAY,
   readDeployStream,
   refusalButtons,
+  runOnlineEdit,
   serveCliArgs,
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
@@ -180,7 +180,40 @@ export class LogixDeploy implements vscode.Disposable {
     if (!prog) return;
     const info = await this.logixInfo(prog.dir, "an online edit", prog.pou);
     if (!info) return;
-    if (info.planEdits) return this.planThenPush(info, prog);
+    let pushed = prog;
+    await runOnlineEdit(info, prog.programFile, {
+      oneStep: () => this.pushInOneStep(info, prog),
+      plan: async () => {
+        const saved = await this.savedForPlan(prog.dir);
+        if (!saved) return undefined;
+        // Composed again after a save: the text pushed is the file's, as saved.
+        const again = saved === "saved" ? await this.online.programForLogix("push as an online edit") : prog;
+        if (!again) return undefined;
+        pushed = again;
+        const planned = await this.send("online-plan", info, pushed, {}, "online edit plan");
+        if (planned === undefined && this.running) return undefined;
+        if (planned?.event === "done" && planned.plan) return planned;
+        if ((await this.failed("online-plan", planned, {})) === PLAN_EDIT_AGAIN) await this.onlineEdit();
+        return undefined;
+      },
+      show: async (routine, lines, refused) => {
+        for (const l of lines) this.out.appendLine("  " + l);
+        const doc = await vscode.workspace.openTextDocument({ content: editPlanDocument(info, routine, lines, refused), language: "plaintext" });
+        await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+      },
+      nothingSent: (routine, refused) => {
+        if (refused) void notifyError(`nautilus: nothing sent — ${refused}`);
+        else void notifyInfo(`nautilus: nothing to send — ${routine} on ${info.controller || "the controller"} is as the project has it, or stays as it is (see the plan)`);
+      },
+      // Not a modal: the plan beside it must stay readable. It asks whatever
+      // nautilus.confirmControllerWrites says.
+      ask: async (c) => vscode.window.showQuickPick([c.no, c.yes], { title: c.title, ignoreFocusOut: true }),
+      push: (token, routine) => this.pushPlan(info, pushed, token, routine),
+    });
+  }
+
+  /** The push of a project of one routine. */
+  private async pushInOneStep(info: LogixInfo, prog: LogixProgram): Promise<void> {
     if (vscode.workspace.getConfiguration("nautilus").get<boolean>("confirmControllerWrites", true)) {
       const pick = await notifyWarning(onlineEditConfirmMessage(info, prog.programFile), { modal: true }, PUSH);
       if (pick !== PUSH) return;
@@ -188,42 +221,9 @@ export class LogixDeploy implements vscode.Disposable {
     await this.deploy("online", info, prog, { baseHash: info.hash });
   }
 
-  /** Push one routine of a project that records several. The server compares
-   * the whole project with the controller, so the person sees what goes and
-   * what stays before anything is sent, whatever
-   * nautilus.confirmControllerWrites says, and what goes is that plan or
+  /** Sends the plan the person said yes to: the server sends that or
    * nothing. */
-  private async planThenPush(info: LogixInfo, composed: LogixProgram): Promise<void> {
-    const saved = await this.savedForPlan(composed.dir);
-    if (!saved) return;
-    // Composed again after a save: the text pushed is the file's, as saved.
-    const prog = saved === "saved" ? await this.online.programForLogix("push as an online edit") : composed;
-    if (!prog) return;
-    const planned = await this.send("online-plan", info, prog, {}, "online edit plan");
-    if (planned === undefined && this.running) return;
-    if (planned?.event !== "done" || !planned.plan) {
-      const pick = await this.failed("online-plan", planned, {});
-      if (pick === PLAN_EDIT_AGAIN) await this.onlineEdit();
-      return;
-    }
-    const { token, refused } = planned.plan;
-    const routine = planned.plan.routine ?? prog.programFile;
-    const lines = planned.lines ?? [];
-    for (const l of lines) this.out.appendLine("  " + l);
-    const doc = await vscode.workspace.openTextDocument({ content: editPlanDocument(info, routine, lines, refused), language: "plaintext" });
-    await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
-    if (refused) {
-      void notifyError(`nautilus: nothing sent — ${refused}`);
-      return;
-    }
-    if (planned.same || !token) {
-      void notifyInfo(`nautilus: nothing to send — ${routine} on ${info.controller || "the controller"} is as the project has it, or stays as it is (see the plan)`);
-      return;
-    }
-    // Not a modal: the plan beside it must stay readable.
-    const ask = editPlanChoice(info, routine);
-    const pick = await vscode.window.showQuickPick([ask.no, ask.yes], { title: ask.title, ignoreFocusOut: true });
-    if (pick !== ask.yes) return;
+  private async pushPlan(info: LogixInfo, prog: LogixProgram, token: string, routine: string): Promise<void> {
     const pending: PendingEdit = { url: runtimeUrl(), pou: prog.pou, plan: token, routine, controller: info.controller || "the controller" };
     await this.state.update(PENDING_KEY, pending);
     const final = await this.send("online", info, prog, { plan: token }, "online edit");
