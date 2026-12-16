@@ -33,6 +33,8 @@ Exit 0 when there are no errors, 1 when there is at least one.
   "errors": 1,
   "warnings": 0,
   "infos": 0,
+  "render": "no-hmi",
+  "render_skipped": [],
   "diagnostics": [
     {
       "file": "main.st",
@@ -53,6 +55,43 @@ Exit 0 when there are no errors, 1 when there is at least one.
 | `severity` | `error`, `warning` or `info`. |
 | `id` | The rule's code, for example `st/compile`; `""` while a site has none. |
 | `fix` | Present only when there is an obvious fix. |
+| `render` (top level) | What was looked at in a browser. **Only `done` says every screen was loaded** (every page, at desktop and phone size, and nothing failed). A caller that cares about screens requires `done`. The others: `incomplete` (some screens were not loaded: `render_skipped` says which and why; it can be given with no browser used at all, for a prebuilt screen or a nested project, even with `--render=false`; the exit code is not changed by it), `off` (`--render=false`, a screen naut generates whole, or errors stopped the check before the screens), `no-hmi` (no project in scope has a screen), `no-browser` (none on this machine, or it cannot run one: a blank page fails too) or `failed` (a page fails the browser twice, `hmi/render-failed`, a page never finishes loading, or the screen does not build). |
+| `render_skipped` (top level) | The screens not looked at, each `{"page", "reason"}`; `[]` when none. Reasons: `budget` (the 3 minutes for the whole render ran out), `route-parameter` (a route like `/[id]`: no one URL to open), `prebuilt` (`server.hmi` names a finished build, or one sits in `.naut/hmi`: naut serves it but does not open it) and `nested-project` (a project in a subdirectory with a screen, named by its path as you gave it to `naut check`, for example `plant` or `sub/plant`: naut checks the project in the directory it is given). A caller may accept a reason it knows, such as `route-parameter` alone. |
+
+### What `naut check` runs
+
+- `naut check --render=false` runs nothing from the project. It starts no
+  process, opens no network connection, opens no listener and looks no name up
+  (an `opcua` endpoint that is not an address or `localhost` counts as reachable
+  from outside, without a lookup). It parses and compiles; the HMI is built
+  in-process. Use this mode when the project was written by someone you do not
+  trust. What holds it: a run over the example projects with every address
+  pointed at a listener the test owns sees no connection; a test counts name
+  lookups; and `cmd/naut/testdata/check-reach.txt` lists every file in the module
+  that can start a process, each with the reason `check` does not reach it.
+  That is a list a person read, not a proof that no path reaches a process.
+- With render on (the default), a project that has an HMI app is opened in the
+  machine's Chrome, Chromium or Edge. **The project's JavaScript runs in that
+  browser and can reach the network.** Run `naut check` in a sandbox if you do
+  not trust the project, or use `--render=false`.
+- The browser never gets naut's standard output, so it cannot write into the
+  JSON. A page can still catch its own errors: `"render": "done"` means every page
+  loaded, not that the page works. A page that misbehaves after it was looked at
+  cannot be seen. Pages of one check share the render server's tag state (a tag
+  one page sets is still set for the next).
+- A page that hangs or crashes the browser, before or after it answers naut's
+  probe, is an `hmi/render-failed` error, after naut has tried again in a fresh
+  browser and checked that a blank page loads. If a blank page fails too, the
+  machine is the problem: the result is an `hmi/not-rendered` info and
+  `"render": "no-browser"`. When the 3 minutes for the whole render run out, the
+  screens not yet looked at are listed in `render_skipped` with `budget`, and
+  `render` is `incomplete`.
+- A page that uses up the machine (memory, processes) can end the check in
+  `no-browser`, or with no JSON at all. **No JSON is not clean.**
+- The pages can call the local server naut starts for the render. It has no
+  project directory or driver behind it: a page can set or force a tag value in
+  memory, and nothing else changes. No project file is written and no driver is written.
+- A symlink inside the project is followed to wherever it points.
 
 ### A clean check means the named files were read
 

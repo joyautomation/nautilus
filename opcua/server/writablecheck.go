@@ -44,8 +44,11 @@ func anonymousLoopback(endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	listen, _ := endpointHosts(host)
-	return loopbackHost(listen)
+	// naut check must not look a name up: the name is the project's to
+	// choose, and a lookup is a query that leaves the machine. An address
+	// literal or "localhost" decides as before; any other name counts as
+	// reachable from outside (Start still resolves it, for a real server).
+	return strings.EqualFold(host, "localhost") || loopbackHost(host)
 }
 
 // WritableWarnings is `naut check`'s look at opcua.writable against a

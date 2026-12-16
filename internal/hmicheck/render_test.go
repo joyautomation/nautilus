@@ -54,7 +54,8 @@ func TestRenderSaysWhatAPersonWouldSee(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	routes := []string{"/fine", "/throws", "/logged", "/blank", "/pipes", "/outside", "/wide", "/tall", "/small", "/below", "/crossed", "/through", "/overlap", "/fold", "/fieldover", "/dim", "/themed", "/halo", "/halo-fake", "/tiny", "/[id]"}
-	found, err := Render(ctx, path, srv.URL, routes)
+	res, err := Render(ctx, path, srv.URL, routes)
+	found := res.Findings
 	if err != nil {
 		t.Fatal(err)
 	}
