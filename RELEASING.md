@@ -296,6 +296,21 @@ The first release where `EXIT;` outside every loop is a compile error
     it. Logix refused it at import. Remove it or put it inside a loop. No
     example or doc in the repo has one.
 
+The first release that writes an ST routine as its own text (tasks
+logix-st-comments, logix-diff-st-parens). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries these lines:**
+  - **A structured text routine goes to the controller with its comments,
+    blank lines and parentheses as written**, not rebuilt from the parse
+    tree. An untouched Studio routine now compares as the same. Comments
+    that start `@allow` or `@logix` are not sent.
+  - **An older `logix-base.json` is read as no base** (its format is
+    `1.1`, now `1.1.st2`): its project fingerprints are of the old text, so
+    it could not tell who changed a routine. `naut logix write --onto`
+    names the reason; import the project again, or run
+    `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` per
+    routine. Until then a routine that differs is refused, never sent.
+
 After that release, remove this paragraph.
 
 #1936: the first release where an outside write that lands during a scan

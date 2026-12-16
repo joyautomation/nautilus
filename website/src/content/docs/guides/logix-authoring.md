@@ -892,7 +892,7 @@ the controller's says beside the code. It keeps the controller's description of
 the routine, and for FBD the sheet size and the shown pins. These go, and the
 write names each one first:
 
-- the comments in an ST routine, including those the import put in your file;
+- a comment the controller's ST routine has and your file lacks (the comments in your own file go along);
 - an FBD routine's text boxes and sheet descriptions;
 - a rung comment your file does not have;
 - the place of a block that was moved in Studio 5000. Moving a block is not seen as
@@ -901,6 +901,29 @@ write names each one first:
 `-o` never writes over the upload, or over a file that is not an L5X export.
 When a write is refused, a result from an earlier run stays where it is, and the
 message says so.
+
+### Structured text goes as you wrote it
+
+An ST routine goes out as your own text wherever that says what the writer
+would say: your comments (`//`, `(* *)`, `/* */`), your blank lines and
+indentation, and your parentheses, or none. A routine every statement of which
+the writer would not respell goes back exactly as the import found it, so an
+untouched Studio routine compares as `SAME`. Only the places Logix spells
+differently change: `TRUE` and `FALSE` as `1` and `0`, a timer or counter call,
+a conversion, and a statement that mixes operators in a way Logix may order
+differently than nautilus (an operand of `MOD`, a `NOT` or a unary `-` next to
+another operator, one comparison next to another). Such a statement is written
+from the tree, fully parenthesised, and its comments go on the line before it
+(a comment after it on its line stays there).
+
+- A comment that starts `@allow` or `@logix` is ours and is not sent. If it
+  also holds your own words, those do not go either: put them in a comment of
+  their own.
+- A `(* … *)` comment with another `(* … *)` inside is sent as `//` lines, as
+  Logix does not nest them.
+- Non-ASCII text in a comment goes as it is in the file. It has not been
+  measured in Studio 5000.
+- An Add-On Instruction's ST body is not written this way yet.
 
 ### Who changed it: `logix-base.json`
 
@@ -923,6 +946,14 @@ a riddle:
 "Import it again" writes every source file of the project again. Edits you made
 to other routines are lost, unless they are in version control or on the
 controller by then.
+
+A `logix-base.json` written by a naut from before ST routines went out as you
+wrote them holds project fingerprints of the old text, in which every
+operation had parentheses and comments were gone. Read as it stands it would
+call each ST routine changed in the project. It is read as no base instead, and
+the message says why: import again, or record each routine with
+`naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>`. Until then
+a routine that differs is refused, never sent.
 
 A comment or a description counts as a change, so a routine that got one in
 Studio after the import is not overwritten unseen. A block setting follows the

@@ -51,7 +51,7 @@ END_PROGRAM
 		t.Fatalf("write ST: %v %v", err, diags)
 	}
 	doc = string(raw)
-	if !strings.Contains(doc, `Shared := (Shared + 1);`) || strings.Contains(doc, `Line_Shared :=`) {
+	if !strings.Contains(doc, `Shared := Shared + 1;`) || strings.Contains(doc, `Line_Shared :=`) {
 		t.Errorf("the ST routine should name the program tag Shared:\n%s", doc)
 	}
 

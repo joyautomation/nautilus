@@ -173,7 +173,7 @@ func TestLogixWriteOntoUnchangedIsTheUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"format": "1.1"`, `"Line/Ladder": { "controller": "`, `"Line/Calc": {`, `"Line/Logic": {`, `"Line/Manual": {`, `"Line/MainRoutine": {`, `"Line.T1.PRE": "5000"`} {
+	for _, want := range []string{`"format": "1.1.st2"`, `"Line/Ladder": { "controller": "`, `"Line/Calc": {`, `"Line/Logic": {`, `"Line/Manual": {`, `"Line/MainRoutine": {`, `"Line.T1.PRE": "5000"`} {
 		if !strings.Contains(string(base), want) {
 			t.Errorf("the base lacks %s:\n%s", want, base)
 		}
@@ -506,7 +506,7 @@ func TestLogixBaseAcceptRefusals(t *testing.T) {
 	}{
 		"no such routine":   {args: []string{"--accept", "Line/Calk", "--from", up}, says: "neither in the upload nor in"},
 		"no such setting":   {args: []string{"--accept", "Line.T9.PRE", "--from", up}, says: "states no block setting"},
-		"a newer format":    {args: []string{"--accept", "Line/Calc", "--from", up}, base: strings.Replace(string(good), `"format": "1.1"`, `"format": "9.1"`, 1), says: "nothing accepted"},
+		"a newer format":    {args: []string{"--accept", "Line/Calc", "--from", up}, base: strings.Replace(string(good), `"format": "1.1.st2"`, `"format": "9.1"`, 1), says: "nothing accepted"},
 		"a merge conflict":  {args: []string{"--accept", "Line/Calc", "--from", up}, base: "<<<<<<< ours\n" + string(good), says: "nothing accepted"},
 		"no upload named":   {args: []string{"--accept", "Line/Calc"}, says: "usage:"},
 		"a partial export":  {args: []string{"--accept", "Line/Calc", "--from", editUpload(t, up, `TargetType="Controller"`, `TargetType="Program"`)}, says: "not of the whole controller"},
@@ -536,8 +536,13 @@ func TestLogixBaseAcceptRefusals(t *testing.T) {
 func TestLogixWriteOntoUnreadableBaseIsNoBase(t *testing.T) {
 	up := splitUpload(t)
 	for name, spoil := range map[string]func(string) string{
-		"another format": func(s string) string { return strings.Replace(s, `"format": "1.1"`, `"format": "2.1"`, 1) },
-		"no format":      func(s string) string { return strings.Replace(s, `  "format": "1.1",`+"\n", "", 1) },
+		"another format": func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "2.1"`, 1) },
+		"no format":      func(s string) string { return strings.Replace(s, `  "format": "1.1.st2",`+"\n", "", 1) },
+		// A base from before structured text went out with its own
+		// comments and parentheses (logix-st-comments): its project
+		// fingerprints are of the old text. It must not read as "the
+		// project changed these routines", nor as nothing; it says so.
+		"an older writer": func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) },
 		"a merge conflict": func(s string) string {
 			return strings.Replace(s, `    "Line/Calc"`, "<<<<<<< ours\n"+`    "Line/Calc"`, 1)
 		},

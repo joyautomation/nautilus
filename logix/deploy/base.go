@@ -24,7 +24,21 @@ const BaseName = "logix-base.json"
 
 // baseFormat is the file's format. It changes with the fingerprint's form
 // too: a file of another format says nothing here, and reads as no base.
-var baseFormat = fmt.Sprintf("1.%d", diff.FingerprintVersion)
+//
+// The ".st2" says which writer made the project's side of it. Until
+// logix-st-comments a structured text routine was written from the parse
+// tree (no comments, every operation in parentheses), and the project
+// fingerprints in a base of that time are of that text. Since then the
+// writer sends the routine's own text, so every ST routine's project
+// fingerprint differs from the old base's with nobody having touched it.
+// Read as it stands, an old base would name those routines "changed in the
+// project" and send them; so it is read as no base (olderWriterFormat) and
+// says why.
+var baseFormat = fmt.Sprintf("1.%d.st2", diff.FingerprintVersion)
+
+// olderWriterFormat is the format of a base written before baseFormat's
+// ".st2".
+var olderWriterFormat = fmt.Sprintf("1.%d", diff.FingerprintVersion)
 
 // BaseRoutine is one routine's entry: its fingerprint (logix/diff) as the
 // controller had it and as the project rendered it. Project is "" when the
@@ -121,6 +135,9 @@ func ReadBase(dir string) (*Base, error) {
 	var f baseFile
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, &BaseUnreadableError{path, "it does not read (" + err.Error() + ")"}
+	}
+	if f.Format == olderWriterFormat {
+		return nil, &BaseUnreadableError{path, fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints in it are of the old text, so it cannot say who changed a routine since. Import the project again, or record each routine afresh with naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>; until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
 	}
 	if f.Format != baseFormat {
 		return nil, &BaseUnreadableError{path, fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}

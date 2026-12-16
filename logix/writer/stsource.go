@@ -1,0 +1,583 @@
+package writer
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/st"
+)
+
+// The routine's own text (logix-st-comments, logix-diff-st-parens).
+//
+// stWriter renders ST from the parse tree, which has neither the comments
+// nor the parentheses the author wrote. A routine written back that way
+// lost its comments, and `Shared + 1` came out as `(Shared + 1)`, so an
+// untouched Studio routine read CHANGED. So the writer sends the source's
+// own text wherever that says what the tree says, and the tree's text
+// only where it must differ (a name, a literal, an operator or a
+// conversion Logix spells another way):
+//
+//   - A statement is sent as the source wrote it when its tokens, comments
+//     and parentheses set aside, are the tokens the tree renders to, and
+//     every operator pair the source leaves unparenthesised ranks the same
+//     in Logix as in nautilus (opRankSame). Anything else keeps the tree's
+//     text, parenthesised, so the controller reads what nautilus reads.
+//   - A routine whose every statement qualifies goes out as its whole body
+//     text, blank lines and indentation included.
+//   - A comment that does not sit inside a statement sent as source goes
+//     out on its own line in front of the statement that follows it, or
+//     after the one it follows (a same-line comment on that line). One in
+//     the middle of a rewritten statement goes in front of it.
+//   - Pragma comments (@allow, @logix) are ours and stay home.
+//   - A nested (* (* *) *) block comment, which Logix does not nest, goes
+//     as // lines.
+
+// srcComment is one comment of the routine's body.
+type srcComment struct {
+	off, end int // byte range in the source
+	line     int // 1-based line it starts on
+	endLine  int // and ends on
+}
+
+// stSource is the routine's source and where its comments belong.
+type stSource struct {
+	src    string
+	prog   *st.Program
+	b0, b1 int          // the body's byte range: after the last END_VAR, before END_PROGRAM
+	coms   []srcComment // the body's comments, in order
+	lead   map[st.Statement][]srcComment
+	trail  map[st.Statement][]srcComment
+	tail   []srcComment // after every statement, or in a routine of comments only
+	// sameLine is a trailing comment written on the line its statement ends
+	// on: it goes back on that line.
+	sameLine map[st.Statement]srcComment
+	gap      map[st.Statement]string // the spaces between the statement and its same-line comment
+	// repl is each source token written another way: TRUE as 1, FALSE as 0.
+	repl map[int]edit
+	toks []st.Token
+	// dropped counts the comments the writer keeps at home (pragmas), for
+	// the tests.
+	dropped int
+	// all: every top-level statement has gone out as source, so the whole
+	// body text may go.
+	all bool
+}
+
+// newSTSource finds the body's comments and decides which statement each
+// belongs with. nil when the source has no body it can place comments in.
+func newSTSource(src string, prog *st.Program) *stSource {
+	if prog == nil {
+		return nil
+	}
+	toks := st.Lex(src)
+	s := &stSource{src: src, prog: prog, toks: toks,
+		lead: map[st.Statement][]srcComment{}, trail: map[st.Statement][]srcComment{}, sameLine: map[st.Statement]srcComment{}, gap: map[st.Statement]string{}, repl: map[int]edit{}}
+	first := -1
+	for _, stmt := range prog.Statements {
+		if sp, ok := prog.Spans[stmt]; ok && (first < 0 || sp.Start < first) {
+			first = sp.Start
+		}
+	}
+	s.b1 = -1
+	for _, t := range toks {
+		if t.Type == st.TokenEndProgram && (first < 0 || t.Off >= first) {
+			s.b1 = t.Off
+			break
+		}
+	}
+	if s.b1 < 0 {
+		return nil
+	}
+	if first < 0 {
+		first = s.b1
+	}
+	s.b0 = -1
+	for _, t := range toks {
+		if t.Type == st.TokenEndVar && t.End <= first {
+			s.b0 = t.End
+		}
+	}
+	if s.b0 < 0 {
+		// No VAR block: the body follows the PROGRAM's name.
+		for i, t := range toks {
+			if t.Type == st.TokenProgram && i+1 < len(toks) && toks[i+1].End <= first {
+				s.b0 = toks[i+1].End
+				break
+			}
+		}
+	}
+	if s.b0 < 0 {
+		return nil
+	}
+	s.all = true
+	s.coms = scanComments(src, s.b0, s.b1)
+	s.place()
+	return s
+}
+
+// scanComments lists the comments of src[from:to], skipping string
+// literals as the lexer does.
+func scanComments(src string, from, to int) []srcComment {
+	var out []srcComment
+	line := 1 + strings.Count(src[:from], "\n")
+	for i := from; i < to; {
+		c := src[i]
+		switch {
+		case c == '\n':
+			line++
+			i++
+		case c == '\'' || c == '"':
+			i++
+			for i < to && src[i] != c && src[i] != '\n' {
+				if src[i] == '$' && i+1 < to {
+					i++
+				}
+				i++
+			}
+			if i < to && src[i] == c {
+				i++
+			}
+		case st.BlockCommentOpens(src, i):
+			end, _ := st.BlockCommentEnd(src, i)
+			if end > to {
+				end = to
+			}
+			n := strings.Count(src[i:end], "\n")
+			out = append(out, srcComment{off: i, end: end, line: line, endLine: line + n})
+			line += n
+			i = end
+		case c == '/' && i+1 < to && src[i+1] == '/':
+			end := i
+			for end < to && src[end] != '\n' {
+				end++
+			}
+			out = append(out, srcComment{off: i, end: end, line: line, endLine: line})
+			i = end
+		default:
+			i++
+		}
+	}
+	return out
+}
+
+// place attaches every comment to a statement (see the file comment).
+func (s *stSource) place() {
+	type spanned struct {
+		stmt st.Statement
+		st.Span
+	}
+	var all []spanned
+	starts := map[int]st.Statement{}
+	for stmt, span := range s.prog.Spans {
+		all = append(all, spanned{stmt, span})
+		starts[span.Start] = stmt
+	}
+	tokAfter := func(off int) *st.Token {
+		i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Off >= off })
+		if i < len(s.toks) {
+			return &s.toks[i]
+		}
+		return nil
+	}
+	lineOf := func(off int) int { return 1 + strings.Count(s.src[:off], "\n") }
+	for _, c := range s.coms {
+		// The statement the comment follows with no code in between, the
+		// last one to end there, and the innermost one around it.
+		var prev, enc st.Statement
+		var prevEnd, prevLen, encLen int
+		var encStart int
+		for _, a := range all {
+			if a.Start <= c.off && c.end <= a.End && (enc == nil || a.End-a.Start < encLen) {
+				enc, encLen, encStart = a.stmt, a.End-a.Start, a.Start
+			}
+		}
+		for _, a := range all {
+			if a.End > c.off || (enc != nil && a.Start < encStart) {
+				continue
+			}
+			if t := tokAfter(a.End); t != nil && t.Off < c.end {
+				continue // code between: not adjacent
+			}
+			if prev == nil || a.End > prevEnd || a.End == prevEnd && a.End-a.Start < prevLen {
+				prev, prevEnd, prevLen = a.stmt, a.End, a.End-a.Start
+			}
+		}
+		next := tokAfter(c.end)
+		switch {
+		case prev != nil && c.line == c.endLine && lineOf(prevEnd-1) == c.line && !hasSameLine(s.sameLine, prev):
+			s.sameLine[prev] = c
+			if g := s.src[prevEnd:c.off]; strings.Trim(g, " \t") == "" && g != "" {
+				s.gap[prev] = g
+			}
+		case next != nil && starts[next.Off] != nil:
+			s.lead[starts[next.Off]] = append(s.lead[starts[next.Off]], c)
+		case prev != nil:
+			s.trail[prev] = append(s.trail[prev], c)
+		case enc != nil:
+			s.lead[enc] = append(s.lead[enc], c)
+		default:
+			s.tail = append(s.tail, c)
+		}
+	}
+}
+
+func hasSameLine(m map[st.Statement]srcComment, k st.Statement) bool { _, ok := m[k]; return ok }
+
+// isPragma reports whether a comment is one of ours (@allow, @logix): it
+// stays out of the controller.
+func isPragma(text string) bool {
+	body := text
+	switch {
+	case strings.HasPrefix(body, "//"):
+		body = body[2:]
+	case strings.HasPrefix(body, "(*") || strings.HasPrefix(body, "/*"):
+		body = body[2:]
+		body = strings.TrimSuffix(strings.TrimSuffix(body, "*)"), "*/")
+	}
+	body = strings.ToLower(strings.TrimSpace(body))
+	return strings.HasPrefix(body, "@allow") || strings.HasPrefix(body, "@logix") || isImportNote(body)
+}
+
+// isImportNote is one of the notes `naut logix import` writes at the top of
+// the file it makes: about the file, not the routine.
+func isImportNote(body string) bool {
+	for _, p := range []string{"imported from the logix st routine", "not carried:", "it names a tag the import could not carry"} {
+		if strings.HasPrefix(body, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// nestedBlock reports whether a "(* *)" comment holds another "(*": Logix
+// does not nest block comments.
+func nestedBlock(text string) bool {
+	return strings.HasPrefix(text, "(*") && len(text) > 4 && strings.Contains(text[2:len(text)-2], "(*")
+}
+
+// sendable is the comment as the controller gets it, "" when it stays home.
+func sendable(text string) string {
+	text = strings.ReplaceAll(text, "\r", "")
+	if isPragma(text) {
+		return ""
+	}
+	if nestedBlock(text) {
+		inner := strings.TrimSuffix(text[2:], "*)")
+		var out []string
+		for _, l := range strings.Split(inner, "\n") {
+			if l = strings.TrimSpace(l); l == "" {
+				out = append(out, "//")
+			} else {
+				out = append(out, "// "+l)
+			}
+		}
+		for len(out) > 0 && out[0] == "//" {
+			out = out[1:]
+		}
+		for len(out) > 0 && out[len(out)-1] == "//" {
+			out = out[:len(out)-1]
+		}
+		return strings.Join(out, "\n")
+	}
+	return text
+}
+
+func stIndent(depth int) string { return strings.Repeat("  ", depth) }
+
+// commentLines is a comment on lines of its own at depth; nil if it stays home.
+func (s *stSource) commentLines(c srcComment, depth int) []string {
+	text := sendable(s.src[c.off:c.end])
+	if text == "" {
+		s.dropped++
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	lines[0] = stIndent(depth) + lines[0]
+	if strings.HasPrefix(text, "//") { // converted: every line is its own
+		for i := 1; i < len(lines); i++ {
+			lines[i] = stIndent(depth) + lines[i]
+		}
+	}
+	return lines
+}
+
+// edit is source text written another way.
+type edit struct {
+	off, end int
+	text     string
+}
+
+// rewriteRange is src[from:to] as the controller gets it: a pragma comment
+// removed (with its line if it was alone there), a nested one as // lines,
+// and the tokens in repl written their Logix way.
+func (s *stSource) rewriteRange(from, to int) string {
+	var edits []edit
+	for _, c := range s.coms {
+		if c.off >= from && c.end <= to {
+			edits = append(edits, edit{c.off, c.end, sendable(s.src[c.off:c.end])})
+		}
+	}
+	for _, e := range s.repl {
+		if e.off >= from && e.end <= to {
+			edits = append(edits, e)
+		}
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].off < edits[j].off })
+	var b strings.Builder
+	at := from
+	for _, e := range edits {
+		b.WriteString(s.src[at:e.off])
+		at = e.end
+		if e.text != "" {
+			b.WriteString(e.text)
+			continue
+		}
+		// Dropped. When nothing else is on its line, the line goes too.
+		cur := b.String()
+		ls := strings.LastIndexByte(cur, '\n') + 1
+		if strings.TrimSpace(cur[ls:]) == "" {
+			rest := s.src[at:to]
+			if nl := strings.IndexByte(rest, '\n'); nl >= 0 && strings.TrimSpace(rest[:nl]) == "" {
+				b.Reset()
+				b.WriteString(cur[:ls])
+				at += nl + 1
+			} else if nl < 0 && strings.TrimSpace(rest) == "" {
+				b.Reset()
+				b.WriteString(cur[:ls])
+				at = to
+			}
+		}
+	}
+	b.WriteString(s.src[at:to])
+	return b.String()
+}
+
+// wholeBody is the routine's body text, layout and comments as written.
+func (s *stSource) wholeBody() []string {
+	text := strings.ReplaceAll(s.rewriteRange(s.b0, s.b1), "\r", "")
+	lines := strings.Split(text, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return lines
+}
+
+// verbatim is the statement's source text as lines at depth.
+func (s *stSource) verbatim(stmt st.Statement, depth int) []string {
+	sp := s.prog.Spans[stmt]
+	text := strings.ReplaceAll(s.rewriteRange(sp.Start, sp.End), "\r", "")
+	lineStart := strings.LastIndexByte(s.src[:sp.Start], '\n') + 1
+	srcIndent := s.src[lineStart:sp.Start]
+	if strings.TrimSpace(srcIndent) != "" {
+		srcIndent = "" // code before it on the line
+	}
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		if i == 0 {
+			lines[i] = stIndent(depth) + lines[i]
+		} else if srcIndent != "" && strings.HasPrefix(lines[i], srcIndent) {
+			lines[i] = stIndent(depth) + lines[i][len(srcIndent):]
+		}
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return lines
+}
+
+// qualifies says whether stmt may go out as its source: the tokens it
+// renders to are the source's (parentheses and comments aside), and the
+// source's own parentheses say what Logix reads as nautilus does.
+func (s *stSource) qualifies(stmt st.Statement, rendered []string) bool {
+	sp, ok := s.prog.Spans[stmt]
+	if !ok {
+		return false
+	}
+	var a []st.Token
+	for _, t := range s.toks {
+		if t.Off >= sp.Start && t.End <= sp.End && t.Type != st.TokenLParen && t.Type != st.TokenRParen {
+			a = append(a, t)
+		}
+	}
+	var b []st.Token
+	for _, t := range st.Lex(strings.Join(rendered, "\n")) {
+		if t.Type != st.TokenEOF && t.Type != st.TokenLParen && t.Type != st.TokenRParen {
+			b = append(b, t)
+		}
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	found := map[int]edit{}
+	for i := range a {
+		if a[i].Type != b[i].Type {
+			// Logix has no TRUE or FALSE: the tree writes 1 and 0, and
+			// the source's own text gets the same.
+			switch {
+			case a[i].Type == st.TokenTrue && b[i].Type == st.TokenNumber && b[i].Literal == "1",
+				a[i].Type == st.TokenFalse && b[i].Type == st.TokenNumber && b[i].Literal == "0":
+				found[a[i].Off] = edit{a[i].Off, a[i].End, b[i].Literal}
+				continue
+			}
+			return false
+		}
+		switch a[i].Type {
+		case st.TokenIdent, st.TokenNumber, st.TokenBasedNumber, st.TokenString, st.TokenTimeLiteral, st.TokenTypedLiteral:
+			if a[i].Literal != b[i].Literal {
+				return false
+			}
+		}
+	}
+	if !parenSafe(stmt) {
+		return false
+	}
+	for k, e := range found {
+		s.repl[k] = e
+	}
+	return true
+}
+
+// ─── operator order ──────────────────────────────────────────────────────────
+
+// Where the source leaves out parentheses, Logix reads the operators in its
+// own order. The order is the Logix 5000 Controllers Structured Text
+// Programming manual's "Operators" table (publication 1756-PM007, order of
+// execution, first to last):
+//
+//	( )   function( )   **   - (negate)   NOT   * / MOD   + -
+//	< <= > >=   = <>   & AND   XOR   OR      operators of one rank left to right
+//
+// Nautilus ranks comparisons as one level, =, <> and < <= > >= together,
+// and the manual ranks the two apart; so a comparison next to a comparison
+// is never left bare. The manual's row for MOD, and its order for the
+// unary operators, are not relied on: a bare MOD or unary operand beside
+// another operator keeps the parentheses the tree writes.
+
+// opClass is an operator's rank in nautilus and in Logix; 0 means the pair
+// is not left to the order of operators.
+type opClass struct{ ours, logix int }
+
+var opClasses = map[string]opClass{
+	"OR": {1, 1}, "XOR": {2, 2}, "AND": {3, 3},
+	"=": {4, 4}, "<>": {4, 4}, "<": {4, 5}, "<=": {4, 5}, ">": {4, 5}, ">=": {4, 5},
+	"+": {5, 6}, "-": {5, 6}, "*": {6, 7}, "/": {6, 7},
+}
+
+// opRankSame says whether `a <child> b` as the right or left operand of
+// parent, with no parentheses written, is read the same way by nautilus
+// and by Logix.
+func opRankSame(parent, child string, left bool) bool {
+	p, pok := opClasses[parent]
+	c, cok := opClasses[child]
+	if !pok || !cok {
+		return false // MOD, and anything not in the table
+	}
+	if c.ours > p.ours && c.logix > p.logix {
+		return true // binds tighter in both
+	}
+	// The same rank, read left to right in both: a chain of one operator
+	// class. Comparisons are not a chain (nautilus reads them as one rank,
+	// the manual as two).
+	if left && c.ours == p.ours && c.logix == p.logix && p.ours != 4 {
+		return true
+	}
+	return false
+}
+
+// parenSafe says whether every binary operator and unary operator the
+// statement's source leaves without parentheses is read the same by Logix.
+func parenSafe(stmt st.Statement) bool {
+	ok := true
+	var expr func(e st.Expression)
+	var stmts func(list []st.Statement)
+	expr = func(e st.Expression) {
+		switch v := e.(type) {
+		case *st.BinaryExpr:
+			for i, ch := range []st.Expression{v.Left, v.Right} {
+				switch c := ch.(type) {
+				case *st.BinaryExpr:
+					if !c.Paren && !opRankSame(v.Op, c.Op, i == 0) {
+						ok = false
+					}
+				case *st.UnaryExpr:
+					if !c.Paren {
+						ok = false
+					}
+				}
+			}
+			expr(v.Left)
+			expr(v.Right)
+		case *st.UnaryExpr:
+			expr(v.Operand)
+		case *st.CallExpr:
+			expr(v.Callee)
+			for _, a := range v.Args {
+				expr(a)
+			}
+			for _, a := range v.NamedArgs {
+				expr(a.Value)
+			}
+			for _, a := range v.OutputBindings {
+				expr(a.Target)
+			}
+		case *st.IndexExpr:
+			expr(v.Array)
+			for _, i := range v.Indices {
+				expr(i)
+			}
+		case *st.MemberExpr:
+			expr(v.Object)
+		case *st.TypedLit:
+			expr(v.Inner)
+		}
+	}
+	stmts = func(list []st.Statement) {
+		for _, s := range list {
+			switch v := s.(type) {
+			case *st.AssignStmt:
+				expr(v.TargetExpr)
+				expr(v.Value)
+			case *st.IfStmt:
+				expr(v.Condition)
+				stmts(v.Then)
+				for _, e := range v.ElsIfs {
+					expr(e.Condition)
+					stmts(e.Body)
+				}
+				stmts(v.Else)
+			case *st.ForStmt:
+				expr(v.Start)
+				expr(v.End)
+				expr(v.Step)
+				stmts(v.Body)
+			case *st.WhileStmt:
+				expr(v.Condition)
+				stmts(v.Body)
+			case *st.RepeatStmt:
+				stmts(v.Body)
+				expr(v.Condition)
+			case *st.CaseStmt:
+				expr(v.Expression)
+				for _, c := range v.Cases {
+					for _, x := range c.Values {
+						expr(x)
+					}
+					for _, r := range c.Ranges {
+						expr(r.Lo)
+						expr(r.Hi)
+					}
+					stmts(c.Body)
+				}
+				stmts(v.Else)
+			case *st.CallStmt:
+				expr(v.Call)
+			}
+		}
+	}
+	stmts([]st.Statement{stmt})
+	return ok
+}

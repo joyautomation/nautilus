@@ -10,6 +10,7 @@ type Parser struct {
 	tokens  []Token
 	pos     int
 	pending []VarDecl // carryover from multi-name var declarations ("a, b : INT;")
+	spans   map[Statement]Span
 }
 
 // tokPos lifts a token's 1-based line/col into an AST Pos. Used by every
@@ -116,6 +117,7 @@ func (p *Parser) match(tt TokenType) bool {
 
 func (p *Parser) parseProgram() (*Program, error) {
 	prog := &Program{}
+	defer func() { prog.Spans = p.spans }()
 	nameSet := false
 	progLine := 0 // the PROGRAM keyword's line, where a missing END_PROGRAM is reported
 
@@ -672,7 +674,22 @@ func (p *Parser) parseStructType() (TypeExpr, error) {
 
 // ─── Statements ─────────────────────────────────────────────────────────────
 
+// parseStatement parses one statement and records its byte range in the
+// source (Program.Spans): from its first token to its last, the closing
+// semicolon included.
 func (p *Parser) parseStatement() (Statement, error) {
+	first := p.pos
+	stmt, err := p.parseStatementBody()
+	if err == nil && stmt != nil && first < p.pos && p.pos <= len(p.tokens) {
+		if p.spans == nil {
+			p.spans = map[Statement]Span{}
+		}
+		p.spans[stmt] = Span{Start: p.tokens[first].Off, End: p.tokens[p.pos-1].End}
+	}
+	return stmt, err
+}
+
+func (p *Parser) parseStatementBody() (Statement, error) {
 	switch p.peek().Type {
 	case TokenIf:
 		return p.parseIfStmt()
@@ -1334,6 +1351,14 @@ func (p *Parser) parsePrimary() (Expression, error) {
 			return nil, err
 		}
 		p.expect(TokenRParen)
+		// The source wrote this one in parentheses: a consumer that quotes
+		// the source needs to tell it from one the tree implies.
+		switch e := expr.(type) {
+		case *BinaryExpr:
+			e.Paren = true
+		case *UnaryExpr:
+			e.Paren = true
+		}
 		return p.continuePostfix(expr)
 	case TokenIdent:
 		return p.parsePostfixChain()

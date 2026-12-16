@@ -746,25 +746,27 @@ func TestLogixOnlineProjectAfterAWrite(t *testing.T) {
 	}
 }
 
-// nautilus writes every binary operation in parentheses, so an ST routine
-// written in Studio differs from its own import's render. That is no edit:
-// nothing is sent for it, alone or beside a routine that is.
+// A routine written in Studio goes back as Studio had it, parentheses and
+// all (logix-diff-st-parens): it used to differ from its own import's
+// render, `Shared + 1` against `(Shared + 1)`, and read CHANGED. Untouched,
+// nothing differs and nothing is sent; edited beside another routine, only
+// that one goes.
 func TestLogixOnlineProjectParenthesesAreNoEdit(t *testing.T) {
-	up := editUpload(t, splitUpload(t), "Shared := (Shared + 1);", "Shared := Shared + 1;")
+	up := editUpload(t, splitUpload(t), "Shared := Shared + 1;", "Shared := Shared + 1;   // Studio's spacing")
 	proj := lineProject(t, up)
 	f := newLineController(t, up)
 	out, stderr, code := f.edit(proj)
-	if code != 0 || len(f.imports) != 0 || !strings.Contains(stderr+out, "routine Line/Calc\n      differs, though neither the project nor the controller changed it since the import") {
+	if code != 0 || len(f.imports) != 0 || strings.Contains(stderr+out, "differs") {
 		t.Errorf("untouched: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
 	editProject(t, proj, "Line_Ladder.ld", "GT(", "GE(")
 	out, stderr, code = f.edit(proj)
-	if code != 0 || len(f.imports) != 1 || !strings.Contains(f.running, "Shared := Shared + 1;") || !strings.Contains(f.running, "GE(Shared,3)") {
+	if code != 0 || len(f.imports) != 1 || !strings.Contains(f.running, "Shared := Shared + 1;   // Studio's spacing") || !strings.Contains(f.running, "GE(Shared,3)") {
 		t.Errorf("Ladder edited: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
-	// Edited itself, it goes.
+	// Edited itself, it goes, with its comment.
 	editProject(t, proj, "Line_Calc.st", "1000", "2000")
-	if out, stderr, code = f.edit(proj); code != 0 || len(f.imports) != 2 || !strings.Contains(f.running, "2000") {
+	if out, stderr, code = f.edit(proj); code != 0 || len(f.imports) != 2 || !strings.Contains(f.running, "2000") || !strings.Contains(f.running, "// Studio's spacing") {
 		t.Errorf("Calc edited: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
 }

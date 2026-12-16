@@ -45,7 +45,7 @@ s := CONCAT(S, t);`)
 	text := f.Controller.Programs[0].Routines[0].Text
 	for _, want := range []string{
 		"CONCAT(t, u, s);", "DTOS(n, u);", "STOD(sl.tag, n);", "STOD(s, i);", "STOR(u, r);",
-		"IF ((s.LEN > 0) AND (s = sl.tag)) THEN", "b := (s <> t);", "COP(sl.tag, t, 1);", "CONCAT(s, t, s);",
+		"IF ((s.LEN > 0) AND (s = sl.tag)) THEN", "b := s <> t;", "COP(sl.tag, t, 1);", "CONCAT(s, t, s);",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("routine lacks %q:\n%s", want, text)

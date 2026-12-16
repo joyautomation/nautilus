@@ -53,7 +53,14 @@ type Program struct {
 	// folded at compile time. A VAR_GLOBAL CONSTANT inside a POU stays in
 	// that POU's VarBlocks and means the same thing there.
 	GlobalConsts []VarBlock
+	// Spans is each statement's byte range in the source Parse read, nested
+	// statements included. Nil for a program not built by Parse.
+	Spans map[Statement]Span
 }
+
+// Span is a byte range of the source: Start is the first byte, End the one
+// after the last.
+type Span struct{ Start, End int }
 
 func (p *Program) nodeType() string { return "Program" }
 
@@ -462,6 +469,8 @@ type BinaryExpr struct {
 	Op    string // "+", "-", "*", "/", "=", "<>", "<", "<=", ">", ">=", "AND", "OR", "XOR", "MOD"
 	Right Expression
 	Pos   Pos
+	// Paren: the source wrapped this expression in parentheses.
+	Paren bool
 }
 
 func (e *BinaryExpr) nodeType() string { return "BinaryExpr" }
@@ -473,6 +482,7 @@ type UnaryExpr struct {
 	Op      string // "NOT", "-"
 	Operand Expression
 	Pos     Pos
+	Paren   bool // the source wrapped this expression in parentheses
 }
 
 func (e *UnaryExpr) nodeType() string { return "UnaryExpr" }

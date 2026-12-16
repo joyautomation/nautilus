@@ -141,7 +141,7 @@
 <![CDATA[END_IF;]]>
 </Line>
 <Line Number="5">
-<![CDATA[Pump.Speed := (Level * 2.0);]]>
+<![CDATA[Pump.Speed := Level * 2.0;]]>
 </Line>
 <Line Number="6">
 <![CDATA[Pump.Running := HiAlm;]]>
@@ -180,7 +180,7 @@
 <![CDATA[FOR i := 1 TO 3 DO]]>
 </Line>
 <Line Number="18">
-<![CDATA[  Count := (Count + i);]]>
+<![CDATA[    Count := Count + i;]]>
 </Line>
 <Line Number="19">
 <![CDATA[END_FOR;]]>

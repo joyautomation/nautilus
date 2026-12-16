@@ -181,9 +181,18 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	lw.checkControllerScoped()
 	lw.checkHardware()
 	lw.checkConstantWritesST(prog)
-	w := &stWriter{lw: lw}
+	w := &stWriter{lw: lw, src: newSTSource(src, prog)}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines
+	if x := w.src; x != nil {
+		if x.all {
+			lw.stLines = x.wholeBody()
+		} else {
+			for _, c := range x.tail {
+				lw.stLines = append(lw.stLines, x.commentLines(c, 0)...)
+			}
+		}
+	}
 	lw.checkCarriedMessages()
 	lw.programTagsBack()
 	lw.side()
@@ -328,6 +337,9 @@ type stWriter struct {
 	lw    *lowered
 	lines []string
 	line  int // source line being rendered, for diagnostics
+	// src, when set, is the routine's own text: statements and comments go
+	// out as written where that says what the tree says (stsource.go).
+	src *stSource
 	// rhs is the assignment's right-hand side being rendered and dest
 	// its target's type; realCtx marks an expression Logix may compute
 	// in REAL; beside an operand whose sibling is a REAL reference or
@@ -352,7 +364,41 @@ func (w *stWriter) diag(rule string, line int, format string, a ...any) {
 
 func (w *stWriter) block(stmts []st.Statement, depth int) {
 	for _, s := range stmts {
-		w.stmt(s, depth)
+		if w.src == nil {
+			w.stmt(s, depth)
+			continue
+		}
+		w.srcStmt(s, depth)
+	}
+}
+
+// srcStmt writes one statement with the comments that belong with it, as
+// the source's own text when that says what the tree says (stsource.go).
+func (w *stWriter) srcStmt(s st.Statement, depth int) {
+	x := w.src
+	for _, c := range x.lead[s] {
+		w.lines = append(w.lines, x.commentLines(c, depth)...)
+	}
+	mark := len(w.lines)
+	w.stmt(s, depth)
+	if x.qualifies(s, w.lines[mark:]) {
+		w.lines = append(w.lines[:mark], x.verbatim(s, depth)...)
+	} else if depth == 0 {
+		x.all = false
+	}
+	if c, ok := x.sameLine[s]; ok && len(w.lines) > mark {
+		if text := sendable(x.src[c.off:c.end]); text != "" {
+			gap := x.gap[s]
+			if gap == "" {
+				gap = "  "
+			}
+			w.lines[len(w.lines)-1] += gap + text
+		} else {
+			x.dropped++
+		}
+	}
+	for _, c := range x.trail[s] {
+		w.lines = append(w.lines, x.commentLines(c, depth)...)
 	}
 }
 

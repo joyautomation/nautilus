@@ -777,7 +777,7 @@ func TestStructuredText(t *testing.T) {
 		t.Fatalf("routine type %s", r.Type)
 	}
 	for _, want := range []string{
-		"Out := ((Level * 2.5) + 1.0);",
+		"Out := Level * 2.5 + 1.0;",
 		"IF ((Level > 80.0) AND NOT (Alarm)) THEN",
 		"Alarm := 1;",
 		"ELSIF (Level < 70.0) THEN",
