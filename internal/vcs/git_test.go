@@ -531,3 +531,33 @@ func TestRepositoryProcessOverUsersFilterIsOff(t *testing.T) {
 		t.Errorf("FilterOff = %q %q %v", path, f, err)
 	}
 }
+
+// A partial clone's missing object comes over the user's transports, and not
+// from a local path, where git would run in the other repository.
+func TestPartialCloneFetches(t *testing.T) {
+	p := plant(t)
+	full := filepath.Join(filepath.Dir(p.proj), "full")
+	p.partial(full)
+	// Whole: the object removed from proj is in this one.
+	p.repo(full, "nautilus.yaml", "name: line1\ntasks:\n  - program: program.st\n")
+	write(t, full, "program.st", "PROGRAM P\nEND_PROGRAM\n")
+	p.in(full, "add", ".")
+	p.in(full, "commit", "-q", "-m", "two")
+	p.in(full, "config", "uploadpack.allowAnySHA1InWant", "true")
+	if h, err := Capture(p.proj, 0); err == nil {
+		t.Errorf("fetched from a local path: %d commits", len(h.Commits))
+	}
+
+	p.in(p.proj, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "protocol.ext.allow", "always")
+	p.git("config", "remote.origin.url", "ext::"+p.mark)
+	_, _ = Capture(p.proj, 0)
+	if p.ran() == "" {
+		t.Error("a transport the user allowed was not used")
+	}
+
+	p.git("config", "remote.origin.url", full)
+	p.git("cat-file", "-p", "HEAD~1:program.st") // plain git does fetch it
+	if h, err := Capture(p.proj, 0); err != nil || len(h.Commits) != 3 {
+		t.Errorf("with the object there: %+v, %v", h, err)
+	}
+}
