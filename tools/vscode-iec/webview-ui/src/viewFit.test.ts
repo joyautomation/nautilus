@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { READABLE_ZOOM, fitViewport, openViewport, revealViewport } from './viewFit.ts';
+import { READABLE_ZOOM, framingIds, fitViewport, openViewport, revealViewport } from './viewFit.ts';
 
 const pane = { width: 1000, height: 700 };
 
@@ -48,4 +48,13 @@ test('revealViewport: in view → no pan; off-screen → pan (same zoom) to cent
 	assert.equal(v.zoom, 1);
 	const top = 1500 * v.zoom + v.y;
 	assert.ok(top >= 0 && top + 40 <= pane.height, 'now inside the pane');
+});
+
+test('framingIds: leading empty network bands are not framed; all-empty keeps them', () => {
+	const band = (id: string, y: number, h: number) => ({ id, band: true, y, h });
+	const el = (id: string, y: number) => ({ id, band: false, y, h: 40 });
+	const nodes = [band('n:1', 0, 60), band('n:2', 80, 200), el('a', 120), band('n:3', 300, 100), el('b', 340)];
+	assert.deepEqual(framingIds(nodes).sort(), ['a', 'b', 'n:2', 'n:3']);
+	assert.deepEqual(framingIds([band('n:1', 0, 60), band('n:2', 80, 60)]).sort(), ['n:1', 'n:2']);
+	assert.deepEqual(framingIds([band('n:1', 0, 200), el('a', 20)]).sort(), ['a', 'n:1']);
 });

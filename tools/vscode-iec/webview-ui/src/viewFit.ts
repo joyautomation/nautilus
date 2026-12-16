@@ -69,3 +69,17 @@ export function revealViewport(vp: Viewport, target: Rect, pane: { width: number
 	const y = h + 2 * margin <= pane.height ? pane.height / 2 - (target.y + target.height / 2) * vp.zoom : margin - target.y * vp.zoom;
 	return { x, y, zoom: vp.zoom };
 }
+
+/** The ids the opening frame covers. A sheet whose first networks are empty
+ * (a header strip and nothing else) would open framed on that empty band;
+ * leading bands holding no element are left out, so the frame starts at the
+ * first network with content. An all-empty sheet keeps every band. */
+export function framingIds(nodes: { id: string; band: boolean; y: number; h: number }[]): string[] {
+	const bands = nodes.filter((n) => n.band).sort((a, b) => a.y - b.y);
+	const content = nodes.filter((n) => !n.band);
+	if (!content.length) return nodes.map((n) => n.id);
+	const holds = (b: { y: number; h: number }) => content.some((c) => c.y >= b.y && c.y < b.y + b.h);
+	const first = bands.find(holds);
+	if (!first) return nodes.map((n) => n.id);
+	return nodes.filter((n) => !n.band || n.y >= first.y).map((n) => n.id);
+}

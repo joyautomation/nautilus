@@ -5,6 +5,11 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- An FBD routine whose first networks are empty opens framed on the first network
+  that has content, not on the empty band at the top.
+
 ### Added
 
 - A Logix ladder box (CPT, MOVE, GE and the like) shows the live value of each

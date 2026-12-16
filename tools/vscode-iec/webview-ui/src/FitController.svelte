@@ -11,7 +11,7 @@
 	//   landed off-screen.
 	// - Ctrl+0 and the corner fit button still fit everything.
 	import { useSvelteFlow, getViewportForBounds } from '@xyflow/svelte';
-	import { openViewport, revealViewport } from './viewFit';
+	import { framingIds, openViewport, revealViewport } from './viewFit';
 
 	let {
 		structureKey,
@@ -57,9 +57,12 @@
 
 	function openFrame() {
 		const r = pane();
-		const ids = getNodes().map((n) => n.id);
-		if (!r || !ids.length) return;
+		const all = getNodes();
+		if (!r || !all.length) return;
 		framed = true;
+		const ids = framingIds(
+			all.map((n) => ({ id: n.id, band: n.type === 'net', y: n.position.y, h: n.type === 'net' ? ((n.data as { f?: { h: number } }).f?.h ?? 0) : 0 }))
+		);
 		const v = openViewport(getNodesBounds(ids), { width: r.width, height: r.height }, { fit: getViewportForBounds });
 		void setViewport({ x: v.x, y: v.y, zoom: v.zoom });
 	}
