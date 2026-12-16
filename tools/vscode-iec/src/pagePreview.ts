@@ -17,8 +17,7 @@ import { showError } from "./errorPopup";
 import * as fs from "fs";
 import * as net from "net";
 import * as path from "path";
-import { cliCommand } from "./cli";
-import { shellLine } from "./logixDeployLogic";
+import { runCliInTerminal, terminalLine } from "./cli";
 import {
   svelteKitRootFor,
   routeForFile,
@@ -96,6 +95,8 @@ async function ensureServer(root: string): Promise<DevServer | null> {
   if (have) servers.delete(root);
 
   const port = await freePort();
+  const line = terminalLine("npm", devServerArgs(port));
+  if (!line) return null;
   const terminal = vscode.window.createTerminal({
     name: `hmi dev: ${path.basename(root)}`,
     cwd: root,
@@ -115,7 +116,7 @@ async function ensureServer(root: string): Promise<DevServer | null> {
     },
   });
   terminal.show(true);
-  terminal.sendText(shellLine("npm", devServerArgs(port), process.platform === "win32"));
+  terminal.sendText(line);
   const server = { port, terminal };
   servers.set(root, server);
 
@@ -172,9 +173,7 @@ async function offerController(root: string): Promise<void> {
     ...(project ? [RUN] : [])
   );
   if (pick === RUN && project) {
-    const term = vscode.window.createTerminal({ name: `naut run: ${path.basename(project)}`, cwd: project });
-    term.show(true);
-    term.sendText(shellLine(cliCommand(), ["run", "."], process.platform === "win32"));
+    runCliInTerminal({ name: `naut run: ${path.basename(project)}`, cwd: project, args: ["run", "."], preserveFocus: true });
   }
 }
 

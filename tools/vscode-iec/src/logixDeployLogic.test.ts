@@ -1,6 +1,10 @@
 // Plain-Node tests for the Logix deploy commands' pure half (no vscode
 // dependency). Run via `npm test`.
 
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import {
@@ -20,6 +24,7 @@ import {
   readDeployStream,
   refusalButtons,
   serveCliArgs,
+  shellKind,
   shellLine,
 } from "./logixDeployLogic";
 
@@ -143,14 +148,104 @@ test("needsDownload recognises the refusal that a download answers", () => {
   assert.equal(needsDownload({ event: "error", status: 502, error: "logixd: unreachable" }), false);
 });
 
-test("serveCliArgs serves the project where nautilus.runtimeUrl points", () => {
-  assert.deepEqual(serveCliArgs("/w/demoline", "http://localhost:18080/"), ["logix", "serve", "--project", "/w/demoline", "--listen", "127.0.0.1:18080"]);
-  assert.deepEqual(serveCliArgs("/w/d", "not a url").slice(-1), ["127.0.0.1:8080"]);
+test("serveCliArgs serves the project in the terminal's folder where nautilus.runtimeUrl points", () => {
+  assert.deepEqual(serveCliArgs("http://localhost:18080/"), ["logix", "serve", "--project", ".", "--listen", "127.0.0.1:18080"]);
+  assert.deepEqual(serveCliArgs("not a url").slice(-1), ["127.0.0.1:8080"]);
 });
 
-test("shellLine quotes what a shell would split", () => {
-  assert.equal(shellLine("naut", ["logix", "serve", "--project", "/w/demo line"]), "naut logix serve --project '/w/demo line'");
-  assert.equal(shellLine("C:\\Program Files\\naut.exe", ["logix", "C:\\w\\demo"], true), '& "C:\\Program Files\\naut.exe" logix C:\\w\\demo');
+test("shellKind names the shell a terminal runs", () => {
+  assert.equal(shellKind("C:\\Program Files\\PowerShell\\7\\pwsh.exe", true), "powershell");
+  assert.equal(shellKind("C:\\WINDOWS\\System32\\cmd.exe", true), "cmd");
+  assert.equal(shellKind("C:\\Program Files\\Git\\bin\\bash.exe", true), "posix");
+  assert.equal(shellKind("/usr/bin/zsh", false), "posix");
+  assert.equal(shellKind("", false), "posix");
+  assert.equal(shellKind("", true), "unknown");
+  assert.equal(shellKind("/usr/bin/fish", false), "fishlike");
+  assert.equal(shellKind("/usr/bin/tcsh", false), "fishlike");
+  assert.equal(shellKind("/usr/bin/nu", false), "unknown");
+});
+
+test("shellLine quotes for the shell in use", () => {
+  assert.equal(shellLine("naut", ["logix", "serve", "--project", "."], "posix"), "naut logix serve --project .");
+  assert.equal(shellLine("/o/my naut", ["a b"], "posix"), "'/o/my naut' 'a b'");
+  assert.equal(shellLine("C:\\Program Files\\naut.exe", ["logix"], "powershell"), "& 'C:\\Program Files\\naut.exe' logix");
+  assert.equal(shellLine("C:\\naut.exe", ["run"], "powershell"), "C:\\naut.exe run");
+  assert.equal(shellLine("C:\\Program Files\\naut.exe", ["run", "."], "cmd"), '"C:\\Program Files\\naut.exe" run .');
+  assert.equal(shellLine("C:\\naut.exe", ["run"], "unknown"), undefined, "a backslash is not plain for a shell not known");
+  assert.equal(shellLine("naut", ["run"], "unknown"), "naut run");
+  // cmd and PowerShell leave bare only letters, digits and . : \\ -
+  assert.equal(shellLine("C:\\dev,tools\\naut.exe", ["--listen", "127.0.0.1:8080"], "cmd"), '"C:\\dev,tools\\naut.exe" --listen 127.0.0.1:8080');
+  assert.equal(shellLine("C:/tools/naut.exe", ["a=b"], "powershell"), "& 'C:/tools/naut.exe' 'a=b'");
+  assert.equal(shellLine("naut", ["a\u2018b\u2019c\u201ad\u201be'f"], "powershell"), "naut 'a\u2018\u2018b\u2019\u2019c\u201a\u201ad\u201b\u201be''f'");
+  // fish and tcsh: a plain word with spaces goes in single quotes, nothing else
+  assert.equal(shellLine("/Users/a/Library/Application Support/naut", ["run"], "fishlike"), "'/Users/a/Library/Application Support/naut' run");
+  assert.equal(shellLine("/o/it's", [], "fishlike"), undefined);
+  assert.equal(shellLine("/o/a b", [], "unknown"), undefined);
+  assert.equal(shellLine("naut", [""], "unknown"), undefined);
+  assert.equal(shellLine("naut", [""], "fishlike"), undefined);
+  assert.equal(shellLine("naut", [""], "posix"), "naut ''");
+});
+
+// What a folder or path may hold: every one of these must reach the program
+// as text, in every shell the line is written for.
+const AWKWARD = [
+  "plain",
+  "with space",
+  "it's",
+  'say "hi"',
+  "$HOME",
+  "$(echo x)",
+  "a`b",
+  "a;b",
+  "a&b",
+  "a|b",
+  "100%",
+  "(paren)",
+  "a\\b",
+  "\u2018curly\u2019 \u201alow\u201b",
+  "",
+];
+
+test("shellLine: no shell reads a word as anything but text (real shells)", () => {
+  const probe = ["-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", "--"];
+  const shells: { name: string; kind: "posix" | "powershell"; argv: (l: string) => string[] }[] = [
+    { name: "sh", kind: "posix", argv: (l) => ["-c", l] },
+    { name: "pwsh", kind: "powershell", argv: (l) => ["-NoProfile", "-NonInteractive", "-Command", l] },
+  ];
+  let ran = 0;
+  for (const sh of shells) {
+    if (sh.name !== "pwsh" && spawnSync(sh.name, ["-c", "exit 0"], { stdio: "ignore" }).error) continue;
+    if (sh.name === "pwsh" && spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { stdio: "ignore" }).error) {
+      // CI's runners have pwsh: there a missing one fails, never skips.
+      assert.ok(!process.env.CI, "pwsh is missing on this CI runner");
+      continue;
+    }
+    // a word that would run something, if read as code
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quote-"));
+    const mark = path.join(dir, "ran");
+    const words = [...AWKWARD.filter((w) => w !== "" || sh.kind === "posix"), `$(New-Item ${mark})`, `$(touch ${mark})`, `\`touch ${mark}\``];
+    const line = shellLine(process.execPath, [...probe, ...words], sh.kind);
+    assert.ok(line, "a line");
+    const r = spawnSync(sh.name, sh.argv(line!), { encoding: "utf8" });
+    assert.equal(r.status, 0, `${sh.name}: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout), words, sh.name);
+    assert.equal(fs.existsSync(mark), false, `${sh.name} ran a word`);
+    fs.rmSync(dir, { recursive: true });
+    ran++;
+    console.log(`# ${sh.name} ran ${words.length} awkward words`);
+  }
+  assert.ok(ran >= 1, "sh ran");
+});
+
+test("shellLine: cmd takes a plain quoted path and refuses what it would expand", () => {
+  assert.equal(shellLine("C:\\a b\\naut.exe", ["x&y", "(p)"], "cmd"), '"C:\\a b\\naut.exe" "x&y" "(p)"');
+  for (const bad of ['a"b', "100%", "%PATH%", "a!b", "a\nb"]) assert.equal(shellLine(bad, [], "cmd"), undefined, bad);
+});
+
+test("shellLine: a control character is refused for every shell", () => {
+  for (const kind of ["posix", "powershell", "cmd", "fishlike", "unknown"] as const) {
+    for (const c of ["\n", "\r", "\t", "\x00", "\x1f", "\x7f", "\u2028", "\u2029", "\u0085"]) assert.equal(shellLine("naut", ["a" + c + "b"], kind), undefined, `${kind} ${JSON.stringify(c)}`);
+  }
 });
 
 /** A stream the test feeds by hand: read() waits for the next push. */

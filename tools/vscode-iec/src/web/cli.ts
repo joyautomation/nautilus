@@ -45,6 +45,19 @@ export function resolveCliNow(): { found: boolean; command: string; source?: str
 export function cliCommand(): string {
   return "naut";
 }
+/** Terminals are for a real machine: no line is typed in the playground. */
+export function runCliInTerminal(_o: { name: string; cwd: string; args: string[]; preserveFocus?: boolean }): boolean {
+  void realMachineOnly();
+  return false;
+}
+export function cliTerminalLine(_args: string[]): string | undefined {
+  void realMachineOnly();
+  return undefined;
+}
+export function terminalLine(_cmd: string, _args: string[]): string | undefined {
+  void realMachineOnly();
+  return undefined;
+}
 export function inFlatpak(): boolean {
   return false;
 }

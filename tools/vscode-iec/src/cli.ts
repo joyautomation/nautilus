@@ -10,6 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { shellKind, shellLine } from "./logixDeployLogic";
 import { isExecutableFile, resolveCli, Resolved } from "./cliResolve";
 import {
   applyUnix,
@@ -283,6 +284,59 @@ export function resolveCliNow(): Resolved {
 /** The command to spawn for the nautilus CLI. */
 export function cliCommand(): string {
   return resolveCliNow().spawn;
+}
+
+/** The line to type into an integrated terminal to run the naut CLI with
+ * `args`, quoted for the shell that terminal runs. The terminal starts in
+ * the project's folder, so the CLI must be an absolute path (a relative one
+ * would be looked up there); one not found, not absolute, or not writable
+ * safely for the terminal's shell gets a message and undefined: nothing is
+ * started. */
+export function cliTerminalLine(args: string[]): string | undefined {
+  const r = resolveCliNow();
+  if (!r.found) {
+    void showError(cliMissingMessage(r.command));
+    return undefined;
+  }
+  if (!path.isAbsolute(r.spawn)) {
+    void showError(`nautilus: nautilus.cliPath is "${r.spawn}", a relative path; the terminal starts in the project's folder, so set it to a full path.`);
+    return undefined;
+  }
+  return terminalLine(r.spawn, args);
+}
+
+/** Run the naut CLI with `args` in a new integrated terminal that starts in
+ * `cwd`. Starting it needs a trusted workspace (the verbs act on that
+ * folder's manifest). Nothing starts, and a message says why, when the
+ * workspace is not trusted or the line cannot be written safely; true when
+ * the terminal was opened. */
+export function runCliInTerminal(o: { name: string; cwd: string; args: string[]; preserveFocus?: boolean }): boolean {
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showWarningMessage(`nautilus: starting \`naut ${o.args.slice(0, 2).join(" ")}\` from the editor needs a trusted workspace — trust it first.`);
+    return false;
+  }
+  const line = cliTerminalLine(o.args);
+  if (!line) return false;
+  const term = vscode.window.createTerminal({ name: o.name, cwd: o.cwd });
+  term.show(o.preserveFocus);
+  term.sendText(line);
+  return true;
+}
+
+/** The line to type into an integrated terminal to run `cmd args` (cmd a
+ * bare name such as npm, or an absolute path), quoted for the shell that
+ * terminal runs. undefined, with a message, when the words cannot be written
+ * safely for that shell (a quote or % in cmd, a shell not known). */
+export function terminalLine(cmd: string, args: string[]): string | undefined {
+  const kind = shellKind(vscode.env.shell, process.platform === "win32");
+  const line = shellLine(cmd, args, kind);
+  if (line === undefined) {
+    void showError(
+      `nautilus: can't start ${path.basename(cmd)} in the terminal: its path can't be written safely for this terminal's shell (${vscode.env.shell || "unknown"}). ` +
+        "Use PowerShell, cmd or bash as the terminal's shell, or a nautilus.cliPath without quotes and %."
+    );
+  }
+  return line;
 }
 
 /** A Flatpak VS Code runs in a sandbox that can't execute host binaries, so
