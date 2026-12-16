@@ -1181,8 +1181,9 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Rendering user-authored Svelte components inside the mimic editor and the component preview compiles project code with esbuild and the workspace's own toolchain (svelte/compiler, node_modules). This is disabled in untrusted workspaces — the built-in kit components and placeholder chips still work fully. An untrusted workspace's own nautilus.runtimeUrl and nautilus.token are ignored, so it cannot point the extension, and your token, at a controller of its choosing.",
+      "description": "Rendering user-authored Svelte components inside the mimic editor and the component preview compiles project code with esbuild and the workspace's own toolchain (svelte/compiler, node_modules). This is disabled in untrusted workspaces — the built-in kit components and placeholder chips still work fully. An untrusted workspace's own nautilus.runtimeUrl and nautilus.token are ignored, so it cannot point the extension, and your token, at a controller of its choosing, and its nautilus.cliPath is ignored, so it cannot name the program the extension runs. The revision pickers and the HEAD diffs read a file's history with git, which in an untrusted folder could run what the folder's own git configuration names, so the extension starts no git there: they say so and work as soon as the workspace is trusted.",
       "restrictedConfigurations": [
+        "nautilus.cliPath",
         "nautilus.runtimeUrl",
         "nautilus.token"
       ]
