@@ -130,3 +130,9 @@ test('operandValues: a numeric operand shows its value; an unknown one is left o
 		{ ref: 'Arr[2]', text: '0' }
 	]);
 });
+
+test('operandRefs: a method call is no operand; a string keeps its $\' escape; T#5S+Gain keeps Gain', () => {
+	assert.deepEqual(operandRefs('a.b(x)'), ['x']);
+	assert.deepEqual(operandRefs("'it$'s Fault', Gain"), ['Gain']);
+	assert.deepEqual(operandRefs('T#5S+Gain, T#-5S - Lag'), ['Gain', 'Lag']);
+});

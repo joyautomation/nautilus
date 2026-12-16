@@ -141,3 +141,17 @@ test('TankCycle rungs light from the instance, internals included', () => {
 	assert.equal(dark[1].val, undefined);
 	assert.equal(resolve(undefined)('Running'), undefined);
 });
+
+test('resolveScoped: an index resolves through the same scope as the array, never a namesake', () => {
+	const v: Record<string, unknown> = { mainprogram_tbl: [10, 20, 30], i: 2, mainprogram_i: 0, mainprogram_idx: [1, 2], mainprogram_k: 1 };
+	const prog = 'Program:MainProgram';
+	assert.equal(resolveScoped(v, prog, 'Tbl[i]'), 10, 'the program i, not the controller i');
+	assert.equal(resolveScoped(v, prog, 'Tbl[Idx[k]]'), 30, 'nested: Idx[1] = 2');
+	assert.equal(resolveScoped(v, prog, 'Tbl[1]'), 20);
+	assert.equal(resolveScoped(v, prog, 'Tbl[nope]'), undefined, 'an index that does not resolve is blank');
+	const inst = { tbl: [10, 20, 30], i: 1, idx: [2, 0], k: 0 };
+	const a: Record<string, unknown> = { fs: inst, i: 2, tbl: [7, 8, 9] };
+	assert.equal(resolveScoped(a, 'AOI:Scaler@FS', 'Tbl[i]'), 20, "the instance's i, not the controller's");
+	assert.equal(resolveScoped(a, 'AOI:Scaler@FS', 'Tbl[Idx[k]]'), 30);
+	assert.equal(resolveScoped(a, 'AOI:Scaler@FS', 'Tbl[zz]'), undefined);
+});

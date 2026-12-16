@@ -169,13 +169,17 @@ export function argIdents(args: string): string[] {
 export function operandRefs(args: string): string[] {
 	const out: string[] = [];
 	const seen = new Set<string>();
-	const tok = /'[^']*'|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*#[A-Za-z0-9_.:+-]*|\d[\w.#]*|[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\][]*\]|\.[A-Za-z_][A-Za-z0-9_]*|\.\d+)*(?![A-Za-z0-9_])(?!\s*\()/g;
+	// A string keeps its `$'` escapes; a typed literal (`T#5S`, `T#-5S`) ends at
+	// an operator; an operand's path is taken whole, so a call (`a.b(x)`, `ABS(x)`)
+	// is skipped by the check after the match, never shortened to its head.
+	const tok = /'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"|[A-Za-z_][A-Za-z0-9_]*#-?[A-Za-z0-9_.:]*|\d[\w.#]*|[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\][]*\]|\.[A-Za-z_][A-Za-z0-9_]*|\.\d+)*(?![A-Za-z0-9_])/g;
 	for (const part of splitArgs(args ?? '')) {
 		const m = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(:=|=>)([\s\S]*)$/.exec(part);
 		const expr = m ? m[2] : part;
 		for (let t: RegExpExecArray | null; (t = tok.exec(expr)); ) {
 			const w = t[0].replace(/\s+/g, '');
 			if (!/^[A-Za-z_]/.test(w) || w.includes('#') || ST_WORDS.has(w.toLowerCase()) || w === '_') continue;
+			if (/^\s*\(/.test(expr.slice(tok.lastIndex))) continue; // a call, not an operand
 			if (seen.has(w.toLowerCase())) continue;
 			seen.add(w.toLowerCase());
 			out.push(w);

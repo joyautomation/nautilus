@@ -111,6 +111,26 @@ export function resolveScoped(
 	scope: string,
 	label: string
 ): unknown {
+	// A variable index (`Tbl[i]`, `Tbl[Idx[i]]`) names a variable of the same
+	// scope as the array: it resolves through the scope like any other name
+	// (the program's `i` over a controller `i`, an AOI instance's member).
+	// One that does not resolve to an integer gives no value, never a
+	// namesake's.
+	if (label.includes('[')) {
+		let bad = false;
+		const flat = replaceIndexes(label, (expr) => {
+			const t = expr.trim();
+			if (/^-?\d+$/.test(t)) return t;
+			const v = resolveScoped(values, scope, t);
+			if (typeof v !== 'number' || !Number.isInteger(v)) {
+				bad = true;
+				return t;
+			}
+			return String(v);
+		});
+		if (bad) return undefined;
+		label = flat;
+	}
 	// An AOI routine viewed in an instance's context ("AOI:Scaler@
 	// mainprogram_tankscale", the instance as the tag store serves it):
 	// every name is a member of that instance — its parameters and locals —
@@ -178,6 +198,28 @@ export function fbAddress(label: string, inst: string | undefined, isExternal: (
 			out += name;
 		}
 		i += name.length;
+	}
+	return out;
+}
+
+/** `label` with each top-level `[...]` replaced by `[fn(inside)]`, brackets
+ * nested inside an index kept whole for fn. */
+function replaceIndexes(label: string, fn: (inside: string) => string): string {
+	let out = '';
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < label.length; i++) {
+		const c = label[i];
+		if (c === '[') {
+			if (depth === 0) {
+				out += '[';
+				start = i + 1;
+			}
+			depth++;
+		} else if (c === ']' && depth > 0) {
+			depth--;
+			if (depth === 0) out += fn(label.slice(start, i)) + ']';
+		} else if (depth === 0) out += c;
 	}
 	return out;
 }

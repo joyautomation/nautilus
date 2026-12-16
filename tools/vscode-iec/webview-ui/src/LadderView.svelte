@@ -193,6 +193,8 @@
 					.map((o) => `${o.ref} = ${o.text}`)
 					.join(' · ')
 			: '';
+	/** Cut at the end to `max` characters, so the line never runs past its box. */
+	const endCut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max - 1) + '…');
 	const trunc = (s: string | undefined, n = OPERAND_LABEL_MAX) => {
 		const t = s ?? '';
 		return t.length <= n ? t : t.slice(0, Math.ceil(n / 2) - 1) + '…' + t.slice(t.length - Math.floor(n / 2));
@@ -1062,8 +1064,9 @@
 			<title>{n.ann.el.fn}({n.ann.el.args}){diffNote(n.ann.el)}{editable ? ' — dblclick: edit the call (any function) · Del · drag to move' : ''}</title>
 			<rect x="0" y="0" width={n.w} height={n.h} rx="4" class="box" />
 			<text x={n.w / 2} y={n.h / 2 + 3.5} text-anchor="middle" class="fntext">{n.ann.el.fn}({n.ann.el.args})</text>
-			{#if boxVals(r, n.ann.el.args)}
-				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{boxVals(r, n.ann.el.args)}</title>{trunc(boxVals(r, n.ann.el.args), 40)}</text>
+			{@const bv = boxVals(r, n.ann.el.args)}
+			{#if bv}
+				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{bv}</title>{endCut(bv, Math.max(8, Math.floor(n.w / 6)))}</text>
 			{/if}
 		{:else if n.kind === 'assign'}
 			<title>{'{ ' + (n.ann.el.text ?? '') + ' }'}{diffNote(n.ann.el)}{editable ? ' — dblclick: edit the assignment(s) · Del · drag to move' : ''}</title>
