@@ -1,8 +1,10 @@
 package writer
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The strict reader of the finished text (stcheck.go) follows Logix's
@@ -240,5 +242,28 @@ func TestSTRenameReadsABlockCommentWhole(t *testing.T) {
 	text := routineText(t, raw)
 	if !strings.Contains(text, "[CDATA[   Line_Shared up *)]]") || strings.Contains(text, "Line_Shared :=") || !strings.Contains(text, "Shared := Shared + 1;") {
 		t.Errorf("the rename of a block comment over two lines:\n%s", text)
+	}
+}
+
+// N1: a long routine is written in a time that grows with its length, not
+// with its length squared (25,000 lines took 7 s when every comment and
+// every statement walked all the spans and tokens; now a quarter second).
+func TestSTLongRoutineIsNotQuadratic(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("PROGRAM p\nVAR\n  a, b, x : DINT;\n  f : BOOL;\nEND_VAR\n")
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&b, "// step %d\nIF f THEN\n  x := (a + %d); // note\n  b := a MOD 3 + 1;\nEND_IF;\n", i, i)
+	}
+	b.WriteString("END_PROGRAM\n")
+	t0 := time.Now()
+	lw, err := lowerST(b.String(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 3*time.Second {
+		t.Errorf("25,000 lines took %v", d)
+	}
+	if !stCheckSame(lw.stLines, lw.stTree) {
+		t.Error("the long routine's text is not the tree's tokens")
 	}
 }

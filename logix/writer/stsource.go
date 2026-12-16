@@ -175,6 +175,18 @@ func (s *stSource) place() {
 		all = append(all, spanned{stmt, span})
 		starts[span.Start] = stmt
 	}
+	// Two orders over the spans, so that a long routine is not a quadratic
+	// walk: by start (outer first) for the innermost span around a comment,
+	// and by end for the statements that end where a comment begins.
+	byStart := append([]spanned(nil), all...)
+	sort.SliceStable(byStart, func(i, j int) bool {
+		if byStart[i].Start != byStart[j].Start {
+			return byStart[i].Start < byStart[j].Start
+		}
+		return byStart[i].End > byStart[j].End
+	})
+	byEnd := append([]spanned(nil), all...)
+	sort.SliceStable(byEnd, func(i, j int) bool { return byEnd[i].End < byEnd[j].End })
 	tokAfter := func(off int) *st.Token {
 		i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Off >= off })
 		if i < len(s.toks) {
@@ -183,23 +195,39 @@ func (s *stSource) place() {
 		return nil
 	}
 	lineOf := func(off int) int { return 1 + strings.Count(s.src[:off], "\n") }
+	var open []spanned // the spans around the comment, outer first
+	nextSpan := 0
 	for _, c := range s.coms {
 		// The statement the comment follows with no code in between, the
 		// last one to end there, and the innermost one around it.
 		var prev, enc st.Statement
-		var prevEnd, prevLen, encLen int
+		var prevEnd, prevLen int
 		var encStart int
-		for _, a := range all {
-			if a.Start <= c.off && c.end <= a.End && (enc == nil || a.End-a.Start < encLen) {
-				enc, encLen, encStart = a.stmt, a.End-a.Start, a.Start
-			}
+		for nextSpan < len(byStart) && byStart[nextSpan].Start <= c.off {
+			open = append(open, byStart[nextSpan])
+			nextSpan++
 		}
-		for _, a := range all {
-			if a.End > c.off || (enc != nil && a.Start < encStart) {
-				continue
+		for len(open) > 0 && open[len(open)-1].End < c.end {
+			open = open[:len(open)-1]
+		}
+		if len(open) > 0 {
+			a := open[len(open)-1]
+			enc, encStart = a.stmt, a.Start
+		}
+		// Code between a statement's end and the comment means it is not
+		// adjacent: only a statement ending after the last token before the
+		// comment can be.
+		lastTok := -1
+		if i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Off >= c.off }); i > 0 {
+			lastTok = s.toks[i-1].Off
+		}
+		lo := sort.Search(len(byEnd), func(i int) bool { return byEnd[i].End > lastTok })
+		for _, a := range byEnd[lo:] {
+			if a.End > c.off {
+				break
 			}
-			if t := tokAfter(a.End); t != nil && t.Off < c.end {
-				continue // code between: not adjacent
+			if enc != nil && a.Start < encStart {
+				continue
 			}
 			if prev == nil || a.End > prevEnd || a.End == prevEnd && a.End-a.Start < prevLen {
 				prev, prevEnd, prevLen = a.stmt, a.End, a.End-a.Start
@@ -399,8 +427,9 @@ func (s *stSource) qualifies(stmt st.Statement, rendered []string) bool {
 		return false
 	}
 	var a []st.Token
-	for _, t := range s.toks {
-		if t.Off >= sp.Start && t.End <= sp.End && t.Type != st.TokenLParen && t.Type != st.TokenRParen {
+	for i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Off >= sp.Start }); i < len(s.toks) && s.toks[i].Off < sp.End; i++ {
+		t := s.toks[i]
+		if t.End <= sp.End && t.Type != st.TokenLParen && t.Type != st.TokenRParen {
 			a = append(a, t)
 		}
 	}
