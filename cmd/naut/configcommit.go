@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -28,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joyautomation/nautilus/internal/vcs"
 	"github.com/joyautomation/nautilus/server"
 )
 
@@ -58,8 +58,15 @@ func inGitWorktree(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree").Output()
-	return err == nil && strings.TrimSpace(string(out)) == "true"
+	g, err := vcs.Open(dir, nil)
+	if errors.Is(err, vcs.ErrRefused) {
+		fmt.Fprintln(os.Stderr, "naut: changes cannot be saved as commits:", err)
+	}
+	if err != nil {
+		return false
+	}
+	out, err := g.Output("rev-parse", "--is-inside-work-tree")
+	return err == nil && strings.TrimSpace(out) == "true"
 }
 
 // wireConfigCommit sets the hook's Commit (where dir is a git worktree) and
@@ -212,25 +219,38 @@ func (g *gitCommitter) asBooted(f server.IOFile, was []byte) bool {
 		return false
 	}
 	// "./" is relative to dir, which may be inside a bigger repository.
-	b, err := exec.Command("git", "-C", g.dir, "show", g.boot+":./"+f.Path).Output()
+	repo, err := g.open()
 	if err != nil {
 		return false
 	}
-	bs := sha256.Sum256(b)
+	b, err := repo.Output("show", g.boot+":./"+f.Path)
+	if err != nil {
+		return false
+	}
+	bs := sha256.Sum256([]byte(b))
 	return hex.EncodeToString(bs[:]) == h
 }
 
+// open is the worktree's git as it is configured now (a hook or a person may
+// have changed that since the last command). Paths are literal names, never
+// globs or pathspec magic; the repo is the one at dir, whatever the
+// controller's environment says; nothing may wait for a person at a terminal.
+func (g *gitCommitter) open() (*vcs.Git, error) {
+	return vcs.Open(g.dir, append(slices.DeleteFunc(os.Environ(), func(e string) bool {
+		return strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_INDEX_FILE=") || strings.HasPrefix(e, "GIT_WORK_TREE=")
+	}), "GIT_LITERAL_PATHSPECS=1", "GIT_TERMINAL_PROMPT=0"))
+}
+
 func (g *gitCommitter) git(env []string, args ...string) (string, error) {
+	repo, err := g.open()
+	if err != nil {
+		return err.Error(), err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", g.dir}, args...)...)
+	cmd := repo.Command(ctx, args...)
 	cmd.WaitDelay = 2 * time.Second
-	// Paths are literal names, never globs or pathspec magic; the repo is
-	// the one at dir, whatever the controller's environment says; nothing
-	// may wait for a person at a terminal.
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
-		return strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_INDEX_FILE=") || strings.HasPrefix(e, "GIT_WORK_TREE=")
-	}), append([]string{"GIT_LITERAL_PATHSPECS=1", "GIT_TERMINAL_PROMPT=0"}, env...)...)
+	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("timed out after %s: %w", gitTimeout, context.DeadlineExceeded)
@@ -326,6 +346,9 @@ func (g *gitCommitter) save(c server.IOSave) (server.IOCommitted, error) {
 	return res, err
 }
 
+// filterOffWhy ends a refusal over a content filter the repository defines.
+const filterOffWhy = "naut does not run such a filter, and without it the file would be stored unfiltered. Define the filter in the global git configuration of the user naut runs as, or commit by hand"
+
 // commitFiles writes changes into the worktree and commits just those
 // files with message body, authored by the principal; the committer is the
 // controller. The caller holds g.mu and has decided the files may change.
@@ -339,6 +362,15 @@ func (g *gitCommitter) commitFiles(changes []ioChange, by, body string) (server.
 	paths := make([]string, len(changes))
 	for i, ch := range changes {
 		paths[i] = ch.path
+	}
+	repo, err := g.open()
+	if err != nil {
+		return server.IOCommitted{}, err
+	}
+	if path, filter, err := repo.FilterOff(paths...); err != nil {
+		return server.IOCommitted{}, err
+	} else if path != "" {
+		return server.IOCommitted{}, refuse("%s goes through the content filter %q, which only this repository's own git configuration defines; %s", path, filter, filterOffWhy)
 	}
 	// Only a clean path is written over: uncommitted work in a file this
 	// commit touches is never swept into it.
@@ -384,6 +416,9 @@ func (g *gitCommitter) commitFiles(changes []ioChange, by, body string) (server.
 			}
 		}
 		_, _ = g.git(nil, append([]string{"reset", "-q", "--"}, paths...)...)
+		if strings.Contains(out, ": clean filter '") {
+			out += "\nIf only this repository's own git configuration defines that filter: " + filterOffWhy
+		}
 		return server.IOCommitted{}, fmt.Errorf("git %v: %s (the files are back as they were)", why, out)
 	}
 	if out, err := g.git(nil, append([]string{"add", "--"}, paths...)...); err != nil {

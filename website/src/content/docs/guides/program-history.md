@@ -54,6 +54,29 @@ it serves an empty history. Snapshots are stored git-style — files dedupe on
 git's own blob ids — so fifty commits of a project cost kilobytes, not
 megabytes (`unzip -p <binary> .history` shows exactly what shipped).
 
+### What git runs
+
+A repository's own git configuration can name commands for git to run. Naut
+runs git with those off, so reading the history of a project somebody sent
+you runs nothing that came with it:
+
+- No file system monitor, hook, text converter or signature check runs. A
+  diff shows the stored text.
+- A content filter (`filter.<name>.clean` or `.process`) that only the
+  repository defines does not run, so a file that goes through it can read
+  as changed. One in your own global git configuration does run, Git LFS as
+  `git lfs install` sets it up included, unless the repository adds LFS
+  extensions.
+- In a partial clone, a missing object is fetched as usual, unless the
+  repository names its own transport command (`core.sshCommand`, a
+  credential helper, `protocol.*`, a remote's `uploadpack`) or the remote is
+  a local path. Then there is no history, and naut says why.
+
+Your global and system git configuration applies as always: your identity,
+`safe.directory`, your signing program. Naut needs git 2.26 or newer.
+[Saving a change as a commit](/guides/http-api/#saving-a-change) follows the
+same rules, but there the repository's commit hooks do run.
+
 ## Activating a revision
 
 Any captured commit can be **run**:

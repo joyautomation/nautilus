@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/joyautomation/nautilus/internal/lsp"
+	"github.com/joyautomation/nautilus/internal/vcs"
 )
 
 //go:embed templates
@@ -465,9 +465,7 @@ func write(sc *scaffold) error {
 
 	if sc.Git {
 		// Best-effort: a missing git binary shouldn't fail the scaffold.
-		cmd := exec.Command("git", "init", "-q")
-		cmd.Dir = sc.Name
-		if err := cmd.Run(); err != nil {
+		if err := vcs.Init(sc.Name); err != nil {
 			fmt.Fprintln(os.Stderr, "naut new: git init skipped:", err)
 		}
 	}
