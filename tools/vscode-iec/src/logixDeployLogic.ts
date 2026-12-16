@@ -366,7 +366,7 @@ export function shellLine(cmd: string, args: string[], kind: ShellKind): string 
       case "powershell":
         // ' and its typographic twins all open or close a PowerShell string
         // and are doubled to stay text.
-        return `'${a.replace(/(['\u2018\u2019\u201a\u201b])/g, "$1$1")}'`;
+        return `"${a.replace(/"/g, '\\"')}"`;
       case "cmd":
         return /["%!]/.test(a) ? undefined : `"${a}"`;
       default:
