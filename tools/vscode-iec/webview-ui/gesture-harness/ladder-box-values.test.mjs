@@ -17,7 +17,7 @@ const model = (scope, elements) => ({
 	vars: [],
 	rungs: [{ name: '0', line: 3, endLine: 3, scope, elements, coils: [] }]
 });
-const boxVals = (b) => b.eval(`[...document.querySelectorAll('text.fnvals')].map((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim())`);
+const boxVals = (b) => b.eval(`[...document.querySelectorAll('text.fnvals')].map((el) => el.querySelector('title').textContent.trim())`);
 
 test('a plain rung: each operand of a box shows its value; a literal shows none', async () => {
 	await withPage(async (b) => {
@@ -44,5 +44,25 @@ test('through an AOI instance: the instance member, not the controller tag of th
 		await deliver(b, { type: 'ldModel', model: model('AOI:Scaler@FlowScale', els), title: 'r.ld' });
 		await deliver(b, live({ flowscale: { in: 5, out: 9 }, in: 111, out: 222 }));
 		assert.deepEqual(await boxVals(b), ['In = 5 · Out = 9']);
+	});
+});
+
+test('a box with many operands: the line ends in … and stays within its box', async () => {
+	await withPage(async (b) => {
+		const els = [
+			{ kind: 'fn', fn: 'CPT', args: 'Dest, (Alpha + Bravo * Charlie - Delta) / Echo' },
+			{ kind: 'fn', fn: 'MOVE', args: 'Src, Out' }
+		];
+		await deliver(b, { type: 'ldModel', model: model('Program:MainProgram', els), title: 'r.ld' });
+		const v = {};
+		for (const k of ['dest', 'alpha', 'bravo', 'charlie', 'delta', 'echo', 'src', 'out']) v['mainprogram_' + k] = 123456;
+		await deliver(b, live(v));
+		const r = await b.eval(`[...document.querySelectorAll('text.fnvals')].map((el) => {
+			const box = el.parentElement.querySelector('rect.box').getBoundingClientRect();
+			const t = el.getBoundingClientRect();
+			return { txt: [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(''), inside: t.left >= box.left - 1 && t.right <= box.right + 1 };
+		})`);
+		assert.ok(r[0].txt.endsWith('…') && r[0].inside, JSON.stringify(r));
+		assert.ok(r[1].inside, JSON.stringify(r));
 	});
 });
