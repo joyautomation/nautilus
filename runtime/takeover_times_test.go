@@ -11,18 +11,25 @@ import (
 )
 
 // slowInputs is a driver whose inputs are live only once the test says.
+// asked says the runtime has asked for them: a takeover first asks in the
+// scan that starts its wait for them.
 type slowInputs struct {
 	*nio.Memory
-	live atomic.Bool
+	live, asked atomic.Bool
 }
 
-func (d *slowInputs) InputsReady() bool { return d.live.Load() }
+func (d *slowInputs) InputsReady() bool {
+	d.asked.Store(true)
+	return d.live.Load()
+}
 
 // A takeover reports when this controller was elected (its gate first saw
 // the lease) beside when it led, and what it waited for between: here the
-// drivers' live inputs, held back about 150 ms after the election. The
-// demo's "leading" time ran 0.3-0.6 s past an outside probe's "elected"
-// for this reason (naut-lead).
+// drivers' live inputs, held back 150 ms after the takeover first asked for
+// them. The demo's "leading" time ran 0.3-0.6 s past an outside probe's
+// "elected" for this reason (naut-lead). Every bound is a time the test
+// took itself on the far side of the runtime's own, so a stalled machine
+// moves both and no bound needs slack (#1569).
 func TestTakeoverReportsElectionAndWaits(t *testing.T) {
 	var stbyDrv *slowInputs
 	n := 0
@@ -37,39 +44,58 @@ func TestTakeoverReportsElectionAndWaits(t *testing.T) {
 	})
 	r.stream(t, 4)
 	stbyDrv.live.Store(false) // the standby's inputs are not live yet
+	stbyDrv.asked.Store(false)
+	scan := func() (led bool) {
+		r.stby.Scan()
+		_, led = r.stby.LeadingTerm()
+		return led
+	}
 	r.coord.term.Store(4)
 	r.coord.lead.Store(true)
 	elected := time.Now()
-	for time.Since(elected) < 150*time.Millisecond {
-		r.stby.Scan() // the edge waits: no takeover yet
-		if _, lead := r.stby.LeadingTerm(); lead {
+	// The wait for the inputs starts inside the scan that first asks for
+	// them, so between asking and waiting.
+	var asking, waiting time.Time
+	for deadline := elected.Add(5 * time.Second); !stbyDrv.asked.Load(); {
+		asking = time.Now()
+		if scan() {
+			t.Fatal("took over before its inputs were live")
+		}
+		waiting = time.Now()
+		if waiting.After(deadline) {
+			t.Fatal("never asked for its inputs")
+		}
+	}
+	for time.Since(waiting) < 150*time.Millisecond {
+		if scan() { // the edge waits: no takeover yet
 			t.Fatal("took over before its inputs were live")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	held := time.Since(waiting)
 	stbyDrv.live.Store(true)
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		r.stby.Scan()
-		if _, lead := r.stby.LeadingTerm(); lead {
-			break
-		}
+	for deadline := time.Now().Add(5 * time.Second); !scan(); {
 		if time.Now().After(deadline) {
 			t.Fatal("never took over")
 		}
 		time.Sleep(time.Millisecond)
 	}
+	most := time.Since(asking)
 	rep := r.stby.LastTakeover()
-	if rep.ElectedAt.IsZero() || rep.ElectedAt.Before(elected) || rep.ElectedAt.Sub(elected) > 50*time.Millisecond {
-		t.Errorf("ElectedAt %v, want just after the lease came (%v)", rep.ElectedAt, elected)
+	if rep.ElectedAt.Before(elected) || rep.ElectedAt.After(waiting) {
+		t.Errorf("ElectedAt %v, want from the lease (%v) to the first wait (%v)", rep.ElectedAt, elected, waiting)
 	}
-	if w := rep.Waits.Inputs; w < 140*time.Millisecond || w > time.Second {
-		t.Errorf("waited %v for live inputs, want about 150ms", w)
+	if w := rep.Waits.Inputs; w < held || w > most {
+		t.Errorf("waited %v for live inputs, want %v (how long they were held back) to %v", w, held, most)
 	}
 	if got := rep.LedAt.Sub(rep.ElectedAt); got < rep.Waits.Inputs {
 		t.Errorf("elected to leading %v, shorter than the inputs wait %v", got, rep.Waits.Inputs)
 	}
-	if rep.Waits.Prepare > 50*time.Millisecond || rep.Waits.Log > 50*time.Millisecond {
-		t.Errorf("waits %+v: only the inputs held this edge", rep.Waits)
+	if w := rep.Waits.Prepare; w > waiting.Sub(elected) {
+		t.Errorf("prepared for %v, want at most %v: only the inputs held this edge", w, waiting.Sub(elected))
+	}
+	if w := rep.Waits.Log; w != 0 {
+		t.Errorf("waited %v for the log, want 0: there is none here", w)
 	}
 }
 
