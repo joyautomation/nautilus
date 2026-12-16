@@ -730,11 +730,15 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	if nowCmp.Type == "" {
 		nowCmp.Type = wantR.Type
 	}
-	if d := l5x.LogicDiff(
+	d, notes := l5x.LogicDiffRead(
 		&l5x.Logic{Tags: map[string]string{}, Routines: map[string]*l5x.RoutineLogic{"r": wantR}},
 		&l5x.Logic{Tags: map[string]string{}, Routines: map[string]*l5x.RoutineLogic{"r": &nowCmp}},
-	); len(d) > 0 {
+	)
+	if len(d) > 0 {
 		return inDoubt("verify", &VerifyError{Diffs: d})
+	}
+	for _, n := range notes {
+		s.log("%s", strings.Replace(n, "routine r:", "routine "+s.prog+"/"+s.rout+":", 1))
 	}
 	s.adopt(&nowCmp)
 	rep.Verified = true

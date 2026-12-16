@@ -1869,6 +1869,8 @@ claims:
       - go ./logix/writer TestSTLastFallbackWarnsAndCanBeSilenced
       - go ./logix/writer TestSTUnwritableByteInAComment
       - go ./logix/writer TestSTCommentPlacementTable
+      - go ./logix/deploy TestSTReadBackWithAComment_ChangedVerifies
+      - go ./lang/l5x TestSTSameCode
     partial: true
     note: >-
       Offline. That Logix reads a nested block comment as the first

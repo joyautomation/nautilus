@@ -36,6 +36,10 @@ type fakeAgent struct {
 	// routineKeeps makes a routine import leave the controller as it was,
 	// so the verify after it finds it different.
 	routineKeeps bool
+	// readBack, when set, changes what the controller holds right after a
+	// routine import or a download takes, as a Logix that gives some of the
+	// sent text back differently (an emoji as `&#x01F600;`).
+	readBack func([]byte) []byte
 	// ownDefinitions is put back into the controller after a rung import:
 	// such an import brings the routine alone, and the controller keeps the
 	// Add-On Instructions only it has.
@@ -284,6 +288,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 		if f.studioShape {
 			f.running = studioReshaped(f.running)
 		}
+		if f.readBack != nil {
+			f.running = f.readBack(f.running)
+		}
 		f.tookEdit()
 		ok(map[string]any{})
 	case strings.HasSuffix(r.URL.Path, "/partial-import") && f.fbdOverwrite && strings.HasSuffix(body["file"].(string), ".routine.L5X"):
@@ -367,6 +374,9 @@ func (f *fakeAgent) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			f.running = f.generated()
+			if f.readBack != nil {
+				f.running = f.readBack(f.running)
+			}
 		}
 		f.callsMu.Lock()
 		f.edits, f.downloads = 0, f.downloads+1

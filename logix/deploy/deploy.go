@@ -962,12 +962,15 @@ func verifyAgainst(ctx context.Context, commPath string, rep *Report, want *l5x.
 	if err != nil {
 		return done(&OutcomeUnknownError{Step: "verify", Err: err})
 	}
-	d := l5x.LogicDiff(want, l5x.LogicOf(after))
+	d, notes := l5x.LogicDiffRead(want, l5x.LogicOf(after))
 	if extra != nil {
 		d = append(d, extra(after)...)
 	}
 	if len(d) > 0 {
 		return done(&OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: d}})
+	}
+	for _, n := range notes {
+		logf("%s", n)
 	}
 	rep.Verified = true
 	logf("verified: the controller at %s runs what was sent", commPath)

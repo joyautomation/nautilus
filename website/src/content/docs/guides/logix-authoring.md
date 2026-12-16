@@ -940,6 +940,13 @@ that still fails goes from the tree without comments, and the warning
 `logix/st-source` names it. Switch that warning off with `@allow` (with a
 reason), or fix the text.
 
+- After a download or an online edit the controller's routine is read back,
+  and a difference in comments or layout alone does not fail the check (the
+  same verdict `naut logix diff` gives, EQUIVALENT-TEXT): the log names the
+  routine. A difference in the code does fail it. Measured on one character:
+  Logix gave an emoji back as the text `&#x01F600;`; the code is not affected,
+  and naut does not change the character or decode it.
+
 - A comment that starts `@allow` or `@logix` is ours and is not sent. If it
   also holds your own words, those do not go either: put them in a comment of
   their own.
