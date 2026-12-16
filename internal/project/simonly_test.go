@@ -344,7 +344,10 @@ func TestSimOnlyKeyLookup(t *testing.T) {
 			t.Errorf("%s: decision %v, %v; want %v", path, got, ok, want)
 		}
 	}
-	for _, path := range []string{"", "webhook", "server.webhook", "tasks.webhook", "alarms.notify.webhooks", "name.x"} {
+	for _, path := range []string{"", "webhook", "server.webhook", "tasks.webhook", "alarms.notify.webhooks", "name.x",
+		// A free-form mapping's own names: the walk takes them by its "*",
+		// and here they stay undecided.
+		"wirings.sources.address", "wirings.members.address", "instances.wire.address", "server.*"} {
 		if got, ok := simKeyFor(path); ok {
 			t.Errorf("%q: decision %v for a key nobody decided on", path, got)
 		}

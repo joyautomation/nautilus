@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/nautilus/internal/iolist"
+	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/reqs"
 	"github.com/joyautomation/nautilus/lang/lint"
 	"github.com/joyautomation/nautilus/logix/writer"
@@ -73,7 +74,8 @@ func TestCheckIDsAreRegistered(t *testing.T) {
 	for _, c := range checkIDs {
 		known[c.ID] = true
 	}
-	used := map[string]bool{}
+	// A project.SimError brings its ID along.
+	used := map[string]bool{project.SimOutsideProject: true, project.SimUndecidedKey: true, project.SimUndecidedDriver: true}
 	for _, f := range []string{"check.go", "hmi.go", "checkjson.go", "check_manifestfiles.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {

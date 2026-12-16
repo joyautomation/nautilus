@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/joyautomation/nautilus/internal/iolist"
+	"github.com/joyautomation/nautilus/internal/project"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -39,7 +40,15 @@ type checkReport struct {
 	// RenderSkipped lists the screens that were not looked at while render is
 	// "incomplete" (or "failed"): page and a stable reason word.
 	RenderSkipped []checkSkip `json:"render_skipped"`
-	Diagnostics   []checkDiag `json:"diagnostics"`
+	// SimOnly is there only with --sim-only.
+	SimOnly     *checkSimOnly `json:"sim_only,omitempty"`
+	Diagnostics []checkDiag   `json:"diagnostics"`
+}
+
+// checkSimOnly is what --sim-only did to the project in the directory given.
+type checkSimOnly struct {
+	// Replaced is everything that does something else than the project says.
+	Replaced []project.SimReplaced `json:"replaced"`
 }
 
 // checkSkip is a screen naut check did not look at, and why: the reason is one
@@ -118,6 +127,7 @@ type checkSink struct {
 	files   int
 	render  string // the JSON's "render": renderDone, renderOff, ...
 	skipped []checkSkip
+	sim     *checkSimOnly // nil without --sim-only
 }
 
 var chk = &checkSink{}
@@ -199,7 +209,7 @@ func dw(file, id, msg string) { emit(Diag{File: file, Sev: sevWarning, ID: id, M
 func de(file, id, msg string) { emit(Diag{File: file, Sev: sevError, ID: id, Msg: msg}) }
 
 func (s *checkSink) report(target string, files int) checkReport {
-	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, Diagnostics: s.diags}
+	r := checkReport{Schema: checkJSONSchema, Target: target, Files: files, Render: s.render, RenderSkipped: s.skipped, SimOnly: s.sim, Diagnostics: s.diags}
 	if r.Render == "" {
 		r.Render = renderNoHMI
 	}
@@ -246,6 +256,7 @@ func emitManifestErr(loc manifestLoc, err error) {
 				id = p.ID
 			}
 		}
+		id = simID(e, id)
 		emit(Diag{File: loc.file, Sev: sevError, ID: id, Msg: e.Error(), Raw: loc.say(e)})
 	}
 }

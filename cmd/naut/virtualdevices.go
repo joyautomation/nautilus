@@ -20,6 +20,17 @@ import (
 // devices (nil when it declares none) and virtual-devices.yaml. The error
 // is os.ErrNotExist when the project has neither.
 func composeVirtualDevices(dir string, devs *devbind.Set) (*virtdev.Set, error) {
+	if project.SimOnly() {
+		raw, err := os.ReadFile(filepath.Join(dir, virtdev.FileName))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		for _, f := range virtdev.Files(raw) {
+			if err := project.SimPath(dir, f); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var declared []virtdev.Instance
 	for _, r := range devs.Rows() {
 		d := virtdev.Instance{Name: r.Name, Profile: r.Profile, Endpoint: r.Endpoint, Params: r.Params}
@@ -44,7 +55,7 @@ func manifestDevices(dir, name string) (*devbind.Set, error) {
 	if name == "" {
 		name = project.ManifestName
 	}
-	m, err := project.ReadManifest(os.DirFS(dir), name)
+	m, err := project.ReadManifest(project.DirFS(dir), name)
 	if err != nil {
 		if _, serr := os.Stat(filepath.Join(dir, name)); errors.Is(serr, fs.ErrNotExist) {
 			return nil, nil

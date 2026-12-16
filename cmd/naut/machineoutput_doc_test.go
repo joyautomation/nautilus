@@ -21,8 +21,8 @@ func docSamples(t *testing.T) []string {
 	for _, m := range regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(string(raw), -1) {
 		out = append(out, m[1])
 	}
-	if len(out) != 2 {
-		t.Fatalf("want 2 json samples (check, logix diff), got %d", len(out))
+	if len(out) != 3 {
+		t.Fatalf("want 3 json samples (check, check --sim-only, logix diff), got %d", len(out))
 	}
 	return out
 }
@@ -51,5 +51,6 @@ func TestMachineOutputDocSamples(t *testing.T) {
 		{Kind: "tag", Name: "Main.Count", Verdict: diff.Same},
 		{Kind: "routine", Name: "Main/Run", Verdict: diff.Changed, Details: []string{"rung 2 differs"}},
 	}}
-	sameJSON(t, "naut logix diff --json", s[1], rep.JSON(""))
+	// s[1] is a process of its own: TestSimOnlyDocSample.
+	sameJSON(t, "naut logix diff --json", s[2], rep.JSON(""))
 }

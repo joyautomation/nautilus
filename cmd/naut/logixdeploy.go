@@ -760,7 +760,7 @@ func logixHardware(dir string, tgt *project.LogixTarget) (*writer.Hardware, erro
 	if tgt.Hardware == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tgt.Hardware)))
+	raw, err := readNamed(dir, tgt.Hardware)
 	if err != nil {
 		return nil, &hardwareError{err}
 	}

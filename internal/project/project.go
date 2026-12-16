@@ -178,6 +178,8 @@ type Manifest struct {
 	Auth *AuthConfig `yaml:"auth"`
 	// authPolicy is Auth compiled (ReadManifest).
 	authPolicy *auth.Policy `yaml:"-"`
+	// sim is what sim-only took out of this manifest (simManifest).
+	sim []SimReplaced
 	// Alarms turns BOOL tags into ISA-18.2 alarm state — the active list,
 	// acknowledge, shelve, and the journal behind /api/alarms. Absent (the
 	// default): no engine, and behaviour identical to before it existed.
@@ -1673,6 +1675,9 @@ type Project struct {
 	// configuration other than the manifest's (the status row's differs).
 	ioDiffers func(driver string) bool
 
+	// SimReplaced is what does something else than the project says, because
+	// this process runs in sim-only (EnterSimOnly); nil outside it.
+	SimReplaced []SimReplaced
 	// Notices are what the platform changed about the project to run it:
 	// in the browser playground, the field drivers it simulated and the
 	// network servers it left off. Always empty on a real controller.
@@ -1923,6 +1928,9 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	if err := simManifest(&m, name); err != nil {
+		return nil, err
+	}
 	if !dialect.Known(m.Dialect) {
 		return nil, fmt.Errorf("%s: dialect %q is not one of %s", name, m.Dialect, strings.Join(dialect.Names, ", "))
 	}
@@ -1994,6 +2002,10 @@ func readManifest(fsys fs.FS, name string, noSheet bool) (*Manifest, error) {
 		return nil, err
 	}
 	if err := composeTuning(fsys, &m); err != nil {
+		return nil, err
+	}
+	// Again, with what the tag, wiring and alarm files brought in.
+	if err := simManifest(&m, name); err != nil {
 		return nil, err
 	}
 	if m.Auth == nil && authKeyNull(raw) {
@@ -2359,7 +2371,7 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 	}
 	// Protocol inputs read as their init (or zero) until first delivered;
 	// local I/O keeps the loud fault. Per tag, by its driver — comms.go.
-	simulateDrivers(opts.Tags, opts.Driver)
+	simulateDrivers(opts.Tags, drivers, opts.Driver)
 	markComms(opts.Tags, opts.Driver)
 	if err := checkDriverOutputs(opts.Tags, opts.Driver); err != nil {
 		return nil, err
@@ -2500,10 +2512,11 @@ func Load(fsys fs.FS, name string) (*Project, error) {
 	})
 	screens := mimics
 	return &Project{
-		Notices: platformNotices(m),
-		Name:    projName,
-		Addr:    addr,
-		Runtime: opts,
+		Notices:     platformNotices(m),
+		SimReplaced: simReplaced(&m, drivers),
+		Name:        projName,
+		Addr:        addr,
+		Runtime:     opts,
 		Server: server.Options{
 			Interval:     time.Duration(m.Server.Interval),
 			OnlineEdits:  m.Server.OnlineEdits,
@@ -2748,7 +2761,7 @@ func TagDefsForErr(file, manifestName string) (defs []runtime.TagDef, manifestDi
 	if !ok {
 		return nil, "", "", nil
 	}
-	m, err := ReadManifest(os.DirFS(dir), name)
+	m, err := ReadManifest(DirFS(dir), name)
 	if err != nil {
 		return nil, dir, name, err
 	}
@@ -2776,7 +2789,7 @@ func governingManifest(abs, manifestName string) (dir, name string, ok bool) {
 			return dir, name, true
 		}
 		parent := filepath.Dir(dir)
-		if parent == dir {
+		if parent == dir || stproject.Stops(dir) {
 			return "", "", false
 		}
 		dir = parent
@@ -2797,7 +2810,7 @@ func StructureFor(file, manifestName string) lint.Config {
 	if !ok {
 		return lint.Defaults()
 	}
-	m, err := ReadManifest(os.DirFS(dir), name)
+	m, err := ReadManifest(DirFS(dir), name)
 	if err != nil {
 		return lint.Defaults()
 	}
@@ -2817,7 +2830,7 @@ func TargetQuietFor(file, manifestName, target string) map[string]bool {
 	if !ok {
 		return nil
 	}
-	m, err := ReadManifest(os.DirFS(dir), name)
+	m, err := ReadManifest(DirFS(dir), name)
 	if err != nil {
 		return nil
 	}
@@ -2843,12 +2856,12 @@ func PeersFor(file string, override map[string]string, libs []string) []st.PeerP
 			break
 		}
 		parent := filepath.Dir(dir)
-		if parent == dir {
+		if parent == dir || stproject.Stops(dir) {
 			return nil
 		}
 		dir = parent
 	}
-	m, err := ReadManifest(os.DirFS(dir), "")
+	m, err := ReadManifest(DirFS(dir), "")
 	if err != nil || len(m.Tasks) < 2 {
 		return nil
 	}
@@ -2856,6 +2869,9 @@ func PeersFor(file string, override map[string]string, libs []string) []st.PeerP
 	for i, t := range m.Tasks {
 		if t.Program == "" {
 			continue
+		}
+		if SimPath(dir, t.Program) != nil {
+			continue // refused where the manifest is checked
 		}
 		p := filepath.Join(dir, filepath.FromSlash(path.Clean(t.Program)))
 		src, ok := override[p]
@@ -3063,7 +3079,10 @@ func buildDrivers(fsys fs.FS, m Manifest) (nio.Driver, []nio.NamedDriver, error)
 	if err := oneDriverPerModbusDevice(fsys, named, configs); err != nil {
 		return nil, nil, fmt.Errorf("drivers: %w", err)
 	}
-	if d, ok := oneSimulated(named); ok {
+	if d, ok, err := oneSimulated(named, m.Tags); ok {
+		if err != nil {
+			return nil, nil, fmt.Errorf("drivers: %w", err)
+		}
 		return d, named, nil
 	}
 	multi, err := nio.NewMulti(named...)

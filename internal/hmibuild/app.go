@@ -456,7 +456,7 @@ func (a *appSource) html(css bool, extraHead string) string {
 
 // copyStatic adds static/ as it is, from the app root, as SvelteKit copies
 // it. A built file of the same name wins.
-func (a *appSource) copyStatic(files map[string][]byte) error {
+func (a *appSource) copyStatic(files map[string][]byte, inside func(string) bool) error {
 	if a.noStatic {
 		return nil
 	}
@@ -472,6 +472,9 @@ func (a *appSource) copyStatic(files map[string][]byte) error {
 		rel = filepath.ToSlash(rel)
 		if _, ok := files[rel]; ok {
 			return nil
+		}
+		if !inside(p) {
+			return &Error{Messages: []string{outsideProject("static/" + rel).Error()}}
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {

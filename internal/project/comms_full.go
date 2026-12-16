@@ -28,7 +28,7 @@ func commsDriver(d nio.Driver) bool {
 	}
 	switch d.(type) {
 	case *modbus.Driver, *eip.Driver, *sphost.Driver, *opcua.Driver,
-		*snmp.Driver, *redfish.Driver, *prom.Driver, *profinet.DeviceDriver, *live.Driver:
+		*snmp.Driver, *redfish.Driver, *prom.Driver, *profinet.DeviceDriver, *live.Driver, *simulated:
 		return true
 	case *plcnext.Driver, *optommp.Driver, *replay.Driver, *nio.Memory:
 		return false

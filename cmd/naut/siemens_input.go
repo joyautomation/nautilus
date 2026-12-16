@@ -9,7 +9,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -45,7 +44,7 @@ const siemensDefaultScan = 100 * time.Millisecond
 // Program paths are dir joined with the manifest's path, so a diagnostic
 // names the file the way check names it.
 func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
-	m, err := project.ReadManifest(os.DirFS(dir), manifestName)
+	m, err := project.ReadManifest(project.DirFS(dir), manifestName)
 	if err != nil {
 		return swriter.Input{}, err
 	}
@@ -77,7 +76,7 @@ func siemensWriterInput(dir, manifestName string) (swriter.Input, error) {
 			return swriter.Input{}, fmt.Errorf("task %d names no program file", i+1)
 		}
 		file := filepath.Join(dir, filepath.FromSlash(path.Clean(t.Program)))
-		src, err := os.ReadFile(file)
+		src, err := readNamed(dir, t.Program)
 		if err != nil {
 			return swriter.Input{}, err
 		}

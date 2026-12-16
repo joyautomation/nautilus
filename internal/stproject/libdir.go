@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // LibDir is the project subdirectory whose IEC files are all libraries.
@@ -88,6 +89,8 @@ func LibraryPaths(fsys fs.FS) (stPaths, gPaths []string, err error) {
 // The project is the nearest ancestor holding a nautilus.yaml — the same
 // question the language server's manifest lookup answers. Without one, a
 // file compiles against its own directory, as it always has.
+//
+// In sim-only the search ends at the project's directory (StopAt).
 func ProjectRoot(file string) string {
 	abs, err := filepath.Abs(file)
 	if err != nil {
@@ -102,10 +105,31 @@ func ProjectRoot(file string) string {
 			return dir
 		}
 		parent := filepath.Dir(d)
-		if parent == d {
+		if parent == d || Stops(d) {
 			break
 		}
 		d = parent
 	}
 	return dir
+}
+
+var stopAt atomic.Pointer[string]
+
+// StopAt makes dir (absolute, its links resolved) the top of every search for
+// a project's root in this process: nothing above it is looked at. It is
+// sim-only's (internal/project), and nothing turns it back.
+func StopAt(dir string) { stopAt.Store(&dir) }
+
+// Stops reports whether a search upwards ends at dir, an absolute path.
+func Stops(dir string) bool {
+	top := stopAt.Load()
+	if top == nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	rel, err := filepath.Rel(*top, dir)
+	// At the top, or not below it: either way there is nothing to look for.
+	return err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

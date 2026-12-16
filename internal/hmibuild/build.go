@@ -72,6 +72,11 @@ type Options struct {
 	// force banner to the default app (#719): the project has a checkout:
 	// section. Off, nothing of it is built.
 	Checkout bool
+	// Confined refuses every file outside Project, which must be set: an
+	// import, a glob, a url() or a static file that leads out of it, by its
+	// path or over a link, fails the build by name, and so does one in a .git
+	// (confined.go).
+	Confined bool
 }
 
 // Result is a built app: its files, by slash path from the app's root.
@@ -258,7 +263,14 @@ func (b *builder) svelteFile(file string, module, ts bool) (string, error) {
 			b.warn(file, w)
 		}
 	}
-	return expandGlobs(out.JS, b.app.dir, filepath.Dir(file))
+	return expandGlobs(out.JS, b.app.dir, filepath.Dir(file), b.inside)
+}
+
+func (b *builder) plugins() []api.Plugin {
+	if b.opts.Confined {
+		return []api.Plugin{b.confine(), b.plugin()}
+	}
+	return []api.Plugin{b.plugin()}
 }
 
 func (b *builder) plugin() api.Plugin {
@@ -377,7 +389,7 @@ func (b *builder) bundle() (*Result, error) {
 			"import.meta.env.DEV":  "false", "import.meta.env.PROD": "true", "import.meta.env.SSR": "false",
 			"import.meta.env.MODE": `"production"`,
 		},
-		Plugins:           []api.Plugin{b.plugin()},
+		Plugins:           b.plugins(),
 		MinifySyntax:      b.opts.Minify,
 		MinifyWhitespace:  b.opts.Minify,
 		MinifyIdentifiers: b.opts.Minify,
@@ -411,7 +423,7 @@ func (b *builder) bundle() (*Result, error) {
 	res.Warnings = append(res.Warnings, b.warnings...)
 	sort.Strings(res.Warnings)
 	_, css := res.Files["app.css"]
-	if err := b.app.copyStatic(res.Files); err != nil {
+	if err := b.app.copyStatic(res.Files, b.inside); err != nil {
 		return nil, err
 	}
 	_, ownManifest := res.Files["manifest.webmanifest"]

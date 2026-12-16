@@ -96,7 +96,7 @@ func logixRecordProblems(dir string, m *project.Manifest) []string {
 		}
 		for _, rr := range rp.Routines {
 			path := filepath.Join(dir, filepath.FromSlash(rr.File))
-			src, err := os.ReadFile(path)
+			src, err := readNamed(dir, rr.File)
 			if err != nil {
 				out = append(out, fmt.Sprintf("target.logix.programs: program %s: routine %s's file %s does not read (%v): restore it, or remove the routine from the record", rp.Name, rr.Name, rr.File, errors.Unwrap(err)))
 				continue

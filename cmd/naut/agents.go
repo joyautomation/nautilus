@@ -143,7 +143,7 @@ var agentsAll = agentsFeatures{ST: true, LD: true, FBD: true, SFC: true, Screens
 // about. A project with no program file at all gets every section.
 func agentsFeaturesFor(dir string) agentsFeatures {
 	var f agentsFeatures
-	root := os.DirFS(dir)
+	root := project.DirFS(dir)
 	target := agentsTargetFor(root)
 	// The loader's own rules (project.scanScreens): no dot-directories,
 	// node_modules, build or dist, and no nested project (it has its own

@@ -9,7 +9,7 @@ import (
 
 // Sim-only: a mode of naut run and naut check in which nothing real is
 // touched, whatever the project says. These two tables are its decisions;
-// nothing acts on them yet.
+// simmode.go applies them.
 //
 // Both are allowlists. A manifest key or a driver kind that is not here is
 // refused in that mode, at any depth, and a test fails until somebody has
@@ -180,6 +180,27 @@ var simHandKeys = map[string]map[string]string{
 	"wiring.Tuning":  {"Off": "", "Name": "name", "Priority": "priority", "OnDelay": "on-delay", "Class": "class", "Notes": "notes"},
 }
 
+// simNoKey is the fields of manifest types that no key sets and that hold
+// something once a manifest is read: what naut worked out from it, or from the
+// files it names. They are derived from keys the table decides.
+var simNoKey = map[string]string{
+	"alarm.Def":            "Source set",
+	"alarm.Rule":           "Source",
+	"project.AlarmsConfig": "TuningRows",
+	"project.Manifest":     "pwaIcon checkoutSheet devices wired ioList exprShadows wiringWarnings wiredAlarms plant authPolicy sim",
+	"project.TagConfig":    "instance",
+	"wiring.Instance":      "Pos",
+	"wiring.Wiring":        "Pos",
+}
+
+// simFreeValues is the kept keys whose value is whatever the project writes,
+// so that nothing in it is a key to decide: a tag's or a param's value, a
+// driver's addresses and settings, which simDrivers decides (a device's params
+// become those of its driver), and attributes the Logix writer puts in its file.
+const simFreeValues = "tags.init wirings.params.default wirings.sources.* wirings.fill.* wirings.members.read wirings.members.write wirings.members.* " +
+	"instances.params instances.set instances.wire.read instances.wire.write instances.wire.* substitutes.rules.substitute " +
+	"devices.params target.logix.controller-attributes"
+
 // simFieldKeys is the manifest keys that set a field of a manifest type, or
 // inline when the field's own fields stand in its place. Neither: the field
 // is no key's.
@@ -243,7 +264,8 @@ func simDriverFor(typ string) (simDriverDecision, bool) {
 }
 
 // simKeyFor is the decision for a manifest key by its path ("server.addr"),
-// and false for a key nobody has decided on.
+// and false for a key nobody has decided on. It does not know "*": a name in a
+// free-form mapping is undecided here (the walk, simWalk, has those).
 func simKeyFor(path string) (simDecision, bool) {
 	at, rest := "", path
 	for {

@@ -38,7 +38,9 @@ var harmless = map[string]string{
 // sockets is the other way round, for packages that are mostly about other
 // things: the names that open or use a socket.
 const sockets = "Accept Accept4 AcceptEx Bind Connect ConnectEx Listen NetlinkRIB Recvfrom Recvmsg SYS_CONNECT SYS_SENDMMSG SYS_SENDMSG SYS_SENDTO SYS_SOCKET SYS_SOCKETCALL SYS_SOCKETPAIR Sendmsg SendmsgN Sendto Socket Socketpair " +
-	"WSAConnect WSARecv WSARecvFrom WSARecvMsg WSASend WSASendMsg WSASendTo WSASendto WSASocket WSAStartup"
+	"WSAConnect WSAIoctl WSARecv WSARecvFrom WSARecvMsg WSASend WSASendMsg WSASendTo WSASendto WSASocket WSAStartup " +
+	// A DLL found by name may be Winsock.
+	"GetProcAddress LazyDLL LoadDLL LoadLibrary LoadLibraryEx MustLoadDLL NewLazyDLL NewLazySystemDLL"
 
 // offline is the packages of other modules that open no connection. One that
 // is not here counts.
@@ -137,7 +139,7 @@ func blindSyscall(call *ast.CallExpr, names map[string]string) bool {
 		return false
 	}
 	x, ok := sel.X.(*ast.Ident)
-	if !ok || !isSyscall(names[x.Name]) || !strings.HasPrefix(sel.Sel.Name, "Syscall") && !strings.HasPrefix(sel.Sel.Name, "RawSyscall") {
+	if !ok || !isSyscall(names[x.Name]) || !strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(sel.Sel.Name, "AllThreads"), "Raw"), "Syscall") {
 		return false
 	}
 	nr, ok := call.Args[0].(*ast.SelectorExpr)
@@ -233,6 +235,12 @@ func TestUsesNetwork(t *testing.T) {
 		{`"syscall"`, `syscall.NetlinkRIB(0, 0)`, "syscall.NetlinkRIB"},
 		{`"syscall"`, `syscall.RawSyscall(syscall.SYS_GETPID, 0, 0, 0)`, ""},
 		{`"syscall"`, `syscall.RawSyscall(41, 2, 1, 0)`, "a system call by number"},
+		{`"syscall"`, `syscall.Syscall6(nr, 2, 1, 0, 0, 0, 0)`, "a system call by number"},
+		{`"syscall"`, `syscall.AllThreadsSyscall(41, 2, 1, 0)`, "a system call by number"},
+		{`"syscall"`, `syscall.AllThreadsSyscall6(syscall.SYS_PRCTL, 0, 0, 0, 0, 0, 0)`, ""},
+		{`"golang.org/x/sys/windows"`, `windows.WSAIoctl()`, "golang.org/x/sys/windows.WSAIoctl"},
+		{`"golang.org/x/sys/windows"`, `windows.NewLazySystemDLL("ws2_32.dll")`, "golang.org/x/sys/windows.NewLazySystemDLL"},
+		{`"syscall"`, `syscall.NewLazyDLL("ws2_32.dll")`, "syscall.NewLazyDLL"},
 		{`"golang.org/x/crypto/argon2"`, `argon2.IDKey()`, ""},
 		{`"golang.org/x/crypto/ssh"`, `ssh.Dial()`, "golang.org/x/crypto/ssh"},
 		{`"database/sql"`, `sql.Open("", "")`, "database/sql.Open"},

@@ -54,11 +54,17 @@ func loadBuiltin(id string) (*Profile, error) {
 	return p, nil
 }
 
+// IsFile reports whether a profile reference is a path to a file, and not
+// the id of a built-in profile.
+func IsFile(ref string) bool {
+	return strings.HasSuffix(ref, ".yaml") || strings.HasSuffix(ref, ".yml")
+}
+
 // ResolveProfile finds a profile by what virtual-devices.yaml wrote: a path ending
 // in .yaml (relative to dir) is a project's own profile; anything else is
 // a built-in id.
 func ResolveProfile(dir, ref string) (*Profile, error) {
-	if strings.HasSuffix(ref, ".yaml") || strings.HasSuffix(ref, ".yml") {
+	if IsFile(ref) {
 		file := ref
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(dir, file)
