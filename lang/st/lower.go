@@ -637,6 +637,9 @@ type lowerer struct {
 	// checked once its body is lowered (globalinst.go).
 	isProgram bool
 	instUses  []instUse
+	// loopDepth counts the FOR/WHILE/REPEAT bodies being lowered, so an
+	// EXIT outside every loop is refused (Logix refuses it at import).
+	loopDepth int
 	// hint is the type the expression being lowered is expected to have
 	// (an assignment's target, the other side of a comparison, a CASE
 	// selector): it settles an unqualified enumeration member that two
@@ -1799,7 +1802,9 @@ func (l *lowerer) lowerStmt(s Statement) (ir.Stmt, error) {
 				return nil, errNode(b.src, fmt.Errorf("FOR %s %s: %w", n.Variable, b.what, err))
 			}
 		}
+		l.loopDepth++
 		body, err := l.lowerStmts(n.Body)
+		l.loopDepth--
 		if err != nil {
 			return nil, err
 		}
@@ -1818,14 +1823,18 @@ func (l *lowerer) lowerStmt(s Statement) (ir.Stmt, error) {
 		if cond.ExprType().Kind != ir.TypeBool {
 			return nil, errNode(n.Condition, fmt.Errorf("WHILE condition must be BOOL, got %s", cond.ExprType()))
 		}
+		l.loopDepth++
 		body, err := l.lowerStmts(n.Body)
+		l.loopDepth--
 		if err != nil {
 			return nil, err
 		}
 		return &ir.While{Cond: cond, Body: body}, nil
 
 	case *RepeatStmt:
+		l.loopDepth++
 		body, err := l.lowerStmts(n.Body)
+		l.loopDepth--
 		if err != nil {
 			return nil, err
 		}
@@ -1892,6 +1901,9 @@ func (l *lowerer) lowerStmt(s Statement) (ir.Stmt, error) {
 	case *ReturnStmt:
 		return &ir.Return{}, nil
 	case *ExitStmt:
+		if l.loopDepth == 0 {
+			return nil, errSpan(n.Pos, Pos{Line: n.Pos.Line, Col: n.Pos.Col + len("EXIT")}, errors.New("EXIT outside a loop: it leaves the innermost FOR, WHILE or REPEAT, and there is none here"))
+		}
 		return &ir.Exit{}, nil
 	case *ContinueStmt:
 		return &ir.Continue{}, nil
