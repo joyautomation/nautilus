@@ -161,6 +161,45 @@ export function argIdents(args: string): string[] {
 	return out;
 }
 
+/** The operand paths of a Logix box's arguments, for its live values:
+ * `P_Level.EU`, `Arr[2]`, `Arr[i].Val` whole (a member or element is the
+ * operand, not its base), each once, in order. Literals, keywords, called
+ * names, typed literals and strings give none; an operand inside an
+ * expression (`CPT(Dest, (Hours + 1) / 2)`) counts. */
+export function operandRefs(args: string): string[] {
+	const out: string[] = [];
+	const seen = new Set<string>();
+	// A string keeps its `$'` escapes; a typed literal (`T#5S`, `T#-5S`) ends at
+	// an operator; an operand's path is taken whole, so a call (`a.b(x)`, `ABS(x)`)
+	// is skipped by the check after the match, never shortened to its head.
+	const tok = /'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"|[A-Za-z_][A-Za-z0-9_]*#-?[A-Za-z0-9_.:]*|\d[\w.#]*|[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\][]*\]|\.[A-Za-z_][A-Za-z0-9_]*|\.\d+)*(?![A-Za-z0-9_])/g;
+	for (const part of splitArgs(args ?? '')) {
+		const m = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(:=|=>)([\s\S]*)$/.exec(part);
+		const expr = m ? m[2] : part;
+		for (let t: RegExpExecArray | null; (t = tok.exec(expr)); ) {
+			const w = t[0].replace(/\s+/g, '');
+			if (!/^[A-Za-z_]/.test(w) || w.includes('#') || ST_WORDS.has(w.toLowerCase()) || w === '_') continue;
+			if (/^\s*\(/.test(expr.slice(tok.lastIndex))) continue; // a call, not an operand
+			if (seen.has(w.toLowerCase())) continue;
+			seen.add(w.toLowerCase());
+			out.push(w);
+		}
+	}
+	return out;
+}
+
+/** A box's operands with a live value, as `ref = value` pairs in argument
+ * order. An operand `resolve` knows nothing of (older server, no access)
+ * is left out: a blank, never an error. */
+export function operandValues(args: string, resolve: Resolve, fmt: (v: unknown, ref: string) => string): { ref: string; text: string }[] {
+	const out: { ref: string; text: string }[] = [];
+	for (const ref of operandRefs(args)) {
+		const v = resolve(ref);
+		if (v !== undefined) out.push({ ref, text: fmt(v, ref) });
+	}
+	return out;
+}
+
 /** Resolve one operand: a numeric literal, TRUE/FALSE, or a live label. */
 function operand(text: string, resolve: Resolve): unknown {
 	const t = text.trim();

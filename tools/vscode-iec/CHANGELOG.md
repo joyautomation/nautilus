@@ -5,6 +5,14 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- A Logix ladder box (CPT, MOVE, GE and the like) shows the live value of each
+  of its operands under it, including members, array elements and operands
+  inside an expression. Read through an Add-On Instruction instance, the
+  values are the instance's members. Nothing is shown for a literal or an
+  operand the server sends no value for.
+
 ## [0.21.4] - 2026-12-16
 
 Works with naut v0.23.x (the current release). A security update; updating is
