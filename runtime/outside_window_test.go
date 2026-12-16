@@ -954,7 +954,8 @@ func TestRetryOfARefusedCommandInThePushWindow(t *testing.T) {
 	for _, c := range []struct {
 		seq string // c: a client writes 50, g: a Go host writes 50, G: it writes 70, s: the task commits another member,
 		// o: a client writes that other member, S: the task assigns the refused 50,
-		// R and Q: a Go host writes the other member, i: an import of the 10 the member shows, d: the same during s
+		// R and Q: a Go host writes the other member, i: an import of the 10 the member shows, d: the same during s,
+		// D: the same during S
 		want []any // what the pushes after that scan hand the driver
 	}{
 		{"c", []any{50.0, 50.0}},
@@ -991,6 +992,7 @@ func TestRetryOfARefusedCommandInThePushWindow(t *testing.T) {
 		{"si", nil},
 		{"iS", nil},
 		{"d", nil},
+		{"D", nil}, // the commit of the refused value is no command either
 		{"Gi", []any{10.0, 10.0}},
 	} {
 		for _, p := range allPoints {
@@ -1021,7 +1023,10 @@ func TestRetryOfARefusedCommandInThePushWindow(t *testing.T) {
 								_ = r.Tags().SetPath("D.Ref", 101.0)
 							case 'i':
 								imported()
-							case 'd':
+							case 'd', 'D':
+								if s == 'D' {
+									r.put(t, "D.Start", true)
+								}
 								r.clk.during(t, func() { _ = r.ScanTask("side") }, imported)
 							case 's', 'S':
 								if s == 'S' {

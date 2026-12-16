@@ -319,6 +319,12 @@ func (l *pushLeaf) accepts(a, c ir.Value) bool {
 	return sameValue(&a, &c)
 }
 
+// refusedAt reports whether l is refused at the value it has in root.
+func (l *pushLeaf) refusedAt(root ir.Value) bool {
+	c, ok := valueAt(root, l.idx)
+	return ok && l.refused && l.accepts(c, l.rval)
+}
+
 // watchLeaf sets l's hold and refused, keeping t.watch (the leaves the
 // scan's tick must look at) in step. Caller holds t.mu.
 func (t *Tags) watchLeaf(l *pushLeaf, hold, refused bool) {

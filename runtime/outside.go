@@ -227,6 +227,8 @@ const (
 	// idleCmd is a front door write that changed nothing. It is no command,
 	// until a program's scan that was running then commits another value
 	// there: the write counts as made after that scan, and changes it back.
+	// A commit of the value the peer refused is none: the member goes back
+	// to what the peer shows.
 	idleCmd
 )
 
@@ -362,7 +364,7 @@ func (t *Tags) landLocked(name string, val ir.Value, m, outside *writeMask, main
 	in := t.instanceOf(key)
 	for i := range h.cmds {
 		if c := &h.cmds[i]; c.kind == idleCmd && outside != nil && slices.ContainsFunc(in.push, func(l pushLeaf) bool {
-			return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && outside.covers(l.idx)
+			return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && outside.covers(l.idx) && !l.refusedAt(val)
 		}) {
 			c.kind = doorCmd
 		}
@@ -546,6 +548,23 @@ func (t *Tags) commandHeldBack() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.commandHeldBackLocked()
+}
+
+// lockWrite takes t.mu for a write from outside. The push window shuts before
+// the driver is handed the push, and the commands that wait for it are issued
+// after that: a write that lands in between comes after them, so they are
+// issued first. Before the writer looks at the store, as issuing them can put
+// a refused member back to what the peer shows. A force and another task's
+// commit need no such order: neither is undone by those commands.
+func (t *Tags) lockWrite() {
+	t.mu.Lock()
+	if t.hasHeldBack.Load() && !t.pushing.Load() {
+		t.commandHeldBackLocked()
+	}
+}
+
+func (t *Tags) commandHeldBackLocked() {
 	held := t.heldBack
 	t.heldBack = nil
 	t.hasHeldBack.Store(false)

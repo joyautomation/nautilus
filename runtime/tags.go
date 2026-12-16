@@ -267,7 +267,7 @@ func (t *Tags) ReadGlobal(name string) (ir.Value, error) {
 // SetPath or Write instead: those stand when they land while a scan runs,
 // where a WriteGlobal is overwritten if that scan's program assigns the tag.
 func (t *Tags) WriteGlobal(name string, v ir.Value) error {
-	t.mu.Lock()
+	t.lockWrite()
 	t.landLocked(name, v, nil, nil, false)
 	t.writeLocked(name, v)
 	t.mu.Unlock()
@@ -849,7 +849,7 @@ func (t *Tags) setAny(name string, v any) {
 // No path ever creates a tag: an unknown root is an error, which is what
 // keeps a typo out of the tag store (and off the Sparkplug wire).
 func (t *Tags) SetPath(path string, v any) error {
-	t.mu.Lock()
+	t.lockWrite()
 	defer t.mu.Unlock()
 	return t.setPathLocked(path, v, false)
 }

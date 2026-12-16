@@ -193,7 +193,7 @@ func (t *Tags) Write(ops []WriteOp) []error { return t.WriteAs(ops, "") }
 // parameter's edit attribution records; "" is recorded as "external".
 func (t *Tags) WriteAs(ops []WriteOp, by string) []error {
 	errs := make([]error, len(ops))
-	t.mu.Lock()
+	t.lockWrite()
 	defer t.mu.Unlock()
 	// The pair's gate is asked once for the whole request, so a request is
 	// never half refused because the gate opened or closed between two of
@@ -277,7 +277,7 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		nv  ir.Value
 	}
 	plans := make([]plan, len(ops))
-	t.mu.Lock()
+	t.lockWrite()
 	defer t.mu.Unlock()
 	refused := false
 	// A member path ("P102.SpeedSP", an instance's member parameter) is
