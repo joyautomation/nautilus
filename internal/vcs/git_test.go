@@ -689,9 +689,9 @@ func TestUnknownSubcommandIsRefused(t *testing.T) {
 }
 
 // No Go file outside tools/ names git as the program to start, but for this
-// package's. It sees a literal "git" only; cmd/naut's check-reach.txt lists
-// every file that starts any process. The VS Code extension (tools/vscode-iec)
-// is not Go and is not covered here.
+// package's. It sees a literal "git" only (on this release branch that is the
+// only test of the kind). The VS Code extension (tools/vscode-iec) is not Go
+// and is not covered here.
 func TestGitRunsOnlyHere(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := 0
