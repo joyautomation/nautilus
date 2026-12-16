@@ -208,3 +208,12 @@ func TestSessionChecksThePinnedSerial(t *testing.T) {
 		})
 	}
 }
+
+// Counters read for the plan with nowhere left to read them from refuse the
+// send; they are not skipped, and nothing falls over.
+func TestRecheckSignalWithoutAHost(t *testing.T) {
+	rep := &Report{signalOK: true}
+	if err := rep.recheckSignal(context.Background(), Options{Mode: Online}); !errors.As(err, new(*PlanAgainError)) || !strings.Contains(err.Error(), "target.logix.host") {
+		t.Errorf("err = %v", err)
+	}
+}
