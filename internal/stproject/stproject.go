@@ -33,6 +33,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -462,11 +463,14 @@ func PreludeParts(file string, override map[string]string) (prelude string, sour
 	if err != nil {
 		return "", nil, nil
 	}
+	self := false // file is itself one of the project's library files
 	toAbs := func(rels []string) []string {
 		var out []string
 		for _, r := range rels {
 			if p := filepath.Join(root, filepath.FromSlash(r)); p != abs {
 				out = append(out, p)
+			} else {
+				self = true
 			}
 		}
 		return out
@@ -529,8 +533,16 @@ func PreludeParts(file string, override map[string]string) (prelude string, sour
 	for _, l := range stLibs {
 		write(l.path, l.src, false)
 	}
+	// file is no part of its own prelude, but a graphical library may call a
+	// block it declares, and cannot be translated without that block's pins.
+	known := sources
+	if self {
+		if src, ok := read(abs); ok && !hasProgram(src) {
+			known = append(slices.Clone(sources), src)
+		}
+	}
 	for _, l := range gLibs {
-		stSrc, err := LibraryST(l.path, l.src, sources...)
+		stSrc, err := LibraryST(l.path, l.src, known...)
 		if err != nil {
 			continue
 		}
