@@ -671,3 +671,40 @@ func TestHistoryChecksNoSignatures(t *testing.T) {
 		t.Errorf("checked a signature:\n%s", got)
 	}
 }
+
+// Which repository the environment names is the outer one's business: a
+// submodule is looked at as itself.
+func TestStatusOfASubmoduleIgnoresGitDir(t *testing.T) {
+	p := plant(t)
+	sub := filepath.Join(p.proj, "sub")
+	p.repo(sub, "lib.st", "x\n")
+	p.git("add", "sub")
+	p.git("commit", "-q", "-m", "sub")
+	write(t, sub, "lib.st", "y\n")
+	g, err := Open(p.proj, append(os.Environ(), "GIT_DIR="+filepath.Join(p.proj, ".git"), "GIT_WORK_TREE="+p.proj))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := g.Status(true, ""); err != nil || s != " M sub\n" {
+		t.Errorf("status %q, %v", s, err)
+	}
+}
+
+// Repositories that name each other as submodules do not keep naut busy.
+func TestStatusEndsWhereSubmodulesLoop(t *testing.T) {
+	p := plant(t)
+	sub := filepath.Join(p.proj, "sub")
+	p.repo(sub, "lib.st", "x\n")
+	p.git("add", "sub")
+	p.git("commit", "-q", "-m", "sub")
+	head := p.in(sub, "rev-parse", "HEAD")
+	p.in(sub, "config", "core.worktree", p.proj)
+	p.in(sub, "update-index", "--add", "--cacheinfo", "160000,"+head+",sub")
+	g, err := Open(p.proj, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Status(true, ""); err != nil {
+		t.Error(err)
+	}
+}
