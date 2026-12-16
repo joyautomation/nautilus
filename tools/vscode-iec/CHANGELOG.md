@@ -5,6 +5,23 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-16
+
+A security update; updating is recommended.
+
+### Security
+
+- Git history needs a trusted workspace. The revision picker and the HEAD
+  diffs start no git in an untrusted workspace; they say so, and work as
+  soon as you trust it. In a trusted one, git runs without hooks, a file
+  system monitor, external diff or text conversion programs, or a signature
+  check.
+- An untrusted workspace's own `nautilus.cliPath`,
+  `nautilus.confirmControllerWrites`, `nautilus.logix.resetValuesOnDownload`,
+  `nautilus.runtimeUrl` and `nautilus.token` are ignored.
+- A naut that was not found is not started by its bare name. A relative
+  entry on PATH is no longer searched for it.
+
 ## [0.21.0] - 2026-11-05
 
 The pre-release line after the stable release 0.20.0. Same contents as

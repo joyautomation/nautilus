@@ -709,7 +709,7 @@
         "nautilus.cliPath": {
           "type": "string",
           "default": "naut",
-          "description": "The nautilus CLI, `naut` (provides the language server via `naut lsp`, and the diagram editors). Easiest: run \"nautilus: Install or Update the naut CLI\" and leave this as `naut`. The command is `naut`, not `nautilus` -- GNOME's file manager owns that name on Linux. A bare name is looked up on PATH, then in the copy the install command manages, then $GOBIN, $GOPATH/bin, ~/go/bin, ~/.local/bin, /usr/local/bin, /opt/homebrew/bin (%LOCALAPPDATA%\\nautilus on Windows); set a full path to skip the search."
+          "description": "The nautilus CLI, `naut` (provides the language server via `naut lsp`, and the diagram editors). Easiest: run \"nautilus: Install or Update the naut CLI\" and leave this as `naut`. The command is `naut`, not `nautilus` -- GNOME's file manager owns that name on Linux. A bare name is looked up on PATH, then in the copy the install command manages, then $GOBIN, $GOPATH/bin, ~/go/bin, ~/.local/bin, /usr/local/bin, /opt/homebrew/bin (%LOCALAPPDATA%\\nautilus on Windows); set a full path to skip the search. Ignored from an untrusted workspace's settings."
         },
         "nautilus.runtimeUrl": {
           "type": "string",
@@ -744,12 +744,12 @@
         "nautilus.confirmControllerWrites": {
           "type": "boolean",
           "default": true,
-          "description": "Ask for confirmation before Download Program to Controller or Rollback Controller Program change what a running controller is executing. Turn this off only when iterating against a local simulator you're sure of — a tunneled nautilus.runtimeUrl can still point at a real plant, so leave it on for anything that might be live."
+          "description": "Ask for confirmation before Download Program to Controller or Rollback Controller Program change what a running controller is executing. Turn this off only when iterating against a local simulator you're sure of — a tunneled nautilus.runtimeUrl can still point at a real plant, so leave it on for anything that might be live. Ignored from an untrusted workspace's settings."
         },
         "nautilus.logix.resetValuesOnDownload": {
           "type": "boolean",
           "default": false,
-          "description": "Download Project to Logix Controller normally keeps the controller's tag values: every tag whose name, scope, type and dimensions are unchanged starts with the value it had on the controller (a timer's or counter's preset comes from the project). Turn this on to start every tag at the project's value instead, as `naut logix deploy --download --reset-values` does."
+          "description": "Download Project to Logix Controller normally keeps the controller's tag values: every tag whose name, scope, type and dimensions are unchanged starts with the value it had on the controller (a timer's or counter's preset comes from the project). Turn this on to start every tag at the project's value instead, as `naut logix deploy --download --reset-values` does. Ignored from an untrusted workspace's settings."
         },
         "nautilus.export.paper": {
           "type": "string",
@@ -970,14 +970,21 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Rendering user-authored Svelte components inside the mimic editor and the component preview compiles project code with esbuild and the workspace's own toolchain (svelte/compiler, node_modules). This is disabled in untrusted workspaces — the built-in kit components and placeholder chips still work fully."
+      "description": "Rendering user-authored Svelte components inside the mimic editor and the component preview compiles project code with esbuild and the workspace's own toolchain (svelte/compiler, node_modules). This is disabled in untrusted workspaces — the built-in kit components and placeholder chips still work fully. An untrusted workspace's own nautilus.runtimeUrl and nautilus.token are ignored, so it cannot point the extension, and your token, at a controller of its choosing, and its nautilus.cliPath is ignored, so it cannot name the program the extension runs, and its nautilus.confirmControllerWrites and nautilus.logix.resetValuesOnDownload are ignored, so it cannot switch off the question before a controller write or choose to reset tag values. The revision pickers and the HEAD diffs read a file's history with git, which in an untrusted folder could run what the folder's own git configuration names, so the extension starts no git there: they say so and work as soon as the workspace is trusted.",
+      "restrictedConfigurations": [
+        "nautilus.cliPath",
+        "nautilus.confirmControllerWrites",
+        "nautilus.logix.resetValuesOnDownload",
+        "nautilus.runtimeUrl",
+        "nautilus.token"
+      ]
     }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile && npm run build:webview",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run compile && node --test out/fbMonitorTitle.test.js out/testState.test.js out/sourceGuard.test.js out/scan.test.js out/cliResolve.test.js out/cliInstall.test.js out/cliPath.test.js out/cli.test.js out/gitHistory.test.js out/programSync.test.js out/composeCli.test.js out/onlineEditConfirm.test.js out/logixDeployLogic.test.js out/mimicOps.test.js out/mimicComponentIndex.test.js out/userComponentBuild.test.js out/componentPreview.test.js out/copyKitComponent.test.js out/builtinComponents.test.js out/pagePreviewLogic.test.js out/l5xRouting.test.js out/previewFollow.test.js out/newProjectLogic.test.js out/diagramKeyPolicy.test.js out/webviewReady.test.js out/sourceDoc.test.js out/sceneKinds.test.js out/sceneOps.test.js out/sceneEditorLogic.test.js out/kindSchema.test.js out/kindEditorLogic.test.js out/kindOps.test.js out/kindEject.test.js out/acceptanceMessage.test.js out/forces.test.js out/xrefTarget.test.js out/tagTypes.test.js out/diagramExportLogic.test.js && npm --prefix webview-ui run test",
+    "test": "npm run compile && node --test out/fbMonitorTitle.test.js out/testState.test.js out/sourceGuard.test.js out/scan.test.js out/cliResolve.test.js out/cliInstall.test.js out/cliPath.test.js out/cli.test.js out/gitHistory.test.js out/manifestTrust.test.js out/programSync.test.js out/composeCli.test.js out/onlineEditConfirm.test.js out/logixDeployLogic.test.js out/mimicOps.test.js out/mimicComponentIndex.test.js out/userComponentBuild.test.js out/componentPreview.test.js out/copyKitComponent.test.js out/builtinComponents.test.js out/pagePreviewLogic.test.js out/l5xRouting.test.js out/previewFollow.test.js out/newProjectLogic.test.js out/diagramKeyPolicy.test.js out/webviewReady.test.js out/sourceDoc.test.js out/sceneKinds.test.js out/sceneOps.test.js out/sceneEditorLogic.test.js out/kindSchema.test.js out/kindEditorLogic.test.js out/kindOps.test.js out/kindEject.test.js out/acceptanceMessage.test.js out/forces.test.js out/xrefTarget.test.js out/tagTypes.test.js out/diagramExportLogic.test.js && npm --prefix webview-ui run test",
     "build:webview": "npm --prefix webview-ui run build",
     "test:e2e": "npm run compile && node out/e2e/run.js",
     "gen:kind-schema": "npm run compile && node out/kindSchema.js --write"

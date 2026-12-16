@@ -20,7 +20,7 @@ import * as path from "path";
 import type { ProgramInfo } from "./onlineEdit";
 import type { LiveValues } from "./liveValues";
 import { gitShow } from "./gitHistory";
-import { pickRevisions } from "./revisionPick";
+import { pickRevisions, requireGitTrust } from "./revisionPick";
 import { applyDiagramKey, isDiagramKeyMessage, serialQueue, sourceDocument } from "./diagramKeys";
 import { gateWebview } from "./webviewReady";
 import { findReferencesFromDiagram, isXrefMessage, postDescriptions } from "./diagramXref";
@@ -434,6 +434,7 @@ export class FbdPreview implements vscode.Disposable {
       void vscode.window.showErrorMessage("nautilus: FBD diff needs a file on disk");
       return;
     }
+    if (!requireGitTrust()) return;
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
       void vscode.window.showErrorMessage(

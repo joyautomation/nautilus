@@ -40,7 +40,7 @@ test("resolveCli: GNOME's file manager on PATH is never taken for the CLI", () =
 });
 
 test("resolveCli: an explicit path is taken as given, ~ expanded", () => {
-  assert.deepEqual(resolveCli("/nope/naut", env([], {})), { command: "/nope/naut", found: true, searched: [] });
+  assert.deepEqual(resolveCli("/nope/naut", env([], {})), { command: "/nope/naut", found: true, spawn: "/nope/naut", searched: [] });
   assert.equal(resolveCli("~/bin/naut", env([], {})).command, "/home/dev/bin/naut");
 });
 
@@ -120,4 +120,24 @@ test("resolveCli: the managed install comes after PATH and before the well-known
   assert.deepEqual(noPath.searched, ["/bin", managedDir]);
   const explicit = resolveCli("/opt/naut", { ...env(files, {}), managedDir });
   assert.equal(explicit.command, "/opt/naut", "an explicit cliPath beats everything");
+});
+
+test("resolveCli: a naut that was not found is not started by its bare name", () => {
+  const w = resolveCli("naut", { ...env([], {}), platform: "win32", home: "C:\\Users\\dev", managedDir: "C:\\ext\\bin", env: { PATH: "C:\\Windows" } });
+  assert.equal(w.found, false);
+  assert.equal(w.command, "naut");
+  assert.equal(w.spawn, "C:\\ext\\bin\\naut.exe");
+  const p = resolveCli("naut", { ...env([], { PATH: "/usr/bin" }), managedDir: "/ext/bin" });
+  assert.equal(p.found, false);
+  assert.equal(p.spawn, "/ext/bin/naut");
+  const h = resolveCli("naut", env([], { PATH: "/usr/bin" }));
+  assert.equal(h.spawn, "/home/dev/naut");
+});
+
+test("resolveCli: relative and empty PATH entries are not searched", () => {
+  const r = resolveCli("naut", env(["./naut", "bin/naut", "naut"], { PATH: ".::bin:/usr/bin" }));
+  assert.equal(r.found, false);
+  assert.ok(!r.searched.includes("."));
+  assert.ok(!r.searched.includes("bin"));
+  assert.ok(!r.searched.includes(""));
 });

@@ -22,7 +22,7 @@ import {
   postDiagnostics,
   webviewOptions,
 } from "./fbdPreview";
-import { pickRevisions } from "./revisionPick";
+import { pickRevisions, requireGitTrust } from "./revisionPick";
 import { findReferencesFromDiagram, isXrefMessage, postDescriptions } from "./diagramXref";
 
 /** An L5X is a Rockwell export, not nautilus source — but `naut logix
@@ -298,6 +298,7 @@ export class LdPreview implements vscode.Disposable {
       void vscode.window.showErrorMessage("nautilus: ladder diff needs a file on disk");
       return;
     }
+    if (!requireGitTrust()) return;
     const baseSrc = await gitShowHead(doc.uri.fsPath);
     if (baseSrc === undefined) {
       void vscode.window.showErrorMessage(
