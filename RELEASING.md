@@ -287,6 +287,17 @@ The first release whose Logix import records the programs
 
 After that release, remove this paragraph.
 
+The first release where `EXIT;` outside every loop is a compile error
+(task check-exit-outside-loop). Before its tag:
+
+- [ ] **The release notes' "Upgrading" section carries this line:**
+  - **`EXIT;` outside a FOR, WHILE or REPEAT is now an error.** It used to
+    compile, and at run time it skipped the rest of the statements around
+    it. Logix refused it at import. Remove it or put it inside a loop. No
+    example or doc in the repo has one.
+
+After that release, remove this paragraph.
+
 #1936: the first release where an outside write that lands during a scan
 stands. Before its tag (v0.23.4 carries the same lines, without the one on
 `to:` and `both:` members, which v0.23 does not have):
