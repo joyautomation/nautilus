@@ -172,7 +172,12 @@ func (v *scanView) storeKeyLocked(name string) string {
 func (v *scanView) commit() {
 	if len(v.dirty) == 0 && len(v.owned) == 0 {
 		if v.pushed {
+			// Under the lock, so no outside write looks at one of the two
+			// before this and at the other after it.
+			v.store.mu.RLock()
 			v.store.pushing.Store(true)
+			v.scanning.Store(false)
+			v.store.mu.RUnlock()
 		}
 		return // Run closes the view to outside writes
 	}
@@ -204,13 +209,14 @@ func (v *scanView) commit() {
 				}
 				val = v.keepOutsideLocked(name, val)
 			}
+			var later []heldCmd
 			if !v.pushed {
-				v.store.landLocked(name, val, m, outside)
+				later = v.store.landLocked(name, prog, m, outside)
 			}
 			v.store.writeLocked(name, val)
 			// What the program assigned is written in this leadership,
 			// the value it already held included (instance_push.go).
-			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed)
+			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed, later)
 			v.store.keepRefusedLocked(in)
 			if m != nil {
 				m.reset()
@@ -223,7 +229,7 @@ func (v *scanView) commit() {
 				val = m.merge(v.store.writeBase(key, cur), val)
 			}
 		}
-		var outside *writeMask
+		prog, outside := val, (*writeMask)(nil)
 		if len(v.outside) > 0 {
 			if _, key, ok := v.store.lookupLocked(name); ok {
 				outside = v.outside[key]
@@ -231,7 +237,7 @@ func (v *scanView) commit() {
 			val = v.keepOutsideLocked(name, val)
 		}
 		if !v.pushed {
-			v.store.landLocked(name, val, m, outside)
+			v.store.landLocked(name, prog, m, outside)
 		}
 		if m != nil {
 			m.reset()

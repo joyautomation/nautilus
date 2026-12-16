@@ -252,7 +252,8 @@ func (t *Tags) beforeOutsideLocked(name string) outsideBefore {
 // back from this scan's push, and reports whether it did. The first write of
 // a part decides what the push carries there; a later one changes only the
 // store. command: the write commands the instance members it reached, once
-// the push has gone (commandHeldBack).
+// the push has gone (commandHeldBack). A write that changed nothing is held
+// too, which costs a push or two that repeat the last one.
 func (t *Tags) holdFromPushLocked(was outsideBefore, path string, val any, command, frontDoor bool) bool {
 	if !was.open {
 		return false
@@ -292,43 +293,42 @@ func (t *Tags) setHeldBackLocked(key string, h heldBack) {
 	t.hasHeldBack.Store(true)
 }
 
-// landLocked is another task's commit of val into the tag name, about to be
-// stored: what it lands (the parts under m, the whole tag when nil, without
-// those an outside write took from it) replaces what is held back there, so
-// a fast task's trip is not a scan late because a client wrote the output
-// just before it. Caller holds t.mu.
-func (t *Tags) landLocked(name string, val ir.Value, m, outside *writeMask) {
+// landLocked is another task's commit into the tag name, about to be stored.
+// val is the tag as the task has it: what it assigned (the parts under m, the
+// whole tag when nil) replaces what is held back there, so a fast task's trip
+// is not a scan late because a client wrote the output just before it. That
+// includes the parts an outside write took from the commit (outside): the
+// store keeps the client's value, and the push carries the task's, as if the
+// client had written just after the task. It returns the outside writes of an
+// instance that are to become commands after the push. Caller holds t.mu.
+func (t *Tags) landLocked(name string, val ir.Value, m, outside *writeMask) []heldCmd {
 	if !t.hasHeldBack.Load() {
-		return
+		return nil
 	}
 	_, key, ok := t.lookupLocked(name)
 	if !ok {
-		return
+		return nil
 	}
 	h, ok := t.heldBack[key]
 	if !ok {
-		return
+		return nil
 	}
 	if in := t.instanceOf(key); in != nil {
 		// The outside commands came first, so they are recorded first where
-		// the task commands the same member.
+		// the task commands the same member. One that came during the task's
+		// scan counts as later, and stays for after the push.
 		for _, c := range h.cmds {
 			t.markWrittenLocked(in, func(l *pushLeaf) bool {
 				return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && (outside == nil || !outside.covers(l.idx))
 			}, c.outside, nil)
 		}
 	}
-	landed := val
 	if m != nil {
-		landed = m.merge(h.val, val)
+		val = m.merge(h.val, val)
 	}
-	if outside != nil {
-		landed = outside.merge(landed, h.val)
-	} else {
-		h.absent = false
-	}
-	h.val = landed
+	h.val, h.absent = val, false
 	t.heldBack[key] = h
+	return h.cmds
 }
 
 // keepOutsideLocked is what the commit of val into the tag name stores: val,

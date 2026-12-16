@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -381,17 +382,20 @@ func (t *Tags) markForcedLocked(path string, value any) {
 // (outside.go). The main program's commit (pushed) is followed by its push,
 // which carries the program's command, and the outside one is recorded after
 // that (commandHeldBack). Any other task's assignment there commands nothing:
-// the outside write came after it, and its command is the one recorded.
-func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool) {
+// the outside write came after it, and its command is the one recorded. But
+// where that command still waits for the push (later, from landLocked), the
+// task's is recorded ahead of it and goes out with the push.
+func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool, later []heldCmd) {
 	if len(in.push) == 0 {
 		return
 	}
 	var wrote *ir.Value
-	if outside != nil && pushed {
+	if outside != nil && (pushed || len(later) > 0) {
 		wrote = &prog
 	}
 	t.markWrittenLocked(in, func(l *pushLeaf) bool {
-		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx))
+		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx) ||
+			slices.ContainsFunc(later, func(c heldCmd) bool { return c.mask.covers(l.idx) }))
 	}, false, wrote)
 }
 

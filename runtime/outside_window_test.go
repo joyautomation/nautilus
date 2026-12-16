@@ -236,8 +236,9 @@ func TestForceInThePushWindowGoesOutAtOnce(t *testing.T) {
 }
 
 // What another task lands in the window goes out in that push, as it always
-// has, whether a client wrote the output before it, after it or not at all;
-// a part it leaves alone stays held back.
+// has, whether a client wrote the output before it, after it, while it
+// scanned or not at all; a part it leaves alone stays held back. The store
+// keeps the client's value where its write came last.
 func TestAnotherTasksCommitInThePushWindowGoesOut(t *testing.T) {
 	const main = "Q := 5; Qs.X := 6; Qs.Y := 7;"
 	xy := func(x, y int64) map[string]any { return map[string]any{"X": x, "Y": y} }
@@ -254,8 +255,9 @@ func TestAnotherTasksCommitInThePushWindowGoesOut(t *testing.T) {
 		{"the client, the task, the client", "Q := 9; Qs.X := 8; Qs.Y := 10;", "csc", false, 9, xy(8, 10)},
 		{"the task assigns one member", "Qs.X := 8;", "cs", false, 5, xy(8, 7)},
 		{"the task assigns the other member", "Qs.Y := 8;", "cs", false, 5, xy(6, 8)},
-		{"the client during the task's scan", "Q := 9; Qs.X := 8; Qs.Y := 10;", "", true, 5, xy(6, 7)},
-		{"the client during the task's scan, one member", "Q := 9; Qs.Y := 10;", "", true, 5, xy(6, 7)},
+		{"the client during the task's scan", "Q := 9; Qs.X := 8; Qs.Y := 10;", "", true, 9, xy(8, 10)},
+		{"the client during the task's scan, one member", "Q := 9; Qs.Y := 10;", "", true, 9, xy(6, 10)},
+		{"the client during the task's second scan", "IF Q = 5 THEN Q := 0; ELSE Q := 9; END_IF; Qs.X := Qs.X + 1;", "s", true, 9, xy(8, 7)},
 	} {
 		for _, p := range windowPoints {
 			if !p.early && !p.always {
@@ -276,15 +278,18 @@ func TestAnotherTasksCommitInThePushWindowGoesOut(t *testing.T) {
 					}
 				}
 				h.in(t, r.Scan, func() {
-					if c.mid {
-						r.clk.during(t, side, client)
-					}
 					for _, s := range c.seq {
 						if s == 'c' {
 							client()
 						} else {
 							side()
 						}
+					}
+					if c.mid {
+						r.clk.during(t, side, client)
+						r.want(t, "Q", int64(100))
+						r.want(t, "Qs.X", int64(101))
+						r.want(t, "Qs.Y", int64(102))
 					}
 				})
 				if got := r.drv.trace(); len(got) != 1 || got[0]["Q"] != c.q || !reflect.DeepEqual(got[0]["Qs"], c.qs) {
@@ -313,6 +318,51 @@ func TestAnotherTasksCommitInThePushWindowGoesOut(t *testing.T) {
 			t.Errorf("the driver got %v, want the task's 9 and 8, and not the client's 101", got)
 		}
 	})
+	t.Run("outputs never written, the client during the task's scan", func(t *testing.T) {
+		h := &windowHook{}
+		r := newOutsideRig(t, "", withTask("Side", "Q := 9; Qs.Y := 8;"), windowPoint{true, true}.opt(h))
+		r.Scan()
+		r.drv.forget()
+		h.in(t, r.Scan, func() {
+			r.clk.during(t, func() {
+				if err := r.ScanTask("Side"); err != nil {
+					t.Error(err)
+				}
+			}, func() {
+				r.put(t, "Q", 100)
+				r.put(t, "Qs.X", 101)
+			})
+		})
+		if got := r.drv.trace(); len(got) != 1 || got[0]["Q"] != int64(9) || !reflect.DeepEqual(got[0]["Qs"], xy(0, 8)) {
+			t.Errorf("the driver got %v, want the task's 9 and 8, and not the client's 101", got)
+		}
+		r.Scan()
+		if got := r.drv.trace(); len(got) != 2 || got[1]["Q"] != int64(100) || !reflect.DeepEqual(got[1]["Qs"], xy(101, 8)) {
+			t.Errorf("the driver got %v, want the client's 100 and 101 next", got)
+		}
+	})
+}
+
+// A program that assigned nothing opens the window under the store's lock: a
+// writer holding it is wholly before the window (marked in the scan) or
+// wholly inside it, never between the two looks.
+func TestThePushWindowOpensBetweenWrites(t *testing.T) {
+	tags := NewTags()
+	v := newScanView(tags)
+	v.pushed = true
+	v.scanning.Store(true)
+	tags.mu.Lock() // an outside write in progress
+	done := make(chan struct{})
+	go func() { defer close(done); v.commit() }()
+	time.Sleep(20 * time.Millisecond)
+	if tags.pushing.Load() || !v.scanning.Load() {
+		t.Error("the window opened in the middle of a write")
+	}
+	tags.mu.Unlock()
+	<-done
+	if !tags.pushing.Load() || v.scanning.Load() {
+		t.Error("the commit left the window shut or the view open")
+	}
 }
 
 // A program that assigns nothing commits nothing, and its push window is the
@@ -537,6 +587,70 @@ func TestAnotherTasksCommandInThePushWindow(t *testing.T) {
 				t.Errorf("the pushes carried %v, want them to end at %v", got, c.v)
 			}
 		})
+	}
+}
+
+// The client's write lands while the other task scans: the order is the task,
+// then the client. The task's command goes out in that push, also of a member
+// nothing had commanded or that the peer refused at that value, and the
+// client's in the next.
+func TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan(t *testing.T) {
+	for _, c := range []struct {
+		name, path, side string
+		setup            func(testing.TB, *outInstRig)
+		client           any
+		want             []any
+	}{
+		{"to:, never written", "D.Ref", "D.Ref := 9.0;", nil, 100.0, []any{9.0, 100.0}},
+		{"both:", "D.SP", "D.SP := 9.0;", nil, 100.0, []any{9.0, 100.0}},
+		{"both:, refused before", "D.SP", "D.SP := 9.0;", refuse, 100.0, []any{9.0, 100.0}},
+		{"event:", "D.Reset", "D.Reset := FALSE;", nil, true, []any{true}},
+		{"a member the task leaves alone", "D.Ref", "D.SP := 9.0;", nil, 100.0, []any{100.0}},
+	} {
+		for _, p := range windowPoints {
+			if !p.early && !p.always {
+				continue
+			}
+			t.Run(c.name+"/"+p.String(), func(t *testing.T) {
+				run := func(during bool) (got []any, then int) {
+					h := &windowHook{}
+					r := newOutInstRigWith(t, p.opt(h), c.setup == nil, "", c.side)
+					if c.setup != nil {
+						c.setup(t, r)
+					}
+					n := r.drv.count()
+					side := func() {
+						if err := r.ScanTask("side"); err != nil {
+							t.Error(err)
+						}
+					}
+					client := func() { r.put(t, c.path, c.client) }
+					h.in(t, r.Scan, func() {
+						if during {
+							r.clk.during(t, side, client)
+						} else {
+							side()
+							client()
+						}
+						if got, _ := r.Tags().ReadPath(c.path); got != c.client {
+							t.Errorf("%s = %v, want the client's %v", c.path, got, c.client)
+						}
+					})
+					then = len(r.handed(n, c.path))
+					r.Scan()
+					r.Scan()
+					return r.handed(n, c.path), then
+				}
+				got, then := run(true)
+				after, afterThen := run(false)
+				if !reflect.DeepEqual(got, c.want) {
+					t.Errorf("the driver got %v, want %v", got, c.want)
+				}
+				if !reflect.DeepEqual(got, after) || then != afterThen {
+					t.Errorf("the driver got %v (%d in that push), and %v (%d) when the client wrote just after the task", got, then, after, afterThen)
+				}
+			})
+		}
 	}
 }
 
