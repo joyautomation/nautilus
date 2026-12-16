@@ -61,7 +61,7 @@ func withoutSent(b *deploy.Base) *deploy.Base {
 			out.Routines[k] = r
 		}
 	}
-	out.Settings, out.Had = b.Settings, b.Had // not SentSettings and SentTags
+	out.Settings, out.Had, out.Differing = b.Settings, b.Had, b.Differing // not SentSettings and SentTags
 	return out
 }
 

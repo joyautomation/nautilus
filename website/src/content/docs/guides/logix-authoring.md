@@ -797,10 +797,12 @@ It writes three things:
 - **block settings** the source states: a timer's or counter's preset, or an FBD
   block's stored value.
 
-Anything else that differs refuses the whole write and is named: a data type, an
-Add-On Instruction, a module, the task, a tag with another type or other
-attributes, a routine in another language. Change those in Studio 5000 and
-import again. Nothing is ever removed: what only the controller has is kept and
+Anything else that changed since the import refuses the whole write and is
+named: a data type, an Add-On Instruction, a module, the task, a tag with another
+type or other attributes, a routine in another language. Change those in Studio
+5000 and import again. What the import does not carry, such as a tag that is
+open to OPC UA, differs from the start: while neither side changes it, it stays
+as the controller has it, and every plan lists it. Nothing is ever removed: what only the controller has is kept and
 listed. Tag values are not compared, because those of a running controller are
 the plant's; the result keeps the upload's, and a changed `init:` is not written.
 
@@ -832,7 +834,8 @@ message says so.
 The import writes `logix-base.json` beside `nautilus.yaml`. It holds a
 fingerprint of each routine as the controller had it and as the project has it,
 and the controller's value of each block setting. It also lists the names of the
-controller's routines and tags. Commit it. With it, a routine that differs is not
+controller's routines and tags, and a fingerprint of whatever else differed
+right after the import. Commit it. With it, a routine that differs is not
 a riddle:
 
 | Since the import | `write --onto` |

@@ -80,7 +80,7 @@ func ModuleConfigs(src []byte) (map[string]*ModuleConfig, error) {
 				continue
 			}
 			n := scanStateMasked(m, true)
-			c, _ := canon(n, nil)
+			c, _, _, _ := canon(n, nil)
 			out[fold(m.attr("Name"))] = &ModuleConfig{Name: m.attr("Name"), Canon: c, node: n}
 		}
 	}
@@ -106,8 +106,8 @@ func ConfigChanges(have, want *ModuleConfig) []string {
 // describeNode adds to out how b differs from a, two elements of the same
 // name, labelled label.
 func describeNode(a, b *xnode, label string, out *[]string) {
-	ca, _ := canon(a, nil)
-	cb, _ := canon(b, nil)
+	ca, _, _, _ := canon(a, nil)
+	cb, _, _, _ := canon(b, nil)
 	if ca == cb {
 		return
 	}

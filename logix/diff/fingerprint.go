@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/joyautomation/nautilus/lang/l5x"
@@ -144,5 +145,53 @@ func writeRung(b *strings.Builder, seq []rungNode) {
 			fmt.Fprintf(b, "%q,", normOperand(a))
 		}
 		b.WriteString(")")
+	}
+}
+
+// reEdited are the stamps an Add-On Instruction's editor leaves: they say
+// when it was touched, not what it is.
+var reEdited = regexp.MustCompile(` Edited(?:By|Date)="(?:[^"\\]|\\.)*"`)
+
+// itemSums fingerprints both sides of every item that is no program
+// routine, as Fingerprints does those. The two inputs have their tag values
+// cut out and a timer's state masked, so a running controller does not
+// change them. What two renders of the project hold differently has none.
+func (c *cmp) itemSums(up, pr *rawItems) {
+	bodies := func(f *l5x.File) map[string]string {
+		out := map[string]string{}
+		for _, a := range ctrl(f).AOIs {
+			for _, r := range a.Routines {
+				if b, why := routineBody(r); why == "" {
+					out["routine "+fold("AOI:"+a.Name+"/"+r.Name)] = b
+				}
+			}
+		}
+		return out
+	}
+	ub, pb := bodies(c.uf), bodies(c.pf)
+	sum := func(r *rawItems, body map[string]string, key string) string {
+		form, ok := r.canon[key]
+		for _, it := range r.refuse {
+			ok = ok && it.Kind+" "+fold(it.Name) != key
+		}
+		b, read := body[key]
+		if !ok || !read && strings.HasPrefix(key, "routine ") {
+			return ""
+		}
+		if strings.HasPrefix(key, "aoi ") {
+			form = reEdited.ReplaceAllString(form, "")
+		}
+		if strings.HasPrefix(key, "controller ") {
+			form += r.canon[ctrlIDKey]
+		}
+		h := sha256.Sum256([]byte(fmt.Sprintf("v%d\n%s\n%s\n%s\n%s", FingerprintVersion, form, r.cos[key], r.rest[key], b)))
+		return hex.EncodeToString(h[:16])
+	}
+	for i, it := range c.items {
+		key := it.Kind + " " + fold(it.Name)
+		if !it.InUpload || !it.InProject || it.Kind == "routine" && !strings.HasPrefix(key, "routine aoi:") || c.o.disagree[key] {
+			continue
+		}
+		c.items[i].UploadSum, c.items[i].ProjectSum = sum(up, ub, key), sum(pr, pb, key)
 	}
 }

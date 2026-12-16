@@ -224,6 +224,7 @@ func printOntoPlan(w *os.File, p *deploy.OntoPlan) {
 	list("tags to add:", p.Tags)
 	list("settings to change:", p.Settings)
 	list("NOT sent, the controller's stays:", p.NotSent)
+	list("kept as the controller has them (they differed at the import, and neither side has changed them since):", p.Differing)
 	list("kept, not compared (only on the controller, or not comparable):", p.Kept)
 	fmt.Fprintln(w, "tag values are not compared: the controller's stay, and a changed init: is not written")
 	for _, r := range p.Refusals {
@@ -276,6 +277,9 @@ func importBase(dir string, uf *l5x.File, upload []byte) (*deploy.Base, error) {
 	}
 	b := deploy.NewBase()
 	b.SetHad(uf)
+	if err := b.SetDiffering(upload, r.pieces, r.opts); err != nil {
+		return nil, err
+	}
 	for _, rp := range m.Target.Logix.Programs {
 		names := []string{}
 		if rp.Dispatcher != nil {

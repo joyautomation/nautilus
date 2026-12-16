@@ -370,11 +370,16 @@ func TestBaseRoundTrip(t *testing.T) {
 	b.Settings["P.T1.PRE"] = "5000"
 	for _, add := range []func(){
 		func() {},
+		func() { b.Differing = map[string]BaseItem{"task Main": {"c", "p"}} },
+		func() { b.SentTags = []string{"G"} },
+		func() { b.Differing, b.SentTags = nil, nil },
 		func() { b.SentTags = []string{"G", "P.Spare"} },
 		func() { b.SentSettings["P.T1.PRE"] = "7000" },
 		func() { b.SentTags = nil },
+		func() { b.Differing = map[string]BaseItem{"task Main": {"c", "p"}, "tag P.T1": {"c4", "p4"}} },
 		func() { b.Had = &BaseNames{Routines: []string{"P/Main"}, Tags: []string{}} },
 		func() { b.SentTags = []string{"G"} },
+		func() { b.Differing = map[string]BaseItem{} },
 	} {
 		add()
 		dir := t.TempDir()

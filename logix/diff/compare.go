@@ -245,7 +245,7 @@ const (
 // first. A name two pieces carry differently is returned as "kind name".
 func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial bool) (*l5x.File, *rawItems, []string) {
 	out := &l5x.File{Controller: &l5x.Controller{}}
-	pr := &rawItems{canon: map[string]string{}, cos: map[string]string{}, l5k: map[string]bool{}}
+	pr := newRawItems()
 	var disagree []string
 	seenBad := map[string]bool{}
 	// A schedule piece goes first, so the programs (and their canonical
@@ -275,7 +275,7 @@ func mergeRenders(files []*l5x.File, raws []*rawItems, parts []string, partial b
 				disagree = append(disagree, k)
 			} else if !ok {
 				pr.canon[k] = v
-				pr.cos[k] = raws[i].cos[k]
+				pr.take(raws[i], k)
 				if raws[i].l5k[k] {
 					pr.l5k[k] = true
 				}
@@ -406,6 +406,9 @@ func compare(upload, project *l5x.File, o Options, ur, pr *rawItems) *Report {
 	if ur != nil {
 		c.backstop(ur, pr)
 		sides(c.items, ur, pr)
+		if o.IgnoreValues && pr != nil {
+			c.itemSums(ur, pr)
+		}
 	}
 	sortItems(c.items)
 	return &Report{Items: c.items}
