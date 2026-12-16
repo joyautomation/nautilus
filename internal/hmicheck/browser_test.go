@@ -150,3 +150,14 @@ func TestLaunchNamesTheOverrideWhenTheHandshakeRunsOut(t *testing.T) {
 		t.Fatalf("gave up after %s", took)
 	}
 }
+
+// A render without a GPU gets WebGL from SwiftShader only when the browser is
+// told it may (Chrome 159); without the flag every 3D screen throws.
+func TestBrowserAllowsSoftwareWebGL(t *testing.T) {
+	args := strings.Join(browserArgs("/p"), " ")
+	for _, want := range []string{"--disable-gpu", "--enable-unsafe-swiftshader", "--user-data-dir=/p"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the browser's command line lacks %s: %s", want, args)
+		}
+	}
+}
