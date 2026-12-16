@@ -11,7 +11,7 @@
 	// SVG), resolved at pointerup via elementFromPoint with a
 	// nearest-hotspot snap fallback.
 	import { isToggleKey, ldElementTag, tagContext } from './liveTag';
-	import { annotate, argIdents, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
+	import { annotate, argIdents, operandValues, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
 	import LdBlockPicker from './LdBlockPicker.svelte';
 	import { FB_TYPES } from './suggest';
 	import { layoutRung, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
@@ -185,6 +185,14 @@
 		// A Logix rung's scoped name is not a controller path: no type.
 		return v === undefined ? '' : formatLive(v, addrOf(r, ref));
 	};
+	/** The live values of a Logix box's operands, one line under the box:
+	 * `Dest = 3 · Src = 7`. Blank off-line and for an operand with no value. */
+	const boxVals = (r: { scope?: string; pou?: string }, args: string | undefined) =>
+		showVal && args
+			? operandValues(args, (ref) => lv(r, ref), (v, ref) => formatLive(v, addrOf(r, ref)))
+					.map((o) => `${o.ref} = ${o.text}`)
+					.join(' · ')
+			: '';
 	const trunc = (s: string | undefined, n = OPERAND_LABEL_MAX) => {
 		const t = s ?? '';
 		return t.length <= n ? t : t.slice(0, Math.ceil(n / 2) - 1) + '…' + t.slice(t.length - Math.floor(n / 2));
@@ -1054,6 +1062,9 @@
 			<title>{n.ann.el.fn}({n.ann.el.args}){diffNote(n.ann.el)}{editable ? ' — dblclick: edit the call (any function) · Del · drag to move' : ''}</title>
 			<rect x="0" y="0" width={n.w} height={n.h} rx="4" class="box" />
 			<text x={n.w / 2} y={n.h / 2 + 3.5} text-anchor="middle" class="fntext">{n.ann.el.fn}({n.ann.el.args})</text>
+			{#if boxVals(r, n.ann.el.args)}
+				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{boxVals(r, n.ann.el.args)}</title>{trunc(boxVals(r, n.ann.el.args), 40)}</text>
+			{/if}
 		{:else if n.kind === 'assign'}
 			<title>{'{ ' + (n.ann.el.text ?? '') + ' }'}{diffNote(n.ann.el)}{editable ? ' — dblclick: edit the assignment(s) · Del · drag to move' : ''}</title>
 			<rect x="0" y="0" width={n.w} height={n.h} rx="4" class="box" />

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { argIdents, annotate, useTypes, offerType, type LdRung } from './ladder.ts';
+import { operandRefs, operandValues, argIdents, annotate, useTypes, offerType, type LdRung } from './ladder.ts';
 
 test('argIdents: the right side of := and =>, never the pin names', () => {
 	assert.deepEqual(argIdents('Reset := ResetFaults, Run => MotorRun, Fault => P101_Fault'), ['ResetFaults', 'MotorRun', 'P101_Fault']);
@@ -110,4 +110,23 @@ test('useTypes: a coil mid-rung or in a leg types its tag BOOL', () => {
 	]);
 	assert.equal(t.get('mid'), 'BOOL');
 	assert.equal(t.get('inleg'), 'BOOL');
+});
+
+test('operandRefs: members, elements and expression operands whole; literals and calls give none', () => {
+	assert.deepEqual(operandRefs('P_Level.EU, P_Level.Alarms.Hi'), ['P_Level.EU', 'P_Level.Alarms.Hi']);
+	assert.deepEqual(operandRefs('RunHours, (RunHours + 1) / 2'), ['RunHours']);
+	assert.deepEqual(operandRefs('Arr[2], Tbl[i].Val * Gain'), ['Arr[2]', 'Tbl[i].Val', 'Gain']);
+	assert.deepEqual(operandRefs('1, 2.5, T#5S, 16#FF, \'text\', TRUE'), []);
+	assert.deepEqual(operandRefs('ABS(x) + SQR(y)'), ['x', 'y']);
+	assert.deepEqual(operandRefs('Word.3, Src'), ['Word.3', 'Src']);
+});
+
+test('operandValues: a numeric operand shows its value; an unknown one is left out', () => {
+	const vals: Record<string, unknown> = { 'p.eu': 12.5, hours: 3, 'arr[2]': 0 };
+	const got = operandValues('P.EU, (Hours + 1) / 2, Arr[2], Missing, 7', (r) => vals[r.toLowerCase()], (v) => String(v));
+	assert.deepEqual(got, [
+		{ ref: 'P.EU', text: '12.5' },
+		{ ref: 'Hours', text: '3' },
+		{ ref: 'Arr[2]', text: '0' }
+	]);
 });
