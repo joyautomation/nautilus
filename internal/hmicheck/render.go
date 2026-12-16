@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,10 +16,12 @@ var probeJS string
 
 // Finding is one thing wrong with a rendered page.
 type Finding struct {
-	Page  string // route, "/" or "/pumps"
-	View  string // "desktop" or "phone"
-	Error bool   // an error (else a warning)
-	Text  string
+	Page   string // route, "/" or "/pumps"
+	View   string // "desktop" or "phone"
+	Error  bool   // an error (else a warning)
+	Failed bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
+	NoLoad bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
+	Text   string
 }
 
 func (f Finding) String() string {
@@ -41,40 +44,169 @@ var views = []view{
 // tags, its fonts and its layout, before it is looked at.
 var Settle = 1500 * time.Millisecond
 
+// LoadTimeout is how long one look at one page gets, besides the settles.
+var LoadTimeout = 45 * time.Second
+
+// Outcome is how far Render got.
+type Outcome int
+
+const (
+	// Done: every page was loaded at both sizes and nothing failed.
+	Done Outcome = iota
+	// Incomplete: the browser worked, but some page was not loaded (a route
+	// with a parameter, or the budget ran out); Result.Skipped says which.
+	Incomplete
+	// MachineFailed: the browser would not start, or fails even on a blank
+	// page: the machine's trouble (a small /dev/shm, a slow disk), not the
+	// project's. Nothing is said against the project.
+	MachineFailed
+	// PageFailed: the browser works on a blank page but a page of the
+	// project fails twice (it hangs or crashes the browser). The findings
+	// name it (Finding.Failed).
+	PageFailed
+)
+
+// Skip reasons: stable words a caller can accept one by one.
+const (
+	SkipBudget         = "budget"          // the time for the whole render ran out before this page
+	SkipRouteParameter = "route-parameter" // a route with a parameter: no one URL to open
+)
+
+// Skip is a page that was not loaded, and why.
+type Skip struct {
+	Page   string
+	Reason string
+}
+
+// Result is what Render found: the findings, how far it got, and the pages
+// it did not load.
+type Result struct {
+	Findings []Finding
+	Outcome  Outcome
+	Skipped  []Skip
+}
+
+// looker is the browser as render uses it: look at a page, shut down.
+type looker interface {
+	look(ctx context.Context, url, page string, v view) ([]Finding, error)
+	close()
+}
+
 // Render opens each page of the screen served at base (http://127.0.0.1:port)
 // in the browser at path, at desktop and phone size, and says what is
 // wrong with it. An error return is the browser itself failing (it
-// wouldn't start); what's wrong with the screen is in the findings.
-func Render(ctx context.Context, path, base string, pages []string) ([]Finding, error) {
-	b, err := launch(ctx, path)
-	if err != nil {
-		return nil, err
+// wouldn't start, or fails on a blank page too); what's wrong with the
+// screen is in the findings. A page that fails the browser (a hang or a
+// crash, before or after the page answered the probe) is looked at once
+// more in a fresh browser after a blank-page control: failing again is a
+// Failed finding and outcome PageFailed. Only Done says every page was loaded.
+func Render(ctx context.Context, path, base string, pages []string) (Result, error) {
+	return renderWith(ctx, func() (looker, error) { return launch(ctx, path) }, base, pages)
+}
+
+func renderWith(ctx context.Context, open func() (looker, error), base string, pages []string) (Result, error) {
+	var res Result
+	// budgetOut gives up on the pages from i on: the time ran out.
+	budgetOut := func(i int) (Result, error) {
+		for _, p := range pages[i:] {
+			if strings.Contains(p, "[") {
+				res.Skipped = append(res.Skipped, Skip{p, SkipRouteParameter})
+				continue
+			}
+			res.Skipped = append(res.Skipped, Skip{p, SkipBudget})
+		}
+		if res.Outcome == Done {
+			res.Outcome = Incomplete
+		}
+		return res, nil
 	}
-	defer b.close()
-	var out []Finding
-	for _, p := range pages {
+	b, err := open()
+	if err != nil {
+		if ctx.Err() != nil {
+			res.Outcome = Done
+			return budgetOut(0)
+		}
+		res.Outcome = MachineFailed
+		return res, err
+	}
+	defer func() { b.close() }()
+	for i, p := range pages {
 		if strings.Contains(p, "[") {
-			continue // a route with a parameter: no one URL to open
+			res.Skipped = append(res.Skipped, Skip{p, SkipRouteParameter})
+			if res.Outcome == Done {
+				res.Outcome = Incomplete
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			return budgetOut(i)
 		}
 		// the same finding at both sizes is said once, for both
 		at := map[string]int{}
 		for _, v := range views {
 			fs, err := b.look(ctx, base+p, p, v)
 			if err != nil {
-				return out, err
+				if ctx.Err() != nil {
+					return budgetOut(i)
+				}
+				// Past launch the page, or the machine, failed the browser.
+				// A fresh browser on a blank page tells which.
+				b.close()
+				b = &closedLooker{}
+				nb, oerr := open()
+				if oerr != nil {
+					if ctx.Err() != nil {
+						return budgetOut(i)
+					}
+					res.Outcome = MachineFailed
+					return res, oerr
+				}
+				b = nb
+				if _, cerr := b.look(ctx, "about:blank", "(blank)", v); cerr != nil {
+					if ctx.Err() != nil {
+						return budgetOut(i)
+					}
+					res.Outcome = MachineFailed
+					return res, fmt.Errorf("the browser fails on a blank page too: %w", cerr)
+				}
+				if fs, err = b.look(ctx, base+p, p, v); err != nil {
+					if ctx.Err() != nil {
+						return budgetOut(i)
+					}
+					res.Outcome = PageFailed
+					res.Findings = append(res.Findings, Finding{Page: p, View: v.name, Error: true, Failed: true,
+						Text: fmt.Sprintf("the page fails the browser twice (a hang or a crash; a blank page loads fine): %v", err)})
+					break
+				}
 			}
 			for _, f := range fs {
-				if i, ok := at[f.Text]; ok {
-					out[i].View += " and " + f.View
+				if f.NoLoad {
+					if ctx.Err() != nil {
+						return budgetOut(i) // the time ended during the load: not the page's doing
+					}
+					if res.Outcome != MachineFailed {
+						res.Outcome = PageFailed
+					}
+				}
+				if j, ok := at[f.Text]; ok {
+					res.Findings[j].View += " and " + f.View
 					continue
 				}
-				at[f.Text] = len(out)
-				out = append(out, f)
+				at[f.Text] = len(res.Findings)
+				res.Findings = append(res.Findings, f)
 			}
 		}
 	}
-	return out, nil
+	return res, nil
 }
+
+// closedLooker stands in while a browser is being replaced.
+type closedLooker struct{}
+
+func (*closedLooker) look(context.Context, string, string, view) ([]Finding, error) {
+	return nil, errors.New("browser closed")
+}
+func (*closedLooker) close() {}
 
 type remoteObject struct {
 	Type        string          `json:"type"`
@@ -131,7 +263,7 @@ type probeResult struct {
 const SmallScale = 0.75
 
 func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding, error) {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second+2*Settle) // a load, and a reload in the other theme
+	ctx, cancel := context.WithTimeout(ctx, LoadTimeout+2*Settle) // a load, and a reload in the other theme
 	defer cancel()
 	var target struct {
 		TargetID string `json:"targetId"`
@@ -217,7 +349,7 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	select {
 	case <-loaded:
 	case <-ctx.Done():
-		return []Finding{{Page: page, View: v.name, Error: true, Text: "the page didn't finish loading in 30 s"}}, nil
+		return []Finding{{Page: page, View: v.name, Error: true, NoLoad: true, Text: fmt.Sprintf("the page didn't finish loading in %s", (LoadTimeout + 2*Settle).Round(time.Second))}}, nil
 	}
 
 	var res struct {
@@ -373,7 +505,13 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 			}
 			return nil
 		}
-		for _, line := range b.legibility(ctx, s, v, reload) {
+		lines := b.legibility(ctx, s, v, reload)
+		if ctx.Err() != nil {
+			// the page answered the probe, then stopped answering: that is the
+			// page hanging the browser, the same as a hang before the probe
+			return nil, fmt.Errorf("the page stopped answering after it loaded: %w", ctx.Err())
+		}
+		for _, line := range lines {
 			f(false, "%s", line)
 		}
 	}

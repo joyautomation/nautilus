@@ -1,0 +1,32 @@
+# Every non-test Go file in the module that can start a process, with one word
+# on why `naut check --render=false` does not reach it. This is a LIST, not a
+# proof of reachability: a person decided each line by reading, and the test
+# (check_reach_test.go) fails when a file starts to start a process (or stops)
+# without a line here, so a new one is looked at by a person.
+#
+# Format: kind path reason. kind is "process" today; a network list for the
+# packages that open sockets can add its own kind and its own scan.
+#
+# Reasons: render = the browser, only with render on; run, deploy, commit,
+# migrate, new, report = that naut command's own code; tool = a program under
+# tools/, not part of naut; test = a test helper package.
+process cmd/naut/configcommit.go commit
+process cmd/naut/deploy.go deploy
+process cmd/naut/deployxfer.go deploy
+process cmd/naut/devicesmigrate.go migrate
+process cmd/naut/new.go new
+process cmd/naut/reportcmd.go report
+process cmd/naut/runcmd.go run
+process cmd/naut/siemens_deploy.go deploy
+process internal/hmicheck/browser.go render
+process internal/hmicheck/proc_linux.go render
+process internal/hmicheck/proc_other.go render
+process internal/vcs/vcs.go run
+process siemens/tiad/tiadtest/process.go test
+process tools/agents-eval/agent.go tool
+process tools/agents-eval/main.go tool
+process tools/agents-eval/proc_other.go tool
+process tools/agents-eval/proc_unix.go tool
+process tools/agents-eval/run.go tool
+process tools/agents-eval/score.go tool
+process tools/quorum-mutants/main.go tool

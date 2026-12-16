@@ -195,6 +195,9 @@ func runCheckBody(args []string) int {
 				continue
 			}
 		}
+		if !hasPrimary || filepath.Clean(dir) != filepath.Clean(primary) {
+			noteNestedScreen(dir, *manifest)
+		}
 		n, named, refused := checkManifestFiles(dir, *manifest)
 		for _, r := range refused {
 			// reported as missing: it is not also compiled (the walk may have listed it)
@@ -672,6 +675,8 @@ func runCheckBody(args []string) int {
 	if bad == 0 {
 		manifestErrs, manifestWarns = checkManifest(paths, *manifest, *target)
 		bad += manifestErrs
+	} else if hasPrimary {
+		chk.setRender(renderOff) // errors stopped the check before the screens: they were not looked at
 	}
 	manifestWarns += blankWarns
 
@@ -1546,17 +1551,28 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		errs += e
 		warns += w
 	}
+	if hmiSource(proj) == "" && proj.Server.HMI != nil {
+		// A screen naut did not build: server.hmi names a finished build, or
+		// a build sits in .naut/hmi. Nothing of it is opened.
+		page := proj.HMIDir
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(project.BuiltHMIDir), "index.html")); err == nil {
+			page = project.BuiltHMIDir
+		}
+		chk.skip(page, "prebuilt")
+	}
 	if src := hmiSource(proj); src != "" {
 		res, err := buildHMI(proj, dir)
 		var be *hmibuild.Error
 		switch {
 		case errors.As(err, &be):
+			chk.setRender(renderFailed) // the screen does not build: not looked at, and an error
 			for _, m := range be.Messages {
 				errs++
 				emit(hmiDiag(loc.file, "hmi/error", sevError, m))
 			}
 		case err != nil:
 			errs++
+			chk.setRender(renderOff)
 			de(loc.file, "hmi/build-failed", "hmi: "+err.Error())
 		default:
 			for _, w := range res.Warnings {
@@ -1569,7 +1585,9 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 			say("%s: hmi: %s builds: %s (%s)\n", loc.file, src, plural(len(res.Pages), "page"), strings.Join(res.Pages, " "))
 			switch {
 			case !renderScreens:
+				chk.setRender(renderOff)
 			case generatedScreen(proj):
+				chk.setRender(renderOff)
 				emit(Diag{File: loc.file, Sev: sevInfo, Implicit: true, ID: "hmi/not-rendered", Msg: "hmi: not rendered: every page is generated from plant.yaml (no app, no mimic), and nothing in them is the project's to lay out"})
 			default:
 				e, w := renderHMI(loc.file, proj, res)
@@ -2343,4 +2361,15 @@ func logixDownloadPinWarnings(t *project.LogixTarget) []struct{ rule, msg string
 		add(writer.DownloadsNoSerialRule, "target.logix.downloads is allowed but target.logix.serial is not set, so any controller with the right name at that path takes the download: set target.logix.serial to the controller's serial number")
 	}
 	return out
+}
+
+// noteNestedScreen records the screen of a project the check found below the
+// one it was given: it is not rendered (naut check checks the project in the
+// directory it is given), so a caller that cares about screens is told.
+func noteNestedScreen(dir, manifestName string) {
+	proj, err := project.Load(os.DirFS(dir), manifestLabel(manifestName))
+	if err == nil && proj.Server.HMI == nil && hmiSource(proj) == "" {
+		return // no screen
+	}
+	chk.skip(filepath.ToSlash(dir), "nested-project")
 }
