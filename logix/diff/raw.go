@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -399,6 +400,21 @@ func radixes(n *xnode) string {
 	return b.String()
 }
 
+// held names what n's lists hold, in no order: each part is an item of its
+// own, but only n's fingerprint can say that one is new.
+func held(n *xnode, lists ...string) string {
+	var out []string
+	for _, name := range lists {
+		if l := n.child(name); l != nil {
+			for _, k := range l.kids {
+				out = append(out, name+"/"+fold(k.attr("Name")))
+			}
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
 // systemParam is an Add-On Instruction's EnableIn or EnableOut: the two
 // parameters Logix gives every definition itself.
 func systemParam(n *xnode) bool {
@@ -428,7 +444,7 @@ type rawItems struct {
 	cos   map[string]string   // the same, the documentation text only
 	bare  map[string]string   // canon without what studioOff leaves out
 	off   map[string][]string // what that is
-	radix map[string]string   // the radixes canon leaves out
+	rest  map[string]string   // what else canon leaves out and a fingerprint needs: radixes, the names of an Add-On Instruction's routines and local tags
 	l5k   map[string]bool     // tags whose canonical form holds L5K data (not covered by atomic Decorated)
 	// refuse lists items the diff cannot judge, with the reason: an
 	// online-edit marker, or source-protected code. Items are
@@ -461,12 +477,12 @@ func (r *rawItems) only(part string) *rawItems {
 }
 
 func newRawItems() *rawItems {
-	return &rawItems{canon: map[string]string{}, cos: map[string]string{}, bare: map[string]string{}, off: map[string][]string{}, radix: map[string]string{}, l5k: map[string]bool{}}
+	return &rawItems{canon: map[string]string{}, cos: map[string]string{}, bare: map[string]string{}, off: map[string][]string{}, rest: map[string]string{}, l5k: map[string]bool{}}
 }
 
 // take copies what stands beside an item's canonical form.
 func (r *rawItems) take(from *rawItems, k string) {
-	r.cos[k], r.bare[k], r.off[k], r.radix[k] = from.cos[k], from.bare[k], from.off[k], from.radix[k]
+	r.cos[k], r.bare[k], r.off[k], r.rest[k] = from.cos[k], from.bare[k], from.off[k], from.rest[k]
 }
 
 // inProgramPart: programs, their routines and their tags (scoped
@@ -513,7 +529,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 		k := kind + " " + fold(name)
 		r.canon[k], r.bare[k], r.cos[k], r.off[k] = canon(n, sk)
 		if kind == "tag" || kind == "udt" {
-			r.radix[k] = radixes(n)
+			r.rest[k] = radixes(n)
 		}
 		if keptL5K(n) {
 			r.l5k[k] = true
@@ -584,6 +600,7 @@ func rawOf(xmlSrc []byte) (*rawItems, error) {
 				continue
 			}
 			put("aoi", a.attr("Name"), a, "Routines", "LocalTags")
+			r.rest["aoi "+fold(a.attr("Name"))] = held(a, "Routines", "LocalTags")
 			tags("AOI:"+a.attr("Name"), a.child("LocalTags"))
 			routines("AOI:"+a.attr("Name"), a.child("Routines"))
 		}

@@ -42,6 +42,8 @@ import (
 //	neither changed it, yet they differ               not sent, named
 //	no base for it                                    refused, unless named in Overwrite
 //	it cannot be compared                             never sent, named
+//	no routine, and differs as it did at the import   not sent, named
+//	no routine, and either side changed it            refused
 //
 // What the project has and the upload lacks is new when the base says the
 // controller never had it, and deleted on the controller when it had.
@@ -546,7 +548,7 @@ func (p *OntoPlan) other(it diff.Item) {
 	aoi := strings.HasPrefix(strings.ToLower(it.Name), "aoi:")
 	switch {
 	case !it.InProject:
-		if it.Verdict != diff.Same && !aoi {
+		if it.Verdict != diff.Same { // also what an Add-On Instruction gained
 			p.keep(it)
 		}
 	case !it.InUpload && it.Kind == "tag" && !aoi:
@@ -575,15 +577,18 @@ func (p *OntoPlan) other(it diff.Item) {
 // project's would be left out, and the controller's may be what a routine
 // this plan sends does not expect. One that differed at the import, with
 // both sides as they were then, is nobody's change: the import does not
-// carry everything.
+// carry everything. That holds for a REFUSED item too: its fingerprints are
+// of the two sides as they stand, not of the verdict.
 func (p *OntoPlan) differs(it diff.Item) {
 	const only = "only routines, new tags and block settings are written onto a controller's export"
 	name := it.Kind + " " + it.Name
 	what := strings.Join(it.Details, "; ")
 	var was BaseItem
 	known, looked := false, false
+	blind := it.UploadSum == "" || it.ProjectSum == ""
 	if b := p.in.Base; b != nil {
 		_, was, known = find(b.Differing, name)
+		known = known && !blind && was.Controller != "" && was.Project != "" // an emptied entry is no record
 		looked = b.Differing != nil
 	}
 	ours, theirs := was.Project == it.ProjectSum, was.Controller == it.UploadSum
@@ -596,6 +601,8 @@ func (p *OntoPlan) differs(it diff.Item) {
 		p.refuse("%s: %s; it was %s: import the controller again", name, what, controllerMoved)
 	case known:
 		p.refuse("%s: %s; both the project and the controller changed it since the import, and %s: change it in Studio and import again", name, what, only)
+	case blind && it.InUpload && it.InProject:
+		p.refuse("%s: %s; it has no fingerprint, so nobody can tell whether it changed since the import, and %s: make the two the same, here or in Studio", name, what, only)
 	case looked:
 		p.refuse("%s: %s; the project or the controller changed it since the import, and %s: put the project back, or import again if it was the controller", name, what, only)
 	default:

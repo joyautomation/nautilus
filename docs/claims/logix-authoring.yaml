@@ -1591,6 +1591,10 @@ claims:
       - go ./cmd/naut TestLogixWriteOntoKeepsTheDrawing
       - go ./cmd/naut TestLogixWriteOntoRefusesTheRest
       - go ./cmd/naut TestLogixWriteOntoKeepsWhatDifferedAtTheImport
+      - go ./cmd/naut TestLogixWriteOntoKeepsARefusedItemOfTheImport
+      - go ./logix/deploy TestPlanOntoKeepsARefusedItemOfTheImport
+      - go ./logix/deploy TestPlanOntoTakesNoEmptyRecord
+      - go ./logix/deploy TestPlanOntoNamesWhatAnAddOnInstructionGained
       - go ./cmd/naut TestLogixWriteOntoAStudio38Export
       - go ./logix/diff TestStudioDefaultsAreNoChange
       - go ./cmd/naut TestLogixWriteOntoOneSidedRoutines

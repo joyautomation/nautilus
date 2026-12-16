@@ -32,7 +32,7 @@ func TestLogixWriteOntoAStudio38Export(t *testing.T) {
 		t.Errorf("naut logix diff: exit %d:\n%s", code, out)
 	}
 	doc, stderr, code := ontoRun(t, proj, up)
-	if code != 0 || string(doc) != readText(t, up) || strings.Contains(stderr, "OpcUa") {
+	if code != 0 || string(doc) != readText(t, up) || strings.Contains(stderr, "OpcUa") || strings.Contains(stderr, "kept") {
 		t.Errorf("exit %d, want the upload back:\n%s", code, stderr)
 	}
 	editProject(t, proj, "Line_Calc.st", "1000", "2000")
@@ -101,5 +101,32 @@ func TestLogixWriteOntoKeepsWhatDifferedAtTheImport(t *testing.T) {
 				t.Errorf("exit %d, want one number changed and the tag named:\n%s\n%s", code, stderr, doc)
 			}
 		})
+	}
+}
+
+// A controller tag only an FBD routine uses reads REFUSED where it differs.
+// It is kept like any other, with that reason, until either side changes it.
+func TestLogixWriteOntoKeepsARefusedItemOfTheImport(t *testing.T) {
+	const beat2 = `<Tag Name="Beat2" TagType="Base" DataType="Pulse" Constant="false" ExternalAccess="Read/Write"`
+	up := editUpload(t, splitAOIUpload(t), "Pulse(Beat,Run)XIC(Beat.Q)Pulse(Beat2,Run)OTE(Lamp);", "XIC(Run)OTE(Lamp);")
+	up = editUpload(t, up, `Operand="Flag" HideDesc="false"/>
+<Wire FromID="0" ToID="1"/>`, `Operand="Flag" HideDesc="false"/>
+<AddOnInstruction Name="Pulse" ID="2" X="200" Y="100" Operand="Beat2" VisiblePins="Go Q"/>
+<Wire FromID="0" ToID="2" ToParam="Go"/>
+<Wire FromID="2" FromParam="Q" ToID="1"/>`)
+	up = editUpload(t, up, beat2, beat2+` OpcUaAccess="Read/Write"`)
+	proj := importOf(t, up)
+	if out, _ := diffAll(t, proj, up); !strings.Contains(out, "REFUSED         tag Beat2\n") {
+		t.Fatalf("the fixture's tag is not REFUSED:\n%s", out)
+	}
+	editProject(t, proj, "Line_Calc.st", "1000", "2000")
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 || string(doc) != strings.Replace(readText(t, up), "1000", "2000", 1) ||
+		!strings.Contains(stderr, "neither side has changed them since):\n  tag Beat2\n      an FBD routine write sends no AOI definition or controller-tag data") {
+		t.Errorf("exit %d, want one number changed and the tag named with its reason:\n%s", code, stderr)
+	}
+	theirs := editUpload(t, up, beat2+` OpcUaAccess="Read/Write"`, beat2+` OpcUaAccess="Read Only"`)
+	if _, stderr, code := ontoRun(t, proj, theirs); code != 1 || !strings.Contains(stderr, "refused: tag Beat2: ") || !strings.Contains(stderr, "it was changed on the controller since the import") {
+		t.Errorf("changed on the controller: exit %d:\n%s", code, stderr)
 	}
 }

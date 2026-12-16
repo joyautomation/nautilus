@@ -2632,8 +2632,13 @@ the online edit, the editor and the download are to use the same plan.
   item (`differing`; `diff.Item`'s two sums, without tag values and edit stamps),
   and only while **both** sides are as they were is it kept and listed. A change on
   the controller's side refuses too: a type or a tag that moved may be what a
-  routine that is sent relies on, and importing again records it. This is for a
-  plan that leaves the controller's own bytes in place. A download replaces them
+  routine that is sent relies on, and importing again records it. An Add-On
+  Instruction's fingerprint holds the names of its routines and local tags, so one
+  that is added changes it. **An item that reads REFUSED is kept the same way** when
+  both sides have a fingerprint (an Add-On Instruction or a controller tag only an
+  FBD routine uses, which an FBD write never sends), and it is listed with that
+  reason: refusing it would lock such a project for good. An item without a
+  fingerprint still refuses. This is for a plan that leaves the controller's own bytes in place. A download replaces them
   all, so there a known difference is a loss.
 - **Off is off.** `OpcUaAccess="None"`, `SynchronizeRedundancyDataDisabled="false"`
   and an `OpcUaInfo` for no port are what Studio v38 writes into every export.

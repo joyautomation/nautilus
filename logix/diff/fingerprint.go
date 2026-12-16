@@ -184,7 +184,7 @@ func (c *cmp) itemSums(up, pr *rawItems) {
 		if strings.HasPrefix(key, "controller ") {
 			form += r.canon[ctrlIDKey]
 		}
-		h := sha256.Sum256([]byte(fmt.Sprintf("v%d\n%s\n%s\n%s\n%s", FingerprintVersion, form, r.cos[key], r.radix[key], b)))
+		h := sha256.Sum256([]byte(fmt.Sprintf("v%d\n%s\n%s\n%s\n%s", FingerprintVersion, form, r.cos[key], r.rest[key], b)))
 		return hex.EncodeToString(h[:16])
 	}
 	for i, it := range c.items {
