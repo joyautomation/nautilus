@@ -1,0 +1,331 @@
+package deploy
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/nautilus/logix/diff"
+)
+
+// The plan itself, where the commands (cmd/naut/logixonto_test.go) cannot
+// reach: what it refuses to be asked, and the check of its own result.
+
+const ontoUp = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="38.01" TargetName="C" TargetType="Controller" ContainsContext="false">
+<Controller Use="Target" Name="C">
+<Tags/>
+<Programs>
+<Program Name="P" TestEdits="false" MainRoutineName="Main" Disabled="false" UseAsFolder="false">
+<Tags/>
+<Routines>
+<Routine Name="Main" Type="ST">
+<STContent>
+<Line Number="0">
+<![CDATA[A := 1;]]>
+</Line>
+</STContent>
+</Routine>
+</Routines>
+</Program>
+</Programs>
+</Controller>
+</RSLogix5000Content>
+`
+
+func ontoIn(project string, base *Base) OntoInput {
+	return OntoInput{Upload: []byte(ontoUp), Pieces: []diff.Piece{{XML: []byte(project)}}, Base: base}
+}
+
+func ontoBase(t *testing.T, controller, project string) *Base {
+	t.Helper()
+	b := NewBase()
+	for _, d := range []string{controller, project} {
+		sums, err := diff.Fingerprints([]byte(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := b.Routines["P/Main"]
+		if e.Controller == "" {
+			e.Controller = sums["p/main"].Sum
+		}
+		e.Project = sums["p/main"].Sum
+		b.Routines["P/Main"] = e
+	}
+	return b
+}
+
+func TestPlanOntoRefusesAPartialUpload(t *testing.T) {
+	in := ontoIn(ontoUp, nil)
+	in.Upload = []byte(strings.Replace(ontoUp, `TargetType="Controller"`, `TargetType="Program"`, 1))
+	if _, err := PlanOnto(in); err == nil || !strings.Contains(err.Error(), "not a whole project") {
+		t.Errorf("a partial export was planned onto: %v", err)
+	}
+}
+
+func TestOntoDocumentRefusesARefusedPlan(t *testing.T) {
+	in := ontoIn(ontoUp, nil)
+	in.Unrendered = map[string]string{"P/Main": "its import is incomplete"}
+	p, err := PlanOnto(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused *OntoRefusedError
+	if doc, err := p.Document(); doc != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), "routine P/Main cannot be written: its import is incomplete") {
+		t.Errorf("want the refusal and no document, got %v, %d bytes", err, len(doc))
+	}
+}
+
+// The result is compared with the upload before anyone gets it: a routine
+// that is not the project's, or a change the plan does not name, is no
+// document.
+func TestOntoDocumentChecksItsResult(t *testing.T) {
+	ours := strings.Replace(ontoUp, "A := 1;", "A := 2;", 1)
+	plan := func() *OntoPlan {
+		t.Helper()
+		p, err := PlanOnto(ontoIn(ours, ontoBase(t, ontoUp, ontoUp)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Replace) != 1 || len(p.Refusals) > 0 {
+			t.Fatalf("want one routine to replace: %+v", p)
+		}
+		return p
+	}
+	if doc, err := plan().Document(); err != nil || string(doc) != ours {
+		t.Fatalf("the plan as made: %v\n%s", err, doc)
+	}
+	p := plan()
+	p.bodies["p/main"] = []byte(strings.Replace(string(p.bodies["p/main"]), "A := 2;", "A := 3;", 1))
+	if doc, err := p.Document(); doc != nil || err == nil || !strings.Contains(err.Error(), "does not read as the project's") {
+		t.Errorf("another routine passed as the project's: %v", err)
+	}
+	p = plan()
+	p.bodies["p/main"] = append(p.bodies["p/main"], []byte("\n"+`<Routine Name="Stray" Type="ST"><STContent/></Routine>`)...)
+	if doc, err := p.Document(); doc != nil || err == nil || !strings.Contains(err.Error(), "routine P/Stray") {
+		t.Errorf("a change the plan does not name passed: %v", err)
+	}
+}
+
+// A routine that cannot be compared stays, with the reason of the side it is
+// on; also one both sides read, when nothing says what runs first in it.
+func TestPlanOntoSaysWhyItCannotCompare(t *testing.T) {
+	fbd := func(second, more string) string {
+		s := strings.Replace(ontoUp, `Type="ST"`, `Type="FBD"`, 1)
+		a, b := strings.Index(s, "<STContent>"), strings.Index(s, "</STContent>\n")
+		return s[:a] + `<FBDContent SheetSize="Letter - 8.5 x 11 in" SheetOrientation="Landscape">
+<Sheet Number="1">
+<ORef ID="0" X="400" Y="40" Operand="Level" HideDesc="false"/>
+<ORef ID="1" X="400" Y="140" Operand="Level" HideDesc="false"/>
+<Block Type="ADD" ID="2" X="80" Y="40" Operand="ADD_01" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Block Type="ADD" ID="3" X="80" Y="` + second + `" Operand="ADD_02" VisiblePins="SourceA SourceB Dest" HideDesc="false"/>
+<Wire FromID="2" FromParam="Dest" ToID="0"/>
+<Wire FromID="3" FromParam="Dest" ToID="1"/>
+</Sheet>` + more + `
+</FBDContent>
+` + s[b+len("</STContent>\n"):]
+	}
+	plain, odd := fbd("140", ""), fbd("140", "\n<Extra/>")
+	for _, c := range []struct{ name, upload, project, why string }{
+		{"the project's", plain, odd, "holds a Extra element"},
+		{"the controller's", odd, plain, "holds a Extra element"},
+		{"neither's order", plain, fbd("10", ""), "the comparison claims nothing about it"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := PlanOnto(OntoInput{Upload: []byte(c.upload), Pieces: []diff.Piece{{XML: []byte(c.project)}}, Base: ontoBase(t, plain, plain)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !p.Empty() || len(p.Refusals) > 0 || len(p.NotSent) != 1 {
+				t.Fatalf("want it named as not sent and nothing else: %+v", p)
+			}
+			it := p.NotSent[0]
+			if it.Name != "routine P/Main" || !strings.HasPrefix(it.Details[0], "cannot be compared, so a change in the project is not sent either: ") || !strings.Contains(it.Details[0], c.why) {
+				t.Errorf("%s, want %q first", it, c.why)
+			}
+		})
+	}
+}
+
+// ontoSub is ontoUp with a second routine and tags of both scopes.
+func ontoSub(main string) string {
+	s := strings.Replace(ontoUp, "A := 1;", main, 1)
+	s = strings.Replace(s, "</Routine>\n</Routines>", `</Routine>
+<Routine Name="Sub" Type="ST">
+<STContent>
+<Line Number="0">
+<![CDATA[B := 1;]]>
+</Line>
+</STContent>
+</Routine>
+</Routines>`, 1)
+	return s
+}
+
+// A routine is not sent with a call of one the controller deleted: the
+// result would not load.
+func TestPlanOntoRefusesACallOfAGoneRoutine(t *testing.T) {
+	was := ontoSub("JSR(Sub);")
+	base := NewBase()
+	sums, err := diff.Fingerprints([]byte(was))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sums {
+		base.Routines[s.Name] = BaseRoutine{Controller: s.Sum, Project: s.Sum}
+	}
+	base.Had = &BaseNames{Routines: []string{"P/Main", "P/Sub"}}
+	// The controller has neither the routine nor the call.
+	up := strings.Replace(ontoUp, "A := 1;", "JSR(Sub);", 1)
+	for main, refused := range map[string]bool{"JSR(Sub); A := 2;": true, "A := 2; (* Sub is gone *)": false, "A := 2;": false} {
+		p, err := PlanOnto(OntoInput{Upload: []byte(up), Pieces: []diff.Piece{{XML: []byte(ontoSub(main))}}, Base: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(strings.Join(p.Refusals, "\n"), "routine P/Main names routine P/Sub, which the controller does not have")
+		// A comment does not call it.
+		if got != refused || !refused && len(p.Refusals) > 0 {
+			t.Errorf("%s: refusals %q, want the call refused: %v", main, p.Refusals, refused)
+		}
+	}
+}
+
+// What a routine names: its operands, not its comments, a member, a
+// number's digits or another program's tag.
+func TestNamesOfARoutine(t *testing.T) {
+	got := names([]byte(`<Routine Name="R" Type="RLL"><Description>Desc</Description><Rung><Comment>Note</Comment><Text><![CDATA[XIC(Run.Done)EQU(Arr[Idx].X,16#beef)OTE(\Other.Lamp)MOV(Local:1:I.Data,Dst);]]></Text></Rung>` +
+		`<IRef Operand="Ref"/><X Argument="Arg"/><JSR Routine="Sub"/><TextBox><Text>Box</Text></TextBox></Routine>`))
+	for _, n := range []string{"run", "arr", "idx", "dst", "ref", "arg", "sub"} {
+		if !got[n] {
+			t.Errorf("%s is not among %v", n, got)
+		}
+	}
+	for _, n := range []string{"done", "x", "beef", "lamp", "other", "data", "local", "desc", "note", "box", "r"} {
+		if got[n] {
+			t.Errorf("%s is taken for a tag", n)
+		}
+	}
+}
+
+const ontoTag = `<Tag Name="%" TagType="Base" DataType="DINT" Radix="Decimal" Constant="false" ExternalAccess="Read/Write">
+<Data Format="L5K">
+<![CDATA[1]]>
+</Data>
+<Data Format="Decorated">
+<DataValue DataType="DINT" Radix="Decimal" Value="1"/>
+</Data>
+</Tag>`
+
+// A deleted tag counts where it is seen: a controller tag from every program
+// that has none of that name, a program's from its own, and an alias needs
+// its tag too.
+func TestPlanOntoGoneTags(t *testing.T) {
+	tag := func(n string) string { return strings.Replace(ontoTag, "%", n, 1) }
+	doc := func(ctrlTags, progTags, main string) string {
+		s := strings.Replace(ontoUp, "A := 1;", main, 1)
+		s = strings.Replace(s, "<Tags/>\n<Programs>", "<Tags>\n"+ctrlTags+"\n</Tags>\n<Programs>", 1)
+		return strings.Replace(s, "<Tags/>\n<Routines>", "<Tags>\n"+progTags+"\n</Tags>\n<Routines>", 1)
+	}
+	alias := `<Tag Name="Al" TagType="Alias" Radix="Decimal" AliasFor="G.1" ExternalAccess="Read/Write"/>`
+	for _, c := range []struct {
+		name, upload, project string
+		had                   []string
+		says                  string // "" for no refusal
+	}{
+		{"a controller tag", doc("", "", "A := 1;"), doc(tag("G"), "", "A := G;"), []string{"G"}, "routine P/Main uses tag G, which is gone"},
+		{"a program tag", doc("", "", "A := 1;"), doc("", tag("G"), "A := G;"), []string{"P.G"}, "routine P/Main uses tag P.G, which is gone"},
+		{"one the program has itself", doc("", tag("G"), "A := 1;"), doc(tag("G"), tag("G"), "A := G;"), []string{"G", "P.G"}, ""},
+		{"not used", doc("", "", "A := 1;"), doc(tag("G"), "", "A := 2;"), []string{"G"}, ""},
+		{"an alias", doc("", "", "A := 1;"), doc(tag("G")+"\n"+alias, "", "A := 1;"), []string{"G"}, "tag Al (an alias) uses tag G, which is gone"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := ontoBase(t, ontoUp, ontoUp)
+			b.Had = &BaseNames{Routines: []string{"P/Main"}, Tags: c.had}
+			p, err := PlanOnto(OntoInput{Upload: []byte(c.upload), Pieces: []diff.Piece{{XML: []byte(c.project)}}, Base: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := strings.Join(p.Refusals, "\n")
+			if c.says == "" && all != "" || !strings.Contains(all, c.says) {
+				t.Errorf("refusals %q, want %q", all, c.says)
+			}
+			named := false
+			for _, it := range p.NotSent {
+				named = named || it.Name == "tag "+c.had[0]
+			}
+			if !named {
+				t.Errorf("the deleted tag is not named: %v", p.NotSent)
+			}
+		})
+	}
+}
+
+// A program's deleted tag is no other program's: that one's routine, with a
+// controller tag of the same name, goes.
+func TestPlanOntoGoneTagOfAnotherProgram(t *testing.T) {
+	tag := strings.Replace(ontoTag, "%", "G", 1)
+	doc := func(progTags, other string) string {
+		s := strings.Replace(ontoUp, "<Tags/>\n<Programs>", "<Tags>\n"+tag+"\n</Tags>\n<Programs>", 1)
+		a, b := strings.Index(s, "<Program Name"), strings.Index(s, "</Programs>")
+		q := strings.Replace(strings.Replace(s[a:b], `Name="P"`, `Name="Q"`, 1), "A := 1;", other, 1)
+		pg := strings.Replace(s[a:b], "<Tags/>", "<Tags>"+progTags+"</Tags>", 1)
+		return s[:a] + pg + q + s[b:]
+	}
+	was := doc(tag, "A := 1;")
+	sums, err := diff.Fingerprints([]byte(was))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewBase()
+	for _, s := range sums {
+		b.Routines[s.Name] = BaseRoutine{Controller: s.Sum, Project: s.Sum}
+	}
+	b.Had = &BaseNames{Routines: []string{"P/Main", "Q/Main"}, Tags: []string{"G", "P.G"}}
+	p, err := PlanOnto(OntoInput{Upload: []byte(doc("", "A := 1;")), Pieces: []diff.Piece{{XML: []byte(doc(tag, "A := G;"))}}, Base: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Refusals) > 0 || len(p.Replace) != 1 || p.Replace[0].Name != "Q/Main" || len(p.NotSent) != 1 || p.NotSent[0].Name != "tag P.G" {
+		t.Errorf("want Q/Main sent and tag P.G named: %+v", p)
+	}
+}
+
+// The base reads back as it was written, every part of it, and a name two
+// entries spell says nothing.
+func TestBaseRoundTrip(t *testing.T) {
+	b := NewBase()
+	b.Routines["P/Main"] = BaseRoutine{Controller: "c1", Project: "p1", Sent: &SentRoutine{"c2", "p2"}}
+	b.Routines["P/New"] = BaseRoutine{Sent: &SentRoutine{"c3", "p3"}}
+	b.Settings["P.T1.PRE"] = "5000"
+	for _, full := range []bool{false, true} {
+		if full {
+			b.SentSettings["P.T1.PRE"] = "7000"
+			b.Had = &BaseNames{Routines: []string{"P/Main"}, Tags: []string{}}
+		}
+		dir := t.TempDir()
+		if err := b.Write(dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadBase(dir)
+		if err != nil || !reflect.DeepEqual(got, b) {
+			t.Errorf("read back (%v):\n%+v\nwant\n%+v", err, got, b)
+		}
+	}
+	if e, ok := b.since("p/main", "c2"); !ok || e != (SentRoutine{"c2", "p2"}) {
+		t.Errorf("the controller holds what was sent: %v %v", e, ok)
+	}
+	if e, ok := b.since("p/main", "c9"); !ok || e != (SentRoutine{"c1", "p1"}) {
+		t.Errorf("the controller holds neither: %v %v", e, ok)
+	}
+	if _, ok := b.since("P/New", "c9"); ok {
+		t.Error("a routine only a write sent has no import to be judged by")
+	}
+	b.Routines["p/MAIN"] = BaseRoutine{Controller: "other"}
+	if e, ok := b.since("P/Main", ""); !ok || e.Controller != "c1" {
+		t.Errorf("the entry spelled so: %v %v", e, ok)
+	}
+	if _, ok := b.since("p/main", ""); ok {
+		t.Error("two entries for one name, and one of them was taken")
+	}
+}

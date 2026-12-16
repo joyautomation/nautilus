@@ -1,0 +1,424 @@
+package deploy
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/diff"
+)
+
+// BaseName is the file beside nautilus.yaml that says what the controller
+// and the project held when they were last known to belong together: at
+// `naut logix import`, or at an upload the user accepted. With it a routine
+// that differs can be told apart: the project changed it, the controller
+// did, or both. It is committed with the project.
+const BaseName = "logix-base.json"
+
+// baseFormat is the file's format. It changes with the fingerprint's form
+// too: a file of another format says nothing here, and reads as no base.
+var baseFormat = fmt.Sprintf("1.%d", diff.FingerprintVersion)
+
+// BaseRoutine is one routine's entry: its fingerprint (logix/diff) as the
+// controller had it and as the project rendered it. Project is "" when the
+// project's was not known (an older project, a routine that did not
+// render): it then counts as changed in the project. Controller is "" for a
+// routine only a write has sent.
+type BaseRoutine struct {
+	Controller string       `json:"controller,omitempty"`
+	Project    string       `json:"project,omitempty"`
+	Sent       *SentRoutine `json:"sent,omitempty"`
+}
+
+// SentRoutine is what the last write put in its file for a routine, and the
+// project's fingerprint then. It says one thing only: a controller that
+// holds exactly this holds the project's own write, not somebody's change.
+type SentRoutine struct {
+	Controller string `json:"controller"`
+	Project    string `json:"project"`
+}
+
+// Base is logix-base.json: routines by "Program/Routine", and the
+// controller's value of each block setting the source states, by
+// "Program.Tag.PRE".
+type Base struct {
+	Routines map[string]BaseRoutine
+	Settings map[string]string
+	// SentSettings is the value of each setting the last write sent
+	// (SentRoutine).
+	SentSettings map[string]string
+	// Had names what the controller held at the import, nil when that is not
+	// known. What it names and an upload lacks was deleted on the controller.
+	Had *BaseNames
+}
+
+// BaseNames are routines ("Program/Routine") and tags ("Program.Tag", or
+// "Tag" for a controller tag).
+type BaseNames struct{ Routines, Tags []string }
+
+// NewBase is an empty base.
+func NewBase() *Base {
+	return &Base{Routines: map[string]BaseRoutine{}, Settings: map[string]string{}, SentSettings: map[string]string{}}
+}
+
+// baseFile is the file's layout.
+type baseFile struct {
+	About    string                 `json:"about"`
+	Format   string                 `json:"format"`
+	Routines map[string]BaseRoutine `json:"routines"`
+	Settings map[string]string      `json:"settings"`
+
+	SentSettings       map[string]string `json:"sentSettings"`
+	ControllerRoutines *[]string         `json:"controllerRoutines"`
+	ControllerTags     *[]string         `json:"controllerTags"`
+}
+
+const baseAbout = "Written by naut logix import, naut logix base and naut logix write: what the controller held at the import, and what the last write sent. Commit it; do not edit it."
+
+// BaseUnreadableError is a logix-base.json that is there and says nothing
+// this naut can use.
+type BaseUnreadableError struct {
+	Path, Why string
+}
+
+func (e *BaseUnreadableError) Error() string {
+	return fmt.Sprintf("%s: %s; the project counts as one without a base", e.Path, e.Why)
+}
+
+// ReadBase reads a project's base. No file is (nil, nil). A file that does
+// not read (a merge conflict left in it), or of a format this naut does not
+// know, is (nil, *BaseUnreadableError): no base, never a guess.
+func ReadBase(dir string) (*Base, error) {
+	path := filepath.Join(dir, BaseName)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f baseFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, &BaseUnreadableError{path, "it does not read (" + err.Error() + ")"}
+	}
+	if f.Format != baseFormat {
+		return nil, &BaseUnreadableError{path, fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
+	}
+	b := NewBase()
+	for k, v := range f.Routines {
+		b.Routines[k] = v
+	}
+	for k, v := range f.Settings {
+		b.Settings[k] = v
+	}
+	for k, v := range f.SentSettings {
+		b.SentSettings[k] = v
+	}
+	if f.ControllerRoutines != nil && f.ControllerTags != nil {
+		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
+	}
+	return b, nil
+}
+
+// SetHad records the names of every program routine and tag an upload holds.
+func (b *Base) SetHad(uf *l5x.File) {
+	b.Had = &BaseNames{}
+	if uf.Controller == nil {
+		return
+	}
+	for _, t := range uf.Controller.Tags {
+		b.Had.Tags = append(b.Had.Tags, t.Name)
+	}
+	for _, pg := range uf.Controller.Programs {
+		for _, t := range pg.Tags {
+			b.Had.Tags = append(b.Had.Tags, pg.Name+"."+t.Name)
+		}
+		for _, r := range pg.Routines {
+			b.Had.Routines = append(b.Had.Routines, pg.Name+"/"+r.Name)
+		}
+	}
+}
+
+// Write writes the base to the project: one routine or setting a line, in
+// order, so a version control merge of two people's routines is clean.
+func (b *Base) Write(dir string) error {
+	var out bytes.Buffer
+	str := func(s string) string {
+		var e bytes.Buffer
+		enc := json.NewEncoder(&e)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(s)
+		return strings.TrimSpace(e.String())
+	}
+	fmt.Fprintf(&out, "{\n  \"about\": %s,\n  \"format\": %s,\n", str(baseAbout), str(baseFormat))
+	block := func(name string, lines []string, last string) {
+		fmt.Fprintf(&out, "  %s: {", str(name))
+		if len(lines) > 0 {
+			out.WriteString("\n    " + strings.Join(lines, ",\n    ") + "\n  ")
+		}
+		out.WriteString("}" + last + "\n")
+	}
+	var rs []string
+	for _, k := range sortedNames(b.Routines) {
+		r := b.Routines[k]
+		var l []string
+		if r.Controller != "" {
+			l = append(l, "\"controller\": "+str(r.Controller))
+		}
+		if r.Project != "" {
+			l = append(l, "\"project\": "+str(r.Project))
+		}
+		if r.Sent != nil {
+			l = append(l, "\"sent\": { \"controller\": "+str(r.Sent.Controller)+", \"project\": "+str(r.Sent.Project)+" }")
+		}
+		rs = append(rs, str(k)+": { "+strings.Join(l, ", ")+" }")
+	}
+	values := func(m map[string]string) (out []string) {
+		for _, k := range sortedNames(m) {
+			out = append(out, str(k)+": "+str(m[k]))
+		}
+		return out
+	}
+	comma := func(more bool) string {
+		if more {
+			return ","
+		}
+		return ""
+	}
+	sent := len(b.SentSettings) > 0
+	block("routines", rs, ",")
+	block("settings", values(b.Settings), comma(sent || b.Had != nil))
+	if sent {
+		block("sentSettings", values(b.SentSettings), comma(b.Had != nil))
+	}
+	if b.Had != nil {
+		list := func(name string, names []string, last string) {
+			lines := []string{}
+			for _, n := range slices.Sorted(slices.Values(names)) {
+				lines = append(lines, str(n))
+			}
+			fmt.Fprintf(&out, "  %s: [", str(name))
+			if len(lines) > 0 {
+				out.WriteString("\n    " + strings.Join(lines, ",\n    ") + "\n  ")
+			}
+			out.WriteString("]" + last + "\n")
+		}
+		list("controllerRoutines", b.Had.Routines, ",")
+		list("controllerTags", b.Had.Tags, "")
+	}
+	out.WriteString("}\n")
+	return os.WriteFile(filepath.Join(dir, BaseName), out.Bytes(), 0o644)
+}
+
+func sortedNames[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// find is the entry for a name in any case: the one spelled so, or the only
+// one that differs in case. Two of those say nothing.
+func find[V any](m map[string]V, name string) (key string, v V, ok bool) {
+	if v, ok := m[name]; ok {
+		return name, v, true
+	}
+	n := 0
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			key, n = k, n+1
+		}
+	}
+	if n != 1 {
+		return "", v, false
+	}
+	return key, m[key], true
+}
+
+func (b *Base) routine(name string) (key string, e BaseRoutine, ok bool) {
+	if b == nil {
+		return "", BaseRoutine{}, false
+	}
+	return find(b.Routines, name)
+}
+
+func (b *Base) setting(name string) (key, value string, ok bool) {
+	if b == nil {
+		return "", "", false
+	}
+	return find(b.Settings, name)
+}
+
+// since is the pair to judge a routine by, now that the controller holds
+// the fingerprint up: what the last write sent, when that is what the
+// controller holds, else the import's. ok is false when the base cannot say.
+func (b *Base) since(name, up string) (SentRoutine, bool) {
+	_, e, ok := b.routine(name)
+	if ok && e.Sent != nil && up != "" && e.Sent.Controller == up {
+		return *e.Sent, true
+	}
+	return SentRoutine{Controller: e.Controller, Project: e.Project}, ok && e.Controller != ""
+}
+
+// settingSince is since, for a block setting's value.
+func (b *Base) settingSince(name, got string, same func(a, b string) bool) (string, bool) {
+	if b != nil {
+		if _, v, ok := find(b.SentSettings, name); ok && same(v, got) {
+			return v, true
+		}
+	}
+	_, v, ok := b.setting(name)
+	return v, ok
+}
+
+func hasName(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
+// neverHad says the controller had no such routine at the import; false
+// when that is not known.
+func (b *Base) neverHad(routine string) bool {
+	return b != nil && b.Had != nil && !hasName(b.Had.Routines, routine)
+}
+
+// hadTag says whether the controller had a tag at the import; known is
+// false when the base does not say.
+func (b *Base) hadTag(name string) (had, known bool) {
+	if b == nil || b.Had == nil {
+		return false, false
+	}
+	return hasName(b.Had.Tags, name), true
+}
+
+func dropName(names []string, name string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return strings.EqualFold(n, name) })
+}
+
+// Accept takes the controller's version of one routine, or of one block
+// setting, as the new base, from an upload. It says what it accepted: what
+// the next write then replaces with the project's. The project's own
+// fingerprint stays as it was, so a routine the project changed still reads
+// as changed.
+func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff.Options, settings []Setting) ([]string, error) {
+	if !strings.Contains(name, "/") {
+		return b.acceptSetting(name, upload, settings)
+	}
+	up, err := diff.Fingerprints(upload)
+	if err != nil {
+		return nil, err
+	}
+	pr, err := PieceFingerprints(pieces)
+	if err != nil {
+		return nil, err
+	}
+	fold := strings.ToLower(name)
+	key, old, known := b.routine(name)
+	s, there := up[fold]
+	if !there {
+		if !known && (b.Had == nil || b.neverHad(name)) {
+			return nil, fmt.Errorf("%s is neither in the upload nor in %s", name, BaseName)
+		}
+		if !known {
+			key = name
+		}
+		delete(b.Routines, key)
+		next := "The next write adds it again while the project has it."
+		if b.Had != nil {
+			b.Had.Routines = dropName(b.Had.Routines, name)
+		} else {
+			next = "A write adds it again when it is named (--overwrite " + key + ")."
+		}
+		return []string{fmt.Sprintf("%s is gone from the controller: accepted. %s", key, next)}, nil
+	}
+	if s.Sum == "" {
+		return nil, fmt.Errorf("%s: the upload's routine cannot be accepted: %s", s.Name, s.Why)
+	}
+	if !known {
+		key = s.Name
+	}
+	b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: old.Project}
+	if b.Had != nil && !hasName(b.Had.Routines, key) {
+		b.Had.Routines = append(b.Had.Routines, key)
+	}
+	out := []string{}
+	switch {
+	case known && old.Controller == s.Sum:
+		out = append(out, fmt.Sprintf("%s: the upload holds what %s already had; nothing changed", key, BaseName))
+	default:
+		out = append(out, fmt.Sprintf("%s: accepted the controller's routine as the upload has it", key))
+	}
+	ours, ok := pr[fold]
+	if !ok {
+		return append(out, "the project holds no such routine, or it does not render: nothing to compare it with"), nil
+	}
+	opts.IgnoreValues = true
+	rep, err := diff.CompareRenders(upload, pieces, opts)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range rep.Items {
+		if it.Kind != "routine" || !strings.EqualFold(it.Name, name) {
+			continue
+		}
+		if it.Verdict == diff.Same {
+			return append(out, "the project holds the same routine"), nil
+		}
+		if old.Project != "" && old.Project == ours.Sum {
+			out = append(out, "the project has not changed it since the import, so a write leaves it alone, unless it is named (--overwrite "+key+"). They differ:")
+		} else {
+			out = append(out, "the next write replaces it with the project's, which differs:")
+		}
+		for _, d := range it.Details {
+			out = append(out, "    "+d)
+		}
+	}
+	return out, nil
+}
+
+func (b *Base) acceptSetting(name string, upload []byte, settings []Setting) ([]string, error) {
+	uf, err := l5x.Parse(upload)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range settings {
+		n := SettingName(s.CodeValue)
+		if !Stated(s.CodeValue) || !strings.EqualFold(n, name) {
+			continue
+		}
+		v, ok := ControllerSetting(uf, s.CodeValue)
+		if !ok {
+			return nil, fmt.Errorf("%s: the upload carries no value for it", n)
+		}
+		if key, _, known := b.setting(name); known {
+			delete(b.Settings, key)
+		}
+		if key, _, sent := find(b.SentSettings, name); sent {
+			delete(b.SentSettings, key)
+		}
+		b.Settings[n] = v
+		return []string{fmt.Sprintf("%s: accepted the controller's %s (the project's is %s)", n, v, s.Value)}, nil
+	}
+	if had, _ := b.hadTag(name); had {
+		for _, t := range scopedTags(uf) {
+			scope, tag, ok := strings.Cut(name, ".")
+			if !ok {
+				scope, tag = "", name
+			}
+			if t.key == tagKey(scope, tag) {
+				return nil, fmt.Errorf("tag %s is on the controller: there is nothing to accept", name)
+			}
+		}
+		b.Had.Tags = dropName(b.Had.Tags, name)
+		return []string{fmt.Sprintf("tag %s is gone from the controller: accepted. The next write adds it again while the project has it.", name)}, nil
+	}
+	return nil, fmt.Errorf("the project states no block setting %s (a routine is named PROGRAM/ROUTINE)", name)
+}

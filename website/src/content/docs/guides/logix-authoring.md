@@ -775,6 +775,113 @@ A socket message (CIP Generic) that an `MSG` sends, and the byte-buffer
 copies that build its payload, stay refused. One no `MSG` sends is carried
 (see `message`, above).
 
+## Writing a project back onto the controller's export
+
+```bash
+naut logix upload ./line -o now.L5X
+naut logix write --project ./line --onto now.L5X -o line-new.L5X
+```
+
+is for a project whose Logix program has several routines
+(`target.logix.programs`). It compares the project with the upload, routine by
+routine, and puts only what the project changed onto it. Everything else in
+the file stays as the controller has it: when the project changes nothing, the
+result is the upload, byte for byte. Use a fresh upload of the whole
+controller.
+
+It writes three things:
+
+- **routines**, changed or new. The generated main routine is one of them, so
+  moving an entry in `tasks:` is written too;
+- **new tags**, with their values;
+- **block settings** the source states: a timer's or counter's preset, or an FBD
+  block's stored value.
+
+Anything else that differs refuses the whole write and is named: a data type, an
+Add-On Instruction, a module, the task, a tag with another type or other
+attributes, a routine in another language. Change those in Studio 5000 and
+import again. Nothing is ever removed: what only the controller has is kept and
+listed. Tag values are not compared, because those of a running controller are
+the plant's; the result keeps the upload's, and a changed `init:` is not written.
+
+Some differences are left alone and listed under **NOT sent**:
+
+- a tag's description, or the text of an Add-On Instruction, when nothing else
+  about it differs: change it in Studio 5000;
+- a routine that cannot be compared, such as an FBD routine with connectors. A
+  change you made to it in the project is not sent either;
+- whatever the controller changed, or deleted, since the import (below).
+
+A replaced routine is the project's, and the project does not carry everything
+the controller's says beside the code. It keeps the controller's description of
+the routine, and for FBD the sheet size and the shown pins. These go, and the
+write names each one first:
+
+- the comments in an ST routine, including those the import put in your file;
+- an FBD routine's text boxes and sheet descriptions;
+- a rung comment your file does not have;
+- the place of a block that was moved in Studio 5000. Moving a block is not seen as
+  a change of the routine.
+
+`-o` never writes over the upload, or over a file that is not an L5X export.
+When a write is refused, a result from an earlier run stays where it is, and the
+message says so.
+
+### Who changed it: `logix-base.json`
+
+The import writes `logix-base.json` beside `nautilus.yaml`. It holds a
+fingerprint of each routine as the controller had it and as the project has it,
+and the controller's value of each block setting. It also lists the names of the
+controller's routines and tags. Commit it. With it, a routine that differs is not
+a riddle:
+
+| Since the import | `write --onto` |
+|---|---|
+| the project changed it | writes it |
+| the controller changed it | leaves the controller's, and says so: import it again |
+| both changed it | refuses, and names it |
+| both hold the same now | has nothing to do |
+| neither changed it, yet they differ | leaves the controller's, and says so |
+| it was deleted on the controller | does not add it again, and says so; refuses if you changed it too |
+
+"Import it again" writes every source file of the project again. Edits you made
+to other routines are lost, unless they are in version control or on the
+controller by then.
+
+A comment or a description counts as a change, so a routine that got one in
+Studio after the import is not overwritten unseen. A block setting follows the
+same table: a preset tuned on the controller stays, while the source still says
+what it said at the import.
+
+A tag that was deleted on the controller is not added again either. If a routine
+that would be written uses it, the write refuses. To add it again, accept that it
+is gone: `naut logix base --accept Line.Spare --from now.L5X`.
+
+A write with `-o` adds to `logix-base.json` what it sent. Once you have loaded
+the result, the next write sees that the controller holds your own last change,
+and not somebody else's. This says nothing about a controller that holds anything
+else: a change made there after you loaded it is still found.
+
+After **both changed it**, look at the difference with `naut logix diff`, bring
+the controller's change into your file by hand, and accept the controller's
+version as the new base, one routine at a time:
+
+```bash
+naut logix base --accept Line/Calc --from now.L5X --project ./line
+```
+
+It prints what the next write replaces. If the routine changes on the controller
+after that upload, the next write refuses again. A block setting is accepted by
+its name, such as `Line.T1.PRE`.
+
+A project without the file, or with one that does not read (a merge conflict left
+in it, a format this version does not know), counts as having no base. A routine
+that differs, or that the controller does not have, is then refused until you
+name it: `--overwrite Line/Calc`. A tag the controller does not have is added,
+with a line that it may have been deleted there.
+`--overwrite` never writes over a change that the base says was made on the
+controller.
+
 ## The loop
 
 ```bash

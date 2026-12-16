@@ -128,11 +128,12 @@ X, top to bottom by Y (measured on an emulator, once per case), so their
 order is compared. Two at the same X and Y on one sheet are `REFUSED`:
 which one runs first has not been measured.
 
-`naut logix write`, `deploy` and `serve` refuse a project with a
-`programs:` record for now, and `naut logix write` refuses one of its
-routine files: written as one routine's program, it would lose its main
-routine and its other routines. `naut logix upload` only reads, so it
-takes the project.
+To write such a project back, put it onto the controller's own export:
+[`naut logix write --onto`](/guides/logix-authoring/#writing-a-project-back-onto-the-controllers-export).
+`naut logix deploy` and `serve` refuse a project with a `programs:` record for
+now, and `naut logix write` refuses one of its routine files alone: written as
+one routine's program, it would lose its main routine and its other routines.
+`naut logix upload` only reads, so it takes the project.
 
 ## Projects with more than one task
 

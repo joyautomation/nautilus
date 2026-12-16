@@ -67,6 +67,10 @@ type Item struct {
 	Verdict Verdict
 	// Details say what differs, one line each; empty for SAME.
 	Details []string
+	// InUpload and InProject say which side holds the item. Neither is set
+	// for a comparison without a project render, for the caller's own Extra
+	// items, or for a udt-member or aoi-param (its type's item says it).
+	InUpload, InProject bool
 }
 
 // Report is every item compared, in a stable order.
@@ -103,6 +107,10 @@ type Options struct {
 	// tag such a piece names only as context, which no piece declares.
 	// Other upload-only items are judged as usual.
 	UnrenderedTypes string
+	// IgnoreValues leaves the tags' values out on both sides: an upload of a
+	// running controller holds the plant's values, which are nobody's edit.
+	// A MESSAGE tag's parameters are its configuration and stay compared.
+	IgnoreValues bool
 	// Extra items are added as they are (the caller's own findings: a task
 	// file no upload routine matches).
 	Extra []Item

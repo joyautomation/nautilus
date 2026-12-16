@@ -2581,6 +2581,56 @@ dropped its call without a diagnostic.
 - The emulator serves whole structures only at a root symbol, so a
   member-path transfer (`Tag.Member`) is covered by a controller, not by CI.
 
+### Design: writing a program of several routines back (2026-12-15)
+
+An imported Logix program of several routines (`target.logix.programs`) could be
+compared with its upload and nothing more. Writing it from the project alone
+would lose what the project does not carry, so it is never written from nothing.
+
+**One planner, onto the controller's own export** (`logix/deploy`, `PlanOnto`).
+The input is a whole upload and the same renders `naut logix diff` judges. The
+output names what goes (routines, new tags, stated block settings), what stays
+and why, and what refuses the plan. `naut logix write --onto` is the first user;
+the online edit, the editor and the download are to use the same plan.
+
+- **Structure without values.** The plan compares with tag values left out
+  (`diff.Options.IgnoreValues`): an upload of a running controller never holds
+  the values of the import. A MESSAGE tag's parameters are configuration and stay
+  compared. Block settings are compared on their own, member by member.
+- **The bytes the diff judged are the bytes that go.** Nothing is rendered a
+  second time. The result is compared with the upload, values included, and a
+  difference the plan does not name means no file.
+- **Who changed it** is in `logix-base.json`: per routine, a fingerprint of the
+  controller's and of the project's render. Only the controller's decides whether
+  anything may be overwritten; the project's says whether there is an edit to
+  send. Without that second half, a routine that differs with nobody's edit (a
+  writer that got better, say) would be sent as if the user had asked.
+- **The fingerprint** (`diff.Fingerprints`) is taken of the form the diff
+  compares: the canonical XML plus the parsed body, so a re-export or another
+  Studio version is not a change. It folds less than the diff does (a literal in
+  another radix, a comment): a false "changed" asks a question, a false "same"
+  overwrites somebody's work. It carries a version, and a file of another version
+  is no base.
+- **The base is written** by the import and by the accept step, and later by an
+  online edit or a download once its read-back has proved it. `write --onto -o`
+  adds one thing, after the file is in place: the fingerprint of what it sent,
+  with the project's. A file on disk is not the controller, so this never changes
+  what the base says the controller had. It only means that a controller that
+  holds exactly this holds our own write; without it, every second edit of a
+  routine read as somebody else's and the accept step became a habit.
+- **A deletion is a change too.** The base lists the routines and tags the
+  controller had. A name on the list that the upload lacks was deleted there and
+  is not put back unasked; one that is not on it is new. Without the list a
+  routine has to be named, and a tag is added with a warning.
+- **What a replace drops is said.** The render has no ST comments, text boxes or
+  routine description. The description is taken from the upload; each other piece
+  the upload's routine has and the render has not is named in the plan
+  (`diff.Documentation`), and so is a block that stands elsewhere, which the
+  fingerprint does not see.
+- **What cannot be compared is left, not refused.** A routine without a
+  fingerprint (FBD connectors) stays the controller's and is listed, so that it
+  does not hold up the others.
+
 ## 8. The demo this enables
 
 James's target demo (2026-10-03), which replaces the Tier A `ab01` draft in the

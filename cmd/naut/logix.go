@@ -81,6 +81,22 @@ Usage:
                                        logix and the tags' seeds from
                                        nautilus.yaml, flags overriding.
                                        "naut logix write -h" for the flags.
+  naut logix write --project <dir> --onto <upload.L5X> [-o <out.L5X>]
+                                       A project of several Logix routines:
+                                       write what it changed onto a fresh
+                                       upload of the controller. Everything
+                                       else in the upload stays as it is, and
+                                       a routine that changed on both sides is
+                                       refused by name. --overwrite NAME sends
+                                       one it cannot tell about. With -o it notes
+                                       in logix-base.json what it sent.
+  naut logix base --accept <PROGRAM/ROUTINE> --from <upload.L5X> [--project <dir>]
+                                       Record that the project has taken in the
+                                       controller's change to this routine (or
+                                       block setting, PROGRAM.TAG.PRE, or a tag
+                                       deleted there, PROGRAM.TAG), in
+                                       logix-base.json. Reads the upload and
+                                       says what it accepts.
   naut logix emulate --l5x <file.L5X> [--listen 127.0.0.1:44818]
                    [--values seed.json] [--ramp] [--name <controller>]
   naut logix emulate --surface <surface.json> [...]
@@ -240,6 +256,8 @@ func runLogix(args []string) int {
 		return runLogixDrift(args[1:])
 	case "diff":
 		return runLogixDiff(args[1:])
+	case "base":
+		return runLogixBase(args[1:])
 	case "upload":
 		return runLogixUpload(args[1:])
 	default:
@@ -269,15 +287,24 @@ func runLogixImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: naut logix import [flags] <file.L5X>")
 		return 2
 	}
-	f, err := l5x.ParseFile(fs.Arg(0))
+	raw, err := os.ReadFile(fs.Arg(0))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix import:", err)
 		return 1
 	}
+	f, err := l5x.Parse(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "naut logix import: %s: %v\n", fs.Arg(0), err)
+		return 1
+	}
 	if *projectDir != "" {
-		return runLogixImportProject(f, *projectDir, importer.Options{
+		if code := runLogixImportProject(f, *projectDir, importer.Options{
 			Programs: splitPatterns(*programs), CommPath: *commPath, Host: *host, Source: filepath.Base(fs.Arg(0)),
-		})
+		}); code != 0 {
+			return code
+		}
+		writeImportBase(*projectDir, f, raw)
+		return 0
 	}
 
 	// The types the tags actually bind are the roots, so the generated
@@ -296,7 +323,7 @@ func runLogixImport(args []string) int {
 	// cannot be rendered — an opaque firmware structure — leaves its tag
 	// untyped rather than pointing at something that does not exist.
 	known := declaredTypes(src)
-	raw, err := l5x.TagsYAML(f, l5x.TagsOptions{
+	tagsYAML, err := l5x.TagsYAML(f, l5x.TagsOptions{
 		Scope:      *scope,
 		Skip:       splitPatterns(*skip),
 		KnownTypes: known,
@@ -313,7 +340,7 @@ func runLogixImport(args []string) int {
 		fmt.Fprintln(os.Stderr, "naut logix import:", err)
 		return 1
 	}
-	if err := writeUnder(tagsPath, raw); err != nil {
+	if err := writeUnder(tagsPath, tagsYAML); err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix import:", err)
 		return 1
 	}
@@ -322,7 +349,7 @@ func runLogixImport(args []string) int {
 		fmt.Fprintf(os.Stderr, "  unresolved type: %s (members of it are omitted, not guessed)\n", u)
 	}
 	fmt.Printf("wrote %s (%d types) and %s (%d tags)\n",
-		typesPath, len(known), tagsPath, countTags(raw))
+		typesPath, len(known), tagsPath, countTags(tagsYAML))
 	fmt.Printf("compose the tags with `tag-files: [%s]`\n", *tagsOut)
 	return 0
 }
@@ -693,8 +720,31 @@ func runLogixWrite(args []string) int {
 	revision := fs.String("revision", "38.11", "firmware revision, major.minor")
 	software := fs.String("software", "", "Logix Designer version the export claims (default: the revision's own, 36.00 for a v36 target, 38.01 for v38)")
 	date := fs.String("date", "", "ExportDate attribute (default: \"(pinned)\", so a regeneration of unchanged logic is byte-identical)")
+	onto := fs.String("onto", "", "with --project: write what the project changed onto this fresh upload of the controller (a project of several Logix routines)")
+	projectDir := fs.String("project", "", "with --onto: the project to write")
+	var overwrite stringList
+	fs.Var(&overwrite, "overwrite", "with --onto: send this routine (PROGRAM/ROUTINE) or setting (PROGRAM.TAG.PRE) though it is not known who changed it; repeatable")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *onto != "" || *projectDir != "" || len(overwrite) > 0 {
+		var bad []string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "onto", "project", "overwrite", "o":
+			default:
+				bad = append(bad, "--"+f.Name)
+			}
+		})
+		switch {
+		case *onto == "" || *projectDir == "" || fs.NArg() > 0:
+			fmt.Fprintln(os.Stderr, "usage: naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X [--overwrite PROGRAM/ROUTINE]...")
+			return 2
+		case len(bad) > 0:
+			fmt.Fprintf(os.Stderr, "naut logix write: %s: not with --onto; the project and the upload say it\n", strings.Join(bad, ", "))
+			return 2
+		}
+		return runLogixWriteOnto(*projectDir, *onto, *out, overwrite)
 	}
 	// Flags may follow the file too (naut logix write main.ld -o out.L5X):
 	// Go's flag package stops at the first argument that is not one.
@@ -751,7 +801,7 @@ func runLogixWrite(args []string) int {
 				return 2
 			}
 			if prog, rout := m.Target.Logix.ProgramOf(filepath.ToSlash(rel)); prog != nil {
-				fmt.Fprintf(os.Stderr, "naut logix write: %s is routine %s of Logix program %s (target.logix.programs in %s), which naut logix write does not give back yet: written alone it would be a program of its own (naut logix diff compares the project)\n", rel, rout.Name, prog.Name, project.ManifestName)
+				fmt.Fprintf(os.Stderr, "naut logix write: %s is routine %s of Logix program %s (target.logix.programs in %s), and is not written alone: it would be a program of its own. Write the project onto a fresh upload of the controller: naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X\n", rel, rout.Name, prog.Name, project.ManifestName)
 				return 2
 			}
 		}

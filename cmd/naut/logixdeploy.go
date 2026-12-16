@@ -192,7 +192,7 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 		// Written as one task's program, the record's program would lose its
 		// main routine and its other routines: refused until the writer
 		// gives the program back whole.
-		return nil, fmt.Errorf("%s: target.logix.programs records a Logix program of several routines, which naut logix write and deploy do not give back yet (naut logix diff compares it)", project.ManifestName)
+		return nil, fmt.Errorf("%s: target.logix.programs records a Logix program of several routines, which this command does not handle yet (naut logix diff compares it, and naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X writes it onto the controller's export)", project.ManifestName)
 	}
 	if onlyOne && len(m.Tasks) != 1 {
 		return nil, fmt.Errorf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
