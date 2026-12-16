@@ -31,6 +31,10 @@ through logixd, and then — on request — puts it on the controller:
 
   (no flag)    Build only, and say whether the running controller could
                take the change as an online edit or needs a download.
+               For a project that records its Logix programs
+               (target.logix.programs): upload the controller, list what
+               --online would send, what it would not and why, and send
+               nothing. --routine and --overwrite count here too.
   --online     ONLINE EDIT: replace the routine's rungs in the running
                program and finalize them, keeping the controller in its
                mode. Refused when the tag set changed, because an online
@@ -44,6 +48,17 @@ through logixd, and then — on request — puts it on the controller:
                is refused: exit 4, nothing sent), at the target's
                comm-path and, when it sets target.logix.agent, through
                that logixd.
+               A project that records its Logix programs
+               (target.logix.programs) sends ONE routine: the one it
+               changed, or the one --routine names. The plan lists what
+               else differs, and who changed a routine is told by
+               logix-base.json, as in naut logix write --onto. Before the
+               import the edit is noted there. A routine that was sent
+               before, when the controller holds the version from before
+               that, goes only with --overwrite: somebody may have taken
+               it back. It needs
+               target.logix.host: nothing is sent when the controller's
+               change counters cannot be read, or moved since the upload.
   --download   DOWNLOAD: stops the controller and replaces its project.
                Without --yes it prints the PLAN and sends nothing: the
                controller's mode and what happens to it (Run → Program,
@@ -192,7 +207,7 @@ func loadLogixProjectTask(dir string, idx int, onlyOne bool) (*logixProject, err
 		// Written as one task's program, the record's program would lose its
 		// main routine and its other routines: refused until the writer
 		// gives the program back whole.
-		return nil, fmt.Errorf("%s: target.logix.programs records a Logix program of several routines, which this command does not handle yet (naut logix diff compares it, and naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X writes it onto the controller's export)", project.ManifestName)
+		return nil, fmt.Errorf("%s: target.logix.programs records a Logix program of several routines, which this command does not handle yet (naut logix diff compares it, naut logix deploy --online sends one of its routines, and naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X writes it onto the controller's export)", project.ManifestName)
 	}
 	if onlyOne && len(m.Tasks) != 1 {
 		return nil, fmt.Errorf("the Logix v1 target takes exactly one task; %s declares %d", project.ManifestName, len(m.Tasks))
@@ -339,6 +354,9 @@ func runLogixDeploy(args []string) (code int) {
 	runAfter := fs.Bool("run-after", false, "put the controller back in Run once the download is verified (only if it was in Run)")
 	commPath := fs.String("comm-path", "", "FactoryTalk Linx path to the controller")
 	keep := fs.String("keep", "", "directory to keep artifacts in")
+	routine := fs.String("routine", "", "with --online or its preview, the routine to send (PROGRAM/ROUTINE), in a project that records its Logix programs")
+	var overwrite stringList
+	fs.Var(&overwrite, "overwrite", "with --online or its preview, send this routine although the project cannot tell who changed it (PROGRAM/ROUTINE)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -354,7 +372,22 @@ func runLogixDeploy(args []string) (code int) {
 	if fs.NArg() == 1 {
 		dir = fs.Arg(0)
 	}
-	p, err := loadLogixProject(dir)
+	// A project that records its Logix programs sends one routine of them,
+	// and without --online says which.
+	recorded := !*download && recordsPrograms(dir)
+	if !recorded && (*routine != "" || len(overwrite) > 0) {
+		fmt.Fprintln(os.Stderr, "naut logix deploy: --routine and --overwrite go with --online or its preview (no mode flag), in a project that records its Logix programs (target.logix.programs)")
+		return 2
+	}
+	load := loadLogixProject
+	var edit deploy.ProjectEdit
+	if recorded {
+		load = loadLogixRecord
+	}
+	p, err := load(dir)
+	if err == nil && recorded {
+		edit, err = logixProjectEdit("naut logix deploy", dir, *routine, overwrite)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "naut logix deploy:", err)
 		return 2
@@ -420,6 +453,9 @@ func runLogixDeploy(args []string) (code int) {
 		erec.keepSecret(os.Getenv("NAUTILUS_LOGIXD_TOKEN"))
 		erec.setTarget(p.target.Controller)
 		erec.set(map[string]any{"commPath": p.target.CommPath})
+		if len(overwrite) > 0 {
+			erec.set(map[string]any{"overwrite": overwrite})
+		}
 	}
 	if byFlags && *commPath != "" && !sameCommPath(*commPath, p.target.CommPath) {
 		return refuse(4, "refusing a download confirmed by flags at --comm-path %s: target.logix.comm-path is %q, and target.logix.downloads covers that controller only; nothing sent", *commPath, p.target.CommPath)
@@ -443,10 +479,10 @@ func runLogixDeploy(args []string) (code int) {
 			return refuse(4, "%s", msg)
 		}
 	}
-	if (*online || *download) && p.target.CommPath == "" {
+	if (*online || *download || recorded) && p.target.CommPath == "" {
 		return refuse(2, "no comm path — set target.logix.comm-path or pass --comm-path")
 	}
-	if w := writer.LocalModuleWarning(p.target.Processor, p.target.Revision); w != "" && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
+	if w := writer.LocalModuleWarning(p.target.Processor, p.target.Revision); w != "" && !recorded && p.target.Hardware == nil && !p.target.Quiet[writer.LocalModuleRule] {
 		fmt.Fprintf(os.Stderr, "naut logix deploy: warning: %s [%s]\n", w, writer.LocalModuleRule)
 	}
 	mode := deploy.BuildOnly
@@ -462,7 +498,7 @@ func runLogixDeploy(args []string) (code int) {
 		ByFlags:      flagDownloads(*download, p.downloads),
 		Writes:       writesOf(p.writes),
 		Log:          func(format string, a ...any) { fmt.Printf(format+"\n", a...) },
-		ChangeSignal: logixChangeSignal(p),
+		ChangeSignal: sessionSignal(p),
 	}
 	opts.BeforeEdit = editHook(erec)
 	if rec != nil {
@@ -514,14 +550,24 @@ func runLogixDeploy(args []string) (code int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
-	rep, err := deploy.Run(rec.withRef(ctx), p.source, opts)
+	if recorded && !*online {
+		return previewProjectEdit(ctx, opts, edit, p.writes)
+	}
+	var rep *deploy.Report
+	if recorded {
+		rep, err = deploy.RunProjectEdit(ctx, opts, edit)
+	} else {
+		rep, err = deploy.Run(rec.withRef(ctx), p.source, opts)
+	}
 	rec.deployOutcome(rep, err)
 	erec.editOutcome(rep, err)
 	for _, w := range rep.Warnings {
 		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
 	}
-	for _, d := range rep.Diffs {
-		fmt.Println("  " + d)
+	if !recorded { // its plan has said them
+		for _, d := range rep.Diffs {
+			fmt.Println("  " + d)
+		}
 	}
 	if err != nil {
 		var fr *deploy.FlagDownloadsRefusedError
@@ -559,6 +605,10 @@ func runLogixDeploy(args []string) (code int) {
 			return 1
 		}
 		var nd *deploy.NeedsDownloadError
+		if errors.As(err, &nd) && recorded {
+			fmt.Fprintf(os.Stderr, "naut logix deploy: %v. %s\n", err, downloadRecorded)
+			return 1
+		}
 		if errors.As(err, &nd) {
 			fmt.Fprintf(os.Stderr, "naut logix deploy: %v; use --download --yes%s\n", err, downloadsHint(p.downloads))
 			return 1
@@ -582,6 +632,35 @@ func runLogixDeploy(args []string) (code int) {
 		// Whether --online would go, before anyone tries it.
 		fmt.Printf("online edits: %s (target.logix.writes)\n", allowedWord(p.writes))
 	}
+	return 0
+}
+
+// downloadRecorded is how a change of a project that records its Logix
+// programs gets to the controller when no online edit carries it.
+const downloadRecorded = "naut does not download a project that records its Logix programs yet: write it onto an upload (naut logix write --project DIR --onto UPLOAD.L5X -o OUT.L5X) and download that from Studio 5000"
+
+// previewProjectEdit is naut logix deploy without a mode, on a project that
+// records its Logix programs: what --online would do now, and nothing sent.
+func previewProjectEdit(ctx context.Context, o deploy.Options, e deploy.ProjectEdit, writes bool) int {
+	pv, err := deploy.PreviewProjectEdit(ctx, o, e)
+	if err != nil {
+		return reportErr("deploy", err)
+	}
+	for _, w := range pv.Warnings {
+		fmt.Fprintln(os.Stderr, "naut logix deploy: warning:", w)
+	}
+	switch {
+	case pv.Refused != nil:
+		fmt.Printf("nothing sent, and --online would send nothing now: %v\n", pv.Refused)
+		if errors.As(pv.Refused, new(*deploy.NeedsDownloadError)) {
+			fmt.Println(downloadRecorded)
+		}
+	case pv.Routine != "":
+		fmt.Printf("nothing sent; --online would send routine %s as an online edit\n", pv.Routine)
+	default:
+		fmt.Println("nothing sent, and nothing to send")
+	}
+	fmt.Printf("online edits: %s (target.logix.writes)\n", allowedWord(writes))
 	return 0
 }
 

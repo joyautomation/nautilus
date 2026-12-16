@@ -812,6 +812,9 @@ Some differences are left alone and listed under **NOT sent**:
   about it differs: change it in Studio 5000;
 - a routine that cannot be compared, such as an FBD routine with connectors. A
   change you made to it in the project is not sent either;
+- a routine the import did not carry whole (its header says NOT deployable), or
+  one that calls a block it did not carry whole. It is never sent, also not when
+  you name it;
 - whatever the controller changed, or deleted, since the import (below).
 
 A replaced routine is the project's, and the project does not carry everything
@@ -865,11 +868,19 @@ the result, the next write sees that the controller holds your own last change,
 and not somebody else's. A write to standard output records nothing, so load what
 `-o` wrote.
 
-A write cannot see whether its result was loaded. If you loaded it, and somebody
-then put the routine or preset back to what it was at the import, that looks like
-a result you never loaded: the next write sends yours again. The plan says so
-before it does: *the last write held it too: if that was loaded, it was changed
-on the controller since*.
+Writing or editing online again, onto an upload that holds your last write, proves
+that it was loaded. `logix-base.json` then takes it as what the two have in
+common, in place of what the import found. From there on, a preset tuned on the
+controller stays, and so does a routine put back to its old version there.
+
+Until a write has seen that, it cannot tell whether its last result was loaded:
+
+- if somebody put the routine or preset back to what it was at the import, the
+  next write sends yours again. The plan says so before it does: *the last write
+  held it too: if that was loaded, it was changed on the controller since*;
+- if somebody changed it to something else, it counts as changed on both sides.
+  To avoid that, upload once after the load and run the write again. It has
+  nothing to send, and it notes that the controller holds your write.
 
 After **both changed it**, look at the difference with `naut logix diff`, bring
 the controller's change into your file by hand, and accept the controller's
@@ -890,6 +901,62 @@ name it: `--overwrite Line/Calc`. A tag the controller does not have is added,
 with a line that it may have been deleted there.
 `--overwrite` never writes over a change that the base says was made on the
 controller.
+
+### Online edit of one routine
+
+```bash
+naut logix deploy ./line                                # what would go: nothing is sent
+naut logix deploy --online ./line                       # the one routine you changed
+naut logix deploy --online --routine Line/Calc ./line   # of several, this one
+```
+
+On a project with several Logix routines, an online edit sends one routine, whole,
+into the running program. It uploads the controller first and makes the same plan
+as `write --onto`, with the same `logix-base.json` and the same table. If the
+project changed several routines, you name one with `--routine`. The plan lists
+every other difference with its reason, and none of them is sent or marked as
+settled.
+
+`--online` prints that plan and sends the edit in one run. To read the plan first,
+run `naut logix deploy` without a mode: it uploads, prints the same plan and
+whether the edit would go, and sends nothing.
+
+The edit is noted in `logix-base.json` just before it goes. If that file is there
+and does not read (a merge conflict left in it, say), nothing is sent: repair it
+first. If the note says that your version was sent before, by an online edit or by
+`write --onto`, and the controller holds the version from before that, either it
+never got there or somebody took it back in Studio. nautilus cannot tell which, so
+it sends nothing until you name the routine with `--overwrite`. A routine that was
+changed on the controller to something else is not sent under any flag.
+
+Some changes need a download, and the edit then sends nothing: a new tag or
+routine, a block setting your file changed, and the generated main routine (which
+routines run, and in what order). nautilus does not download such a project yet:
+write it onto an upload and download the result from Studio 5000.
+
+`target.logix.writes: allowed` is needed, and so is `target.logix.host`. nautilus
+reads the controller's change counters before the upload and again just before
+the import. If they moved, somebody edited the controller in between, and nothing
+is sent. If they cannot be read, nothing is sent either. A change made in the
+moment between that second read and the import is not seen.
+
+Afterwards the controller is uploaded again and compared, whole, with what it
+held before plus the one routine. If it matches, the routine is recorded in
+`logix-base.json` as held by both sides. If it does not, the result is reported as
+unknown. Then run `naut logix deploy ./line`, which changes nothing, and look for
+the routine in its list:
+
+- **not listed**: the controller holds your edit. Go on as usual.
+- **sent before**: the controller holds the old version. Send it again with
+  `--online --overwrite Line/Calc`.
+- **changed on the controller**: it holds neither version. Look at it in Studio.
+
+The comparison leaves out tag values and the state of alarm instructions, which
+move while the program runs. Code nautilus cannot read (FBD connectors,
+source-protected code) is compared as raw text.
+
+Tried on one emulated ControlLogix 5580 (version 38.11) in Run: a ladder, an ST
+and an FBD routine, one after the other, each sent and verified in two to four minutes.
 
 ## The loop
 
@@ -913,8 +980,10 @@ naut logix serve --project .  # live values, set-value, online edit and download
 and build it, and then:
 
 - with no flag, stops there and says whether the running controller could
-  take the change as an online edit or needs a download;
-- with `--online`, replaces the routine's rungs in the running program and
+  take the change as an online edit or needs a download (for a project with
+  several Logix routines it builds nothing and prints the online edit's plan);
+- with `--online` (for a project with several Logix routines, see
+  [above](#online-edit-of-one-routine)), replaces the routine's rungs in the running program and
   finalizes them, leaving the controller in its mode. It is refused when
   the tag set changed, because an online edit cannot create tags; an
   alias moved to another target (`alias:` in `nautilus.yaml`) counts, as
@@ -953,6 +1022,10 @@ and build it, and then:
   tag says it was timing when last scanned (`TT` set): on its first scan
   the timer adds all the time since then to `ACC`, so it may be done at
   once and fire what it drives.
+  With `target.logix.host` set, the edit also reads the controller's change
+  counters before its upload and just before the import, and is refused when
+  somebody edited the controller in between. Without a host, or when the counters
+  cannot be read at first, it goes, with a line that starts with NOT CHECKED.
 - with `--download` alone, prints the download's **plan** and sends
   nothing (below);
 - with `--download --yes --confirm <controller>`, downloads the project,

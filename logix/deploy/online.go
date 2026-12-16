@@ -1,0 +1,114 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/joyautomation/nautilus/logix/logixd"
+)
+
+// routineImport is one routine's online import, staged and planned.
+type routineImport struct {
+	// project is the uploaded project it goes through, file the staged
+	// partial, both in the agent's work directory.
+	project, file string
+	// rungs says the partial is a rung import (ladder), which replaces the
+	// running rungs the routine has now; any other language imports the
+	// routine into its program.
+	rungs   bool
+	running int
+	// replaced is what the report counts for a routine import.
+	replaced uint32
+}
+
+// importOnline is the part every one-shot online edit shares: open the
+// uploaded project, go online, read the controller's change counters again,
+// record the edit, import with FinalizeEdits, then verify. From the import
+// on it runs to its end on the write's own context, and a failure is in
+// doubt (outcome.go, #1404).
+func importOnline(ctx context.Context, o Options, rep *Report, im routineImport, logf func(string, ...any), verify func(context.Context) error) error {
+	s, err := o.Client.Open(ctx, im.project)
+	if err != nil {
+		return err
+	}
+	defer s.Close(context.Background())
+	if _, err := s.SetCommPath(ctx, o.Target.CommPath); err != nil {
+		return err
+	}
+	if _, err := s.GoOnline(ctx); err != nil {
+		return fmt.Errorf("go online: %w", err)
+	}
+	mode, _ := s.Mode(ctx)
+	rep.ModeBefore = string(mode)
+	if err := ctx.Err(); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return err
+	}
+	if err := rep.recheckSignal(ctx, o); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return err
+	}
+	if !rep.signalOK {
+		logf(unguardedEdit, rep.signalNote)
+	}
+	if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return err
+	}
+	wctx, cancel := committed(ctx)
+	defer cancel()
+	replaced := im.replaced
+	step := "online routine import"
+	var evs []logixd.Event
+	if im.rungs {
+		step = "online rung import"
+		var ir logixd.ImportRungsResult
+		ir, evs, err = s.ImportRungs(wctx, logixd.RoutinePath(rep.Program, rep.Routine), 0, uint32(im.running), im.file, logixd.FinalizeEdits)
+		replaced = ir.ReplaceCount
+	} else {
+		// A routine imports INTO its program (the container), never onto
+		// its own path.
+		evs, err = s.ImportWithTarget(wctx, logixd.ProgramPath(rep.Program), rep.Routine, im.file, logixd.FinalizeEdits)
+	}
+	if err != nil {
+		_, _ = s.GoOffline(context.Background())
+		err = withEvents(step, err, evs)
+		if unsettled(err) {
+			return &OutcomeUnknownError{Step: step, Err: err}
+		}
+		// The SDK's word that the import did not take (a rung that does not
+		// verify, say): nothing changed.
+		return err
+	}
+	if err := checkImport(step, evs); err != nil {
+		// The routine went in; its import log says something did not (a
+		// tag's data, an error): in doubt, as on the session path.
+		_, _ = s.GoOffline(context.Background())
+		return &OutcomeUnknownError{Step: step, Err: err}
+	}
+	after, merr := s.Mode(wctx)
+	modeUnread(rep, merr, false, logf)
+	_, _ = s.GoOffline(context.Background())
+	rep.Applied, rep.Replaced, rep.ModeAfter = Online, replaced, string(after)
+	logf("online edit live: %s/%s replaced online (FinalizeEdits), controller %s → %s", rep.Program, rep.Routine, mode, after)
+	return verify(wctx)
+}
+
+// editSignal reads the change counters an online edit rests on, before its
+// upload: importOnline reads them again just before the import, and an edit
+// made in between from elsewhere (Studio, another nautilus) refuses this
+// one. why is the reason they cannot be used, "" when they can.
+func (rep *Report) editSignal(ctx context.Context, o Options) (why string) {
+	rep.readSignal(ctx, o)
+	if rep.signalOK {
+		rep.bindSignal(readIdentity(ctx, o.Client, o.Target.CommPath))
+	}
+	if rep.signalOK {
+		return ""
+	}
+	return rep.signalNote
+}
+
+// unguardedEdit is the one line a one-file online edit says when it goes
+// without the change counters.
+const unguardedEdit = "NOT CHECKED: a change made to the controller from elsewhere (Studio, say) between the upload and this edit would be replaced: %s"

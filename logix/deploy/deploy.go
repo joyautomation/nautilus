@@ -118,6 +118,24 @@ func (t Target) write(src string, w writer.Options) ([]byte, []writer.Diag, erro
 	return writer.Write(src, w)
 }
 
+// writerOptions is the target as the writer takes it; its warnings go to
+// rep, once each (a deploy's partial writes warn again).
+func (t Target) writerOptions(rep *Report) writer.Options {
+	major, minor, _ := strings.Cut(t.Revision, ".")
+	return writer.Options{
+		Controller: t.Controller, Program: t.Program, Routine: t.Routine, Task: t.Task,
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
+		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
+		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
+		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
+		Warn: func(w string) {
+			if !slices.Contains(rep.Warnings, w) {
+				rep.Warnings = append(rep.Warnings, w)
+			}
+		},
+	}
+}
+
 // Options configure one deploy.
 type Options struct {
 	Client *logixd.Client
@@ -237,7 +255,7 @@ type Signal struct {
 	Counters string
 }
 
-// ControllerChangedError refuses a download whose controller was edited
+// ControllerChangedError refuses a download or an online edit whose controller was edited
 // or downloaded to since its upload (its change counters moved), whose
 // counters, read before the upload, could not be read again, or whose
 // plan was checked when this run's counters are not (Unchecked, why).
@@ -246,9 +264,20 @@ type ControllerChangedError struct {
 	Before, Now Signal
 	Err         error
 	Unchecked   string
+	// Online says it was an online edit that was refused, not a download.
+	Online bool
 }
 
 func (e *ControllerChangedError) Error() string {
+	if e.Online {
+		if e.Unchecked != "" {
+			return fmt.Sprintf("whether the controller is changed from elsewhere during this edit cannot be checked (%s), and the edit could replace such a change: nothing sent", e.Unchecked)
+		}
+		if e.Err != nil {
+			return fmt.Sprintf("the controller's change counters, read before its upload, could not be read again before the online edit (%v): nothing sent", e.Err)
+		}
+		return "the controller was edited or downloaded to since its upload (its change counters moved), and the online edit could replace that change. Nothing sent: run it again"
+	}
 	if e.Unchecked != "" {
 		return fmt.Sprintf("the plan was confirmed with the controller's change counters read, and this run could not use them (%s): nothing sent; plan again, or confirm a plan that says NOT CHECKED", e.Unchecked)
 	}
@@ -306,17 +335,18 @@ func signalUnbound(s Signal, id *logixd.Identity, note string) string {
 	return ""
 }
 
-// recheckSignal reads the counters again, just before the download.
+// recheckSignal reads the counters again, just before the download or the
+// online import.
 func (rep *Report) recheckSignal(ctx context.Context, o Options) error {
 	if !rep.signalOK {
 		return nil
 	}
 	now, err := o.ChangeSignal(ctx)
 	if err != nil {
-		return &ControllerChangedError{Err: err}
+		return &ControllerChangedError{Err: err, Online: o.Mode == Online}
 	}
 	if now != rep.signal {
-		return &ControllerChangedError{Before: rep.signal, Now: now}
+		return &ControllerChangedError{Before: rep.signal, Now: now, Online: o.Mode == Online}
 	}
 	return nil
 }
@@ -395,6 +425,8 @@ type NeedsDownloadError struct {
 	// FBD says the program is FBD: its download is built on the
 	// controller's own project (fbddownload.go).
 	FBD bool
+	// Reason, when set, is the whole of it, in words.
+	Reason string
 }
 
 func (e *NeedsDownloadError) Error() string {
@@ -402,6 +434,9 @@ func (e *NeedsDownloadError) Error() string {
 }
 
 func (e *NeedsDownloadError) message() string {
+	if e.Reason != "" {
+		return e.Reason + ": a download is needed"
+	}
 	if e.RoutineMissing {
 		return "the controller does not run this program's routine yet: a download is needed"
 	}
@@ -519,21 +554,15 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 		if err := o.writesGate(); err != nil {
 			return done(err)
 		}
+		// The controller the manifest pins, as a download's plan checks it.
+		if o.Target.CommPath != "" {
+			if err := CheckSerial(ctx, o.Client, o.Target.CommPath, o.Target.Serial); err != nil {
+				return done(err)
+			}
+		}
 	}
 	t := o.Target
-	major, minor, _ := strings.Cut(t.Revision, ".")
-	wopts := writer.Options{
-		Controller: t.Controller, Program: t.Program, Routine: t.Routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: t.Libs,
-		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
-		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
-		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
-		Warn: func(w string) { // once each: the partial writes below warn again
-			if !slices.Contains(rep.Warnings, w) {
-				rep.Warnings = append(rep.Warnings, w)
-			}
-		},
-	}
+	wopts := t.writerOptions(rep)
 	if t.Language == "fbd" {
 		if o.Mode != Online {
 			return runFBDDownload(ctx, src, o, wopts, rep, done)
@@ -755,6 +784,9 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 
 	// 2. What is running.
 	if before == nil {
+		if o.Mode == Online {
+			rep.editSignal(ctx, o)
+		}
 		if err := uploadBefore(); err != nil {
 			return done(err)
 		}
@@ -833,65 +865,11 @@ func Run(ctx context.Context, src string, o Options) (*Report, error) {
 	// caller's deadline, not its cancel), and a failure is in doubt
 	// (outcome.go, #1404).
 	if o.Mode == Online {
-		s, err := c.Open(ctx, rel("before.ACD"))
-		if err != nil {
-			return done(err)
-		}
-		defer s.Close(context.Background())
-		if _, err := s.SetCommPath(ctx, t.CommPath); err != nil {
-			return done(err)
-		}
-		if _, err := s.GoOnline(ctx); err != nil {
-			return done(fmt.Errorf("go online: %w", err))
-		}
-		mode, _ := s.Mode(ctx)
-		rep.ModeBefore = string(mode)
-		if err := ctx.Err(); err != nil {
-			_, _ = s.GoOffline(context.Background())
-			return done(err)
-		}
-		if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
-			_, _ = s.GoOffline(context.Background())
-			return done(err)
-		}
-		wctx, cancel := committed(ctx)
-		defer cancel()
-		xpath := logixd.RoutinePath(rep.Program, rep.Routine)
-		var replaced uint32
-		step := "online rung import"
-		var evs []logixd.Event
-		if t.Language == "st" {
-			// A routine imports INTO its program (the container), never
-			// onto its own path.
-			step = "online routine import"
-			evs, err = s.ImportWithTarget(wctx, logixd.ProgramPath(rep.Program), rep.Routine, rungsRel, logixd.FinalizeEdits)
-		} else {
-			var ir logixd.ImportRungsResult
-			ir, evs, err = s.ImportRungs(wctx, xpath, 0, uint32(len(running.Rungs)), rungsRel, logixd.FinalizeEdits)
-			replaced = ir.ReplaceCount
-		}
-		if err != nil {
-			_, _ = s.GoOffline(context.Background())
-			err = withEvents(step, err, evs)
-			if unsettled(err) {
-				return done(&OutcomeUnknownError{Step: step, Err: err})
-			}
-			// The SDK's word that the import did not take (a rung that
-			// does not verify, say): nothing changed.
-			return done(err)
-		}
-		if err := checkImport(step, evs); err != nil {
-			// The routine went in; its import log says something did not
-			// (a tag's data, an error): in doubt, as on the session path.
-			_, _ = s.GoOffline(context.Background())
-			return done(&OutcomeUnknownError{Step: step, Err: err})
-		}
-		after, merr := s.Mode(wctx)
-		modeUnread(rep, merr, false, logf)
-		_, _ = s.GoOffline(context.Background())
-		rep.Applied, rep.Replaced, rep.ModeAfter = Online, replaced, string(after)
-		logf("online edit live: %s/%s replaced online (FinalizeEdits), controller %s → %s", rep.Program, rep.Routine, mode, after)
-		return verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
+		im := routineImport{project: rel("before.ACD"), file: rungsRel, rungs: t.Language != "st", running: len(running.Rungs)}
+		return done(importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
+			_, err := verifyAgainst(wctx, t.CommPath, rep, want, nil, upload, logf, done)
+			return err
+		}))
 	}
 	return downloadBuilt(ctx, o, rep, rel, acdRel, beforeRaw != nil, want, nil, upload, logf, done)
 }

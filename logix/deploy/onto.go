@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -69,6 +70,11 @@ type OntoInput struct {
 	// Unrendered are the project's routines the writer refused, with its
 	// reason, by "Program/Routine".
 	Unrendered map[string]string
+	// Incomplete are the routines the import did not carry whole, or that
+	// need a block it did not, by "Program/Routine". Such a routine is never
+	// sent, by whatever name it is asked for: the controller's stays and is
+	// named.
+	Incomplete map[string]Incomplete
 	Settings   []Setting
 	// Base is nil for a project without one.
 	Base *Base
@@ -76,6 +82,17 @@ type OntoInput struct {
 	// ("Program.Tag.PRE") to send although the base cannot say who changed
 	// them. It never sends one the controller changed.
 	Overwrite []string
+	// Only, when set, is the one routine ("Program/Routine") the plan may
+	// send, as an online edit does. Every other difference that is a
+	// routine's, a tag's or a setting's is listed in NotSent with its
+	// reason, whoever made it, and refuses nothing. What differs beyond
+	// them (a type, an Add-On Instruction, a module, the task) and a
+	// routine that cannot be compared still refuse the plan.
+	Only string
+	// Online says the plan is an online edit's, which nobody looks at in
+	// between: what may have been taken back on the controller goes only
+	// when Overwrite names it.
+	Online bool
 }
 
 // OntoItem is one thing a plan names, and why.
@@ -118,6 +135,12 @@ type OntoPlan struct {
 	patches map[string][]byte                 // tagKey → an existing tag's element, its settings changed
 	want    []settingCheck
 	sent    [][2]string // each setting sent: its name and value
+	// What the controller holds, for TakeLoaded.
+	theirs struct {
+		routines map[string]diff.RoutineSum
+		tags     map[string]bool   // folded, as BaseNames spells them
+		settings map[string]string // folded setting → the value sent, where the controller holds it
+	}
 }
 
 // Empty says the plan changes nothing.
@@ -126,9 +149,15 @@ func (p *OntoPlan) Empty() bool {
 }
 
 // OntoRefusedError is a plan that may not be sent.
-type OntoRefusedError struct{ Reasons []string }
+type OntoRefusedError struct {
+	Reasons []string
+	Online  bool // an online edit's plan
+}
 
 func (e *OntoRefusedError) Error() string {
+	if e.Online {
+		return fmt.Sprintf("online edit refused, nothing sent: %s", strings.Join(e.Reasons, "; "))
+	}
 	return fmt.Sprintf("%d reason(s) not to write this project onto the controller's export: %s", len(e.Reasons), strings.Join(e.Reasons, "; "))
 }
 
@@ -180,6 +209,10 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 		return nil, err
 	}
 	p := &OntoPlan{in: in, bodies: map[string][]byte{}, sums: map[string]string{}, ours: map[string]string{}, tags: map[string][]byte{}, aliases: map[string]string{}, patches: map[string][]byte{}}
+	p.theirs.routines, p.theirs.tags, p.theirs.settings = up, map[string]bool{}, map[string]string{}
+	for _, t := range scopedTags(uf) {
+		p.theirs.tags[strings.TrimPrefix(strings.ReplaceAll(t.key, "/", "."), ".")] = true
+	}
 	if p.docs.up, err = diff.Documentation(in.Upload); err != nil {
 		return nil, fmt.Errorf("the controller's export: %w", err)
 	}
@@ -195,13 +228,27 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 		p.refuse("routine %s cannot be written: %s", name, why)
 		held[strings.ToLower(name)] = "refused"
 	}
+	for _, name := range sortedNames(in.Incomplete) {
+		key := strings.ToLower(name)
+		why := in.Incomplete[name].String()
+		held[key] = why
+		if _, named := overwrite[key]; named {
+			overwrite[key] = true
+			p.refuse("overwrite %s: %s, so it is never written (%s)", name, why, in.Incomplete[name].Why)
+			continue
+		}
+		p.NotSent = append(p.NotSent, OntoItem{"routine " + name, []string{why + ", so a change in the project is not sent either: " + in.Incomplete[name].Why}})
+		if _, there := up[key]; !there {
+			p.gone.routines = append(p.gone.routines, name)
+		}
+	}
 	seen := map[string]bool{}
 	for _, it := range rep.Items {
 		key := strings.ToLower(it.Name)
 		if it.Kind == "routine" && !strings.HasPrefix(key, "aoi:") {
 			seen[key] = true
 			if _, bad := held[key]; bad {
-				continue // unrendered: said above
+				continue // unrendered or incomplete: said above
 			}
 			if !it.InProject {
 				p.keep(it)
@@ -210,6 +257,9 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 			_, named := overwrite[key]
 			if named {
 				overwrite[key] = true
+				if in.Only != "" && !strings.EqualFold(it.Name, in.Only) {
+					p.refuse("overwrite %s: this edit sends %s only", it.Name, in.Only)
+				}
 			}
 			if why := p.routine(it, up[key], pr[key], named); why != "" {
 				held[key] = why
@@ -242,6 +292,21 @@ func PlanOnto(in OntoInput) (*OntoPlan, error) {
 	return p, nil
 }
 
+// Incomplete is why a routine is not whole in the project.
+type Incomplete struct {
+	// Blocks are the library blocks it needs that the import did not carry
+	// whole; none when it is the routine's own source.
+	Blocks []string
+	Why    string // the writer's refusal
+}
+
+func (i Incomplete) String() string {
+	if len(i.Blocks) == 0 {
+		return "the import did not carry it whole"
+	}
+	return "it needs " + strings.Join(i.Blocks, ", ") + ", which the import did not carry whole"
+}
+
 func (p *OntoPlan) refuse(format string, a ...any) {
 	p.Refusals = append(p.Refusals, fmt.Sprintf(format, a...))
 }
@@ -268,6 +333,9 @@ func importAgain(name string) string {
 // routine decides one routine the project holds. The answer is why its
 // settings stay on the controller too, "" when they may go.
 func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool) string {
+	if other := p.in.Only != "" && !strings.EqualFold(it.Name, p.in.Only); other {
+		return p.otherRoutine(it, up, pr)
+	}
 	if it.Verdict == diff.Same {
 		return ""
 	}
@@ -336,6 +404,14 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		p.refuse("routine %s was changed in the project and on the controller (%s): %s", it.Name, strings.Join(it.Details, "; "), again)
 		return "refused"
 	}
+	// takenBack is a routine an online edit would send over what may be
+	// somebody's choice: the project's was sent before, and the controller
+	// holds the version from before that.
+	takenBack := func() string {
+		p.refuse("routine %s was sent before, by a write or an online edit, and the controller holds the version from before that (%s): it never took, or somebody took it back on the controller. Find out which, then name it to send the project's: --overwrite %s", it.Name, strings.Join(it.Details, "; "), it.Name)
+		return "refused"
+	}
+	unasked := p.in.Online && len(sentBefore) > 0 && !overwrite
 	if it.Verdict == diff.EquivalentText {
 		// The same code, spelled or commented differently. An edit of the
 		// project's goes. Anything else stays and is named, but for what the
@@ -343,6 +419,9 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		// the project changed may go all the same.
 		switch {
 		case overwrite || known && base.Project != "" && projMoved && !ctrlMoved:
+			if unasked {
+				return takenBack()
+			}
 			return send(&p.Replace, sentBefore...)
 		case !known || base.Project == "" && !ctrlMoved:
 			stay("only its text differs, and this project has no record of who changed it (to send the project's: --overwrite " + it.Name + ")")
@@ -366,8 +445,40 @@ func (p *OntoPlan) routine(it diff.Item, up, pr diff.RoutineSum, overwrite bool)
 		return stay(controllerMoved + ": " + again)
 	case known && !projMoved && !overwrite:
 		return stay("differs, though neither the project nor the controller changed it since the import (to send the project's: --overwrite " + it.Name + ")")
+	case unasked:
+		return takenBack()
 	}
 	return send(&p.Replace, sentBefore...)
+}
+
+// notThisEdit is why a routine's settings stay when the plan is for another.
+const notThisEdit = "not part of this edit"
+
+// otherRoutine lists a routine the project holds and a plan for another one
+// (Only) leaves alone. What it is, the one table says (routine); whatever
+// that would do or refuse, here it is only named. Nothing settles it: the
+// next plan finds it as it is.
+func (p *OntoPlan) otherRoutine(it diff.Item, up, pr diff.RoutineSum) string {
+	q := &OntoPlan{in: p.in, sums: map[string]string{}, ours: map[string]string{}, docs: p.docs}
+	q.in.Only = ""
+	q.routine(it, up, pr, false)
+	list := func(details ...string) {
+		p.NotSent = append(p.NotSent, OntoItem{"routine " + it.Name, details})
+	}
+	for _, r := range q.Refusals {
+		list(strings.TrimPrefix(r, "routine "+it.Name+" "))
+	}
+	for _, r := range q.Replace {
+		list(append([]string{"changed in the project"}, r.Details...)...)
+	}
+	for _, r := range q.Add {
+		list(append([]string{"new in the project, and not on the controller"}, r.Details...)...)
+	}
+	p.NotSent = append(p.NotSent, q.NotSent...)
+	if !it.InUpload {
+		p.gone.routines = append(p.gone.routines, it.Name) // a call of it would not load
+	}
+	return notThisEdit
 }
 
 // pieceDocs is the renders' documentation, by folded "program/routine".
@@ -556,6 +667,10 @@ func (p *OntoPlan) other(it diff.Item) {
 		if had {
 			p.gone.tags = append(p.gone.tags, it.Name)
 			p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{"gone from the controller since the import (to have the next write add it again: " + acceptTag(it.Name) + ")"}})
+			return
+		}
+		if p.in.Only != "" {
+			p.NotSent = append(p.NotSent, OntoItem{"tag " + it.Name, []string{"not on the controller"}})
 			return
 		}
 		t := OntoItem{Name: it.Name}
@@ -840,8 +955,10 @@ func moved(theirs, ours []byte) (int, string) {
 }
 
 // keepDrawing gives an FBD routine what its source does not say about how it
-// is drawn, from the controller's own: the sheet size, and the pins shown on
-// a block or instance both have. A pin the project wires is shown as well.
+// is drawn, from the controller's own: the sheet size, the pins shown on a
+// block or instance both have, and whether a description is shown. A pin the
+// project wires is shown as well. Of several references to one tag, the
+// first takes the first's.
 // Display only: no wire, operand or order is touched.
 func keepDrawing(theirs, ours []byte) []byte {
 	type el struct {
@@ -859,7 +976,7 @@ func keepDrawing(theirs, ours []byte) []byte {
 			}
 			if se, ok := tok.(xml.StartElement); ok {
 				switch se.Name.Local {
-				case "FBDContent", "Block", "AddOnInstruction":
+				case "FBDContent", "Block", "AddOnInstruction", "IRef", "ORef":
 					out = append(out, el{off, int(dec.InputOffset()), se.Copy()})
 				}
 			}
@@ -868,21 +985,21 @@ func keepDrawing(theirs, ours []byte) []byte {
 	key := func(se xml.StartElement) string {
 		return strings.ToLower(se.Name.Local + "|" + attrOf(se, "Type") + attrOf(se, "Name") + "|" + attrOf(se, "Operand"))
 	}
-	have := map[string]xml.StartElement{}
+	have := map[string][]xml.StartElement{}
 	for _, e := range read(theirs) {
-		if _, dup := have[key(e.se)]; !dup {
-			have[key(e.se)] = e.se
-		}
+		have[key(e.se)] = append(have[key(e.se)], e.se)
 	}
 	var out bytes.Buffer
 	at := 0
 	for _, e := range read(ours) {
-		t, ok := have[key(e.se)]
-		if !ok {
+		k := key(e.se)
+		if len(have[k]) == 0 {
 			continue
 		}
+		t := have[k][0]
+		have[k] = have[k][1:]
 		tag := ours[e.start:e.end]
-		for _, a := range []string{"SheetSize", "SheetOrientation", "VisiblePins"} {
+		for _, a := range []string{"SheetSize", "SheetOrientation", "VisiblePins", "HideDesc"} {
 			v, mine := attrOf(t, a), attrOf(e.se, a)
 			if a == "VisiblePins" {
 				shown := strings.Fields(v)
@@ -1051,7 +1168,15 @@ func (p *OntoPlan) takeSettings(uf *l5x.File, held map[string]string, overwrite 
 	types := newTypeRes(uf)
 	data := map[string][]dataElem{}
 	first := map[string]Setting{}
-	for _, s := range p.in.Settings {
+	settings := p.in.Settings
+	if p.in.Only != "" {
+		// The routine this plan sends speaks first for a setting another
+		// routine states too.
+		mine := func(s Setting) bool { return strings.EqualFold(s.Routine, p.in.Only) }
+		settings = slices.Clone(settings)
+		sort.SliceStable(settings, func(i, j int) bool { return mine(settings[i]) && !mine(settings[j]) })
+	}
+	for _, s := range settings {
 		v := s.CodeValue
 		if !Stated(v) {
 			continue
@@ -1059,7 +1184,10 @@ func (p *OntoPlan) takeSettings(uf *l5x.File, held map[string]string, overwrite 
 		name, key := SettingName(v), tagKey(v.Scope, v.Tag)
 		t := tags[key]
 		if t == nil || t.TagType == "Alias" {
-			continue // a new tag's data says it
+			if t == nil && p.tags[key] != nil {
+				p.sent = append(p.sent, [2]string{name, v.Value}) // in the new tag's data
+			}
+			continue
 		}
 		lreal := strings.EqualFold(types.member(t.DataType, v.Member), "LREAL")
 		if prev, dup := first[strings.ToLower(name)]; dup {
@@ -1073,10 +1201,21 @@ func (p *OntoPlan) takeSettings(uf *l5x.File, held map[string]string, overwrite 
 		if named {
 			overwrite[strings.ToLower(name)] = true
 		}
+		other := held[strings.ToLower(s.Routine)] == notThisEdit
+		if named && other {
+			p.refuse("overwrite %s: routine %s states it, and this edit sends %s only", name, s.Routine, p.in.Only)
+			continue
+		}
 		got, ok := tagSetting(t, v)
+		if !ok && other {
+			continue
+		}
 		if !ok {
 			p.refuse("%s: the controller's export carries no value for it; the project's is %s", name, v.Value)
 			continue
+		}
+		if was, ok := p.in.Base.sentSetting(name); ok && sameSettingT(was, got, lreal) {
+			p.theirs.settings[strings.ToLower(name)] = was
 		}
 		if sameSettingT(got, v.Value, lreal) {
 			continue
@@ -1101,6 +1240,12 @@ func (p *OntoPlan) takeSettings(uf *l5x.File, held map[string]string, overwrite 
 				continue
 			}
 			p.refuse("%s was changed on both sides since it was %s: %s on the controller, %s in the project; put the controller's in the source, or accept it (naut logix base --accept %s --from <a fresh upload>)", name, base, got, v.Value, name)
+			continue
+		}
+		if p.in.Only != "" {
+			// No online edit carries it: named, so the edit asks for a
+			// download, whether or not one can write it.
+			p.Settings = append(p.Settings, OntoItem{name, []string{got + " → " + v.Value}})
 			continue
 		}
 		us, ok := span[key]
@@ -1188,7 +1333,7 @@ func patchPreset(data []dataElem, element, value string) ([]dataElem, error) {
 // document.
 func (p *OntoPlan) Document() ([]byte, error) {
 	if len(p.Refusals) > 0 {
-		return nil, &OntoRefusedError{p.Refusals}
+		return nil, &OntoRefusedError{Reasons: p.Refusals}
 	}
 	if p.Empty() {
 		return p.in.Upload, nil
@@ -1272,10 +1417,51 @@ func (p *OntoPlan) Document() ([]byte, error) {
 	return doc, nil
 }
 
+// TakeLoaded moves into the base's own record what a write sent and the
+// controller holds exactly: that write was loaded, so this is what the two
+// have in common now. Whatever the controller holds otherwise later,
+// the import's version too, is then a change made there. It says whether
+// there was any.
+func (p *OntoPlan) TakeLoaded(b *Base) (took bool) {
+	for _, name := range sortedNames(b.Routines) {
+		e := b.Routines[name]
+		if e.Sent != nil && e.Sent.Controller != "" && p.theirs.routines[strings.ToLower(name)].Sum == e.Sent.Controller {
+			b.SetRoutine(name, BaseRoutine{Controller: e.Sent.Controller, Project: e.Sent.Project})
+			took = true
+		}
+	}
+	for _, name := range sortedNames(b.SentSettings) {
+		v := b.SentSettings[name]
+		if held, ok := p.theirs.settings[strings.ToLower(name)]; !ok || held != v {
+			continue
+		}
+		if key, _, ok := b.setting(name); ok {
+			delete(b.Settings, key)
+		}
+		delete(b.SentSettings, name)
+		b.Settings[name] = v
+		took = true
+	}
+	for _, name := range slices.Clone(b.SentTags) {
+		if b.Had == nil || !p.theirs.tags[strings.ToLower(name)] {
+			continue // without the import's names the base says nothing of a tag
+		}
+		b.SentTags = dropName(b.SentTags, name)
+		if !hasName(b.Had.Tags, name) {
+			b.Had.Tags = append(b.Had.Tags, name)
+		}
+		took = true
+	}
+	return took
+}
+
 // RecordSent notes in a base what this plan's document holds for each
-// routine, setting and new tag it sent: a controller that holds the same later holds
-// this write (SentRoutine). For a document that is safely written, only.
-func (p *OntoPlan) RecordSent(b *Base) {
+// routine, setting and new tag it sent: a controller that holds the same
+// later holds this write (SentRoutine). What the last write sent and this
+// upload holds becomes the base first. It says whether the base is another
+// now. For a document that is safely written, only.
+func (p *OntoPlan) RecordSent(b *Base) bool {
+	took := p.TakeLoaded(b)
 	for _, list := range [][]OntoItem{p.Replace, p.Add} {
 		for _, it := range list {
 			k := strings.ToLower(it.Name)
@@ -1298,6 +1484,48 @@ func (p *OntoPlan) RecordSent(b *Base) {
 		}
 		b.SentSettings[s[0]] = s[1]
 	}
+	return took || !p.Empty()
+}
+
+// NoteSent is RecordSent for an online edit that is about to go: whatever
+// becomes of it, the base then says the project's was sent. undo takes the
+// note out again, for an edit the controller did not take; it leaves an
+// entry another command has changed since alone.
+func (p *OntoPlan) NoteSent(b *Base) (undo func(*Base)) {
+	p.TakeLoaded(b)
+	type entry struct {
+		name  string
+		was   BaseRoutine
+		known bool
+		sent  SentRoutine
+	}
+	var notes []entry
+	for _, it := range p.Replace {
+		k := strings.ToLower(it.Name)
+		_, e, ok := b.routine(it.Name)
+		notes = append(notes, entry{it.Name, e, ok, SentRoutine{Controller: p.sums[k], Project: p.ours[k]}})
+	}
+	p.RecordSent(b)
+	return func(b *Base) {
+		for _, n := range notes {
+			key, e, ok := b.routine(n.name)
+			switch {
+			case !ok || e.Sent == nil || *e.Sent != n.sent:
+			case n.known:
+				e.Sent = n.was.Sent
+				b.Routines[key] = e
+			default:
+				delete(b.Routines, key)
+			}
+		}
+	}
+}
+
+// Settle records a verified online edit of one routine: e is what the two
+// hold now. The upload the edit was planned on may prove an earlier write.
+func (p *OntoPlan) Settle(b *Base, routine string, e BaseRoutine) {
+	p.TakeLoaded(b)
+	b.SetRoutine(routine, e)
 }
 
 // check proves a document is the upload plus the plan, values included, and
@@ -1367,9 +1595,10 @@ func (p *OntoPlan) check(doc []byte) error {
 	return nil
 }
 
-// othersMoved names the routines the plan does not send whose bytes in doc
-// are not the upload's. The comparison cannot say it of a routine it does
-// not read (connectors, source-protected code).
+// othersMoved names what the plan does not send whose bytes in doc are not
+// the upload's: a routine, and each part of the controller that no plan
+// changes (Add-On Instructions, data types, modules, tasks). The comparison
+// cannot say it of code it does not read (connectors, source protection).
 func (p *OntoPlan) othersMoved(doc []byte) ([]string, error) {
 	was, err := layoutOf(p.in.Upload)
 	if err != nil {
@@ -1390,6 +1619,12 @@ func (p *OntoPlan) othersMoved(doc []byte) ([]string, error) {
 			bad = append(bad, fmt.Sprintf("routine %s is not sent, and is not as the controller has it", k))
 		}
 	}
+	for _, k := range sortedNames(was.fixed) {
+		a, b := was.fixed[k], now.fixed[k]
+		if !bytes.Equal(p.in.Upload[a.start:a.end], doc[b.start:b.end]) {
+			bad = append(bad, fmt.Sprintf("%s is not as the controller has it, and no plan changes it", k))
+		}
+	}
 	return bad, nil
 }
 
@@ -1405,6 +1640,7 @@ type layout struct {
 	routines   map[string]box // folded "program/routine"
 	routineBox map[string]box // folded program
 	tagBox     map[string]box // folded program, "" for the controller
+	fixed      map[string]box // the controller's other parts, by element name
 }
 
 // layoutOf finds the program routines of an L5X document, and the elements
@@ -1421,7 +1657,7 @@ func layoutOf(doc []byte) (*layout, error) {
 		name  string
 		start int
 	}
-	l := &layout{routines: map[string]box{}, routineBox: map[string]box{}, tagBox: map[string]box{}}
+	l := &layout{routines: map[string]box{}, routineBox: map[string]box{}, tagBox: map[string]box{}, fixed: map[string]box{}}
 	var stack []frame
 	const ctrl = "/RSLogix5000Content/Controller"
 	prog := ""
@@ -1459,12 +1695,21 @@ func layoutOf(doc []byte) (*layout, error) {
 			switch fr.path {
 			case ctrl + "/Tags":
 				err = put(l.tagBox, "")
+			case ctrl + "/Programs":
 			case ctrl + "/Programs/Program/Tags":
 				err = put(l.tagBox, prog)
 			case ctrl + "/Programs/Program/Routines":
 				err = put(l.routineBox, prog)
 			case ctrl + "/Programs/Program/Routines/Routine":
 				err = put(l.routines, prog+"/"+strings.ToLower(fr.name))
+			default:
+				if path.Dir(fr.path) == ctrl {
+					k := path.Base(fr.path)
+					for n := 2; l.fixed[k] != (box{}); n++ {
+						k = fmt.Sprintf("%s (%d)", path.Base(fr.path), n)
+					}
+					l.fixed[k] = b
+				}
 			}
 			if err != nil {
 				return nil, err

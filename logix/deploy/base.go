@@ -94,7 +94,7 @@ type baseFile struct {
 	ControllerTags     *[]string           `json:"controllerTags"`
 }
 
-const baseAbout = "Written by naut logix import, naut logix base and naut logix write: what the controller held at the import, and what the last write sent. Commit it; do not edit it."
+const baseAbout = "Written by naut logix import, naut logix base, naut logix write and naut logix deploy --online: what the controller held at the import or at the last write it was seen to hold, and what was sent since. Commit it; do not edit it."
 
 // BaseUnreadableError is a logix-base.json that is there and says nothing
 // this naut can use.
@@ -324,6 +324,19 @@ func (b *Base) routine(name string) (key string, e BaseRoutine, ok bool) {
 		return "", BaseRoutine{}, false
 	}
 	return find(b.Routines, name)
+}
+
+// SetRoutine replaces one routine's entry, under the name it has, for one
+// the controller is known to hold now. What an earlier write sent of it says
+// nothing any more.
+func (b *Base) SetRoutine(name string, e BaseRoutine) {
+	if k, _, ok := b.routine(name); ok {
+		name = k
+	}
+	b.Routines[name] = e
+	if b.Had != nil && !hasName(b.Had.Routines, name) {
+		b.Had.Routines = append(b.Had.Routines, name)
+	}
 }
 
 func (b *Base) setting(name string) (key, value string, ok bool) {

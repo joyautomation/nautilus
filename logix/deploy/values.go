@@ -569,7 +569,8 @@ type dataElem struct {
 // document: its <Data> elements, and the start of its </Tag>.
 type tagSpan struct {
 	key         string
-	start, end  int // the whole element, from "<Tag" to just past its end
+	label       string // "Program.Tag", or "Tag" for the controller's, as spelled
+	start, end  int    // the whole element, from "<Tag" to just past its end
 	data        []dataElem
 	close       int // the offset of </Tag>, or just past "/>" when self-closing
 	selfClosing bool
@@ -622,7 +623,8 @@ func tagSpans(doc []byte) ([]tagSpan, error) {
 					if parent == "Program" {
 						scope = fr.program
 					}
-					cur = &tagSpan{key: tagKey(scope, attrOf(se, "Name")), start: off}
+					name := attrOf(se, "Name")
+					cur = &tagSpan{key: tagKey(scope, name), label: strings.TrimPrefix(scope+"."+name, "."), start: off}
 					depth = 0
 				}
 			}

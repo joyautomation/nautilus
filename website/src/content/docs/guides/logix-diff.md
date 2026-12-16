@@ -137,8 +137,10 @@ which one runs first has not been measured.
 
 To write such a project back, put it onto the controller's own export:
 [`naut logix write --onto`](/guides/logix-authoring/#writing-a-project-back-onto-the-controllers-export).
-`naut logix deploy` and `serve` refuse a project with a `programs:` record for
-now, and `naut logix write` refuses one of its routine files alone: written as
+To change one routine in the running controller, see
+[online edit of one routine](/guides/logix-authoring/#online-edit-of-one-routine).
+`naut logix deploy --download` and `serve` refuse a project with a `programs:`
+record for now, and `naut logix write` refuses one of its routine files alone: written as
 one routine's program, it would lose its main routine and its other routines.
 `naut logix upload` only reads, so it takes the project.
 

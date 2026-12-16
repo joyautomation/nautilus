@@ -2614,11 +2614,16 @@ the online edit, the editor and the download are to use the same plan.
 - **The base is written** by the import and by the accept step, and later by an
   online edit or a download once its read-back has proved it. `write --onto -o`
   adds one thing, after the file is in place: the fingerprint of what it sent,
-  with the project's. A file on disk is not the controller, so this never changes
-  what the base says the controller had. It only means that a controller that
-  holds exactly this holds our own write; without it, every second edit of a
-  routine read as somebody else's and the accept step became a habit. A
-  controller that holds the import's version again looks like a write that was
+  with the project's. A file on disk is not the controller, so a write alone never
+  changes what the base says the controller had. It only means that a controller
+  that holds exactly this holds our own write; without it, every second edit of a
+  routine read as somebody else's and the accept step became a habit.
+- **An upload that holds what was sent proves the load.** That pair becomes the
+  base (a setting's value and a new tag's name too), when a write next puts its
+  file in place, also one with nothing to send, or an online edit is verified.
+  Later tuning, or the old
+  version put back, is then a change made on the controller. Before anybody has
+  looked, a controller that holds the import's version looks like a write that was
   never loaded, so the plan says that the last write held it too.
 - **A deletion is a change too.** The base lists the routines and tags the
   controller had. A name on the list that the upload lacks was deleted there and
@@ -2652,8 +2657,62 @@ the online edit, the editor and the download are to use the same plan.
   fingerprint does not see.
 - **What cannot be compared is left, not refused.** A routine without a
   fingerprint (FBD connectors) stays the controller's and is listed, so that it
-  does not hold up the others. The result's check compares the bytes of every
-  routine that is not sent, because the diff would claim nothing about this one.
+  does not hold up the others. The same goes for a routine the import did not
+  carry whole; that one is never sent, under any flag. The result's check compares
+  the bytes of every routine that is not sent, and of every part of the controller
+  no plan changes, because the diff claims nothing about code it cannot read
+  (connectors, a source-protected Add-On Instruction).
+
+**An online edit sends one routine of that plan** (`RunProjectEdit`).
+
+- `PlanOnto` takes the routine as `Only`. Every other routine goes through the
+  same decision, and the answer is listed instead of acted on: one table, not a
+  copy that drifts.
+- **The controller is the one that was compared.** The change counters are read
+  before the upload and again before the import; counters that do not read refuse
+  the edit. A moment remains between the second read and the import. The SDK
+  offers no lock for it, so the guide says so. The one-file edit has the same
+  check, but goes without counters and says NOT CHECKED: it never had them, and
+  refusing would take away what works today.
+- **The partial must say what the plan says.** It is written by the writer's
+  online path, not cut out of the plan's document, so the two are compared before
+  anything is sent. An ST or FBD routine goes in whole, and takes the controller's
+  description, sheet size, shown pins and hidden descriptions with it.
+- **The verify compares the whole controller** with the upload plus that routine.
+  Only then is the base updated, for that routine: the controller's side from the
+  new upload, the project's from the plan. An older "sent" note is dropped, so the
+  old version put back in Studio reads as a change made there.
+- **The edit is noted in the base before the import**, as a write's is. If the
+  note cannot be written, nothing is sent; if the SDK answers that the import did
+  not take, it comes out again; an edit in doubt keeps it. A later upload that
+  holds exactly what was sent proves that it took, and that becomes the base. This
+  is the one exception to "nothing but a verified edit changes the base".
+- **What may have been taken back is not sent unasked.** When the note says the
+  project's was sent and the controller holds the version from before, either it
+  never took or somebody put the old one back; the two look the same. A written
+  file still passes a person, so `write --onto` only says it. An online edit has
+  nobody in between, so it is refused until the routine is named with
+  `--overwrite`. A third version is a change made on the controller, and is never
+  replaced.
+- **A base that does not read refuses an online edit**, `--overwrite` or not: it
+  may say that the controller changed that very routine. No file at all still
+  counts as no base.
+- **The preview is the same code without the import**: `naut logix deploy` without
+  a mode uploads, plans and checks, and writes neither the controller nor the base
+  nor the journal. It is also what the message of an edit in doubt points to.
+- **What the verify leaves out, it says.** Tag values, as everywhere. The state of
+  an alarm instruction's tag (`In`, the acknowledge and shelve bits), which the
+  logic and the operators move; its configuration is compared. Code the diff cannot
+  read (connectors, source protection) is compared byte for byte, and one whose
+  bytes are not found is named in the verified line. A text that changed in another
+  routine or tag during the edit is reported as somebody else's.
+- What no online edit carries (a tag, a routine, a block setting, the generated
+  main routine) asks for a download.
+- Run on an emulated 5580 (38.11), in Run, 2026-12-16: a ladder, an ST and an FBD
+  routine one after the other, 2 to 4 minutes each. Between the first and the last
+  upload only those routines, live values and Studio's time stamps differ. A
+  partial import does create a new program tag, with its value (tried once, outside
+  naut); whether an edit may use that is a later decision.
 
 ## 8. The demo this enables
 

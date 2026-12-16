@@ -134,6 +134,102 @@ func TestPlanOntoSaysTheLastWriteHeldIt(t *testing.T) {
 	}
 }
 
+// An upload that holds exactly what the last write sent proves that it was
+// loaded: from then on that is what the two have in common, and whatever the
+// controller holds otherwise is a change made there.
+func TestRecordSentTakesALoadedWrite(t *testing.T) {
+	const extra = `<Tag Name="Extra" TagType="Base" DataType="BOOL" Radix="Decimal" Constant="false" ExternalAccess="Read/Write"><Data Format="L5K"><![CDATA[0]]></Data><Data Format="Decorated"><DataValue DataType="BOOL" Radix="Decimal" Value="0"/></Data></Tag>`
+	a := func(n string) string { return strings.Replace(ontoUp, "A := 1;", "A := "+n+";", 1) }
+	withTag := func(s string) string { return strings.Replace(s, "<Tags/>", "<Tags>"+extra+"</Tags>", 1) }
+	sum := func(doc string) string {
+		s, err := diff.Fingerprints([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["p/main"].Sum
+	}
+	plan := func(b *Base, upload, project string) *OntoPlan {
+		t.Helper()
+		p, err := PlanOnto(OntoInput{Upload: []byte(upload), Pieces: []diff.Piece{{XML: []byte(project)}}, Base: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// first is a base after one write of "A := 2" and tag Extra, and its document.
+	first := func() (*Base, string) {
+		t.Helper()
+		b := ontoBase(t, ontoUp, ontoUp)
+		b.Had = &BaseNames{Routines: []string{"P/Main"}}
+		p := plan(b, ontoUp, withTag(a("2")))
+		doc, err := p.Document()
+		if err != nil || !p.RecordSent(b) {
+			t.Fatalf("the first write: %v", err)
+		}
+		return b, string(doc)
+	}
+	imported := sum(ontoUp)
+
+	// Seen before it is loaded: nothing is proven.
+	b, loaded := first()
+	if p := plan(b, ontoUp, withTag(a("2"))); len(p.Replace) != 1 || !p.RecordSent(b) || b.Routines["P/Main"].Controller != imported || b.Routines["P/Main"].Sent == nil || len(b.SentTags) != 1 || len(b.Had.Tags) != 0 {
+		t.Errorf("not loaded, and the base says it was: %+v", b)
+	}
+
+	// Seen loaded, with nothing to send.
+	p := plan(b, loaded, withTag(a("2")))
+	if !p.Empty() || len(p.Refusals) > 0 {
+		t.Fatalf("want nothing to send: %+v", p)
+	}
+	if !p.RecordSent(b) {
+		t.Error("the load is not told")
+	}
+	if e := b.Routines["P/Main"]; e != (BaseRoutine{Controller: sum(loaded), Project: sum(a("2"))}) || len(b.SentTags) != 0 || !reflect.DeepEqual(b.Had.Tags, []string{"Extra"}) {
+		t.Errorf("the base after a load: %+v, tags sent %v, had %v", e, b.SentTags, b.Had.Tags)
+	}
+	if p.RecordSent(b) {
+		t.Error("a second look at the same upload changed the base")
+	}
+	// Put back to the import's on the controller, the tag deleted.
+	p = plan(b, ontoUp, withTag(a("2")))
+	if !p.Empty() || len(p.Refusals) > 0 || len(p.NotSent) != 2 {
+		t.Fatalf("want both named as the controller's change: %+v", p)
+	}
+	for _, it := range p.NotSent {
+		if !strings.Contains(it.String(), "on the controller since the import") && !strings.Contains(it.String(), "gone from the controller since the import") {
+			t.Errorf("%s", it)
+		}
+	}
+
+	// Two writes, only the first loaded: the second is sent again.
+	b, loaded = first()
+	for n := range 2 {
+		p := plan(b, loaded, withTag(a("3")))
+		if len(p.Replace) != 1 || len(p.Refusals) > 0 {
+			t.Fatalf("write %d onto the first: %+v", n+2, p)
+		}
+		p.RecordSent(b)
+	}
+
+	// Without the import's names the base keeps the note: it says nothing
+	// of tags otherwise.
+	b, loaded = first()
+	b.Had = nil
+	plan(b, loaded, withTag(a("2"))).RecordSent(b)
+	if b.Had != nil || len(b.SentTags) != 1 {
+		t.Errorf("had %v, sent %v", b.Had, b.SentTags)
+	}
+
+	// A verified online edit of one routine proves the rest the same way.
+	b, loaded = first()
+	b.Routines["P/Other"] = BaseRoutine{Controller: "c"}
+	p = plan(b, loaded, withTag(a("2")))
+	p.Settle(b, "P/Other", BaseRoutine{Controller: "d", Project: "e"})
+	if e := b.Routines["P/Main"]; e.Controller != sum(loaded) || e.Sent != nil || b.Routines["P/Other"] != (BaseRoutine{Controller: "d", Project: "e"}) {
+		t.Errorf("after an online edit beside it: %+v", b.Routines)
+	}
+}
+
 // The comparison claims nothing about a routine with connectors, so nothing
 // but its bytes can say that the result left it alone.
 func TestOntoDocumentChecksWhatItCannotCompare(t *testing.T) {
@@ -175,6 +271,25 @@ func TestOntoDocumentChecksWhatItCannotCompare(t *testing.T) {
 		if err := p.check([]byte(strings.Replace(ours, c[0], c[1], 1))); err == nil || !strings.Contains(err.Error(), "routine p/conn is not sent, and is not as the controller has it") {
 			t.Errorf("%s: passed as the controller's: %v", name, err)
 		}
+	}
+
+	// Nor about source-protected code, and no plan changes a definition.
+	const aoi = `<EncodedData EncodedType="AddOnInstructionDefinition" Name="Guard" Revision="1.0" EncryptionConfig="8">
+0123456789
+</EncodedData>
+`
+	box := func(s string) string {
+		return strings.Replace(s, "<Tags/>", "<AddOnInstructionDefinitions>\n"+aoi+"</AddOnInstructionDefinitions>\n<Tags/>", 1)
+	}
+	p, err = PlanOnto(OntoInput{Upload: []byte(box(up)), Pieces: []diff.Piece{{XML: []byte(box(ours))}}, Base: ontoBase(t, up, up)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := p.Document(); err != nil || string(doc) != box(ours) {
+		t.Fatalf("beside protected code: %v\n%s", err, doc)
+	}
+	if err := p.check([]byte(strings.Replace(box(ours), "0123456789", "0123456780", 1))); err == nil || !strings.Contains(err.Error(), "AddOnInstructionDefinitions is not as the controller has it") {
+		t.Errorf("another protected Add-On Instruction passed as the controller's: %v", err)
 	}
 }
 
@@ -258,6 +373,30 @@ func TestPlanOntoRefusesACallOfAGoneRoutine(t *testing.T) {
 		if got != refused || !refused && len(p.Refusals) > 0 {
 			t.Errorf("%s: refusals %q, want the call refused: %v", main, p.Refusals, refused)
 		}
+	}
+	// One the import did not carry whole is not in the comparison at all.
+	p, err := PlanOnto(OntoInput{Upload: []byte(up), Pieces: []diff.Piece{{XML: []byte(strings.Replace(ontoUp, "A := 1;", "JSR(Sub); A := 2;", 1))}}, Base: base,
+		Incomplete: map[string]Incomplete{"P/Sub": {Why: "a rung is missing"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Refusals, "\n"); !strings.Contains(got, "routine P/Main names routine P/Sub, which the controller does not have") {
+		t.Errorf("a call of an incomplete routine the controller lacks: refusals %q", got)
+	}
+	// A plan for the one routine: the other is new in the project, and no
+	// online edit adds it.
+	base = NewBase()
+	base.Routines["P/Main"] = BaseRoutine{Controller: sums["p/main"].Sum, Project: sums["p/main"].Sum}
+	base.Had = &BaseNames{Routines: []string{"P/Main"}}
+	p, err = PlanOnto(OntoInput{Upload: []byte(up), Pieces: []diff.Piece{{XML: []byte(ontoSub("JSR(Sub); A := 2;"))}}, Base: base, Only: "P/Main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Refusals, "\n"); !strings.Contains(got, "routine P/Main names routine P/Sub") || len(p.Add) > 0 {
+		t.Errorf("for P/Main alone: add %v, refusals %q", p.Add, got)
+	}
+	if len(p.NotSent) != 1 || p.NotSent[0].String() != "routine P/Sub: new in the project, and not on the controller; in the project, not in the upload" {
+		t.Errorf("the new routine is not listed: %v", p.NotSent)
 	}
 }
 
@@ -422,5 +561,69 @@ func TestBaseRoundTrip(t *testing.T) {
 	}
 	if _, ok := b.since("p/main", ""); ok {
 		t.Error("two entries for one name, and one of them was taken")
+	}
+}
+
+// The note of an edit that did not go comes out as it went in: an entry it
+// made is gone, an older note is back, and what another command has written
+// since stays.
+func TestNoteSentTakesItsNoteBack(t *testing.T) {
+	const name = "P/Main"
+	ours := strings.Replace(ontoUp, "A := 1;", "A := 2;", 1)
+	older := &SentRoutine{Controller: "c", Project: "p"}
+	for what, start := range map[string]func(*Base){
+		"no entry":      func(b *Base) { delete(b.Routines, name) },
+		"no note":       func(*Base) {},
+		"an older note": func(b *Base) { e := b.Routines[name]; e.Sent = older; b.Routines[name] = e },
+	} {
+		for _, another := range []bool{false, true} {
+			b := ontoBase(t, ontoUp, ontoUp)
+			start(b)
+			in := ontoIn(ours, b)
+			in.Overwrite = []string{name}
+			p, err := PlanOnto(in)
+			if err != nil || len(p.Replace) != 1 {
+				t.Fatalf("%s: %+v, %v", what, p, err)
+			}
+			was, known := b.Routines[name]
+			undo := p.NoteSent(b)
+			if e := b.Routines[name]; e.Sent == nil || *e.Sent == *older {
+				t.Fatalf("%s: no note: %+v", what, e)
+			}
+			if another {
+				was, known = BaseRoutine{Controller: "x", Project: "y", Sent: &SentRoutine{Controller: "z", Project: "y"}}, true
+				b.Routines[name] = was
+			}
+			undo(b)
+			if e, ok := b.Routines[name]; ok != known || !reflect.DeepEqual(e, was) {
+				t.Errorf("%s, changed by another command %v: %+v (%v), want %+v (%v)", what, another, e, ok, was, known)
+			}
+		}
+	}
+}
+
+// An older note the controller holds is settled by the next edit, gone or not.
+func TestNoteSentSettlesWhatWasLoaded(t *testing.T) {
+	const name = "P/Main"
+	b := ontoBase(t, ontoUp, ontoUp)
+	held := b.Routines[name].Controller
+	b.Routines[name] = BaseRoutine{Controller: "before", Project: "before", Sent: &SentRoutine{Controller: held, Project: held}}
+	p, err := PlanOnto(ontoIn(strings.Replace(ontoUp, "A := 1;", "A := 2;", 1), b))
+	if err != nil || len(p.Replace) != 1 {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	p.NoteSent(b)(b)
+	if e := b.Routines[name]; !reflect.DeepEqual(e, BaseRoutine{Controller: held, Project: held}) {
+		t.Errorf("after an edit that did not go: %+v", e)
+	}
+}
+
+// Two references to one tag are two drawings: each takes its own.
+func TestKeepDrawingOfTwoReferencesToOneTag(t *testing.T) {
+	refs := func(a, b, c string) string {
+		return `<FBDContent><Sheet Number="1"><IRef ID="0" Operand="Run" HideDesc="` + a + `"/><IRef ID="1" Operand="Run" HideDesc="` + b + `"/><IRef ID="2" Operand="Stop" HideDesc="` + c + `"/></Sheet></FBDContent>`
+	}
+	if got, want := string(keepDrawing([]byte(refs("true", "false", "true")), []byte(refs("false", "false", "false")))), refs("true", "false", "true"); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
