@@ -56,6 +56,12 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 		logf(unguardedEdit, rep.signalNote)
 	}
 	if rep.who == nil {
+		// A pinned serial that was read when the run began and not for the
+		// plan: nothing says the pinned unit is still the one there.
+		if err := serialPinned(o.Target.Serial, "", rep.whoNote); err != nil {
+			_, _ = s.GoOffline(context.Background())
+			return err
+		}
 		logf(unknownController, rep.whoNote)
 	}
 	if err := sameController(ctx, o.Client, o.Target.CommPath, rep.who); err != nil {

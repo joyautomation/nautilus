@@ -147,6 +147,46 @@ func TestUnpinnedEditGoesToTheControllerItRead(t *testing.T) {
 	}
 }
 
+// A pinned serial that answered when the run began, and not when the plan
+// was made: the edit is refused, where one without a pin goes with a line
+// that says so.
+func TestPinnedEditNeedsTheSerialAtThePlan(t *testing.T) {
+	ladder := demoSource(t)
+	running, diags, err := writer.Write(ladder, writer.Options{Controller: "DemoLine"})
+	if err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	edited := strings.Replace(ladder, "/StopPB ( RunCmd )", "/StopPB /HiLevelAlm ( RunCmd )", 1)
+	for _, pin := range []string{"16#0000_0007", ""} {
+		t.Run("pin "+pin, func(t *testing.T) {
+			f, client := newFakeAgent(t, running)
+			f.identity = &logixd.Identity{Vendor: 1, DeviceType: logixd.DeviceTypeController, Serial: 7, ProductName: "Echo"}
+			var log strings.Builder
+			o := Options{Client: client, Target: target(), Writes: WritesAllowed, Mode: Online}
+			o.Target.CommPath, o.Target.Serial = `EmulateEthernet\192.0.2.1`, pin
+			o.Log = func(format string, a ...any) {
+				fmt.Fprintf(&log, format+"\n", a...)
+				f.identity = nil // the first line comes after the check at the start
+			}
+			_, err := Run(context.Background(), edited, o)
+			if pin == "" {
+				if err != nil || len(f.imports) != 1 || !strings.Contains(log.String(), "its serial could not be read") {
+					t.Fatalf("no pin: %d import(s), %v\n%s", len(f.imports), err, log.String())
+				}
+				return
+			}
+			var mm *MismatchError
+			if !errors.As(err, &mm) || mm.What != "serial" || mm.Project != pin || mm.Note == "" || len(f.imports) != 0 {
+				t.Fatalf("pinned: %d import(s), %T %v\n%s", len(f.imports), err, err, log.String())
+			}
+			// Refused at the send, so the plan was made: not the check at the start.
+			if !strings.Contains(log.String(), "this can go as an online edit") {
+				t.Errorf("refused before the plan:\n%s", log.String())
+			}
+		})
+	}
+}
+
 // The editor holds one session for hours. target.logix.serial is checked
 // when it opens, before the upload, and again right before each edit: a
 // controller swapped behind the comm path gets nothing.
