@@ -1332,6 +1332,10 @@ func runRun(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if late := lateSimOnly(fs.Args()); late != "" {
+		fmt.Fprintf(os.Stderr, "naut run: %s after the path has no effect; nothing was started\n", late)
+		return 2
+	}
 	dir := "."
 	if fs.NArg() > 0 {
 		dir = fs.Arg(0)

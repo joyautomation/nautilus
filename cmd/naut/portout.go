@@ -62,7 +62,7 @@ func portOutInSource(file, src string, cache map[string][]devbind.PortOutPath) [
 	root := stproject.ProjectRoot(file)
 	paths, ok := cache[root]
 	if !ok {
-		if m, err := project.ReadManifest(os.DirFS(root), ""); err == nil && m.DeviceSet().Members() {
+		if m, err := project.ReadManifest(project.DirFS(root), ""); err == nil && m.DeviceSet().Members() {
 			paths = m.DeviceSet().PortOutPaths()
 		}
 		cache[root] = paths

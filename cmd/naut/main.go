@@ -24,7 +24,9 @@ Usage:
                           VS Code extension; not meant to be run by hand).
   naut check [path]   Compile every program under path (default "."): .st,
                           .ld, .fbd and .sfc. Prints diagnostics and exits 1
-                          on any error.
+                          on any error. --sim-only DIR checks a project of
+                          somebody you do not trust: no file outside DIR is
+                          read and nothing real is touched, whatever it says.
   naut new [name]     Scaffold a new nautilus project. --template picks
                           the shape: demo (default) or minimal for a manifest
                           project — nautilus.yaml + IEC files, no toolchain —

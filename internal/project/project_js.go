@@ -9,52 +9,21 @@
 package project
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 
 	nio "github.com/joyautomation/nautilus/io"
-	"github.com/joyautomation/nautilus/lang/ir"
 	"github.com/joyautomation/nautilus/runtime"
 	"github.com/joyautomation/nautilus/wirebind"
 )
-
-// simulated stands in for a field driver: a loopback that is always
-// online. The first one in a project claims its declared inputs, so they
-// read their init: until something writes them (a comms input, the way a
-// real driver's input reads before first delivery) and every __Online
-// companion reads TRUE: the simulated device is answering.
-type simulated struct {
-	*nio.Memory
-	typ    string
-	inputs []string
-	// running are companions besides __Online that read TRUE: a siemens
-	// driver's <name>__Run (the simulated CPU is in RUN).
-	running []string
-}
-
-func (s *simulated) InputNames() []string { return s.inputs }
 
 func checkNetworkSections(Manifest) error { return nil }
 
 func checkDriverOutputs([]runtime.TagDef, nio.Driver) error { return nil }
 
 func markReplicas(nio.Driver, bool) {}
-
-// offlineChannel stands in for a channel in the browser: a tab reaches no
-// peer, so every request fails as unreachable (STATUS -2), the way a
-// channel whose peer is down does.
-type offlineChannel struct{}
-
-func (offlineChannel) Read(context.Context, string, ir.Value, string) (ir.Value, error) {
-	return ir.Value{}, errOffline
-}
-func (offlineChannel) Write(context.Context, string, ir.Value, string) error { return errOffline }
-func (offlineChannel) Close() error                                          { return nil }
-
-var errOffline = errors.New("channels do not reach a peer in the browser")
 
 func buildChannel(ChannelConfig) (runtime.ChannelIO, error) { return offlineChannel{}, nil }
 
@@ -68,55 +37,17 @@ func buildDriver(_ fs.FS, d DriverConfig) (nio.Driver, error) {
 	case "runtime": // the runtime's own health: real in the browser too
 		return newRuntimeStatus(d)
 	}
-	s := &simulated{Memory: nio.NewMemory(), typ: strings.ToLower(d.Type)}
-	if s.typ == "siemens" {
-		s.running = []string{siemensRunTagFor(d.Name)}
-	}
-	return s, nil
+	return newSimulated(d), nil
 }
 
 func driverHealth(nio.Driver) func() bool { return nil }
 
 func commsDriver(d nio.Driver) bool {
+	if u, ok := d.(interface{ Unwrap() nio.Driver }); ok {
+		return commsDriver(u.Unwrap()) // beside the runtime's status driver
+	}
 	_, ok := d.(*simulated)
 	return ok
-}
-
-func simulateDrivers(defs []runtime.TagDef, d nio.Driver) {
-	var first *simulated
-	running := map[string]bool{}
-	var find func(nio.Driver)
-	find = func(d nio.Driver) {
-		if m, ok := d.(*nio.Multi); ok {
-			for _, c := range m.Children() {
-				find(c.Driver)
-			}
-			return
-		}
-		if s, ok := d.(*simulated); ok {
-			if first == nil {
-				first = s
-			}
-			for _, n := range s.running {
-				running[n] = true
-			}
-		}
-	}
-	find(d)
-	if first == nil {
-		return
-	}
-	online := nio.Values{}
-	for _, def := range defs {
-		if def.Role != runtime.RoleInput {
-			continue
-		}
-		first.inputs = append(first.inputs, def.Name)
-		if strings.HasSuffix(def.Name, "__Online") || running[def.Name] {
-			online[def.Name] = true
-		}
-	}
-	_ = first.WriteOutputs(online)
 }
 
 func platformNotices(m Manifest) []string {
@@ -151,20 +82,6 @@ func platformNotices(m Manifest) []string {
 	return out
 }
 
-// oneSimulated: in the browser every field driver is simulated, and a
-// simulated driver declares no outputs, so an io.Multi of them cannot route
-// (it runs alone). When every driver of a set is simulated, one stands in
-// for them all: the first, which claims every declared input and reads
-// every __Online TRUE (simulateDrivers), as a lone driver does.
-func oneSimulated(named []nio.NamedDriver) (nio.Driver, bool) {
-	for _, n := range named {
-		if _, ok := n.Driver.(*simulated); !ok {
-			return nil, false
-		}
-	}
-	return named[0].Driver, len(named) > 0
-}
-
 // oneDriverPerModbusDevice: the playground does not apply the one-device
 // rule (#1721): every field driver is simulated, and nothing dials a device.
 func oneDriverPerModbusDevice(fs.FS, []nio.NamedDriver, []DriverConfig) error { return nil }
@@ -192,3 +109,18 @@ func checkTakeoverHold(*TakeoverHoldConfig, []TagConfig, []nio.NamedDriver) erro
 // The playground runs no pair: redundancy.takeover-hold is checked by the
 // controller's build only (takeoverhold.go).
 func checkTakeoverHoldConfig(*TakeoverHoldConfig) error { return nil }
+
+// Sim-only is a mode of naut run and naut check (simmode.go): the playground
+// has no project directory and reaches nothing anyway.
+func simManifest(*Manifest, string) error { return nil }
+
+func simReplaced(*Manifest, []nio.NamedDriver) []SimReplaced { return nil }
+
+// DirFS is a project's directory.
+func DirFS(dir string) fs.FS { return os.DirFS(dir) }
+
+// SimPath refuses nothing outside sim-only.
+func SimPath(dir, name string) error { return nil }
+
+// SimReplaced is what sim-only replaced (simmode.go); there is none here.
+type SimReplaced struct{}

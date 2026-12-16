@@ -77,11 +77,21 @@ func runCheckBody(args []string) int {
 	manifest := fset.String("m", "", manifestFlagUsage)
 	render := fset.Bool("render", true, "render the operator screen in the browser on this machine (Chrome, Chromium or Edge; NAUT_BROWSER names one) and report a page that throws or is blank, a pipe that draws nothing, a drawing far outside its box, sideways scroll on a phone")
 	target := fset.String("target", "", "also check the sources against a deploy target (experimental): \"logix\" runs the Allen-Bradley writer's rules and \"siemens\" the S7-1500 SCL writer's, so a construct the target's writer cannot express is a diagnostic here, not a download failure")
+	simOnly := fset.Bool("sim-only", false, "touch nothing real, whatever the project says: no driver, peer or server of its is built, nothing outside its directory is read, and no browser starts (so --render is off). Takes one directory, the one with the manifest. What the project asks for and does not get is listed")
 	verbose := fset.Bool("v", false, "verbose: list every site behind a summary warning (the Siemens target's REAL → integer conversions)")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
+	if late := lateSimOnly(fset.Args()); late != "" {
+		fmt.Fprintf(os.Stderr, "naut check: %s after the path has no effect: write it before (naut check --sim-only DIR)\n", late)
+		return 2
+	}
 	renderScreens = *render
+	if *simOnly {
+		if code, ok := enterSimOnly(fset, *manifest); !ok {
+			return code
+		}
+	}
 	defer func() { chk.target = *target }()
 	checkVerbose = *verbose
 	if *target != "" && *target != "logix" && *target != "siemens" {
@@ -97,7 +107,7 @@ func runCheckBody(args []string) int {
 	// the keystroke, not on the flag.
 	if *target == "" {
 		if dir, ok := manifestDir(paths0, *manifest); ok {
-			if m, err := project.ReadManifest(os.DirFS(dir), *manifest); err == nil && m.Target != nil {
+			if m, err := project.ReadManifest(project.DirFS(dir), *manifest); err == nil && m.Target != nil {
 				switch {
 				case m.Target.Logix != nil:
 					*target = "logix"
@@ -189,7 +199,7 @@ func runCheckBody(args []string) int {
 	}
 	for _, dir := range manifestDirs {
 		if !hasPrimary || filepath.Clean(dir) != filepath.Clean(primary) {
-			if _, err := project.ReadManifest(os.DirFS(dir), *manifest); err != nil {
+			if _, err := project.ReadManifest(project.DirFS(dir), *manifest); err != nil {
 				emitManifestErr(newManifestLoc(dir, *manifest), err)
 				namedBad++
 				continue
@@ -250,7 +260,11 @@ func runCheckBody(args []string) int {
 			}
 			if err != nil {
 				plantBad++
-				dbare(where, "devices/virtual-load", "%v", err)
+				id := "devices/virtual-load"
+				if sid := simID(err, id); sid != id {
+					id, where = sid, filepath.Join(dir, virtdev.FileName)
+				}
+				dbare(where, id, "%v", err)
 				continue
 			}
 			for _, f := range set.SourceFiles() {
@@ -286,7 +300,7 @@ func runCheckBody(args []string) int {
 			fmt.Fprintln(os.Stderr, "naut check: no .st, .fbd, .ld, or .sfc files found")
 			return 0
 		}
-		if _, err := project.ReadManifest(os.DirFS(primary), *manifest); err != nil {
+		if _, err := project.ReadManifest(project.DirFS(primary), *manifest); err != nil {
 			fmt.Fprintln(os.Stderr, "naut check:", err)
 			emitManifestErr(newManifestLoc(primary, *manifest), err)
 			return 1
@@ -762,7 +776,7 @@ func logixAliasDiags(dir string, loc manifestLoc, m *project.Manifest) []Diag {
 		hw, err = logixHardware(dir, m.Target.Logix)
 	}
 	if err != nil {
-		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: writer.HardwareRule, Msg: err.Error(), ShowID: true}}
+		return []Diag{{File: loc.file, Sev: sevError, Implicit: true, Prefix: "logix target: ", ID: simID(err, writer.HardwareRule), Msg: err.Error(), ShowID: true}}
 	}
 	rows := map[string]Diag{}
 	if set := m.IOListSet(); set != nil {
@@ -826,7 +840,7 @@ func checkSiemensTarget(dir, manifestName, manifestFile string) int {
 	// Warnings): warnings, not errors, and check: disable: switches one
 	// off (an @allow pragma did in the writer).
 	ws, nbad := out.Warnings, 0
-	if m, err := project.ReadManifest(os.DirFS(dir), manifestName); err == nil {
+	if m, err := project.ReadManifest(project.DirFS(dir), manifestName); err == nil {
 		quiet, bad := siemensQuiet(m.Check)
 		nbad = len(bad)
 		for _, msg := range bad {
@@ -865,7 +879,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		return 0, 0 // not a manifest project; compiling the files was the whole job
 	}
 	loc := newManifestLoc(dir, manifestName)
-	var fsys fs.FS = os.DirFS(dir)
+	var fsys fs.FS = project.DirFS(dir)
 	if target == "logix" {
 		// A rung kept as Logix text is analysed as its operands, read and
 		// written (analysisFS); a runtime is built here only to check it.
@@ -875,6 +889,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	if err != nil {
 		emitManifestErr(loc, err)
 		return 1, 0
+	}
+	if chk.sim != nil {
+		chk.sim.Replaced = append(chk.sim.Replaced, proj.SimReplaced...)
+		for _, r := range proj.SimReplaced {
+			emit(Diag{File: loc.file, Sev: sevInfo, ID: "sim/replaced", Msg: "sim-only: " + r.String()})
+		}
 	}
 
 	// A driver's own non-fatal findings: an unset credential variable, a
@@ -919,7 +939,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// The served HMI predates an edit it compiles in (a mimic, a scene,
 	// its own code): what the operator sees is not what the files say.
 	if !proj.HMIMissing && proj.HMIApp == "" {
-		if src := project.StaleHMISource(os.DirFS(dir), proj.HMIDir); src != "" {
+		if src := project.StaleHMISource(project.DirFS(dir), proj.HMIDir); src != "" {
 			warns++
 			emit(Diag{File: loc.file, Sev: sevWarning, ID: "hmi/stale-build", Msg: fmt.Sprintf("server.hmi: %s is older than %s — run npm run build in %s", proj.HMIDir, src, project.HMIBuildHint(proj.HMIDir)), Fix: "npm run build in " + project.HMIBuildHint(proj.HMIDir)})
 		}
@@ -928,7 +948,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// A deploy target's own section (target.siemens's station spec, its
 	// agent URL): loading is lenient so the editor keeps every tag while
 	// a station is half typed, and the problems are errors here.
-	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil {
+	if raw, rerr := project.ReadManifest(project.DirFS(dir), manifestName); rerr == nil {
 		for _, p := range raw.Target.Problems() {
 			errs++
 			de(loc.file, "target/station-problem", p.String())
@@ -953,7 +973,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// target's rules below report it as well; Logix is said here.)
 	if target == "logix" {
 		var quiet map[string]bool
-		if m, err := project.ReadManifest(os.DirFS(dir), manifestName); err == nil {
+		if m, err := project.ReadManifest(project.DirFS(dir), manifestName); err == nil {
 			quiet = m.Check.TargetDisabled("logix")
 			for _, msg := range logixQuietErrors(quiet) {
 				errs++
@@ -1107,7 +1127,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// `naut test` or `naut run`. Flagged here instead, while it's cheap to
 	// fix — a warning, not an error: the key never changed behaviour, so a
 	// manifest that carried it kept working and must keep passing check.
-	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil &&
+	if raw, rerr := project.ReadManifest(project.DirFS(dir), manifestName); rerr == nil &&
 		len(raw.Tasks) > 0 && raw.Tasks[0].Name != "" {
 		warns++
 		dwf(loc.file, "manifest/first-task-name", "%s's first task names itself %q, but the first task "+
@@ -1148,6 +1168,12 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// program reads it, or the program would have typed it) but leaves an
 	// HMI or a Sparkplug birth with no value for it. Say so, with the fix.
 	for _, name := range rt.UntypedCommsInputs() {
+		if project.SimOnly() {
+			// Its real driver may well know the type; nobody asked it.
+			emit(Diag{File: loc.tag(name), Sev: sevInfo, ID: "comms/untyped-input", Fix: "give the tag an init: or a type:",
+				Msg: fmt.Sprintf("input %q has no init: and no type: and no program declares it, so it has no value while its driver is simulated", name)})
+			continue
+		}
 		warns++
 		dwf(loc.tag(name), "comms/untyped-input", "input %q comes from a communications driver but has no "+
 			"knowable type (no type:, no program declares it, the driver cannot say), "+
@@ -1303,7 +1329,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// An alias input the logic reads that no driver delivers (#1754): an
 	// alias is the I/O point itself, so it gets no start value and a read
 	// faults the scan ("undefined tag") until a driver delivers it.
-	if raw, rerr := project.ReadManifest(os.DirFS(dir), manifestName); rerr == nil {
+	if raw, rerr := project.ReadManifest(project.DirFS(dir), manifestName); rerr == nil {
 		var off bool // check: disable: [tags/alias-undelivered] switches it off
 		if raw.Check != nil {
 			for _, id := range raw.Check.Disable {
@@ -1400,7 +1426,10 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		// The contacts and secrets on this machine, when it has them: a
 		// person a level pages with no address for the channel is an
 		// error here, a failed send (no-contact) on a running controller.
-		sd, _ := controllerStateDir("the alarm contacts", proj.AuthStateDir, proj.Name, dir, true, os.Getenv)
+		sd := ""
+		if !project.SimOnly() { // the machine's files are not the project's
+			sd, _ = controllerStateDir("the alarm contacts", proj.AuthStateDir, proj.Name, dir, true, os.Getenv)
+		}
 		cerrs, cwarns := checkContacts(proj.Alarms, sd, false)
 		// Web Push pages a person's phone: with no one able to sign in, no
 		// phone can be subscribed and every page fails no-contact.
@@ -1476,7 +1505,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// Scenes: every *.scene.json at the root really binds struct tags the
 	// manifest declares, and every kind really finds its members on them.
 	// Same offline discipline as alarms; docs/design/spatial-hmi.md §3b.
-	reports, serrs, swarns, err := proj.CheckScenes(os.DirFS(dir), rt)
+	reports, serrs, swarns, err := proj.CheckScenes(project.DirFS(dir), rt)
 	if err != nil {
 		errs++
 		de(loc.file, "scenes/invalid", "scenes: "+err.Error())
@@ -1499,7 +1528,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// exist; then the screen is built, as naut run would serve it, so a
 	// component that won't compile (or would throw when it mounts) is an
 	// error here and not a blank box on the operator's screen.
-	mreports, merrs, mwarns := proj.CheckMimics(os.DirFS(dir), manifestName == project.ManifestName)
+	mreports, merrs, mwarns := proj.CheckMimics(project.DirFS(dir), manifestName == project.ManifestName)
 	for _, m := range merrs {
 		errs++
 		de(loc.file, "mimics/error", m)
@@ -1518,7 +1547,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	for _, d := range defs {
 		eqKeys = append(eqKeys, alarm.EquipmentOf(d))
 	}
-	if prep, perrs, pwarns := proj.CheckPlant(os.DirFS(dir), rt, eqKeys); proj.Plant != nil {
+	if prep, perrs, pwarns := proj.CheckPlant(project.DirFS(dir), rt, eqKeys); proj.Plant != nil {
 		for _, m := range perrs {
 			errs++
 			de(loc.file, "plant/error", m)
@@ -1533,7 +1562,7 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 	// a project that got here passed them. The rules that need the programs,
 	// the alarms and the screens run here (IO010, IO012, IO020, IO021).
 	if set := proj.IOList(); set != nil {
-		ierrs, iwarns := proj.CheckIOList(os.DirFS(dir), rt, defs)
+		ierrs, iwarns := proj.CheckIOList(project.DirFS(dir), rt, defs)
 		for _, p := range ierrs {
 			errs++
 			emit(ioDiagOf(loc, sevError, p))
@@ -1565,10 +1594,25 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		var be *hmibuild.Error
 		switch {
 		case errors.As(err, &be):
-			chk.setRender(renderFailed) // the screen does not build: not looked at, and an error
-			for _, m := range be.Messages {
+			wrong := false
+			for i, m := range be.Messages {
+				if be.Kind(i) == hmibuild.NotJudged {
+					warns++
+					emit(hmiDiag(loc.file, "sim/screen-not-judged", sevWarning, m))
+					continue
+				}
+				wrong = true
 				errs++
-				emit(hmiDiag(loc.file, "hmi/error", sevError, m))
+				id := "hmi/error"
+				if be.Kind(i) == hmibuild.Outside {
+					id = project.SimOutsideProject
+				}
+				emit(hmiDiag(loc.file, id, sevError, m))
+			}
+			if wrong {
+				chk.setRender(renderFailed) // the screen does not build: not looked at, and an error
+			} else {
+				chk.setRender(renderOff) // nothing is known to be wrong with it
 			}
 		case err != nil:
 			errs++
@@ -2293,7 +2337,7 @@ func wiredConnections(set *wirebind.Set) bool {
 // whose `skip-until:` day has passed in a project's suites. A suite that
 // does not load is left to `naut test`, which names the problem.
 func expiredSkipWarnings(dir string, today time.Time) []string {
-	fsys := os.DirFS(dir)
+	fsys := project.DirFS(dir)
 	paths, err := acceptance.DiscoverSuites(fsys)
 	if err != nil {
 		return nil
@@ -2367,7 +2411,7 @@ func logixDownloadPinWarnings(t *project.LogixTarget) []struct{ rule, msg string
 // one it was given: it is not rendered (naut check checks the project in the
 // directory it is given), so a caller that cares about screens is told.
 func noteNestedScreen(dir, manifestName string) {
-	proj, err := project.Load(os.DirFS(dir), manifestLabel(manifestName))
+	proj, err := project.Load(project.DirFS(dir), manifestLabel(manifestName))
 	if err == nil && proj.Server.HMI == nil && hmiSource(proj) == "" {
 		return // no screen
 	}

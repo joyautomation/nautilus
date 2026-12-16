@@ -59,7 +59,7 @@ func newManifestLoc(dir, manifestName string) manifestLoc {
 			// (composeTags), so each name lands in one file.
 			for _, f := range top[i+1].Content {
 				path := filepath.Join(dir, filepath.FromSlash(f.Value))
-				raw, err := os.ReadFile(path)
+				raw, err := readNamed(dir, f.Value)
 				if err != nil {
 					continue
 				}

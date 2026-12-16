@@ -20,7 +20,7 @@ var (
 	importOpt = regexp.MustCompile(`import\s*:\s*['"]([\w$]+)['"]`)
 )
 
-func expandGlobs(js, appRoot, dir string) (string, error) {
+func expandGlobs(js, appRoot, dir string, inside func(string) bool) (string, error) {
 	if !strings.Contains(js, "import.meta.glob") {
 		return js, nil
 	}
@@ -54,7 +54,7 @@ func expandGlobs(js, appRoot, dir string) (string, error) {
 				include = append(include, full)
 			}
 		}
-		files, err := globFiles(include, exclude)
+		files, err := globFiles(include, exclude, inside)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -102,7 +102,8 @@ func expandGlobs(js, appRoot, dir string) (string, error) {
 }
 
 // globFiles matches slash patterns with *, ? and ** (any depth).
-func globFiles(include, exclude []string) ([]string, error) {
+// Nothing is listed below a place that inside refuses.
+func globFiles(include, exclude []string, inside func(string) bool) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, pat := range include {
@@ -114,8 +115,17 @@ func globFiles(include, exclude []string) ([]string, error) {
 		if i := strings.IndexAny(root, "*?["); i >= 0 {
 			root = root[:strings.LastIndex(root[:i], "/")+1]
 		}
+		if !inside(filepath.FromSlash(root)) {
+			return nil, outsideProject("import.meta.glob")
+		}
 		_ = filepath.WalkDir(filepath.FromSlash(root), func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if !inside(p) { // .git, in a confined build
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			sp := filepath.ToSlash(p)

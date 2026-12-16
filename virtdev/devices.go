@@ -191,6 +191,27 @@ func (s *Set) overlay(declared []Instance) error {
 	return nil
 }
 
+// Files is the files a virtual-devices.yaml names, as written: the profiles
+// that are a project's own, and the process model. They may point anywhere;
+// a caller that must not read outside the project looks at them before
+// Compose does. One that does not decode names none: Compose says why.
+func Files(data []byte) []string {
+	s, err := decodeSet(data, true)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, d := range s.Devices {
+		if devprofile.IsFile(d.Profile) {
+			out = append(out, d.Profile)
+		}
+	}
+	if s.Model != nil && s.Model.Program != "" {
+		out = append(out, s.Model.Program)
+	}
+	return out
+}
+
 // ParseSet decodes a virtual-devices.yaml whose relative paths resolve against dir.
 func ParseSet(data []byte, dir string) (*Set, error) {
 	s, err := decodeSet(data, false)

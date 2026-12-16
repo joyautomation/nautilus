@@ -57,6 +57,7 @@ Exit 0 when there are no errors, 1 when there is at least one.
 | `fix` | Present only when there is an obvious fix. |
 | `render` (top level) | What was looked at in a browser. **Only `done` says every screen was loaded** (every page, at desktop and phone size, and nothing failed). A caller that cares about screens requires `done`. The others: `incomplete` (some screens were not loaded: `render_skipped` says which and why; it can be given with no browser used at all, for a prebuilt screen or a nested project, even with `--render=false`; the exit code is not changed by it), `off` (`--render=false`, a screen naut generates whole, or errors stopped the check before the screens), `no-hmi` (no project in scope has a screen), `no-browser` (none on this machine, or it cannot run one: a blank page fails too) or `failed` (a page fails the browser twice, `hmi/render-failed`, a page never finishes loading, or the screen does not build). |
 | `render_skipped` (top level) | The screens not looked at, each `{"page", "reason"}`; `[]` when none. Reasons: `budget` (the 3 minutes for the whole render ran out), `route-parameter` (a route like `/[id]`: no one URL to open), `prebuilt` (`server.hmi` names a finished build, or one sits in `.naut/hmi`: naut serves it but does not open it) and `nested-project` (a project in a subdirectory with a screen, named by its path as you gave it to `naut check`, for example `plant` or `sub/plant`: naut checks the project in the directory it is given). A caller may accept a reason it knows, such as `route-parameter` alone. |
+| `sim_only` (top level) | Present only with [`--sim-only`](#checking-a-project-you-do-not-trust). `replaced` is everything that does something else than the project says. |
 
 ### What `naut check` runs
 
@@ -93,6 +94,80 @@ Exit 0 when there are no errors, 1 when there is at least one.
   memory, and nothing else changes. No project file is written and no driver is written.
 - A symlink inside the project is followed to wherever it points.
 
+### Checking a project you do not trust
+
+`naut check --sim-only DIR` is for a tool that checks projects other people or
+programs wrote. Nothing in the project decides what naut touches:
+
+- **No file outside `DIR` is read.** A link that leads out of the project, a `..`
+  or absolute path to a virtual device's profile or process model, and a screen's
+  import, `import.meta.glob`, `url()` or `static/` file from outside, or from
+  the project's own `.git`, are each a
+  `sim/outside-project` error. (A program, tag file or alarm file named that way
+  is a `manifest/missing-file` error, as in every check.) With a link that leads
+  out, the check stops there and compiles nothing. The message names the link or
+  the path as the project writes it, never what is behind it. Links inside
+  `node_modules` are not errors by themselves; a screen that imports through one
+  that leads out is. A manifest or a library in a directory above `DIR` is not
+  looked for. One exception, which the project has no say in: building a screen
+  looks for a `package.json`, a `.pnp.cjs`, a `.pnp.js` and a `.pnp.data.json` in the
+  directories above naut's own package cache (in the user's cache directory, or where
+  `NAUT_HMI_PACKS` says). A broken one is named, not quoted. The first screen naut
+  builds unpacks that cache.
+- **Nothing real is built.** Each driver that reaches something is a simulated one
+  with the same tags (`memory`, `runtime` and `replay` drivers reach nothing and
+  run as they are), each channel reaches no peer, and the sections that listen, connect or write
+  (`opcua:`, `sparkplug:`, `redundancy:`, a historian and others) are off.
+- **A screen is built from its own files.** A `package.json` of the project counts
+  for nothing, so what only it can decide is not judged: an import of a directory
+  that has one, a `#name` import, and an error inside an npm package in the
+  project's `node_modules` (a syntax error there is an `hmi/error` all the same).
+  Neither is an `import()` or a `require()` of anything but a plain string, a script or style sheet in a `data:` URL, or an import that
+  is no file, `$lib` or package name. Each is a `sim/screen-not-judged` warning,
+  and the screen is then not known to build: run a plain check for that, if you
+  trust the project. It is a warning, so the exit code is 0: a tool that needs a
+  verdict on the screens looks for `sim/screen-not-judged`. A `browser` map in the
+  app's own `package.json` is ignored without a word. `import.meta.glob` works as
+  always, without `.git`. npm packages imported by name are an `hmi/error`, as in
+  every check, unless a file in `node_modules` imports them: that is not judged.
+- **No process starts**, git and the browser included, so `render` is never
+  `done`. `--render` together with `--sim-only` is refused.
+
+What the project asks for and does not get is listed twice: as a `sim/replaced`
+info each, and in the JSON:
+
+```json
+"sim_only": {
+  "replaced": [
+    { "key": "server.historian", "action": "off" },
+    { "key": "retain", "action": "state-dir" },
+    { "key": "drivers", "name": "plc", "type": "eip", "action": "simulated" },
+    { "key": "channels", "name": "press", "type": "cip", "action": "offline" }
+  ]
+}
+```
+
+| `action` | Meaning |
+|---|---|
+| `off` | The key has no effect. |
+| `state-dir` | The path is not used. Only the person who starts naut says where this is kept; a check keeps nothing. |
+| `simulated` | A simulated driver takes the driver's place. Its inputs hold their `init:` values. |
+| `offline` | The channel reaches no peer: `READ` and `WRITE` report `STATUS` -2. |
+
+A manifest key or a driver type that naut has no decision for is an error when a
+project uses it (`sim/undecided-key`, `sim/undecided-driver`), not a guess.
+
+The flag goes **before** the directory: after it, the check is refused with exit
+code 2, so that it is never silently ignored. It takes one directory, the one that
+holds the manifest.
+
+What it does not check: a replaced driver's own settings and its manifest file,
+so run a plain `naut check --render=false` too before the project meets real
+equipment. What it cannot see: a hard link is a file of the project like any
+other, and a tree that somebody changes while the check runs is not the tree it
+looked at. It is a rule inside naut and not a sandbox of the operating system;
+it also sets no limit on time or memory.
+
 ### A clean check means the named files were read
 
 When a `nautilus.yaml` is in scope, `naut check` always checks it, even when
@@ -106,7 +181,7 @@ the directory walk finds no `.st`, `.ld`, `.fbd` or `.sfc` file.
   the project (`../x`) is an error with id `manifest/missing-file`, at the
   manifest line and column of the path.
 - Only the path is checked. A symlink inside the project is followed to
-  wherever it points.
+  wherever it points, but not with `--sim-only`.
 - A program under a directory the walk skips (`vendor/`, `node_modules/`,
   `.git/`) is compiled like any other, so it cannot hide there.
 - A missing file is reported with the other errors, and the check goes on.

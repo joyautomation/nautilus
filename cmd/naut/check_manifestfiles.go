@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/joyautomation/nautilus/internal/project"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,7 +23,7 @@ type manifestRef struct {
 // manifest does not load. A manifest that does not parse names nothing here:
 // the load reports it.
 func manifestRefs(dir, manifestName string) []manifestRef {
-	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(manifestLabel(manifestName))))
+	raw, err := readNamed(dir, manifestLabel(manifestName))
 	if err != nil {
 		return nil
 	}
@@ -74,6 +75,8 @@ func checkManifestFiles(dir, manifestName string) (errs int, programs, refused [
 		var problem string
 		if !fs.ValidPath(clean) {
 			problem = "is outside the project"
+		} else if project.SimPath(dir, clean) != nil {
+			problem = "is in node_modules or .git, which sim-only does not read"
 		} else if st, err := os.Stat(full); err != nil {
 			problem = "does not exist"
 		} else if st.IsDir() {

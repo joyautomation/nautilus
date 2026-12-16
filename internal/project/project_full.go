@@ -344,16 +344,15 @@ func driverHealth(d nio.Driver) func() bool {
 
 // buildChannel builds a checked channels: entry's transport.
 func buildChannel(c ChannelConfig) (runtime.ChannelIO, error) {
+	if SimOnly() {
+		return offlineChannel{}, nil
+	}
 	slot := 0
 	if c.Slot != nil {
 		slot = *c.Slot
 	}
 	return eip.NewChannel(c.Host, slot, c.Port, nil), nil
 }
-
-// oneSimulated: native drivers are real, so a set of them is an io.Multi
-// (the browser's simulated stand-ins collapse to one; project_js.go).
-func oneSimulated([]nio.NamedDriver) (nio.Driver, bool) { return nil, false }
 
 // oneDriverPerModbusDevice refuses a Modbus device (host:port and unit id)
 // that two drivers: entries poll (#1721). Each driver's own contributors
@@ -376,6 +375,9 @@ func oneSimulated([]nio.NamedDriver) (nio.Driver, bool) { return nil, false }
 // connection, which keeps their writes in order. Do not widen this compare
 // to pairs within a driver.
 func oneDriverPerModbusDevice(fsys fs.FS, named []nio.NamedDriver, configs []DriverConfig) error {
+	if SimOnly() {
+		return nil // no Modbus driver is built, and nothing polls a device
+	}
 	type poller struct {
 		at     int // index in named
 		source string
@@ -637,6 +639,9 @@ func buildDriver(fsys fs.FS, d DriverConfig) (nio.Driver, error) {
 	case "", "live", "static":
 	default:
 		return nil, fmt.Errorf("driver %s: validate: %q is not live or static", d.Type, d.Validate)
+	}
+	if drv, handled, err := simBuildDriver(d); handled {
+		return drv, err
 	}
 	switch strings.ToLower(d.Type) {
 	case "", "memory":
@@ -1150,10 +1155,7 @@ func (p *Project) OPCUAMemberURIs() []string {
 	return out
 }
 
-// simulateDrivers and platformNotices are the browser playground's
-// (project_js.go); a real controller runs the drivers it was given.
-func simulateDrivers([]runtime.TagDef, nio.Driver) {}
-
+// platformNotices are the browser playground's (project_js.go).
 func platformNotices(Manifest) []string { return nil }
 
 // checkDriverOutputs refuses a profinet-device whose manifest binds data

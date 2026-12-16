@@ -24,7 +24,7 @@ func checkRequirements(loc manifestLoc, dir string, proj *project.Project, rt *r
 	if proj.Requirements == "" {
 		return 0, 0
 	}
-	fsys := os.DirFS(dir)
+	fsys := project.DirFS(dir)
 	report := func(ps []reqs.Problem) {
 		for _, p := range ps {
 			sev := sevError
