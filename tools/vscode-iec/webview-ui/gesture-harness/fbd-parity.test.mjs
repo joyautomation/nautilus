@@ -215,3 +215,40 @@ test('FBD: a blank main.fbd seeds PROGRAM Main, the name naut new would give it 
 		assert.deepEqual(await opsPosted(b, fbdOps, 1), [{ type: 'init', pou: 'Main' }]);
 	});
 });
+
+test('FBD empty networks say so: a routine with nothing drawn, and a lone empty network', async () => {
+	await withPage(async (b) => {
+		const note = (id) => b.eval(`document.querySelector('${band(id)} .empty-note')?.textContent ?? null`);
+		// Nothing drawn at all: every band says the routine is empty.
+		await deliver(b, { type: 'model', model: { name: 'Main', nodes: [], edges: [], vars: [], networks: [{ number: 1 }, { number: 2 }] }, title: 'main.fbd' });
+		await sleep(300);
+		assert.equal(await note('n:1'), 'This routine is empty');
+		// Network 1 empty, network 2 drawn: only network 1 says so.
+		const coil = { id: 'c:B', kind: 'coil', label: 'B', layer: 2, line: 5, net: 2, exec: 1 };
+		const inp = { id: 'v:A', kind: 'input', label: 'A', layer: 1, line: 5, net: 2 };
+		const edge = { from: 'v:A', to: 'c:B', arg: { line: 5, col: 8, endLine: 5, endCol: 9, text: 'A' } };
+		await deliver(b, { type: 'model', model: { name: 'Main', nodes: [coil, inp], edges: [edge], vars: [], networks: [{ number: 1 }, { number: 2 }] }, title: 'main.fbd' });
+		await sleep(300);
+		assert.equal(await note('n:1'), 'This network is empty');
+		assert.equal(await note('n:2'), null);
+	});
+});
+
+// A network that HAS content nautilus could not draw is not empty. Both
+// models are the real output for an L5X FBD sheet holding an element with no
+// nautilus form (`<Gizmo/>`): `naut logix graph` (the L5X view) draws it as a
+// block; `naut fbd graph` of the imported .fbd carries it as the
+// "// not imported (…)" comment.
+test('FBD empty text: a sheet with content that was not imported never says empty', async () => {
+	const L5X_VIEW = {"name":"Weird","nodes":[{"id":"s1.3","kind":"block","label":"Gizmo","layer":1,"net":1}],"edges":[],"networks":[{"number":1,"title":"Sheet 1"}],"scope":"Program:MainProgram"};
+	const IMPORTED = {"name":"MainProgram_Weird","nodes":[{"id":"cm:0","kind":"comment","label":"not imported (element Gizmo has no nautilus form)","layer":0,"line":7,"net":1}],"edges":[],"networks":[{"number":1,"line":6}],"vars":[]};
+	await withPage(async (b) => {
+		const note = () => b.eval(`document.querySelector('${band('n:1')} .empty-note')?.textContent ?? null`);
+		for (const model of [L5X_VIEW, IMPORTED]) {
+			await deliver(b, { type: 'model', model, title: 'main.fbd' });
+			await sleep(300);
+			assert.equal(await note(), null);
+			assert.equal(await b.eval(`!!document.querySelector('${band('n:1')}')`), true);
+		}
+	});
+});

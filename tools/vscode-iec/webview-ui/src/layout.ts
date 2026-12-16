@@ -416,3 +416,10 @@ export function storedLayout(
     return { ...e, y: e.y - top };
   });
 }
+
+/** The numbers of the networks that hold nothing (no element, comment or
+ * ghost): the band shows a line saying so instead of a bare frame. */
+export function emptyNetworks(frames: { number: number }[], placed: { net?: number }[]): Set<number> {
+  const used = new Set(placed.map((n) => n.net ?? 1));
+  return new Set(frames.filter((f) => !used.has(f.number)).map((f) => f.number));
+}

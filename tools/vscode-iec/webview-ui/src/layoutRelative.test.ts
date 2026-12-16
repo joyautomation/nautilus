@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layout, storedLayout, type FbdModel } from './layout.ts';
+import { emptyNetworks, layout, storedLayout, type FbdModel } from './layout.ts';
 import { mergeDiff } from './diff.ts';
 
 // A relative layout (`(* @layout relative`): each network keeps its own
@@ -65,4 +65,11 @@ test('a plain layout is the whole diagram\'s: positions pass through', () => {
 test('diff mode keeps the relative layout', () => {
 	const m = model(true);
 	assert.equal(mergeDiff(m, m).layoutRelative, true);
+});
+
+test('emptyNetworks: names the networks that hold nothing', () => {
+	const frames = [{ number: 1 }, { number: 2 }, { number: 3 }];
+	assert.deepEqual([...emptyNetworks(frames, [{ net: 2 }, { net: 3 }])], [1]);
+	assert.deepEqual([...emptyNetworks(frames, [{}])], [2, 3]); // no net = network 1
+	assert.deepEqual([...emptyNetworks(frames, [])], [1, 2, 3]);
 });

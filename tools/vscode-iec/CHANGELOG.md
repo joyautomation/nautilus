@@ -7,6 +7,9 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- An FBD routine with nothing drawn says "This routine is empty" in its band, and
+  an empty network beside drawn ones says "This network is empty", instead of a
+  bare frame.
 - An FBD routine whose first networks are empty opens framed on the first network
   that has content, not on the empty band at the top.
 
