@@ -311,8 +311,12 @@ logix-st-comments, logix-diff-st-parens). Before its tag:
     names the reason; import the project again, or run
     `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` per
     routine (it drops the old entries of ST routines and keeps the rest of
-    the file). A project with no `.st` file keeps its base. Until then a
-    routine that differs is refused, never sent.
+    the file; the ladder entries are refused until one accept). That accept
+    takes the project's present text of the routine as unchanged, so a
+    routine nobody edited is left alone and a Studio edit stays; a project
+    edit made before the upgrade is not seen and needs `--overwrite`. A
+    project with no `.st` file keeps its base. Until then a routine that
+    differs is refused, never sent.
   - **The text of an ST routine is checked before it is written.** A
     statement whose own text does not read as the tree's tokens (a nested
     comment is one comment now, with its inner delimiters broken up) goes

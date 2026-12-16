@@ -1,6 +1,9 @@
 package writer
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // The check on the finished text (logix-st-comments, ruling A).
 //
@@ -10,8 +13,8 @@ import "strings"
 // more, by a small lexer that shares no code with it and follows Logix's
 // rules, not nautilus's: block comments do not nest, `//` runs to the end of
 // the line, a character Logix's ST has no use for is a failure (nautilus's
-// own lexer skips it), `&` is AND, and a word nautilus has and Logix has not
-// (REGION) is a failure. The tokens it reads must be the tokens of the
+// own lexer skips it), `&` is AND, and a REGION line adds tokens the tree
+// does not have, so it fails on its tokens. The tokens it reads must be the tokens of the
 // tree's own rendering of the same routine, apart from the parentheses
 // (which the operator table in stsource.go decides on, and which change no
 // token). Text that differs is never sent.
@@ -21,6 +24,16 @@ import "strings"
 // when text holds anything Logix's ST has no token for.
 func stCheckTokens(text string) (toks []string, ok bool) {
 	i, n := 0, len(text)
+	// The L5X is XML 1.0: a byte it cannot hold, in a comment as anywhere,
+	// makes the file unreadable.
+	if !utf8.ValidString(text) {
+		return nil, false
+	}
+	for _, r := range text {
+		if !(r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD && r != 0xFFFE || r >= 0x10000) {
+			return nil, false
+		}
+	}
 	isAlpha := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
 	for i < n {
@@ -86,9 +99,6 @@ func stCheckTokens(text string) (toks []string, ok bool) {
 				}
 			}
 			word := strings.ToLower(text[i:j])
-			if word == "region" || word == "end_region" {
-				return nil, false // nautilus's, not Logix's
-			}
 			toks = append(toks, word)
 			i = j
 		default:

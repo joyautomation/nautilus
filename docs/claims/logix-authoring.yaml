@@ -1847,12 +1847,14 @@ claims:
       An ST routine is written as its own text (comments, layout,
       parentheses) where its tokens are the tree's; before it goes into the
       file the text is read again by a reader that follows Logix's rules
-      (block comments do not nest, an unknown character or REGION fails),
+      (block comments do not nest, an unknown character, a byte XML cannot
+      hold or a REGION line fails),
       and a statement or routine whose tokens differ from the tree's goes
       from the tree instead, with a silenceable logix/st-source warning
       when its comments are lost. A nested block comment is sent as one
       comment with its inner delimiters broken up. A base from before this
-      is read by naut logix base --accept, which keeps its other entries.
+      is read by naut logix base --accept, which keeps its other entries and
+      leaves an untouched routine alone.
     source: "#structured-text-goes-as-you-wrote-it"
     tests:
       - go ./logix/writer TestSTCheckTokens
@@ -1862,6 +1864,11 @@ claims:
       - go ./logix/writer TestUntouchedSTRoutineGoesBackByteForByte
       - go ./logix/deploy TestOlderWriterBaseIsNoBaseAndSaysWhy
       - go ./cmd/naut TestLogixBaseAcceptReadsAnOlderWritersBase
+      - go ./cmd/naut TestLogixBaseAcceptOfAnOlderBaseLeavesAnUntouchedRoutineAlone
+      - go ./logix/writer TestSTCommentsAroundARegionAreAllSent
+      - go ./logix/writer TestSTLastFallbackWarnsAndCanBeSilenced
+      - go ./logix/writer TestSTUnwritableByteInAComment
+      - go ./logix/writer TestSTCommentPlacementTable
     partial: true
     note: >-
       Offline. That Logix reads a nested block comment as the first

@@ -590,6 +590,40 @@ func TestLogixBaseAcceptReadsAnOlderWritersBase(t *testing.T) {
 	}
 }
 
+// After the one accept an older base asks for, a routine nobody edited is
+// left alone: the project's present text is taken as unchanged, so the
+// next write does not send "a change" nobody made, and a Studio edit stays.
+func TestLogixBaseAcceptOfAnOlderBaseLeavesAnUntouchedRoutineAlone(t *testing.T) {
+	up := splitUpload(t)
+	theirs := controllerEdit(t, up, "3000") // Studio changes Calc
+	for name, c := range map[string]struct{ accepted, then string }{
+		"project equals the controller at the accept": {up, theirs},
+		"studio edit made before the accept":          {theirs, theirs},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proj := importOf(t, up)
+			path := filepath.Join(proj, deploy.BaseName)
+			editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+			ladder := regexp.MustCompile(`"Line/Ladder": \{[^}]*\}`)
+			raw, _ := os.ReadFile(path)
+			ladderBefore := ladder.FindString(string(raw))
+			out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", c.accepted, "--project", proj)
+			if code != 0 || !strings.Contains(out, "taken as unchanged") || !strings.Contains(out, "--overwrite Line/Calc") {
+				t.Fatalf("exit %d, want what the accept does said:\n%s%s", code, out, stderr)
+			}
+			raw, _ = os.ReadFile(path)
+			if got := ladder.FindString(string(raw)); got == "" || got != ladderBefore {
+				t.Errorf("the ladder entry changed: %q, was %q", got, ladderBefore)
+			}
+			want, _ := os.ReadFile(c.then)
+			doc, stderr, code := ontoRun(t, proj, c.then)
+			if code != 0 || !bytes.Equal(doc, want) || strings.Contains(stderr, "routines to replace") {
+				t.Errorf("exit %d: the controller's routine should stay, nothing sent:\n%s", code, stderr)
+			}
+		})
+	}
+}
+
 // A routine gone from the controller is the controller's change, not a new
 // routine of the project's; one only the controller has is kept.
 func TestLogixWriteOntoOneSidedRoutines(t *testing.T) {

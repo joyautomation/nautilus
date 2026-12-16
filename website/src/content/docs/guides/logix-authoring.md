@@ -291,7 +291,7 @@ program but not as nautilus runs it:
 | `logix/downloads-no-serial` | `downloads: allowed` with no `target.logix.serial`: any controller with the right name at that path takes the download (`naut check`) |
 | `logix/definitions-refused` | a write or download of the whole project would be refused, because a [definition no program uses](#definitions-no-program-uses) cannot go back as the controller had it (`naut check`) |
 | `logix/alias-shared-input` | two tags alias one rack input point: Logix allows it, and the program reads one signal under two names (`naut check --target logix`, `naut logix write`, deploy) |
-| `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a comment that would switch code off, a character Logix has no token for, a REGION): the routine goes from the tree, without its comments and layout |
+| `logix/st-source` | the text of an ST routine, read again as Logix reads it, did not hold the tokens the tree renders to (a member written with spaces round the dot, as in `s . Name`, that the program tag rename would change): the routine goes from the tree, without its comments and layout |
 | `logix/string-unmeasured` | a string instruction's edge behaviour (text that is not a number, a result longer than the destination) is not measured on a controller ([Strings](#strings)) |
 | `logix/verbatim-rung` | a rung kept as Logix text (`@logix verbatim`, from an import that could not carry it) is written back unchanged, and nautilus does not run or simulate it |
 
@@ -933,8 +933,8 @@ gap after the declarations, so a routine compares as the same without them.
 Before a routine goes into the file, the text is read once more, by a reader
 that follows Logix's rules, not nautilus's: block comments do not nest, `//`
 runs to the end of the line, `&` is AND, and a character Logix has no token
-for (nautilus skips it) or a nautilus word Logix lacks (`REGION`) fails. Its
-tokens must be the tokens of the tree's own text, apart from parentheses. A
+for (nautilus skips it), a byte an XML file cannot hold, or a `REGION` line
+fails. Its tokens must be the tokens of the tree's own text, apart from parentheses. A
 statement that fails goes from the tree with its comments before it; a routine
 that still fails goes from the tree without comments, and the warning
 `logix/st-source` names it. Switch that warning off with `@allow` (with a
@@ -979,9 +979,13 @@ call each ST routine changed in the project. It is read as no base instead, and
 the message says why: import again, or record each routine with
 `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>`, which keeps
 the file's other entries, its settings and its lists, and drops only the old
-entries of ST routines. (Deleting the file by hand loses those too.) A project
-with no ST file keeps its base as it is. Until then a routine that differs is
-refused, never sent.
+entries of ST routines. (Deleting the file by hand loses those too.) The
+accept takes the project's present text of that routine as unchanged: a routine
+nobody edited is then left alone, and an edit made in Studio stays. A project
+edit made before the upgrade is not seen; send it with `--overwrite`. One
+accept also brings back the entries of the ladder routines, which are refused
+until then. A project with no ST file keeps its base as it is. Until then a
+routine that differs is refused, never sent.
 
 A comment or a description counts as a change, so a routine that got one in
 Studio after the import is not overwritten unseen. A block setting follows the

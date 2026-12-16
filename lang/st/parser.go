@@ -688,7 +688,9 @@ func (p *Parser) parseStructType() (TypeExpr, error) {
 func (p *Parser) parseStatement() (Statement, error) {
 	first := p.pos
 	stmt, err := p.parseStatementBody()
-	if err == nil && stmt != nil && first < p.pos && p.pos <= len(p.tokens) {
+	if _, isRegion := stmt.(*regionBlock); err == nil && stmt != nil && !isRegion && first < p.pos && p.pos <= len(p.tokens) {
+		// A REGION leaves no statement behind (appendStmt splices its
+		// statements in), so it has no span either.
 		if p.spans == nil {
 			p.spans = map[Statement]Span{}
 		}

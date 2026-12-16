@@ -234,6 +234,16 @@ func (s *stSource) place() {
 			}
 		}
 		next := tokAfter(c.end)
+		// REGION and END_REGION lines are not statements: a comment in
+		// front of them is in front of what comes after them.
+		for next != nil && starts[next.Off] == nil && s.regionLine(next) {
+			i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Line > next.Line })
+			if i >= len(s.toks) {
+				next = nil
+				break
+			}
+			next = &s.toks[i]
+		}
 		switch {
 		case prev != nil && c.line == c.endLine && lineOf(prevEnd-1) == c.line && !hasSameLine(s.sameLine, prev):
 			s.sameLine[prev] = c
@@ -250,6 +260,17 @@ func (s *stSource) place() {
 			s.tail = append(s.tail, c)
 		}
 	}
+}
+
+// regionLine says whether t is on a line that starts with REGION or
+// END_REGION.
+func (s *stSource) regionLine(t *st.Token) bool {
+	i := sort.Search(len(s.toks), func(i int) bool { return s.toks[i].Line >= t.Line })
+	if i >= len(s.toks) || s.toks[i].Line != t.Line || s.toks[i].Type != st.TokenIdent {
+		return false
+	}
+	w := s.toks[i].Literal
+	return strings.EqualFold(w, "REGION") || strings.EqualFold(w, "END_REGION")
 }
 
 func hasSameLine(m map[st.Statement]srcComment, k st.Statement) bool { _, ok := m[k]; return ok }
@@ -280,25 +301,19 @@ func isImportNote(body string) bool {
 	return false
 }
 
-// defang is a block comment as Logix reads it: Logix ends a comment at the
-// first closing delimiter and does not nest, so the delimiters inside are
-// broken up and the comment stays one comment, `(* n ( * m * ) k *)`.
+// defang is a block comment as Logix reads it: Logix ends a (* *) comment at
+// the first closing delimiter and does not nest, so a (* or *) inside one
+// is broken up and the comment stays one comment, `(* n ( * m * ) k *)`.
+// Nothing else is touched: /* and */ inside a (* *) comment, or the other
+// way round, mean nothing to either reader.
 func defang(text string) string {
-	var open, shut string
-	switch {
-	case strings.HasPrefix(text, "(*") && strings.HasSuffix(text, "*)") && len(text) >= 4:
-		open, shut = "(*", "*)"
-	case strings.HasPrefix(text, "/*") && strings.HasSuffix(text, "*/") && len(text) >= 4:
-		open, shut = "/*", "*/"
-	default:
+	if !(strings.HasPrefix(text, "(*") && strings.HasSuffix(text, "*)") && len(text) >= 4) {
 		return text
 	}
 	inner := text[2 : len(text)-2]
 	inner = strings.ReplaceAll(inner, "(*", "( *")
 	inner = strings.ReplaceAll(inner, "*)", "* )")
-	inner = strings.ReplaceAll(inner, "/*", "/ *")
-	inner = strings.ReplaceAll(inner, "*/", "* /")
-	return open + inner + shut
+	return "(*" + inner + "*)"
 }
 
 // sendable is the comment as the controller gets it, "" when it stays home.

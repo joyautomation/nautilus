@@ -65,6 +65,10 @@ type SentRoutine struct {
 // "Program.Tag.PRE".
 type Base struct {
 	Routines map[string]BaseRoutine
+	// older holds the routines ReadOlderBase left out: an Accept of one of
+	// them has no project fingerprint to keep, and takes the project's
+	// present one (the routine nobody has edited since stays untouched).
+	older    map[string]bool
 	Settings map[string]string
 	// SentSettings is the value of each setting the last write sent
 	// (SentRoutine).
@@ -146,7 +150,7 @@ func ReadBase(dir string) (*Base, error) {
 		f.Format = baseFormat
 	}
 	if f.Format == olderWriterFormat {
-		return nil, &BaseUnreadableError{Path: path, OlderWriter: true, Why: fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints of those routines in it are of the old text, so it cannot say who changed one since. Run `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` for each (it keeps this file's other entries, and drops only the old ones of structured text routines), or import the project again, which replaces the file (deleting it by hand also drops the recorded settings and the lists of the controller's routines and tags); until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
+		return nil, &BaseUnreadableError{Path: path, OlderWriter: true, Why: fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints of those routines in it are of the old text, so it cannot say who changed one since. Run `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` for each (it keeps this file's other entries, and drops only the old ones of structured text routines; one accept brings back the entries of the ladder routines too, which are refused until then), or import the project again, which replaces the file (deleting it by hand also drops the recorded settings and the lists of the controller's routines and tags); until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
 	}
 	if f.Format != baseFormat {
 		return nil, &BaseUnreadableError{Path: path, Why: fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
@@ -175,6 +179,10 @@ func ReadOlderBase(dir string, isST func(key string) bool) (b *Base, dropped int
 	for k := range b.Routines {
 		if isST(k) {
 			delete(b.Routines, k)
+			if b.older == nil {
+				b.older = map[string]bool{}
+			}
+			b.older[strings.ToLower(k)] = true
 			dropped++
 		}
 	}
@@ -524,6 +532,7 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 	if !known {
 		key = s.Name
 	}
+	fromOlder := b.older[strings.ToLower(key)] && old.Project == ""
 	b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: old.Project}
 	if b.Had != nil && !hasName(b.Had.Routines, key) {
 		b.Had.Routines = append(b.Had.Routines, key)
@@ -538,6 +547,15 @@ func (b *Base) Accept(name string, upload []byte, pieces []diff.Piece, opts diff
 	ours, ok := pr[fold]
 	if !ok {
 		return append(out, "the project holds no such routine, or it does not render: nothing to compare it with"), nil
+	}
+	if fromOlder {
+		// The older naut's entry is gone, and so is its fingerprint of the
+		// project's routine. Without one the routine would count as changed
+		// in the project and the next write would replace what nobody
+		// edited: the project's present text is taken as it was.
+		old.Project = ours.Sum
+		b.Routines[key] = BaseRoutine{Controller: s.Sum, Project: ours.Sum}
+		out = append(out, "the older naut's record of the project's routine is gone: the project's present text is taken as unchanged, so a write leaves the routine alone unless it is named (--overwrite "+key+"); a project edit made before the upgrade is not seen, and needs --overwrite")
 	}
 	opts.IgnoreValues = true
 	rep, err := diff.CompareRenders(upload, pieces, opts)
