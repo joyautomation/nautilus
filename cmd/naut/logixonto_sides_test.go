@@ -533,6 +533,33 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 	})
 }
 
+// An Add-On Instruction instance a ladder routine calls stays the program's:
+// an untouched project has nothing to add, and the edited routine calls the
+// instance it called.
+func TestLogixWriteOntoKeepsAnAOIInstance(t *testing.T) {
+	up := splitAOIUpload(t)
+	proj := importOf(t, up)
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 || string(doc) != readText(t, up) {
+		t.Errorf("exit %d, want the upload back:\n%s", code, stderr)
+	}
+	editProject(t, proj, "Line_Manual.ld", "Beat.Q", "/Beat.Q")
+	doc, stderr, code = ontoRun(t, proj, up)
+	want := strings.Replace(readText(t, up), "XIC(Beat.Q)", "XIO(Beat.Q)", 1)
+	if code != 0 || string(doc) != want {
+		t.Errorf("exit %d, want the one contact changed:\n%s\n%s", code, stderr, doc)
+	}
+
+	// A new instance of the same block is a new tag like any other.
+	more := importOf(t, up)
+	editFile(t, filepath.Join(more, "Line_Manual.ld"), func(s string) string {
+		return strings.Replace(strings.Replace(s, "Beat  : Pulse;", "Line_Other : Pulse;\n    Beat  : Pulse;", 1), " Beat:Pulse(", " Line_Other:Pulse(Go := Run) Beat:Pulse(", 1)
+	})
+	if _, stderr, code := ontoRun(t, more, up); code != 0 || !strings.Contains(stderr, "tags to add:\n  Line.Line_Other\n") {
+		t.Errorf("exit %d:\n%s", code, stderr)
+	}
+}
+
 // Where the result goes: never over the upload, whatever it is called, nor
 // over a file that is no export; and a run that fails leaves what is there.
 func TestLogixWriteOntoTheOutputFile(t *testing.T) {

@@ -2373,11 +2373,15 @@ func (rt *routine) aoiCall(in *l5x.Instr) (text, powerOut string, powerBound boo
 	if !strings.EqualFold(f.dtype, a.Name) {
 		return "", "", false, refuse("AOI", "%s is a %s, not a %s", inst, f.dtype, a.Name)
 	}
+	own := rt.im.promotedLocal(f)
+	if own {
+		f.name = l5x.Ident(f.tag.Name) // the file's own instance, as declareFound has it
+	}
 	d := decl{Name: f.name, Type: l5x.Ident(a.Name), Section: "VAR", Comment: firstLine(descOf(f))}
-	if f.ext && f.tag != nil {
+	if f.ext && f.tag != nil && !own {
 		rt.im.aoiDeclared[strings.ToLower(f.tag.Name)] = true
 	}
-	if f.ext && rt.sc.ctrl != nil {
+	if f.ext && rt.sc.ctrl != nil && !own {
 		// A controller-scoped instance a call declares is the program's
 		// in nautilus and written back at controller scope, as
 		// declareFound does (#371): one declaration, no tag-file entry.
