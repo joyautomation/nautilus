@@ -3,6 +3,7 @@ package vcs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/nautilus/internal/project"
 )
@@ -157,6 +159,8 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 		plant func(p *planted)
 		plain []string // the git command that runs the marker
 		fails bool     // the history cannot be read without it
+		says  string   // what the error then names
+		since [2]int   // the first git that runs it at all
 	}{
 		"file system monitor": {
 			plant: func(p *planted) { p.git("config", "core.fsmonitor", p.mark) },
@@ -192,6 +196,16 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 				p.stale(filepath.Join(p.proj, "program.st"))
 			},
 			plain: []string{"status", "--porcelain"},
+		},
+		// The control has the hooks directory off: that does not stop these.
+		"configured hook": {
+			plant: func(p *planted) {
+				p.git("config", "hook.My.Hook.command", p.mark)
+				p.git("config", "hook.My.Hook.event", "post-index-change")
+				p.stale(filepath.Join(p.proj, "program.st"))
+			},
+			plain: []string{"-c", "core.hooksPath=/dev/null", "status", "--porcelain"},
+			since: configuredHooks,
 		},
 		"clean filter": {
 			plant: func(p *planted) {
@@ -267,6 +281,18 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			plain: []string{"show", "HEAD"},
 			fails: true,
 		},
+		// The address names the host and uploadpack the command: the user's
+		// own ssh would run it there.
+		"upload command over ssh": {
+			plant: func(p *planted) {
+				p.partial("ssh://host.invalid/x")
+				p.git("config", "remote.origin.uploadpack", "planted-command")
+				p.t.Setenv("GIT_SSH", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+			says:  `"remote.origin.uploadpack"`,
+		},
 		"ssh command of a partial clone": {
 			plant: func(p *planted) {
 				p.partial("ssh://host.invalid/x")
@@ -274,6 +300,7 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			},
 			plain: []string{"show", "HEAD"},
 			fails: true,
+			says:  `"core.sshcommand"`,
 		},
 		"credential helper": {
 			plant: func(p *planted) {
@@ -300,6 +327,7 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			},
 			plain: []string{"show", "HEAD"},
 			fails: true,
+			says:  `"credential.helper"`, // not the address: it can hold a password
 		},
 		"password command": {
 			plant: func(p *planted) {
@@ -345,6 +373,9 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			p := plant(t)
+			if v := gitVersion(t); v[0] < c.since[0] || v[0] == c.since[0] && v[1] < c.since[1] {
+				t.Skipf("git %v does not know this; it came with %v", v, c.since)
+			}
 			c.plant(p)
 			p.ran()
 			_ = exec.Command("git", append([]string{"-C", p.proj}, c.plain...)...).Run()
@@ -366,6 +397,8 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			if c.fails {
 				if err == nil {
 					t.Error("a history with a missing object was captured whole")
+				} else if !strings.Contains(err.Error(), c.says) {
+					t.Errorf("error %q does not name %s", err, c.says)
 				}
 				return
 			}
@@ -382,6 +415,21 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			}
 		})
 	}
+}
+
+// configuredHooks is the first git that takes hooks from its configuration.
+var configuredHooks = [2]int{2, 54}
+
+func gitVersion(t *testing.T) (v [2]int) {
+	t.Helper()
+	out, err := exec.Command("git", "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Sscanf(string(out), "git version %d.%d", &v[0], &v[1]); err != nil {
+		t.Fatalf("%q: %v", out, err)
+	}
+	return v
 }
 
 func fileExists(f string) bool { _, err := os.Stat(f); return err == nil }
@@ -418,6 +466,120 @@ func TestOpenRefusesAFilterItCannotSwitchOff(t *testing.T) {
 	}
 	if got := p.ran(); got != "" {
 		t.Errorf("ran the planted command:\n%s", got)
+	}
+}
+
+func TestOpenRefusesAHookItCannotSwitchOff(t *testing.T) {
+	p := plant(t)
+	p.git("config", "hook.a=b.command", p.mark)
+	if _, err := Open(p.proj, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), `hook named "a=b"`) {
+		t.Errorf("error %v", err)
+	}
+}
+
+// What overrides makes of a configuration, whatever the git here knows.
+func TestOverrides(t *testing.T) {
+	// scope, key[, value]
+	open := func(settings ...[]string) *Git {
+		t.Helper()
+		var list strings.Builder
+		for _, s := range settings {
+			list.WriteString(s[0] + "\x00" + strings.Join(s[1:], "\n") + "\x00")
+		}
+		g := &Git{dir: ".", off: map[string]bool{}}
+		if err := g.overrides(list.String()); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	// has reports whether git gets -c option for the subcommand.
+	has := func(g *Git, sub, option string) bool {
+		a := g.Command(context.Background(), sub).Args
+		for i := 1; i < len(a); i++ {
+			if a[i-1] == "-c" && a[i] == option {
+				return true
+			}
+		}
+		return false
+	}
+
+	g := open(
+		[]string{"local", "hook.Lint.command", "x"},
+		[]string{"worktree", "hook.a.b.event", "pre-commit"},
+		[]string{"local", "hook..enabled", "true"},
+		[]string{"local", "hook.jobs", "2"},
+		[]string{"global", "hook.mine.command", "x"},
+	)
+	for _, sub := range []string{"status", "log", "add", "reset"} {
+		for _, o := range []string{"hook.Lint.enabled=false", "hook.a.b.enabled=false", "hook..enabled=false", "core.hooksPath=/dev/null"} {
+			if !has(g, sub, o) {
+				t.Errorf("git %s does not get %s", sub, o)
+			}
+		}
+		if has(g, sub, "hook.mine.enabled=false") {
+			t.Errorf("git %s switches the user's own hook off", sub)
+		}
+	}
+	for _, a := range g.Command(context.Background(), "commit").Args {
+		if strings.HasPrefix(a, "hook.") || strings.HasPrefix(a, "core.hooksPath") {
+			t.Errorf("the commit gets %s: the repository's commit hooks run there", a)
+		}
+	}
+
+	// Only the scopes known to be the user's are.
+	for scope, mine := range map[string]bool{"system": true, "global": true, "command": true, "local": false, "worktree": false, "new": false} {
+		g := open([]string{scope, "filter.x.clean", "x"})
+		if g.off["x"] == mine {
+			t.Errorf("a filter of scope %q: off is %v", scope, g.off["x"])
+		}
+	}
+
+	// The user's value comes back as it was; a key without one means true.
+	for _, u := range []struct{ user, want []string }{
+		{[]string{"global", "filter.u.required"}, []string{"filter.u.required"}},
+		{[]string{"global", "filter.u.required", ""}, []string{"filter.u.required="}},
+		{[]string{"global", "filter.u.required", "true"}, []string{"filter.u.required=true"}},
+		{[]string{"global", "filter.u.other"}, []string{"filter.u.required=false"}},
+	} {
+		g := open([]string{"global", "filter.u.clean", "x"}, u.user, []string{"local", "filter.u.required", "no"})
+		for _, sub := range []string{"status", "commit"} {
+			if !has(g, sub, u.want[0]) {
+				t.Errorf("git %s with the user's %q: no %q in %q", sub, u.user, u.want[0], g.Command(context.Background(), sub).Args)
+			}
+		}
+	}
+}
+
+// A configuration that cannot be read is not "no repository": the error says
+// what failed, and one that never ends is given up on.
+func TestUnreadableConfigurationIsAnError(t *testing.T) {
+	p := plant(t)
+	config := filepath.Join(p.proj, ".git", "config")
+	was, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, p.proj, ".git/config", string(was)+"[broken\n")
+	if h, err := Capture(p.proj, 0); err == nil || !strings.Contains(err.Error(), "bad config line") {
+		t.Errorf("a broken configuration: %+v, %v", h, err)
+	}
+
+	write(t, p.proj, ".git/config", string(was)+"[include]\n\tpath = endless\n")
+	if out, err := exec.Command("mkfifo", filepath.Join(p.proj, ".git", "endless")).CombinedOutput(); err != nil {
+		t.Skipf("mkfifo: %v %s", err, out)
+	}
+	defer func(d time.Duration) { configTimeout = d }(configTimeout)
+	configTimeout = 200 * time.Millisecond
+	if h, err := Capture(p.proj, 0); err == nil || !strings.Contains(err.Error(), "took more than 200ms") {
+		t.Errorf("a configuration that never ends: %+v, %v", h, err)
+	}
+
+	if h, err := Capture(filepath.Join(p.proj, "nowhere"), 0); h != nil || err != nil {
+		t.Errorf("a directory that is not there: %+v, %v", h, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if h, err := Capture(p.proj, 0); h != nil || err != nil {
+		t.Errorf("without git: %+v, %v", h, err)
 	}
 }
 
@@ -520,8 +682,10 @@ func TestUnknownSubcommandIsRefused(t *testing.T) {
 	}
 }
 
-// Nothing that ships starts git anywhere but in this package. tools/ is the
-// maintainers' own and runs on this repository.
+// No Go file outside tools/ names git as the program to start, but for this
+// package's. It sees a literal "git" only; cmd/naut's check-reach.txt lists
+// every file that starts any process. The VS Code extension (tools/vscode-iec)
+// is not Go and is not covered here.
 func TestGitRunsOnlyHere(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := 0
@@ -612,6 +776,8 @@ func TestPartialCloneFetches(t *testing.T) {
 	p.in(full, "config", "uploadpack.allowAnySHA1InWant", "true")
 	if h, err := Capture(p.proj, 0); err == nil {
 		t.Errorf("fetched from a local path: %d commits", len(h.Commits))
+	} else if !strings.Contains(err.Error(), "from a local path") {
+		t.Errorf("error %q does not say why", err)
 	}
 
 	p.in(p.proj, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "protocol.ext.allow", "always")
@@ -653,6 +819,45 @@ func TestOnlyACommitRunsHooks(t *testing.T) {
 	write(t, p.proj, "program.st", "PROGRAM P\nVAR y : INT; END_VAR\nEND_PROGRAM\n")
 	if got := run("commit", "-q", "-m", "three", "--only", "--", "program.st"); got == "" {
 		t.Error("the commit ran no hook")
+	}
+}
+
+// The same for hooks the configuration defines, which the hooks directory
+// being off does not stop.
+func TestOnlyACommitRunsConfiguredHooks(t *testing.T) {
+	p := plant(t)
+	if v := gitVersion(t); v[0] < configuredHooks[0] || v[0] == configuredHooks[0] && v[1] < configuredHooks[1] {
+		t.Skipf("git %v has no hooks in its configuration", v)
+	}
+	p.git("config", "hook.x.command", p.mark)
+	p.git("config", "hook.x.event", "post-index-change")
+	p.git("config", "--add", "hook.x.event", "pre-commit")
+	write(t, p.proj, "new.st", "n\n")
+	p.ran()
+	p.git("-c", "core.hooksPath=/dev/null", "add", "--", "new.st")
+	if p.ran() == "" {
+		t.Fatal("plain git add did not run the hook: the test proves nothing")
+	}
+	p.git("reset", "-q", "--", "new.st")
+	p.ran()
+	g, err := Open(p.proj, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "--", "new.st"}, {"reset", "-q", "--", "new.st"}} {
+		if _, err := g.Output(args...); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.ran(); got != "" {
+			t.Errorf("git %v ran a hook:\n%s", args, got)
+		}
+	}
+	write(t, p.proj, "program.st", "PROGRAM P\nVAR y : INT; END_VAR\nEND_PROGRAM\n")
+	if _, err := g.Output("commit", "-q", "-m", "three", "--only", "--", "program.st"); err != nil {
+		t.Fatal(err)
+	}
+	if p.ran() == "" {
+		t.Error("the commit ran none of the configured hooks")
 	}
 }
 

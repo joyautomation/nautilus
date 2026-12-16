@@ -275,3 +275,53 @@ func TestOtherGitCallsRunNothingTheRepositoryNames(t *testing.T) {
 		t.Error("a call no longer answers")
 	}
 }
+
+// A repository whose git configuration cannot be read is not taken for a
+// directory without one: each place that goes on without git says why.
+func TestUnreadableGitConfigurationIsSaid(t *testing.T) {
+	dir, _, _ := markedRepo(t)
+	config := filepath.Join(dir, ".git", "config")
+	raw, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(config, append(raw, "[broken\n"...), 0o644)
+	for name, call := range map[string]func(){
+		"worktree check": func() { inGitWorktree(dir) },
+		"build history":  func() { captureHistory(dir) },
+		"live history":   func() { loadHistory(os.DirFS(dir), dir)() },
+	} {
+		said, _ := captureStderr(t, func() int { call(); return 0 })
+		if !strings.Contains(said, "bad config line") {
+			t.Errorf("%s said %q", name, said)
+		}
+	}
+	// Where there is nothing to read there is nothing to say.
+	if said, _ := captureStderr(t, func() int { inGitWorktree(filepath.Join(dir, "nowhere")); return 0 }); said != "" {
+		t.Errorf("no such directory: said %q", said)
+	}
+}
+
+// Saving needs an object that a partial clone lacks, and the repository's own
+// transport is off: git only says the transport is not allowed.
+func TestConfigCommitSaysWhyNothingWasFetched(t *testing.T) {
+	dir, mark, ran := markedRepo(t)
+	tree := gitIn(t, dir, "rev-parse", "HEAD^{tree}")
+	for _, kv := range [][2]string{
+		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"}, {"remote.origin.url", "ssh://host.invalid/x"},
+		{"core.sshCommand", mark},
+	} {
+		gitIn(t, dir, "config", kv[0], kv[1])
+	}
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	_, err := saveChange(t, dir)
+	if err == nil || !strings.Contains(err.Error(), `"core.sshcommand"`) {
+		t.Errorf("error %v does not name the setting", err)
+	}
+	if got := ran(); got != "" {
+		t.Errorf("ran the repository's transport:\n%s", got)
+	}
+}

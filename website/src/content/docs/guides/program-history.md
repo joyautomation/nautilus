@@ -60,8 +60,9 @@ A repository's own git configuration can name commands for git to run. Naut
 runs git with those off, so reading the history of a project somebody sent
 you runs nothing that came with it:
 
-- No file system monitor, hook, text converter or signature check runs. A
-  diff shows the stored text.
+- No file system monitor, text converter or signature check runs, and none of
+  the repository's hooks, in its hooks directory or its configuration. A diff
+  shows the stored text.
 - A content filter (`filter.<name>.clean` or `.process`) that only the
   repository defines does not run, so a file that goes through it can read
   as changed. One in your own global git configuration does run, Git LFS as
@@ -69,12 +70,16 @@ you runs nothing that came with it:
   extensions.
 - In a partial clone, a missing object is fetched as usual, unless the
   repository names its own transport command (`core.sshCommand`, a
-  credential helper, `protocol.*`) or the remote is a local path. Then there is no history, and naut says why.
+  credential helper, `remote.<name>.uploadpack`, `protocol.*`) or the remote
+  is a local path. Then there is no history, and naut says why.
+- If the git configuration cannot be read, there is no history either, and
+  naut says what failed.
 
 Your global and system git configuration applies as always: your identity,
 `safe.directory`, your signing program. Naut needs git 2.26 or newer.
 [Saving a change as a commit](/guides/http-api/#saving-a-change) follows the
-same rules, but there the repository's commit hooks do run.
+same rules, but there the repository's commit hooks do run, and its transport
+commands stay on for them.
 
 ## Activating a revision
 

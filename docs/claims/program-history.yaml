@@ -187,6 +187,7 @@ claims:
     tests:
       - go ./internal/vcs TestHistoryRunsNothingTheRepositoryNames
       - go ./internal/vcs TestHistoryOfABareLayoutRunsNothing
+      - go ./internal/vcs TestOverrides
       - go ./internal/vcs TestLFSExtensionsTurnTheFilterOff
       - go ./internal/vcs TestPartialCloneFetches
       - go ./internal/vcs TestGitRunsOnlyHere

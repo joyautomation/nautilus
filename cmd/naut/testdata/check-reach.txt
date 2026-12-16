@@ -10,18 +10,14 @@
 # Reasons: render = the browser, only with render on; run, deploy, commit,
 # migrate, new, report = that naut command's own code; tool = a program under
 # tools/, not part of naut; test = a test helper package.
-process cmd/naut/configcommit.go commit
 process cmd/naut/deploy.go deploy
 process cmd/naut/deployxfer.go deploy
 process cmd/naut/devicesmigrate.go migrate
-process cmd/naut/new.go new
 process cmd/naut/reportcmd.go report
-process cmd/naut/runcmd.go run
-process cmd/naut/siemens_deploy.go deploy
 process internal/hmicheck/browser.go render
 process internal/hmicheck/proc_linux.go render
 process internal/hmicheck/proc_other.go render
-process internal/vcs/vcs.go run
+process internal/vcs/git.go run
 process siemens/tiad/tiadtest/process.go test
 process tools/agents-eval/agent.go tool
 process tools/agents-eval/main.go tool
