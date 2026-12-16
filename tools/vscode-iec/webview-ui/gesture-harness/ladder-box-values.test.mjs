@@ -66,3 +66,53 @@ test('a box with many operands: the line ends in … and stays within its box', 
 		assert.ok(r[1].inside, JSON.stringify(r));
 	});
 });
+
+// External Access None (logix-view-access): an operand the graph lists in the
+// rung's noAccess reads "no access" in place of its blank — in a pill and in a
+// box — with the full words in the tooltip. It replaces ONLY a blank (a served
+// value wins), only while live, and an older server (no field) stays blank.
+const pills = (b) => b.eval(`[...document.querySelectorAll('text.liveval:not(.fnvals)')].map((el) => el.textContent.trim())`);
+const pillTitles = (b) => b.eval(`[...document.querySelectorAll('g.node')].map((g) => g.querySelector('title')?.textContent ?? '')`);
+const accModel = (noAccess, extra = {}) => {
+	const m = model('Program:MainProgram', [
+		{ kind: 'contact', ref: 'Hidden' },
+		{ kind: 'contact', ref: 'Served' },
+		{ kind: 'fn', fn: 'MOVE', args: 'P1.Secret, Out' }
+	]);
+	m.rungs[0].coils = [{ kind: 'coil', ref: 'Other' }];
+	if (noAccess) m.rungs[0].noAccess = noAccess;
+	return { type: 'ldModel', model: m, title: 'r.ld', ...extra };
+};
+
+test('External Access None: the label replaces a blank, not a value; live only; old server blank', async () => {
+	await withPage(async (b) => {
+		await deliver(b, accModel(['hidden', 'SERVED', 'P1.Secret']));
+		await deliver(b, live({ mainprogram_served: true, mainprogram_out: 4 }));
+		// Hidden: blank -> label (names fold case). Served has a value: the value. Other: not listed, blank.
+		assert.deepEqual(await pills(b), ['no access', 'TRUE']);
+		assert.deepEqual(await boxVals(b), ['P1.Secret = External Access: None · Out = 4']);
+		// The short words fit under their contact without moving the layout.
+		const fit = await b.eval(`[...document.querySelectorAll('g.node text.liveval:not(.fnvals)')].filter((el) => el.textContent.trim() === 'no access').map((el) => { const g = el.closest('g.node').getBoundingClientRect(); const t = el.getBoundingClientRect(); return [Math.round(t.width), Math.round(g.width)]; })`);
+		assert.ok(fit.length === 1 && fit[0][0] <= 60, JSON.stringify(fit));
+		const t = (await pillTitles(b)).join('|');
+		assert.match(t, /Hidden.*External Access: None/);
+		assert.doesNotMatch(t, /Served.*External Access: None/);
+		// The box line shows the short words (cut at the box's end like any line).
+		const line = await b.eval(`[...document.querySelectorAll('text.fnvals')].map((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(''))`);
+		assert.ok(line[0].startsWith('P1.Secret = no access'), line[0]);
+		// Offline (not fresh): what is shown today, no label.
+		await deliver(b, { type: 'liveValues', enabled: true, fresh: false, values: {}, forced: {} });
+		assert.deepEqual(await pills(b), []);
+		assert.deepEqual(await boxVals(b), []);
+		assert.doesNotMatch((await pillTitles(b)).join('|'), /External Access/);
+	});
+});
+
+test('External Access None: an older server (no noAccess field) leaves the blank', async () => {
+	await withPage(async (b) => {
+		await deliver(b, accModel(undefined));
+		await deliver(b, live({ mainprogram_served: true }));
+		assert.deepEqual(await pills(b), ['TRUE']);
+		assert.deepEqual(await boxVals(b), []);
+	});
+});

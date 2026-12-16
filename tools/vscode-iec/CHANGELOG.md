@@ -5,6 +5,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- A Logix ladder view with live values says "no access" (full words "External Access:
+  None" in the tooltip) under an operand the controller holds at External Access None,
+  in place of the blank: a tag, an alias, or a member whose type says None. It replaces
+  only a blank, only while live, and an older `naut` leaves the blank.
+
 ### Fixed
 
 - An FBD routine with nothing drawn says "This routine is empty" in its band, and

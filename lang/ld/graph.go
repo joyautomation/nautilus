@@ -87,6 +87,11 @@ type Rung struct {
 	// overlay needs it because a Logix rung names a program tag bare
 	// ("Counts") while a served tag store holds it as MainProgram_Counts.
 	Scope string `json:"scope,omitempty"`
+	// NoAccess lists the rung's operands, spelled as the rung writes them,
+	// that the controller holds at External Access None: they have no
+	// served value, and a live view says so instead of leaving a blank.
+	// Only a Logix rung carries it; absent from an older server.
+	NoAccess []string `json:"noAccess,omitempty"`
 	// Inline marks a one-line rung — elements on the RUNG header itself.
 	// An edit rewrites it in place, keeping the author's one-line style.
 	Inline  bool `json:"inline,omitempty"`
