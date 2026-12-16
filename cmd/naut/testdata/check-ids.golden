@@ -51,6 +51,7 @@ devices/twin-write
 devices/virtual-load
 devices/virtual-plant
 diagram/empty-chart
+docs/intro-not-rendered
 driver/binding-case
 driver/peer-tls
 driver/send-budget

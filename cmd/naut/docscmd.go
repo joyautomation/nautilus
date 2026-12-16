@@ -75,7 +75,14 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 	}
 	type doc struct{ file, text string }
 	var ds []doc
-	add := func(base string, md func(docs.Project) string, html func(docs.Project) (string, error)) bool {
+	add := func(kind, base string, md func(docs.Project) string, html func(docs.Project) (string, error)) bool {
+		meta, err := docsMeta(os.DirFS(*dir), *manifest, kind)
+		if err != nil {
+			fmt.Fprintf(stderr, "naut docs: %v\n", err)
+			return false
+		}
+		p := p
+		p.Meta = meta
 		if *format == "md" {
 			ds = append(ds, doc{base + ".md", md(p)})
 			return true
@@ -89,17 +96,17 @@ func docsMain(args []string, stdout, stderr io.Writer) int {
 		return true
 	}
 	if which == "io" || which == "all" {
-		if !add("io-list", docs.IOList, docs.IOListHTML) {
+		if !add("io", "io-list", docs.IOList, docs.IOListHTML) {
 			return 1
 		}
 	}
 	if which == "spec" || which == "all" {
-		if !add("functional-spec", docs.Spec, docs.SpecHTML) {
+		if !add("spec", "functional-spec", docs.Spec, docs.SpecHTML) {
 			return 1
 		}
 	}
 	if which == "fat" || which == "all" {
-		if !add("fat-procedure", docs.FAT, docs.FATHTML) {
+		if !add("fat", "fat-procedure", docs.FAT, docs.FATHTML) {
 			return 1
 		}
 	}
@@ -183,4 +190,18 @@ func loadDocsProject(fsys fs.FS, manifest, which string) (docs.Project, error) {
 		}
 	}
 	return p, nil
+}
+
+// docsMeta is one document's header and introduction from the manifest's
+// docs: key (the zero Meta when it has none).
+func docsMeta(fsys fs.FS, manifest, kind string) (docs.Meta, error) {
+	m, err := project.ReadManifest(fsys, manifest)
+	if err != nil {
+		return docs.Meta{}, err
+	}
+	d, err := m.Docs.Meta(fsys, kind)
+	if err != nil {
+		return docs.Meta{}, err
+	}
+	return docs.Meta{Company: d.Company, Customer: d.Customer, Number: d.Number, Revision: d.Revision, Date: d.Date, Title: d.Title, Intro: d.Intro}, nil
 }

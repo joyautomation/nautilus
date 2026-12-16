@@ -15,6 +15,7 @@ import (
 	"github.com/joyautomation/nautilus/acceptance"
 	"github.com/joyautomation/nautilus/alarm"
 	"github.com/joyautomation/nautilus/devbind"
+	"github.com/joyautomation/nautilus/internal/docs"
 	"github.com/joyautomation/nautilus/internal/hmibuild"
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/internal/stproject"
@@ -1580,6 +1581,8 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		errs += e
 		warns += w
 	}
+	// The docs: introductions: what the printable page cannot render.
+	warns += checkDocsIntro(loc, dir, proj)
 	if hmiSource(proj) == "" && proj.Server.HMI != nil {
 		// A screen naut did not build: server.hmi names a finished build, or
 		// a build sits in .naut/hmi. Nothing of it is opened.
@@ -2416,4 +2419,29 @@ func noteNestedScreen(dir, manifestName string) {
 		return // no screen
 	}
 	chk.skip(filepath.ToSlash(dir), "nested-project")
+}
+
+// checkDocsIntro warns, with the line, of each part of a docs: introduction
+// the HTML document cannot render (tables, images, raw HTML, links that are
+// not http, https or mailto). Each file is read once however many documents
+// use it. It returns how many warnings it gave.
+func checkDocsIntro(loc manifestLoc, dir string, proj *project.Project) int {
+	if proj.Docs == nil {
+		return 0
+	}
+	fsys := project.DirFS(dir)
+	seen := map[string]bool{}
+	n := 0
+	for _, kind := range []string{"io", "spec", "fat"} {
+		d, err := proj.Docs.Meta(fsys, kind)
+		if err != nil || d.IntroFile == "" || seen[d.IntroFile] {
+			continue
+		}
+		seen[d.IntroFile] = true
+		for _, is := range docs.IntroIssues(d.Intro) {
+			n++
+			emit(Diag{File: filepath.Join(dir, filepath.FromSlash(d.IntroFile)), Line: is.Line, Col: 1, Sev: sevWarning, ID: "docs/intro-not-rendered", Msg: is.Msg})
+		}
+	}
+	return n
 }

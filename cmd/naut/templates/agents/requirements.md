@@ -42,3 +42,13 @@ requirements:
 - A test whose name only starts like an ID (`R1 relay picks up`) must be
   renamed. Its first word would cite a requirement.
 - Run `naut check` until it reports no REQ error and no REQ005.
+
+- `naut docs io|spec|fat|all` makes the I/O list, functional specification and
+  FAT procedure from the project's files. To give them a header and a hand-
+  written introduction, add a `docs:` key to nautilus.yaml: `company`,
+  `customer`, `number`, `revision`, `date`, `title`, `intro: <markdown file in
+  the project>`, and per document `io:`, `spec:`, `fat:` with their own
+  `number`, `revision`, `date`, `title`, `intro`. Never put a date in a
+  document by other means: type it in `docs:`. `naut check` warns of tables,
+  images and raw HTML in an introduction, which the HTML document cannot
+  render; write lists instead.

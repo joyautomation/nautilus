@@ -45,7 +45,18 @@ format packages (context map), is CLI-only, and the playground never links it.
   Initials and Date columns are blank and wide enough to write in; the sign-off
   starts a new page; a running head names the document and project. Print it
   from a browser to get the PDF.
-- **Next:** the document header (a `docs:` key in the manifest, slice 3b, waits
-  on a product decision). Until then the title is the project's name only.
-  Signing a FAT run on the controller (a sealed record like the I/O checkout's)
+- **Header and introduction (`docs:` in the manifest):** optional company,
+  customer, number, revision, date, title and `intro:` (a Markdown file in the
+  project, read like other manifest paths: inside the folder, no symlink, not
+  empty), shared by the three documents and overridable per document under
+  `io:`, `spec:`, `fat:`. The date is typed, never the clock. A shared number
+  gets -IO/-FS/-FAT, one set for a document is printed as written. The package
+  gets a resolved `Meta` and knows no manifest. Markdown: a list under the title,
+  then the file with its headings demoted below `##` (fences untouched). HTML:
+  a small table, and the file through a small renderer of its own (paragraphs,
+  headings, lists, fenced code, bold, italic, code, http/https/mailto links);
+  everything else is escaped text, never raw. `naut check` warns
+  (`docs/intro-not-rendered`) of tables, images, raw HTML and other links. No
+  `docs:` key: the same bytes as before.
+- **Next:** signing a FAT run on the controller (a sealed record like the I/O checkout's)
   is not here; print and sign first.

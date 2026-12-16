@@ -1,0 +1,37 @@
+page: website/src/content/docs/guides/documents.md
+title: Documents
+prefix: DOC
+claims:
+  - id: DOC-001
+    claim: >-
+      A docs: key adds a header (company, customer, number, revision, date) and
+      an introduction file to the documents naut docs makes; a shared number
+      gets -IO, -FS or -FAT and a number set for one document is printed as
+      written.
+    source: "#a-header-and-an-introduction"
+    tests:
+      - go ./cmd/naut TestDocsHeaderAndIntroMarkdown
+      - go ./cmd/naut TestDocsHeaderAndIntroHTML
+
+  - id: DOC-002
+    claim: >-
+      An introduction's headings are moved below the generated sections, a
+      heading-like line in a fenced code block is left alone, and in the HTML
+      page nothing of it is raw: a script or a javascript link is printed as
+      text.
+    source: "#a-header-and-an-introduction"
+    tests:
+      - go ./cmd/naut TestDocsHeaderAndIntroMarkdown
+      - go ./cmd/naut TestDocsHeaderAndIntroHTML
+
+  - id: DOC-003
+    claim: >-
+      A misspelt key, an empty value, a missing, empty or linked-out
+      introduction file is an error naming the key, and naut check warns with
+      the line of a table, image, raw HTML or non-http link the HTML page does
+      not render.
+    source: "#a-header-and-an-introduction"
+    tests:
+      - go ./cmd/naut TestDocsKeyRefusals
+      - go ./cmd/naut TestDocsIntroSymlinkOutIsRefused
+      - go ./cmd/naut TestCheckWarnsOfUnrenderedIntro
