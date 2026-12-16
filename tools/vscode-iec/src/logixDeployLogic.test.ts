@@ -182,6 +182,7 @@ test("shellLine quotes for the shell in use", () => {
   assert.equal(shellLine("/o/it's", [], "fishlike"), undefined);
   assert.equal(shellLine("/o/a b", [], "unknown"), undefined);
   assert.equal(shellLine("naut", [""], "unknown"), undefined);
+  assert.equal(shellLine("naut", [""], "fishlike"), undefined);
   assert.equal(shellLine("naut", [""], "posix"), "naut ''");
 });
 
