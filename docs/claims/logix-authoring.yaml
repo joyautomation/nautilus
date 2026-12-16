@@ -1657,16 +1657,20 @@ claims:
       routine asks for a download with nothing sent. A routine whose code
       logix-base.json shows as changed on the controller is never sent.
       Without a record of it, and when the project's version was sent before
-      and the controller holds the one from before that, it is sent only when
-      --overwrite names it; a base that does not read refuses the edit. What
+      and the controller holds the one from before that, or the other way
+      round, it is sent only when --overwrite names it; a base that does not
+      read refuses the edit. What
       the controller's routine has and the project cannot say (an ST comment,
       a text box) goes with the routine, and the plan names it. The edit is
       refused when the controller's change counters moved between the upload
       and the import, or cannot be read. `naut logix deploy` without a mode
-      prints the same plan and sends nothing.
+      prints the same plan and sends nothing, and says when --online would be
+      refused at that comm path or agent. An import answered with an error is
+      followed by an upload, and what the controller holds decides whether it
+      took.
       Afterwards the whole controller is compared with the upload plus that
-      routine, and only then is the routine, and no other, recorded in
-      logix-base.json. A routine the import did not carry whole is never sent.
+      routine, and only then is the edit recorded in logix-base.json; an
+      earlier one that the upload proves is recorded with it. A routine the import did not carry whole is never sent.
     source: "#online-edit-of-one-routine"
     tests:
       - go ./cmd/naut TestLogixOnlineProjectSendsOneRoutine
@@ -1686,7 +1690,10 @@ claims:
       - go ./cmd/naut TestLogixOnlineProjectAfterAnEditInDoubt
       - go ./cmd/naut TestLogixOnlineProjectInDoubtWithoutABase
       - go ./cmd/naut TestLogixOnlineProjectAfterAWriteNotHeld
+      - go ./cmd/naut TestLogixOnlineProjectPutBackAfterAnEditInDoubt
       - go ./cmd/naut TestLogixOnlineProjectAnImportThatFails
+      - go ./cmd/naut TestLogixOnlineProjectARefusedImportIsLookedUp
+      - go ./logix/deploy TestTakeLoadedLeavesANoteTheProjectWentBackOn
       - go ./cmd/naut TestLogixOnlineProjectSeesWhatElseMoved
     partial: true
     note: >-
@@ -1706,3 +1713,48 @@ claims:
     note: >-
       In CI against a stand-in for logixd and the controller. Not yet run on a
       controller.
+  - id: LGA-073
+    claim: >-
+      In a project of several Logix routines, `naut logix serve --project` and
+      the editor push one routine as an online edit in two steps. The first
+      uploads the controller and shows the plan, with what is not sent, and
+      sends nothing. The second sends that plan and nothing else: when the
+      project, logix-base.json or the controller changed since, when the plan
+      is older than 10 minutes or was sent before, nothing is sent. One runs
+      at a time. A client that goes away before the import stops the edit; one
+      that goes away after it began does not, and the result is told to
+      whoever asks for that plan later. A push without a plan, a text that is
+      not the file on disk and a download are refused.
+    source: "#push-one-routine-of-several"
+    tests:
+      - go ./cmd/naut TestLogixServeRecordedPlanThenSend
+      - go ./cmd/naut TestLogixServeRecordedSendsOnlyThePlanSeen
+      - go ./cmd/naut TestLogixServeRecordedSendsAPlanOnce
+      - go ./cmd/naut TestLogixServeRecordedPlans
+      - go ./cmd/naut TestLogixServeRecordedPlanNeedsWritesAllowed
+      - go ./cmd/naut TestLogixServeRecordedPlanTakesWhatWasSent
+      - go ./cmd/naut TestLogixServeRecordedOverHTTP
+      - go ./logix/facade TestRecordedRoutineOfAPush
+      - go ./logix/facade TestRecordedSendsOnlyTheHeldPlan
+      - go ./logix/facade TestRecordedProgramInfo
+      - go ./logix/facade TestRecordedOneAtATime
+      - go ./logix/deploy TestPreparedEditTokenNamesAllOfThePlan
+      - go ./logix/deploy TestPreparedEditSendGates
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller. Run by hand from
+      VS Code on one emulated 5580 (38.11) in Run, 2026-12-16: a ladder and an
+      FBD routine, the window closed after the import of one.
+  - id: LGA-074
+    claim: >-
+      Every online edit from the editor checks target.logix.serial, when it is
+      set: for a project of one routine as the online session opens and again
+      right before each edit, for one of several before the plan and before
+      the push. Another controller gets nothing sent.
+    source: "#push-one-routine-of-several"
+    tests:
+      - go ./logix/deploy TestSessionChecksThePinnedSerial
+      - go ./cmd/naut TestLogixServeRecordedChecksTheSerialBeforeTheSend
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller.

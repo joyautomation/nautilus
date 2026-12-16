@@ -7,6 +7,13 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Push Online Edit to Logix Controller** works in a project with several Logix
+  routines (`target.logix.programs`), from a ladder, an ST or an FBD routine, in the
+  text and the diagram editor. It first shows the plan: the routine that would go,
+  and everything else that differs and is not sent. What you then push is that plan;
+  if the project or the controller changed since, nothing is sent and the editor
+  offers to plan again. Close the window while it runs, and the next one says how it
+  ended. Needs a naut newer than 0.23.
 - A Logix ladder view with live values says "no access" (full words "External Access:
   None" in the tooltip) under an operand the controller holds at External Access None,
   in place of the blank: a tag, an alias, or a member whose type says None. It replaces
@@ -17,6 +24,8 @@ here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.
 
 - Connect to Controller in an untrusted workspace writes nothing, says why, and offers
   Manage Workspace Trust. It used to save a workspace value that VS Code ignores there.
+- The status bar no longer says "program differs" for every Logix project that has
+  blocks in `lib/`.
 - A second Logix routine view opened in a window takes keyboard focus, so Ctrl+Shift+P
   and F1 work right away instead of after a click.
 - An FBD routine with nothing drawn says "This routine is empty" in its band, and
