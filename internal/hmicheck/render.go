@@ -20,6 +20,7 @@ type Finding struct {
 	View   string // "desktop" or "phone"
 	Error  bool   // an error (else a warning)
 	Failed bool   // the page failed the browser twice (hmi/render-failed), not a finding about its content
+	NoLoad bool   // the page never finished loading (an hmi/render-error; the outcome is PageFailed, or Incomplete if the budget ended)
 	Text   string
 }
 
@@ -109,7 +110,8 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 	budgetOut := func(i int) (Result, error) {
 		for _, p := range pages[i:] {
 			if strings.Contains(p, "[") {
-				continue // already listed, or listed below
+				res.Skipped = append(res.Skipped, Skip{p, SkipRouteParameter})
+				continue
 			}
 			res.Skipped = append(res.Skipped, Skip{p, SkipBudget})
 		}
@@ -178,6 +180,14 @@ func renderWith(ctx context.Context, open func() (looker, error), base string, p
 				}
 			}
 			for _, f := range fs {
+				if f.NoLoad {
+					if ctx.Err() != nil {
+						return budgetOut(i) // the time ended during the load: not the page's doing
+					}
+					if res.Outcome != MachineFailed {
+						res.Outcome = PageFailed
+					}
+				}
 				if j, ok := at[f.Text]; ok {
 					res.Findings[j].View += " and " + f.View
 					continue
@@ -339,7 +349,7 @@ func (b *browser) look(ctx context.Context, url, page string, v view) ([]Finding
 	select {
 	case <-loaded:
 	case <-ctx.Done():
-		return []Finding{{Page: page, View: v.name, Error: true, Text: "the page didn't finish loading in 48 s"}}, nil
+		return []Finding{{Page: page, View: v.name, Error: true, NoLoad: true, Text: fmt.Sprintf("the page didn't finish loading in %s", (LoadTimeout + 2*Settle).Round(time.Second))}}, nil
 	}
 
 	var res struct {

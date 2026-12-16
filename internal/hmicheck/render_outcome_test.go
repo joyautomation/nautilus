@@ -15,6 +15,7 @@ type fakeBrowsers struct {
 	blankFails bool
 	opened     int
 	launchErr  error
+	noLoad     map[string]bool // page suffix → the look answers "never finished loading"
 }
 
 type fakeLooker struct{ f *fakeBrowsers }
@@ -34,6 +35,11 @@ func (l *fakeLooker) look(_ context.Context, url, page string, v view) ([]Findin
 			return nil, errors.New("blank failed")
 		}
 		return nil, nil
+	}
+	for suffix := range l.f.noLoad {
+		if strings.HasSuffix(url, suffix) {
+			return []Finding{{Page: page, View: v.name, Error: true, NoLoad: true, Text: "the page didn't finish loading"}}, nil
+		}
 	}
 	for suffix, n := range l.f.failures {
 		if strings.HasSuffix(url, suffix) && n != 0 {
@@ -112,6 +118,37 @@ func TestRenderOutcomes(t *testing.T) {
 		r, _ := renderWith(ctx, f.open, "http://x", []string{"/hang", "/a/[id]"})
 		if r.Outcome != PageFailed || len(r.Skipped) != 1 {
 			t.Errorf("%+v", r)
+		}
+	})
+	t.Run("a budget cut still lists the routes with a parameter", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		f := &fakeBrowsers{failures: map[string]int{"/1": -1}}
+		r, err := renderWith(cctx, f.open, "http://x", []string{"/", "/1", "/2", "/[id]"})
+		want := []Skip{{"/", SkipBudget}, {"/1", SkipBudget}, {"/2", SkipBudget}, {"/[id]", SkipRouteParameter}}
+		if err != nil || r.Outcome != Incomplete || len(r.Skipped) != len(want) {
+			t.Fatalf("%+v %v", r, err)
+		}
+		for i := range want {
+			if r.Skipped[i] != want[i] {
+				t.Errorf("skipped[%d] = %v, want %v", i, r.Skipped[i], want[i])
+			}
+		}
+	})
+	t.Run("a first launch at the deadline: every page has a parameter, all are listed", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		f := &fakeBrowsers{launchErr: context.Canceled}
+		r, err := renderWith(cctx, f.open, "http://x", []string{"/[a]", "/b/[c]"})
+		if err != nil || r.Outcome != Incomplete || len(r.Skipped) != 2 || r.Skipped[0].Reason != SkipRouteParameter {
+			t.Errorf("%+v %v", r, err)
+		}
+	})
+	t.Run("a page that never finishes loading is failed, not done", func(t *testing.T) {
+		f := &fakeBrowsers{noLoad: map[string]bool{"/slow": true}}
+		r, err := renderWith(ctx, f.open, "http://x", []string{"/ok", "/slow"})
+		if err != nil || r.Outcome != PageFailed || len(r.Findings) == 0 || !r.Findings[0].Error {
+			t.Errorf("%+v %v", r, err)
 		}
 	})
 }
