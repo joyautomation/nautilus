@@ -753,6 +753,10 @@ func (t *Tags) newPushLeadership() {
 	if t.instPush == 0 {
 		return
 	}
+	for key, h := range t.heldBack {
+		h.cmds = nil // the value stands; the last leadership's write commands nothing
+		t.heldBack[key] = h
+	}
 	for _, in := range t.instList {
 		for i := range in.lead {
 			in.lead[i] = false
@@ -796,9 +800,9 @@ func (t *Tags) rebaseEvents() {
 // instancePush brings the instance part of out (the push's map, which keeps
 // what the last call put there) up to date and reports whether it changed.
 // An instance is looked at again only when its value or the push state moved.
-// held is what the program assigned where an outside write stands in the
-// store (outside.go): this push carries it, and the next one looks again.
-func (t *Tags) instancePush(out nio.Values, held map[string]heldBack) bool {
+// Where an outside write is held back from this push (heldBack, outside.go),
+// it carries what the programs left there, and the next one looks again.
+func (t *Tags) instancePush(out nio.Values) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.instPush == 0 {
@@ -816,7 +820,7 @@ func (t *Tags) instancePush(out nio.Values, held map[string]heldBack) bool {
 			continue
 		}
 		root := tv.v
-		h, kept := held[key]
+		h, kept := t.heldBack[key]
 		if kept {
 			root = t.underHeldBackLocked(key, tv, h)
 			t.pushRev++

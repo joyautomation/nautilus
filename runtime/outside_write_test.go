@@ -426,16 +426,17 @@ func TestOutsideWriteOfAStructOutputHoldsBackOnlyItsPart(t *testing.T) {
 	}
 }
 
-// A member that moves between the commit and the push goes out as it is
-// then, beside the member held back.
+// A member another task moves between the commit and the push goes out as it
+// is then, beside the member held back.
 func TestHeldBackOutputTakesTheOtherMembersFromTheStore(t *testing.T) {
-	r := newOutsideRig(t, "Qs.X := 5; Qs.Y := 6;")
+	r := newOutsideRig(t, "Qs.X := 5; Qs.Y := 6;", withTask("Side", "Qs.Y := 101;"))
 	r.clk.during(t, func() { _ = r.prog.Run(r.tags) }, func() { r.put(t, "Qs.X", 100) })
-	held := r.tags.takeHeldBack()
-	r.put(t, "Qs.Y", 101)
+	if err := r.ScanTask("Side"); err != nil {
+		t.Fatal(err)
+	}
 	out := nio.Values{}
 	r.tags.readMany(r.outputs, out)
-	r.tags.pushHeldBack(r.outputs, held, out)
+	r.tags.pushHeldBack(r.outputs, out)
 	got, _ := out["Qs"].(ir.Value)
 	if want := (map[string]any{"X": int64(5), "Y": int64(101)}); !reflect.DeepEqual(plain(got), want) {
 		t.Errorf("the push carries %v, want %v", plain(got), want)

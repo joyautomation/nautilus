@@ -1833,13 +1833,14 @@ func (r *Runtime) scanAt(due time.Time) {
 	// full paths, by the push rules (instance_push.go). A driver asking for
 	// every output is also where an event: leaf takes a new baseline.
 	//
-	// Where an outside write landed on an output during this scan, the
-	// store keeps that write and this push carries what the program
-	// assigned (heldBack, outside.go). The driver then does not hold what
-	// the store does, so the push is not stamped as sent and the next scan
-	// pushes again, whether or not anything moves.
+	// Where an outside write landed on an output during this scan, or
+	// lands before the push has read its values, the store keeps that write
+	// and this push carries what the scan committed (heldBack, outside.go).
+	// The driver then does not hold what the store does, so the push is not
+	// stamped as sent and the next scan pushes again, whether or not
+	// anything moves.
 	pushes := len(r.outputs) > 0 || r.tags.instPush > 0
-	heldBack := r.tags.takeHeldBack()
+	closed := false
 	if r.driver != nil && pushes && r.coord != nil && !r.coord.IsLeader() {
 		r.outSent.Store(false)
 	} else if r.holdScan() {
@@ -1853,7 +1854,7 @@ func (r *Runtime) scanAt(due time.Time) {
 		if wanted {
 			r.tags.rebaseEvents()
 		}
-		instMoved := r.tags.instancePush(r.outBuf, heldBack)
+		instMoved := r.tags.instancePush(r.outBuf)
 		if keys := r.tags.takeNewCommands(); len(keys) > 0 {
 			// A both: member's new command goes out even if it repeats the
 			// value the driver last sent: the peer may have moved off it.
@@ -1863,15 +1864,15 @@ func (r *Runtime) scanAt(due time.Time) {
 				}
 			}
 		}
-		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || len(heldBack) > 0 {
+		if r.alwaysWrite || wanted || !r.outSent.Load() || gen != r.outGen.Load() || instMoved || r.tags.hasHeldBack.Load() {
 			// Compound values (UDTs, arrays) cross the seam as ir.Value so
 			// typed drivers keep field names and integer widths; scalars
 			// stay plain Go values for simple drivers.
 			out := r.outBuf
 			r.tags.readMany(r.outputs, out)
-			if len(heldBack) > 0 {
-				r.tags.pushHeldBack(r.outputs, heldBack, out)
-			}
+			r.tags.pushHeldBack(r.outputs, out)
+			held := r.tags.closePush()
+			closed = true
 			err := r.driver.WriteOutputs(out)
 			// A both: command's in-flight bound runs from here, when the
 			// driver has it, not from the scan's start: a driver that
@@ -1896,7 +1897,7 @@ func (r *Runtime) scanAt(due time.Time) {
 				r.holdAfterPush() // a child of a composite may have taken it
 			} else {
 				r.outGen.Store(gen)
-				r.outSent.Store(len(heldBack) == 0)
+				r.outSent.Store(!held)
 				if r.tags.instPush > 0 {
 					r.tags.instancePushed(nil, handed)
 				}
@@ -1905,7 +1906,10 @@ func (r *Runtime) scanAt(due time.Time) {
 			}
 		}
 	}
-	r.tags.commandHeldBack(heldBack)
+	if !closed && r.tags.closePush() {
+		r.outSent.Store(false)
+	}
+	r.tags.commandHeldBack()
 	t3 := time.Now()
 
 	// 4. observers — the store now holds what this scan committed (program
