@@ -80,8 +80,8 @@ type Tags struct {
 	// output tags where an outside write stands in the store instead
 	// (outside.go). Both under mu; hasHeldBack says, without the lock,
 	// that heldBack holds something. pushing is the push window: set by
-	// the main program's commit, cleared under mu once the push has read
-	// its values (closePush).
+	// the main program's snapshot, cleared once the push has read its
+	// values (closePush), both under mu's read lock.
 	views       []*scanView
 	heldBack    map[string]heldBack
 	hasHeldBack atomic.Bool
@@ -267,8 +267,8 @@ func (t *Tags) ReadGlobal(name string) (ir.Value, error) {
 // SetPath or Write instead: those stand when they land while a scan runs,
 // where a WriteGlobal is overwritten if that scan's program assigns the tag.
 func (t *Tags) WriteGlobal(name string, v ir.Value) error {
-	t.mu.Lock()
-	t.landLocked(name, v, nil, nil)
+	t.lockWrite()
+	t.landLocked(name, v, nil, nil, false)
 	t.writeLocked(name, v)
 	t.mu.Unlock()
 	return nil
@@ -849,7 +849,7 @@ func (t *Tags) setAny(name string, v any) {
 // No path ever creates a tag: an unknown root is an error, which is what
 // keeps a typo out of the tag store (and off the Sparkplug wire).
 func (t *Tags) SetPath(path string, v any) error {
-	t.mu.Lock()
+	t.lockWrite()
 	defer t.mu.Unlock()
 	return t.setPathLocked(path, v, false)
 }
@@ -865,7 +865,11 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 	was := t.beforeOutsideLocked(key)
 	t.writeLocked(key, nv)
 	t.markOutsideLocked(path, v)
-	if t.holdFromPushLocked(was, path, v, true, strict) {
+	kind := hostCmd
+	if strict {
+		kind = doorCmd
+	}
+	if t.holdFromPushLocked(was, path, v, kind) {
 		return nil // a command once this scan's push has gone (commandHeldBack)
 	}
 	t.markPathWrittenLocked(path, v, strict) // strict: the front door's write

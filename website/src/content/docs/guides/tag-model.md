@@ -622,13 +622,18 @@ it, between two scans and during one. Give the client a `BOOL` or a member
 of its own.
 
 **An output still goes to the field as the program set it.** When a client
-writes an output tag during a scan that assigns it, the tag holds the
-client's value and that scan's push to the driver carries the program's. The
-next scan reads the client's value and decides, so an interlock that assigns
-the output on every scan replaces it before it goes out. If the program
-leaves the output alone on that next scan, the client's value goes out then.
-A write that lands after the logic has ended and before the push waits for the
-next scan in the same way. A force does not wait: it goes out with that push.
+writes an output tag while the main task scans, from the start of the logic
+to the push at its end, the tag holds the client's value and that push carries
+what the output would have had without the write. The next scan reads the
+client's value and decides, so an interlock replaces it before it goes out,
+also one that assigns the output only when its condition holds
+(`IF Q > 50 THEN Q := 50; END_IF;`). If the program leaves the output alone on
+that next scan, the client's value goes out then. A force does not wait: it
+goes out with that push.
+
+So a client's write to an output can take one scan of the main task longer to
+reach the field than a write between two scans. With a main task that scans
+slowly, that is the time an operator's command on a manual output can take.
 
 An interlock on an output that clients can write belongs in the main task. The
 main task's scan makes the push, so a client's write to an output that only
@@ -649,7 +654,10 @@ so assigning it assigns the sign: one task's `I16.15 := FALSE` with another's
 sign.
 
 When two tasks assign the **same** member or bit, the one that commits last
-wins. The assignment counts even when it stores the value the member already
+wins. There is one exception: when a client writes a tag while one task scans,
+and another task then commits the same member before that scan ends, the second
+task's value stands, though the first commits later. If it is an output and
+the main task was the one scanning, that value also goes out with its push. The assignment counts even when it stores the value the member already
 had (`P101.Speed := P101.Speed`). Assigning a whole member
 (`P101.LVL := Limits`) or the whole tag (`P101 := Spare`) assigns everything
 beneath it, and assigning the word itself (`Alarms := 0`) assigns every bit

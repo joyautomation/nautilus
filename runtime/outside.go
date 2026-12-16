@@ -166,21 +166,6 @@ func (m *writeMask) kid(i, n int) *writeMask {
 	return &m.kids[i]
 }
 
-// clone is a copy of the marks that later marks on m do not reach.
-func (m *writeMask) clone() *writeMask {
-	c := *m
-	c.kids = nil
-	if m.any {
-		c.kids = make([]writeMask, len(m.kids))
-		for i := range m.kids {
-			if k := &m.kids[i]; k.marked() {
-				c.kids[i] = *k.clone()
-			}
-		}
-	}
-	return &c
-}
-
 // setOutside is a Go host's write of a whole tag: the store write, and the
 // mark that a scan in progress leaves it alone.
 func (t *Tags) setOutside(name string, v ir.Value) {
@@ -189,7 +174,7 @@ func (t *Tags) setOutside(name string, v ir.Value) {
 	was := t.beforeOutsideLocked(name)
 	t.writeLocked(name, v)
 	t.markOutsideLocked(name, v)
-	t.holdFromPushLocked(was, name, v, false, false)
+	t.holdFromPushLocked(was, name, v, noCmd)
 }
 
 // heldBack is what this scan's push carries for an output tag, or for an
@@ -197,22 +182,25 @@ func (t *Tags) setOutside(name string, v ir.Value) {
 // outside write stands in the store instead: val with the marked parts as
 // the programs left them.
 //
-// The push follows the main program's commit, so without this the driver
-// would be handed the outside value before the program has had a scan to look
-// at it: an interlock that assigns the output on every scan would let a
-// client's write out to the field for one scan. A write between two scans
-// never does that. So this scan's push carries what the scan committed, and
-// the next scan reads the outside value and decides.
+// Without this the driver would be handed the outside value before the main
+// program has had a scan to look at it: an interlock that assigns the output
+// would let a client's write out to the field for one scan. A write between
+// two scans never does that. So this scan's push carries what the programs
+// left there, and the next scan reads the outside value and decides.
 //
-// An entry comes from a write during the logic, where the program assigned
-// what the write reached (keepOutsideLocked), or from any write that lands
-// after the commit and before the push has read its values, the push window
-// (holdFromPushLocked). What another task lands in the window replaces the
-// held part (landLocked): it goes out in that push, as it would with no
-// outside write before it.
+// An entry comes from any outside write that lands in the push window, from
+// the main program's snapshot until the push has read its values
+// (holdFromPushLocked), and starts as what the output held before it. What a
+// program lands in the window replaces the held part (landLocked): the main
+// program's commit, as the write counts as made just after its scan, and
+// another task's, as it would go out with no outside write before it.
 type heldBack struct {
 	mask *writeMask
 	val  ir.Value
+	// landed is the part of mask that another task assigned after the
+	// outside write: the main program's commit comes before both, and
+	// leaves it. nil until there is one.
+	landed *writeMask
 	// absent: nothing had written the output before the outside write
 	// (tagVal.held, or no such tag yet), so this push leaves it out.
 	absent bool
@@ -221,11 +209,62 @@ type heldBack struct {
 	cmds []heldCmd
 }
 
-// heldCmd is one outside write of an instance: what it reached, and whether
-// it came through the front door (markPathWrittenLocked).
+// heldCmd is one outside write of an instance: what it reached and the
+// instance as it left it (under any force).
 type heldCmd struct {
-	mask    *writeMask
-	outside bool
+	mask *writeMask
+	val  ir.Value
+	kind cmdKind
+}
+
+// cmdKind is what an outside write commands of an instance's members.
+type cmdKind uint8
+
+const (
+	noCmd   cmdKind = iota // nothing: a whole tag a Go host set
+	hostCmd                // a Go host's SetPath
+	doorCmd                // a write through the front door (markPathWrittenLocked)
+	// idleCmd is a front door write that changed nothing. It is no command,
+	// until a program's scan that was running then commits another value
+	// there: the write counts as made after that scan, and changes it back.
+	// A commit of the value the peer refused is none: the member goes back
+	// to what the peer shows.
+	idleCmd
+)
+
+// addCmd appends c. A scan can be long and a client quick, so of the earlier
+// writes of the same parts in the same way only two stay: the first, and the
+// first that wrote something else. With those the members were commanded anew
+// whatever they held before, and from there only the last write counts.
+func (h *heldBack) addCmd(c heldCmd) {
+	var first *heldCmd
+	second := false
+	keep := make([]heldCmd, 0, len(h.cmds)+1)
+	for i := range h.cmds {
+		o := &h.cmds[i]
+		if o.kind == c.kind && o.mask.same(c.mask) {
+			if first == nil {
+				first = o
+			} else if v := o.mask.merge(first.val, o.val); second || sameValue(&v, &first.val) {
+				continue
+			} else {
+				second = true
+			}
+		}
+		keep = append(keep, *o)
+	}
+	h.cmds = append(keep, c)
+}
+
+// same reports whether two masks mark the same parts.
+func (m *writeMask) same(o *writeMask) bool {
+	if m.all || o.all {
+		return m.all == o.all
+	}
+	if m.bits != o.bits || m.any != o.any {
+		return false
+	}
+	return !m.any || slices.EqualFunc(m.kids, o.kids, func(a, b writeMask) bool { return a.same(&b) })
 }
 
 // outsideBefore is a tag as an outside write in the push window found it.
@@ -251,10 +290,10 @@ func (t *Tags) beforeOutsideLocked(name string) outsideBefore {
 // holdFromPushLocked holds an outside write that landed in the push window
 // back from this scan's push, and reports whether it did. The first write of
 // a part decides what the push carries there; a later one changes only the
-// store. command: the write commands the instance members it reached, once
-// the push has gone (commandHeldBack). A write that changed nothing is held
+// store. kind: what the write commands of the instance members it reached,
+// once the push has gone (commandHeldBack). A write that changed nothing is held
 // too, which costs a push or two that repeat the last one.
-func (t *Tags) holdFromPushLocked(was outsideBefore, path string, val any, command, frontDoor bool) bool {
+func (t *Tags) holdFromPushLocked(was outsideBefore, path string, val any, kind cmdKind) bool {
 	if !was.open {
 		return false
 	}
@@ -270,16 +309,15 @@ func (t *Tags) holdFromPushLocked(was outsideBefore, path string, val any, comma
 	h, ok := t.heldBack[key]
 	if ok {
 		h.val = h.mask.merge(was.val, h.val)
-		h.mask = h.mask.clone() // it may be a command's (cmds) as well
 	} else {
 		h = heldBack{mask: &writeMask{}, val: was.val, absent: was.absent}
 	}
 	typ := t.types[ir.NameKey(key)]
 	h.mask.markWrite(tv.v, typ, segs, val)
-	if inst && command {
+	if inst && kind != noCmd {
 		m := &writeMask{}
 		m.markWrite(tv.v, typ, segs, val)
-		h.cmds = append(h.cmds, heldCmd{mask: m, outside: frontDoor})
+		h.addCmd(heldCmd{mask: m, val: t.liveLocked(key, tv), kind: kind})
 	}
 	t.setHeldBackLocked(key, h)
 	return true
@@ -293,42 +331,141 @@ func (t *Tags) setHeldBackLocked(key string, h heldBack) {
 	t.hasHeldBack.Store(true)
 }
 
-// landLocked is another task's commit into the tag name, about to be stored.
-// val is the tag as the task has it: what it assigned (the parts under m, the
-// whole tag when nil) replaces what is held back there, so a fast task's trip
-// is not a scan late because a client wrote the output just before it. That
-// includes the parts an outside write took from the commit (outside): the
-// store keeps the client's value, and the push carries the task's, as if the
-// client had written just after the task. It returns the outside writes of an
-// instance that are to become commands after the push. Caller holds t.mu.
-func (t *Tags) landLocked(name string, val ir.Value, m, outside *writeMask) []heldCmd {
+// landLocked is a program's commit into the tag name, about to be stored.
+// val is the tag as the program has it: what it assigned (the parts under m,
+// the whole tag when nil) replaces what is held back there. That includes the
+// parts an outside write took from the commit (outside): the store keeps the
+// client's value, and the push carries the program's, as if the client had
+// written just after that scan.
+//
+// So a fast task's trip is not a scan late because a client wrote the output
+// just before it. A part such a task landed after the client's write stays
+// the task's until the push: the main program's commit (main), which comes
+// before the client's write however long the scan took, does not take it back.
+//
+// It returns, for an instance, the outside writes that are to become commands
+// after the push and, for the main program, the parts another task's command
+// stands in. Caller holds t.mu.
+func (t *Tags) landLocked(name string, val ir.Value, m, outside *writeMask, main bool) (later []heldCmd, taken *writeMask) {
 	if !t.hasHeldBack.Load() {
-		return nil
+		return nil, nil
 	}
 	_, key, ok := t.lookupLocked(name)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	h, ok := t.heldBack[key]
 	if !ok {
-		return nil
-	}
-	if in := t.instanceOf(key); in != nil {
-		// The outside commands came first, so they are recorded first where
-		// the task commands the same member. One that came during the task's
-		// scan counts as later, and stays for after the push.
-		for _, c := range h.cmds {
-			t.markWrittenLocked(in, func(l *pushLeaf) bool {
-				return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && (outside == nil || !outside.covers(l.idx))
-			}, c.outside, nil)
-		}
+		return nil, nil
 	}
 	if m != nil {
 		val = m.merge(h.val, val)
 	}
+	in := t.instanceOf(key)
+	for i := range h.cmds {
+		if c := &h.cmds[i]; c.kind == idleCmd && outside != nil && slices.ContainsFunc(in.push, func(l pushLeaf) bool {
+			return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && outside.covers(l.idx) && !l.refusedAt(val)
+		}) {
+			c.kind = doorCmd
+		}
+	}
+	if main {
+		if h.landed != nil {
+			val = h.landed.merge(val, h.val)
+		}
+		h.val, h.absent = val, false
+		t.heldBack[key] = h
+		return nil, h.landed
+	}
+	if in != nil {
+		// The outside commands came first, so they are recorded first where
+		// the task commands the same member. One that came during the task's
+		// scan counts as later, and stays for after the push.
+		for i := range h.cmds {
+			c := &h.cmds[i]
+			if c.kind == idleCmd {
+				continue
+			}
+			t.markWrittenLocked(in, func(l *pushLeaf) bool {
+				return c.mask.covers(l.idx) && (m == nil || m.covers(l.idx)) && (outside == nil || !outside.covers(l.idx))
+			}, c.kind == doorCmd, &c.val)
+			// Recorded: after the push the task's value stands there.
+			was := c.val
+			if c.val = val; m != nil {
+				c.val = m.merge(was, val)
+			}
+			if outside != nil {
+				c.val = outside.merge(c.val, was)
+			}
+		}
+	}
+	if h.landed == nil {
+		h.landed = &writeMask{}
+	}
+	h.landed.addWithin(m, h.mask, outside)
 	h.val, h.absent = val, false
 	t.heldBack[key] = h
-	return h.cmds
+	return h.cmds, nil
+}
+
+// wholeMask marks everything beneath it, noMask nothing. Neither is written.
+var wholeMask, noMask = writeMask{all: true}, writeMask{}
+
+// addWithin adds to m what src (nil for the whole) and within both mark and
+// not (nil for nothing) does not. It allocates only where m reaches a part for
+// the first time.
+func (m *writeMask) addWithin(src, within, not *writeMask) {
+	if src == nil {
+		src = &wholeMask
+	}
+	if not != nil && !not.marked() {
+		not = nil
+	}
+	if m.all || !src.marked() || !within.marked() || not != nil && not.all {
+		return
+	}
+	if not == nil {
+		switch {
+		case src.all && within.all:
+			m.all = true
+			return
+		case src.bits != 0 && within.all:
+			m.bits |= src.bits
+			return
+		}
+	}
+	n := 0
+	for _, x := range []*writeMask{src, within, not} {
+		if x != nil && x.any {
+			n = len(x.kids)
+			break
+		}
+	}
+	for i := range n {
+		s, w := src.at(i), within.at(i)
+		var o *writeMask
+		if not != nil {
+			o = not.at(i)
+		}
+		if !s.marked() || !w.marked() || o != nil && o.all {
+			continue
+		}
+		if k := m.kid(i, n); k != nil {
+			k.addWithin(s, w, o)
+		}
+	}
+}
+
+// at is the mask of part i: the whole of it where the mask is whole, and
+// nothing where the value has no such part under these marks.
+func (m *writeMask) at(i int) *writeMask {
+	switch {
+	case m.all:
+		return &wholeMask
+	case m.any && i < len(m.kids):
+		return &m.kids[i]
+	}
+	return &noMask
 }
 
 // keepOutsideLocked is what the commit of val into the tag name stores: val,
@@ -343,13 +480,7 @@ func (v *scanView) keepOutsideLocked(name string, val ir.Value) ir.Value {
 	if m == nil {
 		return val
 	}
-	kept := m.merge(val, v.store.writeBase(key, cur))
-	in := v.store.instanceOf(key)
-	pushes := cur.out || in != nil && len(in.push) > 0
-	if v.pushed && pushes && !sameValue(&kept, &val) {
-		v.store.setHeldBackLocked(key, heldBack{mask: m, val: val, cmds: []heldCmd{{mask: m, outside: true}}})
-	}
-	return kept
+	return m.merge(val, v.store.writeBase(key, cur))
 }
 
 // closePush ends the push window: the push has read its values, or there is
@@ -417,6 +548,23 @@ func (t *Tags) commandHeldBack() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.commandHeldBackLocked()
+}
+
+// lockWrite takes t.mu for a write from outside. The push window shuts before
+// the driver is handed the push, and the commands that wait for it are issued
+// after that: a write that lands in between comes after them, so they are
+// issued first. Before the writer looks at the store, as issuing them can put
+// a refused member back to what the peer shows. A force and another task's
+// commit need no such order: neither is undone by those commands.
+func (t *Tags) lockWrite() {
+	t.mu.Lock()
+	if t.hasHeldBack.Load() && !t.pushing.Load() {
+		t.commandHeldBackLocked()
+	}
+}
+
+func (t *Tags) commandHeldBackLocked() {
 	held := t.heldBack
 	t.heldBack = nil
 	t.hasHeldBack.Store(false)
@@ -426,17 +574,27 @@ func (t *Tags) commandHeldBack() {
 			continue
 		}
 		goHost := false
-		// Each is judged by the value that stands now: a Go host's 70 and then
-		// the refused 50 in one window command nothing, unlike just after the scan.
 		for _, c := range h.cmds {
-			t.markWrittenLocked(in, func(l *pushLeaf) bool { return c.mask.covers(l.idx) }, c.outside, nil)
-			goHost = goHost || !c.outside
+			if c.kind == idleCmd {
+				continue
+			}
+			t.markWrittenLocked(in, func(l *pushLeaf) bool { return c.mask.covers(l.idx) }, c.kind == doorCmd, &c.val)
+			goHost = goHost || c.kind == hostCmd
 		}
 		if goHost {
 			// As setPathLocked does, but after the last of them: a client's
 			// retry that came later is in the store already.
 			t.keepRefusedLocked(in)
 		}
+	}
+}
+
+// endPushWindow ends a push window whose push never came: a panic in the main
+// program that a host recovered from, or a Program.Run outside a scan.
+func (t *Tags) endPushWindow() {
+	if t.pushing.Load() || t.hasHeldBack.Load() {
+		t.closePush()
+		t.commandHeldBack()
 	}
 }
 

@@ -319,6 +319,12 @@ func (l *pushLeaf) accepts(a, c ir.Value) bool {
 	return sameValue(&a, &c)
 }
 
+// refusedAt reports whether l is refused at the value it has in root.
+func (l *pushLeaf) refusedAt(root ir.Value) bool {
+	c, ok := valueAt(root, l.idx)
+	return ok && l.refused && l.accepts(c, l.rval)
+}
+
 // watchLeaf sets l's hold and refused, keeping t.watch (the leaves the
 // scan's tick must look at) in step. Caller holds t.mu.
 func (t *Tags) watchLeaf(l *pushLeaf, hold, refused bool) {
@@ -384,8 +390,10 @@ func (t *Tags) markForcedLocked(path string, value any) {
 // that (commandHeldBack). Any other task's assignment there commands nothing:
 // the outside write came after it, and its command is the one recorded. But
 // where that command still waits for the push (later, from landLocked), the
-// task's is recorded ahead of it and goes out with the push.
-func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool, later []heldCmd) {
+// task's is recorded ahead of it and goes out with the push. taken, when not
+// nil, is what another task landed after a client's write during the main
+// program's scan: its command is recorded already, and stays.
+func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool, later []heldCmd, taken *writeMask) {
 	if len(in.push) == 0 {
 		return
 	}
@@ -394,14 +402,14 @@ func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, 
 		wrote = &prog
 	}
 	t.markWrittenLocked(in, func(l *pushLeaf) bool {
-		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx) ||
+		return (m == nil || m.covers(l.idx)) && (taken == nil || !taken.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx) ||
 			commanded(later, l))
 	}, false, wrote)
 }
 
 // commanded reports whether one of the outside writes reached l.
 func commanded(cmds []heldCmd, l *pushLeaf) bool {
-	return slices.ContainsFunc(cmds, func(c heldCmd) bool { return c.mask.covers(l.idx) })
+	return slices.ContainsFunc(cmds, func(c heldCmd) bool { return c.kind != idleCmd && c.mask.covers(l.idx) })
 }
 
 // covers reports whether the mask assigned the leaf at idx.

@@ -411,8 +411,8 @@ func TestOutsideWriteOfAnOutputReachesTheDriverAfterTheProgramsValue(t *testing.
 	}
 }
 
-// Only the parts the client took are the program's in that push: the other
-// members are the store's.
+// Two members of one output, one the program assigned in that scan and one it
+// left alone: both are held back, each at its own value, in one push.
 func TestOutsideWriteOfAStructOutputHoldsBackOnlyItsPart(t *testing.T) {
 	r := newOutsideRig(t, "IF Cnt = 1 THEN Qs.X := 5; END_IF;")
 	r.put(t, "Qs", map[string]any{"X": 1, "Y": 2})
@@ -420,7 +420,7 @@ func TestOutsideWriteOfAStructOutputHoldsBackOnlyItsPart(t *testing.T) {
 	r.drv.forget()
 	r.clk.during(t, r.Scan, func() { r.put(t, "Qs.X", 100); r.put(t, "Qs.Y", 101) })
 	r.Scan()
-	want := []any{map[string]any{"X": int64(5), "Y": int64(101)}, map[string]any{"X": int64(100), "Y": int64(101)}}
+	want := []any{map[string]any{"X": int64(5), "Y": int64(2)}, map[string]any{"X": int64(100), "Y": int64(101)}}
 	if got := r.drv.values("Qs"); !reflect.DeepEqual(got, want) {
 		t.Errorf("the driver got %v, want %v", got, want)
 	}
