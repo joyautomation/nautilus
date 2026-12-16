@@ -284,6 +284,32 @@ func (u *udt) memberNames() string {
 // usedTypesInOrder lists the UDTs the tags use, nested types before the
 // types that contain them, each once.
 func (lw *lowered) usedTypesInOrder() []*udt {
+	var used []*udt
+	for _, t := range append(append([]tagDef{}, lw.ctrlTags...), lw.progTags...) {
+		used = append(used, t.Struct)
+	}
+	return typesInOrder(used)
+}
+
+// writtenTypes are the UDTs a whole project is written with: the ones its
+// tags use, and the ones its Add-On Instructions' parameters and local tags
+// do.
+func (lw *lowered) writtenTypes() []*udt {
+	used := lw.usedTypesInOrder()
+	for _, a := range lw.aoiOrder {
+		for _, p := range a.Params {
+			used = append(used, p.Struct)
+		}
+		for _, t := range a.Locals {
+			used = append(used, t.Struct)
+		}
+	}
+	return typesInOrder(used)
+}
+
+// typesInOrder is the given UDTs (nil is none) and the ones they are made
+// of, by name, nested types before the types that contain them, each once.
+func typesInOrder(used []*udt) []*udt {
 	var out []*udt
 	seen := map[string]bool{}
 	var visit func(u *udt)
@@ -298,9 +324,9 @@ func (lw *lowered) usedTypesInOrder() []*udt {
 		out = append(out, u)
 	}
 	roots := map[string]*udt{}
-	for _, t := range append(append([]tagDef{}, lw.ctrlTags...), lw.progTags...) {
-		if t.Struct != nil {
-			roots[strings.ToLower(t.Struct.Name)] = t.Struct
+	for _, u := range used {
+		if u != nil {
+			roots[strings.ToLower(u.Name)] = u
 		}
 	}
 	for _, k := range sortedKeysUDT(roots) {

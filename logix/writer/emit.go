@@ -48,7 +48,7 @@ func emit(lw *lowered, o Options) []byte {
 	w(`<RedundancyInfo Enabled="false" KeepTestEditsOnSwitchOver="false"%s/>`, redundancy)
 	w(`<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>`)
 	w(`<SafetyInfo/>`)
-	if types := lw.usedTypesInOrder(); len(types) > 0 || len(lw.usedStr) > 0 {
+	if types := lw.writtenTypes(); len(types) > 0 || len(lw.usedStr) > 0 {
 		w(`<DataTypes>`)
 		lw.emitStringTypes(w)
 		for _, u := range types {

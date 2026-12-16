@@ -197,11 +197,21 @@ claims:
   - id: LGA-015
     claim: >-
       A user FUNCTION_BLOCK, in ladder or ST, becomes an Add-On
-      Instruction.
+      Instruction, written with the blocks it is built on and the types only
+      it uses.
     source: "#what-the-target-accepts"
     tests:
       - go ./logix/writer TestAddOnInstructionFromLadderBlock
       - go ./logix/writer TestAddOnInstructionPowerAndST
+      - go ./logix/writer TestWriteHasTheBlocksABlockIsBuiltOn
+      - go ./logix/writer TestWriteRefusesABlockWhoseBaseCannotBeWritten
+      - go ./logix/writer TestWriteRefusesABlockOnAnFBDOne
+      - go ./logix/writer TestWriteHasTheTypesOnlyABlockUses
+      - go ./cmd/naut TestLogixWriteHasTheBlockABlockIsBuiltOn
+      - go ./cmd/naut TestLogixFBDDeclarationsHaveTheBlockABlockIsBuiltOn
+    note: >-
+      Each base is written once, before the first block that uses it; one that
+      cannot be written refuses the whole write, naming it and the block on it.
 
   - id: LGA-016
     claim: >-
