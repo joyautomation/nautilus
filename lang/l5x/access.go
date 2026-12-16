@@ -12,7 +12,7 @@ const accessNone = "None"
 // operandPath is one operand as a rung writes it: a tag's name with its
 // members and element indexes (`P_Level.EU`, `Arr[2].Val`), whole. It is
 // the same shape the ladder view keys its live values by.
-var operandPath = regexp.MustCompile(`'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"|[A-Za-z_][A-Za-z0-9_]*#-?[A-Za-z0-9_.:]*|\d[\w.#]*|([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\][]*\]|\.[A-Za-z_][A-Za-z0-9_]*|\.\d+)*)(?:[A-Za-z0-9_]|\s*\(|:)?`)
+var operandPath = regexp.MustCompile(`'(?:\$.|[^'$])*'|"(?:\$.|[^"$])*"|[A-Za-z_][A-Za-z0-9_]*#-?[A-Za-z0-9_.:]*|\d[\w.#]*|[A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_:.\[\]]*|([A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\][]*\]|\.[A-Za-z_][A-Za-z0-9_]*|\.\d+)*)(?:[A-Za-z0-9_]|\s*\(|:)?`)
 
 // NoAccessOperands lists, once each and spelled as the rung writes them,
 // the operands of one rung that read External Access None: what an HMI or
@@ -50,7 +50,7 @@ func NoAccessOperands(f *File, scope, rungText string) []string {
 					if p == "" || exprWords[strings.ToUpper(p)] || seen[strings.ToLower(p)] {
 						continue
 					}
-					if strings.HasSuffix(m[0], ":") || strings.HasSuffix(m[0], "(") || strings.HasSuffix(strings.TrimRight(m[0], " "), "(") {
+					if strings.HasSuffix(m[0], "(") || strings.HasSuffix(strings.TrimRight(m[0], " "), "(") {
 						continue // a rack point, a status flag or a call
 					}
 					if accessIsNone(f.Controller, prog, p, 0) {
@@ -89,13 +89,34 @@ func accessIsNone(c *Controller, prog, path string, depth int) bool {
 	if t == nil {
 		return false
 	}
-	if t.TagType == "Alias" && t.ExternalAccess == "" && t.AliasFor != "" {
-		return accessIsNone(c, prog, t.AliasFor+members, depth+1)
+	if t.TagType == "Alias" && t.AliasFor != "" {
+		if t.ExternalAccess == "" {
+			return accessIsNone(c, prog, t.AliasFor+members, depth+1)
+		}
+		if t.ExternalAccess == accessNone {
+			return true
+		}
+		// An alias carries no data type of its own: its members are the
+		// target's, and a member the type hides stays hidden.
+		return memberNone(c, aliasType(c, prog, t, 0), members)
 	}
 	if t.ExternalAccess == accessNone {
 		return true
 	}
 	return memberNone(c, t.DataType, members)
+}
+
+// aliasType is the data type an alias's target has ("" when unknown).
+func aliasType(c *Controller, prog string, t *Tag, depth int) string {
+	if t.DataType != "" || depth > 8 {
+		return t.DataType
+	}
+	base, members := splitPath(t.AliasFor)
+	tt := findTag(c, prog, base)
+	if tt == nil || members != "" {
+		return "" // an alias of a member: its type is not walked
+	}
+	return aliasType(c, prog, tt, depth+1)
 }
 
 // splitPath cuts `Name[3].A.B[1]` into its base name and the rest.
