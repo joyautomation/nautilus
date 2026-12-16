@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,6 +115,9 @@ const baseAbout = "Written by naut logix import, naut logix base, naut logix wri
 // this naut can use.
 type BaseUnreadableError struct {
 	Path, Why string
+	// OlderWriter: the file is of the format before ST routines were
+	// written as their own text; `naut logix base --accept` reads it.
+	OlderWriter bool
 }
 
 func (e *BaseUnreadableError) Error() string {
@@ -134,14 +138,50 @@ func ReadBase(dir string) (*Base, error) {
 	}
 	var f baseFile
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, &BaseUnreadableError{path, "it does not read (" + err.Error() + ")"}
+		return nil, &BaseUnreadableError{Path: path, Why: "it does not read (" + err.Error() + ")"}
+	}
+	if f.Format == olderWriterFormat && !projectHasST(dir) {
+		// Nothing in the project is written from its own text: every
+		// fingerprint in the base is as the writer makes it now.
+		f.Format = baseFormat
 	}
 	if f.Format == olderWriterFormat {
-		return nil, &BaseUnreadableError{path, fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints in it are of the old text, so it cannot say who changed a routine since. Import the project again, or record each routine afresh with naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>; until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
+		return nil, &BaseUnreadableError{Path: path, OlderWriter: true, Why: fmt.Sprintf("it was written by an older naut, before structured text routines were written with their own comments and parentheses; the project fingerprints of those routines in it are of the old text, so it cannot say who changed one since. Run `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` for each (it keeps this file's other entries, and drops only the old ones of structured text routines), or import the project again, which replaces the file (deleting it by hand also drops the recorded settings and the lists of the controller's routines and tags); until then a routine that differs is refused, never sent (its format is %q, and this naut knows %q)", f.Format, baseFormat)}
 	}
 	if f.Format != baseFormat {
-		return nil, &BaseUnreadableError{path, fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
+		return nil, &BaseUnreadableError{Path: path, Why: fmt.Sprintf("its format is %q, and this naut knows %q", f.Format, baseFormat)}
 	}
+	return f.base(), nil
+}
+
+// ReadOlderBase reads a base written before baseFormat's ".st2" for
+// `naut logix base --accept`: every entry of a routine isST names is
+// dropped (its project fingerprint is of text the writer no longer sends),
+// and the rest of the file stays. It is written back in the current format.
+// dropped is the number of entries it left out.
+func ReadOlderBase(dir string, isST func(key string) bool) (b *Base, dropped int, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, BaseName))
+	if err != nil {
+		return nil, 0, err
+	}
+	var f baseFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, 0, err
+	}
+	if f.Format != olderWriterFormat {
+		return nil, 0, fmt.Errorf("%s: its format is %q, not the older %q", BaseName, f.Format, olderWriterFormat)
+	}
+	b = f.base()
+	for k := range b.Routines {
+		if isST(k) {
+			delete(b.Routines, k)
+			dropped++
+		}
+	}
+	return b, dropped, nil
+}
+
+func (f *baseFile) base() *Base {
 	b := NewBase()
 	for k, v := range f.Routines {
 		b.Routines[k] = v
@@ -157,7 +197,31 @@ func ReadBase(dir string) (*Base, error) {
 	if f.ControllerRoutines != nil && f.ControllerTags != nil {
 		b.Had = &BaseNames{Routines: *f.ControllerRoutines, Tags: *f.ControllerTags}
 	}
-	return b, nil
+	return b
+}
+
+// projectHasST says whether the project holds a structured text program
+// file: only then does an older base have fingerprints of text the writer
+// now sends differently.
+func projectHasST(dir string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); path != dir && (strings.HasPrefix(n, ".") || n == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(path), ".st") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // SetHad records the names of every program routine and tag an upload holds.

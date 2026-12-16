@@ -180,6 +180,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 			nameTok := p.advance()
 			prog.Name = nameTok.Literal
 			nameSet = true
+			prog.BodyStart = nameTok.End
 		}
 		break
 	}
@@ -229,14 +230,21 @@ func (p *Parser) parseProgram() (*Program, error) {
 				return nil, err
 			}
 			prog.Statements = appendStmt(prog.Statements, stmt)
+			continue
+		}
+		// A declaration among the body's text: the body starts after it.
+		if nameSet && p.pos > 0 {
+			prog.BodyStart = p.tokens[p.pos-1].End
 		}
 	}
 	if nameSet {
+		bodyEnd := p.peek().Off
 		if !p.match(TokenEndProgram) {
 			// The loop above stops at END_PROGRAM or the end of the file:
 			// here it is the end, so the POU never closed (nautilus#609).
 			return nil, fmt.Errorf("line %d: PROGRAM %s has no END_PROGRAM", progLine, prog.Name)
 		}
+		prog.BodyEnd = bodyEnd
 		// One POU per file: FUNCTION_BLOCKs and FUNCTIONs belong before
 		// END_PROGRAM, so anything after it would silently never compile.
 		if t := p.peek(); t.Type != TokenEOF {

@@ -566,6 +566,30 @@ func TestLogixWriteOntoUnreadableBaseIsNoBase(t *testing.T) {
 	}
 }
 
+// The way out the older-base message names works: `base --accept` starts
+// from the older file, drops its entries for structured text routines,
+// keeps the rest, and writes the current format; no file is deleted by hand.
+func TestLogixBaseAcceptReadsAnOlderWritersBase(t *testing.T) {
+	up := splitUpload(t)
+	proj := importOf(t, up)
+	path := filepath.Join(proj, deploy.BaseName)
+	editFile(t, path, func(s string) string { return strings.Replace(s, `"format": "1.1.st2"`, `"format": "1.1"`, 1) })
+	if _, stderr, code := ontoRun(t, proj, up); code != 0 || !strings.Contains(stderr, "naut logix base --accept") {
+		t.Fatalf("exit %d, want the way out named:\n%s", code, stderr)
+	}
+	out, stderr, code := baseRun(t, "--accept", "Line/Calc", "--from", up, "--project", proj)
+	if code != 0 || !strings.Contains(out, "older naut") {
+		t.Fatalf("exit %d:\n%s%s", code, out, stderr)
+	}
+	now, _ := os.ReadFile(path)
+	if !strings.Contains(string(now), `"format": "1.1.st2"`) || !strings.Contains(string(now), `"Line/Calc"`) {
+		t.Errorf("the base was not written in the current format with the accepted routine:\n%s", now)
+	}
+	if _, stderr, code := ontoRun(t, proj, up); code != 0 || strings.Contains(stderr, "older naut") {
+		t.Errorf("exit %d: the base should read now:\n%s", code, stderr)
+	}
+}
+
 // A routine gone from the controller is the controller's change, not a new
 // routine of the project's; one only the controller has is kept.
 func TestLogixWriteOntoOneSidedRoutines(t *testing.T) {

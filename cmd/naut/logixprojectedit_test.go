@@ -771,6 +771,19 @@ func TestLogixOnlineProjectParenthesesAreNoEdit(t *testing.T) {
 	}
 }
 
+// A routine whose text the writer must respell (MOD beside +: Logix ranks
+// them differently from nautilus, so the tree's own parentheses go in)
+// differs from the controller's, though nobody changed it: said, nothing sent.
+func TestLogixOnlineProjectRespelledRoutineDiffersButNothingIsSent(t *testing.T) {
+	up := editUpload(t, splitUpload(t), "Shared := Shared + 1;", "Shared := Shared MOD 3 + 1;")
+	proj := lineProject(t, up)
+	f := newLineController(t, up)
+	out, stderr, code := f.edit(proj)
+	if code != 0 || len(f.imports) != 0 || !strings.Contains(stderr+out, "differs, though neither the project nor the controller changed it since the import") {
+		t.Errorf("exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
+	}
+}
+
 // Studio's exports have CRLF and a byte order mark.
 func TestLogixOnlineProjectOntoAStudioExport(t *testing.T) {
 	up := splitUpload(t)

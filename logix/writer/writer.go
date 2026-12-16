@@ -554,6 +554,10 @@ type lowered struct {
 	// structures, TIME is a DINT, and the routine is stLines.
 	st      bool
 	stLines []string
+	// stTree is the same routine as the tree renders it; stSrc its own text
+	// (stcheck.go). The finished stLines are checked against stTree.
+	stTree []string
+	stSrc  *stSource
 	// src is the program source (a ladder file may declare blocks of its
 	// own); aois the Add-On Instructions resolved so far (nil: known
 	// bad), aoiOrder the ones to emit, in first-use order; inAOI marks a

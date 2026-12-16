@@ -28,7 +28,7 @@ func TestSTCommentsAreNotLost(t *testing.T) {
 		{"middle of a header", "IF (* in the head *) f THEN b := 1; END_IF;"},
 		{"rewritten block with comments in it", "IF f THEN\n  // c1\n  f := TRUE; // c2\n  // c3\nEND_IF; // c4"},
 		{"after a rewritten statement", "r := DINT_TO_REAL(a) / 2; // note"},
-		{"nested block comment", "b := 1; (* a (* nested *) b *)\nb := 2;"},
+		{"nested block comment", "b := 1; (* a (* inner *) b *)\nb := 2;"},
 		{"several on a line", "b := 1; /* x */ /* y */ b := 2; // z"},
 	}
 	for _, c := range cases {
@@ -102,13 +102,13 @@ func TestSTPragmaFormsAreOurs(t *testing.T) {
 	}
 }
 
-// Nested block comments go as // lines; the others as written; a `]]>`
+// Nested block comments stay block comments with their inner delimiters broken up; the others as written; a `]]>`
 // cannot end the CDATA.
 func TestSTCommentForms(t *testing.T) {
-	if got := sendable("(* a (* b *) c *)"); got != "// a (* b *) c" {
+	if got := sendable("(* a (* b *) c *)"); got != "(* a ( * b * ) c *)" {
 		t.Errorf("nested = %q", got)
 	}
-	if got := sendable("(* one\n   two (* x *)\n*)"); got != "// one\n// two (* x *)" {
+	if got := sendable("(* one\n   two (* x *)\n*)"); got != "(* one\n   two ( * x * )\n*)" {
 		t.Errorf("nested, several lines = %q", got)
 	}
 	for _, c := range []string{"(* plain *)", "/* plain */", "// plain", "(* two\nlines *)", "// Füllstand ≥ 80, 温度"} {

@@ -387,3 +387,16 @@ func clipText(text string) string {
 	}
 	return strconv.Quote(text)
 }
+
+// warnSTSource warns logix/st-source: the routine named is written from the
+// tree, without its comments (stcheck.go).
+func (lw *lowered) warnSTSource(name string, line int, hadComments bool) {
+	if !hadComments || lw.opts.Quiet[STSourceRule] || allowed(lw.allows, STSourceRule, line) {
+		return
+	}
+	msg := fmt.Sprintf("routine %s: its own text did not read, as Logix reads it, as what the tree says, so it is written from the tree, without its comments and layout; fix the text (a character Logix has no token for, a REGION, a comment inside a comment) or switch the warning off", name)
+	lw.warns = append(lw.warns, Diag{Rule: STSourceRule, Line: line, Message: msg})
+	if lw.opts.Warn != nil {
+		lw.opts.Warn(tagged(STSourceRule, msg))
+	}
+}

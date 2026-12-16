@@ -31,12 +31,39 @@ func TestOlderWriterBaseIsNoBaseAndSaysWhy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A project with no structured text keeps its older base: nothing in it
+	// is of text the writer now sends otherwise.
+	if got, err := ReadBase(dir); err != nil || got == nil || got.Routines["Line/Calc"].Project != "p" {
+		t.Fatalf("a project without ST keeps its base: %v %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Line_Calc.st"), []byte("PROGRAM Calc\nEND_PROGRAM\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got, err := ReadBase(dir)
 	var bad *BaseUnreadableError
 	if got != nil || !errors.As(err, &bad) {
 		t.Fatalf("an older base should be unreadable: %v %v", got, err)
 	}
-	for _, want := range []string{"older naut", "comments and parentheses", "naut logix base --accept"} {
+	if !bad.OlderWriter {
+		t.Error("the error should say the file is the older writer's")
+	}
+	// What the way out keeps and drops.
+	b2 := NewBase()
+	b2.SetRoutine("Line/Calc", BaseRoutine{Controller: "c", Project: "p"})
+	b2.SetRoutine("Line/Lad", BaseRoutine{Controller: "c2", Project: "p2"})
+	b2.Settings["Line.T.PRE"] = "5"
+	if err := b2.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw2, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(raw2), `"format": "1.1.st2"`, `"format": "1.1"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kept, dropped, err := ReadOlderBase(dir, func(k string) bool { return k == "Line/Calc" })
+	if err != nil || dropped != 1 || len(kept.Routines) != 1 || kept.Routines["Line/Lad"].Project != "p2" || kept.Settings["Line.T.PRE"] != "5" {
+		t.Errorf("the older base keeps all but the ST routine's entry: %+v dropped %d %v", kept, dropped, err)
+	}
+	for _, want := range []string{"older naut", "comments and parentheses", "naut logix base --accept", "deleting it by hand also drops"} {
 		if !strings.Contains(bad.Why, want) {
 			t.Errorf("the reason lacks %q: %s", want, bad.Why)
 		}

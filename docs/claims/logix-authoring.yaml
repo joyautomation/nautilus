@@ -1841,3 +1841,29 @@ claims:
     partial: true
     note: >-
       In CI against a stand-in for logixd and the controller.
+
+  - id: LGA-081
+    claim: >-
+      An ST routine is written as its own text (comments, layout,
+      parentheses) where its tokens are the tree's; before it goes into the
+      file the text is read again by a reader that follows Logix's rules
+      (block comments do not nest, an unknown character or REGION fails),
+      and a statement or routine whose tokens differ from the tree's goes
+      from the tree instead, with a silenceable logix/st-source warning
+      when its comments are lost. A nested block comment is sent as one
+      comment with its inner delimiters broken up. A base from before this
+      is read by naut logix base --accept, which keeps its other entries.
+    source: "#structured-text-goes-as-you-wrote-it"
+    tests:
+      - go ./logix/writer TestSTCheckTokens
+      - go ./logix/writer TestSTCheckSame
+      - go ./logix/writer TestSTFinishedTextIsTheTreesTokens
+      - go ./logix/writer TestSTBodyRangeComesFromTheParser
+      - go ./logix/writer TestUntouchedSTRoutineGoesBackByteForByte
+      - go ./logix/deploy TestOlderWriterBaseIsNoBaseAndSaysWhy
+      - go ./cmd/naut TestLogixBaseAcceptReadsAnOlderWritersBase
+    partial: true
+    note: >-
+      Offline. That Logix reads a nested block comment as the first
+      closing delimiter ends it, a lone `;`, and non-ASCII comment text are
+      not measured in Studio 5000; the operator order is the manual's.

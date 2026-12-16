@@ -81,6 +81,16 @@ func (lw *lowered) programTagsBack() {
 	}
 	// The whole routine at once: a block comment spans lines.
 	lw.stLines = strings.Split(renameIdents(strings.Join(lw.stLines, "\n"), rename, true), "\n")
+	if lw.stSrc != nil {
+		// The check on the finished text again: the rename read the source's
+		// text (comments included) as it reads any, and the tree's text
+		// the same way.
+		lw.stTree = strings.Split(renameIdents(strings.Join(lw.stTree, "\n"), rename, true), "\n")
+		if !stCheckSame(lw.stLines, lw.stTree) {
+			lw.stLines = lw.stTree
+			lw.warnSTSource(lw.opts.Program, 1+strings.Count(lw.stSrc.src[:lw.stSrc.b0], "\n"), len(lw.stSrc.coms) > 0)
+		}
+	}
 }
 
 func (lw *lowered) progTagNamed(name string) string {

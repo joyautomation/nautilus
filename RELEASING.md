@@ -310,7 +310,14 @@ logix-st-comments, logix-diff-st-parens). Before its tag:
     it could not tell who changed a routine. `naut logix write --onto`
     names the reason; import the project again, or run
     `naut logix base --accept PROGRAM/ROUTINE --from <a fresh upload>` per
-    routine. Until then a routine that differs is refused, never sent.
+    routine (it drops the old entries of ST routines and keeps the rest of
+    the file). A project with no `.st` file keeps its base. Until then a
+    routine that differs is refused, never sent.
+  - **The text of an ST routine is checked before it is written.** A
+    statement whose own text does not read as the tree's tokens (a nested
+    comment is one comment now, with its inner delimiters broken up) goes
+    from the tree; a routine that cannot go as text goes without comments,
+    with the warning `logix/st-source`.
 
 After that release, remove this paragraph.
 

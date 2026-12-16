@@ -56,6 +56,11 @@ type Program struct {
 	// Spans is each statement's byte range in the source Parse read, nested
 	// statements included. Nil for a program not built by Parse.
 	Spans map[Statement]Span
+	// BodyStart and BodyEnd are the byte range of a PROGRAM's body text:
+	// from after its last declaration (or its name, when it declares
+	// nothing) to the START of END_PROGRAM. Both are 0 for a source with no
+	// PROGRAM ... END_PROGRAM (BodyEnd == 0).
+	BodyStart, BodyEnd int
 }
 
 // Span is a byte range of the source: Start is the first byte, End the one

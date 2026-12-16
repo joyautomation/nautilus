@@ -184,12 +184,25 @@ func lowerST(src string, opts Options) (*lowered, error) {
 	w := &stWriter{lw: lw, src: newSTSource(src, prog)}
 	w.block(prog.Statements, 0)
 	lw.stLines = w.lines
+	lw.stTree = w.tree
+	lw.stSrc = w.src
 	if x := w.src; x != nil {
+		// Whole body, statement by statement, or the tree's own text: the
+		// first whose finished lines read as the tree's tokens (stcheck.go).
 		if x.all {
-			lw.stLines = x.wholeBody()
-		} else {
+			if body := x.wholeBody(); stCheckSame(body, w.tree) {
+				lw.stLines = body
+			} else {
+				x.all = false
+			}
+		}
+		if !x.all {
 			for _, c := range x.tail {
 				lw.stLines = append(lw.stLines, x.commentLines(c, 0)...)
+			}
+			if !stCheckSame(lw.stLines, w.tree) {
+				lw.stLines = w.tree
+				w.lw.warnSTSource(prog.Name, 1+strings.Count(src[:x.b0], "\n"), len(x.coms) > 0)
 			}
 		}
 	}
@@ -336,7 +349,11 @@ func numberText(n *st.NumberLit) string {
 type stWriter struct {
 	lw    *lowered
 	lines []string
-	line  int // source line being rendered, for diagnostics
+	// tree is the same lines as the tree renders them, whatever srcStmt put
+	// in lines in their place: what the finished text is checked against
+	// (stcheck.go).
+	tree []string
+	line int // source line being rendered, for diagnostics
 	// src, when set, is the routine's own text: statements and comments go
 	// out as written where that says what the tree says (stsource.go).
 	src *stSource
@@ -355,7 +372,9 @@ type stWriter struct {
 }
 
 func (w *stWriter) emitf(depth int, format string, a ...any) {
-	w.lines = append(w.lines, strings.Repeat("  ", depth)+fmt.Sprintf(format, a...))
+	line := strings.Repeat("  ", depth) + fmt.Sprintf(format, a...)
+	w.lines = append(w.lines, line)
+	w.tree = append(w.tree, line)
 }
 
 func (w *stWriter) diag(rule string, line int, format string, a ...any) {
@@ -376,16 +395,27 @@ func (w *stWriter) block(stmts []st.Statement, depth int) {
 // the source's own text when that says what the tree says (stsource.go).
 func (w *stWriter) srcStmt(s st.Statement, depth int) {
 	x := w.src
-	for _, c := range x.lead[s] {
-		w.lines = append(w.lines, x.commentLines(c, depth)...)
-	}
-	mark := len(w.lines)
+	top := depth == 0
+	start, treeStart := len(w.lines), len(w.tree)
 	w.stmt(s, depth)
-	if x.qualifies(s, w.lines[mark:]) {
-		w.lines = append(w.lines[:mark], x.verbatim(s, depth)...)
-	} else if depth == 0 {
+	body := append([]string(nil), w.lines[start:]...)
+	qualified := x.qualifies(s, body)
+	if qualified {
+		body = x.verbatim(s, depth)
+	} else if top {
 		x.all = false
 	}
+	// The comments in front of it, but not the ones inside its own text
+	// when that goes as written: they are in the text.
+	var lead []string
+	for _, c := range x.lead[s] {
+		if qualified && x.inside(s, c) {
+			continue
+		}
+		lead = append(lead, x.commentLines(c, depth)...)
+	}
+	w.lines = append(append(w.lines[:start], lead...), body...)
+	mark := start + len(lead)
 	if c, ok := x.sameLine[s]; ok && len(w.lines) > mark {
 		if text := sendable(x.src[c.off:c.end]); text != "" {
 			gap := x.gap[s]
@@ -399,6 +429,15 @@ func (w *stWriter) srcStmt(s st.Statement, depth int) {
 	}
 	for _, c := range x.trail[s] {
 		w.lines = append(w.lines, x.commentLines(c, depth)...)
+	}
+	if top && !stCheckSame(w.lines[start:], w.tree[treeStart:]) {
+		// The statement as the source wrote it is not what the tree says
+		// (or is text Logix reads another way): the tree's text, with the
+		// comments on lines of their own in front.
+		x.all = false
+		x.rejected++
+		w.lines = append(w.lines[:start], x.ownLineComments(s, depth)...)
+		w.lines = append(w.lines, w.tree[treeStart:]...)
 	}
 }
 

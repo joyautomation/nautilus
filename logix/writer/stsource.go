@@ -29,8 +29,12 @@ import (
 //     after the one it follows (a same-line comment on that line). One in
 //     the middle of a rewritten statement goes in front of it.
 //   - Pragma comments (@allow, @logix) are ours and stay home.
-//   - A nested (* (* *) *) block comment, which Logix does not nest, goes
-//     as // lines.
+//   - A nested (* (* *) *) block comment, which Logix does not nest, goes as
+//     one comment with its inner delimiters broken up.
+//   - Whatever the above builds is read once more before it is used, by a
+//     reader that shares nothing with it and follows Logix's rules
+//     (stcheck.go): its tokens must be the tree's, or the statement, then
+//     the routine, goes from the tree.
 
 // srcComment is one comment of the routine's body.
 type srcComment struct {
@@ -43,7 +47,8 @@ type srcComment struct {
 type stSource struct {
 	src    string
 	prog   *st.Program
-	b0, b1 int          // the body's byte range: after the last END_VAR, before END_PROGRAM
+	b0, b1 int          // the body's byte range, from the parser: after its last declaration, before END_PROGRAM
+	c0     int          // where the comments of the body are looked for from
 	coms   []srcComment // the body's comments, in order
 	lead   map[st.Statement][]srcComment
 	trail  map[st.Statement][]srcComment
@@ -61,6 +66,9 @@ type stSource struct {
 	// all: every top-level statement has gone out as source, so the whole
 	// body text may go.
 	all bool
+	// rejected counts the statements whose source text the check on the
+	// finished text (stcheck.go) refused; the tree's text went in its place.
+	rejected int
 }
 
 // newSTSource finds the body's comments and decides which statement each
@@ -72,45 +80,40 @@ func newSTSource(src string, prog *st.Program) *stSource {
 	toks := st.Lex(src)
 	s := &stSource{src: src, prog: prog, toks: toks,
 		lead: map[st.Statement][]srcComment{}, trail: map[st.Statement][]srcComment{}, sameLine: map[st.Statement]srcComment{}, gap: map[st.Statement]string{}, repl: map[int]edit{}}
-	first := -1
+	if prog.BodyEnd <= 0 || prog.BodyEnd < prog.BodyStart {
+		return nil // no PROGRAM ... END_PROGRAM: nothing to place comments in
+	}
+	s.b0, s.b1 = prog.BodyStart, prog.BodyEnd
+	// Comments are looked for from the last END_VAR after the PROGRAM name
+	// that comes before the first statement (the body proper may start
+	// later, after a declaration written between statements).
+	first := prog.BodyEnd
 	for _, stmt := range prog.Statements {
-		if sp, ok := prog.Spans[stmt]; ok && (first < 0 || sp.Start < first) {
+		if sp, ok := prog.Spans[stmt]; ok && sp.Start < first {
 			first = sp.Start
 		}
 	}
-	s.b1 = -1
-	for _, t := range toks {
-		if t.Type == st.TokenEndProgram && (first < 0 || t.Off >= first) {
-			s.b1 = t.Off
+	s.c0 = prog.BodyStart
+	nameEnd := -1
+	for i, t := range toks {
+		if t.Type == st.TokenProgram && i+1 < len(toks) {
+			nameEnd = toks[i+1].End
 			break
 		}
 	}
-	if s.b1 < 0 {
+	if nameEnd < 0 || nameEnd > first {
 		return nil
 	}
-	if first < 0 {
-		first = s.b1
+	if s.c0 > first {
+		s.c0 = nameEnd
 	}
-	s.b0 = -1
 	for _, t := range toks {
-		if t.Type == st.TokenEndVar && t.End <= first {
-			s.b0 = t.End
+		if t.Type == st.TokenEndVar && t.Off >= nameEnd && t.End <= first && t.End > s.c0 {
+			s.c0 = t.End
 		}
-	}
-	if s.b0 < 0 {
-		// No VAR block: the body follows the PROGRAM's name.
-		for i, t := range toks {
-			if t.Type == st.TokenProgram && i+1 < len(toks) && toks[i+1].End <= first {
-				s.b0 = toks[i+1].End
-				break
-			}
-		}
-	}
-	if s.b0 < 0 {
-		return nil
 	}
 	s.all = true
-	s.coms = scanComments(src, s.b0, s.b1)
+	s.coms = scanComments(src, s.c0, s.b1)
 	s.place()
 	return s
 }
@@ -249,10 +252,25 @@ func isImportNote(body string) bool {
 	return false
 }
 
-// nestedBlock reports whether a "(* *)" comment holds another "(*": Logix
-// does not nest block comments.
-func nestedBlock(text string) bool {
-	return strings.HasPrefix(text, "(*") && len(text) > 4 && strings.Contains(text[2:len(text)-2], "(*")
+// defang is a block comment as Logix reads it: Logix ends a comment at the
+// first closing delimiter and does not nest, so the delimiters inside are
+// broken up and the comment stays one comment, `(* n ( * m * ) k *)`.
+func defang(text string) string {
+	var open, shut string
+	switch {
+	case strings.HasPrefix(text, "(*") && strings.HasSuffix(text, "*)") && len(text) >= 4:
+		open, shut = "(*", "*)"
+	case strings.HasPrefix(text, "/*") && strings.HasSuffix(text, "*/") && len(text) >= 4:
+		open, shut = "/*", "*/"
+	default:
+		return text
+	}
+	inner := text[2 : len(text)-2]
+	inner = strings.ReplaceAll(inner, "(*", "( *")
+	inner = strings.ReplaceAll(inner, "*)", "* )")
+	inner = strings.ReplaceAll(inner, "/*", "/ *")
+	inner = strings.ReplaceAll(inner, "*/", "* /")
+	return open + inner + shut
 }
 
 // sendable is the comment as the controller gets it, "" when it stays home.
@@ -261,26 +279,10 @@ func sendable(text string) string {
 	if isPragma(text) {
 		return ""
 	}
-	if nestedBlock(text) {
-		inner := strings.TrimSuffix(text[2:], "*)")
-		var out []string
-		for _, l := range strings.Split(inner, "\n") {
-			if l = strings.TrimSpace(l); l == "" {
-				out = append(out, "//")
-			} else {
-				out = append(out, "// "+l)
-			}
-		}
-		for len(out) > 0 && out[0] == "//" {
-			out = out[1:]
-		}
-		for len(out) > 0 && out[len(out)-1] == "//" {
-			out = out[:len(out)-1]
-		}
-		return strings.Join(out, "\n")
-	}
-	return text
+	return defang(text)
 }
+
+func isSpaceByte(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
 func stIndent(depth int) string { return strings.Repeat("  ", depth) }
 
@@ -293,11 +295,6 @@ func (s *stSource) commentLines(c srcComment, depth int) []string {
 	}
 	lines := strings.Split(text, "\n")
 	lines[0] = stIndent(depth) + lines[0]
-	if strings.HasPrefix(text, "//") { // converted: every line is its own
-		for i := 1; i < len(lines); i++ {
-			lines[i] = stIndent(depth) + lines[i]
-		}
-	}
 	return lines
 }
 
@@ -308,8 +305,9 @@ type edit struct {
 }
 
 // rewriteRange is src[from:to] as the controller gets it: a pragma comment
-// removed (with its line if it was alone there), a nested one as // lines,
-// and the tokens in repl written their Logix way.
+// removed (with its line if it was alone there; one space when it sat
+// between two words), a nested one defanged, and the tokens in repl written
+// their Logix way.
 func (s *stSource) rewriteRange(from, to int) string {
 	var edits []edit
 	for _, c := range s.coms {
@@ -334,6 +332,10 @@ func (s *stSource) rewriteRange(from, to int) string {
 		}
 		// Dropped. When nothing else is on its line, the line goes too.
 		cur := b.String()
+		if cur != "" && at < to && !isSpaceByte(cur[len(cur)-1]) && !isSpaceByte(s.src[at]) {
+			b.WriteByte(' ') // the words either side must not join
+			cur = b.String()
+		}
 		ls := strings.LastIndexByte(cur, '\n') + 1
 		if strings.TrimSpace(cur[ls:]) == "" {
 			rest := s.src[at:to]
@@ -352,7 +354,10 @@ func (s *stSource) rewriteRange(from, to int) string {
 	return b.String()
 }
 
-// wholeBody is the routine's body text, layout and comments as written.
+// wholeBody is the routine's body text, layout and comments as written:
+// white space at the end of a line stays. Blank lines at the start and the
+// end do not: a project file puts a blank line between the declarations and
+// the statements, which cannot be told from one the routine began with.
 func (s *stSource) wholeBody() []string {
 	text := strings.ReplaceAll(s.rewriteRange(s.b0, s.b1), "\r", "")
 	lines := strings.Split(text, "\n")
@@ -361,9 +366,6 @@ func (s *stSource) wholeBody() []string {
 	}
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
-	}
-	for i := range lines {
-		lines[i] = strings.TrimRight(lines[i], " \t")
 	}
 	return lines
 }
@@ -384,7 +386,6 @@ func (s *stSource) verbatim(stmt st.Statement, depth int) []string {
 		} else if srcIndent != "" && strings.HasPrefix(lines[i], srcIndent) {
 			lines[i] = stIndent(depth) + lines[i][len(srcIndent):]
 		}
-		lines[i] = strings.TrimRight(lines[i], " \t")
 	}
 	return lines
 }
@@ -444,9 +445,11 @@ func (s *stSource) qualifies(stmt st.Statement, rendered []string) bool {
 // ─── operator order ──────────────────────────────────────────────────────────
 
 // Where the source leaves out parentheses, Logix reads the operators in its
-// own order. The order is the Logix 5000 Controllers Structured Text
+// own order. The order below is the Logix 5000 Controllers Structured Text
 // Programming manual's "Operators" table (publication 1756-PM007, order of
-// execution, first to last):
+// execution, first to last) as remembered, and as a search summary of a
+// third-party copy of it gives it; Rockwell's own page was not read, and
+// the order has not been measured on a controller:
 //
 //	( )   function( )   **   - (negate)   NOT   * / MOD   + -
 //	< <= > >=   = <>   & AND   XOR   OR      operators of one rank left to right
@@ -580,4 +583,44 @@ func parenSafe(stmt st.Statement) bool {
 	}
 	stmts([]st.Statement{stmt})
 	return ok
+}
+
+// ownLineComments is every comment of the statement (the ones in front of
+// it, after it, on its line and inside it) on lines of their own at depth,
+// in source order: where they go in front of a statement written from the
+// tree, which has no place inside it for them.
+func (s *stSource) ownLineComments(stmt st.Statement, depth int) []string {
+	seen := map[int]srcComment{}
+	for _, c := range s.lead[stmt] {
+		seen[c.off] = c
+	}
+	for _, c := range s.trail[stmt] {
+		seen[c.off] = c
+	}
+	if c, ok := s.sameLine[stmt]; ok {
+		seen[c.off] = c
+	}
+	if sp, ok := s.prog.Spans[stmt]; ok {
+		for _, c := range s.coms {
+			if c.off >= sp.Start && c.end <= sp.End {
+				seen[c.off] = c
+			}
+		}
+	}
+	list := make([]srcComment, 0, len(seen))
+	for _, c := range seen {
+		list = append(list, c)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].off < list[j].off })
+	var out []string
+	for _, c := range list {
+		out = append(out, s.commentLines(c, depth)...)
+	}
+	return out
+}
+
+// inside says whether comment c lies within stmt's own text.
+func (s *stSource) inside(stmt st.Statement, c srcComment) bool {
+	sp, ok := s.prog.Spans[stmt]
+	return ok && c.off >= sp.Start && c.end <= sp.End
 }

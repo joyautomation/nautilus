@@ -2705,8 +2705,8 @@ the online edit, the editor and the download are to use the same plan.
   when each name in it is the type of one of the definition's own members,
   parameters or local tags, and compares it otherwise, or when the definition
   has encoded parts.
-- **What a replace drops is said.** The render has no ST comments, text boxes or
-  routine description. The description is taken from the upload; each other piece
+- **What a replace drops is said.** The render has no text boxes or routine description
+  (an ST routine's comments go as written: the guide's "Structured text goes as you wrote it"). The description is taken from the upload; each other piece
   the upload's routine has and the render has not is named in the plan
   (`diff.Documentation`), and so is a block that stands elsewhere, which the
   fingerprint does not see.
