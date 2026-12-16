@@ -1564,3 +1564,64 @@ claims:
     note: >-
       In CI against the in-process emulator. Not yet run on a real
       controller.
+  - id: LGA-069
+    claim: >-
+      `naut logix write --project DIR --onto UPLOAD.L5X` writes a project
+      whose Logix program has several routines (target.logix.programs) onto
+      the controller's own export: the routines, new tags and block settings
+      the project changed, every other byte the upload's, and the upload byte
+      for byte when nothing changed. Any other difference (a data type, an
+      Add-On Instruction, a module, the task, a retyped tag, a routine's
+      language) refuses the write by name; a difference in a tag's or an
+      Add-On Instruction's text alone, and a routine that cannot be compared,
+      stay the controller's and are listed; nothing is removed, and what only
+      the controller has is listed. A replaced routine keeps the controller's
+      description, and the write names each comment, text box and block
+      placement of the controller's that it replaces. The result has the
+      upload's line endings and is compared with the upload before it is
+      written.
+    source: "#writing-a-project-back-onto-the-controllers-export"
+    tests:
+      - go ./cmd/naut TestLogixWriteOntoUnchangedIsTheUpload
+      - go ./cmd/naut TestLogixWriteOntoSendsWhatTheProjectChanged
+      - go ./cmd/naut TestLogixWriteOntoAddsTagsAndRoutines
+      - go ./cmd/naut TestLogixWriteOntoKeepsTheRunningValues
+      - go ./cmd/naut TestLogixWriteOntoKeepsTheDrawing
+      - go ./cmd/naut TestLogixWriteOntoRefusesTheRest
+      - go ./cmd/naut TestLogixWriteOntoOneSidedRoutines
+      - go ./cmd/naut TestLogixWriteOntoNamesTheDocumentationItDrops
+      - go ./cmd/naut TestLogixWriteOntoNamesADrawingItReplaces
+      - go ./cmd/naut TestLogixWriteOntoTextAloneIsNamed
+      - go ./cmd/naut TestLogixWriteOntoLeavesWhatItCannotCompare
+      - go ./cmd/naut TestLogixWriteOntoKeepsTheLineEnding
+      - go ./cmd/naut TestLogixWriteOntoTheOutputFile
+    partial: true
+    note: >-
+      Offline, on L5X files. No result has been imported into Studio 5000
+      yet.
+  - id: LGA-070
+    claim: >-
+      `naut logix import` records in logix-base.json what the controller held,
+      routine by routine, and a write sends only what the project changed
+      since: a routine the controller changed is never sent, one both changed
+      refuses until `naut logix base --accept` takes the controller's version
+      from an upload, and without a base (none, unreadable, or of an unknown
+      format) a routine that differs, or that the controller does not have,
+      refuses until it is named. A preset follows the same rules. A routine or
+      tag deleted on the controller is not added again unasked. A write with -o
+      records what it sent, so the next one tells the project's own last write
+      from a change made on the controller.
+    source: "#who-changed-it-logix-basejson"
+    tests:
+      - go ./cmd/naut TestLogixWriteOntoBaseTable
+      - go ./cmd/naut TestLogixWriteOntoPresetTable
+      - go ./cmd/naut TestLogixBaseAccept
+      - go ./cmd/naut TestLogixBaseAcceptWithoutAMerge
+      - go ./cmd/naut TestLogixWriteOntoUnreadableBaseIsNoBase
+      - go ./cmd/naut TestLogixWriteOntoDoesNotLoseAControllersComment
+      - go ./cmd/naut TestLogixWriteOntoDeletedRoutineNeedsItsName
+      - go ./cmd/naut TestLogixWriteOntoDeletedAndChangedRefuses
+      - go ./cmd/naut TestLogixWriteOntoDeletedTag
+      - go ./cmd/naut TestLogixWriteOntoTheSecondEdit
+      - go ./logix/diff TestFingerprintSeesEveryEdit
+      - go ./logix/diff TestFingerprintIgnoresRespelling

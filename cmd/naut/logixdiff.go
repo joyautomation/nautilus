@@ -11,6 +11,7 @@ import (
 
 	"github.com/joyautomation/nautilus/internal/project"
 	"github.com/joyautomation/nautilus/lang/l5x"
+	"github.com/joyautomation/nautilus/logix/deploy"
 	"github.com/joyautomation/nautilus/logix/diff"
 	"github.com/joyautomation/nautilus/logix/writer"
 )
@@ -225,6 +226,24 @@ func logixNotCarriedIn(up *l5x.File) func(kind, name string) string {
 	}
 }
 
+// logixWriterOptions are the writer's options for one program file of the
+// project, under the upload's program and routine names.
+func logixWriterOptions(p *logixProject, program, routine string, up *l5x.File, opts *diff.Options) writer.Options {
+	t := p.target
+	major, minor, _ := strings.Cut(t.Revision, ".")
+	wopts := writer.Options{
+		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
+		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, opts),
+		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
+		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
+		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
+	}
+	if t.Language == "fbd" && wopts.ProgramTags == nil {
+		wopts.ProgramTags = map[string]writer.ProgramTag{}
+	}
+	return wopts
+}
+
 // logixRender runs the writer on one task's program, under the upload's
 // program and routine names, and returns what it wrote (the XML). why is the
 // reason it wrote nothing, "" when it did.
@@ -235,14 +254,7 @@ func logixNotCarriedIn(up *l5x.File) func(kind, name string) string {
 // serve never see this.
 func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *diff.Options) ([]diff.Piece, string) {
 	t := p.target
-	major, minor, _ := strings.Cut(t.Revision, ".")
-	wopts := writer.Options{
-		Controller: t.Controller, Program: program, Routine: routine, Task: t.Task,
-		PeriodMs: t.PeriodMs, ProcessorType: t.Processor, MajorRev: major, MinorRev: minor, Libs: logixDiffLibs(p.source, t.Libs, t.Tags, up, opts),
-		Inits: t.Inits, Descs: t.Descs, Aliases: t.Aliases, LogixAttrs: t.LogixAttrs, ProgramTags: t.ProgramTags, Tags: t.Tags, Side: t.Side,
-		AllTags: t.AllTags, ControllerScoped: t.ControllerScoped, Hardware: t.Hardware, ControllerAttrs: t.ControllerAttrs,
-		Channels: t.Channels, Messages: t.Messages, Quiet: t.Quiet,
-	}
+	wopts := logixWriterOptions(p, program, routine, up, opts)
 	// one writes one document and returns its XML, or the reason it did not.
 	one := func(raw []byte, diags []writer.Diag, err error) ([]byte, string) {
 		if err != nil {
@@ -274,9 +286,6 @@ func logixRender(p *logixProject, program, routine string, up *l5x.File, opts *d
 		// project's marks (logix: { program: P }) say which they are, with
 		// their values and attributes. The upload is never an input to the
 		// rendered side: a name the project does not record is refused.
-		if wopts.ProgramTags == nil {
-			wopts.ProgramTags = map[string]writer.ProgramTag{}
-		}
 		raw, why := one(writer.WriteRoutine("program.fbd", p.source, wopts))
 		pieces := []diff.Piece{{XML: raw, Part: diff.PartProgram}}
 		if why != "" {
@@ -403,22 +412,53 @@ func logixDiffNamed(name string, self int, src string, libs []string, tags map[s
 // scope (its program renders alone offline), is REFUSED with that cause
 // rather than CHANGED or NOT-CARRIED.
 func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []byte, opts diff.Options) (*diff.Report, string, error) {
-	tgt := m.Target.Logix
 	if probs := logixRecordProblems(dir, m); len(probs) > 0 {
 		opts.RefuseAll = probs[0]
 		rep, err := diff.CompareXML(upRaw, nil, opts)
 		return rep, probs[0], err
 	}
+	r := logixRenderRecorded(dir, m, uf, opts)
+	rep, err := diff.CompareRenders(upRaw, r.pieces, r.opts)
+	cause := r.cause
+	if err == nil && !anyRefused(rep) {
+		cause = "" // what was not rendered left nothing out
+	}
+	return rep, cause, err
+}
+
+// recordedRender is a recorded project (target.logix.programs) as the writer
+// gives it: what naut logix diff compares and naut logix write --onto
+// writes.
+type recordedRender struct {
+	pieces []diff.Piece
+	opts   diff.Options // the caller's, with what was not rendered
+	cause  string       // why part of it was not rendered, "" when all was
+	// unrendered are the routines the writer refused, with its reason.
+	unrendered map[string]string
+	settings   []deploy.Setting
+	// unsettled are the routines whose block settings do not read. The
+	// comparison does not need them; a write does.
+	unsettled map[string]string
+}
+
+// logixRenderRecorded renders the project. The caller has checked the
+// record (logixRecordProblems).
+func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts diff.Options) recordedRender {
+	tgt := m.Target.Logix
+	out := recordedRender{unrendered: map[string]string{}, unsettled: map[string]string{}}
+	if opts.Refuse == nil {
+		opts.Refuse = map[string]string{}
+	}
 	scan := project.Duration(0)
 	if len(m.Tasks) > 0 {
 		scan = m.Tasks[0].Scan
 	}
-	var renders []diff.Piece
 	var unrendered []string
 	decls, side := false, false
 	fbdCause := "" // after the refusals: the lesser cause
 	for _, rp := range tgt.Programs {
 		for _, rr := range rp.Routines {
+			name := rp.Name + "/" + rr.Name
 			p, err := loadLogixProjectFile(dir, m, rr.File, scan)
 			why := ""
 			var pieces []diff.Piece
@@ -429,17 +469,25 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 				pieces, why = logixRender(p, rp.Name, rr.Name, uf, &opts)
 			}
 			if why != "" {
-				opts.Refuse["routine "+rp.Name+"/"+rr.Name] = why
-				unrendered = append(unrendered, fmt.Sprintf("routine %s/%s was refused (%s)", rp.Name, rr.Name, clip80(why)))
+				opts.Refuse["routine "+name] = why
+				out.unrendered[name] = why
+				unrendered = append(unrendered, fmt.Sprintf("routine %s was refused (%s)", name, clip80(why)))
 				continue
+			}
+			vals, bad := logixSettings(p, rp.Name, rr.Name, uf)
+			if bad != "" {
+				out.unsettled[name] = bad
+			}
+			for _, v := range vals {
+				out.settings = append(out.settings, deploy.Setting{Routine: name, CodeValue: v})
 			}
 			for _, pc := range pieces {
 				decls = decls || pc.Part == diff.PartAll
 				if pc.Part == diff.PartProgram && fbdCause == "" && !hasDecls(pieces) {
-					fbdCause = fmt.Sprintf("FBD routine %s/%s renders as its program only offline, so the Add-On Instructions and types it uses are not rendered", rp.Name, rr.Name)
+					fbdCause = fmt.Sprintf("FBD routine %s renders as its program only offline, so the Add-On Instructions and types it uses are not rendered", name)
 				}
 			}
-			renders = append(renders, pieces...)
+			out.pieces = append(out.pieces, pieces...)
 		}
 	}
 	if fbdCause != "" {
@@ -448,24 +496,41 @@ func logixDiffRecorded(dir string, m *project.Manifest, uf *l5x.File, upRaw []by
 	if !decls {
 		unrendered = append(unrendered, "no ladder or ST routine was rendered, so the controller's declarations are not")
 	}
-	renders = append(renders, diff.Piece{XML: writer.WriteSchedule(logixSchedule(tgt, m.Tasks, side)), Part: diff.PartSchedule})
-	cause := ""
+	out.pieces = append(out.pieces, diff.Piece{XML: writer.WriteSchedule(logixSchedule(tgt, m.Tasks, side)), Part: diff.PartSchedule})
 	if len(unrendered) > 0 {
-		cause = strings.Join(unrendered, "; ")
+		out.cause = strings.Join(unrendered, "; ")
 		opts.Unrendered = "not rendered: " + clip80(unrendered[0])
 		if len(unrendered) > 1 {
 			opts.Unrendered += fmt.Sprintf(" (and %d more)", len(unrendered)-1)
 		}
 	}
 	if fbdCause != "" {
-		cause = strings.TrimPrefix(cause+"; "+fbdCause, "; ")
+		out.cause = strings.TrimPrefix(out.cause+"; "+fbdCause, "; ")
 	}
-	opts.NotCarried = logixNotCarriedUDTs(opts.NotCarried, renders)
-	rep, err := diff.CompareRenders(upRaw, renders, opts)
-	if err == nil && !anyRefused(rep) {
-		cause = "" // what was not rendered left nothing out
+	opts.NotCarried = logixNotCarriedUDTs(opts.NotCarried, out.pieces)
+	out.opts = opts
+	return out
+}
+
+// logixSettings is the block settings one routine's source states, which
+// live in tag data and not in its logic.
+func logixSettings(p *logixProject, program, routine string, up *l5x.File) ([]writer.CodeValue, string) {
+	wopts := logixWriterOptions(p, program, routine, up, &diff.Options{Refuse: map[string]string{}})
+	var vals []writer.CodeValue
+	var err error
+	if p.target.Language == "fbd" {
+		var diags []writer.Diag
+		_, vals, diags, err = writer.WriteFBDOnline(p.source, wopts)
+		if err == nil && len(diags) > 0 {
+			err = fmt.Errorf("%s", diags[0])
+		}
+	} else {
+		vals, err = writer.CodeValues(p.program, p.source, wopts)
 	}
-	return rep, cause, err
+	if err != nil {
+		return nil, "its block settings do not read: " + err.Error()
+	}
+	return vals, ""
 }
 
 // logixNotCarriedUDTs adds to a NotCarried rule: a data type the upload has

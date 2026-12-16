@@ -23,6 +23,12 @@ func compareFiles(upload, project *l5x.File, o Options) *Report {
 // reads SAME. project may be nil when the writer sent nothing (Options says
 // why). An error is an upload or project that does not parse.
 func CompareXML(upload, project []byte, o Options) (*Report, error) {
+	if o.IgnoreValues {
+		upload = withoutValues(upload)
+		if project != nil {
+			project = withoutValues(project)
+		}
+	}
 	// A TIMER's timing state (its control word's bits 0-28) is masked on both sides (scanstate.go).
 	// An Add-On Instruction instance's EnableIn/EnableOut are masked the same way, before
 	// the structured read too, which compares initial values.
@@ -66,6 +72,12 @@ func CompareRenders(upload []byte, renders []Piece, o Options) (*Report, error) 
 		}
 	}
 	renders = append([]Piece(nil), renders...) // masked below; the caller's stay as they are
+	if o.IgnoreValues {
+		upload = withoutValues(upload)
+		for i := range renders {
+			renders[i].XML = withoutValues(renders[i].XML)
+		}
+	}
 	uf, upload, err := parseAOIMasked(upload, aois)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
@@ -393,9 +405,26 @@ func compare(upload, project *l5x.File, o Options, ur, pr *rawItems) *Report {
 	c.items = append(c.items, o.Extra...)
 	if ur != nil {
 		c.backstop(ur, pr)
+		sides(c.items, ur, pr)
 	}
 	sortItems(c.items)
 	return &Report{Items: c.items}
+}
+
+// sides says which side holds each item.
+func sides(items []Item, up, pr *rawItems) {
+	encoded := map[string]bool{} // source-protected: in the upload, with no canonical form
+	for _, r := range up.refuse {
+		encoded[r.Kind+" "+fold(r.Name)] = true
+	}
+	for i, it := range items {
+		key := it.Kind + " " + fold(it.Name)
+		_, u := up.canon[key]
+		items[i].InUpload = u || encoded[key]
+		if pr != nil {
+			_, items[i].InProject = pr.canon[key]
+		}
+	}
 }
 
 type cmp struct {
@@ -420,28 +449,28 @@ func (c *cmp) emit(kind, name string, a *acc) {
 func (c *cmp) onlyUpload(kind, name string) {
 	key := kind + " " + name
 	if why, ok := c.o.Refuse[key]; ok {
-		c.items = append(c.items, Item{kind, name, Refused, []string{reasonOr(why)}})
+		c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Refused, Details: []string{reasonOr(why)}})
 		return
 	}
 	if c.o.UnrenderedTypes != "" && (kind == "aoi" || kind == "udt" || kind == "tag" && c.o.stubs[fold(name)]) {
-		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.UnrenderedTypes}})
+		c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Refused, Details: []string{c.o.UnrenderedTypes}})
 		return
 	}
 	if c.o.NotCarried != nil && c.o.Partial == "" && c.o.Unrendered == "" {
 		if why := c.o.NotCarried(kind, name); why != "" {
-			c.items = append(c.items, Item{kind, name, NotCarried, []string{why}})
+			c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: NotCarried, Details: []string{why}})
 			return
 		}
 	}
 	if c.o.Partial != "" {
-		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.Partial}})
+		c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Refused, Details: []string{c.o.Partial}})
 		return
 	}
 	if c.o.Unrendered != "" {
-		c.items = append(c.items, Item{kind, name, Refused, []string{c.o.Unrendered}})
+		c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Refused, Details: []string{c.o.Unrendered}})
 		return
 	}
-	c.items = append(c.items, Item{kind, name, Changed, []string{"in the upload, not in the project"}})
+	c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Changed, Details: []string{"in the upload, not in the project"}})
 }
 
 func reasonOr(why string) string {
@@ -452,7 +481,7 @@ func reasonOr(why string) string {
 }
 
 func (c *cmp) onlyProject(kind, name string) {
-	c.items = append(c.items, Item{kind, name, Changed, []string{"in the project, not in the upload"}})
+	c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Changed, Details: []string{"in the project, not in the upload"}})
 }
 
 // refused reports whether the writer refused this upload item, and says so.
@@ -467,7 +496,7 @@ func (c *cmp) refused(kind, name string) bool {
 		return false
 	}
 	why = reasonOr(why)
-	c.items = append(c.items, Item{kind, name, Refused, []string{why}})
+	c.items = append(c.items, Item{Kind: kind, Name: name, Verdict: Refused, Details: []string{why}})
 	return true
 }
 
@@ -488,11 +517,11 @@ func (c *cmp) controller(u, p *l5x.Controller) {
 		return
 	}
 	if c.o.Partial != "" && p.Name == "" {
-		c.items = append(c.items, Item{"controller", u.Name, Refused, []string{c.o.Partial}})
+		c.items = append(c.items, Item{Kind: "controller", Name: u.Name, Verdict: Refused, Details: []string{c.o.Partial}})
 		return
 	}
 	if c.o.Unrendered != "" && p.Name == "" {
-		c.items = append(c.items, Item{"controller", u.Name, Refused, []string{c.o.Unrendered}})
+		c.items = append(c.items, Item{Kind: "controller", Name: u.Name, Verdict: Refused, Details: []string{c.o.Unrendered}})
 		return
 	}
 	a := &acc{}
@@ -549,7 +578,7 @@ func (c *cmp) tasks(u, p *l5x.Controller) {
 		// Scheduling is never built from separate pieces.
 		for _, t := range u.Tasks {
 			if !c.refused("task", t.Name) {
-				c.items = append(c.items, Item{"task", t.Name, Refused, []string{c.o.Partial}})
+				c.items = append(c.items, Item{Kind: "task", Name: t.Name, Verdict: Refused, Details: []string{c.o.Partial}})
 			}
 		}
 		return
@@ -915,7 +944,7 @@ func (c *cmp) programs(u, p *l5x.Controller) {
 		if c.o.Partial != "" {
 			// The program's own attributes (main routine, disabled) are
 			// scheduling; its tags and routines are still compared.
-			c.items = append(c.items, Item{"program", x.Name, Refused, []string{c.o.Partial}})
+			c.items = append(c.items, Item{Kind: "program", Name: x.Name, Verdict: Refused, Details: []string{c.o.Partial}})
 			c.tags(x.Name, x.Tags, y.Tags)
 			c.routines(x.Name, x.Routines, y.Routines, "routine")
 			continue
