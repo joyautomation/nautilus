@@ -42,8 +42,9 @@ var neverFetch atomic.Bool
 // ordinary partial clone otherwise fetches what is missing, from the address
 // the repository names. A commit is refused, because its hooks can do
 // anything, and so are add and reset, which only prepare one. Not covered is a
-// content filter of the user's own configuration, if git runs one to read a
-// file. It is for sim-only, and nothing turns it back.
+// clean filter of the user's own configuration: git can still run it when it
+// reads a file for status or history. It is for sim-only, and nothing turns
+// it back.
 func NeverFetch() { neverFetch.Store(true) }
 
 // errNeverFetch is what a commit, add and reset fail with after NeverFetch.
