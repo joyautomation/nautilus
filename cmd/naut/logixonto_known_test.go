@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -128,5 +129,38 @@ func TestLogixWriteOntoKeepsARefusedItemOfTheImport(t *testing.T) {
 	theirs := editUpload(t, up, beat2+` OpcUaAccess="Read/Write"`, beat2+` OpcUaAccess="Read Only"`)
 	if _, stderr, code := ontoRun(t, proj, theirs); code != 1 || !strings.Contains(stderr, "refused: tag Beat2: ") || !strings.Contains(stderr, "it was changed on the controller since the import") {
 		t.Errorf("changed on the controller: exit %d:\n%s", code, stderr)
+	}
+}
+
+// The online edit has the same rule: a tag that differed at the import is
+// named and left, the edit goes, and the record stays for the next one. Once
+// the controller's has moved, nothing is sent.
+func TestLogixOnlineProjectKeepsWhatDifferedAtTheImport(t *testing.T) {
+	const shared = `<Tag Name="Shared" TagType="Base" DataType="DINT" Radix="Hex" Constant="false" ExternalAccess="Read Only" OpcUaAccess="None">`
+	up := studio38(t, splitUpload(t))
+	up = editUpload(t, up, shared, strings.Replace(shared, "None", "Read/Write", 1))
+	proj := lineProject(t, up)
+	was := baseOf(t, proj).Differing
+	f := newLineController(t, up)
+	for i, to := range []string{"2000", "3000"} {
+		editProject(t, proj, "Line_Calc.st", []string{"1000", "2000"}[i], to)
+		out, stderr, code := f.edit(proj)
+		if code != 0 || len(f.imports) != i+1 {
+			t.Fatalf("edit %d: exit %d, %d import(s):\n%s%s", i+1, code, len(f.imports), out, stderr)
+		}
+		wantAll(t, out, "neither side has changed them since):\n  tag Line.Shared\n", "online edit done and verified")
+		if now := baseOf(t, proj).Differing; len(was) != 1 || !reflect.DeepEqual(now, was) {
+			t.Errorf("edit %d: the record is %v, was %v", i+1, now, was)
+		}
+	}
+	if want := strings.Replace(readText(t, up), "1000", "3000", 1); f.running != want {
+		t.Errorf("want one number changed:\n%s", f.running)
+	}
+
+	editProject(t, proj, "Line_Calc.st", "3000", "4000")
+	f.running = strings.Replace(f.running, `OpcUaAccess="Read/Write"`, `OpcUaAccess="Read Only"`, 1)
+	out, stderr, code := f.edit(proj)
+	if code == 0 || len(f.imports) != 2 || !strings.Contains(out+stderr, "tag Line.Shared: ") || !strings.Contains(out+stderr, "it was changed on the controller since the import") {
+		t.Errorf("the tag moved: exit %d, %d import(s):\n%s%s", code, len(f.imports), out, stderr)
 	}
 }

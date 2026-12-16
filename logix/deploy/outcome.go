@@ -42,6 +42,9 @@ type OutcomeUnknownError struct {
 	// Step is what failed: "download", "online rung import", "verify", …
 	Step string
 	Err  error
+	// Check is what to look at now, "" for what a project of one routine
+	// is told.
+	Check string
 }
 
 func (e *OutcomeUnknownError) Error() string {
@@ -49,9 +52,15 @@ func (e *OutcomeUnknownError) Error() string {
 	if e.Step == "download" {
 		may += ", and be stopped in Program mode"
 	}
-	return fmt.Sprintf("%s: OUTCOME UNKNOWN, %s: %v. "+
-		"Check what it runs before anything else: `naut logix deploy` without --online or --download "+
-		"compares the controller with the project and changes nothing", e.Step, may, e.Err)
+	check := e.Check
+	if check == "" {
+		check = "Check what it runs before anything else: `naut logix deploy` without --online or --download " +
+			"compares the controller with the project and changes nothing"
+	}
+	if e.Check != "" {
+		return fmt.Sprintf("%s: OUTCOME UNKNOWN, %s: %v\n%s", e.Step, may, e.Err, check)
+	}
+	return fmt.Sprintf("%s: OUTCOME UNKNOWN, %s: %v. %s", e.Step, may, e.Err, check)
 }
 
 func (e *OutcomeUnknownError) Unwrap() error { return e.Err }

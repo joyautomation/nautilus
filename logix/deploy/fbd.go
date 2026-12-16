@@ -74,33 +74,49 @@ type fbdEdit struct {
 // controller's upload. It returns the plan, or the refusal; a refusal
 // that a download would clear is a NeedsDownloadError.
 func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, error) {
-	if strings.Contains(src, incompleteMarker) {
-		return nil, &IncompleteImportError{}
+	if upload != nil && upload.Controller != nil {
+		wopts.Upload = writer.UploadTagsOf(upload)
 	}
-	if upload == nil || upload.Controller == nil {
-		return nil, &NeedsDownloadError{FBD: true, RoutineMissing: true}
-	}
-	wopts.Upload = writer.UploadTagsOf(upload)
-	partial, err := onlinePartial("fbd", src, wopts)
+	e, settings, err := planFBDRoutine(src, wopts, upload)
 	if err != nil {
 		return nil, err
 	}
+	// Stored settings the source states.
+	if vd := codeValueDiffs(settings, upload); len(vd) > 0 {
+		return nil, &NeedsDownloadError{FBD: true, Values: vd}
+	}
+	return e, nil
+}
+
+// planFBDRoutine is planFBD without the stored settings, which it returns
+// for the caller to judge.
+func planFBDRoutine(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, []writer.CodeValue, error) {
+	if strings.Contains(src, incompleteMarker) {
+		return nil, nil, &IncompleteImportError{}
+	}
+	if upload == nil || upload.Controller == nil {
+		return nil, nil, &NeedsDownloadError{FBD: true, RoutineMissing: true}
+	}
+	partial, err := onlinePartial("fbd", src, wopts)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := checkOnlineData(partial); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, settings, diags, err := writer.WriteFBDOnline(src, wopts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(diags) > 0 {
-		return nil, &DiagError{Diags: diags}
+		return nil, nil, &DiagError{Diags: diags}
 	}
 	gen, err := l5x.Parse(partial)
 	if err != nil {
-		return nil, fmt.Errorf("generated FBD partial does not parse: %w", err)
+		return nil, nil, fmt.Errorf("generated FBD partial does not parse: %w", err)
 	}
 	if len(gen.Controller.Programs) != 1 || len(gen.Controller.Programs[0].Routines) != 1 {
-		return nil, errors.New("generated FBD partial is not one routine")
+		return nil, nil, errors.New("generated FBD partial is not one routine")
 	}
 	genR := gen.Controller.Programs[0].Routines[0]
 	if body, err := l5x.ParseFBD(genR); err == nil {
@@ -111,7 +127,7 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 		if n == 0 {
 			// As an empty rung import would: it replaces every sheet the
 			// controller runs with nothing.
-			return nil, &FBDRefusedError{Reasons: []string{"the program draws nothing, and an online edit of it would replace every sheet the controller runs with an empty one"}}
+			return nil, nil, &FBDRefusedError{Reasons: []string{"the program draws nothing, and an online edit of it would replace every sheet the controller runs with an empty one"}}
 		}
 	}
 	want := l5x.LogicOf(gen)
@@ -123,35 +139,8 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	e.want = wantR
 
 	// Never a tag the controller does not have, in that shape.
-	haveTags := map[string]string{}
-	for k, v := range have.Tags {
-		haveTags[strings.ToLower(k)] = v
-	}
-	var tagDiffs []string
-	keys := make([]string, 0, len(want.Tags))
-	for k := range want.Tags {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		shape := want.Tags[k]
-		scope, name, _ := strings.Cut(k, "/")
-		label := name
-		if scope != "" {
-			label = scope + "." + name
-		}
-		got, ok := haveTags[strings.ToLower(k)]
-		switch {
-		case !ok:
-			tagDiffs = append(tagDiffs, fmt.Sprintf("tag %s (%s): not on the controller; an online edit never creates a tag", label, shape))
-		case strings.HasPrefix(got, "alias of "):
-			tagDiffs = append(tagDiffs, fmt.Sprintf("tag %s is an alias (%s) on the controller; an FBD online edit names only base tags", label, got))
-		case !strings.EqualFold(got, shape):
-			tagDiffs = append(tagDiffs, fmt.Sprintf("tag %s: %s on the controller, %s in the program", label, got, shape))
-		}
-	}
-	if len(tagDiffs) > 0 {
-		return nil, &NeedsDownloadError{FBD: true, Diffs: tagDiffs}
+	if tagDiffs := contextDiffs(want, have, true); len(tagDiffs) > 0 {
+		return nil, nil, &NeedsDownloadError{FBD: true, Diffs: tagDiffs}
 	}
 	// The routine the controller runs.
 	var running *l5x.RoutineLogic
@@ -162,29 +151,18 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 		}
 	}
 	if running == nil {
-		return nil, &NeedsDownloadError{FBD: true, RoutineMissing: true}
+		return nil, nil, &NeedsDownloadError{FBD: true, RoutineMissing: true}
 	}
 	if running.Type != "FBD" {
-		return nil, fmt.Errorf("%s/%s is a %s routine on the controller, not FBD: an online edit cannot change a routine's language", e.program, e.routine, running.Type)
+		return nil, nil, fmt.Errorf("%s/%s is a %s routine on the controller, not FBD: an online edit cannot change a routine's language", e.program, e.routine, running.Type)
 	}
 
 	// A controller tag the program also has as its own: Logix binds the
 	// routine to the program's, and a verify by name would pass.
-	var refused []string
-	_, progTags := routineOf(upload, prog, rout)
-	for _, k := range keys {
-		if scope, name, _ := strings.Cut(k, "/"); scope == "" && hasTag(progTags, name) {
-			refused = append(refused, fmt.Sprintf("the program names controller tag %s, but program %s has a tag %s of its own, which Logix would bind the routine to instead: rename one of them", name, prog, name))
-		}
-	}
+	refused := shadowedTags(upload, prog, rout, want)
 	refused = append(refused, sharedBackingTags(upload, prog, rout, genR)...)
 	if len(refused) > 0 {
-		return nil, &FBDRefusedError{Reasons: refused}
-	}
-
-	// Stored settings the source states.
-	if vd := codeValueDiffs(settings, upload); len(vd) > 0 {
-		return nil, &NeedsDownloadError{FBD: true, Values: vd}
+		return nil, nil, &FBDRefusedError{Reasons: refused}
 	}
 
 	e.diffs = routineDiff(e.program+"/"+e.routine, running, wantR)
@@ -192,7 +170,50 @@ func planFBD(src string, wopts writer.Options, upload *l5x.File) (*fbdEdit, erro
 	if body, err := l5x.ParseFBD(gen.Controller.Programs[0].Routines[0]); err == nil {
 		e.sheets = len(body.Sheets)
 	}
-	return e, nil
+	return e, settings, nil
+}
+
+// contextDiffs is what stands between an online edit and the controller's
+// tags: each tag the partial names that the controller lacks, or has in
+// another shape. An online edit creates and retypes nothing.
+func contextDiffs(want, have *l5x.Logic, fbd bool) []string {
+	haveTags := map[string]string{}
+	for k, v := range have.Tags {
+		haveTags[strings.ToLower(k)] = v
+	}
+	var out []string
+	for _, k := range sortedNames(want.Tags) {
+		shape := want.Tags[k]
+		scope, name, _ := strings.Cut(k, "/")
+		label := name
+		if scope != "" {
+			label = scope + "." + name
+		}
+		got, ok := haveTags[strings.ToLower(k)]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("tag %s (%s): not on the controller; an online edit never creates a tag", label, shape))
+		case fbd && strings.HasPrefix(got, "alias of "):
+			out = append(out, fmt.Sprintf("tag %s is an alias (%s) on the controller; an FBD online edit names only base tags", label, got))
+		case !strings.EqualFold(got, shape):
+			out = append(out, fmt.Sprintf("tag %s: %s on the controller, %s in the program", label, got, shape))
+		}
+	}
+	return out
+}
+
+// shadowedTags refuses each controller tag the routine names that its
+// program has as its own too: Logix binds the routine to the program's, and
+// a verify by name would pass.
+func shadowedTags(upload *l5x.File, prog, rout string, want *l5x.Logic) []string {
+	var out []string
+	_, progTags := routineOf(upload, prog, rout)
+	for _, k := range sortedNames(want.Tags) {
+		if scope, name, _ := strings.Cut(k, "/"); scope == "" && hasTag(progTags, name) {
+			out = append(out, fmt.Sprintf("the program names controller tag %s, but program %s has a tag %s of its own, which Logix would bind the routine to instead: rename one of them", name, prog, name))
+		}
+	}
+	return out
 }
 
 // routineDiff compares one routine's logic, controller first.
@@ -376,6 +397,7 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 		keep(name+".L5X", raw)
 		return l5x.Parse(raw)
 	}
+	rep.editSignal(ctx, o)
 	before, err := upload(ctx, "before")
 	if err != nil {
 		return done(err)
@@ -405,69 +427,29 @@ func runFBDOnline(ctx context.Context, src string, o Options, wopts writer.Optio
 	if err := c.PutFile(ctx, partialRel, e.partial); err != nil {
 		return done(err)
 	}
-	s, err := c.Open(ctx, rel("before.ACD"))
-	if err != nil {
-		return done(err)
-	}
-	defer s.Close(context.Background())
-	if _, err := s.SetCommPath(ctx, t.CommPath); err != nil {
-		return done(err)
-	}
-	if _, err := s.GoOnline(ctx); err != nil {
-		return done(fmt.Errorf("go online: %w", err))
-	}
-	mode, _ := s.Mode(ctx)
-	rep.ModeBefore = string(mode)
-	if err := ctx.Err(); err != nil {
-		_, _ = s.GoOffline(context.Background())
-		return done(err)
-	}
-	if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
-		_, _ = s.GoOffline(context.Background())
-		return done(err)
-	}
-	wctx, cancel := committed(ctx)
-	defer cancel()
-	const step = "online routine import"
-	evs, err := s.ImportWithTarget(wctx, logixd.ProgramPath(rep.Program), rep.Routine, partialRel, logixd.FinalizeEdits)
-	if err != nil {
-		_, _ = s.GoOffline(context.Background())
-		err = withEvents(step, err, evs)
-		if unsettled(err) {
-			return done(&OutcomeUnknownError{Step: step, Err: err})
+	im := routineImport{project: rel("before.ACD"), file: partialRel, replaced: uint32(e.sheets)}
+	return done(importOnline(ctx, o, rep, im, logf, func(wctx context.Context) error {
+		// Verify: the routine the controller runs now is the one sent.
+		now, err := upload(wctx, "after")
+		if err != nil {
+			return &OutcomeUnknownError{Step: "verify", Err: err}
 		}
-		return done(err)
-	}
-	if err := checkImport(step, evs); err != nil {
-		_, _ = s.GoOffline(context.Background())
-		return done(&OutcomeUnknownError{Step: step, Err: err})
-	}
-	after, merr := s.Mode(wctx)
-	modeUnread(rep, merr, false, logf)
-	_, _ = s.GoOffline(context.Background())
-	rep.Applied, rep.Replaced, rep.ModeAfter = Online, uint32(e.sheets), string(after)
-	logf("online edit live: %s/%s replaced online (FinalizeEdits), controller %s → %s", rep.Program, rep.Routine, mode, after)
-
-	// Verify: the routine the controller runs now is the one sent.
-	now, err := upload(wctx, "after")
-	if err != nil {
-		return done(&OutcomeUnknownError{Step: "verify", Err: err})
-	}
-	var got *l5x.RoutineLogic
-	for k, r := range l5x.LogicOf(now).Routines {
-		if strings.EqualFold(k, rep.Program+"/"+rep.Routine) {
-			got = r
+		var got *l5x.RoutineLogic
+		for k, r := range l5x.LogicOf(now).Routines {
+			if strings.EqualFold(k, rep.Program+"/"+rep.Routine) {
+				got = r
+			}
 		}
-	}
-	if got == nil {
-		return done(&OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: []string{"routine " + rep.Program + "/" + rep.Routine + ": not on the controller after the edit"}}})
-	}
-	if d := routineDiff(rep.Program+"/"+rep.Routine, e.want, got); len(d) > 0 {
-		return done(&OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: d}})
-	}
-	rep.Verified = true
-	logf("verified: the controller at %s runs what was sent", t.CommPath)
-	return done(nil)
+		if got == nil {
+			return &OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: []string{"routine " + rep.Program + "/" + rep.Routine + ": not on the controller after the edit"}}}
+		}
+		if d := routineDiff(rep.Program+"/"+rep.Routine, e.want, got); len(d) > 0 {
+			return &OutcomeUnknownError{Step: "verify", Err: &VerifyError{Diffs: d}}
+		}
+		rep.Verified = true
+		logf("verified: the controller at %s runs what was sent", t.CommPath)
+		return nil
+	}))
 }
 
 // editFBD is Session.edit for an FBD program: the routine's online edit,

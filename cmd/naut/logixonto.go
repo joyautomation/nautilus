@@ -47,10 +47,15 @@ func readUpload(path string) ([]byte, *l5x.File, error) {
 }
 
 // readBase is the project's base; a file that says nothing to this naut is
-// reported and reads as none.
-func readBase(who, dir string) (*deploy.Base, error) {
+// reported and reads as none, but for an online edit (strict): nobody looks
+// at that one in between, and the file may say that the controller changed
+// the very routine.
+func readBase(who, dir string, strict bool) (*deploy.Base, error) {
 	b, err := deploy.ReadBase(dir)
 	var bad *deploy.BaseUnreadableError
+	if errors.As(err, &bad) && strict {
+		return nil, fmt.Errorf("%s: %s: an online edit needs to know what it says, so nothing is sent: repair it, or take it back from version control", bad.Path, bad.Why)
+	}
 	if errors.As(err, &bad) {
 		fmt.Fprintf(os.Stderr, "%s: warning: %v\n", who, err)
 		return nil, nil
@@ -60,12 +65,14 @@ func readBase(who, dir string) (*deploy.Base, error) {
 
 // planLogixOnto compares a recorded project with an upload of its
 // controller: what would go, what stays and why.
-func planLogixOnto(who, dir string, upload []byte, uf *l5x.File, overwrite []string) (*deploy.OntoPlan, error) {
+// online says it is an online edit's plan, and only then names the one
+// routine it sends, "" for all of them.
+func planLogixOnto(who, dir string, upload []byte, uf *l5x.File, overwrite []string, online bool, only string) (*deploy.OntoPlan, error) {
 	m, err := recordedProject(dir)
 	if err != nil {
 		return nil, err
 	}
-	base, err := readBase(who, dir)
+	base, err := readBase(who, dir, online)
 	if err != nil {
 		return nil, err
 	}
@@ -76,9 +83,12 @@ func planLogixOnto(who, dir string, upload []byte, uf *l5x.File, overwrite []str
 	for name, why := range r.unsettled {
 		r.unrendered[name] = why
 	}
+	for name := range r.incomplete {
+		delete(r.unrendered, name)
+	}
 	return deploy.PlanOnto(deploy.OntoInput{
-		Upload: upload, Pieces: r.pieces, Options: r.opts, Unrendered: r.unrendered,
-		Settings: r.settings, Base: base, Overwrite: overwrite,
+		Upload: upload, Pieces: r.pieces, Options: r.opts, Unrendered: r.unrendered, Incomplete: r.incomplete,
+		Settings: r.settings, Base: base, Overwrite: overwrite, Online: online, Only: only,
 	})
 }
 
@@ -137,10 +147,10 @@ func outputMayGo(out, onto string) (older bool, err error) {
 // that the next write knows this one when the controller has it. A base
 // that does not read stays as it is.
 func recordSent(who, dir string, p *deploy.OntoPlan) {
-	if p.Empty() {
+	b, err := deploy.ReadBase(dir)
+	if err != nil && p.Empty() {
 		return
 	}
-	b, err := deploy.ReadBase(dir)
 	if err == nil {
 		if b == nil {
 			if len(p.Replace)+len(p.Add)+len(p.Settings) == 0 {
@@ -148,14 +158,20 @@ func recordSent(who, dir string, p *deploy.OntoPlan) {
 			}
 			b = deploy.NewBase()
 		}
-		p.RecordSent(b)
+		if !p.RecordSent(b) {
+			return
+		}
 		err = b.Write(dir)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: warning: %s does not say what was written, so once the controller has it, it reads as a change made there: %v\n", who, deploy.BaseName, err)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "wrote %s: what was sent; commit it\n", filepath.Join(dir, deploy.BaseName))
+	what := "what was sent"
+	if p.Empty() {
+		what = "the controller holds the last write"
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s: %s; commit it\n", filepath.Join(dir, deploy.BaseName), what)
 }
 
 func writeLogixOnto(who, dir, onto, out string, overwrite []string) int {
@@ -170,7 +186,7 @@ func writeLogixOnto(who, dir, onto, out string, overwrite []string) int {
 	if code := checkBeforeWrite(who, dir, "logix", "nothing written"); code != 0 {
 		return code
 	}
-	p, err := planLogixOnto(who, dir, upload, uf, overwrite)
+	p, err := planLogixOnto(who, dir, upload, uf, overwrite, false, "")
 	if err != nil {
 		return fail(err)
 	}
@@ -216,7 +232,7 @@ func printOntoPlan(w *os.File, p *deploy.OntoPlan) {
 		if len(p.NotSent) == 0 {
 			fmt.Fprintln(w, "nothing to send: the project changes nothing on the controller")
 		} else {
-			fmt.Fprintln(w, "nothing is written into the controller's export; what differs stays, see below")
+			fmt.Fprintln(w, "no change of the project's goes; what differs stays as the controller has it, see below")
 		}
 	}
 	list("routines to replace:", p.Replace)
@@ -230,6 +246,143 @@ func printOntoPlan(w *os.File, p *deploy.OntoPlan) {
 	for _, r := range p.Refusals {
 		fmt.Fprintln(w, "refused:", r)
 	}
+}
+
+// recordsPrograms says the project in dir records its Logix programs, so
+// its online edit is one routine's (logixProjectEdit). A manifest that does
+// not read says no: the caller reads it again and reports it.
+func recordsPrograms(dir string) bool {
+	m, err := project.ReadManifest(os.DirFS(dir), "")
+	return err == nil && m.Target != nil && m.Target.Logix != nil && len(m.Target.Logix.Programs) > 0
+}
+
+// loadLogixRecord is a recorded project as far as an online edit needs it
+// before it knows its routine: the controller, the gates, the journal.
+func loadLogixRecord(dir string) (*logixProject, error) {
+	m, err := recordedProject(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, rp := range m.Target.Logix.Programs {
+		for _, rr := range rp.Routines {
+			return loadLogixProjectFile(dir, m, rr.File, m.Tasks[0].Scan)
+		}
+	}
+	return nil, fmt.Errorf("%s: target.logix.programs names no routine with a file", project.ManifestName)
+}
+
+// logixProjectEdit is the project in dir as deploy.RunProjectEdit asks for
+// it. routine is "" or a routine the project records, in any case.
+func logixProjectEdit(who, dir, routine string, overwrite []string) (deploy.ProjectEdit, error) {
+	m, err := recordedProject(dir)
+	if err != nil {
+		return deploy.ProjectEdit{}, err
+	}
+	if _, err := readBase(who, dir, true); err != nil {
+		return deploy.ProjectEdit{}, err // before the minute an upload takes
+	}
+	files, names := map[string]project.LogixRoutine{}, []string{}
+	generated := map[string]bool{}
+	owner := map[string]string{}
+	for _, rp := range m.Target.Logix.Programs {
+		if rp.Dispatcher != nil {
+			generated[strings.ToLower(rp.Name+"/"+rp.Main)] = true
+			names = append(names, rp.Name+"/"+rp.Main)
+		}
+		for _, rr := range rp.Routines {
+			k := strings.ToLower(rp.Name + "/" + rr.Name)
+			files[k], owner[k] = rr, rp.Name
+			names = append(names, rp.Name+"/"+rr.Name)
+		}
+	}
+	if routine != "" {
+		found := ""
+		for _, n := range names {
+			if strings.EqualFold(n, routine) {
+				found = n
+			}
+		}
+		if found == "" {
+			return deploy.ProjectEdit{}, fmt.Errorf("--routine %s: the project records no routine of that name (PROGRAM/ROUTINE): %s", routine, strings.Join(names, ", "))
+		}
+		routine = found
+	}
+	return deploy.ProjectEdit{
+		Routine: routine,
+		Plan: func(upload []byte, uf *l5x.File, only string) (*deploy.OntoPlan, error) {
+			return planLogixOnto(who, dir, upload, uf, overwrite, true, only)
+		},
+		Generated: func(n string) bool { return generated[strings.ToLower(n)] },
+		Source: func(n string, uf *l5x.File) (string, deploy.Target, error) {
+			k := strings.ToLower(n)
+			rr, ok := files[k]
+			if !ok {
+				return "", deploy.Target{}, fmt.Errorf("routine %s: the project has no file for it", n)
+			}
+			p, err := loadLogixProjectFile(dir, m, rr.File, m.Tasks[0].Scan)
+			if err != nil {
+				return "", deploy.Target{}, err
+			}
+			// As the plan's render took them: without the incomplete blocks
+			// this routine does not name, and an FBD program's tags by the
+			// project's marks.
+			o := logixWriterOptions(p, owner[k], rr.Name, uf, &diff.Options{Refuse: map[string]string{}})
+			t := p.target
+			t.Libs, t.ProgramTags = o.Libs, o.ProgramTags
+			// Only what this routine names: another routine's new tag is no
+			// reason to refuse it, and must not travel with it.
+			t.AllTags = false
+			return p.source, t, nil
+		},
+		Show: func(p *deploy.OntoPlan) { printOntoPlan(os.Stdout, p) },
+		Sending: func(p *deploy.OntoPlan) (func() error, error) {
+			b, err := deploy.ReadBase(dir)
+			if err != nil {
+				return nil, err
+			}
+			if b == nil {
+				return func() error { return nil }, nil // --overwrite without a base: nothing to note it in
+			}
+			undo := p.NoteSent(b)
+			if err := b.Write(dir); err != nil {
+				return nil, err
+			}
+			return func() error {
+				b, err := deploy.ReadBase(dir)
+				if err != nil || b == nil {
+					return err
+				}
+				undo(b)
+				return b.Write(dir)
+			}, nil
+		},
+		Loaded: func(p *deploy.OntoPlan) error {
+			b, err := deploy.ReadBase(dir)
+			if err != nil || b == nil || !p.TakeLoaded(b) {
+				return err
+			}
+			if err := b.Write(dir); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s: the controller holds what was sent before; commit it\n", filepath.Join(dir, deploy.BaseName))
+			return nil
+		},
+		Settle: func(p *deploy.OntoPlan, n string, r deploy.BaseRoutine) error {
+			b, err := deploy.ReadBase(dir)
+			if err != nil {
+				return err // one this naut cannot read is never written over
+			}
+			if b == nil {
+				b = deploy.NewBase()
+			}
+			p.Settle(b, n, r)
+			if err := b.Write(dir); err != nil {
+				return err
+			}
+			fmt.Println("wrote", filepath.Join(dir, deploy.BaseName)+":", n, "is settled; commit it")
+			return nil
+		},
+	}, nil
 }
 
 // writeImportBase records what the import found, routine by routine

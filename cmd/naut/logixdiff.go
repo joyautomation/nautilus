@@ -435,6 +435,9 @@ type recordedRender struct {
 	cause  string       // why part of it was not rendered, "" when all was
 	// unrendered are the routines the writer refused, with its reason.
 	unrendered map[string]string
+	// incomplete are those of them the import did not carry whole, or that
+	// call a block it did not.
+	incomplete map[string]deploy.Incomplete
 	settings   []deploy.Setting
 	// unsettled are the routines whose block settings do not read. The
 	// comparison does not need them; a write does.
@@ -445,7 +448,7 @@ type recordedRender struct {
 // record (logixRecordProblems).
 func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts diff.Options) recordedRender {
 	tgt := m.Target.Logix
-	out := recordedRender{unrendered: map[string]string{}, unsettled: map[string]string{}}
+	out := recordedRender{unrendered: map[string]string{}, incomplete: map[string]deploy.Incomplete{}, unsettled: map[string]string{}}
 	if opts.Refuse == nil {
 		opts.Refuse = map[string]string{}
 	}
@@ -471,6 +474,11 @@ func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts dif
 			if why != "" {
 				opts.Refuse["routine "+name] = why
 				out.unrendered[name] = why
+				if err == nil {
+					if blocks, yes := logixIncomplete(p, rp.Name, rr.Name, uf); yes {
+						out.incomplete[name] = deploy.Incomplete{Blocks: blocks, Why: why}
+					}
+				}
 				unrendered = append(unrendered, fmt.Sprintf("routine %s was refused (%s)", name, clip80(why)))
 				continue
 			}
@@ -510,6 +518,27 @@ func logixRenderRecorded(dir string, m *project.Manifest, uf *l5x.File, opts dif
 	opts.NotCarried = logixNotCarriedUDTs(opts.NotCarried, out.pieces)
 	out.opts = opts
 	return out
+}
+
+// logixIncomplete says a routine's source, or a library its render needs,
+// still holds what the import could not carry: the names the library
+// declares then, none for the routine's own source.
+func logixIncomplete(p *logixProject, program, routine string, up *l5x.File) (blocks []string, yes bool) {
+	if writer.IncompleteImport(p.source) != nil {
+		return nil, true
+	}
+	for _, lib := range logixWriterOptions(p, program, routine, up, &diff.Options{Refuse: map[string]string{}}).Libs {
+		if writer.IncompleteImport(lib) == nil {
+			continue
+		}
+		yes = true
+		for _, m := range libDeclRe.FindAllStringSubmatch(lib, -1) {
+			if m[2] != "" {
+				blocks = append(blocks, m[2])
+			}
+		}
+	}
+	return blocks, yes
 }
 
 // logixSettings is the block settings one routine's source states, which

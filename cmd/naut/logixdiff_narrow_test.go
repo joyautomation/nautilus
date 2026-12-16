@@ -64,6 +64,14 @@ func narrowProjectOf(t *testing.T, aoi string, incomplete bool) (proj, up, lib s
 	if c != 0 {
 		t.Fatalf("write: %d %s", c, e)
 	}
+	proj, lib = importWithAOI(t, up, aoi, incomplete)
+	return proj, up, lib
+}
+
+// importWithAOI adds the AOI to the upload, imports it and returns the
+// project and the AOI's source file, marked incomplete or left as it is.
+func importWithAOI(t *testing.T, up, aoi string, incomplete bool) (proj, lib string) {
+	t.Helper()
 	editFile(t, up, func(s string) string {
 		if !strings.Contains(s, "<Tags>") {
 			t.Fatalf("no <Tags> in the upload")
@@ -83,7 +91,7 @@ func narrowProjectOf(t *testing.T, aoi string, incomplete bool) (proj, up, lib s
 		t.Fatalf("the import wrote no source for AOI %s", aoi)
 	}
 	if !incomplete {
-		return proj, up, lib
+		return proj, lib
 	}
 	editFile(t, lib, func(s string) string {
 		if !strings.Contains(s, "END_LD") {
@@ -91,7 +99,7 @@ func narrowProjectOf(t *testing.T, aoi string, incomplete bool) (proj, up, lib s
 		}
 		return strings.Replace(s, "END_LD", "  // not imported (COP: x): COP(a, b, 1);\nEND_LD", 1)
 	})
-	return proj, up, lib
+	return proj, lib
 }
 
 // (a) Nothing names the incomplete block: the routine is judged, the block

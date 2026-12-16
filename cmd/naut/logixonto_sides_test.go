@@ -476,34 +476,100 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 		}
 	})
 	t.Run("a preset", func(t *testing.T) {
+		set := func(t *testing.T, proj, from, to string) {
+			t.Helper()
+			editProject(t, proj, "Line_Ladder.ld", "PT := "+from, "PT := "+to)
+		}
+		tune := func(t *testing.T, up, from, to string) string {
+			t.Helper()
+			pre := func(v string) string { return `Name="PRE" DataType="DINT" Radix="Decimal" Value="` + v + `"` }
+			return editUpload(t, editUpload(t, up, "[0,"+from+",0]", "[0,"+to+",0]"), pre(from), pre(to))
+		}
+		first := func(t *testing.T) (proj, loaded string) {
+			t.Helper()
+			proj = importOf(t, up)
+			set(t, proj, "T#5S", "T#7S")
+			doc, stderr, code := ontoRun(t, proj, up)
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, stderr)
+			}
+			return proj, saveUpload(t, string(doc))
+		}
+		for _, to := range []string{"T#8S", "T#5S"} { // on, or back to the import's
+			proj, loaded := first(t)
+			set(t, proj, "T#7S", to)
+			doc, stderr, code := ontoRun(t, proj, loaded)
+			if code != 0 || !strings.Contains(string(doc), "[0,"+to[2:3]+"000,0]") || strings.Contains(stderr, "the last write held it too") {
+				t.Errorf("%s: exit %d:\n%s", to, code, stderr)
+			}
+		}
+		// Never loaded, or put back to the import's: it goes, and that is said.
+		proj, loaded := first(t)
+		_, stderr, code := ontoRun(t, proj, up)
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
+		}
+		wantAll(t, stderr, "Line.T1.PRE\n      5000 → 7000\n      the last write held it too: if that was loaded, it was changed on the controller since")
+		// Tuned before any write saw the load: who changed what is not known.
+		if _, stderr, code := ontoRun(t, proj, tune(t, loaded, "7000", "9000")); code != 1 || !strings.Contains(stderr, "refused: Line.T1.PRE was changed on both sides") {
+			t.Errorf("tuned after the write, exit %d:\n%s", code, stderr)
+		}
+		// Seen loaded: from there on it is the controller's to tune, whatever
+		// to, and holds nothing else up.
+		_, stderr, code = ontoRun(t, proj, loaded)
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
+		}
+		wantAll(t, stderr, "nothing to send", deploy.BaseName+": the controller holds the last write; commit it")
+		if _, stderr, code := ontoRun(t, proj, loaded); code != 0 || strings.Contains(stderr, deploy.BaseName) {
+			t.Errorf("seen again, exit %d: the base has nothing new to say:\n%s", code, stderr)
+		}
+		calc(t, proj, "1000", "2000")
+		for _, to := range []string{"9000", "5000"} {
+			doc, stderr, code := ontoRun(t, proj, tune(t, loaded, "7000", to))
+			if code != 0 {
+				t.Fatalf("tuned to %s, exit %d:\n%s", to, code, stderr)
+			}
+			holds(t, doc, "2000")
+			wantAll(t, string(doc), "[0,"+to+",0]")
+			wantAll(t, stderr, "routines to replace:\n  Line/Calc\n", "Line.T1.PRE\n      tuned on the controller, from 7000 to "+to)
+		}
+		// Two writes, only the first loaded.
+		proj, loaded = first(t)
+		set(t, proj, "T#7S", "T#8S")
+		for n := range 2 {
+			if doc, stderr, code := ontoRun(t, proj, loaded); code != 0 || !strings.Contains(string(doc), "[0,8000,0]") {
+				t.Errorf("write %d, exit %d:\n%s", n+2, code, stderr)
+			}
+		}
+	})
+	t.Run("the preset of a new timer", func(t *testing.T) {
 		proj := importOf(t, up)
-		editProject(t, proj, "Line_Ladder.ld", "PT := T#5S", "PT := T#7S")
+		editProject(t, proj, "Line_Ladder.ld", "T1 : TON;\n", "T1 : TON;\n  T9 : TON;\n")
+		editProject(t, proj, "Line_Ladder.ld", "END_LD", "  RUNG r9\n    Run T9:TON(PT := T#3S)\nEND_LD")
 		doc, stderr, code := ontoRun(t, proj, up)
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
 		loaded := saveUpload(t, string(doc))
-		for _, to := range []string{"T#8S", "T#5S"} { // on, or back to the import's
-			editProject(t, proj, "Line_Ladder.ld", "PT := T#7S", "PT := "+to)
-			doc, stderr, code := ontoRun(t, proj, loaded)
-			if code != 0 || !strings.Contains(string(doc), "[0,"+to[2:3]+"000,0]") || strings.Contains(stderr, "the last write held it too") {
-				t.Errorf("%s: exit %d:\n%s", to, code, stderr)
-			}
-			// As the first write left it.
-			editProject(t, proj, "Line_Ladder.ld", "PT := "+to, "PT := T#7S")
-			_, stderr, code = ontoRun(t, proj, up)
-			if code != 0 {
-				t.Fatalf("exit %d:\n%s", code, stderr)
-			}
-			if to == "T#8S" { // the controller holds the import's, not the last write's
-				wantAll(t, stderr, "Line.T1.PRE\n      5000 → 7000\n      the last write held it too: if that was loaded, it was changed on the controller since")
-			}
+		if _, stderr, code := ontoRun(t, proj, loaded); code != 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
-		tuned := editUpload(t, editUpload(t, loaded, `[0,7000,0]`, `[0,9000,0]`), `Name="PRE" DataType="DINT" Radix="Decimal" Value="7000"`, `Name="PRE" DataType="DINT" Radix="Decimal" Value="9000"`)
-		editProject(t, proj, "Line_Ladder.ld", "PT := T#7S", "PT := T#8S")
-		if _, stderr, code := ontoRun(t, proj, tuned); code != 1 || !strings.Contains(stderr, "refused: Line.T1.PRE was changed on both sides") {
-			t.Errorf("tuned after the write, exit %d:\n%s", code, stderr)
+		b, err := deploy.ReadBase(proj)
+		if err != nil || b.Settings["Line.T9.PRE"] != "3000" || !slices.Contains(b.Had.Tags, "Line.T9") || len(b.SentTags)+len(b.SentSettings) != 0 {
+			t.Errorf("the base after the load: %+v, %v", b, err)
 		}
+	})
+	t.Run("loaded, seen, then put back", func(t *testing.T) {
+		proj, loaded := first(t)
+		if _, stderr, code := ontoRun(t, proj, loaded); code != 0 {
+			t.Fatalf("exit %d:\n%s", code, stderr)
+		}
+		doc, stderr, code := ontoRun(t, proj, up)
+		if code != 0 || string(doc) != readText(t, up) {
+			t.Errorf("exit %d: the controller's change was undone:\n%s", code, stderr)
+		}
+		wantAll(t, stderr, "NOT sent", "routine Line/Calc\n      changed on the controller since the import")
 	})
 	t.Run("a base that does not read stays", func(t *testing.T) {
 		proj := importOf(t, up)
@@ -518,6 +584,16 @@ func TestLogixWriteOntoTheSecondEdit(t *testing.T) {
 			t.Errorf("exit %d, and the base:\n%s", code, readText(t, path))
 		}
 		wantAll(t, stderr, "does not say what was written")
+	})
+	t.Run("nothing written, and a base that does not read", func(t *testing.T) {
+		proj := importOf(t, up)
+		path := filepath.Join(proj, deploy.BaseName)
+		if err := os.WriteFile(path, []byte("<<<<<<< ours\n"+readText(t, path)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, stderr, code := ontoRun(t, proj, up); code != 0 || strings.Contains(stderr, "does not say what was written") {
+			t.Errorf("exit %d: nothing was written, and a warning says it is not recorded:\n%s", code, stderr)
+		}
 	})
 	t.Run("to standard output", func(t *testing.T) {
 		proj := importOf(t, up)
@@ -580,6 +656,34 @@ func TestLogixWriteOntoKeepsAnAOIInstanceInFBD(t *testing.T) {
 	if doc, stderr, code = ontoRun(t, proj, up); code == 0 || doc != nil || !strings.Contains(stderr, "Beat.ENO: Pulse has no parameter ENO (parameters: Go, Q)") {
 		t.Errorf("exit %d, want Beat.ENO refused:\n%s\n%s", code, stderr, doc)
 	}
+}
+
+// A routine that calls a block the import did not carry whole stays too, and
+// the plan names the block: by itself, and one that only a type needs.
+func TestLogixWriteOntoNamesTheBlockThatIsNotWhole(t *testing.T) {
+	up := splitUpload(t)
+	proj, _ := importWithAOI(t, up, "Bad", true)
+	editFile(t, filepath.Join(proj, "Line_Ladder.ld"), func(s string) string {
+		return strings.Replace(strings.Replace(s, "END_LD", "  RUNG r9\n    Run b1:Bad() ( Lamp )\nEND_LD", 1), "LD\n", "VAR b1 : Bad; END_VAR\nLD\n", 1)
+	})
+	const why = ": it needs Bad, which the import did not carry whole, so it is never written"
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 || string(doc) != readText(t, up) {
+		t.Errorf("exit %d, want the upload back:\n%s", code, stderr)
+	}
+	wantAll(t, stderr, "routine Line/Ladder\n      it needs Bad, which the import did not carry whole, so a change in the project is not sent either: ")
+	if _, stderr, code := ontoRun(t, proj, up, "--overwrite", "Line/Ladder"); code != 1 || !strings.Contains(stderr, "refused: overwrite Line/Ladder"+why) {
+		t.Errorf("named, exit %d:\n%s", code, stderr)
+	}
+
+	rec := "TYPE Rec :\nSTRUCT\n  x : BOOL;\nEND_STRUCT;\nEND_TYPE\n// not imported (COP: x): COP(a, b, 1);\n"
+	up = splitUpload(t)
+	proj, lib := importWithAOI(t, up, "Bad", false)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(lib), "Rec.st"), []byte(rec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, _ = ontoRun(t, proj, up)
+	wantAll(t, stderr, "routine Line/Ladder\n      it needs Rec, which the import did not carry whole")
 }
 
 // Where the result goes: never over the upload, whatever it is called, nor
@@ -759,4 +863,41 @@ func TestLogixWriteOntoNoLongerComparable(t *testing.T) {
 		t.Errorf("exit %d: the controller's routine was written over:\n%s", code, stderr)
 	}
 	wantAll(t, stderr, "NOT sent", "routine Line/Logic", "cannot be compared")
+}
+
+// A routine the import did not carry whole stays the controller's, under any
+// name it is asked for, and holds nothing else up. A comment in its place
+// says so, or the header alone.
+func TestLogixWriteOntoLeavesAnIncompleteImport(t *testing.T) {
+	up := splitUpload(t)
+	const why = ": the import did not carry it whole, so it is never written"
+	for routine, c := range map[string]struct{ file, from, to string }{
+		"Manual": {"Line_Manual.ld", "END_LD", "  // not imported (TND: x): TND();\nEND_LD"},
+		"Ladder": {"Line_Ladder.ld", "PROGRAM Line_Ladder", "// This program is NOT deployable until it is rewritten.\nPROGRAM Line_Ladder"},
+		"Logic":  {"Line_Logic.fbd", "PROGRAM Line_Logic", "// This program is NOT deployable until it is rewritten.\nPROGRAM Line_Logic"},
+		"Calc":   {"Line_Calc.st", "PROGRAM Line_Calc", "(* This program is NOT deployable until it is rewritten. *)\nPROGRAM Line_Calc"},
+	} {
+		t.Run(routine, func(t *testing.T) {
+			proj := importOf(t, up)
+			editProject(t, proj, c.file, c.from, c.to)
+			other, file, from, to := "Calc", "Line_Calc.st", "1000", "2000"
+			if routine == "Calc" {
+				editProject(t, proj, file, from, to) // changed, and not sent
+				other, file, from, to = "Ladder", "Line_Ladder.ld", "GT(", "GE("
+			}
+			editProject(t, proj, file, from, to)
+			doc, stderr, code := ontoRun(t, proj, up)
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, stderr)
+			}
+			wantAll(t, stderr, "routines to replace:\n  Line/"+other+"\n", "routine Line/"+routine+"\n      the import did not carry it whole, so a change in the project is not sent either: ")
+			rest, _ := routineEl(t, doc, other)
+			if was, _ := routineEl(t, []byte(readText(t, up)), other); rest != was {
+				t.Errorf("something besides routine %s changed:\n%s", other, doc)
+			}
+			if _, stderr, code := ontoRun(t, proj, up, "--overwrite", "Line/"+routine); code != 1 || !strings.Contains(stderr, "refused: overwrite Line/"+routine+why) {
+				t.Errorf("named, exit %d:\n%s", code, stderr)
+			}
+		})
+	}
 }

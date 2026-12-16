@@ -1575,8 +1575,9 @@ claims:
       routine's language) refuses the write by name; what already differed at
       the import stays the controller's and is listed, while neither side has
       changed it; a difference in a tag's or an
-      Add-On Instruction's text alone, and a routine that cannot be compared,
-      stay the controller's and are listed; nothing is removed, and what only
+      Add-On Instruction's text alone, a routine that cannot be compared, and
+      one the import did not carry whole, stay the controller's and are
+      listed; nothing is removed, and what only
       the controller has is listed. A replaced routine keeps the controller's
       description, and the write names each comment, text box and block
       placement of the controller's that it replaces. The result has the
@@ -1602,6 +1603,7 @@ claims:
       - go ./cmd/naut TestLogixWriteOntoNamesADrawingItReplaces
       - go ./cmd/naut TestLogixWriteOntoTextAloneIsNamed
       - go ./cmd/naut TestLogixWriteOntoLeavesWhatItCannotCompare
+      - go ./cmd/naut TestLogixWriteOntoLeavesAnIncompleteImport
       - go ./cmd/naut TestLogixWriteOntoKeepsTheLineEnding
       - go ./cmd/naut TestLogixWriteOntoTheOutputFile
     partial: true
@@ -1636,3 +1638,61 @@ claims:
       - go ./logix/diff TestFingerprintSeesEveryEdit
       - go ./logix/diff TestFingerprintIgnoresRespelling
       - go ./logix/diff TestItemSums
+  - id: LGA-071
+    claim: >-
+      `naut logix deploy --online` on a project of several Logix routines
+      sends one routine: the only one the project changed, or the one
+      --routine names. Everything else that differs is listed and left, and a
+      new tag, a new routine, a changed block setting or the generated main
+      routine asks for a download with nothing sent. A routine whose code
+      logix-base.json shows as changed on the controller is never sent.
+      Without a record of it, and when the project's version was sent before
+      and the controller holds the one from before that, it is sent only when
+      --overwrite names it; a base that does not read refuses the edit. What
+      the controller's routine has and the project cannot say (an ST comment,
+      a text box) goes with the routine, and the plan names it. The edit is
+      refused when the controller's change counters moved between the upload
+      and the import, or cannot be read. `naut logix deploy` without a mode
+      prints the same plan and sends nothing.
+      Afterwards the whole controller is compared with the upload plus that
+      routine, and only then is the routine, and no other, recorded in
+      logix-base.json. A routine the import did not carry whole is never sent.
+    source: "#online-edit-of-one-routine"
+    tests:
+      - go ./cmd/naut TestLogixOnlineProjectSendsOneRoutine
+      - go ./cmd/naut TestLogixOnlineProjectTable
+      - go ./cmd/naut TestLogixOnlineProjectRefusesAControllerThatMoved
+      - go ./cmd/naut TestLogixOnlineProjectVerifiesTheWholeController
+      - go ./cmd/naut TestLogixOnlineProjectKeepsWhatTheProjectDoesNotSay
+      - go ./cmd/naut TestLogixOnlineProjectKeepsWhatDifferedAtTheImport
+      - go ./cmd/naut TestLogixOnlineProjectThenPutBackInStudio
+      - go ./cmd/naut TestLogixOnlineProjectAfterAWrite
+      - go ./cmd/naut TestLogixOnlineProjectRecordsWhatTheControllerHolds
+      - go ./cmd/naut TestLogixOnlineProjectLeavesWhatItCannotCompare
+      - go ./cmd/naut TestLogixOnlineProjectRefusesBeforeItSends
+      - go ./cmd/naut TestLogixOnlineProjectWithABaseItCannotWrite
+      - go ./cmd/naut TestLogixOnlineProjectWithABaseThatDoesNotRead
+      - go ./cmd/naut TestLogixOnlineProjectPreview
+      - go ./cmd/naut TestLogixOnlineProjectAfterAnEditInDoubt
+      - go ./cmd/naut TestLogixOnlineProjectInDoubtWithoutABase
+      - go ./cmd/naut TestLogixOnlineProjectAfterAWriteNotHeld
+      - go ./cmd/naut TestLogixOnlineProjectAnImportThatFails
+      - go ./cmd/naut TestLogixOnlineProjectSeesWhatElseMoved
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller. Run by hand on
+      one emulated 5580 (38.11) in Run, 2026-12-16: a ladder, an ST and an FBD
+      routine, one after the other.
+  - id: LGA-072
+    claim: >-
+      A one-file `naut logix deploy --online` with target.logix.host set reads
+      the controller's change counters before its upload and again before the
+      import, and sends nothing when they moved. Without a host, or when the
+      first read fails, it goes and says NOT CHECKED.
+    source: "#the-loop"
+    tests:
+      - go ./logix/deploy TestOneFileOnlineEditChecksTheChangeCounters
+    partial: true
+    note: >-
+      In CI against a stand-in for logixd and the controller. Not yet run on a
+      controller.

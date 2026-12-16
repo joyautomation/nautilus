@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,9 +32,35 @@ func ontoRun(t *testing.T, proj, up string, more ...string) (doc []byte, stderr 
 		})
 		return code
 	})
-	// A write adds what it sent to the base, and nothing else: what the
-	// controller held at the import is only an import's or an accept's to say.
+	// A write adds what it sent to the base, and takes what an earlier one
+	// sent as the controller's: nothing else is a write's to say.
 	after, _ := deploy.ReadBase(proj)
+	if before != nil && after != nil {
+		for k, r := range before.Routines {
+			if now := after.Routines[k]; r.Sent != nil && now.Controller == r.Sent.Controller && now.Project == r.Sent.Project {
+				before.Routines[k] = deploy.BaseRoutine{Controller: now.Controller, Project: now.Project}
+				if before.Had != nil && !slices.Contains(before.Had.Routines, k) {
+					before.Had.Routines = append(before.Had.Routines, k)
+				}
+			}
+		}
+		for k, v := range before.SentSettings {
+			if after.Settings[k] == v {
+				before.Settings[k] = v
+			}
+		}
+		for _, n := range before.SentTags {
+			if after.Had != nil && slices.Contains(after.Had.Tags, n) {
+				before.Had.Tags = append(before.Had.Tags, n)
+			}
+		}
+		for _, b := range []*deploy.Base{before, after} {
+			if b.Had != nil {
+				slices.Sort(b.Had.Tags)
+				slices.Sort(b.Had.Routines)
+			}
+		}
+	}
 	if a, b := withoutSent(before), withoutSent(after); !reflect.DeepEqual(a, b) {
 		t.Errorf("a write changed more of %s than what it sent:\n%+v\n%+v", deploy.BaseName, a, b)
 	}
