@@ -146,7 +146,7 @@ type ioChange struct {
 
 // planIOChange is `naut pull --io`'s check, for a commit: which files differ
 // and whether each may be written. Nothing here writes.
-func planIOChange(dir string, st server.IOFiles, asBooted func(f server.IOFile, was []byte) bool) ([]ioChange, error) {
+func planIOChange(dir string, st server.IOFiles, asBooted func(f server.IOFile, was []byte) (bool, error)) ([]ioChange, error) {
 	if !st.Leading {
 		return nil, refuse("this controller is a standby: its running I/O configuration is not the one in force; commit on the leader")
 	}
@@ -189,8 +189,14 @@ func planIOChange(dir string, st server.IOFiles, asBooted func(f server.IOFile, 
 		if exist && string(was) == f.Running {
 			continue
 		}
-		if exist && !asBooted(f, was) {
-			edited = append(edited, f.Path)
+		if exist {
+			same, err := asBooted(f, was)
+			if err != nil {
+				return nil, fmt.Errorf("%s: cannot compare it with the file the controller booted from: %w", f.Path, err)
+			}
+			if !same {
+				edited = append(edited, f.Path)
+			}
 		}
 		out = append(out, ioChange{path: f.Path, was: was, exist: exist, run: f.Running})
 	}
@@ -208,27 +214,30 @@ func planIOChange(dir string, st server.IOFiles, asBooted func(f server.IOFile, 
 var gitTimeout = 30 * time.Second
 
 // asBooted reports whether was, the file on disk, is what the controller
-// booted with or last committed itself.
-func (g *gitCommitter) asBooted(f server.IOFile, was []byte) bool {
+// booted with or last committed itself. An error is git's configuration not
+// being readable or an object naut does not fetch, not somebody's edit.
+func (g *gitCommitter) asBooted(f server.IOFile, was []byte) (bool, error) {
 	sum := sha256.Sum256(was)
 	h := hex.EncodeToString(sum[:])
 	if g.wrote[f.Path] == h {
-		return true
+		return true, nil
 	}
 	if g.boot == "" {
-		return false
+		return false, nil
 	}
-	// "./" is relative to dir, which may be inside a bigger repository.
 	repo, err := g.open()
 	if err != nil {
-		return false
+		return false, err
 	}
+	// "./" is relative to dir, which may be inside a bigger repository.
 	b, err := repo.Output("show", g.boot+":./"+f.Path)
-	if err != nil {
-		return false
+	if err != nil && repo.WhyNoFetch(err.Error()) != "" {
+		return false, err
+	} else if err != nil {
+		return false, nil // not in that commit
 	}
 	bs := sha256.Sum256([]byte(b))
-	return hex.EncodeToString(bs[:]) == h
+	return hex.EncodeToString(bs[:]) == h, nil
 }
 
 // open is the worktree's git as it is configured now (a hook or a person may

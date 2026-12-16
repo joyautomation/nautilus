@@ -296,6 +296,12 @@ func TestUnreadableGitConfigurationIsSaid(t *testing.T) {
 			t.Errorf("%s said %q", name, said)
 		}
 	}
+	os.WriteFile(config, raw, 0o644)
+	c := committer(t, dir)
+	os.WriteFile(config, append(raw, "[broken\n"...), 0o644)
+	if _, err := c.commit(ioState("a: 1\n", "a: 2\n"), server.IOCommit{By: "user:akhan", ID: "7"}); err == nil || !strings.Contains(err.Error(), "bad config line") {
+		t.Errorf("saving a change: %v", err)
+	}
 	// Where there is nothing to read there is nothing to say.
 	if said, _ := captureStderr(t, func() int { inGitWorktree(filepath.Join(dir, "nowhere")); return 0 }); said != "" {
 		t.Errorf("no such directory: said %q", said)
@@ -305,23 +311,32 @@ func TestUnreadableGitConfigurationIsSaid(t *testing.T) {
 // Saving needs an object that a partial clone lacks, and the repository's own
 // transport is off: git only says the transport is not allowed.
 func TestConfigCommitSaysWhyNothingWasFetched(t *testing.T) {
-	dir, mark, ran := markedRepo(t)
-	tree := gitIn(t, dir, "rev-parse", "HEAD^{tree}")
-	for _, kv := range [][2]string{
-		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "origin"},
-		{"remote.origin.promisor", "true"}, {"remote.origin.url", "ssh://host.invalid/x"},
-		{"core.sshCommand", mark},
-	} {
-		gitIn(t, dir, "config", kv[0], kv[1])
-	}
-	if err := os.Remove(filepath.Join(dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
-		t.Fatal(err)
-	}
-	_, err := saveChange(t, dir)
-	if err == nil || !strings.Contains(err.Error(), `"core.sshcommand"`) {
-		t.Errorf("error %v does not name the setting", err)
-	}
-	if got := ran(); got != "" {
-		t.Errorf("ran the repository's transport:\n%s", got)
+	for _, when := range []string{"comparing with the boot commit", "looking for uncommitted work"} {
+		t.Run(when, func(t *testing.T) {
+			dir, mark, ran := markedRepo(t)
+			c := committer(t, dir)
+			if when == "looking for uncommitted work" { // the boot commit is whole, a newer one is not
+				os.WriteFile(filepath.Join(dir, "other.st"), []byte("y\n"), 0o644)
+				gitIn(t, dir, "commit", "-q", "-a", "-m", "two")
+			}
+			tree := gitIn(t, dir, "rev-parse", "HEAD^{tree}")
+			for _, kv := range [][2]string{
+				{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "origin"},
+				{"remote.origin.promisor", "true"}, {"remote.origin.url", "ssh://host.invalid/x"},
+				{"core.sshCommand", mark},
+			} {
+				gitIn(t, dir, "config", kv[0], kv[1])
+			}
+			if err := os.Remove(filepath.Join(dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
+				t.Fatal(err)
+			}
+			_, err := c.commit(ioState("a: 1\n", "a: 2\n"), server.IOCommit{By: "user:akhan", ID: "7"})
+			if err == nil || !strings.Contains(err.Error(), `"core.sshcommand"`) {
+				t.Errorf("error %v does not name the setting", err)
+			}
+			if got := ran(); got != "" {
+				t.Errorf("ran the repository's transport:\n%s", got)
+			}
+		})
 	}
 }
