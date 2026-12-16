@@ -15,6 +15,17 @@ import {
 const FS = "\x1f";
 const RS = "\x1e";
 
+test("before the extension says otherwise, git is not allowed", async () => {
+  const s = spyFn();
+  setGitRunner(s.runner);
+  try {
+    await gitLog("/p/a.fbd");
+    assert.equal(s.calls.length, 0);
+  } finally {
+    setGitRunner(undefined);
+  }
+});
+
 test("LOG_FORMAT separates five fields with US and records with RS", () => {
   assert.equal(LOG_FORMAT, `%h${FS}%H${FS}%ad${FS}%an${FS}%s${RS}`);
 });
@@ -63,6 +74,7 @@ test("parseGitLog keeps a subject that itself contains the field separator", () 
   assert.equal(parseGitLog(stdout)[0].path, "f.ld");
 });
 
+function spyFn() { return spy(); }
 function spy(): { calls: { args: string[]; env: NodeJS.ProcessEnv }[]; runner: GitRunner } {
   const calls: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
   return {
@@ -85,17 +97,6 @@ test("an untrusted workspace starts no git, for the log or a file's content", as
   } finally {
     setGitRunner(undefined);
     setGitTrust(() => false);
-  }
-});
-
-test("before the extension says otherwise, git is not allowed", async () => {
-  const s = spy();
-  setGitRunner(s.runner);
-  try {
-    await gitLog("/p/a.fbd");
-    assert.equal(s.calls.length, 0);
-  } finally {
-    setGitRunner(undefined);
   }
 });
 
