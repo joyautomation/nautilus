@@ -335,7 +335,7 @@ func (fl *fbdLowering) sheet(si int, sh l5x.FBDSheet) (net fbdNet, why string) {
 		case "AddOnInstruction":
 			if a := fl.rt.im.aois[strings.ToLower(el.Name)]; a != nil {
 				if f := fl.rt.sc.lookup(el.Operand); f != nil {
-					vals[el.ID] = aoiOuts(a, f.name)
+					vals[el.ID] = aoiOuts(a, fl.rt.im.instanceName(f))
 				}
 			}
 		}
@@ -405,11 +405,11 @@ func (fl *fbdLowering) namesOf(body *l5x.FBDBody) map[string]bool {
 					continue
 				}
 				if f := fl.rt.sc.lookup(baseOf(el.Operand)); f != nil {
-					out[strings.ToLower(f.name)] = true
+					out[strings.ToLower(fl.rt.im.instanceName(f))] = true
 				}
 			case "AddOnInstruction":
 				if f := fl.rt.sc.lookup(el.Operand); f != nil {
-					out[strings.ToLower(f.name)] = true
+					out[strings.ToLower(fl.rt.im.instanceName(f))] = true
 				}
 			case "Block":
 				if d, ok := fbdmap.Instrs[strings.ToUpper(el.Type)]; ok && d.Stateful {

@@ -1329,6 +1329,16 @@ func (im *importer) promotedLocal(f *found) bool {
 	return f.ext && f.tag != nil && im.ctrl[strings.ToLower(f.tag.Name)] != f.tag
 }
 
+// instanceName is the name declareFound declares f under, for a reader that
+// runs before it does: an Add-On Instruction instance of a split program
+// keeps its own (promotedLocal), every other tag has its scope's.
+func (im *importer) instanceName(f *found) string {
+	if im.promotedLocal(f) && im.aois[strings.ToLower(f.dtype)] != nil {
+		return l5x.Ident(f.tag.Name)
+	}
+	return f.name
+}
+
 func (im *importer) movedInstance(f *found) {
 	if f.tag != nil && im.ctrl[strings.ToLower(f.tag.Name)] == f.tag {
 		im.moved[strings.ToLower(f.tag.Name)] = true

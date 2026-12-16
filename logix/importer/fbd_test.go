@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -1272,5 +1273,28 @@ func TestIECRealSpelling(t *testing.T) {
 	m, err := fbd.Graph("PROGRAM P\nVAR\n  X : REAL := 1.0E6;\nEND_VAR\nFBD\nEND_FBD\nEND_PROGRAM\n")
 	if err != nil || len(m.Vars) != 1 || m.Vars[0].Init != "1.0E6" {
 		t.Errorf("the initializer does not parse back: %v %+v", err, m)
+	}
+}
+
+// The names no wire may take are the ones the file declares: in a split
+// program an Add-On Instruction instance keeps its own, whether the routine
+// runs it or reads a member of it, and a plain tag is <Program>_<Tag>.
+func TestFBDNamesOfASplitProgram(t *testing.T) {
+	tag := func(name, dtype string) *l5x.Tag { return &l5x.Tag{Name: name, DataType: dtype, Scope: "Line"} }
+	shared := &l5x.Tag{Name: "Shared", DataType: "Pulse"}
+	im := &importer{ctrl: map[string]*l5x.Tag{"shared": shared}, aois: map[string]*l5x.AddOnInstruction{"pulse": {Name: "Pulse"}}}
+	sc := &scope{promoted: "Line", ctrl: im.ctrl,
+		local:  map[string]*l5x.Tag{"beat": tag("Beat", "Pulse"), "seen": tag("Seen", "Pulse"), "run": tag("Run", "BOOL")},
+		params: map[string]*l5x.Parameter{"given": {Name: "Given", DataType: "Pulse", Usage: "InOut"}}}
+	fl := &fbdLowering{rt: &routine{im: im, sc: sc}}
+	got := fl.namesOf(&l5x.FBDBody{Sheets: []l5x.FBDSheet{{Elements: []l5x.FBDElement{
+		{Kind: "AddOnInstruction", Name: "Pulse", Operand: "Beat"},
+		{Kind: "AddOnInstruction", Name: "Pulse", Operand: "Shared"},
+		{Kind: "AddOnInstruction", Name: "Pulse", Operand: "Given"},
+		{Kind: "IRef", Operand: "Seen.Q"},
+		{Kind: "ORef", Operand: "Run"},
+	}}}})
+	if want := map[string]bool{"beat": true, "shared": true, "given": true, "seen": true, "line_run": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("names %v, want %v", got, want)
 	}
 }

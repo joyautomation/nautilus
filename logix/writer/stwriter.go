@@ -751,6 +751,13 @@ func (w *stWriter) member(m *st.MemberExpr) string {
 				w.diag(ruleMember, w.line, "%s.%s: %s has no %s member the Logix %s carries; the readable members are %s", base.Name, m.Member, v.Type, m.Member, structType, stMembersOf(structType))
 				return base.Name + "." + m.Member
 			}
+			// The ENO marked @logix enable-out is no parameter, as the
+			// ladder writer has it (rung.go).
+			if strings.EqualFold(m.Member, "ENO") && w.lw.blockSourceExists(v.Type) {
+				if a, ok := w.lw.resolveAOI(strings.TrimSpace(v.Type), w.line); ok && a.enableOut {
+					w.diag(ruleMember, w.line, "%s.%s: %s has no parameter %s (parameters: %s)", base.Name, m.Member, v.Type, m.Member, a.paramNames(""))
+				}
+			}
 		}
 	}
 	return w.expr(m.Object) + "." + m.Member

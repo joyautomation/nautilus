@@ -560,6 +560,28 @@ func TestLogixWriteOntoKeepsAnAOIInstance(t *testing.T) {
 	}
 }
 
+// The same for an instance an FBD routine calls.
+func TestLogixWriteOntoKeepsAnAOIInstanceInFBD(t *testing.T) {
+	up := splitFBDAOIUpload(t)
+	proj := importOf(t, up)
+	doc, stderr, code := ontoRun(t, proj, up)
+	if code != 0 || string(doc) != readText(t, up) {
+		t.Errorf("exit %d, want the upload back:\n%s", code, stderr)
+	}
+	editProject(t, proj, "Line_Logic.fbd", "Flag := Beat.Q", "Lamp := Beat.Q")
+	editProject(t, proj, "Line_Logic.fbd", "c:Flag", "c:Lamp") // its place on the sheet
+	doc, stderr, code = ontoRun(t, proj, up)
+	want := strings.Replace(readText(t, up), `Operand="Flag"`, `Operand="Lamp"`, 1)
+	if code != 0 || string(doc) != want {
+		t.Errorf("exit %d, want the one output changed:\n%s\n%s", code, stderr, doc)
+	}
+	// The instance's ENO is the instruction's EnableOut, no parameter.
+	editProject(t, proj, "Line_Logic.fbd", "Lamp := Beat.Q", "Lamp := Beat.ENO")
+	if doc, stderr, code = ontoRun(t, proj, up); code == 0 || doc != nil || !strings.Contains(stderr, "Beat.ENO: Pulse has no parameter ENO (parameters: Go, Q)") {
+		t.Errorf("exit %d, want Beat.ENO refused:\n%s\n%s", code, stderr, doc)
+	}
+}
+
 // Where the result goes: never over the upload, whatever it is called, nor
 // over a file that is no export; and a run that fails leaves what is there.
 func TestLogixWriteOntoTheOutputFile(t *testing.T) {
