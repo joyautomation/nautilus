@@ -699,7 +699,17 @@ END_PROGRAM`,
 	defer b.Stop()
 	w.waitPoll(t, "SW1/default")
 	w.waitPoll(t, "SW1/slow")
-	rt.Scan()
+	// A scan does nothing until the driver's inputs are in (the first scan
+	// waits for them), so the polls being applied is not "the value has
+	// reached the program": scan until it has, as the running loop does.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rt.Scan()
+		if v, _ := rt.Tags().ReadPath("PortDown"); v == true || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	if v, _ := rt.Tags().ReadPath("PortDown"); v != true {
 		t.Fatalf("PortDown = %v", v)
 	}
