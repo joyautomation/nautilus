@@ -146,7 +146,8 @@ land (see
 [a member write during a scan](/guides/tag-model/#a-member-write-during-a-scan)).
 Two tasks writing the same tag, or the same member, resolve by commit
 order (last wins), as on any PLC with shared globals — give a tag one
-owner. Tags are all that tasks share: a
+owner. A write from outside the programs (the API, OPC UA, Sparkplug) that
+lands during a scan stands, as if made just after it. Tags are all that tasks share: a
 program's own variables, its function-block instances among them, are
 private to it, so a value another task needs is published to a tag by the
 program that owns it (`T1Done := t1.Q;`, or a coil), and naming the

@@ -494,45 +494,64 @@ success or the controller's reason when it refuses.
 ### A member write during a scan
 
 A write can land while a scan is running: a scan copies its tags in at the
-start and commits what the program assigned at the end. The commit lands
-only the members the program **assigned** in that scan, so a write to a
-member the program did not assign survives, whoever made it: `POST
-/api/tags`, an OPC UA client, a Sparkplug command or another task. This
-holds at any depth: a nested member, an array element, or a member of one
-element of an array of structs.
+start and commits what the program assigned at the end. What happens to the
+write depends on who made it.
 
-The same goes for the bits of a word. A bit assignment (`P101.Status.3 :=
-TRUE`, `Alarms.3 := TRUE` on a plain `WORD` tag, or a ladder coil on
-`Alarms.3`) assigns that bit only, and a partial access such as
-`Alarms.%B1` only its byte. The commit sets the program's bits in the word
-as it is stored at that moment and leaves every other bit as it is, so an
-operator's or a client's change to bit 5 survives a program that sets bit 3
-in the same scan. A writer always sends the whole word, and only the bits
-the program did not assign keep its value. The sign bit of a signed type
-(bit 15 of an `INT`) carries the sign, so assigning it assigns the sign:
-the program's `I16.15 := FALSE` with a writer's -1 in the same scan
-commits 32767, the writer's other 15 bits with the program's sign.
+**A write from outside the programs stands.** A `POST /api/tags`, an OPC UA
+client, a Sparkplug command, a parameter import, or a Go host's `Set`,
+`SetReal`, `SetBool` or `SetPath` that lands during a scan leaves the tag
+exactly as if it had landed just after that scan. The scan's commit leaves
+alone what the write reached, even where the program assigned it too: an
+operator's new setpoint survives a program that clamps it in place
+(`SP := LIMIT(0.0, SP, 100.0)`), and a totalizer's reset is not undone by
+the `Total := Total + Flow` it crossed. The next scan reads the new value,
+and what the program does with it then is the program's decision: one that
+assigns the tag on every scan replaces it on the next one.
 
-When the program and a writer hit the **same** member in one scan, the
-program's assignment is the last write and wins. A whole tag has always
-followed this rule. The assignment counts even when it stores the value the
-member already had (`P101.Speed := P101.Speed`). Assigning a whole member
+The write reaches what the writer sent: a member, an array element, or the
+members an object names. Everything beside it is the program's.
+
+**A whole word is one value.** A client always sends the whole word, so the
+whole word is what stands, without a bit the program set in that scan. A
+word that both the program and a client write is a shared word, and a bit
+the program sets on one scan only can be lost to a client's older copy of
+it, between two scans and during one. Give the client a `BOOL` or a member
+of its own.
+
+**An output still goes to the field as the program set it.** When a client
+writes an output tag during a scan that assigns it, the tag holds the
+client's value and that scan's push to the driver carries the program's. The
+next scan reads the client's value and decides, so an interlock that assigns
+the output on every scan never lets the client's value out. If the program
+leaves the output alone on that next scan, the client's value goes out then.
+
+**Between two tasks, the last commit wins.** A commit lands only the members
+the program **assigned** in that scan, so a member another task commits
+meanwhile survives if this program did not assign it, at any depth: a nested
+member, an array element, or a member of one element of an array of structs.
+The same goes for the bits of a word. A bit assignment
+(`P101.Status.3 := TRUE`, `Alarms.3 := TRUE` on a plain `WORD` tag, or a
+ladder coil on `Alarms.3`) assigns that bit only, and a partial access such
+as `Alarms.%B1` only its byte, so two tasks can set different bits of one
+word. The sign bit of a signed type (bit 15 of an `INT`) carries the sign,
+so assigning it assigns the sign: one task's `I16.15 := FALSE` with another's
+-1 in the same scan commits 32767, the other task's 15 bits with this one's
+sign.
+
+When two tasks assign the **same** member or bit, the one that commits last
+wins. The assignment counts even when it stores the value the member already
+had (`P101.Speed := P101.Speed`). Assigning a whole member
 (`P101.LVL := Limits`) or the whole tag (`P101 := Spare`) assigns everything
-beneath it. The same rule holds for a bit: if the program assigned bit 3
-this scan, its bit 3 wins, and assigning the word itself (`Alarms := 0`)
-assigns every bit of it. To let the operator own a member or a bit, don't
-assign it in the program, or assign it only when the logic means to change
-it.
+beneath it, and assigning the word itself (`Alarms := 0`) assigns every bit
+of it. A member bound to a function block's `VAR_IN_OUT` counts as assigned
+on every call, because the call copies the pin back even when the block only
+reads it.
 
-Two consequences of "assigned" being the test. A member bound to a
-function block's `VAR_IN_OUT` counts as assigned on every call, because the
-call copies the pin back even when the block only reads it, so a write to
-that member during the scan is lost. And the merge is per member, not per
-invariant: a program that computes one member from another
-(`P101.Limit := P101.Span * 2`) reads the sibling at scan start and wins
-its own member at commit, even if a writer changed the sibling meanwhile,
-so a rule that ties members together holds only if one owner writes all of
-them.
+The merge is per member, not per invariant: a program that computes one
+member from another (`P101.Limit := P101.Span * 2`) reads the sibling at
+scan start and commits its own member at the end, even if a writer changed
+the sibling meanwhile. A rule that ties members together holds only if one
+owner writes all of them.
 
 ## Observing scans: `Runtime.OnScan`
 

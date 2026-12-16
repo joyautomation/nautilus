@@ -157,9 +157,9 @@ claims:
     claim: >-
       Two tasks writing the same tag resolve by commit order (last wins).
     source: "#more-than-one-program-tasks"
-    tests: []
-    note: >-
-      Gap. No test has two tasks write one tag and asserts which value survives.
+    tests:
+      - go ./runtime TestTheSameMemberFromBothSides
+      - go ./runtime TestOutsideWriteThenAnotherTasksCommit
   - id: TASK-018
     claim: >-
       Tags are all that tasks share: a program's own variables, its
