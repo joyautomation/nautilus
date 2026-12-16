@@ -4,8 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/evanw/esbuild/pkg/api"
 )
 
 // A confined build takes nothing from outside the project, whichever way a
@@ -17,6 +21,7 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 		script string            // the page's script
 		files  map[string]string // more of the project; "-> x" is a link
 		says   string            // the confined error names this; "" builds
+		unused bool              // and builds without the outside file, which the plain build has
 	}{
 		"its own files": {script: `import x from "./x.js"; import y from "$lib/y.js"; console.log(x, y);`,
 			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/src/lib/y.js": "export default 2"}},
@@ -32,10 +37,12 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 		"dynamic": {script: `import("../../../../out/x.js").then(console.log);`, says: "out/x.js"},
 		"a link to a file": {script: `import x from "./x.js"; console.log(x);`,
 			files: map[string]string{"app/src/routes/x.js": "-> ../../../../out/x.js"}, says: "./x.js"},
+		"a link by a shorter name": {script: `import x from "../../node_modules/l"; console.log(x);`,
+			files: map[string]string{"app/node_modules/l.js": "-> ../../../out/x.js"}, says: `"../../node_modules/l" is outside`},
 		"a linked package": {script: `import x from "../../node_modules/kit/x.js"; console.log(x);`,
 			files: map[string]string{"app/node_modules/kit": "-> ../../../out"}, says: "node_modules/kit/x.js"},
 		"package.json's browser map": {script: `import x from "./x.js"; console.log(x);`,
-			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}, says: "x.js"},
+			files: map[string]string{"app/src/routes/x.js": "export default 1", "app/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}, unused: true},
 		"a style sheet": {script: `import "./x.css";`,
 			files: map[string]string{"app/src/routes/x.css": `@import "../../../../out/x.css";`}, says: "out/x.css"},
 		"a url()": {script: `import "./x.css";`,
@@ -44,6 +51,8 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 		"glob from the app's root": {script: `console.log(import.meta.glob("/../../out/*.js", { eager: true }));`, says: "import.meta.glob"},
 		"glob over a link": {script: `console.log(import.meta.glob("./d/*.js", { eager: true }));`,
 			files: map[string]string{"app/src/routes/d": "-> ../../../../out"}, says: "import.meta.glob"},
+		"glob over .git": {script: `console.log(import.meta.glob("/../**/sec*.js", { eager: true }));`,
+			files: map[string]string{".git/refs/secret.js": `export default "` + marker + `"`}, unused: true},
 		"static": {script: ``,
 			files: map[string]string{"app/static/x.txt": "-> ../../../out/x.js"}, says: "static/x.txt"},
 		"the project's .git": {script: `import x from "../../../.git/x.js"; console.log(x);`,
@@ -92,7 +101,7 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 			if err != nil {
 				t.Fatalf("not confined: %v", err)
 			}
-			if has(r) != (c.says != "") {
+			if has(r) != (c.says != "" || c.unused) {
 				t.Fatalf("not confined, the build has the outside file: %v", has(r))
 			}
 
@@ -101,6 +110,8 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 			if c.says == "" {
 				if err != nil {
 					t.Errorf("confined: %v", err)
+				} else if has(r) {
+					t.Error("confined: the build has the outside file")
 				}
 				return
 			}
@@ -116,5 +127,143 @@ func TestConfinedBuildStaysInTheProject(t *testing.T) {
 				t.Errorf("the error shows the file: %s", all)
 			}
 		})
+	}
+}
+
+// The bundler's own search for a file opens what lies beside and above it. A
+// confined build finds the project's files without it: what is in those files
+// then neither counts nor shows, and everything else builds the same.
+func TestConfinedBuildFindsTheFilesItself(t *testing.T) {
+	t.Parallel()
+	const marker = "MARKER_FROM_OUTSIDE"
+	beside := []string{"package.json", ".pnp.data.json", ".pnp.cjs", "tsconfig.json", "jsconfig.json"}
+	box, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(box, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if to, ok := strings.CutPrefix(text, "-> "); ok {
+			err = os.Symlink(to, p)
+		} else {
+			err = os.WriteFile(p, []byte(text), 0o644)
+		}
+		if err != nil {
+			t.Skip("cannot make the files here:", err)
+		}
+	}
+	const app = "proj/app/"
+	for f, text := range map[string]string{
+		"src/routes/+page.svelte": `<script lang="ts">
+import exact from "./exact.js"; import noExt from "./noext"; import { ts } from "./ts.js"; import { mts } from "./mts.mjs"; import dir from "./dir"; import both from "./both";
+import json from "./data.json"; import jsonNoExt from "./data"; import lib from "$lib/deep/lib"; import kit from "../../node_modules/kit/kit.js"; import sub from "../../node_modules/kit/sub/sub";
+import linked from "./linked.js"; import C from "./C.svelte"; import { count } from "./state.svelte.js"; import "./style.css"; import { onMount } from "svelte"; import icon from "./icon.svg";
+const all = import.meta.glob("./dir/*.js", { eager: true });
+const lazy = () => import("./lazy");
+onMount(() => console.log(exact, noExt, ts, mts, dir, both, json, jsonNoExt, lib, kit, sub, linked, count, icon, all, lazy));
+</script>
+<C/>`,
+		"src/routes/exact.js": "export default 'exact'", "src/routes/noext.ts": "export default 'noext' as string", "src/routes/ts.ts": "export const ts: string = 'ts'",
+		"src/routes/mts.mts": "export const mts: string = 'mts'", "src/routes/dir/index.js": "export default 'dir'",
+		"src/routes/both.js": "export default 'both.js'", "src/routes/both/index.js": "export default 'both/'", "src/routes/both/package.json": `{"main": "index.js"}`,
+		"src/routes/data.json": `{"a": "json"}`, "src/lib/deep/lib.js": "import up from '../up'; export default up", "src/lib/up.ts": "export default 'up'",
+		"node_modules/kit/kit.js": "export default 'kit'", "node_modules/kit/sub/sub.js": "export default 'sub'",
+		"src/routes/linked.js": "-> ../../../shared/linked.js", "src/routes/C.svelte": "<b>c</b>", "src/routes/state.svelte.ts": "export const count = $state({ n: 1 as number });",
+		"src/routes/style.css": `@import "https://example.com/x.css"; @font-face { font-family: F; src: url("./f.woff2?#iefix") } b { background: url("./icon.svg#part") } i { background: url(data:image/png;base64,iVBORw0KGgo=); fill: url(#grad); mask: url(//example.com/a.svg); cursor: url("http://example.com/b.svg") }`, "src/routes/f.woff2": "font", "src/routes/icon.svg": "<svg/>",
+		"src/routes/lazy.js": "export default 'lazy'",
+	} {
+		put(app+f, text)
+	}
+	put("proj/shared/linked.js", "import next from './next.js'; export default next")
+	put("proj/shared/next.js", "export default 'next'")
+	o := Options{Project: filepath.Join(box, "proj"), App: filepath.Join(box, "proj", "app"), Minify: true}
+	plain, err := Build(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confined := o
+	confined.Confined = true
+	// contents is each file without the hashes in names: they cover a file's
+	// path from the bundler's working directory, which is another one here.
+	hash := regexp.MustCompile(`-[A-Z0-9]{8}\b|\b[0-9a-f]{16}\b`)
+	contents := func(r *Result) []string {
+		var out []string
+		for n, b := range r.Files {
+			text := hash.ReplaceAllString(n+"\n"+string(b), "-")
+			if n == "sw.js" {
+				text = n // a list of the others' names, in their order
+			}
+			out = append(out, text)
+		}
+		slices.Sort(out)
+		return out
+	}
+	same := func(what string, r *Result, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		got, want := contents(r), contents(plain)
+		for i := range max(len(got), len(want)) {
+			if i >= len(got) || i >= len(want) || got[i] != want[i] {
+				t.Errorf("%s: %d files, the plain build has %d, and they differ, first:\n%.400s\n%.400s", what, len(got), len(want), got[min(i, len(got)-1)], want[min(i, len(want)-1)])
+				return
+			}
+		}
+	}
+	r, err := Build(confined)
+	same("confined", r, err)
+
+	for _, n := range beside {
+		put("out/"+n, "{ "+marker)
+		put(n, "{ "+marker)
+		put(app+"node_modules/kit/"+n, "-> ../../../../out/"+n)
+		put(app+"node_modules/kit/sub/"+n, "-> ../../../../../out/"+n)
+	}
+	if _, err := Build(o); err == nil || !strings.Contains(strings.Join(err.(*Error).Messages, "\n"), marker) {
+		t.Errorf("not confined, the files beside are not read: %v", err)
+	}
+	r, err = Build(confined)
+	same("confined, broken files beside and above", r, err)
+
+	// The project by another name is the same project.
+	put("name", "-> proj")
+	confined.Project, confined.App = filepath.Join(box, "name"), filepath.Join(box, "name", "app")
+	r, err = Build(confined)
+	same("confined, by a link", r, err)
+	put(app+"src/routes/exact.js.gone", "")
+	if err := os.Remove(filepath.Join(box, app+"src/routes/exact.js")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Build(confined); err == nil || !strings.HasPrefix(err.Error(), "app/src/routes/+page.svelte:") || !strings.Contains(err.Error(), `could not find "./exact.js"`) {
+		t.Errorf("a missing file: %v", err)
+	}
+}
+
+// What the bundler finds wrong above naut's packages is the user's, not the
+// project's, and the check's output goes to whoever asked about the project.
+func TestConfinedBuildDoesNotQuoteTheUsersFiles(t *testing.T) {
+	home := t.TempDir()
+	b := &builder{opts: Options{Project: filepath.Join(home, "proj"), Confined: true}, packs: filepath.Join(home, "cache", "packs"), app: &appSource{dir: filepath.Join(home, "proj", "app")}}
+	msg := func(file string) string {
+		return b.message(api.Message{Text: `Expected string in JSON but found "MARKER"`, Location: &api.Location{File: file, Line: 1, Column: 2}})
+	}
+	for _, f := range []string{"../../package.json", "../package.json", filepath.Join(home, "package.json")} {
+		if got := msg(f); strings.Contains(got, "MARKER") || !strings.Contains(got, "package.json") {
+			t.Errorf("%s: %s", f, got)
+		}
+	}
+	for _, f := range []string{"../../proj/app/x.js", "node_modules/svelte/x.js", "nx:entry"} {
+		if got := msg(f); !strings.Contains(got, "MARKER") {
+			t.Errorf("%s: %s", f, got)
+		}
+	}
+	b.opts.Confined = false
+	if got := msg("../../../package.json"); !strings.Contains(got, "MARKER") {
+		t.Errorf("a plain build says what is wrong: %s", got)
 	}
 }

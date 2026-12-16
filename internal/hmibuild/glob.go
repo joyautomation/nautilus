@@ -119,7 +119,13 @@ func globFiles(include, exclude []string, inside func(string) bool) ([]string, e
 			return nil, outsideProject("import.meta.glob")
 		}
 		_ = filepath.WalkDir(filepath.FromSlash(root), func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if !inside(p) { // .git, in a confined build
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			sp := filepath.ToSlash(p)

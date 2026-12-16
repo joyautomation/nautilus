@@ -475,6 +475,185 @@ func TestSimOnlyReadsNothingInWhatTheWalkSkips(t *testing.T) {
 	}
 }
 
+// A page may import a file below node_modules. The bundler would open what
+// lies beside it, and above the project, for itself.
+func TestSimOnlyReadsNothingBesideAnImport(t *testing.T) {
+	box, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := filepath.Join(box, "up", "proj")
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/node_modules/kit/x.js": "export default 1\n", "hmi/node_modules/kit/lib/y.js": "export default 2\n",
+		"hmi/src/routes/+page.svelte": "<script>import x from '../../node_modules/kit/x.js'; import y from '../../node_modules/kit/lib/y'; console.log(x, y)</script>\n"})
+	read := map[string]func() bool{}
+	for _, n := range []string{"package.json", ".pnp.data.json", ".pnp.cjs", ".pnp.js", "tsconfig.json", "jsconfig.json"} {
+		for _, at := range []string{"hmi/node_modules/kit/", "hmi/node_modules/kit/lib/", "../"} {
+			wire := filepath.Join(box, "out", strings.ReplaceAll(at, "/", "_")+n)
+			read[at+n] = tripwire(t, wire)
+			simTree(t, proj, map[string]string{at + n: "-> " + wire})
+		}
+	}
+	if r := nautIn(t, box, nil, "check", "--json", "--sim-only", proj); r.code != 0 || strings.Contains(r.out+r.errOut, simMarker) {
+		t.Errorf("exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	for n, seen := range read {
+		if seen() {
+			t.Errorf("%s was read", n)
+		}
+	}
+	// The plain check does read such a file, so the pipes are in the right places.
+	nautIn(t, box, nil, "check", "--json", "--render=false", proj)
+	for _, n := range []string{"hmi/node_modules/kit/package.json", "hmi/node_modules/kit/lib/package.json", "../package.json"} {
+		if !read[n]() {
+			t.Errorf("the plain check did not read %s", n)
+		}
+	}
+}
+
+// Above naut's own packages the bundler looks for a package.json, as the docs
+// say, and for nothing else.
+func TestSimOnlyReadsNoTsconfigAboveThePackages(t *testing.T) {
+	t.Parallel()
+	box := t.TempDir()
+	read := tripwire(t, filepath.Join(box, "cache", "tsconfig.json"))
+	proj := filepath.Join(box, "proj")
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, "hmi/src/routes/+page.svelte": "<p>x</p>\n"})
+	r := nautIn(t, proj, []string{"NAUT_HMI_PACKS=", "HOME=" + filepath.Join(box, "cache"), "XDG_CACHE_HOME=" + filepath.Join(box, "cache")}, "check", "--json", "--sim-only", ".")
+	if r.code != 0 || r.ids("error")+r.ids("warning") != "" {
+		t.Errorf("exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	if made, err := os.ReadDir(filepath.Join(box, "cache")); err != nil || len(made) < 2 {
+		t.Fatalf("the packages are not below the test's directory: %v, %v", made, err)
+	}
+	if read() {
+		t.Error("the tsconfig.json above naut's packages was read")
+	}
+}
+
+// The bundler looks for what an import means by itself, and opens what it
+// passes. Each route out of the project that this gives a page, or a file or a
+// package.json beside it, that needs no link: the plain check goes there,
+// sim-only does not, and says what it did not judge instead of failing it.
+func TestSimOnlyBundlerSearchesNothing(t *testing.T) {
+	const page = "hmi/src/routes/+page.svelte"
+	const notJudged = "sim/screen-not-judged"
+	for name, c := range map[string]struct {
+		script string
+		files  map[string]string
+		warn   string // the IDs of sim-only's warnings
+		err    string // and of its errors
+		quiet  bool   // the plain check goes nowhere either: it must not start to
+	}{
+		"a pattern":                              {script: `import("../../../../out/" + location.hash)`, warn: notJudged},
+		"a template":                             {script: "import(`../../../../out/${location.hash}`)", warn: notJudged},
+		"a pattern in a choice":                  {script: `import(location.port ? "svelte" : "../../../../out/" + location.hash)`, warn: notJudged},
+		"a pattern with a comment and an escape": {script: `import /* ( */ ( /* "x" */ "\u002e./../../../out/" + location.hash)`, warn: notJudged},
+		"a pattern with a constant":              {script: `const d = "../../../../out/"; import(d + location.hash)`, warn: notJudged, quiet: true},
+		"a pattern in require":                   {script: `console.log(r\u0065quire("../../../../out/" + location.hash))`, warn: notJudged},
+		"a pattern in markup":                    {script: `</script><button onclick={() => import("../../../../out/" + location.hash)}>x</button><script module>`, warn: notJudged},
+		"a pattern in a script": {script: `import "./x.js"`, warn: notJudged,
+			files: map[string]string{"hmi/src/routes/x.js": `import("../../../../out/" + location.hash)`}},
+		"a pattern in TypeScript": {script: `import "./x"`, warn: notJudged,
+			files: map[string]string{"hmi/src/routes/x.ts": `import(("../../../../out/" as string) + location.hash)`}},
+		"a pattern in a file with no extension": {script: `import "./x"`, warn: notJudged,
+			files: map[string]string{"hmi/src/routes/x": `import("../../../../out/" + location.hash)`}},
+		"a pattern in a rune module": {script: `import "./x.svelte.ts"`, warn: notJudged,
+			files: map[string]string{"hmi/src/routes/x.svelte.ts": `export const f = () => import("../../../../out/" + location.hash)`}},
+		"a module in a data: URL": {script: `import "data:text/javascript,import('./a/out/'+location.hash)"`, warn: notJudged},
+		"a style sheet in a data: URL": {script: `import "./x.css"`, warn: notJudged, quiet: true,
+			files: map[string]string{"hmi/src/routes/x.css": `@import "data:text/css,@import '../../../../out/x.css';";`}},
+		"a # import": {script: `import x from "#x"; console.log(x)`, warn: notJudged,
+			files: map[string]string{"hmi/package.json": `{"imports": {"#x": "pkg"}}`}},
+		"a name with a colon":        {script: `import x from "pkg:y"; console.log(x)`, warn: notJudged},
+		"a package's name with dots": {script: `import x from "three/src/../../../../../../../../../../../../../../OUT/x"; console.log(x)`, warn: notJudged, quiet: true},
+		"a package's name, encoded":  {script: `import x from "three/%2e%2e/%2e%2e/x"; console.log(x)`, warn: notJudged, quiet: true},
+		"a package.json's main":      {script: `import x from "./d"; console.log(x)`, warn: notJudged, files: map[string]string{"hmi/src/routes/d/package.json": `{"main": "../../../../../out/nothere.js"}`}},
+		"a package.json's browser map": {script: `import x from "./x.js"; console.log(x)`,
+			files: map[string]string{"hmi/src/routes/x.js": "export default 1\n", "hmi/package.json": `{"browser": {"./src/routes/x.js": "../../out/x.js"}}`}},
+		"a link by a shorter name": {script: `import x from "../../node_modules/l"; console.log(x)`, err: "sim/outside-project",
+			files: map[string]string{"hmi/node_modules/l.js": "-> ../../../out/x.js"}},
+		"a link with a query": {script: `import x from "../../node_modules/l.js?v=1"; console.log(x)`, err: "sim/outside-project",
+			files: map[string]string{"hmi/node_modules/l.js": "-> ../../../out/x.js"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			up := filepath.Join(box, "a")
+			read := map[string]func() bool{}
+			for _, at := range []string{"out", "out/deep", "node_modules/pkg", "node_modules/pkg:y"} {
+				for _, n := range []string{"package.json", ".pnp.data.json", "tsconfig.json"} {
+					read[at+"/"+n] = tripwire(t, filepath.Join(up, filepath.FromSlash(at), n))
+				}
+			}
+			proj := filepath.Join(up, "proj")
+			script := strings.ReplaceAll(c.script, "OUT", strings.TrimPrefix(filepath.ToSlash(filepath.Join(up, "out")), "/"))
+			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST, page: "<script>" + script + "</script>\n"})
+			simTree(t, up, map[string]string{"out/x.js": "export default '" + simMarker + "'\n"})
+			simTree(t, proj, c.files)
+			touched := func() (at []string) {
+				for n, seen := range read {
+					if seen() {
+						at = append(at, n)
+					}
+				}
+				slices.Sort(at)
+				return at
+			}
+			r := nautIn(t, box, nil, "check", "--json", "--sim-only", proj)
+			if at := touched(); len(at) > 0 {
+				t.Errorf("read: %v", at)
+			}
+			if strings.Contains(r.out+r.errOut, simMarker) || r.ids("error") != c.err || r.ids("warning") != c.warn || (r.code == 0) != (c.err == "") {
+				t.Errorf("exit %d, errors %q, want %q; warnings %q, want %q\n%s%s", r.code, r.ids("error"), c.err, r.ids("warning"), c.warn, r.out, r.errOut)
+			}
+			r = nautIn(t, box, nil, "check", "--json", "--render=false", proj)
+			if at := touched(); (len(at) == 0) != c.quiet {
+				t.Errorf("the plain check read %v\n%s%s", at, r.out, r.errOut)
+			}
+			if strings.Contains(r.out, "sim/") {
+				t.Errorf("the plain check refuses something:\n%s", r.out)
+			}
+		})
+	}
+}
+
+// What an npm package in the project does that its package.json decides is
+// not judged; the rest of it builds, and a page's own mistakes stay errors.
+func TestSimOnlyDoesNotFailAPackage(t *testing.T) {
+	for name, c := range map[string]struct{ script, warn, err string }{
+		"by its files":             {`import x from "../../node_modules/kit/lib/x.js"`, "", ""},
+		"by its directory":         {`import x from "../../node_modules/kit"`, "sim/screen-not-judged", ""},
+		"what a browser map hides": {`import x from "../../node_modules/kit/lib/node.js"`, "sim/screen-not-judged", ""},
+		"by its name":              {`import x from "kit"`, "", "hmi/error"},
+		"the page's own mistake":   {`import x from "./nothere.js"`, "", "hmi/error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			proj := t.TempDir()
+			simTree(t, proj, map[string]string{"nautilus.yaml": simYAML + "server: {hmi: hmi}\n", "p.st": simST,
+				"hmi/node_modules/kit/package.json": `{"name": "kit", "main": "lib/x.js", "browser": {"./lib/node.js": "./lib/x.js"}}`,
+				"hmi/node_modules/kit/lib/x.js":     "export default 1\n",
+				"hmi/node_modules/kit/lib/node.js":  "import fs from 'fs'; export default fs\n",
+				"hmi/src/routes/+page.svelte":       "<script>" + c.script + "; console.log(x)</script>\n"})
+			r := nautIn(t, proj, nil, "check", "--json", "--sim-only", proj)
+			if r.ids("error") != c.err || r.ids("warning") != c.warn {
+				t.Errorf("errors %q, want %q; warnings %q, want %q\n%s%s", r.ids("error"), c.err, r.ids("warning"), c.warn, r.out, r.errOut)
+			}
+			render := map[bool]string{true: `"render": "failed"`, false: `"render": "off"`}[c.err != ""]
+			if !strings.Contains(r.out, render) {
+				t.Errorf("want %s\n%s", render, r.out)
+			}
+			// The plain check fails what is an error here, and nothing else.
+			if r := nautIn(t, proj, nil, "check", "--json", "--render=false", proj); r.ids("error") != c.err {
+				t.Errorf("plain: errors %q, want %q\n%s%s", r.ids("error"), c.err, r.out, r.errOut)
+			}
+		})
+	}
+}
+
 // A page that imports from the project's own .git builds in a plain check, as
 // it always has; only sim-only refuses it.
 func TestSimOnlyAloneRefusesGitToAPage(t *testing.T) {
@@ -515,5 +694,85 @@ drivers: [{type: eip, name: plc, host: 192.0.2.1, manifest: plc.yaml}]
 	}
 	if doc.String() != got.String() {
 		t.Errorf("the doc sample is not what the tool prints.\ndoc:  %s\ntool: %s", doc.String(), got.String())
+	}
+}
+
+// A key of the manifest that names a file, aimed at one in a directory the
+// walk does not look into, where a link may lead anywhere.
+func TestSimOnlyOpensNothingAKeyNamesInWhatTheWalkSkips(t *testing.T) {
+	for name, c := range map[string]struct {
+		yaml string // after the tags, or the whole manifest when it starts with "tasks"
+		says string // in an error, "" for any
+	}{
+		"program":      {yaml: "tasks: [{program: %s}]\ntags:\n  - {name: Level, role: input, type: REAL, init: 2.5}\n", says: "is in node_modules or .git, which sim-only does not read"},
+		"tag-files":    {yaml: "tag-files: [%s]\n", says: "is in node_modules or .git, which sim-only does not read"},
+		"alarm-files":  {yaml: "alarm-files: [%s]\n", says: "is in node_modules or .git, which sim-only does not read"},
+		"plant":        {yaml: "plant: %s\n"},
+		"io-list":      {yaml: "io-list: %s\n"},
+		"requirements": {yaml: "requirements: %s\n"},
+		"wiring-files": {yaml: "wiring-files: [%s]\n"},
+		"-m":           {says: "cannot use -m"},
+	} {
+		for _, skipped := range []string{"node_modules", ".git"} {
+			t.Run(name+" in "+skipped, func(t *testing.T) {
+				t.Parallel()
+				box := t.TempDir()
+				proj := filepath.Join(box, "proj")
+				read := tripwire(t, filepath.Join(box, "out", "x.yaml"))
+				text := simYAML + c.yaml
+				if strings.HasPrefix(c.yaml, "tasks") {
+					text = c.yaml
+				}
+				args := []string{"check", "--json", "--sim-only"}
+				if name == "-m" {
+					args = append(args, "-m", skipped+"/x.yaml")
+				}
+				simTree(t, proj, map[string]string{"nautilus.yaml": strings.ReplaceAll(text, "%s", skipped+"/x.yaml"), "p.st": simST, skipped + "/x.yaml": "-> ../../out/x.yaml"})
+				r := nautIn(t, box, nil, append(args, proj)...)
+				if read() {
+					t.Error("the file outside was read")
+				}
+				if r.code == 0 || !strings.Contains(r.out+r.errOut, c.says) || strings.Contains(r.out+r.errOut, simMarker) {
+					t.Errorf("exit %d, want an error that says %q\n%s%s", r.code, c.says, r.out, r.errOut)
+				}
+				if args[2] = "--render=false"; nautIn(t, box, nil, append(args, proj)...).code == 99 || !read() {
+					t.Error("the plain check did not read it either")
+				}
+			})
+		}
+	}
+}
+
+// The contacts an alarm pages are the machine's, in a state directory the
+// environment names; sim-only does not look there.
+func TestSimOnlyLooksForNoContacts(t *testing.T) {
+	t.Parallel()
+	box := t.TempDir()
+	proj, sd := filepath.Join(box, "proj"), filepath.Join(box, "state")
+	simTree(t, box, map[string]string{"state/alarm-contacts.json": "{ " + simMarker, "state/alarm-secrets.json": "{ " + simMarker})
+	simTree(t, proj, map[string]string{"main.st": "PROGRAM Main\nVAR_EXTERNAL\n  Hi : BOOL;\nEND_VAR\nEND_PROGRAM\n",
+		"nautilus.yaml": strings.ReplaceAll(contactsManifest, "auth:\n  state-dir: STATEDIR\n", "")})
+	env := []string{"STATE_DIRECTORY=" + sd}
+	if r := nautIn(t, proj, env, "check", "--json", "--sim-only", proj); strings.Contains(r.out, "alarm-contacts.json") || strings.Contains(r.out, sd) || r.ids("error") != "" {
+		t.Errorf("the state directory was looked at:\n%s", r.out)
+	}
+	if r := nautIn(t, proj, env, "check", "--json", "--render=false", proj); r.ids("error") != "alarms/contact" {
+		t.Errorf("the plain check did not read the contacts:\n%s", r.out)
+	}
+}
+
+// A plain build sets an empty package.json aside in a copy of the project, in
+// the temporary directory. Sim-only writes nothing.
+func TestSimOnlyMakesNoCopy(t *testing.T) {
+	t.Parallel()
+	proj := t.TempDir()
+	simTree(t, proj, map[string]string{"nautilus.yaml": simYAML, "p.st": simST, "package.json": "",
+		"plant.mimic.json": `{"title": "Plant", "width": 400, "height": 200, "equipment": []}`})
+	env := []string{"TMPDIR=" + filepath.Join(proj, "nothere")} // a copy fails
+	if r := nautIn(t, proj, env, "check", "--json", "--sim-only", proj); r.code != 0 {
+		t.Errorf("exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	if r := nautIn(t, proj, env, "check", "--json", "--render=false", proj); !strings.Contains(r.out, "nothere") {
+		t.Errorf("the plain check made no copy: exit %d\n%s%s", r.code, r.out, r.errOut)
 	}
 }

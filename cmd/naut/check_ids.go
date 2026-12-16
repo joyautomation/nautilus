@@ -79,6 +79,7 @@ var checkIDs = []struct{ ID, Fix string }{
 	{"siemens/write", ""},
 	{"sim/outside-project", "keep every file the project uses inside it: copy what a link or a path outside it names"},
 	{"sim/replaced", ""},
+	{"sim/screen-not-judged", "check the project without --sim-only to see whether the screen builds, if you trust it"},
 	{"sim/undecided-driver", ""},
 	{"sim/undecided-key", ""},
 	{"sparkplug/writable", ""},

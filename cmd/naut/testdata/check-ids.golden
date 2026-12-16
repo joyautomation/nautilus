@@ -144,6 +144,7 @@ siemens/output-warning
 siemens/write
 sim/outside-project
 sim/replaced
+sim/screen-not-judged
 sim/undecided-driver
 sim/undecided-key
 sparkplug/writable

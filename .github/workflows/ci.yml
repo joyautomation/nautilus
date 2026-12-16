@@ -182,8 +182,13 @@ jobs:
       # it in parallel instead (#752). The redundancy rig and pair tests
       # (about 313 s of cmd/naut's 580 s, which had reached its 600 s package
       # timeout) run in go-naut-rig the same way.
+      # TestSimOnlyOpensOnlyTheProject asks the kernel what a check opens.
+      - name: strace, for the sim-only test
+        run: command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
       - name: go test ./...
         shell: bash
+        env:
+          NAUT_NEED_STRACE: "1"
         run: |
           mkdir -p evidence
           # The rig tests (cmd/naut, .github/scripts/naut-rig-tests.txt) run in

@@ -67,22 +67,26 @@ func TestSimWalk(t *testing.T) {
 		files map[string]string
 		want  string // the entry refused, "" for none
 	}{
-		"plain":                    {map[string]string{"a/b.st": "x"}, ""},
-		"link inside":              {map[string]string{"a/b.st": "x", "c.st": "-> a/b.st", "d": "-> a"}, ""},
-		"file outside":             {map[string]string{"a.st": "-> ../out/secret.st"}, "a.st"},
-		"file outside, absolute":   {map[string]string{"a.st": "-> " + out + "/secret.st"}, "a.st"},
-		"directory outside":        {map[string]string{"lib": "-> ../out/dir"}, "lib"},
-		"over a link inside":       {map[string]string{"x/y": "-> z", "x/z": "-> ../../out"}, "x/y x/z"},
-		"hidden directory":         {map[string]string{".a/b": "-> ../../out/secret.st"}, ".a/b"},
-		"vendor":                   {map[string]string{"vendor/b.st": "-> ../../out/secret.st"}, "vendor/b.st"},
-		"nothing there, outside":   {map[string]string{"a": "-> ../nothing"}, "a"},
-		"nothing there, inside":    {map[string]string{"a": "-> nothing"}, ""},
-		"a circle":                 {map[string]string{"a": "-> b", "b": "-> a"}, "a b"},
-		"package manager's":        {map[string]string{"hmi/node_modules/kit": "-> ../../../out"}, ""},
-		"into node_modules":        {map[string]string{"node_modules/kit": "-> ../../out/dir", "lib": "-> node_modules/kit"}, "lib"},
-		"into real node_modules":   {map[string]string{"node_modules/kit/a.st": "x", "lib": "-> node_modules/kit"}, "lib"},
-		"into .git":                {map[string]string{".git/x/a": "-> ../../../out", "lib": "-> .git/x"}, "lib"},
-		"node_modules, other case": {map[string]string{"lib/Node_Modules/a.st": "-> ../../../out/secret.st"}, "lib/Node_Modules/a.st"},
+		"plain":                           {map[string]string{"a/b.st": "x"}, ""},
+		"link inside":                     {map[string]string{"a/b.st": "x", "c.st": "-> a/b.st", "d": "-> a"}, ""},
+		"file outside":                    {map[string]string{"a.st": "-> ../out/secret.st"}, "a.st"},
+		"file outside, absolute":          {map[string]string{"a.st": "-> " + out + "/secret.st"}, "a.st"},
+		"directory outside":               {map[string]string{"lib": "-> ../out/dir"}, "lib"},
+		"over a link inside":              {map[string]string{"x/y": "-> z", "x/z": "-> ../../out"}, "x/y x/z"},
+		"hidden directory":                {map[string]string{".a/b": "-> ../../out/secret.st"}, ".a/b"},
+		"vendor":                          {map[string]string{"vendor/b.st": "-> ../../out/secret.st"}, "vendor/b.st"},
+		"nothing there, outside":          {map[string]string{"a": "-> ../nothing"}, "a"},
+		"nothing there, inside":           {map[string]string{"a": "-> nothing"}, ""},
+		"nothing there, by a link":        {map[string]string{"x/y": "-> z", "x/z": "-> ../../nothing"}, "x/y x/z"},
+		"nothing there, over a directory": {map[string]string{"d": "-> ../nothing", "a": "-> d/b"}, "a d"},
+		"nothing there, inside by a link": {map[string]string{"a": "-> b", "b": "-> nothing"}, ""},
+		"nothing there, out and back in":  {map[string]string{"a": "-> ../nothingthereoutandbackin/b"}, ""},
+		"a circle":                        {map[string]string{"a": "-> b", "b": "-> a"}, "a b"},
+		"package manager's":               {map[string]string{"hmi/node_modules/kit": "-> ../../../out"}, ""},
+		"into node_modules":               {map[string]string{"node_modules/kit": "-> ../../out/dir", "lib": "-> node_modules/kit"}, "lib"},
+		"into real node_modules":          {map[string]string{"node_modules/kit/a.st": "x", "lib": "-> node_modules/kit"}, "lib"},
+		"into .git":                       {map[string]string{".git/x/a": "-> ../../../out", "lib": "-> .git/x"}, "lib"},
+		"node_modules, other case":        {map[string]string{"lib/Node_Modules/a.st": "-> ../../../out/secret.st"}, "lib/Node_Modules/a.st"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			proj := filepath.Join(box, strings.Map(func(r rune) rune {
@@ -101,6 +105,9 @@ func TestSimWalk(t *testing.T) {
 					t.Errorf("%s: ID %s", p.File, p.ID)
 				}
 				got = append(got, p.File)
+				if strings.Contains(name, "outside") && p.Msg != "is a link to a place outside it: sim-only reads nothing from outside the project" {
+					t.Errorf("%s: %s", p.File, p.Msg) // the same whether or not it is there
+				}
 			}
 			if g := strings.Join(got, " "); g != c.want {
 				t.Errorf("refused %q, want %q", g, c.want)

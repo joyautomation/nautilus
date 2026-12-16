@@ -1594,14 +1594,25 @@ func checkManifest(paths []string, manifestName, target string) (errs, warns int
 		var be *hmibuild.Error
 		switch {
 		case errors.As(err, &be):
-			chk.setRender(renderFailed) // the screen does not build: not looked at, and an error
+			wrong := false
 			for _, m := range be.Messages {
+				if hmibuild.NotJudged(m) && !hmibuild.RefusedOutside(m) {
+					warns++
+					emit(hmiDiag(loc.file, "sim/screen-not-judged", sevWarning, m))
+					continue
+				}
+				wrong = true
 				errs++
 				id := "hmi/error"
 				if hmibuild.RefusedOutside(m) {
 					id = project.SimOutsideProject
 				}
 				emit(hmiDiag(loc.file, id, sevError, m))
+			}
+			if wrong {
+				chk.setRender(renderFailed) // the screen does not build: not looked at, and an error
+			} else {
+				chk.setRender(renderOff) // nothing is known to be wrong with it
 			}
 		case err != nil:
 			errs++

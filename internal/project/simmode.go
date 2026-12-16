@@ -173,26 +173,20 @@ func (s *simRoot) link(p string) string {
 	if simUnwalked(filepath.Base(p)) {
 		return ""
 	}
+	const outside = "to a place outside it" // the same whether or not anything is there
 	to, err := filepath.EvalSymlinks(p)
+	if err != nil && s.leadsOut(p, 40) {
+		return outside
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		// Nothing is there to read. Where it would be is told from the text
-		// of the link alone.
-		if to, err = os.Readlink(p); err == nil {
-			if !filepath.IsAbs(to) {
-				to = filepath.Join(filepath.Dir(p), to)
-			}
-			if _, ok := s.rel(to); ok {
-				return ""
-			}
-		}
-		return "to a place outside it that is not there"
+		return "" // nothing is there to read
 	}
 	if err != nil {
 		return "that cannot be followed"
 	}
 	rel, ok := s.rel(to)
 	if !ok {
-		return "to a place outside it"
+		return outside
 	}
 	if simSkips(rel) {
 		return "into node_modules or .git"
@@ -201,6 +195,32 @@ func (s *simRoot) link(p string) string {
 		return "to what is not a regular file"
 	}
 	return ""
+}
+
+// leadsOut reports whether a path that cannot be opened goes out of the
+// project, from the text of the links on the way. hops ends a loop of links.
+func (s *simRoot) leadsOut(p string, hops int) bool {
+	if _, ok := s.rel(p); !ok {
+		return true
+	}
+	if p == s.dir || hops == 0 {
+		return false
+	}
+	if s.leadsOut(filepath.Dir(p), hops-1) {
+		return true
+	}
+	to, err := os.Readlink(p)
+	if err != nil {
+		return false // not a link, or not there
+	}
+	if !filepath.IsAbs(to) {
+		dir := filepath.Dir(p)
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		to = filepath.Join(dir, to)
+	}
+	return s.leadsOut(to, hops-1)
 }
 
 // rel is a place in the project as a slash path from its root.

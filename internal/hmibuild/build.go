@@ -113,6 +113,17 @@ func IsApp(dir string) bool {
 
 // Build builds the app. A failed build returns *Error.
 func Build(o Options) (*Result, error) {
+	if o.Confined {
+		// by its real path, as every file of it is found
+		for _, p := range []*string{&o.Project, &o.App} {
+			if real, err := filepath.EvalSymlinks(*p); err == nil && *p != "" {
+				*p = real
+			}
+		}
+	}
+	if o.Confined {
+		return build(o) // a package.json of the project counts for nothing
+	}
 	return withProjectPackageJSON(o, build)
 }
 
@@ -221,14 +232,18 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 func (b *builder) svelte(file string, module, ts bool) (string, error) {
 	js, err := b.svelteFile(file, module, ts)
 	if err != nil {
-		// the file's own position, not the import that reached it
-		msg := oneLine(err.Error())
-		if regexp.MustCompile(`^\d+:\d+: `).MatchString(msg) {
-			return "", fmt.Errorf("%s%s:%s", located, b.rel(file), msg)
-		}
-		return "", fmt.Errorf("%s%s: %s", located, b.rel(file), msg)
+		return "", b.errorAt(file, err)
 	}
 	return js, nil
+}
+
+// errorAt is err with the file's own position, not the import that reached it.
+func (b *builder) errorAt(file string, err error) error {
+	msg := oneLine(err.Error())
+	if regexp.MustCompile(`^\d+:\d+: `).MatchString(msg) {
+		return fmt.Errorf("%s%s:%s", located, b.rel(file), msg)
+	}
+	return fmt.Errorf("%s%s: %s", located, b.rel(file), msg)
 }
 
 // located marks an error text that already starts with its file:line:col.
@@ -263,7 +278,11 @@ func (b *builder) svelteFile(file string, module, ts bool) (string, error) {
 			b.warn(file, w)
 		}
 	}
-	return expandGlobs(out.JS, b.app.dir, filepath.Dir(file), b.inside)
+	js, err := expandGlobs(out.JS, b.app.dir, filepath.Dir(file), b.inside)
+	if err != nil || !ours {
+		return js, err
+	}
+	return js, b.searches(file, js)
 }
 
 func (b *builder) plugins() []api.Plugin {
@@ -363,6 +382,17 @@ func allowed(spec string) bool {
 	return false
 }
 
+// resolveExtensions is what an import may leave out, in order.
+var resolveExtensions = []string{".js", ".ts", ".mjs", ".json", ".svelte"}
+
+const bundleTarget = api.ES2022
+
+var bundleDefine = map[string]string{
+	"process.env.NODE_ENV": `"production"`,
+	"import.meta.env.DEV":  "false", "import.meta.env.PROD": "true", "import.meta.env.SSR": "false",
+	"import.meta.env.MODE": `"production"`,
+}
+
 func (b *builder) bundle() (*Result, error) {
 	opts := api.BuildOptions{
 		EntryPoints:       []string{"nx:entry"},
@@ -374,21 +404,17 @@ func (b *builder) bundle() (*Result, error) {
 		Splitting:         true,
 		Format:            api.FormatESModule,
 		Platform:          api.PlatformBrowser,
-		Target:            api.ES2022,
+		Target:            bundleTarget,
 		Conditions:        []string{"svelte", "browser", "import", "default"},
 		MainFields:        []string{"svelte", "browser", "module", "main"},
-		ResolveExtensions: []string{".js", ".ts", ".mjs", ".json", ".svelte"},
+		ResolveExtensions: resolveExtensions,
 		Loader: map[string]api.Loader{
 			".woff2": api.LoaderFile, ".woff": api.LoaderFile, ".ttf": api.LoaderFile, ".otf": api.LoaderFile,
 			".png": api.LoaderFile, ".jpg": api.LoaderFile, ".jpeg": api.LoaderFile, ".gif": api.LoaderFile,
 			".webp": api.LoaderFile, ".svg": api.LoaderFile, ".glb": api.LoaderFile, ".gltf": api.LoaderFile,
 			".hdr": api.LoaderFile, ".ktx2": api.LoaderFile,
 		},
-		Define: map[string]string{
-			"process.env.NODE_ENV": `"production"`,
-			"import.meta.env.DEV":  "false", "import.meta.env.PROD": "true", "import.meta.env.SSR": "false",
-			"import.meta.env.MODE": `"production"`,
-		},
+		Define:            bundleDefine,
 		Plugins:           b.plugins(),
 		MinifySyntax:      b.opts.Minify,
 		MinifyWhitespace:  b.opts.Minify,
@@ -396,16 +422,22 @@ func (b *builder) bundle() (*Result, error) {
 		LegalComments:     api.LegalCommentsNone,
 		Write:             false,
 		LogLevel:          api.LogLevelSilent,
-		AbsWorkingDir:     b.app.dir,
+		AbsWorkingDir:     b.workDir(),
 		// the project's tsconfig is for its own toolchain (it extends
 		// .svelte-kit/, which npm makes); naut strips types and nothing else
 		TsconfigRaw: "{}",
+		// no Sourcemap: with one, the bundler opens whatever file a
+		// sourceMappingURL comment of the project names
 	}
 	r := api.Build(opts)
 	if len(r.Errors) > 0 {
 		e := &Error{}
 		for _, m := range r.Errors {
-			e.Messages = append(e.Messages, b.message(m))
+			text := b.message(m)
+			if m.Location != nil && b.ofAPackage(b.abs(m.Location.File)) && !RefusedOutside(text) && !NotJudged(text) {
+				text += " (in a package of the project's own node_modules: " + notJudgedText + ")"
+			}
+			e.Messages = append(e.Messages, text)
 		}
 		return nil, e
 	}
@@ -451,6 +483,23 @@ func (b *builder) bundle() (*Result, error) {
 	return res, nil
 }
 
+// workDir is the bundler's working directory, which it looks around in: the
+// app's, and naut's packages' in a confined build.
+func (b *builder) workDir() string {
+	if b.opts.Confined {
+		return b.packs
+	}
+	return b.app.dir
+}
+
+// abs is the path of a file the bundler names.
+func (b *builder) abs(file string) string {
+	if !filepath.IsAbs(file) && !strings.HasPrefix(file, "nx:") {
+		return filepath.Join(b.workDir(), file)
+	}
+	return file
+}
+
 func (b *builder) message(m api.Message) string {
 	if strings.HasPrefix(m.Text, located) {
 		return strings.TrimPrefix(m.Text, located)
@@ -467,9 +516,9 @@ func (b *builder) message(m api.Message) string {
 		}
 		return text
 	}
-	file := m.Location.File
-	if !filepath.IsAbs(file) && !strings.HasPrefix(file, "nx:") {
-		file = filepath.Join(b.app.dir, file)
+	file := b.abs(m.Location.File)
+	if b.notOurs(file) {
+		return fmt.Sprintf("%s: the bundler reads this on its way to naut's packages and cannot use it; it is not the project's, so no more is said here", file)
 	}
 	// a plugin's error inside a .svelte carries the compiler's own
 	// "line:col: " in front; that is the position to report
