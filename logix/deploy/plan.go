@@ -274,14 +274,21 @@ func (p *DownloadPlan) Lines() []string {
 
 // MismatchError refuses a download to a controller that is not the one
 // the project is for: another project name, another processor type, or
-// another unit than target.logix.serial pins. Nothing was sent.
+// another unit than target.logix.serial pins; or an online edit to another
+// unit than it was planned on ("planned"). Nothing was sent.
 type MismatchError struct {
 	What, Controller, Project string
-	// Note says why a pinned serial could not be checked.
+	// Note says why the serial could not be checked.
 	Note string
 }
 
 func (e *MismatchError) Error() string {
+	if e.What == "planned" {
+		if e.Note != "" {
+			return fmt.Sprintf("the edit was planned on controller %s, and who the comm path reaches now could not be read (%s): nothing sent. Plan the edit again", e.Project, e.Note)
+		}
+		return fmt.Sprintf("the edit was planned on controller %s, and the comm path reaches %s now: this is another controller, nothing sent", e.Project, e.Controller)
+	}
 	if e.Note != "" {
 		return fmt.Sprintf("target.logix.serial pins %s, but the controller's serial could not be read (%s): nothing sent; remove the pin to download without the check", e.Project, e.Note)
 	}

@@ -95,36 +95,11 @@ type ProjectPreview struct {
 // upload, the plan (ProjectEdit.Show gets it) and the checks before the
 // import. It writes no record either.
 func PreviewProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*ProjectPreview, error) {
-	o.Mode = Online
-	keep := o.Keep
-	if keep == nil {
-		keep = func(string, []byte) {}
-	}
-	if err := projectEditTo(ctx, o); err != nil {
-		return nil, err
-	}
-	rep := &Report{}
-	why := rep.editSignal(ctx, o)
-	_, rel := newRun()
-	before, raw, err := uploader(o.Client, o.Target.CommPath, rel, keep)(ctx, "before")
+	p, err := PrepareProjectEdit(ctx, o, e)
 	if err != nil {
-		return nil, withoutProject(err)
-	}
-	out := &ProjectPreview{}
-	pe, err := e.prepare(rep, before, raw)
-	switch {
-	case err != nil && !decided(err):
 		return nil, err
-	case err != nil:
-		out.Refused = err
-	case pe.edit == nil:
-	case why != "":
-		out.Refused = &ControllerChangedError{Unchecked: why, Online: true}
 	}
-	if err == nil && pe.edit != nil {
-		out.Routine, out.Warnings = pe.name, pe.edit.warnings
-	}
-	return out, nil
+	return &p.ProjectPreview, nil
 }
 
 // decided says err is the plan's answer, not a failure to make one.
@@ -205,6 +180,7 @@ func checkRoutine(name string) string {
 		"Routine " + name + " not listed: the controller holds the edit. " +
 		"Listed to be replaced: it does not, and --online sends it again. " +
 		"Listed as sent before: it does not either, and --online --overwrite " + name + " sends it again. " +
+		"Listed as having no record of what the controller held (a project without " + BaseName + "): look at the difference it names, and --online --overwrite " + name + " sends it again. " +
 		"Listed as changed on the controller: it holds neither version, so look at it in Studio"
 }
 
@@ -217,14 +193,6 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		rep.Elapsed = time.Since(started)
 		return rep, err
 	}
-	logf := o.Log
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
-	keep := o.Keep
-	if keep == nil {
-		keep = func(string, []byte) {}
-	}
 	o.Mode = Online
 	if err := o.writesGate(); err != nil {
 		return done(err)
@@ -232,19 +200,14 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 	if err := projectEditTo(ctx, o); err != nil {
 		return done(err)
 	}
-	c, commPath := o.Client, o.Target.CommPath
 	if why := rep.editSignal(ctx, o); why != "" {
 		return done(&ControllerChangedError{Unchecked: why, Online: true})
 	}
-	_, rel := newRun()
-	upload := uploader(c, commPath, rel, keep)
-	before, raw, err := upload(ctx, "before")
+	up, err := uploadEdit(ctx, o, rep)
 	if err != nil {
-		return done(withoutProject(err))
+		return done(err)
 	}
-	rep.Controller = before.Controller.Name
-
-	pe, err := e.prepare(rep, before, raw)
+	pe, err := e.prepare(rep, up.before, up.raw)
 	if err != nil {
 		if nd := (*NeedsDownloadError)(nil); errors.As(err, &nd) {
 			rep.RoutineMissing, rep.CodeDiffs = nd.RoutineMissing, nd.Values
@@ -252,16 +215,29 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 		}
 		return done(err)
 	}
-	p, name, r := pe.plan, pe.name, pe.edit
-	if r == nil {
+	if pe.edit == nil {
 		rep.Same = true
 		if e.Loaded != nil {
-			if err := e.Loaded(p); err != nil {
+			if err := e.Loaded(pe.plan); err != nil {
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s was not updated with what the controller is seen to hold: %v", BaseName, err))
 			}
 		}
 		return done(nil)
 	}
+	return done(up.send(ctx, o, e, rep, pe))
+}
+
+// send makes the planned edit pe through the project uploaded for it: the
+// note in the base, the import, the verify. rep holds the change counters
+// read before that upload.
+func (up *PreparedEdit) send(ctx context.Context, o Options, e ProjectEdit, rep *Report, pe *preparedEdit) error {
+	logf, keep := o.Log, o.keep()
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	c, commPath, rel := o.Client, o.Target.CommPath, up.rel
+	upload := uploader(c, commPath, rel, keep)
+	p, name, r := pe.plan, pe.name, pe.edit
 	rep.Program, rep.Routine, rep.Rungs, rep.Diffs = r.program, r.routine, r.rungs, p.Replace[0].Details
 	logf("%s/%s: this goes as an online edit", rep.Program, rep.Routine)
 	if p.overwrites(name) {
@@ -278,11 +254,10 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 	keep(staged, r.partial)
 	r.im.project, r.im.file = rel("before.ACD"), rel(staged)
 	if err := c.PutFile(ctx, r.im.file, r.partial); err != nil {
-		return done(err)
+		return err
 	}
 	// The note goes into the base before anything can reach the controller:
 	// an edit whose end nobody sees is then still known to be the project's.
-	sent := false
 	takeBack := func() error { return nil }
 	record := o.BeforeEdit
 	o.BeforeEdit = func(rep *Report) (string, error) {
@@ -293,36 +268,43 @@ func RunProjectEdit(ctx context.Context, o Options, e ProjectEdit) (*Report, err
 			}
 			takeBack = undo
 		}
-		said := ""
-		if record != nil {
-			var err error
-			if said, err = record(rep); err != nil {
-				return "", err
-			}
+		if record == nil {
+			return "", nil
 		}
-		sent = true
-		return said, nil
+		return record(rep)
 	}
-	err = importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
+	// An import answered with an error is looked up on the controller: the
+	// note goes only when that holds the old routine, and the same upload
+	// serves the verify when it holds the new one.
+	r.im.refused = func(wctx context.Context, cause error) error {
+		f, raw, err := upload(wctx, "after")
+		if err != nil {
+			return doubtRefused(name, fmt.Errorf("%w. The controller could not be read after it: %v", cause, err))
+		}
+		if err := pe.refused(raw, cause); err != nil {
+			return err
+		}
+		upload = func(context.Context, string) (*l5x.File, []byte, error) { return f, raw, nil }
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("the import was answered with an error, and the controller holds routine %s as it was sent all the same: %v", name, cause))
+		return nil
+	}
+	err := importOnline(ctx, o, rep, r.im, logf, func(wctx context.Context) error {
 		return pe.verify(wctx, e, rep, upload, commPath, logf)
 	})
 	if ne := (*NoteError)(nil); errors.As(err, &ne) {
-		return done(ne)
+		return ne
 	}
 	if ou := (*OutcomeUnknownError)(nil); errors.As(err, &ou) {
 		ou.Check = checkRoutine(name)
-		return done(err)
+		return err
 	}
 	if err != nil {
-		// Not sent, or the controller's word that it took nothing.
+		// Not sent, or the controller holds what it held.
 		if uerr := takeBack(); uerr != nil {
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s still says that routine %s was sent (%v): the next edit of it has to be named, --overwrite %s", BaseName, name, uerr, name))
 		}
-		if sent {
-			err = &ImportRefusedError{Err: err, Check: checkRoutine(name)}
-		}
 	}
-	return done(err)
+	return err
 }
 
 // NoteError refuses an online edit whose note could not be written into the
@@ -335,14 +317,38 @@ func (e *NoteError) Error() string {
 
 func (e *NoteError) Unwrap() error { return e.Err }
 
-// ImportRefusedError is an online import the SDK answered it did not make.
+// refused judges an import the SDK answered it did not make by after, an
+// upload made since: nil when the controller holds what was sent.
+func (pe *preparedEdit) refused(after []byte, cause error) error {
+	k := strings.ToLower(pe.name)
+	sums, err := diff.Fingerprints(after)
+	if err != nil {
+		return doubtRefused(pe.name, fmt.Errorf("%w. The upload after it does not read: %v", cause, err))
+	}
+	switch now := sums[k].Sum; {
+	case now != "" && now == pe.plan.sums[k]:
+		return nil
+	case now != "" && now == pe.plan.theirs.routines[k].Sum:
+		return &ImportRefusedError{Err: cause, Routine: pe.name}
+	}
+	return doubtRefused(pe.name, fmt.Errorf("%w. The controller now holds the routine neither as it was nor as it was sent", cause))
+}
+
+// doubtRefused is an import answered with an error, of which the controller
+// does not say whether it took. The note in the base stays.
+func doubtRefused(name string, err error) error {
+	return &OutcomeUnknownError{Step: "online import", Err: fmt.Errorf("%w. Unless the controller turns out to hold it, the next edit of it has to be named: --overwrite %s", err, name)}
+}
+
+// ImportRefusedError is an online import the SDK answered it did not make,
+// and the controller, uploaded again, holds the routine it held.
 type ImportRefusedError struct {
-	Err   error
-	Check string // what to look at now
+	Err     error
+	Routine string // "Program/Routine"
 }
 
 func (e *ImportRefusedError) Error() string {
-	return fmt.Sprintf("%v\nThe answer is that the import did not take, so the controller should hold what it held. %s", e.Err, e.Check)
+	return fmt.Sprintf("%v\nThe import did not take: an upload made after it shows routine %s on the controller as it was before", e.Err, e.Routine)
 }
 
 func (e *ImportRefusedError) Unwrap() error { return e.Err }

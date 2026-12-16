@@ -81,6 +81,12 @@ Flags:
               must say "yes": true; tag values are kept as by
               naut logix deploy --download unless the body says
               "resetValues": true), with progress streamed as NDJSON.
+              A project that records several Logix routines
+              (target.logix.programs) is pushed one routine at a
+              time and in two steps, as by naut logix deploy
+              --online: the editor shows the plan, and what is sent
+              is that plan. Each takes a minute or more, and
+              target.logix.host is needed. It has no download.
               --host defaults to target.logix.host. The project's auth:
               block decides every write and deploy, as under naut run;
               each service token's secret is NAUTILUS_TOKEN_<NAME>.
@@ -130,7 +136,13 @@ func runLogixServe(args []string) int {
 	var tlsCfg *project.TLSConfig // the project's server.tls
 	var tlsState, tlsName string
 	if *projectDir != "" {
-		p, err := loadLogixProject(*projectDir)
+		// A project that records its Logix programs has a plane of its own:
+		// several routines, each pushed by a plan (logixserverecord.go).
+		load, planeOf := loadLogixProject, logixProgramPlane
+		if recordsPrograms(*projectDir) {
+			load, planeOf = loadLogixRecord, recordedProgramPlane
+		}
+		p, err := load(*projectDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "naut logix serve:", err)
 			return 2
@@ -169,7 +181,7 @@ func runLogixServe(args []string) int {
 		if p.auth != nil {
 			fmt.Fprint(os.Stderr, authFacadeNotice)
 		}
-		plane, release = logixProgramPlane(*projectDir, p, logixd.New(*agent, *token))
+		plane, release = planeOf(*projectDir, p, logixd.New(*agent, *token))
 	}
 	var l5xSrc *facade.L5XSource
 	if *commPath != "" {

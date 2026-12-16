@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { controllerPrelude, inLibDir, isLibraryCandidate, normalize, sortPaths, splitProgram } from "./programSync";
+import { controllerPrelude, inLibDir, isLibraryCandidate, normalize, runningForm, sortPaths, splitProgram } from "./programSync";
 
 const PRELUDE = "FUNCTION_BLOCK RateOfChange\nVAR_INPUT IN : REAL; END_VAR\nEND_FUNCTION_BLOCK\n";
 const BODY = "PROGRAM Main\nVAR x : REAL; END_VAR\nx := 1.0;\nEND_PROGRAM\n";
@@ -61,4 +61,11 @@ test("lib/ layout: which paths are library candidates, and in what order", () =>
     "lib/z.st",
     "types.st",
   ]);
+});
+
+// naut logix serve reports a routine's file alone, so a project with a lib/
+// must not read as "differs" for the blocks in front of it.
+test("runningForm puts the library in front for a nautilus controller only", () => {
+  assert.equal(runningForm(undefined, "LIB\n", "BODY\n"), "LIB\nBODY\n");
+  assert.equal(runningForm("logix", "LIB\n", "BODY\n"), "BODY\n");
 });

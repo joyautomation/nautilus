@@ -33,6 +33,7 @@ import {
   downloadResult,
   forceDownloadConfirmMessage,
   normalize,
+  runningForm,
   PullDocState,
   pullPlan,
   rollbackConfirmMessage,
@@ -405,9 +406,9 @@ export class OnlineEdit implements vscode.Disposable {
    * The Logix writer takes the project's libraries itself, so no prelude. */
   async programForLogix(
     action: string
-  ): Promise<{ programFile: string; programBody: string; dir: vscode.Uri } | undefined> {
+  ): Promise<{ programFile: string; programBody: string; pou: string; dir: vscode.Uri } | undefined> {
     const c = await this.compose(false, action);
-    return c && { programFile: c.programFile, programBody: c.programBody, dir: c.dir };
+    return c && { programFile: c.programFile, programBody: c.programBody, pou: c.pou, dir: c.dir };
   }
 
   /** Push the composed workspace program to the controller (warm swap). */
@@ -560,7 +561,7 @@ export class OnlineEdit implements vscode.Disposable {
     const ext =
       info.language === "fbd" || info.language === "ld" || info.language === "sfc" ? info.language : "st";
     const remote = this.setDoc(REMOTE_SCHEME, `/controller.${ext}`, info.source);
-    const local = this.setDoc(LOCAL_SCHEME, `/workspace.${ext}`, ws && program ? ws.prelude + program.body : "");
+    const local = this.setDoc(LOCAL_SCHEME, `/workspace.${ext}`, ws && program ? runningForm(info.target, ws.prelude, program.body) : "");
     await vscode.commands.executeCommand("vscode.diff", remote, local, title);
   }
 
@@ -794,7 +795,7 @@ export class OnlineEdit implements vscode.Disposable {
     let inSync = false;
     let dirty = info.dirty;
     if (ws && program) {
-      inSync = normalize(ws.prelude + program.body) === normalize(info.source);
+      inSync = normalize(runningForm(info.target, ws.prelude, program.body)) === normalize(info.source);
     } else if (ws && ws.programs.length > 1) {
       // A library file is active in a multi-program project: there is no
       // single program to compare, so the workspace is in sync when every
@@ -805,7 +806,7 @@ export class OnlineEdit implements vscode.Disposable {
       inSync =
         infos.every((i) => {
           const body = bodies.get(i.pou ?? "");
-          return body !== undefined && normalize(ws.prelude + body) === normalize(i.source);
+          return body !== undefined && normalize(runningForm(i.target, ws.prelude, body)) === normalize(i.source);
         }) && ws.programs.every((p) => infos.some((i) => i.pou === p.pou));
       dirty = infos.some((i) => i.dirty);
     }

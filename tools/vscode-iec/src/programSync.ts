@@ -36,6 +36,13 @@ export function controllerPrelude(source: string, wsPrelude: string, wsBody?: st
   return source;
 }
 
+/** The workspace's side of a comparison with what the server says runs. A
+ * nautilus controller runs the program with its library in front of it;
+ * `naut logix serve` gives the program file alone. */
+export function runningForm(target: string | undefined, prelude: string, body: string): string {
+  return target === "logix" ? body : prelude + body;
+}
+
 /** Whitespace-insensitive comparison: embed order and blank lines differ
  * between a binary's embed composition and the editor's, but the logic
  * doesn't. */

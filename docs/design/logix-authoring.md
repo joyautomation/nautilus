@@ -2677,7 +2677,11 @@ the online edit, the editor and the download are to use the same plan.
 - **The controller is the one that was compared.** The change counters are read
   before the upload and again before the import; counters that do not read refuse
   the edit. A moment remains between the second read and the import. The SDK
-  offers no lock for it, so the guide says so. The one-file edit has the same
+  offers no lock for it, so the guide says so. Who answers at the comm path is
+  read for the plan and again right before the import, pinned serial or not:
+  another controller, or one that no longer says who it is, gets nothing. A serial
+  that could not be read for the plan of a one-file edit is said, and the edit goes
+  as before. The one-file edit has the same
   check, but goes without counters and says NOT CHECKED: it never had them, and
   refusing would take away what works today.
 - **The partial must say what the plan says.** It is written by the writer's
@@ -2689,10 +2693,15 @@ the online edit, the editor and the download are to use the same plan.
   new upload, the project's from the plan. An older "sent" note is dropped, so the
   old version put back in Studio reads as a change made there.
 - **The edit is noted in the base before the import**, as a write's is. If the
-  note cannot be written, nothing is sent; if the SDK answers that the import did
-  not take, it comes out again; an edit in doubt keeps it. A later upload that
+  note cannot be written, nothing is sent; an edit in doubt keeps it. A later upload that
   holds exactly what was sent proves that it took, and that becomes the base. This
   is the one exception to "nothing but a verified edit changes the base".
+- **The controller says whether a refused import took, not the SDK.** An import
+  answered with an error is followed by one more upload. The old routine: the note
+  comes out. What was sent: it took, and goes through the verify. Neither, or no
+  upload: in doubt, and the note stays. Taking the note out on the SDK's word would
+  make naut's own edit read as somebody's change, or send it again over a routine
+  taken back in Studio.
 - **What may have been taken back is not sent unasked.** When the note says the
   project's was sent and the controller holds the version from before, either it
   never took or somebody put the old one back; the two look the same. A written
@@ -2700,6 +2709,12 @@ the online edit, the editor and the download are to use the same plan.
   nobody in between, so it is refused until the routine is named with
   `--overwrite`. A third version is a change made on the controller, and is never
   replaced.
+- **Nor what only the note calls ours.** The mirror of it: the controller holds what
+  the note says was sent, and the project is back at the version from before the
+  note. Its owner took the edit back, or the edit never took and somebody made the
+  same one by hand. Online this too asks for `--overwrite`, and an edit of another
+  routine does not settle such a note. A third version in the project goes: there
+  somebody went on from what was sent.
 - **A base that does not read refuses an online edit**, `--overwrite` or not: it
   may say that the controller changed that very routine. No file at all still
   counts as no base.
@@ -2707,13 +2722,39 @@ the online edit, the editor and the download are to use the same plan.
   a mode uploads, plans and checks, and writes neither the controller nor the base
   nor the journal. It is also what the message of an edit in doubt points to.
 - **What the verify leaves out, it says.** Tag values, as everywhere. The state of
-  an alarm instruction's tag (`In`, the acknowledge and shelve bits), which the
-  logic and the operators move; its configuration is compared. Code the diff cannot
+  an alarm instruction's tag (its inputs, `In`, `InFault`, `EnableIn` and
+  `ProgTime`, and the command bits that acknowledge, reset, shelve, suppress,
+  disable and enable), which the logic and the operators move; its configuration is compared. Code the diff cannot
   read (connectors, source protection) is compared byte for byte, and one whose
   bytes are not found is named in the verified line. A text that changed in another
   routine or tag during the edit is reported as somebody else's.
 - What no online edit carries (a tag, a routine, a block setting, the generated
   main routine) asks for a download.
+
+**From the editor the same edit goes in two steps** (`PrepareProjectEdit`, `Send`).
+
+- A person sees the plan before anything is sent, and what is sent is that plan.
+  The server keeps the upload it was made on. At the send it plans again, on that
+  upload and the project as it is then, and the token must match: it covers the
+  plan's lists, the document the controller must hold afterwards, the bytes of the
+  import, the comm path and the serial. The change counters are compared with those
+  read before the plan's upload, so an edit made in Studio while somebody reads the
+  plan refuses it. They are read before that upload, not after it, so a change made
+  while the upload runs is seen too, and no second upload is needed for the send.
+- A key of `target.logix` that says which controller is written to, or how that is
+  checked (comm path, agent, host, slot, port, serial, writes), refuses the send by
+  its name when it is gone or another since the plan.
+- A plan is good once, for 10 minutes, and only the last one is kept.
+- The pushed text must be the file on disk (line ends and a BOM aside), because the
+  rest of the plan comes from the disk too.
+- From the import on, a client that goes away changes nothing. The result is kept
+  per routine (`lastEdit`) until the server stops, and the extension asks for it by
+  the plan's token, which is another one each time a plan is made, in the next window too.
+- It is cold: an upload for the plan, and one for the verify. The warm session of a
+  one-routine project is not used, since its compare knows only one routine.
+- An extension from before this sends no plan, and is refused without an upload.
+- The serial is checked as the session of a one-routine project opens and again
+  before each edit: the session can outlive a controller that was swapped.
 - Run on an emulated 5580 (38.11), in Run, 2026-12-16: a ladder, an ST and an FBD
   routine one after the other, 2 to 4 minutes each. Between the first and the last
   upload only those routines, live values and Studio's time stamps differ. A

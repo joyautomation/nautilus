@@ -521,6 +521,9 @@ func (s *Session) editFBD(ctx context.Context, src string, wopts writer.Options,
 	if err := ctx.Err(); err != nil {
 		return done(err)
 	}
+	if err := s.checkSerial(ctx); err != nil {
+		return done(err)
+	}
 	if err := beforeEdit(s.hook, rep, s.log); err != nil {
 		return done(err)
 	}

@@ -11,6 +11,10 @@ import {
   declaresLogixTarget,
   doneSummary,
   downloadConfirmMessage,
+  editPlanChoice,
+  editPlanDocument,
+  lostEdit,
+  lostEditMessage,
   NdjsonSplitter,
   needsDownload,
   needsProgramMode,
@@ -26,6 +30,10 @@ import {
   serveCliArgs,
   shellKind,
   shellLine,
+  unsavedInProject,
+  runOnlineEdit,
+  type DeployEvent,
+  type LogixInfo,
 } from "./logixDeployLogic";
 
 const INFO = { target: "logix", controller: "DemoLine", commPath: "AB_ETH-1\\10.0.0.5\\Backplane\\0", hash: "a1b2c3d4e5f6" };
@@ -348,4 +356,122 @@ test("a download refused because the controller is not as its plan said offers a
     "Push Anyway",
     "Show Output",
   ]);
+});
+
+// A project that records several routines: the plan first, then the push.
+
+const RECORDED = { ...INFO, planEdits: true, routine: "Line/Calc", file: "Line_Calc.st" };
+
+test("the online edit's plan shows the server's lines, and why it would not go", () => {
+  const lines = ["routines to replace:", "  Line/Calc", "NOT sent, the controller's stays:", "  routine Line/Ladder"];
+  const doc = editPlanDocument(RECORDED, "Line/Calc", lines);
+  assert.match(doc, /^nautilus: an online edit of Line\/Calc on DemoLine at AB_ETH-1.*\(nothing has been sent\)/);
+  assert.ok(doc.includes("\n" + lines.join("\n") + "\n"));
+  assert.match(doc, /Esc cancels; nothing is sent/);
+  const no = editPlanDocument(RECORDED, "Line/Calc", lines, "it needs a download");
+  assert.match(no, /It would not go: it needs a download/);
+  assert.doesNotMatch(no, /To push it/);
+});
+
+test("the push names the routine and the controller, and Enter alone sends nothing", () => {
+  const ask = editPlanChoice(RECORDED, "Line/Calc");
+  assert.match(ask.title, /Line\/Calc to DemoLine at AB_ETH-1.*a few minutes/);
+  assert.equal(ask.yes, "Push Line/Calc");
+  assert.equal(ask.no, "Don't push");
+});
+
+/** What runOnlineEdit did, with the plan and the answer given. */
+async function editSteps(info: LogixInfo, planned: Extract<DeployEvent, { event: "done" }> | undefined, answer?: string): Promise<string[]> {
+  const did: string[] = [];
+  await runOnlineEdit(info, "Line_Calc.st", {
+    oneStep: async () => void did.push("one step"),
+    plan: async () => (did.push("plan"), planned),
+    show: async (routine, lines, refused) => void did.push(`show ${routine} ${lines.length} ${refused ?? ""}`.trim()),
+    nothingSent: (routine, refused) => void did.push(`nothing: ${refused ?? routine}`),
+    ask: async () => (did.push("ask"), answer),
+    push: async (token, routine) => void did.push(`push ${token} ${routine}`),
+  });
+  return did;
+}
+
+test("an online edit sends only a plan that would go, and only on the person's yes", async () => {
+  const done = { event: "done" as const, lines: ["a", "b"], plan: { token: "p1", routine: "Line/Calc" } };
+  assert.deepEqual(await editSteps(RECORDED, done, "Push Line/Calc"), ["plan", "show Line/Calc 2", "ask", "push p1 Line/Calc"]);
+  for (const answer of ["Don't push", undefined]) {
+    assert.deepEqual(await editSteps(RECORDED, done, answer), ["plan", "show Line/Calc 2", "ask"]);
+  }
+  // Refused, nothing to send, no token, no plan: no question, nothing sent.
+  const refused = { ...done, plan: { ...done.plan, refused: "it needs a download" } };
+  assert.deepEqual(await editSteps(RECORDED, refused, "Push Line/Calc"), ["plan", "show Line/Calc 2 it needs a download", "nothing: it needs a download"]);
+  assert.deepEqual(await editSteps(RECORDED, { ...done, same: true }, "Push Line/Calc"), ["plan", "show Line/Calc 2", "nothing: Line/Calc"]);
+  assert.deepEqual(await editSteps(RECORDED, { event: "done", plan: { token: "" } }, "Push Line_Calc.st"), ["plan", "show Line_Calc.st 0", "nothing: Line_Calc.st"]);
+  assert.deepEqual(await editSteps(RECORDED, undefined, "Push Line/Calc"), ["plan"]);
+  // A project of one routine has no plan step, and a recorded one no other.
+  assert.deepEqual(await editSteps(INFO, done, "Push Line/Calc"), ["one step"]);
+});
+
+test("every unsaved file the plan reads is named, and no other", () => {
+  const doc = (path: string, dirty = true) => ({ path, dirty });
+  assert.deepEqual(
+    unsavedInProject("/w/line", [
+      doc("/w/line/tags/logix.yaml"),
+      doc("/w/line/Line_Calc.st"),
+      doc("/w/line/lib/motor.ld"),
+      doc("/w/line/nautilus.yaml", false),
+      doc("/w/line/README.md"),
+      doc("/w/line2/Other.st"),
+      doc("/w/Other.st"),
+    ]),
+    ["Line_Calc.st", "lib/motor.ld", "tags/logix.yaml"]
+  );
+  assert.deepEqual(unsavedInProject("/w/line/", [doc("/w/line/a.fbd")]), ["a.fbd"]);
+});
+
+test("a push whose answer was lost is known by its plan's token", () => {
+  const end = { routine: "Line/Calc", plan: "p1", at: 1, result: "ok" as const, mode: "Run" };
+  assert.equal(lostEdit({ ...RECORDED, lastEdit: end }, "p1"), end);
+  // The last edit's end is not this one's.
+  assert.equal(lostEdit({ ...RECORDED, lastEdit: end }, "p2"), "nothing");
+  assert.equal(lostEdit({ ...RECORDED, lastEdit: end, error: "a deploy is in progress" }, "p2"), "running");
+  // While one runs, no earlier end answers for it.
+  assert.equal(lostEdit({ ...RECORDED, lastEdit: end, error: "a deploy is in progress" }, "p1"), "running");
+  assert.equal(lostEdit(RECORDED, "p1"), "nothing");
+
+  const p = { url: "http://localhost:8080", pou: "Line_Calc", plan: "p1", routine: "Line/Calc", controller: "DemoLine" };
+  const ok = lostEditMessage(p, end);
+  assert.equal(ok.ok, true);
+  assert.match(ok.message, /Line\/Calc on DemoLine went through and is verified, controller still in Run/);
+  const doubt = lostEditMessage(p, { ...end, result: "unknown", error: "verify: OUTCOME UNKNOWN" });
+  assert.equal(doubt.ok, false);
+  assert.match(doubt.message, /is in doubt — verify: OUTCOME UNKNOWN/);
+  const refused = lostEditMessage(p, { ...end, result: "failed", error: "line 3 does not verify" });
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /did not go — line 3/);
+  const nothing = lostEditMessage(p, "nothing");
+  assert.equal(nothing.ok, false);
+  assert.match(nothing.message, /nobody can say.*Push it again to see.*sends nothing/);
+});
+
+test("a plan that no longer holds offers a new one, before the stream and in it", () => {
+  const plain = new NdjsonSplitter().feed('{"error":"nothing sent: the plan is old. Plan the edit again","planAgain":true}\n')[0];
+  assert.deepEqual(plain, { event: "error", error: "nothing sent: the plan is old. Plan the edit again", planAgain: true });
+  for (const ev of [plain, { event: "error" as const, status: 409, error: "x", planAgain: true }]) {
+    assert.ok(ev.event === "error");
+    assert.deepEqual(refusalButtons("online", ev), ["Plan Again…", "Show Output"]);
+  }
+  assert.deepEqual(refusalButtons("online", { event: "error", status: 409, error: "x" }), ["Show Output"]);
+});
+
+// The answer to a push without a plan, logix/facade/recorded.go's planFirst:
+// the extensions released before this one must offer nothing that sends.
+test("a push without a plan is refused in words that offer no way to send", () => {
+  const go = fs.readFileSync(path.join(__dirname, "../../../logix/facade/recorded.go"), "utf8");
+  const text = [.../const planFirst = ([\s\S]*?)\n\n/.exec(go)![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+  assert.match(text, /Update the Nautilus extension/);
+  assert.deepEqual(refusalButtons("online", { event: "error", status: 409, error: text }), ["Show Output"]);
+});
+
+test("the summary of a recorded routine's edit names the base to commit", () => {
+  const msg = doneSummary("online", RECORDED, { event: "done", applied: "online edit", verified: true, mode: "Run", elapsedMs: 130_000 });
+  assert.match(msg, /commit the file and logix-base\.json to keep it/);
 });

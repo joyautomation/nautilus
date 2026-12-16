@@ -341,6 +341,9 @@ func (rep *Report) recheckSignal(ctx context.Context, o Options) error {
 	if !rep.signalOK {
 		return nil
 	}
+	if o.ChangeSignal == nil {
+		return &PlanAgainError{Why: "target.logix.host, where the change counters are read, was taken out since the plan"}
+	}
 	now, err := o.ChangeSignal(ctx)
 	if err != nil {
 		return &ControllerChangedError{Err: err, Online: o.Mode == Online}
@@ -355,9 +358,13 @@ func (rep *Report) recheckSignal(ctx context.Context, o Options) error {
 type Report struct {
 	// signal is the controller's change counters read before the upload
 	// (signalOK), or signalNote why they were not.
-	signal                       Signal
-	signalNote                   string
-	signalOK, signalTried        bool
+	signal                Signal
+	signalNote            string
+	signalOK, signalTried bool
+	// who is the controller an online edit was planned on, nil when it
+	// could not be read (whoNote).
+	who                          *logixd.Identity
+	whoNote                      string
 	Controller, Program, Routine string
 	// Warnings are the writer's (writer.Options.Warn): written on purpose,
 	// differently from nautilus.

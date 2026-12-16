@@ -50,6 +50,9 @@ import (
 
 // Session is one controller held open and online for repeated edits.
 type Session struct {
+	// who is the controller the session was opened on, nil when it could not
+	// be read.
+	who *logixd.Identity
 	c   *logixd.Client
 	t   Target
 	log func(string, ...any)
@@ -309,6 +312,10 @@ func (s *Session) open(ctx context.Context) error {
 	} else {
 		pre = v
 	}
+	// The pinned serial, before a minute's upload of another controller.
+	if err := CheckSerial(ctx, s.c, s.t.CommPath, s.t.Serial); err != nil {
+		return err
+	}
 	run := "session-" + time.Now().UTC().Format("20060102-150405.000")
 	acd, lx := path.Join(run, "controller.ACD"), path.Join(run, "controller.L5X")
 	if evs, err := s.c.UploadToNew(ctx, s.t.CommPath, acd); err != nil {
@@ -342,8 +349,11 @@ func (s *Session) open(ctx context.Context) error {
 		return fmt.Errorf("go online: %w", err)
 	}
 	s.s, s.tags, s.opened, s.ctrl = sess, logic.Tags, time.Now(), f
+	id, note := readIdentity(ctx, s.c, s.t.CommPath)
+	if s.who = id; id == nil {
+		s.log(unknownController, note)
+	}
 	if s.unchecked == "" {
-		id, note := readIdentity(ctx, s.c, s.t.CommPath)
 		if why := signalUnbound(pre, id, note); why != "" {
 			s.unchecked = why
 		} else {
@@ -412,6 +422,22 @@ func (s *Session) Close(ctx context.Context) error {
 	_, _ = s.s.GoOffline(ctx)
 	err := s.s.Close(ctx)
 	s.s = nil
+	return err
+}
+
+// checkSerial reads the controller's serial again right before an edit goes
+// to it: a session is held for hours, and the controller at its comm path can
+// be another one by then. One that is not the pinned one, or not the one the
+// session was opened on, lets go of the session, so the next edit starts with
+// open's own check.
+func (s *Session) checkSerial(ctx context.Context) error {
+	err := CheckSerial(ctx, s.c, s.t.CommPath, s.t.Serial)
+	if err == nil {
+		err = sameController(ctx, s.c, s.t.CommPath, s.who)
+	}
+	if err != nil {
+		s.drop()
+	}
 	return err
 }
 
@@ -617,6 +643,9 @@ func (s *Session) edit(ctx context.Context, src string, st *editState) (*Report,
 	// The point of no return (outcome.go, #1404): a cancel before here
 	// changed nothing; from the import on, only the deadline stops it.
 	if err := ctx.Err(); err != nil {
+		return done(err)
+	}
+	if err := s.checkSerial(ctx); err != nil {
 		return done(err)
 	}
 	if err := beforeEdit(s.hook, rep, s.log); err != nil {

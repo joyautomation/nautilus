@@ -154,7 +154,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const online = new OnlineEdit(broadcastSyncState);
   context.subscriptions.push(online);
   // A project with a Logix target deploys through `naut logix serve`.
-  const logix = IS_WEB ? undefined : new LogixDeploy(online);
+  const logix = IS_WEB ? undefined : new LogixDeploy(online, context.workspaceState);
   if (logix) context.subscriptions.push(logix);
 
   const fbd = new FbdPreview(context, live);

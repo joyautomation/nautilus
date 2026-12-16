@@ -19,6 +19,10 @@ type routineImport struct {
 	running int
 	// replaced is what the report counts for a routine import.
 	replaced uint32
+	// refused, when set, is asked about an import the SDK answered it did
+	// not make: nil when the controller holds it all the same, and it is
+	// then verified like any other. Unset, the SDK's word stands.
+	refused func(ctx context.Context, cause error) error
 }
 
 // importOnline is the part every one-shot online edit shares: open the
@@ -51,6 +55,19 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 	if !rep.signalOK {
 		logf(unguardedEdit, rep.signalNote)
 	}
+	if rep.who == nil {
+		// A pinned serial that was read when the run began and not for the
+		// plan: nothing says the pinned unit is still the one there.
+		if err := serialPinned(o.Target.Serial, "", rep.whoNote); err != nil {
+			_, _ = s.GoOffline(context.Background())
+			return err
+		}
+		logf(unknownController, rep.whoNote)
+	}
+	if err := sameController(ctx, o.Client, o.Target.CommPath, rep.who); err != nil {
+		_, _ = s.GoOffline(context.Background())
+		return err
+	}
 	if err := beforeEdit(o.BeforeEdit, rep, logf); err != nil {
 		_, _ = s.GoOffline(context.Background())
 		return err
@@ -77,8 +94,19 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 			return &OutcomeUnknownError{Step: step, Err: err}
 		}
 		// The SDK's word that the import did not take (a rung that does not
-		// verify, say): nothing changed.
-		return err
+		// verify, say): nothing changed, unless the controller says else.
+		if im.refused == nil {
+			return err
+		}
+		if err := im.refused(wctx, err); err != nil {
+			return err
+		}
+		rep.Applied, rep.Replaced = Online, replaced
+		if im.rungs {
+			rep.Replaced = uint32(im.running)
+		}
+		logf("online edit live: %s/%s replaced online, though the import was answered with an error", rep.Program, rep.Routine)
+		return verify(wctx)
 	}
 	if err := checkImport(step, evs); err != nil {
 		// The routine went in; its import log says something did not (a
@@ -94,15 +122,14 @@ func importOnline(ctx context.Context, o Options, rep *Report, im routineImport,
 	return verify(wctx)
 }
 
-// editSignal reads the change counters an online edit rests on, before its
-// upload: importOnline reads them again just before the import, and an edit
+// editSignal reads who the comm path reaches and the change counters an
+// online edit rests on, before its upload: importOnline reads them again just before the import, and an edit
 // made in between from elsewhere (Studio, another nautilus) refuses this
 // one. why is the reason they cannot be used, "" when they can.
 func (rep *Report) editSignal(ctx context.Context, o Options) (why string) {
 	rep.readSignal(ctx, o)
-	if rep.signalOK {
-		rep.bindSignal(readIdentity(ctx, o.Client, o.Target.CommPath))
-	}
+	rep.who, rep.whoNote = readIdentity(ctx, o.Client, o.Target.CommPath)
+	rep.bindSignal(rep.who, rep.whoNote)
 	if rep.signalOK {
 		return ""
 	}

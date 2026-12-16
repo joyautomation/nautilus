@@ -926,8 +926,14 @@ and does not read (a merge conflict left in it, say), nothing is sent: repair it
 first. If the note says that your version was sent before, by an online edit or by
 `write --onto`, and the controller holds the version from before that, either it
 never got there or somebody took it back in Studio. nautilus cannot tell which, so
-it sends nothing until you name the routine with `--overwrite`. A routine that was
-changed on the controller to something else is not sent under any flag.
+it sends nothing until you name the routine with `--overwrite`. The same goes the
+other way round: the controller holds what was sent, and your file is back at the
+version from before. You may have taken your edit back, or somebody made the same
+change by hand in Studio. A routine that was changed on the controller to something
+else is not sent under any flag.
+
+Let one `naut` at a time work in a project directory: two that write
+`logix-base.json` in the same moment can lose one of the two notes.
 
 Some changes need a download, and the edit then sends nothing: a new tag or
 routine, a block setting your file changed, and the generated main routine (which
@@ -937,8 +943,16 @@ write it onto an upload and download the result from Studio 5000.
 `target.logix.writes: allowed` is needed, and so is `target.logix.host`. nautilus
 reads the controller's change counters before the upload and again just before
 the import. If they moved, somebody edited the controller in between, and nothing
-is sent. If they cannot be read, nothing is sent either. A change made in the
+is sent. If they cannot be read, nothing is sent either. The controller's serial
+is read at both times too: if the comm path reaches another controller by then,
+nothing is sent, also without `target.logix.serial`. A change made in the
 moment between that second read and the import is not seen.
+
+If Logix answers the import with an error, the controller is uploaded again to see
+what it holds. The old routine: the edit did not take, and the note comes out of
+`logix-base.json`. The new one: it took all the same, and it is verified like any
+other edit, with a warning. Neither, or no upload: the result is reported as
+unknown, and the note stays.
 
 Afterwards the controller is uploaded again and compared, whole, with what it
 held before plus the one routine. If it matches, the routine is recorded in
@@ -951,8 +965,10 @@ the routine in its list:
   `--online --overwrite Line/Calc`.
 - **changed on the controller**: it holds neither version. Look at it in Studio.
 
-The comparison leaves out tag values and the state of alarm instructions, which
-move while the program runs. Code nautilus cannot read (FBD connectors,
+The comparison leaves out tag values and the state of alarm instructions (`In`,
+`InFault`, `EnableIn`, `ProgTime`, the alarm count's reset, and the commands that
+acknowledge, reset, shelve, suppress, disable or enable), which move while the
+program runs. Code nautilus cannot read (FBD connectors,
 source-protected code) is compared as raw text.
 
 Tried on one emulated ControlLogix 5580 (version 38.11) in Run: a ladder, an ST
@@ -1402,7 +1418,9 @@ there, result `refused`: action `logix.edit` for an online edit,
 `logix.mode` for a mode change, `tag.write` for a refused `naut test
 --target logix`. `naut logix deploy` with no flag ends with
 a line saying whether `--online` would go:
-`online edits: refused (target.logix.writes)`.
+`online edits: refused (target.logix.writes)`. In a project with several Logix
+routines it says the whole refusal, also for a `--comm-path` or an `--agent` the
+setting does not cover.
 
 Tag values are journalled there too, and a write is not sent without its
 entry:
@@ -1563,7 +1581,41 @@ palette:
   the notification offers **Show a New Plan…**: the plan is made again
   and you confirm what it says. The old plan is never resent.
 
-Both show the deploy's progress in a notification and in the **nautilus
+### Push one routine of several
+
+In a project with several Logix routines (`target.logix.programs`), **Push Online
+Edit to Logix Controller** is in the title bar of every ladder, ST and FBD routine
+the project records, in the text and the diagram editor. It pushes the routine you
+are in, by the same plan and checks as `naut logix deploy --online` (see
+[Online edit of one routine](#online-edit-of-one-routine)), in two steps:
+
+1. **The plan.** If a file of the project is not saved, the editor offers **Save and
+   Plan**: the plan compares the project on disk. It then uploads the controller
+   (about a minute), and opens the plan beside the editor: the routine that would
+   go, and everything else that differs and is *not* sent. Nothing has been sent.
+2. **The push.** Choose **Push**, and that plan is sent: the import, then an upload
+   that compares the whole controller. It takes two to three minutes, each step in
+   the notification. The controller stays in its mode.
+
+The question is always asked, also with `nautilus.confirmControllerWrites` off: the
+plan is the only place that says what stays behind.
+
+What you push is the plan you read. If the project, `logix-base.json` or the
+controller changed since, or the plan is older than 10 minutes, nothing is sent and
+the editor offers **Plan Again…**. A plan is sent once. One edit runs at a time; a
+second one is refused while it does.
+
+You can close VS Code or lose the connection while the edit runs. Once the import
+has begun, the server finishes it, verifies it and records it in `logix-base.json`.
+The next window on that project says how it ended.
+
+The editor does not overwrite. What needs `--overwrite` is refused with the command
+to run. **Download Project** is refused as well: nautilus does not download such a
+project yet.
+
+### While a deploy runs
+
+Both commands show the deploy's progress in a notification and in the **nautilus
 Logix** output channel as it happens, and end with what happened: verified
 or not, rungs replaced, the controller's mode, and the whole time you
 waited (an online session opening included). A refusal is shown as the server words it.
@@ -1612,6 +1664,24 @@ right after a verified download that found it in Run. The answer is a stream of 
 the write to the controller began, and is journalled `unknown`). Only
 one deploy runs at a time. The server needs
 `--project`; without it, it serves live values only.
+
+On a project with several Logix routines, `GET /api/program` lists them in
+`programs` and answers for one with `?pou=<its PROGRAM name>`; `planEdits: true`
+says a push takes two requests. `{"mode": "online-plan", "source"}` sends nothing
+and ends with a `done` event carrying the plan's `lines` and `plan` (`token`,
+`routine`, `refused`). `{"mode": "online", "source", "plan": "<token>"}` sends that
+plan. Both find the routine by the `PROGRAM` name in `source`, or by `"routine":
+"Line/Calc"`. A 409 with `saveFirst` means `source` is not what the file on disk
+says; one with `planAgain` means the plan no longer holds. `lastEdit` on `GET
+/api/program` says how the last push of that routine ended (`ok`, `failed` or
+`unknown`) and for which `plan`, for a client that lost the answer. A push without
+a plan, as an extension from before this sends it, is refused with nothing sent,
+and so is `PUT /api/program`. Planning and sending both need the `deploy`
+permission.
+
+Every online edit from the editor checks `target.logix.serial`, when it is set: for
+a project of one routine as the online session opens and again before each edit, for
+one of several before the plan and before the push.
 
 ## What it does not do yet
 

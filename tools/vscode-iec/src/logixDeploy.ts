@@ -23,7 +23,14 @@ import {
   DeployMode,
   doneSummary,
   downloadConfirmMessage,
+  editPlanDocument,
+  lostEdit,
+  lostEditMessage,
   offerRunAfter,
+  PendingEdit,
+  PLAN_EDIT_AGAIN,
+  SAVE_AND_PLAN,
+  unsavedInProject,
   planDocument,
   planNeedsProgramMode,
   PLAN_AGAIN,
@@ -39,12 +46,15 @@ import {
   PUSH_ANYWAY,
   readDeployStream,
   refusalButtons,
+  runOnlineEdit,
   serveCliArgs,
   SHOW_OUTPUT,
 } from "./logixDeployLogic";
 import { apiFetch } from "./apiFetch";
 
 const CONTEXT_KEY = "nautilus.logixTarget";
+/** Where a push without an answer yet is kept (workspaceState). */
+const PENDING_KEY = "nautilus.logix.pendingEdit";
 const IEC_FILE = /\.(st|ld|fbd|sfc)$/i;
 
 function runtimeUrl(): string {
@@ -68,12 +78,17 @@ function activeFileUri(): vscode.Uri | undefined {
   return undefined;
 }
 
+type LogixProgram = { programFile: string; programBody: string; pou: string; dir: vscode.Uri };
+
 export class LogixDeploy implements vscode.Disposable {
   private out = errorAwareChannel("nautilus Logix");
   private disposables: vscode.Disposable[] = [];
   private running = false;
 
-  constructor(private readonly online: OnlineEdit) {
+  constructor(
+    private readonly online: OnlineEdit,
+    private readonly state: vscode.Memento
+  ) {
     // The editor-title buttons show for a file whose project declares a
     // Logix target (package.json `when: nautilus.logixTarget`).
     const refresh = () => void this.refreshContext();
@@ -88,6 +103,9 @@ export class LogixDeploy implements vscode.Disposable {
       vscode.window.tabGroups.onDidChangeTabs(refresh)
     );
     refresh();
+    // A push this window did not see the end of, before it was closed.
+    const pending = this.state.get<PendingEdit>(PENDING_KEY);
+    if (pending) void this.follow(pending);
   }
 
   private lastKey: boolean | undefined;
@@ -115,12 +133,14 @@ export class LogixDeploy implements vscode.Disposable {
 
   /** GET /api/program, answered by `naut logix serve --project` — or why
    * not, with the way out offered. */
-  private async logixInfo(dir: vscode.Uri, action: string): Promise<LogixInfo | undefined> {
+  private async logixInfo(dir: vscode.Uri, action: string, pou = ""): Promise<LogixInfo | undefined> {
     const url = runtimeUrl();
     const START = "Start naut logix serve";
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
-      res = await apiFetch(url + "/api/program", { signal: AbortSignal.timeout(5000) });
+      // A recorded project's server answers for the routine of that name; one
+      // of a single routine has only the one.
+      res = await apiFetch(url + "/api/program" + (pou && "?pou=" + encodeURIComponent(pou)), { signal: AbortSignal.timeout(5000) });
     } catch {
       const pick = await notifyError(
         `nautilus: nothing answers at ${url} — ${action} goes through \`naut logix serve --project\`, which also serves the live values`,
@@ -130,7 +150,7 @@ export class LogixDeploy implements vscode.Disposable {
       return undefined;
     }
     const body = (await res.json().catch(() => ({}))) as LogixInfo & { error?: string };
-    if (res.status === 404 && /Logix/.test(body.error ?? "")) {
+    if (res.status === 404 && body.target !== "logix" && /Logix/.test(body.error ?? "")) {
       const pick = await notifyError(
         `nautilus: the \`naut logix serve\` at ${url} was started without --project, so it can serve live values but not deploy. ` +
           "Stop it and start it with --project.",
@@ -158,13 +178,117 @@ export class LogixDeploy implements vscode.Disposable {
   async onlineEdit(): Promise<void> {
     const prog = await this.online.programForLogix("push as an online edit");
     if (!prog) return;
-    const info = await this.logixInfo(prog.dir, "an online edit");
+    const info = await this.logixInfo(prog.dir, "an online edit", prog.pou);
     if (!info) return;
+    let pushed = prog;
+    await runOnlineEdit(info, prog.programFile, {
+      oneStep: () => this.pushInOneStep(info, prog),
+      plan: async () => {
+        const saved = await this.savedForPlan(prog.dir);
+        if (!saved) return undefined;
+        // Composed again after a save: the text pushed is the file's, as saved.
+        const again = saved === "saved" ? await this.online.programForLogix("push as an online edit") : prog;
+        if (!again) return undefined;
+        pushed = again;
+        const planned = await this.send("online-plan", info, pushed, {}, "online edit plan");
+        if (planned === undefined && this.running) return undefined;
+        if (planned?.event === "done" && planned.plan) return planned;
+        if ((await this.failed("online-plan", planned, {})) === PLAN_EDIT_AGAIN) await this.onlineEdit();
+        return undefined;
+      },
+      show: async (routine, lines, refused) => {
+        for (const l of lines) this.out.appendLine("  " + l);
+        const doc = await vscode.workspace.openTextDocument({ content: editPlanDocument(info, routine, lines, refused), language: "plaintext" });
+        await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+      },
+      nothingSent: (routine, refused) => {
+        if (refused) void notifyError(`nautilus: nothing sent — ${refused}`);
+        else void notifyInfo(`nautilus: nothing to send — ${routine} on ${info.controller || "the controller"} is as the project has it, or stays as it is (see the plan)`);
+      },
+      // Not a modal: the plan beside it must stay readable. It asks whatever
+      // nautilus.confirmControllerWrites says.
+      ask: async (c) => vscode.window.showQuickPick([c.no, c.yes], { title: c.title, ignoreFocusOut: true }),
+      push: (token, routine) => this.pushPlan(info, pushed, token, routine),
+    });
+  }
+
+  /** The push of a project of one routine. */
+  private async pushInOneStep(info: LogixInfo, prog: LogixProgram): Promise<void> {
     if (vscode.workspace.getConfiguration("nautilus").get<boolean>("confirmControllerWrites", true)) {
       const pick = await notifyWarning(onlineEditConfirmMessage(info, prog.programFile), { modal: true }, PUSH);
       if (pick !== PUSH) return;
     }
     await this.deploy("online", info, prog, { baseHash: info.hash });
+  }
+
+  /** Sends the plan the person said yes to: the server sends that or
+   * nothing. */
+  private async pushPlan(info: LogixInfo, prog: LogixProgram, token: string, routine: string): Promise<void> {
+    const pending: PendingEdit = { url: runtimeUrl(), pou: prog.pou, plan: token, routine, controller: info.controller || "the controller" };
+    await this.state.update(PENDING_KEY, pending);
+    const final = await this.send("online", info, prog, { plan: token }, "online edit");
+    if (final === undefined && this.running) return this.state.update(PENDING_KEY, undefined);
+    // No answer, or the line broke: the server ends the edit on its own.
+    if (final === undefined || (final.event === "error" && final.status === undefined)) return this.follow(pending);
+    await this.state.update(PENDING_KEY, undefined);
+    if (final.event === "done") {
+      for (const w of final.warnings ?? []) this.out.appendLine("  warning: " + w);
+      const msg = doneSummary("online", info, final);
+      this.out.appendLine("  " + msg);
+      void notifyInfo(msg);
+      return;
+    }
+    if ((await this.failed("online", final, {})) === PLAN_EDIT_AGAIN) await this.onlineEdit();
+  }
+
+  /** The plan reads the project from disk. Offers to save what is not there;
+   * undefined when something stays unsaved. */
+  private async savedForPlan(dir: vscode.Uri): Promise<"clean" | "saved" | undefined> {
+    const docs = vscode.workspace.textDocuments.filter((d) => d.uri.scheme === "file");
+    const names = unsavedInProject(dir.path, docs.map((d) => ({ path: d.uri.path, dirty: d.isDirty })));
+    if (names.length === 0) return "clean";
+    const pick = await notifyWarning(
+      `Save ${names.join(", ")}? The push compares the project on disk with the controller, so unsaved edits would not be in it.`,
+      { modal: true },
+      SAVE_AND_PLAN
+    );
+    if (pick !== SAVE_AND_PLAN) return undefined;
+    for (const n of names) {
+      const doc = docs.find((d) => d.uri.path === dir.path.replace(/\/+$/, "") + "/" + n);
+      if (doc && !(await doc.save())) {
+        void notifyError(`nautilus: ${n} could not be saved, so nothing was planned`);
+        return undefined;
+      }
+    }
+    return "saved";
+  }
+
+  private disposed = false;
+  /** Asks the server how a push ended whose answer did not arrive. The push
+   * is kept until somebody knows: a server that does not answer is asked
+   * again, also by the next window. */
+  private async follow(p: PendingEdit): Promise<void> {
+    this.out.appendLine(`  waiting for the server at ${p.url} to say how the online edit of ${p.routine} ended`);
+    while (!this.disposed) {
+      const kept = this.state.get<PendingEdit>(PENDING_KEY);
+      if (kept?.plan !== p.plan) return; // another push since
+      let info: LogixInfo | undefined;
+      try {
+        const res = await apiFetch(p.url + "/api/program?pou=" + encodeURIComponent(p.pou), { signal: AbortSignal.timeout(5000) });
+        if (res.ok) info = (await res.json()) as LogixInfo;
+      } catch {
+        /* not there (yet) */
+      }
+      const end = info && lostEdit(info, p.plan);
+      if (end && end !== "running") {
+        await this.state.update(PENDING_KEY, undefined);
+        const { ok, message } = lostEditMessage(p, end);
+        this.out.appendLine("  " + message);
+        void (ok ? notifyInfo(message) : notifyError(message));
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 5000));
+    }
   }
 
   /** Download the project: stops the controller. Always asks first, shows
@@ -175,6 +299,13 @@ export class LogixDeploy implements vscode.Disposable {
     if (!prog) return;
     const info = await this.logixInfo(prog.dir, "a download");
     if (!info) return;
+    if (info.planEdits) {
+      void notifyError(
+        "nautilus: this project records several routines, and naut does not download such a project yet. " +
+          "Push one routine as an online edit, or write the project onto an upload with `naut logix write --project . --onto UPLOAD.L5X -o OUT.L5X` and download that from Studio 5000."
+      );
+      return;
+    }
     if (!info.canDownload || !info.canPlan) {
       void notifyError(
         "nautilus: run `naut logix deploy --download` instead. The server at " + runtimeUrl() +
@@ -291,11 +422,12 @@ export class LogixDeploy implements vscode.Disposable {
     else if (pick === DOWNLOAD_PROJECT) await this.download();
     // The controller is not as the plan said: plan again, from the start.
     else if (pick === PLAN_AGAIN) await this.download();
+    else if (pick === PLAN_EDIT_AGAIN) await this.onlineEdit();
   }
 
   /** Says why a deploy or plan did not go, and answers the button picked. */
   private async failed(mode: DeployMode, final: DeployEvent | undefined, extra: Record<string, unknown>): Promise<string | undefined> {
-    const what = mode === "download" ? "download" : mode === "plan" ? "download plan" : "online edit";
+    const what = { download: "download", plan: "download plan", online: "online edit", "online-plan": "online edit plan" }[mode];
     const err = final?.event === "error" ? final : { event: "error" as const, error: "the server closed the stream without a result" };
     this.out.appendLine("  FAILED: " + err.error);
     if (err.detail) this.out.appendLine("  the SDK said: " + err.detail.replace(/\n/g, "\n  "));
@@ -334,6 +466,7 @@ export class LogixDeploy implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const d of this.disposables) d.dispose();
   }
 }

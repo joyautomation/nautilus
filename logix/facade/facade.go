@@ -247,6 +247,11 @@ func New(ctx context.Context, o Options) (*Facade, error) {
 		f.prog = &programPlane{cfg: *o.Program, source: o.Program.Source, auth: func(r *http.Request, perm string) (int, string) { return f.srv.Authorize(r, perm, "") }}
 		f.prog.principal = f.srv.PrincipalOf
 		f.prog.deployed = f.deployed
+		if o.Program.Recorded != nil {
+			if f.prog.rec, err = newRecordedState(o.Program.Recorded); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return f, nil
 }
