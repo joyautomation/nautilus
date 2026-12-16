@@ -390,6 +390,11 @@
 		padding: 2px 5px;
 		pointer-events: auto;
 	}
+	/* External Access None: no value is served, the words stand in (as in ladder) */
+	.val.noacc {
+		font-style: italic;
+		font-weight: 400;
+	}
 	.val.below {
 		left: 50%;
 		top: 100%;

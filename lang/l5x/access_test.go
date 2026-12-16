@@ -111,6 +111,10 @@ func TestFBDModelCarriesNoAccess(t *testing.T) {
 	if want := []string{"FlowRaw", "Started"}; !reflect.DeepEqual(m.NoAccess, want) {
 		t.Errorf("NoAccess = %q, want %q", m.NoAccess, want)
 	}
+	// A connector chip ("▷ Name") is no tag, whatever tag shares its name.
+	if got := NoAccessLabels(f, "Program:MainProgram", []string{"▷ FlowRaw", "flowraw"}); !reflect.DeepEqual(got, []string{"flowraw"}) {
+		t.Errorf("connector label: %q", got)
+	}
 	// Nothing at None: the field is absent.
 	f2, _ := ParseFile("testdata/logixview.L5X")
 	if m2, _ := FBD(f2, "Program:MainProgram/FlowLogic"); m2.NoAccess != nil {
