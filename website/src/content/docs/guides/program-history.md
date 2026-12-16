@@ -69,8 +69,7 @@ you runs nothing that came with it:
   extensions.
 - In a partial clone, a missing object is fetched as usual, unless the
   repository names its own transport command (`core.sshCommand`, a
-  credential helper, `protocol.*`, a remote's `uploadpack`) or the remote is
-  a local path. Then there is no history, and naut says why.
+  credential helper, `protocol.*`) or the remote is a local path. Then there is no history, and naut says why.
 
 Your global and system git configuration applies as always: your identity,
 `safe.directory`, your signing program. Naut needs git 2.26 or newer.

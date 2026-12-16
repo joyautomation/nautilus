@@ -201,7 +201,8 @@ func (g *Git) overrides(list string) error {
 }
 
 // transportCommand reports whether a configuration key names a command that
-// fetching runs, or allows a transport that is one.
+// fetching runs, or allows a transport that is one. (remote.<name>.uploadpack
+// runs here only for a local path, which read never fetches from.)
 func transportCommand(key string) bool {
 	switch key {
 	case "core.sshcommand", "core.gitproxy", "core.askpass", "core.alternaterefscommand":
@@ -209,7 +210,7 @@ func transportCommand(key string) bool {
 	}
 	return strings.HasPrefix(key, "protocol.") ||
 		strings.HasPrefix(key, "credential.") && strings.HasSuffix(key, "helper") ||
-		strings.HasPrefix(key, "remote.") && (strings.HasSuffix(key, ".uploadpack") || strings.HasSuffix(key, ".vcs"))
+		strings.HasPrefix(key, "remote.") && strings.HasSuffix(key, ".vcs")
 }
 
 // Command is git with args in the directory, ready to run; args[0] is the

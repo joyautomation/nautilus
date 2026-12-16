@@ -7,6 +7,8 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +116,16 @@ func mustStat(t *testing.T, file string) fs.FileInfo {
 	return fi
 }
 
+// sign gives the newest commit a signature (of nothing).
+func (p *planted) sign() {
+	p.t.Helper()
+	raw := p.git("cat-file", "commit", "HEAD")
+	raw = strings.Replace(raw, "\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n", 1)
+	write(p.t, filepath.Dir(p.mark), "signed", raw+"\n")
+	id := p.git("hash-object", "-t", "commit", "-w", filepath.Join(filepath.Dir(p.mark), "signed"))
+	p.git("update-ref", "HEAD", id)
+}
+
 // ran returns what ran the marker since the last call.
 func (p *planted) ran() string {
 	raw, _ := os.ReadFile(p.trace)
@@ -217,11 +229,7 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			plant: func(p *planted) {
 				p.git("config", "gpg.program", p.mark)
 				p.git("config", "log.showSignature", "true")
-				raw := p.git("cat-file", "commit", "HEAD")
-				raw = strings.Replace(raw, "\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n", 1)
-				write(p.t, filepath.Dir(p.mark), "signed", raw+"\n")
-				id := p.git("hash-object", "-t", "commit", "-w", filepath.Join(filepath.Dir(p.mark), "signed"))
-				p.git("update-ref", "HEAD", id)
+				p.sign()
 			},
 			plain: []string{"log", "--format=%H"},
 		},
@@ -263,6 +271,64 @@ func TestHistoryRunsNothingTheRepositoryNames(t *testing.T) {
 			plant: func(p *planted) {
 				p.partial("ssh://host.invalid/x")
 				p.git("config", "core.sshCommand", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+		},
+		"credential helper": {
+			plant: func(p *planted) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+					w.WriteHeader(http.StatusUnauthorized)
+				}))
+				p.t.Cleanup(srv.Close)
+				p.partial(srv.URL)
+				p.git("config", "credential.helper", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+		},
+		"credential helper of one address": {
+			plant: func(p *planted) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+					w.WriteHeader(http.StatusUnauthorized)
+				}))
+				p.t.Cleanup(srv.Close)
+				p.partial(srv.URL)
+				p.git("config", "credential."+srv.URL+".helper", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+		},
+		"password command": {
+			plant: func(p *planted) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+					w.WriteHeader(http.StatusUnauthorized)
+				}))
+				p.t.Cleanup(srv.Close)
+				p.partial(srv.URL)
+				p.git("config", "core.askPass", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+		},
+		"proxy command": {
+			plant: func(p *planted) {
+				p.partial("git://host.invalid/x")
+				p.git("config", "core.gitProxy", p.mark)
+			},
+			plain: []string{"show", "HEAD"},
+			fails: true,
+		},
+		"remote helper in the project": {
+			plant: func(p *planted) {
+				p.partial("x")
+				p.git("config", "remote.origin.vcs", "x/mark")
+				raw, _ := os.ReadFile(p.mark)
+				os.Mkdir(filepath.Join(p.proj, "git-remote-x"), 0o755)
+				os.WriteFile(filepath.Join(p.proj, "git-remote-x", "mark"), raw, 0o755)
 			},
 			plain: []string{"show", "HEAD"},
 			fails: true,
@@ -559,5 +625,49 @@ func TestPartialCloneFetches(t *testing.T) {
 	p.git("cat-file", "-p", "HEAD~1:program.st") // plain git does fetch it
 	if h, err := Capture(p.proj, 0); err != nil || len(h.Commits) != 3 {
 		t.Errorf("with the object there: %+v, %v", h, err)
+	}
+}
+
+// No hook runs for the git commands around a commit, only for the commit.
+func TestOnlyACommitRunsHooks(t *testing.T) {
+	p := plant(t)
+	p.hook(p.proj, "post-index-change")
+	g, err := Open(p.proj, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		if _, err := g.Output(args...); err != nil {
+			t.Fatal(err)
+		}
+		return p.ran()
+	}
+	write(t, p.proj, "new.st", "n\n")
+	if got := run("add", "--", "new.st"); got != "" {
+		t.Errorf("git add ran a hook:\n%s", got)
+	}
+	if got := run("reset", "-q", "--", "new.st"); got != "" {
+		t.Errorf("git reset ran a hook:\n%s", got)
+	}
+	write(t, p.proj, "program.st", "PROGRAM P\nVAR y : INT; END_VAR\nEND_PROGRAM\n")
+	if got := run("commit", "-q", "-m", "three", "--only", "--", "program.st"); got == "" {
+		t.Error("the commit ran no hook")
+	}
+}
+
+// A user who has git log check signatures gets a history all the same: the
+// check's output is not part of it, and no check runs.
+func TestHistoryChecksNoSignatures(t *testing.T) {
+	p := plant(t)
+	global := os.Getenv("GIT_CONFIG_GLOBAL")
+	p.in(p.proj, "config", "--file", global, "log.showSignature", "true")
+	p.in(p.proj, "config", "--file", global, "gpg.program", p.mark)
+	p.sign()
+	if h, err := Capture(p.proj, 0); err != nil || len(h.Commits) != 2 {
+		t.Errorf("history %+v, %v", h, err)
+	}
+	if got := p.ran(); got != "" {
+		t.Errorf("checked a signature:\n%s", got)
 	}
 }
