@@ -11,7 +11,7 @@
 	// SVG), resolved at pointerup via elementFromPoint with a
 	// nearest-hotspot snap fallback.
 	import { isToggleKey, ldElementTag, tagContext } from './liveTag';
-	import { annotate, argIdents, operandValues, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
+	import { annotate, argIdents, operandValues, isNoAccess, NO_ACCESS, NO_ACCESS_FULL, offerType, useTypes, type Ann, type LdElement, type LdFbType, type LdModel, type LdRung, type RungStatus } from './ladder';
 	import LdBlockPicker from './LdBlockPicker.svelte';
 	import { FB_TYPES } from './suggest';
 	import { layoutRung, rungMinWidth, fitArgs, assignLines, assignLineDy, L, OPERAND_LABEL_MAX, type LSpot, type LNode, type LBranch, type RungLayout } from './ladderLayout';
@@ -179,18 +179,24 @@
 	// Diff-overlay note appended to an element's tooltip.
 	const diffNote = (el: { _diff?: string; _was?: string }) =>
 		el._diff === 'changed' ? ` — changed${el._was ? ` (was ${el._was})` : ''}` : el._diff ? ` — ${el._diff}` : '';
-	const valText = (r: { scope?: string; pou?: string }, ref: string | undefined) => {
+	/** An operand the controller holds at External Access None, while live and
+	 * with no value served: the label replaces only that blank. */
+	const noAcc = (r: { scope?: string; pou?: string; noAccess?: string[] }, ref: string | undefined) =>
+		showVal && isNoAccess(r.noAccess, ref) && lv(r, ref) === undefined;
+	const accNote = (r: { scope?: string; pou?: string; noAccess?: string[] }, ref: string | undefined) =>
+		noAcc(r, ref) ? ` — ${NO_ACCESS_FULL}` : '';
+	const valText = (r: { scope?: string; pou?: string; noAccess?: string[] }, ref: string | undefined) => {
 		if (!showVal || !ref) return '';
 		const v = lv(r, ref);
 		// A Logix rung's scoped name is not a controller path: no type.
-		return v === undefined ? '' : formatLive(v, addrOf(r, ref));
+		return v === undefined ? (noAcc(r, ref) ? NO_ACCESS : '') : formatLive(v, addrOf(r, ref));
 	};
 	/** The live values of a Logix box's operands, one line under the box:
 	 * `Dest = 3 · Src = 7`. Blank off-line and for an operand with no value. */
-	const boxVals = (r: { scope?: string; pou?: string }, args: string | undefined) =>
+	const boxVals = (r: { scope?: string; pou?: string; noAccess?: string[] }, args: string | undefined, full = false) =>
 		showVal && args
-			? operandValues(args, (ref) => lv(r, ref), (v, ref) => formatLive(v, addrOf(r, ref)))
-					.map((o) => `${o.ref} = ${o.text}`)
+			? operandValues(args, (ref) => lv(r, ref), (v, ref) => formatLive(v, addrOf(r, ref)), (ref) => isNoAccess(r.noAccess, ref))
+					.map((o) => `${o.ref} = ${full && o.text === NO_ACCESS ? NO_ACCESS_FULL : o.text}`)
 					.join(' · ')
 			: '';
 	/** Cut at the end to `max` characters, so the line never runs past its box. */
@@ -1019,7 +1025,7 @@
 	>
 		<rect class="hit" x="-2" y={-L.LABEL_TOP} width={n.w + 4} height={n.h + L.LABEL_TOP + L.LABEL_BOT - 4} rx="3" />
 		{#if n.kind === 'contact'}
-			<title>{n.ann.el.ref}{n.ann.el.neg ? ' (NC)' : ''} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag (+Tag / -Tag: an edge) · N: NO/NC · P: NO → P → N → NC · B: branch around · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.ref}{n.ann.el.neg ? ' (NC)' : ''} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{accNote(r, n.ann.el.ref)}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag (+Tag / -Tag: an edge) · N: NO/NC · P: NO → P → N → NC · B: branch around · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 5} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 5} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.out)}" />
 			<line x1={n.w / 2 - 5} y1="2" x2={n.w / 2 - 5} y2={n.h - 2} class="post" />
@@ -1030,10 +1036,10 @@
 			<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="operand">{trunc(n.ann.el.ref)}</text>
 			{#if !n.ann.el._diff && descLine(n.ann.el.ref, n.w)}<text x={n.w / 2} y={n.h + (valText(r, n.ann.el.ref) ? 35 : 23)} text-anchor="middle" class="nx-desc">{descLine(n.ann.el.ref, n.w)}</text>{/if}
 			{#if valText(r, n.ann.el.ref)}
-				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>
+				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))} class:noacc={noAcc(r, n.ann.el.ref)}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>
 			{/if}
 		{:else if n.kind === 'edge'}
-			<title>{n.ann.el.mode === 'N' ? '-' : '+'}{n.ann.el.ref} — {n.ann.el.mode === 'N' ? 'falling' : 'rising'}-edge contact: TRUE for one scan when {n.ann.el.ref} goes {n.ann.el.mode === 'N' ? '1→0' : '0→1'} ({n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}){diffNote(n.ann.el)}{editable ? ' — dblclick: retag · P: NO → P → N → NC · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.mode === 'N' ? '-' : '+'}{n.ann.el.ref} — {n.ann.el.mode === 'N' ? 'falling' : 'rising'}-edge contact: TRUE for one scan when {n.ann.el.ref} goes {n.ann.el.mode === 'N' ? '1→0' : '0→1'} ({n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{accNote(r, n.ann.el.ref)}){diffNote(n.ann.el)}{editable ? ' — dblclick: retag · P: NO → P → N → NC · Del · drag to move' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 8} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 8} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.out)}" />
 			<line x1={n.w / 2 - 8} y1="2" x2={n.w / 2 - 8} y2={n.h - 2} class="post" />
@@ -1042,10 +1048,10 @@
 			<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="operand">{trunc(n.ann.el.ref)}</text>
 			{#if !n.ann.el._diff && descLine(n.ann.el.ref, n.w)}<text x={n.w / 2} y={n.h + (valText(r, n.ann.el.ref) ? 35 : 23)} text-anchor="middle" class="nx-desc">{descLine(n.ann.el.ref, n.w)}</text>{/if}
 			{#if valText(r, n.ann.el.ref)}
-				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{valText(r, n.ann.el.ref)}</text>
+				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))} class:noacc={noAcc(r, n.ann.el.ref)}>{valText(r, n.ann.el.ref)}</text>
 			{/if}
 		{:else if n.kind === 'coil'}
-			<title>{n.ann.el.mode ? n.ann.el.mode + ' ' : ''}{n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag · M: mode · Del · drag to reorder' : ''}{descTail(n.ann.el.ref)}</title>
+			<title>{n.ann.el.mode ? n.ann.el.mode + ' ' : ''}{n.ann.el.ref} = {formatLive(lv(r, n.ann.el.ref), addrOf(r, n.ann.el.ref))}{liveTypeNote(addrOf(r, n.ann.el.ref))}{accNote(r, n.ann.el.ref)}{diffNote(n.ann.el)}{editable ? ' — dblclick: retag · M: mode · Del · drag to reorder' : ''}{descTail(n.ann.el.ref)}</title>
 			<line x1="0" y1={n.h / 2} x2={n.w / 2 - 12} y2={n.h / 2} class="w {wcls(n.ann.in)}" />
 			<line x1={n.w / 2 + 12} y1={n.h / 2} x2={n.w} y2={n.h / 2} class="w {wcls(n.ann.val)}" />
 			<path d="M {n.w / 2 - 8} 2 Q {n.w / 2 - 16} {n.h / 2} {n.w / 2 - 8} {n.h - 2}" fill="none" class="post" />
@@ -1058,7 +1064,7 @@
 			<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="operand">{n.ann.el.mode === 'RETURN' ? 'RETURN' : trunc(n.ann.el.ref)}</text>
 			{#if !n.ann.el._diff && descLine(n.ann.el.ref, n.w)}<text x={n.w / 2} y={n.h + (valText(r, n.ann.el.ref) ? 35 : 23)} text-anchor="middle" class="nx-desc">{descLine(n.ann.el.ref, n.w)}</text>{/if}
 			{#if valText(r, n.ann.el.ref)}
-				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>
+				<text x={n.w / 2} y={n.h + 24} text-anchor="middle" class="liveval" class:lit={n.ann.val === true} class:enum={liveEnum(addrOf(r, n.ann.el.ref))} class:noacc={noAcc(r, n.ann.el.ref)}>{#if liveForced(addrOf(r, n.ann.el.ref))}<tspan class="nx-forced-mark">{'F '}</tspan>{/if}{valText(r, n.ann.el.ref)}</text>
 			{/if}
 		{:else if n.kind === 'fn'}
 			<title>{n.ann.el.fn}({n.ann.el.args}){diffNote(n.ann.el)}{editable ? ' — dblclick: edit the call (any function) · Del · drag to move' : ''}</title>
@@ -1066,7 +1072,7 @@
 			<text x={n.w / 2} y={n.h / 2 + 3.5} text-anchor="middle" class="fntext">{n.ann.el.fn}({n.ann.el.args})</text>
 			{@const bv = boxVals(r, n.ann.el.args)}
 			{#if bv}
-				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{bv}</title>{endCut(bv, Math.max(8, Math.floor(n.w / 6)))}</text>
+				<text x={n.w / 2} y={n.h + 12} text-anchor="middle" class="liveval fnvals"><title>{boxVals(r, n.ann.el.args, true)}</title>{endCut(bv, Math.max(8, Math.floor(n.w / 6)))}</text>
 			{/if}
 		{:else if n.kind === 'assign'}
 			<title>{'{ ' + (n.ann.el.text ?? '') + ' }'}{diffNote(n.ann.el)}{editable ? ' — dblclick: edit the assignment(s) · Del · drag to move' : ''}</title>
@@ -1834,6 +1840,11 @@
 	.liveval.enum {
 		font-style: italic;
 		fill: var(--nx-enum);
+	}
+	/* an operand at External Access None: no value is served, the words stand in */
+	.liveval.noacc {
+		font-style: italic;
+		font-weight: 400;
 	}
 	.mark {
 		font-size: 9px;

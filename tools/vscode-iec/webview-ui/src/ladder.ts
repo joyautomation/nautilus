@@ -43,6 +43,10 @@ export type LdRung = {
 	/** Where a Logix rung's operands resolve — "Program:MainProgram" or
 	 * "AOI:Valve". Absent for nautilus source. */
 	scope?: string;
+	/** The rung's operands the controller holds at External Access None,
+	 * as the rung writes them: no value is served for them. Absent from an
+	 * older server, and for nautilus source. */
+	noAccess?: string[];
 };
 export type LdPin = { name: string; type: string; dir: 'in' | 'out' };
 /** A FUNCTION_BLOCK POU defined in the file: a group of rungs. */
@@ -191,13 +195,35 @@ export function operandRefs(args: string): string[] {
 /** A box's operands with a live value, as `ref = value` pairs in argument
  * order. An operand `resolve` knows nothing of (older server, no access)
  * is left out: a blank, never an error. */
-export function operandValues(args: string, resolve: Resolve, fmt: (v: unknown, ref: string) => string): { ref: string; text: string }[] {
+export function operandValues(
+	args: string,
+	resolve: Resolve,
+	fmt: (v: unknown, ref: string) => string,
+	/** An operand with no value that the controller holds at External Access
+	 * None: it reads as `NO_ACCESS` rather than being left out. */
+	noAccess?: (ref: string) => boolean
+): { ref: string; text: string }[] {
 	const out: { ref: string; text: string }[] = [];
 	for (const ref of operandRefs(args)) {
 		const v = resolve(ref);
 		if (v !== undefined) out.push({ ref, text: fmt(v, ref) });
+		else if (noAccess?.(ref)) out.push({ ref, text: NO_ACCESS });
 	}
 	return out;
+}
+
+/** What a live view shows in place of the blank for an operand at External
+ * Access None: short, so it fits a pill or a box; the full words are the
+ * tooltip's (NO_ACCESS_FULL). */
+export const NO_ACCESS = 'no access';
+export const NO_ACCESS_FULL = 'External Access: None';
+
+/** True when `ref` is among a rung's `noAccess` operands, compared without
+ * case or spaces — the way the view keys its values. */
+export function isNoAccess(noAccess: string[] | undefined, ref: string | undefined): boolean {
+	if (!noAccess?.length || !ref) return false;
+	const k = ref.replace(/\s+/g, '').toLowerCase();
+	return noAccess.some((n) => n.replace(/\s+/g, '').toLowerCase() === k);
 }
 
 /** Resolve one operand: a numeric literal, TRUE/FALSE, or a live label. */

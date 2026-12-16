@@ -114,6 +114,7 @@ func Ladder(f *File, opts LadderOptions) (*ld.Model, error) {
 		for _, rg := range o.r.Rungs {
 			rung, err := rungModel(rg, pou)
 			rung.Scope = o.scope
+			rung.NoAccess = NoAccessOperands(f, o.scope, rg.Text)
 			if err != nil {
 				return nil, fmt.Errorf("%s/%s rung %d: %w", o.owner, o.r.Name, rg.Number, err)
 			}
