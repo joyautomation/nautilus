@@ -402,7 +402,7 @@ class RoutinePanels implements vscode.Disposable {
       vscode.ViewColumn.Active,
       { ...webviewOptions(this.context.extensionUri), retainContextWhenHidden: true }
     );
-    panel.webview.html = buildWebviewHtml(panel.webview, this.context.extensionUri);
+    panel.webview.html = buildWebviewHtml(panel.webview, this.context.extensionUri, { takeFocus: true });
     let current = source;
     let gen = 0;
     const aoi = aoiOf(r);

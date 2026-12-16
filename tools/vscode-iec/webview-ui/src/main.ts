@@ -12,3 +12,8 @@ installKeyForward((msg) => vscode.postMessage(msg));
 installXref((msg) => vscode.postMessage(msg));
 
 mount(App, { target: document.getElementById("app")! });
+// A webview opened after the first leaves keyboard focus on its outer frame, so
+// VS Code never sees Ctrl+Shift+P or F1 until a click. The Logix routine panel
+// (opened in the active column by the user's own action) asks to take focus;
+// the previews that open beside a text file with preserveFocus must not.
+if (document.body.dataset.takeFocus === '1') window.focus();

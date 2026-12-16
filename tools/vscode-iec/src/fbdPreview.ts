@@ -27,6 +27,7 @@ import { handleDiagramLiveMessage } from "./diagramSelection";
 import { gateWebview } from "./webviewReady";
 import { findReferencesFromDiagram, isXrefMessage, onProjectTagsChange, postDescriptions } from "./diagramXref";
 import { apiFetch } from "./apiFetch";
+import { bodyAttrs } from "./webviewBody";
 
 /** Mirror of lang/fbd.Model — see lang/fbd/graph.go for the contract. */
 export type FbdModel = {
@@ -173,7 +174,7 @@ function fbdEdit(source: string, op: FbdEditOp, file?: string): Promise<{ edits:
 export function buildWebviewHtml(
   webview: vscode.Webview,
   extensionUri: vscode.Uri,
-  opts: { forwardKeys?: boolean } = {}
+  opts: { forwardKeys?: boolean; takeFocus?: boolean } = {}
 ): string {
   // The Svelte Flow editor bundle (webview-ui → media/dist): one JS + one
   // CSS, fully self-contained, CSP-pinned by nonce. The bundle speaks the
@@ -193,7 +194,7 @@ export function buildWebviewHtml(
 <link rel="stylesheet" href="${styleUri}">
 <title>FBD</title>
 </head>
-<body${opts.forwardKeys ? ' data-forward-keys="1"' : ""}>
+<body${bodyAttrs(opts)}>
 <div id="app"></div>
 <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
