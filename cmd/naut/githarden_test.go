@@ -49,10 +49,19 @@ func saveChange(t *testing.T, dir string) (server.IOCommitted, error) {
 // Saving a change as a commit runs none of the commands the repository's
 // configuration names. Plain git does run each: the control.
 func TestConfigCommitRunsNothingTheConfigurationNames(t *testing.T) {
-	touch := func(t *testing.T, dir string) {
-		old := time.Now().Add(-time.Hour)
-		if err := os.Chtimes(filepath.Join(dir, "other.st"), old, old); err != nil {
-			t.Fatal(err)
+	// touch ages the files git would otherwise treat as just written: git
+	// reads a file again only when its time is not older than the index's
+	// (racy-git), so a file written in the same second as `git add` is
+	// re-read either way, and one aged to the time the index already holds
+	// is not read again at all. The first touch and the second therefore age
+	// to different times (ago): the filtered file other.txt is then always
+	// read again by the commit, whatever the clock did between the steps.
+	touch := func(t *testing.T, dir string, ago time.Duration) {
+		old := time.Now().Add(-ago)
+		for _, f := range []string{"other.st", "other.txt"} {
+			if err := os.Chtimes(filepath.Join(dir, f), old, old); err != nil && !(f == "other.txt" && os.IsNotExist(err)) {
+				t.Fatal(err)
+			}
 		}
 	}
 	cases := map[string]struct {
@@ -110,12 +119,12 @@ func TestConfigCommitRunsNothingTheConfigurationNames(t *testing.T) {
 			gitIn(t, dir, "config", "user.name", "dev")
 			gitIn(t, dir, "config", "user.email", "dev@x")
 			c.plant(t, dir, mark)
-			touch(t, dir)
+			touch(t, dir, time.Hour)
 			_ = exec.Command("git", append([]string{"-C", dir}, c.plain...)...).Run()
 			if ran() == "" {
 				t.Fatalf("plain git %v did not run the planted command: the case proves nothing", c.plain)
 			}
-			touch(t, dir)
+			touch(t, dir, 2*time.Hour)
 			// A signature asked for and impossible fails the commit, as ever.
 			_, err := saveChange(t, dir)
 			if got := ran(); got != "" {

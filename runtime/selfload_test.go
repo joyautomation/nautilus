@@ -54,9 +54,26 @@ func pairMemberOver(t *testing.T, store retain.Store) (*Runtime, *keepTerm) {
 	coord.term.Store(1)
 	rt := newRetained(t, store, coord)
 	rt.SetTakeoverFlush(func() (*HotImage, error) { return nil, nil })
-	rt.Scan() // the takeover of term 1
+	scanToTakeover(t, rt, 1) // the takeover of term 1
 	wantLeads(t, rt, 1)
 	return rt, coord
+}
+
+// scanToTakeover scans until the takeover of term is done. A takeover edge waits
+// only sameTickWait for its flush and otherwise finishes on the next tick
+// (stream.go), as the running loop's ticks make it; on a starved runner the
+// flush goroutine can miss that wait, so one Scan is not always enough. The
+// loop is what the runtime does, bounded here by a deadline.
+func scanToTakeover(t *testing.T, rt *Runtime, term uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rt.Scan()
+		if got, lead := rt.LeadingTerm(); lead && got == term || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func wantLeads(t *testing.T, rt *Runtime, term uint64) {
@@ -84,7 +101,7 @@ func retakeover(t *testing.T, rt *Runtime, coord *keepTerm, term uint64, stepDow
 	}
 	coord.term.Store(term)
 	coord.lead.Store(true)
-	rt.Scan()
+	scanToTakeover(t, rt, term)
 	wantLeads(t, rt, term)
 }
 
