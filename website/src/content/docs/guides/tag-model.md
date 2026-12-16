@@ -627,10 +627,13 @@ client's value and that scan's push to the driver carries the program's. The
 next scan reads the client's value and decides, so an interlock that assigns
 the output on every scan replaces it before it goes out. If the program
 leaves the output alone on that next scan, the client's value goes out then.
-A short window remains: a write that lands after the logic has ended and
-before the push goes to the field for that one scan, interlock or not. Don't
-open an output to clients if one scan of a wrong value matters. Open a request
-tag that the logic checks instead.
+A write that lands after the logic has ended and before the push waits for the
+next scan in the same way. A force does not wait: it goes out with that push.
+
+An interlock on an output that clients can write belongs in the main task. The
+main task's scan makes the push, so a client's write to an output that only
+another task assigns can go to the field until that task scans again. Or keep
+the output closed to clients, and open a request tag that the logic checks.
 
 **Between two tasks, the last commit wins.** A commit lands only the members
 the program **assigned** in that scan, so a member another task commits

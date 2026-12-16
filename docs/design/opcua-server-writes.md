@@ -240,7 +240,8 @@ another attribute stays `Bad_NotWritable` for everyone.
   it had landed just after that scan. The commit used to overwrite it, after the client had
   its Good, wherever the program assigned the same member; now it leaves what the write
   reached as the store holds it, a whole word included. For an output, that scan's push
-  still carries the program's value, and the next scan decides (`runtime/outside.go`).
+  still carries the program's value, and the next scan decides (`runtime/outside.go`). The
+  same holds for a write that lands after the commit and before the push has read its values.
   "Its commit wins" above now holds between tasks only.
 - **Retain.** A write to a setpoint persists because the default retained set is every
   setpoint (`runtime/runtime.go:454-464`), saved within 2 s (`runtime.go:58-62`). Nothing
