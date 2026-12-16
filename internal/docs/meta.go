@@ -72,7 +72,13 @@ func mdFront(m Meta) string {
 		b.WriteString("\n")
 	}
 	if strings.TrimSpace(m.Intro) != "" {
-		b.WriteString(demote(strings.TrimRight(m.Intro, "\r\n \t"), 3) + "\n\n")
+		intro := strings.TrimRight(m.Intro, "\r\n \t")
+		b.WriteString(demote(intro, 3) + "\n")
+		if f, _, open := unclosed(intro); open {
+			// An opener nobody closed would swallow the generated document.
+			b.WriteString(strings.Repeat(string(f.ch), f.n) + "\n")
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }
@@ -149,6 +155,23 @@ func demote(text string, to int) string {
 	})
 	return strings.Join(out, "\n")
 }
+
+// unclosed finds a fence the text opens and never closes: the fence and the
+// 1-based line of its opener.
+func unclosed(text string) (f fence, line int, ok bool) {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	scan(lines, func(i int, l string, st int) {
+		switch st {
+		case fenceOpen:
+			f, line, ok = mustFence(l), i+1, true
+		case fenceClose:
+			ok = false
+		}
+	})
+	return
+}
+
+func mustFence(l string) fence { f, _ := openFence(l); return f }
 
 // scan calls f for each line with its place relative to fenced code blocks.
 // It is the one place that decides what is inside a fence: the demotion, the
@@ -252,6 +275,9 @@ func parseLink(s string) (text, target string, end int, ok bool) {
 func IntroIssues(text string) []Issue {
 	var out []Issue
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if _, line, open := unclosed(text); open {
+		out = append(out, Issue{line, "a code fence is opened here and never closed; close it with a matching fence (the document closes it at the end of the introduction)"})
+	}
 	scan(lines, func(i int, l string, st int) {
 		if st != fenceNone {
 			return

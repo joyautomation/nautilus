@@ -95,3 +95,23 @@ func TestTitleIsOneLineAndEscaped(t *testing.T) {
 }
 
 func head(s string) string { return strings.SplitN(s, "\n\n", 2)[0] }
+
+// A fence the introduction never closes is closed at the end of the
+// introduction, so the generated sections stay outside it; check says where.
+func TestUnclosedFenceIsClosedAndWarned(t *testing.T) {
+	p := Project{Name: "p", Meta: Meta{Intro: "Text\n\n````sh\ncode\n"}}
+	md := IOList(p)
+	if !strings.Contains(md, "````sh\ncode\n````\n\n## ") && !strings.Contains(md, "````sh\ncode\n````\n\nNone in this project.") {
+		t.Errorf("fence not closed before the generated part:\n%s", md)
+	}
+	if h, _ := IOListHTML(p); strings.Contains(h, "<pre><code>code\nNone") {
+		t.Error("html swallowed the document")
+	}
+	is := IntroIssues(p.Meta.Intro)
+	if len(is) != 1 || is[0].Line != 3 {
+		t.Errorf("want one warning on line 3, got %v", is)
+	}
+	if IntroIssues("```\nx\n```\n") != nil {
+		t.Error("a closed fence was warned of")
+	}
+}
