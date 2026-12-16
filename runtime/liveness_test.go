@@ -614,10 +614,12 @@ func TestLivenessAnOrderlyStopIsNotStarved(t *testing.T) {
 		// overdue at once.
 		if err := rt.Liveness(t0.Add(time.Duration(i)*time.Hour), max); errors.Is(err, runtime.ErrStopped) {
 			// Run returned between the tick and this look (a slow runner
-			// can do that): the stop is over, not a starved loop. Check
-			// what is checked after a stop, once Run has really returned.
-			waitClosed(t, done, "Run to return after its orderly stop")
+			// can do that): the stop is over, not a starved loop. The final
+			// save is counted before Run returns, so the checks of a stop
+			// hold at once, with no wait that could hide an ErrStopped
+			// reported before the final save.
 			stopped(i)
+			waitClosed(t, done, "Run to return after its orderly stop")
 			return
 		} else if err != nil {
 			t.Fatalf("during the orderly stop: %v", err)
