@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/joyautomation/nautilus/devbind"
 	"github.com/joyautomation/nautilus/internal/project"
+	"github.com/joyautomation/nautilus/internal/vcs"
 	"github.com/joyautomation/nautilus/lang/st"
 	"github.com/joyautomation/nautilus/virtdev"
 	"gopkg.in/yaml.v3"
@@ -434,15 +434,19 @@ func gitClean(dir string) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git is not installed: migrate needs it, so the change is one commit you can review or revert (-dry-run needs no git)")
 	}
-	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--untracked-files=no").CombinedOutput()
+	var out string
+	g, err := vcs.Open(dir, nil)
+	if err == nil {
+		out, err = g.Status(false, "")
+	}
 	if err != nil {
-		if strings.Contains(string(out), "not a git repository") {
+		if strings.Contains(err.Error(), "not a git repository") {
 			return fmt.Errorf("%s is not in a git repository: migrate needs one, so the change is one commit you can review or revert; run git init and commit first (-dry-run needs no git)", dir)
 		}
-		return fmt.Errorf("git status failed in %s: %s", dir, strings.TrimSpace(string(out)))
+		return fmt.Errorf("git status failed in %s: %w", dir, err)
 	}
-	if len(bytes.TrimSpace(out)) > 0 {
-		return fmt.Errorf("the git work tree has uncommitted changes to tracked files; commit or stash them first, so the migration is one commit you can review or revert:\n%s", strings.TrimRight(string(out), "\n"))
+	if strings.TrimSpace(out) != "" {
+		return fmt.Errorf("the git work tree has uncommitted changes to tracked files; commit or stash them first, so the migration is one commit you can review or revert:\n%s", strings.TrimRight(out, "\n"))
 	}
 	return nil
 }
@@ -450,12 +454,16 @@ func gitClean(dir string) error {
 // gitTracked is the set of files git tracks under dir (slash paths relative
 // to dir), or nil when dir is not in a git work tree.
 func gitTracked(dir string) map[string]bool {
-	out, err := exec.Command("git", "-C", dir, "ls-files", "-z").Output()
+	g, err := vcs.Open(dir, nil)
+	if err != nil {
+		return nil
+	}
+	out, err := g.Output("ls-files", "-z")
 	if err != nil {
 		return nil
 	}
 	set := map[string]bool{}
-	for _, f := range strings.Split(string(out), "\x00") {
+	for _, f := range strings.Split(out, "\x00") {
 		if f != "" {
 			set[f] = true
 		}

@@ -17,7 +17,6 @@ package vcs
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 	"testing/fstest"
 	"unicode/utf8"
@@ -39,22 +38,19 @@ const maxBlob = 512 * 1024
 
 // Capture reads dir's git history. It returns (nil, nil) when the story is
 // simply "no history here" — git not installed, dir not in a repo, no
-// commits yet — so callers can degrade gracefully; a real capture failure
-// mid-walk returns an error.
+// commits yet — so callers can degrade gracefully; a git configuration that
+// cannot be read, or a real capture failure mid-walk, returns an error.
 func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 	if depth <= 0 {
 		depth = DefaultDepth
 	}
-	git := func(args ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-		if err != nil {
-			if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
-				return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(ee.Stderr)))
-			}
-			return "", fmt.Errorf("git %s: %w", args[0], err)
-		}
-		return string(out), nil
+	g, err := Open(dir, nil)
+	if NothingThere(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
+	git := g.Output
 
 	head, err := git("rev-parse", "HEAD")
 	if err != nil {
@@ -66,7 +62,7 @@ func Capture(dir string, depth int) (*server.ProgramHistory, error) {
 		Built: strings.TrimSpace(head),
 		Blobs: map[string]string{},
 	}
-	if status, err := git("status", "--porcelain", "--", "."); err == nil && strings.TrimSpace(status) != "" {
+	if status, err := g.Status(true, "."); err == nil && strings.TrimSpace(status) != "" {
 		h.BuiltDirty = true
 	}
 
