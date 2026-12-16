@@ -295,13 +295,16 @@ stands. Before its tag (v0.23.4 carries the same lines, without the one on
     replaced too, as it always was between two scans. Give the client its
     own BOOL or member.
   - **An output goes to the field as the program set it.** When a client
-    writes an output during a scan that assigns it, the driver gets the
-    program's value in that scan. The client's goes out on the next scan if
-    the program leaves the output alone then. The same goes for a write that
-    lands after the logic has ended and before the push. (v0.23.4 does not
-    have that last part. Its notes say instead: "As before, a write that lands
-    after the logic has ended and before the push goes to the field for that
-    one scan.")
+    writes an output while the main task scans, that scan's push carries what
+    the output would have had without the write. The client's value goes out
+    on the next scan if the program leaves the output alone then, so a
+    client's command on an output the program never assigns can take one scan
+    longer. (v0.23.4 does this only for an output the scan assigns. Its notes
+    say instead: "When a client writes an output during a scan that assigns
+    it, the driver gets the program's value in that scan. The client's goes
+    out on the next scan if the program leaves the output alone then. As
+    before, a write that lands after the logic has ended and before the push
+    goes to the field for that one scan.")
   - **The same for a struct instance's `to:` and `both:` members.**
   - **Go hosts:** `Tags.Set`, `SetReal`, `SetBool` and `SetPath` follow the
     same rule. `Tags.WriteGlobal` does not: it is the programs' side.

@@ -343,12 +343,12 @@ claims:
       which is what these tests call.
   - id: TAG-062
     claim: >-
-      A client's write of an output during a scan whose main program assigns
-      it does not reach the driver in that scan, whether it lands while the
-      logic runs or after it and before the push: the push carries what the
-      program assigned, and the client's value goes out on the next scan only
-      if the program leaves the output alone then. A force goes out with that
-      push.
+      A client's write of an output while the main program scans does not
+      reach the driver in that scan, whether it lands while the logic runs or
+      after it and before the push, and whether or not the program assigns the
+      output: the push carries what the output would have had without the
+      write, and the client's value goes out on the next scan only if the
+      program leaves the output alone then. A force goes out with that push.
     source: "#a-member-write-during-a-scan"
     tests:
       - go ./runtime TestOutsideWriteOfAnOutputReachesTheDriverAfterTheProgramsValue
@@ -360,12 +360,16 @@ claims:
       - go ./runtime TestOutsideWriteOfAnInstanceInThePushWindow
       - go ./runtime TestForceInThePushWindowGoesOutAtOnce
       - go ./runtime TestInterlockedOutputsNeverShowAnOutsideWrite
+      - go ./runtime TestClampedOutputsNeverShowAnOutsideWrite
+      - go ./runtime TestOutsideWriteDuringEveryScansLogic
+      - go ./runtime TestOutsideWriteDuringLogicThatFails
     note: >-
-      For an output the main program assigns in that scan. One a side task assigns is
-      pushed by the main scan after that task's commit, so a client's write
-      between the two goes out (TestOutsideWriteOfASideTasksOutputGoesOut),
-      and what a side task commits just before the push goes out with it
-      (TestAnotherTasksCommitInThePushWindowGoesOut,
+      The main program's scan. An output only a side task assigns is pushed by
+      the main scan, so a client's write between that task's commit and the
+      main scan goes out (TestOutsideWriteOfASideTasksOutputGoesOut), and what
+      a side task commits during the main scan goes out with its push
+      (TestAnotherTasksCommitDuringTheLogicGoesOut,
+      TestAnotherTasksCommitInThePushWindowGoesOut,
       TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan).
   - id: TAG-056
     claim: >-
