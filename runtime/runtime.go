@@ -1707,6 +1707,10 @@ func (r *Runtime) scanAt(due time.Time) {
 	r.mainMu.Lock()
 	defer r.mainMu.Unlock()
 
+	// A run of the main program that no push followed left outside writes
+	// held back: they become commands before this read lands on them.
+	r.tags.endPushWindow()
+
 	// 1. inputs — on a read failure the scan runs on last-known values.
 	var ioErr error
 	// A both: command the peer has not shown within its bound is refused

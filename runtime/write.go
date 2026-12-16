@@ -359,12 +359,15 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 	}
 	for i, op := range ops {
 		t.markOutsideLocked(op.Path, op.Value) // unchanged too: a scan in progress may have assigned it
+		was := t.beforeOutsideLocked(plans[i].key)
 		if out[i].Unchanged {
+			// Held from the push all the same, so that what a task assigned
+			// in the scan this marked still goes out.
+			t.holdFromPushLocked(was, op.Path, op.Value, idleCmd)
 			continue
 		}
-		was := t.beforeOutsideLocked(plans[i].key)
 		t.writeLocked(plans[i].key, plans[i].nv)
-		if !t.holdFromPushLocked(was, op.Path, op.Value, true, true) {
+		if !t.holdFromPushLocked(was, op.Path, op.Value, doorCmd) {
 			t.markPathWrittenLocked(op.Path, op.Value, true)
 		}
 		if t.paramNote != nil {
