@@ -35,6 +35,11 @@ type outInstRig struct {
 // SP when accepts is set. It has been scanned twice, so SP is delivered.
 func newOutInstRig(t testing.TB, accepts bool, body string, tasks ...string) *outInstRig {
 	t.Helper()
+	return newOutInstRigWith(t, nil, accepts, body, tasks...)
+}
+
+func newOutInstRigWith(t testing.TB, opt func(*Options), accepts bool, body string, tasks ...string) *outInstRig {
+	t.Helper()
 	clk, drv := &parkClock{}, &pushDriver{in: nio.Values{"D.SP": 10.0, "D.Speed": 1.0}, echo: accepts}
 	def := InstanceDef{Members: map[string]MemberDef{
 		"Start": {Kind: MemberTo}, "Ref": {Kind: MemberTo}, "Reset": {Kind: MemberTo, Event: true},
@@ -50,6 +55,9 @@ func newOutInstRig(t testing.TB, accepts bool, body string, tasks ...string) *ou
 	for _, b := range tasks {
 		o.Tasks = append(o.Tasks, Task{Name: "side", Scan: time.Hour, Libraries: []string{outInstLib},
 			Program: "PROGRAM Side\n" + ext + b + "\nEND_PROGRAM"})
+	}
+	if opt != nil {
+		opt(&o)
 	}
 	r, err := New(o)
 	if err != nil {

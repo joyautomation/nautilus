@@ -343,10 +343,12 @@ claims:
       which is what these tests call.
   - id: TAG-062
     claim: >-
-      A client's write of an output while the logic of a scan that assigns it
-      runs does not reach the driver in that scan: the push carries what the program
-      assigned, and the client's value goes out on the next scan only if the
-      program leaves the output alone then.
+      A client's write of an output during a scan whose main program assigns
+      it does not reach the driver in that scan, whether it lands while the
+      logic runs or after it and before the push: the push carries what the
+      program assigned, and the client's value goes out on the next scan only
+      if the program leaves the output alone then. A force goes out with that
+      push.
     source: "#a-member-write-during-a-scan"
     tests:
       - go ./runtime TestOutsideWriteOfAnOutputReachesTheDriverAfterTheProgramsValue
@@ -354,12 +356,17 @@ claims:
       - go ./runtime TestHeldBackOutputIsUnderAForceAndASubstitute
       - go ./runtime TestHeldBackOutputIsPushedOnceOrNever
       - go ./runtime TestOutsideCommandAfterAFailedPush
+      - go ./runtime TestOutsideWriteInThePushWindowEqualsWriteAfterTheScan
+      - go ./runtime TestOutsideWriteOfAnInstanceInThePushWindow
+      - go ./runtime TestForceInThePushWindowGoesOutAtOnce
+      - go ./runtime TestInterlockedOutputsNeverShowAnOutsideWrite
     note: >-
-      For an output the main program assigns. One a side task assigns is
-      pushed by the main scan after that task's commit, so there the client's
-      value goes out (TestOutsideWriteOfASideTasksOutputGoesOut). A write
-      that lands after the main commit and before the push reads the store
-      goes to the field for one scan; no test here pins that window.
+      For an output the main program assigns in that scan. One a side task assigns is
+      pushed by the main scan after that task's commit, so a client's write
+      between the two goes out (TestOutsideWriteOfASideTasksOutputGoesOut),
+      and what a side task commits just before the push goes out with it
+      (TestAnotherTasksCommitInThePushWindowGoesOut,
+      TestAnotherTasksCommandInThePushWindowWithAClientsWriteDuringItsScan).
   - id: TAG-056
     claim: >-
       Assigning the sign bit of a signed type assigns the sign: the

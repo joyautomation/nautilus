@@ -362,8 +362,11 @@ func (t *Tags) WriteSetGuarded(ops []WriteOp, expect map[string]any, by string, 
 		if out[i].Unchanged {
 			continue
 		}
+		was := t.beforeOutsideLocked(plans[i].key)
 		t.writeLocked(plans[i].key, plans[i].nv)
-		t.markPathWrittenLocked(op.Path, op.Value, true)
+		if !t.holdFromPushLocked(was, op.Path, op.Value, true, true) {
+			t.markPathWrittenLocked(op.Path, op.Value, true)
+		}
 		if t.paramNote != nil {
 			if tv, name, ok := t.lookupLocked(op.Path); ok {
 				out[i].To = plainNumeric(t.liveLocked(name, tv))

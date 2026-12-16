@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -381,18 +382,26 @@ func (t *Tags) markForcedLocked(path string, value any) {
 // (outside.go). The main program's commit (pushed) is followed by its push,
 // which carries the program's command, and the outside one is recorded after
 // that (commandHeldBack). Any other task's assignment there commands nothing:
-// the outside write came after it, and its command is the one recorded.
-func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool) {
+// the outside write came after it, and its command is the one recorded. But
+// where that command still waits for the push (later, from landLocked), the
+// task's is recorded ahead of it and goes out with the push.
+func (t *Tags) markMaskWrittenLocked(in *instInfo, m *writeMask, prog ir.Value, outside *writeMask, pushed bool, later []heldCmd) {
 	if len(in.push) == 0 {
 		return
 	}
 	var wrote *ir.Value
-	if outside != nil && pushed {
+	if outside != nil && (pushed || len(later) > 0) {
 		wrote = &prog
 	}
 	t.markWrittenLocked(in, func(l *pushLeaf) bool {
-		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx))
+		return (m == nil || m.covers(l.idx)) && (outside == nil || pushed || !outside.covers(l.idx) ||
+			commanded(later, l))
 	}, false, wrote)
+}
+
+// commanded reports whether one of the outside writes reached l.
+func commanded(cmds []heldCmd, l *pushLeaf) bool {
+	return slices.ContainsFunc(cmds, func(c heldCmd) bool { return c.mask.covers(l.idx) })
 }
 
 // covers reports whether the mask assigned the leaf at idx.
@@ -753,6 +762,10 @@ func (t *Tags) newPushLeadership() {
 	if t.instPush == 0 {
 		return
 	}
+	for key, h := range t.heldBack {
+		h.cmds = nil // the value stands; the last leadership's write commands nothing
+		t.heldBack[key] = h
+	}
 	for _, in := range t.instList {
 		for i := range in.lead {
 			in.lead[i] = false
@@ -796,9 +809,9 @@ func (t *Tags) rebaseEvents() {
 // instancePush brings the instance part of out (the push's map, which keeps
 // what the last call put there) up to date and reports whether it changed.
 // An instance is looked at again only when its value or the push state moved.
-// held is what the program assigned where an outside write stands in the
-// store (outside.go): this push carries it, and the next one looks again.
-func (t *Tags) instancePush(out nio.Values, held map[string]heldBack) bool {
+// Where an outside write is held back from this push (heldBack, outside.go),
+// it carries what the programs left there, and the next one looks again.
+func (t *Tags) instancePush(out nio.Values) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.instPush == 0 {
@@ -816,7 +829,7 @@ func (t *Tags) instancePush(out nio.Values, held map[string]heldBack) bool {
 			continue
 		}
 		root := tv.v
-		h, kept := held[key]
+		h, kept := t.heldBack[key]
 		if kept {
 			root = t.underHeldBackLocked(key, tv, h)
 			t.pushRev++
@@ -1036,13 +1049,16 @@ func (t *Tags) companionLocked(name string) bool {
 // keepRefusedLocked: a program's commit of instance in just landed. A
 // refused leaf it set to the refused value made no new command
 // (markWrittenLocked), so the leaf shows what the peer showed, not the
-// program's wish. Caller holds t.mu, after markMaskWrittenLocked.
+// program's wish. A leaf whose outside write is still to become a command
+// (heldBack.cmds) keeps that write: it is what the command will be. Caller
+// holds t.mu, after markMaskWrittenLocked.
 func (t *Tags) keepRefusedLocked(in *instInfo) {
 	if t.watch == 0 {
 		return
 	}
 	var root ir.Value
 	var name string
+	var waiting []heldCmd
 	looked, moved := false, false
 	for i := range in.push {
 		l := &in.push[i]
@@ -1055,9 +1071,10 @@ func (t *Tags) keepRefusedLocked(in *instInfo) {
 				return
 			}
 			root, name, looked = t.liveLocked(n, tv), n, true
+			waiting = t.heldBack[n].cmds
 		}
 		c, ok := valueAt(root, l.idx)
-		if !ok || !l.accepts(c, l.rval) || l.accepts(c, l.peer) {
+		if !ok || !l.accepts(c, l.rval) || l.accepts(c, l.peer) || commanded(waiting, l) {
 			continue
 		}
 		if m, ok := setAt(root, l.idx, l.peer); ok {

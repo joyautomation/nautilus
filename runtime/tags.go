@@ -76,13 +76,16 @@ type Tags struct {
 	mu        sync.RWMutex
 	vals      map[string]*tagVal
 	// views are the programs' scan views, for an outside write to find the
-	// scans in progress; heldBack is what the main program assigned to
-	// output tags where an outside write stands instead, for this scan's
-	// push (outside.go). Both under mu; hasHeldBack says, without the
-	// lock, that heldBack holds something.
+	// scans in progress; heldBack is what this scan's push carries for
+	// output tags where an outside write stands in the store instead
+	// (outside.go). Both under mu; hasHeldBack says, without the lock,
+	// that heldBack holds something. pushing is the push window: set by
+	// the main program's commit, cleared under mu once the push has read
+	// its values (closePush).
 	views       []*scanView
 	heldBack    map[string]heldBack
 	hasHeldBack atomic.Bool
+	pushing     atomic.Bool
 	// fold maps ir.NameKey(name) to the spelling a tag was created under.
 	// Tag names are IEC identifiers, so they are case-insensitive (#197):
 	// a lookup that misses vals exactly falls back here, and a write in
@@ -265,6 +268,7 @@ func (t *Tags) ReadGlobal(name string) (ir.Value, error) {
 // where a WriteGlobal is overwritten if that scan's program assigns the tag.
 func (t *Tags) WriteGlobal(name string, v ir.Value) error {
 	t.mu.Lock()
+	t.landLocked(name, v, nil, nil)
 	t.writeLocked(name, v)
 	t.mu.Unlock()
 	return nil
@@ -858,8 +862,12 @@ func (t *Tags) setPathLocked(path string, v any, strict bool) error {
 	if err != nil {
 		return err
 	}
+	was := t.beforeOutsideLocked(key)
 	t.writeLocked(key, nv)
 	t.markOutsideLocked(path, v)
+	if t.holdFromPushLocked(was, path, v, true, strict) {
+		return nil // a command once this scan's push has gone (commandHeldBack)
+	}
 	t.markPathWrittenLocked(path, v, strict) // strict: the front door's write
 	if !strict {
 		// A Go write of a refused value is no new command: the member

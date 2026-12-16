@@ -102,6 +102,12 @@ func newScanView(store *Tags) *scanView {
 // yet is left out; a read of it falls through to the store (and an
 // UndefinedTagError, as before).
 func (v *scanView) snapshot(names []string) {
+	if v.pushed && (v.store.pushing.Load() || v.store.hasHeldBack.Load()) {
+		// The last scan never came to its push: a panic, or a Program.Run
+		// outside a scan.
+		v.store.closePush()
+		v.store.commandHeldBack()
+	}
 	for k := range v.vals {
 		delete(v.vals, k)
 	}
@@ -165,9 +171,20 @@ func (v *scanView) storeKeyLocked(name string) string {
 // force or substitute ends); see membermerge.go and substitute.go.
 func (v *scanView) commit() {
 	if len(v.dirty) == 0 && len(v.owned) == 0 {
+		if v.pushed {
+			// Under the lock, so no outside write looks at one of the two
+			// before this and at the other after it.
+			v.store.mu.RLock()
+			v.store.pushing.Store(true)
+			v.scanning.Store(false)
+			v.store.mu.RUnlock()
+		}
 		return // Run closes the view to outside writes
 	}
 	v.store.mu.Lock()
+	if v.pushed {
+		v.store.pushing.Store(true)
+	}
 	v.scanning.Store(false)
 	if len(v.owned) > 0 {
 		v.commitOwned()
@@ -192,10 +209,14 @@ func (v *scanView) commit() {
 				}
 				val = v.keepOutsideLocked(name, val)
 			}
+			var later []heldCmd
+			if !v.pushed {
+				later = v.store.landLocked(name, prog, m, outside)
+			}
 			v.store.writeLocked(name, val)
 			// What the program assigned is written in this leadership,
 			// the value it already held included (instance_push.go).
-			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed)
+			v.store.markMaskWrittenLocked(in, m, prog, outside, v.pushed, later)
 			v.store.keepRefusedLocked(in)
 			if m != nil {
 				m.reset()
@@ -203,16 +224,23 @@ func (v *scanView) commit() {
 			delete(v.dirty, name)
 			continue
 		}
-		if m != nil {
-			if !m.all {
-				if cur, key, ok := v.store.lookupLocked(name); ok && (cur.gen > v.snapGen || cur.forced || cur.substituted) {
-					val = m.merge(v.store.writeBase(key, cur), val)
-				}
+		if m != nil && !m.all {
+			if cur, key, ok := v.store.lookupLocked(name); ok && (cur.gen > v.snapGen || cur.forced || cur.substituted) {
+				val = m.merge(v.store.writeBase(key, cur), val)
 			}
-			m.reset()
 		}
+		prog, outside := val, (*writeMask)(nil)
 		if len(v.outside) > 0 {
+			if _, key, ok := v.store.lookupLocked(name); ok {
+				outside = v.outside[key]
+			}
 			val = v.keepOutsideLocked(name, val)
+		}
+		if !v.pushed {
+			v.store.landLocked(name, prog, m, outside)
+		}
+		if m != nil {
+			m.reset()
 		}
 		v.store.writeLocked(name, val)
 		delete(v.dirty, name)
