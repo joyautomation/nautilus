@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Every git that naut starts is started here (TestGitRunsOnlyHere holds the
@@ -80,7 +81,11 @@ func Open(dir string, env []string) (*Git, error) {
 		env = os.Environ()
 	}
 	g := &Git{dir: dir, env: env, off: map[string]bool{}}
-	cmd := exec.Command("git", "-C", dir, "config", "--list", "--show-scope", "-z")
+	// Reading a few files; an included one that never ends must not hold the
+	// caller (the commit path waits with a lock held).
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "config", "--list", "--show-scope", "-z")
 	cmd.Env = slices.Clone(env)
 	out, err := cmd.Output()
 	if err != nil {
