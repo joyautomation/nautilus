@@ -714,7 +714,7 @@
         "nautilus.runtimeUrl": {
           "type": "string",
           "default": "http://localhost:8080",
-          "description": "Base URL of a running nautilus controller's tag API. Inline live values subscribe to <url>/api/stream."
+          "description": "Base URL of a running nautilus controller's tag API. Inline live values subscribe to <url>/api/stream. Ignored from an untrusted workspace's settings."
         },
         "nautilus.liveValues.enabled": {
           "type": "boolean",
@@ -724,7 +724,7 @@
         "nautilus.token": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Bearer token for writes to a token-gated controller (matches the controller's `NAUTILUS_TOKEN`). Needed for online-edit download/rollback and Set Live Value against a controller started with a token \u2014 reads and `naut pull` never require it. Prefer setting this in workspace settings, not user settings."
+          "markdownDescription": "Bearer token for writes to a token-gated controller (matches the controller's `NAUTILUS_TOKEN`). Needed for online-edit download/rollback and Set Live Value against a controller started with a token \u2014 reads and `naut pull` never require it. Set it in your user settings: a workspace's own value is ignored in an untrusted workspace."
         },
         "nautilus.diagram.showDescriptions": {
           "type": "boolean",

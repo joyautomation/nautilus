@@ -147,7 +147,8 @@ Review a logic change as a diagram, not as text.
 - Download and Rollback ask for confirmation, naming the controller URL and
   program, before changing what a controller runs
   (`nautilus.confirmControllerWrites`). For a token-protected controller,
-  set `nautilus.token` in workspace settings.
+  set `nautilus.token` in your user settings (an untrusted workspace's own
+  value is ignored).
 
 ## HMI mimic editor
 
@@ -400,9 +401,9 @@ When the extension runs its own copy of `naut`:
 | Setting | Default | Description |
 |---|---|---|
 | `nautilus.cliPath` | `naut` | The `naut` CLI. A bare name is looked up on PATH, then the copy the install command manages, then `$GOBIN`, `$GOPATH/bin`, `~/go/bin`, `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` (`%LOCALAPPDATA%\nautilus` on Windows). A full path skips the search. |
-| `nautilus.runtimeUrl` | `http://localhost:8080` | Base URL of the controller for live values, online edit and the controller diff. |
+| `nautilus.runtimeUrl` | `http://localhost:8080` | Base URL of the controller for live values, online edit and the controller diff. Ignored from an untrusted workspace's settings. |
 | `nautilus.liveValues.enabled` | `true` | Show live values inline and on diagrams when a controller is reachable. |
-| `nautilus.token` | `""` | Bearer token for writes to a controller started with `NAUTILUS_TOKEN`. Set it in workspace settings. |
+| `nautilus.token` | `""` | Bearer token for writes to a controller started with `NAUTILUS_TOKEN`. Set it in your user settings; an untrusted workspace's own value is ignored. |
 | `nautilus.confirmControllerWrites` | `true` | Confirm before Download or Rollback changes what a controller runs. Leave it on for anything that might be live. |
 | `nautilus.logix.resetValuesOnDownload` | `false` | Download Project to Logix Controller keeps the controller's tag values where the tag is unchanged; turn this on to start every tag at the project's value (`naut logix deploy --download --reset-values`). |
 | `nautilus.export.paper` | `auto` | Paper for exported and printed diagrams: `letter`, `a4`, or `auto` (Letter where the system locale's region uses it, A4 elsewhere). |
